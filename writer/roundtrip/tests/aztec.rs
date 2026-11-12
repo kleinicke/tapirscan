@@ -1,5 +1,5 @@
 use std::process::Command;
-use tapirscan_write::{Format, Options, SymbolKind, encode};
+use tapirscan_write::{Format, Options, StructuredAppend, SymbolKind, Variant, encode};
 use tapirscan_write_roundtrip::{DIGITS, Rng, read};
 
 const UPPER: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ ";
@@ -83,10 +83,10 @@ fn fill(rng: &mut Rng, options: &Options, hi: usize) -> Vec<u8> {
 fn every_layer_count_near_capacity() {
     let mut rng = Rng::new(11);
     for compact in [true, false] {
-        for layers in 1..=if compact { 4u16 } else { 32 } {
+        for layers in 1..=if compact { 4u8 } else { 32 } {
             let o = Options {
                 compact: Some(compact),
-                version: Some(layers),
+                layers: Some(layers),
                 ..Options::default()
             };
             let cap = [20, 40, 80, 200, 400, 900, 2400, 4000][(layers as usize / 4).min(7)] * 2;
@@ -216,7 +216,7 @@ fn structured_append() {
         .enumerate()
     {
         let o = Options {
-            structured_append: Some((index, count, id)),
+            structured_append: Some(StructuredAppend { index, count, id }),
             ..Options::default()
         };
         let d = format!("part {i} 123456");
@@ -239,7 +239,7 @@ fn structured_append() {
 fn reader_init() {
     let mut rng = Rng::new(15);
     for (compact, layers) in [
-        (true, 1u16),
+        (true, 1u8),
         (false, 1),
         (false, 5),
         (false, 15),
@@ -248,7 +248,7 @@ fn reader_init() {
         let o = Options {
             reader_init: true,
             compact: Some(compact),
-            version: Some(layers),
+            layers: Some(layers),
             ..Options::default()
         };
         let d = if layers == 1 {
@@ -274,20 +274,24 @@ fn reader_init() {
 fn option_errors() {
     let bad = |o: Options| encode(Format::Aztec, b"x", &o).is_err();
     assert!(bad(Options {
-        version: Some(33),
+        layers: Some(33),
         ..Options::default()
     }));
     assert!(bad(Options {
-        version: Some(5),
+        layers: Some(5),
         compact: Some(true),
         ..Options::default()
     }));
     assert!(bad(Options {
-        version: Some(0),
+        layers: Some(0),
         ..Options::default()
     }));
     assert!(bad(Options {
-        structured_append: Some((3, 2, 0)),
+        structured_append: Some(StructuredAppend {
+            index: 3,
+            count: 2,
+            id: 0,
+        }),
         ..Options::default()
     }));
     assert!(encode(Format::Aztec, &vec![b'a'; 5000], &Options::default()).is_err());
@@ -298,8 +302,7 @@ fn option_errors() {
 fn runes() {
     for v in 0..=255u32 {
         let o = Options {
-            compact: Some(true),
-            version: Some(0),
+            variant: Some(Variant::Rune),
             ..Options::default()
         };
         let d = v.to_string();
@@ -310,8 +313,7 @@ fn runes() {
         assert_eq!(found[0].text, format!("{v:03}"), "rune {v}");
     }
     let o = Options {
-        compact: Some(true),
-        version: Some(0),
+        variant: Some(Variant::Rune),
         ..Options::default()
     };
     assert!(encode(Format::Aztec, b"256", &o).is_err());
@@ -364,8 +366,7 @@ fn zint_runes() {
         let d = v.to_string();
         let z = zint(&["-b", "AZRUNE"], &d).expect("zint");
         let o = Options {
-            compact: Some(true),
-            version: Some(0),
+            variant: Some(Variant::Rune),
             ..Options::default()
         };
         let symbol = encode(Format::Aztec, d.as_bytes(), &o).unwrap();
@@ -436,7 +437,7 @@ fn zint_forced_sizes() {
     }
     let mut rng = Rng::new(22);
     let mut compared = 0;
-    for version in 1..=36u16 {
+    for version in 1..=36u8 {
         let (compact, layers) = if version <= 4 {
             (true, version)
         } else {
@@ -444,7 +445,7 @@ fn zint_forced_sizes() {
         };
         let o = Options {
             compact: Some(compact),
-            version: Some(layers),
+            layers: Some(layers),
             ..Options::default()
         };
         for set in [DIGITS, UPPER, LOWER] {
@@ -478,7 +479,7 @@ fn zint_structure_for_every_size() {
     }
     // Same size forced: the finder, orientation marks, reference grid and
     // mode message are identical; the data area matches when the encoding is.
-    for version in 1..=36u16 {
+    for version in 1..=36u8 {
         let (compact, layers) = if version <= 4 {
             (true, version)
         } else {
@@ -492,7 +493,7 @@ fn zint_structure_for_every_size() {
         .expect("zint");
         let o = Options {
             compact: Some(compact),
-            version: Some(layers),
+            layers: Some(layers),
             ecc: Some(10),
             ..Options::default()
         };

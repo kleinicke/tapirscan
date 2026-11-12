@@ -1,7 +1,7 @@
 //! GS1 `DataBar` round trips through the reader and an exact comparison with
 //! Zint's modules.
 use std::process::Command;
-use tapirscan_write::{Format, Options, SymbolKind, encode};
+use tapirscan_write::{Format, Options, SymbolKind, Variant, encode};
 use tapirscan_write_roundtrip::{DIGITS, Rng, read};
 
 const ZINT: &str = "/opt/homebrew/bin/zint";
@@ -103,9 +103,9 @@ fn zint_omni_family() {
     for _ in 0..60 {
         let d = String::from_utf8(gtin13(&mut rng)).unwrap();
         compare(Format::DataBar, 29, &d, &d, &Options::default(), &[]);
-        for (mode, b) in [(1, 79), (2, 80)] {
+        for (variant, b) in [(Variant::Stacked, 79), (Variant::StackedOmni, 80)] {
             let o = Options {
-                mode: Some(mode),
+                variant: Some(variant),
                 ..Options::default()
             };
             compare(Format::DataBar, b, &d, &d, &o, &[]);
@@ -235,14 +235,14 @@ fn round_trip_omni_family() {
         let g = random_gtin(&mut rng, None);
         let g13 = &g[..13];
         let module = MODULES[i % 4];
-        for (mode, body) in [
+        for (variant, body) in [
             (None, g13),
-            (Some(1), g13),
-            (Some(2), g.as_str()),
+            (Some(Variant::Stacked), g13),
+            (Some(Variant::StackedOmni), g.as_str()),
             (None, g.as_str()),
         ] {
             let options = Options {
-                mode,
+                variant,
                 ..Options::default()
             };
             // The check digit is also accepted in the data.

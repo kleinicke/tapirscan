@@ -2,7 +2,7 @@
 //!
 //! Digits are paired: the first digit of a pair sets the five bars, the second
 //! the five spaces (wide:narrow 3:1). The symbol needs an even number of
-//! digits. Without `Options::check_digit` an odd count is rejected (padding
+//! digits. Without a check digit (`Options::check_digits`) an odd count is rejected (padding
 //! would change the content silently). With it the mod-10 check digit is
 //! appended, and a leading `0` is added first when the data count is even, so
 //! the total stays even. The text holds the digits as printed (padding and
@@ -45,10 +45,10 @@ pub(crate) fn with_check(
 }
 
 pub(crate) fn encode(data: &[u8], options: &Options) -> Result<Encoded> {
-    let d = with_check(data, options.check_digit, "ITF", true)?;
+    let d = with_check(data, options.check_digits(0, 1, "ITF")? == 1, "ITF", true)?;
     if d.len() % 2 == 1 {
         return Err(Error::InvalidData(
-            "ITF needs an even number of digits (or check_digit to complete an odd count)".into(),
+            "ITF needs an even number of digits (or a check digit to complete an odd count)".into(),
         ));
     }
     let mut widths = vec![1, 1, 1, 1];
@@ -76,7 +76,7 @@ mod tests {
         assert_eq!(t, "1234");
         assert!(encode(b"123", &Options::default()).is_err());
         let o = Options {
-            check_digit: true,
+            check_digits: Some(1),
             ..Options::default()
         };
         // Weights 3,1,3 from the right: 3*3 + 2*1 + 1*3 = 14, check 6.

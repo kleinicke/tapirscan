@@ -225,7 +225,7 @@ fn code39_variants() {
     }
     let mut rng = Rng::new(71);
     let check = Options {
-        check_digit: true,
+        check_digits: Some(1),
         ..Options::default()
     };
     for i in 0..100 {

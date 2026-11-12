@@ -83,10 +83,6 @@ fn table() -> Vec<Row> {
     v
 }
 
-pub(crate) fn sizes() -> Vec<(u16, u16)> {
-    table().iter().map(|r| (r.0, r.1)).collect()
-}
-
 // Codeword values.
 const PAD: u8 = 129;
 const LATCH_C40: u8 = 230;
@@ -120,13 +116,9 @@ fn plan(data: &[u8], o: &Options) -> Result<(usize, Vec<u8>)> {
     }
     let table = table();
     let candidates = candidates(&table, o)?;
-    let mut payload = if o.gs1 {
-        gs1::parse(data)?
-    } else {
-        data.to_vec()
-    };
+    let mut payload = gs1::payload(data, o.gs1)?;
     let mut prefix = Vec::new();
-    if let Some((index, count, id)) = o.structured_append {
+    if let Some(crate::StructuredAppend { index, count, id }) = o.structured_append {
         if o.reader_init {
             return Err(Error::InvalidOption(
                 "structured append and reader initialization cannot be combined".into(),
@@ -182,41 +174,30 @@ fn plan(data: &[u8], o: &Options) -> Result<(usize, Vec<u8>)> {
 /// Size indices allowed by the options, smallest capacity first (squares
 /// before rectangles on ties).
 fn candidates(table: &[Row], o: &Options) -> Result<Vec<usize>> {
-    if let Some(v) = o.version {
-        let index = usize::from(v);
-        let Some(row) = table.get(index) else {
-            return Err(Error::InvalidOption(format!(
-                "Data Matrix size index {v} is out of range (0-{})",
-                table.len() - 1
-            )));
+    let fits = |i: usize| {
+        let (rows, columns) = (table[i].0, table[i].1);
+        let square = rows == columns;
+        let shape = match o.shape {
+            Shape::Auto => true,
+            Shape::Square => square,
+            Shape::Rectangular => !square,
         };
-        let square = row.0 == row.1;
-        match o.shape {
-            Shape::Square if !square => {
-                return Err(Error::InvalidOption(
-                    "the chosen Data Matrix size is not square".into(),
-                ));
-            }
-            Shape::Rectangular if square => {
-                return Err(Error::InvalidOption(
-                    "the chosen Data Matrix size is not rectangular".into(),
-                ));
-            }
-            _ => {}
-        }
-        return Ok(vec![index]);
-    }
+        shape
+            && o.rows.is_none_or(|r| u16::from(r) == rows)
+            && o.columns.is_none_or(|c| u16::from(c) == columns)
+    };
+    let extended = |i: usize| i >= SQUARE.len() + RECT.len();
     let mut list: Vec<usize> = (0..table.len())
-        .filter(|&i| {
-            let square = i < SQUARE.len();
-            let extended = i >= SQUARE.len() + RECT.len();
-            match o.shape {
-                Shape::Auto => !extended || o.dmre,
-                Shape::Square => square,
-                Shape::Rectangular => !square && (!extended || o.dmre),
-            }
-        })
+        .filter(|&i| fits(i) && (o.dmre || !extended(i)))
         .collect();
+    if list.is_empty() {
+        let only_dmre = (0..table.len()).any(|i| fits(i) && extended(i));
+        return Err(Error::InvalidOption(if only_dmre {
+            "this Data Matrix size is a DMRE size; set `dmre`".into()
+        } else {
+            "no Data Matrix size has these rows, columns and shape".into()
+        }));
+    }
     list.sort_by_key(|&i| table[i].2);
     Ok(list)
 }
@@ -1013,7 +994,7 @@ mod tests {
 
     #[test]
     fn size_table() {
-        let s = sizes();
+        let s: Vec<(u16, u16)> = table().iter().map(|r| (r.0, r.1)).collect();
         assert_eq!(s.len(), 48);
         assert_eq!(s[0], (10, 10));
         assert_eq!(s[23], (144, 144));

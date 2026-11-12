@@ -18,8 +18,8 @@ use std::fmt::Write as _;
 use std::str::FromStr;
 
 use tapirscan_write::{
-    BitMatrix, Format, Options, QuietZone, RenderOptions, Shape, Symbol, SymbolKind, Variant,
-    encode, render, svg,
+    BitMatrix, Format, Options, QuietZone, RenderOptions, Shape, StructuredAppend, Symbol,
+    SymbolKind, Variant, encode, render, svg,
 };
 
 /// Bumped on any incompatible change of the request keys or the result layout.
@@ -171,15 +171,17 @@ const SYMBOL_KEYS: &[&str] = &[
     "data",
     "ecc",
     "version",
-    "mask",
+    "layers",
+    "rows",
     "columns",
+    "mask",
     "eci",
     "gs1",
     "shape",
     "dmre",
     "compact",
     "mode",
-    "check_digit",
+    "check_digits",
     "add_on",
     "reader_init",
     "structured_append",
@@ -289,25 +291,27 @@ fn symbol(k: &Keys) -> Res<Symbol> {
     };
     let structured_append = match k.list::<u16>("structured_append")? {
         None => None,
-        Some(v) if v.len() == 3 => Some((
-            u8::try_from(v[0]).map_err(|_| "bad structured_append")?,
-            u8::try_from(v[1]).map_err(|_| "bad structured_append")?,
-            v[2],
-        )),
+        Some(v) if v.len() == 3 => Some(StructuredAppend {
+            index: u8::try_from(v[0]).map_err(|_| "bad structured_append")?,
+            count: u8::try_from(v[1]).map_err(|_| "bad structured_append")?,
+            id: v[2],
+        }),
         Some(_) => return Err("structured_append is index,count,id".into()),
     };
     let options = Options {
         ecc: k.num("ecc")?,
         version: k.num("version")?,
-        mask: k.num("mask")?,
+        layers: k.num("layers")?,
+        rows: k.num("rows")?,
         columns: k.num("columns")?,
+        mask: k.num("mask")?,
         eci: k.num("eci")?,
         gs1: k.flag("gs1")?,
         shape,
         dmre: k.flag("dmre")?,
         compact: k.get("compact").map(|_| k.flag("compact")).transpose()?,
         mode: k.num("mode")?,
-        check_digit: k.flag("check_digit")?,
+        check_digits: k.num("check_digits")?,
         add_on: k.get("add_on").map(str::to_owned),
         reader_init: k.flag("reader_init")?,
         structured_append,

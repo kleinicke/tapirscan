@@ -34,15 +34,7 @@ pub(crate) fn encode(data: &[u8], options: &Options) -> Result<Encoded> {
         .map(|&c| CHARS.iter().position(|&x| x == c))
         .collect::<Option<_>>()
         .ok_or_else(|| Error::InvalidData("Code 11 accepts digits and '-' only".into()))?;
-    let checks = match options.mode {
-        None | Some(2) => 2,
-        Some(n @ (0 | 1)) => n,
-        Some(n) => {
-            return Err(Error::InvalidOption(format!(
-                "Code 11 check digits {n} (0, 1 or 2)"
-            )));
-        }
-    };
+    let checks = options.check_digits(2, 2, "Code 11")?;
     let mut text = String::from_utf8_lossy(data).into_owned();
     for max_weight in [10, 9].into_iter().take(usize::from(checks)) {
         let sum: usize = values

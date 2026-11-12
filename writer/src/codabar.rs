@@ -2,7 +2,7 @@
 //!
 //! The payload may begin and end with a start/stop character `A`-`D` (both or
 //! neither); without them the symbol is printed `A ... A`. The data characters
-//! are `0-9 - $ : / . +`. With `Options::check_digit` a mod-16 check character
+//! are `0-9 - $ : / . +`. With `Options::check_digits` set to 1 a mod-16 check character
 //! is appended: the sum of the character values (`0-9`, `-`=10, `$`=11, `:`=12,
 //! `/`=13, `.`=14, `+`=15, `A`-`D`=16-19) of start, data and stop is completed
 //! to a multiple of 16 by a character of value 0-15. The text is the data
@@ -47,7 +47,7 @@ pub(crate) fn encode(data: &[u8], options: &Options) -> Result<Encoded> {
             }
         }
     }
-    if options.check_digit {
+    if options.check_digits(0, 1, "Codabar")? == 1 {
         let sum: usize =
             values.iter().sum::<usize>() + value(start).unwrap_or(0) + value(stop).unwrap_or(0);
         let c = ALPHABET[(16 - sum % 16) % 16];

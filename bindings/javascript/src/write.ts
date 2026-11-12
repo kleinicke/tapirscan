@@ -13,7 +13,7 @@ export type WriteFormat = string;
  * Identcode over ITF; LOGMARS and VIN over Code39; UPUS10, DPD, SSCC18 and
  * EAN14 over Code128; HIBC over Code39, Code128, DataMatrix, QRCode, PDF417,
  * MicroPDF417 and Aztec; UPNQR over QRCode; Mailmark2D over DataMatrix;
- * Truncated over DataBar.
+ * Truncated, Stacked and StackedOmni over DataBar; Rune over Aztec.
  */
 export type WriteVariant =
   | "ITF14"
@@ -28,21 +28,38 @@ export type WriteVariant =
   | "EAN14"
   | "UPNQR"
   | "Mailmark2D"
-  | "Truncated";
+  | "Truncated"
+  | "Stacked"
+  | "StackedOmni"
+  | "Rune";
 
 /** Payload: text (encoded as UTF-8) or raw bytes. */
 export type Payload = string | Uint8Array;
 
-/** Encoder options. Options that don't apply to a format are ignored. */
+/**
+ * Encoder options. Every field has one meaning across formats; setting a
+ * field the format (or variant) does not use throws instead of being ignored.
+ */
 export interface SymbolOptions {
-  /** Error correction level or percentage, per format. */
+  /**
+   * Error correction: QR 0-3 (L, M, Q, H), Micro QR 0-2, rMQR 1 (M) or 3 (H),
+   * PDF417 0-8, Aztec minimum check-word percentage, Han Xin 1-4.
+   */
   ecc?: number;
-  /** Version or size index. */
+  /** Symbol version: QR 1-40, Micro QR 1-4, Han Xin 1-84. */
   version?: number;
-  /** QR family mask pattern. */
-  mask?: number;
-  /** Data columns (PDF417, DataBar Expanded Stacked segments per row). */
+  /** Aztec data layers: 1-4 compact, 1-32 full range. */
+  layers?: number;
+  /** PDF417 3-90 and MicroPDF417 4-44 codeword rows; Data Matrix and rMQR height in modules. */
+  rows?: number;
+  /**
+   * PDF417 1-30 and MicroPDF417 1-4 codeword columns; Data Matrix and rMQR
+   * width in modules; DotCode width in dots (5-200); DataBar Expanded
+   * segments per row (stacks the symbol).
+   */
   columns?: number;
+  /** Mask pattern: QR 0-7, Micro QR 0-3, Han Xin 0-3, DotCode 0-7. */
+  mask?: number;
   /** Extended Channel Interpretation assignment number. */
   eci?: number;
   /** Payload is GS1 element strings in bracketed form, e.g. `(01)09501101530003`. */
@@ -53,15 +70,21 @@ export interface SymbolOptions {
   dmre?: boolean;
   /** Aztec: force compact (`true`) or full-range (`false`). */
   compact?: boolean;
-  /** Format-specific mode (MaxiCode mode 2-6, DataBar stacked 1/2, Code 11 check digits 0-2). */
+  /** MaxiCode mode 2-6. */
   mode?: number;
-  /** Add the optional check digit (Code 39, ITF, ...). */
-  checkDigit?: boolean;
+  /**
+   * Optional check characters: Code 39, ITF, Codabar, Industrial/IATA/Matrix
+   * 2 of 5 take 0 (default) or 1; Code 11 takes 0-2 (default 2).
+   */
+  checkDigits?: number;
   /** EAN/UPC 2- or 5-digit add-on. */
   addOn?: string;
   /** Reader initialisation (programming) symbol. */
   readerInit?: boolean;
-  /** Structured append position (1-based), total symbols and file id. */
+  /**
+   * Structured append position (1-based), total symbols and file id (QR
+   * parity 0-255, Data Matrix/PDF417/Aztec file id; MaxiCode and DotCode: 0).
+   */
   structuredAppend?: { index: number; count: number; id?: number };
   /** MaxiCode primary message (postcode, country, service). */
   primary?: string;
@@ -502,8 +525,11 @@ function symbolLines(format: WriteFormat, data: Payload, o: SymbolOptions): stri
   for (const key of [
     "ecc",
     "version",
-    "mask",
+    "layers",
+    "rows",
     "columns",
+    "mask",
+    "checkDigits",
     "eci",
     "mode",
     "compositeType",
@@ -512,7 +538,7 @@ function symbolLines(format: WriteFormat, data: Payload, o: SymbolOptions): stri
     const value = o[key];
     if (value !== undefined) lines.push(`${snake(key)}=${num(value)}`);
   }
-  for (const key of ["gs1", "dmre", "checkDigit", "readerInit", "multibyte"] as const)
+  for (const key of ["gs1", "dmre", "readerInit", "multibyte"] as const)
     if (o[key]) lines.push(`${snake(key)}=1`);
   if (o.compact !== undefined) lines.push(o.compact ? "compact=1" : "compact=0");
   if (o.shape !== undefined) lines.push(`shape=${text(o.shape)}`);

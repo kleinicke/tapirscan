@@ -5,7 +5,7 @@
 //! enumeration) instead of from stored value tables.
 
 use crate::symbol::{BitMatrix, Linear, SymbolKind};
-use crate::{Encoded, Error, Format, Options, Result, digits, ean, gs1};
+use crate::{Encoded, Error, Format, Options, Result, Variant, digits, ean, gs1};
 
 /// Omnidirectional and Limited linear height in modules.
 const OMNI_HEIGHT: u16 = 33;
@@ -196,11 +196,6 @@ fn omni_character(value: i64, inside: bool) -> Vec<u8> {
 
 /// Element widths (starting with the leading space) of one Omnidirectional symbol.
 fn omni_elements(value: u64) -> Vec<u8> {
-    omni_elements_rf(value).0
-}
-
-/// As [`omni_elements`], also returning the index of the right finder.
-fn omni_elements_rf(value: u64) -> (Vec<u8>, usize) {
     let (left, right) = (value / 4_537_077, value % 4_537_077);
     let chars: Vec<Vec<u8>> = [left / 1597, left % 1597, right / 1597, right % 1597]
         .iter()
@@ -231,49 +226,57 @@ fn omni_elements_rf(value: u64) -> (Vec<u8>, usize) {
     w.extend(reversed(&OMNI_FINDERS[rf]));
     w.extend(reversed(&chars[2]));
     w.extend([1, 1]);
-    (w, rf)
+    w
+}
+
+/// GTIN value and check digit of an Omnidirectional symbol, which holds 13 digits.
+fn omni_value(data: &[u8]) -> Result<(u64, u8)> {
+    let (value, check) = gtin(data)?;
+    if value >= 10_u64.pow(13) {
+        return Err(Error::InvalidData("GTIN out of range".into()));
+    }
+    Ok((value, check))
 }
 
 /// The linear part of a GS1 Composite symbol with an Omnidirectional
-/// `DataBar`: the 96 modules (starting with the light leading module), the
-/// right finder index and the text. The linkage flag adds 10^13 to the value.
-pub(crate) fn omni_linked(data: &[u8]) -> Result<(Vec<bool>, usize, String)> {
-    let (value, check) = gtin(data)?;
-    if value >= 10_u64.pow(13) {
-        return Err(Error::InvalidData("GTIN out of range".into()));
-    }
-    let (elements, rf) = omni_elements_rf(value + 10_u64.pow(13));
-    Ok((modules(&elements), rf, gtin_text(value, check)))
+/// `DataBar`: the 96 modules (starting with the light leading module) and the
+/// text. The linkage flag adds 10^13 to the value.
+pub(crate) fn omni_linked(data: &[u8]) -> Result<(Vec<bool>, String)> {
+    let (value, check) = omni_value(data)?;
+    let elements = omni_elements(value + 10_u64.pow(13));
+    Ok((modules(&elements), gtin_text(value, check)))
 }
 
 fn omni(data: &[u8], options: &Options) -> Result<Encoded> {
-    let (value, check) = gtin(data)?;
-    if value >= 10_u64.pow(13) {
-        return Err(Error::InvalidData("GTIN out of range".into()));
-    }
+    let (value, check) = omni_value(data)?;
     let text = gtin_text(value, check);
     let elements = omni_elements(value);
-    let kind = match options.mode {
-        None | Some(0) => linear(elements[1..].to_vec(), OMNI_HEIGHT),
-        Some(m @ (1 | 2)) => {
-            let all = modules(&elements);
-            let mut top = all[..48].to_vec();
-            top.extend([true, false]);
-            let mut bottom = vec![true, false];
-            bottom.extend(&all[48..]);
-            if m == 1 {
+    let kind = match options.variant {
+        Some(v @ (Variant::Stacked | Variant::StackedOmni)) => {
+            let (top, bottom) = stacked_rows(&modules(&elements));
+            if v == Variant::Stacked {
                 stacked(&top, &bottom)
             } else {
                 stacked_omni(&top, &bottom)
             }
         }
-        Some(_) => return Err(Error::InvalidOption("DataBar mode is 1 or 2".into())),
+        _ => linear(elements[1..].to_vec(), OMNI_HEIGHT),
     };
     Ok((kind, text))
 }
 
-/// Two-row Stacked symbol: rows 5 and 7 modules high around a 1-module separator.
-fn stacked(top: &[bool], bottom: &[bool]) -> SymbolKind {
+/// The two 50-module rows of a Stacked symbol: the first 48 modules and the
+/// rest, each with a guard bar and space added at the cut.
+pub(crate) fn stacked_rows(modules: &[bool]) -> (Vec<bool>, Vec<bool>) {
+    let mut top = modules[..48].to_vec();
+    top.extend([true, false]);
+    let mut bottom = vec![true, false];
+    bottom.extend(&modules[48..]);
+    (top, bottom)
+}
+
+/// Separator between the two rows of a Stacked symbol.
+pub(crate) fn stacked_separator(top: &[bool], bottom: &[bool]) -> Vec<bool> {
     let mut sep = vec![false; 50];
     let mut prev = true;
     for i in 0..50 {
@@ -283,16 +286,29 @@ fn stacked(top: &[bool], bottom: &[bool]) -> SymbolKind {
     for i in (0..4).chain(46..50) {
         sep[i] = false;
     }
+    sep
+}
+
+/// Two-row Stacked symbol: rows 5 and 7 modules high around a 1-module separator.
+fn stacked(top: &[bool], bottom: &[bool]) -> SymbolKind {
     let mut m = BitMatrix::new(50, 13);
     put_row(&mut m, 0, top, 5);
-    put_row(&mut m, 5, &sep, 1);
+    put_row(&mut m, 5, &stacked_separator(top, bottom), 1);
     put_row(&mut m, 6, bottom, 7);
     SymbolKind::Matrix(m)
 }
 
+/// Light and dark modules alternating from the fifth module up to the guard
+/// at each end: the checker row between the data rows of a stacked symbol.
+pub(crate) fn checker_row(width: usize) -> Vec<bool> {
+    (0..width)
+        .map(|i| (5..width - 4).contains(&i) && i % 2 == 1)
+        .collect()
+}
+
 /// Separator between a data row and the checker row: the inverse of the row,
 /// with the finder zone (columns 18-32) alternating from the start of each run.
-fn omni_separator(row: &[bool], bottom: bool) -> Vec<bool> {
+pub(crate) fn omni_separator(row: &[bool], bottom: bool) -> Vec<bool> {
     let inv: Vec<bool> = (0..50).map(|i| (4..46).contains(&i) && !row[i]).collect();
     let mut out = inv.clone();
     let mut i = 18;
@@ -316,13 +332,10 @@ fn omni_separator(row: &[bool], bottom: bool) -> Vec<bool> {
 }
 
 fn stacked_omni(top: &[bool], bottom: &[bool]) -> SymbolKind {
-    let checker: Vec<bool> = (0..50)
-        .map(|i| (5..46).contains(&i) && i % 2 == 1)
-        .collect();
     let mut m = BitMatrix::new(50, 69);
     put_row(&mut m, 0, top, OMNI_HEIGHT as usize);
     put_row(&mut m, 33, &omni_separator(top, false), 1);
-    put_row(&mut m, 34, &checker, 1);
+    put_row(&mut m, 34, &checker_row(50), 1);
     put_row(&mut m, 35, &omni_separator(bottom, true), 1);
     put_row(&mut m, 36, bottom, OMNI_HEIGHT as usize);
     SymbolKind::Matrix(m)
@@ -447,17 +460,22 @@ fn limited_character(value: i64) -> Vec<u8> {
     interleave(&odd, &even)
 }
 
-fn limited(data: &[u8]) -> Result<Encoded> {
+/// GTIN value and check digit of a Limited symbol, whose leading digit is 0 or 1.
+fn limited_value(data: &[u8]) -> Result<(i64, u8)> {
     let (value, check) = gtin(data)?;
     if value >= 2_000_000_000_000 {
         return Err(Error::InvalidData(
             "DataBar Limited needs a leading digit of 0 or 1".into(),
         ));
     }
-    let v = i64::try_from(value).unwrap_or(0);
+    Ok((i64::try_from(value).unwrap_or(0), check))
+}
+
+fn limited(data: &[u8]) -> Result<Encoded> {
+    let (value, check) = limited_value(data)?;
     Ok((
-        linear(limited_widths(v), LIMITED_HEIGHT),
-        gtin_text(value, check),
+        linear(limited_widths(value), LIMITED_HEIGHT),
+        gtin_text(u64::try_from(value).unwrap_or(0), check),
     ))
 }
 
@@ -465,16 +483,10 @@ fn limited(data: &[u8]) -> Result<Encoded> {
 /// element widths (starting with a bar) and the text. The linkage flag adds
 /// 2 015 133 531 096 to the value.
 pub(crate) fn limited_linked(data: &[u8]) -> Result<(Vec<u8>, String)> {
-    let (value, check) = gtin(data)?;
-    if value >= 2_000_000_000_000 {
-        return Err(Error::InvalidData(
-            "DataBar Limited needs a leading digit of 0 or 1".into(),
-        ));
-    }
-    let v = i64::try_from(value).unwrap_or(0);
+    let (value, check) = limited_value(data)?;
     Ok((
-        limited_widths(v + 2_015_133_531_096),
-        gtin_text(value, check),
+        limited_widths(value + 2_015_133_531_096),
+        gtin_text(u64::try_from(value).unwrap_or(0), check),
     ))
 }
 
@@ -933,7 +945,8 @@ pub(crate) fn expanded_linked(d: &[u8], per_row: usize) -> Result<(Vec<u8>, usiz
     Ok((flat, blocks.blocks.len()))
 }
 
-fn expanded(data: &[u8], options: &Options) -> Result<Encoded> {
+/// The element string of an Expanded symbol, without trailing FNC1, and its text.
+pub(crate) fn expanded_data(data: &[u8]) -> Result<(Vec<u8>, String)> {
     let mut d = if data.first().is_some_and(|&c| c == b'(' || c == b'[') {
         gs1::parse(data)?
     } else {
@@ -945,14 +958,25 @@ fn expanded(data: &[u8], options: &Options) -> Result<Encoded> {
     if d.is_empty() {
         return Err(Error::InvalidData("DataBar Expanded needs data".into()));
     }
-    let text: String = d.iter().map(|&c| char::from(c)).collect();
+    let text = d.iter().map(|&c| char::from(c)).collect();
+    Ok((d, text))
+}
+
+/// The number of columns of an Expanded Stacked symbol: even, 2-20.
+pub(crate) fn stacked_columns(columns: u8) -> Result<usize> {
+    let c = usize::from(columns);
+    if !(2..=20).contains(&c) || c % 2 != 0 {
+        return Err(Error::InvalidOption(
+            "DataBar Expanded Stacked columns are even, 2-20".into(),
+        ));
+    }
+    Ok(c)
+}
+
+fn expanded(data: &[u8], options: &Options) -> Result<Encoded> {
+    let (d, text) = expanded_data(data)?;
     if let Some(columns) = options.columns {
-        let c = usize::from(columns);
-        if !(2..=20).contains(&c) || c % 2 != 0 {
-            return Err(Error::InvalidOption(
-                "DataBar Expanded Stacked columns are even, 2-20".into(),
-            ));
-        }
+        let c = stacked_columns(columns)?;
         let blocks = expanded_blocks(&d, c / 2, false)?;
         return Ok((expanded_stacked(&blocks, c / 2), text));
     }
@@ -1024,9 +1048,7 @@ fn expanded_stacked(blocks: &Blocks, per_row: usize) -> SymbolKind {
         row.resize(width, false);
         row
     };
-    let checker: Vec<bool> = (0..width)
-        .map(|i| (5..width - 4).contains(&i) && i % 2 == 1)
-        .collect();
+    let checker = checker_row(width);
     let height = rows.len() * usize::from(EXPANDED_HEIGHT) + (rows.len() - 1) * 3;
     let mut m = BitMatrix::new(width, height);
     let mut y = 0;

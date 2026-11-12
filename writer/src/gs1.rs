@@ -19,6 +19,12 @@ fn fixed_length(ai: &[u8]) -> bool {
     )
 }
 
+/// The data to encode: GS1 element strings converted by [`parse`] when `gs1`
+/// is set, otherwise the data unchanged.
+pub(crate) fn payload(data: &[u8], gs1: bool) -> Result<Vec<u8>> {
+    if gs1 { parse(data) } else { Ok(data.to_vec()) }
+}
+
 /// Convert bracketed GS1 element strings to the FNC1-separated form. Data that
 /// does not start with `(` or `[` is assumed to be converted already. Empty data
 /// is rejected: a symbol holding only the leading FNC1 carries nothing.

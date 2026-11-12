@@ -29,11 +29,13 @@ let png: Vec<u8> = turned.to_png();
 `encode` returns a `Symbol`: a module matrix (2D and stacked codes), bar widths
 (linear codes), four-state bars (postal codes) or a hexagon grid (MaxiCode), plus
 the human-readable text and the quiet zone the format needs. `Options` holds the
-format options (error correction, version, mask, columns, ECI, GS1, Data Matrix
-shape and DMRE, Aztec compact, MaxiCode mode and primary message, DataBar stacked mode, check digits,
-EAN/UPC add-ons, reader initialisation and structured append). Options that do
-not apply to a format are ignored; out-of-range values return
-`Error::InvalidOption`.
+format options (error correction, version, Aztec layers, rows and columns, mask,
+ECI, GS1, Data Matrix shape and DMRE, Aztec compact, MaxiCode mode and primary
+message, check digits, EAN/UPC add-ons, reader initialisation and structured
+append). Each field has one meaning across formats. A field the format or its
+variant does not use, and an out-of-range value, return
+`Error::InvalidOption`; nothing is silently ignored. Stacked DataBar and the
+Aztec Rune are variants (`Variant::Stacked`, `StackedOmni`, `Rune`).
 
 `RenderOptions::module_size` may be fractional: edges are anti-aliased by exact
 area coverage, so a 2.5 px module renders as alternating 2 and 3 px columns with

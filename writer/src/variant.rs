@@ -48,11 +48,18 @@ pub enum Variant {
     Mailmark2D,
     /// `DataBar` truncated: omnidirectional `DataBar` at 13 modules high.
     Truncated,
+    /// `DataBar` stacked: the two halves in two rows, 13 modules high.
+    Stacked,
+    /// `DataBar` stacked omnidirectional: the two halves in two full-height
+    /// rows.
+    StackedOmni,
+    /// Aztec Rune: a number 0-255 in an 11x11 compact core.
+    Rune,
 }
 
 impl Variant {
     /// Every variant.
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 16] = [
         Self::Itf14,
         Self::Leitcode,
         Self::Identcode,
@@ -66,6 +73,9 @@ impl Variant {
         Self::UpnQr,
         Self::Mailmark2D,
         Self::Truncated,
+        Self::Stacked,
+        Self::StackedOmni,
+        Self::Rune,
     ];
 
     /// Name used by the bindings (`variant=ITF14`, `{ variant: "HIBC" }`).
@@ -85,6 +95,9 @@ impl Variant {
             Self::UpnQr => "UPNQR",
             Self::Mailmark2D => "Mailmark2D",
             Self::Truncated => "Truncated",
+            Self::Stacked => "Stacked",
+            Self::StackedOmni => "StackedOmni",
+            Self::Rune => "Rune",
         }
     }
 
@@ -117,7 +130,8 @@ impl Variant {
             ],
             Self::UpnQr => &[Format::QrCode],
             Self::Mailmark2D => &[Format::DataMatrix],
-            Self::Truncated => &[Format::DataBar],
+            Self::Truncated | Self::Stacked | Self::StackedOmni => &[Format::DataBar],
+            Self::Rune => &[Format::Aztec],
         }
     }
 }
@@ -176,8 +190,6 @@ fn deutsche_post(d: &[u8]) -> u8 {
     u8::try_from((10 - sum % 10) % 10).unwrap_or(0)
 }
 
-const CODE39: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-. $/+%";
-
 fn hibc(data: &[u8]) -> Result<Vec<u8>> {
     if data.len() > 110 {
         return invalid("HIBC: at most 110 characters");
@@ -185,14 +197,14 @@ fn hibc(data: &[u8]) -> Result<Vec<u8>> {
     let up = data.to_ascii_uppercase();
     let mut sum = 41;
     for &c in &up {
-        let Some(p) = CODE39.iter().position(|&s| s == c) else {
+        let Some(p) = crate::code39::ALPHABET.iter().position(|&s| s == c) else {
             return invalid("HIBC: letters, digits, space and -.$/+% only");
         };
         sum += p;
     }
     let mut out = vec![b'+'];
     out.extend(&up);
-    out.push(CODE39[sum % 43]);
+    out.push(crate::code39::ALPHABET[sum % 43]);
     Ok(out)
 }
 
@@ -321,9 +333,12 @@ fn latin2(data: &[u8]) -> Result<(Vec<u8>, String)> {
     Ok((out, text.to_owned()))
 }
 
+/// Mailmark 2D sizes (rows, columns, data capacity), in order of preference.
+const MAILMARK_2D_SIZES: [(u8, u8, usize); 3] = [(24, 24, 51), (16, 48, 70), (32, 32, 90)];
+
 /// Mailmark 2D: prefix `JGB `, pad the return postcode and reserved field,
 /// validate the fixed fields; returns the data and the Data Matrix size.
-fn mailmark_2d(data: &[u8], options: &Options) -> Result<(Vec<u8>, (u16, u16))> {
+fn mailmark_2d(data: &[u8], options: &Options) -> Result<(Vec<u8>, (u8, u8))> {
     if !(28..=90).contains(&data.len()) {
         return invalid("Mailmark 2D: 28 to 90 characters");
     }
@@ -363,23 +378,27 @@ fn mailmark_2d(data: &[u8], options: &Options) -> Result<(Vec<u8>, (u16, u16))> 
              8-digit item ID, postcode + DPS, service type 0-6, return postcode, 6 reserved spaces",
         );
     }
-    let fits = |max: usize| s.len() <= max;
-    let size = match options.version.unwrap_or(match () {
-        () if fits(51) => 8,
-        () if fits(70) && options.shape != crate::Shape::Square => 30,
-        () => 10,
-    }) {
-        8 if fits(51) => (24, 24),
-        30 if fits(70) => (16, 48),
-        10 => (32, 32),
-        8 | 30 => return Err(Error::DataTooLong),
-        _ => {
-            return Err(Error::InvalidOption(
-                "Mailmark 2D version: 8 (24×24), 10 (32×32) or 30 (16×48)".into(),
-            ));
-        }
+    let allowed: Vec<_> = MAILMARK_2D_SIZES
+        .iter()
+        .filter(|&&(r, c, _)| {
+            options.rows.is_none_or(|v| v == r)
+                && options.columns.is_none_or(|v| v == c)
+                && match options.shape {
+                    crate::Shape::Auto => true,
+                    crate::Shape::Square => r == c,
+                    crate::Shape::Rectangular => r != c,
+                }
+        })
+        .collect();
+    if allowed.is_empty() {
+        return Err(Error::InvalidOption(
+            "Mailmark 2D sizes are 24x24, 16x48 and 32x32".into(),
+        ));
+    }
+    let Some(&&(rows, columns, _)) = allowed.iter().find(|&&&(_, _, max)| s.len() <= max) else {
+        return Err(Error::DataTooLong);
     };
-    Ok((s, size))
+    Ok((s, (rows, columns)))
 }
 
 /// The destination postcode as Zint checks it: an outward code of 2-4
@@ -434,13 +453,11 @@ fn payload(variant: Variant, data: &[u8], options: &Options, o: &mut Options) ->
                 data
             };
             let (d, given) = padded(data, 13, "ITF-14")?;
-            o.check_digit = false;
             with_check(&d, given, ean::check_digit(&d), "ITF-14")?.into_bytes()
         }
         Variant::Leitcode | Variant::Identcode => {
             let len = if variant == Variant::Leitcode { 13 } else { 11 };
             let (d, given) = padded(data, len, variant.name())?;
-            o.check_digit = false;
             with_check(&d, given, deutsche_post(&d), variant.name())?.into_bytes()
         }
         Variant::Logmars => {
@@ -449,15 +466,9 @@ fn payload(variant: Variant, data: &[u8], options: &Options, o: &mut Options) ->
             }
             data.to_ascii_uppercase()
         }
-        Variant::Vin => {
-            o.check_digit = false;
-            vin(data)?
-        }
+        Variant::Vin => vin(data)?,
         Variant::UpuS10 => upu_s10(data)?,
-        Variant::Hibc => {
-            o.check_digit = false;
-            hibc(data)?
-        }
+        Variant::Hibc => hibc(data)?,
         Variant::Dpd => dpd(data)?,
         Variant::Sscc18 | Variant::Ean14 => {
             let (ai, len) = if variant == Variant::Sscc18 {
@@ -485,66 +496,45 @@ fn payload(variant: Variant, data: &[u8], options: &Options, o: &mut Options) ->
         }
         Variant::UpnQr => unreachable!("UPNQR is encoded directly"),
         Variant::Mailmark2D => {
-            let (s, size) = mailmark_2d(data, options)?;
-            let index = crate::datamatrix_sizes().iter().position(|&z| z == size);
-            o.version = index.and_then(|i| u16::try_from(i).ok());
-            o.eci = None;
-            o.gs1 = false;
+            let (s, (rows, columns)) = mailmark_2d(data, options)?;
+            (o.rows, o.columns) = (Some(rows), Some(columns));
             s
         }
-        Variant::Truncated => {
-            o.mode = None;
+        Variant::Truncated | Variant::Stacked | Variant::StackedOmni | Variant::Rune => {
             data.to_vec()
         }
     })
 }
 
-/// Encode `data` as `variant` over `format`.
+/// Encode `data` as `variant` over `format`; the options are checked. The
+/// options passed on keep `variant`, which the `DataBar` and Aztec encoders
+/// read for the stacked layouts and the rune.
 pub(crate) fn encode(
     variant: Variant,
     format: Format,
     data: &[u8],
     options: &Options,
 ) -> Result<Symbol> {
-    if !variant.formats().contains(&format) {
-        let names: Vec<_> = variant.formats().iter().map(|f| f.name()).collect();
-        return Err(Error::InvalidOption(format!(
-            "variant {variant} applies to {}, not {format}",
-            names.join(", ")
-        )));
-    }
     let mut o = Options {
-        variant: None,
         bearer: None,
         ..options.clone()
     };
-    if variant == Variant::UpnQr {
+    let mut symbol = if variant == Variant::UpnQr {
         let (bytes, text) = latin2(data)?;
         o.version = Some(15);
         o.ecc = Some(1);
         o.eci = Some(4);
-        o.gs1 = false;
-        o.multibyte = false;
         let matrix = crate::qr::upnqr(&bytes, &o)?;
-        let mut symbol = Symbol::new(format, SymbolKind::Matrix(matrix), text);
-        symbol.variant = Some(variant);
-        return Ok(symbol);
-    }
-    let payload = payload(variant, data, options, &mut o)?;
-    let mut symbol = crate::encode(format, &payload, &o)?;
+        Symbol::new(format, SymbolKind::Matrix(matrix), text)
+    } else {
+        let payload = payload(variant, data, options, &mut o)?;
+        crate::encode_plain(format, &payload, &o)?
+    };
     if let SymbolKind::Linear(l) = &mut symbol.kind {
         match variant {
             Variant::Truncated => l.height = 13,
             Variant::Leitcode | Variant::Identcode => l.height = 72,
             _ => {}
-        }
-    }
-    if format == Format::Itf {
-        let bearer = options
-            .bearer
-            .unwrap_or(if variant == Variant::Itf14 { 5 } else { 0 });
-        if bearer > 0 {
-            bearer_box(&mut symbol, bearer);
         }
     }
     symbol.variant = Some(variant);

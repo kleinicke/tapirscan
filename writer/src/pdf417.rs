@@ -233,6 +233,34 @@ fn flush_text(values: &mut Vec<u8>, out: &mut Vec<u16>) {
     values.clear();
 }
 
+/// Byte compaction data words: six bytes become five base-900 codewords, any
+/// remainder goes out one codeword per byte.
+fn push_byte_groups(bytes: &[u8], out: &mut Vec<u16>) {
+    for chunk in bytes.chunks(6) {
+        if chunk.len() == 6 {
+            let mut v = chunk.iter().fold(0u64, |a, &b| (a << 8) | u64::from(b));
+            let mut group = [0u16; 5];
+            for slot in group.iter_mut().rev() {
+                *slot = u16::try_from(v % 900).unwrap_or(0);
+                v /= 900;
+            }
+            out.extend(group);
+        } else {
+            out.extend(chunk.iter().map(|&b| u16::from(b)));
+        }
+    }
+}
+
+/// Byte compaction of `bytes` with its latch (924 for multiples of six, else 901).
+pub(crate) fn byte_codewords(bytes: &[u8], out: &mut Vec<u16>) {
+    out.push(if bytes.len().is_multiple_of(6) {
+        924
+    } else {
+        901
+    });
+    push_byte_groups(bytes, out);
+}
+
 fn flush_bytes(bytes: &mut Vec<u8>, out: &mut Vec<u16>, implicit: &mut bool) {
     if !bytes.is_empty() {
         if bytes.len().is_multiple_of(6) {
@@ -240,19 +268,7 @@ fn flush_bytes(bytes: &mut Vec<u8>, out: &mut Vec<u16>, implicit: &mut bool) {
         } else if !*implicit {
             out.push(901);
         }
-        for chunk in bytes.chunks(6) {
-            if chunk.len() == 6 {
-                let mut v = chunk.iter().fold(0u64, |a, &b| (a << 8) | u64::from(b));
-                let mut group = [0u16; 5];
-                for slot in group.iter_mut().rev() {
-                    *slot = u16::try_from(v % 900).unwrap_or(0);
-                    v /= 900;
-                }
-                out.extend(group);
-            } else {
-                out.extend(chunk.iter().map(|&b| u16::from(b)));
-            }
-        }
+        push_byte_groups(bytes, out);
         bytes.clear();
     }
     *implicit = false;
@@ -445,8 +461,8 @@ fn data_codewords(data: &[u8], options: &Options, micro: bool) -> Result<Vec<u16
         eci_codewords(eci, &mut words)?;
     }
     words.extend(compact(data, micro)?);
-    if let Some((index, total, id)) = options.structured_append {
-        macro_codewords(index, total, id, &mut words)?;
+    if let Some(crate::StructuredAppend { index, count, id }) = options.structured_append {
+        macro_codewords(index, count, id, &mut words)?;
     }
     Ok(words)
 }
@@ -454,15 +470,23 @@ fn data_codewords(data: &[u8], options: &Options, micro: bool) -> Result<Vec<u16
 // ---------------------------------------------------------------------------
 // PDF417
 
-const START: &str = "11111111010101000";
-const STOP: &str = "111111101000101001";
+const START: u32 = 0x1_FEA8;
+const STOP: u32 = 0x3_FA29;
 
-fn push_bits(row: &mut Vec<bool>, value: u32, count: usize) {
+pub(crate) fn push_bits(row: &mut Vec<bool>, value: u32, count: usize) {
     row.extend((0..count).rev().map(|i| (value >> i) & 1 == 1));
 }
 
-fn push_text(row: &mut Vec<bool>, text: &str) {
-    row.extend(text.bytes().map(|b| b == b'1'));
+/// Copy each row of `rows` `repeat` times into a matrix.
+fn stack_rows(rows: &[Vec<bool>], repeat: usize) -> BitMatrix {
+    let width = rows[0].len();
+    let mut matrix = BitMatrix::new(width, rows.len() * repeat);
+    for (i, bits) in rows.iter().enumerate() {
+        for y in i * repeat..(i + 1) * repeat {
+            matrix.modules[y * width..(y + 1) * width].copy_from_slice(bits);
+        }
+    }
+    matrix
 }
 
 /// Recommended error correction level for `data` codewords (spec Table E.1).
@@ -477,7 +501,7 @@ fn default_level(data: usize) -> usize {
 
 /// Columns and rows for `total` codewords, honouring forced values; the
 /// automatic choice is the one closest to a 2:1 width to height ratio.
-fn dimensions(total: usize, columns: Option<u8>, rows: Option<u16>) -> Result<(usize, usize)> {
+fn dimensions(total: usize, columns: Option<u8>, rows: Option<u8>) -> Result<(usize, usize)> {
     let fit = |c: usize| (c, total.div_ceil(c).max(3));
     let (c, r) = match (columns.map(usize::from), rows.map(usize::from)) {
         (Some(c), Some(r)) => (c, r),
@@ -509,7 +533,7 @@ fn full(data: &[u8], options: &Options) -> Result<SymbolKind> {
     if options.columns.is_some_and(|c| !(1..=30).contains(&c)) {
         return Err(Error::InvalidOption("PDF417 columns are 1-30".into()));
     }
-    if options.version.is_some_and(|r| !(3..=90).contains(&r)) {
+    if options.rows.is_some_and(|r| !(3..=90).contains(&r)) {
         return Err(Error::InvalidOption("PDF417 rows are 3-90".into()));
     }
     let mut words = data_codewords(data, options, false)?;
@@ -521,7 +545,7 @@ fn full(data: &[u8], options: &Options) -> Result<SymbolKind> {
     if total > 928 {
         return Err(Error::DataTooLong);
     }
-    let (cols, rows) = dimensions(total, options.columns, options.version)?;
+    let (cols, rows) = dimensions(total, options.columns, options.rows)?;
     // Length descriptor counts itself, the data and the padding, not the check words.
     let data_len = cols * rows - ecc_count;
     words.resize(data_len - 1, 900);
@@ -529,31 +553,38 @@ fn full(data: &[u8], options: &Options) -> Result<SymbolKind> {
     let check = pdf417_ecc(&words, ecc_count);
     words.extend(check);
 
-    let width = 69 + 17 * cols;
-    let mut matrix = BitMatrix::new(width, rows * 3);
+    Ok(SymbolKind::Matrix(stack_rows(
+        &full_rows(&words, cols, level),
+        3,
+    )))
+}
+
+/// Bit rows of a PDF417 symbol with error correction `level`: `words` holds
+/// every codeword (data and check), `cols` per row.
+pub(crate) fn full_rows(words: &[u16], cols: usize, level: usize) -> Vec<Vec<bool>> {
+    let rows = words.len() / cols;
     let (rows_m1, level_cols) = (rows - 1, level * 3);
-    for row in 0..rows {
-        let cluster = row % 3;
-        let base = 30 * (row / 3);
-        let (left, right) = match cluster {
-            0 => (base + rows_m1 / 3, base + cols - 1),
-            1 => (base + level_cols + rows_m1 % 3, base + rows_m1 / 3),
-            _ => (base + cols - 1, base + level_cols + rows_m1 % 3),
-        };
-        let mut bits = Vec::with_capacity(width);
-        push_text(&mut bits, START);
-        let code = |v: usize| tables::CODES[cluster][v];
-        push_bits(&mut bits, code(left), 17);
-        for &w in &words[row * cols..(row + 1) * cols] {
-            push_bits(&mut bits, code(usize::from(w)), 17);
-        }
-        push_bits(&mut bits, code(right), 17);
-        push_text(&mut bits, STOP);
-        for y in row * 3..row * 3 + 3 {
-            matrix.modules[y * width..(y + 1) * width].copy_from_slice(&bits);
-        }
-    }
-    Ok(SymbolKind::Matrix(matrix))
+    (0..rows)
+        .map(|row| {
+            let cluster = row % 3;
+            let base = 30 * (row / 3);
+            let (left, right) = match cluster {
+                0 => (base + rows_m1 / 3, base + cols - 1),
+                1 => (base + level_cols + rows_m1 % 3, base + rows_m1 / 3),
+                _ => (base + cols - 1, base + level_cols + rows_m1 % 3),
+            };
+            let mut bits = Vec::with_capacity(69 + 17 * cols);
+            push_bits(&mut bits, START, 17);
+            let code = |v: usize| tables::CODES[cluster][v];
+            push_bits(&mut bits, code(left), 17);
+            for &w in &words[row * cols..(row + 1) * cols] {
+                push_bits(&mut bits, code(usize::from(w)), 17);
+            }
+            push_bits(&mut bits, code(right), 17);
+            push_bits(&mut bits, STOP, 18);
+            bits
+        })
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -587,9 +618,7 @@ fn micro(data: &[u8], options: &Options) -> Result<SymbolKind> {
             options
                 .columns
                 .is_none_or(|c| usize::from(c) == micro_columns(v))
-                && options
-                    .version
-                    .is_none_or(|r| r == u16::from(MICRO_ROWS[v]))
+                && options.rows.is_none_or(|r| r == MICRO_ROWS[v])
         })
         .collect();
     if candidates.is_empty() {
@@ -605,45 +634,74 @@ fn micro(data: &[u8], options: &Options) -> Result<SymbolKind> {
         .filter(|&v| capacity(v) >= words.len())
         .min_by_key(|&v| capacity(v) + usize::from(MICRO_ECC[v]))
         .ok_or(Error::DataTooLong)?;
-    let (cols, rows) = (micro_columns(variant), usize::from(MICRO_ROWS[variant]));
     let ecc_count = usize::from(MICRO_ECC[variant]);
     words.resize(capacity(variant), 900);
     let check = pdf417_ecc(&words, ecc_count);
     words.extend(check);
 
-    let width = 21 + 17 * cols + if cols >= 3 { 10 } else { 0 };
-    let mut matrix = BitMatrix::new(width, rows * 2);
+    Ok(SymbolKind::Matrix(stack_rows(
+        &micro_rows(&words, variant),
+        2,
+    )))
+}
+
+/// Bit rows of a `MicroPDF417` variant; `words` holds data and check codewords.
+pub(crate) fn micro_rows(words: &[u16], variant: usize) -> Vec<Vec<bool>> {
     let rap = |offset: usize| usize::from(tables::RAP_START[variant + offset]);
-    for row in 0..rows {
-        let cluster = (rap(102) / 3 + row) % 3;
-        let mut bits = Vec::with_capacity(width);
-        push_bits(
-            &mut bits,
-            u32::from(tables::SIDE[(rap(0) - 1 + row) % 52]),
-            10,
-        );
-        for col in 0..cols {
-            if (cols == 3 && col == 1) || (cols == 4 && col == 2) {
+    rap_rows(
+        words,
+        micro_columns(variant),
+        usize::from(MICRO_ROWS[variant]),
+        true,
+        (rap(0), rap(34), rap(68)),
+        rap(102) / 3,
+    )
+}
+
+/// Rows of `cols` codewords between a left row address pattern (optional), a
+/// centre pattern in the middle of three or four columns and a right pattern.
+/// `start` holds the first row's left, centre and right pattern numbers (1-52,
+/// advancing one per row); the cluster advances from `start_cluster`.
+pub(crate) fn rap_rows(
+    words: &[u16],
+    cols: usize,
+    rows: usize,
+    with_left: bool,
+    start: (usize, usize, usize),
+    start_cluster: usize,
+) -> Vec<Vec<bool>> {
+    let (left, centre, right) = start;
+    (0..rows)
+        .map(|row| {
+            let cluster = (start_cluster + row) % 3;
+            let mut bits = Vec::with_capacity(120);
+            if with_left {
                 push_bits(
                     &mut bits,
-                    u32::from(tables::CENTRE[(rap(34) - 1 + row) % 52]),
+                    u32::from(tables::SIDE[(left - 1 + row) % 52]),
                     10,
                 );
             }
-            let w = words[row * cols + col];
-            push_bits(&mut bits, tables::CODES[cluster][usize::from(w)], 17);
-        }
-        push_bits(
-            &mut bits,
-            u32::from(tables::SIDE[(rap(68) - 1 + row) % 52]),
-            10,
-        );
-        bits.push(true);
-        for y in row * 2..row * 2 + 2 {
-            matrix.modules[y * width..(y + 1) * width].copy_from_slice(&bits);
-        }
-    }
-    Ok(SymbolKind::Matrix(matrix))
+            for col in 0..cols {
+                if (cols == 3 && col == 1) || (cols == 4 && col == 2) {
+                    push_bits(
+                        &mut bits,
+                        u32::from(tables::CENTRE[(centre - 1 + row) % 52]),
+                        10,
+                    );
+                }
+                let w = words[row * cols + col];
+                push_bits(&mut bits, tables::CODES[cluster][usize::from(w)], 17);
+            }
+            push_bits(
+                &mut bits,
+                u32::from(tables::SIDE[(right - 1 + row) % 52]),
+                10,
+            );
+            bits.push(true);
+            bits
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -654,7 +712,7 @@ mod tests {
     fn rejects_more_than_928_codewords() {
         let options = Options {
             columns: Some(30),
-            version: Some(90),
+            rows: Some(90),
             ..Options::default()
         };
         assert!(full(b"A", &options).is_err());
@@ -734,7 +792,7 @@ mod tests {
         assert_eq!((m.width - 69) % 17, 0);
         let o = Options {
             columns: Some(3),
-            version: Some(10),
+            rows: Some(10),
             ecc: Some(1),
             ..Options::default()
         };

@@ -1,7 +1,7 @@
 //! `DotCode` symbols compared module by module with Zint 2.16 (`zint` on the
 //! path). The reader does not read `DotCode`, so equality with Zint is the check.
 
-use tapirscan_write::{Error, Format, Options, SymbolKind, encode};
+use tapirscan_write::{Error, Format, Options, StructuredAppend, SymbolKind, encode};
 use tapirscan_write_roundtrip::{DIGITS, Rng, temp_file};
 
 const UPPER: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ";
@@ -189,7 +189,7 @@ fn zint(args: &[String], data: &[u8], gs1: bool) -> Option<Vec<Vec<bool>>> {
 
 fn zint_args(o: &Options) -> Vec<String> {
     let mut a = Vec::new();
-    if let Some(v) = o.version {
+    if let Some(v) = o.columns {
         a.push(format!("--vers={v}"));
     }
     if let Some(m) = o.mask {
@@ -201,7 +201,10 @@ fn zint_args(o: &Options) -> Vec<String> {
     if o.reader_init {
         a.push("--init".into());
     }
-    if let Some((i, c, _)) = o.structured_append {
+    if let Some(StructuredAppend {
+        index: i, count: c, ..
+    }) = o.structured_append
+    {
         a.push(format!("--structapp={i},{c}"));
     }
     a
@@ -262,10 +265,10 @@ fn fixed_columns_and_masks() {
         let len = rng.range(1, 80);
         let data = payload(&mut rng, i, len);
         let options = Options {
-            version: if i % 3 == 0 {
+            columns: if i % 3 == 0 {
                 None
             } else {
-                Some(u16::try_from(rng.range(5, 60)).unwrap())
+                Some(u8::try_from(rng.range(5, 60)).unwrap())
             },
             mask: if i % 4 == 0 {
                 None
@@ -291,18 +294,18 @@ fn every_mask_and_wide_columns() {
         };
         assert!(compare(data, &options));
     }
-    for columns in [5u16, 6, 7, 8, 9, 10, 11, 12, 13, 31, 64, 120, 199, 200] {
+    for columns in [5u8, 6, 7, 8, 9, 10, 11, 12, 13, 31, 64, 120, 199, 200] {
         let options = Options {
-            version: Some(columns),
+            columns: Some(columns),
             ..Options::default()
         };
         compare(data, &options);
         compare(b"1234567890", &options);
     }
     // Out-of-range options are rejected.
-    for bad in [4u16, 201] {
+    for bad in [4u8, 201] {
         let options = Options {
-            version: Some(bad),
+            columns: Some(bad),
             ..Options::default()
         };
         assert!(matches!(
@@ -330,16 +333,24 @@ fn eci_reader_init_and_structured_append() {
             2 => {
                 let count = u8::try_from(rng.range(2, 35)).unwrap();
                 let index = u8::try_from(rng.range(1, usize::from(count))).unwrap();
-                options.structured_append = Some((index, count, 0));
+                options.structured_append = Some(StructuredAppend {
+                    index,
+                    count,
+                    id: 0,
+                });
             }
             _ => {
                 options.eci = Some(u32::try_from(rng.range(3, 900)).unwrap());
                 options.reader_init = rng.range(0, 1) == 0;
-                options.structured_append = Some((2, 3, 0));
+                options.structured_append = Some(StructuredAppend {
+                    index: 2,
+                    count: 3,
+                    id: 0,
+                });
             }
         }
         if i % 5 == 0 {
-            options.version = Some(u16::try_from(rng.range(10, 40)).unwrap());
+            options.columns = Some(u8::try_from(rng.range(10, 40)).unwrap());
         }
         if compare(&data, &options) {
             done += 1;
@@ -357,7 +368,7 @@ fn gs1_payloads() {
         let options = Options {
             gs1: true,
             reader_init: i % 10 == 0,
-            version: (i % 3 == 0).then(|| u16::try_from(rng.range(15, 40)).unwrap()),
+            columns: (i % 3 == 0).then(|| u8::try_from(rng.range(15, 40)).unwrap()),
             mask: (i % 4 == 0).then(|| u8::try_from(i % 8).unwrap()),
             ..Options::default()
         };
@@ -393,15 +404,27 @@ fn rejects_bad_options() {
             ..Options::default()
         },
         Options {
-            structured_append: Some((1, 1, 0)),
+            structured_append: Some(StructuredAppend {
+                index: 1,
+                count: 1,
+                id: 0,
+            }),
             ..Options::default()
         },
         Options {
-            structured_append: Some((3, 2, 0)),
+            structured_append: Some(StructuredAppend {
+                index: 3,
+                count: 2,
+                id: 0,
+            }),
             ..Options::default()
         },
         Options {
-            structured_append: Some((1, 2, 7)),
+            structured_append: Some(StructuredAppend {
+                index: 1,
+                count: 2,
+                id: 7,
+            }),
             ..Options::default()
         },
         Options {

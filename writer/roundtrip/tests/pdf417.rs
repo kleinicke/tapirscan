@@ -1,4 +1,4 @@
-use tapirscan_write::{Error, Format, Options, SymbolKind, encode};
+use tapirscan_write::{Error, Format, Options, StructuredAppend, SymbolKind, encode};
 use tapirscan_write_roundtrip::{DIGITS, Rng, read};
 
 const MODULES: [f32; 4] = [2.0, 3.0, 2.5, 4.0];
@@ -107,11 +107,11 @@ fn pdf417_columns_and_rows() {
         };
         round(Format::Pdf417, &data, &options, 2.0);
     }
-    for rows in [3u16, 4, 7, 15, 30, 60, 90] {
+    for rows in [3u8, 4, 7, 15, 30, 60, 90] {
         let n = rng.range(10, 60);
         let data = rng.string(b"abcdefgh ABC 0123456789", n);
         let options = Options {
-            version: Some(rows),
+            rows: Some(rows),
             ..Options::default()
         };
         let symbol = encode(Format::Pdf417, &data, &options).unwrap();
@@ -121,11 +121,11 @@ fn pdf417_columns_and_rows() {
         assert_eq!(m.height, usize::from(rows) * 3);
         round(Format::Pdf417, &data, &options, 2.0);
     }
-    for (columns, rows) in [(2u8, 20u16), (4, 12), (10, 9), (1, 40)] {
+    for (columns, rows) in [(2u8, 20u8), (4, 12), (10, 9), (1, 40)] {
         let data = rng.string(b"abcdefgh ABC", 20);
         let options = Options {
             columns: Some(columns),
-            version: Some(rows),
+            rows: Some(rows),
             ..Options::default()
         };
         round(Format::Pdf417, &data, &options, 2.5);
@@ -165,7 +165,11 @@ fn pdf417_eci_macro_init() {
     ] {
         let data = rng.string(b"Macro 0123456789", 25);
         let options = Options {
-            structured_append: Some((index, total, id)),
+            structured_append: Some(StructuredAppend {
+                index,
+                count: total,
+                id,
+            }),
             ..Options::default()
         };
         let found = round(Format::Pdf417, &data, &options, 2.0);
@@ -183,15 +187,19 @@ fn pdf417_eci_macro_init() {
     let found = round(Format::Pdf417, b"init 42", &options, 2.0);
     assert_eq!(found.reader_initialization, Some(true));
     let bad = Options {
-        structured_append: Some((3, 2, 0)),
+        structured_append: Some(StructuredAppend {
+            index: 3,
+            count: 2,
+            id: 0,
+        }),
         ..Options::default()
     };
     assert!(encode(Format::Pdf417, b"x", &bad).is_err());
     assert!(encode(Format::Pdf417, b"", &Options::default()).is_err());
 }
 
-fn micro_sizes() -> Vec<(u8, u16)> {
-    let rows: [&[u16]; 4] = [
+fn micro_sizes() -> Vec<(u8, u8)> {
+    let rows: [&[u8]; 4] = [
         &[11, 14, 17, 20, 24, 28],
         &[8, 11, 14, 17, 20, 23, 26],
         &[6, 8, 10, 12, 15, 20, 26, 32, 38, 44],
@@ -207,7 +215,7 @@ fn micro_sizes() -> Vec<(u8, u16)> {
 }
 
 /// The largest payload of the requested kind that fits the forced size.
-fn fill(rng: &mut Rng, cols: u8, rows: u16, options: &Options, kind: usize) -> Vec<u8> {
+fn fill(rng: &mut Rng, cols: u8, rows: u8, options: &Options, kind: usize) -> Vec<u8> {
     let mut len = usize::from(cols) * usize::from(rows) * 2;
     loop {
         let data = match kind {
@@ -230,7 +238,7 @@ fn micro_every_size() {
         for kind in 0..3 {
             let options = Options {
                 columns: Some(columns),
-                version: Some(rows),
+                rows: Some(rows),
                 ..Options::default()
             };
             let data = fill(&mut rng, columns, rows, &options, kind);

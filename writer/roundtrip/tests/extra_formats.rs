@@ -72,7 +72,7 @@ fn code11() {
         let data = rng.string(b"0123456789-", len);
         let checks = [2u8, 1, 0][i % 3];
         let options = Options {
-            mode: Some(checks),
+            check_digits: Some(checks),
             ..Options::default()
         };
         // Zint: no version = 2 check digits, 1 = one, 2 = none.

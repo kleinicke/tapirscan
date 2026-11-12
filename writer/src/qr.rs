@@ -2,7 +2,7 @@
 //!
 //! Options (see [`crate::Options`]): `ecc` 0-3 = L/M/Q/H (default M), `version`
 //! 1-40, `mask` 0-7, `eci`, `gs1` (FNC1 in first position) and
-//! `structured_append` (index, count, parity = low byte of the third value).
+//! `structured_append` (its `id` is the parity byte, 0-255).
 //! Segmentation is optimal over numeric, alphanumeric, byte and (with
 //! `multibyte` or ECI 20) Kanji modes. Micro QR and rMQR live in `qr_micro.rs`.
 
@@ -517,24 +517,25 @@ fn qr(data: &[u8], o: &Options, byte_only: bool) -> Result<BitMatrix> {
         Some(_) => return Err(Error::InvalidOption("QR version must be 1-40".into())),
     };
     let payload = sjis_units(
-        &if o.gs1 {
-            gs1::parse(data)?
-        } else {
-            data.to_vec()
-        },
+        &gs1::payload(data, o.gs1)?,
         o.multibyte || o.eci == Some(20),
     );
     let mut prefix = Bits::new();
-    if let Some((index, count, parity)) = o.structured_append {
+    if let Some(crate::StructuredAppend { index, count, id }) = o.structured_append {
         if !(2..=16).contains(&count) || index == 0 || index > count {
             return Err(Error::InvalidOption(
-                "structured append needs 1 <= index <= count <= 16, count >= 2".into(),
+                "QR structured append is index 1-16 of 2-16".into(),
             ));
         }
+        let Ok(parity) = u8::try_from(id) else {
+            return Err(Error::InvalidOption(
+                "QR structured append parity (id) is 0-255".into(),
+            ));
+        };
         prefix.push(3, 4);
         prefix.push(u32::from(index - 1), 4);
         prefix.push(u32::from(count - 1), 4);
-        prefix.push(u32::from(parity & 0xff), 8);
+        prefix.push(u32::from(parity), 8);
     }
     if o.gs1 {
         prefix.push(5, 4);

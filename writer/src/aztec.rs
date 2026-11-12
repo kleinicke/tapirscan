@@ -558,15 +558,10 @@ fn rune(data: &[u8]) -> Result<Encoded> {
 /// Symbol sizes to try, in order of preference.
 fn candidates(o: &Options) -> Result<Vec<(bool, usize)>> {
     let full = |range: std::ops::RangeInclusive<usize>| range.map(|l| (false, l));
-    Ok(match (o.compact, o.version) {
-        (_, Some(0)) => {
-            return Err(Error::InvalidOption(
-                "Aztec layers must be 1-32 (0 is the rune with compact set)".into(),
-            ));
-        }
+    Ok(match (o.compact, o.layers) {
         (c, Some(v)) => {
             let v = usize::from(v);
-            if v > 32 || (c == Some(true) && v > 4) {
+            if v == 0 || v > 32 || (c == Some(true) && v > 4) {
                 return Err(Error::InvalidOption(format!(
                     "Aztec {} symbols have 1-{} layers",
                     if c == Some(true) { "compact" } else { "full" },
@@ -586,7 +581,7 @@ fn candidates(o: &Options) -> Result<Vec<(bool, usize)>> {
 }
 
 fn structured_header(o: &Options) -> Result<Vec<u8>> {
-    let Some((index, count, id)) = o.structured_append else {
+    let Some(crate::StructuredAppend { index, count, id }) = o.structured_append else {
         return Ok(Vec::new());
     };
     if !(2..=26).contains(&count) || index == 0 || index > count {
@@ -604,7 +599,7 @@ fn structured_header(o: &Options) -> Result<Vec<u8>> {
 }
 
 pub(crate) fn encode(data: &[u8], o: &Options) -> Result<Encoded> {
-    if o.compact == Some(true) && o.version == Some(0) {
+    if o.variant == Some(crate::Variant::Rune) {
         return rune(data);
     }
     let ecc = usize::from(o.ecc.unwrap_or(23));
@@ -616,11 +611,7 @@ pub(crate) fn encode(data: &[u8], o: &Options) -> Result<Encoded> {
     }
     let candidates = candidates(o)?;
     let header = structured_header(o)?;
-    let payload = if o.gs1 {
-        gs1::parse(data)?
-    } else {
-        data.to_vec()
-    };
+    let payload = gs1::payload(data, o.gs1)?;
     if payload.is_empty() {
         return Err(Error::InvalidData("Aztec needs at least one byte".into()));
     }

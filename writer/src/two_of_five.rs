@@ -1,7 +1,7 @@
 //! Industrial 2 of 5, IATA 2 of 5 and Matrix 2 of 5.
 //!
 //! Digits use the Interleaved 2 of 5 patterns (wide:narrow 3:1); the optional
-//! mod-10 check digit (`Options::check_digit`) is appended and, like the
+//! mod-10 check digit (`Options::check_digits`) is appended and, like the
 //! reader's, the text contains it. Any digit count of at least one is accepted.
 //!
 //! * Industrial: only bars carry data, every space is narrow; start is bars
@@ -15,7 +15,12 @@ use crate::symbol::{Linear, SymbolKind};
 use crate::{Encoded, Format, Options, Result};
 
 pub(crate) fn encode(format: Format, data: &[u8], options: &Options) -> Result<Encoded> {
-    let d = itf::with_check(data, options.check_digit, format.name(), false)?;
+    let d = itf::with_check(
+        data,
+        options.check_digits(0, 1, format.name())? == 1,
+        format.name(),
+        false,
+    )?;
     let matrix = format == Format::Matrix25;
     let mut w: Vec<u8> = match format {
         Format::Industrial25 => vec![3, 1, 3, 1, 1, 1],

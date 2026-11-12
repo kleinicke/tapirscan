@@ -2,7 +2,7 @@
 //! module; skipped when `zint` is absent. Also reports whether the Tapirscan
 //! reader still reads the linear component of a composite symbol.
 use std::process::Command;
-use tapirscan_write::{Format, Options, RenderOptions, SymbolKind, encode, render};
+use tapirscan_write::{Format, Options, RenderOptions, SymbolKind, Variant, encode, render};
 use tapirscan_write_roundtrip::{DIGITS, Rng, read_image};
 
 const ZINT: &str = "/opt/homebrew/bin/zint";
@@ -50,8 +50,8 @@ struct Case {
     linear: String,
     composite: String,
     mode: Option<u8>,
-    /// Our `Options::mode` (stacked `DataBar`) and `columns`.
-    omode: Option<u8>,
+    /// Our `Options::variant` (stacked `DataBar`) and `columns`.
+    omode: Option<Variant>,
     columns: Option<u8>,
 }
 
@@ -60,7 +60,7 @@ impl Case {
         Options {
             composite: Some(self.composite.clone()),
             composite_type: self.mode,
-            mode: self.omode,
+            variant: self.omode,
             columns: self.columns,
             gs1: self.format == Format::Code128,
             ..Options::default()
@@ -188,12 +188,12 @@ fn random_case(rng: &mut Rng, kind: usize, long: bool) -> Case {
         }
         7 => {
             let mut c = base("DBAR_STK_CC", Format::DataBar, digits(rng, 13));
-            c.omode = Some(1);
+            c.omode = Some(Variant::Stacked);
             c
         }
         8 => {
             let mut c = base("DBAR_OMNSTK_CC", Format::DataBar, digits(rng, 13));
-            c.omode = Some(2);
+            c.omode = Some(Variant::StackedOmni);
             c
         }
         9 => {

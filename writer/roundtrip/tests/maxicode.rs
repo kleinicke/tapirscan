@@ -1,4 +1,4 @@
-use tapirscan_write::{Error, Format, Options, encode};
+use tapirscan_write::{Error, Format, Options, StructuredAppend, encode};
 use tapirscan_write_roundtrip::{DIGITS, Rng, read};
 
 const UPPER: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ";
@@ -144,7 +144,11 @@ fn eci_append_and_init() {
     for (index, total) in [(1u8, 2u8), (2, 2), (3, 8), (8, 8), (5, 7)] {
         let data = payload(&mut rng, 3, 25);
         let options = Options {
-            structured_append: Some((index, total, 0)),
+            structured_append: Some(StructuredAppend {
+                index,
+                count: total,
+                id: 0,
+            }),
             eci: (index % 2 == 0).then_some(26),
             ..Options::default()
         };
@@ -302,7 +306,11 @@ fn matches_zint() {
             "Part two",
             Options {
                 mode: Some(4),
-                structured_append: Some((2, 3, 0)),
+                structured_append: Some(StructuredAppend {
+                    index: 2,
+                    count: 3,
+                    id: 0,
+                }),
                 ..Options::default()
             },
         ),

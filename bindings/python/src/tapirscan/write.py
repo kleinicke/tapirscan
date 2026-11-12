@@ -35,7 +35,8 @@ QuietZone = int | tuple[int, int, int, int]
 # The symbol keeps the base format: ITF14, Leitcode, Identcode over ITF; LOGMARS,
 # VIN over Code39; UPUS10, DPD, SSCC18, EAN14 over Code128; HIBC over Code39,
 # Code128, DataMatrix, QRCode, PDF417, MicroPDF417, Aztec; UPNQR over QRCode;
-# Mailmark2D over DataMatrix; Truncated over DataBar.
+# Mailmark2D over DataMatrix; Truncated, Stacked, StackedOmni over DataBar; Rune
+# over Aztec.
 Variant = Literal[
     "ITF14",
     "Leitcode",
@@ -50,23 +51,44 @@ Variant = Literal[
     "UPNQR",
     "Mailmark2D",
     "Truncated",
+    "Stacked",
+    "StackedOmni",
+    "Rune",
 ]
 
 
 class SymbolOptions(TypedDict, total=False):
-    """Encoder options; those that don't apply to a format are ignored."""
+    """Encoder options.
+
+    Each has one meaning across formats; an option the format (or variant) does
+    not use raises ``ValueError`` instead of being ignored.
+
+    ``ecc``: QR 0-3 (L, M, Q, H), Micro QR 0-2, rMQR 1 (M) or 3 (H), PDF417 0-8,
+    Aztec minimum check-word percentage, Han Xin 1-4. ``version``: QR 1-40,
+    Micro QR 1-4, Han Xin 1-84. ``layers``: Aztec 1-4 compact, 1-32 full.
+    ``rows``/``columns``: PDF417 3-90 x 1-30 and MicroPDF417 4-44 x 1-4 codewords,
+    Data Matrix and rMQR in modules; ``columns`` is also DotCode width in dots
+    and DataBar Expanded segments per row. ``mask``: QR 0-7, Micro QR 0-3,
+    Han Xin 0-3, DotCode 0-7. ``mode``: MaxiCode 2-6. ``check_digits``: Code 39,
+    ITF, Codabar, Industrial/IATA/Matrix 2 of 5 take 0 or 1, Code 11 0-2.
+    ``structured_append``: (index from 1, count, file id); the id is the QR
+    parity 0-255 or the Data Matrix/PDF417/Aztec file id, 0 for MaxiCode and
+    DotCode.
+    """
 
     ecc: int
     version: int
-    mask: int
+    layers: int
+    rows: int
     columns: int
+    mask: int
     eci: int
     gs1: bool
     shape: Literal["auto", "square", "rectangular"]
     dmre: bool
     compact: bool
     mode: int
-    check_digit: bool
+    check_digits: int
     add_on: str
     reader_init: bool
     structured_append: tuple[int, int, int]
@@ -412,8 +434,11 @@ def _symbol(format: str, data: Payload, o: SymbolOptions) -> list[str]:  # noqa:
     numbers = {
         "ecc": o.get("ecc"),
         "version": o.get("version"),
-        "mask": o.get("mask"),
+        "layers": o.get("layers"),
+        "rows": o.get("rows"),
         "columns": o.get("columns"),
+        "mask": o.get("mask"),
+        "check_digits": o.get("check_digits"),
         "eci": o.get("eci"),
         "mode": o.get("mode"),
         "composite_type": o.get("composite_type"),
@@ -423,7 +448,6 @@ def _symbol(format: str, data: Payload, o: SymbolOptions) -> list[str]:  # noqa:
     flags = {
         "gs1": o.get("gs1"),
         "dmre": o.get("dmre"),
-        "check_digit": o.get("check_digit"),
         "reader_init": o.get("reader_init"),
         "multibyte": o.get("multibyte"),
     }

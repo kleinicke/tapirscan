@@ -28,7 +28,7 @@ fn round_trip(format: Format, data: &[u8], options: &Options, i: usize) -> tapir
 
 fn with_check() -> Options {
     Options {
-        check_digit: true,
+        check_digits: Some(1),
         ..Options::default()
     }
 }

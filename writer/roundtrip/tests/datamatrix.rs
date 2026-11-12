@@ -1,6 +1,6 @@
 use std::process::Command;
 use tapirscan_write::{
-    Format, Options, QuietZone, Shape, Symbol, SymbolKind, datamatrix_sizes, encode, render,
+    Format, Options, QuietZone, Shape, StructuredAppend, Symbol, SymbolKind, encode, render,
 };
 use tapirscan_write_roundtrip::{DIGITS, Rng, read, read_image};
 
@@ -8,6 +8,49 @@ const UPPER: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ 0123456789";
 const LOWER: &[u8] = b"abcdefghijklmnopqrstuvwxyz 0123456789";
 const X12: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ 0123456789*>\r";
 const EDIFACT: &[u8] = b" !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^";
+
+/// Every Data Matrix size as (rows, columns): squares, rectangles, then DMRE.
+fn datamatrix_sizes() -> Vec<(u8, u8)> {
+    let mut sizes: Vec<(u8, u8)> = (10..=26u8).step_by(2).map(|n| (n, n)).collect();
+    sizes.extend(
+        [
+            32, 36, 40, 44, 48, 52, 64, 72, 80, 88, 96, 104, 120, 132, 144,
+        ]
+        .map(|n| (n, n)),
+    );
+    sizes.extend([(8, 18), (8, 32), (12, 26), (12, 36), (16, 36), (16, 48)]);
+    sizes.extend([
+        (8, 48),
+        (8, 64),
+        (8, 80),
+        (8, 96),
+        (8, 120),
+        (8, 144),
+        (12, 64),
+        (12, 88),
+        (16, 64),
+        (20, 36),
+        (20, 44),
+        (20, 64),
+        (22, 48),
+        (24, 48),
+        (24, 64),
+        (26, 40),
+        (26, 48),
+        (26, 64),
+    ]);
+    sizes
+}
+
+/// Options that force the size at `index` in [`datamatrix_sizes`].
+fn size_options(index: usize, (rows, columns): (u8, u8)) -> Options {
+    Options {
+        rows: Some(rows),
+        columns: Some(columns),
+        dmre: index >= 30,
+        ..Options::default()
+    }
+}
 
 fn dm(data: &[u8], options: &Options) -> Symbol {
     encode(Format::DataMatrix, data, options)
@@ -61,10 +104,7 @@ fn every_size_near_capacity() {
     assert_eq!(sizes.len(), 48);
     let mut rng = Rng::new(10);
     for (index, &(rows, cols)) in sizes.iter().enumerate() {
-        let options = Options {
-            version: Some(u16::try_from(index).unwrap()),
-            ..Options::default()
-        };
+        let options = size_options(index, (rows, cols));
         let pools = [
             rng.string(DIGITS, 3300),
             rng.string(UPPER, 3300),
@@ -116,8 +156,8 @@ fn auto_size_and_shapes() {
                 .iter()
                 .position(|&s| {
                     s == (
-                        u16::try_from(m.height).unwrap(),
-                        u16::try_from(m.width).unwrap(),
+                        u8::try_from(m.height).unwrap(),
+                        u8::try_from(m.width).unwrap(),
                     )
                 })
                 .unwrap();
@@ -277,7 +317,7 @@ fn reader_init_and_structured_append() {
         let symbol = dm(
             &data,
             &Options {
-                structured_append: Some((index, count, id)),
+                structured_append: Some(StructuredAppend { index, count, id }),
                 ..Options::default()
             },
         );
@@ -297,15 +337,24 @@ fn reader_init_and_structured_append() {
 fn options_are_validated() {
     let bad = |o: Options| encode(Format::DataMatrix, b"1234", &o).is_err();
     assert!(bad(Options {
-        version: Some(48),
+        rows: Some(200),
+        columns: Some(200),
         ..Options::default()
     }));
     assert!(bad(Options {
-        structured_append: Some((3, 2, 0)),
+        structured_append: Some(StructuredAppend {
+            index: 3,
+            count: 2,
+            id: 0,
+        }),
         ..Options::default()
     }));
     assert!(bad(Options {
-        structured_append: Some((1, 2, 0)),
+        structured_append: Some(StructuredAppend {
+            index: 1,
+            count: 2,
+            id: 0,
+        }),
         reader_init: true,
         ..Options::default()
     }));
@@ -314,7 +363,8 @@ fn options_are_validated() {
         ..Options::default()
     }));
     assert!(bad(Options {
-        version: Some(0),
+        rows: Some(10),
+        columns: Some(10),
         shape: Shape::Rectangular,
         ..Options::default()
     }));
@@ -325,7 +375,8 @@ fn options_are_validated() {
             Format::DataMatrix,
             &[b'1'; 4],
             &Options {
-                version: Some(0),
+                rows: Some(10),
+                columns: Some(10),
                 ..Options::default()
             }
         )
@@ -336,7 +387,8 @@ fn options_are_validated() {
             Format::DataMatrix,
             &[b'1'; 7],
             &Options {
-                version: Some(0),
+                rows: Some(10),
+                columns: Some(10),
                 ..Options::default()
             }
         )
@@ -427,10 +479,7 @@ fn zint_identical_for_unambiguous_payloads() {
     // Pure digit payloads of even length have a unique minimal encodation
     // (one codeword per digit pair). Fill every size, forced.
     for (index, &(rows, cols)) in sizes.iter().enumerate() {
-        let options = Options {
-            version: Some(u16::try_from(index).unwrap()),
-            ..Options::default()
-        };
+        let options = size_options(index, (rows, cols));
         let pool = rng.string(DIGITS, 3300);
         let mut data = fill(&pool, &options);
         data.truncate(data.len() & !1);
@@ -498,7 +547,11 @@ fn zint_options_match_or_both_decode() {
             "structured append test".into(),
             vec!["--structapp=2,5,002003"],
             Options {
-                structured_append: Some((2, 5, 256)),
+                structured_append: Some(StructuredAppend {
+                    index: 2,
+                    count: 5,
+                    id: 256,
+                }),
                 ..Options::default()
             },
         ),

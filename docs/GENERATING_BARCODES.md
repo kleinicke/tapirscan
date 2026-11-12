@@ -103,30 +103,38 @@ The writer also draws formats the scanner does not read yet: `DotCode`,
 
 ### Symbol options
 
-| Option                                   | Formats                                                                   |
-| ---------------------------------------- | ------------------------------------------------------------------------- |
-| `ecc`                                    | QR, Micro QR, rMQR, Aztec (%), PDF417, Han Xin                            |
-| `version`                                | QR, Micro QR, rMQR, Aztec layers, Han Xin, DotCode columns                |
-| `mask`                                   | QR, Micro QR, Han Xin, DotCode                                            |
-| `columns`                                | PDF417, MicroPDF417, DataBar Expanded Stacked                             |
-| `eci`                                    | QR, Data Matrix, Aztec, PDF417, MaxiCode, Han Xin                         |
-| `gs1`                                    | Code 128, QR, Data Matrix, Aztec, DataBar Expanded                        |
-| `shape`, `dmre`                          | Data Matrix                                                               |
-| `compact`                                | Aztec                                                                     |
-| `mode`                                   | MaxiCode; DataBar (1 stacked, 2 stacked omni); Code 11 check digits (0-2) |
-| `primary`                                | MaxiCode                                                                  |
-| `checkDigit` / `check_digit`             | Code 39, ITF, Industrial/IATA/Matrix 2 of 5, Codabar                      |
-| `addOn` / `add_on`                       | EAN-13, UPC-A, EAN-8, UPC-E                                               |
-| `readerInit` / `reader_init`             | Code 128, QR, Data Matrix, Aztec, PDF417                                  |
-| `structuredAppend` / `structured_append` | QR, Data Matrix, Aztec, PDF417, DotCode                                   |
-| `multibyte`                              | QR, Micro QR, rMQR (Kanji), Han Xin (GB 18030)                            |
-| `composite`                              | EAN/UPC, every DataBar, GS1-128 (2D component)                            |
-| `compositeType` / `composite_type`       | 1 = CC-A, 2 = CC-B, 3 = CC-C (GS1-128 only)                               |
-| `variant`                                | see [Application variants](#application-variants)                         |
-| `bearer`                                 | ITF bearer box width in modules (ITF-14: 5)                               |
+Each option has one meaning across formats. An option the format (or its
+variant) does not use raises an error instead of being ignored, and so do
+out-of-range values.
 
-Options that do not apply to a format are ignored; out-of-range values raise an
-error with the encoder's message. Render options: `moduleSize`, `quietZone`
+| Option                                   | Formats and values                                                                                |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `ecc`                                    | QR 0-3 (L-H), Micro QR 0-2, rMQR 1 (M) or 3 (H), PDF417 0-8, Aztec check-word %, Han Xin 1-4      |
+| `version`                                | QR 1-40, Micro QR 1-4, Han Xin 1-84                                                               |
+| `layers`, `compact`                      | Aztec: 1-4 layers compact, 1-32 full range                                                        |
+| `rows`, `columns`                        | PDF417 (3-90 × 1-30) and MicroPDF417 (4-44 × 1-4) codewords; Data Matrix and rMQR size in modules |
+| `columns`                                | also DotCode width in dots (5-200) and DataBar Expanded segments per row (stacks it)              |
+| `mask`                                   | QR 0-7, Micro QR 0-3, Han Xin 0-3, DotCode 0-7                                                    |
+| `eci`                                    | QR, rMQR, Data Matrix, PDF417, MicroPDF417, Aztec, MaxiCode, Han Xin, DotCode                     |
+| `gs1`                                    | Code 128, QR, rMQR, Data Matrix, Aztec, DotCode                                                   |
+| `shape`, `dmre`                          | Data Matrix                                                                                       |
+| `mode`, `primary`                        | MaxiCode (mode 2-6)                                                                               |
+| `checkDigits` / `check_digits`           | Code 39, ITF, Codabar, Industrial/IATA/Matrix 2 of 5: 0 or 1; Code 11: 0-2 (default 2)            |
+| `addOn` / `add_on`                       | EAN-13, UPC-A, EAN-8, UPC-E                                                                       |
+| `readerInit` / `reader_init`             | Code 128, Data Matrix, PDF417, Aztec, MaxiCode, DotCode                                           |
+| `structuredAppend` / `structured_append` | QR, Data Matrix, PDF417, MicroPDF417, Aztec, MaxiCode, DotCode                                    |
+| `multibyte`                              | QR, Micro QR, rMQR (Kanji), Han Xin (GB 18030)                                                    |
+| `composite`                              | EAN/UPC, every DataBar, GS1-128 (2D component)                                                    |
+| `compositeType` / `composite_type`       | 1 = CC-A, 2 = CC-B, 3 = CC-C (GS1-128 only)                                                       |
+| `variant`                                | see [Application variants](#application-variants)                                                 |
+| `bearer`                                 | ITF bearer box width in modules (ITF-14: 5)                                                       |
+
+Structured append takes the symbol's position (from 1), the number of symbols
+and a file id: the QR parity byte (0-255), the Data Matrix, PDF417 or Aztec
+file id, or 0 for MaxiCode and DotCode, which have none. In JS it is
+`{ index, count, id }`, in Python `(index, count, id)`.
+
+Render options: `moduleSize`, `quietZone`
 (one value or four), `barHeight` (linear codes, in modules), `rotate`
 (clockwise degrees), `foreground`, `background` (`RRGGBB` or `RRGGBBAA`).
 
@@ -151,21 +159,24 @@ Many "barcode types" in other generators are one symbology with rules on top:
 a fixed length, a check digit, a prefix or fixed symbol options. The writer
 models them as a `variant` of the base format instead of extra formats:
 
-| Variant      | Base formats                                                   | Adds                                                |
-| ------------ | -------------------------------------------------------------- | --------------------------------------------------- |
-| `ITF14`      | ITF                                                            | 13 digits + GS1 check digit, bearer box             |
-| `Leitcode`   | ITF                                                            | 13 digits + Deutsche Post check digit               |
-| `Identcode`  | ITF                                                            | 11 digits + Deutsche Post check digit               |
-| `LOGMARS`    | Code 39                                                        | up to 30 characters, `checkDigit` optional          |
-| `VIN`        | Code 39                                                        | 17 characters, North American check digit validated |
-| `UPUS10`     | Code 128                                                       | UPU S10 item ID, check digit added or validated     |
-| `HIBC`       | Code 39, Code 128, Data Matrix, QR, PDF417, MicroPDF417, Aztec | `+` prefix and mod-43 check character               |
-| `DPD`        | Code 128                                                       | DPD parcel label: 27 characters plus the `%` tag    |
-| `SSCC18`     | Code 128                                                       | GS1-128 `(00)` with check digit (alias `NVE18`)     |
-| `EAN14`      | Code 128                                                       | GS1-128 `(01)` with check digit                     |
-| `UPNQR`      | QR                                                             | version 15, level M, ECI 4, ISO 8859-2 byte mode    |
-| `Mailmark2D` | Data Matrix                                                    | Royal Mail 2D layout, 24×24, 32×32 or 16×48         |
-| `Truncated`  | DataBar                                                        | 13 modules high                                     |
+| Variant       | Base formats                                                   | Adds                                                |
+| ------------- | -------------------------------------------------------------- | --------------------------------------------------- |
+| `ITF14`       | ITF                                                            | 13 digits + GS1 check digit, bearer box             |
+| `Leitcode`    | ITF                                                            | 13 digits + Deutsche Post check digit               |
+| `Identcode`   | ITF                                                            | 11 digits + Deutsche Post check digit               |
+| `LOGMARS`     | Code 39                                                        | up to 30 characters, `checkDigits` optional         |
+| `VIN`         | Code 39                                                        | 17 characters, North American check digit validated |
+| `UPUS10`      | Code 128                                                       | UPU S10 item ID, check digit added or validated     |
+| `HIBC`        | Code 39, Code 128, Data Matrix, QR, PDF417, MicroPDF417, Aztec | `+` prefix and mod-43 check character               |
+| `DPD`         | Code 128                                                       | DPD parcel label: 27 characters plus the `%` tag    |
+| `SSCC18`      | Code 128                                                       | GS1-128 `(00)` with check digit (alias `NVE18`)     |
+| `EAN14`       | Code 128                                                       | GS1-128 `(01)` with check digit                     |
+| `UPNQR`       | QR                                                             | version 15, level M, ECI 4, ISO 8859-2 byte mode    |
+| `Mailmark2D`  | Data Matrix                                                    | Royal Mail 2D layout, 24×24, 32×32 or 16×48         |
+| `Truncated`   | DataBar                                                        | 13 modules high                                     |
+| `Stacked`     | DataBar                                                        | two rows, 13 modules high                           |
+| `StackedOmni` | DataBar                                                        | two 33-module rows for omnidirectional scanning     |
+| `Rune`        | Aztec                                                          | 11×11 core carrying a number 0-255                  |
 
 ```js
 writer.encode("ITF", "1234567890123", { variant: "ITF14" }); // text "12345678901231", bearer box
@@ -342,7 +353,7 @@ Differences to keep in mind:
   `eci` (26 for UTF-8) or pass bytes in the encoding you need.
 - Formats with a mandatory check digit (EAN/UPC, Code 32, PZN, MSI, DataBar)
   get it computed; optional ones (Code 39, ITF, 2 of 5, Codabar) need
-  `checkDigit`.
+  `checkDigits: 1`. Code 11 adds two unless `checkDigits` says otherwise.
 - `multibyte` reads the payload as Shift JIS (QR, Micro QR, rMQR) or GB 18030
   (Han Xin) and packs characters in Kanji or region modes, like Zint's
   `--fullmultibyte`; ECI 20 (QR, rMQR) and 29/31/32 (Han Xin) turn it on.

@@ -404,7 +404,12 @@ pub(crate) fn encode(data: &[u8], o: &Options) -> Result<Encoded> {
     }
 
     let mut message: Vec<u8> = Vec::new();
-    if let Some((index, total, _)) = o.structured_append {
+    if let Some(crate::StructuredAppend {
+        index,
+        count: total,
+        ..
+    }) = o.structured_append
+    {
         if !(2..=8).contains(&total) || index == 0 || index > total {
             return Err(Error::InvalidOption(
                 "MaxiCode structured append is index 1-8 of 2-8".into(),

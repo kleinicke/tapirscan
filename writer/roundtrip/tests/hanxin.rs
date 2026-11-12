@@ -59,7 +59,7 @@ fn round_trip_versions_and_levels() {
     let mut done = 0;
     // Every version once with a level that cycles, then random options.
     for i in 0..84 * 2 {
-        let version = u16::try_from(i % 84 + 1).unwrap();
+        let version = u8::try_from(i % 84 + 1).unwrap();
         let level = u8::try_from(i / 84 + i % 4 + 1).unwrap() % 4 + 1;
         let capacity = usize::from(version) * 12;
         let len = rng.range(1, capacity.clamp(8, 120));
@@ -117,7 +117,7 @@ fn round_trip_eci() {
 // identical to Zint's but not read: possible reader gap, covered by `matches_zint`.
 fn large_symbols() {
     let mut rng = Rng::new(77);
-    for (version, len) in [(40u16, 900), (45, 700)] {
+    for (version, len) in [(40u8, 900), (45, 700)] {
         let data = payload(&mut rng, 2, len);
         let options = Options {
             version: Some(version),
@@ -240,7 +240,7 @@ fn matches_zint() {
     ];
     for (i, data) in texts.iter().enumerate() {
         for (version, level, mask) in [
-            (0u16, 0u8, 4u8),
+            (0u8, 0u8, 4u8),
             (3, 1, 2),
             (7, 2, 0),
             (12, 4, 3),
@@ -279,7 +279,7 @@ fn matches_zint() {
     }
     // Large versions with dense data.
     let alphabet: Vec<u8> = (b'a'..=b'z').cycle().take(800).collect();
-    for (version, level) in [(50u16, 1u8), (50, 3), (84, 1)] {
+    for (version, level) in [(50u8, 1u8), (50, 3), (84, 1)] {
         cases.push((
             vec![format!("--vers={version}"), format!("--secure={level}")],
             alphabet.clone(),

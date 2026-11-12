@@ -5,12 +5,12 @@
 //! differ only in how the character string is made:
 //!
 //! * Code 39 takes `0-9 A-Z - . space $ / + %`; the optional mod-43 check
-//!   character (`Options::check_digit`) is appended and, like the reader, the
+//!   character (`Options::check_digits`) is appended and, like the reader, the
 //!   reported text contains it.
 //! * Extended Code 39 takes any ASCII character: those outside the plain set
 //!   become a shift character (`$ % / +`) and a letter. The check character is
 //!   not supported (the reader could not tell a check character `$ % / +`
-//!   from a dangling shift), `check_digit` is ignored.
+//!   from a dangling shift).
 //! * Code 32 takes the 8 digits of the pharmacy number or the 9 digits with the
 //!   check digit, and prints them as six base-32 characters. The text is the
 //!   9-digit number.
@@ -23,7 +23,7 @@
 use crate::symbol::{Linear, SymbolKind};
 use crate::{Encoded, Error, Format, Options, Result, ascii, digits};
 
-const ALPHABET: &[u8; 43] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-. $/+%";
+pub(crate) const ALPHABET: &[u8; 43] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-. $/+%";
 const CODE32_ALPHABET: &[u8; 32] = b"0123456789BCDFGHJKLMNPQRSTUVWXYZ";
 /// Wide-element bit masks (first element in the highest of nine bits) per
 /// `ALPHABET` index; entry 43 is the `*` start/stop character.
@@ -165,7 +165,7 @@ fn content(format: Format, data: &[u8], options: &Options) -> Result<(Vec<u8>, S
                     Error::InvalidData(format!("Code 39 cannot encode {:?}", char::from(c)))
                 })?;
             }
-            if options.check_digit {
+            if options.check_digits(0, 1, "Code 39")? == 1 {
                 chars.push(ALPHABET[sum % 43]);
             }
             let text = String::from_utf8_lossy(&chars).into_owned();
@@ -198,7 +198,7 @@ mod tests {
 
     fn chars(format: Format, data: &[u8], check_digit: bool) -> String {
         let o = Options {
-            check_digit,
+            check_digits: Some(u8::from(check_digit)),
             ..Options::default()
         };
         String::from_utf8(content(format, data, &o).unwrap().0).unwrap()

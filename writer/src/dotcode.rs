@@ -911,14 +911,10 @@ fn params(o: &Options) -> Result<Params> {
             "DotCode ECI is 0-811799 except 1, 2, 14 and 19".into(),
         ));
     }
-    let fixed_width = match o.version {
-        None | Some(0) => None,
+    let fixed_width = match o.columns {
+        None => None,
         Some(v @ 5..=200) => Some(usize::from(v)),
-        Some(_) => {
-            return Err(Error::InvalidOption(
-                "DotCode columns (version) are 5-200".into(),
-            ));
-        }
+        Some(_) => return Err(Error::InvalidOption("DotCode columns are 5-200".into())),
     };
     let user_mask = match o.mask {
         None => None,
@@ -927,15 +923,10 @@ fn params(o: &Options) -> Result<Params> {
     };
     let structapp = match o.structured_append {
         None => None,
-        Some((index, count, id)) => {
+        Some(crate::StructuredAppend { index, count, .. }) => {
             if !(2..=35).contains(&count) || index < 1 || index > count {
                 return Err(Error::InvalidOption(
                     "DotCode structured append is index 1-35 of 2-35".into(),
-                ));
-            }
-            if id != 0 {
-                return Err(Error::InvalidOption(
-                    "DotCode structured append has no ID".into(),
                 ));
             }
             Some((index, count))
@@ -959,11 +950,7 @@ pub(crate) fn encode(data: &[u8], o: &Options) -> Result<Encoded> {
         user_mask,
         structapp,
     } = params(o)?;
-    let payload = if o.gs1 {
-        gs1::parse(data)?
-    } else {
-        data.to_vec()
-    };
+    let payload = gs1::payload(data, o.gs1)?;
     let msg = encode_message(&payload, o.gs1, eci, o.reader_init, structapp);
     let mut codewords = msg.codewords;
     let mut data_length = codewords.len() + msg.structapp.len();

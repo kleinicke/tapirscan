@@ -23,9 +23,9 @@
 //! The encodation is a port of Zint 2.16 (`composite.c`, `general_field.c`),
 //! bit-exact, including its quirks.
 
-use crate::pdf417::{MICRO_ECC, MICRO_ROWS, micro_columns, tables};
+use crate::pdf417::{self, MICRO_ECC, MICRO_ROWS, micro_columns};
 use crate::symbol::Linear;
-use crate::{BitMatrix, Encoded, Error, Format, Options, Result, SymbolKind};
+use crate::{BitMatrix, Encoded, Error, Format, Options, Result, SymbolKind, Variant};
 use crate::{code128, databar, ean, gf, gs1};
 
 // ---------------------------------------------------------------------------
@@ -558,80 +558,6 @@ fn encode928(bits: &[bool]) -> Vec<u16> {
     out
 }
 
-fn push_bits(row: &mut Vec<bool>, value: u32, n: usize) {
-    row.extend((0..n).rev().map(|i| (value >> i) & 1 == 1));
-}
-
-/// One CC-A or CC-B row: left RAP (not for CC-A of width 3), codewords with
-/// the centre RAP in the middle, right RAP and the stop bar.
-fn pdf_row(
-    width: usize,
-    cluster: usize,
-    left: Option<usize>,
-    centre: usize,
-    right: usize,
-    cws: &[u16],
-) -> Vec<bool> {
-    let cw = |k: usize| tables::CODES[cluster][usize::from(cws[k])];
-    let mut row = Vec::with_capacity(120);
-    if let Some(l) = left {
-        push_bits(&mut row, u32::from(tables::SIDE[l - 1]), 10);
-    }
-    push_bits(&mut row, cw(0), 17);
-    if width >= 2 {
-        if width == 3 {
-            push_bits(&mut row, u32::from(tables::CENTRE[centre - 1]), 10);
-        }
-        push_bits(&mut row, cw(1), 17);
-        if width >= 3 {
-            if width == 4 {
-                push_bits(&mut row, u32::from(tables::CENTRE[centre - 1]), 10);
-            }
-            push_bits(&mut row, cw(2), 17);
-            if width == 4 {
-                push_bits(&mut row, cw(3), 17);
-            }
-        }
-    }
-    push_bits(&mut row, u32::from(tables::SIDE[right - 1]), 10);
-    row.push(true);
-    row
-}
-
-fn rap_next(r: usize) -> usize {
-    if r == 52 { 1 } else { r + 1 }
-}
-
-#[allow(clippy::too_many_arguments)] // the three RAP start values and the cluster of a table row
-fn pdf_rows(
-    width: usize,
-    rows: usize,
-    cws: &[u16],
-    left_for_width3: bool,
-    start: (usize, usize, usize),
-    start_cluster: usize,
-) -> Vec<Vec<bool>> {
-    let (mut l, mut c, mut r) = start;
-    let mut cluster = start_cluster;
-    let mut out = Vec::with_capacity(rows);
-    for i in 0..rows {
-        let left = (width != 3 || left_for_width3).then_some(l);
-        out.push(pdf_row(
-            width,
-            cluster,
-            left,
-            c,
-            r,
-            &cws[i * width..(i + 1) * width],
-        ));
-        l = rap_next(l);
-        c = rap_next(c);
-        r = rap_next(r);
-        cluster = (cluster + 1) % 3;
-    }
-    out
-}
-
 fn cc_a(bits: &[bool], width: usize) -> Vec<Vec<bool>> {
     const ROWS: [usize; 17] = [5, 6, 7, 8, 9, 10, 12, 4, 5, 6, 7, 8, 3, 4, 5, 6, 7];
     const K: [usize; 17] = [4, 4, 5, 5, 6, 6, 7, 4, 5, 6, 7, 7, 4, 5, 6, 7, 8];
@@ -665,41 +591,14 @@ fn cc_a(bits: &[bool], width: usize) -> Vec<Vec<bool>> {
     };
     let check = gf::pdf417_ecc(&cws, K[variant]);
     cws.extend(check);
-    pdf_rows(
+    pdf417::rap_rows(
+        &cws,
         width,
         ROWS[variant],
-        &cws,
-        false,
+        width != 3,
         (LEFT[variant], CENTRE[variant], RIGHT[variant]),
         START[variant] / 3,
     )
-}
-
-/// Codewords of a byte-compacted CC-B/CC-C body, starting after the markers.
-fn byte_process(out: &mut Vec<u16>, data: &[u8]) {
-    if data.len() == 1 {
-        out.push(901);
-        out.push(u16::from(data[0]));
-        return;
-    }
-    out.push(if data.len().is_multiple_of(6) {
-        924
-    } else {
-        901
-    });
-    for chunk in data.chunks(6) {
-        if chunk.len() == 6 {
-            let mut total = chunk.iter().fold(0_u64, |a, &b| (a << 8) | u64::from(b));
-            let mut five = [0_u16; 5];
-            for w in five.iter_mut().rev() {
-                *w = u16::try_from(total % 900).unwrap_or(0);
-                total /= 900;
-            }
-            out.extend(five);
-        } else {
-            out.extend(chunk.iter().map(|&b| u16::from(b)));
-        }
-    }
 }
 
 fn bits_to_bytes(bits: &[bool]) -> Vec<u8> {
@@ -711,7 +610,7 @@ fn bits_to_bytes(bits: &[bool]) -> Vec<u8> {
 fn cc_b(bits: &[bool], width: usize) -> Vec<Vec<bool>> {
     let bytes = bits_to_bytes(bits);
     let mut cws = vec![920_u16];
-    byte_process(&mut cws, &bytes);
+    pdf417::byte_codewords(&bytes, &mut cws);
     let n = cws.len();
     let variant = match width {
         2 => match n {
@@ -751,52 +650,20 @@ fn cc_b(bits: &[bool], width: usize) -> Vec<Vec<bool>> {
     } - 1;
     let rows = usize::from(MICRO_ROWS[variant]);
     let k = usize::from(MICRO_ECC[variant]);
-    let columns = micro_columns(variant);
-    cws.resize(columns * rows - k, 900);
+    cws.resize(micro_columns(variant) * rows - k, 900);
     let check = gf::pdf417_ecc(&cws, k);
     cws.extend(check);
-    let rap = |offset: usize| usize::from(tables::RAP_START[variant + offset]);
-    pdf_rows(
-        width,
-        rows,
-        &cws,
-        true,
-        (rap(0), rap(34), rap(68)),
-        rap(102) / 3,
-    )
+    pdf417::micro_rows(&cws, variant)
 }
 
 fn cc_c(bits: &[bool], width: usize, ecc: usize) -> Vec<Vec<bool>> {
     let bytes = bits_to_bytes(bits);
     let mut cws = vec![0_u16, 920];
-    byte_process(&mut cws, &bytes);
+    pdf417::byte_codewords(&bytes, &mut cws);
     cws[0] = u16::try_from(cws.len()).unwrap_or(0);
     let check = gf::pdf417_ecc(&cws, 1 << (ecc + 1));
     cws.extend(check);
-    let rows = cws.len() / width;
-    let c1 = (rows - 1) / 3;
-    let c2 = ecc * 3 + (rows - 1) % 3;
-    let c3 = width - 1;
-    (0..rows)
-        .map(|i| {
-            let k = (i / 3) * 30;
-            let (left, right, cluster) = match i % 3 {
-                0 => (k + c1, k + c3, 0),
-                1 => (k + c2, k + c1, 1),
-                _ => (k + c3, k + c2, 2),
-            };
-            let mut row = Vec::with_capacity(17 * (width + 3) + 1);
-            push_bits(&mut row, 0x1_FEA8, 17);
-            let code = |v: usize| tables::CODES[cluster][v];
-            push_bits(&mut row, code(left), 17);
-            for j in 0..width {
-                push_bits(&mut row, code(usize::from(cws[i * width + j])), 17);
-            }
-            push_bits(&mut row, code(right), 17);
-            push_bits(&mut row, 0x3_FA29, 18);
-            row
-        })
-        .collect()
+    pdf417::full_rows(&cws, width, ecc)
 }
 
 // ---------------------------------------------------------------------------
@@ -811,52 +678,33 @@ struct Lin {
     bars: Vec<(usize, usize)>,
 }
 
-/// Finder separator adjustment for `DataBar` Omnidirectional and stacked.
-fn finder_adjust(g: &mut Grid, sep: usize, m: usize, start: usize) {
-    let mut latch = true;
-    for i in start..start + 13 {
-        if g.is_set(m, i) {
-            g.unset(sep, i);
-            latch = true;
-        } else if latch {
-            g.set(sep, i);
-            latch = false;
-        } else {
-            g.unset(sep, i);
-            latch = true;
+/// Separator row 0 above the linear row 1: dark wherever row 1 is light
+/// within `columns`.
+fn separate_light(g: &mut Grid, columns: std::ops::Range<usize>) {
+    for i in columns {
+        if !g.is_set(1, i) {
+            g.set(0, i);
         }
     }
 }
 
-fn omn_separator(
-    g: &mut Grid,
-    width: usize,
-    sep: usize,
-    d: isize,
-    finder: usize,
-    finder2: usize,
-    bottom_value3: bool,
-) {
-    let m = sep.wrapping_add_signed(d);
-    for i in 4..width - 4 {
-        if !g.is_set(m, i) {
-            g.set(sep, i);
-        }
-    }
-    if bottom_value3 {
-        for i in finder..finder + 13 {
-            if i == finder + 10 {
-                g.set(sep, i);
+/// Separator above an Omnidirectional row: the runs of light modules in the
+/// 13 modules at each of `finders` alternate, starting dark.
+fn omni_separator(g: &mut Grid, width: usize, finders: &[usize]) {
+    separate_light(g, 4..width - 4);
+    for &start in finders {
+        let mut latch = true;
+        for i in start..start + 13 {
+            if g.is_set(1, i) {
+                g.unset(0, i);
+                latch = true;
+            } else if latch {
+                g.set(0, i);
+                latch = false;
             } else {
-                g.unset(sep, i);
+                g.unset(0, i);
+                latch = true;
             }
-        }
-    } else {
-        if finder != 0 {
-            finder_adjust(g, sep, m, finder);
-        }
-        if finder2 != 0 {
-            finder_adjust(g, sep, m, finder2);
         }
     }
 }
@@ -946,49 +794,29 @@ fn ean_linear(format: Format, data: &[u8]) -> Result<Lin> {
 }
 
 fn omni_linear(data: &[u8], mode: u8) -> Result<Lin> {
-    let (modules, rf, text) = databar::omni_linked(data)?;
+    let (modules, text) = databar::omni_linked(data)?;
     let mut g = Grid::default();
     let width = if mode == 0 { 96 } else { 50 };
     match mode {
         0 => {
             g.put_row(1, &modules);
-            omn_separator(&mut g, 96, 0, 1, 18, 63, false);
+            omni_separator(&mut g, 96, &[18, 63]);
         }
         1 => {
-            let mut top = modules[..48].to_vec();
-            top.extend([true, false]);
-            let mut bottom = vec![true, false];
-            bottom.extend(&modules[48..]);
+            let (top, bottom) = databar::stacked_rows(&modules);
             g.put_row(1, &top);
+            g.put_row(2, &databar::stacked_separator(&top, &bottom));
             g.put_row(3, &bottom);
-            let (t, b) = (row_of(&g, 1), row_of(&g, 3));
-            for i in 1..46 {
-                if t[i] == b[i] {
-                    if !t[i] {
-                        g.set(2, i);
-                    }
-                } else if !g.is_set(2, i - 1) {
-                    g.set(2, i);
-                }
-            }
-            g.unset(2, 1);
-            g.unset(2, 2);
-            g.unset(2, 3);
-            omn_separator(&mut g, 50, 0, 1, 18, 0, false);
+            omni_separator(&mut g, 50, &[18]);
         }
         _ => {
-            let mut top = modules[..48].to_vec();
-            top.extend([true, false]);
-            let mut bottom = vec![true, false];
-            bottom.extend(&modules[48..]);
+            let (top, bottom) = databar::stacked_rows(&modules);
             g.put_row(1, &top);
+            g.put_row(2, &databar::omni_separator(&top, false));
+            g.put_row(3, &databar::checker_row(50));
+            g.put_row(4, &databar::omni_separator(&bottom, true));
             g.put_row(5, &bottom);
-            for i in (5..46).step_by(2) {
-                g.set(3, i);
-            }
-            omn_separator(&mut g, 50, 2, -1, 18, 0, false);
-            omn_separator(&mut g, 50, 4, 1, 19, 0, rf == 3);
-            omn_separator(&mut g, 50, 0, 1, 18, 0, false);
+            omni_separator(&mut g, 50, &[18]);
         }
     }
     Ok(Lin {
@@ -1011,11 +839,7 @@ fn limited_linear(data: &[u8]) -> Result<Lin> {
     let width = row.len();
     let mut g = Grid::default();
     g.put_row(1, &row);
-    for i in 4..70 {
-        if !g.is_set(1, i) {
-            g.set(0, i);
-        }
-    }
+    separate_light(&mut g, 4..70);
     Ok(Lin {
         bars: vec![(1, 10)],
         grid: g,
@@ -1024,24 +848,8 @@ fn limited_linear(data: &[u8]) -> Result<Lin> {
     })
 }
 
-fn expanded_data(data: &[u8]) -> Result<(Vec<u8>, String)> {
-    let mut d = if data.first().is_some_and(|&c| c == b'(' || c == b'[') {
-        gs1::parse(data)?
-    } else {
-        data.to_vec()
-    };
-    while d.last() == Some(&gs1::FNC1) {
-        d.pop();
-    }
-    if d.is_empty() {
-        return Err(Error::InvalidData("DataBar Expanded needs data".into()));
-    }
-    let text = d.iter().map(|&c| char::from(c)).collect();
-    Ok((d, text))
-}
-
 fn expanded_linear(data: &[u8]) -> Result<Lin> {
-    let (d, text) = expanded_data(data)?;
+    let (d, text) = databar::expanded_data(data)?;
     let (flat, _) = databar::expanded_linked(&d, 0)?;
     let mut widths = vec![1];
     widths.extend(&flat);
@@ -1063,14 +871,8 @@ fn expanded_linear(data: &[u8]) -> Result<Lin> {
 // Literal port of the stacked layout loop in Zint's `dbar_expstk_cc`.
 #[allow(clippy::too_many_lines)]
 fn expanded_stacked_linear(data: &[u8], columns: u8) -> Result<Lin> {
-    let c = usize::from(columns);
-    if !(2..=20).contains(&c) || c % 2 != 0 {
-        return Err(Error::InvalidOption(
-            "DataBar Expanded Stacked columns are even, 2-20".into(),
-        ));
-    }
-    let cols_per_row = (c / 2).max(2);
-    let (d, text) = expanded_data(data)?;
+    let cols_per_row = (databar::stacked_columns(columns)? / 2).max(2);
+    let (d, text) = databar::expanded_data(data)?;
     let (flat, codeblocks) = databar::expanded_linked(&d, cols_per_row)?;
     let pattern_width = flat.len() + 4;
     let mut elements = vec![0_usize; pattern_width];
@@ -1134,11 +936,7 @@ fn expanded_stacked_linear(data: &[u8], columns: u8) -> Result<Lin> {
         width = width.max(writer);
         if current_row != 1 {
             let odd_last = current_row == stack_rows && data_chars % 2 == 0;
-            let mut j = 5;
-            while j < 49 * cols_per_row {
-                g.set(rows - 2, j);
-                j += 2;
-            }
+            g.put_row(rows - 2, &databar::checker_row(49 * cols_per_row + 4));
             exp_separator(
                 &mut g,
                 writer,
@@ -1180,11 +978,7 @@ fn gs1_128_linear(widths: &[u8], text: String) -> Lin {
     let width = row.len();
     let mut g = Grid::default();
     g.put_row(1, &row);
-    for i in 0..width {
-        if !g.is_set(1, i) {
-            g.set(0, i);
-        }
-    }
+    separate_light(&mut g, 0..width);
     Lin {
         bars: vec![(1, 50)],
         grid: g,
@@ -1230,11 +1024,6 @@ pub(crate) fn encode(format: Format, data: &[u8], options: &Options) -> Result<E
             "GS1 Composite does not take an add-on".into(),
         ));
     }
-    if is_128 && !options.gs1 {
-        return Err(Error::InvalidOption(
-            "GS1 Composite needs the gs1 option with Code 128".into(),
-        ));
-    }
     let wanted = match options.composite_type {
         None => 1,
         Some(m @ 1..=3) => m,
@@ -1271,7 +1060,12 @@ pub(crate) fn encode(format: Format, data: &[u8], options: &Options) -> Result<E
         Format::Ean8 | Format::DataBarLimited => 3,
         _ => 2,
     };
-    if format == Format::DataBar && options.mode.is_some_and(|m| m == 1 || m == 2) {
+    if format == Format::DataBar
+        && matches!(
+            options.variant,
+            Some(Variant::Stacked | Variant::StackedOmni)
+        )
+    {
         width = 2;
     }
     if format == Format::DataBarExpanded && options.columns.is_some() {
@@ -1314,15 +1108,10 @@ pub(crate) fn encode(format: Format, data: &[u8], options: &Options) -> Result<E
         Format::Ean13 | Format::Upca | Format::Ean8 | Format::Upce => ean_linear(format, data)?,
         Format::DataBar => omni_linear(
             data,
-            match options.mode {
-                None | Some(0) => 0,
-                Some(1) => 1,
-                Some(2) => 2,
-                Some(_) => {
-                    return Err(Error::InvalidOption(
-                        "DataBar mode is 1 (stacked) or 2 (stacked omnidirectional)".into(),
-                    ));
-                }
+            match options.variant {
+                Some(Variant::Stacked) => 1,
+                Some(Variant::StackedOmni) => 2,
+                _ => 0,
             },
         )?,
         Format::DataBarLimited => limited_linear(data)?,
@@ -1397,8 +1186,8 @@ fn shifts(
     match format {
         Format::Ean8 => (0, if mode == 1 { 3 } else { 13 }),
         Format::Ean13 | Format::Upca | Format::Upce => (0, 2),
-        Format::DataBar => match options.mode {
-            Some(1 | 2) => (1, 0),
+        Format::DataBar => match options.variant {
+            Some(Variant::Stacked | Variant::StackedOmni) => (1, 0),
             _ => (0, 4),
         },
         Format::DataBarLimited => {

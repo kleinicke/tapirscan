@@ -3,13 +3,11 @@
 //! Micro QR: `options.version` 1-4, `options.ecc` 0 = L, 1 = M, 2 = Q (M4 only).
 //! Without a version the smallest symbol that fits is used; without an ecc level
 //! the default is M (with M1, which only detects errors, as the smallest choice).
-//! An explicit version 1 accepts ecc `None`, 0 or 1. ECI, GS1 and structured
-//! append do not exist in Micro QR and are rejected.
+//! An explicit version 1 accepts ecc `None`, 0 or 1.
 //!
-//! rMQR: `options.version` 0-31 in ISO/IEC 23941 table order (R7x43 first, R17x139
-//! last), default the smallest area that fits. `options.ecc` 0 or 1 selects level
-//! M and 2 or 3 selects H (default M). `options.mask` is ignored (rMQR has one
-//! fixed mask). ECI and GS1 are supported; structured append is rejected.
+//! rMQR: `options.rows` (7-17) and `options.columns` (27-139) in modules pick
+//! the size; default the smallest area that fits. `options.ecc` 1 is level M
+//! (default) and 3 is level H, numbered as in QR.
 
 use super::{
     Grid, Modes, bch, codeword_bits, finish, gs1, interleave, push_eci, qr_pattern, to_u32,
@@ -33,11 +31,6 @@ const MICRO: [(usize, usize, usize, usize, usize); 8] = [
 const MICRO_MASKS: [u8; 4] = [1, 4, 6, 7];
 
 pub(super) fn micro(data: &[u8], o: &Options) -> Result<BitMatrix> {
-    if o.eci.is_some() || o.gs1 || o.structured_append.is_some() {
-        return Err(Error::InvalidOption(
-            "Micro QR has no ECI, GS1 or structured append".into(),
-        ));
-    }
     if o.mask.is_some_and(|m| m > 3) {
         return Err(Error::InvalidOption("Micro QR mask must be 0-3".into()));
     }
@@ -194,26 +187,25 @@ const FORMAT_RIGHT: [u32; 64] = [
 ];
 
 pub(super) fn rmqr(data: &[u8], o: &Options) -> Result<BitMatrix> {
-    if o.structured_append.is_some() {
-        return Err(Error::InvalidOption("rMQR has no structured append".into()));
-    }
     let high = match o.ecc {
-        None | Some(0 | 1) => false,
-        Some(2 | 3) => true,
-        Some(_) => return Err(Error::InvalidOption("rMQR ecc must be 0-3".into())),
+        None | Some(1) => false,
+        Some(3) => true,
+        Some(_) => return Err(Error::InvalidOption("rMQR ecc is 1 (M) or 3 (H)".into())),
     };
-    let mut sizes: Vec<usize> = match o.version {
-        None => (0..32).collect(),
-        Some(v @ 0..=31) => vec![usize::from(v)],
-        Some(_) => return Err(Error::InvalidOption("rMQR version must be 0-31".into())),
-    };
+    let mut sizes: Vec<usize> = (0..32)
+        .filter(|&s| {
+            o.rows.is_none_or(|r| usize::from(r) == HEIGHT[s])
+                && o.columns.is_none_or(|c| usize::from(c) == WIDTH[s])
+        })
+        .collect();
+    if sizes.is_empty() {
+        return Err(Error::InvalidOption(
+            "no rMQR size has these rows and columns (R7x43 to R17x139)".into(),
+        ));
+    }
     sizes.sort_by_key(|&s| (WIDTH[s] * HEIGHT[s], s));
     let payload = super::sjis_units(
-        &if o.gs1 {
-            gs1::parse(data)?
-        } else {
-            data.to_vec()
-        },
+        &gs1::payload(data, o.gs1)?,
         o.multibyte || o.eci == Some(20),
     );
     let mut prefix = Bits::new();
@@ -358,7 +350,8 @@ mod tests {
         let m = rmqr(b"1", &o).unwrap();
         assert_eq!((m.width, m.height), (27, 11));
         let v = Options {
-            version: Some(31),
+            rows: Some(17),
+            columns: Some(139),
             ..Options::default()
         };
         let m = rmqr(b"1", &v).unwrap();
