@@ -1,0 +1,404 @@
+//! Augmented scenes read back with the Tapirscan reader: several codes of
+//! different formats on one canvas, single effects at moderate strength, and
+//! ground-truth polygons against the reader's.
+
+use tapirscan_write::augment::{Background, Code, Effects, Sample, Scene};
+use tapirscan_write::{Format, Options, Symbol, encode};
+use tapirscan_write_roundtrip::{read_formats, reader_format};
+
+fn sym(format: Format, data: &[u8]) -> Symbol {
+    encode(format, data, &Options::default()).expect("encode")
+}
+
+/// How many truths were read with the right text, and the polygon centre error.
+fn check(sample: &Sample) -> (usize, f32) {
+    let formats = sample
+        .codes
+        .iter()
+        .map(|t| tapirscan::Formats::from(reader_format(t.format)))
+        .reduce(|a, b| a | b)
+        .expect("codes");
+    let found = read_formats(&sample.image, formats);
+    let mut ok = 0;
+    let mut worst = 0.0f32;
+    for t in &sample.codes {
+        let (cx, cy) = centre(&t.corners);
+        let hit = found.iter().find(|b| {
+            b.format == reader_format(t.format)
+                && (b.text == t.text || t.text.starts_with(&b.text) && !b.text.is_empty())
+        });
+        if let Some(b) = hit {
+            ok += 1;
+            #[allow(clippy::cast_possible_truncation)]
+            let pts: Vec<(f32, f32)> = b
+                .polygon
+                .iter()
+                .map(|p| (p[0] as f32, p[1] as f32))
+                .collect();
+            let (bx, by) = centre(&pts);
+            worst = worst.max((bx - cx).hypot(by - cy));
+        }
+    }
+    (ok, worst)
+}
+
+fn centre(p: &[(f32, f32)]) -> (f32, f32) {
+    #[allow(clippy::cast_precision_loss)]
+    let n = p.len() as f32;
+    (
+        p.iter().map(|c| c.0).sum::<f32>() / n,
+        p.iter().map(|c| c.1).sum::<f32>() / n,
+    )
+}
+
+#[test]
+fn mixed_formats_on_one_canvas() {
+    let mut read = 0;
+    let mut total = 0;
+    for seed in 0..12u64 {
+        let sample = Scene::new(1600, 1200)
+            .seed(seed)
+            .background(Background::Texture {
+                colour: [225, 215, 195],
+                amount: 0.4,
+            })
+            .add(
+                Code::new(sym(Format::Ean13, b"400638133393"))
+                    .module_px(3.0)
+                    .random(0.3),
+            )
+            .add(
+                Code::new(sym(Format::Code128, b"Tapir-42/x"))
+                    .module_px(3.0)
+                    .random(0.3),
+            )
+            .add(
+                Code::new(sym(Format::Rm4scc, b"SN34RD1A"))
+                    .module_px(3.0)
+                    .random(0.2),
+            )
+            .effects(Effects {
+                blur: 0.6,
+                noise: 3.0,
+                gradient: 0.3,
+                jpeg_quality: 85,
+                ..Effects::default()
+            })
+            .render()
+            .expect("render");
+        let (ok, err) = check(&sample);
+        read += ok;
+        total += sample.codes.len();
+        assert!(err < 6.0, "seed {seed}: polygon centre off by {err}");
+    }
+    eprintln!("mixed scene: {read}/{total} read");
+    assert!(read * 10 >= total * 9, "{read}/{total}");
+}
+
+#[test]
+fn each_effect_alone_stays_readable() {
+    let effects = [
+        (
+            "blur",
+            Effects {
+                blur: 1.0,
+                ..Effects::default()
+            },
+        ),
+        (
+            "defocus",
+            Effects {
+                defocus: 1.5,
+                ..Effects::default()
+            },
+        ),
+        (
+            "motion",
+            Effects {
+                motion_blur: 3.0,
+                motion_angle: 30.0,
+                ..Effects::default()
+            },
+        ),
+        (
+            "noise",
+            Effects {
+                noise: 12.0,
+                ..Effects::default()
+            },
+        ),
+        (
+            "shot",
+            Effects {
+                shot_noise: 1.0,
+                ..Effects::default()
+            },
+        ),
+        (
+            "salt",
+            Effects {
+                salt_pepper: 0.01,
+                ..Effects::default()
+            },
+        ),
+        (
+            "light",
+            Effects {
+                gradient: 0.6,
+                vignette: 0.5,
+                shadow: 0.5,
+                ..Effects::default()
+            },
+        ),
+        (
+            "glare",
+            Effects {
+                glare: 0.5,
+                ..Effects::default()
+            },
+        ),
+        (
+            "gamma",
+            Effects {
+                gamma: 1.8,
+                ..Effects::default()
+            },
+        ),
+        (
+            "down",
+            Effects {
+                downsample: 1.6,
+                ..Effects::default()
+            },
+        ),
+        (
+            "jpeg",
+            Effects {
+                jpeg_quality: 40,
+                ..Effects::default()
+            },
+        ),
+    ];
+    for (name, e) in effects {
+        for (format, data) in [
+            (Format::Ean13, &b"590123412345"[..]),
+            (Format::Code128, b"EFFECT-07"),
+        ] {
+            let sample = Scene::new(720, 360)
+                .seed(5)
+                .add(Code::new(sym(format, data)).module_px(3.5).rotate(8.0))
+                .effects(e)
+                .render()
+                .expect("render");
+            assert_eq!(check(&sample).0, 1, "{name} {format:?}");
+        }
+    }
+}
+
+/// One distortion applied to a code.
+type Distort = fn(Code) -> Code;
+
+#[test]
+fn geometry_and_print() {
+    let cases: Vec<(&str, Distort)> = vec![
+        ("tilt", |c| c.tilt(30.0, 20.0)),
+        ("curve", |c| c.curve(40.0)),
+        ("warp", |c| c.warp(1.0)),
+        ("gain", |c| c.print_growth(0.3)),
+        ("loss", |c| c.print_growth(-0.3)),
+        ("mirror", Code::mirror),
+        ("colours", |c| {
+            c.colours([20, 40, 140], [250, 230, 120]).contrast(0.6)
+        }),
+        ("transparent", Code::transparent),
+        ("halftone", |c| c.halftone(2.2)),
+        ("short quiet zone", |c| c.quiet_zone(4)),
+    ];
+    let mut failures = Vec::new();
+    for (name, f) in &cases {
+        for (format, data) in [
+            (Format::Ean13, &b"400638133393"[..]),
+            (Format::Code128, b"GEOM-123"),
+        ] {
+            let sample = Scene::new(600, 400)
+                .seed(11)
+                .colour()
+                .background(Background::Texture {
+                    colour: [200, 200, 200],
+                    amount: 0.3,
+                })
+                .add(f(Code::new(sym(format, data)).module_px(3.0).rotate(-12.0)))
+                .render()
+                .expect("render");
+            if check(&sample).0 != 1 {
+                failures.push(format!("{name} {format:?}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:?}");
+}
+
+#[test]
+fn random_scenes_mostly_read() {
+    let mut read = 0;
+    let n = 30u64;
+    for seed in 0..n {
+        let sample = Scene::new(800, 800)
+            .seed(seed)
+            .background(if seed % 2 == 0 {
+                Background::Clutter
+            } else {
+                Background::default()
+            })
+            .add(
+                Code::new(sym(Format::Ean13, b"978020137962"))
+                    .module_px(3.5)
+                    .random(0.5),
+            )
+            .effects(Effects::random(seed, 0.5))
+            .render()
+            .expect("render");
+        read += check(&sample).0;
+    }
+    eprintln!("random scenes at strength 0.5: {read}/{n}");
+    assert!(read * 10 >= usize::try_from(n).unwrap() * 7, "{read}/{n}");
+}
+
+/// Read rate of random scenes by readability margin, per format. Prints a
+/// table; run with `--ignored --nocapture`.
+#[test]
+#[ignore = "calibration table, slow"]
+fn readability_calibration() {
+    let codes = [
+        (Format::QrCode, &b"https://example.com/tapir?id=12345"[..]),
+        (Format::DataMatrix, b"TAPIR-0042-XYZ-2026"),
+        (Format::Aztec, b"Tapirs eat fruit 123"),
+        (Format::Pdf417, b"PDF417 tapir 0123456789"),
+        (Format::Ean13, b"400638133393"),
+        (Format::Code128, b"Tapir-42/x"),
+        (Format::MaxiCode, b"MAXICODE TAPIR"),
+    ];
+    let edges = [-1.0f32, 0.0, 0.1, 0.2, 0.3, 0.5, 0.7, 2.0];
+    let per = 160u64;
+    for (format, data) in codes {
+        let symbol = sym(format, data);
+        // [bucket] -> (read, total); also by errors share.
+        let mut by_margin = vec![(0u32, 0u32); edges.len() - 1];
+        let mut by_errors = [(0u32, 0u32); 5];
+        for seed in 0..per {
+            let mut rng = tapirscan_write_roundtrip::Rng::new(seed * 7919 + 13);
+            #[allow(clippy::cast_precision_loss)]
+            let uniform = |rng: &mut tapirscan_write_roundtrip::Rng, lo: f32, hi: f32| {
+                lo + (hi - lo) * (rng.next_u64() % 10_000) as f32 / 10_000.0
+            };
+            let module = uniform(&mut rng, 0.8, 3.5);
+            let sample = Scene::new(520, 520)
+                .seed(seed)
+                .add(
+                    Code::new(symbol.clone())
+                        .at(260.0, 260.0)
+                        .module_px(module)
+                        .rotate(uniform(&mut rng, -45.0, 45.0))
+                        .tilt(
+                            uniform(&mut rng, -25.0, 25.0),
+                            uniform(&mut rng, -25.0, 25.0),
+                        ),
+                )
+                .effects(Effects {
+                    blur: uniform(&mut rng, 0.0, 1.6),
+                    noise: uniform(&mut rng, 0.0, 14.0),
+                    jpeg_quality: if rng.next_u64().is_multiple_of(2) {
+                        0
+                    } else {
+                        60
+                    },
+                    ..Effects::default()
+                })
+                .render();
+            let Ok(sample) = sample else { continue };
+            let truth = &sample.codes[0];
+            let ok = u32::from(check(&sample).0 == 1);
+            let bucket = edges
+                .windows(2)
+                .position(|w| truth.margin < w[1])
+                .unwrap_or(edges.len() - 2);
+            by_margin[bucket].0 += ok;
+            by_margin[bucket].1 += 1;
+            let share = match truth.errors {
+                x if x <= 0.0 => 0,
+                x if x < 0.01 => 1,
+                x if x < 0.05 => 2,
+                x if x < 0.15 => 3,
+                _ => 4,
+            };
+            by_errors[share].0 += ok;
+            by_errors[share].1 += 1;
+        }
+        let row: Vec<String> = by_margin
+            .iter()
+            .zip(edges.windows(2))
+            .map(|((ok, n), w)| format!("<{:.1}:{ok}/{n}", w[1]))
+            .collect();
+        let erow: Vec<String> = by_errors
+            .iter()
+            .zip(["0", "<1%", "<5%", "<15%", ">=15%"])
+            .map(|((ok, n), l)| format!("{l}:{ok}/{n}"))
+            .collect();
+        println!("{:<11} margin {}", format.name(), row.join(" "));
+        println!("{:<11} errors {}", "", erow.join(" "));
+    }
+}
+
+#[test]
+fn shine_on_a_bottle() {
+    let mut read = 0;
+    let mut margins = Vec::new();
+    for (i, shine) in [0.0f32, 0.3, 0.6].into_iter().enumerate() {
+        for seed in 0..8u64 {
+            let sample = Scene::new(600, 500)
+                .seed(seed)
+                .colour()
+                .add(
+                    Code::new(sym(Format::QrCode, b"bottle"))
+                        .at(300.0, 250.0)
+                        .module_px(5.0)
+                        .curve(55.0)
+                        .shine(shine),
+                )
+                .render()
+                .expect("render");
+            if i > 0 {
+                read += check(&sample).0;
+            }
+            margins.push(sample.codes[0].margin);
+        }
+    }
+    // A specular stripe washes out modules: the weakest margin drops.
+    let mean = |s: &[f32]| s.iter().sum::<f32>() / 8.0;
+    let (matte, strong) = (mean(&margins[..8]), mean(&margins[16..]));
+    assert!(strong < matte - 0.2, "matte {matte}, shine 0.6 {strong}");
+    assert!(read >= 14, "read {read} of 16 shiny bottles");
+}
+
+#[test]
+fn decoys_read_as_nothing() {
+    let mut patches = 0;
+    let mut false_reads = Vec::new();
+    for seed in 0..40u64 {
+        let sample = Scene::new(800, 600)
+            .seed(seed)
+            .background(Background::Clutter)
+            .decoys(6)
+            .add(Code::new(sym(Format::Ean13, b"400638133393")).module_px(2.5))
+            .render()
+            .expect("render");
+        patches += sample.decoys.len();
+        for b in read_formats(&sample.image, tapirscan::Formats::ALL) {
+            if b.text != "4006381333931" {
+                false_reads.push((seed, b.format, b.text));
+            }
+        }
+    }
+    assert!(patches >= 200, "only {patches} decoys placed");
+    assert!(false_reads.is_empty(), "{false_reads:?}");
+}

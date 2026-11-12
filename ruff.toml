@@ -18,6 +18,7 @@ ignore = [
 "scripts/test_*.py" = ["PT009", "PT027"]
 # Entry points choose source vs installed package before importing it.
 "scripts/test_python_images.py" = ["E402"]
+"scripts/test_python_write.py" = ["E402"]
 # CLI build/test tools intentionally print progress and launch trusted local tools.
 "scripts/*.py" = ["T201", "S603", "S607", "INP001"]
 # Static consumer examples are checked directly, not imported as a package.

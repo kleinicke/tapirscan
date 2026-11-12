@@ -1,0 +1,21 @@
+[package]
+name = "tapirscan-write-roundtrip"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Round trips: encode with tapirscan-write, decode with the Tapirscan reader"
+
+# Needs the prepared reader package: run `python3 scripts/prepare_rust.py` first.
+[dependencies]
+tapirscan-write = { path = "..", features = ["augment"] }
+tapirscan = { path = "../../build/crates/tapirscan", default-features = false, features = ["mode-medium", "mode-high"] }
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+
+[profile.test]
+opt-level = 2
+debug = false
+
+[profile.dev.package."*"]
+opt-level = 3

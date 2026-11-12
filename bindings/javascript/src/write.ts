@@ -1,0 +1,574 @@
+// tapirscan/write: barcode generation and synthetic test images.
+//
+// A separate, import-free WASM module (wasm/write.wasm); loading it never loads
+// the reader. Requests cross the boundary as `key=value` lines (see
+// writer/abi/src/lib.rs) and results come back as JSON plus a byte buffer.
+
+/** Format names, as in `config/formats.json` (e.g. `"QRCode"`, `"EAN13"`). */
+export type WriteFormat = string;
+
+/**
+ * Application variant of a base format (case-insensitive; `"NVE18"` is an
+ * alias of `"SSCC18"`). The symbol keeps the base format: ITF14, Leitcode and
+ * Identcode over ITF; LOGMARS and VIN over Code39; UPUS10, DPD, SSCC18 and
+ * EAN14 over Code128; HIBC over Code39, Code128, DataMatrix, QRCode, PDF417,
+ * MicroPDF417 and Aztec; UPNQR over QRCode; Mailmark2D over DataMatrix;
+ * Truncated over DataBar.
+ */
+export type WriteVariant =
+  | "ITF14"
+  | "Leitcode"
+  | "Identcode"
+  | "LOGMARS"
+  | "VIN"
+  | "UPUS10"
+  | "HIBC"
+  | "DPD"
+  | "SSCC18"
+  | "EAN14"
+  | "UPNQR"
+  | "Mailmark2D"
+  | "Truncated";
+
+/** Payload: text (encoded as UTF-8) or raw bytes. */
+export type Payload = string | Uint8Array;
+
+/** Encoder options. Options that don't apply to a format are ignored. */
+export interface SymbolOptions {
+  /** Error correction level or percentage, per format. */
+  ecc?: number;
+  /** Version or size index. */
+  version?: number;
+  /** QR family mask pattern. */
+  mask?: number;
+  /** Data columns (PDF417, DataBar Expanded Stacked segments per row). */
+  columns?: number;
+  /** Extended Channel Interpretation assignment number. */
+  eci?: number;
+  /** Payload is GS1 element strings in bracketed form, e.g. `(01)09501101530003`. */
+  gs1?: boolean;
+  /** Data Matrix shape. */
+  shape?: "auto" | "square" | "rectangular";
+  /** Allow Data Matrix rectangular extensions (DMRE). */
+  dmre?: boolean;
+  /** Aztec: force compact (`true`) or full-range (`false`). */
+  compact?: boolean;
+  /** Format-specific mode (MaxiCode mode 2-6, DataBar stacked 1/2, Code 11 check digits 0-2). */
+  mode?: number;
+  /** Add the optional check digit (Code 39, ITF, ...). */
+  checkDigit?: boolean;
+  /** EAN/UPC 2- or 5-digit add-on. */
+  addOn?: string;
+  /** Reader initialisation (programming) symbol. */
+  readerInit?: boolean;
+  /** Structured append position (1-based), total symbols and file id. */
+  structuredAppend?: { index: number; count: number; id?: number };
+  /** MaxiCode primary message (postcode, country, service). */
+  primary?: string;
+  /** QR, Micro QR, rMQR: Shift JIS pairs in Kanji mode; Han Xin: GB 18030 in its region modes. */
+  multibyte?: boolean;
+  /** GS1 Composite: 2D component element string (EAN/UPC, DataBar, GS1-128). */
+  composite?: string;
+  /** Composite component: 1 = CC-A, 2 = CC-B, 3 = CC-C (GS1-128 only). */
+  compositeType?: number;
+  /** Application variant of the format, e.g. `"ITF14"` over ITF or `"HIBC"` over QRCode. */
+  variant?: WriteVariant;
+  /** ITF bearer box width in modules (0 = none; ITF14 defaults to 5). */
+  bearer?: number;
+}
+
+/** Colours are hex `RRGGBB` or `RRGGBBAA`, with or without `#`. */
+export interface RenderOptions {
+  /** Pixels per module; fractional sizes are anti-aliased. Default 4. */
+  moduleSize?: number;
+  /** Quiet zone in modules: one value or `[left, right, top, bottom]`. Default: the format's. */
+  quietZone?: number | [number, number, number, number];
+  /** Bar height in modules for linear codes. */
+  barHeight?: number;
+  /** Clockwise rotation in degrees; the canvas grows to fit and the corners use `background`. */
+  rotate?: number;
+  foreground?: string;
+  background?: string;
+}
+
+/** Module grid of an encoded symbol, without the quiet zone. */
+export interface EncodedSymbol {
+  format: WriteFormat;
+  /** Human-readable text (retail codes include the check digit). */
+  text: string;
+  kind: "matrix" | "linear" | "four_state" | "hexagonal" | "dots";
+  /** Variant the symbol was encoded with, if any. */
+  variant?: WriteVariant;
+  /** Grid columns and rows. */
+  width: number;
+  height: number;
+  /** Symbol size in modules (MaxiCode hexagons make it fractional). */
+  modulesWide: number;
+  modulesHigh: number;
+  quietZone: [number, number, number, number];
+  /** `width * height` bytes, row by row; 1 is dark. */
+  modules: Uint8Array;
+}
+
+/** Gray (1 channel) or RGBA (4 channels) pixels, row by row. */
+export interface WriterImage {
+  width: number;
+  height: number;
+  channels: 1 | 4;
+  data: Uint8Array;
+}
+
+/** Scene background. */
+export type SceneBackground =
+  | { type: "solid"; color: string }
+  | { type: "gradient"; from: string; to: string }
+  | { type: "texture"; color: string; amount?: number }
+  | { type: "clutter" }
+  /** A photo to draw on: gray/RGBA `WriterImage` or canvas `ImageData`, scaled to cover. */
+  | { type: "image"; image: WriterImage | ImageData };
+
+/** Whole-image camera and print effects; 0 or absent means off. */
+export interface SceneEffects {
+  gradient?: number;
+  vignette?: number;
+  shadow?: number;
+  glare?: number;
+  defocus?: number;
+  blur?: number;
+  motionBlur?: number;
+  motionAngle?: number;
+  downsample?: number;
+  noise?: number;
+  shotNoise?: number;
+  saltPepper?: number;
+  gamma?: number;
+  /** 1-100; JPEG-like block quantisation. */
+  jpegQuality?: number;
+}
+
+/** One code placed in a scene. */
+export interface SceneCode extends SymbolOptions {
+  format: WriteFormat;
+  data: Payload;
+  /** Centre in pixels; omitted codes are placed where they fit. */
+  at?: [number, number];
+  /** Pixels per module before perspective. */
+  modulePx?: number;
+  /** Degrees. */
+  rotate?: number;
+  /** Perspective yaw and pitch in degrees. */
+  tilt?: [number, number];
+  distance?: number;
+  curve?: number;
+  warp?: number;
+  mirror?: boolean;
+  invert?: boolean;
+  /** Ink colour. */
+  foreground?: string;
+  /** Label colour, or `"none"` for ink straight on the background. */
+  background?: string;
+  contrast?: number;
+  printGrowth?: number;
+  quietZone?: number | [number, number, number, number];
+  barHeight?: number;
+  damage?: number;
+  /** Number of occluding shapes. */
+  occlude?: number;
+  halftone?: number;
+  /** 0-1: glossy surface with a specular stripe (along the bottle when curved). */
+  shine?: number;
+  /** 0-1: draw unset per-code distortions at random with this strength. */
+  random?: number;
+}
+
+export interface SceneOptions {
+  width: number;
+  height: number;
+  /** Same seed and options, same image. */
+  seed?: number;
+  /** RGBA output instead of gray. */
+  color?: boolean;
+  background?: SceneBackground;
+  /** 0-1: draw unset whole-image effects at random with this strength. */
+  randomEffects?: number;
+  effects?: SceneEffects;
+  codes: SceneCode[];
+  /** Number of barcode-like patches that are not codes (bars, stripes, cells, rings). */
+  decoys?: number;
+}
+
+/** Ground truth of one code in a scene. */
+export interface SceneTruth {
+  format: WriteFormat;
+  text: string;
+  /** Symbol corners (top-left, top-right, bottom-right, bottom-left) in pixels. */
+  corners: [number, number][];
+  /** Smallest effective module size in pixels after perspective. */
+  modulePx: number;
+  /** Smallest bar or space in pixels (linear codes). */
+  elementPx: number;
+  mirrored: boolean;
+  inverted: boolean;
+  /**
+   * Readability margin of the weakest intact module, sampled on the final
+   * image at the module centre: 1 is as clean as its neighbours, 0 sits on the
+   * light/dark threshold, negative is on the wrong side. Linear codes: best of
+   * five scan lines. -1 when nothing is visible.
+   */
+  margin: number;
+  /** 5th percentile of the module margins. */
+  marginP5: number;
+  /** Share (0-1) of module centres on the wrong side, damage and occlusion included. */
+  errors: number;
+  /** Mean light minus mean dark module level, in 8-bit levels. */
+  contrast: number;
+}
+
+export interface Scene {
+  image: WriterImage;
+  codes: SceneTruth[];
+  /** Corners of each decoy patch: places where a reader should find nothing. */
+  decoys: [number, number][][];
+}
+
+export interface Writer {
+  /** Encode to a module grid. */
+  encode(format: WriteFormat, data: Payload, options?: SymbolOptions): EncodedSymbol;
+  /** Encode and draw (gray unless `channels: 4`). */
+  image(
+    format: WriteFormat,
+    data: Payload,
+    options?: SymbolOptions & RenderOptions & { channels?: 1 | 4 },
+  ): WriterImage;
+  /** Encode to an SVG document. `moduleSize` is the user-unit size of a module. */
+  svg(format: WriteFormat, data: Payload, options?: SymbolOptions & RenderOptions): string;
+  /** Draw codes onto a canvas with distortions; deterministic per seed. */
+  scene(options: SceneOptions): Scene;
+  /** Lossless PNG file of an image from `image()` or `scene()`. */
+  png(image: WriterImage): Uint8Array;
+}
+
+export interface WriterOptions {
+  /** Directory (or URL prefix) holding write.wasm; defaults to the package's wasm/. */
+  wasmBaseUrl?: string | URL;
+  /** The module's bytes, if you load them yourself. */
+  wasmBinary?: ArrayBuffer | Uint8Array;
+}
+
+interface Exports {
+  memory: WebAssembly.Memory;
+  tw_abi_version(): number;
+  tw_alloc(len: number): number;
+  tw_free(ptr: number, len: number): void;
+  tw_run(req: number, reqLen: number, px: number, pxLen: number): number;
+  tw_meta_ptr(): number;
+  tw_meta_len(): number;
+  tw_data_ptr(): number;
+  tw_data_len(): number;
+}
+
+const ABI_VERSION = 1;
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+let defaultWriter: Promise<Writer> | undefined;
+
+/**
+ * Load the writer. Calls without options share one instance.
+ *
+ * @example
+ * const writer = await createWriter();
+ * const svg = writer.svg("QRCode", "https://example.com", { ecc: 1 });
+ */
+export function createWriter(options: WriterOptions = {}): Promise<Writer> {
+  if (options.wasmBaseUrl === undefined && options.wasmBinary === undefined) {
+    defaultWriter ??= instantiate(options).catch((error: unknown) => {
+      defaultWriter = undefined;
+      throw error;
+    });
+    return defaultWriter;
+  }
+  return instantiate(options);
+}
+
+async function instantiate(options: WriterOptions): Promise<Writer> {
+  const bytes = options.wasmBinary ?? (await readWasm(wasmUrl(options.wasmBaseUrl)));
+  const source = bytes instanceof Uint8Array ? new Uint8Array(bytes) : bytes;
+  const { instance } = await WebAssembly.instantiate(source, {});
+  const exports = instance.exports as unknown as Exports;
+  if (exports.tw_abi_version() !== ABI_VERSION)
+    throw new Error(
+      `write.wasm ABI ${String(exports.tw_abi_version())}, expected ${String(ABI_VERSION)}`,
+    );
+  return new WasmWriter(exports);
+}
+
+function wasmUrl(base: string | URL | undefined): URL {
+  if (base !== undefined) {
+    const url = new URL(base, typeof location === "undefined" ? undefined : location.href);
+    if (!url.pathname.endsWith("/")) url.pathname += "/";
+    return new URL("write.wasm", url);
+  }
+  // Literal URL so bundlers emit the asset.
+  return new URL("../wasm/write.wasm", import.meta.url);
+}
+
+async function readWasm(url: URL): Promise<ArrayBuffer> {
+  if (url.protocol === "file:") {
+    const nodeFs = "node:fs/promises";
+    const fs = (await import(/* @vite-ignore */ nodeFs)) as {
+      readFile: (url: URL) => Promise<Uint8Array>;
+    };
+    return new Uint8Array(await fs.readFile(url)).buffer;
+  }
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`write.wasm load failed: ${String(response.status)}`);
+  return response.arrayBuffer();
+}
+
+class WasmWriter implements Writer {
+  constructor(private readonly wasm: Exports) {}
+
+  encode(format: WriteFormat, data: Payload, options: SymbolOptions = {}): EncodedSymbol {
+    const lines = ["op=encode", ...symbolLines(format, data, options)];
+    const { meta, bytes } = this.run(lines);
+    return {
+      format: meta.format as string,
+      text: meta.text as string,
+      kind: meta.kind as EncodedSymbol["kind"],
+      ...(meta.variant === undefined ? {} : { variant: meta.variant as WriteVariant }),
+      width: meta.width as number,
+      height: meta.height as number,
+      modulesWide: meta.modules_wide as number,
+      modulesHigh: meta.modules_high as number,
+      quietZone: meta.quiet_zone as EncodedSymbol["quietZone"],
+      modules: bytes,
+    };
+  }
+
+  image(
+    format: WriteFormat,
+    data: Payload,
+    options: SymbolOptions & RenderOptions & { channels?: 1 | 4 } = {},
+  ): WriterImage {
+    const op = options.channels === 4 ? "rgba" : "gray";
+    const lines = [`op=${op}`, ...symbolLines(format, data, options), ...renderLines(options)];
+    const { meta, bytes } = this.run(lines);
+    return image(meta, bytes);
+  }
+
+  svg(format: WriteFormat, data: Payload, options: SymbolOptions & RenderOptions = {}): string {
+    const lines = ["op=svg", ...symbolLines(format, data, options), ...renderLines(options)];
+    return decoder.decode(this.run(lines).bytes);
+  }
+
+  scene(options: SceneOptions): Scene {
+    const lines = ["op=scene", `width=${num(options.width)}`, `height=${num(options.height)}`];
+    if (options.seed !== undefined) lines.push(`seed=${num(options.seed)}`);
+    if (options.color) lines.push("colour=1");
+    if (options.decoys !== undefined) lines.push(`decoys=${num(options.decoys)}`);
+    if (options.randomEffects !== undefined)
+      lines.push(`random_effects=${num(options.randomEffects)}`);
+    let pixels: Uint8Array | undefined;
+    const bg = options.background;
+    if (bg?.type === "solid") lines.push(`background=solid:${color(bg.color)}`);
+    else if (bg?.type === "gradient")
+      lines.push(`background=gradient:${color(bg.from)},${color(bg.to)}`);
+    else if (bg?.type === "texture")
+      lines.push(`background=texture:${color(bg.color)},${num(bg.amount ?? 0.3)}`);
+    else if (bg?.type === "clutter") lines.push("background=clutter");
+    else if (bg?.type === "image") {
+      const img = bg.image;
+      const { width, height, data } = img;
+      const channels = "channels" in img ? img.channels : 4;
+      lines.push(
+        "background=image",
+        `image_width=${num(width)}`,
+        `image_height=${num(height)}`,
+        `image_channels=${num(channels)}`,
+      );
+      pixels = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+    }
+    for (const [key, value] of Object.entries(options.effects ?? {}))
+      if (value !== undefined) lines.push(`${snake(key)}=${num(value as number)}`);
+    for (const code of options.codes) lines.push("code", ...codeLines(code));
+    const { meta, bytes } = this.run(lines, pixels);
+    const codes = (meta.codes as Record<string, unknown>[]).map((c): SceneTruth => ({
+      format: c.format as string,
+      text: c.text as string,
+      corners: c.corners as [number, number][],
+      modulePx: c.module_px as number,
+      elementPx: c.element_px as number,
+      mirrored: c.mirrored as boolean,
+      inverted: c.inverted as boolean,
+      margin: c.margin as number,
+      marginP5: c.margin_p5 as number,
+      errors: c.errors as number,
+      contrast: c.contrast as number,
+    }));
+    return { image: image(meta, bytes), codes, decoys: meta.decoys as [number, number][][] };
+  }
+
+  png(img: WriterImage): Uint8Array {
+    const lines = [
+      "op=png",
+      `width=${num(img.width)}`,
+      `height=${num(img.height)}`,
+      `channels=${num(img.channels)}`,
+    ];
+    return this.run(lines, img.data).bytes;
+  }
+
+  private run(
+    lines: string[],
+    pixels?: Uint8Array,
+  ): { meta: Record<string, unknown>; bytes: Uint8Array } {
+    const w = this.wasm;
+    const request = encoder.encode(lines.join("\n"));
+    const px = pixels ?? new Uint8Array(0);
+    const reqPtr = w.tw_alloc(request.length);
+    const pxPtr = w.tw_alloc(px.length);
+    try {
+      new Uint8Array(w.memory.buffer, reqPtr, request.length).set(request);
+      new Uint8Array(w.memory.buffer, pxPtr, px.length).set(px);
+      const status = w.tw_run(reqPtr, request.length, pxPtr, px.length);
+      const meta = decoder.decode(
+        new Uint8Array(w.memory.buffer, w.tw_meta_ptr(), w.tw_meta_len()),
+      );
+      if (status !== 0) throw new Error(meta);
+      const bytes = new Uint8Array(w.memory.buffer, w.tw_data_ptr(), w.tw_data_len()).slice();
+      return { meta: JSON.parse(meta) as Record<string, unknown>, bytes };
+    } finally {
+      w.tw_free(reqPtr, request.length);
+      w.tw_free(pxPtr, px.length);
+    }
+  }
+}
+
+/**
+ * Browser `ImageData` (RGBA) of an image, for `CanvasRenderingContext2D.putImageData`
+ * or `createImageBitmap`. Gray images are expanded to RGBA.
+ */
+export function toImageData(img: WriterImage): ImageData {
+  const rgba = new Uint8ClampedArray(img.width * img.height * 4);
+  if (img.channels === 4) rgba.set(img.data);
+  else
+    for (let i = 0; i < img.data.length; i++) {
+      const v = img.data[i]!;
+      rgba[4 * i] = v;
+      rgba[4 * i + 1] = v;
+      rgba[4 * i + 2] = v;
+      rgba[4 * i + 3] = 255;
+    }
+  return new ImageData(rgba, img.width, img.height);
+}
+
+function image(meta: Record<string, unknown>, data: Uint8Array): WriterImage {
+  return {
+    width: meta.width as number,
+    height: meta.height as number,
+    channels: meta.channels as 1 | 4,
+    data,
+  };
+}
+
+function hex(data: Payload): string {
+  const bytes = typeof data === "string" ? encoder.encode(data) : data;
+  let out = "";
+  for (const b of bytes) out += b.toString(16).padStart(2, "0");
+  return out;
+}
+
+function num(value: number): string {
+  if (!Number.isFinite(value)) throw new RangeError(`not a finite number: ${String(value)}`);
+  return String(value);
+}
+
+function text(value: string): string {
+  if (/[\r\n]/.test(value)) throw new RangeError("option values cannot contain line breaks");
+  return value;
+}
+
+function color(value: string): string {
+  if (!/^#?[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/.test(value))
+    throw new RangeError(`colour must be RRGGBB or RRGGBBAA: ${value}`);
+  return value.replace("#", "");
+}
+
+const snake = (key: string) => key.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
+
+function symbolLines(format: WriteFormat, data: Payload, o: SymbolOptions): string[] {
+  const lines = [`format=${text(format)}`, `data=${hex(data)}`];
+  for (const key of [
+    "ecc",
+    "version",
+    "mask",
+    "columns",
+    "eci",
+    "mode",
+    "compositeType",
+    "bearer",
+  ] as const) {
+    const value = o[key];
+    if (value !== undefined) lines.push(`${snake(key)}=${num(value)}`);
+  }
+  for (const key of ["gs1", "dmre", "checkDigit", "readerInit", "multibyte"] as const)
+    if (o[key]) lines.push(`${snake(key)}=1`);
+  if (o.compact !== undefined) lines.push(o.compact ? "compact=1" : "compact=0");
+  if (o.shape !== undefined) lines.push(`shape=${text(o.shape)}`);
+  if (o.addOn !== undefined) lines.push(`add_on=${text(o.addOn)}`);
+  if (o.primary !== undefined) lines.push(`primary=${text(o.primary)}`);
+  if (o.composite !== undefined) lines.push(`composite=${text(o.composite)}`);
+  if (o.variant !== undefined) lines.push(`variant=${text(o.variant)}`);
+  if (o.structuredAppend) {
+    const { index, count, id = 0 } = o.structuredAppend;
+    lines.push(`structured_append=${num(index)},${num(count)},${num(id)}`);
+  }
+  return lines;
+}
+
+function quietZone(q: number | [number, number, number, number]): string {
+  return `quiet_zone=${(typeof q === "number" ? [q] : q).map(num).join(",")}`;
+}
+
+function renderLines(o: RenderOptions): string[] {
+  const lines: string[] = [];
+  if (o.moduleSize !== undefined) lines.push(`module_size=${num(o.moduleSize)}`);
+  if (o.quietZone !== undefined) lines.push(quietZone(o.quietZone));
+  if (o.barHeight !== undefined) lines.push(`bar_height=${num(o.barHeight)}`);
+  if (o.rotate !== undefined) lines.push(`rotate=${num(o.rotate)}`);
+  if (o.foreground !== undefined) lines.push(`foreground=${color(o.foreground)}`);
+  if (o.background !== undefined) lines.push(`background=${color(o.background)}`);
+  return lines;
+}
+
+function codeLines(c: SceneCode): string[] {
+  const lines = symbolLines(c.format, c.data, c);
+  if (c.at) lines.push(`at=${num(c.at[0])},${num(c.at[1])}`);
+  if (c.tilt) lines.push(`tilt=${num(c.tilt[0])},${num(c.tilt[1])}`);
+  for (const key of [
+    "modulePx",
+    "rotate",
+    "distance",
+    "curve",
+    "warp",
+    "contrast",
+    "printGrowth",
+    "barHeight",
+    "damage",
+    "occlude",
+    "halftone",
+    "shine",
+    "random",
+  ] as const) {
+    const value = c[key];
+    if (value !== undefined) lines.push(`${snake(key)}=${num(value)}`);
+  }
+  if (c.mirror) lines.push("mirror=1");
+  if (c.invert) lines.push("invert=1");
+  if (c.foreground !== undefined) lines.push(`foreground=${color(c.foreground)}`);
+  if (c.background !== undefined)
+    lines.push(`background=${c.background === "none" ? "none" : color(c.background)}`);
+  if (c.quietZone !== undefined) lines.push(quietZone(c.quietZone));
+  return lines;
+}

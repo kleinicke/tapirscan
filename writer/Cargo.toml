@@ -1,0 +1,32 @@
+[package]
+name = "tapirscan-write"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.91"
+license = "MIT OR Apache-2.0"
+authors = ["Florian Nick"]
+description = "Barcode writer and seeded augmentation for Tapirscan: every format the reader reads"
+repository = "https://github.com/kleinicke/tapirscan"
+readme = "README.md"
+keywords = ["barcode", "qrcode", "datamatrix", "generator", "augmentation"]
+categories = ["multimedia::images", "encoding"]
+publish = false
+
+# No dependencies: the writer must stay small and must not touch the reader's build.
+
+[features]
+default = []
+# Seeded geometric and photometric augmentation with ground truth.
+augment = []
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"
+opt-level = 3

@@ -23,8 +23,18 @@ for mode in ('low', 'medium', 'high', 'very-high'):
         )
         if [b.text for b in result.barcodes] != [sys.argv[2]]:
             raise AssertionError((mode, result))
-print(json.dumps({'package': tapirscan.__file__, 'modes': 4, 'bundled': True}))
+from tapirscan.write import image
+written = image('QRCode', 'tapirscan.write', module_size=3)
+with tapirscan.Scanner('medium') as scanner:
+    result = scanner.scan(written.pixel_image())
+    if [b.text for b in result.barcodes] != ['tapirscan.write']:
+        raise AssertionError(('write', result))
+print(json.dumps({
+    'package': tapirscan.__file__, 'modes': 4, 'bundled': True, 'write': True
+}))
 """
+
+WRITERS = {"libtapirscan_write.so", "libtapirscan_write.dylib", "tapirscan_write.dll"}
 
 
 def main() -> None:
@@ -40,8 +50,9 @@ def main() -> None:
             for entry in archive.infolist()
             if "/_native/" in entry.filename and not entry.is_dir()
         ]
-        if len(native) != 1:
-            msg = f"Expected one bundled native library, found {native}"
+        writers = [name for name in native if Path(name).name in WRITERS]
+        if len(writers) != 1 or len(native) != len(writers) + 1:
+            msg = f"Expected the native library and the writer, found {native}"
             raise RuntimeError(msg)
         metadata = next(n for n in archive.namelist() if n.endswith(".dist-info/WHEEL"))
         if b"Root-Is-Purelib: false" not in archive.read(metadata):

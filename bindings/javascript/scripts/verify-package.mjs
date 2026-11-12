@@ -65,7 +65,10 @@ export async function verifyPackage() {
     JSON.stringify(expectedFiles.map(({ name }) => `${name}.wasm`).sort())
   )
     throw Error("WASM build manifest must list the four modes and Turbo presets 2, 4, 8 and 16");
-  const packedWasm = packageMetadata.files.filter((file) => file.endsWith(".wasm"));
+  // The barcode writer (tapirscan/write) ships its own module, checked below.
+  const packedWasm = packageMetadata.files.filter(
+    (file) => file.endsWith(".wasm") && file !== "wasm/write.wasm",
+  );
   if (
     packedWasm.length !== expectedFiles.length ||
     expectedFiles.some(({ name }) => !packedWasm.includes(`wasm/${name}.wasm`)) ||
@@ -108,6 +111,7 @@ export async function verifyPackage() {
     if (named.length !== 1 || named[0][1] !== mode)
       throw Error(`The ${mode} browser worker must name only ${mode}.wasm`);
   }
+  await verifyWriter(packageMetadata);
   for (const file of [
     "dist/index.d.ts",
     "dist/index.js",
@@ -130,12 +134,31 @@ export async function verifyPackage() {
     "dist/rust-session.js",
     "dist/support.d.ts",
     "dist/support.js",
+    "dist/write.d.ts",
+    "dist/write.js",
     "THIRD_PARTY_NOTICES.md",
   ])
     await readFile(new URL(file, pkg));
   console.log(
     "Package inputs verified: WASM built from the current source in four stable modes and four experimental Turbo presets, plus notices",
   );
+}
+
+// write.wasm comes from scripts/build_writer.py, which records its size and hash.
+async function verifyWriter(packageMetadata) {
+  if (
+    !packageMetadata.files.includes("wasm/write.wasm") ||
+    packageMetadata.exports["./wasm/write.wasm"] !== "./wasm/write.wasm" ||
+    packageMetadata.exports["./write"]?.import !== "./dist/write.js"
+  )
+    throw Error("Package must export tapirscan/write and wasm/write.wasm");
+  const record = JSON.parse(await readFile(new URL("wasm/write.json", pkg), "utf8"));
+  const binary = await readFile(new URL("wasm/write.wasm", pkg));
+  if (binary.byteLength !== record.bytes || sha256(binary) !== record.sha256)
+    throw Error("write.wasm does not match write.json: rebuild it with scripts/build_writer.py");
+  const { instance } = await WebAssembly.instantiate(binary, {});
+  if (instance.exports.tw_abi_version() !== 1 || instance.exports.tw_has_augment() !== 1)
+    throw Error("write.wasm must be the ABI 1 writer with augmentation");
 }
 
 if (import.meta.url === pathToFileURL(await realpath(process.argv[1])).href) await verifyPackage();

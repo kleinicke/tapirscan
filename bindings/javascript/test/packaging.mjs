@@ -61,8 +61,12 @@ test("package verification rejects WASM files built from different source", asyn
         "rust-session.js",
         "support.js",
         "support.d.ts",
+        "write.js",
+        "write.d.ts",
       ].map((name) => `bindings/javascript/dist/${name}`),
       ...Object.keys(manifest.files).map((file) => `bindings/javascript/wasm/${file}`),
+      "bindings/javascript/wasm/write.wasm",
+      "bindings/javascript/wasm/write.json",
     ]);
     for (const file of files) {
       const target = join(temporary, file);
@@ -94,6 +98,13 @@ test("package verification rejects WASM files built from different source", asyn
 
     await writeFile(join(temporary, "bindings/javascript/wasm/medium.wasm"), "tampered binary");
     assert.throws(verify, /WASM does not match build.json/);
+    await copyFile(
+      new URL("bindings/javascript/wasm/medium.wasm", repository),
+      join(temporary, "bindings/javascript/wasm/medium.wasm"),
+    );
+
+    await writeFile(join(temporary, "bindings/javascript/wasm/write.wasm"), "tampered binary");
+    assert.throws(verify, /write.wasm does not match write.json/);
   } finally {
     await rm(temporary, { recursive: true, force: true });
   }

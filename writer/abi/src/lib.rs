@@ -1,0 +1,784 @@
+//! Import-free C and WebAssembly ABI of `tapirscan-write`, shared by the
+//! JavaScript (`tapirscan/write`) and Python (`tapirscan.write`) bindings.
+//!
+//! A call passes a request as UTF-8 `key=value` lines (see [`run`]) plus an
+//! optional pixel buffer for a background image. The result is a JSON
+//! description and a byte buffer (pixels, SVG text or module flags) that stay
+//! valid until the next call on the same thread.
+//!
+//! ```text
+//! tw_run(request, request_len, pixels, pixels_len) -> 0 ok | 1 error
+//! tw_meta_ptr() / tw_meta_len()   JSON result, or the error message
+//! tw_data_ptr() / tw_data_len()   output bytes
+//! tw_alloc(len) / tw_free(ptr, len)   buffers for WebAssembly callers
+//! ```
+
+use std::cell::RefCell;
+use std::fmt::Write as _;
+use std::str::FromStr;
+
+use tapirscan_write::{
+    BitMatrix, Format, Options, QuietZone, RenderOptions, Shape, Symbol, SymbolKind, Variant,
+    encode, render, svg,
+};
+
+/// Bumped on any incompatible change of the request keys or the result layout.
+pub const ABI_VERSION: u32 = 1;
+
+thread_local! {
+    static OUTPUT: RefCell<(String, Vec<u8>)> = const { RefCell::new((String::new(), Vec::new())) };
+}
+
+/// ABI version of this library.
+#[unsafe(no_mangle)]
+pub extern "C" fn tw_abi_version() -> u32 {
+    ABI_VERSION
+}
+
+/// Whether the library was built with the augmentation pipeline.
+#[unsafe(no_mangle)]
+pub extern "C" fn tw_has_augment() -> u32 {
+    u32::from(cfg!(feature = "augment"))
+}
+
+/// Allocate `len` zeroed bytes (for WebAssembly callers).
+#[unsafe(no_mangle)]
+pub extern "C" fn tw_alloc(len: usize) -> *mut u8 {
+    Box::into_raw(vec![0u8; len].into_boxed_slice()).cast()
+}
+
+/// Free a buffer from [`tw_alloc`].
+///
+/// # Safety
+///
+/// `ptr` and `len` must come from one [`tw_alloc`] call, freed once.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tw_free(ptr: *mut u8, len: usize) {
+    if !ptr.is_null() {
+        // SAFETY: the caller passes back a pointer and length from tw_alloc.
+        drop(unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len)) });
+    }
+}
+
+/// Run one request; see [`run`].
+///
+/// # Safety
+///
+/// Each pointer must be valid for reads of its length, or null with length 0.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tw_run(
+    request: *const u8,
+    request_len: usize,
+    pixels: *const u8,
+    pixels_len: usize,
+) -> i32 {
+    // SAFETY: forwarded caller guarantees.
+    let (request, pixels) = unsafe { (bytes(request, request_len), bytes(pixels, pixels_len)) };
+    let result = std::panic::catch_unwind(|| run(request, pixels))
+        .unwrap_or_else(|_| Err("internal error".into()));
+    let (status, out) = match result {
+        Ok(out) => (0, out),
+        Err(message) => (1, (message, Vec::new())),
+    };
+    OUTPUT.with(|o| *o.borrow_mut() = out);
+    status
+}
+
+unsafe fn bytes<'a>(ptr: *const u8, len: usize) -> &'a [u8] {
+    if ptr.is_null() || len == 0 {
+        &[]
+    } else {
+        // SAFETY: guaranteed by the caller of tw_run.
+        unsafe { std::slice::from_raw_parts(ptr, len) }
+    }
+}
+
+/// Result JSON of the last call (or its error message).
+#[unsafe(no_mangle)]
+pub extern "C" fn tw_meta_ptr() -> *const u8 {
+    OUTPUT.with(|o| o.borrow().0.as_ptr())
+}
+
+/// Length of [`tw_meta_ptr`] in bytes.
+#[unsafe(no_mangle)]
+pub extern "C" fn tw_meta_len() -> usize {
+    OUTPUT.with(|o| o.borrow().0.len())
+}
+
+/// Output bytes of the last call.
+#[unsafe(no_mangle)]
+pub extern "C" fn tw_data_ptr() -> *const u8 {
+    OUTPUT.with(|o| o.borrow().1.as_ptr())
+}
+
+/// Length of [`tw_data_ptr`] in bytes.
+#[unsafe(no_mangle)]
+pub extern "C" fn tw_data_len() -> usize {
+    OUTPUT.with(|o| o.borrow().1.len())
+}
+
+type Out = (String, Vec<u8>);
+type Res<T> = Result<T, String>;
+
+/// Keys of one section of a request.
+struct Keys<'a>(Vec<(&'a str, &'a str)>);
+
+impl<'a> Keys<'a> {
+    fn get(&self, key: &str) -> Option<&'a str> {
+        self.0
+            .iter()
+            .rev()
+            .find(|(k, _)| *k == key)
+            .map(|&(_, v)| v)
+    }
+
+    fn num<T: FromStr>(&self, key: &str) -> Res<Option<T>> {
+        self.get(key)
+            .map(|v| v.trim().parse().map_err(|_| format!("bad {key}: {v}")))
+            .transpose()
+    }
+
+    fn flag(&self, key: &str) -> Res<bool> {
+        match self.get(key) {
+            None | Some("0" | "false") => Ok(false),
+            Some("1" | "true") => Ok(true),
+            Some(v) => Err(format!("bad {key}: {v}")),
+        }
+    }
+
+    fn list<T: FromStr>(&self, key: &str) -> Res<Option<Vec<T>>> {
+        self.get(key)
+            .map(|v| {
+                v.split(',')
+                    .map(|p| p.trim().parse().map_err(|_| format!("bad {key}: {v}")))
+                    .collect()
+            })
+            .transpose()
+    }
+
+    fn check(&self, allowed: &[&[&str]]) -> Res<()> {
+        for (k, _) in &self.0 {
+            if !allowed.iter().any(|set| set.contains(k)) {
+                return Err(format!("unknown key: {k}"));
+            }
+        }
+        Ok(())
+    }
+}
+
+const SYMBOL_KEYS: &[&str] = &[
+    "format",
+    "data",
+    "ecc",
+    "version",
+    "mask",
+    "columns",
+    "eci",
+    "gs1",
+    "shape",
+    "dmre",
+    "compact",
+    "mode",
+    "check_digit",
+    "add_on",
+    "reader_init",
+    "structured_append",
+    "primary",
+    "multibyte",
+    "composite",
+    "composite_type",
+    "variant",
+    "bearer",
+];
+const RENDER_KEYS: &[&str] = &[
+    "op",
+    "module_size",
+    "rotate",
+    "quiet_zone",
+    "bar_height",
+    "foreground",
+    "background",
+];
+
+/// Run a request. Lines are `key=value`; blank lines are ignored. The first
+/// line `op=` selects the operation:
+///
+/// - `encode`, `gray`, `rgba`, `svg`: one symbol from the symbol keys
+///   (`format`, `data` as hex, and the [`Options`] fields), drawn with
+///   `module_size`, `quiet_zone` (`n` or `left,right,top,bottom`),
+///   `bar_height`, `rotate` (clockwise degrees), `foreground` and
+///   `background` (hex RGB or RGBA). `encode`
+///   returns the module grid, one byte per module.
+/// - `png`: `width`, `height` and `channels` (1 or 4) describe the pixel
+///   bytes passed alongside the request; returns them as a PNG file.
+/// - `scene` (with the `augment` feature): scene keys, then one block per code,
+///   each starting with a line `code`.
+///
+/// # Errors
+///
+/// A message for malformed requests and encoder errors.
+pub fn run(request: &[u8], pixels: &[u8]) -> Res<Out> {
+    let text = std::str::from_utf8(request).map_err(|_| "request is not UTF-8")?;
+    let mut sections = vec![Keys(Vec::new())];
+    for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        if line == "code" {
+            sections.push(Keys(Vec::new()));
+            continue;
+        }
+        let (k, v) = line
+            .split_once('=')
+            .ok_or_else(|| format!("expected key=value: {line}"))?;
+        if let Some(s) = sections.last_mut() {
+            s.0.push((k.trim(), v));
+        }
+    }
+    let head = sections.remove(0);
+    match head.get("op").unwrap_or("encode") {
+        "scene" => scene(&head, &sections, pixels),
+        "png" => {
+            head.check(&[&["op", "width", "height", "channels"]])?;
+            let need = |key: &str| -> Res<usize> {
+                head.num(key)?.ok_or_else(|| format!("png needs {key}"))
+            };
+            let (width, height, channels) = (need("width")?, need("height")?, need("channels")?);
+            if channels != 1 && channels != 4 {
+                return Err("png channels must be 1 or 4".into());
+            }
+            if width == 0
+                || height == 0
+                || width
+                    .checked_mul(height)
+                    .and_then(|n| n.checked_mul(channels))
+                    != Some(pixels.len())
+            {
+                return Err("png pixels must be width * height * channels bytes".into());
+            }
+            let image = tapirscan_write::Image {
+                width,
+                height,
+                channels,
+                data: pixels.to_vec(),
+            };
+            Ok((
+                format!("{{\"width\":{width},\"height\":{height},\"channels\":{channels}}}"),
+                image.to_png(),
+            ))
+        }
+        op @ ("encode" | "gray" | "rgba" | "svg") => {
+            head.check(&[SYMBOL_KEYS, RENDER_KEYS])?;
+            let symbol = symbol(&head)?;
+            let options = render_options(&head)?;
+            Ok(output(op, &symbol, &options))
+        }
+        other => Err(format!("unknown op: {other}")),
+    }
+}
+
+fn symbol(k: &Keys) -> Res<Symbol> {
+    let name = k.get("format").ok_or("missing format")?;
+    let format = Format::from_name(name).ok_or_else(|| format!("unknown format: {name}"))?;
+    let data = hex(k.get("data").unwrap_or(""))?;
+    let shape = match k.get("shape") {
+        None | Some("auto") => Shape::Auto,
+        Some("square") => Shape::Square,
+        Some("rectangular") => Shape::Rectangular,
+        Some(v) => return Err(format!("bad shape: {v}")),
+    };
+    let structured_append = match k.list::<u16>("structured_append")? {
+        None => None,
+        Some(v) if v.len() == 3 => Some((
+            u8::try_from(v[0]).map_err(|_| "bad structured_append")?,
+            u8::try_from(v[1]).map_err(|_| "bad structured_append")?,
+            v[2],
+        )),
+        Some(_) => return Err("structured_append is index,count,id".into()),
+    };
+    let options = Options {
+        ecc: k.num("ecc")?,
+        version: k.num("version")?,
+        mask: k.num("mask")?,
+        columns: k.num("columns")?,
+        eci: k.num("eci")?,
+        gs1: k.flag("gs1")?,
+        shape,
+        dmre: k.flag("dmre")?,
+        compact: k.get("compact").map(|_| k.flag("compact")).transpose()?,
+        mode: k.num("mode")?,
+        check_digit: k.flag("check_digit")?,
+        add_on: k.get("add_on").map(str::to_owned),
+        reader_init: k.flag("reader_init")?,
+        structured_append,
+        primary: k.get("primary").map(str::to_owned),
+        multibyte: k.flag("multibyte")?,
+        composite: k.get("composite").map(str::to_owned),
+        composite_type: k.num("composite_type")?,
+        variant: k
+            .get("variant")
+            .map(|v| Variant::from_name(v).ok_or_else(|| format!("unknown variant: {v}")))
+            .transpose()?,
+        bearer: k.num("bearer")?,
+    };
+    encode(format, &data, &options).map_err(|e| e.to_string())
+}
+
+fn hex(s: &str) -> Res<Vec<u8>> {
+    let s = s.trim();
+    if !s.len().is_multiple_of(2) {
+        return Err("data must be hex".into());
+    }
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).map_err(|_| "data must be hex".into()))
+        .collect()
+}
+
+fn colour(s: &str) -> Res<[u8; 4]> {
+    let s = s.trim().trim_start_matches('#');
+    let v = hex(s).map_err(|_| format!("bad colour: {s}"))?;
+    match v.len() {
+        3 => Ok([v[0], v[1], v[2], 255]),
+        4 => Ok([v[0], v[1], v[2], v[3]]),
+        _ => Err(format!("bad colour: {s}")),
+    }
+}
+
+#[cfg(feature = "augment")]
+fn rgb(s: &str) -> Res<[u8; 3]> {
+    let [r, g, b, _] = colour(s)?;
+    Ok([r, g, b])
+}
+
+fn quiet_zone(k: &Keys) -> Res<Option<QuietZone>> {
+    Ok(match k.list::<u16>("quiet_zone")?.as_deref() {
+        None => None,
+        Some(&[n]) => Some(QuietZone::uniform(n)),
+        Some(&[left, right, top, bottom]) => Some(QuietZone {
+            left,
+            right,
+            top,
+            bottom,
+        }),
+        Some(_) => return Err("quiet_zone is n or left,right,top,bottom".into()),
+    })
+}
+
+fn render_options(k: &Keys) -> Res<RenderOptions> {
+    let mut o = RenderOptions {
+        quiet_zone: quiet_zone(k)?,
+        bar_height: k.num("bar_height")?,
+        ..RenderOptions::default()
+    };
+    if let Some(s) = k.num::<f32>("module_size")? {
+        if !(s > 0.0 && s <= 1000.0) {
+            return Err("module_size must be in (0, 1000]".into());
+        }
+        o.module_size = s;
+    }
+    if let Some(r) = k.num::<f32>("rotate")? {
+        if !r.is_finite() {
+            return Err("rotate must be a finite angle in degrees".into());
+        }
+        o.rotation = r;
+    }
+    if let Some(c) = k.get("foreground") {
+        o.foreground = colour(c)?;
+    }
+    if let Some(c) = k.get("background") {
+        o.background = colour(c)?;
+    }
+    Ok(o)
+}
+
+fn output(op: &str, symbol: &Symbol, options: &RenderOptions) -> Out {
+    let mut meta = format!(
+        "{{\"format\":{},\"text\":{},\"modules_wide\":{},\"modules_high\":{}",
+        json(symbol.format.name()),
+        json(&symbol.text),
+        symbol.width(),
+        symbol.height(),
+    );
+    if let Some(v) = symbol.variant {
+        let _ = write!(meta, ",\"variant\":{}", json(v.name()));
+    }
+    let qz = options.quiet_zone.unwrap_or(symbol.quiet_zone);
+    let _ = write!(
+        meta,
+        ",\"quiet_zone\":[{},{},{},{}]",
+        qz.left, qz.right, qz.top, qz.bottom
+    );
+    let data = match op {
+        "svg" => svg::to_svg(symbol, options).into_bytes(),
+        "gray" | "rgba" => {
+            let img = if op == "gray" {
+                render::gray(symbol, options)
+            } else {
+                render::rgba(symbol, options)
+            };
+            let _ = write!(
+                meta,
+                ",\"width\":{},\"height\":{},\"channels\":{}",
+                img.width, img.height, img.channels
+            );
+            img.data
+        }
+        _ => {
+            let (kind, grid) = match &symbol.kind {
+                SymbolKind::Hexagonal(m) => ("hexagonal", m.clone()),
+                SymbolKind::Dots(m) => ("dots", m.clone()),
+                kind => (
+                    match kind {
+                        SymbolKind::Matrix(_) => "matrix",
+                        SymbolKind::Linear(_) => "linear",
+                        _ => "four_state",
+                    },
+                    render::grid(symbol, options.bar_height)
+                        .unwrap_or_else(|| BitMatrix::new(0, 0)),
+                ),
+            };
+            let _ = write!(
+                meta,
+                ",\"kind\":\"{kind}\",\"width\":{},\"height\":{}",
+                grid.width, grid.height
+            );
+            grid.modules.iter().map(|&d| u8::from(d)).collect()
+        }
+    };
+    meta.push('}');
+    (meta, data)
+}
+
+fn json(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            c if u32::from(c) < 0x20 => {
+                let _ = write!(out, "\\u{:04x}", u32::from(c));
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+#[cfg(not(feature = "augment"))]
+fn scene(_: &Keys, _: &[Keys], _: &[u8]) -> Res<Out> {
+    Err("this build has no augmentation (feature augment)".into())
+}
+
+#[cfg(feature = "augment")]
+use tapirscan_write::augment::{Background, Code, Effects, Scene};
+
+#[cfg(feature = "augment")]
+const SCENE_KEYS: &[&str] = &[
+    "op",
+    "width",
+    "height",
+    "seed",
+    "colour",
+    "background",
+    "image_width",
+    "image_height",
+    "image_channels",
+    "decoys",
+    "random_effects",
+    "gradient",
+    "vignette",
+    "shadow",
+    "glare",
+    "defocus",
+    "blur",
+    "motion_blur",
+    "motion_angle",
+    "downsample",
+    "noise",
+    "shot_noise",
+    "salt_pepper",
+    "gamma",
+    "jpeg_quality",
+];
+
+#[cfg(feature = "augment")]
+const CODE_KEYS: &[&str] = &[
+    "at",
+    "module_px",
+    "rotate",
+    "tilt",
+    "distance",
+    "curve",
+    "warp",
+    "mirror",
+    "invert",
+    "foreground",
+    "background",
+    "contrast",
+    "print_growth",
+    "quiet_zone",
+    "bar_height",
+    "damage",
+    "occlude",
+    "halftone",
+    "shine",
+    "random",
+];
+
+#[cfg(feature = "augment")]
+fn scene(head: &Keys, codes: &[Keys], pixels: &[u8]) -> Res<Out> {
+    head.check(&[SCENE_KEYS])?;
+    let width: usize = head.num("width")?.ok_or("missing width")?;
+    let height: usize = head.num("height")?.ok_or("missing height")?;
+    if width > 16_384 || height > 16_384 {
+        return Err("canvas sides are limited to 16384 pixels".into());
+    }
+    let seed = head.num("seed")?.unwrap_or(0);
+    let mut s = Scene::new(width, height)
+        .seed(seed)
+        .background(scene_background(head, pixels)?)
+        .effects(effects(head, seed)?);
+    s.colour = head.flag("colour")?;
+    s.decoys = head.num("decoys")?.unwrap_or(0);
+    for k in codes {
+        s = s.add(code(k)?);
+    }
+    let sample = s.render().map_err(|e| e.to_string())?;
+    let img = &sample.image;
+    let mut meta = format!(
+        "{{\"width\":{},\"height\":{},\"channels\":{},\"codes\":[",
+        img.width, img.height, img.channels
+    );
+    for (i, t) in sample.codes.iter().enumerate() {
+        if i > 0 {
+            meta.push(',');
+        }
+        let _ = write!(
+            meta,
+            "{{\"format\":{},\"text\":{},\"corners\":[",
+            json(t.format.name()),
+            json(&t.text)
+        );
+        for (j, (x, y)) in t.corners.iter().enumerate() {
+            let sep = if j > 0 { "," } else { "" };
+            let _ = write!(meta, "{sep}[{x},{y}]");
+        }
+        let _ = write!(
+            meta,
+            "],\"module_px\":{},\"element_px\":{},\"mirrored\":{},\"inverted\":{},\
+             \"margin\":{},\"margin_p5\":{},\"errors\":{},\"contrast\":{}}}",
+            t.module_px,
+            t.element_px,
+            t.mirrored,
+            t.inverted,
+            t.margin,
+            t.margin_p5,
+            t.errors,
+            t.contrast
+        );
+    }
+    meta.push_str("],\"decoys\":[");
+    for (i, quad) in sample.decoys.iter().enumerate() {
+        meta.push_str(if i > 0 { ",[" } else { "[" });
+        for (j, (x, y)) in quad.iter().enumerate() {
+            let sep = if j > 0 { "," } else { "" };
+            let _ = write!(meta, "{sep}[{x},{y}]");
+        }
+        meta.push(']');
+    }
+    meta.push_str("]}");
+    Ok((meta, sample.image.data))
+}
+
+#[cfg(feature = "augment")]
+fn scene_background(head: &Keys, pixels: &[u8]) -> Res<Background> {
+    let Some(spec) = head.get("background") else {
+        return Ok(Background::default());
+    };
+    Ok(match spec.split_once(':').unwrap_or((spec, "")) {
+        ("solid", c) => Background::Solid(rgb(c)?),
+        ("gradient", c) => {
+            let (a, b) = c.split_once(',').ok_or("gradient:from,to")?;
+            Background::Gradient(rgb(a)?, rgb(b)?)
+        }
+        ("texture", c) => {
+            let (c, amount) = c.split_once(',').unwrap_or((c, "0.3"));
+            Background::Texture {
+                colour: rgb(c)?,
+                amount: amount.trim().parse().map_err(|_| "bad texture amount")?,
+            }
+        }
+        ("clutter", _) => Background::Clutter,
+        ("image", _) => {
+            let w: usize = head.num("image_width")?.ok_or("missing image_width")?;
+            let h: usize = head.num("image_height")?.ok_or("missing image_height")?;
+            let c: usize = head.num("image_channels")?.unwrap_or(1);
+            if !matches!(c, 1 | 3 | 4)
+                || w == 0
+                || h == 0
+                || w.checked_mul(h).and_then(|n| n.checked_mul(c)) != Some(pixels.len())
+            {
+                return Err(
+                    "background image needs width*height*channels bytes, 1, 3 or 4 channels".into(),
+                );
+            }
+            Background::Image(tapirscan_write::Image {
+                width: w,
+                height: h,
+                channels: c,
+                data: pixels.to_vec(),
+            })
+        }
+        (other, _) => return Err(format!("unknown background: {other}")),
+    })
+}
+
+#[cfg(feature = "augment")]
+fn effects(head: &Keys, seed: u64) -> Res<Effects> {
+    let mut effects = match head.num::<f32>("random_effects")? {
+        Some(s) => Effects::random(seed, s),
+        None => Effects::default(),
+    };
+    macro_rules! effect {
+        ($($f:ident),*) => {$(
+            if let Some(v) = head.num(stringify!($f))? {
+                effects.$f = v;
+            }
+        )*};
+    }
+    effect!(
+        gradient,
+        vignette,
+        shadow,
+        glare,
+        defocus,
+        blur,
+        motion_blur,
+        motion_angle,
+        downsample,
+        noise,
+        shot_noise,
+        salt_pepper,
+        gamma,
+        jpeg_quality
+    );
+    Ok(effects)
+}
+
+#[cfg(feature = "augment")]
+fn code(k: &Keys) -> Res<Code> {
+    k.check(&[SYMBOL_KEYS, CODE_KEYS])?;
+    let mut c = Code::new(symbol(k)?);
+    if let Some(v) = k.list::<f32>("at")? {
+        let [x, y] = v[..] else {
+            return Err("at is x,y".into());
+        };
+        c = c.at(x, y);
+    }
+    if let Some(v) = k.list::<f32>("tilt")? {
+        let [yaw, pitch] = v[..] else {
+            return Err("tilt is yaw,pitch".into());
+        };
+        c.tilt = (yaw, pitch);
+    }
+    macro_rules! field {
+        ($($key:literal => $f:ident),*) => {$(
+            if let Some(v) = k.num($key)? {
+                c.$f = v;
+            }
+        )*};
+    }
+    field!(
+        "module_px" => module_px,
+        "rotate" => rotation,
+        "distance" => distance,
+        "curve" => curvature,
+        "warp" => warp,
+        "contrast" => contrast,
+        "print_growth" => print_growth,
+        "damage" => damage,
+        "occlude" => occlusions,
+        "halftone" => halftone,
+        "shine" => shine,
+        "random" => random
+    );
+    c.mirrored = k.flag("mirror")?;
+    c.inverted = k.flag("invert")?;
+    if let Some(v) = k.get("foreground") {
+        c.foreground = rgb(v)?;
+    }
+    match k.get("background") {
+        None => {}
+        Some("none") => c.background = None,
+        Some(v) => c.background = Some(rgb(v)?),
+    }
+    c.quiet_zone = quiet_zone(k)?;
+    c.bar_height = k.num("bar_height")?;
+    Ok(c)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::run;
+
+    #[test]
+    fn encodes_and_renders() {
+        let (meta, data) = run(
+            b"op=gray\nformat=EAN13\ndata=343030363338313333333933\nmodule_size=2",
+            &[],
+        )
+        .unwrap();
+        assert!(meta.contains("\"text\":\"4006381333931\""), "{meta}");
+        assert!(meta.contains("\"channels\":1"));
+        assert_ne!(data.len(), 0);
+        let (meta, data) = run(b"op=encode\nformat=Code128\ndata=4142", &[]).unwrap();
+        assert!(meta.contains("\"kind\":\"linear\""), "{meta}");
+        assert!(data.iter().all(|&b| b <= 1));
+        let (_, svg) = run(b"op=svg\nformat=Code128\ndata=4142", &[]).unwrap();
+        assert!(svg.starts_with(b"<svg") || svg.starts_with(b"<?xml"));
+        let (meta, data) = run(
+            b"op=gray\nformat=QRCode\ndata=41\nmodule_size=3\nrotate=90",
+            &[],
+        )
+        .unwrap();
+        assert!(meta.contains("\"width\":"), "{meta}");
+        let (meta, png) = run(b"op=png\nwidth=4\nheight=3\nchannels=1", &[7; 12]).unwrap();
+        assert_eq!(meta, "{\"width\":4,\"height\":3,\"channels\":1}");
+        assert!(png.starts_with(b"\x89PNG") && data.len() > 12);
+        assert!(run(b"op=png\nwidth=4\nheight=3\nchannels=1", &[7; 11]).is_err());
+        assert!(run(b"format=QRCode\ndata=41\nrotate=inf", &[]).is_err());
+    }
+
+    #[test]
+    fn rejects_bad_requests() {
+        assert!(
+            run(b"format=Nope\ndata=41", &[])
+                .unwrap_err()
+                .contains("unknown format")
+        );
+        assert!(run(b"format=Code128\ndata=4\n", &[]).is_err());
+        assert!(
+            run(b"format=Code128\ndata=41\nmodul_size=2", &[])
+                .unwrap_err()
+                .contains("unknown key")
+        );
+    }
+
+    #[cfg(feature = "augment")]
+    #[test]
+    fn scene_with_two_codes() {
+        let req = "op=scene\nwidth=400\nheight=300\nseed=7\nnoise=3\n\
+                   code\nformat=EAN13\ndata=343030363338313333333933\nat=110,150\nmodule_px=2\n\
+                   code\nformat=Code128\ndata=4142\nat=300,150\nrotate=20";
+        let (meta, data) = run(req.as_bytes(), &[]).unwrap();
+        assert_eq!(data.len(), 400 * 300);
+        assert!(
+            meta.contains("\"format\":\"EAN13\"") && meta.contains("\"format\":\"Code128\""),
+            "{meta}"
+        );
+        let bg = vec![128u8; 8 * 8];
+        let req = "op=scene\nwidth=200\nheight=120\nbackground=image\nimage_width=8\nimage_height=8\n\
+                   code\nformat=Code128\ndata=41\nmodule_px=1";
+        run(req.as_bytes(), &bg).unwrap();
+    }
+}

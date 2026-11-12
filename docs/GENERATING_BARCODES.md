@@ -1,0 +1,364 @@
+# Generating barcodes
+
+Tapirscan includes a barcode writer for all 36 formats the scanner reads, plus
+GS1 Composite, application variants and seven formats it does not read yet. It can
+also build test scenes: one or more codes, in any mix of formats, placed on a
+synthetic photo with seeded distortions, plus ground truth for every code.
+
+The writer is a separate library (`writer/` in the repository). The scanner's
+WASM, native library and packages do not contain it and do not change when you
+use it.
+
+| Language   | Import                                | Library                          |
+| ---------- | ------------------------------------- | -------------------------------- |
+| JavaScript | `tapirscan/write`                     | `wasm/write.wasm`, loaded lazily |
+| Python     | `tapirscan.write`                     | `libtapirscan_write`, in wheels  |
+| Rust       | `tapirscan-write` (feature `augment`) | the crate itself                 |
+
+## Draw one code
+
+```js
+import { createWriter } from "tapirscan/write";
+
+const writer = await createWriter();
+const svg = writer.svg("QRCode", "https://example.com", { moduleSize: 4 });
+const img = writer.image("EAN13", "400638133393", { moduleSize: 2.5, channels: 4 });
+const grid = writer.encode("DataMatrix", "Tapirscan", { shape: "rectangular" });
+```
+
+```python
+from tapirscan.write import encode, image, svg
+
+doc = svg("QRCode", "https://example.com", module_size=4)
+img = image("EAN13", "400638133393", module_size=2.5, channels=4)
+grid = encode("DataMatrix", "Tapirscan", shape="rectangular")
+```
+
+```rust
+use tapirscan_write::{encode, render, Format, Options, RenderOptions};
+
+let symbol = encode(Format::QrCode, b"https://example.com", &Options::default())?;
+let img = render::rgba(&symbol, &RenderOptions { module_size: 2.5, ..RenderOptions::default() });
+```
+
+- `encode` returns the module grid (one byte per module, 1 = dark), the
+  human-readable text (with check digits), the symbol kind (`matrix`, `linear`,
+  `four_state`, `hexagonal`, `dots`), the variant if one was set and the quiet
+  zone the format needs.
+- `image` returns gray (1 channel) or RGBA (4 channels) pixels. The module size
+  may be fractional; edges are anti-aliased by exact area coverage.
+- `svg` returns a standalone SVG document.
+- `rotate` (clockwise degrees) works for `image` and `svg`. The canvas grows to
+  the rotated bounding box and the corners take the background colour.
+  Multiples of 90° are exact pixel rotations.
+
+### Save or show
+
+PNG output is built in: lossless, gray or RGBA, no extra package.
+
+```js
+import { createWriter, toImageData } from "tapirscan/write";
+
+const writer = await createWriter();
+const img = writer.image("QRCode", "https://example.com", { moduleSize: 4, rotate: 30 });
+const png = writer.png(img); // Uint8Array, also works for scene().image
+
+// Node: save it
+await fs.promises.writeFile("code.png", png);
+// Browser: show it without saving
+document.querySelector("img").src = URL.createObjectURL(new Blob([png], { type: "image/png" }));
+// or draw it on a canvas
+canvas.getContext("2d").putImageData(toImageData(img), 0, 0);
+// SVG needs nothing: element.innerHTML = writer.svg("QRCode", "https://example.com");
+```
+
+```python
+from tapirscan.write import image
+
+img = image("QRCode", "https://example.com", module_size=4, rotate=30)
+img.save("code.png")       # PNG
+data = img.png()           # PNG bytes
+img                        # the last line of a Jupyter cell shows it
+img.to_pil().save("code.jpg", quality=95)  # other formats through Pillow
+arr = img.to_numpy()       # (h, w) or (h, w, 4) uint8, for OpenCV/matplotlib
+```
+
+```rust
+let file = img.to_png(); // Vec<u8>
+std::fs::write("code.png", file)?;
+```
+
+There is no JPEG writer: JPEG blurs module edges, which lowers readability
+of small codes. Use Pillow, a canvas (`canvas.toBlob(cb, "image/jpeg")`) or
+any image library when JPEG is needed; scenes can simulate JPEG artefacts
+with the `jpegQuality` effect.
+
+Format names are the scanner's (`EAN13`, `QRCode`, `DataBarExpanded`,
+`MicroPDF417`, `HanXin`, …; see [Formats](FORMATS.md)). Payloads are text
+(UTF-8) or bytes.
+
+The writer also draws formats the scanner does not read yet: `DotCode`,
+`Mailmark` (Royal Mail 4-state, barcodes C and L), `Code11`, `DXFilmEdge`,
+`KoreaPost`, `POSTNET` and `PLANET`.
+
+### Symbol options
+
+| Option                                   | Formats                                                                   |
+| ---------------------------------------- | ------------------------------------------------------------------------- |
+| `ecc`                                    | QR, Micro QR, rMQR, Aztec (%), PDF417, Han Xin                            |
+| `version`                                | QR, Micro QR, rMQR, Aztec layers, Han Xin, DotCode columns                |
+| `mask`                                   | QR, Micro QR, Han Xin, DotCode                                            |
+| `columns`                                | PDF417, MicroPDF417, DataBar Expanded Stacked                             |
+| `eci`                                    | QR, Data Matrix, Aztec, PDF417, MaxiCode, Han Xin                         |
+| `gs1`                                    | Code 128, QR, Data Matrix, Aztec, DataBar Expanded                        |
+| `shape`, `dmre`                          | Data Matrix                                                               |
+| `compact`                                | Aztec                                                                     |
+| `mode`                                   | MaxiCode; DataBar (1 stacked, 2 stacked omni); Code 11 check digits (0-2) |
+| `primary`                                | MaxiCode                                                                  |
+| `checkDigit` / `check_digit`             | Code 39, ITF, Industrial/IATA/Matrix 2 of 5, Codabar                      |
+| `addOn` / `add_on`                       | EAN-13, UPC-A, EAN-8, UPC-E                                               |
+| `readerInit` / `reader_init`             | Code 128, QR, Data Matrix, Aztec, PDF417                                  |
+| `structuredAppend` / `structured_append` | QR, Data Matrix, Aztec, PDF417, DotCode                                   |
+| `multibyte`                              | QR, Micro QR, rMQR (Kanji), Han Xin (GB 18030)                            |
+| `composite`                              | EAN/UPC, every DataBar, GS1-128 (2D component)                            |
+| `compositeType` / `composite_type`       | 1 = CC-A, 2 = CC-B, 3 = CC-C (GS1-128 only)                               |
+| `variant`                                | see [Application variants](#application-variants)                         |
+| `bearer`                                 | ITF bearer box width in modules (ITF-14: 5)                               |
+
+Options that do not apply to a format are ignored; out-of-range values raise an
+error with the encoder's message. Render options: `moduleSize`, `quietZone`
+(one value or four), `barHeight` (linear codes, in modules), `rotate`
+(clockwise degrees), `foreground`, `background` (`RRGGBB` or `RRGGBBAA`).
+
+### GS1 Composite
+
+`composite` holds the 2D component's GS1 element string; the linear part is the
+payload. The component is CC-A or CC-B, whichever is smallest, or CC-C for
+GS1-128 if neither fits; `compositeType` forces one.
+
+```js
+writer.svg("EAN13", "331234567890", { composite: "(99)1234-abcd" });
+writer.svg("Code128", "(01)03312345678903", {
+  gs1: true,
+  composite: "(10)ABCD123456",
+  compositeType: 3,
+});
+```
+
+### Application variants
+
+Many "barcode types" in other generators are one symbology with rules on top:
+a fixed length, a check digit, a prefix or fixed symbol options. The writer
+models them as a `variant` of the base format instead of extra formats:
+
+| Variant      | Base formats                                                   | Adds                                                |
+| ------------ | -------------------------------------------------------------- | --------------------------------------------------- |
+| `ITF14`      | ITF                                                            | 13 digits + GS1 check digit, bearer box             |
+| `Leitcode`   | ITF                                                            | 13 digits + Deutsche Post check digit               |
+| `Identcode`  | ITF                                                            | 11 digits + Deutsche Post check digit               |
+| `LOGMARS`    | Code 39                                                        | up to 30 characters, `checkDigit` optional          |
+| `VIN`        | Code 39                                                        | 17 characters, North American check digit validated |
+| `UPUS10`     | Code 128                                                       | UPU S10 item ID, check digit added or validated     |
+| `HIBC`       | Code 39, Code 128, Data Matrix, QR, PDF417, MicroPDF417, Aztec | `+` prefix and mod-43 check character               |
+| `DPD`        | Code 128                                                       | DPD parcel label: 27 characters plus the `%` tag    |
+| `SSCC18`     | Code 128                                                       | GS1-128 `(00)` with check digit (alias `NVE18`)     |
+| `EAN14`      | Code 128                                                       | GS1-128 `(01)` with check digit                     |
+| `UPNQR`      | QR                                                             | version 15, level M, ECI 4, ISO 8859-2 byte mode    |
+| `Mailmark2D` | Data Matrix                                                    | Royal Mail 2D layout, 24×24, 32×32 or 16×48         |
+| `Truncated`  | DataBar                                                        | 13 modules high                                     |
+
+```js
+writer.encode("ITF", "1234567890123", { variant: "ITF14" }); // text "12345678901231", bearer box
+writer.svg("DataMatrix", "A123BJC5D6E71", { variant: "HIBC" });
+```
+
+Why a variant instead of a format: scanners report these symbols as their base
+symbology (an ITF-14 reads as ITF, a HIBC QR as QR), so the format list stays
+the list of symbologies a reader can return, and test ground truth compares
+directly with reader output. One string option works the same in Rust
+(`Options::variant`), the C ABI (`variant=`), JavaScript and Python, and
+combines with every other option (HIBC over seven bases instead of seven
+formats). The encoded symbol keeps the base `format` and reports the `variant`.
+Variant names are case-insensitive. Bit-for-bit, the linear variants and UPNQR
+match Zint 2.16; HIBC 2D, VIN, UPU S10 and DPD may choose other valid
+encodations or bar ratios and are checked by reading them back.
+
+## Test scenes with ground truth
+
+`scene` draws codes onto one canvas, each at its own place and with its own
+distortions, then applies camera effects to the whole image. The same input and
+seed give the same pixels on every platform.
+
+```js
+const { image, codes } = writer.scene({
+  width: 1920,
+  height: 1080,
+  seed: 7,
+  background: { type: "clutter" },
+  effects: { blur: 0.8, noise: 4, jpegQuality: 70 },
+  codes: [
+    { format: "QRCode", data: "hello", at: [600, 500], modulePx: 4, rotate: 20, tilt: [15, -10] },
+    { format: "EAN13", data: "400638133393", at: [1300, 600], modulePx: 2, curve: 30 },
+    { format: "DataMatrix", data: "lot 42", random: 0.5 },
+  ],
+});
+```
+
+```python
+from tapirscan.write import Code, scene
+
+sample = scene(
+    1920,
+    1080,
+    [
+        Code("QRCode", "hello", at=(600, 500), module_px=4, rotate=20, tilt=(15, -10)),
+        Code("EAN13", "400638133393", at=(1300, 600), module_px=2, curve=30),
+        Code("DataMatrix", "lot 42", random=0.5),
+    ],
+    seed=7,
+    background="clutter",
+    blur=0.8,
+    noise=4,
+    jpeg_quality=70,
+)
+```
+
+Codes without `at` are placed at random free spots; a code that does not fit raises an error.
+
+### On your own photo
+
+Pass a photo as the background and the photo's size as the canvas. Without
+effects the photo stays unchanged except where the code is drawn; `codes[0].corners`
+says where it landed.
+
+```js
+const photo = ctx.getImageData(0, 0, canvas.width, canvas.height); // or a WriterImage
+const { image, codes } = writer.scene({
+  width: photo.width,
+  height: photo.height,
+  color: true,
+  background: { type: "image", image: photo },
+  codes: [{ format: "QRCode", data: "hello", at: [400, 300], modulePx: 5, rotate: 15 }],
+});
+ctx.putImageData(toImageData(image), 0, 0);
+```
+
+```python
+from PIL import Image
+from tapirscan.write import Code, scene
+
+photo = Image.open("shelf.jpg")  # or a uint8 NumPy array
+out = scene(
+    photo.width,
+    photo.height,
+    [Code("QRCode", "hello", at=(400, 300), module_px=5, rotate=15)],
+    color=True,
+    background=photo,
+)
+out.image.to_pil().convert("RGB").save("shelf_with_code.jpg")
+```
+
+The code is printed on a white label by default; `background="none"` on the
+code draws the ink straight onto the photo, and `tilt`, `curve` or `contrast`
+make it sit in the scene.
+
+### Per code
+
+| Option                          | Effect                                                                            |
+| ------------------------------- | --------------------------------------------------------------------------------- |
+| `at`, `modulePx` / `module_px`  | centre in pixels, module size in pixels                                           |
+| `rotate`                        | in-plane rotation (degrees)                                                       |
+| `tilt`, `distance`              | perspective tilt (yaw, pitch in degrees); camera distance in label diagonals      |
+| `curve`                         | wrapped around a cylinder (degrees over the half width; more is a thinner bottle) |
+| `shine`                         | 0–1, glossy label: a specular stripe along the bottle and darker sides            |
+| `warp`                          | wavy paper, amplitude in modules                                                  |
+| `mirror`, `invert`              | mirrored, light-on-dark                                                           |
+| `foreground`, `background`      | colours; a transparent background shows the scene                                 |
+| `contrast`                      | 0–1, how far ink and paper are apart                                              |
+| `printGrowth` / `print_growth`  | ink spread in modules (negative: thinner bars)                                    |
+| `quietZone`, `barHeight`        | as for `image`                                                                    |
+| `damage`, `occlude`, `halftone` | fraction of flipped cells, number of blobs, dot period (px)                       |
+| `random`                        | 0–1, draws all unset distortions at that strength                                 |
+
+### Whole image
+
+`gradient`, `vignette`, `shadow`, `glare` (lighting); `defocus`, `blur`,
+`motionBlur` + `motionAngle` (blur); `downsample` (render larger, scale down);
+`noise`, `shotNoise`, `saltPepper`; `gamma`; `jpegQuality` (JPEG-like 8×8 block
+quantisation). `randomEffects` / `random_effects` (0–1) draws all unset effects.
+Backgrounds: solid, gradient, texture, clutter (random shapes and text-like
+strokes) or your own image, scaled to cover. `color` produces RGBA instead of
+gray.
+
+`decoys` adds that many barcode-like patches that are not codes (bars of
+random widths, even zebra stripes, random cells, nested squares), placed away
+from the codes. Their corners come back in `decoys`: a reader should find
+nothing there.
+
+### Ground truth
+
+Each entry of `codes` has `format`, `text` (what a scanner should return),
+`corners` (top-left, top-right, bottom-right, bottom-left of the symbol without
+quiet zone, in output pixels), `modulePx` (the smallest module size after
+distortion), `elementPx` (the smallest bar or cell after print growth and
+downsampling), `mirrored` and `inverted`.
+
+The readability fields say whether the finished image still carries the code.
+For every module centre of the undamaged symbol the final pixels are compared
+with the threshold halfway between the light and dark module levels within a
+few modules:
+
+- `margin`: the weakest intact module. 1 is as clean as its neighbours, 0 sits
+  on the threshold, negative is on the wrong side. Rotation at small module
+  sizes, blur, downsampling, noise and JPEG all lower it. Linear codes report
+  the best of five scan lines.
+- `marginP5` / `margin_p5`: the 5th percentile, robust to a few bad pixels.
+- `errors`: the share of module centres on the wrong side, damaged and
+  occluded modules included: what error correction has to absorb.
+- `contrast`: mean light minus mean dark module level, in 8-bit levels.
+
+On random scenes (0.8–3.5 px per module, any rotation, tilt, blur, noise, JPEG)
+the Tapirscan reader read 95% (Code 128) to 100% (QR, Data Matrix, EAN-13) of
+the codes with a positive margin, and nearly all codes with no errors;
+codes with a few percent errors read only sometimes, depending on the error
+correction level. The margin only covers the modules: finding the code needs
+enough resolution as well (MaxiCode's bullseye, for example, needs about
+2–3 px per module).
+
+## Coming from other generators
+
+| Library                           | Tapirscan                                                                               |
+| --------------------------------- | --------------------------------------------------------------------------------------- |
+| ZXing `MultiFormatWriter`         | `encode(format, data, options)`; `ecc` is the level or percent, `margin` is `quietZone` |
+| zxing-cpp `WriteBarcode`          | `image` / `svg`; `CreatorOptions` maps to the symbol options                            |
+| Zint                              | same symbols for MaxiCode, Han Xin and Kanji QR; `--scale` is `moduleSize`              |
+| bwip-js                           | `writer.image` or `writer.svg`; `scale` is `moduleSize`                                 |
+| python-barcode, `qrcode`, `segno` | `tapirscan.write.image` / `svg`, one API for all formats                                |
+| Hand-made test images             | `scene` with a seed, and compare reads against `codes`                                  |
+
+Differences to keep in mind:
+
+- Text payloads are written as UTF-8 bytes and no ECI is added for you; set
+  `eci` (26 for UTF-8) or pass bytes in the encoding you need.
+- Formats with a mandatory check digit (EAN/UPC, Code 32, PZN, MSI, DataBar)
+  get it computed; optional ones (Code 39, ITF, 2 of 5, Codabar) need
+  `checkDigit`.
+- `multibyte` reads the payload as Shift JIS (QR, Micro QR, rMQR) or GB 18030
+  (Han Xin) and packs characters in Kanji or region modes, like Zint's
+  `--fullmultibyte`; ECI 20 (QR, rMQR) and 29/31/32 (Han Xin) turn it on.
+- MicroPDF417 uses byte compaction for non-text bytes. The symbols are still
+  valid, just larger.
+- Zint's `-b ITF14`, `LOGMARS`, `HIBC_QR`, `UPNQR`, `DBAR_OMN` with
+  `--height=13` and the like are `variant` here; Zint's composite symbologies
+  (`EAN13_CC`, `GS1_128_CC`, …) are the base format plus `composite`.
+
+## Other bindings
+
+The C ABI in `writer/abi` (`tapirscan_write`: `tw_run` with `key=value` request
+lines, metadata plus pixel output) is what the JavaScript and Python bindings
+use. The Java/Android, Swift, Dart, C and C++ bindings can wrap the same
+library: build it per platform with `scripts/build_writer.py --native` (or the
+platform's cargo target), ship it next to the scanner library, and add a thin
+`encode` / `image` / `svg` / `scene` wrapper that writes the request lines and
+parses the reply. Until then, use the Rust crate or the JavaScript and Python
+packages.

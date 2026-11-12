@@ -48,6 +48,7 @@ jobs:
             build/wasm/*/Cargo.toml
       - run: python3 scripts/build_native.py
       - run: python3 scripts/build_wasm.py
+      - run: python3 scripts/build_writer.py --wasm --native
       - run: npm ci --prefix bindings/javascript
       - run: npm run build --prefix bindings/javascript
       - run: npm test --prefix bindings/javascript
@@ -112,6 +113,14 @@ jobs:
         run: |
           rustup toolchain install 1.91 --profile minimal
           cargo +1.91 check --offline --all-features --manifest-path build/crates/tapirscan/Cargo.toml
+      - name: Test the barcode writer and its round trips through the reader
+        run: |
+          export PATH="$PWD/build/zint-encoder/frontend:$PATH"
+          cargo test --locked --features augment --manifest-path writer/Cargo.toml
+          cargo clippy --locked --all-targets --features augment --manifest-path writer/Cargo.toml -- -D warnings -W clippy::pedantic
+          cargo clippy --locked --all-targets --manifest-path writer/abi/Cargo.toml -- -D warnings -W clippy::pedantic
+          cargo test --locked --release --manifest-path writer/roundtrip/Cargo.toml
+          cargo clippy --locked --release --all-targets --manifest-path writer/roundtrip/Cargo.toml -- -D warnings -W clippy::pedantic
       - name: Check supplements across installed Python and JavaScript
         env:
           BARCODE_PYTHON_PACKAGE: ${{ github.workspace }}/build/python-installed
@@ -122,6 +131,7 @@ jobs:
         run: |
           python3 scripts/test_python_images.py
           python3 scripts/test_python_sessions.py
+          python3 scripts/test_python_write.py
       - name: Install quality tools
         run: |
           npm install --global pnpm@10.15.1

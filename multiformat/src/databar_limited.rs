@@ -13,6 +13,9 @@
 //! group. Width ranking and decoding here are project-owned.
 use crate::linear::{Read, pattern_error};
 
+/// Value offset of a symbol linked to a GS1 Composite 2D component.
+const LINKAGE: u64 = 2_015_133_531_096;
+
 /// (value base, even-value count, odd modules, odd widest, even modules, even widest)
 /// for the seven character groups.
 const GROUPS: [(u64, u64, usize, u8, usize, u8); 7] = [
@@ -303,7 +306,13 @@ pub fn decode(r: &[f32], s: usize) -> Option<Read> {
     if high > low * 1.3 {
         return None;
     }
-    let value = left.0 * CHARACTER_VALUES + right.0;
+    // A linear component of a GS1 Composite carries the linkage flag as an
+    // offset of 2,015,133,531,096 (ISO/IEC 24724); like the other DataBar
+    // readers, report the GTIN alone.
+    let mut value = left.0 * CHARACTER_VALUES + right.0;
+    if value >= LINKAGE {
+        value -= LINKAGE;
+    }
     if value >= 2_000_000_000_000 {
         return None;
     }
@@ -382,6 +391,30 @@ mod tests {
                 assert_eq!(found.text, format!("01{digits}{check}"));
                 assert_eq!(found.format, "DataBarLimited");
             }
+        }
+    }
+
+    /// Zint 2.16 `-b DBAR_LTD_CC` linear rows: the linkage flag is dropped and
+    /// the GTIN read alone.
+    #[test]
+    fn reads_composite_linear_components() {
+        for (digits, widths) in [
+            (
+                "0112345678901",
+                "112134131322111121112111131112113111122412411",
+            ),
+            (
+                "1999999999999",
+                "141611111115111121112112121111141133211142111",
+            ),
+            (
+                "0000000000000",
+                "111111111115254112111121122111111111111616311",
+            ),
+        ] {
+            let found = read(&runs(widths), 2.).expect(digits);
+            let check = crate::databar::gtin_check(digits);
+            assert_eq!(found.text, format!("01{digits}{check}"));
         }
     }
 

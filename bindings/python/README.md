@@ -463,6 +463,46 @@ Scanning after `close()` raises `RuntimeError`. A custom native library from
 `library_dir` must implement native ABI 8; mismatches are reported with
 rebuild instructions.
 
+## Generating barcodes
+
+`tapirscan.write` encodes every format the scanner reads with a separate native
+library that platform wheels bundle next to the scanner.
+
+```python
+from tapirscan.write import Code, encode, image, scene, svg
+
+doc = svg("QRCode", "https://example.com", module_size=4)
+img = image("EAN13", "400638133393", module_size=2.5)  # gray; channels=4 for RGBA
+pixels = img.pixel_image()  # scan it with tapirscan.scan(pixels)
+grid = encode("DataMatrix", "Tapirscan", shape="rectangular")
+rows = grid.rows()  # one bytes object per row, 1 = dark
+```
+
+`scene` places several codes, also of different formats, on one canvas with
+seeded distortions and returns ground truth for each:
+
+```python
+sample = scene(
+    1280,
+    720,
+    [
+        Code("QRCode", "hello", at=(400, 360), module_px=4, rotate=20, tilt=(15, -10)),
+        Code("EAN13", "400638133393", at=(900, 360), module_px=2, curve=30),
+    ],
+    seed=7,
+    background="clutter",
+    blur=0.8,
+    noise=4,
+    jpeg_quality=70,
+)
+for truth in sample.codes:
+    print(truth.format, truth.text, truth.corners, truth.module_px)
+```
+
+`sample.image` is a `WrittenImage` (`width`, `height`, `channels`, `data`). Errors
+raise `ValueError` with the encoder's message. See
+[Generating barcodes](../../docs/GENERATING_BARCODES.md) for every option.
+
 ## License
 
 Tapirscan is dual-licensed under **MIT OR Apache-2.0**, at your option.

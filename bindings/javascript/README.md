@@ -10,6 +10,9 @@ every decoded barcode with its `text`, `format` and source-image `polygon` / `re
 - **`tapirscan/camera`** (preview) scans a live camera with one of those scanners.
 - **`tapirscan`** (the core) for Node and decoded pixels, scanning synchronously
   on the calling thread.
+- **`tapirscan/write`** generates barcodes in every readable format, and test
+  scenes with several distorted codes plus their ground truth
+  ([Generating barcodes](#generating-barcodes)).
 
 [Try the live demo](https://tapirscan.f-kleinicke.de) · [Browser apps](#browser-apps-react-and-svelte) · [Core API](#core-api) · [WASM loading](#wasm-loading) · [All options](#all-options) · [Results](#results)
 
@@ -934,6 +937,50 @@ exported `ScannerError` with `.message` and a `.code`:
 
 Loader and fetch errors reject `Scanner.create` and the one-shot helpers. Dispose
 reusable scanners in `finally`.
+
+## Generating barcodes
+
+`tapirscan/write` encodes all formats the scanner reads, using its own small WASM
+module (`wasm/write.wasm`, loaded on first use; the scanners never load it).
+
+```js
+import { createWriter } from "tapirscan/write";
+
+const writer = await createWriter();
+const svg = writer.svg("QRCode", "https://example.com", { moduleSize: 4 });
+const png = writer.image("EAN13", "400638133393", { moduleSize: 2.5, channels: 4 });
+// png: { width, height, channels: 4, data } for an ImageData or canvas
+const grid = writer.encode("DataMatrix", "Tapirscan", { shape: "rectangular" });
+// grid.modules: one byte per module, 1 = dark
+```
+
+`moduleSize` may be fractional. Symbol options include `ecc`, `version`, `mask`,
+`columns`, `eci`, `gs1`, `shape`, `dmre`, `compact`, `mode`, `checkDigit`,
+`addOn`, `readerInit`, `structuredAppend` and `primary` (MaxiCode). Render options
+are `moduleSize`, `quietZone`, `barHeight`, `foreground` and `background` (hex
+colours). Errors throw with the encoder's message.
+
+`scene` places several codes, also of different formats, on one canvas with
+seeded distortions, and returns ground truth for each:
+
+```js
+const { image, codes } = writer.scene({
+  width: 1280,
+  height: 720,
+  seed: 7,
+  background: { type: "clutter" },
+  effects: { blur: 0.8, noise: 4, jpegQuality: 70 },
+  codes: [
+    { format: "QRCode", data: "hello", at: [400, 360], modulePx: 4, rotate: 20, tilt: [15, -10] },
+    { format: "EAN13", data: "400638133393", at: [900, 360], modulePx: 2, curve: 30 },
+  ],
+});
+for (const c of codes) console.log(c.format, c.text, c.corners, c.modulePx);
+```
+
+The same options and seed give the same pixels everywhere. See
+[Generating barcodes](../../docs/GENERATING_BARCODES.md) for every distortion and
+effect.
 
 ## License
 

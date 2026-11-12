@@ -1,0 +1,420 @@
+//! Whole-canvas photometric effects on `f32` planes (0-255 scale).
+
+// Pixel indices and kernel radii convert between `usize`/`isize` and `f32`;
+// canvas sizes stay far below 2^24, so the conversions are exact.
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss,
+    clippy::cast_possible_wrap
+)]
+
+use super::rng::Rng;
+
+/// Planar image: `channels` planes of `width * height` samples.
+#[derive(Clone, Debug)]
+#[allow(clippy::struct_field_names)] // `Planes::planes` is the plane list itself
+pub(crate) struct Planes {
+    pub(crate) width: usize,
+    pub(crate) height: usize,
+    pub(crate) planes: Vec<Vec<f32>>,
+}
+
+impl Planes {
+    pub(crate) fn new(width: usize, height: usize, channels: usize) -> Self {
+        Self {
+            width,
+            height,
+            planes: vec![vec![0.0; width * height]; channels],
+        }
+    }
+
+    fn each(&mut self, mut f: impl FnMut(&mut [f32], usize, usize)) {
+        let (w, h) = (self.width, self.height);
+        for p in &mut self.planes {
+            f(p, w, h);
+        }
+    }
+}
+
+/// Multiply by a smooth light field: linear gradient, vignette and a soft
+/// shadow edge; then add a glare spot.
+pub(crate) fn illuminate(
+    img: &mut Planes,
+    gradient: f32,
+    vignette: f32,
+    shadow: f32,
+    glare: f32,
+    rng: &mut Rng,
+) {
+    if gradient <= 0.0 && vignette <= 0.0 && shadow <= 0.0 && glare <= 0.0 {
+        return;
+    }
+    let (w, h) = (img.width as f32, img.height as f32);
+    let ga = rng.range(0.0, std::f32::consts::TAU);
+    let (gx, gy) = (ga.cos(), ga.sin());
+    let sa = rng.range(0.0, std::f32::consts::TAU);
+    let (sx, sy) = (sa.cos(), sa.sin());
+    let s_off = rng.range(-0.3, 0.3) * w.min(h);
+    let soft = rng.range(0.02, 0.15) * w.min(h);
+    let (glx, gly) = (rng.range(0.1, 0.9) * w, rng.range(0.1, 0.9) * h);
+    let gls = rng.range(0.05, 0.25) * w.min(h);
+    let diag = w.hypot(h) / 2.0;
+    let mut field = vec![0.0f32; img.width * img.height];
+    let mut add = vec![0.0f32; if glare > 0.0 { field.len() } else { 0 }];
+    for y in 0..img.height {
+        let fy = y as f32 + 0.5 - h / 2.0;
+        for x in 0..img.width {
+            let fx = x as f32 + 0.5 - w / 2.0;
+            let mut m = 1.0 + gradient * (fx * gx + fy * gy) / diag - gradient * 0.5;
+            m *= 1.0 - vignette * (fx * fx + fy * fy) / (diag * diag);
+            if shadow > 0.0 {
+                let t = ((fx * sx + fy * sy - s_off) / soft).clamp(-1.0, 1.0);
+                m *= 1.0 - shadow * 0.5 * (1.0 + t);
+            }
+            field[y * img.width + x] = m.max(0.0);
+            if glare > 0.0 {
+                let d2 = ((x as f32 - glx).powi(2) + (y as f32 - gly).powi(2)) / (2.0 * gls * gls);
+                add[y * img.width + x] = glare * (-d2).exp();
+            }
+        }
+    }
+    img.each(|p, _, _| {
+        for (i, v) in p.iter_mut().enumerate() {
+            *v *= field[i];
+            if let Some(&g) = add.get(i) {
+                *v += (255.0 - *v) * g;
+            }
+        }
+    });
+}
+
+/// Separable Gaussian blur.
+pub(crate) fn gaussian(img: &mut Planes, sigma: f32) {
+    if sigma < 0.15 {
+        return;
+    }
+    let r = (sigma * 3.0).ceil() as usize;
+    let mut k: Vec<f32> = (0..=2 * r)
+        .map(|i| {
+            let d = i as f32 - r as f32;
+            (-d * d / (2.0 * sigma * sigma)).exp()
+        })
+        .collect();
+    let sum: f32 = k.iter().sum();
+    for v in &mut k {
+        *v /= sum;
+    }
+    img.each(|p, w, h| {
+        convolve_rows(p, w, h, &k);
+        let mut t = transpose(p, w, h);
+        convolve_rows(&mut t, h, w, &k);
+        p.copy_from_slice(&transpose(&t, h, w));
+    });
+}
+
+fn convolve_rows(p: &mut [f32], w: usize, h: usize, k: &[f32]) {
+    let r = k.len() / 2;
+    let mut row = vec![0.0; w + 2 * r];
+    for y in 0..h {
+        let src = &mut p[y * w..(y + 1) * w];
+        // Clamp-to-edge padding.
+        for (i, v) in row.iter_mut().enumerate() {
+            *v = src[i.saturating_sub(r).min(w - 1)];
+        }
+        for (x, out) in src.iter_mut().enumerate() {
+            *out = k.iter().zip(&row[x..x + k.len()]).map(|(a, b)| a * b).sum();
+        }
+    }
+}
+
+fn transpose(p: &[f32], w: usize, h: usize) -> Vec<f32> {
+    let mut out = vec![0.0; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            out[x * h + y] = p[y * w + x];
+        }
+    }
+    out
+}
+
+fn bilinear(p: &[f32], w: usize, h: usize, x: f32, y: f32) -> f32 {
+    let x = x.clamp(0.0, (w - 1) as f32);
+    let y = y.clamp(0.0, (h - 1) as f32);
+    let (x0, y0) = (x as usize, y as usize);
+    let (x1, y1) = ((x0 + 1).min(w - 1), (y0 + 1).min(h - 1));
+    let (fx, fy) = (x - x0 as f32, y - y0 as f32);
+    let a = p[y0 * w + x0] + (p[y0 * w + x1] - p[y0 * w + x0]) * fx;
+    let b = p[y1 * w + x0] + (p[y1 * w + x1] - p[y1 * w + x0]) * fx;
+    a + (b - a) * fy
+}
+
+/// Linear motion blur of `length` pixels at `angle` radians.
+pub(crate) fn motion(img: &mut Planes, length: f32, angle: f32) {
+    if length < 1.0 {
+        return;
+    }
+    let n = length.ceil() as usize + 1;
+    let (dx, dy) = (angle.cos(), angle.sin());
+    img.each(|p, w, h| {
+        let src = p.to_vec();
+        for y in 0..h {
+            for x in 0..w {
+                let mut acc = 0.0;
+                for i in 0..n {
+                    let t = (i as f32 / (n - 1) as f32 - 0.5) * length;
+                    acc += bilinear(&src, w, h, x as f32 + t * dx, y as f32 + t * dy);
+                }
+                p[y * w + x] = acc / n as f32;
+            }
+        }
+    });
+}
+
+/// Defocus: uniform disk of `radius` pixels, via per-row prefix sums.
+pub(crate) fn defocus(img: &mut Planes, radius: f32) {
+    if radius < 0.5 {
+        return;
+    }
+    let r = radius.round() as isize;
+    let spans: Vec<isize> = (-r..=r)
+        .map(|dy| {
+            ((radius * radius - (dy * dy) as f32).max(0.0))
+                .sqrt()
+                .round() as isize
+        })
+        .collect();
+    img.each(|p, w, h| {
+        let (wi, hi) = (w as isize, h as isize);
+        let mut prefix = vec![0.0f32; (w + 1) * h];
+        for y in 0..h {
+            for x in 0..w {
+                prefix[y * (w + 1) + x + 1] = prefix[y * (w + 1) + x] + p[y * w + x];
+            }
+        }
+        for y in 0..hi {
+            for x in 0..wi {
+                let (mut acc, mut count) = (0.0, 0.0);
+                for (k, &s) in spans.iter().enumerate() {
+                    let yy = (y + k as isize - r).clamp(0, hi - 1) as usize;
+                    let (a, b) = ((x - s).max(0) as usize, (x + s + 1).min(wi) as usize);
+                    acc += prefix[yy * (w + 1) + b] - prefix[yy * (w + 1) + a];
+                    count += (b - a) as f32;
+                }
+                p[y as usize * w + x as usize] = acc / count;
+            }
+        }
+    });
+}
+
+/// Average down by `factor`, then upscale bilinearly to the original size.
+pub(crate) fn resample(img: &mut Planes, factor: f32) {
+    if factor <= 1.01 {
+        return;
+    }
+    img.each(|p, w, h| {
+        let (sw, sh) = (
+            ((w as f32 / factor).ceil() as usize).max(1),
+            ((h as f32 / factor).ceil() as usize).max(1),
+        );
+        let mut small = vec![0.0f32; sw * sh];
+        for sy in 0..sh {
+            let (y0, y1) = (
+                (sy as f32 * factor) as usize,
+                (((sy + 1) as f32 * factor) as usize).clamp(1, h),
+            );
+            for sx in 0..sw {
+                let (x0, x1) = (
+                    (sx as f32 * factor) as usize,
+                    (((sx + 1) as f32 * factor) as usize).clamp(1, w),
+                );
+                let (x0, y0) = (x0.min(x1 - 1), y0.min(y1 - 1));
+                let mut acc = 0.0;
+                for y in y0..y1 {
+                    acc += p[y * w + x0..y * w + x1].iter().sum::<f32>();
+                }
+                small[sy * sw + sx] = acc / ((x1 - x0) * (y1 - y0)) as f32;
+            }
+        }
+        for y in 0..h {
+            for x in 0..w {
+                p[y * w + x] = bilinear(
+                    &small,
+                    sw,
+                    sh,
+                    (x as f32 + 0.5) / factor - 0.5,
+                    (y as f32 + 0.5) / factor - 0.5,
+                );
+            }
+        }
+    });
+}
+
+/// Gaussian, signal-dependent (shot) and salt-and-pepper noise.
+pub(crate) fn noise(img: &mut Planes, sigma: f32, shot: f32, salt_pepper: f32, rng: &mut Rng) {
+    if sigma <= 0.0 && shot <= 0.0 && salt_pepper <= 0.0 {
+        return;
+    }
+    let n = img.width * img.height;
+    for i in 0..n {
+        let sp = salt_pepper > 0.0 && rng.chance(salt_pepper);
+        let value = if rng.chance(0.5) { 255.0 } else { 0.0 };
+        // The same noise sample for every channel keeps colour noise modest.
+        let g = rng.normal();
+        for p in &mut img.planes {
+            if sp {
+                p[i] = value;
+                continue;
+            }
+            let v = p[i];
+            let sd = (sigma * sigma + shot * v.max(0.0)).sqrt();
+            p[i] = v + sd * g;
+        }
+    }
+}
+
+/// Gamma curve on 0-255 values.
+pub(crate) fn gamma(img: &mut Planes, gamma: f32) {
+    if (gamma - 1.0).abs() < 1e-3 {
+        return;
+    }
+    img.each(|p, _, _| {
+        for v in p.iter_mut() {
+            *v = 255.0 * (v.clamp(0.0, 255.0) / 255.0).powf(gamma);
+        }
+    });
+}
+
+const JPEG_LUMA: [u8; 64] = [
+    16, 11, 10, 16, 24, 40, 51, 61, 12, 12, 14, 19, 26, 58, 60, 55, 14, 13, 16, 24, 40, 57, 69, 56,
+    14, 17, 22, 29, 51, 87, 80, 62, 18, 22, 37, 56, 68, 109, 103, 77, 24, 35, 55, 64, 81, 104, 113,
+    92, 49, 64, 78, 87, 103, 121, 120, 101, 72, 92, 95, 98, 112, 100, 103, 99,
+];
+const JPEG_CHROMA: [u8; 64] = [
+    17, 18, 24, 47, 99, 99, 99, 99, 18, 21, 26, 66, 99, 99, 99, 99, 24, 26, 56, 99, 99, 99, 99, 99,
+    47, 66, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99,
+    99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99,
+];
+
+/// JPEG-like compression: 8×8 DCT, quantisation with the standard tables at
+/// `quality` (1-100), inverse DCT. Colour images are processed in `YCbCr`
+/// (without chroma subsampling).
+pub(crate) fn jpeg(img: &mut Planes, quality: u8) {
+    if quality == 0 || quality >= 100 {
+        return;
+    }
+    let q = u32::from(quality.clamp(1, 99));
+    let scale = if q < 50 { 5000 / q } else { 200 - 2 * q };
+    let table = |base: &[u8; 64]| -> [f32; 64] {
+        std::array::from_fn(|i| ((u32::from(base[i]) * scale + 50) / 100).clamp(1, 255) as f32)
+    };
+    let (ql, qc) = (table(&JPEG_LUMA), table(&JPEG_CHROMA));
+    let c: [f32; 64] = std::array::from_fn(|i| {
+        let (k, n) = ((i / 8) as f32, (i % 8) as f32);
+        let a = if k == 0.0 {
+            (1.0f32 / 8.0).sqrt()
+        } else {
+            (2.0f32 / 8.0).sqrt()
+        };
+        a * ((2.0 * n + 1.0) * k * std::f32::consts::PI / 16.0).cos()
+    });
+    let colour = img.planes.len() == 3;
+    if colour {
+        to_ycbcr(img, true);
+    }
+    let (w, h) = (img.width, img.height);
+    for (pi, p) in img.planes.iter_mut().enumerate() {
+        let qt = if pi == 0 { &ql } else { &qc };
+        let mut block = [0.0f32; 64];
+        for by in (0..h).step_by(8) {
+            for bx in (0..w).step_by(8) {
+                for (i, v) in block.iter_mut().enumerate() {
+                    let (y, x) = ((by + i / 8).min(h - 1), (bx + i % 8).min(w - 1));
+                    *v = p[y * w + x] - 128.0;
+                }
+                let mut coef = dct2(&block, &c, false);
+                for (v, &qv) in coef.iter_mut().zip(qt) {
+                    *v = (*v / qv).round() * qv;
+                }
+                let out = dct2(&coef, &c, true);
+                for (i, v) in out.iter().enumerate() {
+                    let (y, x) = (by + i / 8, bx + i % 8);
+                    if y < h && x < w {
+                        p[y * w + x] = v + 128.0;
+                    }
+                }
+            }
+        }
+    }
+    if colour {
+        to_ycbcr(img, false);
+    }
+}
+
+fn dct2(input: &[f32; 64], c: &[f32; 64], inverse: bool) -> [f32; 64] {
+    // Rows then columns: out = C·X·Cᵀ (forward) or Cᵀ·X·C (inverse).
+    let mut tmp = [0.0f32; 64];
+    let mut out = [0.0f32; 64];
+    for r in 0..8 {
+        for k in 0..8 {
+            tmp[r * 8 + k] = (0..8)
+                .map(|n| input[r * 8 + n] * if inverse { c[n * 8 + k] } else { c[k * 8 + n] })
+                .sum();
+        }
+    }
+    for k in 0..8 {
+        for col in 0..8 {
+            out[k * 8 + col] = (0..8)
+                .map(|n| tmp[n * 8 + col] * if inverse { c[n * 8 + k] } else { c[k * 8 + n] })
+                .sum();
+        }
+    }
+    out
+}
+
+fn to_ycbcr(img: &mut Planes, forward: bool) {
+    let n = img.width * img.height;
+    let [r, g, b] = &mut img.planes[..] else {
+        return;
+    };
+    for i in 0..n {
+        let (x, y, z) = (r[i], g[i], b[i]);
+        if forward {
+            r[i] = 0.299 * x + 0.587 * y + 0.114 * z;
+            g[i] = 128.0 - 0.168_736 * x - 0.331_264 * y + 0.5 * z;
+            b[i] = 128.0 + 0.5 * x - 0.418_688 * y - 0.081_312 * z;
+        } else {
+            r[i] = x + 1.402 * (z - 128.0);
+            g[i] = x - 0.344_136 * (y - 128.0) - 0.714_136 * (z - 128.0);
+            b[i] = x + 1.772 * (y - 128.0);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dct_round_trips() {
+        let c: [f32; 64] = std::array::from_fn(|i| {
+            let (k, n) = ((i / 8) as f32, (i % 8) as f32);
+            let a = if k == 0.0 { (1.0f32 / 8.0).sqrt() } else { 0.5 };
+            a * ((2.0 * n + 1.0) * k * std::f32::consts::PI / 16.0).cos()
+        });
+        let x: [f32; 64] = std::array::from_fn(|i| (i * 37 % 255) as f32);
+        let back = dct2(&dct2(&x, &c, false), &c, true);
+        for (a, b) in x.iter().zip(&back) {
+            assert!((a - b).abs() < 1e-2);
+        }
+    }
+
+    #[test]
+    fn blur_preserves_mean() {
+        let mut img = Planes::new(20, 10, 1);
+        img.planes[0][105] = 255.0;
+        gaussian(&mut img, 1.5);
+        let sum: f32 = img.planes[0].iter().sum();
+        assert!((sum - 255.0).abs() < 1.0, "{sum}");
+    }
+}

@@ -69,6 +69,14 @@ class BuildWithLibraries(build_py):
             copied.unlink()
             msg = "Native library changed while packaging; rebuild and retry the wheel"
             raise RuntimeError(msg)
+        # The writer (tapirscan.write) is a separate library built by
+        # scripts/build_writer.py --native; release wheels bundle it.
+        writer = name.replace("tapirscan", "tapirscan_write", 1)
+        if (source / writer).is_file():
+            shutil.copy2(source / writer, destination / writer)
+        elif os.environ.get("TAPIRSCAN_REQUIRE_WRITER") == "1":
+            msg = f"Missing {source / writer}. Run scripts/build_writer.py --native."
+            raise RuntimeError(msg)
 
 
 class CtypesWheel(bdist_wheel):
