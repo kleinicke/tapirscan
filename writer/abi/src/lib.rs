@@ -200,8 +200,8 @@ const RENDER_KEYS: &[&str] = &[
     "background",
 ];
 
-/// Run a request. Lines are `key=value`; blank lines are ignored. The first
-/// line `op=` selects the operation:
+/// Run a request. Lines are `key=value`; blank lines are ignored. The `op` key
+/// (default `encode`) selects the operation:
 ///
 /// - `encode`, `gray`, `rgba`, `svg`: one symbol from the symbol keys
 ///   (`format`, `data` as hex, and the [`Options`] fields), drawn with
@@ -268,6 +268,9 @@ pub fn run(request: &[u8], pixels: &[u8]) -> Res<Out> {
             head.check(&[SYMBOL_KEYS, RENDER_KEYS])?;
             let symbol = symbol(&head)?;
             let options = render_options(&head)?;
+            if matches!(op, "gray" | "rgba") {
+                check_image_size(&symbol, &options)?;
+            }
             Ok(output(op, &symbol, &options))
         }
         other => Err(format!("unknown op: {other}")),
@@ -322,13 +325,18 @@ fn symbol(k: &Keys) -> Res<Symbol> {
 }
 
 fn hex(s: &str) -> Res<Vec<u8>> {
-    let s = s.trim();
+    let nibble = |c: u8| char::from(c).to_digit(16);
+    let s = s.trim().as_bytes();
     if !s.len().is_multiple_of(2) {
         return Err("data must be hex".into());
     }
-    (0..s.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).map_err(|_| "data must be hex".into()))
+    s.as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&[h, l]| match (nibble(h), nibble(l)) {
+            (Some(h), Some(l)) => Ok(u8::try_from(h * 16 + l).expect("two hex digits fit a byte")),
+            _ => Err("data must be hex".into()),
+        })
         .collect()
 }
 
@@ -387,6 +395,29 @@ fn render_options(k: &Keys) -> Res<RenderOptions> {
         o.background = colour(c)?;
     }
     Ok(o)
+}
+
+/// Images are limited to 16384 pixels a side, like scene canvases: a large
+/// symbol at a large `module_size` would otherwise abort on allocation, which
+/// WebAssembly cannot recover from.
+fn check_image_size(symbol: &Symbol, options: &RenderOptions) -> Res<()> {
+    let qz = options.quiet_zone.unwrap_or(symbol.quiet_zone);
+    let height = match (&symbol.kind, options.bar_height) {
+        (SymbolKind::Linear(_), Some(h)) => f32::from(h.max(1)),
+        _ => symbol.height(),
+    };
+    let w = f32::from(qz.left) + symbol.width() + f32::from(qz.right);
+    let h = f32::from(qz.top) + height + f32::from(qz.bottom);
+    // A turned image is never wider or taller than w + h.
+    let side = if options.rotation.rem_euclid(90.0) == 0.0 {
+        w.max(h)
+    } else {
+        w + h
+    };
+    if side * options.module_size > 16_384.0 {
+        return Err("images are limited to 16384 pixels a side".into());
+    }
+    Ok(())
 }
 
 fn output(op: &str, symbol: &Symbol, options: &RenderOptions) -> Out {
@@ -761,6 +792,15 @@ mod tests {
             run(b"format=Code128\ndata=41\nmodul_size=2", &[])
                 .unwrap_err()
                 .contains("unknown key")
+        );
+        // Non-ASCII and signed hex must be errors, not panics (a panic traps
+        // in WebAssembly).
+        assert!(run("format=Code128\ndata=4\u{e9}".as_bytes(), &[]).is_err());
+        assert!(run(b"format=Code128\ndata=+f", &[]).is_err());
+        assert!(
+            run(b"op=gray\nformat=QRCode\ndata=41\nmodule_size=1000", &[])
+                .unwrap_err()
+                .contains("16384")
         );
     }
 

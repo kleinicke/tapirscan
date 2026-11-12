@@ -80,7 +80,7 @@ pub(super) fn micro(data: &[u8], o: &Options) -> Result<BitMatrix> {
         let mut stream = Bits::new();
         modes.write(&mut stream, &units, &segs, false);
         let codewords = finish(stream, data_bits, 2 * version + 1);
-        let all = interleave(&codewords, data_cw.div_ceil(1) + ecc_cw, 1);
+        let all = interleave(&codewords, data_cw + ecc_cw, 1);
         let mut payload = codeword_bits(&all[..data_cw])[..data_bits].to_vec();
         payload.extend(codeword_bits(&all[data_cw..]));
         return Ok(micro_matrix(version, symbol, &payload, o.mask));

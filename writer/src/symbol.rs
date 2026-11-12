@@ -48,7 +48,8 @@ impl BitMatrix {
 }
 
 /// Linear (1D) symbol: alternating bar and space widths in modules, starting
-/// with a bar.
+/// with a bar. A symbol that starts with a space (Korea Post) has a first
+/// bar of width 0.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Linear {
     /// Bar, space, bar, ... widths in modules.
@@ -58,8 +59,31 @@ pub struct Linear {
 }
 
 impl Linear {
+    /// Bar height in modules for formats without a specified height.
+    pub(crate) const DEFAULT_HEIGHT: u16 = 50;
+
     pub(crate) fn new(widths: Vec<u8>, height: u16) -> Self {
         Self { widths, height }
+    }
+
+    /// Build from one flag per module (`true` = bar); must start with a bar.
+    pub(crate) fn from_modules(modules: &[bool], height: u16) -> Self {
+        let mut widths: Vec<u8> = Vec::new();
+        let mut current = true;
+        let mut run = 0u8;
+        for &m in modules {
+            if m == current {
+                run += 1;
+            } else {
+                widths.push(run);
+                current = m;
+                run = 1;
+            }
+        }
+        if run > 0 && current {
+            widths.push(run);
+        }
+        Self::new(widths, height)
     }
 
     /// Width in modules.
@@ -350,28 +374,6 @@ fn hex_dark(m: &BitMatrix, u: f32, v: f32) -> bool {
     let dx = (u - (best.1 as f32 + shift)).abs();
     let dy = (v - (best.2 as f32 * HEX_ROW + HEX_HEIGHT / 2.0)).abs();
     dx <= 0.5 * HEX_FILL && dx + dy * 1.732_050_8 <= HEX_FILL
-}
-
-impl Linear {
-    /// Build from one flag per module (`true` = bar); must start with a bar.
-    pub(crate) fn from_modules(modules: &[bool], height: u16) -> Self {
-        let mut widths: Vec<u8> = Vec::new();
-        let mut current = true;
-        let mut run = 0u8;
-        for &m in modules {
-            if m == current {
-                run += 1;
-            } else {
-                widths.push(run);
-                current = m;
-                run = 1;
-            }
-        }
-        if run > 0 && current {
-            widths.push(run);
-        }
-        Self::new(widths, height)
-    }
 }
 
 /// Module flags from a pattern string of `1` (bar) and `0` (space).

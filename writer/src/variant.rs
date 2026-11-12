@@ -439,12 +439,9 @@ fn payload(variant: Variant, data: &[u8], options: &Options, o: &mut Options) ->
         }
         Variant::Leitcode | Variant::Identcode => {
             let len = if variant == Variant::Leitcode { 13 } else { 11 };
-            if data.len() > len {
-                return invalid(format!("{variant}: up to {len} digits"));
-            }
-            let (d, _) = padded(data, len, variant.name())?;
+            let (d, given) = padded(data, len, variant.name())?;
             o.check_digit = false;
-            with_check(&d, None, deutsche_post(&d), variant.name())?.into_bytes()
+            with_check(&d, given, deutsche_post(&d), variant.name())?.into_bytes()
         }
         Variant::Logmars => {
             if data.len() > 30 {
@@ -574,6 +571,17 @@ mod tests {
         assert_eq!(deutsche_post(&[2, 1, 3, 4, 8, 0, 7, 5, 0, 1, 6, 4, 0]), 1);
         assert!(vin(b"1M8GDM9AXKP042788").is_ok());
         assert!(vin(b"1M8GDM9A1KP042788").is_err());
+    }
+
+    #[test]
+    fn deutsche_post_takes_its_check_digit() {
+        let leit = |d: &[u8]| encode(Variant::Leitcode, Format::Itf, d, &Options::default());
+        let (a, b) = (
+            leit(b"2134807501640").unwrap(),
+            leit(b"21348075016401").unwrap(),
+        );
+        assert_eq!(a.kind, b.kind);
+        assert!(leit(b"21348075016402").is_err());
     }
 
     #[test]

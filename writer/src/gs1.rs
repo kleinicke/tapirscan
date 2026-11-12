@@ -20,9 +20,11 @@ fn fixed_length(ai: &[u8]) -> bool {
 }
 
 /// Convert bracketed GS1 element strings to the FNC1-separated form. Data that
-/// does not start with `(` or `[` is assumed to be converted already.
+/// does not start with `(` or `[` is assumed to be converted already. Empty data
+/// is rejected: a symbol holding only the leading FNC1 carries nothing.
 pub(crate) fn parse(data: &[u8]) -> Result<Vec<u8>> {
     let (open, close) = match data.first() {
+        None => return Err(Error::InvalidData("GS1 data is empty".into())),
         Some(b'(') => (b'(', b')'),
         Some(b'[') => (b'[', b']'),
         _ => return Ok(data.to_vec()),

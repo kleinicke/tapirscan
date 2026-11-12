@@ -37,5 +37,8 @@ pub(crate) fn encode(format: Format, data: &[u8], options: &Options) -> Result<E
         _ => &[4, 1, 1, 1, 1],
     });
     let text = d.iter().map(|&x| char::from(b'0' + x)).collect();
-    Ok((SymbolKind::Linear(Linear::new(w, 50)), text))
+    Ok((
+        SymbolKind::Linear(Linear::new(w, Linear::DEFAULT_HEIGHT)),
+        text,
+    ))
 }

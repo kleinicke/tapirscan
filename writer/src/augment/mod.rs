@@ -491,29 +491,54 @@ impl Scene {
     ///
     /// # Errors
     ///
-    /// [`Error::InvalidOption`] for an empty canvas, a non-positive module
-    /// size, or a randomly placed code that does not fit next to the others.
+    /// [`Error::InvalidOption`] for an empty canvas, a background image whose
+    /// data does not match its size, a non-positive or non-finite code option,
+    /// a tilt too steep for the camera distance, or a randomly placed code
+    /// that does not fit next to the others.
     pub fn render(&self) -> Result<Sample> {
         if self.width == 0 || self.height == 0 {
             return Err(Error::InvalidOption("empty canvas".into()));
+        }
+        if let Background::Image(src) = &self.background
+            && (src.width == 0
+                || src.height == 0
+                || src.channels == 0
+                || src.data.len() != src.width * src.height * src.channels)
+        {
+            return Err(Error::InvalidOption(
+                "background image needs width * height * channels bytes".into(),
+            ));
         }
         let root = Rng::new(mix(self.seed));
         let channels = if self.colour { 3 } else { 1 };
         let mut img = Planes::new(self.width, self.height, channels);
         background::fill(&mut img, &self.background, &mut root.fork(1));
-        let mut placed: Vec<(f32, f32, f32, f32)> = Vec::new();
+        let mut prepared = self
+            .codes
+            .iter()
+            .enumerate()
+            .map(|(i, code)| {
+                let mut rng = root.fork(100 + i as u64);
+                Prepared::new(code, &mut rng, channels).map(|p| (p, rng))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        // Codes at explicit positions first, so random ones keep clear of them
+        // whatever their order in the scene.
+        let mut placed: Vec<Option<(f32, f32, f32, f32)>> = vec![None; self.codes.len()];
+        for explicit in [true, false] {
+            for (i, (code, (p, rng))) in self.codes.iter().zip(&mut prepared).enumerate() {
+                if code.center.is_some() != explicit {
+                    continue;
+                }
+                let taken: Vec<_> = placed.iter().flatten().copied().collect();
+                p.mapping = place(p.mapping.clone(), code, &taken, self, rng)?;
+                placed[i] = Some(bounds(&p.mapping.outline()));
+            }
+        }
+        let placed: Vec<_> = placed.into_iter().flatten().collect();
         let mut truths = Vec::with_capacity(self.codes.len());
         let mut probes = Vec::with_capacity(self.codes.len());
-        for (i, code) in self.codes.iter().enumerate() {
-            let mut rng = root.fork(100 + i as u64);
-            let prepared = Prepared::new(code, &mut rng, channels)?;
-            let mapping = place(prepared.mapping.clone(), code, &placed, self, &mut rng)?;
-            let mut prepared = Prepared {
-                mapping,
-                ..prepared
-            };
-            let outline = bounds(&prepared.mapping.outline());
-            placed.push(outline);
+        for (code, (mut prepared, _)) in self.codes.iter().zip(prepared) {
             prepared.draw(&mut img);
             truths.push(prepared.truth(code, &self.effects));
             prepared.locate_probes(self.width, self.height);
@@ -609,6 +634,8 @@ struct Prepared {
     mirrored: bool,
     growth: f32,
     ink: [f32; 3],
+    /// Opacity of the ink over the scene (only below 1 without a label).
+    ink_alpha: f32,
     label: Option<[f32; 3]>,
     /// Label rectangles (x, y, w, h) in modules with a colour.
     blobs: Vec<Blob>,
@@ -631,6 +658,26 @@ impl Prepared {
         if !(code.module_px > 0.0 && code.module_px.is_finite()) {
             return Err(Error::InvalidOption("module_px must be positive".into()));
         }
+        let (cx, cy) = code.center.unwrap_or_default();
+        let values = [
+            cx,
+            cy,
+            code.rotation,
+            code.tilt.0,
+            code.tilt.1,
+            code.distance,
+            code.curvature,
+            code.warp,
+            code.contrast,
+            code.print_growth,
+            code.damage,
+            code.halftone,
+            code.shine,
+            code.random,
+        ];
+        if !values.iter().all(|v| v.is_finite()) {
+            return Err(Error::InvalidOption("code options must be finite".into()));
+        }
         let s = code.random.clamp(0.0, 1.0);
         // Any rotation is equally plausible, so random rotation ignores the strength.
         let rotation = code.rotation
@@ -646,9 +693,16 @@ impl Prepared {
                 0.0
             }
         };
+        // module_px is the smallest module, so the label grows as 1/cos(tilt):
+        // keep each angle off 90 degrees.
+        if code.tilt.0.abs() > MAX_TILT || code.tilt.1.abs() > MAX_TILT {
+            return Err(Error::InvalidOption(format!(
+                "tilt angles are limited to ±{MAX_TILT} degrees"
+            )));
+        }
         let tilt = (
-            code.tilt.0 + jitter(0.7, -40.0, 40.0),
-            code.tilt.1 + jitter(0.7, -40.0, 40.0),
+            (code.tilt.0 + jitter(0.7, -40.0, 40.0)).clamp(-MAX_TILT, MAX_TILT),
+            (code.tilt.1 + jitter(0.7, -40.0, 40.0)).clamp(-MAX_TILT, MAX_TILT),
         );
         let curvature = code.curvature + jitter(0.3, 0.0, 60.0);
         let warp = code.warp + jitter(0.3, 0.0, 1.5);
@@ -697,6 +751,13 @@ impl Prepared {
             warp,
         };
         let mapping = Mapping::new(size, &shape, rng);
+        // Past a tenfold magnification the near edge heads for the camera
+        // plane and the projected label stretches without bound.
+        if mapping.min_depth() < 0.1 {
+            return Err(Error::InvalidOption(
+                "tilt is too steep for the camera distance".into(),
+            ));
+        }
         // Own stream, so adding shine leaves every other random draw as it was.
         let mut light = rng.fork(0x5348_494E);
         let shine = (code.shine
@@ -717,10 +778,16 @@ impl Prepared {
             background::colour(code.foreground, channels),
             code.background.map(|c| background::colour(c, channels)),
         );
-        if let Some(l) = label {
-            for k in 0..3 {
-                ink[k] = l[k] + (ink[k] - l[k]) * contrast;
+        // Ink opacity over the scene: contrast on a transparent code.
+        let mut ink_alpha = 1.0;
+        match label {
+            Some(l) => {
+                for k in 0..3 {
+                    ink[k] = l[k] + (ink[k] - l[k]) * contrast;
+                }
             }
+            None if !code.inverted => ink_alpha = contrast,
+            None => {}
         }
         if code.inverted {
             // Without a label, an inverted code is the background colour of
@@ -764,6 +831,7 @@ impl Prepared {
             mirrored: code.mirrored,
             growth,
             ink,
+            ink_alpha,
             label,
             blobs,
             halftone: code.halftone,
@@ -868,10 +936,6 @@ impl Prepared {
         let step = 1.0 / n as f32;
         let ch = img.planes.len();
         let (lw, lh) = self.mapping.size;
-        let (c45, s45) = (
-            std::f32::consts::FRAC_1_SQRT_2,
-            std::f32::consts::FRAC_1_SQRT_2,
-        );
         for y in ys {
             for x in xs.clone() {
                 let i = y * w + x;
@@ -893,12 +957,18 @@ impl Prepared {
                                 });
                                 let base = match blob {
                                     Some((_, colour)) => *colour,
-                                    None if self.inked(p) => self.ink,
+                                    None if self.inked(p) => {
+                                        let a = self.ink_alpha;
+                                        std::array::from_fn(|k| {
+                                            self.ink[k] * a + canvas[k] * (1.0 - a)
+                                        })
+                                    }
                                     None => self.label.unwrap_or(canvas),
                                 };
                                 let surface = if self.halftone > 0.0 && blob.is_none() {
                                     let period = self.halftone;
-                                    let (u, v) = ((c.0 + c.1) * c45, (c.1 - c.0) * s45);
+                                    let r = std::f32::consts::FRAC_1_SQRT_2; // 45° screen
+                                    let (u, v) = ((c.0 + c.1) * r, (c.1 - c.0) * r);
                                     let t = 0.5
                                         + 0.25
                                             * ((std::f32::consts::TAU * u / period).cos()
@@ -985,6 +1055,9 @@ fn module_probes(symbol: &Symbol, lookup: &Lookup, size: (f32, f32)) -> Vec<Prob
         }
     }
 }
+
+/// Largest yaw or pitch in degrees.
+const MAX_TILT: f32 = 85.0;
 
 /// Scale the mapping to the requested module size and choose its centre.
 fn place(
@@ -1153,6 +1226,75 @@ mod tests {
         // Damage counts as errors but leaves the margin of intact modules.
         let damaged = run(&qr, 4.0, 0.0, 0.0, 0.05);
         assert!(damaged.errors > 0.02 && damaged.margin > 0.9, "{damaged:?}");
+    }
+
+    #[test]
+    fn rejects_bad_geometry() {
+        let render = |code: Code| Scene::new(200, 200).add(code).render();
+        assert!(render(Code::new(block(10)).rotate(f32::NAN)).is_err());
+        assert!(render(Code::new(block(10)).at(f32::INFINITY, 0.0)).is_err());
+        let at = |tilt: f32, distance: f32| Code {
+            distance,
+            ..Code::new(block(10)).at(100.0, 100.0).tilt(tilt, 0.0)
+        };
+        assert!(render(at(85.0, 0.5)).is_ok());
+        let steep = render(at(89.0, 2.5));
+        assert!(matches!(steep, Err(Error::InvalidOption(m)) if m.contains("85")));
+        // A wide label close to the camera reaches the camera plane.
+        let mut bars = Code::new(block(1)).at(100.0, 100.0).tilt(84.0, 0.0);
+        bars.symbol.kind = SymbolKind::Matrix(BitMatrix::new(60, 1));
+        bars.distance = 0.5;
+        let near = render(bars);
+        assert!(matches!(near, Err(Error::InvalidOption(m)) if m.contains("steep")));
+    }
+
+    #[test]
+    fn rejects_short_background_image() {
+        let image = Image {
+            width: 10,
+            height: 10,
+            channels: 1,
+            data: vec![0; 50],
+        };
+        let r = Scene::new(50, 50)
+            .background(Background::Image(image))
+            .render();
+        assert!(r.is_err());
+    }
+
+    #[test]
+    fn random_codes_avoid_later_explicit_ones() {
+        for seed in 0..20 {
+            let sample = Scene::new(200, 200)
+                .seed(seed)
+                .add(Code::new(block(10)).module_px(3.0))
+                .add(Code::new(block(10)).module_px(3.0).at(50.0, 50.0))
+                .render()
+                .unwrap();
+            let (a, b) = (
+                bounds(&sample.codes[0].corners),
+                bounds(&sample.codes[1].corners),
+            );
+            assert!(
+                a.2 <= b.0 || a.0 >= b.2 || a.3 <= b.1 || a.1 >= b.3,
+                "seed {seed}"
+            );
+        }
+    }
+
+    #[test]
+    fn contrast_fades_a_transparent_code() {
+        let sample = Scene::new(100, 100)
+            .add(
+                Code::new(block(10))
+                    .at(50.0, 50.0)
+                    .transparent()
+                    .contrast(0.5),
+            )
+            .render()
+            .unwrap();
+        let centre = sample.image.data[50 * 100 + 50];
+        assert!((120..=135).contains(&centre), "{centre}");
     }
 
     #[test]

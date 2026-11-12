@@ -190,7 +190,7 @@ impl Format {
         }
     }
 
-    /// Parse a canonical name, ignoring ASCII case, `-` and `_`.
+    /// Parse a canonical name, ignoring ASCII case, spaces, `-` and `_`.
     #[must_use]
     pub fn from_name(name: &str) -> Option<Self> {
         let key: String = name

@@ -485,12 +485,19 @@ fn dimensions(total: usize, columns: Option<u8>, rows: Option<u16>) -> Result<(u
         (None, Some(r)) => (total.div_ceil(r).max(1), r),
         (None, None) => (1..=30)
             .map(fit)
-            .filter(|&(_, r)| r <= 90)
+            .filter(|&(c, r)| r <= 90 && c * r <= 928)
             .min_by_key(|&(c, r)| (69 + 17 * c).abs_diff(6 * r))
             .ok_or(Error::DataTooLong)?,
     };
     if c > 30 || r > 90 || c * r < total {
         return Err(Error::DataTooLong);
+    }
+    // The length descriptor and pad words are codewords too, so they must stay
+    // below 929.
+    if c * r > 928 {
+        return Err(Error::InvalidOption(
+            "PDF417 columns x rows must not exceed 928 codewords".into(),
+        ));
     }
     Ok((c, r))
 }
@@ -642,6 +649,20 @@ fn micro(data: &[u8], options: &Options) -> Result<SymbolKind> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejects_more_than_928_codewords() {
+        let options = Options {
+            columns: Some(30),
+            version: Some(90),
+            ..Options::default()
+        };
+        assert!(full(b"A", &options).is_err());
+        assert_eq!(
+            dimensions(928, None, None).map(|(c, r)| c * r <= 928),
+            Ok(true)
+        );
+    }
 
     #[test]
     fn spec_example_text() {

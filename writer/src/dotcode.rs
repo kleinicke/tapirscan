@@ -964,10 +964,6 @@ pub(crate) fn encode(data: &[u8], o: &Options) -> Result<Encoded> {
     } else {
         data.to_vec()
     };
-    if payload.is_empty() {
-        return Err(Error::InvalidData("DotCode needs at least one byte".into()));
-    }
-
     let msg = encode_message(&payload, o.gs1, eci, o.reader_init, structapp);
     let mut codewords = msg.codewords;
     let mut data_length = codewords.len() + msg.structapp.len();

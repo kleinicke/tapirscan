@@ -28,9 +28,10 @@ fn int(s: &str) -> Option<u32> {
 /// optional `A` (half frame); `S`/`X` = 62, `K`/`00` = 63, `F` = 0. The text
 /// is zxing-cpp's form, `part1-part2` plus `/frame` and `A`.
 pub(crate) fn encode(data: &[u8], _options: &Options) -> Result<Encoded> {
-    let Ok(input) = std::str::from_utf8(data) else {
+    if !data.is_ascii() {
         return invalid("DX film edge accepts ASCII only");
-    };
+    }
+    let input = std::str::from_utf8(data).expect("ASCII is UTF-8");
     if input.len() > 10 || !input.starts_with(|c: char| c.is_ascii_digit()) {
         return invalid("DX film edge takes up to 10 characters, starting with a digit");
     }
@@ -104,4 +105,13 @@ pub(crate) fn encode(data: &[u8], _options: &Options) -> Result<Encoded> {
         }
     }
     Ok((SymbolKind::Matrix(m), text))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn rejects_non_ascii() {
+        let data = "1234\u{e9}".as_bytes();
+        assert!(super::encode(data, &crate::Options::default()).is_err());
+    }
 }

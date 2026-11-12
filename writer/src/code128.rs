@@ -149,37 +149,34 @@ fn codewords(items: &[Item], reader_init: bool) -> (usize, Vec<u8>) {
 /// same glyph count as [`codewords`] but ties go to set C first. Returns the
 /// start code, the codewords after it and whether the final set is C.
 fn gs1_zint_codewords(src: &[u8]) -> (u8, Vec<u8>, bool) {
-    // cost[i][p]: fewest glyphs for src[i..] after prior set p (0 start, 1 B, 2 C).
-    fn cost(src: &[u8], i: usize, prior: usize, memo: &mut Vec<[(u32, usize); 3]>) -> u32 {
-        if memo[i][prior].0 != 0 {
-            return memo[i][prior].0;
-        }
-        let ch = src[i];
-        let fnc1 = ch == gs1::FNC1;
-        let can_c = fnc1 || (ch.is_ascii_digit() && src.get(i + 1).is_some_and(u8::is_ascii_digit));
-        let mut best = (u32::MAX, 0);
-        for set in [C, B] {
-            let step = if set == C {
-                if !can_c {
-                    continue;
+    // memo[i][p] = (fewest glyphs for src[i..] after prior set p (0 start,
+    // 1 B, 2 C), set to use at i). Filled backwards: entry i only needs
+    // entries after it.
+    let mut memo = vec![[(0u32, 0usize); 3]; src.len()];
+    for i in (0..src.len()).rev() {
+        let fnc1 = src[i] == gs1::FNC1;
+        let can_c =
+            fnc1 || (src[i].is_ascii_digit() && src.get(i + 1).is_some_and(u8::is_ascii_digit));
+        for prior in 0..3 {
+            let mut best = (u32::MAX, 0);
+            for set in [C, B] {
+                let step = if set == C {
+                    if !can_c {
+                        continue;
+                    }
+                    2 - usize::from(fnc1)
+                } else {
+                    1
+                };
+                let rest = memo.get(i + step).map_or(0, |m| m[set].0);
+                let c = 1 + u32::from(prior != set) + rest;
+                if c < best.0 {
+                    best = (c, set);
                 }
-                2 - usize::from(fnc1)
-            } else {
-                1
-            };
-            let mut c = 1 + u32::from(prior != set);
-            if i + step < src.len() {
-                c += cost(src, i + step, set, memo);
             }
-            if c < best.0 {
-                best = (c, set);
-            }
+            memo[i][prior] = best;
         }
-        memo[i][prior] = best;
-        best.0
     }
-    let mut memo = vec![[(0, 0); 3]; src.len()];
-    cost(src, 0, 0, &mut memo);
     let mut set = 0;
     let mut start: u8 = START[B];
     let mut out = Vec::new();
@@ -206,6 +203,24 @@ fn gs1_zint_codewords(src: &[u8]) -> (u8, Vec<u8>, bool) {
     (start, out, set == C)
 }
 
+/// Element widths of start + `codewords` with the check character, the stop
+/// pattern and its final bar appended. `codewords` starts with the start code.
+fn widths(mut codewords: Vec<u8>) -> Vec<u8> {
+    let check = (1u32..)
+        .zip(&codewords[1..])
+        .map(|(weight, &v)| weight * u32::from(v))
+        .sum::<u32>()
+        + u32::from(codewords[0]);
+    codewords.push(u8::try_from(check % 103).expect("below 103"));
+    codewords.push(106);
+    let mut widths: Vec<u8> = codewords
+        .iter()
+        .flat_map(|&v| PATTERNS[usize::from(v)].iter().map(|w| w - b'0'))
+        .collect();
+    widths.push(2);
+    widths
+}
+
 /// GS1-128 element widths (starting with a bar, ending with the stop's
 /// final bar) for the linear part of a GS1 Composite symbol, as Zint writes
 /// it: sets B and C only, and a linkage character before the check
@@ -220,27 +235,14 @@ pub(crate) fn gs1_composite_widths(parsed: &[u8], cc_mode: u8) -> Result<Vec<u8>
         (_, false) => 99,
         (_, true) => 101,
     };
-    let mut all = Vec::with_capacity(cws.len() + 4);
+    let mut all = Vec::with_capacity(cws.len() + 5);
     all.push(start);
     all.extend_from_slice(&cws);
     all.push(linkage);
     if all.len() > 102 {
         return Err(Error::DataTooLong);
     }
-    let check = all
-        .iter()
-        .enumerate()
-        .map(|(i, &v)| u32::from(v) * u32::try_from(i.max(1)).unwrap_or(0))
-        .sum::<u32>()
-        % 103;
-    all.push(u8::try_from(check).unwrap_or(0));
-    all.push(106);
-    let mut widths: Vec<u8> = all
-        .iter()
-        .flat_map(|&v| PATTERNS[usize::from(v)].iter().map(|w| w - b'0'))
-        .collect();
-    widths.push(2);
-    Ok(widths)
+    Ok(widths(all))
 }
 
 pub(crate) fn encode(data: &[u8], options: &Options) -> Result<Encoded> {
@@ -270,21 +272,12 @@ pub(crate) fn encode(data: &[u8], options: &Options) -> Result<Encoded> {
     let mut all = Vec::with_capacity(cws.len() + 3);
     all.push(START[start]);
     all.extend_from_slice(&cws);
-    let check = all
-        .iter()
-        .enumerate()
-        .map(|(i, &v)| u32::from(v) * u32::try_from(i.max(1)).unwrap_or(0))
-        .sum::<u32>()
-        % 103;
-    all.push(u8::try_from(check).unwrap_or(0));
-    all.push(106);
-    let mut widths: Vec<u8> = all
-        .iter()
-        .flat_map(|&v| PATTERNS[usize::from(v)].iter().map(|w| w - b'0'))
-        .collect();
-    widths.push(2);
+    let widths = widths(all);
     let text = String::from_utf8_lossy(data).into_owned();
-    Ok((SymbolKind::Linear(Linear::new(widths, 50)), text))
+    Ok((
+        SymbolKind::Linear(Linear::new(widths, Linear::DEFAULT_HEIGHT)),
+        text,
+    ))
 }
 
 #[cfg(test)]

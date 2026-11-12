@@ -60,5 +60,8 @@ pub(crate) fn encode(data: &[u8], options: &Options) -> Result<Encoded> {
         widths.extend(TABLE[v]);
     }
     widths.extend(&TABLE[11][..5]);
-    Ok((SymbolKind::Linear(Linear::new(widths, 50)), text))
+    Ok((
+        SymbolKind::Linear(Linear::new(widths, Linear::DEFAULT_HEIGHT)),
+        text,
+    ))
 }

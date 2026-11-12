@@ -110,6 +110,15 @@ impl Mapping {
         d
     }
 
+    /// Smallest depth of the label's corners relative to the label centre's
+    /// depth. Near 0 the label edge reaches the camera plane and the
+    /// projection blows up.
+    pub(crate) fn min_depth(&self) -> f32 {
+        let (w, h) = (self.size.0 / 2.0, self.size.1 / 2.0);
+        let hm = &self.h;
+        1.0 - (hm[6].abs() * w + hm[7].abs() * h) / hm[8]
+    }
+
     /// Angle of the surface normal from the viewing axis at label column `x`
     /// (radians, before tilt): the cylinder angle on a curved label, and a
     /// gentle pseudo angle up to ±0.5 across a flat one.

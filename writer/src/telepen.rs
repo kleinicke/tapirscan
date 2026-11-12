@@ -92,7 +92,10 @@ pub(crate) fn encode(format: Format, data: &[u8], _options: &Options) -> Result<
     }
     // The stop mirrors the start; its final one-module space is quiet zone.
     widths.extend([3, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1]);
-    Ok((SymbolKind::Linear(Linear::new(widths, 50)), text))
+    Ok((
+        SymbolKind::Linear(Linear::new(widths, Linear::DEFAULT_HEIGHT)),
+        text,
+    ))
 }
 
 #[cfg(test)]

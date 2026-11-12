@@ -506,7 +506,10 @@ fn korea_post(data: &[u8]) -> Result<Encoded> {
     }
     digits.push(check);
     let text = digits.iter().map(|&d| char::from(b'0' + d)).collect();
-    Ok((SymbolKind::Linear(Linear::from_modules(&modules, 50)), text))
+    Ok((
+        SymbolKind::Linear(Linear::from_modules(&modules, Linear::DEFAULT_HEIGHT)),
+        text,
+    ))
 }
 
 #[cfg(test)]

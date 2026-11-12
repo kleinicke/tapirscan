@@ -60,7 +60,10 @@ pub(crate) fn encode(data: &[u8], options: &Options) -> Result<Encoded> {
     }
     widths.extend([3, 1, 1]);
     let text = d.iter().map(|&x| char::from(b'0' + x)).collect();
-    Ok((SymbolKind::Linear(Linear::new(widths, 50)), text))
+    Ok((
+        SymbolKind::Linear(Linear::new(widths, Linear::DEFAULT_HEIGHT)),
+        text,
+    ))
 }
 
 #[cfg(test)]

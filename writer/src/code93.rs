@@ -56,7 +56,10 @@ pub(crate) fn encode(data: &[u8], _options: &Options) -> Result<Encoded> {
         modules.extend((0..9).rev().map(|i| PATTERNS[v] >> i & 1 == 1));
     }
     modules.push(true);
-    Ok((SymbolKind::Linear(Linear::from_modules(&modules, 50)), text))
+    Ok((
+        SymbolKind::Linear(Linear::from_modules(&modules, Linear::DEFAULT_HEIGHT)),
+        text,
+    ))
 }
 
 #[cfg(test)]

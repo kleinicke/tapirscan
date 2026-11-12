@@ -251,7 +251,7 @@ fn exp_date(src: &[u8], pos: usize) -> Option<usize> {
             .then(|| usize::from(x - b'0') * 10 + usize::from(y - b'0'))
     };
     let (yy, mm, dd) = (two(0)?, two(2)?, two(4)?);
-    ((1..=12).contains(&mm) && dd <= 31).then_some(yy * 384 + (mm - 1) * 32 + dd)
+    ((1..=12).contains(&mm) && dd <= 31).then(|| yy * 384 + (mm - 1) * 32 + dd)
 }
 
 fn cc_a_target(bp: usize, width: usize) -> usize {
@@ -1419,18 +1419,61 @@ fn shifts(
             if mode == 3 {
                 return (0, 7);
             }
-            let num_symbols = (linear_width - 2) / 11;
+            // Signed like Zint: fewer than 9 symbol characters give a
+            // negative (or zero) position.
+            let signed = |v: usize| isize::try_from(v).expect("symbol width fits isize");
+            let num_symbols = signed((linear_width - 2) / 11);
             let position = (num_symbols - 9) / 2;
-            let mut calc = isize::try_from(lin.width).unwrap_or(0)
-                - isize::try_from(position * 11 + 1 + sym_width).unwrap_or(0);
+            let mut calc = signed(lin.width) - (position * 11 + 1 + signed(sym_width));
             if position != 0 {
                 calc -= 2;
             }
-            match calc.cmp(&0) {
-                std::cmp::Ordering::Greater => (calc.unsigned_abs(), 0),
-                std::cmp::Ordering::Less => (0, calc.unsigned_abs()),
-                std::cmp::Ordering::Equal => (0, 0),
+            if calc >= 0 {
+                (calc.unsigned_abs(), 0)
+            } else {
+                (0, calc.unsigned_abs())
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Error, Format, Options, encode};
+
+    fn gs1_128(data: &[u8], composite: &str) -> crate::Result<crate::Symbol> {
+        let options = Options {
+            gs1: true,
+            composite: Some(composite.into()),
+            ..Options::default()
+        };
+        encode(Format::Code128, data, &options)
+    }
+
+    #[test]
+    fn short_gs1_128_linear_part() {
+        // Fewer than 9 symbol characters: Zint's alignment position is negative.
+        for data in [&b"(10)A"[..], b"10A", b"(10)ABC"] {
+            assert!(gs1_128(data, "(21)1").is_ok());
+        }
+        assert!(matches!(gs1_128(b"", "(21)1"), Err(Error::InvalidData(_))));
+    }
+
+    #[test]
+    fn date_with_month_zero() {
+        let options = Options {
+            composite: Some("(17)230001".into()),
+            ..Options::default()
+        };
+        assert!(encode(Format::Ean13, b"501234567890", &options).is_ok());
+    }
+
+    #[test]
+    fn long_gs1_128_is_too_long() {
+        let data = format!("(21){}", "a".repeat(100_000));
+        assert!(matches!(
+            gs1_128(data.as_bytes(), "(21)1"),
+            Err(Error::DataTooLong)
+        ));
     }
 }

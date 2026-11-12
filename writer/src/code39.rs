@@ -186,7 +186,10 @@ pub(crate) fn encode(format: Format, data: &[u8], options: &Options) -> Result<E
         }
         elements(PATTERNS[v], 9, &mut widths);
     }
-    Ok((SymbolKind::Linear(Linear::new(widths, 50)), text))
+    Ok((
+        SymbolKind::Linear(Linear::new(widths, Linear::DEFAULT_HEIGHT)),
+        text,
+    ))
 }
 
 #[cfg(test)]
