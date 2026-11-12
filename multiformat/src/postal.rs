@@ -1,14 +1,15 @@
 //! Height-modulated postal codes. One run of the four-state bar reader per
 //! threshold image feeds every selected format's decoder, so each further
 //! postal format costs only its decoder on the rows found.
-use crate::formats::{AUSTRALIA_POST, INTELLIGENT_MAIL, JAPAN_POST, KIX, RM4SCC};
+use crate::formats::{AUSTRALIA_POST, INTELLIGENT_MAIL, JAPAN_POST, KIX, MAILMARK, RM4SCC};
 use crate::four_state::{self, Bar, Row};
 use crate::{
-    Detection, australia_post, binarization, intelligent_mail, japan_post, kix, regions, rm4scc,
+    Detection, australia_post, binarization, intelligent_mail, japan_post, kix, mailmark, regions,
+    rm4scc,
 };
 
 /// Every postal format read by this module.
-pub const MASK: u64 = RM4SCC | KIX | AUSTRALIA_POST | JAPAN_POST | INTELLIGENT_MAIL;
+pub const MASK: u64 = RM4SCC | KIX | AUSTRALIA_POST | JAPAN_POST | INTELLIGENT_MAIL | MAILMARK;
 
 struct Format {
     bit: u64,
@@ -24,7 +25,7 @@ struct Format {
 /// Decoders in priority order. The formats have disjoint bar counts, except
 /// that RM4SCC's frame and check character are tried before KIX's bare
 /// characters.
-const FORMATS: [Format; 5] = [
+const FORMATS: [Format; 6] = [
     Format {
         bit: RM4SCC,
         name: "RM4SCC",
@@ -48,6 +49,12 @@ const FORMATS: [Format; 5] = [
         name: "IntelligentMail",
         read: |row| either(row, intelligent_mail::decode),
         framed: Some(intelligent_mail::framed),
+    },
+    Format {
+        bit: MAILMARK,
+        name: "Mailmark",
+        read: |row| either(row, mailmark::decode),
+        framed: None,
     },
     Format {
         bit: KIX,

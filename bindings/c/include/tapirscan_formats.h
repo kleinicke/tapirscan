@@ -38,6 +38,7 @@
 #define TAPIRSCAN_FORMAT_JAPAN_POST 34359738368ull /* Japan Post 4-State Customer Code, reported without its check character and padding (opt-in). */
 #define TAPIRSCAN_FORMAT_INTELLIGENT_MAIL 68719476736ull /* USPS Intelligent Mail barcode, reported as tracking code then routing ZIP (opt-in). */
 #define TAPIRSCAN_FORMAT_HAN_XIN 137438953472ull /* Han Xin Code (ISO/IEC 20830), versions 1 to 84 (opt-in). */
+#define TAPIRSCAN_FORMAT_MAILMARK 549755813888ull /* Royal Mail Mailmark 4-state barcodes C and L, read as format, version, class, supply chain, item and destination postcode (opt-in). */
 
 #define TAPIRSCAN_FORMATS_RETAIL 15ull /* EAN-13, UPC-A, EAN-8 and UPC-E. */
 #define TAPIRSCAN_FORMATS_COMMON_1D 127ull /* Retail formats plus Code 128, Code 39 and ITF. */
@@ -45,6 +46,6 @@
 #define TAPIRSCAN_FORMATS_LINEAR 276849151ull /* All linear formats except the opt-in ones, including DataBar variants. */
 #define TAPIRSCAN_FORMATS_MATRIX 2164399616ull /* QR Code, Data Matrix, PDF417, Aztec, MaxiCode, Micro QR and rMQR. */
 #define TAPIRSCAN_FORMATS_ALL 2441248767ull /* Every format except the opt-in formats. */
-/* Opt-in formats (Code32, PZN, MSIPlessey, Industrial25, Pharmacode, Code39Extended, IATA25, Matrix25, TelepenNumeric, MicroPDF417, RM4SCC, KIX, AustraliaPost, JapanPost, IntelligentMail, HanXin): selected only by name, never by a preset or ALL. */
-#define TAPIRSCAN_FORMATS_OPT_IN 272436559872ull
+/* Opt-in formats (Code32, PZN, MSIPlessey, Industrial25, Pharmacode, Code39Extended, IATA25, Matrix25, TelepenNumeric, MicroPDF417, RM4SCC, KIX, AustraliaPost, JapanPost, IntelligentMail, HanXin, Mailmark): selected only by name, never by a preset or ALL. */
+#define TAPIRSCAN_FORMATS_OPT_IN 822192373760ull
 #endif

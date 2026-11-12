@@ -110,7 +110,13 @@
       68719476736,
       "USPS Intelligent Mail barcode, reported as tracking code then routing ZIP (opt-in)."
     ],
-    ["HanXin", "HanXin", 137438953472, "Han Xin Code (ISO/IEC 20830), versions 1 to 84 (opt-in)."]
+    ["HanXin", "HanXin", 137438953472, "Han Xin Code (ISO/IEC 20830), versions 1 to 84 (opt-in)."],
+    [
+      "Mailmark",
+      "Mailmark",
+      549755813888,
+      "Royal Mail Mailmark 4-state barcodes C and L, read as format, version, class, supply chain, item and destination postcode (opt-in)."
+    ]
   ],
   "presets": {
     "retail": ["EAN13", "UPCA", "EAN8", "UPCE"],
@@ -149,7 +155,8 @@
     "AustraliaPost",
     "JapanPost",
     "IntelligentMail",
-    "HanXin"
+    "HanXin",
+    "Mailmark"
   ],
   "engineOptIn": [
     "MSIPlessey",
@@ -166,6 +173,7 @@
     "AustraliaPost",
     "JapanPost",
     "IntelligentMail",
-    "HanXin"
+    "HanXin",
+    "Mailmark"
   ]
 }

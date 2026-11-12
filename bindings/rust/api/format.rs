@@ -94,6 +94,8 @@ pub enum Format {
     IntelligentMail = 68_719_476_736,
     /// Han Xin Code (ISO/IEC 20830), versions 1 to 84 (opt-in).
     HanXin = 137_438_953_472,
+    /// Royal Mail Mailmark 4-state barcodes C and L, read as format, version, class, supply chain, item and destination postcode (opt-in).
+    Mailmark = 549_755_813_888,
 }
 
 impl Format {
@@ -135,6 +137,7 @@ impl Format {
         Self::JapanPost,
         Self::IntelligentMail,
         Self::HanXin,
+        Self::Mailmark,
     ];
 
     /// Stable schema name used by language adapters.
@@ -177,6 +180,7 @@ impl Format {
             Self::JapanPost => "JapanPost",
             Self::IntelligentMail => "IntelligentMail",
             Self::HanXin => "HanXin",
+            Self::Mailmark => "Mailmark",
         }
     }
 }
@@ -194,5 +198,5 @@ pub(crate) const LINEAR_MASK: u64 = 276_849_151;
 pub(crate) const MATRIX_MASK: u64 = 2_164_399_616;
 pub(crate) const ALL_FORMATS_MASK: u64 = LINEAR_MASK | MATRIX_MASK;
 /// Opt-in formats: selected only by name, never by a preset or `ALL`.
-pub(crate) const OPT_IN_MASK: u64 = 272_436_559_872;
+pub(crate) const OPT_IN_MASK: u64 = 822_192_373_760;
 pub(crate) const SUPPORTED_MASK: u64 = ALL_FORMATS_MASK | OPT_IN_MASK;

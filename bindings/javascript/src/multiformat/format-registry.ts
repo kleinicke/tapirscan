@@ -37,6 +37,7 @@ export const formatBits = Object.freeze({
   JapanPost: 34359738368,
   IntelligentMail: 68719476736,
   HanXin: 137438953472,
+  Mailmark: 549755813888,
 } as const);
 export type Format = keyof typeof formatBits;
 export const retailFormats: readonly Format[] = Object.freeze(["EAN13", "UPCA", "EAN8", "UPCE"]);

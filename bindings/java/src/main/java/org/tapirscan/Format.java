@@ -78,7 +78,9 @@ public enum Format {
     /** USPS Intelligent Mail barcode, reported as tracking code then routing ZIP (opt-in). */
     INTELLIGENT_MAIL(68719476736L, "IntelligentMail"),
     /** Han Xin Code (ISO/IEC 20830), versions 1 to 84 (opt-in). */
-    HAN_XIN(137438953472L, "HanXin");
+    HAN_XIN(137438953472L, "HanXin"),
+    /** Royal Mail Mailmark 4-state barcodes C and L, read as format, version, class, supply chain, item and destination postcode (opt-in). */
+    MAILMARK(549755813888L, "Mailmark");
 
     /** EAN-13, UPC-A, EAN-8 and UPC-E. */
     public static final Set<Format> RETAIL =

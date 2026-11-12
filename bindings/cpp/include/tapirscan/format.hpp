@@ -42,5 +42,6 @@ enum class Format : std::uint64_t {
     JapanPost = TAPIRSCAN_FORMAT_JAPAN_POST,
     IntelligentMail = TAPIRSCAN_FORMAT_INTELLIGENT_MAIL,
     HanXin = TAPIRSCAN_FORMAT_HAN_XIN,
+    Mailmark = TAPIRSCAN_FORMAT_MAILMARK,
 };
 }  // namespace tapirscan

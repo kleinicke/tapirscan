@@ -24,6 +24,7 @@ pub mod japan_post;
 pub mod kix;
 pub mod linear;
 mod linear_geometry;
+pub mod mailmark;
 pub mod matrix_readers;
 pub mod maxicode;
 pub mod maxicode_detect;

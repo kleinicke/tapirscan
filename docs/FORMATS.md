@@ -54,6 +54,7 @@ is included in that keyword group; — means it is not included, not unsupported
 | `JapanPost`       | —        | —          | —        | —     | —     | —     | Postcode and address: 0–9, -, A–Z                                |
 | `IntelligentMail` | —        | —          | —        | —     | —     | —     | 20-digit tracking code and 0/5/9/11-digit routing ZIP            |
 | `HanXin`          | —        | —          | —        | —     | —     | —     | Versions 1–84; no Unicode, GS1 or URI mode                       |
+| `Mailmark`        | —        | —          | —        | —     | —     | —     | Barcode C (66 bars) and barcode L (78 bars)                      |
 
 <!-- END GENERATED FORMAT MATRIX -->
 

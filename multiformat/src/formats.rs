@@ -73,13 +73,15 @@ pub const JAPAN_POST: u64 = 34_359_738_368;
 pub const INTELLIGENT_MAIL: u64 = 68_719_476_736;
 /// Han Xin Code (ISO/IEC 20830), versions 1 to 84 (opt-in).
 pub const HAN_XIN: u64 = 137_438_953_472;
+/// Royal Mail Mailmark 4-state barcodes C and L, read as format, version, class, supply chain, item and destination postcode (opt-in).
+pub const MAILMARK: u64 = 549_755_813_888;
 
 /// EAN-13, UPC-A, EAN-8 and UPC-E.
 pub const RETAIL_MASK: u64 = 15;
 /// Retail formats plus Code 128, Code 39 and ITF.
 pub const COMMON_LINEAR_MASK: u64 = 127;
 /// QR Code, Data Matrix, PDF417, Aztec, `MaxiCode`, Micro QR, `MicroPDF417` and rMQR.
-pub const MATRIX_MASK: u64 = 273_821_081_088;
+pub const MATRIX_MASK: u64 = 823_576_894_976;
 /// Every linear format the engine reads: the 1D preset plus the opt-in formats
 /// with their own reader.
 pub const ENGINE_LINEAR_MASK: u64 = 1_022_386_687;

@@ -75,7 +75,9 @@ enum Format {
   /// USPS Intelligent Mail barcode, reported as tracking code then routing ZIP (opt-in).
   intelligentMail('IntelligentMail', 68719476736),
   /// Han Xin Code (ISO/IEC 20830), versions 1 to 84 (opt-in).
-  hanXin('HanXin', 137438953472);
+  hanXin('HanXin', 137438953472),
+  /// Royal Mail Mailmark 4-state barcodes C and L, read as format, version, class, supply chain, item and destination postcode (opt-in).
+  mailmark('Mailmark', 549755813888);
 
   const Format(this.id, this._bit);
 

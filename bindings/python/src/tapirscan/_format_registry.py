@@ -39,6 +39,7 @@ Format: TypeAlias = Literal[
     "JapanPost",
     "IntelligentMail",
     "HanXin",
+    "Mailmark",
 ]
 FORMAT_BITS: dict[str, int] = {
     "EAN13": 1,
@@ -78,6 +79,7 @@ FORMAT_BITS: dict[str, int] = {
     "JapanPost": 34359738368,
     "IntelligentMail": 68719476736,
     "HanXin": 137438953472,
+    "Mailmark": 549755813888,
 }
 retail_formats: tuple[Format, ...] = (
     "EAN13",
