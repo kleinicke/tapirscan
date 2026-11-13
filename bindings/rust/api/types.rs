@@ -1,9 +1,7 @@
-use crate::{
-    Format,
-    format::{
-        ALL_FORMATS_MASK, COMMON_LINEAR_MASK, COMMON_MASK, LINEAR_MASK, MATRIX_MASK, RETAIL_MASK,
-        SUPPORTED_MASK,
-    },
+pub(crate) use crate::Format;
+use crate::format::{
+    ALL_FORMATS_MASK, COMMON_LINEAR_MASK, COMMON_MASK, LINEAR_MASK, MATRIX_MASK, RETAIL_MASK,
+    SUPPORTED_MASK,
 };
 use serde::{Deserialize, Serialize};
 use std::{fmt, time::Duration};

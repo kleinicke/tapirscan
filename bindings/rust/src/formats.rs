@@ -47,8 +47,8 @@ use barcode_multiformat::binarization::Images as Thresholds;
 #[cfg(any(feature = "low", feature = "medium"))]
 use barcode_multiformat::formats::COMMON_LINEAR_MASK;
 use barcode_multiformat::formats::{
-    AZTEC, CODE39, CODE128, DATA_BAR, DATA_BAR_EXPANDED, EAN8, EAN13, ITF, MATRIX_MASK, MAXI_CODE,
-    MICRO_QR_CODE, QR_CODE, RETAIL_MASK, UPCA, UPCE,
+    AZTEC, CODE39, CODE128, DATA_BAR, DATA_BAR_EXPANDED, EAN8, EAN13, GS1COMPOSITE, ITF,
+    MATRIX_MASK, MAXI_CODE, MICRO_QR_CODE, QR_CODE, RETAIL_MASK, UPCA, UPCE,
 };
 #[cfg(not(feature = "low"))]
 use barcode_multiformat::formats::{
@@ -77,6 +77,7 @@ mod matrix_texture;
 mod policy;
 #[cfg(not(feature = "low"))]
 pub(crate) use policy::CropCopy;
+mod composite;
 mod supplements;
 use policy::POLICY;
 
@@ -143,16 +144,19 @@ impl Scanner {
         addons: EanAddOnPolicy,
     ) -> Result<EngineScan, Error> {
         crate::matrix_frontend::with_parallel(options.parallel, || {
-            if addons == EanAddOnPolicy::Ignore {
+            let paired = mask & GS1COMPOSITE != 0;
+            if addons == EanAddOnPolicy::Ignore && !paired {
                 return self.scan_formats_inner(image, options, mask);
             }
             // Supplements concern retail reads only: every format reads exactly as
             // without them, then the supplement stage attaches or requires them.
+            // Composites read their linear part too and join the two halves first.
             let all = ScanOptions {
                 multiple: true,
                 ..options
             };
-            let mut scan = self.scan_formats_inner(image, all, mask)?;
+            let mut scan = self.scan_formats_inner(image, all, composite::scan_mask(mask))?;
+            composite::pair(&mut scan, mask, options.include_regions);
             supplements::apply(image, options, addons, &mut scan, &mut self.additional_gray)?;
             Ok(scan)
         })
