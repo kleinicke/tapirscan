@@ -2,18 +2,18 @@
 //! element string of a linear symbol and its component.
 //!
 //! The component is a CC-A (a MicroPDF417-like symbol with its own sizes,
-//! read in [`crate::micro_pdf417_detect`]), a CC-B (MicroPDF417 whose data
+//! read in [`crate::micro_pdf417_detect`]), a CC-B (`MicroPDF417` whose data
 //! starts with codeword 920) or a CC-C (PDF417 likewise). All three carry one
 //! bit stream: CC-A packs it base 928 into its codewords, CC-B and CC-C carry
 //! it as bytes. The stream holds the element strings in the same general
-//! purpose encodation as DataBar Expanded, after a short method prefix.
+//! purpose encodation as `DataBar` Expanded, after a short method prefix.
 //!
 //! The text is the raw element string with GS (29) between fields that need
-//! one, as DataBar Expanded and GS1-128 report it; the linear part comes first.
+//! one, as `DataBar` Expanded and GS1-128 report it; the linear part comes first.
 
 use crate::expanded::{Bits, general, known_gs1};
 
-/// Codeword that marks a PDF417 or MicroPDF417 symbol as a CC-B or CC-C.
+/// Codeword that marks a PDF417 or `MicroPDF417` symbol as a CC-B or CC-C.
 pub const COMPONENT_MARKER: usize = 920;
 
 /// The bit stream of CC-A data codewords: each group of up to seven
@@ -63,9 +63,13 @@ fn payload_mode(data: &[bool], reset_separator: bool) -> Option<String> {
         bits.take(2)?;
         return Some(format!("10{}", general(&mut bits, reset_separator)?));
     }
-    let date = bits.take(16)?;
+    let packed_date = bits.take(16)?;
     let ai = if bits.take(1)? == 0 { 11 } else { 17 };
-    let (year, month, day) = (date / 384, (date / 32) % 12 + 1, date % 32);
+    let (year, month, day) = (
+        packed_date / 384,
+        (packed_date / 32) % 12 + 1,
+        packed_date % 32,
+    );
     if year > 99 || day > 31 {
         return None;
     }

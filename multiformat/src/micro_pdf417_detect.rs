@@ -115,9 +115,9 @@ fn widths(pattern: usize) -> [u8; 6] {
 fn tables() -> &'static Tables {
     static TABLES: std::sync::OnceLock<Tables> = std::sync::OnceLock::new();
     TABLES.get_or_init(|| {
-        let mut side = [0; 1024];
+        let mut side_addresses = [0; 1024];
         for (address, &pattern) in (1..).zip(&t::SIDE) {
-            side[pattern] = address;
+            side_addresses[pattern] = address;
         }
         // Size, first row addresses (left, centre, right) and first cluster.
         let mut starts = Vec::new();
@@ -177,7 +177,7 @@ fn tables() -> &'static Tables {
                 .collect()
         };
         Tables {
-            side,
+            side: side_addresses,
             side_widths: t::SIDE.map(widths),
             centre_widths: t::CENTRE.map(widths),
             candidates: by(0..34, 0),
@@ -1202,6 +1202,13 @@ struct Scanner {
     composite: bool,
 }
 impl Scanner {
+    fn new(composite: bool) -> Self {
+        Self {
+            composite,
+            ..Self::default()
+        }
+    }
+
     /// `edges` are the transition offsets of a line with both ends; `dark` is its
     /// first pixel. `ys` number the line in the forward and in the reversed scan.
     fn line(&mut self, edges: &[usize], dark: bool, ys: [f32; 2]) {
@@ -1404,10 +1411,7 @@ fn oblique_frame(turn: f32, w: usize, h: usize) -> (f32, f32, [f32; 2], [usize; 
 }
 /// Every `step`th column, read in one row-major pass over the image.
 fn scan_columns(image: &[bool], w: usize, h: usize, step: usize, composite: bool) -> Scanner {
-    let mut scanner = Scanner {
-        composite,
-        ..Scanner::default()
-    };
+    let mut scanner = Scanner::new(composite);
     let columns: Vec<usize> = (0..w).step_by(step).collect();
     let mut transitions = vec![vec![0]; columns.len()];
     let sampled = Sampled::new(w, step);
@@ -1507,10 +1511,7 @@ pub fn detect(
         if images.is_duplicate(base) {
             continue;
         }
-        let mut scanner = Scanner {
-            composite,
-            ..Scanner::default()
-        };
+        let mut scanner = Scanner::new(composite);
         let step = (h / 1024).max(2);
         let (image, offsets) = images.get_with_runs(base, step);
         for y in (0..h).step_by(step) {
@@ -1535,10 +1536,7 @@ pub fn detect(
             let columns: Vec<_> = (0..extent[0])
                 .map(|x| [(f(x) + low[0]) * cos, (f(x) + low[0]) * sin])
                 .collect();
-            let mut scanner = Scanner {
-                composite,
-                ..Scanner::default()
-            };
+            let mut scanner = Scanner::new(composite);
             let step = (extent[1] / 1024).max(2);
             for y in (0..extent[1]).step_by(step) {
                 let offset = [(f(y) + low[1]) * sin, (f(y) + low[1]) * cos];

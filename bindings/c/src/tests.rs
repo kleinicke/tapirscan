@@ -283,6 +283,14 @@ fn parses_content_through_owned_handles() {
             ),
             ARG
         );
+    }
+}
+
+#[test]
+fn parses_content_by_barcode_format() {
+    let mut handle = 99;
+    let mut summary = ContentSummaryC::default();
+    unsafe {
         assert!(tapirscan_content_kind_name(0).is_null());
         assert_eq!(
             CStr::from_ptr(tapirscan_content_kind_name(15)).to_str(),

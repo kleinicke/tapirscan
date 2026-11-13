@@ -162,11 +162,11 @@ pub(super) fn pair(scan: &mut EngineScan, mask: u64, include_regions: bool) {
             let (_, element_string, frame) = linear.swap_remove(k);
             let component = &barcodes[c];
             let [[u0, u1], [v0, v1]] = {
-                let [a, b] = frame.extent(&component.polygon);
-                let [c, d] = frame.extent(&barcode.polygon);
+                let [cu, cv] = frame.extent(&component.polygon);
+                let [lu, lv] = frame.extent(&barcode.polygon);
                 [
-                    [a[0].min(c[0]), a[1].max(c[1])],
-                    [b[0].min(d[0]), b[1].max(d[1])],
+                    [cu[0].min(lu[0]), cu[1].max(lu[1])],
+                    [cv[0].min(lv[0]), cv[1].max(lv[1])],
                 ]
             };
             out.push(Barcode {
