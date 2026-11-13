@@ -136,7 +136,9 @@ serialization only, never while scanning.
 ## Structured content
 
 `barcode.content()` returns the named fields of GS1, Wi-Fi, contact, payment
-and similar payloads; `parse_content(text, gs1)` parses any text.
+and similar payloads, using the barcode's format where it matters (ITF-14
+versus Leitcode); `parse_content(text, gs1)` parses any text and
+`parse_barcode_content(format, text, gs1)` parses text as read from a format.
 
 ```rust
 fn print_content(barcode: &tapirscan::Barcode) {
