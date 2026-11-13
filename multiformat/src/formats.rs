@@ -83,13 +83,15 @@ pub const KOREA_POST: u64 = 2_199_023_255_552;
 pub const POSTNET: u64 = 4_398_046_511_104;
 /// USPS PLANET two-state code, read as its digits and the check digit (opt-in).
 pub const PLANET: u64 = 8_796_093_022_208;
+/// GS1 Composite: a linear GS1 symbol with its CC-A, CC-B or CC-C component, read as one combined GS1 element string (opt-in).
+pub const GS1COMPOSITE: u64 = 17_592_186_044_416;
 
 /// EAN-13, UPC-A, EAN-8 and UPC-E.
 pub const RETAIL_MASK: u64 = 15;
 /// Retail formats plus Code 128, Code 39 and ITF.
 pub const COMMON_LINEAR_MASK: u64 = 127;
 /// QR Code, Data Matrix, PDF417, Aztec, `MaxiCode`, Micro QR, `MicroPDF417` and rMQR.
-pub const MATRIX_MASK: u64 = 14_017_716_428_288;
+pub const MATRIX_MASK: u64 = 31_609_902_472_704;
 /// Every linear format the engine reads: the 1D preset plus the opt-in formats
 /// with their own reader.
 pub const ENGINE_LINEAR_MASK: u64 = 3_299_557_270_015;

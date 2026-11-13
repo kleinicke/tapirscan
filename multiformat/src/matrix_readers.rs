@@ -1,22 +1,47 @@
 //! Shared matrix-reader invocation. Callers own ordering, concurrency and finalization.
 use crate::formats::{
-    AZTEC, DATA_MATRIX, HAN_XIN, MAXI_CODE, MICRO_PDF417, MICRO_QR_CODE, PDF417, QR_CODE,
-    RM_QR_CODE,
+    AZTEC, DATA_MATRIX, GS1COMPOSITE, HAN_XIN, MAXI_CODE, MICRO_PDF417, MICRO_QR_CODE, PDF417,
+    QR_CODE, RM_QR_CODE,
 };
 use crate::{
     Detection, aztec_detect, binarization, dm_detect, han_xin_detect, maxicode_detect, pdf417,
     postal, qr_detect, regions,
 };
 
-/// One matrix reader. The QR reader reads QR Code, Micro QR or both.
+/// What a stacked reader reports: its own format, the GS1 Composite
+/// components it carries, or both.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stacked {
+    pub plain: bool,
+    pub composite: bool,
+}
+
+impl Stacked {
+    const BOTH: Self = Self {
+        plain: true,
+        composite: true,
+    };
+
+    /// Whether a read of this reader is one that was asked for.
+    fn keeps(self, read: &Detection) -> bool {
+        if read.format == "GS1Composite" {
+            self.composite
+        } else {
+            self.plain
+        }
+    }
+}
+
+/// One matrix reader. The QR reader reads QR Code, Micro QR or both; the
+/// stacked readers read their format, GS1 Composite components or both.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reader {
     QrCode(qr_detect::Symbols),
     DataMatrix,
     Aztec,
     MaxiCode,
-    Pdf417,
-    MicroPdf417,
+    Pdf417(Stacked),
+    MicroPdf417(Stacked),
     RmQrCode,
     /// The postal formats of the mask, read by the shared four-state bar reader.
     Postal(u64),
@@ -43,8 +68,23 @@ impl Reader {
             Self::DataMatrix => DATA_MATRIX,
             Self::Aztec => AZTEC,
             Self::MaxiCode => MAXI_CODE,
-            Self::Pdf417 => PDF417,
-            Self::MicroPdf417 => MICRO_PDF417,
+            Self::Pdf417(_) | Self::MicroPdf417(_) => {
+                let stacked = Stacked {
+                    plain: mask
+                        & if matches!(self, Self::Pdf417(_)) {
+                            PDF417
+                        } else {
+                            MICRO_PDF417
+                        }
+                        != 0,
+                    composite: mask & GS1COMPOSITE != 0,
+                };
+                return match (stacked.plain || stacked.composite, self) {
+                    (false, _) => None,
+                    (true, Self::Pdf417(_)) => Some(Self::Pdf417(stacked)),
+                    (true, _) => Some(Self::MicroPdf417(stacked)),
+                };
+            }
             Self::RmQrCode => RM_QR_CODE,
             Self::HanXin => HAN_XIN,
             Self::Postal(_) => {
@@ -67,8 +107,8 @@ impl Reader {
             Self::DataMatrix => "DataMatrix",
             Self::Aztec => "Aztec",
             Self::MaxiCode => "MaxiCode",
-            Self::Pdf417 => "PDF417",
-            Self::MicroPdf417 => "MicroPDF417",
+            Self::Pdf417(_) => "PDF417",
+            Self::MicroPdf417(_) => "MicroPDF417",
             Self::RmQrCode => "RMQRCode",
             Self::Postal(_) => "Postal",
             Self::HanXin => "HanXin",
@@ -86,8 +126,8 @@ pub const ORDER: [Reader; 9] = [
     Reader::DataMatrix,
     Reader::Aztec,
     Reader::MaxiCode,
-    Reader::Pdf417,
-    Reader::MicroPdf417,
+    Reader::Pdf417(Stacked::BOTH),
+    Reader::MicroPdf417(Stacked::BOTH),
     Reader::RmQrCode,
     Reader::Postal(postal::MASK),
     Reader::HanXin,
@@ -128,9 +168,21 @@ pub fn read(
             mode,
         ),
         Reader::MaxiCode => maxicode_detect::detect(width, height, regions, binary_images),
-        Reader::Pdf417 => pdf417::detect(image, width, height, regions, mode),
-        Reader::MicroPdf417 => {
-            crate::micro_pdf417_detect::detect(image, [width, height], binary_images, regions)
+        Reader::Pdf417(stacked) => {
+            let (mut reads, limited) = pdf417::detect(image, width, height, regions, mode);
+            reads.retain(|read| stacked.keeps(read));
+            (reads, limited)
+        }
+        Reader::MicroPdf417(stacked) => {
+            let (mut reads, limited) = crate::micro_pdf417_detect::detect(
+                image,
+                [width, height],
+                binary_images,
+                regions,
+                stacked.composite,
+            );
+            reads.retain(|read| stacked.keeps(read));
+            (reads, limited)
         }
         Reader::RmQrCode => qr_detect::rectangular::detect([width, height], binary_images, regions),
         Reader::Postal(formats) => postal::detect(

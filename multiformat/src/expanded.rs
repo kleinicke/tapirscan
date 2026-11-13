@@ -65,12 +65,12 @@ fn table() -> &'static Vec<Pattern> {
         out
     })
 }
-struct Bits {
-    data: Vec<bool>,
-    at: usize,
+pub(crate) struct Bits {
+    pub(crate) data: Vec<bool>,
+    pub(crate) at: usize,
 }
 impl Bits {
-    fn peek(&self, n: usize) -> Option<usize> {
+    pub(crate) fn peek(&self, n: usize) -> Option<usize> {
         if self.at + n > self.data.len() {
             return None;
         }
@@ -80,7 +80,7 @@ impl Bits {
                 .fold(0, |v, &b| (v << 1) | usize::from(b)),
         )
     }
-    fn take(&mut self, n: usize) -> Option<usize> {
+    pub(crate) fn take(&mut self, n: usize) -> Option<usize> {
         let v = self.peek(n)?;
         self.at += n;
         Some(v)
@@ -110,7 +110,7 @@ fn gtin(bits: &mut Bits, leading: usize) -> Option<String> {
         % 10;
     Some(format!("01{digits}{check}"))
 }
-fn general(bits: &mut Bits, reset_separator: bool) -> Option<String> {
+pub(crate) fn general(bits: &mut Bits, reset_separator: bool) -> Option<String> {
     let mut mode = 0;
     let mut out = Vec::new();
     while bits.at < bits.data.len() {
@@ -151,6 +151,11 @@ fn general(bits: &mut Bits, reset_separator: bool) -> Option<String> {
             }
             if bits.peek(5) == Some(4) {
                 bits.take(5)?;
+                // Two latches in a row cancel out: no encoder writes them, so
+                // they are the pad pattern, and what follows is fill.
+                if bits.peek(5) == Some(4) {
+                    break;
+                }
                 mode = if mode == 1 { 2 } else { 1 };
                 continue;
             }
@@ -284,7 +289,7 @@ fn payload_mode(words: &[usize], reset_separator: bool) -> Option<String> {
 // switch to numeric as GS1 specifies. Resolve differing parses only
 // when exactly one has a valid known GS1 element-string structure. Never use
 // a reference decoder or the fixture's expected value to choose the parse.
-fn known_gs1(text: &str) -> bool {
+pub(crate) fn known_gs1(text: &str) -> bool {
     let bytes = text.as_bytes();
     let mut at = 0;
     while at < bytes.len() {

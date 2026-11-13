@@ -35,12 +35,68 @@ struct Candidate {
     centre: usize,
     right: usize,
 }
+/// Columns, rows and error correction codewords of one symbol size, and the
+/// modules from its left edge to the end of its stop bar.
+#[derive(Clone, Copy)]
+struct Size {
+    cols: usize,
+    rows: usize,
+    ecc: usize,
+    cells: usize,
+    /// A GS1 Composite CC-A, whose data is a base-928 bit stream.
+    composite: bool,
+}
+/// CC-A sizes (ISO/IEC 24723 table 8) by width: rows, error correction
+/// codewords, left, centre and right row address of the first row (zero for
+/// none) and the cluster of the first row.
+const CC_A: [(usize, &[[usize; 6]]); 3] = [
+    (
+        2,
+        &[
+            [5, 4, 39, 0, 19, 2],
+            [6, 4, 1, 0, 33, 0],
+            [7, 5, 32, 0, 12, 1],
+            [8, 5, 8, 0, 40, 1],
+            [9, 6, 14, 0, 46, 1],
+            [10, 6, 43, 0, 23, 0],
+            [12, 7, 20, 0, 52, 1],
+        ],
+    ),
+    (
+        3,
+        &[
+            [4, 4, 0, 43, 23, 1],
+            [5, 5, 0, 33, 13, 0],
+            [6, 6, 0, 37, 17, 1],
+            [7, 7, 0, 47, 27, 2],
+            [8, 7, 0, 1, 33, 2],
+        ],
+    ),
+    (
+        4,
+        &[
+            [3, 4, 40, 20, 52, 0],
+            [4, 5, 43, 23, 3, 0],
+            [5, 6, 46, 26, 6, 0],
+            [6, 7, 34, 14, 46, 0],
+            [7, 8, 29, 9, 41, 1],
+        ],
+    ),
+];
 struct Tables {
     /// Ten-module pattern to left or right row address plus one.
     side: [u8; 1024],
     side_widths: [[u8; 6]; 52],
     centre_widths: [[u8; 6]; 52],
+    /// `MicroPDF417` sizes, then CC-A sizes.
+    sizes: Vec<Size>,
+    /// `MicroPDF417` sizes and rows by left row address.
     candidates: Vec<Vec<Candidate>>,
+    /// CC-A sizes with a left row address, by that address.
+    composite: Vec<Vec<Candidate>>,
+    /// Three-column CC-A sizes, which have no left row address, by their
+    /// right row address.
+    composite_right: Vec<Vec<Candidate>>,
 }
 fn widths(pattern: usize) -> [u8; 6] {
     let mut widths = [0; 6];
@@ -63,28 +119,74 @@ fn tables() -> &'static Tables {
         for (address, &pattern) in (1..).zip(&t::SIDE) {
             side[pattern] = address;
         }
-        let candidates = (0..52)
-            .map(|address| {
-                (0..34)
-                    .filter_map(|variant| {
-                        let row = (address + 53 - t::RAP_START[variant]) % 52;
-                        (row < t::VARIANTS[variant + 34]).then(|| Candidate {
-                            variant,
-                            row,
-                            cols: t::VARIANTS[variant],
-                            cluster: (t::RAP_START[variant + 102] / 3 + row) % 3,
-                            centre: (t::RAP_START[variant + 34] + 51 + row) % 52,
-                            right: (t::RAP_START[variant + 68] + 51 + row) % 52,
+        // Size, first row addresses (left, centre, right) and first cluster.
+        let mut starts = Vec::new();
+        for variant in 0..34 {
+            let cols = t::VARIANTS[variant];
+            starts.push((
+                Size {
+                    cols,
+                    rows: t::VARIANTS[variant + 34],
+                    ecc: t::VARIANTS[variant + 68],
+                    cells: 21 + cols * 17 + usize::from(cols >= 3) * 10,
+                    composite: false,
+                },
+                [
+                    t::RAP_START[variant],
+                    t::RAP_START[variant + 34],
+                    t::RAP_START[variant + 68],
+                ],
+                t::RAP_START[variant + 102] / 3,
+            ));
+        }
+        for (cols, sizes) in CC_A {
+            for &[rows, ecc, left, centre, right, cluster] in sizes {
+                // Without a left row address the row starts with its first codeword.
+                let cells =
+                    11 + cols * 17 + usize::from(cols >= 3) * 10 + usize::from(left > 0) * 10;
+                let size = Size {
+                    cols,
+                    rows,
+                    ecc,
+                    cells,
+                    composite: true,
+                };
+                starts.push((size, [left, centre, right], cluster));
+            }
+        }
+        // Candidates of the sizes in `variants` by the row address at `side`.
+        let by = |variants: std::ops::Range<usize>, side: usize| -> Vec<Vec<Candidate>> {
+            (0..52)
+                .map(|address| {
+                    variants
+                        .clone()
+                        .filter_map(|variant| {
+                            let (size, rap, cluster) = starts[variant];
+                            let row = (address + 53 - rap[side]) % 52;
+                            (rap[side] > 0 && row < size.rows).then(|| Candidate {
+                                variant,
+                                row,
+                                cols: size.cols,
+                                cluster: (cluster + row) % 3,
+                                centre: (rap[1] + 51 + row) % 52,
+                                right: (rap[2] + 51 + row) % 52,
+                            })
                         })
-                    })
-                    .collect()
-            })
-            .collect();
+                        .collect()
+                })
+                .collect()
+        };
         Tables {
             side,
             side_widths: t::SIDE.map(widths),
             centre_widths: t::CENTRE.map(widths),
-            candidates,
+            candidates: by(0..34, 0),
+            composite: by(34..starts.len(), 0),
+            composite_right: by(34..starts.len(), 2)
+                .into_iter()
+                .map(|list| list.into_iter().filter(|c| c.cols == 3).collect())
+                .collect(),
+            sizes: starts.into_iter().map(|(size, _, _)| size).collect(),
         }
     })
 }
@@ -156,10 +258,11 @@ fn codeword_pitch_fits(span: usize, total: usize) -> bool {
     ((f(span) / 17.) / (f(total) / 10.) - 1.).abs() <= 0.3
 }
 /// Row address at `runs[at..at + 6]` with its module, next to a codeword of
-/// the same pitch. The flag tells whether a row may start here. Bar growth is
+/// the same pitch. The flags tell whether a row may start here and whether
+/// one may end here. Bar growth is
 /// only compensated for a left address after a quiet zone and for a right
 /// address before its stop bar and quiet zone.
-fn side(runs: &[usize], edges: &[usize], at: usize) -> Option<(usize, f32, bool)> {
+fn side(runs: &[usize], edges: &[usize], at: usize) -> Option<(usize, f32, bool, bool)> {
     let window = &runs[at..at + 6];
     // `edges` are the running sums of `runs`.
     let total = edges[at + 6] - edges[at];
@@ -208,24 +311,79 @@ fn side(runs: &[usize], edges: &[usize], at: usize) -> Option<(usize, f32, bool)
         }
         if modules == 10 && side[value] != 0 {
             let row = starts && (tried == 0 || before);
-            return Some((usize::from(side[value]) - 1, module, row));
+            return Some((usize::from(side[value]) - 1, module, row, ends));
         }
     }
     None
 }
+/// Rows of three-column CC-A sizes that end in the right row address at
+/// `runs[at]`: first codeword, centre row address, two codewords.
+fn right_rows(
+    runs: &[usize],
+    edges: &[usize],
+    at: usize,
+    (address, module): (usize, f32),
+    y: f32,
+    out: &mut Vec<Row>,
+) {
+    let tables = tables();
+    let candidates = &tables.composite_right[address];
+    if at < 30 || candidates.is_empty() {
+        return;
+    }
+    let fits = |from: usize, count: usize, modules: f32| {
+        (f(runs[from..from + count].iter().sum()) / modules / module - 1.).abs() <= 0.3
+    };
+    let centre = at - 22;
+    let positions = [at - 30, at - 16, at - 8];
+    if !fits(centre, 6, 10.) || !positions.iter().all(|&pos| fits(pos, 8, 17.)) {
+        return;
+    }
+    let mut decoded = [None; 3];
+    for candidate in candidates {
+        if address_matches(
+            &runs[centre..centre + 6],
+            tables.centre_widths[candidate.centre],
+        )
+        .is_none()
+        {
+            continue;
+        }
+        let mut words = [0; 4];
+        let complete = positions.iter().enumerate().all(|(col, &pos)| {
+            let word = decoded[col].get_or_insert_with(|| codeword(&runs[pos..pos + 8]));
+            word.is_some_and(|(value, cluster)| {
+                words[col] = value;
+                cluster == candidate.cluster
+            })
+        });
+        if complete && out.len() < MAX_OBSERVATIONS {
+            out.push(Row {
+                variant: candidate.variant,
+                index: candidate.row,
+                x: f(edges[at - 30]),
+                y,
+                module,
+                words,
+            });
+        }
+    }
+}
 /// Rows and row addresses of one scan line. `runs[i]` starts at `edges[i]`;
-/// bars are the runs whose index has the parity of `start`.
+/// bars are the runs whose index has the parity of `start`. `composite` adds
+/// the CC-A sizes of GS1 Composite symbols.
 fn rows(
     runs: &[usize],
     edges: &[usize],
     start: usize,
     y: f32,
+    composite: bool,
     out: &mut Vec<Row>,
     hits: &mut Vec<Hit>,
 ) {
     let tables = tables();
     for at in (start..runs.len().saturating_sub(7)).step_by(2) {
-        let Some((address, module, starts)) = side(runs, edges, at) else {
+        let Some((address, module, starts, ends)) = side(runs, edges, at) else {
             continue;
         };
         if hits.len() < MAX_HITS {
@@ -236,6 +394,9 @@ fn rows(
                 y,
                 module,
             });
+        }
+        if composite && ends {
+            right_rows(runs, edges, at, (address, module), y, out);
         }
         if !starts {
             continue;
@@ -249,7 +410,12 @@ fn rows(
         // is decoded.
         let mut shapes = [None; 5];
         let mut decoded = [None; 40];
-        for candidate in &tables.candidates[address] {
+        let extra: &[Candidate] = if composite {
+            &tables.composite[address]
+        } else {
+            &[]
+        };
+        for candidate in tables.candidates[address].iter().chain(extra) {
             let cols = candidate.cols;
             let centre = (cols >= 3).then(|| at + 6 + 8 * (cols - 2));
             let right = at + 6 + 8 * cols + usize::from(cols >= 3) * 6;
@@ -400,9 +566,9 @@ fn outlined(
 ) -> Option<Detection> {
     let first = &rows[at];
     let variant = first.variant;
-    let cols = t::VARIANTS[variant];
-    let count = t::VARIANTS[variant + 34];
-    let cells = f(21 + cols * 17 + usize::from(cols >= 3) * 10);
+    let size = tables().sizes[variant];
+    let (cols, count) = (size.cols, size.rows);
+    let cells = f(size.cells);
     let width = cells * first.module;
     let mut group = Vec::new();
     let mut near = first;
@@ -557,25 +723,48 @@ fn outlined(
             }
         }
     }
-    let ecc = t::VARIANTS[variant + 68];
+    let ecc = size.ecc;
     if erasures.len() + 2 > ecc {
         return None;
     }
     let corrected = reed_prime::correct(&mut words, ecc, &erasures)?;
-    let payload = pdf417::micro_payload(&words[..words.len() - ecc])?;
+    let data = &words[..words.len() - ecc];
+    // A CC-A carries its bit stream base 928; a `MicroPDF417` that starts with
+    // codeword 920 is a CC-B and carries it as bytes.
+    let payload = if size.composite {
+        crate::qr::Payload {
+            text: crate::composite::payload(&crate::composite::bits_from_base928(data)?)?,
+            bytes: Vec::new(),
+            corrected: 0,
+            gs1: true,
+            reader_initialization: false,
+            structured_append: None,
+        }
+    } else {
+        let mut payload = pdf417::micro_payload(data)?;
+        if payload.gs1 {
+            payload.text = crate::composite::component_text(&payload.bytes)?;
+        }
+        payload
+    };
     for (i, _) in group {
         used[i] = true;
     }
     Some(Detection {
-        format: "MicroPDF417".into(),
+        format: if payload.gs1 {
+            "GS1Composite"
+        } else {
+            "MicroPDF417"
+        }
+        .into(),
+        bytes: (!payload.gs1).then_some(payload.bytes),
         text: payload.text,
-        bytes: Some(payload.bytes),
         polygon,
         support: points.len(),
         error: f(corrected),
         structured_append: payload.structured_append,
         reader_initialization: payload.reader_initialization,
-        gs1: false,
+        gs1: payload.gs1,
         assembled_rows: true,
         addon: None,
         codabar_start_stop: None,
@@ -711,7 +900,7 @@ fn row_ends(
     by_address: &[Vec<usize>],
     candidate: &Candidate,
 ) -> Option<[RowLine; 2]> {
-    let count = t::VARIANTS[candidate.variant + 34];
+    let count = tables().sizes[candidate.variant].rows;
     let mut left = Vec::new();
     let mut right = Vec::new();
     for (k, &i) in ladder.iter().enumerate() {
@@ -772,7 +961,7 @@ impl Sampler {
         expected: f32,
         bar: &dyn Fn(f32, f32) -> bool,
     ) -> Vec<Row> {
-        let count = t::VARIANTS[candidate.variant + 34];
+        let count = tables().sizes[candidate.variant].rows;
         let mut found = Vec::new();
         // The rows of the ladder come first: a place where four of them
         // give no row is not a symbol of this size.
@@ -810,6 +999,7 @@ impl Sampler {
                     &self.edges,
                     usize::from(!self.line[0]),
                     0.,
+                    false,
                     &mut found,
                     &mut self.ignored,
                 );
@@ -860,7 +1050,7 @@ fn rescue(
                 continue;
             };
             // Row centres sit at whole rows, the symbol edges half a row outside.
-            let last = f(t::VARIANTS[candidate.variant + 34]) - 0.5;
+            let last = f(tables().sizes[candidate.variant].rows) - 0.5;
             let outline = [
                 along(&lines[0], -0.5),
                 along(&lines[1], -0.5),
@@ -995,6 +1185,8 @@ struct Scanner {
     repeated: [usize; 4],
     repeated_hits: [usize; 4],
     limited: bool,
+    /// Read the CC-A sizes of GS1 Composite symbols too.
+    composite: bool,
 }
 impl Scanner {
     /// `edges` are the transition offsets of a line with both ends; `dark` is its
@@ -1048,6 +1240,7 @@ impl Scanner {
                     edges,
                     usize::from(dark == (k % 2 == 1)),
                     ys[k / 2],
+                    self.composite,
                     list,
                     hits,
                 );
@@ -1197,8 +1390,11 @@ fn oblique_frame(turn: f32, w: usize, h: usize) -> (f32, f32, [f32; 2], [usize; 
     (sin, cos, low, extent)
 }
 /// Every `step`th column, read in one row-major pass over the image.
-fn scan_columns(image: &[bool], w: usize, h: usize, step: usize) -> Scanner {
-    let mut scanner = Scanner::default();
+fn scan_columns(image: &[bool], w: usize, h: usize, step: usize, composite: bool) -> Scanner {
+    let mut scanner = Scanner {
+        composite,
+        ..Scanner::default()
+    };
     let columns: Vec<usize> = (0..w).step_by(step).collect();
     let mut transitions = vec![vec![0]; columns.len()];
     let sampled = Sampled::new(w, step);
@@ -1228,12 +1424,16 @@ fn unique(mut found: Vec<(usize, Detection)>) -> Vec<Detection> {
 /// Fewer row addresses than this in an oblique scan of the global threshold
 /// mean that it lost the bars; the scan then repeats on the local threshold.
 const BARE_HITS: usize = 16;
-/// Scan cardinal directions and strong oblique bar directions with bounded observations.
+/// Scan cardinal directions and strong oblique bar directions with bounded
+/// observations. `composite` also reads CC-A components of GS1 Composite
+/// symbols; CC-B components are read either way and reported as
+/// `GS1Composite`.
 pub fn detect(
     gray: &[u8],
     size: [usize; 2],
     images: &mut crate::binarization::Images<'_>,
     regions: &mut crate::regions::Regions,
+    composite: bool,
 ) -> (Vec<Detection>, bool) {
     let [w, h] = size;
     if w == 0 || h == 0 {
@@ -1293,7 +1493,10 @@ pub fn detect(
         if images.is_duplicate(base) {
             continue;
         }
-        let mut scanner = Scanner::default();
+        let mut scanner = Scanner {
+            composite,
+            ..Scanner::default()
+        };
         let step = (h / 1024).max(2);
         let (image, offsets) = images.get_with_runs(base, step);
         for y in (0..h).step_by(step) {
@@ -1304,7 +1507,7 @@ pub fn detect(
         finish(scanner, image, step, base, 0, [w, h], &|x, y| [x, y]);
 
         let step = (w / 1024).max(2);
-        let scanner = scan_columns(image, w, h, step);
+        let scanner = scan_columns(image, w, h, step, composite);
         finish(scanner, image, step, base, 1, [h, w], &|x, y| {
             [f(w - 1) - y, x]
         });
@@ -1318,7 +1521,10 @@ pub fn detect(
             let columns: Vec<_> = (0..extent[0])
                 .map(|x| [(f(x) + low[0]) * cos, (f(x) + low[0]) * sin])
                 .collect();
-            let mut scanner = Scanner::default();
+            let mut scanner = Scanner {
+                composite,
+                ..Scanner::default()
+            };
             let step = (extent[1] / 1024).max(2);
             for y in (0..extent[1]).step_by(step) {
                 let offset = [(f(y) + low[1]) * sin, (f(y) + low[1]) * cos];

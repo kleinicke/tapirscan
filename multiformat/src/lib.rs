@@ -5,6 +5,7 @@ pub mod aztec_detect;
 pub mod binarization;
 pub mod code11;
 pub mod component_geometry;
+pub mod composite;
 pub mod databar;
 pub mod databar_limited;
 pub mod datamatrix;

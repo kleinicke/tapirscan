@@ -618,6 +618,9 @@ fn read_oriented(gray: &[u8], w: usize, h: usize, mirrored: bool) -> Option<Dete
         let Some((read, corrected)) = decode_group(&rows) else {
             continue;
         };
+        let Some((format, text, gs1, read)) = read.reported("PDF417") else {
+            continue;
+        };
         let (top, bottom) = rows
             .iter()
             .fold((f32::INFINITY, 0f32), |(t, b), r| (t.min(r.y), b.max(r.y)));
@@ -634,12 +637,12 @@ fn read_oriented(gray: &[u8], w: usize, h: usize, mirrored: bool) -> Option<Dete
             reader_initialization: read.reader_initialization,
             addon: None,
             codabar_start_stop: None,
-            format: "PDF417".into(),
-            text: read.text,
+            format: format.into(),
+            text,
             polygon: [[x0, top], [x1, top], [x1, bottom], [x0, bottom]],
             support: rows.len(),
             error: numeric::usize_f32(corrected),
-            gs1: false,
+            gs1,
         });
     }
     None

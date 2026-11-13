@@ -56,6 +56,10 @@ pub fn decode_matrix(matrix: &[bool], width: usize, height: usize) -> Option<Pay
     }
     let corrected = reed_prime::correct(&mut words, ecc, &erasures)?;
     let mut payload = pdf417::micro_payload(&words[..words.len() - ecc])?;
+    if payload.gs1 {
+        // A GS1 Composite component, which only the detector reports.
+        return None;
+    }
     payload.corrected = corrected;
     Some(payload)
 }

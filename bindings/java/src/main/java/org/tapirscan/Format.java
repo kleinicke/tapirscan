@@ -88,7 +88,9 @@ public enum Format {
     /** USPS POSTNET two-state code, read as the ZIP code digits and the check digit (opt-in). */
     POSTNET(4398046511104L, "POSTNET"),
     /** USPS PLANET two-state code, read as its digits and the check digit (opt-in). */
-    PLANET(8796093022208L, "PLANET");
+    PLANET(8796093022208L, "PLANET"),
+    /** GS1 Composite: a linear GS1 symbol with its CC-A, CC-B or CC-C component, read as one combined GS1 element string (opt-in). */
+    GS1COMPOSITE(17592186044416L, "GS1Composite");
 
     /** EAN-13, UPC-A, EAN-8 and UPC-E. */
     public static final Set<Format> RETAIL =

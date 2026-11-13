@@ -106,6 +106,9 @@ pub enum Format {
     #[serde(rename = "PLANET")]
     /// USPS PLANET two-state code, read as its digits and the check digit (opt-in).
     Planet = 8_796_093_022_208,
+    #[serde(rename = "GS1Composite")]
+    /// GS1 Composite: a linear GS1 symbol with its CC-A, CC-B or CC-C component, read as one combined GS1 element string (opt-in).
+    Gs1Composite = 17_592_186_044_416,
 }
 
 impl Format {
@@ -152,6 +155,7 @@ impl Format {
         Self::KoreaPost,
         Self::Postnet,
         Self::Planet,
+        Self::Gs1Composite,
     ];
 
     /// Stable schema name used by language adapters.
@@ -199,6 +203,7 @@ impl Format {
             Self::KoreaPost => "KoreaPost",
             Self::Postnet => "POSTNET",
             Self::Planet => "PLANET",
+            Self::Gs1Composite => "GS1Composite",
         }
     }
 }
@@ -216,5 +221,5 @@ pub(crate) const LINEAR_MASK: u64 = 276_849_151;
 pub(crate) const MATRIX_MASK: u64 = 2_164_399_616;
 pub(crate) const ALL_FORMATS_MASK: u64 = LINEAR_MASK | MATRIX_MASK;
 /// Opt-in formats: selected only by name, never by a preset or `ALL`.
-pub(crate) const OPT_IN_MASK: u64 = 17_314_866_790_400;
+pub(crate) const OPT_IN_MASK: u64 = 34_907_052_834_816;
 pub(crate) const SUPPORTED_MASK: u64 = ALL_FORMATS_MASK | OPT_IN_MASK;

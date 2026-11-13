@@ -140,6 +140,12 @@
       "Planet",
       8796093022208,
       "USPS PLANET two-state code, read as its digits and the check digit (opt-in)."
+    ],
+    [
+      "GS1Composite",
+      "Gs1Composite",
+      17592186044416,
+      "GS1 Composite: a linear GS1 symbol with its CC-A, CC-B or CC-C component, read as one combined GS1 element string (opt-in)."
     ]
   ],
   "presets": {
@@ -184,7 +190,8 @@
     "Code11",
     "KoreaPost",
     "POSTNET",
-    "PLANET"
+    "PLANET",
+    "GS1Composite"
   ],
   "engineOptIn": [
     "MSIPlessey",
@@ -206,6 +213,7 @@
     "HanXin",
     "Mailmark",
     "POSTNET",
-    "PLANET"
+    "PLANET",
+    "GS1Composite"
   ]
 }

@@ -558,16 +558,33 @@ pub(crate) fn micro_payload(words: &[usize]) -> Option<crate::qr::Payload> {
         bytes: payload.bytes,
         text: payload.text,
         corrected: 0,
-        gs1: false,
+        gs1: payload.component,
         reader_initialization: payload.reader_initialization,
         structured_append: payload.structured_append,
     })
 }
-struct DecodedPayload {
-    bytes: Vec<u8>,
-    text: String,
-    reader_initialization: bool,
-    structured_append: Option<crate::StructuredAppend>,
+pub(crate) struct DecodedPayload {
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) text: String,
+    pub(crate) reader_initialization: bool,
+    pub(crate) structured_append: Option<crate::StructuredAppend>,
+    /// Data after codeword 920: a GS1 Composite CC-B or CC-C component.
+    pub(crate) component: bool,
+}
+impl DecodedPayload {
+    /// Format, text and GS1 flag of a read: a composite component's element
+    /// string, or `None` for a component whose bit stream does not decode.
+    pub(crate) fn reported(
+        self,
+        format: &'static str,
+    ) -> Option<(&'static str, String, bool, Self)> {
+        if self.component {
+            let text = crate::composite::component_text(&self.bytes)?;
+            Some(("GS1Composite", text, true, self))
+        } else {
+            Some((format, self.text.clone(), false, self))
+        }
+    }
 }
 /// Text-compaction codewords as ASCII, as used by the Macro PDF417 file id.
 fn text_codewords(values: &[usize]) -> Option<String> {
@@ -655,6 +672,7 @@ fn parse_payload_mode(code: &[usize], initial_mode: usize) -> Option<DecodedPayl
     let mut text = String::new();
     let mut compaction = initial_mode;
     let mut reader_initialization = false;
+    let mut component = false;
     let mut structured_append = None;
     while at < length {
         let mut c = code[at];
@@ -756,6 +774,7 @@ fn parse_payload_mode(code: &[usize], initial_mode: usize) -> Option<DecodedPayl
                 structured_append = sequence;
             }
             921 if at == 2 => reader_initialization = true,
+            crate::composite::COMPONENT_MARKER if at == 2 => component = true,
             _ => return None,
         }
     }
@@ -770,6 +789,7 @@ fn parse_payload_mode(code: &[usize], initial_mode: usize) -> Option<DecodedPayl
         text,
         reader_initialization,
         structured_append,
+        component,
     })
 }
 fn group_metadata(rows: &[Row], strict: bool) -> Option<(usize, usize, usize)> {
@@ -1004,8 +1024,12 @@ fn detect_axes(
                 if group.iter().any(|r| r.right.is_some()) || compact_region_valid(&group) {
                     regions.add("PDF417", polygon, 1., group.len());
                 }
-                if let Some((read, corrected)) = decode_group(&group) {
-                    let text = read.text;
+                if let Some((format, text, gs1, read, corrected)) =
+                    decode_group(&group).and_then(|(read, corrected)| {
+                        let (format, text, gs1, read) = read.reported("PDF417")?;
+                        Some((format, text, gs1, read, corrected))
+                    })
+                {
                     let x0 = group.iter().map(|r| r.x0).fold(f32::INFINITY, f32::min);
                     let x1 = group.iter().map(|r| r.x1).fold(f32::NEG_INFINITY, f32::max);
                     let y0 = group.iter().map(|r| r.y).fold(f32::INFINITY, f32::min);
@@ -1025,12 +1049,12 @@ fn detect_axes(
                             reader_initialization: read.reader_initialization,
                             addon: None,
                             codabar_start_stop: None,
-                            format: "PDF417".into(),
+                            format: format.into(),
                             text,
                             polygon,
                             support: group.len(),
                             error: crate::numeric::usize_f32(corrected),
-                            gs1: false,
+                            gs1,
                         });
                     }
                 }

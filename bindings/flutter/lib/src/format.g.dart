@@ -85,7 +85,9 @@ enum Format {
   /// USPS POSTNET two-state code, read as the ZIP code digits and the check digit (opt-in).
   postnet('POSTNET', 4398046511104),
   /// USPS PLANET two-state code, read as its digits and the check digit (opt-in).
-  planet('PLANET', 8796093022208);
+  planet('PLANET', 8796093022208),
+  /// GS1 Composite: a linear GS1 symbol with its CC-A, CC-B or CC-C component, read as one combined GS1 element string (opt-in).
+  gs1Composite('GS1Composite', 17592186044416);
 
   const Format(this.id, this._bit);
 

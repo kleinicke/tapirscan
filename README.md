@@ -79,6 +79,7 @@ is included in that keyword group; — means it is not included, not unsupported
 | `KoreaPost`       | —        | —          | —        | —     | —     | —     | Six digits and check digit                                                     |
 | `POSTNET`         | —        | —          | —        | —     | —     | —     | 5, 9 or 11 digits and check digit                                              |
 | `PLANET`          | —        | —          | —        | —     | —     | —     | 11 or 13 digits and check digit                                                |
+| `GS1Composite`    | —        | —          | —        | —     | —     | —     | combined GS1 element string of linear and 2D parts                             |
 
 <!-- END GENERATED FORMAT MATRIX -->
 

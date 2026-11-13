@@ -47,5 +47,6 @@ enum class Format : std::uint64_t {
     KoreaPost = TAPIRSCAN_FORMAT_KOREA_POST,
     Postnet = TAPIRSCAN_FORMAT_POSTNET,
     Planet = TAPIRSCAN_FORMAT_PLANET,
+    Gs1Composite = TAPIRSCAN_FORMAT_GS1COMPOSITE,
 };
 }  // namespace tapirscan
