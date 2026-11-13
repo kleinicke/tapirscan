@@ -961,6 +961,7 @@ impl Sampler {
         expected: f32,
         bar: &dyn Fn(f32, f32) -> bool,
     ) -> Vec<Row> {
+        let composite = tables().sizes[candidate.variant].composite;
         let count = tables().sizes[candidate.variant].rows;
         let mut found = Vec::new();
         // The rows of the ladder come first: a place where four of them
@@ -999,7 +1000,7 @@ impl Sampler {
                     &self.edges,
                     usize::from(!self.line[0]),
                     0.,
-                    false,
+                    composite,
                     &mut found,
                     &mut self.ignored,
                 );
@@ -1024,9 +1025,15 @@ impl Sampler {
 /// rows give each row its own line, which is then read like a scan line.
 /// `gap` is the largest distance of lines that see the same row, `bar` samples
 /// the scanned frame and `known` tells whether a place already has a read.
+/// `composite` adds the CC-A sizes that have a left row address.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The scan frame, its sampler and the read bookkeeping are separate borrows of the caller."
+)]
 fn rescue(
     hits: &mut [Hit],
     gap: f32,
+    composite: bool,
     bar: &dyn Fn(f32, f32) -> bool,
     map: &dyn Fn(f32, f32) -> [f32; 2],
     known: &dyn Fn(&[[f32; 2]; 4]) -> bool,
@@ -1045,7 +1052,13 @@ fn rescue(
             *limited = true;
             break;
         }
-        for candidate in &tables().candidates[stacks[ladder[0]].address] {
+        let address = stacks[ladder[0]].address;
+        let extra: &[Candidate] = if composite {
+            &tables().composite[address]
+        } else {
+            &[]
+        };
+        for candidate in tables().candidates[address].iter().chain(extra) {
             let Some(lines) = row_ends(ladder, &stacks, &by_address, candidate) else {
                 continue;
             };
@@ -1478,6 +1491,7 @@ pub fn detect(
             let reads = rescue(
                 &mut hits,
                 f(gap * 2) + 0.5,
+                composite,
                 &bar,
                 map,
                 &known,
@@ -1686,6 +1700,7 @@ mod tests {
         let reads = rescue(
             &mut scanner.hits[0],
             2.5,
+            false,
             &bar,
             &|x, y| [x, y],
             &|_| false,
@@ -1694,6 +1709,66 @@ mod tests {
         );
         assert_eq!(reads.len(), 1);
         assert_eq!(reads[0].text, "A");
+        assert!(!limited);
+    }
+    /// A three-row CC-A whose rows no scan line follows reads along its row
+    /// addresses like a `MicroPDF417`.
+    #[test]
+    fn slanted_cc_a_rows_are_read_along_their_row_addresses() {
+        // `zint --barcode=EANX_CC --mode=1 --primary=880007331745
+        // -d '[17]290525[10]T0MR5F7'`, the component's rows.
+        let rows = [
+            "110110111011101110010010000110001110110010001001110100101111011111011001101111011100010011011000101",
+            "110110110011011111100101110111010011000010001001100100110111011111010001001011111100111011001000101",
+            "110110100010111100100010000110111110010001001001100110110111100001011001001110100000110011101000101",
+        ]
+        .map(str::as_bytes);
+        let [w, h, left, top, module, height] = [340, 80, 20, 20, 3, 6];
+        let dark = |x: usize, y: usize| {
+            let Some(along) = x.checked_sub(left) else {
+                return false;
+            };
+            // Rows drop by a row and a half over the width of the symbol.
+            let Some(down) = (y * 100).checked_sub(top * 100 + along * 3) else {
+                return false;
+            };
+            let [column, row] = [along / module, down / (height * 100)];
+            row < rows.len() && rows[row].get(column) == Some(&b'1')
+        };
+        let image: Vec<bool> = (0..w * h).map(|i| dark(i % w, i / w)).collect();
+        let mut scanner = Scanner {
+            composite: true,
+            ..Scanner::default()
+        };
+        let mut edges = Vec::new();
+        for (y, line) in image.chunks_exact(w).enumerate() {
+            crate::transition_offsets_into(line, &mut edges);
+            scanner.line(&edges, line[0], [f(y), f(h - 1 - y)]);
+        }
+        let mut regions = crate::regions::Regions::default();
+        let mut limited = false;
+        let direct = assemble(&scanner.lists[0], |x, y| [x, y], &mut regions, &mut limited);
+        assert!(direct.is_empty());
+        let bar = |x: f32, y: f32| {
+            x >= 0. && y >= 0. && dark(crate::numeric::f32_usize(x), crate::numeric::f32_usize(y))
+        };
+        let mut rescued = |composite| {
+            rescue(
+                &mut scanner.hits[0].clone(),
+                2.5,
+                composite,
+                &bar,
+                &|x, y| [x, y],
+                &|_| false,
+                &mut regions,
+                &mut limited,
+            )
+        };
+        assert!(rescued(false).is_empty());
+        let reads = rescued(true);
+        assert_eq!(reads.len(), 1);
+        assert_eq!(reads[0].format, "GS1Composite");
+        assert_eq!(reads[0].text, "1729052510T0MR5F7");
         assert!(!limited);
     }
     #[test]
