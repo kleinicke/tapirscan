@@ -32,6 +32,18 @@ public enum ContentKind: UInt32, CaseIterable, Sendable, CustomStringConvertible
     case aamva = 14
     /// International Standard Book Number, from a book's EAN-13 or written out.
     case isbn = 15
+    /// Deutsche Post Leitcode: an ITF with 14 digits and a valid Deutsche Post check digit. Experimental: may change in minor releases.
+    case leitcode = 16
+    /// Deutsche Post Identcode: an ITF with 12 digits and a valid Deutsche Post check digit. Experimental: may change in minor releases.
+    case identcode = 17
+    /// UPU S10 postal item identifier with a valid check digit. Experimental: may change in minor releases.
+    case upuS10 = 18
+    /// DPD parcel label barcode. Experimental: may change in minor releases.
+    case dpd = 19
+    /// Slovenian UPN QR payment order with a valid recipient IBAN. Experimental: may change in minor releases.
+    case upnQR = 20
+    /// Royal Mail Mailmark 2D (Data Matrix) item data. Experimental: may change in minor releases.
+    case mailmark2D = 21
 
     /// Stable name shared with the other bindings, such as `"WiFi"`.
     public var name: String {
@@ -51,6 +63,12 @@ public enum ContentKind: UInt32, CaseIterable, Sendable, CustomStringConvertible
         case .vin: "VIN"
         case .aamva: "AAMVA"
         case .isbn: "ISBN"
+        case .leitcode: "Leitcode"
+        case .identcode: "Identcode"
+        case .upuS10: "UPUS10"
+        case .dpd: "DPD"
+        case .upnQR: "UPNQR"
+        case .mailmark2D: "Mailmark2D"
         }
     }
 

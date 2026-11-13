@@ -56,7 +56,7 @@ final class Native {
     private static Native instance;
 
     final MethodHandle statusMessage, create, destroy, scan, inspect, count, info, barcode, undecoded, copy,
-            copyJson, jsonLength, destroyResult, parseContent, contentInfo, contentField, contentCopy,
+            copyJson, jsonLength, destroyResult, parseContent, parseBarcodeContent, contentInfo, contentField, contentCopy,
             contentDestroy;
 
     static synchronized Native get() {
@@ -96,6 +96,8 @@ final class Native {
         destroyResult = bind(symbols, "tapirscan_result_destroy", FunctionDescriptor.of(JAVA_INT, JAVA_LONG));
         parseContent = bind(symbols, "tapirscan_parse_content",
                 FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, JAVA_INT, ADDRESS, ADDRESS));
+        parseBarcodeContent = bind(symbols, "tapirscan_parse_barcode_content",
+                FunctionDescriptor.of(JAVA_INT, JAVA_LONG, ADDRESS, JAVA_LONG, JAVA_INT, ADDRESS, ADDRESS));
         contentInfo = bind(symbols, "tapirscan_content_info", FunctionDescriptor.of(JAVA_INT, JAVA_LONG, ADDRESS));
         contentField = bind(symbols, "tapirscan_content_field", FunctionDescriptor.of(JAVA_INT, JAVA_LONG, JAVA_LONG, ADDRESS));
         contentCopy = bind(symbols, "tapirscan_content_copy",

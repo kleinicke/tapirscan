@@ -1,4 +1,5 @@
 use super::*;
+use crate::Format;
 
 fn fields(content: &Content) -> Vec<(&str, &str)> {
     content
@@ -534,10 +535,15 @@ fn unstructured_text_has_no_content() {
         "+",
         "BCD",
         "SPC\n0200",
+        "21348075012255",
+        "RR123456784DE",
+        "%0071106",
+        "JGB 0121",
+        "UPNQR",
     ] {
         assert_eq!(parse_content(text, false), None, "{text:?}");
     }
-    assert_eq!(ContentKind::ALL.len(), 15);
+    assert_eq!(ContentKind::ALL.len(), 21);
     for (i, kind) in ContentKind::ALL.iter().enumerate() {
         assert_eq!(*kind as usize, i + 1);
         assert_eq!(
@@ -792,4 +798,139 @@ fn book_numbers() {
     ] {
         assert_eq!(parse_content(text, false), None, "{text:?}");
     }
+}
+
+fn read(format: Format, text: &str) -> Option<(ContentKind, Vec<(String, String)>)> {
+    let content = parse_barcode_content(format, text, false)?;
+    let fields = fields(&content)
+        .into_iter()
+        .map(|(n, v)| (n.to_string(), v.to_string()))
+        .collect();
+    Some((content.kind, fields))
+}
+
+#[test]
+fn itf_variants_by_check_digit() {
+    assert_eq!(
+        read(Format::Itf, "10012345678902"),
+        Some((ContentKind::Gs1, pairs(&[("01", "10012345678902")])))
+    );
+    // Both check digits hold: GS1 wins.
+    assert_eq!(
+        read(Format::Itf, "10012345678995").map(|r| r.0),
+        Some(ContentKind::Gs1)
+    );
+    assert_eq!(
+        read(Format::Itf, "21348075012255"),
+        Some((
+            ContentKind::Leitcode,
+            pairs(&[
+                ("postcode", "21348"),
+                ("street", "075"),
+                ("houseNumber", "012"),
+                ("product", "25"),
+            ])
+        ))
+    );
+    assert_eq!(
+        read(Format::Itf, "563102430313"),
+        Some((
+            ContentKind::Identcode,
+            pairs(&[
+                ("center", "56"),
+                ("customer", "310"),
+                ("delivery", "243031")
+            ])
+        ))
+    );
+    for bad in ["21348075012257", "563102430314", "1234"] {
+        assert_eq!(read(Format::Itf, bad), None, "{bad}");
+    }
+    // Other formats keep the plain text rules.
+    assert_eq!(read(Format::Code128, "21348075012255"), None);
+    assert_eq!(read(Format::Code128, "563102430313"), None);
+}
+
+#[test]
+fn postal_item_identifiers() {
+    assert_eq!(
+        parsed("RR123456785DE", false),
+        (
+            ContentKind::UpuS10,
+            pairs(&[
+                ("serviceIndicator", "RR"),
+                ("serial", "12345678"),
+                ("check", "5"),
+                ("country", "DE"),
+            ])
+        )
+    );
+    assert_eq!(parsed("EE876543216CH", false).0, ContentKind::UpuS10);
+    assert_eq!(
+        parsed("%007110601782532948375101276", false),
+        (
+            ContentKind::Dpd,
+            pairs(&[
+                ("postcode", "0071106"),
+                ("parcelNumber", "01782532948375"),
+                ("service", "101"),
+                ("country", "276"),
+            ])
+        )
+    );
+    assert_eq!(parse_content("%00711060178253294837510127X", false), None);
+    let mailmark = "JGB 012100123412345678AB19XY1A 0             www.xyz.com";
+    assert_eq!(
+        parsed(mailmark, false),
+        (
+            ContentKind::Mailmark2D,
+            pairs(&[
+                ("informationType", "0"),
+                ("version", "1"),
+                ("class", "2"),
+                ("supplyChain", "1001234"),
+                ("item", "12345678"),
+                ("destination", "AB19XY1A"),
+                ("returnToSender", "0"),
+                ("customerContent", "www.xyz.com"),
+            ])
+        )
+    );
+}
+
+#[test]
+fn upn_qr_payment_orders() {
+    let lines = [
+        "UPNQR",
+        "",
+        "",
+        "",
+        "",
+        "Janez Novak",
+        "Lepa ulica 1",
+        "1000 Ljubljana",
+        "00000010000",
+        "",
+        "",
+        "OTHR",
+        "Placilo racuna",
+        "31.12.2026",
+        "SI85011000100000012",
+        "SI00123456789",
+        "Podjetje d.o.o.",
+        "Trg 2",
+        "2000 Maribor",
+        "190",
+    ];
+    let content = parse_content(&lines.join("\n"), false).unwrap();
+    assert_eq!(content.kind, ContentKind::UpnQr);
+    assert_eq!(content.get("payerName"), Some("Janez Novak"));
+    assert_eq!(content.get("amount"), Some("00000010000"));
+    assert_eq!(content.get("purposeCode"), Some("OTHR"));
+    assert_eq!(content.get("iban"), Some("SI85011000100000012"));
+    assert_eq!(content.get("reference"), Some("SI00123456789"));
+    assert_eq!(content.get("city"), Some("2000 Maribor"));
+    let mut bad = lines;
+    bad[14] = "SI85011000100000013";
+    assert_eq!(parse_content(&bad.join("\n"), false), None);
 }

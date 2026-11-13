@@ -37,7 +37,8 @@ public record Content(ContentKind kind, List<ContentField> fields) {
         return List.copyOf(values);
     }
 
-    static Optional<Content> parse(String text, boolean gs1) {
+    /** {@code format} is a read's format bit, or 0 for text alone. */
+    static Optional<Content> parse(long format, String text, boolean gs1) {
         Native lib = Native.get();
         try (Arena arena = Arena.ofConfined()) {
             byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
@@ -45,7 +46,11 @@ public record Content(ContentKind kind, List<ContentField> fields) {
             MemorySegment.copy(bytes, 0, input, JAVA_BYTE, 0, bytes.length);
             MemorySegment handle = arena.allocate(JAVA_LONG);
             MemorySegment error = arena.allocate(Native.ERROR);
-            lib.check(Native.call(lib.parseContent, input, (long) bytes.length, gs1 ? 1 : 0, handle, error), error);
+            int flag = gs1 ? 1 : 0;
+            lib.check(format == 0
+                    ? Native.call(lib.parseContent, input, (long) bytes.length, flag, handle, error)
+                    : Native.call(lib.parseBarcodeContent, format, input, (long) bytes.length, flag, handle, error),
+                    error);
             long content = handle.get(JAVA_LONG, 0);
             if (content == 0) return Optional.empty();
             try {

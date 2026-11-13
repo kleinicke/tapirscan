@@ -47,6 +47,21 @@ pub enum ContentKind {
     /// International Standard Book Number, from a book's EAN-13 or written out.
     #[serde(rename = "ISBN")]
     Isbn = 15,
+    /// Deutsche Post Leitcode: an ITF with 14 digits and a valid Deutsche Post check digit. Experimental: may change in minor releases.
+    Leitcode = 16,
+    /// Deutsche Post Identcode: an ITF with 12 digits and a valid Deutsche Post check digit. Experimental: may change in minor releases.
+    Identcode = 17,
+    /// UPU S10 postal item identifier with a valid check digit. Experimental: may change in minor releases.
+    #[serde(rename = "UPUS10")]
+    UpuS10 = 18,
+    /// DPD parcel label barcode. Experimental: may change in minor releases.
+    #[serde(rename = "DPD")]
+    Dpd = 19,
+    /// Slovenian UPN QR payment order with a valid recipient IBAN. Experimental: may change in minor releases.
+    #[serde(rename = "UPNQR")]
+    UpnQr = 20,
+    /// Royal Mail Mailmark 2D (Data Matrix) item data. Experimental: may change in minor releases.
+    Mailmark2D = 21,
 }
 
 impl ContentKind {
@@ -67,6 +82,12 @@ impl ContentKind {
         Self::Vin,
         Self::Aamva,
         Self::Isbn,
+        Self::Leitcode,
+        Self::Identcode,
+        Self::UpuS10,
+        Self::Dpd,
+        Self::UpnQr,
+        Self::Mailmark2D,
     ];
 
     /// Stable name shared by every binding.
@@ -88,6 +109,12 @@ impl ContentKind {
             Self::Vin => "VIN",
             Self::Aamva => "AAMVA",
             Self::Isbn => "ISBN",
+            Self::Leitcode => "Leitcode",
+            Self::Identcode => "Identcode",
+            Self::UpuS10 => "UPUS10",
+            Self::Dpd => "DPD",
+            Self::UpnQr => "UPNQR",
+            Self::Mailmark2D => "Mailmark2D",
         }
     }
 }

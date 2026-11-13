@@ -262,17 +262,21 @@ JNIEXPORT jobjectArray JNICALL Java_org_tapirscan_android_Scanner_nativeScanArra
 }
 
 /* Parsed content as UTF-8 byte arrays: the kind name, then name and value of each field.
-   NULL without an exception when the text has no recognized structure. */
+   NULL without an exception when the text has no recognized structure. A nonzero format
+   is the read's format bit, which settles text that is ambiguous alone. */
 JNIEXPORT jobjectArray JNICALL Java_org_tapirscan_android_Content_nativeParse(
-    JNIEnv *env, jclass type, jbyteArray text, jboolean gs1) {
+    JNIEnv *env, jclass type, jlong format, jbyteArray text, jboolean gs1) {
     (void)type;
     jsize length = (*env)->GetArrayLength(env, text);
     jbyte *data = (*env)->GetByteArrayElements(env, text, NULL);
     if (!data) return NULL;
     tapirscan_content content = 0;
     tapirscan_error error = {{0}};
-    int32_t status = tapirscan_parse_content((const uint8_t *)data, (uint64_t)length, gs1 ? 1 : 0,
-                                             &content, &error);
+    int32_t status =
+        format ? tapirscan_parse_barcode_content((uint64_t)format, (const uint8_t *)data,
+                                                 (uint64_t)length, gs1 ? 1 : 0, &content, &error)
+               : tapirscan_parse_content((const uint8_t *)data, (uint64_t)length, gs1 ? 1 : 0,
+                                         &content, &error);
     (*env)->ReleaseByteArrayElements(env, text, data, JNI_ABORT);
     if (status != TAPIRSCAN_OK) {
         throw_error(env, status, error.message);

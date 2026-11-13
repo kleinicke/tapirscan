@@ -308,6 +308,13 @@ final class TapirscanTests: XCTestCase {
             codabarStartStop: nil)
         XCTAssertEqual(try barcode.content?.kind, .geo)
         XCTAssertEqual(try parseContent(barcode)?["latitude"], "47.37")
+        let leitcode = Barcode(
+            text: "21348075012255", format: .itf, polygon: [], support: 1, payloadBytes: nil,
+            eanAddOn: nil, gs1: nil, readerInitialization: nil, structuredAppend: nil,
+            codabarStartStop: nil)
+        XCTAssertNil(try parseContent(leitcode.text))
+        XCTAssertEqual(try parseContent(leitcode)?.kind, .leitcode)
+        XCTAssertEqual(try parseContent(leitcode)?["postcode"], "21348")
     }
 
     func testContentKindNamesMatchTheNativeLibrary() {

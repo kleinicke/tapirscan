@@ -1,6 +1,7 @@
 package org.tapirscan.android;
 
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.EnumSet;
@@ -224,6 +225,12 @@ public final class JniTest {
         check(Tapirscan.parseContent("0109506000134352", true).get().getAll("01")
                 .equals(Collections.singletonList("09506000134352")), "gs1");
         check(!Tapirscan.parseContent("0109506000134352").isPresent(), "plain digits");
+        byte[] digits = "21348075012255".getBytes(StandardCharsets.UTF_8);
+        Barcode leitcode = new Barcode(digits, Format.ITF.bit(), new double[8], 1, null, null, -1, -1,
+                0, 0, null, -1, null);
+        check(!Tapirscan.parseContent(leitcode.text()).isPresent(), "leitcode text alone");
+        Content post = Tapirscan.parseContent(leitcode).get();
+        check(post.kind() == ContentKind.LEITCODE && "21348".equals(post.get("postcode").get()), "leitcode");
         System.out.println("android JNI bridge: OK");
     }
 }

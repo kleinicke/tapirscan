@@ -523,7 +523,7 @@ class Scanner:
             append,
             add_on.decode() if add_on is not None else None,
             field(_PAYLOAD_BYTES, native.payload_bytes_length),
-            _parse_content(self._lib, text, gs1=bool(gs1)),
+            _parse_content(self._lib, text, gs1=bool(gs1), format_bit=native.format),
             start_stop.decode() if start_stop is not None else None,
         )
 

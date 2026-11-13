@@ -677,18 +677,59 @@ pub unsafe extern "C" fn tapirscan_parse_content(
     out: *mut u64,
     error: *mut ErrorC,
 ) -> i32 {
+    unsafe { parse(None, text, length, gs1, out, error) }
+}
+
+/// Like `tapirscan_parse_content`, for a read of `format` (one format bit):
+/// the format settles text that is ambiguous alone, such as an ITF-14 GTIN or
+/// a Deutsche Post Leitcode. An unknown format bit is `INVALID_ARGUMENT`.
+/// # Safety
+/// As for `tapirscan_parse_content`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tapirscan_parse_barcode_content(
+    format: u64,
+    text: *const u8,
+    length: u64,
+    gs1: i32,
+    out: *mut u64,
+    error: *mut ErrorC,
+) -> i32 {
+    unsafe { parse(Some(format), text, length, gs1, out, error) }
+}
+
+unsafe fn parse(
+    format: Option<u64>,
+    text: *const u8,
+    length: u64,
+    gs1: i32,
+    out: *mut u64,
+    error: *mut ErrorC,
+) -> i32 {
     detailed(unsafe { error.as_mut() }, || {
         if out.is_null() {
             return Err(invalid("output handle pointer is null"));
         }
         unsafe { *out = 0 };
+        let format = match format {
+            None => None,
+            Some(bits) => Some(
+                *Format::ALL
+                    .iter()
+                    .find(|f| **f as u64 == bits)
+                    .ok_or_else(|| invalid("format is not one format bit"))?,
+            ),
+        };
         let bytes = match length {
             0 => &[][..],
             _ if text.is_null() => return Err(invalid("text pointer is null")),
             n => unsafe { std::slice::from_raw_parts(text, index(n)?) },
         };
         let text = std::str::from_utf8(bytes).map_err(|_| invalid("text is not valid UTF-8"))?;
-        if let Some(content) = tapirscan_api::parse_content(text, gs1 == 1) {
+        let parsed = match format {
+            Some(format) => tapirscan_api::parse_barcode_content(format, text, gs1 == 1),
+            None => tapirscan_api::parse_content(text, gs1 == 1),
+        };
+        if let Some(content) = parsed {
             let mut r = registry()?;
             let id = r.id();
             r.contents.insert(id, Arc::new(content));

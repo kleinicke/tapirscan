@@ -1,5 +1,26 @@
 # Release notes
 
+## Unreleased (after 1.6.0)
+
+- Added Royal Mail Mailmark 4-state barcodes C and L (`Mailmark`, bit
+  549755813888), USPS `POSTNET` (4398046511104) and `PLANET` (8796093022208),
+  `KoreaPost` (2199023255552) and `Code11` (1099511627776). All are opt-in:
+  selected only by name, in no group, not even `all`. Selections without them
+  run no extra work. See [the format notes](docs/FORMATS.md#format-matrix).
+- Added GS1 Composite (`GS1Composite`, bit 17592186044416, experimental and
+  opt-in): an EAN/UPC, DataBar, DataBar Expanded or GS1-128 symbol with its
+  CC-A, CC-B or CC-C component is reported once, as the combined GS1 element
+  string of both parts (ISO/IEC 24723). Selecting it also reads the linear
+  symbol's format. See [the format notes](docs/FORMATS.md#gs1-composite).
+- Content: new experimental kinds `Leitcode`, `Identcode`, `UPUS10`, `DPD`,
+  `UPNQR` and `Mailmark2D`. Barcode content now also uses the barcode's
+  format: 14 ITF digits are a GTIN-14 (`GS1`) when the GS1 check digit holds,
+  else a Deutsche Post `Leitcode`. C adds
+  `tapirscan_parse_barcode_content`; the other bindings use it in their
+  barcode overloads. Variants such as ITF-14, SSCC-18 and LOGMARS stay
+  settings of their symbology, not formats; see
+  [the content notes](docs/CONTENT.md#variants-of-a-symbology).
+
 ## Unreleased
 
 - Added Royal Mail 4-State Customer Code (`RM4SCC`, bit 4294967296), selected

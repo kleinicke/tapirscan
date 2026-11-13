@@ -33,7 +33,7 @@ int main() {
     assert(result.best() == &result.barcodes[0]);
     result.barcodes.clear();
     assert(!result.best());
-    for (std::uint64_t bits : {std::uint64_t{0}, std::uint64_t{0x8000}, std::uint64_t{1} << 40}) {
+    for (std::uint64_t bits : {std::uint64_t{0}, std::uint64_t{0x8000}, std::uint64_t{1} << 60}) {
         try { (void)tapirscan::Formats::from_bits(bits); assert(false); }
         catch (const std::invalid_argument&) {}
     }
@@ -99,6 +99,13 @@ int main() {
     assert(elements && elements->kind == tapirscan::ContentKind::Gs1);
     assert(elements->get_all("01") == std::vector<std::string>{"09506000134352"});
     assert(!tapirscan::parse_content("plain text"));
+    tapirscan::Barcode leitcode;
+    leitcode.text = "21348075012255";
+    assert(!tapirscan::parse_content(leitcode));
+    leitcode.format = tapirscan::Format::Itf;
+    const auto post = tapirscan::parse_content(leitcode);
+    assert(post && post->kind == tapirscan::ContentKind::Leitcode);
+    assert(post->get("postcode") == std::optional<std::string>("21348"));
     try { (void)tapirscan::parse_content(std::string("\xff")); assert(false); }
     catch (const tapirscan::Error& error) { assert(error.code == TAPIRSCAN_INVALID_ARGUMENT); }
 }

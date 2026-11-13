@@ -489,13 +489,15 @@ struct Content {
     }
 };
 
-/// Structured content of decoded text, or empty for plain text. `gs1` is the
-/// barcode's GS1 flag. See docs/CONTENT.md.
-inline std::optional<Content> parse_content(std::string_view text, bool gs1 = false) {
+namespace detail {
+/// `format` is a read's format bit, or 0 for text alone.
+inline std::optional<Content> parse_content(std::uint64_t format, std::string_view text, bool gs1) {
     tapirscan_content handle = 0;
     tapirscan_error error{};
-    auto status = tapirscan_parse_content(reinterpret_cast<const std::uint8_t*>(text.data()), text.size(),
-                                          gs1 ? 1 : 0, &handle, &error);
+    const auto* data = reinterpret_cast<const std::uint8_t*>(text.data());
+    auto status = format == 0
+        ? tapirscan_parse_content(data, text.size(), gs1 ? 1 : 0, &handle, &error)
+        : tapirscan_parse_barcode_content(format, data, text.size(), gs1 ? 1 : 0, &handle, &error);
     if (status != TAPIRSCAN_OK) throw Error(status, error.message);
     if (handle == 0) return std::nullopt;
     struct Guard {
@@ -522,9 +524,19 @@ inline std::optional<Content> parse_content(std::string_view text, bool gs1 = fa
     }
     return content;
 }
+}  // namespace detail
 
-/// Structured content of a decoded barcode, using its text and GS1 flag.
+/// Structured content of decoded text, or empty for plain text. `gs1` is the
+/// barcode's GS1 flag. See docs/CONTENT.md.
+inline std::optional<Content> parse_content(std::string_view text, bool gs1 = false) {
+    return detail::parse_content(0, text, gs1);
+}
+
+/// Structured content of a decoded barcode, using its format, text and GS1
+/// flag. The format settles text that is ambiguous alone, such as an ITF-14
+/// GTIN or a Deutsche Post Leitcode.
 inline std::optional<Content> parse_content(const Barcode& barcode) {
-    return parse_content(barcode.text, barcode.gs1.value_or(false));
+    return detail::parse_content(static_cast<std::uint64_t>(barcode.format), barcode.text,
+                                 barcode.gs1.value_or(false));
 }
 }  // namespace tapirscan

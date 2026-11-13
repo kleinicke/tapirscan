@@ -22,10 +22,18 @@ public struct Content: Equatable, Sendable {
 /// Structured content of decoded text, or `nil` for plain text. `gs1` parses the
 /// text as a GS1 element string. See docs/CONTENT.md.
 public func parseContent(_ text: String, gs1: Bool = false) throws -> Content? {
+    try parseContent(format: 0, text, gs1: gs1)
+}
+
+/// `format` is a read's format bit, or 0 for text alone.
+private func parseContent(format: UInt64, _ text: String, gs1: Bool) throws -> Content? {
     let bytes = Array(text.utf8)
     var handle = tapirscan_content()
     var error = tapirscan_error()
-    let status = tapirscan_parse_content(bytes, UInt64(bytes.count), gs1 ? 1 : 0, &handle, &error)
+    let flag: Int32 = gs1 ? 1 : 0
+    let status = format == 0
+        ? tapirscan_parse_content(bytes, UInt64(bytes.count), flag, &handle, &error)
+        : tapirscan_parse_barcode_content(format, bytes, UInt64(bytes.count), flag, &handle, &error)
     guard status == 0 else { throw TapirscanError(status: status, error: &error) }
     guard handle != 0 else { return nil }
     defer { tapirscan_content_destroy(handle) }
@@ -51,7 +59,9 @@ public func parseContent(_ text: String, gs1: Bool = false) throws -> Content? {
     return Content(kind: kind, fields: fields)
 }
 
-/// Structured content of a decoded barcode, using its text and GS1 flag.
+/// Structured content of a decoded barcode, using its format, text and GS1 flag.
+/// The format settles text that is ambiguous alone, such as an ITF-14 GTIN or a
+/// Deutsche Post Leitcode.
 public func parseContent(_ barcode: Barcode) throws -> Content? {
-    try parseContent(barcode.text, gs1: barcode.gs1 ?? false)
+    try parseContent(format: barcode.format.rawValue, barcode.text, gs1: barcode.gs1 ?? false)
 }

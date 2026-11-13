@@ -13,7 +13,7 @@ mod pixels;
 mod reduce;
 mod timer;
 mod types;
-pub use content::{Content, ContentKind, Field, parse_content};
+pub use content::{Content, ContentKind, Field, parse_barcode_content, parse_content};
 pub use format::Format;
 pub use pixels::Image;
 pub use types::*;

@@ -159,6 +159,7 @@ pub fn parse_content(text: &str, gs1: bool) -> Option<Content> {
     match lines.first().copied() {
         Some("SPC") => return swiss_qr_bill(&lines),
         Some("BCD") => return epc_payment(&lines),
+        Some("UPNQR") => return upn_qr(&lines),
         _ => {}
     }
     if text.starts_with('@') && (text.contains("ANSI ") || text.contains("AAMVA")) {
@@ -167,9 +168,144 @@ pub fn parse_content(text: &str, gs1: bool) -> Option<Content> {
     if text.starts_with('+') {
         return hibc(text);
     }
+    if text.starts_with("JGB ") {
+        return mailmark_2d(text);
+    }
+    if text.starts_with('%') {
+        return dpd(text);
+    }
     isbn(text)
         .or_else(|| email_address(text))
         .or_else(|| vin(text))
+        .or_else(|| upu_s10(text))
+}
+
+/// Recognize the structure of a read, using its format where the text alone
+/// is ambiguous.
+///
+/// Same as [`parse_content`], except that an ITF with 14 digits is a GTIN
+/// (ITF-14, kind `GS1` with field `"01"`) when its GS1 check digit holds,
+/// otherwise a Deutsche Post Leitcode when that check digit holds, and an ITF
+/// with 12 digits is a Deutsche Post Identcode when its check digit holds.
+/// GS1 wins when both check digits of a 14-digit ITF hold.
+#[must_use]
+pub fn parse_barcode_content(format: crate::Format, text: &str, gs1: bool) -> Option<Content> {
+    if format == crate::Format::Itf {
+        let digits = text.bytes().all(|b| b.is_ascii_digit());
+        match text.len() {
+            14 if gs1_check_digit(text) => {
+                return Some(single(ContentKind::Gs1, "01", text));
+            }
+            14 if digits && deutsche_post_check(text) => {
+                let mut content = Content::new(ContentKind::Leitcode);
+                content.push("postcode", &text[..5]);
+                content.push("street", &text[5..8]);
+                content.push("houseNumber", &text[8..11]);
+                content.push("product", &text[11..13]);
+                return Some(content);
+            }
+            12 if digits && deutsche_post_check(text) => {
+                let mut content = Content::new(ContentKind::Identcode);
+                content.push("center", &text[..2]);
+                content.push("customer", &text[2..5]);
+                content.push("delivery", &text[5..11]);
+                return Some(content);
+            }
+            _ => {}
+        }
+    }
+    parse_content(text, gs1)
+}
+
+// ---------------------------------------------------------------- Postal
+
+/// Deutsche Post Leitcode and Identcode check digit: digits weighted 4 and 9
+/// alternately, starting with 4 at the first digit.
+fn deutsche_post_check(digits: &str) -> bool {
+    let bytes = digits.as_bytes();
+    let (data, check) = bytes.split_at(bytes.len() - 1);
+    let sum: u32 = data
+        .iter()
+        .enumerate()
+        .map(|(i, b)| u32::from(b - b'0') * if i % 2 == 0 { 4 } else { 9 })
+        .sum();
+    u32::from(check[0] - b'0') == (10 - sum % 10) % 10
+}
+
+/// UPU S10 item identifier: service indicator (two letters), serial number
+/// (eight digits), check digit and ISO 3166 country code.
+fn upu_s10(text: &str) -> Option<Content> {
+    let b = text.as_bytes();
+    if b.len() != 13
+        || !b[..2].iter().all(u8::is_ascii_uppercase)
+        || !b[2..11].iter().all(u8::is_ascii_digit)
+        || !b[11..].iter().all(u8::is_ascii_uppercase)
+    {
+        return None;
+    }
+    let sum: u32 = b[2..10]
+        .iter()
+        .zip([8, 6, 4, 2, 3, 5, 9, 7])
+        .map(|(d, w)| u32::from(d - b'0') * w)
+        .sum();
+    let check = match 11 - sum % 11 {
+        10 => 0,
+        11 => 5,
+        n => n,
+    };
+    if u32::from(b[10] - b'0') != check {
+        return None;
+    }
+    let mut content = Content::new(ContentKind::UpuS10);
+    content.push("serviceIndicator", &text[..2]);
+    content.push("serial", &text[2..10]);
+    content.push("check", &text[10..11]);
+    content.push("country", &text[11..]);
+    Some(content)
+}
+
+/// DPD parcel barcode: `%`, destination postcode (seven characters, padded),
+/// parcel number (fourteen), service code (three) and ISO 3166 numeric
+/// destination country (three).
+fn dpd(text: &str) -> Option<Content> {
+    let rest = text.strip_prefix('%')?;
+    if rest.len() != 27
+        || !rest
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+        || !rest[21..].bytes().all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    let mut content = Content::new(ContentKind::Dpd);
+    content.push("postcode", &rest[..7]);
+    content.push("parcelNumber", &rest[7..21]);
+    content.push("service", &rest[21..24]);
+    content.push("country", &rest[24..]);
+    Some(content)
+}
+
+/// Royal Mail Mailmark 2D item data (Data Matrix): `JGB `, information type,
+/// version, class, supply chain ID (seven digits), item ID (eight digits),
+/// destination postcode and delivery point suffix (nine), return-to-sender
+/// flag, return postcode (seven), six reserved characters and customer
+/// content.
+fn mailmark_2d(text: &str) -> Option<Content> {
+    let b = text.as_bytes();
+    if b.len() < 45 || !text.is_ascii() || !b[7..22].iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    let mut content = Content::new(ContentKind::Mailmark2D);
+    content.push("informationType", &text[4..5]);
+    content.push("version", &text[5..6]);
+    content.push("class", &text[6..7]);
+    content.push("supplyChain", &text[7..14]);
+    content.push("item", &text[14..22]);
+    content.push("destination", text[22..31].trim_end());
+    content.push("returnToSender", &text[31..32]);
+    content.push("returnPostcode", text[32..39].trim_end());
+    content.push("customerContent", &text[45..]);
+    Some(content)
 }
 
 fn single(kind: ContentKind, name: &str, value: &str) -> Content {
@@ -959,6 +1095,45 @@ fn epc_payment(lines: &[&str]) -> Option<Content> {
         if let Some(value) = lines.get(index) {
             content.push(name, *value);
         }
+    }
+    Some(content)
+}
+
+/// Slovenian UPN QR payment order (ZBS, UPN QR technical standard): payer
+/// lines, amount and purpose, then the recipient with a valid IBAN.
+fn upn_qr(lines: &[&str]) -> Option<Content> {
+    if lines.len() < 19 {
+        return None;
+    }
+    let iban = lines[14].replace(' ', "");
+    if !iban_valid(&iban) {
+        return None;
+    }
+    let mut content = Content::new(ContentKind::UpnQr);
+    let names = [
+        "payerIban",
+        "deposit",
+        "withdrawal",
+        "payerReference",
+        "payerName",
+        "payerStreet",
+        "payerCity",
+        "amount",
+        "paymentDate",
+        "urgent",
+        "purposeCode",
+        "purpose",
+        "dueDate",
+    ];
+    for (name, line) in names.iter().zip(&lines[1..14]) {
+        content.push(name, line.trim());
+    }
+    content.push("iban", iban);
+    for (name, line) in ["reference", "name", "street", "city"]
+        .iter()
+        .zip(&lines[15..19])
+    {
+        content.push(name, line.trim());
     }
     Some(content)
 }

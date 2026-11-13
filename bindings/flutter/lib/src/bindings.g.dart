@@ -78,6 +78,25 @@ external int tapirscan_inspect(
 
 @ffi.Native<
   ffi.Int32 Function(
+    ffi.Uint64,
+    ffi.Pointer<ffi.Uint8>,
+    ffi.Uint64,
+    ffi.Int32,
+    ffi.Pointer<ffi.Uint64>,
+    ffi.Pointer<tapirscan_error>,
+  )
+>()
+external int tapirscan_parse_barcode_content(
+  int format,
+  ffi.Pointer<ffi.Uint8> text,
+  int length,
+  int gs1,
+  ffi.Pointer<ffi.Uint64> out,
+  ffi.Pointer<tapirscan_error> error,
+);
+
+@ffi.Native<
+  ffi.Int32 Function(
     ffi.Pointer<ffi.Uint8>,
     ffi.Uint64,
     ffi.Int32,

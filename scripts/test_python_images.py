@@ -89,6 +89,10 @@ class _TypedResult:
         """Report plain text: success with no content handle."""
         return 0
 
+    def tapirscan_parse_barcode_content(self, *_: object) -> int:
+        """Report plain text: success with no content handle."""
+        return 0
+
 
 class Images(unittest.TestCase):
     """Verify supported image inputs and immutable scan results."""
@@ -324,6 +328,13 @@ class Images(unittest.TestCase):
         )
         self.assertIsNone(barcode.parse_content(gs1, gs1=False, library_dir=LIBS))
         self.assertIsNone(barcode.parse_content("plain text", library_dir=LIBS))
+        # The format settles digits that are ambiguous alone.
+        leitcode = Barcode("21348075012255", polygon, "ITF")
+        self.assertIsNone(barcode.parse_content(leitcode.text, library_dir=LIBS))
+        parsed = barcode.parse_content(leitcode, library_dir=LIBS)
+        if parsed is None:
+            self.fail("Leitcode not recognized")
+        self.assertEqual((parsed.kind, parsed.get("postcode")), ("Leitcode", "21348"))
         vcard = barcode.parse_content(
             "BEGIN:VCARD\nFN:Zoë\nTEL:1\nTEL:2\nEND:VCARD", library_dir=LIBS
         )

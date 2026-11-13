@@ -288,7 +288,37 @@ fn parses_content_through_owned_handles() {
             CStr::from_ptr(tapirscan_content_kind_name(15)).to_str(),
             Ok("ISBN")
         );
-        assert!(tapirscan_content_kind_name(16).is_null());
+        assert_eq!(
+            CStr::from_ptr(tapirscan_content_kind_name(21)).to_str(),
+            Ok("Mailmark2D")
+        );
+        assert!(tapirscan_content_kind_name(22).is_null());
+
+        // The format settles text that is ambiguous alone.
+        let leitcode = b"21348075012255";
+        let parse = |format: u64, handle: &mut u64| {
+            tapirscan_parse_barcode_content(
+                format,
+                leitcode.as_ptr(),
+                leitcode.len() as u64,
+                0,
+                handle,
+                std::ptr::null_mut(),
+            )
+        };
+        assert_eq!(parse(Format::Itf as u64, &mut handle), 0);
+        assert_eq!(tapirscan_content_info(handle, &raw mut summary), 0);
+        assert_eq!(
+            CStr::from_ptr(tapirscan_content_kind_name(summary.kind)).to_str(),
+            Ok("Leitcode")
+        );
+        assert_eq!(tapirscan_content_destroy(handle), 0);
+        assert_eq!(parse(Format::Code128 as u64, &mut handle), 0);
+        assert_eq!(handle, 0);
+        assert_eq!(
+            parse(Format::Itf as u64 | Format::Code128 as u64, &mut handle),
+            ARG
+        );
     }
 }
 
@@ -536,7 +566,7 @@ fn rejects_invalid_arguments_without_partial_output() {
             },
             ScannerOptionsC {
                 mode: 1,
-                formats: 1 << 40 | 15,
+                formats: 1 << 60 | 15,
                 ean_add_on_policy: 0,
                 parallel: PARALLEL_DEFAULT,
             },
@@ -591,7 +621,7 @@ fn rejects_invalid_images_and_scan_options() {
         for image in &invalid {
             assert_eq!(scan(scanner, image, std::ptr::null()), (ARG, 0));
         }
-        for formats in [1 << 15, 1 << 40, u64::MAX] {
+        for formats in [1 << 15, 1 << 60, u64::MAX] {
             let options = ScanOptionsC { formats };
             assert_eq!(scan(scanner, &valid, &raw const options), (ARG, 0));
         }

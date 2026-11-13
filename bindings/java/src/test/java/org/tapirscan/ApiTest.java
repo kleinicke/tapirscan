@@ -50,6 +50,11 @@ public final class ApiTest {
                 Optional.empty(), Optional.of(true), Optional.empty(), Optional.empty());
         check(Tapirscan.parseContent(gs1).orElseThrow().get("01").equals(Optional.of("09506000134352")));
         check(Tapirscan.parseContent(gs1.text(), false).isEmpty());
+        Barcode leitcode = new Barcode("21348075012255", Format.ITF, a.polygon(), 1, Optional.empty(),
+                Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty());
+        check(Tapirscan.parseContent(leitcode.text()).isEmpty());
+        Content post = Tapirscan.parseContent(leitcode).orElseThrow();
+        check(post.kind() == ContentKind.LEITCODE && post.get("postcode").equals(Optional.of("21348")));
         check(Tapirscan.parseContent("").isEmpty());
         check(Native.offset(Native.SUMMARY, "mode") == 40);
         for (Mode mode : Mode.values()) check(Mode.fromCode(mode.code()) == mode);

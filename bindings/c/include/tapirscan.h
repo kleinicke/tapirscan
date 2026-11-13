@@ -195,6 +195,11 @@ const char *tapirscan_content_kind_name(uint32_t kind);
    needs no destroy. Invalid UTF-8 returns INVALID_ARGUMENT. */
 int32_t tapirscan_parse_content(const uint8_t *text, uint64_t length, int32_t gs1,
     tapirscan_content *out, tapirscan_error *error);
+/* Same for a read of one format bit, which settles text that is ambiguous
+   alone (ITF-14 GTIN, Deutsche Post Leitcode and Identcode). Barcodes' content
+   should use this. An unknown format bit returns INVALID_ARGUMENT. */
+int32_t tapirscan_parse_barcode_content(uint64_t format, const uint8_t *text, uint64_t length,
+    int32_t gs1, tapirscan_content *out, tapirscan_error *error);
 int32_t tapirscan_content_info(tapirscan_content content, tapirscan_content_summary *out);
 /* index is 0-based, below field_count. */
 int32_t tapirscan_content_field(tapirscan_content content, uint64_t index, tapirscan_content_lengths *out);

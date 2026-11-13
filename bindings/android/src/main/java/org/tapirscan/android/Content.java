@@ -43,8 +43,9 @@ public final class Content {
         return Collections.unmodifiableList(values);
     }
 
-    static Optional<Content> parse(String text, boolean gs1) {
-        byte[][] parts = nativeParse(text.getBytes(StandardCharsets.UTF_8), gs1);
+    /** {@code format} is a read's format bit, or 0 for text alone. */
+    static Optional<Content> parse(long format, String text, boolean gs1) {
+        byte[][] parts = nativeParse(format, text.getBytes(StandardCharsets.UTF_8), gs1);
         if (parts == null) return Optional.empty();
         List<ContentField> fields = new ArrayList<>();
         for (int i = 1; i + 1 < parts.length; i += 2) {
@@ -59,5 +60,5 @@ public final class Content {
         return kind + fields.toString();
     }
 
-    private static native byte[][] nativeParse(byte[] text, boolean gs1);
+    private static native byte[][] nativeParse(long format, byte[] text, boolean gs1);
 }

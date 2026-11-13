@@ -32,6 +32,18 @@ typedef enum tapirscan_content_kind {
     /* AAMVA driver's license or identification card. Experimental: may change in minor releases. */
     TAPIRSCAN_CONTENT_AAMVA = 14,
     /* International Standard Book Number, from a book's EAN-13 or written out. */
-    TAPIRSCAN_CONTENT_ISBN = 15
+    TAPIRSCAN_CONTENT_ISBN = 15,
+    /* Deutsche Post Leitcode: an ITF with 14 digits and a valid Deutsche Post check digit. Experimental: may change in minor releases. */
+    TAPIRSCAN_CONTENT_LEITCODE = 16,
+    /* Deutsche Post Identcode: an ITF with 12 digits and a valid Deutsche Post check digit. Experimental: may change in minor releases. */
+    TAPIRSCAN_CONTENT_IDENTCODE = 17,
+    /* UPU S10 postal item identifier with a valid check digit. Experimental: may change in minor releases. */
+    TAPIRSCAN_CONTENT_UPU_S10 = 18,
+    /* DPD parcel label barcode. Experimental: may change in minor releases. */
+    TAPIRSCAN_CONTENT_DPD = 19,
+    /* Slovenian UPN QR payment order with a valid recipient IBAN. Experimental: may change in minor releases. */
+    TAPIRSCAN_CONTENT_UPN_QR = 20,
+    /* Royal Mail Mailmark 2D (Data Matrix) item data. Experimental: may change in minor releases. */
+    TAPIRSCAN_CONTENT_MAILMARK2D = 21
 } tapirscan_content_kind;
 #endif
