@@ -64,9 +64,10 @@ is included in that keyword group; — means it is not included, not unsupported
 <!-- END GENERATED FORMAT MATRIX -->
 
 `Code32`, `PZN`, `MSIPlessey`, `Industrial25`, `Pharmacode`, `Code39Extended`, `IATA25`,
-`Matrix25` and the postal formats (`RM4SCC`, `KIX`, `AustraliaPost`, `JapanPost`,
-`IntelligentMail`) and `HanXin` require explicit selection; no group includes
-them, even `all`.
+`Matrix25`, `Code11`, `KoreaPost`, the postal formats (`RM4SCC`, `KIX`,
+`AustraliaPost`, `JapanPost`, `IntelligentMail`, `Mailmark`, `POSTNET`,
+`PLANET`), `HanXin` and `GS1Composite` require explicit selection; no group
+includes them, even `all`.
 `Code32`, `PZN` and `Code39Extended` read Code 39 symbols another way, and the
 other linear formats have no check character or only a weak one, so other bars
 and noise can read as them. The postal formats and `HanXin` each need their
@@ -87,44 +88,50 @@ module per format. Reuse a scanner across frames to amortize initialization.
 
 The supported public identifiers and native bits are:
 
-| Identifier      |          Bit | Scope                                                             |
-| --------------- | -----------: | ----------------------------------------------------------------- |
-| EAN13           |            1 | Effort-mode scanner                                               |
-| UPCA            |            2 | Zero-prefixed EAN13, returned as 12 digits when UPCA is selected  |
-| EAN8            |            4 | Supported retail reader                                           |
-| UPCE            |            8 | Supported retail reader                                           |
-| Code128         |           16 | GS1 metadata; FNC3 sets reader initialization, FNC2 is dropped    |
-| Code39          |           32 | Standard characters; full ASCII is `Code39Extended`               |
-| ITF             |           64 | Supported                                                         |
-| Codabar         |          128 | Start/stop letters omitted from text, in `codabarStartStop`       |
-| Code93          |          256 | Supported                                                         |
-| QRCode          |          512 | Model 2; no Model 1 or rMQR                                       |
-| DataMatrix      |         1024 | ECC200 and DMRE                                                   |
-| PDF417          |         2048 | Normal/Compact and Macro (structured append); no Micro PDF417     |
-| Aztec           |         4096 | Compact/full and Rune                                             |
-| DataBar         |         8192 | Omnidirectional, Stacked and Stacked Omnidirectional              |
-| DataBarExpanded |        16384 | Expanded and Expanded Stacked                                     |
-| MaxiCode        |       131072 | Modes 2–6; affine finder localization                             |
-| Code32          |       262144 | Opt-in Code 39 variant: Italian pharmacy code, 9-digit number     |
-| PZN             |       524288 | Opt-in Code 39 variant: German PZN8/PZN7, number without `-`      |
-| MSIPlessey      |      1048576 | Opt-in; mod-10 check digit required, returned with the data       |
-| Industrial25    |      2097152 | Opt-in Industrial (Standard) 2 of 5; digits as printed            |
-| Pharmacode      |      4194304 | Opt-in Laetus one-track Pharmacode; values 32 to 131069           |
-| DataBarLimited  |      8388608 | GTIN-14 with indicator 0 or 1, returned as `01` + 14 digits       |
-| MicroQRCode     |     16777216 | M1–M4, every error correction level                               |
-| Code39Extended  |     33554432 | Opt-in Code 39 variant: full-ASCII shift pairs expanded           |
-| IATA25          |     67108864 | Opt-in IATA 2 of 5; digits as printed                             |
-| Matrix25        |    134217728 | Opt-in Matrix 2 of 5 (Zint: Standard 2 of 5); digits as printed   |
-| Telepen         |    268435456 | ASCII and self-identifying AIM numeric/mixed modes                |
-| TelepenNumeric  |    536870912 | Explicit legacy numeric interpretation                            |
-| MicroPDF417     |   1073741824 | All 34 standard row/column variants                               |
-| RMQRCode        |   2147483648 | All 32 standard dimensions, M/H correction                        |
-| RM4SCC          |   4294967296 | Opt-in Royal Mail 4-State; text without its check character       |
-| KIX             |   8589934592 | Opt-in Dutch KIX; Dutch address-shaped text only                  |
-| AustraliaPost   |  17179869184 | Opt-in Australia Post 4-State; FCC, DPID and customer information |
-| JapanPost       |  34359738368 | Opt-in Japan Post 4-State; text without check and padding         |
-| IntelligentMail |  68719476736 | Opt-in USPS IMb; tracking code then routing ZIP, no separator     |
-| HanXin          | 137438953472 | Opt-in Han Xin Code, versions 1 to 84; text as UTF-8              |
+| Identifier      |            Bit | Scope                                                             |
+| --------------- | -------------: | ----------------------------------------------------------------- |
+| EAN13           |              1 | Effort-mode scanner                                               |
+| UPCA            |              2 | Zero-prefixed EAN13, returned as 12 digits when UPCA is selected  |
+| EAN8            |              4 | Supported retail reader                                           |
+| UPCE            |              8 | Supported retail reader                                           |
+| Code128         |             16 | GS1 metadata; FNC3 sets reader initialization, FNC2 is dropped    |
+| Code39          |             32 | Standard characters; full ASCII is `Code39Extended`               |
+| ITF             |             64 | Supported                                                         |
+| Codabar         |            128 | Start/stop letters omitted from text, in `codabarStartStop`       |
+| Code93          |            256 | Supported                                                         |
+| QRCode          |            512 | Model 2; no Model 1 or rMQR                                       |
+| DataMatrix      |           1024 | ECC200 and DMRE                                                   |
+| PDF417          |           2048 | Normal/Compact and Macro (structured append); no Micro PDF417     |
+| Aztec           |           4096 | Compact/full and Rune                                             |
+| DataBar         |           8192 | Omnidirectional, Stacked and Stacked Omnidirectional              |
+| DataBarExpanded |          16384 | Expanded and Expanded Stacked                                     |
+| MaxiCode        |         131072 | Modes 2–6; affine finder localization                             |
+| Code32          |         262144 | Opt-in Code 39 variant: Italian pharmacy code, 9-digit number     |
+| PZN             |         524288 | Opt-in Code 39 variant: German PZN8/PZN7, number without `-`      |
+| MSIPlessey      |        1048576 | Opt-in; mod-10 check digit required, returned with the data       |
+| Industrial25    |        2097152 | Opt-in Industrial (Standard) 2 of 5; digits as printed            |
+| Pharmacode      |        4194304 | Opt-in Laetus one-track Pharmacode; values 32 to 131069           |
+| DataBarLimited  |        8388608 | GTIN-14 with indicator 0 or 1, returned as `01` + 14 digits       |
+| MicroQRCode     |       16777216 | M1–M4, every error correction level                               |
+| Code39Extended  |       33554432 | Opt-in Code 39 variant: full-ASCII shift pairs expanded           |
+| IATA25          |       67108864 | Opt-in IATA 2 of 5; digits as printed                             |
+| Matrix25        |      134217728 | Opt-in Matrix 2 of 5 (Zint: Standard 2 of 5); digits as printed   |
+| Telepen         |      268435456 | ASCII and self-identifying AIM numeric/mixed modes                |
+| TelepenNumeric  |      536870912 | Explicit legacy numeric interpretation                            |
+| MicroPDF417     |     1073741824 | All 34 standard row/column variants                               |
+| RMQRCode        |     2147483648 | All 32 standard dimensions, M/H correction                        |
+| RM4SCC          |     4294967296 | Opt-in Royal Mail 4-State; text without its check character       |
+| KIX             |     8589934592 | Opt-in Dutch KIX; Dutch address-shaped text only                  |
+| AustraliaPost   |    17179869184 | Opt-in Australia Post 4-State; FCC, DPID and customer information |
+| JapanPost       |    34359738368 | Opt-in Japan Post 4-State; text without check and padding         |
+| IntelligentMail |    68719476736 | Opt-in USPS IMb; tracking code then routing ZIP, no separator     |
+| HanXin          |   137438953472 | Opt-in Han Xin Code, versions 1 to 84; text as UTF-8              |
+| Mailmark        |   549755813888 | Opt-in Royal Mail Mailmark 4-state C and L; Royal Mail fields     |
+| Code11          |  1099511627776 | Opt-in; one or two check digits, returned with the data           |
+| KoreaPost       |  2199023255552 | Opt-in Korea Post; six digits and check digit                     |
+| POSTNET         |  4398046511104 | Opt-in USPS POSTNET; digits and check digit                       |
+| PLANET          |  8796093022208 | Opt-in USPS PLANET; digits and check digit                        |
+| GS1Composite    | 17592186044416 | Opt-in, experimental; linear and CC-A/B/C as one element string   |
 
 MicroPDF417 is experimental and must be selected explicitly as `MicroPDF417`;
 it is excluded from `all` and `2D`. Difficult-image recovery is still limited,
@@ -229,11 +236,13 @@ full bar. They share one reader:
 - The reader classifies bars by height relative to the tracker band. It finds
   rows of evenly spaced bars at any angle and on mildly sheared symbols, and
   every row is tried in both directions, so upside-down symbols read too.
-- All five are opt-in. Selecting any of them adds one bar-row search over the
-  whole image (about 10 ms per megapixel in Medium); further postal formats
-  add only their decoders on the rows found. Other selections never run it.
-- POSTNET and PLANET are not supported: they use only two bar heights, which
-  the four-state classification does not accept.
+- All of them, and `Mailmark`, `POSTNET` and `PLANET`, are opt-in. Selecting
+  any of them adds one bar-row search over the whole image (about 10 ms per
+  megapixel in Medium); further postal formats add only their decoders on the
+  rows found. Other selections never run it.
+- POSTNET and PLANET use only two bar heights. The row search yields such
+  two-state rows only when one of them is selected, so four-state results do
+  not change.
 
 #### RM4SCC
 
@@ -297,6 +306,69 @@ protected by an 11-bit CRC.
   `01234567094987654321-01234567891` is returned as
   `0123456709498765432101234567891`.
 
+#### Mailmark
+
+Royal Mail Mailmark 4-state barcodes C (66 bars, 22 characters) and L (78
+bars, 26 characters), protected by Reed-Solomon over GF(32); a character whose
+bars break the parity rule counts as an erasure.
+
+- The text is the Royal Mail field string as the writer and Zint take it:
+  format, version ID, class, supply chain ID, item ID and destination postcode
+  plus DPS, the postcode and DPS padded to nine characters.
+- Mailmark 2D (a Data Matrix) is read by `DataMatrix`; its content kind is
+  `Mailmark2D`, see [the content notes](CONTENT.md#variants-of-a-symbology).
+
+#### POSTNET and PLANET
+
+USPS two-state codes of tall and short bars between tall frame bars. Each digit
+is five bars, two tall in POSTNET and two short in PLANET, and a check digit
+makes the digit sum a multiple of ten.
+
+- POSTNET reads 5, 9 or 11 digits and PLANET 11 or 13, the lengths USPS
+  prints, so no length is shared by both bar patterns.
+- The short bars sit on the baseline, which gives the reading direction: a
+  symbol reads one way only.
+- The text is the digits and the check digit.
+
+### Code 11
+
+Code 11 (USD-8) encodes digits and `-`, five elements per character. A symbol
+has one check digit (C) or two (C and K), both modulo 11. Two valid check
+digits are accepted at any length and a single one up to ten data characters,
+as the specification prints them; other symbols are not read. The text is the
+printed characters with their check digits, as Zint shows them. A read needs
+full quiet zones on both sides. `Code11` is opt-in.
+
+### Korea Post
+
+Korea Post prints six digits and a modulo-10 check digit as 28 one-module bars;
+the gaps between each digit's four bars give its value. Every digit read
+backwards is another digit, so the reader rejects a symbol that also reads
+validly the other way. The text is the six digits in their natural order and
+the check digit. `KoreaPost` is opt-in.
+
+### GS1 Composite
+
+`GS1Composite` (ISO/IEC 24723, experimental) reads a linear GS1 symbol with
+the 2D component printed above it: a CC-A, a CC-B (MicroPDF417-based) or a
+CC-C (PDF417-based) component.
+
+- The linear part is EAN-13, UPC-A, EAN-8, UPC-E, DataBar, DataBar Limited,
+  DataBar Expanded or GS1-128. Selecting `GS1Composite` also scans those
+  formats; their reads that were not selected and are not part of a composite
+  are dropped.
+- The result is one barcode of format `GS1Composite` whose text is the
+  combined GS1 element string, the linear part first, with GS between fields
+  that need one (as DataBar Expanded reports it). Its outline covers both
+  parts.
+- A component with no linear read below it is not reported, and a linear
+  symbol whose component is not read is reported as its own format only when
+  that format is selected.
+- CC-A rows are two modules tall; rotated components read up to about 20
+  degrees. The 3-column CC-A sizes have no left row address, so they need a
+  scan line along each row and are the weakest case.
+- Selections without `GS1Composite` do no extra work.
+
 ### Han Xin Code
 
 `HanXin` reads Han Xin Code (ISO/IEC 20830), versions 1 to 84 (23 to 189
@@ -350,6 +422,10 @@ a stain may move a few bars, but a symbol cut by a crop or the image edge must f
 the model exactly. Runs of another symbol, such as a cut Code 39 symbol whose
 nine-element characters fill an ITF digit pair, are not read as ITF; where the
 same bars form better-fitting Code 39 characters or a Code 39 read, Code 39 wins.
+
+ITF-14, Leitcode and Identcode are ITF symbols, not formats of their own; their
+meaning comes from the content parser (see
+[variants of a symbology](CONTENT.md#variants-of-a-symbology)).
 
 ## Effort levels
 
