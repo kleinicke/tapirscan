@@ -39,6 +39,10 @@
 #define TAPIRSCAN_FORMAT_INTELLIGENT_MAIL 68719476736ull /* USPS Intelligent Mail barcode, reported as tracking code then routing ZIP (opt-in). */
 #define TAPIRSCAN_FORMAT_HAN_XIN 137438953472ull /* Han Xin Code (ISO/IEC 20830), versions 1 to 84 (opt-in). */
 #define TAPIRSCAN_FORMAT_MAILMARK 549755813888ull /* Royal Mail Mailmark 4-state barcodes C and L, read as format, version, class, supply chain, item and destination postcode (opt-in). */
+#define TAPIRSCAN_FORMAT_CODE11 1099511627776ull /* Code 11 (USD-8) with one or two modulo-11 check digits, reported with them (opt-in). */
+#define TAPIRSCAN_FORMAT_KOREA_POST 2199023255552ull /* Korea Post barcode, six digits and a modulo-10 check digit, reported with it (opt-in). */
+#define TAPIRSCAN_FORMAT_POSTNET 4398046511104ull /* USPS POSTNET two-state code, read as the ZIP code digits and the check digit (opt-in). */
+#define TAPIRSCAN_FORMAT_PLANET 8796093022208ull /* USPS PLANET two-state code, read as its digits and the check digit (opt-in). */
 
 #define TAPIRSCAN_FORMATS_RETAIL 15ull /* EAN-13, UPC-A, EAN-8 and UPC-E. */
 #define TAPIRSCAN_FORMATS_COMMON_1D 127ull /* Retail formats plus Code 128, Code 39 and ITF. */
@@ -46,6 +50,6 @@
 #define TAPIRSCAN_FORMATS_LINEAR 276849151ull /* All linear formats except the opt-in ones, including DataBar variants. */
 #define TAPIRSCAN_FORMATS_MATRIX 2164399616ull /* QR Code, Data Matrix, PDF417, Aztec, MaxiCode, Micro QR and rMQR. */
 #define TAPIRSCAN_FORMATS_ALL 2441248767ull /* Every format except the opt-in formats. */
-/* Opt-in formats (Code32, PZN, MSIPlessey, Industrial25, Pharmacode, Code39Extended, IATA25, Matrix25, TelepenNumeric, MicroPDF417, RM4SCC, KIX, AustraliaPost, JapanPost, IntelligentMail, HanXin, Mailmark): selected only by name, never by a preset or ALL. */
-#define TAPIRSCAN_FORMATS_OPT_IN 822192373760ull
+/* Opt-in formats (Code32, PZN, MSIPlessey, Industrial25, Pharmacode, Code39Extended, IATA25, Matrix25, TelepenNumeric, MicroPDF417, RM4SCC, KIX, AustraliaPost, JapanPost, IntelligentMail, HanXin, Mailmark, Code11, KoreaPost, POSTNET, PLANET): selected only by name, never by a preset or ALL. */
+#define TAPIRSCAN_FORMATS_OPT_IN 17314866790400ull
 #endif

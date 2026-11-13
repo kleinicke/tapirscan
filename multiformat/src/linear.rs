@@ -24,6 +24,8 @@ pub const TELEPEN_NUMERIC: u64 = crate::formats::TELEPEN_NUMERIC;
 /// Pharmacode has no start or stop: callers select it only for runs in the image's
 /// reading direction (see [`pharmacode_direction`]).
 pub const PHARMACODE: u64 = crate::formats::PHARMACODE;
+pub const CODE11: u64 = crate::formats::CODE11;
+pub const KOREA_POST: u64 = crate::formats::KOREA_POST;
 
 /// EAN/UPC add-on (supplement) policy, passed beside the format mask.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -1768,6 +1770,12 @@ fn decode_impl(
         }
         if quiet && found.is_none() && mask & MATRIX25 != 0 {
             found = crate::two_of_five::matrix(r, s, limited);
+        }
+        if quiet && found.is_none() && mask & CODE11 != 0 {
+            found = crate::code11::decode(r, s, limited);
+        }
+        if quiet && found.is_none() && mask & KOREA_POST != 0 {
+            found = crate::korea_post::decode(r, s);
         }
         if quiet && found.is_none() && mask & PHARMACODE != 0 {
             found = crate::pharmacode::decode(r, s);

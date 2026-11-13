@@ -96,6 +96,16 @@ pub enum Format {
     HanXin = 137_438_953_472,
     /// Royal Mail Mailmark 4-state barcodes C and L, read as format, version, class, supply chain, item and destination postcode (opt-in).
     Mailmark = 549_755_813_888,
+    /// Code 11 (USD-8) with one or two modulo-11 check digits, reported with them (opt-in).
+    Code11 = 1_099_511_627_776,
+    /// Korea Post barcode, six digits and a modulo-10 check digit, reported with it (opt-in).
+    KoreaPost = 2_199_023_255_552,
+    #[serde(rename = "POSTNET")]
+    /// USPS POSTNET two-state code, read as the ZIP code digits and the check digit (opt-in).
+    Postnet = 4_398_046_511_104,
+    #[serde(rename = "PLANET")]
+    /// USPS PLANET two-state code, read as its digits and the check digit (opt-in).
+    Planet = 8_796_093_022_208,
 }
 
 impl Format {
@@ -138,6 +148,10 @@ impl Format {
         Self::IntelligentMail,
         Self::HanXin,
         Self::Mailmark,
+        Self::Code11,
+        Self::KoreaPost,
+        Self::Postnet,
+        Self::Planet,
     ];
 
     /// Stable schema name used by language adapters.
@@ -181,6 +195,10 @@ impl Format {
             Self::IntelligentMail => "IntelligentMail",
             Self::HanXin => "HanXin",
             Self::Mailmark => "Mailmark",
+            Self::Code11 => "Code11",
+            Self::KoreaPost => "KoreaPost",
+            Self::Postnet => "POSTNET",
+            Self::Planet => "PLANET",
         }
     }
 }
@@ -198,5 +216,5 @@ pub(crate) const LINEAR_MASK: u64 = 276_849_151;
 pub(crate) const MATRIX_MASK: u64 = 2_164_399_616;
 pub(crate) const ALL_FORMATS_MASK: u64 = LINEAR_MASK | MATRIX_MASK;
 /// Opt-in formats: selected only by name, never by a preset or `ALL`.
-pub(crate) const OPT_IN_MASK: u64 = 822_192_373_760;
+pub(crate) const OPT_IN_MASK: u64 = 17_314_866_790_400;
 pub(crate) const SUPPORTED_MASK: u64 = ALL_FORMATS_MASK | OPT_IN_MASK;

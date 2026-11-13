@@ -56,6 +56,9 @@ pub struct Row {
     /// Ink or the image border lies where the next bar beyond an end would be:
     /// the row may be a part of a longer one.
     pub open: bool,
+    /// The bars have two heights aligned on one side (POSTNET, PLANET): tall
+    /// bars are [`Bar::Full`] and short ones extend to the aligned side only.
+    pub two_state: bool,
 }
 
 impl Row {
@@ -67,6 +70,7 @@ impl Row {
             bars: self.bars.iter().rev().map(|bar| bar.flipped()).collect(),
             polygon: [c, d, a, b],
             open: self.open,
+            two_state: self.two_state,
         }
     }
 }
@@ -486,14 +490,38 @@ fn split(values: &[f64], pitch: f64) -> Option<f64> {
 /// ascender-only as descender-only bars, so a line through all centroids
 /// estimates it; one through the tracker and full bars, which lie on the
 /// centre line, refines it.
-fn classify(blobs: &[Blob], members: &[usize], u: [f64; 2], ink: &Ink<'_>) -> Option<Row> {
+///
+/// With `two_state`, a row that is no four-state row may still be a two-state
+/// one; four-state rows come out exactly as without it.
+fn classify(
+    blobs: &[Blob],
+    members: &[usize],
+    u: [f64; 2],
+    ink: &Ink<'_>,
+    two_state: bool,
+) -> Option<Row> {
     if members.len() < MIN_BARS || members.len() > MAX_ROW_BARS {
         return None;
     }
     let u = axis_direction(blobs, members, u);
+    let row = classify_as(blobs, members, u, ink, false);
+    if row.is_some() || !two_state {
+        return row;
+    }
+    classify_as(blobs, members, u, ink, true)
+}
+
+/// [`classify`] as a four-state or a two-state row.
+fn classify_as(
+    blobs: &[Blob],
+    members: &[usize],
+    u: [f64; 2],
+    ink: &Ink<'_>,
+    two_state: bool,
+) -> Option<Row> {
     let up = up_of(u);
-    let first = classify_along(blobs, members, fit_direction(blobs, members, u), up, ink)
-        .or_else(|| classify_along(blobs, members, u, up, ink))?;
+    let along = |row| classify_along(blobs, members, row, up, ink, two_state);
+    let first = along(fit_direction(blobs, members, u)).or_else(|| along(u))?;
     let centred: Vec<usize> = members
         .iter()
         .zip(&first.bars)
@@ -503,7 +531,23 @@ fn classify(blobs: &[Blob], members: &[usize], u: [f64; 2], ink: &Ink<'_>) -> Op
     if centred.len() < 4 {
         return Some(first);
     }
-    classify_along(blobs, members, fit_direction(blobs, &centred, u), up, ink).or(Some(first))
+    along(fit_direction(blobs, &centred, u)).or(Some(first))
+}
+
+/// Cuts between short and tall bar ends for a two-state row: one side splits
+/// in two heights and the other is level, so every bar reaches it.
+fn two_state_cuts(tops: &[f64], bottoms: &[f64], pitch: f64) -> Option<(f64, f64)> {
+    let level = |values: &[f64]| {
+        let (low, high) = values
+            .iter()
+            .fold((f64::MAX, f64::MIN), |(l, h), &v| (l.min(v), h.max(v)));
+        high - low < 0.35 * pitch
+    };
+    match (split(tops, pitch), split(bottoms, pitch)) {
+        (Some(top), None) if level(bottoms) => Some((top, f64::NEG_INFINITY)),
+        (None, Some(bottom)) if level(tops) => Some((f64::NEG_INFINITY, bottom)),
+        _ => None,
+    }
 }
 
 fn cross(a: [f64; 2], b: [f64; 2]) -> f64 {
@@ -539,6 +583,7 @@ fn classify_along(
     row: [f64; 2],
     up: [f64; 2],
     ink: &Ink<'_>,
+    two_state: bool,
 ) -> Option<Row> {
     // Bars far from upright to the row are not a four-state row.
     let det = cross(row, up);
@@ -568,7 +613,11 @@ fn classify_along(
             (offset + half, half - offset)
         })
         .unzip();
-    let (top_cut, bottom_cut) = (split(&tops, pitch)?, split(&bottoms, pitch)?);
+    let (top_cut, bottom_cut) = if two_state {
+        two_state_cuts(&tops, &bottoms, pitch)?
+    } else {
+        (split(&tops, pitch)?, split(&bottoms, pitch)?)
+    };
     let top = tops.iter().copied().fold(0., f64::max);
     let bottom = bottoms.iter().copied().fold(0., f64::max);
     // Full bars are a few pitches tall.
@@ -609,6 +658,7 @@ fn classify_along(
     Some(Row {
         bars,
         open,
+        two_state,
         polygon: [
             point(first, top),
             point(last, top),
@@ -694,10 +744,11 @@ pub fn fine_threshold(
     out
 }
 
-/// Rows of evenly spaced bars in a threshold image (`true` is ink). Returns the
-/// rows and whether a work cap stopped the search early.
+/// Rows of evenly spaced bars in a threshold image (`true` is ink), with
+/// two-state rows when `two_state` is set. Returns the rows and whether a work
+/// cap stopped the search early.
 #[must_use]
-pub fn rows(bits: &[bool], width: usize, height: usize) -> (Vec<Row>, bool) {
+pub fn rows(bits: &[bool], width: usize, height: usize, two_state: bool) -> (Vec<Row>, bool) {
     let max_extent = width.max(height) / 4 + 8;
     let (blobs, mut limited) = blobs(bits, width, height, max_extent);
     if blobs.len() < MIN_BARS {
@@ -722,7 +773,7 @@ pub fn rows(bits: &[bool], width: usize, height: usize) -> (Vec<Row>, bool) {
         for &i in &members {
             visited[i] = true;
         }
-        if let Some(row) = classify(&blobs, &members, u, &ink) {
+        if let Some(row) = classify(&blobs, &members, u, &ink, two_state) {
             rows.push(row);
             if rows.len() >= MAX_ROWS {
                 limited = true;
@@ -840,7 +891,7 @@ mod tests {
         use Bar::{Ascender as A, Descender as D, Full as F, Tracker as T};
         let bars = [A, T, F, D, A, F, T, D, A, T, D, F, F];
         let (bits, width, height) = draw(&bars[..]);
-        let (rows, limited) = rows(&bits, width, height);
+        let (rows, limited) = rows(&bits, width, height, false);
         assert!(!limited);
         assert_eq!(rows.len(), 1);
         let row = &rows[0];
@@ -854,7 +905,7 @@ mod tests {
     #[test]
     fn equal_bars_have_no_states() {
         let (bits, width, height) = draw(&[Bar::Full; 20]);
-        assert!(rows(&bits, width, height).0.is_empty());
+        assert!(rows(&bits, width, height, false).0.is_empty());
     }
 
     #[test]

@@ -3,6 +3,7 @@ pub mod australia_post;
 pub mod aztec;
 pub mod aztec_detect;
 pub mod binarization;
+pub mod code11;
 pub mod component_geometry;
 pub mod databar;
 pub mod databar_limited;
@@ -22,6 +23,7 @@ mod industrial25;
 pub mod intelligent_mail;
 pub mod japan_post;
 pub mod kix;
+pub mod korea_post;
 pub mod linear;
 mod linear_geometry;
 pub mod mailmark;
@@ -40,6 +42,7 @@ mod pdf417_tables;
 pub mod pdf_localize;
 mod pharmacode;
 pub mod postal;
+pub mod postnet;
 pub mod qr;
 pub mod qr_detect;
 pub mod qr_enhance;
@@ -1046,7 +1049,7 @@ pub fn scan_with_images(
         if g.support < 3
             && matches!(
                 g.format.as_str(),
-                "Industrial25" | "IATA25" | "Matrix25" | "Pharmacode"
+                "Industrial25" | "IATA25" | "Matrix25" | "Pharmacode" | "Code11" | "KoreaPost"
             )
         {
             continue;

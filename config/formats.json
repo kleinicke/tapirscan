@@ -116,6 +116,30 @@
       "Mailmark",
       549755813888,
       "Royal Mail Mailmark 4-state barcodes C and L, read as format, version, class, supply chain, item and destination postcode (opt-in)."
+    ],
+    [
+      "Code11",
+      "Code11",
+      1099511627776,
+      "Code 11 (USD-8) with one or two modulo-11 check digits, reported with them (opt-in)."
+    ],
+    [
+      "KoreaPost",
+      "KoreaPost",
+      2199023255552,
+      "Korea Post barcode, six digits and a modulo-10 check digit, reported with it (opt-in)."
+    ],
+    [
+      "POSTNET",
+      "Postnet",
+      4398046511104,
+      "USPS POSTNET two-state code, read as the ZIP code digits and the check digit (opt-in)."
+    ],
+    [
+      "PLANET",
+      "Planet",
+      8796093022208,
+      "USPS PLANET two-state code, read as its digits and the check digit (opt-in)."
     ]
   ],
   "presets": {
@@ -156,7 +180,11 @@
     "JapanPost",
     "IntelligentMail",
     "HanXin",
-    "Mailmark"
+    "Mailmark",
+    "Code11",
+    "KoreaPost",
+    "POSTNET",
+    "PLANET"
   ],
   "engineOptIn": [
     "MSIPlessey",
@@ -164,7 +192,9 @@
     "Pharmacode",
     "IATA25",
     "Matrix25",
-    "TelepenNumeric"
+    "TelepenNumeric",
+    "Code11",
+    "KoreaPost"
   ],
   "engineMatrixOptIn": [
     "MicroPDF417",
@@ -174,6 +204,8 @@
     "JapanPost",
     "IntelligentMail",
     "HanXin",
-    "Mailmark"
+    "Mailmark",
+    "POSTNET",
+    "PLANET"
   ]
 }

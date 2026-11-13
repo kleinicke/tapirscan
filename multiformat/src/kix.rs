@@ -103,6 +103,7 @@ mod tests {
             bars: bars.iter().rev().map(|b| b.flipped()).collect(),
             polygon: [[0.; 2]; 4],
             open: false,
+            two_state: false,
         };
         assert_eq!(read(&row).map(|r| r.0).as_deref(), Some("1231FZ13XHS"));
     }

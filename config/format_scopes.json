@@ -35,5 +35,9 @@
   "JapanPost": "Postcode and address: 0\u20139, -, A\u2013Z",
   "IntelligentMail": "20-digit tracking code and 0/5/9/11-digit routing ZIP",
   "HanXin": "Versions 1\u201384; no Unicode, GS1 or URI mode",
-  "Mailmark": "Barcode C (66 bars) and barcode L (78 bars)"
+  "Mailmark": "Barcode C (66 bars) and barcode L (78 bars)",
+  "Code11": "Digits and dash; check digit C up to 10 data characters, C and K at any length",
+  "KoreaPost": "Six digits and check digit",
+  "POSTNET": "5, 9 or 11 digits and check digit",
+  "PLANET": "11 or 13 digits and check digit"
 }

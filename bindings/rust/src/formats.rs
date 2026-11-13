@@ -445,7 +445,7 @@ fn drop_unchecked_fragments(reads: &mut Vec<Read>) {
     for read in reads.drain(..) {
         let duplicate = matches!(
             read.format.as_str(),
-            "Industrial25" | "IATA25" | "Matrix25" | "Pharmacode"
+            "Industrial25" | "IATA25" | "Matrix25" | "Pharmacode" | "Code11" | "KoreaPost"
         ) && kept.iter().any(|other| {
             other.format == read.format
                 && other.text == read.text
@@ -478,6 +478,9 @@ fn is_linear_read(read: &Read) -> bool {
             | "JapanPost"
             | "IntelligentMail"
             | "HanXin"
+            | "Mailmark"
+            | "POSTNET"
+            | "PLANET"
     )
 }
 

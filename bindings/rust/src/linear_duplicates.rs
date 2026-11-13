@@ -748,6 +748,8 @@ impl<T> Read<T> {
                         | "Matrix25"
                         | "Pharmacode"
                         | "MSIPlessey"
+                        | "Code11"
+                        | "KoreaPost"
                 )
                 || (crate::LOW_FAST_PATH && self.format == "Code93"))
     }

@@ -80,7 +80,15 @@ public enum Format {
     /** Han Xin Code (ISO/IEC 20830), versions 1 to 84 (opt-in). */
     HAN_XIN(137438953472L, "HanXin"),
     /** Royal Mail Mailmark 4-state barcodes C and L, read as format, version, class, supply chain, item and destination postcode (opt-in). */
-    MAILMARK(549755813888L, "Mailmark");
+    MAILMARK(549755813888L, "Mailmark"),
+    /** Code 11 (USD-8) with one or two modulo-11 check digits, reported with them (opt-in). */
+    CODE11(1099511627776L, "Code11"),
+    /** Korea Post barcode, six digits and a modulo-10 check digit, reported with it (opt-in). */
+    KOREA_POST(2199023255552L, "KoreaPost"),
+    /** USPS POSTNET two-state code, read as the ZIP code digits and the check digit (opt-in). */
+    POSTNET(4398046511104L, "POSTNET"),
+    /** USPS PLANET two-state code, read as its digits and the check digit (opt-in). */
+    PLANET(8796093022208L, "PLANET");
 
     /** EAN-13, UPC-A, EAN-8 and UPC-E. */
     public static final Set<Format> RETAIL =

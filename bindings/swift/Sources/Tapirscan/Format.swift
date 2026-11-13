@@ -76,6 +76,14 @@ public enum Format: UInt64, CaseIterable, Sendable, CustomStringConvertible {
     case hanXin = 137438953472
     /// Royal Mail Mailmark 4-state barcodes C and L, read as format, version, class, supply chain, item and destination postcode (opt-in).
     case mailmark = 549755813888
+    /// Code 11 (USD-8) with one or two modulo-11 check digits, reported with them (opt-in).
+    case code11 = 1099511627776
+    /// Korea Post barcode, six digits and a modulo-10 check digit, reported with it (opt-in).
+    case koreaPost = 2199023255552
+    /// USPS POSTNET two-state code, read as the ZIP code digits and the check digit (opt-in).
+    case postnet = 4398046511104
+    /// USPS PLANET two-state code, read as its digits and the check digit (opt-in).
+    case planet = 8796093022208
 
     /// Stable name shared with the other language bindings, such as `"QRCode"`.
     public var name: String {
@@ -117,6 +125,10 @@ public enum Format: UInt64, CaseIterable, Sendable, CustomStringConvertible {
         case .intelligentMail: "IntelligentMail"
         case .hanXin: "HanXin"
         case .mailmark: "Mailmark"
+        case .code11: "Code11"
+        case .koreaPost: "KoreaPost"
+        case .postnet: "POSTNET"
+        case .planet: "PLANET"
         }
     }
 
@@ -204,6 +216,14 @@ public struct Formats: OptionSet, Sendable {
     public static let hanXin = Formats(.hanXin)
     /// Royal Mail Mailmark 4-state barcodes C and L, read as format, version, class, supply chain, item and destination postcode (opt-in).
     public static let mailmark = Formats(.mailmark)
+    /// Code 11 (USD-8) with one or two modulo-11 check digits, reported with them (opt-in).
+    public static let code11 = Formats(.code11)
+    /// Korea Post barcode, six digits and a modulo-10 check digit, reported with it (opt-in).
+    public static let koreaPost = Formats(.koreaPost)
+    /// USPS POSTNET two-state code, read as the ZIP code digits and the check digit (opt-in).
+    public static let postnet = Formats(.postnet)
+    /// USPS PLANET two-state code, read as its digits and the check digit (opt-in).
+    public static let planet = Formats(.planet)
 
     /// EAN-13, UPC-A, EAN-8 and UPC-E.
     public static let retail: Formats = [.ean13, .upcA, .ean8, .upcE]

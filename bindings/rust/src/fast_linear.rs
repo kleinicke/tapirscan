@@ -123,8 +123,13 @@ struct Observation {
     dense: bool,
 }
 /// Linear formats without a check that restored profiles must not add.
-const UNCHECKED_BARS: u64 =
-    linear::CODE39 | linear::INDUSTRIAL25 | linear::IATA25 | linear::MATRIX25 | linear::PHARMACODE;
+const UNCHECKED_BARS: u64 = linear::CODE39
+    | linear::INDUSTRIAL25
+    | linear::IATA25
+    | linear::MATRIX25
+    | linear::PHARMACODE
+    | linear::CODE11
+    | linear::KOREA_POST;
 fn required_support(format: &str) -> u64 {
     // Checkless or weakly checked symbologies need a third agreeing row.
     if matches!(
@@ -137,6 +142,8 @@ fn required_support(format: &str) -> u64 {
             | "IATA25"
             | "Matrix25"
             | "Pharmacode"
+            | "Code11"
+            | "KoreaPost"
     ) {
         3
     } else {

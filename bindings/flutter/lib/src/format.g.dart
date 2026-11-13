@@ -77,7 +77,15 @@ enum Format {
   /// Han Xin Code (ISO/IEC 20830), versions 1 to 84 (opt-in).
   hanXin('HanXin', 137438953472),
   /// Royal Mail Mailmark 4-state barcodes C and L, read as format, version, class, supply chain, item and destination postcode (opt-in).
-  mailmark('Mailmark', 549755813888);
+  mailmark('Mailmark', 549755813888),
+  /// Code 11 (USD-8) with one or two modulo-11 check digits, reported with them (opt-in).
+  code11('Code11', 1099511627776),
+  /// Korea Post barcode, six digits and a modulo-10 check digit, reported with it (opt-in).
+  koreaPost('KoreaPost', 2199023255552),
+  /// USPS POSTNET two-state code, read as the ZIP code digits and the check digit (opt-in).
+  postnet('POSTNET', 4398046511104),
+  /// USPS PLANET two-state code, read as its digits and the check digit (opt-in).
+  planet('PLANET', 8796093022208);
 
   const Format(this.id, this._bit);
 
