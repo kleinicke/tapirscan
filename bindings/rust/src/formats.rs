@@ -496,13 +496,21 @@ fn is_linear_read(read: &Read) -> bool {
 /// does: a read is kept when one of them passes, and then reports that outline.
 fn drop_texture_reads(reads: &mut Vec<Read>, image: Image<'_>) {
     reads.retain_mut(|read| {
-        if !is_linear_read(read) || !crate::texture::texture_read(image, &read.polygon) {
+        // A small UPC-E or EAN-8 can be read into the tall bars of a postal symbol
+        // (see [`crate::texture::uneven_bars`]).
+        let modules = match read.format.as_str() {
+            "UPCE" => 51.,
+            "EAN8" => 67.,
+            _ => 0.,
+        };
+        let texture = |q: &crate::Quad| {
+            crate::texture::texture_read(image, q)
+                || (modules > 0. && crate::texture::uneven_bars(image, q, modules))
+        };
+        if !is_linear_read(read) || !texture(&read.polygon) {
             return true;
         }
-        let source = read
-            .sources
-            .iter()
-            .find(|q| !crate::texture::texture_read(image, q));
+        let source = read.sources.iter().find(|q| !texture(q));
         source.copied().is_some_and(|q| {
             read.polygon = q;
             true
