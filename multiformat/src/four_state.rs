@@ -356,14 +356,15 @@ impl Grid {
             items,
         }
     }
-    fn near(&self, p: [f64; 2], radius: f64, mut visit: impl FnMut(usize)) {
-        let range = |v: f64, n: usize| {
-            let lo = crate::numeric::f64_usize(((v - radius) / self.cell).max(0.));
-            let hi = crate::numeric::f64_usize(((v + radius) / self.cell).max(0.)).min(n - 1);
+    /// Visit the blobs of the cells that the box from `low` to `high` touches.
+    fn within(&self, low: [f64; 2], high: [f64; 2], mut visit: impl FnMut(usize)) {
+        let range = |k: usize, n: usize| {
+            let lo = crate::numeric::f64_usize((low[k] / self.cell).max(0.));
+            let hi = crate::numeric::f64_usize((high[k] / self.cell).max(0.)).min(n - 1);
             lo..=hi
         };
-        for y in range(p[1], self.rows) {
-            for x in range(p[0], self.columns) {
+        for y in range(1, self.rows) {
+            for x in range(0, self.columns) {
                 let cell = y * self.columns + x;
                 for &i in &self.items[self.starts[cell]..self.starts[cell + 1]] {
                     visit(i);
@@ -453,26 +454,61 @@ fn chain(blobs: &[Blob], grid: &Grid, seed: usize) -> (Vec<usize>, [f64; 2]) {
         let d = up_of(u);
         let current = &blobs[ends[direction]];
         let (lo, hi) = pitch.map_or((1.2 * width, 6. * width), |p| (0.6 * p, 1.45 * p));
-        let mut best: Option<(f64, usize)> = None;
-        grid.near(current.c, hi + width, |i| {
-            let q = &blobs[i];
-            let du = sign * dot([q.c[0] - current.c[0], q.c[1] - current.c[1]], u);
-            if du < lo || du > hi || best.is_some_and(|(b, _)| b <= du) {
-                return;
+        let next = |low: [f64; 2], high: [f64; 2], wide: bool| {
+            let mut best: Option<(f64, usize)> = None;
+            grid.within(low, high, |i| {
+                let q = &blobs[i];
+                let offset = [q.c[0] - current.c[0], q.c[1] - current.c[1]];
+                let du = sign * dot(offset, u);
+                if du < lo || du > hi || best.is_some_and(|(b, _)| b <= du) {
+                    return;
+                }
+                // Two bars that share the tracker have their centres apart by
+                // less than three quarters of the longer one.
+                if wide && dot(offset, d).abs() > 0.75 * current.length.max(q.length) {
+                    return;
+                }
+                if q.width > 2.2 * width || q.width < 0.45 * width {
+                    return;
+                }
+                // An elongated part must run along the bars.
+                if q.length > 2. * q.width && dot(q.axis, d).abs() < 0.9 {
+                    return;
+                }
+                if shared(current, q, d)
+                    >= tracker.map_or(0.4 * width, |t| (0.6 * t).max(0.4 * width))
+                {
+                    best = Some((du, i));
+                }
+            });
+            best
+        };
+        // The next centre lies ahead by the pitch. With an ascender beside a
+        // descender it is also apart along the bars by up to the length of one
+        // of them, which the second search covers where the first finds none
+        // and the row has enough bars to give its direction.
+        let near = hi + width;
+        let found = next(
+            [current.c[0] - near, current.c[1] - near],
+            [current.c[0] + near, current.c[1] + near],
+            false,
+        )
+        .or_else(|| {
+            if members.len() < WIDE_SEARCH_BARS {
+                return None;
             }
-            if q.width > 2.2 * width || q.width < 0.45 * width {
-                return;
+            let reach = current.length.min(6. * width).max(near);
+            let (mut low, mut high) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+            for (ahead, aside) in [(lo, -reach), (lo, reach), (hi, -reach), (hi, reach)] {
+                for k in 0..2 {
+                    let at = current.c[k] + sign * ahead * u[k] + aside * d[k];
+                    low[k] = low[k].min(at);
+                    high[k] = high[k].max(at);
+                }
             }
-            // An elongated part must run along the bars.
-            if q.length > 2. * q.width && dot(q.axis, d).abs() < 0.9 {
-                return;
-            }
-            if shared(current, q, d) >= tracker.map_or(0.4 * width, |t| (0.6 * t).max(0.4 * width))
-            {
-                best = Some((du, i));
-            }
+            next(low, high, true)
         });
-        if let Some((du, i)) = best {
+        if let Some((du, i)) = found {
             members.push(i);
             ends[direction] = i;
             gaps.push(du);
@@ -491,6 +527,9 @@ fn chain(blobs: &[Blob], grid: &Grid, seed: usize) -> (Vec<usize>, [f64; 2]) {
     members.sort_by(|&a, &b| dot(blobs[a].c, u).total_cmp(&dot(blobs[b].c, u)));
     (members, u)
 }
+
+/// Bars a row needs before the next one is also sought further along the bars.
+const WIDE_SEARCH_BARS: usize = 4;
 
 /// Longest row accepted; RM4SCC symbols in practice have under 100 bars.
 const MAX_ROW_BARS: usize = 256;
