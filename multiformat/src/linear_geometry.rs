@@ -85,6 +85,9 @@ fn pixels4(
         f32x4_extract_lane::<3>(value),
     ])
 }
+/// Cosine of the angle between a scanline and the bar normal from which
+/// [`refine_retail`] takes the symbol as rotated: four degrees.
+const ROTATED: f32 = 0.9976;
 pub(crate) fn refine(image: &[u8], width: usize, height: usize, quad: Quad) -> Quad {
     refine_axes(image, width, height, quad, false)
 }
@@ -141,8 +144,10 @@ fn refine_axes(image: &[u8], width: usize, height: usize, quad: Quad, preserve_a
     }
     // A valid scanline need not be perpendicular to the bars, especially on
     // curved labels. Preserve its endpoints; extend along the bar direction
-    // instead of rotating the decoded span away from the actual symbol.
-    let (cosine, rotation_sine, axis_width, shear) = if preserve_axis {
+    // instead of rotating the decoded span away from the actual symbol. Bars
+    // more than four degrees off are those of a rotated symbol, whose box
+    // follows them.
+    let (cosine, rotation_sine, axis_width, shear) = if preserve_axis && agreement > ROTATED {
         let u = [edge[0] / length, edge[1] / length];
         let shear = (cosine * u[1] - rotation_sine * u[0]) / agreement;
         (u[0], u[1], length, shear)
@@ -442,6 +447,39 @@ mod tests {
         assert_eq!(reads.len(), 2);
         assert_eq!(reads[0].polygon[0], [20., 20.]);
         assert_eq!(reads[1].polygon[0], [200., 20.]);
+    }
+    #[test]
+    fn retail_box_follows_rotated_bars_and_keeps_a_near_perpendicular_line() {
+        let (w, h) = (260_usize, 220_usize);
+        let bars = |degrees: f32| {
+            let (sine, cosine) = degrees.to_radians().sin_cos();
+            let mut image = vec![255; w * h];
+            for y in 0..h {
+                for x in 0..w {
+                    let (dx, dy) = (
+                        crate::numeric::usize_f32(x) - 130.,
+                        crate::numeric::usize_f32(y) - 110.,
+                    );
+                    let (along, across) = (dx * cosine + dy * sine, dy * cosine - dx * sine);
+                    // Soft-edged bars of two widths, as a camera shows them.
+                    if along.abs() < 80. && across.abs() < 45. {
+                        let wave = (along * 0.45).sin() + (along * 0.2).sin();
+                        image[y * w + x] = crate::numeric::f32_u8(127.5 + 60. * wave);
+                    }
+                }
+            }
+            image
+        };
+        let line = [[50., 100.], [210., 100.], [210., 120.], [50., 120.]];
+        let slope = |quad: Quad| {
+            (quad[1][1] - quad[0][1])
+                .atan2(quad[1][0] - quad[0][0])
+                .to_degrees()
+        };
+        let rotated = refine_retail(&bars(15.), w, h, line);
+        assert!((slope(rotated) - 15.).abs() < 2., "{rotated:?}");
+        let near = refine_retail(&bars(2.), w, h, line);
+        assert!(slope(near).abs() < 0.01, "{near:?}");
     }
     #[test]
     fn texture_extent_stops_between_distinct_identical_copies() {
