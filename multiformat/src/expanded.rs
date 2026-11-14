@@ -453,11 +453,27 @@ mod tests {
         );
     }
     #[test]
+    fn next_row_lies_under_the_rows_above() {
+        // The second row of a two-column symbol, also where it is one block short.
+        assert!(lies_under((100., 300.), (100., 300.)));
+        assert!(lies_under((100., 300.), (110., 210.)));
+        // The next block of an upright row that lines at 22.5 degrees cut in pieces.
+        assert!(!lies_under((100., 200.), (190., 290.)));
+        assert!(!lies_under((100., 200.), (260., 360.)));
+    }
+    #[test]
     fn domain_covers_twelve_bits() {
         let mut values: Vec<_> = table().iter().map(|p| p.value).collect();
         values.sort_unstable();
         assert_eq!(values, (0..4096).collect::<Vec<_>>());
     }
+}
+
+/// Whether a block spanning `block` along the scan lines lies under the rows
+/// spanning `above`, as the next row of a stacked symbol does. The blocks of
+/// one row cut by slanted lines step along it instead.
+fn lies_under(above: (f32, f32), block: (f32, f32)) -> bool {
+    block.1.min(above.1) - block.0.max(above.0) >= (block.1 - block.0) * 0.75
 }
 
 #[derive(Clone)]
@@ -694,7 +710,13 @@ impl Stacked {
                 let progression = ((b.top + b.bottom) - (previous.top + previous.bottom)) / 2.
                     * if root.reverse { -1. } else { 1. };
                 let height = (previous.bottom - previous.top).max(b.bottom - b.top);
+                let above = path
+                    .iter()
+                    .fold((f32::INFINITY, f32::NEG_INFINITY), |e, &i| {
+                        (e.0.min(self.blocks[i].lo), e.1.max(self.blocks[i].hi))
+                    });
                 if progression <= 0.
+                    || !lies_under(above, (b.lo, b.hi))
                     || progression > height + b.module * 25.
                     || ((b.lo + b.hi) - (root.lo + root.hi)).abs()
                         > root.module * crate::numeric::usize_f32(symbols) * 55.
