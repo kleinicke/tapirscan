@@ -53,7 +53,7 @@ fn payload_mode(data: &[bool], reset_separator: bool) -> Option<String> {
         at: 0,
     };
     if bits.take(1)? == 0 {
-        return general(&mut bits, reset_separator);
+        return general(&mut bits, reset_separator, true);
     }
     if bits.take(1)? == 1 {
         // AI 90 compaction, not supported.
@@ -61,7 +61,7 @@ fn payload_mode(data: &[bool], reset_separator: bool) -> Option<String> {
     }
     if bits.peek(2)? == 3 {
         bits.take(2)?;
-        return Some(format!("10{}", general(&mut bits, reset_separator)?));
+        return Some(format!("10{}", general(&mut bits, reset_separator, true)?));
     }
     let packed_date = bits.take(16)?;
     let ai = if bits.take(1)? == 0 { 11 } else { 17 };
@@ -73,7 +73,7 @@ fn payload_mode(data: &[bool], reset_separator: bool) -> Option<String> {
     if year > 99 || day > 31 {
         return None;
     }
-    let rest = general(&mut bits, reset_separator)?;
+    let rest = general(&mut bits, reset_separator, true)?;
     let lot = match rest.strip_prefix('\u{1d}') {
         Some(rest) => rest.to_owned(),
         None if rest.is_empty() => rest,
@@ -116,9 +116,9 @@ fn ai_length(text: &[u8]) -> Option<usize> {
         return None;
     }
     Some(match (two[0] - b'0') * 10 + two[1] - b'0' {
-        0..=30 | 90..=99 => 2,
+        0..=22 | 30 | 37 | 90..=99 => 2,
+        23..=25 | 40..=42 | 71 => 3,
         31..=36 | 39 | 43 | 70 | 72 | 80..=82 => 4,
-        40..=42 | 71 => 3,
         _ => return None,
     })
 }

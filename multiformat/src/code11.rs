@@ -34,13 +34,14 @@ fn check(values: &[usize], cycle: usize) -> usize {
         % 11
 }
 
-/// Whether `values` end in valid check digits.
+/// Whether `values` are at least two data characters and their valid check
+/// digits: one character checks itself.
 fn checked(values: &[usize]) -> bool {
     let n = values.len();
-    let two = n >= 3 && check(&values[..n - 2], 10) == values[n - 2] && {
+    let two = n >= 4 && check(&values[..n - 2], 10) == values[n - 2] && {
         check(&values[..n - 1], 9) == values[n - 1]
     };
-    let one = (2..=11).contains(&n) && check(&values[..n - 1], 10) == values[n - 1];
+    let one = (3..=11).contains(&n) && check(&values[..n - 1], 10) == values[n - 1];
     two || one
 }
 
@@ -221,6 +222,7 @@ mod tests {
         assert!(checked(&values("123-4552")));
         assert!(checked(&values("123-455")));
         assert!(!checked(&values("123-4553")));
+        assert!(!checked(&values("11")));
     }
 
     #[test]

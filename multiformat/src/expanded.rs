@@ -110,7 +110,9 @@ fn gtin(bits: &mut Bits, leading: usize) -> Option<String> {
         % 10;
     Some(format!("01{digits}{check}"))
 }
-pub(crate) fn general(bits: &mut Bits, reset_separator: bool) -> Option<String> {
+/// The general-purpose field of `bits`. `filled` streams, those of composite
+/// components, end at their pad pattern.
+pub(crate) fn general(bits: &mut Bits, reset_separator: bool, filled: bool) -> Option<String> {
     let mut mode = 0;
     let mut out = Vec::new();
     while bits.at < bits.data.len() {
@@ -153,7 +155,7 @@ pub(crate) fn general(bits: &mut Bits, reset_separator: bool) -> Option<String> 
                 bits.take(5)?;
                 // Two latches in a row cancel out: no encoder writes them, so
                 // they are the pad pattern, and what follows is fill.
-                if bits.peek(5) == Some(4) {
+                if filled && bits.peek(5) == Some(4) {
                     break;
                 }
                 mode = if mode == 1 { 2 } else { 1 };
@@ -216,12 +218,12 @@ fn payload_mode(words: &[usize], reset_separator: bool) -> Option<String> {
         }
         let leading = bits.take(4)?;
         out = gtin(&mut bits, leading)?;
-        out.push_str(&general(&mut bits, reset_separator)?);
+        out.push_str(&general(&mut bits, reset_separator, false)?);
     } else if bits.peek(2) == Some(0) {
         if bits.take(4)? & 3 != variable {
             return None;
         }
-        out = general(&mut bits, reset_separator)?;
+        out = general(&mut bits, reset_separator, false)?;
     } else if matches!(bits.peek(4), Some(4 | 5)) {
         let method = bits.take(4)?;
         out = gtin(&mut bits, 9)?;
@@ -252,7 +254,7 @@ fn payload_mode(words: &[usize], reset_separator: bool) -> Option<String> {
             }
             let _ = write!(out, "{currency:03}");
         }
-        out.push_str(&general(&mut bits, reset_separator)?);
+        out.push_str(&general(&mut bits, reset_separator, false)?);
     } else {
         let method = bits.take(7)?;
         if !(56..=63).contains(&method) {

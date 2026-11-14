@@ -30,7 +30,11 @@ pub fn decode_planet(bars: &[Bar]) -> Option<String> {
 
 fn decode(bars: &[Bar], planet: bool, lengths: &[usize]) -> Option<String> {
     let n = bars.len().checked_sub(2)?;
-    if n % 5 != 0 || !lengths.contains(&(n / 5 - 1)) {
+    if n % 5 != 0
+        || !(n / 5)
+            .checked_sub(1)
+            .is_some_and(|digits| lengths.contains(&digits))
+    {
         return None;
     }
     let tall = |bar: Bar| match bar {

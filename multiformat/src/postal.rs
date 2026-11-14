@@ -148,8 +148,9 @@ pub fn detect(
                 .find_map(|f| (f.read)(&row).map(|(text, row)| (f.name, text, row)));
             let Some((format, text, row)) = read else {
                 if let Some(f) = selected.iter().find(|f| {
-                    f.framed
-                        .is_some_and(|framed| framed(&row.bars) || framed(&row.rotated().bars))
+                    (f.bit & TWO_STATE != 0) == row.two_state
+                        && f.framed
+                            .is_some_and(|framed| framed(&row.bars) || framed(&row.rotated().bars))
                 }) {
                     regions.add(f.name, row.polygon, 0.5, row.bars.len());
                 }
