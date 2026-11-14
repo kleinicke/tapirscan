@@ -189,6 +189,7 @@ pub fn read(
             image,
             [width, height],
             effort,
+            mode,
             formats,
             regions,
             binary_images,

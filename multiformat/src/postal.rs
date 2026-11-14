@@ -106,6 +106,7 @@ pub fn detect(
     image: &[u8],
     [width, height]: [usize; 2],
     effort: usize,
+    mode: usize,
     mask: u64,
     regions: &mut regions::Regions,
     binary_images: &mut binarization::Images<'_>,
@@ -116,17 +117,12 @@ pub fn detect(
     let mut limited = false;
     // The local threshold separates thin bars and the global one recovers large
     // symbols whose bars are wider than the local window. When neither reads,
-    // windows about a module across separate blurred bars.
-    let passes: &[Pass] = match effort {
-        0 => &[Pass::Mode(1)],
-        1 => &[Pass::Mode(1), Pass::Mode(0), Pass::Fine(3)],
-        _ => &[
-            Pass::Mode(1),
-            Pass::Mode(0),
-            Pass::Fine(2),
-            Pass::Fine(4),
-            Pass::Fine(7),
-        ],
+    // windows about a module across separate blurred bars; High and Very High
+    // (`mode` 2 and 3) try a second window size.
+    let passes: &[Pass] = match (effort, mode) {
+        (0, _) => &[Pass::Mode(1)],
+        (_, 0 | 1) => &[Pass::Mode(1), Pass::Mode(0), Pass::Fine(1)],
+        _ => &[Pass::Mode(1), Pass::Mode(0), Pass::Fine(1), Pass::Fine(2)],
     };
     for &pass in passes {
         let (rows, stopped) = match pass {
@@ -198,6 +194,7 @@ pub fn scan(gray: &[u8], width: usize, height: usize, effort: usize, mask: u64) 
     let (reads, _) = detect(
         gray,
         [width, height],
+        effort,
         effort,
         mask,
         &mut regions,

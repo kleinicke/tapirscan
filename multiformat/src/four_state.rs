@@ -139,11 +139,14 @@ impl Blob {
         let mean = f64::midpoint(xx, yy);
         let spread = ((xx - yy) / 2.).hypot(xy);
         let (major, minor) = (mean + spread, (mean - spread).max(1. / 12.));
-        let angle = 0.5 * (2. * xy).atan2(xx - yy);
         let (length, width) = ((12. * major).sqrt(), (12. * minor).sqrt());
         // Bars are solid rectangles: their area matches their moment extents.
         let fill = m.n / (length * width);
-        (0.6..=1.5).contains(&fill).then_some(Self {
+        if !(0.6..=1.5).contains(&fill) {
+            return None;
+        }
+        let angle = 0.5 * (2. * xy).atan2(xx - yy);
+        Some(Self {
             c: [mx + 0.5, my + 0.5],
             cov: [xx, yy, xy],
             axis: [angle.cos(), angle.sin()],
@@ -190,6 +193,26 @@ fn union(nodes: &mut [Node], own: u32, root: u32) {
     nodes[root as usize].parent = own;
 }
 
+/// The ids of ascending `old` and unordered `new` in ascending order, each
+/// once, into `out`. Cheaper than sorting both when `new` is the short part.
+fn merge_unique(old: &[u32], new: &mut [u32], out: &mut Vec<u32>) {
+    new.sort_unstable();
+    out.clear();
+    let (mut i, mut j) = (0, 0);
+    while i < old.len() || j < new.len() {
+        let id = if j == new.len() || (i < old.len() && old[i] <= new[j]) {
+            i += 1;
+            old[i - 1]
+        } else {
+            j += 1;
+            new[j - 1]
+        };
+        if out.last() != Some(&id) {
+            out.push(id);
+        }
+    }
+}
+
 /// Four-connected components of `bits`, streamed row by row so that memory
 /// follows the image width. Returns `true` when the blob cap stopped the pass.
 fn blobs(bits: &[bool], width: usize, height: usize, max_extent: usize) -> (Vec<Blob>, bool) {
@@ -200,6 +223,7 @@ fn blobs(bits: &[bool], width: usize, height: usize, max_extent: usize) -> (Vec<
     let mut current: Vec<(usize, usize, u32)> = Vec::new();
     let mut pending: Vec<u32> = Vec::new();
     let mut next_pending: Vec<u32> = Vec::new();
+    let mut ordered: Vec<u32> = Vec::new();
     let mut offsets: Vec<usize> = Vec::new();
     let emit = |node: &Node, out: &mut Vec<Blob>| {
         let [x0, y0, x1, y1] = node.bounds;
@@ -213,6 +237,8 @@ fn blobs(bits: &[bool], width: usize, height: usize, max_extent: usize) -> (Vec<
     };
     for y in 0..=height {
         current.clear();
+        // `pending` is ascending up to here; this row appends in any order.
+        let sorted = pending.len();
         if y < height {
             let row = &bits[y * width..(y + 1) * width];
             crate::transition_offsets_into(row, &mut offsets);
@@ -268,9 +294,9 @@ fn blobs(bits: &[bool], width: usize, height: usize, max_extent: usize) -> (Vec<
             nodes[run.2 as usize].row = y;
         }
         next_pending.clear();
-        pending.sort_unstable();
-        pending.dedup();
-        for &id in &pending {
+        let (old, new) = pending.split_at_mut(sorted);
+        merge_unique(old, new, &mut ordered);
+        for &id in &ordered {
             let node = &nodes[id as usize];
             if node.parent != id {
                 free.push(id);
@@ -357,8 +383,8 @@ const fn up_of(u: [f64; 2]) -> [f64; 2] {
 }
 
 fn median(values: &mut [f64]) -> f64 {
-    values.sort_unstable_by(f64::total_cmp);
-    values[values.len() / 2]
+    let middle = values.len() / 2;
+    *values.select_nth_unstable_by(middle, f64::total_cmp).1
 }
 
 /// Principal direction of the member centroids, oriented like `previous`.
@@ -602,8 +628,10 @@ fn classify_along(
     let positions: Vec<f64> = members.iter().map(|&i| coordinates(i).0).collect();
     let mut gaps: Vec<f64> = positions.windows(2).map(|w| w[1] - w[0]).collect();
     let pitch = median(&mut gaps);
-    // `median` sorted the gaps: the first and last are the extremes.
-    if gaps[0] < 0.7 * pitch || gaps[gaps.len() - 1] > 1.3 * pitch {
+    if gaps
+        .iter()
+        .any(|&gap| gap < 0.7 * pitch || gap > 1.3 * pitch)
+    {
         return None;
     }
     let (tops, bottoms): (Vec<f64>, Vec<f64>) = members
