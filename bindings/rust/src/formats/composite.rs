@@ -7,13 +7,27 @@
 //! drops the components it cannot pair. A selection with `GS1Composite` scans
 //! the linear GS1 formats too; the linear reads that were not asked for and
 //! not consumed are dropped afterwards.
+//!
+//! Components are searched only beside the linear reads that can carry one:
+//! each such read gives an upright copy of the space above and below it, at a
+//! few pixels per module, and the stacked readers scan that copy. A frame
+//! without such a read costs nothing beyond its linear scan, a rotated symbol
+//! reads like an upright one, and a small one is enlarged.
 
 use barcode_multiformat::composite::{combine, linear_element_string};
 use barcode_multiformat::formats::{
     CODE128, DATA_BAR, DATA_BAR_EXPANDED, DATA_BAR_LIMITED, EAN8, EAN13, GS1COMPOSITE, UPCA, UPCE,
 };
+use barcode_multiformat::numeric::{f64_f32, f64_usize, usize_f64};
 use scanner_types::Format;
 use scanner_types::{Barcode, EngineScan, UndecodedRegion};
+
+use barcode_multiformat::matrix_readers::{self, Reader, Stacked};
+use barcode_multiformat::{Detection, binarization, regions};
+
+use super::gray_image;
+use crate::geometry::overlap_quads;
+use crate::{Error, Image};
 
 /// Linear formats that carry a composite component.
 pub(super) const LINEAR: u64 =
@@ -24,7 +38,7 @@ pub(super) const fn scan_mask(mask: u64) -> u64 {
     if mask & GS1COMPOSITE == 0 {
         mask
     } else {
-        mask | LINEAR
+        (mask | LINEAR) & !GS1COMPOSITE
     }
 }
 
@@ -109,6 +123,303 @@ impl Frame {
         let slack = (v1 - v0).max(self.height).max(self.length * 0.1);
         (-slack * 0.5..=slack * 0.5).contains(&gap).then_some(gap)
     }
+}
+
+/// Pixels per module of the upright copy that the stacked readers scan.
+const MODULE_PIXELS: f64 = 4.;
+/// Most that a copy enlarges a small symbol.
+const MAX_ENLARGEMENT: f64 = 2.;
+/// Space searched beyond either end of a linear read, in its lengths: the
+/// narrow retail symbols carry components wider than themselves.
+const ALONG: f64 = 0.2;
+/// Space searched across a linear read on either side, in its modules: the
+/// side that holds the component is not known. Sixty-four modules hold every
+/// CC-A and the CC-B and CC-C of up to about twenty rows; High and Very High
+/// search far enough for the tallest ones.
+const ACROSS: f64 = [64., 64., 110., 110.][crate::MODE_ID as usize];
+/// Pixels of one copy; a larger one is scanned at a smaller scale.
+const MAX_COPY_PIXELS: f64 = 786_432.;
+
+/// Modules along the linear symbol of `barcode`, estimated from its text
+/// where the symbology has no fixed width.
+fn modules(barcode: &Barcode, element_string: &str) -> f64 {
+    let count = |test: fn(&u8) -> bool| usize_f64(element_string.bytes().filter(test).count());
+    let digits = count(u8::is_ascii_digit);
+    let others = usize_f64(element_string.len()) - digits;
+    match barcode.format {
+        Format::Ean8 => 67.,
+        Format::Upce => 51.,
+        Format::DataBarLimited => 74.,
+        // Start, FNC1, check and stop around digit pairs and single characters.
+        Format::Code128 => 11. * ((digits / 2.).ceil() + others + 3.) + 13.,
+        // Twelve bits a character, a finder between every two of them.
+        Format::DataBarExpanded => {
+            let characters = ((digits * 3.5 + others * 6.5 + 10.) / 12.).ceil() + 1.;
+            characters * 17. + (characters / 2.).ceil() * 15. + 4.
+        }
+        _ => 95.,
+    }
+}
+
+/// An upright copy of the space around a linear read: copy pixel `(x, y)` is
+/// the frame point `origin + x * step_x + y * step_y`.
+struct Copy {
+    origin: [f64; 2],
+    step_x: [f64; 2],
+    step_y: [f64; 2],
+    size: [usize; 2],
+}
+
+impl Copy {
+    fn new(polygon: &[[f64; 2]; 4], modules: f64) -> Option<Self> {
+        let frame = Frame::new(polygon)?;
+        // A rotation, never a mirror image: across is the scan axis turned.
+        let across = [-frame.u[1], frame.u[0]];
+        let (mut low, mut high) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+        for point in polygon {
+            let d = [point[0] - frame.origin[0], point[1] - frame.origin[1]];
+            let at = [
+                d[0] * frame.u[0] + d[1] * frame.u[1],
+                d[0] * across[0] + d[1] * across[1],
+            ];
+            for k in 0..2 {
+                low[k] = low[k].min(at[k]);
+                high[k] = high[k].max(at[k]);
+            }
+        }
+        let length = high[0] - low[0];
+        let pad = [length * ALONG, length / modules * ACROSS];
+        let extent = [0, 1].map(|k| high[k] - low[k] + 2. * pad[k]);
+        let mut scale = (MODULE_PIXELS * modules / length).min(MAX_ENLARGEMENT);
+        let pixels = extent[0] * extent[1] * scale * scale;
+        if pixels > MAX_COPY_PIXELS {
+            scale *= (MAX_COPY_PIXELS / pixels).sqrt();
+        }
+        let size = extent.map(|side| f64_usize((side * scale).ceil()));
+        if size[0] < 8 || size[1] < 8 {
+            return None;
+        }
+        let start = [low[0] - pad[0], low[1] - pad[1]];
+        Some(Self {
+            origin: [
+                frame.origin[0] + start[0] * frame.u[0] + start[1] * across[0],
+                frame.origin[1] + start[0] * frame.u[1] + start[1] * across[1],
+            ],
+            step_x: frame.u.map(|value| value / scale),
+            step_y: across.map(|value| value / scale),
+            size,
+        })
+    }
+
+    fn point(&self, [x, y]: [f64; 2]) -> [f64; 2] {
+        [
+            self.origin[0] + x * self.step_x[0] + y * self.step_y[0],
+            self.origin[1] + x * self.step_x[1] + y * self.step_y[1],
+        ]
+    }
+
+    /// Frame pixels to a copy pixel, along one side.
+    fn reduction(&self) -> f64 {
+        self.step_x[0].hypot(self.step_x[1])
+    }
+
+    /// The frame rectangle `[x0, y0, x1, y1]` that the copy reads.
+    fn bounds(&self, width: usize, height: usize) -> [usize; 4] {
+        let [w, h] = self.size.map(usize_f64);
+        let corners = [[0., 0.], [w, 0.], [w, h], [0., h]].map(|corner| self.point(corner));
+        let range = |k: usize, limit: usize| {
+            let low = corners.iter().map(|c| c[k]).fold(f64::INFINITY, f64::min);
+            let high = corners
+                .iter()
+                .map(|c| c[k])
+                .fold(f64::NEG_INFINITY, f64::max);
+            let clamp = |value: f64| f64_usize(value.clamp(0., usize_f64(limit)));
+            (clamp(low.floor() - 1.), clamp(high.ceil() + 2.))
+        };
+        let ((x0, x1), (y0, y1)) = (range(0, width), range(1, height));
+        [x0, y0, x1, y1]
+    }
+
+    /// Bilinear samples of `source`, the frame rectangle from `corner` on
+    /// reduced by `factor`; white outside it.
+    fn render(
+        &self,
+        source: &[u8],
+        [width, height]: [usize; 2],
+        corner: [usize; 2],
+        factor: usize,
+        out: &mut Vec<u8>,
+    ) {
+        out.clear();
+        out.reserve(self.size[0] * self.size[1]);
+        if width < 2 || height < 2 {
+            out.resize(self.size[0] * self.size[1], 255);
+            return;
+        }
+        let per = 1. / usize_f64(factor);
+        // Source coordinates of copy pixel centres, whose own centres are at
+        // half a reduced pixel.
+        let to_source = |k: usize, value: f64| (value - usize_f64(corner[k])) * per - 0.5;
+        let limit = [
+            f64_f32(usize_f64(width - 1)),
+            f64_f32(usize_f64(height - 1)),
+        ];
+        let step = self.step_x.map(|value| f64_f32(value * per));
+        for y in 0..self.size[1] {
+            let first = self.point([0.5, usize_f64(y) + 0.5]);
+            let mut at = [
+                f64_f32(to_source(0, first[0])),
+                f64_f32(to_source(1, first[1])),
+            ];
+            for _ in 0..self.size[0] {
+                let [x, y] = at;
+                at = [x + step[0], y + step[1]];
+                if x < 0. || y < 0. || x >= limit[0] || y >= limit[1] {
+                    out.push(255);
+                    continue;
+                }
+                // In range, so the casts neither wrap nor truncate a sign.
+                #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                let (column, row) = (x as usize, y as usize);
+                #[expect(clippy::cast_precision_loss)]
+                let (fx, fy) = (x - column as f32, y - row as f32);
+                let top = &source[row * width + column..];
+                let bottom = &source[(row + 1) * width + column..];
+                let upper = f32::from(top[0]) + (f32::from(top[1]) - f32::from(top[0])) * fx;
+                let lower =
+                    f32::from(bottom[0]) + (f32::from(bottom[1]) - f32::from(bottom[0])) * fx;
+                #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                out.push((upper + (lower - upper) * fy + 0.5) as u8);
+            }
+        }
+    }
+}
+
+/// `source` reduced by `factor` along both sides: the mean of each block.
+fn reduce(source: &[u8], [width, height]: [usize; 2], factor: usize) -> (Vec<u8>, [usize; 2]) {
+    let size = [width / factor, height / factor];
+    let mut out = Vec::with_capacity(size[0] * size[1]);
+    let area = u32::try_from(factor * factor).unwrap_or(u32::MAX);
+    for y in 0..size[1] {
+        for x in 0..size[0] {
+            let mut sum = 0u32;
+            for row in 0..factor {
+                let start = (y * factor + row) * width + x * factor;
+                sum += source[start..start + factor]
+                    .iter()
+                    .map(|&value| u32::from(value))
+                    .sum::<u32>();
+            }
+            out.push(u8::try_from((sum + area / 2) / area).unwrap_or(u8::MAX));
+        }
+    }
+    (out, size)
+}
+
+/// The component reads of `pixels`. Only GS1-128 carries a CC-C, so only
+/// `wide` symbols run the PDF417 reader.
+fn components(pixels: &[u8], [width, height]: [usize; 2], wide: bool) -> Vec<Detection> {
+    const ONLY: Stacked = Stacked {
+        plain: false,
+        composite: true,
+    };
+    let mut regions = regions::Regions::default();
+    let mut reads = Vec::new();
+    for reader in [Reader::MicroPdf417(ONLY), Reader::Pdf417(ONLY)] {
+        if !wide && reader == Reader::Pdf417(ONLY) {
+            continue;
+        }
+        // The PDF417 reader thresholds for itself, as it does in a frame scan.
+        let mut binary_images = binarization::Images::new(pixels, width, height);
+        let (found, _) = matrix_readers::read(
+            reader,
+            pixels,
+            [width, height],
+            1,
+            crate::MODE_ID as usize,
+            &mut regions,
+            &mut binary_images,
+        );
+        reads.extend(found);
+    }
+    reads
+}
+
+/// Add the components beside the linear reads of `scan` that can carry one,
+/// as `GS1Composite` reads for [`pair`].
+pub(super) fn locate(
+    image: Image<'_>,
+    scan: &mut EngineScan,
+    gray: &mut Vec<u8>,
+) -> Result<(), Error> {
+    let copies: Vec<(Copy, bool)> = scan
+        .barcodes
+        .iter()
+        .filter_map(|barcode| {
+            let element_string = linear_text(barcode)?;
+            let copy = Copy::new(&barcode.polygon, modules(barcode, &element_string))?;
+            Some((copy, barcode.format == Format::Code128))
+        })
+        .collect();
+    let mut found: Vec<Barcode> = Vec::new();
+    let mut add = |reads: Vec<Detection>, place: &dyn Fn([f64; 2]) -> [f64; 2]| {
+        for detection in reads {
+            let mut read = crate::read::Read::additional(detection);
+            read.polygon = read.polygon.map(place);
+            let Ok(barcode) = read.into_public() else {
+                continue;
+            };
+            // Neighbouring linear reads search overlapping space.
+            if !found.iter().any(|other| {
+                other.text == barcode.text
+                    && overlap_quads(&other.polygon, &barcode.polygon).0 >= 0.5
+            }) {
+                found.push(barcode);
+            }
+        }
+    };
+    let pixels: usize = copies
+        .iter()
+        .map(|(copy, _)| copy.size[0] * copy.size[1])
+        .sum();
+    if pixels > image.width * image.height {
+        // So many candidates that one pass over the frame is cheaper.
+        gray_image(image, gray)?;
+        let wide = copies.iter().any(|&(_, wide)| wide);
+        add(
+            components(gray, [image.width, image.height], wide),
+            &|point| point,
+        );
+    } else {
+        let mut pixels = Vec::new();
+        for (copy, wide) in &copies {
+            let [x0, y0, x1, y1] = copy.bounds(image.width, image.height);
+            if x1 <= x0 || y1 <= y0 {
+                continue;
+            }
+            let crop = Image {
+                data: &image.data[y0 * image.stride + x0 * image.channels..],
+                width: x1 - x0,
+                height: y1 - y0,
+                ..image
+            };
+            gray_image(crop, gray)?;
+            // Reduce a much larger source first, so that bilinear samples see
+            // all of its pixels.
+            let factor = f64_usize((copy.reduction() / 2.).round()).max(1);
+            if factor > 1 {
+                let (reduced, size) = reduce(gray, [crop.width, crop.height], factor);
+                copy.render(&reduced, size, [x0, y0], factor, &mut pixels);
+            } else {
+                copy.render(gray, [crop.width, crop.height], [x0, y0], 1, &mut pixels);
+            }
+            add(components(&pixels, copy.size, *wide), &|point| {
+                copy.point(point)
+            });
+        }
+    }
+    scan.barcodes.extend(found);
+    Ok(())
 }
 
 /// The element string of a linear read that can carry a component.

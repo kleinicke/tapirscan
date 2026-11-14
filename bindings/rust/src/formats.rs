@@ -156,6 +156,9 @@ impl Scanner {
                 ..options
             };
             let mut scan = self.scan_formats_inner(image, all, composite::scan_mask(mask))?;
+            if paired {
+                composite::locate(image, &mut scan, &mut self.additional_gray)?;
+            }
             composite::pair(&mut scan, mask, options.include_regions);
             supplements::apply(image, options, addons, &mut scan, &mut self.additional_gray)?;
             Ok(scan)
