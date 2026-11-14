@@ -9,10 +9,10 @@
 //! not consumed are dropped afterwards.
 //!
 //! Components are searched only beside the linear reads that can carry one:
-//! each such read gives an upright copy of the space above and below it, at a
-//! few pixels per module, and the stacked readers scan that copy. A frame
-//! without such a read costs nothing beyond its linear scan, a rotated symbol
-//! reads like an upright one, and a small one is enlarged.
+//! print is followed from the read's long edges until it ends, and the
+//! stacked readers scan an upright copy of that space at a few pixels per
+//! module. A read with blank space on both sides costs a few sampled lines, a
+//! rotated symbol reads like an upright one, and a small one is enlarged.
 
 use barcode_multiformat::composite::{combine, linear_element_string};
 use barcode_multiformat::formats::{
@@ -129,14 +129,24 @@ impl Frame {
 const MODULE_PIXELS: f64 = 4.;
 /// Most that a copy enlarges a small symbol.
 const MAX_ENLARGEMENT: f64 = 2.;
-/// Space searched beyond either end of a linear read, in its lengths: the
-/// narrow retail symbols carry components wider than themselves.
+/// Space searched beyond either end of a linear read, in its lengths and at
+/// least in modules: the narrow retail symbols carry components wider than
+/// themselves.
 const ALONG: f64 = 0.2;
-/// Space searched across a linear read on either side, in its modules: the
-/// side that holds the component is not known. Sixty-four modules hold every
-/// CC-A and the CC-B and CC-C of up to about twenty rows; High and Very High
-/// search far enough for the tallest ones.
-const ACROSS: f64 = [64., 64., 110., 110.][crate::MODE_ID as usize];
+const ALONG_MODULES: f64 = 20.;
+/// Most space searched across a linear read on either side, in its modules:
+/// the tallest CC-B and CC-C, with room for a read whose outline stops short
+/// of its bars.
+const ACROSS: f64 = 110.;
+/// Blank modules that end the print beside a linear read.
+const QUIET: f64 = 4.;
+/// Least print beside a linear read that can be a component, in modules: the
+/// separator and three rows.
+const LEAST: f64 = 5.;
+/// Least range of a line of print, in the range of the bars themselves.
+const CONTRAST: f64 = 0.4;
+/// Samples along one line of the search for print.
+const SAMPLES: usize = 64;
 /// Pixels of one copy; a larger one is scanned at a smaller scale.
 const MAX_COPY_PIXELS: f64 = 786_432.;
 
@@ -170,8 +180,62 @@ struct Copy {
     size: [usize; 2],
 }
 
+/// How far print reaches from `start` in the direction `across`, in pixels:
+/// lines of `SAMPLES` points along `run` are followed until `QUIET` modules
+/// of them are blank or `ACROSS` modules have passed. A line is blank when
+/// its range stays below `contrast`.
+fn reach(
+    image: Image<'_>,
+    start: [f64; 2],
+    run: [f64; 2],
+    across: [f64; 2],
+    module: f64,
+    contrast: f64,
+) -> f64 {
+    // Half-module lines, at least a pixel apart.
+    let step = (module * 0.5).max(1.);
+    let lines = f64_usize((ACROSS * module / step).ceil());
+    let quiet = f64_usize((QUIET * module / step).ceil()).max(2);
+    let (mut last, mut blank) = (0, 0);
+    for line in 1..=lines {
+        let offset = usize_f64(line) * step;
+        let at = [start[0] + across[0] * offset, start[1] + across[1] * offset];
+        match range(image, at, run) {
+            Some(value) if value >= contrast => (last, blank) = (line, 0),
+            Some(_) => blank += 1,
+            // Off the frame.
+            None => break,
+        }
+        if blank >= quiet {
+            break;
+        }
+    }
+    usize_f64(last) * step
+}
+
+/// The luminance range of `SAMPLES` points from `start` along `run`, or
+/// `None` when most of the line lies outside the frame.
+fn range(image: Image<'_>, start: [f64; 2], run: [f64; 2]) -> Option<f64> {
+    let (mut low, mut high, mut inside) = (f64::INFINITY, f64::NEG_INFINITY, 0);
+    for sample in 0..SAMPLES {
+        let t = (usize_f64(sample) + 0.5) / usize_f64(SAMPLES);
+        let (x, y) = (start[0] + run[0] * t, start[1] + run[1] * t);
+        if x < 0. || y < 0. || x >= usize_f64(image.width) || y >= usize_f64(image.height) {
+            continue;
+        }
+        let value =
+            image.fixed_luminance(f64_usize(y) * image.stride + f64_usize(x) * image.channels);
+        low = low.min(value);
+        high = high.max(value);
+        inside += 1;
+    }
+    (inside * 2 > SAMPLES).then_some(high - low)
+}
+
 impl Copy {
-    fn new(polygon: &[[f64; 2]; 4], modules: f64) -> Option<Self> {
+    /// The copy for the linear read of outline `polygon` and `modules`
+    /// modules, or `None` when no print that can be a component lies beside it.
+    fn new(image: Image<'_>, polygon: &[[f64; 2]; 4], modules: f64) -> Option<Self> {
         let frame = Frame::new(polygon)?;
         // A rotation, never a mirror image: across is the scan axis turned.
         let across = [-frame.u[1], frame.u[0]];
@@ -188,8 +252,40 @@ impl Copy {
             }
         }
         let length = high[0] - low[0];
-        let pad = [length * ALONG, length / modules * ACROSS];
-        let extent = [0, 1].map(|k| high[k] - low[k] + 2. * pad[k]);
+        let module = length / modules;
+        let place = |a: f64, b: f64| {
+            [
+                frame.origin[0] + a * frame.u[0] + b * across[0],
+                frame.origin[1] + a * frame.u[1] + b * across[1],
+            ]
+        };
+        let run = frame.u.map(|value| value * length);
+        let contrast = range(image, place(low[0], f64::midpoint(low[1], high[1])), run)? * CONTRAST;
+        if contrast <= 0. {
+            return None;
+        }
+        let before = reach(
+            image,
+            place(low[0], low[1]),
+            run,
+            across.map(|value| -value),
+            module,
+            contrast,
+        );
+        let after = reach(image, place(low[0], high[1]), run, across, module, contrast);
+        let pad = |print: f64| {
+            if print < LEAST * module {
+                0.
+            } else {
+                print + QUIET * module
+            }
+        };
+        let (before, after) = (pad(before), pad(after));
+        if before + after == 0. {
+            return None;
+        }
+        let along = (length * ALONG).max(module * ALONG_MODULES);
+        let extent = [length + 2. * along, high[1] - low[1] + before + after];
         let mut scale = (MODULE_PIXELS * modules / length).min(MAX_ENLARGEMENT);
         let pixels = extent[0] * extent[1] * scale * scale;
         if pixels > MAX_COPY_PIXELS {
@@ -199,12 +295,8 @@ impl Copy {
         if size[0] < 8 || size[1] < 8 {
             return None;
         }
-        let start = [low[0] - pad[0], low[1] - pad[1]];
         Some(Self {
-            origin: [
-                frame.origin[0] + start[0] * frame.u[0] + start[1] * across[0],
-                frame.origin[1] + start[0] * frame.u[1] + start[1] * across[1],
-            ],
+            origin: place(low[0] - along, low[1] - before),
             step_x: frame.u.map(|value| value / scale),
             step_y: across.map(|value| value / scale),
             size,
@@ -357,7 +449,7 @@ pub(super) fn locate(
         .iter()
         .filter_map(|barcode| {
             let element_string = linear_text(barcode)?;
-            let copy = Copy::new(&barcode.polygon, modules(barcode, &element_string))?;
+            let copy = Copy::new(image, &barcode.polygon, modules(barcode, &element_string))?;
             Some((copy, barcode.format == Format::Code128))
         })
         .collect();
@@ -493,6 +585,12 @@ pub(super) fn pair(scan: &mut EngineScan, mask: u64, include_regions: bool) {
             out.push(barcode.clone());
         }
     }
+    // The linear formats scanned for pairing alone leave no regions either.
+    scan.undecoded.retain(|region| {
+        region
+            .format
+            .is_none_or(|format| (format as u64) & mask != 0)
+    });
     if include_regions {
         scan.undecoded
             .extend(unpaired.into_iter().map(|c| UndecodedRegion {
@@ -582,5 +680,61 @@ mod tests {
         pair(&mut result, GS1COMPOSITE | Format::Code128 as u64, false);
         let formats: Vec<_> = result.barcodes.iter().map(|b| b.format).collect();
         assert_eq!(formats, [Format::Code128]);
+    }
+
+    /// A grey frame of bars two pixels wide over the rows `bars`, with more
+    /// print over the rows `print`.
+    fn frame(bars: [usize; 2], print: Option<[usize; 2]>) -> Vec<u8> {
+        let mut data = vec![255u8; 400 * 400];
+        for rows in std::iter::once(bars).chain(print) {
+            for y in rows[0]..rows[1] {
+                for x in (100..290).filter(|x| x / 2 % 2 == 0) {
+                    data[y * 400 + x] = 0;
+                }
+            }
+        }
+        data
+    }
+
+    fn copy(data: &[u8]) -> Option<Copy> {
+        let image = Image {
+            data,
+            width: 400,
+            height: 400,
+            channels: 1,
+            stride: 400,
+        };
+        // 95 modules of two pixels.
+        Copy::new(image, &EAN, 95.)
+    }
+
+    #[test]
+    fn no_copy_without_print_beside_the_symbol() {
+        assert!(copy(&frame([200, 300], None)).is_none());
+        // Less than a component: two modules of print right above.
+        assert!(copy(&frame([196, 300], None)).is_none());
+        // Print beyond the quiet space does not count.
+        assert!(copy(&frame([200, 300], Some([150, 180]))).is_none());
+        assert!(copy(&vec![255; 400 * 400]).is_none());
+    }
+
+    #[test]
+    fn copy_covers_the_print_on_its_side_only() {
+        let copy = copy(&frame([200, 300], Some([150, 198]))).expect("print above");
+        // Twice enlarged: 4 pixels a module.
+        assert!((copy.reduction() - 0.5).abs() < 1e-9);
+        let top = copy.point([0., 0.]);
+        let bottom = copy.point(copy.size.map(usize_f64));
+        // Fifty pixels of print and four modules of quiet space above.
+        assert!((top[1] - 142.).abs() <= 2., "{top:?}");
+        assert!((bottom[1] - 300.).abs() <= 2., "{bottom:?}");
+        // Twenty modules beyond either end.
+        assert!((top[0] - 60.).abs() <= 2. && (bottom[0] - 330.).abs() <= 2.);
+        // The same symbol upside down has the print after its far edge.
+        let image = frame([200, 300], Some([302, 350]));
+        let copy = self::copy(&image).expect("print below");
+        assert!((copy.point([0., 0.])[1] - 200.).abs() <= 2.);
+        let bottom = copy.point(copy.size.map(usize_f64));
+        assert!((bottom[1] - 358.).abs() <= 2., "{bottom:?}");
     }
 }
