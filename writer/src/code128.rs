@@ -266,12 +266,13 @@ pub(crate) fn encode(data: &[u8], options: &Options) -> Result<Encoded> {
         ));
     }
     let (start, cws) = codewords(&items, options.reader_init);
-    if cws.len() > 160 {
-        return Err(Error::DataTooLong);
-    }
     let mut all = Vec::with_capacity(cws.len() + 3);
     all.push(START[start]);
     all.extend_from_slice(&cws);
+    // Zint's limit: 102 symbol characters before the check character.
+    if all.len() > 102 {
+        return Err(Error::DataTooLong);
+    }
     let widths = widths(all);
     let text = String::from_utf8_lossy(data).into_owned();
     Ok((
@@ -286,6 +287,15 @@ mod tests {
 
     fn cw(s: &[u8]) -> (usize, Vec<u8>) {
         codewords(&s.iter().map(|&b| Item::Byte(b)).collect::<Vec<_>>(), false)
+    }
+
+    #[test]
+    fn length_limit_matches_zint() {
+        let o = Options::default();
+        assert!(encode(&[b'A'; 101], &o).is_ok());
+        assert!(matches!(encode(&[b'A'; 102], &o), Err(Error::DataTooLong)));
+        assert!(encode(&[b'1'; 202], &o).is_ok());
+        assert!(matches!(encode(&[b'1'; 204], &o), Err(Error::DataTooLong)));
     }
 
     #[test]

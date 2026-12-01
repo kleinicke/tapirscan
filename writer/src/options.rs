@@ -83,6 +83,10 @@ pub struct Options {
     /// `(01)09501101530003(17)250101` or with square brackets; the encoder
     /// inserts FNC1 where required.
     pub gs1: bool,
+    /// With `gs1`: also check the element strings (value lengths, dates and
+    /// check digits of the common AIs). Needs the bracketed form. Without it
+    /// only the syntax is checked.
+    pub gs1_strict: bool,
     /// Data Matrix shape.
     pub shape: Shape,
     /// Allow Data Matrix Rectangular Extended (ISO/IEC 21471) sizes.
@@ -330,6 +334,9 @@ pub(crate) fn check(format: Format, o: &Options) -> Result<()> {
             )));
         }
     }
+    if o.gs1_strict && !o.gs1 {
+        return Err(Error::InvalidOption("`gs1_strict` needs `gs1`".into()));
+    }
     if o.composite_type.is_some() && o.composite.is_none() {
         return Err(Error::InvalidOption(
             "`composite_type` needs `composite`".into(),
@@ -428,6 +435,7 @@ mod tests {
             mask: Some(0),
             eci: Some(3),
             gs1: true,
+            gs1_strict: false,
             shape: Shape::Square,
             dmre: true,
             compact: Some(true),

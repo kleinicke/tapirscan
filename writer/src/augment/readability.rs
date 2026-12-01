@@ -25,7 +25,9 @@
     clippy::cast_precision_loss
 )]
 
+use super::filters::bilinear_by;
 use crate::Image;
+use crate::render::luma_f;
 
 /// Module centres closer than this (in modules) to an edge of their module
 /// are skipped: their expected colour is ambiguous.
@@ -111,19 +113,10 @@ fn luminance(img: &Image, (x, y): (f32, f32)) -> f32 {
         if img.channels == 1 {
             f32::from(img.data[k])
         } else {
-            0.299 * f32::from(img.data[k])
-                + 0.587 * f32::from(img.data[k + 1])
-                + 0.114 * f32::from(img.data[k + 2])
+            luma_f([k, k + 1, k + 2].map(|i| f32::from(img.data[i])))
         }
     };
-    let x = (x - 0.5).clamp(0.0, (w - 1) as f32);
-    let y = (y - 0.5).clamp(0.0, (h - 1) as f32);
-    let (x0, y0) = (x as usize, y as usize);
-    let (x1, y1) = ((x0 + 1).min(w - 1), (y0 + 1).min(h - 1));
-    let (fx, fy) = (x - x0 as f32, y - y0 as f32);
-    let a = px(x0, y0) + (px(x1, y0) - px(x0, y0)) * fx;
-    let b = px(x0, y1) + (px(x1, y1) - px(x0, y1)) * fx;
-    a + (b - a) * fy
+    bilinear_by(w, h, x - 0.5, y - 0.5, px)
 }
 
 /// Score a code on the final image. Linear codes report their best scan line.

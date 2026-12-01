@@ -44,7 +44,11 @@ let img = render::rgba(&symbol, &RenderOptions { module_size: 2.5, ..RenderOptio
 - `encode` returns the module grid (one byte per module, 1 = dark), the
   human-readable text (with check digits), the symbol kind (`matrix`, `linear`,
   `four_state`, `hexagonal`, `dots`), the variant if one was set and the quiet
-  zone the format needs.
+  zone the format needs. Its grid is `gridWidth` x `gridHeight` modules (Python `grid_width` and
+  `grid_height`); Python `grid()` splits the bytes into rows. `modulesWide`/`modulesHigh` give the
+  symbol size, fractional for MaxiCode hexagons. They are not the `rows`/`columns`
+  options. Only images have a `width` and `height`, always in
+  pixels.
 - `image` returns gray (1 channel) or RGBA (4 channels) pixels. The module size
   may be fractional; edges are anti-aliased by exact area coverage.
 - `svg` returns a standalone SVG document.
@@ -107,27 +111,28 @@ Each option has one meaning across formats. An option the format (or its
 variant) does not use raises an error instead of being ignored, and so do
 out-of-range values.
 
-| Option                                   | Formats and values                                                                                |
-| ---------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `ecc`                                    | QR 0-3 (L-H), Micro QR 0-2, rMQR 1 (M) or 3 (H), PDF417 0-8, Aztec check-word %, Han Xin 1-4      |
-| `version`                                | QR 1-40, Micro QR 1-4, Han Xin 1-84                                                               |
-| `layers`, `compact`                      | Aztec: 1-4 layers compact, 1-32 full range                                                        |
-| `rows`, `columns`                        | PDF417 (3-90 × 1-30) and MicroPDF417 (4-44 × 1-4) codewords; Data Matrix and rMQR size in modules |
-| `columns`                                | also DotCode width in dots (5-200) and DataBar Expanded segments per row (stacks it)              |
-| `mask`                                   | QR 0-7, Micro QR 0-3, Han Xin 0-3, DotCode 0-7                                                    |
-| `eci`                                    | QR, rMQR, Data Matrix, PDF417, MicroPDF417, Aztec, MaxiCode, Han Xin, DotCode                     |
-| `gs1`                                    | Code 128, QR, rMQR, Data Matrix, Aztec, DotCode                                                   |
-| `shape`, `dmre`                          | Data Matrix                                                                                       |
-| `mode`, `primary`                        | MaxiCode (mode 2-6)                                                                               |
-| `checkDigits` / `check_digits`           | Code 39, ITF, Codabar, Industrial/IATA/Matrix 2 of 5: 0 or 1; Code 11: 0-2 (default 2)            |
-| `addOn` / `add_on`                       | EAN-13, UPC-A, EAN-8, UPC-E                                                                       |
-| `readerInit` / `reader_init`             | Code 128, Data Matrix, PDF417, Aztec, MaxiCode, DotCode                                           |
-| `structuredAppend` / `structured_append` | QR, Data Matrix, PDF417, MicroPDF417, Aztec, MaxiCode, DotCode                                    |
-| `multibyte`                              | QR, Micro QR, rMQR (Kanji), Han Xin (GB 18030)                                                    |
-| `composite`                              | EAN/UPC, every DataBar, GS1-128 (2D component)                                                    |
-| `compositeType` / `composite_type`       | 1 = CC-A, 2 = CC-B, 3 = CC-C (GS1-128 only)                                                       |
-| `variant`                                | see [Application variants](#application-variants)                                                 |
-| `bearer`                                 | ITF bearer box width in modules (ITF-14: 5)                                                       |
+| Option                                   | Formats and values                                                                                                                                        |
+| ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ecc`                                    | QR 0-3 (L-H), Micro QR 0-2, rMQR 1 (M) or 3 (H), PDF417 0-8, Aztec check-word %, Han Xin 1-4                                                              |
+| `version`                                | QR 1-40, Micro QR 1-4, Han Xin 1-84                                                                                                                       |
+| `layers`, `compact`                      | Aztec: 1-4 layers compact, 1-32 full range                                                                                                                |
+| `rows`, `columns`                        | PDF417 (3-90 × 1-30) and MicroPDF417 (4-44 × 1-4) codewords; Data Matrix and rMQR size in modules                                                         |
+| `columns`                                | also DotCode width in dots (5-200) and DataBar Expanded segments per row (stacks it)                                                                      |
+| `mask`                                   | QR 0-7, Micro QR 0-3, Han Xin 0-3, DotCode 0-7                                                                                                            |
+| `eci`                                    | QR, rMQR, Data Matrix, PDF417, MicroPDF417, Aztec, MaxiCode, Han Xin, DotCode                                                                             |
+| `gs1`                                    | Code 128, QR, rMQR, Data Matrix, Aztec, DotCode                                                                                                           |
+| `gs1Strict` / `gs1_strict`               | with `gs1`: also check AI lengths, dates and check digits (01, 00, 02, 10-17, 20, 21, 30, 31xx-36xx, 37, 41x, 420 …); bracketed form only; other AIs pass |
+| `shape`, `dmre`                          | Data Matrix                                                                                                                                               |
+| `mode`, `primary`                        | MaxiCode (mode 2-6)                                                                                                                                       |
+| `checkDigits` / `check_digits`           | Code 39, ITF, Codabar, Industrial/IATA/Matrix 2 of 5: 0 or 1; Code 11: 0-2 (default 2)                                                                    |
+| `addOn` / `add_on`                       | EAN-13, UPC-A, EAN-8, UPC-E                                                                                                                               |
+| `readerInit` / `reader_init`             | Code 128, Data Matrix, PDF417, Aztec, MaxiCode, DotCode                                                                                                   |
+| `structuredAppend` / `structured_append` | QR, Data Matrix, PDF417, MicroPDF417, Aztec, MaxiCode, DotCode                                                                                            |
+| `multibyte`                              | QR, Micro QR, rMQR (Kanji), Han Xin (GB 18030)                                                                                                            |
+| `composite`                              | EAN/UPC, every DataBar, GS1-128 (2D component)                                                                                                            |
+| `compositeType` / `composite_type`       | 1 = CC-A, 2 = CC-B, 3 = CC-C (GS1-128 only)                                                                                                               |
+| `variant`                                | see [Application variants](#application-variants)                                                                                                         |
+| `bearer`                                 | ITF bearer box width in modules (ITF-14: 5)                                                                                                               |
 
 Structured append takes the symbol's position (from 1), the number of symbols
 and a file id: the QR parity byte (0-255), the Data Matrix, PDF417 or Aztec
@@ -235,6 +240,16 @@ sample = scene(
 ```
 
 Codes without `at` are placed at random free spots; a code that does not fit raises an error.
+
+JavaScript and Python differ only in naming and in how per-code symbol options are passed:
+
+| JavaScript                                      | Python                                                    |
+| ----------------------------------------------- | --------------------------------------------------------- |
+| camelCase (`modulePx`, `jpegQuality`)           | snake_case (`module_px`, `jpeg_quality`)                  |
+| `scene({ width, height, codes, effects, ... })` | `scene(width, height, codes, **effects)`                  |
+| symbol options sit beside the code's fields     | `Code(format, data, ..., options=SymbolOptions(...))`     |
+| `encode(...).gridWidth` / `.gridHeight`         | `encode(...).grid_width` / `.grid_height`; `.grid()` rows |
+| `{ type: "clutter" }` background                | `background="clutter"`                                    |
 
 ### On your own photo
 

@@ -10,6 +10,7 @@
 )]
 
 use super::rng::Rng;
+use crate::render::luma_f;
 
 /// Planar image: `channels` planes of `width * height` samples.
 #[derive(Clone, Debug)]
@@ -139,13 +140,25 @@ fn transpose(p: &[f32], w: usize, h: usize) -> Vec<f32> {
 }
 
 fn bilinear(p: &[f32], w: usize, h: usize, x: f32, y: f32) -> f32 {
+    bilinear_by(w, h, x, y, |i, j| p[j * w + i])
+}
+
+/// Bilinear sample of `px(column, row)` at `(x, y)` in pixel-index
+/// coordinates, clamped to the `w` x `h` image.
+pub(crate) fn bilinear_by(
+    w: usize,
+    h: usize,
+    x: f32,
+    y: f32,
+    px: impl Fn(usize, usize) -> f32,
+) -> f32 {
     let x = x.clamp(0.0, (w - 1) as f32);
     let y = y.clamp(0.0, (h - 1) as f32);
     let (x0, y0) = (x as usize, y as usize);
     let (x1, y1) = ((x0 + 1).min(w - 1), (y0 + 1).min(h - 1));
     let (fx, fy) = (x - x0 as f32, y - y0 as f32);
-    let a = p[y0 * w + x0] + (p[y0 * w + x1] - p[y0 * w + x0]) * fx;
-    let b = p[y1 * w + x0] + (p[y1 * w + x1] - p[y1 * w + x0]) * fx;
+    let a = px(x0, y0) + (px(x1, y0) - px(x0, y0)) * fx;
+    let b = px(x0, y1) + (px(x1, y1) - px(x0, y1)) * fx;
     a + (b - a) * fy
 }
 
@@ -380,7 +393,7 @@ fn to_ycbcr(img: &mut Planes, forward: bool) {
     for i in 0..n {
         let (x, y, z) = (r[i], g[i], b[i]);
         if forward {
-            r[i] = 0.299 * x + 0.587 * y + 0.114 * z;
+            r[i] = luma_f([x, y, z]);
             g[i] = 128.0 - 0.168_736 * x - 0.331_264 * y + 0.5 * z;
             b[i] = 128.0 + 0.5 * x - 0.418_688 * y - 0.081_312 * z;
         } else {

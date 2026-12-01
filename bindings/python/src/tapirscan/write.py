@@ -84,6 +84,7 @@ class SymbolOptions(TypedDict, total=False):
     mask: int
     eci: int
     gs1: bool
+    gs1_strict: bool
     shape: Literal["auto", "square", "rectangular"]
     dmre: bool
     compact: bool
@@ -119,18 +120,18 @@ class EncodedSymbol:
     format: str
     text: str
     kind: Literal["matrix", "linear", "four_state", "hexagonal", "dots"]
-    width: int
-    height: int
+    grid_width: int
+    grid_height: int
     modules_wide: float
     modules_high: float
     quiet_zone: tuple[int, int, int, int]
     modules: bytes = field(repr=False)
     variant: Variant | None = None
 
-    def rows(self) -> list[bytes]:
-        """Split the grid into rows; 1 is dark."""
-        w = self.width
-        return [self.modules[y * w : (y + 1) * w] for y in range(self.height)]
+    def grid(self) -> list[bytes]:
+        """Split the grid into rows of ``grid_width`` bytes; 1 is dark."""
+        w = self.grid_width
+        return [self.modules[y * w : (y + 1) * w] for y in range(self.grid_height)]
 
 
 @dataclass(frozen=True)
@@ -284,8 +285,8 @@ def encode(
         format=meta["format"],
         text=meta["text"],
         kind=meta["kind"],
-        width=meta["width"],
-        height=meta["height"],
+        grid_width=meta["grid_width"],
+        grid_height=meta["grid_height"],
         modules_wide=meta["modules_wide"],
         modules_high=meta["modules_high"],
         quiet_zone=(qz[0], qz[1], qz[2], qz[3]),
@@ -447,6 +448,7 @@ def _symbol(format: str, data: Payload, o: SymbolOptions) -> list[str]:  # noqa:
     lines += [f"{k}={_num(v)}" for k, v in numbers.items() if v is not None]
     flags = {
         "gs1": o.get("gs1"),
+        "gs1_strict": o.get("gs1_strict"),
         "dmre": o.get("dmre"),
         "reader_init": o.get("reader_init"),
         "multibyte": o.get("multibyte"),

@@ -64,6 +64,8 @@ export interface SymbolOptions {
   eci?: number;
   /** Payload is GS1 element strings in bracketed form, e.g. `(01)09501101530003`. */
   gs1?: boolean;
+  /** With `gs1`: also check lengths, dates and check digits of common AIs (bracketed form only). */
+  gs1Strict?: boolean;
   /** Data Matrix shape. */
   shape?: "auto" | "square" | "rectangular";
   /** Allow Data Matrix rectangular extensions (DMRE). */
@@ -122,14 +124,14 @@ export interface EncodedSymbol {
   kind: "matrix" | "linear" | "four_state" | "hexagonal" | "dots";
   /** Variant the symbol was encoded with, if any. */
   variant?: WriteVariant;
-  /** Grid columns and rows. */
-  width: number;
-  height: number;
+  /** Size of the `modules` grid in modules, without the quiet zone (not the `rows`/`columns` options). */
+  gridWidth: number;
+  gridHeight: number;
   /** Symbol size in modules (MaxiCode hexagons make it fractional). */
   modulesWide: number;
   modulesHigh: number;
   quietZone: [number, number, number, number];
-  /** `width * height` bytes, row by row; 1 is dark. */
+  /** `gridWidth * gridHeight` bytes, row by row; 1 is dark. */
   modules: Uint8Array;
 }
 
@@ -360,8 +362,8 @@ class WasmWriter implements Writer {
       text: meta.text as string,
       kind: meta.kind as EncodedSymbol["kind"],
       ...(meta.variant === undefined ? {} : { variant: meta.variant as WriteVariant }),
-      width: meta.width as number,
-      height: meta.height as number,
+      gridWidth: meta.grid_width as number,
+      gridHeight: meta.grid_height as number,
       modulesWide: meta.modules_wide as number,
       modulesHigh: meta.modules_high as number,
       quietZone: meta.quiet_zone as EncodedSymbol["quietZone"],
@@ -458,7 +460,7 @@ class WasmWriter implements Writer {
       const meta = decoder.decode(
         new Uint8Array(w.memory.buffer, w.tw_meta_ptr(), w.tw_meta_len()),
       );
-      if (status !== 0) throw new Error(meta);
+      if (status !== 0) throw new Error(camelNames(meta));
       const bytes = new Uint8Array(w.memory.buffer, w.tw_data_ptr(), w.tw_data_len()).slice();
       return { meta: JSON.parse(meta) as Record<string, unknown>, bytes };
     } finally {
@@ -520,6 +522,14 @@ function color(value: string): string {
 
 const snake = (key: string) => key.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
 
+/** Error messages quote option names in backticks; show the JS spelling. */
+const camelNames = (message: string) =>
+  message.replace(
+    /`([a-z0-9]+(?:_[a-z0-9]+)+)`/g,
+    (_, name: string) =>
+      `\`${name.replace(/_([a-z0-9])/g, (_c, ch: string) => ch.toUpperCase())}\``,
+  );
+
 function symbolLines(format: WriteFormat, data: Payload, o: SymbolOptions): string[] {
   const lines = [`format=${text(format)}`, `data=${hex(data)}`];
   for (const key of [
@@ -538,7 +548,7 @@ function symbolLines(format: WriteFormat, data: Payload, o: SymbolOptions): stri
     const value = o[key];
     if (value !== undefined) lines.push(`${snake(key)}=${num(value)}`);
   }
-  for (const key of ["gs1", "dmre", "readerInit", "multibyte"] as const)
+  for (const key of ["gs1", "gs1Strict", "dmre", "readerInit", "multibyte"] as const)
     if (o[key]) lines.push(`${snake(key)}=1`);
   if (o.compact !== undefined) lines.push(o.compact ? "compact=1" : "compact=0");
   if (o.shape !== undefined) lines.push(`shape=${text(o.shape)}`);

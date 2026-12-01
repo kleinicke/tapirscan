@@ -17,13 +17,13 @@ test("encodes, draws and reads back", async () => {
   const ean = writer.encode("EAN13", "400638133393");
   assert.equal(ean.text, "4006381333931");
   assert.equal(ean.kind, "linear");
-  assert.equal(ean.modules.length, ean.width * ean.height);
+  assert.equal(ean.modules.length, ean.gridWidth * ean.gridHeight);
   const qr = writer.encode("QRCode", "hello", { version: 2, ecc: 3 });
   assert.equal(qr.kind, "matrix");
-  assert.equal(qr.width, 25);
+  assert.equal(qr.gridWidth, 25);
   const kanji = new Uint8Array(80).map((_, i) => (i % 2 ? 0xfa : 0x93)); // "日" x 40 in Shift JIS
-  assert.equal(writer.encode("QRCode", kanji, { ecc: 0 }).width, 37);
-  assert.equal(writer.encode("QRCode", kanji, { ecc: 0, multibyte: true }).width, 33);
+  assert.equal(writer.encode("QRCode", kanji, { ecc: 0 }).gridWidth, 37);
+  assert.equal(writer.encode("QRCode", kanji, { ecc: 0, multibyte: true }).gridWidth, 33);
   const itf14 = writer.encode("ITF", "1234567890123", { variant: "ITF14" });
   assert.deepEqual([itf14.format, itf14.variant, itf14.text], ["ITF", "ITF14", "12345678901231"]);
   assert.equal(itf14.kind, "matrix", "bearer box");
@@ -68,6 +68,11 @@ test("rejects bad input with the encoder's message", async () => {
   assert.throws(() => writer.encode("EAN13", "12ab"), Error);
   assert.throws(() => writer.image("QRCode", "x", { foreground: "red" }), RangeError);
   assert.throws(() => writer.encode("EAN13", "1", { addOn: "1\nx=2" }), RangeError);
+  assert.throws(() => writer.encode("QRCode", "x", { readerInit: true }), /`readerInit`/);
+  const bad = "(01)09501101530004";
+  assert.ok(writer.encode("QRCode", bad, { gs1: true }));
+  assert.throws(() => writer.encode("QRCode", bad, { gs1: true, gs1Strict: true }), /check digit/);
+  assert.throws(() => writer.encode("QRCode", "x", { gs1Strict: true }), /`gs1Strict`/);
 });
 
 test("scenes are deterministic and carry ground truth", async () => {

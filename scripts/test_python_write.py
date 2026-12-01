@@ -54,16 +54,20 @@ class WriteTest(unittest.TestCase):
         ean = encode("EAN13", "400638133393")
         self.assertEqual(ean.text, "4006381333931")
         self.assertEqual(ean.kind, "linear")
-        self.assertEqual(len(ean.modules), ean.width * ean.height)
+        self.assertEqual(len(ean.modules), ean.grid_width * ean.grid_height)
         qr = encode("QRCode", b"\x00\xff", version=3, ecc=2)
-        self.assertEqual((qr.width, qr.height), (29, 29))
-        self.assertEqual(len(qr.rows()), 29)
+        self.assertEqual((qr.grid_width, qr.grid_height), (29, 29))
+        self.assertEqual(len(qr.grid()), 29)
         dm = encode("DataMatrix", "rect", shape="rectangular")
-        self.assertLess(dm.height, dm.width)
+        self.assertLess(dm.grid_height, dm.grid_width)
+        bad = "(01)09501101530004"
+        self.assertTrue(encode("QRCode", bad, gs1=True))
+        with self.assertRaisesRegex(Exception, "check digit"):
+            encode("QRCode", bad, gs1=True, gs1_strict=True)
         kanji = "日" * 40
         plain = encode("QRCode", kanji.encode("shift_jis"), ecc=0)
         packed = encode("QRCode", kanji.encode("shift_jis"), ecc=0, multibyte=True)
-        self.assertEqual((plain.width, packed.width), (37, 33))
+        self.assertEqual((plain.grid_width, packed.grid_width), (37, 33))
         if HAS_READER:
             img = image("QRCode", kanji.encode("shift_jis"), ecc=0, multibyte=True)
             self.assertEqual(read(img, ["QRCode"]), [kanji])

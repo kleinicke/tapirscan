@@ -264,8 +264,10 @@ fn random_scenes_mostly_read() {
     assert!(read * 10 >= usize::try_from(n).unwrap() * 7, "{read}/{n}");
 }
 
-/// Read rate of random scenes by readability margin, per format. Prints a
-/// table; run with `--ignored --nocapture`.
+/// Read rate of random scenes by readability margin, per format: prints a
+/// table and checks that a positive margin means the code reads (at least 90%
+/// per format; `MaxiCode` is exempt, its bullseye needs 2-3 px per module).
+/// Run with `--ignored --nocapture`.
 #[test]
 #[ignore = "calibration table, slow"]
 fn readability_calibration() {
@@ -285,6 +287,7 @@ fn readability_calibration() {
         // [bucket] -> (read, total); also by errors share.
         let mut by_margin = vec![(0u32, 0u32); edges.len() - 1];
         let mut by_errors = [(0u32, 0u32); 5];
+        let mut positive = (0u32, 0u32);
         for seed in 0..per {
             let mut rng = tapirscan_write_roundtrip::Rng::new(seed * 7919 + 13);
             #[allow(clippy::cast_precision_loss)]
@@ -324,6 +327,10 @@ fn readability_calibration() {
                 .unwrap_or(edges.len() - 2);
             by_margin[bucket].0 += ok;
             by_margin[bucket].1 += 1;
+            if truth.margin > 0.0 {
+                positive.0 += ok;
+                positive.1 += 1;
+            }
             let share = match truth.errors {
                 x if x <= 0.0 => 0,
                 x if x < 0.01 => 1,
@@ -346,6 +353,19 @@ fn readability_calibration() {
             .collect();
         println!("{:<11} margin {}", format.name(), row.join(" "));
         println!("{:<11} errors {}", "", erow.join(" "));
+        if format != Format::MaxiCode {
+            let (ok, n) = positive;
+            assert!(
+                n >= 40,
+                "{}: only {n} scenes with margin > 0",
+                format.name()
+            );
+            assert!(
+                ok * 10 >= n * 9,
+                "{}: margin > 0 read {ok}/{n}",
+                format.name()
+            );
+        }
     }
 }
 

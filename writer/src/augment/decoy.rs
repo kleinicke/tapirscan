@@ -4,6 +4,7 @@
 
 use super::filters::Planes;
 use super::rng::{Rng, mix};
+use crate::render::luma_f;
 
 #[derive(Clone, Copy)]
 enum Pattern {
@@ -171,7 +172,7 @@ fn paint(img: &mut Planes, patch: &Patch, (x0, y0, x1, y1): (f32, f32, f32, f32)
                 let inv = 1.0 / (N * N) as f32;
                 if ch == 1 {
                     // Gray canvas: luma of the patch colour.
-                    img.planes[0][i] = (0.299 * acc[0] + 0.587 * acc[1] + 0.114 * acc[2]) * inv;
+                    img.planes[0][i] = luma_f(acc) * inv;
                 } else {
                     for (plane, a) in img.planes.iter_mut().zip(&acc) {
                         plane[i] = a * inv;

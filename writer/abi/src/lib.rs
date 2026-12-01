@@ -177,6 +177,7 @@ const SYMBOL_KEYS: &[&str] = &[
     "mask",
     "eci",
     "gs1",
+    "gs1_strict",
     "shape",
     "dmre",
     "compact",
@@ -307,6 +308,7 @@ fn symbol(k: &Keys) -> Res<Symbol> {
         mask: k.num("mask")?,
         eci: k.num("eci")?,
         gs1: k.flag("gs1")?,
+        gs1_strict: k.flag("gs1_strict")?,
         shape,
         dmre: k.flag("dmre")?,
         compact: k.get("compact").map(|_| k.flag("compact")).transpose()?,
@@ -472,7 +474,7 @@ fn output(op: &str, symbol: &Symbol, options: &RenderOptions) -> Out {
             };
             let _ = write!(
                 meta,
-                ",\"kind\":\"{kind}\",\"width\":{},\"height\":{}",
+                ",\"kind\":\"{kind}\",\"grid_width\":{},\"grid_height\":{}",
                 grid.width, grid.height
             );
             grid.modules.iter().map(|&d| u8::from(d)).collect()

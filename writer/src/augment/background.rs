@@ -8,9 +8,10 @@
     clippy::cast_precision_loss
 )]
 
-use super::filters::Planes;
+use super::filters::{Planes, bilinear_by};
 use super::rng::{Rng, mix};
 use crate::Image;
+use crate::render::luma_f;
 
 /// What the codes are placed on.
 #[derive(Clone, Debug, PartialEq)]
@@ -43,7 +44,7 @@ impl Default for Background {
 pub(crate) fn colour(c: [u8; 3], channels: usize) -> [f32; 3] {
     let f = c.map(f32::from);
     if channels == 1 {
-        [0.299 * f[0] + 0.587 * f[1] + 0.114 * f[2], 0.0, 0.0]
+        [luma_f(f), 0.0, 0.0]
     } else {
         f
     }
@@ -189,22 +190,15 @@ fn scaled(img: &mut Planes, src: &Image) {
     };
     let ch = img.planes.len();
     for y in 0..h {
-        let sy = ((y as f32 + 0.5) * s + oy - 0.5).clamp(0.0, (src.height - 1) as f32);
-        let (y0, fy) = (sy as usize, sy.fract());
-        let y1 = (y0 + 1).min(src.height - 1);
+        let sy = (y as f32 + 0.5) * s + oy - 0.5;
         for x in 0..w {
-            let sx = ((x as f32 + 0.5) * s + ox - 0.5).clamp(0.0, (src.width - 1) as f32);
-            let (x0, fx) = (sx as usize, sx.fract());
-            let x1 = (x0 + 1).min(src.width - 1);
-            let mut rgb = [0.0f32; 3];
-            for (k, v) in rgb.iter_mut().enumerate() {
-                let a = sample(x0, y0, k) + (sample(x1, y0, k) - sample(x0, y0, k)) * fx;
-                let b = sample(x0, y1, k) + (sample(x1, y1, k) - sample(x0, y1, k)) * fx;
-                *v = a + (b - a) * fy;
-            }
+            let sx = (x as f32 + 0.5) * s + ox - 0.5;
+            let rgb: [f32; 3] = std::array::from_fn(|k| {
+                bilinear_by(src.width, src.height, sx, sy, |i, j| sample(i, j, k))
+            });
             if ch == 1 {
                 img.planes[0][y * w + x] = if src.channels >= 3 {
-                    0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]
+                    luma_f(rgb)
                 } else {
                     rgb[0]
                 };

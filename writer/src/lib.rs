@@ -104,6 +104,12 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// [`Error::InvalidOption`] for out-of-range options.
 pub fn encode(format: Format, data: &[u8], options: &Options) -> Result<Symbol> {
     options::check(format, options)?;
+    if options.gs1_strict {
+        gs1::validate(data)?;
+        if let Some(component) = &options.composite {
+            gs1::validate(component.as_bytes())?;
+        }
+    }
     let mut symbol = match options.variant {
         Some(v) => variant::encode(v, format, data, options)?,
         None => encode_plain(format, data, options)?,
