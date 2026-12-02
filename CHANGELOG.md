@@ -20,9 +20,22 @@
   barcode overloads. Variants such as ITF-14, SSCC-18 and LOGMARS stay
   settings of their symbology, not formats; see
   [the content notes](docs/CONTENT.md#variants-of-a-symbology).
+- EAN-8 and UPC-E reads of about one pixel per module are dropped when the bars
+  change along their own height, as the tall bars of a POSTNET or PLANET symbol
+  do. This removes most false reads on postal symbols in every selection that
+  includes retail formats; about a dozen of 15,000 real small reads are lost.
+- Retail polygons keep the scan line's axis only within four degrees of the
+  bars, and DataBar Expanded joins stacked rows only when they lie under the
+  rows above, so rotated reads no longer report tilted or trapezoid outlines.
 
 ## Unreleased
 
+- Added a barcode writer, separate from the scanner: `tapirscan/write` in
+  JavaScript (its own `wasm/write.wasm`, loaded on first use) and
+  `tapirscan.write` in Python wheels. It draws every format the scanner reads,
+  GS1 Composite components, application variants such as ITF-14 and SSCC-18,
+  and `DotCode` and `DXFilmEdge`, and builds synthetic test scenes with ground
+  truth. See [Generating barcodes](docs/GENERATING_BARCODES.md).
 - Added Royal Mail 4-State Customer Code (`RM4SCC`, bit 4294967296), selected
   only by name: no group includes it, not even `all`. Text is reported without
   the trailing check character, which is verified. Selections without it run
@@ -42,8 +55,8 @@
   ABI 8 (`uint64_t` format fields and masks; larger structures); the raw
   WebAssembly adapter is ABI 4 and takes masks as low and high 32-bit halves.
   Existing formats keep their bits, the EAN add-on policy stays a separate
-  option, and the JavaScript API is unchanged. Java's `RMQRCode` bit is now
-  the positive `long` 2147483648. See the [migration guide](docs/API_MIGRATION.md).
+  option, and the JavaScript API is unchanged. See the
+  [migration guide](docs/API_MIGRATION.md).
 - Scanner formats now default to `common` in every binding: EAN13, UPCA, EAN8,
   UPCE, Code128, Code39, ITF, QRCode and DataMatrix. Select `retail` explicitly
   to keep the previous EAN/UPC-only behavior; `common` takes about twice as long

@@ -696,7 +696,8 @@ pub(super) fn pair(scan: &mut EngineScan, mask: u64, include_regions: bool) {
         .enumerate()
         .filter_map(|(i, b)| Some((i, linear_text(b)?, Frame::new(&b.polygon)?)))
         .collect();
-    // The closest linear read below each component, each used once.
+    // The closest linear read beside each component, either side, each used
+    // once; components claim reads greedily in scan order.
     let mut joined: Vec<Option<usize>> = vec![None; barcodes.len()];
     let mut consumed = vec![false; barcodes.len()];
     let mut unpaired = Vec::new();

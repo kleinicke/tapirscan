@@ -2,7 +2,8 @@
 
 Scan sessions turn decoded results into an intentional single scan or a list.
 They own no scanner, camera, storage or UI. This is an additive preview API;
-minor releases may refine it. The native ABI and decoder are unchanged.
+minor releases may refine it. Sessions add no decoder behavior and no native
+ABI functions; they are written in each binding's own language.
 
 ## Shared behavior
 

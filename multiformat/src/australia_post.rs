@@ -141,8 +141,8 @@ fn characters(codes: &[u8]) -> Option<String> {
 }
 
 /// The FCC, DPID and customer information of `bars` read in the given order,
-/// or `None` when they are not a valid symbol. At most one damaged parity
-/// symbol is corrected.
+/// or `None` when they are not a valid symbol. At most one damaged symbol,
+/// data or parity, is corrected.
 #[must_use]
 pub fn decode(bars: &[Bar]) -> Option<String> {
     if !framed(bars) {

@@ -86,16 +86,16 @@ from the local light/dark threshold, 1 clean, 0 on it, negative wrong),
 
 ## Formats
 
-All 36 reader formats: EAN-13, UPC-A, EAN-8, UPC-E (with EAN-2/EAN-5 add-ons),
+All reader formats: EAN-13, UPC-A, EAN-8, UPC-E (with EAN-2/EAN-5 add-ons),
 Code 128, Code 39, Code 39 Extended, Code 32, PZN, Code 93, ITF, Industrial 2 of
 5, IATA 2 of 5, Matrix 2 of 5, Codabar, MSI Plessey, Telepen, Telepen Numeric,
 Pharmacode, GS1 DataBar (Omnidirectional, Stacked, Stacked Omnidirectional),
 DataBar Limited, DataBar Expanded (and Expanded Stacked), QR Code, Micro QR, rMQR,
 Data Matrix (with DMRE), Aztec, PDF417, MicroPDF417, MaxiCode, Han Xin, RM4SCC,
-KIX, Australia Post, Japan Post and Intelligent Mail.
+KIX, Australia Post, Japan Post, Intelligent Mail, Royal Mail Mailmark 4-state
+(barcodes C and L), Code 11, Korea Post, POSTNET and PLANET.
 
-Formats the reader does not read yet: DotCode, Royal Mail Mailmark 4-state
-(barcodes C and L), Code 11, DX film edge, Korea Post, POSTNET and PLANET.
+Formats the reader does not read: DotCode and DX film edge.
 `composite` adds a GS1 Composite component (CC-A, CC-B or CC-C) above EAN/UPC,
 any DataBar or GS1-128.
 

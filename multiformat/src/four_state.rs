@@ -6,7 +6,7 @@
 //! works on the connected components of a threshold image. It chains evenly
 //! spaced bar-like components into rows at any orientation, fits the tracker
 //! line through their centroids and classifies each bar by its extent on both
-//! sides. Format decoders (currently RM4SCC) interpret the bar states.
+//! sides. The postal format decoders interpret the bar states.
 use crate::numeric::{f64_f32, usize_f64};
 
 /// One bar's state: which sides of the tracker band it extends to.

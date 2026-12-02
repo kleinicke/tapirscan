@@ -1,5 +1,5 @@
-//! Code 11, Korea Post, POSTNET, PLANET and DX film edge against Zint. The
-//! reader does not read these formats yet, so Zint equality is the check.
+//! Code 11, Korea Post, POSTNET, PLANET and DX film edge against Zint: bit
+//! equality with Zint's output is the check.
 
 use std::fmt::Write as _;
 use std::process::Command;

@@ -79,14 +79,15 @@ is included in that keyword group; — means it is not included, not unsupported
 | `KoreaPost`       | —        | —          | —        | —     | —     | —     | Six digits and check digit                                                     |
 | `POSTNET`         | —        | —          | —        | —     | —     | —     | 5, 9 or 11 digits and check digit                                              |
 | `PLANET`          | —        | —          | —        | —     | —     | —     | 11 or 13 digits and check digit                                                |
-| `GS1Composite`    | —        | —          | —        | —     | —     | —     | combined GS1 element string of linear and 2D parts                             |
+| `GS1Composite`    | —        | —          | —        | —     | —     | —     | Experimental, opt-in: combined GS1 element string of linear and 2D parts       |
 
 <!-- END GENERATED FORMAT MATRIX -->
 
 `Code32`, `PZN`, `MSIPlessey`, `Industrial25`, `Pharmacode`, `Code39Extended`, `IATA25`,
-`Matrix25` and the postal formats (`RM4SCC`, `KIX`, `AustraliaPost`, `JapanPost`,
-`IntelligentMail`) and `HanXin` require explicit selection; no group includes
-them, even `all`.
+`Matrix25`, `TelepenNumeric`, `Code11`, `MicroPDF417`, `HanXin`, `GS1Composite` and
+the postal formats (`RM4SCC`, `KIX`, `AustraliaPost`, `JapanPost`,
+`IntelligentMail`, `Mailmark`, `KoreaPost`, `POSTNET`, `PLANET`) require explicit
+selection; no group includes them, even `all`.
 
 Python and JavaScript accept these keywords as strings, for example
 `formats="common"` in Python or `{ formats: "common" }` in JavaScript. Native

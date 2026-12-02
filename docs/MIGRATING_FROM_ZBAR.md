@@ -9,9 +9,10 @@ types.
 - **No system library.** pyzbar fails at import without `libzbar0` (apt) or
   `zbar` (Homebrew); Tapirscan wheels bundle the native library and the npm
   package its WASM.
-- **Default formats are `common`** (retail, Code128, Code39, ITF, QRCode and DataMatrix); ZBar enables most
-  symbologies. Set `formats`: `"common"` adds Code128, Code39, ITF, QR Code and
-  Data Matrix ([configuration](#configuration)).
+- **Default formats are `common`** (EAN13, UPCA, EAN8, UPCE, Code128, Code39,
+  ITF, QR Code and Data Matrix); ZBar enables most symbologies. Set `formats`
+  to `"retail"` for EAN/UPC only or `"all"` for more
+  ([configuration](#configuration)).
 - **Results are `text` and a format identifier**, plus exact bytes for matrix
   codes ([data type](#data-type)).
 

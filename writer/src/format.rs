@@ -77,23 +77,22 @@ pub enum Format {
     /// `DotCode` (AIM ISS): dots on a checkerboard grid. Not read by Tapirscan yet.
     DotCode,
     /// Royal Mail Mailmark 4-state (barcode C, 22 characters, or L, 26).
-    /// Not read by Tapirscan yet.
     Mailmark,
-    /// Code 11 with one or two check digits. Not read by Tapirscan yet.
+    /// Code 11 with one or two check digits.
     Code11,
     /// DX film edge code (clock track over data track). Not read by Tapirscan yet.
     DxFilmEdge,
-    /// Korea Post barcode (6 digits plus check). Not read by Tapirscan yet.
+    /// Korea Post barcode (6 digits plus check).
     KoreaPost,
-    /// USPS POSTNET (tall and short bars). Not read by Tapirscan yet.
+    /// USPS POSTNET (tall and short bars).
     Postnet,
-    /// USPS PLANET (tall and short bars). Not read by Tapirscan yet.
+    /// USPS PLANET (tall and short bars).
     Planet,
 }
 
 impl Format {
-    /// Every format: the reader's 36 in its bit order, then the formats the
-    /// reader does not read yet.
+    /// Every format: the reader's formats up to Han Xin in bit order, then the
+    /// formats added to the writer after them.
     pub const ALL: [Self; 43] = [
         Self::Ean13,
         Self::Upca,

@@ -74,14 +74,15 @@ keyword group; — means it is not included. `common` is the default.
 | `KoreaPost`       | —        | —          | —        | —     | —     | —     | Six digits and check digit                                                     |
 | `POSTNET`         | —        | —          | —        | —     | —     | —     | 5, 9 or 11 digits and check digit                                              |
 | `PLANET`          | —        | —          | —        | —     | —     | —     | 11 or 13 digits and check digit                                                |
-| `GS1Composite`    | —        | —          | —        | —     | —     | —     | combined GS1 element string of linear and 2D parts                             |
+| `GS1Composite`    | —        | —          | —        | —     | —     | —     | Experimental, opt-in: combined GS1 element string of linear and 2D parts       |
 
 <!-- END GENERATED FORMAT MATRIX -->
 
 `Code32`, `PZN`, `MSIPlessey`, `Industrial25`, `Pharmacode`, `Code39Extended`, `IATA25`,
-`Matrix25` and the postal formats (`RM4SCC`, `KIX`, `AustraliaPost`, `JapanPost`,
-`IntelligentMail`) and `HanXin` require explicit selection; no group includes
-them, even `all`. See the [format guide](https://github.com/kleinicke/tapirscan/blob/main/docs/FORMATS.md)
+`Matrix25`, `TelepenNumeric`, `Code11`, `MicroPDF417`, `HanXin`, `GS1Composite` and
+the postal formats (`RM4SCC`, `KIX`, `AustraliaPost`, `JapanPost`,
+`IntelligentMail`, `Mailmark`, `KoreaPost`, `POSTNET`, `PLANET`) require explicit
+selection; no group includes them, even `all`. See the [format guide](https://github.com/kleinicke/tapirscan/blob/main/docs/FORMATS.md)
 for variant details and EAN/UPC supplements.
 
 ## Browser apps, React and Svelte
@@ -373,10 +374,6 @@ For a single image, draw its region into a canvas, scan the canvas and add the
 region's `left` and `top` to each barcode's `polygon` and `rect`.
 
 #### Tap-to-focus and application-owned cameras
-
-These additions are currently available in local `main` / `next` builds, not the
-published npm 1.5.0 package. The demo can pair this new capture helper with the
-unchanged npm 1.5.0 decoder; publishing a new library version is a separate step.
 
 `CameraScanner` exposes `pointFocusAvailable` and `focusAt({ x, y })`. Coordinates
 are fractions of the full, unmirrored video image: `(0, 0)` is top-left and `(1, 1)`
@@ -985,7 +982,7 @@ for (const c of codes) console.log(c.format, c.text, c.corners, c.modulePx);
 ```
 
 The same options and seed give the same pixels everywhere. See
-[Generating barcodes](../../docs/GENERATING_BARCODES.md) for every distortion and
+[Generating barcodes](https://github.com/kleinicke/tapirscan/blob/main/docs/GENERATING_BARCODES.md) for every distortion and
 effect.
 
 ## License

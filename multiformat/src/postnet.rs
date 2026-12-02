@@ -5,8 +5,9 @@
 //! multiple of ten.
 //!
 //! POSTNET reads 5, 9 or 11 digits and PLANET 11 or 13, the lengths USPS
-//! prints; with the check digit no length is shared by both bar patterns. The
-//! short bars give the reading direction, so a symbol reads one way only.
+//! prints. Both read 11 digits, but a POSTNET digit has two tall bars and a
+//! PLANET digit three, so the bar pattern tells them apart. The short bars give
+//! the reading direction, so a symbol reads one way only.
 //!
 //! The text is the digits and the check digit.
 use crate::four_state::Bar;

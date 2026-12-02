@@ -90,7 +90,8 @@ pub const GS1COMPOSITE: u64 = 17_592_186_044_416;
 pub const RETAIL_MASK: u64 = 15;
 /// Retail formats plus Code 128, Code 39 and ITF.
 pub const COMMON_LINEAR_MASK: u64 = 127;
-/// QR Code, Data Matrix, PDF417, Aztec, `MaxiCode`, Micro QR, `MicroPDF417` and rMQR.
+/// The 2D preset plus the opt-in formats read on the frame rather than along
+/// scanlines: `MicroPDF417`, the postal codes, Han Xin and GS1 Composite.
 pub const MATRIX_MASK: u64 = 31_609_902_472_704;
 /// Every linear format the engine reads: the 1D preset plus the opt-in formats
 /// with their own reader.

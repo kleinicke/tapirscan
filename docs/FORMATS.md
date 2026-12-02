@@ -59,7 +59,7 @@ is included in that keyword group; — means it is not included, not unsupported
 | `KoreaPost`       | —        | —          | —        | —     | —     | —     | Six digits and check digit                                                     |
 | `POSTNET`         | —        | —          | —        | —     | —     | —     | 5, 9 or 11 digits and check digit                                              |
 | `PLANET`          | —        | —          | —        | —     | —     | —     | 11 or 13 digits and check digit                                                |
-| `GS1Composite`    | —        | —          | —        | —     | —     | —     | combined GS1 element string of linear and 2D parts                             |
+| `GS1Composite`    | —        | —          | —        | —     | —     | —     | Experimental, opt-in: combined GS1 element string of linear and 2D parts       |
 
 <!-- END GENERATED FORMAT MATRIX -->
 
@@ -142,8 +142,8 @@ MicroPDF417 and rMQR use their own identifiers; selecting `PDF417` or `QRCode`
 does not enable them. rMQR is included in `2D` and `all`.
 
 Format masks are 64-bit in every binding (`uint64_t` in C, `long` in Java,
-`UInt64` in Swift; JavaScript keeps exact numbers below 2^53). Bits 32768 and
-65536 are unused, and formats added later take bits from 2^32 up. The EAN
+`UInt64` in Swift; JavaScript keeps exact numbers below 2^53). Bits 32768,
+65536 and 2^38 are unused; formats added later take unused bits. The EAN
 add-on policy is a separate option, never part of the format mask.
 
 The compact matrix readers support rotation, multiple symbols and bounded crop
@@ -280,8 +280,8 @@ ascender-tracker start and stop pairs, with four Reed-Solomon parity symbols.
   Zint's `AUSPOST` `39987520` is returned as `1139987520`.
 - The FCC must match the length: 00, 11, 45, 87 or 92 for 37 bars, 59 for 52
   and 62 for 67.
-- At most one damaged parity symbol is corrected, which keeps a margin against
-  misread rows.
+- At most one damaged symbol, data or parity, is corrected, which keeps a
+  margin against misread rows.
 - The bars do not say whether customer information uses the N (digits) or C
   (characters) table. It is read as digits when every bar pair is a digit up
   to trailing filler, and as characters otherwise. A trailing `z` looks the
@@ -325,7 +325,8 @@ is five bars, two tall in POSTNET and two short in PLANET, and a check digit
 makes the digit sum a multiple of ten.
 
 - POSTNET reads 5, 9 or 11 digits and PLANET 11 or 13, the lengths USPS
-  prints, so no length is shared by both bar patterns.
+  prints. Both read 11 digits; the bar pattern (two tall bars per digit or
+  three) tells them apart.
 - The short bars sit on the baseline, which gives the reading direction: a
   symbol reads one way only.
 - The text is the digits and the check digit.

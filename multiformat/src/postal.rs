@@ -28,10 +28,10 @@ struct Format {
     framed: Option<fn(&[Bar]) -> bool>,
 }
 
-/// Decoders in priority order. The formats have disjoint bar counts, except
-/// that RM4SCC's frame and check character are tried before KIX's bare
-/// characters. POSTNET and PLANET read two-state rows only, the others
-/// four-state rows only.
+/// Decoders in priority order. RM4SCC's frame and check character are tried
+/// before KIX's bare characters. POSTNET and PLANET read two-state rows only,
+/// the others four-state rows only; the two share the 62-bar length and are
+/// told apart by their digit patterns.
 const FORMATS: [Format; 8] = [
     Format {
         bit: RM4SCC,

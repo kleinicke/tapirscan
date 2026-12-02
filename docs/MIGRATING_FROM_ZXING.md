@@ -64,9 +64,10 @@ for b in result.barcodes:
 
 `image` is a Pillow image or NumPy array in both. zxing-cpp reads arrays as BGR; Tapirscan reads
 RGB, so convert OpenCV frames with `cv2.cvtColor(frame, cv2.COLOR_BGR2RGBA)` (faster) or pass
-`color_order="BGR"`. Without `formats`, Tapirscan reads only EAN13,
-UPCA, EAN8 and UPCE, where these readers default to all supported formats. `"common"` adds Code128, Code39, ITF, QR Code and
-Data Matrix; `"all"` reads all but the opt-in formats.
+`color_order="BGR"`. Without `formats`, Tapirscan reads the `"common"` group
+(EAN13, UPCA, EAN8, UPCE, Code128, Code39, ITF, QR Code and Data Matrix), where
+these readers default to all supported formats. `"retail"` keeps only the four
+EAN/UPC formats; `"all"` reads all but the opt-in formats.
 
 ## Formats
 

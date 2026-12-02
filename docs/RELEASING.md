@@ -118,7 +118,7 @@ The separate `publish.yml` workflow publishes only when explicitly selected.
    (`git push origin COMMIT:refs/tags/vX.Y.Z`) and run on the tag; the
    preflight rejects a branch run before building.
 3. The workflow checks the version and existing tag before building, then runs
-   **Validate scanner and bindings** and all six Python wheel builds in parallel.
+   **Validate scanner and bindings** and all eight Python wheel builds in parallel.
    Both reusable workflows use the caller's exact commit. Preparation downloads
    only artifacts from this run, validates the complete package set, and uploads
    `release-bundle` with `npm/`, `wheels/`, `crates/`, `native/` (the

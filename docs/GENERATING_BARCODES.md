@@ -1,13 +1,14 @@
 # Generating barcodes
 
-Tapirscan includes a barcode writer for all 36 formats the scanner reads, plus
-GS1 Composite, application variants and seven formats it does not read yet. It can
+Tapirscan includes a barcode writer for all formats the scanner reads,
+including GS1 Composite, plus application variants and two formats it does not
+read (`DotCode` and `DXFilmEdge`). It can
 also build test scenes: one or more codes, in any mix of formats, placed on a
 synthetic photo with seeded distortions, plus ground truth for every code.
 
 The writer is a separate library (`writer/` in the repository). The scanner's
-WASM, native library and packages do not contain it and do not change when you
-use it.
+WASM and native library do not contain it; the npm package and the wheels ship
+it as a separate file, loaded only when you import it.
 
 | Language   | Import                                | Library                          |
 | ---------- | ------------------------------------- | -------------------------------- |
@@ -101,9 +102,8 @@ Format names are the scanner's (`EAN13`, `QRCode`, `DataBarExpanded`,
 `MicroPDF417`, `HanXin`, …; see [Formats](FORMATS.md)). Payloads are text
 (UTF-8) or bytes.
 
-The writer also draws formats the scanner does not read yet: `DotCode`,
-`Mailmark` (Royal Mail 4-state, barcodes C and L), `Code11`, `DXFilmEdge`,
-`KoreaPost`, `POSTNET` and `PLANET`.
+The writer also draws two formats the scanner does not read: `DotCode` and
+`DXFilmEdge`.
 
 ### Symbol options
 
