@@ -185,6 +185,28 @@ Scanning with a mode that is not compiled in returns `Error::InvalidOptions`.
 On `wasm32-unknown-unknown`, `elapsed` is zero because no platform clock is
 available.
 
+## Scan sessions (preview)
+
+Duplicate protection, explicit quantities, undo and finished snapshots are
+available without changing the scanner. See the
+[shared contract](../../docs/SCAN_SESSIONS.md).
+
+```rust,ignore
+use tapirscan::{Format, ScanSession, ScanSessionMode};
+
+let mut session = ScanSession::new(ScanSessionMode::List);
+for barcode in &result.barcodes {
+    session.accept(barcode, false);
+}
+// On an explicit "one more" action:
+session.accept_text(Format::Ean13, "4006381333931", true);
+session.undo();
+let entries = session.finish();
+```
+
+Keep each session on one thread. Quantities represent accepted units; repeatedly
+seeing a barcode does not count another physical item.
+
 ## License
 
 Tapirscan is dual-licensed under **MIT OR Apache-2.0**, at your option.

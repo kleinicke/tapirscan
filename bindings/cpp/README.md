@@ -185,6 +185,24 @@ target_link_libraries(my_app PRIVATE tapirscan::cpp)
 
 The package also installs the C header for C consumers.
 
+## Scan sessions (preview)
+
+Duplicate protection, explicit quantities, undo and finished snapshots are
+available without changing the scanner. See the
+[shared contract](../../docs/SCAN_SESSIONS.md).
+
+```cpp
+tapirscan::ScanSession session(tapirscan::ScanSessionMode::List);
+for (const auto& barcode : result.barcodes) session.accept(barcode);
+// On an explicit "one more" action:
+session.accept(tapirscan::Format::Ean13, "4006381333931", true);
+session.undo();
+const auto entries = session.finish();
+```
+
+Keep each session on one thread. Quantities represent accepted units; repeatedly
+seeing a barcode does not count another physical item.
+
 ## License
 
 Tapirscan is dual-licensed under **MIT OR Apache-2.0**, at your option.

@@ -462,6 +462,83 @@ inline std::string_view to_string(ContentKind kind) {
 }
 
 /// One named value; names repeat where the payload repeats them.
+/// Preview workflow selection. Single finishes on first acceptance; list finishes explicitly.
+enum class ScanSessionMode { Single, List };
+
+/// Accepted units of an exact format and text, not a count of physical objects.
+struct ScanEntry {
+    Format format = Format::Ean13;
+    std::string text;
+    std::uint64_t quantity = 1;
+};
+
+/// Preview acceptance state over decoded results. It owns no scanner, camera,
+/// storage or UI. Use one thread per session.
+class ScanSession {
+public:
+    explicit ScanSession(ScanSessionMode mode = ScanSessionMode::Single) noexcept : mode_(mode) {}
+
+    ScanSessionMode mode() const noexcept { return mode_; }
+    bool finished() const noexcept { return finished_; }
+    bool can_undo() const noexcept { return !finished_ && !history_.empty(); }
+    /// Snapshot in first-acceptance order, independent of later edits.
+    std::vector<ScanEntry> entries() const { return entries_; }
+
+    /// Accepts one unit; false for a duplicate or a finished session. Set `repeat`
+    /// only for a deliberate user action, never for every camera frame.
+    bool accept(const Barcode& barcode, bool repeat = false) {
+        return accept(barcode.format, barcode.text, repeat);
+    }
+    bool accept(Format format, std::string_view text, bool repeat = false) {
+        if (finished_) return false;
+        const auto at = find(format, text);
+        if (at != entries_.size() && !repeat) return false;
+        history_.emplace_back(format, std::string(text));
+        if (at == entries_.size())
+            entries_.push_back(ScanEntry{format, std::string(text), 1});
+        else
+            ++entries_[at].quantity;
+        finished_ = mode_ == ScanSessionMode::Single;
+        return true;
+    }
+    /// Reverses the latest accepted unit; false when empty or finished.
+    bool undo() {
+        if (!can_undo()) return false;
+        const auto at = find(history_.back().first, history_.back().second);
+        history_.pop_back();
+        if (entries_[at].quantity == 1)
+            entries_.erase(entries_.begin() + static_cast<std::ptrdiff_t>(at));
+        else
+            --entries_[at].quantity;
+        return true;
+    }
+    /// Locks acceptance and returns a snapshot. Does not stop a camera.
+    std::vector<ScanEntry> finish() {
+        finished_ = true;
+        return entries_;
+    }
+    /// Begins an empty session in the same mode.
+    void reset() noexcept {
+        entries_.clear();
+        history_.clear();
+        finished_ = false;
+    }
+
+private:
+    std::size_t find(Format format, std::string_view text) const noexcept {
+        std::size_t at = 0;
+        while (at != entries_.size() &&
+               !(entries_[at].format == format && entries_[at].text == text))
+            ++at;
+        return at;
+    }
+
+    ScanSessionMode mode_;
+    bool finished_ = false;
+    std::vector<ScanEntry> entries_;
+    std::vector<std::pair<Format, std::string>> history_;
+};
+
 struct ContentField {
     std::string name;
     std::string value;

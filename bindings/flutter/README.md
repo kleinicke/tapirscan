@@ -178,9 +178,9 @@ without changing the camera or scanner. See the [shared contract](../../docs/SCA
 
 ```dart
 final session = ScanSession(mode: ScanSessionMode.list);
-for (final barcode in result.barcodes) { session.acceptBarcode(barcode); }
+for (final barcode in result.barcodes) { session.accept(barcode); }
 // On an explicit "one more" action:
-session.accept(Format.ean13, '4006381333931', repeat: true);
+session.acceptText(Format.ean13, '4006381333931', repeat: true);
 session.undo();
 final entries = session.finish();
 ```

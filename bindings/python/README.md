@@ -526,7 +526,7 @@ from tapirscan import ScanSession
 
 session = ScanSession(mode="list")
 for barcode in result.barcodes:
-    session.accept(barcode.format, barcode.text)
+    session.accept(barcode)
 # On an explicit "one more" action:
 session.accept("EAN13", "4006381333931", repeat=True)
 session.undo()

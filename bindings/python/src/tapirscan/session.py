@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, overload
 
 from .formats import FORMAT_BITS, Format
+from .results import Barcode
 
 _MAX_QUANTITY = 9_007_199_254_740_991
 
@@ -56,16 +57,35 @@ class ScanSession:
         """Whether the latest accepted unit can be undone."""
         return not self._finished and bool(self._history)
 
-    def accept(
-        self, barcode_format: Format, text: str, *, repeat: bool = False
-    ) -> bool:
-        """Accept one unit; repeat=True must represent an intentional user action.
+    @overload
+    def accept(self, barcode: Barcode, /, *, repeat: bool = False) -> bool: ...
 
-        Pass barcode.format and barcode.text from a scan result. False means
-        a duplicate or finished session. Empty decoded text is preserved.
+    @overload
+    def accept(
+        self, barcode_format: Format, text: str, /, *, repeat: bool = False
+    ) -> bool: ...
+
+    def accept(
+        self,
+        barcode: Barcode | Format,
+        text: str | None = None,
+        /,
+        *,
+        repeat: bool = False,
+    ) -> bool:
+        """Accept one unit of a scan result, or of a format and text.
+
+        repeat=True must represent an intentional user action. False means a
+        duplicate or finished session. Empty decoded text is preserved.
         """
         if self._finished:
             return False
+        barcode_format: object = barcode
+        if isinstance(barcode, Barcode):
+            if text is not None:
+                message = "pass either a barcode or a format and text"
+                raise TypeError(message)
+            barcode_format, text = barcode.format, barcode.text
         if not isinstance(barcode_format, str) or barcode_format not in FORMAT_BITS:
             message = "unsupported barcode format"
             raise ValueError(message)

@@ -20,7 +20,32 @@ template<class T, class = void> struct result_best : std::false_type {};
 template<class T> struct result_best<T, std::void_t<decltype(std::declval<T>().best())>> : std::true_type {};
 static_assert(result_best<tapirscan::ScanResult&>::value && !result_best<tapirscan::ScanResult&&>::value);
 
+static void sessions() {
+    using tapirscan::Format;
+    tapirscan::ScanSession single;
+    assert(!single.undo());
+    assert(single.accept(Format::QrCode, ""));
+    assert(single.finished() && !single.can_undo() && !single.accept(Format::QrCode, "next", true));
+    single.reset();
+    assert(!single.finished() && single.entries().empty());
+
+    tapirscan::ScanSession list(tapirscan::ScanSessionMode::List);
+    tapirscan::Barcode barcode;
+    barcode.format = Format::Ean13;
+    barcode.text = "4006381333931";
+    assert(list.accept(barcode));
+    assert(!list.accept(Format::Ean13, "4006381333931"));
+    assert(list.accept(Format::QrCode, "4006381333931"));
+    assert(list.accept(barcode, true));
+    assert(list.entries()[0].quantity == 2);
+    assert(list.undo() && list.entries()[0].quantity == 1 && list.entries().size() == 2);
+    assert(list.undo() && list.entries().size() == 1);
+    assert(list.undo() && !list.undo());
+    assert(list.finish().empty() && list.finished() && !list.accept(barcode));
+}
+
 int main() {
+    sessions();
     tapirscan::ScanResult result;
     assert(!result.best());
     result.barcodes.resize(2);

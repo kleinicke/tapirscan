@@ -31,6 +31,8 @@ public final class SessionTest {
         try { done.clear(); throw new AssertionError("mutable snapshot"); }
         catch (UnsupportedOperationException expected) { /* immutable */ }
         list.reset();
+        try { list.accept((Barcode) null, true); throw new AssertionError("null barcode"); }
+        catch (NullPointerException expected) { /* required */ }
         check(done.size() == 3 && list.entries().isEmpty() && list.mode() == ScanSession.Mode.LIST);
         list.finish();
         check(list.finished() && list.entries().isEmpty());

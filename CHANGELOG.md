@@ -2,6 +2,11 @@
 
 ## Unreleased (after 1.6.0)
 
+- Scan sessions (preview) now accept a decoded barcode the same way everywhere
+  and are new in C++ and Rust. Dart renames `acceptBarcode(barcode)` to
+  `accept(barcode)` and the former `accept(format, text)` to
+  `acceptText(format, text)`; Python also takes `accept(barcode)`; Java and
+  Android add `accept(barcode, repeat)`.
 - Added Royal Mail Mailmark 4-state barcodes C and L (`Mailmark`, bit
   549755813888), USPS `POSTNET` (4398046511104) and `PLANET` (8796093022208),
   `KoreaPost` (2199023255552) and `Code11` (1099511627776). All are opt-in:
