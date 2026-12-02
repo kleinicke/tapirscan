@@ -69,10 +69,8 @@ fn code11() {
         let len = rng.range(1, 40);
         let data = rng.string(b"0123456789-", len);
         let checks = [2u8, 1, 0][i % 3];
-        let options = Options {
-            check_digits: Some(checks),
-            ..Options::default()
-        };
+        let mut options = Options::default();
+        options.check_digits = Some(checks);
         // Zint: no version = 2 check digits, 1 = one, 2 = none.
         let mut args = vec!["-b", "CODE11"];
         args.extend([None, Some("--vers=1"), Some("--vers=2")][i % 3]);

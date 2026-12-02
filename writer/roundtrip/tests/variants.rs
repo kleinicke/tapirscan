@@ -63,10 +63,8 @@ fn trim(rows: Vec<Vec<bool>>) -> Vec<Vec<bool>> {
 /// Encode with `variant` and compare with Zint's `-b barcode`. Linear
 /// symbols compare their one row (Zint dumps one row per bar row).
 fn same(format: Format, variant: Variant, data: &str, options: &Options, args: &[&str]) -> Symbol {
-    let o = Options {
-        variant: Some(variant),
-        ..options.clone()
-    };
+    let mut o = options.clone();
+    o.variant = Some(variant);
     let symbol = encode(format, data.as_bytes(), &o)
         .unwrap_or_else(|e| panic!("{variant} over {format} {data:?}: {e}"));
     let ours = trim(rows(&symbol));
@@ -105,10 +103,8 @@ fn widths(row: &[bool]) -> Vec<u8> {
 /// may differ from Zint's while staying valid: both symbols must read back
 /// to the same text.
 fn same_text(format: Format, variant: Variant, data: &str, args: &[&str]) -> Symbol {
-    let o = Options {
-        variant: Some(variant),
-        ..Options::default()
-    };
+    let mut o = Options::default();
+    o.variant = Some(variant);
     let symbol = encode(format, data.as_bytes(), &o)
         .unwrap_or_else(|e| panic!("{variant} over {format} {data:?}: {e}"));
     let SymbolKind::Linear(l) = &symbol.kind else {
@@ -130,10 +126,8 @@ fn same_text(format: Format, variant: Variant, data: &str, args: &[&str]) -> Sym
 }
 
 fn rejects(format: Format, variant: Variant, data: &str) {
-    let o = Options {
-        variant: Some(variant),
-        ..Options::default()
-    };
+    let mut o = Options::default();
+    o.variant = Some(variant);
     assert!(
         encode(format, data.as_bytes(), &o).is_err(),
         "{variant} accepted {data:?}"
@@ -150,10 +144,8 @@ fn itf_variants() {
         return;
     }
     let mut rng = Rng::new(70);
-    let none = Options {
-        bearer: Some(0),
-        ..Options::default()
-    };
+    let mut none = Options::default();
+    none.bearer = Some(0);
     for _ in 0..100 {
         let len = rng.range(1, 13);
         let d = str(&rng.string(DIGITS, len));
@@ -164,9 +156,10 @@ fn itf_variants() {
         let with_ai = encode(
             Format::Itf,
             format!("(01){full}{}", &s.text[13..]).as_bytes(),
-            &Options {
-                variant: Some(Variant::Itf14),
-                ..none.clone()
+            &{
+                let mut o = none.clone();
+                o.variant = Some(Variant::Itf14);
+                o
             },
         )
         .unwrap();
@@ -194,14 +187,11 @@ fn itf_variants() {
 
     // Default bearer box: 5 modules, quiet zones of 10 inside (Zint's SVG
     // for "1234567890123" is 165 x 60 with the bars at y 5..55).
-    let s = encode(
-        Format::Itf,
-        b"1234567890123",
-        &Options {
-            variant: Some(Variant::Itf14),
-            ..Options::default()
-        },
-    )
+    let s = encode(Format::Itf, b"1234567890123", &{
+        let mut o = Options::default();
+        o.variant = Some(Variant::Itf14);
+        o
+    })
     .unwrap();
     let SymbolKind::Matrix(m) = &s.kind else {
         panic!("box is a matrix")
@@ -223,10 +213,8 @@ fn code39_variants() {
         return;
     }
     let mut rng = Rng::new(71);
-    let check = Options {
-        check_digits: Some(1),
-        ..Options::default()
-    };
+    let mut check = Options::default();
+    check.check_digits = Some(1);
     for i in 0..100 {
         let len = rng.range(1, 30);
         let d = str(&rng.string(HIBC, len));
@@ -366,10 +354,8 @@ fn matrix_case(
     args: &[&str],
     expect: &str,
 ) -> bool {
-    let o = Options {
-        variant: Some(variant),
-        ..options.clone()
-    };
+    let mut o = options.clone();
+    o.variant = Some(variant);
     let symbol = encode(format, data.as_bytes(), &o)
         .unwrap_or_else(|e| panic!("{variant} over {format} {data:?}: {e}"));
     let read = read(&symbol, 4.0);
@@ -399,14 +385,11 @@ fn hibc_2d() {
         for _ in 0..30 {
             let len = rng.range(1, 60);
             let d = str(&rng.string(HIBC, len));
-            let symbol = encode(
-                format,
-                d.as_bytes(),
-                &Options {
-                    variant: Some(Variant::Hibc),
-                    ..o.clone()
-                },
-            )
+            let symbol = encode(format, d.as_bytes(), &{
+                let mut o = o.clone();
+                o.variant = Some(Variant::Hibc);
+                o
+            })
             .unwrap();
             if !matrix_case(format, Variant::Hibc, &d, &o, &["-b", name], &symbol.text) {
                 differ.push(format!("{name} {d}"));
@@ -438,10 +421,8 @@ fn upnqr() {
             .collect();
         // Zint's automatic mask choice uses its own penalty rules: force one.
         let mask = i % 8;
-        let o = Options {
-            mask: Some(mask),
-            ..Options::default()
-        };
+        let mut o = Options::default();
+        o.mask = Some(mask);
         let s = same(
             Format::QrCode,
             Variant::UpnQr,
@@ -460,14 +441,11 @@ fn upnqr() {
         );
     }
     assert!(
-        encode(
-            Format::QrCode,
-            "€".as_bytes(),
-            &Options {
-                variant: Some(Variant::UpnQr),
-                ..Options::default()
-            }
-        )
+        encode(Format::QrCode, "€".as_bytes(), &{
+            let mut o = Options::default();
+            o.variant = Some(Variant::UpnQr);
+            o
+        })
         .is_err()
     );
 }
@@ -510,14 +488,11 @@ fn mailmark_2d() {
                 &rng.string(b"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ", extra)
             ));
         }
-        let symbol = encode(
-            Format::DataMatrix,
-            d.as_bytes(),
-            &Options {
-                variant: Some(Variant::Mailmark2D),
-                ..Options::default()
-            },
-        )
+        let symbol = encode(Format::DataMatrix, d.as_bytes(), &{
+            let mut o = Options::default();
+            o.variant = Some(Variant::Mailmark2D);
+            o
+        })
         .unwrap_or_else(|e| panic!("{d:?}: {e}"));
         let SymbolKind::Matrix(m) = &symbol.kind else {
             unreachable!()

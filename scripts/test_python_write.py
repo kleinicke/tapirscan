@@ -22,7 +22,9 @@ import tapirscan
 from tapirscan import Format
 from tapirscan.write import (
     Code,
+    ImageBackground,
     SymbolOptions,
+    WriteError,
     WrittenImage,
     encode,
     image,
@@ -96,27 +98,71 @@ class WriteTest(unittest.TestCase):
         self.assertTrue(doc.lstrip().startswith(("<svg", "<?xml")))
 
     def test_errors(self) -> None:
-        """Bad formats, data, colours and options raise."""
-        with self.assertRaisesRegex(ValueError, "unknown format"):
-            encode("Nope", "x")
-        with self.assertRaises(ValueError):
-            encode("EAN13", "12ab")
-        with self.assertRaisesRegex(ValueError, "colour"):
-            image("QRCode", "x", foreground="red")
-        with self.assertRaisesRegex(ValueError, "line breaks"):
-            encode("EAN13", "1", add_on="1\nx=2")
-        with self.assertRaisesRegex(TypeError, "unknown effect"):
-            scene(100, 100, [], blurr=1)
-        with self.assertRaisesRegex(TypeError, "unknown option 'verison'"):
-            encode("QRCode", "x", verison=3)  # type: ignore[call-arg]
-        with self.assertRaisesRegex(TypeError, "unknown option 'module_size'"):
-            encode("QRCode", "x", module_size=3)  # type: ignore[call-arg]
-        with self.assertRaisesRegex(ValueError, "channels must be 1 or 4"):
-            image("QRCode", "x", channels=3)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
-        with self.assertRaisesRegex(TypeError, "unknown option"):
-            scene(100, 100, [Code("QRCode", "x", options={"verison": 3})])  # type: ignore[typeddict-unknown-key]  # ty: ignore[invalid-argument-type, invalid-key]
-        with self.assertRaisesRegex(ValueError, "opaque"):
-            scene(100, 100, [], background="solid:ffffff80")
+        """Bad formats, data, colors and options raise WriteError with a code."""
+
+        def fails(code: str, pattern: str, call: object) -> None:
+            with self.assertRaisesRegex(WriteError, pattern) as caught:
+                call()  # type: ignore[operator]
+            self.assertEqual(caught.exception.code, code)
+
+        invalid = "invalid_option"
+        fails(invalid, "unknown format", lambda: encode("Nope", "x"))  # type: ignore[arg-type]
+        fails("invalid_data", "", lambda: encode("EAN13", "12ab"))
+        fails("data_too_long", "", lambda: encode("QRCode", "x" * 8000))
+        fails(invalid, "color", lambda: image("QRCode", "x", foreground="red"))
+        fails(invalid, "line breaks", lambda: encode("EAN13", "1", add_on="1\nx=2"))
+        fails(invalid, "data must be str or bytes", lambda: encode("QRCode", 5))  # type: ignore[arg-type]
+        fails(invalid, "must be True or False", lambda: encode("QRCode", "x", gs1=1))  # type: ignore[typeddict-item]
+        fails(
+            invalid,
+            "expected a finite number",
+            lambda: encode("QRCode", "x", version="3"),
+        )  # type: ignore[typeddict-item]
+        fails(invalid, "decoys", lambda: scene(100, 100, [], decoys=1.9))  # type: ignore[arg-type]
+        fails(invalid, "seed", lambda: scene(100, 100, [], seed=1.5))  # type: ignore[arg-type]
+        fails(
+            invalid,
+            "unknown effect 'blurr'",
+            lambda: scene(100, 100, [], effects={"blurr": 1}),
+        )  # type: ignore[typeddict-unknown-key]
+        fails(
+            invalid,
+            "unknown option 'verison'",
+            lambda: encode("QRCode", "x", verison=3),
+        )  # type: ignore[call-arg]
+        fails(
+            invalid,
+            "unknown option 'module_size'",
+            lambda: encode("QRCode", "x", module_size=3),
+        )  # type: ignore[call-arg]
+        fails(
+            invalid, "channels must be 1 or 4", lambda: image("QRCode", "x", channels=3)
+        )  # type: ignore[arg-type]
+        fails(
+            invalid,
+            "unknown option",
+            lambda: scene(100, 100, [Code("QRCode", "x", options={"verison": 3})]),  # type: ignore[typeddict-unknown-key]
+        )
+        fails(
+            invalid,
+            "opaque",
+            lambda: scene(
+                100, 100, [], background={"type": "solid", "color": "ffffff80"}
+            ),
+        )
+        fails(
+            invalid,
+            "unknown background",
+            lambda: scene(100, 100, [], background="clutter"),
+        )  # type: ignore[arg-type]
+        fails(
+            invalid,
+            "unknown background option 'colour'",
+            lambda: scene(
+                100, 100, [], background={"type": "solid", "colour": "ffffff"}
+            ),  # type: ignore[typeddict-unknown-key]
+        )
+        self.assertTrue(issubclass(WriteError, ValueError))
 
     def test_scene_is_deterministic(self) -> None:
         """A seed reproduces a scene, and its codes read back."""
@@ -124,17 +170,19 @@ class WriteTest(unittest.TestCase):
             Code("QRCode", "scene", at=(180, 240), module_px=4, rotate=15),
             Code("EAN13", "400638133393", at=(470, 240), module_px=2, tilt=(10, 0)),
         ]
-        a = scene(
-            640, 480, codes, seed=11, background="clutter", noise=2, jpeg_quality=80
-        )
-        b = scene(
-            640, 480, codes, seed=11, background="clutter", noise=2, jpeg_quality=80
-        )
+        options: dict[str, Any] = {
+            "seed": 11,
+            "background": {"type": "clutter"},
+            "effects": {"noise": 2, "jpeg_quality": 80},
+        }
+        a = scene(640, 480, codes, **options)
+        b = scene(640, 480, codes, **options)
         self.assertEqual(a.image.data, b.image.data)
         self.assertEqual([c.text for c in a.codes], ["scene", "4006381333931"])
         self.assertEqual(len(a.codes[0].corners), 4)
         tile = WrittenImage(4, 4, 1, bytes([90]) * 16)
-        rgb = scene(200, 200, [Code("Aztec", "c")], color=True, background=tile)
+        photo: ImageBackground = {"type": "image", "image": tile}
+        rgb = scene(200, 200, [Code("Aztec", "c")], color=True, background=photo)
         self.assertEqual(len(rgb.image.data), 200 * 200 * 4)
         if HAS_READER:
             self.assertEqual(

@@ -154,6 +154,7 @@ fn states(format: Format, data: &[u8]) -> String {
             FourStateBar::Ascender => 'A',
             FourStateBar::Descender => 'D',
             FourStateBar::Tracker => 'T',
+            _ => unreachable!("unknown bar state"),
         })
         .collect()
 }

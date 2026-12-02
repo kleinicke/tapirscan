@@ -114,6 +114,7 @@ impl Linear {
 
 /// One bar of a four-state postal code.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum FourStateBar {
     /// Short bar covering the tracker region only.
     Tracker,
@@ -155,6 +156,7 @@ impl FourState {
 
 /// Geometry of a symbol.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum SymbolKind {
     /// Square modules: 2D matrix codes and stacked codes (PDF417 rows are
     /// several modules high).

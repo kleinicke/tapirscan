@@ -1,7 +1,9 @@
-"""Barcode generation and synthetic test images.
+"""Barcode generation and synthetic test images (preview API).
 
 The writer is a separate native library (``libtapirscan_write``) next to the
-scanner's; importing this module never loads the scanner.
+scanner's; importing this module never loads the scanner. Names and options
+may still change between minor releases. Every rejected payload or option
+raises `WriteError`, whose ``code`` is one of `WriteErrorCode`.
 
 >>> from tapirscan.write import svg, image, scene, Code
 >>> svg("QRCode", "https://example.com")  # doctest: +SKIP
@@ -19,18 +21,37 @@ import re
 import sys
 import threading
 from dataclasses import dataclass, field
-from numbers import Integral
+from numbers import Integral, Real
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, TypedDict
 
 from typing_extensions import Unpack
+
+from ._write_registry import (
+    WRITE_ABI_VERSION,
+    WRITE_FORMATS,
+    WriteErrorCode,
+    WriteFormat,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from .inputs import PixelImage
 
-ABI_VERSION = 1
+
+class WriteError(ValueError):
+    """A payload or option the writer rejects, from the library or this binding."""
+
+    def __init__(self, code: WriteErrorCode, message: str) -> None:
+        super().__init__(message)
+        self.code: WriteErrorCode = code
+
+
+def _invalid(message: str) -> WriteError:
+    """Binding-side checks report the same code as the library's."""
+    return WriteError("invalid_option", message)
+
 
 Payload = str | bytes | bytearray | memoryview
 QuietZone = int | tuple[int, int, int, int]
@@ -65,7 +86,7 @@ class SymbolOptions(TypedDict, total=False):
 
     Ranges, and for ``ecc``, ``rows`` and ``columns`` the unit, depend on the
     format; an option the format (or variant) does not use raises
-    ``ValueError`` instead of being ignored.
+    `WriteError` instead of being ignored.
 
     ``ecc``: QR 0-3 (L, M, Q, H), Micro QR 0-2, rMQR 1 (M) or 3 (H), PDF417 0-8,
     Aztec minimum check-word percentage, Han Xin 1-4. ``version``: QR 1-40,
@@ -106,9 +127,9 @@ class SymbolOptions(TypedDict, total=False):
 
 
 class RenderOptions(SymbolOptions, total=False):
-    """Encoder options plus drawing: colours are hex ``RRGGBB`` or ``RRGGBBAA``.
+    """Encoder options plus drawing: colors are hex ``RRGGBB`` or ``RRGGBBAA``.
 
-    Gray images use the luma of the colour and ignore alpha.
+    Gray images use the luma of the color and ignore alpha.
     """
 
     module_size: float
@@ -124,7 +145,7 @@ class RenderOptions(SymbolOptions, total=False):
 class EncodedSymbol:
     """Module grid without the quiet zone; ``modules`` holds one byte per module."""
 
-    format: str
+    format: WriteFormat
     text: str
     kind: Literal["matrix", "linear", "four_state", "hexagonal", "dots"]
     grid_width: int
@@ -200,7 +221,7 @@ class WrittenImage:
 class Code:
     """One code placed in a scene; unset distortions stay off unless ``random``."""
 
-    format: str
+    format: WriteFormat
     data: Payload
     at: tuple[float, float] | None = None
     module_px: float | None = None
@@ -213,7 +234,7 @@ class Code:
     invert: bool = False
     foreground: str | None = None
     background: str | None = None
-    """Label colour, or ``"none"`` for ink straight on the scene background."""
+    """Label color, or ``"none"`` for ink straight on the scene background."""
     contrast: float | None = None
     print_growth: float | None = None
     quiet_zone: QuietZone | None = None
@@ -239,7 +260,7 @@ class CodeTruth:
     the mean light minus mean dark level in 8-bit levels.
     """
 
-    format: str
+    format: WriteFormat
     text: str
     corners: tuple[tuple[float, float], ...]
     module_px: float
@@ -262,26 +283,74 @@ class Scene:
     """Corners of each decoy patch: places where a reader should find nothing."""
 
 
-EFFECTS = (
-    "gradient",
-    "vignette",
-    "shadow",
-    "glare",
-    "defocus",
-    "blur",
-    "motion_blur",
-    "motion_angle",
-    "downsample",
-    "noise",
-    "shot_noise",
-    "salt_pepper",
-    "gamma",
-    "jpeg_quality",
+class SceneEffects(TypedDict, total=False):
+    """Whole-image camera and print effects; 0 or absent means off."""
+
+    gradient: float
+    vignette: float
+    shadow: float
+    glare: float
+    defocus: float
+    blur: float
+    motion_blur: float
+    motion_angle: float
+    downsample: float
+    noise: float
+    shot_noise: float
+    salt_pepper: float
+    gamma: float
+    jpeg_quality: float
+    """1-100; JPEG-like block quantisation."""
+
+
+class SolidBackground(TypedDict):
+    type: Literal["solid"]
+    color: str
+
+
+# "from" is a keyword, so this one uses the functional syntax.
+GradientBackground = TypedDict(
+    "GradientBackground", {"type": Literal["gradient"], "from": str, "to": str}
 )
 
 
+class TextureBackground(TypedDict, total=False):
+    type: Literal["texture"]
+    color: str
+    amount: float
+
+
+class ClutterBackground(TypedDict):
+    type: Literal["clutter"]
+
+
+class ImageBackground(TypedDict):
+    type: Literal["image"]
+    image: Any
+    """A `WrittenImage`, a ``uint8`` NumPy array (H x W, H x W x 3 or 4) or a
+    Pillow image, scaled to cover."""
+
+
+SceneBackground = (
+    SolidBackground
+    | GradientBackground
+    | TextureBackground
+    | ClutterBackground
+    | ImageBackground
+)
+"""Scene background, as in JavaScript; scene colors are opaque ``RRGGBB``."""
+
+_BACKGROUNDS: dict[str, frozenset[str]] = {
+    "solid": frozenset({"type", "color"}),
+    "gradient": frozenset({"type", "from", "to"}),
+    "texture": frozenset({"type", "color", "amount"}),
+    "clutter": frozenset({"type"}),
+    "image": frozenset({"type", "image"}),
+}
+
+
 def encode(
-    format: str,  # noqa: A002
+    format: WriteFormat,  # noqa: A002
     data: Payload,
     **options: Unpack[SymbolOptions],
 ) -> EncodedSymbol:
@@ -304,7 +373,7 @@ def encode(
 
 
 def image(
-    format: str,  # noqa: A002
+    format: WriteFormat,  # noqa: A002
     data: Payload,
     *,
     channels: Literal[1, 4] = 1,
@@ -312,15 +381,15 @@ def image(
 ) -> WrittenImage:
     """Encode and draw at ``module_size`` pixels per module (fractional is fine)."""
     _known(options, RenderOptions.__optional_keys__)
-    if channels not in (1, 4):
+    if isinstance(channels, bool) or channels not in (1, 4):
         msg = f"channels must be 1 or 4, got {channels!r}"
-        raise ValueError(msg)
+        raise _invalid(msg)
     op = "op=gray" if channels == 1 else "op=rgba"
     meta, out = _run([op, *_symbol(format, data, options), *_render(options)])
     return _image(meta, out)
 
 
-def svg(format: str, data: Payload, **options: Unpack[RenderOptions]) -> str:  # noqa: A002
+def svg(format: WriteFormat, data: Payload, **options: Unpack[RenderOptions]) -> str:  # noqa: A002
     """Encode to an SVG document; ``module_size`` is a module's size in user units."""
     _known(options, RenderOptions.__optional_keys__)
     _, out = _run(["op=svg", *_symbol(format, data, options), *_render(options)])
@@ -334,51 +403,43 @@ def scene(  # noqa: PLR0913
     *,
     seed: int = 0,
     color: bool = False,
-    background: str | WrittenImage | Any | None = None,  # noqa: ANN401
+    background: SceneBackground | None = None,
     random_effects: float | None = None,
+    effects: SceneEffects | None = None,
     decoys: int = 0,
-    **effects: float,
 ) -> Scene:
     """Draw codes with distortions onto a canvas, repeatable by ``seed``.
 
     The same arguments give the same image with the same writer library.
 
-    ``background`` is ``"solid:RRGGBB"``, ``"gradient:RRGGBB,RRGGBB"``,
-    ``"texture:RRGGBB,amount"``, ``"clutter"``, or a photo to draw on: a
-    `WrittenImage`, a ``uint8`` NumPy array (H x W, H x W x 3 or 4) or a Pillow
-    image, scaled to cover. Pass the photo's size to keep it unscaled.
-    Keyword ``effects`` are the whole-image effects in `EFFECTS`;
-    ``random_effects`` (0-1) draws the unset ones at random. ``decoys`` adds that
-    many barcode-like patches that are not codes, away from the codes.
+    ``background`` is ``{"type": "solid", "color": "RRGGBB"}``,
+    ``{"type": "gradient", "from": ..., "to": ...}``,
+    ``{"type": "texture", "color": ..., "amount": 0.3}``, ``{"type": "clutter"}``
+    or ``{"type": "image", "image": photo}`` to draw on a photo (see
+    `ImageBackground`); pass the photo's size to keep it unscaled. ``effects``
+    are the whole-image effects; ``random_effects`` (0-1) draws the unset ones
+    at random. ``decoys`` adds that many barcode-like patches that are not
+    codes, away from the codes.
     """
     lines = [
         "op=scene",
         f"width={_num(width)}",
         f"height={_num(height)}",
-        f"seed={int(seed)}",
+        f"seed={_num(seed)}",
     ]
-    if color:
-        lines.append("colour=1")
-    if decoys:
-        lines.append(f"decoys={int(decoys)}")
+    if _flag(color, "color"):
+        lines.append("color=1")
+    if decoys != 0:
+        lines.append(f"decoys={_num(decoys)}")
     if random_effects is not None:
         lines.append(f"random_effects={_num(random_effects)}")
     pixels = b""
-    if background is not None and not isinstance(background, str):
-        w, h, ch, pixels = _photo(background)
-        lines += [
-            "background=image",
-            f"image_width={w}",
-            f"image_height={h}",
-            f"image_channels={ch}",
-        ]
-    elif background is not None:
-        lines.append(f"background={_text(background)}")
-    for key, value in effects.items():
-        if key not in EFFECTS:
-            msg = f"unknown effect {key!r}; expected one of {', '.join(EFFECTS)}"
-            raise TypeError(msg)
-        lines.append(f"{key}={_num(value)}")
+    if background is not None:
+        bg_lines, pixels = _background(background)
+        lines += bg_lines
+    if effects is not None:
+        _known(effects, SceneEffects.__optional_keys__, "effect")
+        lines += [f"{k}={_num(v)}" for k, v in effects.items()]
     for code in codes:
         lines += ["code", *_code(code)]
     meta, out = _run(lines, pixels)
@@ -402,28 +463,73 @@ def scene(  # noqa: PLR0913
     return Scene(image=_image(meta, out), codes=truths, decoys=quads)
 
 
+def _background(bg: SceneBackground) -> tuple[list[str], bytes]:
+    """Request lines and photo pixels of a scene background."""
+    kind = bg.get("type") if isinstance(bg, dict) else None
+    allowed = _BACKGROUNDS.get(kind) if isinstance(kind, str) else None
+    if allowed is None:
+        msg = f"unknown background: {bg!r}"
+        raise _invalid(msg)
+    _known(bg, allowed, "background option")
+    b: dict[str, Any] = dict(bg)
+    if kind == "image":
+        w, h, ch, pixels = _photo(b["image"])
+        return [
+            "background=image",
+            f"image_width={w}",
+            f"image_height={h}",
+            f"image_channels={ch}",
+        ], pixels
+    value = {
+        "solid": lambda: f"solid:{_color(b['color'])}",
+        "gradient": lambda: f"gradient:{_color(b['from'])},{_color(b['to'])}",
+        "texture": lambda: f"texture:{_color(b['color'])},{_num(b.get('amount', 0.3))}",
+        "clutter": lambda: "clutter",
+    }[kind]
+    try:
+        return [f"background={value()}"], b""
+    except KeyError as missing:
+        msg = f"{kind} background needs {missing}"
+        raise _invalid(msg) from None
+
+
 def _num(value: float) -> str:
-    if isinstance(value, bool) or not math.isfinite(value):
+    # NumPy scalars and fractions are Real too; bools and strings are not numbers.
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, Real)
+        or not math.isfinite(value)
+    ):
         msg = f"expected a finite number, got {value!r}"
-        raise ValueError(msg)
-    # NumPy scalars and fractions too: Integral as an integer, else a float.
+        raise _invalid(msg)
+    # Integral as an integer, else a float the library rejects where it wants one.
     return str(int(value)) if isinstance(value, Integral) else repr(float(value))
 
 
+def _flag(value: object, name: str) -> bool:
+    if value is not None and not isinstance(value, bool):
+        msg = f"`{name}` must be True or False, got {value!r}"
+        raise _invalid(msg)
+    return value is True
+
+
 def _text(value: str) -> str:
+    if not isinstance(value, str):
+        msg = f"expected a string, got {value!r}"
+        raise _invalid(msg)
     if "\n" in value or "\r" in value:
         msg = "option values cannot contain line breaks"
-        raise ValueError(msg)
+        raise _invalid(msg)
     return value
 
 
-_COLOUR = re.compile(r"#?[0-9a-fA-F]{6}([0-9a-fA-F]{2})?")
+_COLOR = re.compile(r"#?[0-9a-fA-F]{6}([0-9a-fA-F]{2})?")
 
 
-def _colour(value: str) -> str:
-    if not _COLOUR.fullmatch(value):
-        msg = f"colour must be RRGGBB or RRGGBBAA: {value!r}"
-        raise ValueError(msg)
+def _color(value: str) -> str:
+    if not isinstance(value, str) or not _COLOR.fullmatch(value):
+        msg = f"color must be RRGGBB or RRGGBBAA: {value!r}"
+        raise _invalid(msg)
     return value.lstrip("#")
 
 
@@ -443,11 +549,17 @@ def _photo(image: Any) -> tuple[int, int, int, bytes]:  # noqa: ANN401
             pixels = bytes(image.tobytes(order="C"))
             return int(shape[1]), int(shape[0]), int(ch), pixels
     msg = "background image must be a WrittenImage, uint8 array or Pillow image"
-    raise TypeError(msg)
+    raise _invalid(msg)
 
 
 def _symbol(format: str, data: Payload, o: SymbolOptions) -> list[str]:  # noqa: A002
-    raw = data.encode() if isinstance(data, str) else bytes(data)
+    if isinstance(data, str):
+        raw = data.encode()
+    elif isinstance(data, (bytes, bytearray, memoryview)):
+        raw = bytes(data)
+    else:  # bytes(5) would be five NUL bytes
+        msg = f"data must be str or bytes, got {type(data).__name__}"
+        raise _invalid(msg)
     lines = [f"format={_text(format)}", f"data={raw.hex()}"]
     numbers = {
         "ecc": o.get("ecc"),
@@ -470,9 +582,9 @@ def _symbol(format: str, data: Payload, o: SymbolOptions) -> list[str]:  # noqa:
         "reader_init": o.get("reader_init"),
         "multibyte": o.get("multibyte"),
     }
-    lines += [f"{k}=1" for k, v in flags.items() if v]
+    lines += [f"{k}=1" for k, v in flags.items() if _flag(v, k)]
     if (compact := o.get("compact")) is not None:
-        lines.append(f"compact={int(bool(compact))}")
+        lines.append(f"compact={int(_flag(compact, 'compact'))}")
     texts = {
         "shape": o.get("shape"),
         "add_on": o.get("add_on"),
@@ -482,13 +594,16 @@ def _symbol(format: str, data: Payload, o: SymbolOptions) -> list[str]:  # noqa:
     }
     lines += [f"{k}={_text(v)}" for k, v in texts.items() if v is not None]
     if (sa := o.get("structured_append")) is not None:
+        if not isinstance(sa, (tuple, list)):
+            msg = f"structured_append must be (index, count, id), got {sa!r}"
+            raise _invalid(msg)
         lines.append("structured_append=" + ",".join(_num(v) for v in sa))
     return lines
 
 
 def _quiet_zone(q: QuietZone) -> str:
     return "quiet_zone=" + ",".join(
-        _num(v) for v in ((q,) if isinstance(q, int) else q)
+        _num(v) for v in (q if isinstance(q, (tuple, list)) else (q,))
     )
 
 
@@ -502,8 +617,8 @@ def _render(o: RenderOptions) -> list[str]:
         lines.append(f"bar_height={_num(h)}")
     if (r := o.get("rotate")) is not None:
         lines.append(f"rotate={_num(r)}")
-    colours = ("foreground", "background")
-    lines += [f"{k}={_colour(str(v))}" for k in colours if (v := o.get(k)) is not None]
+    colors = ("foreground", "background")
+    lines += [f"{k}={_color(v)}" for k in colors if (v := o.get(k)) is not None]
     return lines
 
 
@@ -524,12 +639,14 @@ _CODE_NUMBERS = (
 )
 
 
-def _known(options: Mapping[str, object], allowed: frozenset[str]) -> None:
+def _known(
+    options: Mapping[str, object], allowed: frozenset[str], what: str = "option"
+) -> None:
     """Reject misspelt options, which would otherwise be ignored."""
     for key in options:
         if key not in allowed:
-            msg = f"unknown option {key!r}"
-            raise TypeError(msg)
+            msg = f"unknown {what} {key!r}"
+            raise _invalid(msg)
 
 
 def _code(code: Code) -> list[str]:
@@ -542,14 +659,14 @@ def _code(code: Code) -> list[str]:
     for key in _CODE_NUMBERS:
         if (v := getattr(code, key)) is not None:
             lines.append(f"{key}={_num(v)}")
-    if code.mirror:
+    if _flag(code.mirror, "mirror"):
         lines.append("mirror=1")
-    if code.invert:
+    if _flag(code.invert, "invert"):
         lines.append("invert=1")
     if code.foreground is not None:
-        lines.append(f"foreground={_colour(code.foreground)}")
+        lines.append(f"foreground={_color(code.foreground)}")
     if code.background is not None:
-        bg = "none" if code.background == "none" else _colour(code.background)
+        bg = "none" if code.background == "none" else _color(code.background)
         lines.append(f"background={bg}")
     if code.quiet_zone is not None:
         lines.append(_quiet_zone(code.quiet_zone))
@@ -593,8 +710,8 @@ def _library() -> c.CDLL:
                 raise FileNotFoundError(msg)
             lib = c.CDLL(str(path))
             lib.tw_abi_version.restype = c.c_uint32
-            if (abi := lib.tw_abi_version()) != ABI_VERSION:
-                msg = f"Writer ABI {abi} from {path}; expected {ABI_VERSION}"
+            if (abi := lib.tw_abi_version()) != WRITE_ABI_VERSION:
+                msg = f"Writer ABI {abi} from {path}; expected {WRITE_ABI_VERSION}"
                 raise RuntimeError(msg)
             lib.tw_run.argtypes = [c.c_char_p, c.c_size_t, c.c_char_p, c.c_size_t]
             lib.tw_run.restype = c.c_int32
@@ -613,20 +730,31 @@ def _run(lines: list[str], pixels: bytes = b"") -> tuple[dict[str, Any], bytes]:
     status = lib.tw_run(request, len(request), pixels, len(pixels))
     meta = c.string_at(lib.tw_meta_ptr(), lib.tw_meta_len()).decode()
     if status:
-        raise ValueError(meta)
+        error = json.loads(meta)
+        raise WriteError(error["code"], error["message"])
     data = c.string_at(lib.tw_data_ptr(), lib.tw_data_len())
     return json.loads(meta), data
 
 
 __all__ = [
-    "EFFECTS",
+    "WRITE_FORMATS",
+    "ClutterBackground",
     "Code",
     "CodeTruth",
     "EncodedSymbol",
+    "GradientBackground",
+    "ImageBackground",
     "RenderOptions",
     "Scene",
+    "SceneBackground",
+    "SceneEffects",
+    "SolidBackground",
     "SymbolOptions",
+    "TextureBackground",
     "Variant",
+    "WriteError",
+    "WriteErrorCode",
+    "WriteFormat",
     "WrittenImage",
     "encode",
     "image",

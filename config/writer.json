@@ -1,0 +1,67 @@
+{
+  "abiVersion": 2,
+  "notWritten": ["GS1Composite"],
+  "formats": [
+    ["EAN13", "EAN-13 (with optional EAN-2/EAN-5 add-on)."],
+    ["UPCA", "UPC-A."],
+    ["EAN8", "EAN-8."],
+    ["UPCE", "UPC-E."],
+    ["Code128", "Code 128, including GS1-128."],
+    ["Code39", "Code 39."],
+    ["ITF", "Interleaved 2 of 5."],
+    ["Codabar", "Codabar."],
+    ["Code93", "Code 93."],
+    ["QRCode", "QR Code."],
+    ["DataMatrix", "Data Matrix ECC 200."],
+    ["PDF417", "PDF417."],
+    ["Aztec", "Aztec Code and Aztec Rune."],
+    ["DataBar", "GS1 `DataBar` Omnidirectional (and stacked variants)."],
+    ["DataBarExpanded", "GS1 `DataBar` Expanded (and Expanded Stacked)."],
+    ["MaxiCode", "`MaxiCode`."],
+    ["Code32", "Italian pharmacy code (Code 39 carrying a base-32 number)."],
+    ["PZN", "German pharmacy number (Code 39 with `-` prefix and mod-11 check)."],
+    ["MSIPlessey", "MSI Plessey with a mod-10 check digit."],
+    ["Industrial25", "Industrial (Standard) 2 of 5."],
+    ["Pharmacode", "Laetus Pharmacode (one-track)."],
+    ["DataBarLimited", "GS1 `DataBar` Limited."],
+    ["MicroQRCode", "Micro QR Code."],
+    ["Code39Extended", "Full-ASCII Code 39."],
+    ["IATA25", "IATA 2 of 5."],
+    ["Matrix25", "Matrix 2 of 5."],
+    ["Telepen", "Telepen (ASCII)."],
+    ["TelepenNumeric", "Telepen numeric."],
+    ["MicroPDF417", "`MicroPDF417`."],
+    ["RMQRCode", "Rectangular Micro QR Code."],
+    ["RM4SCC", "Royal Mail 4-State Customer Code."],
+    ["KIX", "Dutch KIX."],
+    ["AustraliaPost", "Australia Post 4-State Customer Barcode."],
+    ["JapanPost", "Japan Post 4-State Customer Code."],
+    ["IntelligentMail", "USPS Intelligent Mail barcode."],
+    ["HanXin", "Han Xin Code."],
+    [
+      "DotCode",
+      "`DotCode` (AIM ISS): dots on a checkerboard grid. Not read by Tapirscan.",
+      "DotCode"
+    ],
+    ["Mailmark", "Royal Mail Mailmark 4-state (barcode C, 22 characters, or L, 26)."],
+    ["Code11", "Code 11 with one or two check digits."],
+    [
+      "DXFilmEdge",
+      "DX film edge code (clock track over data track). Not read by Tapirscan.",
+      "DxFilmEdge"
+    ],
+    ["KoreaPost", "Korea Post barcode (6 digits plus check)."],
+    ["POSTNET", "USPS POSTNET (tall and short bars)."],
+    ["PLANET", "USPS PLANET (tall and short bars)."]
+  ],
+  "errorCodes": [
+    ["invalid_data", "The payload has characters or a length the format cannot encode."],
+    ["data_too_long", "The payload does not fit the largest symbol the options allow."],
+    [
+      "invalid_option",
+      "An option or request value is out of range, of the wrong type or does not apply to the format."
+    ],
+    ["unsupported", "The library was built without the requested operation, such as scenes."],
+    ["internal", "A bug in the writer."]
+  ]
+}

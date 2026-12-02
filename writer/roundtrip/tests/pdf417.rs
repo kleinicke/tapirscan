@@ -81,10 +81,8 @@ fn pdf417_every_ecc_level() {
         for i in 0..3 {
             let n = rng.range(5, 80);
             let data = rng.string(b"Tapirscan 0123456789", n);
-            let options = Options {
-                ecc: Some(ecc),
-                ..Options::default()
-            };
+            let mut options = Options::default();
+            options.ecc = Some(ecc);
             round(
                 Format::Pdf417,
                 &data,
@@ -101,19 +99,15 @@ fn pdf417_columns_and_rows() {
     for columns in [1u8, 2, 3, 5, 8, 12, 20, 30] {
         let n = rng.range(20, if columns < 3 { 40 } else { 120 });
         let data = rng.string(b"abcdefgh ABC 0123456789", n);
-        let options = Options {
-            columns: Some(columns),
-            ..Options::default()
-        };
+        let mut options = Options::default();
+        options.columns = Some(columns);
         round(Format::Pdf417, &data, &options, 2.0);
     }
     for rows in [3u8, 4, 7, 15, 30, 60, 90] {
         let n = rng.range(10, 60);
         let data = rng.string(b"abcdefgh ABC 0123456789", n);
-        let options = Options {
-            rows: Some(rows),
-            ..Options::default()
-        };
+        let mut options = Options::default();
+        options.rows = Some(rows);
         let symbol = encode(Format::Pdf417, &data, &options).unwrap();
         let SymbolKind::Matrix(m) = &symbol.kind else {
             panic!()
@@ -123,11 +117,9 @@ fn pdf417_columns_and_rows() {
     }
     for (columns, rows) in [(2u8, 20u8), (4, 12), (10, 9), (1, 40)] {
         let data = rng.string(b"abcdefgh ABC", 20);
-        let options = Options {
-            columns: Some(columns),
-            rows: Some(rows),
-            ..Options::default()
-        };
+        let mut options = Options::default();
+        options.columns = Some(columns);
+        options.rows = Some(rows);
         round(Format::Pdf417, &data, &options, 2.5);
     }
 }
@@ -150,10 +142,8 @@ fn pdf417_eci_macro_init() {
     // covered by the unit tests of the codeword layout.
     for eci in [0u32, 3, 4, 20, 26, 899] {
         let data = rng.string(b"caf abc 123", 12);
-        let options = Options {
-            eci: Some(eci),
-            ..Options::default()
-        };
+        let mut options = Options::default();
+        options.eci = Some(eci);
         round(Format::Pdf417, &data, &options, 2.0);
     }
     for (index, total, id) in [
@@ -164,14 +154,8 @@ fn pdf417_eci_macro_init() {
         (5, 200, 900),
     ] {
         let data = rng.string(b"Macro 0123456789", 25);
-        let options = Options {
-            structured_append: Some(StructuredAppend {
-                index,
-                count: total,
-                id,
-            }),
-            ..Options::default()
-        };
+        let mut options = Options::default();
+        options.structured_append = Some(StructuredAppend::new(index, total, id));
         let found = round(Format::Pdf417, &data, &options, 2.0);
         let sa = found.structured_append.expect("structured append");
         assert_eq!(
@@ -180,20 +164,12 @@ fn pdf417_eci_macro_init() {
         );
         assert!(sa.id.is_some());
     }
-    let options = Options {
-        reader_init: true,
-        ..Options::default()
-    };
+    let mut options = Options::default();
+    options.reader_init = true;
     let found = round(Format::Pdf417, b"init 42", &options, 2.0);
     assert_eq!(found.reader_initialization, Some(true));
-    let bad = Options {
-        structured_append: Some(StructuredAppend {
-            index: 3,
-            count: 2,
-            id: 0,
-        }),
-        ..Options::default()
-    };
+    let mut bad = Options::default();
+    bad.structured_append = Some(StructuredAppend::new(3, 2, 0));
     assert!(encode(Format::Pdf417, b"x", &bad).is_err());
     assert!(encode(Format::Pdf417, b"", &Options::default()).is_err());
 }
@@ -236,11 +212,9 @@ fn micro_every_size() {
     let mut rng = Rng::new(20);
     for (i, (columns, rows)) in micro_sizes().into_iter().enumerate() {
         for kind in 0..3 {
-            let options = Options {
-                columns: Some(columns),
-                rows: Some(rows),
-                ..Options::default()
-            };
+            let mut options = Options::default();
+            options.columns = Some(columns);
+            options.rows = Some(rows);
             let data = fill(&mut rng, columns, rows, &options, kind);
             round(
                 Format::MicroPdf417,
@@ -270,11 +244,9 @@ fn micro_payloads() {
         }
     }
     for columns in 1..=4u8 {
-        let options = Options {
-            columns: Some(columns),
-            eci: Some(26),
-            ..Options::default()
-        };
+        let mut options = Options::default();
+        options.columns = Some(columns);
+        options.eci = Some(26);
         round(Format::MicroPdf417, b"eci 123", &options, 3.0);
     }
 }

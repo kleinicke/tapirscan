@@ -14,7 +14,9 @@
 //! use tapirscan_write::{encode, render, Format, Options, RenderOptions};
 //!
 //! let symbol = encode(Format::QrCode, b"https://example.com", &Options::default()).unwrap();
-//! let image = render::gray(&symbol, &RenderOptions { module_size: 4.0, ..RenderOptions::default() });
+//! let mut drawing = RenderOptions::default();
+//! drawing.module_size = 4.0;
+//! let image = render::gray(&symbol, &drawing);
 //! assert_eq!(image.width, (symbol.width() as usize + 8) * 4);
 //! ```
 
@@ -23,6 +25,7 @@
 
 mod bits;
 mod format;
+mod format_registry;
 mod gf;
 mod gs1;
 mod options;
@@ -60,7 +63,7 @@ mod variant;
 #[cfg(feature = "augment")]
 pub mod augment;
 
-pub use format::Format;
+pub use format_registry::Format;
 pub use options::{Options, Shape, StructuredAppend};
 pub use render::{Image, RenderOptions};
 pub use symbol::{
@@ -78,6 +81,19 @@ pub enum Error {
     DataTooLong,
     /// An option is out of range or does not apply to the format.
     InvalidOption(String),
+}
+
+impl Error {
+    /// Stable machine-readable code, the same one the JavaScript and Python
+    /// bindings report: `invalid_data`, `data_too_long` or `invalid_option`.
+    #[must_use]
+    pub const fn code(&self) -> &'static str {
+        match self {
+            Self::InvalidData(_) => "invalid_data",
+            Self::DataTooLong => "data_too_long",
+            Self::InvalidOption(_) => "invalid_option",
+        }
+    }
 }
 
 impl std::fmt::Display for Error {

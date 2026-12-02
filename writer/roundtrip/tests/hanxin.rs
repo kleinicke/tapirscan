@@ -64,12 +64,10 @@ fn round_trip_versions_and_levels() {
         let capacity = usize::from(version) * 12;
         let len = rng.range(1, capacity.clamp(8, 120));
         let data = payload(&mut rng, i, len);
-        let options = Options {
-            version: Some(version),
-            ecc: Some(level),
-            mask: Some(u8::try_from(i % 4).unwrap()),
-            ..Options::default()
-        };
+        let mut options = Options::default();
+        options.version = Some(version);
+        options.ecc = Some(level);
+        options.mask = Some(u8::try_from(i % 4).unwrap());
         let module = [3.0, 2.5, 4.0, 3.5][i % 4];
         if let Some(got) = read_back(&options, &data, module) {
             assert_eq!(got, data, "{options:?}");
@@ -103,10 +101,8 @@ fn round_trip_eci() {
     // Possible reader gap: ECI 127 (identical to Zint's symbol) is not read.
     for (i, eci) in [3u32, 26, 20, 899, 1].into_iter().enumerate() {
         let data = payload(&mut rng, 2 * i, 25);
-        let options = Options {
-            eci: Some(eci),
-            ..Options::default()
-        };
+        let mut options = Options::default();
+        options.eci = Some(eci);
         let got = read_back(&options, &data, 4.0).unwrap();
         assert_eq!(got, data, "eci {eci}");
     }
@@ -119,11 +115,9 @@ fn large_symbols() {
     let mut rng = Rng::new(77);
     for (version, len) in [(40u8, 900), (45, 700)] {
         let data = payload(&mut rng, 2, len);
-        let options = Options {
-            version: Some(version),
-            ecc: Some(1),
-            ..Options::default()
-        };
+        let mut options = Options::default();
+        options.version = Some(version);
+        options.ecc = Some(1);
         let got = read_back(&options, &data, 3.0).unwrap();
         assert_eq!(got, data, "version {version}");
     }
@@ -137,29 +131,35 @@ fn option_errors() {
         Error::InvalidData(_)
     ));
     for o in [
-        Options {
-            ecc: Some(0),
-            ..Options::default()
+        {
+            let mut o = Options::default();
+            o.ecc = Some(0);
+            o
         },
-        Options {
-            ecc: Some(5),
-            ..Options::default()
+        {
+            let mut o = Options::default();
+            o.ecc = Some(5);
+            o
         },
-        Options {
-            version: Some(0),
-            ..Options::default()
+        {
+            let mut o = Options::default();
+            o.version = Some(0);
+            o
         },
-        Options {
-            version: Some(85),
-            ..Options::default()
+        {
+            let mut o = Options::default();
+            o.version = Some(85);
+            o
         },
-        Options {
-            mask: Some(4),
-            ..Options::default()
+        {
+            let mut o = Options::default();
+            o.mask = Some(4);
+            o
         },
-        Options {
-            eci: Some(1_000_000),
-            ..Options::default()
+        {
+            let mut o = Options::default();
+            o.eci = Some(1_000_000);
+            o
         },
     ] {
         assert!(matches!(bad(o, b"1"), Error::InvalidOption(_)));
@@ -167,20 +167,15 @@ fn option_errors() {
     let long = vec![b'7'; 20_000];
     assert!(matches!(bad(Options::default(), &long), Error::DataTooLong));
     // Version 1 holds 25 codewords at most.
-    let options = Options {
-        version: Some(1),
-        ..Options::default()
-    };
+    let mut options = Options::default();
+    options.version = Some(1);
     assert!(matches!(bad(options, &[b'a'; 80]), Error::DataTooLong));
     // The version is raised to the requested one.
-    let sym = encode(
-        Format::HanXin,
-        b"1",
-        &Options {
-            version: Some(10),
-            ..Options::default()
-        },
-    )
+    let sym = encode(Format::HanXin, b"1", &{
+        let mut o = Options::default();
+        o.version = Some(10);
+        o
+    })
     .unwrap();
     let SymbolKind::Matrix(m) = &sym.kind else {
         panic!()
@@ -270,10 +265,11 @@ fn matches_zint() {
         cases.push((
             vec![format!("--eci={eci}"), "--mask=1".into()],
             b"ECI payload 42".to_vec(),
-            Options {
-                eci: Some(eci),
-                mask: Some(1),
-                ..Options::default()
+            {
+                let mut o = Options::default();
+                o.eci = Some(eci);
+                o.mask = Some(1);
+                o
             },
         ));
     }
@@ -283,10 +279,11 @@ fn matches_zint() {
         cases.push((
             vec![format!("--vers={version}"), format!("--secure={level}")],
             alphabet.clone(),
-            Options {
-                version: Some(version),
-                ecc: Some(level),
-                ..Options::default()
+            {
+                let mut o = Options::default();
+                o.version = Some(version);
+                o.ecc = Some(level);
+                o
             },
         ));
     }
@@ -355,10 +352,8 @@ fn multibyte_matches_zint_and_reads() {
     for i in 0..120usize {
         let data = gb18030(&mut rng, 1 + i % 40 * 3);
         let mut args = vec!["--fullmultibyte".to_string()];
-        let mut options = Options {
-            multibyte: true,
-            ..Options::default()
-        };
+        let mut options = Options::default();
+        options.multibyte = true;
         if i % 4 == 1 {
             args.push(format!("--secure={}", 1 + i % 4));
             options.ecc = Some(u8::try_from(1 + i % 4).unwrap());
@@ -393,24 +388,18 @@ fn multibyte_matches_zint_and_reads() {
     }
     // ECI 32 turns the Chinese modes on without the option.
     let data = gb18030(&mut rng, 30);
-    let a = encode(
-        Format::HanXin,
-        &data,
-        &Options {
-            eci: Some(32),
-            ..Options::default()
-        },
-    )
+    let a = encode(Format::HanXin, &data, &{
+        let mut o = Options::default();
+        o.eci = Some(32);
+        o
+    })
     .unwrap();
-    let b = encode(
-        Format::HanXin,
-        &data,
-        &Options {
-            eci: Some(32),
-            multibyte: true,
-            ..Options::default()
-        },
-    )
+    let b = encode(Format::HanXin, &data, &{
+        let mut o = Options::default();
+        o.eci = Some(32);
+        o.multibyte = true;
+        o
+    })
     .unwrap();
     assert_eq!(a.kind, b.kind);
     eprintln!("multibyte: {compared} identical to Zint, {read_ok} read back exactly");

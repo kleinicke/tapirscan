@@ -44,7 +44,7 @@ impl Patch {
         })
     }
 
-    /// Colour at a canvas point, or `None` outside the patch.
+    /// Color at a canvas point, or `None` outside the patch.
     fn at(&self, p: (f32, f32)) -> Option<[f32; 3]> {
         let (dx, dy) = (p.0 - self.centre.0, p.1 - self.centre.1);
         let u = dx * self.cos + dy * self.sin + self.size.0 / 2.0;
@@ -171,7 +171,7 @@ fn paint(img: &mut Planes, patch: &Patch, (x0, y0, x1, y1): (f32, f32, f32, f32)
             if touched {
                 let inv = 1.0 / (N * N) as f32;
                 if ch == 1 {
-                    // Gray canvas: luma of the patch colour.
+                    // Gray canvas: luma of the patch color.
                     img.planes[0][i] = luma_f(acc) * inv;
                 } else {
                     for (plane, a) in img.planes.iter_mut().zip(&acc) {

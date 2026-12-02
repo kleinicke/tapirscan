@@ -36,8 +36,10 @@ impl Image {
     }
 }
 
-/// Raster settings. Build it with `..RenderOptions::default()`.
+/// Raster settings. Start from [`RenderOptions::default`] and set the fields
+/// you need.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct RenderOptions {
     /// Pixels per module (the narrowest bar, or one matrix cell). Fractional
     /// values are allowed; edges are anti-aliased by exact area coverage.
@@ -46,9 +48,9 @@ pub struct RenderOptions {
     pub quiet_zone: Option<QuietZone>,
     /// Bar height in modules for linear symbols; `None` keeps the default.
     pub bar_height: Option<u16>,
-    /// Dark colour (RGBA).
+    /// Dark color (RGBA).
     pub foreground: [u8; 4],
-    /// Light colour (RGBA), also used for the quiet zone.
+    /// Light color (RGBA), also used for the quiet zone.
     pub background: [u8; 4],
     /// Clockwise rotation in degrees. The canvas grows to the bounding box of
     /// the rotated symbol and quiet zone; the corners use `background`.
@@ -233,7 +235,7 @@ fn upright(symbol: &Symbol, options: &RenderOptions) -> (usize, usize, Vec<f32>)
     (w, h, out)
 }
 
-/// Gray image: the luma of the foreground and background colours.
+/// Gray image: the luma of the foreground and background colors.
 #[must_use]
 pub fn gray(symbol: &Symbol, options: &RenderOptions) -> Image {
     let (width, height, cov) = coverage(symbol, options);

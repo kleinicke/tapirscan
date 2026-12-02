@@ -66,8 +66,15 @@ test("rejects bad input with the encoder's message", async () => {
   const writer = await createWriter();
   assert.throws(() => writer.encode("Nope", "x"), /unknown format/);
   assert.throws(() => writer.encode("EAN13", "12ab"), Error);
-  assert.throws(() => writer.image("QRCode", "x", { foreground: "red" }), RangeError);
-  assert.throws(() => writer.encode("EAN13", "1", { addOn: "1\nx=2" }), RangeError);
+  const invalidOption = { name: "WriteError", code: "invalid_option" };
+  assert.throws(() => writer.encode("Nope", "x"), invalidOption);
+  assert.throws(() => writer.encode("EAN13", "12ab"), { code: "invalid_data" });
+  assert.throws(() => writer.encode("QRCode", "x".repeat(8000)), { code: "data_too_long" });
+  assert.throws(() => writer.encode("QRCode", "x", { version: "3" }), invalidOption);
+  assert.throws(() => writer.encode("QRCode", "x", { gs1: 1 }), invalidOption);
+  assert.throws(() => writer.encode("QRCode", 5), invalidOption);
+  assert.throws(() => writer.image("QRCode", "x", { foreground: "red" }), invalidOption);
+  assert.throws(() => writer.encode("EAN13", "1", { addOn: "1\nx=2" }), invalidOption);
   assert.throws(() => writer.encode("QRCode", "x", { readerInit: true }), /`readerInit`/);
   const bad = "(01)09501101530004";
   assert.ok(writer.encode("QRCode", bad, { gs1: true }));
@@ -80,6 +87,8 @@ test("rejects bad input with the encoder's message", async () => {
   assert.throws(() => writer.svg("QRCode", "x", { channels: 4 }), /unknown option: channels/);
   const scene = { width: 100, height: 100, codes: [] };
   assert.throws(() => writer.scene({ ...scene, colour: true }), /unknown scene option/);
+  assert.throws(() => writer.scene({ ...scene, color: 1 }), /`color` must be a boolean/);
+  assert.throws(() => writer.scene({ ...scene, decoys: 1.9 }), invalidOption);
   assert.throws(() => writer.scene({ ...scene, effects: { blurr: 1 } }), /unknown effect/);
   const code = { format: "Code128", data: "A", modulPx: 2 };
   assert.throws(() => writer.scene({ ...scene, codes: [code] }), /unknown code option: modulPx/);

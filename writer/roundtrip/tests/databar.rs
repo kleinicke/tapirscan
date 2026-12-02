@@ -99,10 +99,8 @@ fn zint_omni_family() {
         let d = String::from_utf8(gtin13(&mut rng)).unwrap();
         compare(Format::DataBar, 29, &d, &d, &Options::default(), &[]);
         for (variant, b) in [(Variant::Stacked, 79), (Variant::StackedOmni, 80)] {
-            let o = Options {
-                variant: Some(variant),
-                ..Options::default()
-            };
+            let mut o = Options::default();
+            o.variant = Some(variant);
             compare(Format::DataBar, b, &d, &d, &o, &[]);
         }
     }
@@ -179,10 +177,8 @@ fn zint_expanded_stacked() {
     let mut bad = Vec::new();
     for (mine, zint) in expanded_cases() {
         for blocks in 1..=6u8 {
-            let o = Options {
-                columns: Some(blocks * 2),
-                ..Options::default()
-            };
+            let mut o = Options::default();
+            o.columns = Some(blocks * 2);
             let extra = [format!("--cols={blocks}")];
             let r = std::panic::catch_unwind(|| {
                 compare(Format::DataBarExpanded, 81, &mine, &zint, &o, &extra);
@@ -236,10 +232,8 @@ fn round_trip_omni_family() {
             (Some(Variant::StackedOmni), g.as_str()),
             (None, g.as_str()),
         ] {
-            let options = Options {
-                variant,
-                ..Options::default()
-            };
+            let mut options = Options::default();
+            options.variant = variant;
             // The check digit is also accepted in the data.
             let data = format!("({}){}", "01", body);
             round_trip(Format::DataBar, &data, &options, module);
@@ -331,10 +325,8 @@ fn round_trip_expanded_stacked() {
     for i in 0..90 {
         let data = random_expanded(&mut rng, i);
         let columns = [2, 4, 6, 8][i % 4];
-        let options = Options {
-            columns: Some(columns),
-            ..Options::default()
-        };
+        let mut options = Options::default();
+        options.columns = Some(columns);
         round_trip(
             Format::DataBarExpanded,
             &data,

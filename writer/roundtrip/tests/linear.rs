@@ -27,10 +27,9 @@ fn round_trip(format: Format, data: &[u8], options: &Options, i: usize) -> tapir
 }
 
 fn with_check() -> Options {
-    Options {
-        check_digits: Some(1),
-        ..Options::default()
-    }
+    let mut o = Options::default();
+    o.check_digits = Some(1);
+    o
 }
 
 const CODE39: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-. $/+%";

@@ -59,14 +59,13 @@ struct Case {
 
 impl Case {
     fn options(&self) -> Options {
-        Options {
-            composite: Some(self.composite.clone()),
-            composite_type: self.mode,
-            variant: self.omode,
-            columns: self.columns,
-            gs1: self.format == Format::Code128,
-            ..Options::default()
-        }
+        let mut o = Options::default();
+        o.composite = Some(self.composite.clone());
+        o.composite_type = self.mode;
+        o.variant = self.omode;
+        o.columns = self.columns;
+        o.gs1 = self.format == Format::Code128;
+        o
     }
 
     fn zint_args(&self) -> Vec<String> {
@@ -436,13 +435,11 @@ fn reader_reads_composites() {
         let Ok(symbol) = encode(case.format, case.linear.as_bytes(), &case.options()) else {
             continue;
         };
-        let image = render::gray(
-            &symbol,
-            &RenderOptions {
-                module_size: 4.0,
-                ..RenderOptions::default()
-            },
-        );
+        let image = render::gray(&symbol, &{
+            let mut o = RenderOptions::default();
+            o.module_size = 4.0;
+            o
+        });
         for quarters in 0..4 {
             tried[kind] += 1;
             let found = read_formats(
@@ -480,13 +477,11 @@ fn composite_results_name_their_linear_part() {
         let case = random_case(&mut rng, kind, false);
         let symbol = encode(case.format, case.linear.as_bytes(), &case.options())
             .unwrap_or_else(|e| panic!("{}: {e}", case.zint));
-        let image = render::gray(
-            &symbol,
-            &RenderOptions {
-                module_size: 4.0,
-                ..RenderOptions::default()
-            },
-        );
+        let image = render::gray(&symbol, &{
+            let mut o = RenderOptions::default();
+            o.module_size = 4.0;
+            o
+        });
         let linear_format = match case.format {
             Format::Ean13 => tapirscan::Format::Ean13,
             Format::Upca => tapirscan::Format::Upca,
@@ -568,13 +563,11 @@ fn reader_reads_several_composites() {
                     symbol.ok().map(|symbol| (case, symbol))
                 })
                 .expect("every linear type encodes");
-            parts.push(render::gray(
-                &symbol,
-                &RenderOptions {
-                    module_size: 3.0,
-                    ..RenderOptions::default()
-                },
-            ));
+            parts.push(render::gray(&symbol, &{
+                let mut o = RenderOptions::default();
+                o.module_size = 3.0;
+                o
+            }));
             want.push(expected(&case));
         }
         want.sort();
@@ -682,13 +675,11 @@ fn reader_reads_compacted_ai90() {
             );
         }
         let symbol = encode(case.format, case.linear.as_bytes(), &case.options()).unwrap();
-        let image = render::gray(
-            &symbol,
-            &RenderOptions {
-                module_size: 4.0,
-                ..RenderOptions::default()
-            },
-        );
+        let image = render::gray(&symbol, &{
+            let mut o = RenderOptions::default();
+            o.module_size = 4.0;
+            o
+        });
         let texts: Vec<_> = read_formats(&image, tapirscan::Format::Gs1Composite.into())
             .iter()
             .map(|b| b.text.clone())

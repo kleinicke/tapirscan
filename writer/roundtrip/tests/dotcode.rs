@@ -267,18 +267,16 @@ fn fixed_columns_and_masks() {
     for i in 0..220 * scale() {
         let len = rng.range(1, 80);
         let data = payload(&mut rng, i, len);
-        let options = Options {
-            columns: if i % 3 == 0 {
-                None
-            } else {
-                Some(u8::try_from(rng.range(5, 60)).unwrap())
-            },
-            mask: if i % 4 == 0 {
-                None
-            } else {
-                Some(u8::try_from(i % 8).unwrap())
-            },
-            ..Options::default()
+        let mut options = Options::default();
+        options.columns = if i % 3 == 0 {
+            None
+        } else {
+            Some(u8::try_from(rng.range(5, 60)).unwrap())
+        };
+        options.mask = if i % 4 == 0 {
+            None
+        } else {
+            Some(u8::try_from(i % 8).unwrap())
         };
         if compare(&data, &options) {
             done += 1;
@@ -291,26 +289,20 @@ fn fixed_columns_and_masks() {
 fn every_mask_and_wide_columns() {
     let data = b"Tapirscan DotCode 0123456789 abc \xe9\xff";
     for mask in 0..8u8 {
-        let options = Options {
-            mask: Some(mask),
-            ..Options::default()
-        };
+        let mut options = Options::default();
+        options.mask = Some(mask);
         assert!(compare(data, &options));
     }
     for columns in [5u8, 6, 7, 8, 9, 10, 11, 12, 13, 31, 64, 120, 199, 200] {
-        let options = Options {
-            columns: Some(columns),
-            ..Options::default()
-        };
+        let mut options = Options::default();
+        options.columns = Some(columns);
         compare(data, &options);
         compare(b"1234567890", &options);
     }
     // Out-of-range options are rejected.
     for bad in [4u8, 201] {
-        let options = Options {
-            columns: Some(bad),
-            ..Options::default()
-        };
+        let mut options = Options::default();
+        options.columns = Some(bad);
         assert!(matches!(
             encode(Format::DotCode, b"x", &options),
             Err(Error::InvalidOption(_))
@@ -336,20 +328,12 @@ fn eci_reader_init_and_structured_append() {
             2 => {
                 let count = u8::try_from(rng.range(2, 35)).unwrap();
                 let index = u8::try_from(rng.range(1, usize::from(count))).unwrap();
-                options.structured_append = Some(StructuredAppend {
-                    index,
-                    count,
-                    id: 0,
-                });
+                options.structured_append = Some(StructuredAppend::new(index, count, 0));
             }
             _ => {
                 options.eci = Some(u32::try_from(rng.range(3, 900)).unwrap());
                 options.reader_init = rng.range(0, 1) == 0;
-                options.structured_append = Some(StructuredAppend {
-                    index: 2,
-                    count: 3,
-                    id: 0,
-                });
+                options.structured_append = Some(StructuredAppend::new(2, 3, 0));
             }
         }
         if i % 5 == 0 {
@@ -368,13 +352,11 @@ fn gs1_payloads() {
     let mut done = 0;
     for i in 0..100 * scale() {
         let data = gs1_payload(&mut rng);
-        let options = Options {
-            gs1: true,
-            reader_init: i % 10 == 0,
-            columns: (i % 3 == 0).then(|| u8::try_from(rng.range(15, 40)).unwrap()),
-            mask: (i % 4 == 0).then(|| u8::try_from(i % 8).unwrap()),
-            ..Options::default()
-        };
+        let mut options = Options::default();
+        options.gs1 = true;
+        options.reader_init = i % 10 == 0;
+        options.columns = (i % 3 == 0).then(|| u8::try_from(rng.range(15, 40)).unwrap());
+        options.mask = (i % 4 == 0).then(|| u8::try_from(i % 8).unwrap());
         if compare(&data, &options) {
             done += 1;
         }
@@ -402,41 +384,35 @@ fn long_payloads() {
 #[test]
 fn rejects_bad_options() {
     let bad = [
-        Options {
-            mask: Some(8),
-            ..Options::default()
+        {
+            let mut o = Options::default();
+            o.mask = Some(8);
+            o
         },
-        Options {
-            structured_append: Some(StructuredAppend {
-                index: 1,
-                count: 1,
-                id: 0,
-            }),
-            ..Options::default()
+        {
+            let mut o = Options::default();
+            o.structured_append = Some(StructuredAppend::new(1, 1, 0));
+            o
         },
-        Options {
-            structured_append: Some(StructuredAppend {
-                index: 3,
-                count: 2,
-                id: 0,
-            }),
-            ..Options::default()
+        {
+            let mut o = Options::default();
+            o.structured_append = Some(StructuredAppend::new(3, 2, 0));
+            o
         },
-        Options {
-            structured_append: Some(StructuredAppend {
-                index: 1,
-                count: 2,
-                id: 7,
-            }),
-            ..Options::default()
+        {
+            let mut o = Options::default();
+            o.structured_append = Some(StructuredAppend::new(1, 2, 7));
+            o
         },
-        Options {
-            eci: Some(19),
-            ..Options::default()
+        {
+            let mut o = Options::default();
+            o.eci = Some(19);
+            o
         },
-        Options {
-            eci: Some(811_800),
-            ..Options::default()
+        {
+            let mut o = Options::default();
+            o.eci = Some(811_800);
+            o
         },
     ];
     for o in bad {

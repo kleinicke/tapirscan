@@ -155,11 +155,9 @@ fn pdf417_against_zint() {
     }
     let (mut identical, mut structural) = (0, 0);
     for case in cases() {
-        let options = Options {
-            columns: Some(case.columns),
-            ecc: case.ecc,
-            ..Options::default()
-        };
+        let mut options = Options::default();
+        options.columns = Some(case.columns);
+        options.ecc = case.ecc;
         let width = width_of(Format::Pdf417, &case.data, &options);
         let args = vec![
             format!("--cols={}", case.columns),
@@ -236,10 +234,8 @@ fn micro_against_zint() {
     let (mut identical, mut total) = (0, 0);
     for (name, data, exact) in datas {
         for columns in 1..=4u8 {
-            let options = Options {
-                columns: Some(columns),
-                ..Options::default()
-            };
+            let mut options = Options::default();
+            options.columns = Some(columns);
             if encode(Format::MicroPdf417, &data, &options).is_err() {
                 continue;
             }

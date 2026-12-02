@@ -8,12 +8,15 @@
 //!
 //! let qr = encode(Format::QrCode, b"hello", &Options::default()).unwrap();
 //! let ean = encode(Format::Ean13, b"400638133393", &Options::default()).unwrap();
+//! let mut effects = Effects::default();
+//! effects.blur = 0.8;
+//! effects.noise = 4.0;
 //! let sample = Scene::new(640, 480)
 //!     .seed(7)
 //!     .background(Background::Clutter)
 //!     .add(Code::new(qr).module_px(4.0).rotate(20.0).tilt(15.0, -10.0))
 //!     .add(Code::new(ean).at(450.0, 360.0).module_px(2.0))
-//!     .effects(Effects { blur: 0.8, noise: 4.0, ..Effects::default() })
+//!     .effects(effects)
 //!     .render()
 //!     .unwrap();
 //! assert_eq!(sample.codes.len(), 2);
@@ -51,6 +54,7 @@ use rng::{Rng, mix};
 /// One code to place on a [`Scene`]. Every distortion defaults to none; the
 /// builder methods set them.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Code {
     /// The symbol to draw.
     pub symbol: Symbol,
@@ -76,12 +80,12 @@ pub struct Code {
     pub mirrored: bool,
     /// Swap dark and light (light modules on a dark background).
     pub inverted: bool,
-    /// Ink colour (RGB).
+    /// Ink color (RGB).
     pub foreground: [u8; 3],
-    /// Label colour (RGB) behind the symbol and its quiet zone; `None` prints
+    /// Label color (RGB) behind the symbol and its quiet zone; `None` prints
     /// directly on the scene background.
     pub background: Option<[u8; 3]>,
-    /// Contrast between ink and label, 0-1 (1 = the colours as given).
+    /// Contrast between ink and label, 0-1 (1 = the colors as given).
     pub contrast: f32,
     /// Print gain (positive) or loss (negative) in modules: dark elements grow
     /// by this much in total, light ones shrink by it.
@@ -95,7 +99,7 @@ pub struct Code {
     pub damage: f32,
     /// Number of opaque blobs (stickers, fingers) drawn over the code.
     pub occlusions: u8,
-    /// Halftone screen period in pixels (0 = solid ink). Prints both colours
+    /// Halftone screen period in pixels (0 = solid ink). Prints both colors
     /// as a 45° dot screen; small periods cause moiré.
     pub halftone: f32,
     /// Glossy surface, 0-1: a specular stripe along the label (along the
@@ -193,9 +197,9 @@ impl Code {
         self
     }
 
-    /// Ink and label colours (RGB).
+    /// Ink and label colors (RGB).
     #[must_use]
-    pub fn colours(mut self, foreground: [u8; 3], background: [u8; 3]) -> Self {
+    pub fn colors(mut self, foreground: [u8; 3], background: [u8; 3]) -> Self {
         self.foreground = foreground;
         self.background = Some(background);
         self
@@ -274,8 +278,10 @@ impl Code {
 
 /// Whole-image effects, applied in this order after the codes are drawn:
 /// illumination, defocus, Gaussian blur, motion blur, down-and-up sampling,
-/// noise, gamma, JPEG-like compression. Every field defaults to off.
+/// noise, gamma, JPEG-like compression. Every field defaults to off; start
+/// from [`Effects::default`] and set the ones you need.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[non_exhaustive]
 pub struct Effects {
     /// Linear illumination gradient strength, 0-1.
     pub gradient: f32,
@@ -358,6 +364,7 @@ impl Effects {
 
 /// Ground truth for one placed code.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Truth {
     /// Format.
     pub format: Format,
@@ -397,6 +404,7 @@ pub struct Truth {
 /// A rendered scene: the image plus one [`Truth`] per code, in the order the
 /// codes were added.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Sample {
     /// Gray (1 channel) or RGBA (4 channels) image.
     pub image: Image,
@@ -409,6 +417,7 @@ pub struct Sample {
 
 /// A canvas with codes, a background and effects.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Scene {
     /// Width in pixels.
     pub width: usize,
@@ -417,7 +426,7 @@ pub struct Scene {
     /// Seed for every random choice.
     pub seed: u64,
     /// Output RGBA instead of gray.
-    pub colour: bool,
+    pub color: bool,
     /// Background.
     pub background: Background,
     /// Codes, drawn in order (later ones on top).
@@ -437,7 +446,7 @@ impl Scene {
             width,
             height,
             seed: 0,
-            colour: false,
+            color: false,
             background: Background::default(),
             codes: Vec::new(),
             effects: Effects::default(),
@@ -461,8 +470,8 @@ impl Scene {
 
     /// RGBA output instead of gray.
     #[must_use]
-    pub fn colour(mut self) -> Self {
-        self.colour = true;
+    pub fn color(mut self) -> Self {
+        self.color = true;
         self
     }
 
@@ -511,7 +520,7 @@ impl Scene {
             ));
         }
         let root = Rng::new(mix(self.seed));
-        let channels = if self.colour { 3 } else { 1 };
+        let channels = if self.color { 3 } else { 1 };
         let mut img = Planes::new(self.width, self.height, channels);
         background::fill(&mut img, &self.background, &mut root.fork(1));
         let mut prepared = self
@@ -638,7 +647,7 @@ struct Prepared {
     /// Opacity of the ink over the scene (only below 1 without a label).
     ink_alpha: f32,
     label: Option<[f32; 3]>,
-    /// Label rectangles (x, y, w, h) in modules with a colour.
+    /// Label rectangles (x, y, w, h) in modules with a color.
     blobs: Vec<Blob>,
     halftone: f32,
     samples: usize,
@@ -650,7 +659,7 @@ struct Prepared {
     shine: (f32, f32, f32),
 }
 
-/// A label rectangle (x, y, w, h) in modules and its colour.
+/// A label rectangle (x, y, w, h) in modules and its color.
 type Blob = ((f32, f32, f32, f32), [f32; 3]);
 
 impl Prepared {
@@ -776,8 +785,8 @@ impl Prepared {
         let shine = (shine, light.range(-0.6, 0.6) * span, light.range(0.08, 0.2));
 
         let (mut ink, mut label) = (
-            background::colour(code.foreground, channels),
-            code.background.map(|c| background::colour(c, channels)),
+            background::color(code.foreground, channels),
+            code.background.map(|c| background::color(c, channels)),
         );
         // Ink opacity over the scene: contrast on a transparent code.
         let mut ink_alpha = 1.0;
@@ -791,7 +800,7 @@ impl Prepared {
             None => {}
         }
         if code.inverted {
-            // Without a label, an inverted code is the background colour of
+            // Without a label, an inverted code is the background color of
             // the ink: draw the ink as the label and leave modules unprinted.
             let l = label.unwrap_or([255.0; 3]);
             (ink, label) = (l, Some(ink));
@@ -801,7 +810,7 @@ impl Prepared {
                 let (w, h) = (size.0 * rng.range(0.08, 0.3), size.1 * rng.range(0.08, 0.3));
                 let rect = (rng.range(0.0, size.0 - w), rng.range(0.0, size.1 - h), w, h);
                 let c: [u8; 3] = std::array::from_fn(|_| rng.below(256) as u8);
-                (rect, background::colour(c, channels))
+                (rect, background::color(c, channels))
             })
             .collect();
         for p in &mut probes {
@@ -950,14 +959,14 @@ impl Prepared {
                             x as f32 + (sx as f32 + 0.5) * step,
                             y as f32 + (sy as f32 + 0.5) * step,
                         );
-                        let colour = match self.mapping.inverse(c) {
+                        let color = match self.mapping.inverse(c) {
                             Some(p) if p.0 >= 0.0 && p.1 >= 0.0 && p.0 < lw && p.1 < lh => {
                                 touched = true;
                                 let blob = self.blobs.iter().find(|((bx, by, bw, bh), _)| {
                                     p.0 >= *bx && p.0 < bx + bw && p.1 >= *by && p.1 < by + bh
                                 });
                                 let base = match blob {
-                                    Some((_, colour)) => *colour,
+                                    Some((_, color)) => *color,
                                     None if self.inked(p) => {
                                         let a = self.ink_alpha;
                                         std::array::from_fn(|k| {
@@ -983,7 +992,7 @@ impl Prepared {
                             _ => canvas,
                         };
                         for k in 0..ch {
-                            acc[k] += colour[k];
+                            acc[k] += color[k];
                         }
                     }
                 }

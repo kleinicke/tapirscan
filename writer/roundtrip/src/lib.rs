@@ -58,13 +58,11 @@ pub fn reader_format(format: Format) -> tapirscan::Format {
 /// If the reader returns an error.
 #[must_use]
 pub fn read(symbol: &Symbol, module_size: f32) -> Vec<tapirscan::Barcode> {
-    let image = render::gray(
-        symbol,
-        &RenderOptions {
-            module_size,
-            ..RenderOptions::default()
-        },
-    );
+    let image = render::gray(symbol, &{
+        let mut o = RenderOptions::default();
+        o.module_size = module_size;
+        o
+    });
     read_image(&image, symbol.format)
 }
 

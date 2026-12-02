@@ -25,16 +25,12 @@ fn place(sheet: &mut [u8], text: &str, options: &RenderOptions, x: u16, y: u16) 
 /// ones which the full frame reads.
 fn sheet(with_large: bool) -> Vec<u8> {
     let mut sheet = vec![255u8; usize::from(WIDTH) * usize::from(HEIGHT)];
-    let large = RenderOptions {
-        module_size: 6.0,
-        bar_height: Some(40),
-        ..RenderOptions::default()
-    };
-    let small = RenderOptions {
-        module_size: 2.0,
-        bar_height: Some(7),
-        ..RenderOptions::default()
-    };
+    let mut large = RenderOptions::default();
+    large.module_size = 6.0;
+    large.bar_height = Some(40);
+    let mut small = RenderOptions::default();
+    small.module_size = 2.0;
+    small.bar_height = Some(7);
     for i in 0..COUNT {
         let (column, row) = (i % 4, i / 4);
         if with_large {

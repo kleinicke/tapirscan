@@ -695,7 +695,7 @@ fn penalty(m: &[bool], n: usize) -> usize {
             }
         }
     }
-    // N2: 2x2 blocks of one colour.
+    // N2: 2x2 blocks of one color.
     for y in 0..n - 1 {
         for x in 0..n - 1 {
             let c = m[y * n + x];

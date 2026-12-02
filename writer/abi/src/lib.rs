@@ -4,11 +4,12 @@
 //! A call passes a request as UTF-8 `key=value` lines (see [`run`]) plus an
 //! optional pixel buffer for a background image. The result is a JSON
 //! description and a byte buffer (pixels, SVG text or module flags) that stay
-//! valid until the next call on the same thread.
+//! valid until the next call on the same thread. An error result carries one
+//! of the [`ERROR_CODES`] and a message.
 //!
 //! ```text
 //! tw_run(request, request_len, pixels, pixels_len) -> 0 ok | 1 error
-//! tw_meta_ptr() / tw_meta_len()   JSON result, or the error message
+//! tw_meta_ptr() / tw_meta_len()   JSON result, or {"code", "message"}
 //! tw_data_ptr() / tw_data_len()   output bytes
 //! tw_alloc(len) / tw_free(ptr, len)   buffers for WebAssembly callers
 //! ```
@@ -22,8 +23,9 @@ use tapirscan_write::{
     SymbolKind, Variant, encode, render, svg,
 };
 
-/// Bumped on any incompatible change of the request keys or the result layout.
-pub const ABI_VERSION: u32 = 1;
+mod registry;
+
+pub use registry::{ABI_VERSION, ERROR_CODES};
 
 thread_local! {
     static OUTPUT: RefCell<(String, Vec<u8>)> = const { RefCell::new((String::new(), Vec::new())) };
@@ -74,11 +76,15 @@ pub unsafe extern "C" fn tw_run(
 ) -> i32 {
     // SAFETY: forwarded caller guarantees.
     let (request, pixels) = unsafe { (bytes(request, request_len), bytes(pixels, pixels_len)) };
-    let result = std::panic::catch_unwind(|| run(request, pixels))
-        .unwrap_or_else(|_| Err("internal error".into()));
+    let result = std::panic::catch_unwind(|| run(request, pixels)).unwrap_or_else(|_| {
+        Err(Failure {
+            code: "internal",
+            message: "internal error".into(),
+        })
+    });
     let (status, out) = match result {
         Ok(out) => (0, out),
-        Err(message) => (1, (message, Vec::new())),
+        Err(failure) => (1, (failure.to_json(), Vec::new())),
     };
     OUTPUT.with(|o| *o.borrow_mut() = out);
     status
@@ -93,7 +99,7 @@ unsafe fn bytes<'a>(ptr: *const u8, len: usize) -> &'a [u8] {
     }
 }
 
-/// Result JSON of the last call (or its error message).
+/// Result JSON of the last call (or its error code and message).
 #[unsafe(no_mangle)]
 pub extern "C" fn tw_meta_ptr() -> *const u8 {
     OUTPUT.with(|o| o.borrow().0.as_ptr())
@@ -118,7 +124,51 @@ pub extern "C" fn tw_data_len() -> usize {
 }
 
 type Out = (String, Vec<u8>);
-type Res<T> = Result<T, String>;
+type Res<T> = Result<T, Failure>;
+
+/// A failed request: one of [`ERROR_CODES`] and a message.
+#[derive(Debug)]
+pub struct Failure {
+    /// Machine-readable cause.
+    pub code: &'static str,
+    /// Human-readable detail.
+    pub message: String,
+}
+
+impl Failure {
+    fn to_json(&self) -> String {
+        format!(
+            "{{\"code\":{},\"message\":{}}}",
+            json(self.code),
+            json(&self.message)
+        )
+    }
+}
+
+/// Malformed requests and out-of-range values are option errors.
+impl From<String> for Failure {
+    fn from(message: String) -> Self {
+        Self {
+            code: "invalid_option",
+            message,
+        }
+    }
+}
+
+impl From<&str> for Failure {
+    fn from(message: &str) -> Self {
+        message.to_owned().into()
+    }
+}
+
+impl From<tapirscan_write::Error> for Failure {
+    fn from(error: tapirscan_write::Error) -> Self {
+        Self {
+            code: error.code(),
+            message: error.to_string(),
+        }
+    }
+}
 
 /// Keys of one section of a request.
 struct Keys<'a>(Vec<(&'a str, &'a str)>);
@@ -134,7 +184,11 @@ impl<'a> Keys<'a> {
 
     fn num<T: FromStr>(&self, key: &str) -> Res<Option<T>> {
         self.get(key)
-            .map(|v| v.trim().parse().map_err(|_| format!("bad {key}: {v}")))
+            .map(|v| {
+                v.trim()
+                    .parse()
+                    .map_err(|_| Failure::from(format!("bad {key}: {v}")))
+            })
             .transpose()
     }
 
@@ -142,7 +196,7 @@ impl<'a> Keys<'a> {
         match self.get(key) {
             None | Some("0" | "false") => Ok(false),
             Some("1" | "true") => Ok(true),
-            Some(v) => Err(format!("bad {key}: {v}")),
+            Some(v) => Err(format!("bad {key}: {v}").into()),
         }
     }
 
@@ -150,7 +204,11 @@ impl<'a> Keys<'a> {
         self.get(key)
             .map(|v| {
                 v.split(',')
-                    .map(|p| p.trim().parse().map_err(|_| format!("bad {key}: {v}")))
+                    .map(|p| {
+                        p.trim()
+                            .parse()
+                            .map_err(|_| Failure::from(format!("bad {key}: {v}")))
+                    })
                     .collect()
             })
             .transpose()
@@ -159,7 +217,7 @@ impl<'a> Keys<'a> {
     fn check(&self, allowed: &[&[&str]]) -> Res<()> {
         for (k, _) in &self.0 {
             if !allowed.iter().any(|set| set.contains(k)) {
-                return Err(format!("unknown key: {k}"));
+                return Err(format!("unknown key: {k}").into());
             }
         }
         Ok(())
@@ -241,7 +299,8 @@ pub fn run(request: &[u8], pixels: &[u8]) -> Res<Out> {
         "png" => {
             head.check(&[&["op", "width", "height", "channels"]])?;
             let need = |key: &str| -> Res<usize> {
-                head.num(key)?.ok_or_else(|| format!("png needs {key}"))
+                head.num(key)?
+                    .ok_or_else(|| format!("png needs {key}").into())
             };
             let (width, height, channels) = (need("width")?, need("height")?, need("channels")?);
             if channels != 1 && channels != 4 {
@@ -276,7 +335,7 @@ pub fn run(request: &[u8], pixels: &[u8]) -> Res<Out> {
             }
             Ok(output(op, &symbol, &options))
         }
-        other => Err(format!("unknown op: {other}")),
+        other => Err(format!("unknown op: {other}").into()),
     }
 }
 
@@ -288,46 +347,45 @@ fn symbol(k: &Keys) -> Res<Symbol> {
         None | Some("auto") => Shape::Auto,
         Some("square") => Shape::Square,
         Some("rectangular") => Shape::Rectangular,
-        Some(v) => return Err(format!("bad shape: {v}")),
+        Some(v) => return Err(format!("bad shape: {v}").into()),
     };
     let structured_append = match k.list::<u16>("structured_append")? {
         None => None,
-        Some(v) if v.len() == 3 => Some(StructuredAppend {
-            index: u8::try_from(v[0]).map_err(|_| "bad structured_append")?,
-            count: u8::try_from(v[1]).map_err(|_| "bad structured_append")?,
-            id: v[2],
-        }),
+        Some(v) if v.len() == 3 => Some(StructuredAppend::new(
+            u8::try_from(v[0]).map_err(|_| "bad structured_append")?,
+            u8::try_from(v[1]).map_err(|_| "bad structured_append")?,
+            v[2],
+        )),
         Some(_) => return Err("structured_append is index,count,id".into()),
     };
-    let options = Options {
-        ecc: k.num("ecc")?,
-        version: k.num("version")?,
-        layers: k.num("layers")?,
-        rows: k.num("rows")?,
-        columns: k.num("columns")?,
-        mask: k.num("mask")?,
-        eci: k.num("eci")?,
-        gs1: k.flag("gs1")?,
-        gs1_strict: k.flag("gs1_strict")?,
-        shape,
-        dmre: k.flag("dmre")?,
-        compact: k.get("compact").map(|_| k.flag("compact")).transpose()?,
-        mode: k.num("mode")?,
-        check_digits: k.num("check_digits")?,
-        add_on: k.get("add_on").map(str::to_owned),
-        reader_init: k.flag("reader_init")?,
-        structured_append,
-        primary: k.get("primary").map(str::to_owned),
-        multibyte: k.flag("multibyte")?,
-        composite: k.get("composite").map(str::to_owned),
-        composite_type: k.num("composite_type")?,
-        variant: k
-            .get("variant")
-            .map(|v| Variant::from_name(v).ok_or_else(|| format!("unknown variant: {v}")))
-            .transpose()?,
-        bearer: k.num("bearer")?,
-    };
-    encode(format, &data, &options).map_err(|e| e.to_string())
+    let mut options = Options::default();
+    options.ecc = k.num("ecc")?;
+    options.version = k.num("version")?;
+    options.layers = k.num("layers")?;
+    options.rows = k.num("rows")?;
+    options.columns = k.num("columns")?;
+    options.mask = k.num("mask")?;
+    options.eci = k.num("eci")?;
+    options.gs1 = k.flag("gs1")?;
+    options.gs1_strict = k.flag("gs1_strict")?;
+    options.shape = shape;
+    options.dmre = k.flag("dmre")?;
+    options.compact = k.get("compact").map(|_| k.flag("compact")).transpose()?;
+    options.mode = k.num("mode")?;
+    options.check_digits = k.num("check_digits")?;
+    options.add_on = k.get("add_on").map(str::to_owned);
+    options.reader_init = k.flag("reader_init")?;
+    options.structured_append = structured_append;
+    options.primary = k.get("primary").map(str::to_owned);
+    options.multibyte = k.flag("multibyte")?;
+    options.composite = k.get("composite").map(str::to_owned);
+    options.composite_type = k.num("composite_type")?;
+    options.variant = k
+        .get("variant")
+        .map(|v| Variant::from_name(v).ok_or_else(|| format!("unknown variant: {v}")))
+        .transpose()?;
+    options.bearer = k.num("bearer")?;
+    Ok(encode(format, &data, &options)?)
 }
 
 fn hex(s: &str) -> Res<Vec<u8>> {
@@ -346,22 +404,22 @@ fn hex(s: &str) -> Res<Vec<u8>> {
         .collect()
 }
 
-fn colour(s: &str) -> Res<[u8; 4]> {
+fn color(s: &str) -> Res<[u8; 4]> {
     let s = s.trim().trim_start_matches('#');
-    let v = hex(s).map_err(|_| format!("bad colour: {s}"))?;
+    let v = hex(s).map_err(|_| format!("bad color: {s}"))?;
     match v.len() {
         3 => Ok([v[0], v[1], v[2], 255]),
         4 => Ok([v[0], v[1], v[2], v[3]]),
-        _ => Err(format!("bad colour: {s}")),
+        _ => Err(format!("bad color: {s}").into()),
     }
 }
 
-/// A scene colour. Scenes are opaque, so any other alpha is an error.
+/// A scene color. Scenes are opaque, so any other alpha is an error.
 #[cfg(feature = "augment")]
 fn rgb(s: &str) -> Res<[u8; 3]> {
-    match colour(s)? {
+    match color(s)? {
         [r, g, b, 255] => Ok([r, g, b]),
-        _ => Err(format!("scene colours are opaque: {s}")),
+        _ => Err(format!("scene colors are opaque: {s}").into()),
     }
 }
 
@@ -380,11 +438,9 @@ fn quiet_zone(k: &Keys) -> Res<Option<QuietZone>> {
 }
 
 fn render_options(k: &Keys) -> Res<RenderOptions> {
-    let mut o = RenderOptions {
-        quiet_zone: quiet_zone(k)?,
-        bar_height: k.num("bar_height")?,
-        ..RenderOptions::default()
-    };
+    let mut o = RenderOptions::default();
+    o.quiet_zone = quiet_zone(k)?;
+    o.bar_height = k.num("bar_height")?;
     if let Some(s) = k.num::<f32>("module_size")? {
         if !(s > 0.0 && s <= 1000.0) {
             return Err("module_size must be in (0, 1000]".into());
@@ -398,10 +454,10 @@ fn render_options(k: &Keys) -> Res<RenderOptions> {
         o.rotation = r;
     }
     if let Some(c) = k.get("foreground") {
-        o.foreground = colour(c)?;
+        o.foreground = color(c)?;
     }
     if let Some(c) = k.get("background") {
-        o.background = colour(c)?;
+        o.background = color(c)?;
     }
     Ok(o)
 }
@@ -506,7 +562,10 @@ fn json(s: &str) -> String {
 
 #[cfg(not(feature = "augment"))]
 fn scene(_: &Keys, _: &[Keys], _: &[u8]) -> Res<Out> {
-    Err("this build has no augmentation (feature augment)".into())
+    Err(Failure {
+        code: "unsupported",
+        message: "this build has no augmentation (feature augment)".into(),
+    })
 }
 
 #[cfg(feature = "augment")]
@@ -518,7 +577,7 @@ const SCENE_KEYS: &[&str] = &[
     "width",
     "height",
     "seed",
-    "colour",
+    "color",
     "background",
     "image_width",
     "image_height",
@@ -578,12 +637,12 @@ fn scene(head: &Keys, codes: &[Keys], pixels: &[u8]) -> Res<Out> {
         .seed(seed)
         .background(scene_background(head, pixels)?)
         .effects(effects(head, seed)?);
-    s.colour = head.flag("colour")?;
+    s.color = head.flag("color")?;
     s.decoys = head.num("decoys")?.unwrap_or(0);
     for k in codes {
         s = s.add(code(k)?);
     }
-    let sample = s.render().map_err(|e| e.to_string())?;
+    let sample = s.render()?;
     let img = &sample.image;
     let mut meta = format!(
         "{{\"width\":{},\"height\":{},\"channels\":{},\"codes\":[",
@@ -644,7 +703,7 @@ fn scene_background(head: &Keys, pixels: &[u8]) -> Res<Background> {
         ("texture", c) => {
             let (c, amount) = c.split_once(',').unwrap_or((c, "0.3"));
             Background::Texture {
-                colour: rgb(c)?,
+                color: rgb(c)?,
                 amount: amount.trim().parse().map_err(|_| "bad texture amount")?,
             }
         }
@@ -669,7 +728,7 @@ fn scene_background(head: &Keys, pixels: &[u8]) -> Res<Background> {
                 data: pixels.to_vec(),
             })
         }
-        (other, _) => return Err(format!("unknown background: {other}")),
+        (other, _) => return Err(format!("unknown background: {other}").into()),
     })
 }
 
@@ -759,7 +818,41 @@ fn code(k: &Keys) -> Res<Code> {
 
 #[cfg(test)]
 mod tests {
-    use super::run;
+    use super::{ERROR_CODES, run, tw_meta_len, tw_meta_ptr, tw_run};
+
+    #[test]
+    fn errors_carry_codes() {
+        let code = |request: &str| run(request.as_bytes(), &[]).unwrap_err().code;
+        assert_eq!(code("format=EAN13\ndata=3132ab"), "invalid_data");
+        assert_eq!(code("format=EAN8\ndata=313233343536373839"), "invalid_data");
+        let long = "41".repeat(8000);
+        assert_eq!(
+            code(&format!("format=QRCode\ndata={long}")),
+            "data_too_long"
+        );
+        assert_eq!(code("format=QRCode\ndata=41\nversion=41"), "invalid_option");
+        assert_eq!(code("format=Nope\ndata=41"), "invalid_option");
+        for error in [
+            tapirscan_write::Error::InvalidData(String::new()),
+            tapirscan_write::Error::DataTooLong,
+            tapirscan_write::Error::InvalidOption(String::new()),
+        ] {
+            assert!(ERROR_CODES.contains(&error.code()), "{error:?}");
+        }
+        let request = b"format=Nope\ndata=41";
+        // SAFETY: valid buffers; the meta pointer is read before the next call.
+        let meta = unsafe {
+            assert_eq!(
+                tw_run(request.as_ptr(), request.len(), std::ptr::null(), 0),
+                1
+            );
+            std::slice::from_raw_parts(tw_meta_ptr(), tw_meta_len())
+        };
+        assert_eq!(
+            std::str::from_utf8(meta).unwrap(),
+            r#"{"code":"invalid_option","message":"unknown format: Nope"}"#
+        );
+    }
 
     #[test]
     fn encodes_and_renders() {
@@ -794,12 +887,14 @@ mod tests {
         assert!(
             run(b"format=Nope\ndata=41", &[])
                 .unwrap_err()
+                .message
                 .contains("unknown format")
         );
         assert!(run(b"format=Code128\ndata=4\n", &[]).is_err());
         assert!(
             run(b"format=Code128\ndata=41\nmodul_size=2", &[])
                 .unwrap_err()
+                .message
                 .contains("unknown key")
         );
         // Non-ASCII and signed hex must be errors, not panics (a panic traps
@@ -809,6 +904,7 @@ mod tests {
         assert!(
             run(b"op=gray\nformat=QRCode\ndata=41\nmodule_size=1000", &[])
                 .unwrap_err()
+                .message
                 .contains("16384")
         );
     }
@@ -831,7 +927,12 @@ mod tests {
         run(req.as_bytes(), &bg).unwrap();
         let req = "op=scene\nwidth=200\nheight=120\nbackground=solid:ffffff80\n\
                    code\nformat=Code128\ndata=41\nmodule_px=1";
-        assert!(run(req.as_bytes(), &[]).unwrap_err().contains("opaque"));
+        assert!(
+            run(req.as_bytes(), &[])
+                .unwrap_err()
+                .message
+                .contains("opaque")
+        );
         run(req.replace("ffffff80", "ffffffff").as_bytes(), &[]).unwrap();
     }
 }
