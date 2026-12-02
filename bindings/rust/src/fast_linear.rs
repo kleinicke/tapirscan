@@ -1222,6 +1222,7 @@ impl Candidate<'_> {
                 codabar_start_stop: found.codabar_start_stop,
                 gs1: Some(found.gs1),
                 reader_initialization: found.reader_initialization.then_some(true),
+                linked: found.linked,
                 structured_append: None,
                 payload: ReaderPayload {
                     error: Some(f64::from(found.error)),
@@ -1603,6 +1604,7 @@ fn supplement_ean(runs: &[f32], first_black: bool, mask: u64, out: &mut Vec<line
                 error: 0.,
                 gs1: false,
                 reader_initialization: false,
+                linked: false,
             });
         }
     }
@@ -1651,6 +1653,7 @@ fn supplement_ean8_visual(runs: &[f32], first_black: bool, mask: u64, out: &mut 
                 error: cost,
                 gs1: false,
                 reader_initialization: false,
+                linked: false,
             });
         }
     }

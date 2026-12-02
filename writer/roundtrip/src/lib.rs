@@ -78,8 +78,8 @@ pub fn read_image(image: &tapirscan_write::Image, format: Format) -> Vec<tapirsc
     read_formats(image, reader_format(format).into())
 }
 
-/// Read a rendered gray or RGBA image with several formats. Polygons are in
-/// the image's own pixel coordinates.
+/// Read a rendered gray or RGBA image with several formats in High mode.
+/// Polygons are in the image's own pixel coordinates.
 ///
 /// # Panics
 ///
@@ -88,6 +88,21 @@ pub fn read_image(image: &tapirscan_write::Image, format: Format) -> Vec<tapirsc
 pub fn read_formats(
     image: &tapirscan_write::Image,
     formats: tapirscan::Formats,
+) -> Vec<tapirscan::Barcode> {
+    read_formats_in(image, formats, Mode::High)
+}
+
+/// Read a rendered gray or RGBA image with several formats in `mode`.
+/// Polygons are in the image's own pixel coordinates.
+///
+/// # Panics
+///
+/// If the reader returns an error.
+#[must_use]
+pub fn read_formats_in(
+    image: &tapirscan_write::Image,
+    formats: tapirscan::Formats,
+    mode: Mode,
 ) -> Vec<tapirscan::Barcode> {
     // Pad with white so codes without a quiet-zone requirement are still found.
     let pad: u8 = 16;
@@ -106,7 +121,7 @@ pub fn read_formats(
         Image::rgba(&data, w, h)
     };
     let mut scanner = tapirscan::Scanner::new(ScannerOptions {
-        mode: Mode::High,
+        mode,
         formats,
         ean_add_on_policy: EanAddOnPolicy::Read,
         parallel: false,

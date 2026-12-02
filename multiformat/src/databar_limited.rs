@@ -308,9 +308,10 @@ pub fn decode(r: &[f32], s: usize) -> Option<Read> {
     }
     // A linear component of a GS1 Composite carries the linkage flag as an
     // offset of 2,015,133,531,096 (ISO/IEC 24724); like the other DataBar
-    // readers, report the GTIN alone.
+    // readers, report the GTIN alone and keep the flag for composite pairing.
     let mut value = left.0 * CHARACTER_VALUES + right.0;
-    if value >= LINKAGE {
+    let linked = value >= LINKAGE;
+    if linked {
         value -= LINKAGE;
     }
     if value >= 2_000_000_000_000 {
@@ -329,6 +330,7 @@ pub fn decode(r: &[f32], s: usize) -> Option<Read> {
         codabar_start_stop: None,
         gs1: true,
         reader_initialization: false,
+        linked,
     })
 }
 

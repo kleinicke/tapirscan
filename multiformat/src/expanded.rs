@@ -376,6 +376,11 @@ fn known_gs1(text: &str) -> bool {
     }
     true
 }
+/// The linkage flag, the first data bit: a GS1 Composite 2D component belongs
+/// to the symbol (ISO/IEC 24724).
+fn linked(words: &[usize]) -> bool {
+    words.first().is_some_and(|&w| w >> 11 & 1 == 1)
+}
 #[must_use]
 pub fn payload(words: &[usize]) -> Option<String> {
     let current = payload_mode(words, true);
@@ -464,6 +469,7 @@ pub fn decode(r: &[f32], s: usize) -> Option<Read> {
         error: err / crate::numeric::usize_f32(symbols + blocks),
         gs1: true,
         reader_initialization: false,
+        linked: linked(&words),
     })
 }
 #[cfg(test)]
@@ -746,6 +752,7 @@ impl Stacked {
                 bytes: None,
                 structured_append: None,
                 reader_initialization: false,
+                linked: linked(&words),
                 addon: None,
                 codabar_start_stop: None,
                 format: "DataBarExpanded".into(),

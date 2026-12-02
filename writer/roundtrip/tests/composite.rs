@@ -3,7 +3,7 @@
 //! reader still reads the linear component of a composite symbol.
 use std::process::Command;
 use tapirscan_write::{Format, Options, RenderOptions, SymbolKind, Variant, encode, render};
-use tapirscan_write_roundtrip::{DIGITS, Rng, read_formats, zint_path};
+use tapirscan_write_roundtrip::{DIGITS, Rng, read_formats, read_formats_in, zint_path};
 
 fn gtin_check(body: &[u8]) -> u8 {
     let sum: u32 = body
@@ -468,6 +468,54 @@ fn reader_reads_composites() {
     );
     assert!(wrong.is_empty(), "wrong reads: {wrong:#?}");
     assert_eq!(ok, tried, "composites missed");
+}
+
+/// A composite result names the format of its linear symbol and where the
+/// linear element string ends in its text, in Medium mode as in High.
+#[test]
+fn composite_results_name_their_linear_part() {
+    let mut rng = Rng::new(0xC0_4907);
+    let mut missed = Vec::new();
+    for kind in 0..11 {
+        let case = random_case(&mut rng, kind, false);
+        let symbol = encode(case.format, case.linear.as_bytes(), &case.options())
+            .unwrap_or_else(|e| panic!("{}: {e}", case.zint));
+        let image = render::gray(
+            &symbol,
+            &RenderOptions {
+                module_size: 4.0,
+                ..RenderOptions::default()
+            },
+        );
+        let linear_format = match case.format {
+            Format::Ean13 => tapirscan::Format::Ean13,
+            Format::Upca => tapirscan::Format::Upca,
+            Format::Ean8 => tapirscan::Format::Ean8,
+            Format::Upce => tapirscan::Format::Upce,
+            Format::DataBar => tapirscan::Format::DataBar,
+            Format::DataBarLimited => tapirscan::Format::DataBarLimited,
+            Format::DataBarExpanded => tapirscan::Format::DataBarExpanded,
+            _ => tapirscan::Format::Code128,
+        };
+        for mode in [tapirscan::Mode::Medium, tapirscan::Mode::High] {
+            let found = read_formats_in(&image, tapirscan::Format::Gs1Composite.into(), mode);
+            let [barcode] = found.as_slice() else {
+                missed.push((case.zint, mode, found.len()));
+                continue;
+            };
+            let composite = barcode.composite.expect("composite parts");
+            assert_eq!(composite.linear_format, linear_format, "{}", case.zint);
+            let (linear, component) = barcode.text.split_at(composite.linear_length);
+            assert_eq!(bare(linear) + &bare(component), expected(&case));
+            assert_eq!(
+                bare(component),
+                bare(&case.composite),
+                "{} {mode:?}",
+                case.zint
+            );
+        }
+    }
+    assert!(missed.is_empty(), "missed: {missed:?}");
 }
 
 /// A component which starts with an AI 90 value the encoder compacts: up to

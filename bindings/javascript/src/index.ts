@@ -59,6 +59,7 @@ interface RawDiagnosticBarcode {
   structuredAppend?: StructuredAppend;
   eanAddOn?: string;
   codabarStartStop?: string;
+  composite?: Composite;
   [key: string]: unknown;
 }
 export type DiagnosticBarcode = ReadonlyDeep<RawDiagnosticBarcode>;
@@ -77,6 +78,17 @@ export interface StructuredAppend {
   readonly count: number;
   readonly id?: string;
   readonly parity?: number;
+}
+/**
+ * The parts of a GS1Composite result. `text` starts with the linear symbol's
+ * element string, `linearLength` characters long; the 2D component's element
+ * string follows, after a GS ("\x1d") unless the linear part ends in a field of
+ * predefined length.
+ */
+export interface Composite {
+  /** Format of the linear symbol: an EAN/UPC, DataBar or GS1-128 ("Code128") format. */
+  readonly linearFormat: Format;
+  readonly linearLength: number;
 }
 /** One named value; names repeat where the payload repeats them. */
 export interface ContentField {
@@ -103,6 +115,8 @@ export interface Barcode {
   readonly eanAddOn?: string;
   /** Codabar start and stop characters (A to D) in reading order, such as "AB"; `text` omits them. Absent for other formats. */
   readonly codabarStartStop?: string;
+  /** The linear and 2D parts of a GS1Composite result; absent for other formats. */
+  readonly composite?: Composite;
   /** Recognized structure of `text` (GS1 elements, Wi-Fi, contact, payment, ...); absent for plain text. */
   readonly content?: Content;
   readonly polygon: Quad;

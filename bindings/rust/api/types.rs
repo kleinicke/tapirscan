@@ -181,7 +181,7 @@ pub type Quad = [[f64; 2]; 4];
 /// Serializing also parses [`content`](Barcode::content) and writes it as
 /// `{"kind": ..., "fields": [{"name": ..., "value": ...}]}`, omitted for plain
 /// text; deserializing ignores it, so a round trip recomputes it from `text`.
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize)]
 #[non_exhaustive]
 pub struct Barcode {
     /// Decoded text, excluding the separately reported retail supplement.
@@ -223,6 +223,43 @@ pub struct Barcode {
         skip_serializing_if = "Option::is_none"
     )]
     pub structured_append: Option<StructuredAppend>,
+    /// The parts of a [`Format::Gs1Composite`] result; `None` for other formats.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub composite: Option<Composite>,
+    /// The GS1 Composite linkage flag of a linear read: a 2D component
+    /// belongs to it. Only pairing uses it.
+    #[serde(skip)]
+    pub(crate) linked: bool,
+}
+impl PartialEq for Barcode {
+    fn eq(&self, other: &Self) -> bool {
+        // Exhaustive, so that a new field is compared or skipped on purpose.
+        let Self {
+            text,
+            format,
+            polygon,
+            support,
+            payload_bytes,
+            ean_add_on,
+            codabar_start_stop,
+            gs1,
+            reader_initialization,
+            structured_append,
+            composite,
+            linked: _,
+        } = self;
+        *text == other.text
+            && *format == other.format
+            && *polygon == other.polygon
+            && *support == other.support
+            && *payload_bytes == other.payload_bytes
+            && *ean_add_on == other.ean_add_on
+            && *codabar_start_stop == other.codabar_start_stop
+            && *gs1 == other.gs1
+            && *reader_initialization == other.reader_initialization
+            && *structured_append == other.structured_append
+            && *composite == other.composite
+    }
 }
 impl Serialize for Barcode {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -249,6 +286,8 @@ impl Serialize for Barcode {
             #[serde(rename = "structuredAppend", skip_serializing_if = "Option::is_none")]
             structured_append: Option<&'a StructuredAppend>,
             #[serde(skip_serializing_if = "Option::is_none")]
+            composite: Option<&'a Composite>,
+            #[serde(skip_serializing_if = "Option::is_none")]
             content: Option<crate::Content>,
         }
         Wire {
@@ -262,6 +301,7 @@ impl Serialize for Barcode {
             gs1: self.gs1,
             reader_initialization: self.reader_initialization,
             structured_append: self.structured_append.as_ref(),
+            composite: self.composite.as_ref(),
             content: self.content(),
         }
         .serialize(serializer)
@@ -323,6 +363,22 @@ pub struct StructuredAppend {
     pub id: Option<String>,
     /// Reader-provided sequence parity byte, when available.
     pub parity: Option<u8>,
+}
+/// The parts of a GS1 Composite symbol. Its `text` starts with the element
+/// string of the linear symbol, `linear_length` bytes long. The 2D component's
+/// element string follows, after a GS (`\x1d`) unless the linear part ends in
+/// a field of predefined length. The linear element string of EAN-13, UPC-A,
+/// EAN-8 and UPC-E is the GTIN-14 with AI `01`, as in `0100012345678905`.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, Eq, PartialEq)]
+#[serde(rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct Composite {
+    /// The format of the linear symbol: an EAN/UPC, `DataBar` or GS1-128
+    /// ([`Format::Code128`]) format.
+    pub linear_format: Format,
+    /// Bytes of `text` that come from the linear symbol. GS1 element strings
+    /// are ASCII, so this is also a count of characters.
+    pub linear_length: usize,
 }
 /// Localized but unread region, distinct from a decoded barcode.
 #[derive(Clone, Debug, Deserialize)]

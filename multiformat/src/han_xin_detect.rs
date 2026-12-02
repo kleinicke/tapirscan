@@ -763,6 +763,7 @@ pub fn detect(
                             bytes: Some(read.bytes),
                             structured_append: None,
                             reader_initialization: false,
+                            linked: false,
                             addon: None,
                             codabar_start_stop: None,
                             format: "HanXin".into(),

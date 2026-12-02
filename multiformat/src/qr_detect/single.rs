@@ -158,6 +158,7 @@ fn decode_transform(
                     bytes: Some(read.bytes),
                     structured_append: read.structured_append,
                     reader_initialization: false,
+                    linked: false,
                     addon: None,
                     codabar_start_stop: None,
                     format: "QRCode".into(),

@@ -20,7 +20,7 @@ use barcode_multiformat::formats::{
 };
 use barcode_multiformat::numeric::{f64_f32, f64_usize, usize_f64};
 use scanner_types::Format;
-use scanner_types::{Barcode, EngineScan, UndecodedRegion};
+use scanner_types::{Barcode, Composite, EngineScan, UndecodedRegion};
 
 use barcode_multiformat::matrix_readers::{self, Reader, Stacked};
 use barcode_multiformat::{Detection, binarization, regions};
@@ -692,9 +692,16 @@ pub(super) fn locate(
     Ok(())
 }
 
-/// The element string of a linear read that can carry a component.
+/// The element string of a linear read that can carry a component. `DataBar`
+/// and GS1-128 symbols carry a linkage flag and take a component only when it
+/// is set; EAN/UPC symbols have none.
 fn linear_text(barcode: &Barcode) -> Option<String> {
-    if barcode.format == Format::Code128 && barcode.gs1 != Some(true) {
+    let flagged = matches!(
+        barcode.format,
+        Format::DataBar | Format::DataBarLimited | Format::DataBarExpanded | Format::Code128
+    );
+    if flagged && !barcode.linked || barcode.format == Format::Code128 && barcode.gs1 != Some(true)
+    {
         return None;
     }
     linear_element_string(barcode.format.as_str(), &barcode.text)
@@ -768,6 +775,11 @@ pub(super) fn pair(scan: &mut EngineScan, mask: u64, include_regions: bool) {
             out.push(Barcode {
                 text: combine(&element_string, &component.text),
                 format: Format::Gs1Composite,
+                composite: Some(Composite {
+                    linear_format: barcode.format,
+                    linear_length: element_string.len(),
+                }),
+                linked: false,
                 polygon: [[u0, v0], [u1, v0], [u1, v1], [u0, v1]].map(|p| frame.point(p)),
                 support: barcode.support + component.support,
                 payload_bytes: None,
@@ -814,6 +826,8 @@ mod tests {
             gs1: Some(format == Format::Gs1Composite),
             reader_initialization: None,
             structured_append: None,
+            composite: None,
+            linked: false,
         }
     }
 
@@ -868,6 +882,13 @@ mod tests {
         assert_eq!(joined.format, Format::Gs1Composite);
         assert_eq!(joined.text, "010331234567890310ABC");
         assert_eq!(
+            joined.composite,
+            Some(Composite {
+                linear_format: Format::Ean13,
+                linear_length: 16,
+            })
+        );
+        assert_eq!(
             joined.polygon,
             [[100., 150.], [290., 150.], [290., 300.], [100., 300.]]
         );
@@ -921,6 +942,36 @@ mod tests {
         assert_eq!(
             texts,
             ["010331234567890321UPPER", "010501234567890021LOWER"]
+        );
+    }
+
+    #[test]
+    fn a_databar_symbol_takes_a_component_only_when_linked() {
+        let databar = |linked| Barcode {
+            linked,
+            gs1: Some(true),
+            ..read(Format::DataBar, "0100012345678905", EAN)
+        };
+        let mut result = scan(vec![
+            databar(false),
+            read(Format::Gs1Composite, "10ABC", CC),
+        ]);
+        pair(&mut result, GS1_COMPOSITE | Format::DataBar as u64, true);
+        assert_eq!(result.barcodes.len(), 1);
+        assert_eq!(result.barcodes[0].format, Format::DataBar);
+        assert_eq!(result.undecoded.len(), 1);
+
+        let mut result = scan(vec![databar(true), read(Format::Gs1Composite, "10ABC", CC)]);
+        pair(&mut result, GS1_COMPOSITE, false);
+        assert_eq!(result.barcodes.len(), 1);
+        // The GTIN field has a predefined length: no GS follows it.
+        assert_eq!(result.barcodes[0].text, "010001234567890510ABC");
+        assert_eq!(
+            result.barcodes[0].composite,
+            Some(Composite {
+                linear_format: Format::DataBar,
+                linear_length: 16,
+            })
         );
     }
 

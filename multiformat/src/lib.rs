@@ -95,6 +95,10 @@ pub struct StructuredAppend {
     pub parity: Option<u8>,
 }
 #[derive(Clone, Serialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Row assembly, reader-initialization, GS1 and linkage flags are independent read properties."
+)]
 pub struct Detection {
     /// The outline combines decoded rows, rather than one continuous barcode profile.
     #[serde(skip)]
@@ -109,6 +113,9 @@ pub struct Detection {
         skip_serializing_if = "std::ops::Not::not"
     )]
     pub reader_initialization: bool,
+    /// The GS1 linkage flag of a `DataBar` symbol: a 2D component belongs to it.
+    #[serde(skip)]
+    pub linked: bool,
     #[serde(rename = "eanAddOn", skip_serializing_if = "Option::is_none")]
     pub addon: Option<String>,
     #[serde(rename = "codabarStartStop", skip_serializing_if = "Option::is_none")]
@@ -129,7 +136,7 @@ pub struct Scan {
 }
 #[expect(
     clippy::struct_excessive_bools,
-    reason = "Profile, decode, GS1 and reader-initialization flags are independent read properties."
+    reason = "Profile, decode, GS1, reader-initialization and linkage flags are independent read properties."
 )]
 struct Group {
     profile_only: bool,
@@ -148,6 +155,7 @@ struct Group {
     error: f32,
     gs1: bool,
     reader_initialization: bool,
+    linked: bool,
     last_line: usize,
 }
 
@@ -1021,6 +1029,7 @@ pub fn scan_with_images(
                             && g.decoded == read.decoded
                             && g.text == read.text
                             && g.reader_initialization == read.reader_initialization
+                            && g.linked == read.linked
                             && (g.addon.is_none() || read.addon.is_none() || g.addon == read.addon)
                             && (g.angle - angle).abs() < 0.01
                             && (g.lo - lo).abs() < length * 0.25
@@ -1059,6 +1068,7 @@ pub fn scan_with_images(
                             error: read.error,
                             gs1: read.gs1,
                             reader_initialization: read.reader_initialization,
+                            linked: read.linked,
                             last_line: line_id,
                         });
                     }
@@ -1138,6 +1148,7 @@ pub fn scan_with_images(
                 bytes: None,
                 structured_append: None,
                 reader_initialization: g.reader_initialization,
+                linked: g.linked,
                 addon: if addon_confirmed { g.addon } else { None },
                 codabar_start_stop: g.codabar_start_stop,
                 format: g.format,
@@ -1584,6 +1595,7 @@ mod itf_fragment_tests {
             bytes: None,
             structured_append: None,
             reader_initialization: false,
+            linked: false,
             addon: None,
             codabar_start_stop: None,
             format: "ITF".into(),

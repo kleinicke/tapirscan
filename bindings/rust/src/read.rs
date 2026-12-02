@@ -28,6 +28,9 @@ pub(crate) struct Read {
         rename = "readerInitialization"
     )]
     pub reader_initialization: Option<bool>,
+    /// The GS1 Composite linkage flag of a linear read.
+    #[serde(skip)]
+    pub linked: bool,
     #[serde(skip_serializing_if = "Option::is_none", rename = "structuredAppend")]
     pub structured_append: Option<barcode_multiformat::StructuredAppend>,
     /// Reader-specific diagnostics do not participate in acceptance or ranking.
@@ -68,6 +71,7 @@ impl Read {
             codabar_start_stop: None,
             gs1: None,
             reader_initialization: None,
+            linked: false,
             structured_append: None,
             payload: ReaderPayload::default(),
             rank: None,
@@ -106,6 +110,7 @@ impl Read {
             codabar_start_stop: value.codabar_start_stop,
             gs1: Some(value.gs1),
             reader_initialization,
+            linked: value.linked,
             structured_append: value.structured_append,
             payload: ReaderPayload {
                 error: Some(f64::from(value.error)),
@@ -130,6 +135,7 @@ impl Read {
             codabar_start_stop: self.codabar_start_stop.map(str::to_owned),
             gs1: self.gs1,
             reader_initialization: self.reader_initialization,
+            linked: self.linked,
             structured_append: self.structured_append.map(|value| {
                 scanner_types::StructuredAppend {
                     index: value.index,
@@ -138,6 +144,7 @@ impl Read {
                     parity: value.parity,
                 }
             }),
+            composite: None,
         })
     }
 }

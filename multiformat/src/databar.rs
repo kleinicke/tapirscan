@@ -412,6 +412,7 @@ pub fn decode(runs: &[f32], s: usize) -> Option<Read> {
         error: (le + re + chars.iter().map(|c| c.2).sum::<f32>()) / 6.,
         gs1: true,
         reader_initialization: false,
+        linked: value >= 10_000_000_000_000,
     })
 }
 #[cfg(test)]
@@ -753,6 +754,7 @@ impl Stacked {
                     bytes: None,
                     structured_append: None,
                     reader_initialization: false,
+                    linked: value >= 10_000_000_000_000,
                     addon: None,
                     codabar_start_stop: None,
                     format: "DataBar".into(),

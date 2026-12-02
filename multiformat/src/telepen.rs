@@ -218,6 +218,7 @@ pub(crate) fn decode(
                 error: max_error,
                 gs1: false,
                 reader_initialization: false,
+                linked: false,
             });
         }
         if words.len() >= MAX_CODEWORDS {

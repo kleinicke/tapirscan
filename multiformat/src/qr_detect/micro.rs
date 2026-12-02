@@ -285,6 +285,7 @@ fn decode_finder(
                         bytes: Some(read.bytes),
                         structured_append: None,
                         reader_initialization: false,
+                        linked: false,
                         addon: None,
                         format: "MicroQRCode".into(),
                         text: read.text,

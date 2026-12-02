@@ -206,6 +206,7 @@ pub fn detect(
                             error: f(payload.corrected),
                             structured_append: payload.structured_append,
                             reader_initialization: false,
+                            linked: false,
                             gs1: payload.gs1,
                             assembled_rows: false,
                             addon: None,

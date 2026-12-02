@@ -766,6 +766,7 @@ fn outlined(
         error: f(corrected),
         structured_append: payload.structured_append,
         reader_initialization: payload.reader_initialization,
+        linked: false,
         gs1: payload.gs1,
         assembled_rows: true,
         addon: None,

@@ -67,8 +67,10 @@
 - GS1 Composite (`GS1Composite`, bit 17592186044416, opt-in): an EAN/UPC,
   DataBar, DataBar Expanded or GS1-128 symbol with its CC-A, CC-B or CC-C
   component is reported once, as the combined GS1 element string of both parts
-  (ISO/IEC 24723). Selecting it also reads the linear symbol's format. See
-  [the format notes](docs/FORMATS.md#gs1-composite).
+  (ISO/IEC 24723), with `composite` naming the linear symbol's format and
+  where its element string ends. A DataBar or GS1-128 symbol takes a component
+  only when its linkage flag is set. Selecting it also reads the linear
+  symbol's format. See [the format notes](docs/FORMATS.md#gs1-composite).
 - Experimental content kinds `Leitcode`, `Identcode`, `UPUS10`, `DPD`,
   `UPNQR` and `Mailmark2D`. Barcode content now also uses the barcode's format:
   14 ITF digits are a GTIN-14 (`GS1`) when the GS1 check digit holds, else a

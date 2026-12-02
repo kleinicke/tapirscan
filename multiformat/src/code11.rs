@@ -158,6 +158,7 @@ fn finish(r: &[f32], s: usize, end: usize, values: &[usize]) -> Option<Read> {
         codabar_start_stop: None,
         gs1: false,
         reader_initialization: false,
+        linked: false,
     })
 }
 

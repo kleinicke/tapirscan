@@ -162,6 +162,7 @@ fn finish(r: &[f32], s: usize, stop: usize, digits: &[u8]) -> Option<Read> {
         error,
         gs1: false,
         reader_initialization: false,
+        linked: false,
     })
 }
 

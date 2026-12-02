@@ -370,8 +370,18 @@ CC-C (PDF417-based) component.
   combined GS1 element string, the linear part first, with GS between fields
   that need one (as DataBar Expanded reports it). Its outline covers both
   parts.
+- The result also names its parts: `composite` holds the linear symbol's
+  format and the length of its element string at the start of the text
+  (`linear_format` and `linear_length` in Rust and Python, `linearFormat` and
+  `linearLength` in JSON, JavaScript and the other bindings). The component's
+  element string follows, after a GS unless the linear part ends in a field of
+  predefined length. EAN/UPC parts are reported as the GTIN-14 with AI `01`.
 - All encodation methods of the component are read, including the compacted
   forms for dates with lot numbers and for AI 90.
+- DataBar, DataBar Limited, DataBar Expanded and GS1-128 symbols carry a
+  linkage flag that says a component belongs to them; only a linear read with
+  the flag set takes a component, and only such reads are searched for one.
+  EAN/UPC symbols have no flag.
 - Several composites on one image each keep their own parts: a component joins
   the closest linear read below it, in its own reading direction.
 - A component with no linear read below it is not reported, and a linear
