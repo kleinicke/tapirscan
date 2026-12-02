@@ -11,11 +11,18 @@ The implementation details below focus on EAN-13; other formats use different re
 Our benchmarks showed that Tapirscan is **as good as zxing-cpp on well-aligned
 barcodes and superior on rotated, blurred, or distorted barcodes**.
 
-For Full HD (1080p) frames, Tapirscan generally takes about **twice the runtime
-of zxing-cpp**, but is **faster on 4K video**. Runtime depends on the amount of
-contrast and barcode-like detail in the image: more candidate structures can
-require more scanning work. Image dimensions, selected formats and effort mode
-also affect the result.
+Speed depends on the image. Reading EAN-13 from photos with Tapirscan's medium
+effort in Google Chrome, compared with zxing-wasm 3.1.1:
+
+| Photos scaled to | Typical (median) scan, Tapirscan / zxing-cpp | Average scan, Tapirscan / zxing-cpp |
+| ---------------- | -------------------------------------------- | ----------------------------------- |
+| Full HD (1920)   | 19 ms / 17 ms                                | 59 ms / 17 ms                       |
+| 4K (3840)        | 28 ms / 44 ms                                | 75 ms / 44 ms                       |
+
+zxing-cpp takes about the same time on every frame. Tapirscan is quick when a
+barcode is easy to find and spends extra recovery work on frames where it is not,
+which can take several times longer; those frames raise its average. Image
+content, selected formats, effort mode and hardware all affect the result.
 
 These findings describe the benchmark workloads; the [benchmark guide](BENCHMARKS.md)
 sets out how to reproduce comparisons on a fixed image set.
@@ -110,10 +117,12 @@ perspective distortion, or damaged symbol. See [architecture](ARCHITECTURE.md).
 
 ## Which is faster?
 
-The benchmark pattern is roughly twice zxing-cpp's runtime at Full HD and faster
-scanning at 4K. Contrast and barcode-like detail influence how much work Tapirscan
-performs, so resolution alone does not determine scan time. Selected formats,
-effort mode, search options, decoder build and device also affect runtime.
+Neither is faster on every image. In the measurements [above](#benchmark-results),
+Tapirscan's typical scan is about level with zxing-cpp at Full HD and quicker at
+4K, while its average scan is slower because of frames that need recovery work.
+Contrast and barcode-like detail influence how much work Tapirscan performs, so
+resolution alone does not determine scan time. Selected formats, effort mode,
+search options, decoder build and device also affect runtime.
 
 The demo offers an accessible comparison on your images. Use a fixed image set
 and report correct instances, wrong values, missed symbols and latency percentiles

@@ -14,7 +14,6 @@ ABI functions; they are written in each binding's own language.
 - Finish locks acceptance and undo, including for an empty list. Reset empties the session, clears history and retains the selected mode.
 - Entries and finished results are immutable snapshots unaffected by later edits or reset.
 - Keep each session on one thread, actor or isolate. History grows with accepted units; reset or finish bounded application tasks instead of keeping an unlimited session alive.
-- Quantities have the JavaScript safe-integer ceiling (9,007,199,254,740,991). Overflow is an error (a precondition failure in Swift).
 
 The application decides which decoded results to accept. When several barcodes
 are visible, ask the user to select one or explicitly choose list behavior.

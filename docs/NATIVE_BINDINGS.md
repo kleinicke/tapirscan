@@ -54,6 +54,11 @@ destructors, `close` or `dispose`.
 Status failures never unwind through the C ABI. Out-of-memory and invalid raw
 memory are outside that guarantee.
 
+## Scan sessions
+
+[Scan sessions](SCAN_SESSIONS.md) (preview) keep the state of a scanning workflow on
+top of results: duplicates, quantities and undo.
+
 ## Tests
 
 Build and test steps are in [validation](VALIDATION.md). `scripts/test_bindings.py`
@@ -63,5 +68,3 @@ part of this comparison.
 
 Python wheels bundle the native library; the Java JAR and the C/C++ package ship
 it separately.
-
-See [scan sessions](SCAN_SESSIONS.md) for preview single/list acceptance workflows and language coverage.

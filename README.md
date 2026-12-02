@@ -212,10 +212,11 @@ along their geometry, with bounded retries and a small-detail recovery pass in
 the higher effort modes.
 
 Our benchmarks showed that Tapirscan is **as good as zxing-cpp on well-aligned
-barcodes and superior on rotated, blurred, or distorted barcodes**. On Full HD
-(1080p) frames, Tapirscan with medium effort generally takes about **twice the runtime of zxing-cpp**,
-but is **faster on 4K video**. Runtime depends on the amount of contrast and
-barcode-like detail in the image, as well as the selected formats and effort mode.
+barcodes and superior on rotated, blurred, or distorted barcodes**. Reading EAN-13
+with medium effort, a **typical Full HD (1080p) frame takes about as long as with
+zxing-cpp, and a typical 4K frame less**. Frames in which no barcode is found
+quickly get extra recovery work and can take several times longer, so the
+**average** scan takes longer than zxing-cpp's.
 
 **[Read the illustrated comparison and benchmark context](docs/COMPARISON.md).**
 
@@ -265,6 +266,7 @@ it expects. Wrong reads, duplicates and missed symbols remain possible.
 | Generate test barcodes             | [Generating barcodes](docs/GENERATING_BARCODES.md)                                                                                                                                                                                                   |
 | Scan Python images and arrays      | [Python](bindings/python/README.md)                                                                                                                                                                                                                  |
 | Use another native language        | [Rust](bindings/rust/README.md), [C](bindings/c/README.md), [C++](bindings/cpp/README.md), [Java](bindings/java/README.md), [Swift](bindings/swift/README.md), [Android](bindings/android/README.md), [Dart and Flutter](bindings/flutter/README.md) |
+| Collect scans into lists (preview) | [Scan sessions](docs/SCAN_SESSIONS.md)                                                                                                                                                                                                               |
 | Choose formats                     | [Format coverage](docs/FORMATS.md)                                                                                                                                                                                                                   |
 | Make scanning fast                 | [Fast end-to-end scanning](docs/PERFORMANCE.md)                                                                                                                                                                                                      |
 | Understand the scanner             | [Comparison](docs/COMPARISON.md) · [Architecture](docs/ARCHITECTURE.md)                                                                                                                                                                              |
@@ -297,5 +299,3 @@ Licensed under either the [MIT License](LICENSE-MIT) or the
 (`MIT OR Apache-2.0`), copyright © 2026 Florian Nick.
 Third-party components retain their own licenses and
 [notices](multiformat/THIRD_PARTY_NOTICES.md).
-
-See [scan sessions](docs/SCAN_SESSIONS.md) for preview single/list acceptance workflows and language coverage.

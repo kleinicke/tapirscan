@@ -8,10 +8,10 @@ over. This guide describes the input paths and how to avoid unnecessary copies.
 
 Our browser benchmarks compare against **zxing-cpp via zxing-wasm 3.1.1**,
 not a native C++ build. Tapirscan matched zxing-cpp on well-aligned barcodes and was
-superior on rotated, blurred, or distorted barcodes. Full HD (1080p) scans generally
-took about twice as long as zxing-cpp, while Tapirscan was faster on 4K video.
-Runtime depends on the amount of contrast and barcode-like detail in the image,
-as well as the selected formats and effort mode. See the
+superior on rotated, blurred, or distorted barcodes. Reading EAN-13 with medium
+effort, a typical Full HD (1080p) scan took about as long as zxing-cpp and a typical
+4K scan less, but frames without an easily found barcode took several times longer,
+so Tapirscan's average scan was slower at both sizes. See the
 [comparison](COMPARISON.md) and [benchmark protocol](BENCHMARKS.md).
 
 ## The five rules
