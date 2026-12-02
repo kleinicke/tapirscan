@@ -3,18 +3,26 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* 32-bit x86 aligns 64-bit struct members to four bytes; every other
+   supported target, including 32-bit Arm, aligns them to eight. */
+#if defined(__i386__)
+#define LAYOUT(usual, x86) (x86)
+#else
+#define LAYOUT(usual, x86) (usual)
+#endif
+
 int main(void) {
     /* The C compiler must agree with the Rust layouts. */
-    assert(sizeof(tapirscan_image) == 48);
-    assert(sizeof(tapirscan_summary) == 48);
-    assert(sizeof(tapirscan_barcode) == 144);
+    assert(sizeof(tapirscan_image) == LAYOUT(48, 40));
+    assert(sizeof(tapirscan_summary) == LAYOUT(48, 44));
+    assert(sizeof(tapirscan_barcode) == LAYOUT(144, 140));
     assert(sizeof(tapirscan_region) == 72);
     assert(tapirscan_abi_version() == TAPIRSCAN_ABI_VERSION);
     assert(strcmp(tapirscan_format_name(TAPIRSCAN_FORMAT_QR_CODE), "QRCode") == 0);
     assert(tapirscan_format_name(TAPIRSCAN_FORMATS_RETAIL) == NULL);
     assert(TAPIRSCAN_FORMAT_RM4SCC == UINT64_C(1) << 32);
     assert(strcmp(tapirscan_format_name(TAPIRSCAN_FORMAT_RM4SCC), "RM4SCC") == 0);
-    assert(sizeof(tapirscan_scanner_options) == 24);
+    assert(sizeof(tapirscan_scanner_options) == LAYOUT(24, 20));
 
     const char *wifi = "WIFI:S:Cafe;T:WPA;P:secret;;";
     tapirscan_content content = 0;
@@ -89,7 +97,7 @@ int main(void) {
     assert(info.mode == TAPIRSCAN_MODE_HIGH && info.width == 64 && info.height == 64);
     uint64_t length = 0;
     assert(tapirscan_result_json_length(result, &length) == TAPIRSCAN_OK);
-    uint8_t *json = malloc(length + 1);
+    uint8_t *json = malloc((size_t)length + 1);
     assert(json);
     assert(tapirscan_result_copy_json(result, json, length) == TAPIRSCAN_BUFFER_TOO_SMALL);
     assert(tapirscan_result_copy_json(result, json, length + 1) == TAPIRSCAN_OK);

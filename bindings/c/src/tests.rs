@@ -151,15 +151,29 @@ unsafe fn json(result: u64) -> String {
     String::from_utf8(bytes).unwrap()
 }
 
+/// The size on 32-bit x86, which aligns 64-bit members to four bytes, or the
+/// size everywhere else, including 32-bit Arm. `tests/smoke.c` expects the same.
+const fn layout(usual: usize, x86: usize) -> usize {
+    if cfg!(target_arch = "x86") {
+        x86
+    } else {
+        usual
+    }
+}
+
+// Checked while compiling, so cross builds of the tests verify their targets.
+const _: () = {
+    assert!(std::mem::size_of::<ScannerOptionsC>() == layout(24, 20));
+    assert!(std::mem::size_of::<ImageC>() == layout(48, 40));
+    assert!(std::mem::size_of::<ResultInfoC>() == layout(48, 44));
+    assert!(std::mem::size_of::<BarcodeC>() == layout(144, 140));
+    assert!(std::mem::size_of::<RegionC>() == 72);
+    assert!(std::mem::size_of::<ContentSummaryC>() == layout(16, 12));
+    assert!(std::mem::size_of::<ContentLengthsC>() == 16);
+};
+
 #[test]
-fn layouts_match_the_header() {
-    assert_eq!(std::mem::size_of::<ScannerOptionsC>(), 24);
-    assert_eq!(std::mem::size_of::<ImageC>(), 48);
-    assert_eq!(std::mem::size_of::<ResultInfoC>(), 48);
-    assert_eq!(std::mem::size_of::<BarcodeC>(), 144);
-    assert_eq!(std::mem::size_of::<RegionC>(), 72);
-    assert_eq!(std::mem::size_of::<ContentSummaryC>(), 16);
-    assert_eq!(std::mem::size_of::<ContentLengthsC>(), 16);
+fn abi_version_matches_the_header() {
     assert_eq!(tapirscan_abi_version(), 8);
 }
 

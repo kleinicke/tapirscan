@@ -173,7 +173,8 @@ concurrently, and each scan uses extra threads unless `parallel` is off. Destroy
 and invalid raw memory are outside that guarantee, and valid pointers remain the
 caller's responsibility. Sizes and indices are `uint64_t` on every platform; on
 32-bit platforms values beyond the address space fail with
-`TAPIRSCAN_ERROR_ARGUMENT`.
+`TAPIRSCAN_ERROR_ARGUMENT`. Struct layouts follow the platform's C rules: 32-bit
+x86 aligns 64-bit members to four bytes, so some structs are smaller there.
 
 ## Prebuilt libraries
 

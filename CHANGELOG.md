@@ -88,8 +88,8 @@
   API 21+ (was API 24+, 64-bit only). Apps with minSdk 21 to 23 need core
   library desugaring for `Optional`. Flutter builds for 32-bit Android, and the
   release adds `android-arm` and `android-ia32` native archives. The C ABI and
-  the C++ wrapper now build on 32-bit targets; sizes that do not fit the address
-  space return `TAPIRSCAN_ERROR_ARGUMENT`.
+  the C++ wrapper now build on 32-bit targets and are tested on 32-bit x86;
+  sizes that do not fit the address space return `TAPIRSCAN_ERROR_ARGUMENT`.
 - MSI Plessey (opt-in) tolerates more bar spread from print gain at about 3
   pixels per module, which Belgian pharmacy CNK labels need. Low no longer
   returns the same MSI symbol twice.

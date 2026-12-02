@@ -263,6 +263,10 @@ jobs:
             python3 scripts/build_flutter_native.py --target "$target" --output "build/flutter-native/$target" \
               --linker "$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" --android-api 21
           done
+      - name: Test the native library on 32-bit x86 and compile it for 32-bit Arm
+        run: |
+          sudo sysctl -w kernel.pid_max=65535
+          python3 scripts/test_32bit.py --ndk "$ANDROID_NDK_LATEST_HOME"
       - run: python3 scripts/build_native.py
       - name: Test the JNI bridge on the desktop JVM
         run: python3 scripts/test_android_jni.py
