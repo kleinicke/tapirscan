@@ -88,9 +88,12 @@ unstable schema).
 `Barcode` contains `text()`, `format()`, `polygon()` (four `Point`s in
 source-image pixels, top-left origin), `support()`, and optional
 `payloadBytes()`, `eanAddOn()`, `gs1()`, `readerInitialization()`,
-`structuredAppend()` and `codabarStartStop()` (Codabar start and stop
-characters such as `"AB"`, which `text()` omits). An empty optional means the
-reader did not report it.
+`structuredAppend()`, `codabarStartStop()` (Codabar start and stop
+characters such as `"AB"`, which `text()` omits) and `composite()`. An empty
+optional means the reader did not report it. A GS1 Composite read has a
+`Composite(Format linearFormat, long linearLength)`: its text starts with the
+linear symbol's element string, `linearLength` characters long, and the 2D
+component's element string follows.
 `rect()` returns `Rect(int left, int top, int width, int height)`. `Format.toString()`
 gives names such as `"QRCode"`.
 

@@ -38,6 +38,7 @@ private func parseContent(format: UInt64, _ text: String, gs1: Bool) throws -> C
     guard handle != 0 else { return nil }
     defer { tapirscan_content_destroy(handle) }
     var summary = tapirscan_content_summary()
+    summary.struct_size = structSize(tapirscan_content_summary.self)
     try check(tapirscan_content_info(handle, &summary))
     guard let kind = ContentKind(rawValue: summary.kind) else {
         throw TapirscanError.unknown("content kind", summary.kind)
@@ -50,6 +51,7 @@ private func parseContent(format: UInt64, _ text: String, gs1: Bool) throws -> C
     var fields: [ContentField] = []
     for index in 0..<summary.field_count {
         var lengths = tapirscan_content_lengths()
+        lengths.struct_size = structSize(tapirscan_content_lengths.self)
         try check(tapirscan_content_field(handle, index, &lengths))
         fields.append(ContentField(
             name: try copy(index, TAPIRSCAN_CONTENT_FIELD_NAME, lengths.name_length),

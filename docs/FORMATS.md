@@ -372,8 +372,9 @@ CC-C (PDF417-based) component.
   parts.
 - The result also names its parts: `composite` holds the linear symbol's
   format and the length of its element string at the start of the text
-  (`linear_format` and `linear_length` in Rust and Python, `linearFormat` and
-  `linearLength` in JSON, JavaScript and the other bindings). The component's
+  (`linear_format` and `linear_length` in Rust, Python and C++,
+  `composite_linear_format` and `composite_linear_length` in C, `linearFormat`
+  and `linearLength` in JSON, JavaScript and the other bindings). The component's
   element string follows, after a GS unless the linear part ends in a field of
   predefined length. EAN/UPC parts are reported as the GTIN-14 with AI `01`.
 - All encodation methods of the component are read, including the compacted

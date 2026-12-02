@@ -21,15 +21,17 @@ public final class Barcode {
     private final Boolean readerInitialization;
     private final StructuredAppend structuredAppend;
     private final String codabarStartStop;
+    private final Composite composite;
 
     /**
      * Called from JNI with UTF-8 byte arrays (JNI strings use modified UTF-8), {@code null}
      * for absent optional fields, tri-state flags of -1 (not reported), 0 or 1, and a
-     * structured-append count of 0 when absent.
+     * structured-append count and composite linear format of 0 when absent.
      */
     Barcode(byte[] text, long format, double[] polygon, long support, byte[] payloadBytes,
             byte[] eanAddOn, int gs1, int readerInitialization, long appendIndex,
-            long appendCount, byte[] appendId, int appendParity, byte[] codabarStartStop) {
+            long appendCount, byte[] appendId, int appendParity, byte[] codabarStartStop,
+            long compositeLinearFormat, long compositeLinearLength) {
         this.text = new String(text, StandardCharsets.UTF_8);
         this.format = Format.fromBit(format);
         List<Point> corners = new ArrayList<>(4);
@@ -46,6 +48,8 @@ public final class Barcode {
                         appendParity < 0 ? OptionalInt.empty() : OptionalInt.of(appendParity));
         this.codabarStartStop = codabarStartStop == null ? null
                 : new String(codabarStartStop, StandardCharsets.US_ASCII);
+        this.composite = compositeLinearFormat == 0 ? null
+                : new Composite(Format.fromBit(compositeLinearFormat), compositeLinearLength);
     }
 
     /** Decoded text. */
@@ -99,6 +103,11 @@ public final class Barcode {
         return Optional.ofNullable(codabarStartStop);
     }
 
+    /** The parts of a GS1 Composite read; empty for other reads. */
+    public Optional<Composite> composite() {
+        return Optional.ofNullable(composite);
+    }
+
     /** Enclosing integer pixel bounds, from floor(minimum) to ceil(maximum). */
     public Rect rect() {
         double left = Double.POSITIVE_INFINITY;
@@ -127,13 +136,14 @@ public final class Barcode {
                 && Objects.equals(eanAddOn, b.eanAddOn) && Objects.equals(gs1, b.gs1)
                 && Objects.equals(readerInitialization, b.readerInitialization)
                 && Objects.equals(structuredAppend, b.structuredAppend)
-                && Objects.equals(codabarStartStop, b.codabarStartStop);
+                && Objects.equals(codabarStartStop, b.codabarStartStop)
+                && Objects.equals(composite, b.composite);
     }
 
     @Override
     public int hashCode() {
         return Objects.hash(text, format, polygon, support, Arrays.hashCode(payloadBytes), eanAddOn,
-                gs1, readerInitialization, structuredAppend, codabarStartStop);
+                gs1, readerInitialization, structuredAppend, codabarStartStop, composite);
     }
 
     @Override

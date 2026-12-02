@@ -76,9 +76,12 @@ for group membership and opt-in formats.
 
 Each `Barcode` has `text()`, `format()`, `polygon()`, `rect()`, `support()`,
 `payloadBytes()`, `eanAddOn()`, `gs1()`, `readerInitialization()`,
-`structuredAppend()` and `codabarStartStop()` (Codabar start and stop characters
-such as `"AB"`, which `text()` omits); optional fields are `Optional`s, empty
-when unavailable.
+`structuredAppend()`, `codabarStartStop()` (Codabar start and stop characters
+such as `"AB"`, which `text()` omits) and `composite()`; optional fields are
+`Optional`s, empty when unavailable. For a GS1 Composite read, `composite()` gives
+`linearFormat()` and `linearLength()`: the text starts with the linear symbol's
+element string, `linearLength` characters long, and the 2D component's element
+string follows.
 The class is named `Scanner` like its Java counterpart; import it by name rather
 than with `java.util.*`.
 

@@ -9,8 +9,14 @@ library.
 - C: `tapirscan_format`, the `formats` fields of `tapirscan_scanner_options` and
   `tapirscan_scan_options`, and the `format` fields of `tapirscan_barcode` and
   `tapirscan_region` are `uint64_t`; `tapirscan_format_name` takes a `uint64_t`.
-  On 64-bit targets the structures grow to 24, 8, 144 and 72 bytes (on 32-bit
-  x86: 20, 8, 140 and 72).
+- C: every structure except `tapirscan_point` and `tapirscan_error` starts with
+  `uint32_t struct_size`, which callers set to `sizeof` the structure, for
+  inputs and for result structures alike; zero is rejected. Field orders
+  changed, so positional initializers must be rewritten:
+  `tapirscan_image image = {sizeof image, channels, length, width, height,
+stride, pixels}`, `TAPIRSCAN_SCANNER_OPTIONS_INIT`,
+  `TAPIRSCAN_SCAN_OPTIONS_INIT`, and `tapirscan_barcode barcode = {sizeof
+barcode}` for outputs. See "Extending the ABI" in `tapirscan.h`.
 - C++: `Format` and masks are `std::uint64_t`.
 - Java and Android: `Format.bit()` returns `long`.
 - Swift: masks are `UInt64`. Dart and Python read and write 64-bit fields.
@@ -143,9 +149,8 @@ Python and JavaScript callers need no source changes. Java and C++ need small on
   `MSI_PLESSEY`, or has a `default`.
 - C++: a `switch` over `Format` warns under `-Wswitch` until it covers the new
   values or has a `default`.
-- C and C++: three-value `tapirscan_scanner_options` initializers from 1.3.0 keep
-  working, but `-Wmissing-field-initializers` warns. Use
-  `TAPIRSCAN_SCANNER_OPTIONS_INIT` or a designated initializer.
+- C and C++: use `TAPIRSCAN_SCANNER_OPTIONS_INIT` or a designated initializer
+  for `tapirscan_scanner_options`.
 
 Two runtime changes affect every native binding:
 

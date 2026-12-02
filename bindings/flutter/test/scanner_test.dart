@@ -138,6 +138,7 @@ void main() {
     expect(result.values, [_ean]);
     final barcode = result.best!;
     expect(barcode.format, Format.ean13);
+    expect(barcode.composite, isNull);
     expect(barcode.polygon, hasLength(4));
     expect(barcode.rect.left, inInclusiveRange(40, 60));
     expect(barcode.rect.width, greaterThan(300));

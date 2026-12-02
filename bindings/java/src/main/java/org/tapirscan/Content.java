@@ -55,13 +55,13 @@ public record Content(ContentKind kind, List<ContentField> fields) {
             if (content == 0) return Optional.empty();
             try {
                 MemorySegment summary = arena.allocate(Native.CONTENT_SUMMARY);
-                lib.check(Native.call(lib.contentInfo, content, summary));
+                lib.check(Native.call(lib.contentInfo, content, Native.sized(summary)));
                 ContentKind kind = ContentKind.of(summary.get(JAVA_INT, Native.offset(Native.CONTENT_SUMMARY, "kind")));
                 long count = summary.get(JAVA_LONG, Native.offset(Native.CONTENT_SUMMARY, "fieldCount"));
                 List<ContentField> fields = new ArrayList<>();
                 MemorySegment lengths = arena.allocate(Native.CONTENT_LENGTHS);
                 for (long i = 0; i < count; i++) {
-                    lib.check(Native.call(lib.contentField, content, i, lengths));
+                    lib.check(Native.call(lib.contentField, content, i, Native.sized(lengths)));
                     long nameLength = lengths.get(JAVA_LONG, Native.offset(Native.CONTENT_LENGTHS, "nameLength"));
                     long valueLength = lengths.get(JAVA_LONG, Native.offset(Native.CONTENT_LENGTHS, "valueLength"));
                     fields.add(new ContentField(copy(lib, arena, content, i, PART_NAME, nameLength),

@@ -173,6 +173,25 @@ class WriteTest(unittest.TestCase):
             img = image(fmt, data, module_size=3, **options)
             self.assertEqual(read(img, [fmt]), [data], fmt)
 
+    @unittest.skipUnless(HAS_READER, "scanner library not built")
+    def test_composite_parts(self) -> None:
+        """A GS1 Composite read names its linear part."""
+        img = image("EAN13", "331234567890", composite="(99)1234-abcd", module_size=3)
+        (barcode,) = tapirscan.scan(
+            img.pixel_image(), mode="medium", formats=["GS1Composite"]
+        ).barcodes
+        self.assertEqual(barcode.format, "GS1Composite")
+        self.assertEqual(barcode.text, "0103312345678903991234-abcd")
+        self.assertEqual(barcode.composite, tapirscan.Composite("EAN13", 16))
+        self.assertEqual(
+            barcode.as_dict()["composite"],
+            {"linear_format": "EAN13", "linear_length": 16},
+        )
+        (linear,) = tapirscan.scan(
+            img.pixel_image(), mode="medium", formats=["EAN13"]
+        ).barcodes
+        self.assertIsNone(linear.composite)
+
 
 if __name__ == "__main__":
     unittest.main()

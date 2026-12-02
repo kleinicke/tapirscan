@@ -3,35 +3,38 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* 32-bit x86 aligns 64-bit struct members to four bytes; every other
-   supported target, including 32-bit Arm, aligns them to eight. */
-#if defined(__i386__)
-#define LAYOUT(usual, x86) (x86)
-#else
-#define LAYOUT(usual, x86) (usual)
-#endif
-
 int main(void) {
-    /* The C compiler must agree with the Rust layouts. */
-    assert(sizeof(tapirscan_image) == LAYOUT(48, 40));
-    assert(sizeof(tapirscan_summary) == LAYOUT(48, 44));
-    assert(sizeof(tapirscan_barcode) == LAYOUT(144, 140));
-    assert(sizeof(tapirscan_region) == 72);
+    /* The C compiler must agree with the Rust layouts. Only the image holds a
+       pointer: 32-bit x86 aligns its 64-bit members to four bytes, so it is 44
+       bytes there, and 48 on every other target, including 32-bit Arm. */
+#if defined(__i386__)
+    assert(sizeof(tapirscan_image) == 44);
+#else
+    assert(sizeof(tapirscan_image) == 48);
+#endif
+    assert(sizeof(tapirscan_scanner_options) == 24);
+    assert(sizeof(tapirscan_scan_options) == 16);
+    assert(sizeof(tapirscan_summary) == 48);
+    assert(sizeof(tapirscan_barcode) == 160);
+    assert(sizeof(tapirscan_region) == 80);
+    assert(sizeof(tapirscan_content_summary) == 16);
+    assert(sizeof(tapirscan_content_lengths) == 24);
     assert(tapirscan_abi_version() == TAPIRSCAN_ABI_VERSION);
     assert(strcmp(tapirscan_format_name(TAPIRSCAN_FORMAT_QR_CODE), "QRCode") == 0);
     assert(tapirscan_format_name(TAPIRSCAN_FORMATS_RETAIL) == NULL);
     assert(TAPIRSCAN_FORMAT_RM4SCC == UINT64_C(1) << 32);
     assert(strcmp(tapirscan_format_name(TAPIRSCAN_FORMAT_RM4SCC), "RM4SCC") == 0);
-    assert(sizeof(tapirscan_scanner_options) == LAYOUT(24, 20));
 
     const char *wifi = "WIFI:S:Cafe;T:WPA;P:secret;;";
     tapirscan_content content = 0;
     assert(tapirscan_parse_content((const uint8_t *)wifi, strlen(wifi), -1, &content, NULL) == TAPIRSCAN_OK);
-    tapirscan_content_summary content_info;
+    tapirscan_content_summary content_info = {0};
+    assert(tapirscan_content_info(content, &content_info) == TAPIRSCAN_INVALID_ARGUMENT);
+    content_info.struct_size = sizeof content_info;
     assert(tapirscan_content_info(content, &content_info) == TAPIRSCAN_OK);
     assert(content_info.kind == TAPIRSCAN_CONTENT_WIFI && content_info.field_count == 3);
     assert(strcmp(tapirscan_content_kind_name(content_info.kind), "WiFi") == 0);
-    tapirscan_content_lengths field;
+    tapirscan_content_lengths field = {.struct_size = sizeof field};
     assert(tapirscan_content_field(content, 0, &field) == TAPIRSCAN_OK && field.value_length == 4);
     char ssid[5];
     assert(tapirscan_content_copy(content, 0, TAPIRSCAN_CONTENT_FIELD_VALUE, (uint8_t *)ssid, sizeof(ssid)) == TAPIRSCAN_OK);
@@ -40,7 +43,7 @@ int main(void) {
 
     uint8_t pixels[64 * 64];
     memset(pixels, 255, sizeof(pixels));
-    tapirscan_image image = {pixels, 1, 64, 64, 1, 0};
+    tapirscan_image image = {sizeof image, 1, 1, 64, 64, 0, pixels};
     tapirscan_scanner scanner = 0;
     tapirscan_result result = 123;
     tapirscan_scanner_options options = TAPIRSCAN_SCANNER_OPTIONS_INIT;
@@ -54,25 +57,24 @@ int main(void) {
     assert(result == 0);
 
     image.length = sizeof(pixels);
-    assert(sizeof(tapirscan_scan_options) == 8);
-    assert(tapirscan_scan(scanner, &image, NULL, &result, NULL) == TAPIRSCAN_OK);
+    tapirscan_scan_options scan_options = TAPIRSCAN_SCAN_OPTIONS_INIT;
+    assert(tapirscan_scan(scanner, &image, &scan_options, &result, NULL) == TAPIRSCAN_OK);
     uint64_t count = 99;
     assert(tapirscan_result_count(result, &count) == TAPIRSCAN_OK && count == 0);
-    tapirscan_summary unavailable;
+    tapirscan_summary unavailable = {.struct_size = sizeof unavailable};
     assert(tapirscan_result_info(result, &unavailable) == TAPIRSCAN_INVALID_ARGUMENT);
     assert(tapirscan_result_destroy(result) == TAPIRSCAN_OK);
     assert(tapirscan_inspect(scanner, &image, NULL, &result, NULL) == TAPIRSCAN_OK);
     assert(tapirscan_scanner_destroy(scanner) == TAPIRSCAN_OK);
     assert(tapirscan_scanner_destroy(scanner) == TAPIRSCAN_INVALID_HANDLE);
 
-    /* An initializer written before the parallel field existed keeps the default. */
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wmissing-field-initializers"
-    tapirscan_scanner_options three_fields = {TAPIRSCAN_MODE_LOW, TAPIRSCAN_FORMATS_RETAIL, TAPIRSCAN_EAN_ADD_ON_IGNORE};
-#pragma GCC diagnostic pop
-    assert(three_fields.parallel == TAPIRSCAN_PARALLEL_DEFAULT);
+    /* struct_size is required; fields left out of a designated initializer are zero. */
     tapirscan_scanner_options designated = {.mode = TAPIRSCAN_MODE_LOW, .formats = TAPIRSCAN_FORMATS_RETAIL};
+    assert(tapirscan_scanner_create(&designated, &scanner, NULL) == TAPIRSCAN_INVALID_ARGUMENT);
+    designated.struct_size = sizeof designated;
     assert(designated.parallel == TAPIRSCAN_PARALLEL_DEFAULT);
+    assert(tapirscan_scanner_create(&designated, &scanner, NULL) == TAPIRSCAN_OK);
+    assert(tapirscan_scanner_destroy(scanner) == TAPIRSCAN_OK);
 
     for (uint32_t parallel = TAPIRSCAN_PARALLEL_DEFAULT; parallel <= TAPIRSCAN_PARALLEL_ON + 1; parallel++) {
         tapirscan_scanner_options threads = TAPIRSCAN_SCANNER_OPTIONS_INIT;
@@ -91,8 +93,9 @@ int main(void) {
     }
 
     /* Results outlive their scanner. */
-    tapirscan_summary info;
+    tapirscan_summary info = {.struct_size = sizeof info};
     assert(tapirscan_result_info(result, &info) == TAPIRSCAN_OK);
+    assert(info.struct_size == sizeof info);
     assert(info.barcode_count == 0 && info.undecoded_count == 0);
     assert(info.mode == TAPIRSCAN_MODE_HIGH && info.width == 64 && info.height == 64);
     uint64_t length = 0;

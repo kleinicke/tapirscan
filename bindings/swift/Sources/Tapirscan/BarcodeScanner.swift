@@ -33,6 +33,7 @@ public final class BarcodeScanner: @unchecked Sendable {
 
     public init(options: ScannerOptions = ScannerOptions()) throws {
         var native = tapirscan_scanner_options(
+            struct_size: structSize(tapirscan_scanner_options.self),
             mode: options.mode.rawValue,
             formats: options.formats.rawValue,
             ean_add_on_policy: options.eanAddOnPolicy.rawValue,
@@ -159,7 +160,8 @@ public final class BarcodeScanner: @unchecked Sendable {
         read: (tapirscan_result) throws -> Output,
         _ source: PixelSource
     ) throws -> Output {
-        var native = tapirscan_scan_options(formats: try options.mask())
+        var native = tapirscan_scan_options(
+            struct_size: structSize(tapirscan_scan_options.self), reserved: 0, formats: try options.mask())
         lock.lock()
         let result: tapirscan_result
         do {
@@ -170,12 +172,13 @@ public final class BarcodeScanner: @unchecked Sendable {
                     throw TapirscanError.invalidInput("stride must not be negative")
                 }
                 var image = tapirscan_image(
-                    data: pixels.buffer.baseAddress?.assumingMemoryBound(to: UInt8.self),
+                    struct_size: structSize(tapirscan_image.self),
+                    channels: UInt32(clamping: pixels.channels),
                     length: UInt64(pixels.buffer.count),
                     width: UInt64(clamping: pixels.width),
                     height: UInt64(clamping: pixels.height),
-                    channels: UInt32(clamping: pixels.channels),
-                    stride: UInt64(clamping: pixels.stride)
+                    stride: UInt64(clamping: pixels.stride),
+                    data: pixels.buffer.baseAddress?.assumingMemoryBound(to: UInt8.self)
                 )
                 var result = tapirscan_result()
                 var error = tapirscan_error()
@@ -312,6 +315,9 @@ func rgbaByteCount(width: Int, height: Int) throws -> Int {
     return width * height * 4
 }
 
+/// The `struct_size` of a native struct, which every call needs on inputs and outputs.
+func structSize<T>(_: T.Type) -> UInt32 { UInt32(MemoryLayout<T>.size) }
+
 // MARK: Reading results
 
 private func readScan(_ result: tapirscan_result) throws -> ScanResult {
@@ -349,6 +355,7 @@ private func readBarcodes(_ result: tapirscan_result) throws -> [Barcode] {
     barcodes.reserveCapacity(Int(count))
     for index in 0..<count {
         var barcode = tapirscan_barcode()
+        barcode.struct_size = structSize(tapirscan_barcode.self)
         try check(tapirscan_result_barcode(result, index, &barcode))
         var append: StructuredAppend?
         if barcode.structured_append_count != 0 {
@@ -357,6 +364,13 @@ private func readBarcodes(_ result: tapirscan_result) throws -> [Barcode] {
                 count: Int(clamping: barcode.structured_append_count),
                 id: try copyText(result, index, TAPIRSCAN_FIELD_STRUCTURED_APPEND_ID, barcode.structured_append_id_length),
                 parity: barcode.structured_append_parity < 0 ? nil : Int(barcode.structured_append_parity)
+            )
+        }
+        var composite: Composite?
+        if barcode.composite_linear_format != 0 {
+            composite = Composite(
+                linearFormat: try nativeFormat(barcode.composite_linear_format),
+                linearLength: Int(clamping: barcode.composite_linear_length)
             )
         }
         let format = try nativeFormat(barcode.format)
@@ -371,7 +385,8 @@ private func readBarcodes(_ result: tapirscan_result) throws -> [Barcode] {
             readerInitialization: tristate(barcode.reader_initialization),
             structuredAppend: append,
             codabarStartStop: try copyText(
-                result, index, TAPIRSCAN_FIELD_CODABAR_START_STOP, format == .codabar ? 2 : UInt64.max)
+                result, index, TAPIRSCAN_FIELD_CODABAR_START_STOP, format == .codabar ? 2 : UInt64.max),
+            composite: composite
         ))
     }
     return barcodes
@@ -380,10 +395,12 @@ private func readBarcodes(_ result: tapirscan_result) throws -> [Barcode] {
 private func readInspection(_ result: tapirscan_result) throws -> InspectionResult {
     let barcodes = try readBarcodes(result)
     var summary = tapirscan_summary()
+    summary.struct_size = structSize(tapirscan_summary.self)
     try check(tapirscan_result_info(result, &summary))
     var undecoded: [UndecodedRegion] = []
     for index in 0..<summary.undecoded_count {
         var region = tapirscan_region()
+        region.struct_size = structSize(tapirscan_region.self)
         try check(tapirscan_result_undecoded(result, index, &region))
         undecoded.append(UndecodedRegion(
             format: region.format == 0 ? nil : try nativeFormat(region.format),

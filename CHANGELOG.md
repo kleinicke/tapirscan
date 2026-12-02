@@ -10,7 +10,9 @@
   as before** (Medium, product photos). If you only need EAN/UPC, select
   `retail` explicitly to keep the previous behavior and speed.
 - Format masks are 64-bit in every binding. Native consumers must rebuild for
-  ABI 8 (`uint64_t` format fields and masks; larger structures); the raw
+  ABI 8 (`uint64_t` format fields and masks; every structure starts with a
+  `struct_size` the caller sets, so later fields can be added without a new
+  ABI); the raw
   WebAssembly adapter is ABI 4 and takes masks as low and high 32-bit halves.
   Existing formats keep their bits, the EAN add-on policy stays a separate
   option, and the JavaScript API is unchanged. See the

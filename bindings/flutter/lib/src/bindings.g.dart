@@ -215,6 +215,12 @@ const int TAPIRSCAN_ABI_VERSION = 8;
 const int TAPIRSCAN_ABSENT = -1;
 
 final class tapirscan_barcode extends ffi.Struct {
+  @ffi.Uint32()
+  external int struct_size;
+
+  @ffi.Int32()
+  external int gs1;
+
   @ffi.Array.multi([4])
   external ffi.Array<tapirscan_point> polygon;
 
@@ -223,9 +229,6 @@ final class tapirscan_barcode extends ffi.Struct {
 
   @ffi.Uint64()
   external int format;
-
-  @ffi.Int32()
-  external int gs1;
 
   @ffi.Int32()
   external int reader_initialization;
@@ -250,6 +253,12 @@ final class tapirscan_barcode extends ffi.Struct {
 
   @ffi.Uint64()
   external int structured_append_id_length;
+
+  @ffi.Uint64()
+  external int composite_linear_format;
+
+  @ffi.Uint64()
+  external int composite_linear_length;
 }
 
 sealed class tapirscan_content_kind {
@@ -268,9 +277,21 @@ sealed class tapirscan_content_kind {
   static const TAPIRSCAN_CONTENT_VIN = 13;
   static const TAPIRSCAN_CONTENT_AAMVA = 14;
   static const TAPIRSCAN_CONTENT_ISBN = 15;
+  static const TAPIRSCAN_CONTENT_LEITCODE = 16;
+  static const TAPIRSCAN_CONTENT_IDENTCODE = 17;
+  static const TAPIRSCAN_CONTENT_UPU_S10 = 18;
+  static const TAPIRSCAN_CONTENT_DPD = 19;
+  static const TAPIRSCAN_CONTENT_UPN_QR = 20;
+  static const TAPIRSCAN_CONTENT_MAILMARK_2D = 21;
 }
 
 final class tapirscan_content_lengths extends ffi.Struct {
+  @ffi.Uint32()
+  external int struct_size;
+
+  @ffi.Uint32()
+  external int reserved;
+
   @ffi.Uint64()
   external int name_length;
 
@@ -279,14 +300,21 @@ final class tapirscan_content_lengths extends ffi.Struct {
 
   static ffi.Pointer<tapirscan_content_lengths> $allocate(
     ffi.Allocator $allocator, {
+    required int struct_size,
+    required int reserved,
     required int name_length,
     required int value_length,
   }) => $allocator<tapirscan_content_lengths>()
+    ..ref.struct_size = struct_size
+    ..ref.reserved = reserved
     ..ref.name_length = name_length
     ..ref.value_length = value_length;
 }
 
 final class tapirscan_content_summary extends ffi.Struct {
+  @ffi.Uint32()
+  external int struct_size;
+
   @ffi.Uint32()
   external int kind;
 
@@ -295,9 +323,11 @@ final class tapirscan_content_summary extends ffi.Struct {
 
   static ffi.Pointer<tapirscan_content_summary> $allocate(
     ffi.Allocator $allocator, {
+    required int struct_size,
     required int kind,
     required int field_count,
   }) => $allocator<tapirscan_content_summary>()
+    ..ref.struct_size = struct_size
     ..ref.kind = kind
     ..ref.field_count = field_count;
 }
@@ -322,7 +352,11 @@ sealed class tapirscan_field {
 }
 
 final class tapirscan_image extends ffi.Struct {
-  external ffi.Pointer<ffi.Uint8> data;
+  @ffi.Uint32()
+  external int struct_size;
+
+  @ffi.Uint32()
+  external int channels;
 
   @ffi.Uint64()
   external int length;
@@ -333,27 +367,28 @@ final class tapirscan_image extends ffi.Struct {
   @ffi.Uint64()
   external int height;
 
-  @ffi.Uint32()
-  external int channels;
-
   @ffi.Uint64()
   external int stride;
 
+  external ffi.Pointer<ffi.Uint8> data;
+
   static ffi.Pointer<tapirscan_image> $allocate(
     ffi.Allocator $allocator, {
-    required ffi.Pointer<ffi.Uint8> data,
+    required int struct_size,
+    required int channels,
     required int length,
     required int width,
     required int height,
-    required int channels,
     required int stride,
+    required ffi.Pointer<ffi.Uint8> data,
   }) => $allocator<tapirscan_image>()
-    ..ref.data = data
+    ..ref.struct_size = struct_size
+    ..ref.channels = channels
     ..ref.length = length
     ..ref.width = width
     ..ref.height = height
-    ..ref.channels = channels
-    ..ref.stride = stride;
+    ..ref.stride = stride
+    ..ref.data = data;
 }
 
 sealed class tapirscan_mode {
@@ -386,6 +421,12 @@ final class tapirscan_point extends ffi.Struct {
 }
 
 final class tapirscan_region extends ffi.Struct {
+  @ffi.Uint32()
+  external int struct_size;
+
+  @ffi.Uint32()
+  external int reserved;
+
   @ffi.Array.multi([4])
   external ffi.Array<tapirscan_point> polygon;
 
@@ -394,16 +435,30 @@ final class tapirscan_region extends ffi.Struct {
 }
 
 final class tapirscan_scan_options extends ffi.Struct {
+  @ffi.Uint32()
+  external int struct_size;
+
+  @ffi.Uint32()
+  external int reserved;
+
   @ffi.Uint64()
   external int formats;
 
   static ffi.Pointer<tapirscan_scan_options> $allocate(
     ffi.Allocator $allocator, {
+    required int struct_size,
+    required int reserved,
     required int formats,
-  }) => $allocator<tapirscan_scan_options>()..ref.formats = formats;
+  }) => $allocator<tapirscan_scan_options>()
+    ..ref.struct_size = struct_size
+    ..ref.reserved = reserved
+    ..ref.formats = formats;
 }
 
 final class tapirscan_scanner_options extends ffi.Struct {
+  @ffi.Uint32()
+  external int struct_size;
+
   @ffi.Uint32()
   external int mode;
 
@@ -418,11 +473,13 @@ final class tapirscan_scanner_options extends ffi.Struct {
 
   static ffi.Pointer<tapirscan_scanner_options> $allocate(
     ffi.Allocator $allocator, {
+    required int struct_size,
     required int mode,
     required int formats,
     required int ean_add_on_policy,
     required int parallel,
   }) => $allocator<tapirscan_scanner_options>()
+    ..ref.struct_size = struct_size
     ..ref.mode = mode
     ..ref.formats = formats
     ..ref.ean_add_on_policy = ean_add_on_policy
@@ -438,6 +495,12 @@ sealed class tapirscan_status {
 }
 
 final class tapirscan_summary extends ffi.Struct {
+  @ffi.Uint32()
+  external int struct_size;
+
+  @ffi.Uint32()
+  external int mode;
+
   @ffi.Uint64()
   external int barcode_count;
 
@@ -453,22 +516,21 @@ final class tapirscan_summary extends ffi.Struct {
   @ffi.Double()
   external double elapsed_ms;
 
-  @ffi.Uint32()
-  external int mode;
-
   static ffi.Pointer<tapirscan_summary> $allocate(
     ffi.Allocator $allocator, {
+    required int struct_size,
+    required int mode,
     required int barcode_count,
     required int undecoded_count,
     required int width,
     required int height,
     required double elapsed_ms,
-    required int mode,
   }) => $allocator<tapirscan_summary>()
+    ..ref.struct_size = struct_size
+    ..ref.mode = mode
     ..ref.barcode_count = barcode_count
     ..ref.undecoded_count = undecoded_count
     ..ref.width = width
     ..ref.height = height
-    ..ref.elapsed_ms = elapsed_ms
-    ..ref.mode = mode;
+    ..ref.elapsed_ms = elapsed_ms;
 }

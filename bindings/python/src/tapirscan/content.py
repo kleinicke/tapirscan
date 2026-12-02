@@ -47,11 +47,20 @@ class Content:
 
 
 class _ContentSummary(c.Structure):
-    _fields_ = [("kind", c.c_uint32), ("field_count", c.c_uint64)]
+    _fields_ = [
+        ("struct_size", c.c_uint32),
+        ("kind", c.c_uint32),
+        ("field_count", c.c_uint64),
+    ]
 
 
 class _ContentLengths(c.Structure):
-    _fields_ = [("name_length", c.c_uint64), ("value_length", c.c_uint64)]
+    _fields_ = [
+        ("struct_size", c.c_uint32),
+        ("reserved", c.c_uint32),
+        ("name_length", c.c_uint64),
+        ("value_length", c.c_uint64),
+    ]
 
 
 # Shared with Scanner, which binds them on its own library handle.
@@ -140,11 +149,11 @@ def _parse(lib: c.CDLL, text: str, *, gs1: bool, format_bit: int = 0) -> Content
     if not handle.value:
         return None
     try:
-        summary = _ContentSummary()
+        summary = _ContentSummary(c.sizeof(_ContentSummary))
         check(lib, lib.tapirscan_content_info(handle, c.byref(summary)))
         fields = []
         for index in range(summary.field_count):
-            lengths = _ContentLengths()
+            lengths = _ContentLengths(c.sizeof(_ContentLengths))
             check(lib, lib.tapirscan_content_field(handle, index, c.byref(lengths)))
             parts = []
             for part, length in enumerate((lengths.name_length, lengths.value_length)):

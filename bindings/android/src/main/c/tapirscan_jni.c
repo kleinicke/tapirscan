@@ -78,7 +78,7 @@ JNIEXPORT void JNICALL Java_org_tapirscan_android_Scanner_nativeDestroy(
 /* One result entry as a Barcode, or NULL with a pending exception. */
 static jobject barcode_object(JNIEnv *env, jclass type, jmethodID init, tapirscan_result result,
                               uint64_t index) {
-    tapirscan_barcode barcode;
+    tapirscan_barcode barcode = {.struct_size = sizeof barcode};
     int32_t status = tapirscan_result_barcode(result, index, &barcode);
     if (status != TAPIRSCAN_OK) {
         throw_error(env, status, NULL);
@@ -116,7 +116,9 @@ static jobject barcode_object(JNIEnv *env, jclass type, jmethodID init, tapirsca
                               (jint)barcode.reader_initialization,
                               (jlong)barcode.structured_append_index,
                               (jlong)barcode.structured_append_count, append_id,
-                              (jint)barcode.structured_append_parity, start_stop);
+                              (jint)barcode.structured_append_parity, start_stop,
+                              (jlong)barcode.composite_linear_format,
+                              (jlong)barcode.composite_linear_length);
 cleanup:
     if (text) (*env)->DeleteLocalRef(env, text);
     if (payload) (*env)->DeleteLocalRef(env, payload);
@@ -139,7 +141,7 @@ static jobjectArray barcode_array(JNIEnv *env, tapirscan_result result) {
     jmethodID init = NULL;
     jclass type = (*env)->FindClass(env, "org/tapirscan/android/Barcode");
     if (!type) goto cleanup;
-    init = (*env)->GetMethodID(env, type, "<init>", "([BJ[DJ[B[BIIJJ[BI[B)V");
+    init = (*env)->GetMethodID(env, type, "<init>", "([BJ[DJ[B[BIIJJ[BI[BJJ)V");
     if (!init) goto cleanup;
     out = (*env)->NewObjectArray(env, (jsize)count, type, NULL);
     for (uint64_t i = 0; out && i < count; i++)
@@ -154,7 +156,7 @@ cleanup:
 static jdoubleArray region_array(JNIEnv *env, tapirscan_result result, uint64_t count) {
     jdoubleArray out = (*env)->NewDoubleArray(env, (jsize)(9 * count));
     for (uint64_t i = 0; out && i < count; i++) {
-        tapirscan_region region;
+        tapirscan_region region = {.struct_size = sizeof region};
         int32_t status = tapirscan_result_undecoded(result, i, &region);
         if (status != TAPIRSCAN_OK) {
             (*env)->DeleteLocalRef(env, out);
@@ -175,7 +177,7 @@ static jdoubleArray region_array(JNIEnv *env, tapirscan_result result, uint64_t 
 /* The inspection payload after the barcodes: regions, summary and diagnostics JSON. Stores them
    in out[1..3]; leaves a pending exception on failure. */
 static void fill_inspection(JNIEnv *env, tapirscan_result result, jobjectArray out) {
-    tapirscan_summary summary;
+    tapirscan_summary summary = {.struct_size = sizeof summary};
     jdoubleArray info = NULL;
     char *json = NULL;
     uint64_t length = 0;
@@ -211,9 +213,15 @@ static jobjectArray scan(JNIEnv *env, jlong handle, const uint8_t *data, uint64_
         throw_error(env, TAPIRSCAN_INVALID_ARGUMENT, "dimensions must not be negative");
         return NULL;
     }
-    tapirscan_image image = {data, length, (uint64_t)width, (uint64_t)height, (uint32_t)channels,
-                             (uint64_t)stride};
-    tapirscan_scan_options options = {(uint64_t)formats};
+    tapirscan_image image = {.struct_size = sizeof image,
+                             .channels = (uint32_t)channels,
+                             .length = length,
+                             .width = (uint64_t)width,
+                             .height = (uint64_t)height,
+                             .stride = (uint64_t)stride,
+                             .data = data};
+    tapirscan_scan_options options = TAPIRSCAN_SCAN_OPTIONS_INIT;
+    options.formats = (uint64_t)formats;
     tapirscan_result result = 0;
     tapirscan_error error = {{0}};
     int32_t status = inspect
@@ -286,7 +294,7 @@ JNIEXPORT jobjectArray JNICALL Java_org_tapirscan_android_Content_nativeParse(
     jclass bytes_type = NULL;
     jobjectArray out = NULL;
     const char *kind = NULL;
-    tapirscan_content_summary summary;
+    tapirscan_content_summary summary = {.struct_size = sizeof summary};
     status = tapirscan_content_info(content, &summary);
     if (status != TAPIRSCAN_OK) goto cleanup;
     kind = tapirscan_content_kind_name(summary.kind);
@@ -299,7 +307,7 @@ JNIEXPORT jobjectArray JNICALL Java_org_tapirscan_android_Content_nativeParse(
     out = (*env)->NewObjectArray(env, (jsize)(1 + 2 * summary.field_count), bytes_type, NULL);
     if (!out || !store(env, out, 0, utf8_bytes(env, kind, strlen(kind)))) goto cleanup;
     for (uint64_t i = 0; i < summary.field_count; i++) {
-        tapirscan_content_lengths lengths;
+        tapirscan_content_lengths lengths = {.struct_size = sizeof lengths};
         status = tapirscan_content_field(content, i, &lengths);
         if (status != TAPIRSCAN_OK) goto cleanup;
         jbyteArray name = copy_bytes(env, tapirscan_content_copy, content, i,

@@ -95,9 +95,7 @@ int main() {
     auto image = tapirscan::Image::gray(pixels, 3, 3);
     const auto barcodes = scanner.scan(image);
     assert(barcodes.barcodes.empty() && barcodes.values().empty() && !barcodes.best());
-    static_assert(TAPIRSCAN_PARALLEL_DEFAULT == 0, "zeroed options must keep the default");
-    const tapirscan_scanner_options zeroed{};
-    assert(zeroed.parallel == TAPIRSCAN_PARALLEL_DEFAULT);
+    static_assert(TAPIRSCAN_PARALLEL_DEFAULT == 0, "zero must keep the default");
     for (const std::optional<bool> parallel : {std::optional<bool>(true), std::optional<bool>(false), std::optional<bool>()}) {
         tapirscan::ScannerOptions options;
         options.parallel = parallel;

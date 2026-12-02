@@ -38,6 +38,7 @@ from .inputs import ImageInput, PixelImage
 from .results import (
     Barcode,
     ColorOrder,
+    Composite,
     Diagnostics,
     EanAddOnPolicy,
     ImageSize,
@@ -57,6 +58,7 @@ from .session import ScanEntry, ScanSession
 __all__ = [
     "Barcode",
     "ColorOrder",
+    "Composite",
     "Content",
     "ContentField",
     "ContentKind",
@@ -99,8 +101,11 @@ _PARALLEL_ON = 2
 
 
 # Native ABI 8 structures from bindings/c/include/tapirscan.h.
+# Each starts with struct_size, which callers set to sizeof for inputs and output
+# buffers alike.
 class _ScannerOptions(c.Structure):
     _fields_ = [
+        ("struct_size", c.c_uint32),
         ("mode", c.c_uint32),
         ("formats", c.c_uint64),
         ("ean_add_on_policy", c.c_uint32),
@@ -110,17 +115,20 @@ class _ScannerOptions(c.Structure):
 
 class _Image(c.Structure):
     _fields_ = [
-        ("data", c.c_void_p),
+        ("struct_size", c.c_uint32),
+        ("channels", c.c_uint32),
         ("length", c.c_uint64),
         ("width", c.c_uint64),
         ("height", c.c_uint64),
-        ("channels", c.c_uint32),
         ("stride", c.c_uint64),
+        ("data", c.c_void_p),
     ]
 
 
 class _ScanOptions(c.Structure):
     _fields_ = [
+        ("struct_size", c.c_uint32),
+        ("reserved", c.c_uint32),
         ("formats", c.c_uint64),
     ]
 
@@ -131,21 +139,23 @@ class _Point(c.Structure):
 
 class _ResultSummary(c.Structure):
     _fields_ = [
+        ("struct_size", c.c_uint32),
+        ("mode", c.c_uint32),
         ("barcode_count", c.c_uint64),
         ("undecoded_count", c.c_uint64),
         ("width", c.c_uint64),
         ("height", c.c_uint64),
         ("elapsed_ms", c.c_double),
-        ("mode", c.c_uint32),
     ]
 
 
 class _Barcode(c.Structure):
     _fields_ = [
+        ("struct_size", c.c_uint32),
+        ("gs1", c.c_int32),
         ("polygon", _Point * 4),
         ("support", c.c_uint64),
         ("format", c.c_uint64),
-        ("gs1", c.c_int32),
         ("reader_initialization", c.c_int32),
         ("structured_append_parity", c.c_int32),
         ("structured_append_index", c.c_uint64),
@@ -154,11 +164,18 @@ class _Barcode(c.Structure):
         ("payload_bytes_length", c.c_uint64),
         ("ean_add_on_length", c.c_uint64),
         ("structured_append_id_length", c.c_uint64),
+        ("composite_linear_format", c.c_uint64),
+        ("composite_linear_length", c.c_uint64),
     ]
 
 
 class _Region(c.Structure):
-    _fields_ = [("polygon", _Point * 4), ("format", c.c_uint64)]
+    _fields_ = [
+        ("struct_size", c.c_uint32),
+        ("reserved", c.c_uint32),
+        ("polygon", _Point * 4),
+        ("format", c.c_uint64),
+    ]
 
 
 _ABSENT = 2**64 - 1
@@ -307,6 +324,7 @@ class Scanner:
         }
         bind(self._lib, signatures)
         options = _ScannerOptions(
+            c.sizeof(_ScannerOptions),
             _MODES.index(mode),
             format_mask(self._formats),
             _ADDON_POLICIES.index(ean_add_on_policy),
@@ -403,7 +421,7 @@ class Scanner:
         data, width, height, channels, stride, immutable = _snapshot(
             image, layout, value_range, color_order
         )
-        options = _ScanOptions(mask)
+        options = _ScanOptions(c.sizeof(_ScanOptions), 0, mask)
         with self._lock:
             if not self._handle.value:
                 msg = "Scanner is closed"
@@ -419,7 +437,9 @@ class Scanner:
                     self._staging = (c.c_uint8 * length)()
                 memoryview(self._staging).cast("B")[:length] = data
                 address = c.addressof(self._staging)
-            pixels = _Image(address, length, width, height, channels, stride)
+            pixels = _Image(
+                c.sizeof(_Image), channels, length, width, height, stride, address
+            )
             result = c.c_uint64()
             error = c.create_string_buffer(512)
             check(
@@ -445,7 +465,7 @@ class Scanner:
         barcodes = tuple(self._barcode(result, i) for i in range(count.value))
         if not inspect:
             return ScanResult(barcodes)
-        info = _ResultSummary()
+        info = _ResultSummary(c.sizeof(_ResultSummary))
         check(self._lib, self._lib.tapirscan_result_info(result, c.byref(info)))
         undecoded = tuple(
             self._undecoded(result, i) for i in range(info.undecoded_count)
@@ -468,7 +488,7 @@ class Scanner:
         )
 
     def _undecoded(self, result: int, index: int) -> UndecodedRegion:
-        region = _Region()
+        region = _Region(c.sizeof(_Region))
         check(
             self._lib,
             self._lib.tapirscan_result_undecoded(result, index, c.byref(region)),
@@ -477,7 +497,7 @@ class Scanner:
         return UndecodedRegion(_points(region.polygon), name)
 
     def _barcode(self, result: int, index: int) -> Barcode:
-        native = _Barcode()
+        native = _Barcode(c.sizeof(_Barcode))
         check(
             self._lib,
             self._lib.tapirscan_result_barcode(result, index, c.byref(native)),
@@ -525,6 +545,12 @@ class Scanner:
             field(_PAYLOAD_BYTES, native.payload_bytes_length),
             _parse_content(self._lib, text, gs1=bool(gs1), format_bit=native.format),
             start_stop.decode() if start_stop is not None else None,
+            Composite(
+                _FORMAT_NAMES[native.composite_linear_format],
+                native.composite_linear_length,
+            )
+            if native.composite_linear_format
+            else None,
         )
 
     def close(self) -> None:

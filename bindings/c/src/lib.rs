@@ -96,29 +96,115 @@ fn status_text(code: i32) -> &'static std::ffi::CStr {
     }
 }
 
-/// `tapirscan_scanner_options.parallel` values. The default is zero so that initializers
-/// omitting the field keep the process default.
+/// `tapirscan_scanner_options.parallel` values. Zero is the process default,
+/// as zero is the previous behavior for every field a later version appends.
 const PARALLEL_DEFAULT: u32 = 0;
 const PARALLEL_OFF: u32 = 1;
 const PARALLEL_ON: u32 = 2;
+
+/// Largest `struct_size` accepted for an input struct.
+const STRUCT_SIZE_LIMIT: usize = 4096;
+
+/// `size_of::<T>()` as a `struct_size` value.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "the assert keeps it below STRUCT_SIZE_LIMIT"
+)]
+const fn struct_size_of<T>() -> u32 {
+    assert!(size_of::<T>() <= STRUCT_SIZE_LIMIT);
+    size_of::<T>() as u32
+}
+
+/// A struct whose first field is `uint32_t struct_size` (see "Extending the
+/// ABI" in tapirscan.h). Inputs are at least as large as this library's
+/// layout, and the bytes past it must be zero, so a caller built for a later
+/// version fails instead of having a setting ignored. Outputs are filled up to
+/// this library's layout, and `struct_size` reports how much was written. A
+/// later version that appends fields reads a smaller input as far as its
+/// `struct_size` goes, with the missing fields zero.
+///
+/// # Safety
+/// Implementors are `repr(C)`, start with a `u32` size, and all-zero bytes are
+/// a valid value.
+unsafe trait Extensible: Copy {
+    const NAME: &'static str;
+}
+
+/// Read a sized input struct; null selects the defaults.
+/// # Safety
+/// `input` must be null, or aligned and readable for its `struct_size` bytes.
+unsafe fn read_input<T: Extensible>(input: *const T) -> Result<Option<T>, Failure> {
+    if input.is_null() {
+        return Ok(None);
+    }
+    let size = unsafe { input.cast::<u32>().read() } as usize;
+    let known = size_of::<T>();
+    if !(known..=STRUCT_SIZE_LIMIT).contains(&size) {
+        return Err(invalid(&format!(
+            "{}.struct_size must be sizeof({0}), at least {known}",
+            T::NAME
+        )));
+    }
+    let later = unsafe { std::slice::from_raw_parts(input.cast::<u8>().add(known), size - known) };
+    if later.iter().any(|&byte| byte != 0) {
+        return Err(invalid(&format!(
+            "{} sets fields this library version does not know",
+            T::NAME
+        )));
+    }
+    Ok(Some(unsafe { input.read() }))
+}
+
+/// Fill a sized output struct. It is zeroed first, so a failure leaves no
+/// stale values; `struct_size` always ends up as the size written.
+/// # Safety
+/// `out` must be null, or aligned and writable for its `struct_size` bytes.
+unsafe fn write_output<T: Extensible>(
+    out: *mut T,
+    value: impl FnOnce() -> Result<T, i32>,
+) -> Result<(), i32> {
+    if out.is_null() || (unsafe { out.cast::<u32>().read() } as usize) < size_of::<T>() {
+        return Err(ARG);
+    }
+    let known = struct_size_of::<T>();
+    unsafe {
+        out.write_bytes(0, 1);
+        out.cast::<u32>().write(known);
+    }
+    let value = value()?;
+    unsafe {
+        out.write(value);
+        out.cast::<u32>().write(known);
+    }
+    Ok(())
+}
+
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct ScannerOptionsC {
+    pub struct_size: u32,
     pub mode: u32,
     pub formats: u64,
     pub ean_add_on_policy: u32,
     pub parallel: u32,
 }
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct ImageC {
-    pub data: *const u8,
+    pub struct_size: u32,
+    pub channels: u32,
     pub length: u64,
     pub width: u64,
     pub height: u64,
-    pub channels: u32,
     pub stride: u64,
+    /// Last, so the layout has no padding before it on any target.
+    pub data: *const u8,
 }
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct ScanOptionsC {
+    pub struct_size: u32,
+    pub reserved: u32,
     pub formats: u64,
 }
 #[repr(C)]
@@ -128,22 +214,24 @@ pub struct PointC {
     pub y: f64,
 }
 #[repr(C)]
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 pub struct ResultInfoC {
+    pub struct_size: u32,
+    pub mode: u32,
     pub barcode_count: u64,
     pub undecoded_count: u64,
     pub width: u64,
     pub height: u64,
     pub elapsed_ms: f64,
-    pub mode: u32,
 }
 #[repr(C)]
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 pub struct BarcodeC {
+    pub struct_size: u32,
+    pub gs1: i32,
     pub polygon: [PointC; 4],
     pub support: u64,
     pub format: u64,
-    pub gs1: i32,
     pub reader_initialization: i32,
     pub structured_append_parity: i32,
     pub structured_append_index: u64,
@@ -152,28 +240,78 @@ pub struct BarcodeC {
     pub payload_bytes_length: u64,
     pub ean_add_on_length: u64,
     pub structured_append_id_length: u64,
+    pub composite_linear_format: u64,
+    pub composite_linear_length: u64,
 }
 #[repr(C)]
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 pub struct RegionC {
+    pub struct_size: u32,
+    pub reserved: u32,
     pub polygon: [PointC; 4],
     pub format: u64,
 }
 
 /// `tapirscan_content_summary`.
 #[repr(C)]
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 pub struct ContentSummaryC {
+    pub struct_size: u32,
     pub kind: u32,
     pub field_count: u64,
 }
 /// `tapirscan_content_lengths`.
 #[repr(C)]
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 pub struct ContentLengthsC {
+    pub struct_size: u32,
+    pub reserved: u32,
     pub name_length: u64,
     pub value_length: u64,
 }
+
+/// Implement [`Extensible`], and `Default` as zero with `struct_size` set,
+/// which is what `T x = {sizeof x}` gives in C.
+macro_rules! extensible {
+    ($($type:ident = $name:literal),* $(,)?) => {$(
+        // SAFETY: repr(C), starts with `struct_size: u32`, and holds only
+        // integers, floats and raw pointers, for which all-zero bytes are valid.
+        unsafe impl Extensible for $type {
+            const NAME: &'static str = $name;
+        }
+        impl Default for $type {
+            fn default() -> Self {
+                // SAFETY: as above.
+                let mut value: Self = unsafe { std::mem::zeroed() };
+                value.struct_size = struct_size_of::<Self>();
+                value
+            }
+        }
+    )*};
+}
+extensible! {
+    ScannerOptionsC = "tapirscan_scanner_options",
+    ImageC = "tapirscan_image",
+    ScanOptionsC = "tapirscan_scan_options",
+    ResultInfoC = "tapirscan_summary",
+    BarcodeC = "tapirscan_barcode",
+    RegionC = "tapirscan_region",
+    ContentSummaryC = "tapirscan_content_summary",
+    ContentLengthsC = "tapirscan_content_lengths",
+}
+
+// The ABI 8 sizes, which tapirscan.hpp and every binding mirror. Only the
+// image, which holds a pointer, differs between targets.
+const _: () = {
+    assert!(size_of::<ScannerOptionsC>() == 24);
+    assert!(size_of::<ScanOptionsC>() == 16);
+    assert!(size_of::<ResultInfoC>() == 48);
+    assert!(size_of::<BarcodeC>() == 160);
+    assert!(size_of::<RegionC>() == 80);
+    assert!(size_of::<ContentSummaryC>() == 16);
+    assert!(size_of::<ContentLengthsC>() == 24);
+    assert!(size_of::<ImageC>() == 40 + size_of::<*const u8>().next_multiple_of(align_of::<u64>()));
+};
 
 struct Output {
     barcodes: Vec<Barcode>,
@@ -292,7 +430,8 @@ pub extern "C" fn tapirscan_format_name(format: u64) -> *const c_char {
 
 /// Null options select Medium, Common formats and ignored EAN/UPC supplements.
 /// # Safety
-/// `options` must be null or readable; `out` must be null or writable for one `u64`.
+/// `options` must be null or readable for its `struct_size` bytes; `out` must
+/// be null or writable for one `u64`.
 /// `error` must be null or writable for one `ErrorC`, disjoint from other arguments.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tapirscan_scanner_create(
@@ -305,7 +444,7 @@ pub unsafe extern "C" fn tapirscan_scanner_create(
             return Err(invalid("output handle pointer is null"));
         }
         unsafe { *out = 0 };
-        let options = match unsafe { options.as_ref() } {
+        let options = match unsafe { read_input(options) }? {
             None => ScannerOptions::default(),
             Some(options) => ScannerOptions {
                 mode: mode_from(options.mode).map_err(|_| invalid("unknown scanner mode"))?,
@@ -347,8 +486,9 @@ pub extern "C" fn tapirscan_scanner_destroy(scanner: u64) -> i32 {
 /// Pixels are borrowed only until this synchronous call returns. Null scan
 /// options, and zero fields within them, select the scanner defaults.
 /// # Safety
-/// `image` must be readable and its `data` readable for `length` bytes.
-/// `options` must be null or readable; `out` must be null or writable for one `u64`.
+/// `image` must be readable for its `struct_size` bytes and its `data` readable
+/// for `length` bytes. `options` must be null or readable for its
+/// `struct_size` bytes; `out` must be null or writable for one `u64`.
 /// `error` must be null or writable for one `ErrorC`, disjoint from other arguments.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tapirscan_scan(
@@ -421,12 +561,17 @@ unsafe fn scan(
             return Err(invalid("output handle pointer is null"));
         }
         unsafe { *out = 0 };
-        let image = unsafe { image.as_ref() }.ok_or_else(|| invalid("image pointer is null"))?;
-        let formats = match unsafe { options.as_ref() }.map_or(0, |o| o.formats) {
+        let image =
+            unsafe { read_input(image) }?.ok_or_else(|| invalid("image pointer is null"))?;
+        let options = unsafe { read_input(options) }?;
+        if options.is_some_and(|o| o.reserved != 0) {
+            return Err(invalid("tapirscan_scan_options.reserved must be 0"));
+        }
+        let formats = match options.map_or(0, |o| o.formats) {
             0 => None,
             bits => Some(Formats::try_from(bits).map_err(Failure::from)?),
         };
-        let pixels = unsafe { borrow_image(image) }?;
+        let pixels = unsafe { borrow_image(&image) }?;
         let scanner = registry()?.scanners.get(&scanner).cloned().ok_or(HANDLE)?;
         let mut scanner = scanner.lock().map_err(|_| PANIC)?;
         let options = ScanOptions { formats };
@@ -460,26 +605,23 @@ unsafe fn scan(
 }
 
 /// # Safety
-/// `out` must be null or writable and aligned for one `tapirscan_summary`.
+/// `out` must be null, or aligned and writable for its `struct_size` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tapirscan_result_info(result: u64, out: *mut ResultInfoC) -> i32 {
-    boundary(|| {
-        if out.is_null() {
-            return Err(ARG);
-        }
-        unsafe { *out = ResultInfoC::default() };
-        let output = output(result)?;
-        let r = output.report.as_ref().ok_or(ARG)?;
-        let info = ResultInfoC {
-            barcode_count: output.barcodes.len() as u64,
-            undecoded_count: r.undecoded.len() as u64,
-            width: r.image_size[0] as u64,
-            height: r.image_size[1] as u64,
-            elapsed_ms: r.elapsed.as_secs_f64() * 1000.0,
-            mode: mode_id(r.mode),
-        };
-        unsafe { *out = info };
-        Ok(())
+    boundary(|| unsafe {
+        write_output(out, || {
+            let output = output(result)?;
+            let r = output.report.as_ref().ok_or(ARG)?;
+            Ok(ResultInfoC {
+                struct_size: 0,
+                mode: mode_id(r.mode),
+                barcode_count: output.barcodes.len() as u64,
+                undecoded_count: r.undecoded.len() as u64,
+                width: r.image_size[0] as u64,
+                height: r.image_size[1] as u64,
+                elapsed_ms: r.elapsed.as_secs_f64() * 1000.0,
+            })
+        })
     })
 }
 
@@ -498,10 +640,11 @@ pub unsafe extern "C" fn tapirscan_result_count(result: u64, out: *mut u64) -> i
 fn barcode_c(b: &Barcode) -> BarcodeC {
     let append = b.structured_append.as_ref();
     BarcodeC {
+        struct_size: 0,
+        gs1: tristate(b.gs1),
         polygon: polygon(&b.polygon),
         support: b.support,
         format: b.format as u64,
-        gs1: tristate(b.gs1),
         reader_initialization: tristate(b.reader_initialization),
         structured_append_parity: append.and_then(|a| a.parity).map_or(-1, i32::from),
         structured_append_index: append.map_or(0, |a| a.index as u64),
@@ -510,56 +653,52 @@ fn barcode_c(b: &Barcode) -> BarcodeC {
         payload_bytes_length: length(b.payload_bytes.as_ref().map(Vec::len)),
         ean_add_on_length: length(b.ean_add_on.as_ref().map(String::len)),
         structured_append_id_length: length(append.and_then(|a| a.id.as_ref()).map(String::len)),
+        composite_linear_format: b.composite.map_or(0, |c| c.linear_format as u64),
+        composite_linear_length: length(b.composite.map(|c| c.linear_length)),
     }
 }
 
 /// # Safety
-/// `out` must be null or writable and aligned for one `tapirscan_barcode`.
+/// `out` must be null, or aligned and writable for its `struct_size` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tapirscan_result_barcode(
     result: u64,
     position: u64,
     out: *mut BarcodeC,
 ) -> i32 {
-    boundary(|| {
-        if out.is_null() {
-            return Err(ARG);
-        }
-        unsafe { *out = BarcodeC::default() };
-        let output = output(result)?;
-        let barcode = output.barcodes.get(index(position)?).ok_or(ARG)?;
-        unsafe { *out = barcode_c(barcode) };
-        Ok(())
+    boundary(|| unsafe {
+        write_output(out, || {
+            let output = output(result)?;
+            Ok(barcode_c(output.barcodes.get(index(position)?).ok_or(ARG)?))
+        })
     })
 }
 
 /// # Safety
-/// `out` must be null or writable and aligned for one `tapirscan_region`.
+/// `out` must be null, or aligned and writable for its `struct_size` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tapirscan_result_undecoded(
     result: u64,
     position: u64,
     out: *mut RegionC,
 ) -> i32 {
-    boundary(|| {
-        if out.is_null() {
-            return Err(ARG);
-        }
-        unsafe { *out = RegionC::default() };
-        let output = output(result)?;
-        let region: &UndecodedRegion = output
-            .report
-            .as_ref()
-            .ok_or(ARG)?
-            .undecoded
-            .get(index(position)?)
-            .ok_or(ARG)?;
-        let region = RegionC {
-            polygon: polygon(&region.polygon),
-            format: region.format.map_or(0, |f| f as u64),
-        };
-        unsafe { *out = region };
-        Ok(())
+    boundary(|| unsafe {
+        write_output(out, || {
+            let output = output(result)?;
+            let region: &UndecodedRegion = output
+                .report
+                .as_ref()
+                .ok_or(ARG)?
+                .undecoded
+                .get(index(position)?)
+                .ok_or(ARG)?;
+            Ok(RegionC {
+                struct_size: 0,
+                reserved: 0,
+                polygon: polygon(&region.polygon),
+                format: region.format.map_or(0, |f| f as u64),
+            })
+        })
     })
 }
 
@@ -745,40 +884,41 @@ fn content(id: u64) -> Result<Arc<Content>, i32> {
 
 /// Kind and field count of parsed content.
 /// # Safety
-/// `out` must be null or writable and aligned for one `tapirscan_content_summary`.
+/// `out` must be null, or aligned and writable for its `struct_size` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tapirscan_content_info(handle: u64, out: *mut ContentSummaryC) -> i32 {
-    boundary(|| {
-        let out = unsafe { out.as_mut() }.ok_or(ARG)?;
-        *out = ContentSummaryC::default();
-        let content = content(handle)?;
-        *out = ContentSummaryC {
-            kind: content.kind as u32,
-            field_count: content.fields.len() as u64,
-        };
-        Ok(())
+    boundary(|| unsafe {
+        write_output(out, || {
+            let content = content(handle)?;
+            Ok(ContentSummaryC {
+                struct_size: 0,
+                kind: content.kind as u32,
+                field_count: content.fields.len() as u64,
+            })
+        })
     })
 }
 
 /// Byte lengths of a field's name and value, excluding the NUL terminator.
 /// # Safety
-/// `out` must be null or writable and aligned for one `tapirscan_content_lengths`.
+/// `out` must be null, or aligned and writable for its `struct_size` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tapirscan_content_field(
     handle: u64,
     position: u64,
     out: *mut ContentLengthsC,
 ) -> i32 {
-    boundary(|| {
-        let out = unsafe { out.as_mut() }.ok_or(ARG)?;
-        *out = ContentLengthsC::default();
-        let content = content(handle)?;
-        let field = content.fields.get(index(position)?).ok_or(ARG)?;
-        *out = ContentLengthsC {
-            name_length: field.name.len() as u64,
-            value_length: field.value.len() as u64,
-        };
-        Ok(())
+    boundary(|| unsafe {
+        write_output(out, || {
+            let content = content(handle)?;
+            let field = content.fields.get(index(position)?).ok_or(ARG)?;
+            Ok(ContentLengthsC {
+                struct_size: 0,
+                reserved: 0,
+                name_length: field.name.len() as u64,
+                value_length: field.value.len() as u64,
+            })
+        })
     })
 }
 
