@@ -1,8 +1,9 @@
 //! Encoder options and the per-format check of which ones apply.
 //!
-//! Every field has one meaning across formats. A format rejects fields it
-//! does not use instead of ignoring them, and a variant rejects fields it
-//! fixes itself, so a setting never silently has no effect.
+//! Ranges, and for `ecc`, `rows` and `columns` the unit, depend on the format
+//! (see each field). A format rejects fields it does not use instead of
+//! ignoring them, and a variant rejects fields it fixes itself, so a setting
+//! never silently has no effect.
 
 use crate::{Error, Format, Result, Variant};
 

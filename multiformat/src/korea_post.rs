@@ -210,7 +210,7 @@ mod tests {
                 (reads[0].format, reads[0].text.as_str()),
                 ("KoreaPost", text)
             );
-            assert!(decode_runs(&symbol, false, !KOREA_POST & 0xFFFF_FFFF).is_empty());
+            assert!(decode_runs(&symbol, false, !KOREA_POST).is_empty());
             let reversed: Vec<f32> = symbol.iter().rev().copied().collect();
             assert!(
                 decode_runs(&reversed, false, KOREA_POST).is_empty(),

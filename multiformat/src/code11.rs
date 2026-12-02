@@ -237,7 +237,7 @@ mod tests {
             let reads = decode_runs(&symbol, false, CODE11);
             assert_eq!(reads.len(), 1, "{text}");
             assert_eq!((reads[0].format, reads[0].text.as_str()), ("Code11", text));
-            assert!(decode_runs(&symbol, false, !CODE11 & 0xFFFF_FFFF).is_empty());
+            assert!(decode_runs(&symbol, false, !CODE11).is_empty());
             let mut cut = symbol.clone();
             cut[0] = 3.;
             assert!(decode_runs(&cut, false, CODE11).is_empty(), "cut {text}");

@@ -524,7 +524,6 @@ fn zint_options_match_or_both_decode() {
     if !zint_available() {
         return;
     }
-    let mut rng = Rng::new(21);
     // Same size and fixed patterns; both matrices decode to the same payload.
     let cases: Vec<(String, Vec<&str>, Options)> = vec![
         (
@@ -608,7 +607,6 @@ fn zint_options_match_or_both_decode() {
             }
         }
     }
-    let _ = &mut rng;
 }
 
 #[test]

@@ -8,6 +8,7 @@ import os
 import sys
 import threading
 import unittest
+from fractions import Fraction
 from pathlib import Path
 from typing import Any, cast
 
@@ -89,6 +90,8 @@ class WriteTest(unittest.TestCase):
             "Aztec", "x", channels=4, foreground="#204080", background="ffffff00"
         )
         self.assertEqual(len(rgba.data), rgba.width * rgba.height * 4)
+        fraction = image("Code128", "ABC", module_size=Fraction(5, 2), quiet_zone=4)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
+        self.assertEqual(fraction.width, gray.width)
         doc = svg("PDF417", "svg", columns=2, module_size=2)
         self.assertTrue(doc.lstrip().startswith(("<svg", "<?xml")))
 

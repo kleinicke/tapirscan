@@ -64,7 +64,7 @@ is included in that keyword group; — means it is not included, not unsupported
 <!-- END GENERATED FORMAT MATRIX -->
 
 `Code32`, `PZN`, `MSIPlessey`, `Industrial25`, `Pharmacode`, `Code39Extended`, `IATA25`,
-`Matrix25`, `Code11`, `KoreaPost`, the postal formats (`RM4SCC`, `KIX`,
+`Matrix25`, `TelepenNumeric`, `MicroPDF417`, `Code11`, `KoreaPost`, the postal formats (`RM4SCC`, `KIX`,
 `AustraliaPost`, `JapanPost`, `IntelligentMail`, `Mailmark`, `POSTNET`,
 `PLANET`), `HanXin` and `GS1Composite` require explicit selection; no group
 includes them, even `all`.

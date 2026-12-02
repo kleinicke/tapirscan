@@ -315,12 +315,13 @@ fn matches_zint() {
             },
         ),
     ];
+    if zint_path().is_none() {
+        eprintln!("zint not available, skipping");
+        return;
+    }
     let mut compared = 0;
     for (args, data, options) in cases {
-        let Some(want) = zint_dump(args, data) else {
-            eprintln!("zint not available, skipping");
-            return;
-        };
+        let want = zint_dump(args, data).unwrap_or_else(|| panic!("zint failed: {args:?}"));
         let symbol = encode(Format::MaxiCode, data.as_bytes(), options).unwrap();
         let tapirscan_write::SymbolKind::Hexagonal(m) = &symbol.kind else {
             panic!("not hexagonal");

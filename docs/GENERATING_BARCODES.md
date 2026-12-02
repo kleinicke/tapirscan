@@ -107,9 +107,9 @@ The writer also draws two formats the scanner does not read: `DotCode` and
 
 ### Symbol options
 
-Each option has one meaning across formats. An option the format (or its
-variant) does not use raises an error instead of being ignored, and so do
-out-of-range values.
+Ranges, and for `ecc`, `rows` and `columns` the unit, depend on the format. An
+option the format (or its variant) does not use raises an error instead of
+being ignored, and so do out-of-range values.
 
 | Option                                   | Formats and values                                                                                                                                        |
 | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |

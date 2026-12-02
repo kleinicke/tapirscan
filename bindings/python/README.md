@@ -118,7 +118,7 @@ print(result.values)
 ```
 
 This assumes an 8-bit grayscale or RGB image. Defaults are Medium effort and the
-retail formats (EAN13, UPCA, EAN8, UPCE).
+`common` formats (EAN13, UPCA, EAN8, UPCE, Code128, Code39, ITF, QRCode and DataMatrix).
 
 ### JPEG with Pillow
 

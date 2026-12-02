@@ -19,6 +19,7 @@ import re
 import sys
 import threading
 from dataclasses import dataclass, field
+from numbers import Integral
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, TypedDict
 
@@ -62,8 +63,9 @@ Variant = Literal[
 class SymbolOptions(TypedDict, total=False):
     """Encoder options.
 
-    Each has one meaning across formats; an option the format (or variant) does
-    not use raises ``ValueError`` instead of being ignored.
+    Ranges, and for ``ecc``, ``rows`` and ``columns`` the unit, depend on the
+    format; an option the format (or variant) does not use raises
+    ``ValueError`` instead of being ignored.
 
     ``ecc``: QR 0-3 (L, M, Q, H), Micro QR 0-2, rMQR 1 (M) or 3 (H), PDF417 0-8,
     Aztec minimum check-word percentage, Han Xin 1-4. ``version``: QR 1-40,
@@ -363,12 +365,12 @@ def scene(  # noqa: PLR0913
         lines.append(f"random_effects={_num(random_effects)}")
     pixels = b""
     if background is not None and not isinstance(background, str):
-        w, h, c, pixels = _photo(background)
+        w, h, ch, pixels = _photo(background)
         lines += [
             "background=image",
             f"image_width={w}",
             f"image_height={h}",
-            f"image_channels={c}",
+            f"image_channels={ch}",
         ]
     elif background is not None:
         lines.append(f"background={_text(background)}")
@@ -404,7 +406,8 @@ def _num(value: float) -> str:
     if isinstance(value, bool) or not math.isfinite(value):
         msg = f"expected a finite number, got {value!r}"
         raise ValueError(msg)
-    return repr(value) if isinstance(value, float) else str(int(value))
+    # NumPy scalars and fractions too: Integral as an integer, else a float.
+    return str(int(value)) if isinstance(value, Integral) else repr(float(value))
 
 
 def _text(value: str) -> str:

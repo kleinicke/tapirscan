@@ -1545,7 +1545,6 @@ pub fn detect_symbols(
     let mut used: Vec<Finder> = Vec::new();
     let mut prior_count = 0;
     let mut partial_modes: Vec<(usize, Vec<Finder>)> = Vec::new();
-    // Finders of the latest mode that no read claims.
     // The offset samplings are kept only for the retries that use them.
     let keep_samples = policy.offset_erasures || policy.gray != GrayRetry::Off;
     // A standard pass that stopped with work left and likely holds more symbols,

@@ -15,8 +15,9 @@ and samples across the bars, including diagonally. It is built for photos and ca
 clean horizontal or vertical scanline may be hard to find.
 
 **Supports linear and 2D barcodes**, including EAN/UPC, Code 128, QR Code,
-Data Matrix, PDF417 and Aztec. Retail formats (EAN-13, UPC-A, EAN-8 and UPC-E) are
-enabled by default; select additional formats as needed. See
+Data Matrix, PDF417 and Aztec. The `common` formats (EAN-13, UPC-A, EAN-8, UPC-E,
+Code 128, Code 39, ITF, QR Code and Data Matrix) are enabled by default; select
+other formats as needed. See
 [format coverage](docs/FORMATS.md) for all formats and variants.
 
 - **Find multiple symbols.** Return decoded values and positions in the original image.

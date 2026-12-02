@@ -101,16 +101,21 @@ impl Variant {
         }
     }
 
-    /// Look up a name, ignoring case; `NVE18` is accepted for SSCC-18.
+    /// Look up a name, ignoring case, `-`, `_` and spaces as
+    /// [`Format::from_name`] does; `NVE18` is accepted for SSCC-18.
     #[must_use]
     pub fn from_name(name: &str) -> Option<Self> {
-        if name.eq_ignore_ascii_case("NVE18") {
+        let key: String = name
+            .chars()
+            .filter(|c| !matches!(c, '-' | '_' | ' '))
+            .collect();
+        if key.eq_ignore_ascii_case("NVE18") {
             return Some(Self::Sscc18);
         }
         Self::ALL
             .iter()
             .copied()
-            .find(|v| v.name().eq_ignore_ascii_case(name))
+            .find(|v| v.name().eq_ignore_ascii_case(&key))
     }
 
     /// Base formats the variant applies to.
@@ -489,11 +494,7 @@ fn payload(variant: Variant, data: &[u8], options: &Options, o: &mut Options) ->
             let (digits, given) = padded(d, len, variant.name())?;
             let body = with_check(&digits, given, ean::check_digit(&digits), variant.name())?;
             o.gs1 = true;
-            format!(
-                "({}){body}",
-                char::from(ai[0]).to_string() + &char::from(ai[1]).to_string()
-            )
-            .into_bytes()
+            format!("({}{}){body}", char::from(ai[0]), char::from(ai[1])).into_bytes()
         }
         Variant::UpnQr => unreachable!("UPNQR is encoded directly"),
         Variant::Mailmark2D => {
@@ -553,6 +554,8 @@ mod tests {
             assert_eq!(Variant::from_name(&v.name().to_lowercase()), Some(v));
         }
         assert_eq!(Variant::from_name("nve18"), Some(Variant::Sscc18));
+        assert_eq!(Variant::from_name("ITF-14"), Some(Variant::Itf14));
+        assert_eq!(Variant::from_name("NVE 18"), Some(Variant::Sscc18));
     }
 
     #[test]

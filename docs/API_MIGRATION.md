@@ -9,7 +9,8 @@ library.
 - C: `tapirscan_format`, the `formats` fields of `tapirscan_scanner_options` and
   `tapirscan_scan_options`, and the `format` fields of `tapirscan_barcode` and
   `tapirscan_region` are `uint64_t`; `tapirscan_format_name` takes a `uint64_t`.
-  The structures grow to 24, 8, 144 and 72 bytes.
+  On 64-bit targets the structures grow to 24, 8, 144 and 72 bytes (on 32-bit
+  x86: 20, 8, 140 and 72).
 - C++: `Format` and masks are `std::uint64_t`.
 - Java and Android: `Format.bit()` returns `long`.
 - Swift: masks are `UInt64`. Dart and Python read and write 64-bit fields.

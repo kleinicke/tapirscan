@@ -420,7 +420,7 @@ impl Scanner {
 /// Frames above this long side may take the sheet tile pass.
 const TILE_SHEET_SIDE: usize = 1536;
 /// Distinct values whose full-frame scan marks a sheet of symbols. Only frames with many
-/// symbols pay for the tiles; about half of them read more there.
+/// symbols pay for the tiles.
 const TILE_SHEET_READS: usize = 6;
 /// Sheet tile side and overlap, in source pixels: a tile puts the localization raster
 /// at about full resolution, and the overlap keeps a symbol of a few hundred pixels whole.

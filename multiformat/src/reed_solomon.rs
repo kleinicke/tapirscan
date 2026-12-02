@@ -1,5 +1,6 @@
 //! Project-owned Reed-Solomon error correction over binary extension fields:
-//! GF(256) bytes for QR and Data Matrix, 4-12 bit words for Aztec and `MaxiCode`.
+//! GF(256) bytes for QR, Data Matrix and Han Xin, 4-12 bit words for Aztec,
+//! `MaxiCode` and Australia Post.
 //! Berlekamp-Massey locator (seeded with known erasures), Chien root search and
 //! a small linear solve for the error magnitudes.
 use std::sync::OnceLock;
@@ -94,8 +95,8 @@ pub fn gf256(polynomial: usize) -> &'static Field<u8> {
     cache.get_or_init(|| Field::gf256(polynomial))
 }
 
-/// The shared word fields of Aztec (4-12 bits) and `MaxiCode` (GF(64), the
-/// Aztec 6-bit field), each built once and shared read-only.
+/// The shared word fields of Aztec (4-12 bits), and of `MaxiCode` and Australia
+/// Post (GF(64), the Aztec 6-bit field), each built once and shared read-only.
 #[must_use]
 pub fn words(bits: usize, polynomial: usize) -> &'static Field<u16> {
     static F4: OnceLock<Field<u16>> = OnceLock::new();

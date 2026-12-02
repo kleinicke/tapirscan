@@ -37,8 +37,9 @@ export type WriteVariant =
 export type Payload = string | Uint8Array;
 
 /**
- * Encoder options. Every field has one meaning across formats; setting a
- * field the format (or variant) does not use throws instead of being ignored.
+ * Encoder options. Ranges, and for `ecc`, `rows` and `columns` the unit,
+ * depend on the format; setting a field the format (or variant) does not use
+ * throws instead of being ignored.
  */
 export interface SymbolOptions {
   /**

@@ -290,12 +290,13 @@ fn matches_zint() {
             },
         ));
     }
+    if zint_path().is_none() {
+        eprintln!("zint not available, skipping");
+        return;
+    }
     let mut compared = 0;
     for (args, data, options) in &cases {
-        let Some(want) = zint(args, data) else {
-            eprintln!("zint not available, skipping");
-            return;
-        };
+        let want = zint(args, data).unwrap_or_else(|| panic!("zint failed: {args:?}"));
         let symbol = encode(Format::HanXin, data, options).unwrap();
         let SymbolKind::Matrix(m) = &symbol.kind else {
             panic!()
@@ -345,6 +346,10 @@ fn gb18030(rng: &mut Rng, len: usize) -> Vec<u8> {
 /// `--fullmultibyte`, and read back byte for byte.
 #[test]
 fn multibyte_matches_zint_and_reads() {
+    if zint_path().is_none() {
+        eprintln!("zint not available, skipping");
+        return;
+    }
     let mut rng = Rng::new(77);
     let (mut compared, mut read_ok, mut misread) = (0, 0, Vec::new());
     for i in 0..120usize {
@@ -362,10 +367,7 @@ fn multibyte_matches_zint_and_reads() {
             args.push(format!("--mask={}", i % 4));
             options.mask = Some(u8::try_from(i % 4).unwrap());
         }
-        let Some(want) = zint(&args, &data) else {
-            eprintln!("zint not available, skipping");
-            return;
-        };
+        let want = zint(&args, &data).unwrap_or_else(|| panic!("zint failed: {args:?}"));
         let symbol = encode(Format::HanXin, &data, &options).unwrap();
         let SymbolKind::Matrix(m) = &symbol.kind else {
             panic!()

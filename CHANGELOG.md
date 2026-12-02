@@ -1,65 +1,5 @@
 # Release notes
 
-## Unreleased (after 1.6.0)
-
-### Added
-
-- Postal formats `Mailmark` (Royal Mail 4-state C and L, bit 549755813888),
-  `POSTNET` (4398046511104), `PLANET` (8796093022208) and `KoreaPost`
-  (2199023255552), and `Code11` (1099511627776). All are opt-in: selected only
-  by name, in no group, not even `all`. Selections without them run no extra
-  work. See [the format notes](docs/FORMATS.md#format-matrix).
-- GS1 Composite (`GS1Composite`, bit 17592186044416, opt-in): an EAN/UPC,
-  DataBar, DataBar Expanded or GS1-128 symbol with its CC-A, CC-B or CC-C
-  component is reported once, as the combined GS1 element string of both parts
-  (ISO/IEC 24723). Selecting it also reads the linear symbol's format. See
-  [the format notes](docs/FORMATS.md#gs1-composite).
-- Experimental content kinds `Leitcode`, `Identcode`, `UPUS10`, `DPD`,
-  `UPNQR` and `Mailmark2D`. Barcode content now also uses the barcode's format:
-  14 ITF digits are a GTIN-14 (`GS1`) when the GS1 check digit holds, else a
-  Deutsche Post `Leitcode`. C adds `tapirscan_parse_barcode_content`; the other
-  bindings use it in their barcode overloads. Variants such as ITF-14, SSCC-18
-  and LOGMARS stay settings of their symbology, not formats; see
-  [the content notes](docs/CONTENT.md#variants-of-a-symbology).
-
-### Changed
-
-- Scan sessions (preview) accept a decoded barcode the same way everywhere and
-  are new in C++ and Rust. Dart renames `acceptBarcode(barcode)` to
-  `accept(barcode)` and the former `accept(format, text)` to
-  `acceptText(format, text)`; Python also takes `accept(barcode)`; Java and
-  Android add `accept(barcode, repeat)`.
-- Writer: an unknown option name is an error in the JavaScript and Python
-  packages instead of being ignored, `image` rejects channel counts other than
-  1 and 4, and scene colours must be opaque. In Rust, `Format::ALL` and
-  `Variant::ALL` are slices and `Error` is non-exhaustive. A seeded image or
-  scene repeats exactly with the same writer build; native builds on other
-  platforms may differ slightly.
-
-### Fixed
-
-- JavaScript: an error thrown while the browser worker reads image rows is
-  passed on unchanged instead of being reported as a scanner engine failure.
-- Far fewer false EAN-8 and UPC-E reads on postal barcodes, in every selection
-  that includes retail formats: reads of about one pixel per module are dropped
-  when the bars change along their own height. A very small share of real reads
-  of that size is lost.
-- Retail polygons keep the scan line's axis only within four degrees of the
-  bars, and DataBar Expanded joins stacked rows only when they lie under the
-  rows above, so rotated reads no longer report tilted or trapezoid outlines.
-- A linear read's outline is no longer turned away from the bars when their
-  spacing happens to match the samples that estimate its angle.
-- Far fewer wrong `DataBar` values from stacked DataBar Expanded and stacked
-  DataBar symbols: a `DataBar` half is only accepted when its characters have the
-  module width of its finder, and a stacked half seen on only two rows only
-  joins one whose module widths change alike.
-- Garbled `DataBarExpanded` values from stacked symbols are gone in rotation
-  and scale tests: rows are joined only when each is read in the direction a
-  stacked symbol prints it.
-- `DataBarExpanded` symbols with a further element after a letter field, such
-  as company or logistics data (AI 90–99, 240, 8005), are read instead of
-  being dropped.
-
 ## Unreleased
 
 ### Breaking changes
@@ -82,8 +22,11 @@
   (its own `wasm/write.wasm`, loaded on first use) and `tapirscan.write` in
   Python wheels. It draws every format the scanner reads, GS1 Composite
   components, application variants such as ITF-14 and SSCC-18, and `DotCode`
-  and `DXFilmEdge`, and builds synthetic test scenes with ground truth. See
-  [Generating barcodes](docs/GENERATING_BARCODES.md).
+  and `DXFilmEdge`, and builds synthetic test scenes with ground truth. Unknown
+  option names, `image` channel counts other than 1 and 4, and scene colours
+  that are not opaque are errors. A seeded image or scene repeats exactly with
+  the same writer build; native builds on other platforms may differ slightly.
+  See [Generating barcodes](docs/GENERATING_BARCODES.md).
 - Royal Mail 4-State Customer Code (`RM4SCC`, bit 4294967296), `KIX`
   (8589934592), `AustraliaPost` (17179869184), `JapanPost` (34359738368) and
   `IntelligentMail` (68719476736). They are selected only by name and share one
@@ -98,9 +41,10 @@
   respectively. Legacy `TelepenNumeric` interpretation remains opt-in.
 - Experimental MicroPDF417, selected explicitly as `MicroPDF417`, including
   symbols tilted away from the camera. It is not in `all` or `2D`.
-- Experimental `ScanSession` in the JavaScript, Python, Java, Android, Swift and
-  Flutter bindings: it keeps the state of a scanning workflow (duplicates,
-  quantities, undo).
+- Experimental `ScanSession` in the JavaScript, Python, Java, Android, Swift,
+  Flutter, C++ and Rust bindings: it keeps the state of a scanning workflow
+  (duplicates, quantities, undo). Every binding accepts a decoded barcode; see
+  [scan sessions](docs/SCAN_SESSIONS.md).
 - Experimental camera controls in JavaScript: zoom, torch, continuous focus and
   tap-to-focus where the browser supports them. iPhone and iPad browsers
   (WebKit) support zoom and torch but no focus controls. `CameraScanner` asks
@@ -114,6 +58,23 @@
   release adds `android-arm` and `android-ia32` native archives. The C ABI and
   the C++ wrapper build on 32-bit targets; sizes that do not fit the address
   space return `TAPIRSCAN_ERROR_ARGUMENT`.
+- Postal formats `Mailmark` (Royal Mail 4-state C and L, bit 549755813888),
+  `POSTNET` (4398046511104), `PLANET` (8796093022208) and `KoreaPost`
+  (2199023255552), and `Code11` (1099511627776). All are opt-in: selected only
+  by name, in no group, not even `all`. Selections without them run no extra
+  work. See [the format notes](docs/FORMATS.md#format-matrix).
+- GS1 Composite (`GS1Composite`, bit 17592186044416, opt-in): an EAN/UPC,
+  DataBar, DataBar Expanded or GS1-128 symbol with its CC-A, CC-B or CC-C
+  component is reported once, as the combined GS1 element string of both parts
+  (ISO/IEC 24723). Selecting it also reads the linear symbol's format. See
+  [the format notes](docs/FORMATS.md#gs1-composite).
+- Experimental content kinds `Leitcode`, `Identcode`, `UPUS10`, `DPD`,
+  `UPNQR` and `Mailmark2D`. Barcode content now also uses the barcode's format:
+  14 ITF digits are a GTIN-14 (`GS1`) when the GS1 check digit holds, else a
+  Deutsche Post `Leitcode`. C adds `tapirscan_parse_barcode_content`; the other
+  bindings use it in their barcode overloads. Variants such as ITF-14, SSCC-18
+  and LOGMARS stay settings of their symbology, not formats; see
+  [the content notes](docs/CONTENT.md#variants-of-a-symbology).
 
 ### Reading
 
@@ -171,6 +132,30 @@
   longer leaves the scanner waiting forever.
 - The Vite development server setup note and the worker start error cover Vite 5
   too: it needs the same `optimizeDeps` line.
+
+### Fixed
+
+- JavaScript: an error thrown while the browser worker reads image rows is
+  passed on unchanged instead of being reported as a scanner engine failure.
+- Far fewer false EAN-8 and UPC-E reads on postal barcodes, in every selection
+  that includes retail formats: reads of about one pixel per module are dropped
+  when the bars change along their own height. A very small share of real reads
+  of that size is lost.
+- Retail polygons keep the scan line's axis only within four degrees of the
+  bars, and DataBar Expanded joins stacked rows only when they lie under the
+  rows above, so rotated reads no longer report tilted or trapezoid outlines.
+- A linear read's outline is no longer turned away from the bars when their
+  spacing happens to match the samples that estimate its angle.
+- Far fewer wrong `DataBar` values from stacked DataBar Expanded and stacked
+  DataBar symbols: a `DataBar` half is only accepted when its characters have the
+  module width of its finder, and a stacked half seen on only two rows only
+  joins one whose module widths change alike.
+- Garbled `DataBarExpanded` values from stacked symbols are gone in rotation
+  and scale tests: rows are joined only when each is read in the direction a
+  stacked symbol prints it.
+- `DataBarExpanded` symbols with a further element after a letter field, such
+  as company or logistics data (AI 90–99, 240, 8005), are read instead of
+  being dropped.
 
 ## 1.5.0
 

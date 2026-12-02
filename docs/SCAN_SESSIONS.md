@@ -22,7 +22,8 @@ and JSON serialization remain the application's responsibility.
 
 ## Language coverage
 
-Every binding except C accepts a decoded barcode as `accept(barcode)`.
+Every binding except C accepts a decoded barcode as `accept(barcode)` (Rust:
+`accept(barcode, repeat)`).
 
 | Binding                 | Session creation                                                                  | Accept a format and text                   | Add a unit of a duplicate                 |
 | ----------------------- | --------------------------------------------------------------------------------- | ------------------------------------------ | ----------------------------------------- |

@@ -91,8 +91,7 @@ pub enum Format {
 }
 
 impl Format {
-    /// Every format: the reader's formats up to Han Xin in bit order, then the
-    /// formats added to the writer after them.
+    /// Every format the writer encodes, mostly in the reader's bit order.
     pub const ALL: &'static [Self] = &[
         Self::Ean13,
         Self::Upca,

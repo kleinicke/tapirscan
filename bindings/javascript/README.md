@@ -631,7 +631,7 @@ console.log(result.values); // e.g. ["4006381333931"]
 ```
 
 The one-shot helper creates and disposes a scanner on every call. Defaults are Medium
-effort and retail formats. In browsers the core needs its [WASM assets](#wasm-loading)
+effort and the `common` formats. In browsers the core needs its [WASM assets](#wasm-loading)
 served; Node loads the packaged files automatically.
 
 Reuse a scanner for repeated images. Its scans are synchronous:

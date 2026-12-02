@@ -32,9 +32,9 @@ the human-readable text and the quiet zone the format needs. `Options` holds the
 format options (error correction, version, Aztec layers, rows and columns, mask,
 ECI, GS1, Data Matrix shape and DMRE, Aztec compact, MaxiCode mode and primary
 message, check digits, EAN/UPC add-ons, reader initialisation and structured
-append). Each field has one meaning across formats. A field the format or its
-variant does not use, and an out-of-range value, return
-`Error::InvalidOption`; nothing is silently ignored. Stacked DataBar and the
+append). Ranges, and for `ecc`, `rows` and `columns` the unit, depend on the
+format. A field the format or its variant does not use, and an out-of-range
+value, return `Error::InvalidOption`; nothing is silently ignored. Stacked DataBar and the
 Aztec Rune are variants (`Variant::Stacked`, `StackedOmni`, `Rune`).
 
 `RenderOptions::module_size` may be fractional: edges are anti-aliased by exact

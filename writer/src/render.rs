@@ -208,7 +208,7 @@ fn upright(symbol: &Symbol, options: &RenderOptions) -> (usize, usize, Vec<f32>)
     if let Some(m) = grid(symbol, options.bar_height) {
         return grid_coverage(&m, qz, s);
     }
-    // MaxiCode: supersample the exact hexagon geometry.
+    // MaxiCode hexagons and DotCode dots: supersample the exact geometry.
     let total_w = f32::from(qz.left) + symbol.width() + f32::from(qz.right);
     let total_h = f32::from(qz.top) + symbol.height() + f32::from(qz.bottom);
     let (w, h) = (pixels(total_w, s), pixels(total_h, s));
@@ -227,9 +227,7 @@ fn upright(symbol: &Symbol, options: &RenderOptions) -> (usize, usize, Vec<f32>)
                     dark += u32::from(symbol.dark_at(x, y));
                 }
             }
-            {
-                *value = dark as f32 / (n * n) as f32;
-            }
+            *value = dark as f32 / (n * n) as f32;
         }
     }
     (w, h, out)

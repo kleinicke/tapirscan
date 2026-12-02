@@ -47,7 +47,7 @@ int32_t scan_rgba(tapirscan_scanner scanner, const uint8_t *pixels, uint64_t wid
 
 int scan_frames(const uint8_t *const *frames, size_t count, uint64_t width, uint64_t height) {
     tapirscan_scanner scanner;
-    int32_t status = tapirscan_scanner_create(NULL, &scanner, NULL); /* Medium, retail */
+    int32_t status = tapirscan_scanner_create(NULL, &scanner, NULL); /* Medium, common */
     if (status != TAPIRSCAN_OK) return status;
     for (size_t i = 0; i < count && status == TAPIRSCAN_OK; i++) {
         status = scan_rgba(scanner, frames[i], width, height);
