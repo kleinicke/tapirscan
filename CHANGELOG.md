@@ -56,6 +56,9 @@
 - Garbled `DataBarExpanded` values from stacked symbols are gone in rotation
   and scale tests: rows are joined only when each is read in the direction a
   stacked symbol prints it.
+- `DataBarExpanded` symbols with a further element after a letter field, such
+  as company or logistics data (AI 90–99, 240, 8005), are read instead of
+  being dropped.
 
 ## Unreleased
 

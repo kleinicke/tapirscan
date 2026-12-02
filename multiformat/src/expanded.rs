@@ -297,6 +297,51 @@ fn payload_mode(words: &[usize], reset_separator: bool) -> Option<String> {
     (!out.is_empty()).then_some(out)
 }
 
+/// The identifier length, fixed data length (0 if variable), longest data and
+/// whether the data is all digits of the GS1 element starting `rest`.
+fn element(rest: &[u8]) -> Option<(usize, usize, usize, bool)> {
+    let digit = |at: usize| rest.get(at)?.checked_sub(b'0').filter(|&d| d < 10);
+    let two = u16::from(digit(0)?) * 10 + u16::from(digit(1)?);
+    Some(match two {
+        0 => (2, 18, 18, true),
+        1..=3 => (2, 14, 14, true),
+        10 | 21 => (2, 0, 20, false),
+        11..=13 | 15..=17 => (2, 6, 6, true),
+        20 => (2, 2, 2, true),
+        22 => (2, 0, 29, false),
+        30 | 37 => (2, 0, 8, true),
+        90 => (2, 0, 30, false),
+        91..=99 => (2, 0, 90, false),
+        _ => match two * 10 + u16::from(digit(2)?) {
+            235 => (3, 0, 28, false),
+            240 | 241 | 250 | 251 | 253 | 400 | 401 | 403 => (3, 0, 30, false),
+            242 => (3, 0, 6, true),
+            243 | 254 | 420 | 710..=716 => (3, 0, 20, false),
+            255 => (3, 0, 25, true),
+            402 => (3, 17, 17, true),
+            410..=417 => (3, 13, 13, true),
+            421 => (3, 0, 12, false),
+            422 | 424 | 426 => (3, 3, 3, true),
+            423 | 425 => (3, 0, 15, true),
+            427 => (3, 0, 3, false),
+            // The rest have four digits.
+            three => {
+                digit(3)?;
+                match three {
+                    310..=369 | 395 => (4, 6, 6, true),
+                    390 | 392 => (4, 0, 15, true),
+                    391 | 393 => (4, 0, 18, true),
+                    394 => (4, 4, 4, true),
+                    430..=433 | 700..=704 | 723..=725 | 800..=803 | 810 | 811 | 820 => {
+                        (4, 0, 70, false)
+                    }
+                    _ => return None,
+                }
+            }
+        },
+    })
+}
+
 // Some Expanded encoders keep the alphanumeric state across FNC1, others
 // switch to numeric as GS1 specifies. Resolve differing parses only
 // when exactly one has a valid known GS1 element-string structure. Never use
@@ -309,36 +354,7 @@ fn known_gs1(text: &str) -> bool {
             at += 1;
             continue;
         }
-        let rest = &bytes[at..];
-        let (ai, fixed, maximum, numeric) = if rest.len() >= 4
-            && rest[..4].iter().all(u8::is_ascii_digit)
-            && (rest.starts_with(b"310") || rest.starts_with(b"320"))
-        {
-            (4, 6, 6, true)
-        } else if rest.starts_with(b"392") && rest.get(3).is_some_and(u8::is_ascii_digit) {
-            (4, 0, 15, true)
-        } else if rest.starts_with(b"393") && rest.get(3).is_some_and(u8::is_ascii_digit) {
-            (4, 0, 18, true)
-        } else if rest.starts_with(b"422") {
-            (3, 3, 3, true)
-        } else if rest.starts_with(b"423") {
-            (3, 0, 15, true)
-        } else if rest.starts_with(b"414") {
-            (3, 13, 13, true)
-        } else if rest.starts_with(b"420") {
-            (3, 0, 20, false)
-        } else if rest.len() >= 2 {
-            match &rest[..2] {
-                b"00" => (2, 18, 18, true),
-                b"01" | b"02" => (2, 14, 14, true),
-                b"11" | b"12" | b"13" | b"15" | b"16" | b"17" => (2, 6, 6, true),
-                b"20" => (2, 2, 2, true),
-                b"10" | b"21" => (2, 0, 20, false),
-                b"22" => (2, 0, 29, false),
-                b"30" | b"37" => (2, 0, 8, true),
-                _ => return false,
-            }
-        } else {
+        let Some((ai, fixed, maximum, numeric)) = element(&bytes[at..]) else {
             return false;
         };
         at += ai;
@@ -461,6 +477,37 @@ mod tests {
             payload(&[19, 683, 1576, 1030, 929, 771, 3096, 3717, 1360]).as_deref(),
             Some("10123456A1234A\u{1d}15991231")
         );
+    }
+    #[test]
+    fn identifiers_after_a_letter_field_resolve_the_separator_state() {
+        // Zint codewords. After FNC1 in a letter field the legacy parse reads
+        // other text, so the identifier which follows has to be recognised.
+        for (words, text) in [
+            (
+                &[
+                    147, 130, 394, 914, 1434, 1954, 2425, 3850, 2747, 731, 2812, 796, 2871, 3776,
+                    3381, 3511, 3641, 85, 1733, 3002, 3080,
+                ][..],
+                "10ABCDEFGHIJ\u{1d}21KLMNOPQRST\u{1d}91UVWXYZ1234567890",
+            ),
+            (&[275, 130, 393, 4016, 894, 914], "10ABC\u{1d}91XYZ"),
+            (&[31, 130, 393, 3720, 187, 3868, 2312], "21ABC\u{1d}240XYZ"),
+            (
+                &[19, 130, 393, 3968, 1685, 1457, 1032],
+                "10ABC\u{1d}8005123456",
+            ),
+        ] {
+            assert_eq!(payload(words).as_deref(), Some(text));
+        }
+    }
+    #[test]
+    fn element_identifiers_need_their_digits() {
+        assert!(known_gs1("3922150\u{1d}3103000123\u{1d}99a"));
+        assert!(!known_gs1("W1741927"));
+        assert!(!known_gs1("2QKLMNOPQRST"));
+        assert!(!known_gs1("31A3000123"));
+        assert!(!known_gs1("800"));
+        assert!(!known_gs1("041"));
     }
     #[test]
     fn next_row_lies_under_the_rows_above() {
