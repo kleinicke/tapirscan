@@ -47,6 +47,8 @@
 - Retail polygons keep the scan line's axis only within four degrees of the
   bars, and DataBar Expanded joins stacked rows only when they lie under the
   rows above, so rotated reads no longer report tilted or trapezoid outlines.
+- A linear read's outline is no longer turned away from the bars when their
+  spacing happens to match the samples that estimate its angle.
 
 ## Unreleased
 
