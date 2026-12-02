@@ -8,6 +8,10 @@
 //! Zint 2.16 (`ITF14`, `DPLEIT`, `DPIDENT`, `LOGMARS`, `VIN`, `UPU_S10`,
 //! `HIBC_*`, `DPD`, `NVE18`, `EAN14`, `UPNQR`, `MAILMARK_2D`, `DBAR_OMN`
 //! truncated).
+//!
+//! A variant never changes the text a reader reports for the symbol. Encodings
+//! that do, such as Telepen Numeric, Code 32 or PZN, are formats of their own,
+//! as in the reader.
 
 use crate::symbol::{BitMatrix, QuietZone, Symbol, SymbolKind};
 use crate::{Error, Format, Options, Result, ean, mailmark};

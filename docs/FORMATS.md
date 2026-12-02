@@ -70,6 +70,15 @@ other linear formats have no check character or only a weak one, so other bars
 and noise can read as them. The postal formats and `HanXin` each need their
 own search over the image, which selections without them do not pay for.
 
+A format is a way to turn bars into text. `Code32`, `PZN` and `Code39Extended`
+report other text than `Code39` for the same Code 39 bars, and `TelepenNumeric`
+reads ASCII-start Telepen bars as digit pairs, so each is a format of its own
+that a selection asks for. A variant whose text equals its base format's text,
+such as ITF-14, SSCC-18, LOGMARS, HIBC or a stacked DataBar, is reported as the
+base format; the content parser recognizes it (see
+[variants of a symbology](CONTENT.md#variants-of-a-symbology)). The writer
+follows the same rule: formats are `Format` values and variants are settings.
+
 Native names follow each language: Rust `Formats::COMMON_1D`, C
 `TAPIRSCAN_FORMATS_COMMON_1D`, C++ `Formats::common_1d()` and Java
 `Format.COMMON_1D`, with the same pattern for the other presets.
