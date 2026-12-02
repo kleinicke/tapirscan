@@ -193,7 +193,7 @@
     "PLANET",
     "GS1Composite"
   ],
-  "engineOptIn": [
+  "engineLinearOptIn": [
     "MSIPlessey",
     "Industrial25",
     "Pharmacode",
@@ -203,7 +203,7 @@
     "Code11",
     "KoreaPost"
   ],
-  "engineMatrixOptIn": [
+  "engineFrameOptIn": [
     "MicroPDF417",
     "RM4SCC",
     "KIX",

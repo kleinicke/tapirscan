@@ -181,6 +181,9 @@ A payload that fails these checks has no content, rather than partial fields:
 - **AAMVA:** a license number or last name.
 - **Leitcode, Identcode:** the Deutsche Post check digit (weights 4 and 9).
   **UPUS10:** the mod-11 check digit. **UPNQR:** the recipient IBAN.
+- **DPD, Mailmark2D:** nothing but the layout; DPD labels carry no check digit
+  in the barcode text. The two country letters of a `UPUS10` item are not
+  looked up in ISO 3166.
 - **URL:** a host after `http://` or `https://`, and no whitespace in the
   address.
 - **ISBN:** the check digit. A 10-digit ISBN needs the `ISBN` or `urn:isbn:`

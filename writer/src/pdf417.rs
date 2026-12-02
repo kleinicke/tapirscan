@@ -8,8 +8,13 @@ use crate::gf::pdf417_ecc;
 use crate::symbol::{BitMatrix, SymbolKind};
 use crate::{Encoded, Error, Format, Options, Result};
 
-#[path = "pdf417_tables.rs"]
-pub(crate) mod tables;
+// The reader's symbol tables, compiled into the writer too so they cannot differ.
+#[path = "../../multiformat/src/pdf417_tables.rs"]
+mod tables;
+
+#[path = "../../multiformat/src/micro_pdf417_tables.rs"]
+#[allow(dead_code)] // The writer keeps its own variant sizes and skips `VARIANTS`.
+mod micro_tables;
 
 pub(crate) fn encode(format: Format, data: &[u8], options: &Options) -> Result<Encoded> {
     let kind = if format == Format::MicroPdf417 {
@@ -645,9 +650,15 @@ fn micro(data: &[u8], options: &Options) -> Result<SymbolKind> {
     )))
 }
 
+/// A ten-module row address pattern, by its number counted from zero.
+fn push_pattern(bits: &mut Vec<bool>, table: &[usize; 52], number: usize) {
+    let pattern = u32::try_from(table[number % 52]).expect("a ten-bit pattern");
+    push_bits(bits, pattern, 10);
+}
+
 /// Bit rows of a `MicroPDF417` variant; `words` holds data and check codewords.
 pub(crate) fn micro_rows(words: &[u16], variant: usize) -> Vec<Vec<bool>> {
-    let rap = |offset: usize| usize::from(tables::RAP_START[variant + offset]);
+    let rap = |offset: usize| micro_tables::RAP_START[variant + offset];
     rap_rows(
         words,
         micro_columns(variant),
@@ -676,28 +687,16 @@ pub(crate) fn rap_rows(
             let cluster = (start_cluster + row) % 3;
             let mut bits = Vec::with_capacity(120);
             if with_left {
-                push_bits(
-                    &mut bits,
-                    u32::from(tables::SIDE[(left - 1 + row) % 52]),
-                    10,
-                );
+                push_pattern(&mut bits, &micro_tables::SIDE, left - 1 + row);
             }
             for col in 0..cols {
                 if (cols == 3 && col == 1) || (cols == 4 && col == 2) {
-                    push_bits(
-                        &mut bits,
-                        u32::from(tables::CENTRE[(centre - 1 + row) % 52]),
-                        10,
-                    );
+                    push_pattern(&mut bits, &micro_tables::CENTRE, centre - 1 + row);
                 }
                 let w = words[row * cols + col];
                 push_bits(&mut bits, tables::CODES[cluster][usize::from(w)], 17);
             }
-            push_bits(
-                &mut bits,
-                u32::from(tables::SIDE[(right - 1 + row) % 52]),
-                10,
-            );
+            push_pattern(&mut bits, &micro_tables::SIDE, right - 1 + row);
             bits.push(true);
             bits
         })
