@@ -486,6 +486,21 @@ fn lies_under(above: (f32, f32), block: (f32, f32)) -> bool {
     block.1.min(above.1) - block.0.max(above.0) >= (block.1 - block.0) * 0.75
 }
 
+/// Whether the block at position `index` of `blocks`, `width` of them in each
+/// row, is printed mirrored in a stacked symbol: every second row of an even
+/// number of blocks, except a short last row of an odd number.
+fn mirrored(index: usize, width: usize, blocks: usize) -> bool {
+    let first = index - index % width;
+    width.is_multiple_of(2)
+        && index / width % 2 == 1
+        && (blocks - first).min(width).is_multiple_of(2)
+}
+
+/// Whether two blocks lie on the same scan lines, up to one line step.
+fn same_row(a: &Block, b: &Block, step: f32) -> bool {
+    a.top.max(b.top) <= a.bottom.min(b.bottom) + step
+}
+
 #[derive(Clone)]
 struct Block {
     finder: usize,
@@ -672,7 +687,7 @@ impl Stacked {
             let last = &self.blocks[*path.last().unwrap()];
             // Same-row symbols are handled by the direct reader. This assembly
             // is only for separated rows, avoiding a second geometry per read.
-            if root.top.max(last.top) <= root.bottom.min(last.bottom) + step {
+            if same_row(root, last, step) {
                 return;
             }
             let c = root.angle.cos();
@@ -703,6 +718,12 @@ impl Stacked {
             .fold((f32::INFINITY, f32::NEG_INFINITY), |e, &i| {
                 (e.0.min(self.blocks[i].lo), e.1.max(self.blocks[i].hi))
             });
+        // Blocks in the first row: all so far until one starts a second row.
+        let width = path
+            .windows(2)
+            .position(|pair| !same_row(&self.blocks[pair[0]], &self.blocks[pair[1]], step))
+            .map_or(path.len(), |i| i + 1);
+        let mirror = mirrored(path.len(), width, symbols.div_ceil(2));
         for (i, b) in self.blocks.iter().enumerate() {
             if b.finder != sequence[path.len()]
                 || b.support < 2
@@ -712,8 +733,7 @@ impl Stacked {
             {
                 continue;
             }
-            let same_row = previous.top.max(b.top) <= previous.bottom.min(b.bottom) + step;
-            if same_row {
+            if same_row(previous, b, step) {
                 let gap = if b.reverse {
                     previous.lo - b.hi
                 } else {
@@ -726,7 +746,11 @@ impl Stacked {
                 let progression = ((b.top + b.bottom) - (previous.top + previous.bottom)) / 2.
                     * if root.reverse { -1. } else { 1. };
                 let height = (previous.bottom - previous.top).max(b.bottom - b.top);
-                if progression <= 0.
+                // A block of two finders also reads backwards, as the partner
+                // finder with swapped characters, in a direction its row
+                // cannot have; the weak checksum alone lets that through.
+                if (b.reverse != root.reverse) != mirror
+                    || progression <= 0.
                     || !lies_under(above, (b.lo, b.hi))
                     || progression > height + b.module * 25.
                     || ((b.lo + b.hi) - (root.lo + root.hi)).abs()
@@ -748,6 +772,72 @@ impl Stacked {
 #[cfg(test)]
 mod stacked_instance_tests {
     use super::*;
+
+    #[test]
+    fn stacked_rows_are_read_in_their_printed_direction() {
+        let character = |value| {
+            let p = table().iter().find(|p| p.value == value).unwrap();
+            (value, p.widths, 0.)
+        };
+        // Eight characters in two rows of two blocks: finders 1, 6 over 3, 8.
+        let words = [512, 0, 0, 0, 0, 0, 0];
+        let mut checksum = 0;
+        for (word, row) in words.into_iter().zip([0, 9, 10, 3, 4, 13, 14]) {
+            let mut weight = 1;
+            for _ in 0..row * 8 {
+                weight = weight * 3 % 211;
+            }
+            for width in character(word).1 {
+                checksum += usize::from(width) * weight;
+                weight = weight * 3 % 211;
+            }
+        }
+        let check = character(4 * 211 + checksum % 211);
+        let block = |finder, left, lo, top, reverse| Block {
+            finder,
+            left,
+            right: Some(character(0)),
+            module: 1.,
+            lo,
+            hi: lo + 49.,
+            top,
+            bottom: top + 34.,
+            angle: 0.,
+            reverse,
+            support: 3,
+            line: 0,
+        };
+        let reads = |second: [f32; 2], reverse| {
+            let mut first = block(1, check, 0., 0., false);
+            first.right = Some(character(512));
+            let blocks = vec![
+                first,
+                block(6, character(0), 49., 0., false),
+                block(3, character(0), second[0], 37., reverse),
+                block(8, character(0), second[1], 37., reverse),
+            ];
+            Stacked { blocks }.finish(1.).0.len()
+        };
+        // The second row is printed mirrored, so it runs from right to left.
+        assert_eq!(reads([49., 0.], true), 1);
+        // The same characters read from left to right are no such row.
+        assert_eq!(reads([0., 49.], false), 0);
+    }
+
+    #[test]
+    fn every_second_row_of_an_even_number_of_blocks_is_mirrored() {
+        let rows = |width, blocks| -> Vec<bool> {
+            (0..blocks).map(|i| mirrored(i, width, blocks)).collect()
+        };
+        assert_eq!(rows(1, 3), [false; 3]);
+        assert_eq!(rows(3, 5), [false; 5]);
+        assert_eq!(rows(2, 4), [false, false, true, true]);
+        // A short last row of an odd number of blocks stays upright.
+        assert_eq!(rows(2, 3), [false; 3]);
+        assert_eq!(rows(4, 7), [false; 7]);
+        assert_eq!(rows(4, 6), [false, false, false, false, true, true]);
+        assert_eq!(rows(2, 6), [false, false, true, true, false, false]);
+    }
 
     #[test]
     fn ranked_distinct_preserves_identical_stacked_instances() {

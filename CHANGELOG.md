@@ -53,6 +53,9 @@
   DataBar symbols: a `DataBar` half is only accepted when its characters have the
   module width of its finder, and a stacked half seen on only two rows only
   joins one whose module widths change alike.
+- Garbled `DataBarExpanded` values from stacked symbols are gone in rotation
+  and scale tests: rows are joined only when each is read in the direction a
+  stacked symbol prints it.
 
 ## Unreleased
 
