@@ -9,6 +9,7 @@
 use serde::Serialize;
 
 pub use crate::content_kind::ContentKind;
+use crate::engine::multiformat::gs1::{ai_length, predefined_length};
 
 /// One named value. Names repeat where the payload repeats them (several
 /// phone numbers of a contact, several GS1 elements with one AI).
@@ -316,35 +317,6 @@ fn single(kind: ContentKind, name: &str, value: &str) -> Content {
 
 // ---------------------------------------------------------------- GS1
 
-/// Length of the application identifier at the start of `s`, from its first
-/// two digits (GS1 General Specifications, section 3).
-fn ai_length(s: &[u8]) -> Option<usize> {
-    if s.len() < 2 || !s[..2].iter().all(u8::is_ascii_digit) {
-        return None;
-    }
-    let length = match (s[0] - b'0') * 10 + (s[1] - b'0') {
-        0..=3 | 10..=22 | 30 | 37 | 90..=99 => 2,
-        23..=25 | 40..=42 | 71 => 3,
-        31..=36 | 39 | 43 | 70 | 72 | 80..=82 => 4,
-        _ => return None,
-    };
-    (s.len() >= length && s[..length].iter().all(u8::is_ascii_digit)).then_some(length)
-}
-
-/// Data length of AIs with a predefined length; `None` means variable length,
-/// terminated by `<GS>` or the end of the string.
-fn ai_fixed_length(ai: &[u8]) -> Option<usize> {
-    match &ai[..2] {
-        b"00" => Some(18),
-        b"01" | b"02" | b"03" => Some(14),
-        b"11" | b"12" | b"13" | b"15" | b"16" | b"17" | b"31" | b"32" | b"33" | b"34" | b"35"
-        | b"36" => Some(6),
-        b"20" => Some(2),
-        b"41" => Some(13),
-        _ => None,
-    }
-}
-
 /// Nonempty digits with a valid GS1 mod-10 check digit (GTIN, SSCC, GLN).
 fn gs1_check_digit(digits: &str) -> bool {
     digits.bytes().all(|b| b.is_ascii_digit())
@@ -395,7 +367,7 @@ fn gs1_element_valid(ai: &str, value: &str) -> bool {
         "8003" => keyed(14, 30) && value.starts_with('0'),
         // ITIP: a GTIN and four piece digits.
         "8006" => value.len() == 18 && keyed(14, 18) && digits(14..18),
-        _ => match ai_fixed_length(ai.as_bytes()) {
+        _ => match predefined_length(ai.as_bytes()) {
             Some(length) => value.len() == length && digits(0..length),
             None => !value.is_empty(),
         },
@@ -414,7 +386,7 @@ fn gs1_elements(text: &str) -> Option<Content> {
         let length = ai_length(&bytes[at..])?;
         let ai = &text[at..at + length];
         at += length;
-        let end = match ai_fixed_length(ai.as_bytes()) {
+        let end = match predefined_length(ai.as_bytes()) {
             Some(n) if at + n <= bytes.len() => at + n,
             Some(_) => return None,
             None => bytes[at..]

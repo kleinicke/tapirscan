@@ -12,6 +12,7 @@
 //! one, as `DataBar` Expanded and GS1-128 report it; the linear part comes first.
 
 use crate::expanded::{Bits, general, known_gs1};
+use crate::gs1::{ai_length, predefined_length};
 
 /// Codeword that marks a PDF417 or `MicroPDF417` symbol as a CC-B or CC-C.
 pub const COMPONENT_MARKER: usize = 920;
@@ -109,41 +110,6 @@ pub(crate) fn component_text(bytes: &[u8]) -> Option<String> {
     payload(&bits_from_bytes(bytes))
 }
 
-/// Digits of a GS1 application identifier at the start of `text`.
-fn ai_length(text: &[u8]) -> Option<usize> {
-    let two = text.get(..2)?;
-    if !two.iter().all(u8::is_ascii_digit) {
-        return None;
-    }
-    Some(match (two[0] - b'0') * 10 + two[1] - b'0' {
-        0..=22 | 30 | 37 | 90..=99 => 2,
-        23..=25 | 40..=42 | 71 => 3,
-        31..=36 | 39 | 43 | 70 | 72 | 80..=82 => 4,
-        _ => return None,
-    })
-}
-
-/// Data length of predefined-length AIs, which need no GS after them.
-fn predefined(ai: &[u8]) -> Option<usize> {
-    let n = |a: &[u8]| {
-        a.iter()
-            .fold(0usize, |v, &d| v * 10 + usize::from(d - b'0'))
-    };
-    Some(match ai.len() {
-        2 => match n(ai) {
-            0 => 18,
-            1..=3 => 14,
-            4 => 16,
-            11..=19 => 6,
-            20 => 2,
-            _ => return None,
-        },
-        3 if ai[..2] == *b"41" => 13,
-        4 if (31..=36).contains(&n(&ai[..2])) => 6,
-        _ => return None,
-    })
-}
-
 /// Whether the element string `text` ends in a field of predefined length,
 /// after which the next field needs no GS.
 fn ends_predefined(text: &str) -> bool {
@@ -162,12 +128,9 @@ fn fields(text: &str) -> Option<bool> {
             continue;
         }
         let ai = ai_length(&bytes[at..])?;
-        if at + ai > bytes.len() {
-            return None;
-        }
         let code = &bytes[at..at + ai];
         at += ai;
-        if let Some(length) = predefined(code) {
+        if let Some(length) = predefined_length(code) {
             at += length;
             last_predefined = true;
         } else {
