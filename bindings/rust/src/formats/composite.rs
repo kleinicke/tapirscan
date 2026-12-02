@@ -129,6 +129,13 @@ impl Frame {
 const MODULE_PIXELS: f64 = 4.;
 /// Most that a copy enlarges a small symbol.
 const MAX_ENLARGEMENT: f64 = 2.;
+/// Most that the bars of a linear read lean against its outline: the shift
+/// along the scan axis for a step across.
+const MAX_TILT: f64 = 0.15;
+/// Most samples along a line that measures the lean.
+const TILT_SAMPLES: usize = 384;
+/// Least correlation of two lines through the same bars.
+const LIKE_BARS: f64 = 0.7;
 /// Space searched beyond either end of a linear read, in its lengths and at
 /// least in modules: the narrow retail symbols carry components wider than
 /// themselves.
@@ -178,6 +185,72 @@ struct Copy {
     step_x: [f64; 2],
     step_y: [f64; 2],
     size: [usize; 2],
+}
+
+/// How far the bars of a linear symbol lean from the perpendicular of its
+/// scan axis `u`, as the shift along `u` for a step across: the shift that
+/// best matches two lines along `u`, a quarter of its height inside either
+/// long edge. Zero where no shift within `MAX_TILT` matches them well.
+fn tilt(image: Image<'_>, centre: [f64; 2], u: [f64; 2], [length, height]: [f64; 2]) -> f64 {
+    // `length` and `height` are halves; the lines lie `height` apart.
+    let samples = f64_usize((2. * length).ceil()).clamp(32, TILT_SAMPLES);
+    let step = 2. * length / usize_f64(samples);
+    let most = f64_usize((MAX_TILT * height / step).ceil());
+    if height < 1. || most == 0 || most >= samples / 4 {
+        return 0.;
+    }
+    let line = |offset: f64| -> Vec<f64> {
+        (0..samples)
+            .map(|i| {
+                let a = (usize_f64(i) + 0.5) * step - length;
+                image.bilinear_luminance(
+                    centre[0] + a * u[0] - offset * u[1] - 0.5,
+                    centre[1] + a * u[1] + offset * u[0] - 0.5,
+                )
+            })
+            .collect()
+    };
+    let (first, second) = (line(-0.5 * height), line(0.5 * height));
+    let matches: Vec<f64> = (0..=2 * most)
+        .map(|k| {
+            // `second[i + k - most]` against `first[i]`, where both exist.
+            let from = most.saturating_sub(k);
+            let to = samples - k.saturating_sub(most);
+            correlation(&first[from..to], &second[from + k - most..to + k - most])
+        })
+        .collect();
+    let mut best = 0;
+    for (k, &value) in matches.iter().enumerate() {
+        if value > matches[best] {
+            best = k;
+        }
+    }
+    if best == 0 || best == 2 * most || matches[best] < LIKE_BARS {
+        return 0.;
+    }
+    let [before, peak, after] = [matches[best - 1], matches[best], matches[best + 1]];
+    let curve = before - 2. * peak + after;
+    let fraction = if curve < 0. {
+        0.5 * (before - after) / curve
+    } else {
+        0.
+    };
+    (usize_f64(best) + fraction - usize_f64(most)) * step / height
+}
+
+/// The correlation of two equally long lines, zero for a blank one.
+fn correlation(a: &[f64], b: &[f64]) -> f64 {
+    let mean = |line: &[f64]| line.iter().sum::<f64>() / usize_f64(line.len());
+    let (mean_a, mean_b) = (mean(a), mean(b));
+    let (mut both, mut square_a, mut square_b) = (0., 0., 0.);
+    for (x, y) in a.iter().zip(b) {
+        let (x, y) = (x - mean_a, y - mean_b);
+        both += x * y;
+        square_a += x * x;
+        square_b += y * y;
+    }
+    let scale = (square_a * square_b).sqrt();
+    if scale > 0. { both / scale } else { 0. }
 }
 
 /// How far print reaches from `start` in the direction `across`, in pixels:
@@ -251,28 +324,40 @@ impl Copy {
                 high[k] = high[k].max(at[k]);
             }
         }
-        let length = high[0] - low[0];
+        let middle = [0, 1].map(|k| f64::midpoint(low[k], high[k]));
+        let half = [0, 1].map(|k| (high[k] - low[k]) * 0.5);
+        let centre =
+            [0, 1].map(|k| frame.origin[k] + middle[0] * frame.u[k] + middle[1] * across[k]);
+        // The rows of a component are too low to be read askew, and a linear
+        // outline can be some degrees off: turn the copy until the bars stand.
+        let tilt = tilt(image, centre, frame.u, half);
+        let norm = tilt.hypot(1.);
+        let across = [0, 1].map(|k| (across[k] + tilt * frame.u[k]) / norm);
+        let u = [across[1], -across[0]];
+        let length = 2. * half[0];
         let module = length / modules;
-        let place = |a: f64, b: f64| {
-            [
-                frame.origin[0] + a * frame.u[0] + b * across[0],
-                frame.origin[1] + a * frame.u[1] + b * across[1],
-            ]
-        };
-        let run = frame.u.map(|value| value * length);
-        let contrast = range(image, place(low[0], f64::midpoint(low[1], high[1])), run)? * CONTRAST;
+        let place = |a: f64, b: f64| [0, 1].map(|k| centre[k] + a * u[k] + b * across[k]);
+        let run = u.map(|value| value * length);
+        let contrast = range(image, place(-half[0], 0.), run)? * CONTRAST;
         if contrast <= 0. {
             return None;
         }
         let before = reach(
             image,
-            place(low[0], low[1]),
+            place(-half[0], -half[1]),
             run,
             across.map(|value| -value),
             module,
             contrast,
         );
-        let after = reach(image, place(low[0], high[1]), run, across, module, contrast);
+        let after = reach(
+            image,
+            place(-half[0], half[1]),
+            run,
+            across,
+            module,
+            contrast,
+        );
         let pad = |print: f64| {
             if print < LEAST * module {
                 0.
@@ -285,7 +370,7 @@ impl Copy {
             return None;
         }
         let along = (length * ALONG).max(module * ALONG_MODULES);
-        let extent = [length + 2. * along, high[1] - low[1] + before + after];
+        let extent = [length + 2. * along, 2. * half[1] + before + after];
         let mut scale = (MODULE_PIXELS * modules / length).min(MAX_ENLARGEMENT);
         let pixels = extent[0] * extent[1] * scale * scale;
         if pixels > MAX_COPY_PIXELS {
@@ -296,8 +381,8 @@ impl Copy {
             return None;
         }
         Some(Self {
-            origin: place(low[0] - along, low[1] - before),
-            step_x: frame.u.map(|value| value / scale),
+            origin: place(-half[0] - along, -half[1] - before),
+            step_x: u.map(|value| value / scale),
             step_y: across.map(|value| value / scale),
             size,
         })
@@ -630,6 +715,34 @@ mod tests {
 
     const EAN: [[f64; 2]; 4] = [[100., 200.], [290., 200.], [290., 300.], [100., 300.]];
     const CC: [[f64; 2]; 4] = [[110., 150.], [250., 150.], [250., 195.], [110., 195.]];
+
+    #[test]
+    fn measures_the_lean_of_bars() {
+        const SIZE: usize = 200;
+        // Bars of uneven widths, shifted by `lean` along x for each row down.
+        let drawn = |lean: f64| -> Vec<u8> {
+            (0..SIZE * SIZE)
+                .map(|i| {
+                    let (x, y) = (usize_f64(i % SIZE), usize_f64(i / SIZE));
+                    let at = x - lean * (y - 100.);
+                    let bar = (at / 7.).sin() + (at / 3.1).sin() > 0.3;
+                    if bar { 0 } else { 255 }
+                })
+                .collect()
+        };
+        for lean in [-0.1, -0.04, 0., 0.04, 0.1] {
+            let data = drawn(lean);
+            let image = Image {
+                data: &data,
+                width: SIZE,
+                height: SIZE,
+                stride: SIZE,
+                channels: 1,
+            };
+            let measured = tilt(image, [100., 100.], [1., 0.], [80., 60.]);
+            assert!((measured - lean).abs() < 0.01, "{lean}: {measured}");
+        }
+    }
 
     #[test]
     fn joins_a_component_with_the_symbol_below() {
