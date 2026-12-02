@@ -181,7 +181,7 @@ fn modules(barcode: &Barcode, element_string: &str) -> f64 {
 }
 
 /// Modules of one element of a `DataBar` symbol, on average.
-const ELEMENT_MODULES: f64 = 2.1;
+const ELEMENT_MODULES: f64 = 2.4;
 /// Fewest modules of a row of a stacked `DataBar`.
 const ROW_MODULES: f64 = 50.;
 /// Most samples along a line that counts elements.
@@ -192,7 +192,8 @@ const ROW_LINES: [f64; 5] = [-0.8, -0.6, -0.4, 0.5, 0.7];
 
 /// Modules along the outline of a `DataBar` read. A stacked symbol is outlined
 /// one row wide, far narrower than its text suggests, so count the elements
-/// that cross the outline; `most` is the estimate for a single row.
+/// that cross the outline. A line may run over a shorter row, so the line that
+/// crosses most elements counts; `most` is the estimate for a single row.
 fn row_modules(
     image: Image<'_>,
     centre: [f64; 2],
@@ -203,7 +204,7 @@ fn row_modules(
     let samples = f64_usize((4. * length).ceil()).clamp(64, ROW_SAMPLES);
     let step = 2. * length / usize_f64(samples);
     let mut line = vec![0.; samples];
-    let mut counts = ROW_LINES.map(|level| {
+    let counts = ROW_LINES.map(|level| {
         let offset = level * height;
         for (i, value) in line.iter_mut().enumerate() {
             let a = (usize_f64(i) + 0.5) * step - length;
@@ -214,8 +215,8 @@ fn row_modules(
         }
         elements(&line)
     });
-    counts.sort_unstable();
-    (usize_f64(counts[counts.len() / 2]) * ELEMENT_MODULES).clamp(ROW_MODULES.min(most), most)
+    (usize_f64(counts.into_iter().max().unwrap_or(0)) * ELEMENT_MODULES)
+        .clamp(ROW_MODULES.min(most), most)
 }
 
 /// Changes between dark and light along `line`.
