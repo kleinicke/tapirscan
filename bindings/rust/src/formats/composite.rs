@@ -132,6 +132,8 @@ const MAX_ENLARGEMENT: f64 = 2.;
 /// Most that the bars of a linear read lean against its outline: the shift
 /// along the scan axis for a step across.
 const MAX_TILT: f64 = 0.15;
+/// Least half height of an outline whose lean is measured, in pixels.
+const LEAST_HALF_HEIGHT: f64 = 4.;
 /// Most samples along a line that measures the lean.
 const TILT_SAMPLES: usize = 384;
 /// Least correlation of two lines through the same bars.
@@ -178,6 +180,67 @@ fn modules(barcode: &Barcode, element_string: &str) -> f64 {
     }
 }
 
+/// Modules of one element of a `DataBar` symbol, on average.
+const ELEMENT_MODULES: f64 = 2.1;
+/// Fewest modules of a row of a stacked `DataBar`.
+const ROW_MODULES: f64 = 50.;
+/// Most samples along a line that counts elements.
+const ROW_SAMPLES: usize = 1024;
+/// Heights of the lines that count elements, in half heights from the middle:
+/// clear of the separator in the middle of a stacked symbol.
+const ROW_LINES: [f64; 5] = [-0.8, -0.6, -0.4, 0.5, 0.7];
+
+/// Modules along the outline of a `DataBar` read. A stacked symbol is outlined
+/// one row wide, far narrower than its text suggests, so count the elements
+/// that cross the outline; `most` is the estimate for a single row.
+fn row_modules(
+    image: Image<'_>,
+    centre: [f64; 2],
+    u: [f64; 2],
+    [length, height]: [f64; 2],
+    most: f64,
+) -> f64 {
+    let samples = f64_usize((4. * length).ceil()).clamp(64, ROW_SAMPLES);
+    let step = 2. * length / usize_f64(samples);
+    let mut line = vec![0.; samples];
+    let mut counts = ROW_LINES.map(|level| {
+        let offset = level * height;
+        for (i, value) in line.iter_mut().enumerate() {
+            let a = (usize_f64(i) + 0.5) * step - length;
+            *value = image.bilinear_luminance(
+                centre[0] + a * u[0] - offset * u[1] - 0.5,
+                centre[1] + a * u[1] + offset * u[0] - 0.5,
+            );
+        }
+        elements(&line)
+    });
+    counts.sort_unstable();
+    (usize_f64(counts[counts.len() / 2]) * ELEMENT_MODULES).clamp(ROW_MODULES.min(most), most)
+}
+
+/// Changes between dark and light along `line`.
+fn elements(line: &[f64]) -> usize {
+    let (low, high) = line
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), &value| {
+            (low.min(value), high.max(value))
+        });
+    let [dark, light] = [0.4, 0.6].map(|part| low + (high - low) * part);
+    let (mut state, mut changes) = (None, 0);
+    for &value in line {
+        let now = if value < dark {
+            true
+        } else if value > light {
+            false
+        } else {
+            continue;
+        };
+        changes += usize::from(state.is_some_and(|before| before != now));
+        state = Some(now);
+    }
+    changes
+}
+
 /// An upright copy of the space around a linear read: copy pixel `(x, y)` is
 /// the frame point `origin + x * step_x + y * step_y`.
 struct Copy {
@@ -196,7 +259,8 @@ fn tilt(image: Image<'_>, centre: [f64; 2], u: [f64; 2], [length, height]: [f64;
     let samples = f64_usize((2. * length).ceil()).clamp(32, TILT_SAMPLES);
     let step = 2. * length / usize_f64(samples);
     let most = f64_usize((MAX_TILT * height / step).ceil());
-    if height < 1. || most == 0 || most >= samples / 4 {
+    // The lines of a lower outline lie too close to measure a lean.
+    if height < LEAST_HALF_HEIGHT || most == 0 || most >= samples / 4 {
         return 0.;
     }
     let line = |offset: f64| -> Vec<f64> {
@@ -235,7 +299,8 @@ fn tilt(image: Image<'_>, centre: [f64; 2], u: [f64; 2], [length, height]: [f64;
     } else {
         0.
     };
-    (usize_f64(best) + fraction - usize_f64(most)) * step / height
+    let lean = (usize_f64(best) + fraction - usize_f64(most)) * step / height;
+    if lean.abs() > MAX_TILT { 0. } else { lean }
 }
 
 /// The correlation of two equally long lines, zero for a blank one.
@@ -308,7 +373,8 @@ fn range(image: Image<'_>, start: [f64; 2], run: [f64; 2]) -> Option<f64> {
 impl Copy {
     /// The copy for the linear read of outline `polygon` and `modules`
     /// modules, or `None` when no print that can be a component lies beside it.
-    fn new(image: Image<'_>, polygon: &[[f64; 2]; 4], modules: f64) -> Option<Self> {
+    /// `rows` marks a format whose outline may be one row of a stacked symbol.
+    fn new(image: Image<'_>, polygon: &[[f64; 2]; 4], modules: f64, rows: bool) -> Option<Self> {
         let frame = Frame::new(polygon)?;
         // A rotation, never a mirror image: across is the scan axis turned.
         let across = [-frame.u[1], frame.u[0]];
@@ -334,6 +400,11 @@ impl Copy {
         let norm = tilt.hypot(1.);
         let across = [0, 1].map(|k| (across[k] + tilt * frame.u[k]) / norm);
         let u = [across[1], -across[0]];
+        let modules = if rows {
+            row_modules(image, centre, u, half, modules)
+        } else {
+            modules
+        };
         let length = 2. * half[0];
         let module = length / modules;
         let place = |a: f64, b: f64| [0, 1].map(|k| centre[k] + a * u[k] + b * across[k]);
@@ -534,7 +605,12 @@ pub(super) fn locate(
         .iter()
         .filter_map(|barcode| {
             let element_string = linear_text(barcode)?;
-            let copy = Copy::new(image, &barcode.polygon, modules(barcode, &element_string))?;
+            let copy = Copy::new(
+                image,
+                &barcode.polygon,
+                modules(barcode, &element_string),
+                matches!(barcode.format, Format::DataBar | Format::DataBarExpanded),
+            )?;
             Some((copy, barcode.format == Format::Code128))
         })
         .collect();
@@ -559,7 +635,7 @@ pub(super) fn locate(
         .iter()
         .map(|(copy, _)| copy.size[0] * copy.size[1])
         .sum();
-    if pixels > image.width * image.height {
+    if copies.len() > 1 && pixels > (image.width * image.height).max(f64_usize(MAX_COPY_PIXELS)) {
         // So many candidates that one pass over the frame is cheaper.
         gray_image(image, gray)?;
         let wide = copies.iter().any(|&(_, wide)| wide);
@@ -669,6 +745,10 @@ pub(super) fn pair(scan: &mut EngineScan, mask: u64, include_regions: bool) {
         } else if barcode.format != Format::Gs1Composite && (barcode.format as u64) & mask != 0 {
             out.push(barcode.clone());
         }
+    }
+    // A joined read has the support of both parts; reads stay best first.
+    if joined.iter().any(Option::is_some) {
+        out.sort_by_key(|barcode| std::cmp::Reverse(barcode.support));
     }
     // The linear formats scanned for pairing alone leave no regions either.
     scan.undecoded.retain(|region| {
@@ -818,7 +898,7 @@ mod tests {
             stride: 400,
         };
         // 95 modules of two pixels.
-        Copy::new(image, &EAN, 95.)
+        Copy::new(image, &EAN, 95., false)
     }
 
     #[test]

@@ -687,6 +687,12 @@ impl Stacked {
             return;
         }
         let previous = &self.blocks[*path.last().unwrap()];
+        // The extent of the rows so far along the first one.
+        let above = path
+            .iter()
+            .fold((f32::INFINITY, f32::NEG_INFINITY), |e, &i| {
+                (e.0.min(self.blocks[i].lo), e.1.max(self.blocks[i].hi))
+            });
         for (i, b) in self.blocks.iter().enumerate() {
             if b.finder != sequence[path.len()]
                 || b.support < 2
@@ -710,11 +716,6 @@ impl Stacked {
                 let progression = ((b.top + b.bottom) - (previous.top + previous.bottom)) / 2.
                     * if root.reverse { -1. } else { 1. };
                 let height = (previous.bottom - previous.top).max(b.bottom - b.top);
-                let above = path
-                    .iter()
-                    .fold((f32::INFINITY, f32::NEG_INFINITY), |e, &i| {
-                        (e.0.min(self.blocks[i].lo), e.1.max(self.blocks[i].hi))
-                    });
                 if progression <= 0.
                     || !lies_under(above, (b.lo, b.hi))
                     || progression > height + b.module * 25.
