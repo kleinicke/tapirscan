@@ -6,7 +6,8 @@ more codes on a synthetic photo with ground truth for each. Pure Rust, no
 dependencies, no `unsafe`.
 
 The writer is separate from the reader: building or using it never changes the
-reader's WASM, native library or packages.
+reader's WASM, native library or packages. Its API is a preview: names and
+options may still change between minor releases.
 
 - JavaScript: `tapirscan/write` ([README](../bindings/javascript/README.md#generating-barcodes))
 - Python: `tapirscan.write` ([README](../bindings/python/README.md#generating-barcodes))
@@ -17,12 +18,15 @@ reader's WASM, native library or packages.
 ```rust
 use tapirscan_write::{encode, render, svg, Format, Options, RenderOptions};
 
-let symbol = encode(Format::QrCode, b"https://example.com", &Options::default())?;
-let gray = render::gray(&symbol, &RenderOptions { module_size: 4.0, ..RenderOptions::default() });
-let rgba = render::rgba(&symbol, &RenderOptions { module_size: 2.5, ..RenderOptions::default() });
+let mut options = Options::default();
+options.ecc = Some(1);
+let symbol = encode(Format::QrCode, b"https://example.com", &options)?;
+let mut drawing = RenderOptions::default();
+drawing.module_size = 2.5;
+let rgba = render::rgba(&symbol, &drawing);
 let document = svg::to_svg(&symbol, &RenderOptions::default());
-let turned = render::gray(&symbol, &RenderOptions { rotation: 30.0, ..RenderOptions::default() });
-let png: Vec<u8> = turned.to_png();
+drawing.rotation = 30.0;
+let png: Vec<u8> = render::gray(&symbol, &drawing).to_png();
 # Ok::<(), tapirscan_write::Error>(())
 ```
 
@@ -36,6 +40,14 @@ append). Ranges, and for `ecc`, `rows` and `columns` the unit, depend on the
 format. A field the format or its variant does not use, and an out-of-range
 value, return `Error::InvalidOption`; nothing is silently ignored. Stacked DataBar and the
 Aztec Rune are variants (`Variant::Stacked`, `StackedOmni`, `Rune`).
+
+`Options`, `RenderOptions`, `Effects` and the result types are
+`#[non_exhaustive]` so that fields can be added: start from `Default::default()`
+and set fields, or use the `Code` and `Scene` builders. `Error::code()` is the
+stable code (`invalid_data`, `data_too_long`, `invalid_option`) that the
+JavaScript and Python bindings report too. `Format` lists the written formats;
+it and the ABI's error codes and version are generated from
+`config/writer.json`.
 
 `RenderOptions::module_size` may be fractional: edges are anti-aliased by exact
 area coverage, so a 2.5 px module renders as alternating 2 and 3 px columns with
@@ -51,12 +63,16 @@ use tapirscan_write::{encode, Format, Options};
 
 let qr = encode(Format::QrCode, b"hello", &Options::default())?;
 let ean = encode(Format::Ean13, b"400638133393", &Options::default())?;
+let mut effects = Effects::default();
+effects.blur = 0.8;
+effects.noise = 4.0;
+effects.jpeg_quality = 70;
 let sample = Scene::new(1920, 1080)
     .seed(7)
     .background(Background::Clutter)
     .add(Code::new(qr).at(600.0, 500.0).module_px(4.0).rotate(20.0).tilt(15.0, -10.0))
     .add(Code::new(ean).at(1300.0, 600.0).module_px(2.0).curve(30.0))
-    .effects(Effects { blur: 0.8, noise: 4.0, jpeg_quality: 70, ..Effects::default() })
+    .effects(effects)
     .render()?;
 for truth in &sample.codes {
     println!("{} {:?} {:.1}px", truth.text, truth.corners, truth.module_px);
@@ -65,7 +81,7 @@ for truth in &sample.codes {
 ```
 
 Per code: position, module size, rotation, perspective tilt, cylinder curve,
-paper warp, mirroring, inversion, opaque colours or no label, contrast, print growth
+paper warp, mirroring, inversion, opaque colors or no label, contrast, print growth
 (ink spread), quiet zone, bar height, damage, occlusions, halftone print, a
 glossy `shine` (specular stripe along a curved label) and a `random(strength)`
 shortcut. Whole image: gradient light, vignette, shadow,

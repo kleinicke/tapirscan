@@ -146,6 +146,9 @@ of every binding are checked in; `verify_sources.py` also checks for drift.
 The same command updates the format matrices in the main, JavaScript and Python
 READMEs and `docs/FORMATS.md`. Their scope descriptions live in
 `config/format_scopes.json`; edit that file rather than the generated tables.
+The writer's format list, error codes and ABI version live in
+`config/writer.json`; the same command generates them for the Rust crate, its
+ABI and the JavaScript and Python bindings.
 Changing a format bit is an API/ABI change, not a routine registry edit. Adding a
 format also needs a reader in `multiformat/`. Content kinds (native number,
 schema name, binding identifiers, description, experimental flag) are declared

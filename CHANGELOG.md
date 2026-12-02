@@ -24,11 +24,15 @@
   (its own `wasm/write.wasm`, loaded on first use) and `tapirscan.write` in
   Python wheels. It draws every format the scanner reads, GS1 Composite
   components, application variants such as ITF-14 and SSCC-18, and `DotCode`
-  and `DXFilmEdge`, and builds synthetic test scenes with ground truth. Unknown
-  option names, `image` channel counts other than 1 and 4, and scene colours
-  that are not opaque are errors. A seeded image or scene repeats exactly with
-  the same writer build; native builds on other platforms may differ slightly.
-  See [Generating barcodes](docs/GENERATING_BARCODES.md).
+  and `DXFilmEdge`, and builds synthetic test scenes with ground truth. The
+  writer API is a preview and may still change in minor releases. Every
+  rejected payload or option is a `WriteError` with a code shared by Rust,
+  JavaScript and Python (`invalid_data`, `data_too_long`, `invalid_option`,
+  `unsupported`, `internal`); unknown option names, wrongly typed values,
+  `image` channel counts other than 1 and 4, and scene colors that are not
+  opaque are errors. A seeded image or scene repeats exactly with the same
+  writer build; native builds on other platforms may differ slightly. See
+  [Generating barcodes](docs/GENERATING_BARCODES.md).
 - Royal Mail 4-State Customer Code (`RM4SCC`, bit 4294967296), `KIX`
   (8589934592), `AustraliaPost` (17179869184), `JapanPost` (34359738368) and
   `IntelligentMail` (68719476736). They are selected only by name and share one

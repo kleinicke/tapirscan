@@ -945,7 +945,8 @@ reusable scanners in `finally`.
 ## Generating barcodes
 
 `tapirscan/write` encodes all formats the scanner reads, using its own small WASM
-module (`wasm/write.wasm`, loaded on first use; the scanners never load it).
+module (`wasm/write.wasm`, loaded on first use; the scanners never load it). Its
+API is a preview: names and options may still change between minor releases.
 
 ```js
 import { createWriter } from "tapirscan/write";
@@ -962,8 +963,12 @@ const grid = writer.encode("DataMatrix", "Tapirscan", { shape: "rectangular" });
 `columns`, `eci`, `gs1`, `shape`, `dmre`, `compact`, `mode`, `checkDigits`,
 `addOn`, `readerInit`, `structuredAppend` and `primary` (MaxiCode). Render options
 are `moduleSize`, `quietZone`, `barHeight`, `rotate`, `foreground` and
-`background` (hex colours). Errors throw with the encoder's message, and an
-unknown option name is an error too.
+`background` (hex colors). `writeFormats` lists the format names, and
+`WriteFormat` is their union type. A rejected payload or option throws a
+`WriteError` with the encoder's message and a `code` shared with Python:
+`"invalid_data"`, `"data_too_long"`, `"invalid_option"`, `"unsupported"` or
+`"internal"`. Unknown option names, numbers given as strings and flags that are
+not booleans are `"invalid_option"` too.
 
 `scene` places several codes, also of different formats, on one canvas with
 seeded distortions, and returns ground truth for each:

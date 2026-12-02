@@ -10,6 +10,9 @@ The writer is a separate library (`writer/` in the repository). The scanner's
 WASM and native library do not contain it; the npm package and the wheels ship
 it as a separate file, loaded only when you import it.
 
+The writer API is a preview: names and options may still change between minor
+releases. The formats it draws and the test scenes are part of it to stay.
+
 | Language   | Import                                | Library                          |
 | ---------- | ------------------------------------- | -------------------------------- |
 | JavaScript | `tapirscan/write`                     | `wasm/write.wasm`, loaded lazily |
@@ -54,7 +57,7 @@ let img = render::rgba(&symbol, &RenderOptions { module_size: 2.5, ..RenderOptio
   may be fractional; edges are anti-aliased by exact area coverage.
 - `svg` returns a standalone SVG document.
 - `rotate` (clockwise degrees) works for `image` and `svg`. The canvas grows to
-  the rotated bounding box and the corners take the background colour.
+  the rotated bounding box and the corners take the background color.
   Multiples of 90° are exact pixel rotations.
 
 ### Save or show
@@ -234,10 +237,8 @@ sample = scene(
         Code("DataMatrix", "lot 42", random=0.5),
     ],
     seed=7,
-    background="clutter",
-    blur=0.8,
-    noise=4,
-    jpeg_quality=70,
+    background={"type": "clutter"},
+    effects={"blur": 0.8, "noise": 4, "jpeg_quality": 70},
 )
 ```
 
@@ -248,10 +249,13 @@ JavaScript and Python differ only in naming and in how per-code symbol options a
 | JavaScript                                      | Python                                                    |
 | ----------------------------------------------- | --------------------------------------------------------- |
 | camelCase (`modulePx`, `jpegQuality`)           | snake_case (`module_px`, `jpeg_quality`)                  |
-| `scene({ width, height, codes, effects, ... })` | `scene(width, height, codes, **effects)`                  |
+| `scene({ width, height, codes, effects, ... })` | `scene(width, height, codes, effects={...}, ...)`         |
 | symbol options sit beside the code's fields     | `Code(format, data, ..., options=SymbolOptions(...))`     |
 | `encode(...).gridWidth` / `.gridHeight`         | `encode(...).grid_width` / `.grid_height`; `.grid()` rows |
-| `{ type: "clutter" }` background                | `background="clutter"`                                    |
+
+Backgrounds are the same objects in both: `{ type: "solid", color }`,
+`{ type: "gradient", from, to }`, `{ type: "texture", color, amount }`,
+`{ type: "clutter" }` and `{ type: "image", image }`.
 
 ### On your own photo
 
@@ -281,7 +285,7 @@ out = scene(
     photo.height,
     [Code("QRCode", "hello", at=(400, 300), module_px=5, rotate=15)],
     color=True,
-    background=photo,
+    background={"type": "image", "image": photo},
 )
 out.image.to_pil().convert("RGB").save("shelf_with_code.jpg")
 ```
@@ -301,7 +305,7 @@ make it sit in the scene.
 | `shine`                         | 0–1, glossy label: a specular stripe along the bottle and darker sides            |
 | `warp`                          | wavy paper, amplitude in modules                                                  |
 | `mirror`, `invert`              | mirrored, light-on-dark                                                           |
-| `foreground`, `background`      | opaque `RRGGBB` colours; background `"none"` prints the ink straight on the scene |
+| `foreground`, `background`      | opaque `RRGGBB` colors; background `"none"` prints the ink straight on the scene  |
 | `contrast`                      | 0–1, how far ink and paper are apart                                              |
 | `printGrowth` / `print_growth`  | ink spread in modules (negative: thinner bars)                                    |
 | `quietZone`, `barHeight`        | as for `image`                                                                    |
@@ -352,6 +356,25 @@ codes with a few percent errors read only sometimes, depending on the error
 correction level. The margin only covers the modules: finding the code needs
 enough resolution as well (MaxiCode's bullseye, for example, needs about
 2–3 px per module).
+
+## Errors
+
+Every rejected payload or option is a `WriteError` in JavaScript and Python
+(a `ValueError` subclass in Python) and an `Error` in Rust, with the same stable
+`code` in each:
+
+| Code             | Cause                                                                                  |
+| ---------------- | -------------------------------------------------------------------------------------- |
+| `invalid_data`   | The payload has characters or a length the format cannot encode.                       |
+| `data_too_long`  | The payload does not fit the largest symbol the options allow.                         |
+| `invalid_option` | An option is unknown, out of range, of the wrong type or does not apply to the format. |
+| `unsupported`    | The library was built without the requested operation, such as scenes.                 |
+| `internal`       | A bug in the writer.                                                                   |
+
+Option and flag types are checked: a number given as a string, a flag that is
+not a boolean, or a fractional `seed` or `decoys` is `invalid_option`, never
+silently converted. Rust's `Error` has the first three; the last two come only
+through the bindings.
 
 ## Coming from other generators
 

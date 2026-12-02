@@ -475,7 +475,8 @@ rebuild instructions.
 ## Generating barcodes
 
 `tapirscan.write` encodes every format the scanner reads with a separate native
-library that platform wheels bundle next to the scanner.
+library that platform wheels bundle next to the scanner. Its API is a preview:
+names and options may still change between minor releases.
 
 ```python
 from tapirscan.write import Code, encode, image, scene, svg
@@ -484,7 +485,7 @@ doc = svg("QRCode", "https://example.com", module_size=4)
 img = image("EAN13", "400638133393", module_size=2.5)  # gray; channels=4 for RGBA
 pixels = img.pixel_image()  # scan it with tapirscan.scan(pixels)
 grid = encode("DataMatrix", "Tapirscan", shape="rectangular")
-rows = grid.rows()  # one bytes object per row, 1 = dark
+rows = grid.grid()  # one bytes object per row, 1 = dark
 ```
 
 `scene` places several codes, also of different formats, on one canvas with
@@ -499,17 +500,18 @@ sample = scene(
         Code("EAN13", "400638133393", at=(900, 360), module_px=2, curve=30),
     ],
     seed=7,
-    background="clutter",
-    blur=0.8,
-    noise=4,
-    jpeg_quality=70,
+    background={"type": "clutter"},
+    effects={"blur": 0.8, "noise": 4, "jpeg_quality": 70},
 )
 for truth in sample.codes:
     print(truth.format, truth.text, truth.corners, truth.module_px)
 ```
 
-`sample.image` is a `WrittenImage` (`width`, `height`, `channels`, `data`). Errors
-raise `ValueError` with the encoder's message. See
+`sample.image` is a `WrittenImage` (`width`, `height`, `channels`, `data`). A
+rejected payload or option raises `WriteError` (a `ValueError`) with the
+encoder's message and a `.code` shared with JavaScript: `"invalid_data"`,
+`"data_too_long"`, `"invalid_option"`, `"unsupported"` or `"internal"`. Types are
+checked, not converted: `encode("QRCode", 5)` and `decoys=1.9` are errors. See
 [Generating barcodes](../../docs/GENERATING_BARCODES.md) for every option.
 
 ## License
