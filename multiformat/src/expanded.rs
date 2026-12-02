@@ -113,7 +113,17 @@ fn gtin(bits: &mut Bits, leading: usize) -> Option<String> {
 /// The general-purpose field of `bits`. `filled` streams, those of composite
 /// components, end at their pad pattern.
 pub(crate) fn general(bits: &mut Bits, reset_separator: bool, filled: bool) -> Option<String> {
-    let mut mode = 0;
+    general_from(bits, false, reset_separator, filled)
+}
+
+/// [`general`] for a field which starts in alphanumeric instead of numeric mode.
+pub(crate) fn general_from(
+    bits: &mut Bits,
+    alphanumeric: bool,
+    reset_separator: bool,
+    filled: bool,
+) -> Option<String> {
+    let mut mode = u8::from(alphanumeric);
     let mut out = Vec::new();
     while bits.at < bits.data.len() {
         if mode == 0 {
@@ -291,7 +301,7 @@ fn payload_mode(words: &[usize], reset_separator: bool) -> Option<String> {
 // switch to numeric as GS1 specifies. Resolve differing parses only
 // when exactly one has a valid known GS1 element-string structure. Never use
 // a reference decoder or the fixture's expected value to choose the parse.
-pub(crate) fn known_gs1(text: &str) -> bool {
+fn known_gs1(text: &str) -> bool {
     let bytes = text.as_bytes();
     let mut at = 0;
     while at < bytes.len() {

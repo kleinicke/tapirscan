@@ -11,7 +11,7 @@
 //! The text is the raw element string with GS (29) between fields that need
 //! one, as `DataBar` Expanded and GS1-128 report it; the linear part comes first.
 
-use crate::expanded::{Bits, general, known_gs1};
+use crate::expanded::{Bits, general, general_from};
 use crate::gs1::{ai_length, predefined_length};
 
 /// Codeword that marks a PDF417 or `MicroPDF417` symbol as a CC-B or CC-C.
@@ -48,21 +48,24 @@ pub fn bits_from_bytes(bytes: &[u8]) -> Vec<bool> {
         .collect()
 }
 
-fn payload_mode(data: &[bool], reset_separator: bool) -> Option<String> {
+/// The element string of a component's bit stream, or `None` for an invalid
+/// stream. A separator returns the general field to numeric encodation, as ISO
+/// and GS1 specify.
+#[must_use]
+pub fn payload(data: &[bool]) -> Option<String> {
     let mut bits = Bits {
         data: data.to_vec(),
         at: 0,
     };
     if bits.take(1)? == 0 {
-        return general(&mut bits, reset_separator, true);
+        return general(&mut bits, true, true);
     }
     if bits.take(1)? == 1 {
-        // AI 90 compaction, not supported.
-        return None;
+        return ninety(&mut bits);
     }
     if bits.peek(2)? == 3 {
         bits.take(2)?;
-        return Some(format!("10{}", general(&mut bits, reset_separator, true)?));
+        return Some(format!("10{}", general(&mut bits, true, true)?));
     }
     let packed_date = bits.take(16)?;
     let ai = if bits.take(1)? == 0 { 11 } else { 17 };
@@ -74,7 +77,7 @@ fn payload_mode(data: &[bool], reset_separator: bool) -> Option<String> {
     if year > 99 || day > 31 {
         return None;
     }
-    let rest = general(&mut bits, reset_separator, true)?;
+    let rest = general(&mut bits, true, true)?;
     let lot = match rest.strip_prefix('\u{1d}') {
         Some(rest) => rest.to_owned(),
         None if rest.is_empty() => rest,
@@ -83,26 +86,84 @@ fn payload_mode(data: &[bool], reset_separator: bool) -> Option<String> {
     Some(format!("{ai}{year:02}{month:02}{day:02}{lot}"))
 }
 
-/// The element string of a component's bit stream, or `None` for an invalid
-/// stream or AI 90 encodation.
-#[must_use]
-pub fn payload(data: &[bool]) -> Option<String> {
-    let current = payload_mode(data, true);
-    let legacy = payload_mode(data, false);
-    match (current, legacy) {
-        (Some(a), Some(b)) if a == b => Some(a),
-        (Some(a), Some(b)) => match (known_gs1(&a), known_gs1(&b)) {
-            (true, false) => Some(a),
-            (false, true) => Some(b),
-            _ => match (fields(&a).is_some(), fields(&b).is_some()) {
-                (true, false) => Some(a),
-                (false, true) => Some(b),
-                _ => None,
-            },
-        },
-        (Some(a), None) | (None, Some(a)) => Some(a),
-        (None, None) => None,
+/// The element string of a stream which starts with a compacted AI 90: its
+/// digits and first letter, then the rest of its value in alpha, numeric or
+/// alphanumeric encodation, where the AI of the next field may be left out.
+fn ninety(bits: &mut Bits) -> Option<String> {
+    // `0`, `10` or `11`, first for the encodation and then for the next AI.
+    let mut choice = || -> Option<usize> {
+        Some(match bits.take(1)? {
+            0 => 0,
+            _ => 1 + bits.take(1)?,
+        })
+    };
+    let encodation = [
+        Encodation::Alphanumeric,
+        Encodation::Numeric,
+        Encodation::Alpha,
+    ][choice()?];
+    let next_ai = ["", "21", "8004"][choice()?];
+    let short = bits.take(5)?;
+    let (number, letter) = if short < 31 {
+        (short, *b"BDHIJKLNPQRSTVWZ".get(bits.take(4)?)?)
+    } else {
+        let number = bits.take(10)?;
+        let letter = u8::try_from(bits.take(5)?).ok().filter(|&l| l < 26)?;
+        (number, b'A' + letter)
+    };
+    if number > 999 {
+        return None;
     }
+    let mut out = String::from("90");
+    if number > 0 {
+        out.push_str(&number.to_string());
+    }
+    out.push(char::from(letter));
+    if let Encodation::Alpha = encodation {
+        // Letters take five bits, digits six; 31 ends the field.
+        while let Some(value) = bits.peek(5) {
+            if value == 31 {
+                bits.take(5)?;
+                out.push('\u{1d}');
+                break;
+            }
+            let character = if value < 26 {
+                b'A' + u8::try_from(bits.take(5)?).ok()?
+            } else {
+                b'0' + u8::try_from(bits.take(6)?.checked_sub(52)?).ok()?
+            };
+            out.push(char::from(character));
+        }
+    }
+    let alphanumeric = matches!(encodation, Encodation::Alphanumeric);
+    let rest = general_from(bits, alphanumeric, true, true)?;
+    if next_ai.is_empty() {
+        out.push_str(&rest);
+        if out.ends_with('\u{1d}') {
+            out.pop();
+        }
+    } else if let Encodation::Alpha = encodation {
+        if !out.ends_with('\u{1d}') || rest.is_empty() {
+            return None;
+        }
+        out.push_str(next_ai);
+        out.push_str(&rest);
+    } else {
+        let (value, following) = rest.split_once('\u{1d}')?;
+        out.push_str(value);
+        out.push('\u{1d}');
+        out.push_str(next_ai);
+        out.push_str(following);
+    }
+    Some(out)
+}
+
+/// How the value of a compacted AI 90 continues after its first letter.
+#[derive(Clone, Copy)]
+enum Encodation {
+    Alpha,
+    Numeric,
+    Alphanumeric,
 }
 
 /// The element string of a CC-B or CC-C component's data bytes.
@@ -218,6 +279,46 @@ mod tests {
     fn decodes_zint_cc_a_data() {
         for (input, words) in ZINT_CC_A {
             let bits = bits_from_base928(words).unwrap();
+            assert_eq!(
+                payload(&bits).as_deref(),
+                Some(raw(input).as_str()),
+                "{input}"
+            );
+        }
+    }
+
+    #[test]
+    fn decodes_compacted_ai_90() {
+        // `zint --barcode=EANX_CC --mode=1 --verbose` prints the bit streams.
+        for (input, stream) in [
+            (
+                "[90]26E[21]U2IKE",
+                "111010111110000011010001000000011110000110100001111010001010101001000010000100",
+            ),
+            (
+                "[90]12K345",
+                "111000110001010101101100100100000010000100001000010000100001000010000100001000",
+            ),
+            (
+                "[90]ABCDEFG12[21]XY",
+                "111110111110000000000000000000100010000110010000101001101101011101101111100001\
+                 101111110000010000100001000010",
+            ),
+            (
+                "[90]7N/xCbb[8004]12345672",
+                "110110011101111111100010011100011000010101101110110110111100101010101101100010\
+                 110101110000001000010000100001",
+            ),
+            (
+                "[90]100AB7[10]LOT",
+                "110011111000110010000000100001011000111100100110000101011101110110011001000010",
+            ),
+        ] {
+            let bits: Vec<bool> = stream
+                .chars()
+                .filter(|c| !c.is_whitespace())
+                .map(|c| c == '1')
+                .collect();
             assert_eq!(
                 payload(&bits).as_deref(),
                 Some(raw(input).as_str()),

@@ -3,7 +3,7 @@
 //! reader still reads the linear component of a composite symbol.
 use std::process::Command;
 use tapirscan_write::{Format, Options, RenderOptions, SymbolKind, Variant, encode, render};
-use tapirscan_write_roundtrip::{DIGITS, Rng, read_image, zint_path};
+use tapirscan_write_roundtrip::{DIGITS, Rng, read_formats, zint_path};
 
 fn gtin_check(body: &[u8]) -> u8 {
     let sum: u32 = body
@@ -373,19 +373,69 @@ fn matches_zint() {
     assert!(compared >= 300, "too few comparisons: {compared}");
 }
 
-/// Reports (does not fail) whether the reader still finds the linear part.
+/// The characters of a bracketed or raw element string, without separators.
+fn bare(text: &str) -> String {
+    text.replace(['(', ')', '[', ']', '\u{1d}'], "")
+}
+
+/// The element string a read of `case` reports, without separators.
+fn expected(case: &Case) -> String {
+    let linear = bare(&case.linear);
+    let gtin = |body: &str| format!("01{body:0>13}{}", char::from(gtin_check(body.as_bytes())));
+    let linear = match case.format {
+        Format::Ean13 | Format::Upca | Format::Ean8 | Format::DataBar | Format::DataBarLimited => {
+            gtin(&linear)
+        }
+        // Number system 0 and six digits of the zero-suppressed form.
+        Format::Upce => gtin(&upce_body(&linear)),
+        _ => linear,
+    };
+    linear + &bare(&case.composite)
+}
+
+/// The eleven UPC-A digits of a UPC-E body of seven digits.
+fn upce_body(digits: &str) -> String {
+    let d = &digits[1..];
+    let body = match d.as_bytes()[5] {
+        b'0'..=b'2' => format!("{}{}0000{}", &d[..2], &d[5..], &d[2..5]),
+        b'3' => format!("{}00000{}", &d[..3], &d[3..5]),
+        b'4' => format!("{}00000{}", &d[..4], &d[4..5]),
+        _ => format!("{}0000{}", &d[..5], &d[5..]),
+    };
+    format!("{}{body}", &digits[..1])
+}
+
+/// `image` turned clockwise by `quarters` quarter turns.
+fn turned(image: &tapirscan_write::Image, quarters: usize) -> tapirscan_write::Image {
+    let (mut data, mut w, mut h) = (image.data.clone(), image.width, image.height);
+    for _ in 0..quarters {
+        data = (0..w * h)
+            .map(|i| data[(h - 1 - i % h) * w + i / h])
+            .collect();
+        (w, h) = (h, w);
+    }
+    tapirscan_write::Image {
+        data,
+        width: w,
+        height: h,
+        ..image.clone()
+    }
+}
+
+/// Every linear type with a component reads from a rendered image as one
+/// composite, in all four orientations.
 #[test]
-fn reader_reads_linear_part() {
+fn reader_reads_composites() {
     let mut rng = Rng::new(0xC0_4906);
     let mut tried = [0_usize; 11];
     let mut ok = [0_usize; 11];
+    let mut wrong = Vec::new();
     for n in 0..66 {
         let kind = n % 11;
         let case = random_case(&mut rng, kind, false);
         let Ok(symbol) = encode(case.format, case.linear.as_bytes(), &case.options()) else {
             continue;
         };
-        tried[kind] += 1;
         let image = render::gray(
             &symbol,
             &RenderOptions {
@@ -393,24 +443,148 @@ fn reader_reads_linear_part() {
                 ..RenderOptions::default()
             },
         );
-        let found = read_image(&image, case.format);
-        if found.iter().any(|b| {
-            let strip = |t: &str| t.replace(['(', ')', '\u{1d}'], "");
-            strip(&b.text) == strip(&symbol.text)
-                || b.text.contains(symbol.text.trim_start_matches('0'))
-        }) {
-            ok[kind] += 1;
-        } else if std::env::var("COMPOSITE_DEBUG").is_ok() {
-            let texts: Vec<_> = found.iter().map(|b| b.text.clone()).collect();
-            eprintln!(
-                "reader kind {kind}: expected {:?}, found {texts:?}",
-                symbol.text
+        for quarters in 0..4 {
+            tried[kind] += 1;
+            let found = read_formats(
+                &turned(&image, quarters),
+                tapirscan::Format::Gs1Composite.into(),
             );
+            let texts: Vec<_> = found.iter().map(|b| bare(&b.text)).collect();
+            if texts == [expected(&case)] {
+                ok[kind] += 1;
+            } else {
+                if !texts.is_empty() {
+                    wrong.push((kind, quarters, expected(&case), texts.clone()));
+                }
+                eprintln!(
+                    "missed kind {kind} turn {quarters}: {:?} / {:?} mode {:?}: {texts:?}",
+                    case.linear, case.composite, case.mode
+                );
+            }
         }
     }
     eprintln!(
-        "composite reader: read linear part {ok:?} of {tried:?} (by kind: EAN13, UPCA, EAN8, UPCE, OMN, LTD, EXP, STK, OMNSTK, EXPSTK, GS1-128)"
+        "composite reader: {ok:?} of {tried:?} (by kind: EAN13, UPCA, EAN8, UPCE, OMN, LTD, EXP, STK, OMNSTK, EXPSTK, GS1-128)"
     );
+    assert!(wrong.is_empty(), "wrong reads: {wrong:#?}");
+    assert_eq!(ok, tried, "composites missed");
+}
+
+/// A component which starts with an AI 90 value the encoder compacts: up to
+/// three digits and a letter, a tail from one of the three encodations, and
+/// often a following field whose AI may be left out.
+fn compacted_ninety(rng: &mut Rng) -> Vec<(&'static str, String)> {
+    const LETTERS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    const ALNUM: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+    const MIXED: &[u8] = b"ABCXYZ0123456789-./abcxyz";
+    let mut value = match rng.range(0, 3) {
+        0 => String::new(),
+        1 => rs(rng, b"123456789", 1, 1),
+        2 => format!("{}{}", rng.range(1, 9), rs(rng, DIGITS, 1, 1)),
+        _ => format!("{}{}", rng.range(1, 9), rs(rng, DIGITS, 2, 2)),
+    };
+    value += &rs(rng, LETTERS, 1, 1);
+    value += &match rng.range(0, 3) {
+        0 => String::new(),
+        1 => rs(rng, LETTERS, 1, 12),
+        2 => rs(rng, DIGITS, 1, 12),
+        _ => {
+            let set = if rng.range(0, 1) == 0 { ALNUM } else { MIXED };
+            rs(rng, set, 1, 12)
+        }
+    };
+    let mut fields = vec![("90", value)];
+    match rng.range(0, 3) {
+        0 => {}
+        1 => fields.push(("21", rs(rng, ALNUM, 1, 10))),
+        2 => fields.push(("8004", format!("1234567{}", rs(rng, ALNUM, 1, 8)))),
+        _ => fields.push(("10", rs(rng, ALNUM, 1, 8))),
+    }
+    if fields.len() > 1 && rng.range(0, 2) == 0 {
+        fields.push(("91", rs(rng, MIXED, 1, 8)));
+    }
+    fields
+}
+
+/// Compacted AI 90 components read back with their separators, in all three
+/// component types.
+#[test]
+fn reader_reads_compacted_ai90() {
+    let mut rng = Rng::new(0xC0_4907);
+    let mut read = [0_usize; 3];
+    let mut failures = Vec::new();
+    for n in 0..360 {
+        let fields = compacted_ninety(&mut rng);
+        let composite = fields
+            .iter()
+            .map(|(ai, v)| ["(", ai, ")", v].concat())
+            .collect::<String>();
+        let element = fields
+            .iter()
+            .map(|(ai, v)| format!("{ai}{v}"))
+            .collect::<Vec<_>>()
+            .join("\u{1d}");
+        let component = n % 3;
+        let body = digits(&mut rng, 12);
+        let gtin = with_check(&format!("0{body}"));
+        let case = Case {
+            zint: if component == 2 {
+                "GS1_128_CC"
+            } else {
+                "EAN13_CC"
+            },
+            format: if component == 2 {
+                Format::Code128
+            } else {
+                Format::Ean13
+            },
+            linear: if component == 2 {
+                format!("(01){gtin}")
+            } else {
+                body.clone()
+            },
+            composite,
+            mode: Some([1, 2, 3][component]),
+            omode: None,
+            columns: None,
+        };
+        let Ok((rows, _)) = ours(&case) else {
+            continue;
+        };
+        if let Some(theirs) = zint_rows(&case.zint_args()) {
+            assert!(
+                same(&rows, &theirs),
+                "differs from Zint: {}",
+                case.composite
+            );
+        }
+        let symbol = encode(case.format, case.linear.as_bytes(), &case.options()).unwrap();
+        let image = render::gray(
+            &symbol,
+            &RenderOptions {
+                module_size: 4.0,
+                ..RenderOptions::default()
+            },
+        );
+        let texts: Vec<_> = read_formats(&image, tapirscan::Format::Gs1Composite.into())
+            .iter()
+            .map(|b| b.text.clone())
+            .collect();
+        let expected = format!("01{gtin}{element}");
+        if texts == [expected.clone()] {
+            read[component] += 1;
+        } else {
+            failures.push(format!("{}: {texts:?} for {expected:?}", case.composite));
+        }
+    }
+    eprintln!("compacted AI 90 read by component type CC-A, CC-B, CC-C: {read:?}");
+    assert!(
+        failures.is_empty(),
+        "{} misreads:\n{}",
+        failures.len(),
+        failures[..failures.len().min(15)].join("\n")
+    );
+    assert!(read.iter().all(|&count| count >= 100), "{read:?}");
 }
 
 fn rs(rng: &mut Rng, alphabet: &[u8], lo: usize, hi: usize) -> String {
