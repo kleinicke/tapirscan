@@ -98,13 +98,15 @@ const WINDOW_MODULE: f32 = 2.5;
 /// frames that mostly read nothing more: Medium takes one, High and above three
 /// (Low has none).
 const REDUCED_WINDOWS: usize = if cfg!(feature = "mode-medium") { 1 } else { 3 };
-/// Whether a read frame above [`COPY_FRAME`] that leaves a pair of finders unread is
+/// Whether a read frame above [`FULL_HD_SIDE`] that leaves a pair of finders unread is
 /// also scanned on a reduced copy (High and Very High). Medium's full-resolution pass
 /// reads none of a dark sheet's symbols there and so takes the facade's reduced copy,
 /// which reads them all; High's extended pass reads one and would not.
 const COPY_AFTER_READ: bool = !cfg!(feature = "mode-low") && !cfg!(feature = "mode-medium");
-/// Long side in pixels above which a frame is larger than Full HD.
-const COPY_FRAME: usize = 1920;
+/// Long side in pixels of a Full HD frame, as the facade's `REDUCED_COPY_SIDE`. Above
+/// it the facade scans reduced copies itself and High also copies a read frame
+/// ([`COPY_AFTER_READ`]); up to it an unread frame with large finders is halved.
+const FULL_HD_SIDE: usize = 1920;
 /// Long side in pixels the copy is reduced towards, by the largest integer factor that
 /// keeps it at least this long (960 to 1,439 pixels).
 const COPY_SIDE: usize = 960;
@@ -112,10 +114,6 @@ const COPY_SIDE: usize = 960;
 const UPPER_CONTRAST: std::ops::Range<usize> = 6..7;
 /// Distinct finder patterns an unread frame needs for the upper contrast pass.
 const UPPER_CONTRAST_FINDERS: usize = 3;
-/// Long side in pixels up to which an unread frame with large finders is also
-/// scanned on a halved copy: the facade's `REDUCED_COPY_SIDE`, above which it scans
-/// reduced copies itself (which, like its crops, then pass here).
-const HALF_COPY_FRAME: usize = 1920;
 /// Smallest module size in pixels of the three finders that admit the halved copy.
 const HALF_COPY_MODULE: f32 = 16.;
 /// Decode attempts of each window pass. A window holds one candidate symbol, whose
@@ -374,14 +372,17 @@ fn scan_window(image: &[u8], width: usize, window: [usize; 4]) -> Vec<Detection>
     if reads.is_empty() {
         reads = scan_frame(&crop, w, h, true, 0, &mut binary, true).barcodes;
     }
-    let (dx, dy, scale) = (usize_f32(x0), usize_f32(y0), usize_f32(factor));
-    for read in &mut reads {
-        for p in &mut read.polygon {
-            p[0] = p[0] * scale + dx;
-            p[1] = p[1] * scale + dy;
-        }
-    }
+    map_back(&mut reads, factor, [x0, y0]);
     reads
+}
+
+/// Move the outlines of reads from a copy reduced by `factor`, whose first pixel is
+/// `origin` of the frame, into the frame.
+fn map_back(reads: &mut [Detection], factor: usize, origin: [usize; 2]) {
+    let (scale, [dx, dy]) = (usize_f32(factor), origin.map(usize_f32));
+    for p in reads.iter_mut().flat_map(|read| &mut read.polygon) {
+        *p = [p[0] * scale + dx, p[1] * scale + dy];
+    }
 }
 
 /// Scan the whole frame averaged over `factor` x `factor` blocks, `factor` the largest
@@ -394,13 +395,7 @@ fn scan_copy(image: &[u8], width: usize, height: usize) -> Vec<Detection> {
     let mut binary = binarization::Images::new(&copy, w, h);
     let mut regions = barcode_multiformat::regions::Regions::default();
     let (mut reads, _) = detect(w, h, &mut regions, &mut binary, Pass::effort(false, false));
-    let scale = usize_f32(factor);
-    for read in &mut reads {
-        for p in &mut read.polygon {
-            p[0] *= scale;
-            p[1] *= scale;
-        }
-    }
+    map_back(&mut reads, factor, [0, 0]);
     reads
 }
 
@@ -422,7 +417,7 @@ fn fresh(prior: &[&Detection], extra: Vec<Detection>) -> Vec<Detection> {
 /// Symbols beside the reads of a frame. A second symbol whose third finder was lost is
 /// searched in windows around its finder pairs. Only beside a read: a frame without one
 /// takes the facade's foreground and reduced-copy retries, which a window read would
-/// suppress. High also scans a reduced copy of a frame above [`COPY_FRAME`] that leaves
+/// suppress. High also scans a reduced copy of a frame above [`FULL_HD_SIDE`] that leaves
 /// a pair of finders unread ([`COPY_AFTER_READ`]); the frame's reads, not the windows',
 /// decide, as a window can read one of a sheet's symbols and leave the other unread.
 fn further_symbols(
@@ -437,7 +432,7 @@ fn further_symbols(
         found.extend(scan_window(image, width, window));
     }
     if COPY_AFTER_READ
-        && width.max(height) > COPY_FRAME
+        && width.max(height) > FULL_HD_SIDE
         && unread_finders(finders, reads).len() >= 2
     {
         let prior: Vec<&Detection> = reads.iter().chain(&found).collect();
@@ -494,7 +489,7 @@ fn unread_passes(
     }
     if reads.is_empty()
         && effort >= 1
-        && width.max(height) <= HALF_COPY_FRAME
+        && width.max(height) <= FULL_HD_SIDE
         && large_triple(&distinct)
     {
         reads.extend(scan_half(image, width, height, effort));
@@ -542,12 +537,7 @@ fn scan_half(image: &[u8], width: usize, height: usize, effort: usize) -> Vec<De
     let mut regions = barcode_multiformat::regions::Regions::default();
     let pass = Pass::effort(effort > 1, effort > 2);
     let (mut reads, _) = detect(w, h, &mut regions, &mut binary, pass);
-    for read in &mut reads {
-        for p in &mut read.polygon {
-            p[0] *= 2.;
-            p[1] *= 2.;
-        }
-    }
+    map_back(&mut reads, 2, [0, 0]);
     reads
 }
 
