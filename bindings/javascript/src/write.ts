@@ -479,7 +479,7 @@ export function toImageData(img: WriterImage): ImageData {
   if (img.channels === 4) rgba.set(img.data);
   else
     for (let i = 0; i < img.data.length; i++) {
-      const v = img.data[i]!;
+      const v = img.data[i];
       rgba[4 * i] = v;
       rgba[4 * i + 1] = v;
       rgba[4 * i + 2] = v;

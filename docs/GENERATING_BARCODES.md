@@ -81,11 +81,11 @@ canvas.getContext("2d").putImageData(toImageData(img), 0, 0);
 from tapirscan.write import image
 
 img = image("QRCode", "https://example.com", module_size=4, rotate=30)
-img.save("code.png")       # PNG
-data = img.png()           # PNG bytes
-img                        # the last line of a Jupyter cell shows it
+img.save("code.png")  # PNG
+data = img.png()  # PNG bytes
+img  # the last line of a Jupyter cell shows it
 img.to_pil().save("code.jpg", quality=95)  # other formats through Pillow
-arr = img.to_numpy()       # (h, w) or (h, w, 4) uint8, for OpenCV/matplotlib
+arr = img.to_numpy()  # (h, w) or (h, w, 4) uint8, for OpenCV/matplotlib
 ```
 
 ```rust

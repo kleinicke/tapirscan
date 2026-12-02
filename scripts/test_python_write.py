@@ -9,6 +9,7 @@ import sys
 import threading
 import unittest
 from pathlib import Path
+from typing import Any, cast
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(
@@ -75,7 +76,7 @@ class WriteTest(unittest.TestCase):
         self.assertEqual((itf14.format, itf14.variant), ("ITF", "ITF14"))
         self.assertEqual(itf14.text, "12345678901231")
         self.assertEqual(itf14.kind, "matrix")  # bearer box
-        bare = encode("ITF", "1234567890123", variant="itf14", bearer=0)
+        bare = encode("ITF", "1234567890123", variant=cast("Any", "itf14"), bearer=0)
         self.assertEqual((bare.kind, encode("ITF", "12").variant), ("linear", None))
         self.assertEqual(encode("DotCode", "dots").kind, "dots")
 

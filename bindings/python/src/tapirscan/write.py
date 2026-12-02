@@ -419,12 +419,13 @@ def _photo(image: Any) -> tuple[int, int, int, bytes]:  # noqa: ANN401
         if image.mode not in ("L", "RGB", "RGBA"):
             image = image.convert("RGBA" if "A" in image.mode else "RGB")
         ch = {"L": 1, "RGB": 3, "RGBA": 4}[image.mode]
-        return image.width, image.height, ch, image.tobytes()
+        return int(image.width), int(image.height), ch, bytes(image.tobytes())
     shape = getattr(image, "shape", None)
     if shape is not None and len(shape) in (2, 3) and str(image.dtype) == "uint8":
         ch = 1 if len(shape) == 2 else shape[2]  # noqa: PLR2004
         if ch in (1, 3, 4):
-            return shape[1], shape[0], ch, image.tobytes(order="C")
+            pixels = bytes(image.tobytes(order="C"))
+            return int(shape[1]), int(shape[0]), int(ch), pixels
     msg = "background image must be a WrittenImage, uint8 array or Pillow image"
     raise TypeError(msg)
 
