@@ -93,7 +93,7 @@ pub enum Format {
 impl Format {
     /// Every format: the reader's formats up to Han Xin in bit order, then the
     /// formats added to the writer after them.
-    pub const ALL: [Self; 43] = [
+    pub const ALL: &'static [Self] = &[
         Self::Ean13,
         Self::Upca,
         Self::Ean8,
@@ -198,7 +198,8 @@ impl Format {
             .map(|c| c.to_ascii_lowercase())
             .collect();
         Self::ALL
-            .into_iter()
+            .iter()
+            .copied()
             .find(|f| f.name().to_ascii_lowercase() == key)
     }
 

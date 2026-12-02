@@ -34,6 +34,8 @@ pub struct StructuredAppend {
 /// Encoder options. Every field is optional. A field a format does not use
 /// is an error ([`Error::InvalidOption`]), not ignored.
 ///
+/// Build it with `..Options::default()`: new fields come with new formats.
+///
 /// | Field | Formats |
 /// |---|---|
 /// | `ecc` | QR, Micro QR, rMQR, PDF417, Aztec, Han Xin |

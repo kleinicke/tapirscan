@@ -27,7 +27,7 @@ impl Image {
     }
 }
 
-/// Raster settings.
+/// Raster settings. Build it with `..RenderOptions::default()`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RenderOptions {
     /// Pixels per module (the narrowest bar, or one matrix cell). Fractional

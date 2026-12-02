@@ -958,10 +958,11 @@ const grid = writer.encode("DataMatrix", "Tapirscan", { shape: "rectangular" });
 ```
 
 `moduleSize` may be fractional. Symbol options include `ecc`, `version`, `mask`,
-`columns`, `eci`, `gs1`, `shape`, `dmre`, `compact`, `mode`, `checkDigit`,
+`columns`, `eci`, `gs1`, `shape`, `dmre`, `compact`, `mode`, `checkDigits`,
 `addOn`, `readerInit`, `structuredAppend` and `primary` (MaxiCode). Render options
-are `moduleSize`, `quietZone`, `barHeight`, `foreground` and `background` (hex
-colours). Errors throw with the encoder's message.
+are `moduleSize`, `quietZone`, `barHeight`, `rotate`, `foreground` and
+`background` (hex colours). Errors throw with the encoder's message, and an
+unknown option name is an error too.
 
 `scene` places several codes, also of different formats, on one canvas with
 seeded distortions, and returns ground truth for each:
@@ -981,7 +982,7 @@ const { image, codes } = writer.scene({
 for (const c of codes) console.log(c.format, c.text, c.corners, c.modulePx);
 ```
 
-The same options and seed give the same pixels everywhere. See
+The same options and seed give the same pixels with the same package version. See
 [Generating barcodes](https://github.com/kleinicke/tapirscan/blob/main/docs/GENERATING_BARCODES.md) for every distortion and
 effect.
 

@@ -203,7 +203,9 @@ encodations or bar ratios and are checked by reading them back.
 
 `scene` draws codes onto one canvas, each at its own place and with its own
 distortions, then applies camera effects to the whole image. The same input and
-seed give the same pixels on every platform.
+seed give the same pixels with the same build. The WebAssembly writer agrees
+across machines; native builds use the platform's math library, so their pixels
+can differ slightly between platforms.
 
 ```js
 const { image, codes } = writer.scene({
@@ -299,7 +301,7 @@ make it sit in the scene.
 | `shine`                         | 0–1, glossy label: a specular stripe along the bottle and darker sides            |
 | `warp`                          | wavy paper, amplitude in modules                                                  |
 | `mirror`, `invert`              | mirrored, light-on-dark                                                           |
-| `foreground`, `background`      | colours; a transparent background shows the scene                                 |
+| `foreground`, `background`      | opaque `RRGGBB` colours; background `"none"` prints the ink straight on the scene |
 | `contrast`                      | 0–1, how far ink and paper are apart                                              |
 | `printGrowth` / `print_growth`  | ink spread in modules (negative: thinner bars)                                    |
 | `quietZone`, `barHeight`        | as for `image`                                                                    |

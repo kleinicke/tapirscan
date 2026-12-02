@@ -830,6 +830,23 @@ test("an engine trap fails one scan; the next scan starts a fresh engine", async
   // Other errors leave the engine in place.
   assert.throws(() => scanner.scan({ data: new Uint8Array(4), width: 2, height: 2, channels: 1 }));
   assert.deepEqual(scanner.scan(image).values, [text]);
+  // A row reader's own failure reaches the caller unchanged and keeps the engine.
+  const live = host.exports;
+  const failure = new RangeError("canvas too large");
+  assert.throws(
+    () =>
+      host.scanRows(
+        { width: 8192, height: 8192, channels: 1 },
+        () => {
+          throw failure;
+        },
+        0,
+        1,
+      ),
+    (error) => error === failure,
+  );
+  assert.equal(host.exports, live);
+  assert.deepEqual(scanner.scan(image).values, [text]);
   // A reopen that fails the same way is reported as an engine failure and retried.
   host.exports = {
     ...host.exports,

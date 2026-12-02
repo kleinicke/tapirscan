@@ -102,7 +102,10 @@ export interface SymbolOptions {
   bearer?: number;
 }
 
-/** Colours are hex `RRGGBB` or `RRGGBBAA`, with or without `#`. */
+/**
+ * Colours are hex `RRGGBB` or `RRGGBBAA`, with or without `#`. Gray images use
+ * the luma of the colour and ignore alpha.
+ */
 export interface RenderOptions {
   /** Pixels per module; fractional sizes are anti-aliased. Default 4. */
   moduleSize?: number;
@@ -143,7 +146,7 @@ export interface WriterImage {
   data: Uint8Array;
 }
 
-/** Scene background. */
+/** Scene background. Scene colours are opaque: `RRGGBB`. */
 export type SceneBackground =
   | { type: "solid"; color: string }
   | { type: "gradient"; from: string; to: string }
@@ -209,7 +212,7 @@ export interface SceneCode extends SymbolOptions {
 export interface SceneOptions {
   width: number;
   height: number;
-  /** Same seed and options, same image. */
+  /** Same seed, options and writer build, same image. */
   seed?: number;
   /** RGBA output instead of gray. */
   color?: boolean;
@@ -267,7 +270,7 @@ export interface Writer {
   ): WriterImage;
   /** Encode to an SVG document. `moduleSize` is the user-unit size of a module. */
   svg(format: WriteFormat, data: Payload, options?: SymbolOptions & RenderOptions): string;
-  /** Draw codes onto a canvas with distortions; deterministic per seed. */
+  /** Draw codes onto a canvas with distortions, repeatable by seed. */
   scene(options: SceneOptions): Scene;
   /** Lossless PNG file of an image from `image()` or `scene()`. */
   png(image: WriterImage): Uint8Array;
@@ -355,6 +358,7 @@ class WasmWriter implements Writer {
   constructor(private readonly wasm: Exports) {}
 
   encode(format: WriteFormat, data: Payload, options: SymbolOptions = {}): EncodedSymbol {
+    known(options, "option", SYMBOL);
     const lines = ["op=encode", ...symbolLines(format, data, options)];
     const { meta, bytes } = this.run(lines);
     return {
@@ -376,18 +380,24 @@ class WasmWriter implements Writer {
     data: Payload,
     options: SymbolOptions & RenderOptions & { channels?: 1 | 4 } = {},
   ): WriterImage {
-    const op = options.channels === 4 ? "rgba" : "gray";
+    known(options, "option", SYMBOL, RENDER, { channels: true });
+    const channels: unknown = options.channels ?? 1;
+    if (channels !== 1 && channels !== 4) throw new RangeError("channels must be 1 or 4");
+    const op = channels === 4 ? "rgba" : "gray";
     const lines = [`op=${op}`, ...symbolLines(format, data, options), ...renderLines(options)];
     const { meta, bytes } = this.run(lines);
     return image(meta, bytes);
   }
 
   svg(format: WriteFormat, data: Payload, options: SymbolOptions & RenderOptions = {}): string {
+    known(options, "option", SYMBOL, RENDER);
     const lines = ["op=svg", ...symbolLines(format, data, options), ...renderLines(options)];
     return decoder.decode(this.run(lines).bytes);
   }
 
   scene(options: SceneOptions): Scene {
+    known(options, "scene option", SCENE);
+    known(options.effects ?? {}, "effect", EFFECTS);
     const lines = ["op=scene", `width=${num(options.width)}`, `height=${num(options.height)}`];
     if (options.seed !== undefined) lines.push(`seed=${num(options.seed)}`);
     if (options.color) lines.push("colour=1");
@@ -396,6 +406,11 @@ class WasmWriter implements Writer {
       lines.push(`random_effects=${num(options.randomEffects)}`);
     let pixels: Uint8Array | undefined;
     const bg = options.background;
+    if (bg !== undefined) {
+      const keys: Record<string, true> | undefined = BACKGROUNDS[bg.type];
+      if (keys === undefined) throw new RangeError(`unknown background: ${String(bg.type)}`);
+      known(bg, "background option", { type: true }, keys);
+    }
     if (bg?.type === "solid") lines.push(`background=solid:${color(bg.color)}`);
     else if (bg?.type === "gradient")
       lines.push(`background=gradient:${color(bg.from)},${color(bg.to)}`);
@@ -520,6 +535,113 @@ function color(value: string): string {
   return value.replace("#", "");
 }
 
+/** The keys of each option object; the types keep these lists complete. */
+type Keys<T> = Record<keyof T, true>;
+
+const SYMBOL: Keys<SymbolOptions> = {
+  ecc: true,
+  version: true,
+  layers: true,
+  rows: true,
+  columns: true,
+  mask: true,
+  eci: true,
+  gs1: true,
+  gs1Strict: true,
+  shape: true,
+  dmre: true,
+  compact: true,
+  mode: true,
+  checkDigits: true,
+  addOn: true,
+  readerInit: true,
+  structuredAppend: true,
+  primary: true,
+  multibyte: true,
+  composite: true,
+  compositeType: true,
+  variant: true,
+  bearer: true,
+};
+
+const RENDER: Keys<RenderOptions> = {
+  moduleSize: true,
+  quietZone: true,
+  barHeight: true,
+  rotate: true,
+  foreground: true,
+  background: true,
+};
+
+const CODE: Keys<Omit<SceneCode, keyof SymbolOptions>> = {
+  format: true,
+  data: true,
+  at: true,
+  modulePx: true,
+  rotate: true,
+  tilt: true,
+  distance: true,
+  curve: true,
+  warp: true,
+  mirror: true,
+  invert: true,
+  foreground: true,
+  background: true,
+  contrast: true,
+  printGrowth: true,
+  quietZone: true,
+  barHeight: true,
+  damage: true,
+  occlude: true,
+  halftone: true,
+  shine: true,
+  random: true,
+};
+
+const SCENE: Keys<SceneOptions> = {
+  width: true,
+  height: true,
+  seed: true,
+  color: true,
+  background: true,
+  randomEffects: true,
+  effects: true,
+  codes: true,
+  decoys: true,
+};
+
+const EFFECTS: Keys<SceneEffects> = {
+  gradient: true,
+  vignette: true,
+  shadow: true,
+  glare: true,
+  defocus: true,
+  blur: true,
+  motionBlur: true,
+  motionAngle: true,
+  downsample: true,
+  noise: true,
+  shotNoise: true,
+  saltPepper: true,
+  gamma: true,
+  jpegQuality: true,
+};
+
+const BACKGROUNDS: Record<SceneBackground["type"], Record<string, true>> = {
+  solid: { color: true },
+  gradient: { from: true, to: true },
+  texture: { color: true, amount: true },
+  clutter: {},
+  image: { image: true },
+};
+
+/** A misspelt option would otherwise be ignored without a trace. */
+function known(options: object, what: string, ...allowed: Record<string, true>[]): void {
+  for (const [key, value] of Object.entries(options))
+    if (value !== undefined && !allowed.some((keys) => Object.hasOwn(keys, key)))
+      throw new TypeError(`unknown ${what}: ${key}`);
+}
+
 const snake = (key: string) => key.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
 
 /** Error messages quote option names in backticks; show the JS spelling. */
@@ -579,6 +701,7 @@ function renderLines(o: RenderOptions): string[] {
 }
 
 function codeLines(c: SceneCode): string[] {
+  known(c, "code option", SYMBOL, CODE);
   const lines = symbolLines(c.format, c.data, c);
   if (c.at) lines.push(`at=${num(c.at[0])},${num(c.at[1])}`);
   if (c.tilt) lines.push(`tilt=${num(c.tilt[0])},${num(c.tilt[1])}`);

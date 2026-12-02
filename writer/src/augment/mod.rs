@@ -20,7 +20,8 @@
 //! assert!(sample.codes[0].module_px > 3.9);
 //! ```
 //!
-//! The same scene and seed always give the same image, on every platform.
+//! The same scene and seed give the same image with the same build. Pixels can
+//! differ slightly between platforms, whose math libraries differ.
 
 // Pixel coordinates and counts convert between `usize` and `f32`; canvases
 // stay far below 2^24 pixels per side, so the conversions are exact.

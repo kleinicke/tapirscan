@@ -70,6 +70,7 @@ pub use variant::Variant;
 
 /// Encoding failure.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Error {
     /// The payload contains characters or a length the format cannot encode.
     InvalidData(String),

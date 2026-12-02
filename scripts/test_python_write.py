@@ -104,6 +104,16 @@ class WriteTest(unittest.TestCase):
             encode("EAN13", "1", add_on="1\nx=2")
         with self.assertRaisesRegex(TypeError, "unknown effect"):
             scene(100, 100, [], blurr=1)
+        with self.assertRaisesRegex(TypeError, "unknown option 'verison'"):
+            encode("QRCode", "x", verison=3)  # type: ignore[call-arg]
+        with self.assertRaisesRegex(TypeError, "unknown option 'module_size'"):
+            encode("QRCode", "x", module_size=3)  # type: ignore[call-arg]
+        with self.assertRaisesRegex(ValueError, "channels must be 1 or 4"):
+            image("QRCode", "x", channels=3)  # type: ignore[arg-type]
+        with self.assertRaisesRegex(TypeError, "unknown option"):
+            scene(100, 100, [Code("QRCode", "x", options={"verison": 3})])  # type: ignore[typeddict-unknown-key]
+        with self.assertRaisesRegex(ValueError, "opaque"):
+            scene(100, 100, [], background="solid:ffffff80")
 
     def test_scene_is_deterministic(self) -> None:
         """A seed reproduces a scene, and its codes read back."""

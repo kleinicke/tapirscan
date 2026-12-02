@@ -73,6 +73,24 @@ test("rejects bad input with the encoder's message", async () => {
   assert.ok(writer.encode("QRCode", bad, { gs1: true }));
   assert.throws(() => writer.encode("QRCode", bad, { gs1: true, gs1Strict: true }), /check digit/);
   assert.throws(() => writer.encode("QRCode", "x", { gs1Strict: true }), /`gs1Strict`/);
+  // Misspelt options and values are errors rather than silently ignored.
+  assert.throws(() => writer.encode("QRCode", "x", { verison: 3 }), /unknown option: verison/);
+  assert.throws(() => writer.encode("QRCode", "x", { moduleSize: 3 }), /unknown option/);
+  assert.throws(() => writer.image("QRCode", "x", { channels: 3 }), /channels must be 1 or 4/);
+  assert.throws(() => writer.svg("QRCode", "x", { channels: 4 }), /unknown option: channels/);
+  const scene = { width: 100, height: 100, codes: [] };
+  assert.throws(() => writer.scene({ ...scene, colour: true }), /unknown scene option/);
+  assert.throws(() => writer.scene({ ...scene, effects: { blurr: 1 } }), /unknown effect/);
+  const code = { format: "Code128", data: "A", modulPx: 2 };
+  assert.throws(() => writer.scene({ ...scene, codes: [code] }), /unknown code option: modulPx/);
+  assert.throws(
+    () => writer.scene({ ...scene, background: { type: "solid", color: "ffffff80" } }),
+    /opaque/,
+  );
+  assert.throws(
+    () => writer.scene({ ...scene, background: { type: "solid", colour: "ffffff" } }),
+    /unknown background option: colour/,
+  );
 });
 
 test("scenes are deterministic and carry ground truth", async () => {

@@ -59,7 +59,7 @@ pub enum Variant {
 
 impl Variant {
     /// Every variant.
-    pub const ALL: [Self; 16] = [
+    pub const ALL: &'static [Self] = &[
         Self::Itf14,
         Self::Leitcode,
         Self::Identcode,
@@ -108,7 +108,8 @@ impl Variant {
             return Some(Self::Sscc18);
         }
         Self::ALL
-            .into_iter()
+            .iter()
+            .copied()
             .find(|v| v.name().eq_ignore_ascii_case(name))
     }
 
@@ -547,7 +548,7 @@ mod tests {
 
     #[test]
     fn names_round_trip() {
-        for v in Variant::ALL {
+        for &v in Variant::ALL {
             assert_eq!(Variant::from_name(v.name()), Some(v));
             assert_eq!(Variant::from_name(&v.name().to_lowercase()), Some(v));
         }

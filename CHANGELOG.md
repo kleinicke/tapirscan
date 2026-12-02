@@ -7,6 +7,14 @@
   `accept(barcode)` and the former `accept(format, text)` to
   `acceptText(format, text)`; Python also takes `accept(barcode)`; Java and
   Android add `accept(barcode, repeat)`.
+- Writer: an option name the writer does not know is now an error in the
+  JavaScript and Python packages instead of being ignored, `image` rejects
+  channel counts other than 1 and 4, and scene colours must be opaque. In Rust,
+  `Format::ALL` and `Variant::ALL` are slices and `Error` is non-exhaustive. A
+  seeded image or scene repeats exactly with the same writer build; native
+  builds on other platforms may differ slightly.
+- JavaScript: an error thrown while the browser worker reads image rows is
+  passed on unchanged instead of being reported as a scanner engine failure.
 - Added Royal Mail Mailmark 4-state barcodes C and L (`Mailmark`, bit
   549755813888), USPS `POSTNET` (4398046511104) and `PLANET` (8796093022208),
   `KoreaPost` (2199023255552) and `Code11` (1099511627776). All are opt-in:

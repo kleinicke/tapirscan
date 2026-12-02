@@ -1,5 +1,6 @@
-//! Seeded random numbers. The sequence for a seed is fixed for a given crate
-//! version on every platform (integer arithmetic plus IEEE `f32` ops only).
+//! Seeded random numbers. The raw sequence for a seed is integer arithmetic,
+//! the same on every platform; values shaped by `f32` math functions (such as
+//! normal noise) follow the platform's math library.
 
 /// `SplitMix64` generator.
 #[derive(Clone, Debug)]

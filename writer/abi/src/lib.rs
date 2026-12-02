@@ -356,10 +356,13 @@ fn colour(s: &str) -> Res<[u8; 4]> {
     }
 }
 
+/// A scene colour. Scenes are opaque, so any other alpha is an error.
 #[cfg(feature = "augment")]
 fn rgb(s: &str) -> Res<[u8; 3]> {
-    let [r, g, b, _] = colour(s)?;
-    Ok([r, g, b])
+    match colour(s)? {
+        [r, g, b, 255] => Ok([r, g, b]),
+        _ => Err(format!("scene colours are opaque: {s}")),
+    }
 }
 
 fn quiet_zone(k: &Keys) -> Res<Option<QuietZone>> {
@@ -826,5 +829,9 @@ mod tests {
         let req = "op=scene\nwidth=200\nheight=120\nbackground=image\nimage_width=8\nimage_height=8\n\
                    code\nformat=Code128\ndata=41\nmodule_px=1";
         run(req.as_bytes(), &bg).unwrap();
+        let req = "op=scene\nwidth=200\nheight=120\nbackground=solid:ffffff80\n\
+                   code\nformat=Code128\ndata=41\nmodule_px=1";
+        assert!(run(req.as_bytes(), &[]).unwrap_err().contains("opaque"));
+        run(req.replace("ffffff80", "ffffffff").as_bytes(), &[]).unwrap();
     }
 }

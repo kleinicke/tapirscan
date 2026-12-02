@@ -65,7 +65,7 @@ for truth in &sample.codes {
 ```
 
 Per code: position, module size, rotation, perspective tilt, cylinder curve,
-paper warp, mirroring, inversion, colours or transparency, contrast, print growth
+paper warp, mirroring, inversion, opaque colours or no label, contrast, print growth
 (ink spread), quiet zone, bar height, damage, occlusions, halftone print, a
 glossy `shine` (specular stripe along a curved label) and a `random(strength)`
 shortcut. Whole image: gradient light, vignette, shadow,
@@ -82,7 +82,9 @@ after print growth and downsampling (`element_px`), and a readability margin
 measured on the final image: `margin` (the weakest module centre's distance
 from the local light/dark threshold, 1 clean, 0 on it, negative wrong),
 `margin_p5`, `errors` (share of module centres on the wrong side) and
-`contrast`. The same scene and seed give the same image on every platform.
+`contrast`. The same scene and seed give the same image with the same build.
+WebAssembly builds agree across machines; native builds use the platform's math
+library, so their pixels can differ slightly between platforms.
 
 ## Formats
 
