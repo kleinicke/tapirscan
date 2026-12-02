@@ -1,4 +1,5 @@
 //! Independent QR Model 2 matrix decoder and finder-based localizer.
+use crate::bit_reader::BitReader;
 use crate::qr_tables::{BLOCKS, ECC};
 use crate::reed_solomon;
 
@@ -373,23 +374,6 @@ fn decode_matrix_impl(matrix: &[bool], n: usize, uncertain: Option<&[bool]>) -> 
         gs1,
     })
 }
-struct Bits<'a> {
-    data: &'a [u8],
-    at: usize,
-}
-impl Bits<'_> {
-    fn take(&mut self, n: usize) -> Option<usize> {
-        if self.at + n > self.data.len() * 8 {
-            return None;
-        }
-        let mut v = 0;
-        for _ in 0..n {
-            v = (v << 1) | ((self.data[self.at / 8] >> (7 - self.at % 8)) & 1) as usize;
-            self.at += 1;
-        }
-        Some(v)
-    }
-}
 fn text_segment(bytes: &[u8], eci: Option<usize>) -> Option<String> {
     crate::encoding::decode(bytes, eci)
 }
@@ -420,13 +404,13 @@ fn parse_segments(
     rectangular: bool,
 ) -> Option<(Vec<u8>, String, bool, Option<crate::StructuredAppend>)> {
     let mut structured_append = None;
-    let mut bits = Bits { data, at: 0 };
+    let mut bits = BitReader::new(data);
     let mut out = Vec::new();
     let mut text = String::new();
     let mut gs1 = false;
     let mut eci = None;
     let mode_bits = if rectangular { 3 } else { 4 };
-    while bits.at + mode_bits <= data.len() * 8 {
+    while bits.remaining() >= mode_bits {
         let raw_mode = bits.take(mode_bits)?;
         let mode = if rectangular {
             match raw_mode {

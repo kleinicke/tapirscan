@@ -7,6 +7,8 @@ const MAX_HITS: usize = 16384;
 const MAX_LADDERS: usize = 64;
 /// Check codewords a CC-A decode must leave unused.
 const COMPOSITE_SPARE: usize = 2;
+/// Bar growth in modules that row addresses are tried with, none first.
+const GAINS: [f32; 5] = [0., -0.3, 0.3, -0.6, 0.6];
 
 /// A row address pattern on one scan line, with or without a readable row.
 #[derive(Clone)]
@@ -192,10 +194,11 @@ fn tables() -> &'static Tables {
         }
     })
 }
-/// Module pattern of alternating runs that start with a bar, with the pitch.
+/// The 17-module pattern of eight runs that start with a bar, each rounded to
+/// whole modules.
 #[inline]
-fn pattern_gain(runs: &[usize], modules: usize, gain: f32) -> Option<(usize, f32)> {
-    let pitch = f(runs.iter().sum()) / f(modules);
+fn module_pattern(runs: &[usize]) -> Option<usize> {
+    let pitch = f(runs.iter().sum()) / 17.;
     if pitch < 0.8 {
         return None;
     }
@@ -203,25 +206,24 @@ fn pattern_gain(runs: &[usize], modules: usize, gain: f32) -> Option<(usize, f32
     let mut value = 0;
     let mut total = 0;
     for (i, &run) in runs.iter().enumerate() {
-        let bar = i % 2 == 0;
-        let adjusted = f(run) * scale - if bar { gain } else { -gain };
         // Truncation after the half-module offset rounds every accepted width.
-        let width = crate::numeric::f32_usize(adjusted + 0.5);
+        let width = crate::numeric::f32_usize(f(run) * scale + 0.5);
         if width == 0 || width > 6 {
             return None;
         }
-        value = (value << width) | if bar { (1 << width) - 1 } else { 0 };
+        value = (value << width) | if i % 2 == 0 { (1 << width) - 1 } else { 0 };
         total += width;
     }
-    (total == modules).then_some((value, pitch))
+    (total == 17).then_some(value)
 }
-fn address_matches(runs: &[usize], widths: [u8; 6]) -> Option<f32> {
+/// Whether six runs are the row address of `widths`, within its bar growth.
+fn address_matches(runs: &[usize], widths: [u8; 6]) -> bool {
     let pitch = f(runs.iter().sum()) / 10.;
     if pitch < 0.8 {
-        return None;
+        return false;
     }
     let scale = 1. / pitch;
-    for gain in [0., -0.3, 0.3, -0.6, 0.6] {
+    GAINS.iter().any(|&gain| {
         let mut sum = 0.;
         let mut fits = true;
         for i in 0..6 {
@@ -231,15 +233,12 @@ fn address_matches(runs: &[usize], widths: [u8; 6]) -> Option<f32> {
             fits &= error < 0.9;
             sum += error;
         }
-        if fits && sum < 1.8 {
-            return Some(pitch);
-        }
-    }
-    None
+        fits && sum < 1.8
+    })
 }
 fn codeword(runs: &[usize]) -> Option<(usize, usize)> {
-    pattern_gain(runs, 17, 0.)
-        .and_then(|(bits, _)| u32::try_from(bits).ok())
+    module_pattern(runs)
+        .and_then(|bits| u32::try_from(bits).ok())
         .and_then(pdf417::lookup)
         .or_else(|| {
             let widths: [f32; 8] = std::array::from_fn(|i| f(runs[i]));
@@ -288,10 +287,10 @@ fn side(runs: &[usize], edges: &[usize], at: usize) -> Option<(usize, f32, bool,
         return None;
     }
     let before = at > 0 && quiet(runs[at - 1]);
-    let gains: &[f32] = if (starts && before) || ends {
-        &[0., -0.3, 0.3, -0.6, 0.6]
+    let gains = if (starts && before) || ends {
+        &GAINS[..]
     } else {
-        &[0.]
+        &GAINS[..1]
     };
     let scale = 1. / module;
     let scaled: [f32; 6] = std::array::from_fn(|i| f(window[i]) * scale);
@@ -343,12 +342,10 @@ fn right_rows(
     }
     let mut decoded = [None; 3];
     for candidate in candidates {
-        if address_matches(
+        if !address_matches(
             &runs[centre..centre + 6],
             tables.centre_widths[candidate.centre],
-        )
-        .is_none()
-        {
+        ) {
             continue;
         }
         let mut words = [0; 4];
@@ -437,14 +434,12 @@ fn rows(
                     })
             });
             if !shape
-                || address_matches(&runs[right..right + 6], tables.side_widths[candidate.right])
-                    .is_none()
+                || !address_matches(&runs[right..right + 6], tables.side_widths[candidate.right])
                 || centre.is_some_and(|centre| {
-                    address_matches(
+                    !address_matches(
                         &runs[centre..centre + 6],
                         tables.centre_widths[candidate.centre],
                     )
-                    .is_none()
                 })
             {
                 continue;

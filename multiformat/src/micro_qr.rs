@@ -6,6 +6,7 @@
 //! correction form a single Reed-Solomon block; M1 and M3 end their data with a
 //! four-bit codeword. Symbols with little error correction must also show the
 //! standard pad codewords, which keeps random grids from passing as M1/M2 reads.
+use crate::bit_reader::BitReader;
 use crate::qr::Payload;
 use crate::reed_solomon;
 
@@ -99,45 +100,22 @@ fn layout(n: usize) -> Vec<(usize, usize)> {
     out
 }
 
-struct Bits<'a> {
-    data: &'a [u8],
-    at: usize,
-    end: usize,
-}
-impl Bits<'_> {
-    fn take(&mut self, n: usize) -> Option<usize> {
-        if self.at + n > self.end {
-            return None;
-        }
-        let mut v = 0;
-        for _ in 0..n {
-            v = (v << 1) | usize::from((self.data[self.at / 8] >> (7 - self.at % 8)) & 1);
-            self.at += 1;
-        }
-        Some(v)
-    }
-}
-
 /// Segments of the corrected data stream; returns bytes, text and the bit
 /// position after the terminator.
 fn parse(data: &[u8], version: usize, data_bits: usize) -> Option<(Vec<u8>, String, usize)> {
     const ALPHANUMERIC: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:";
-    let mut bits = Bits {
-        data,
-        at: 0,
-        end: data_bits,
-    };
+    let mut bits = BitReader::with_end(data, data_bits);
     let terminator = 2 * version + 1;
     let mut bytes = Vec::new();
     let mut text = String::new();
     loop {
-        let left = bits.end - bits.at;
+        let left = bits.remaining();
         if left == 0 {
             break;
         }
-        let mut peek = Bits { ..bits };
+        let mut peek = bits;
         if peek.take(terminator.min(left))? == 0 {
-            bits.at += terminator.min(left);
+            bits = peek;
             break;
         }
         let mode = bits.take(version - 1)?;
@@ -205,7 +183,7 @@ fn parse(data: &[u8], version: usize, data_bits: usize) -> Option<(Vec<u8>, Stri
     if bytes.is_empty() {
         return None;
     }
-    Some((bytes, text, bits.at))
+    Some((bytes, text, bits.position()))
 }
 
 /// Whether the data after the terminator is the standard padding: zero bits to the

@@ -8,6 +8,7 @@
 //! split into Reed-Solomon blocks over GF(256), interleaved in groups of 13
 //! and placed row by row into the remaining modules. Text without an ECI is GB
 //! 18030; Zint's encoder served as cross-check for the layout and test symbols.
+use crate::bit_reader::BitReader;
 use crate::reed_solomon;
 
 /// Smallest and largest version.
@@ -365,30 +366,6 @@ pub fn decode_data(modules: &[bool], version: usize, level: usize, mask: usize) 
     })
 }
 
-/// Bit reader, most significant bit first.
-struct Bits<'a> {
-    data: &'a [u8],
-    at: usize,
-}
-
-impl Bits<'_> {
-    fn remaining(&self) -> usize {
-        self.data.len() * 8 - self.at
-    }
-
-    fn read(&mut self, n: usize) -> Option<usize> {
-        if self.remaining() < n {
-            return None;
-        }
-        let mut value = 0;
-        for _ in 0..n {
-            value = value << 1 | usize::from(self.data[self.at / 8] >> (7 - self.at % 8) & 1);
-            self.at += 1;
-        }
-        Some(value)
-    }
-}
-
 /// Text of one segment: its ECI's character set, else GB 18030 (after GB
 /// modes), UTF-8 or GB 18030 for byte data, or Latin-1.
 fn segment_text(bytes: &[u8], eci: Option<usize>, chinese: bool) -> Option<String> {
@@ -412,21 +389,21 @@ fn push_digits(bytes: &mut Vec<u8>, value: usize, digits: usize) -> Option<()> {
 
 /// The text and bytes of the data codewords.
 fn parse(data: &[u8]) -> Option<(String, Vec<u8>)> {
-    let mut bits = Bits { data, at: 0 };
+    let mut bits = BitReader::new(data);
     let mut text = String::new();
     let mut all = Vec::new();
     let mut segment = Vec::new();
     let mut eci = None;
     let mut chinese = false;
     while bits.remaining() >= 4 {
-        let mode = bits.read(4)?;
+        let mode = bits.take(4)?;
         match mode {
             0 => break,
             1 => numeric(&mut bits, &mut segment)?,
             2 => text_mode(&mut bits, &mut segment)?,
             3 => {
-                for _ in 0..bits.read(13)? {
-                    segment.push(u8::try_from(bits.read(8)?).ok()?);
+                for _ in 0..bits.take(13)? {
+                    segment.push(u8::try_from(bits.take(8)?).ok()?);
                 }
             }
             4 | 5 => region(&mut bits, &mut segment, mode)?,
@@ -454,10 +431,10 @@ fn parse(data: &[u8]) -> Option<(String, Vec<u8>)> {
 
 /// Numeric mode: three digits per 10 bits, ended by the count of the last
 /// group.
-fn numeric(bits: &mut Bits, segment: &mut Vec<u8>) -> Option<()> {
+fn numeric(bits: &mut BitReader, segment: &mut Vec<u8>) -> Option<()> {
     let mut pending = None;
     loop {
-        let value = bits.read(10)?;
+        let value = bits.take(10)?;
         match value {
             0..1000 => {
                 if let Some(previous) = pending.replace(value) {
@@ -471,10 +448,10 @@ fn numeric(bits: &mut Bits, segment: &mut Vec<u8>) -> Option<()> {
 }
 
 /// Text mode: two 6-bit subsets switched by 62 and ended by 63.
-fn text_mode(bits: &mut Bits, segment: &mut Vec<u8>) -> Option<()> {
+fn text_mode(bits: &mut BitReader, segment: &mut Vec<u8>) -> Option<()> {
     let mut first = true;
     loop {
-        let value = bits.read(6)?;
+        let value = bits.take(6)?;
         let byte = match (value, first) {
             (63, _) => return Some(()),
             (62, _) => {
@@ -496,9 +473,9 @@ fn text_mode(bits: &mut Bits, segment: &mut Vec<u8>) -> Option<()> {
 
 /// GB 18030 region 1 (mode 4) or region 2 (mode 5): 12 bits per character,
 /// 4094 switches region and 4095 ends.
-fn region(bits: &mut Bits, segment: &mut Vec<u8>, mut region: usize) -> Option<()> {
+fn region(bits: &mut BitReader, segment: &mut Vec<u8>, mut region: usize) -> Option<()> {
     loop {
-        let glyph = bits.read(12)?;
+        let glyph = bits.take(12)?;
         let pair = match (glyph, region) {
             (4095, _) => return Some(()),
             (4094, _) => {
@@ -518,9 +495,9 @@ fn region(bits: &mut Bits, segment: &mut Vec<u8>, mut region: usize) -> Option<(
 }
 
 /// GB 18030 two-byte mode: 15 bits per character, ended by 32767.
-fn double_byte(bits: &mut Bits, segment: &mut Vec<u8>) -> Option<()> {
+fn double_byte(bits: &mut BitReader, segment: &mut Vec<u8>) -> Option<()> {
     loop {
-        let glyph = bits.read(15)?;
+        let glyph = bits.take(15)?;
         if glyph == 32767 {
             return Some(());
         }
@@ -538,8 +515,8 @@ fn double_byte(bits: &mut Bits, segment: &mut Vec<u8>) -> Option<()> {
 }
 
 /// GB 18030 four-byte mode: one character in 21 bits.
-fn four_byte(bits: &mut Bits, segment: &mut Vec<u8>) -> Option<()> {
-    let glyph = bits.read(21)?;
+fn four_byte(bits: &mut BitReader, segment: &mut Vec<u8>) -> Option<()> {
+    let glyph = bits.take(21)?;
     let (first, rest) = (0x81 + glyph / 0x3138, glyph % 0x3138);
     if first > 0xFE {
         return None;
@@ -555,10 +532,10 @@ fn four_byte(bits: &mut Bits, segment: &mut Vec<u8>) -> Option<()> {
 }
 
 /// ECI designator of 7, 14 or 21 bits after a 1, 2 or 3-bit prefix.
-fn eci_value(bits: &mut Bits) -> Option<usize> {
+fn eci_value(bits: &mut BitReader) -> Option<usize> {
     for width in [7, 14, 21] {
-        if bits.read(1)? == 0 {
-            return bits.read(width);
+        if bits.take(1)? == 0 {
+            return bits.take(width);
         }
     }
     None
