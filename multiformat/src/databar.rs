@@ -154,6 +154,26 @@ fn character(r: &[f32], inside: bool) -> Option<(usize, [u8; 8], f32)> {
         &tables()[usize::from(inside)],
     )
 }
+/// Accepted module width of a half's two characters relative to its finder's.
+/// A wider `DataBar` Expanded character (17 modules) read as one of 16 or 15
+/// modules gives about 1.1, while a perspective gradient cancels out because
+/// the characters lie on opposite sides of the finder.
+const HALF_PITCH: std::ops::Range<f32> = 0.9..1.08;
+/// Largest difference between the logarithms of the module gradients of two
+/// stacked halves, which lie in one perspective, when one of them was seen on
+/// no more than [`WEAK_SUPPORT`] rows.
+const HALF_SLOPE_DIFFERENCE: f32 = 0.1;
+const WEAK_SUPPORT: usize = 2;
+/// The module widths of a half's outer and inner character relative to its
+/// five-element finder, or `None` when the characters are not at its pitch.
+fn pitches(outer: &[f32], inner: &[f32], finder: &[f32]) -> Option<(f32, f32)> {
+    let sum = |r: &[f32]| r.iter().sum::<f32>();
+    let module = sum(&finder[..5]) / 15.;
+    let (outer, inner) = (sum(&outer[..8]), sum(&inner[..8]));
+    HALF_PITCH
+        .contains(&((outer + inner) / (31. * module)))
+        .then(|| (outer / (16. * module), inner / (15. * module)))
+}
 /// Shared-scale evaluation for the `DataBar` families' fifteen-module finders.
 /// Every supplied pattern has five widths and a pair of unit widths at an end.
 /// The error accumulation order matches `pattern_error`, including reverse scans.
@@ -339,6 +359,8 @@ pub fn decode(runs: &[f32], s: usize) -> Option<Read> {
     inside_left.reverse();
     let mut outside_right = runs[s + 35..s + 43].to_vec();
     outside_right.reverse();
+    pitches(&runs[s + 1..], &runs[s + 14..], &runs[s + 9..])?;
+    pitches(&runs[s + 35..], &runs[s + 22..], &runs[s + 30..])?;
     let outside_left = character(&runs[s + 1..], false)?;
     let b = character(&inside_left, true)?;
     let c = character(&outside_right, false)?;
@@ -395,6 +417,101 @@ pub fn decode(runs: &[f32], s: usize) -> Option<Read> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// The 23 runs of a left half at four pixels per module, with its outer and
+    /// inner character stretched by the given factors.
+    fn left_half(outer: f32, inner: f32) -> Vec<f32> {
+        let tables = tables();
+        let widths = |w: &[u8], scale: f32| -> Vec<f32> {
+            w.iter().map(|&w| f32::from(w) * 4. * scale).collect()
+        };
+        let mut runs = vec![4.];
+        runs.extend(widths(&tables[0][100].widths, outer));
+        runs.extend(widths(&FINDERS[2], 1.));
+        runs.extend(widths(&tables[1][100].widths, inner).into_iter().rev());
+        runs.push(4.);
+        runs
+    }
+    #[test]
+    fn stacked_halves_require_characters_at_the_finder_pitch() {
+        let accepted = |outer, inner| halves(&left_half(outer, inner), true).len();
+        assert_eq!(accepted(1., 1.), 1);
+        // Perspective narrows one side of the finder and widens the other.
+        assert_eq!(accepted(0.88, 1.12), 1);
+        // Two 17-module DataBar Expanded characters around a similar finder.
+        assert_eq!(accepted(17. / 16., 17. / 15.), 0);
+        assert_eq!(accepted(0.82, 0.82), 0);
+    }
+    /// The runs of a single-row symbol at four pixels per module, with its outer
+    /// and inner characters stretched by the given factors.
+    fn row(outer: f32, inner: f32) -> Vec<f32> {
+        let tables = tables();
+        let characters = [
+            &tables[0][100],
+            &tables[1][200],
+            &tables[0][300],
+            &tables[1][400],
+        ];
+        let mut check = characters
+            .iter()
+            .zip(WEIGHTS)
+            .flat_map(|(c, weights)| c.widths.iter().zip(weights))
+            .map(|(&width, weight)| usize::from(width) * weight)
+            .sum::<usize>()
+            % 79;
+        check += usize::from(check >= 8);
+        check += usize::from(check >= 72);
+        let widths = |w: &[u8], scale: f32| -> Vec<f32> {
+            w.iter().map(|&w| f32::from(w) * 4. * scale).collect()
+        };
+        let reversed = |w: &[u8], scale| widths(w, scale).into_iter().rev();
+        let mut runs = vec![4.];
+        runs.extend(widths(&characters[0].widths, outer));
+        runs.extend(widths(&FINDERS[check / 9], 1.));
+        runs.extend(reversed(&characters[1].widths, inner));
+        runs.extend(widths(&characters[3].widths, inner));
+        runs.extend(reversed(&FINDERS[check % 9], 1.));
+        runs.extend(reversed(&characters[2].widths, outer));
+        runs.extend([4., 4.]);
+        runs
+    }
+    #[test]
+    fn rows_require_characters_at_the_finder_pitch() {
+        assert!(decode(&row(1., 1.), 0).is_some());
+        assert!(decode(&row(17. / 16., 17. / 15.), 0).is_none());
+    }
+    #[test]
+    fn weakly_seen_stacked_halves_must_share_one_gradient() {
+        let half = |side: usize, finder: usize, slope: f32| Half {
+            side,
+            value: 100,
+            checksum: finder,
+            finder,
+            start: 0,
+            end: 0,
+            error: 0.,
+            slope,
+        };
+        let reads = |rows, slope| {
+            let group = |half, top| HalfGroup {
+                half,
+                lo: 0.,
+                hi: 100.,
+                top,
+                bottom: top + 4.,
+                angle: 0.,
+                support: rows,
+                line: 0,
+            };
+            // Finder indices 0 and 1 with a right checksum of 1 pass mod 79.
+            let stacked = Stacked {
+                groups: vec![group(half(0, 0, 1.), 0.), group(half(1, 1, slope), 10.)],
+            };
+            stacked.finish(1.).0.len()
+        };
+        assert_eq!(reads(WEAK_SUPPORT, 1.), 1);
+        assert_eq!(reads(WEAK_SUPPORT, 1.2), 0);
+        assert_eq!(reads(WEAK_SUPPORT + 1, 1.2), 1);
+    }
     #[test]
     fn standard_character_domains_are_complete_and_unique() {
         let tables = tables();
@@ -416,6 +533,8 @@ struct Half {
     start: usize,
     end: usize,
     error: f32,
+    /// Module width of the character right of the finder over the one left of it.
+    slope: f32,
 }
 fn halves(r: &[f32], first_black: bool) -> Vec<Half> {
     let mut out = Vec::new();
@@ -434,6 +553,14 @@ fn halves(r: &[f32], first_black: bool) -> Vec<Half> {
             if !guard(r[s]) || !guard(r[end - 1]) || (side == 1 && !guard(r[s + 1])) {
                 continue;
             }
+            let (outer, inner) = if side == 0 {
+                (s + 1, s + 14)
+            } else {
+                (s + 15, s + 2)
+            };
+            let Some((outer, inner)) = pitches(&r[outer..], &r[inner..], &r[at..]) else {
+                continue;
+            };
             let (outside, inside) = if side == 0 {
                 (
                     character(&r[s + 1..], false),
@@ -466,6 +593,11 @@ fn halves(r: &[f32], first_black: bool) -> Vec<Half> {
                 start: s,
                 end,
                 error: (fe + a.2 + b.2) / 3.,
+                slope: if side == 0 {
+                    inner / outer
+                } else {
+                    outer / inner
+                },
             });
         }
     }
@@ -565,6 +697,8 @@ impl Stacked {
                     || ((a.hi - a.lo) / (b.hi - b.lo) - 1.).abs() > 0.25
                     || gap > width * 1.5
                     || a.top.max(b.top) < a.bottom.min(b.bottom) - step
+                    || (a.support.min(b.support) <= WEAK_SUPPORT
+                        && (a.half.slope / b.half.slope).ln().abs() > HALF_SLOPE_DIFFERENCE)
                 {
                     continue;
                 }

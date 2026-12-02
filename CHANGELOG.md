@@ -49,6 +49,10 @@
   rows above, so rotated reads no longer report tilted or trapezoid outlines.
 - A linear read's outline is no longer turned away from the bars when their
   spacing happens to match the samples that estimate its angle.
+- Far fewer wrong `DataBar` values from stacked DataBar Expanded and stacked
+  DataBar symbols: a `DataBar` half is only accepted when its characters have the
+  module width of its finder, and a stacked half seen on only two rows only
+  joins one whose module widths change alike.
 
 ## Unreleased
 
