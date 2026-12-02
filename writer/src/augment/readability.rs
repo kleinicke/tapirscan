@@ -19,6 +19,7 @@
 //! all show up here, because they all move the centre value towards the
 //! threshold.
 
+// Pixel indices and measures convert between integers and `f32`; images stay far below 2^24.
 #![allow(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,

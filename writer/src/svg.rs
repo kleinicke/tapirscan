@@ -151,6 +151,7 @@ fn header(w: f32, h: f32, rotation: f32, background: [u8; 4]) -> String {
     out
 }
 
+// Symbol sizes stay far below 2^24, so the conversion is exact.
 #[allow(clippy::cast_precision_loss)]
 fn to_f32(v: usize) -> f32 {
     v as f32

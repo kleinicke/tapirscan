@@ -1,3 +1,12 @@
+// Sampling converts between module coordinates in `f32` and module indices; symbol sizes
+// stay far below 2^24 and out-of-range indices read as light.
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss
+)]
+
 use crate::Format;
 
 /// Row-major grid of modules; `true` is dark.
@@ -244,7 +253,6 @@ impl Symbol {
 
     /// Width in modules, without the quiet zone.
     #[must_use]
-    #[allow(clippy::cast_precision_loss)] // symbol sizes stay far below 2^24
     pub fn width(&self) -> f32 {
         match &self.kind {
             SymbolKind::Matrix(m) | SymbolKind::Dots(m) => m.width as f32,
@@ -256,7 +264,6 @@ impl Symbol {
 
     /// Height in modules, without the quiet zone.
     #[must_use]
-    #[allow(clippy::cast_precision_loss)]
     pub fn height(&self) -> f32 {
         match &self.kind {
             SymbolKind::Matrix(m) | SymbolKind::Dots(m) => m.height as f32,
@@ -289,13 +296,11 @@ impl Symbol {
 }
 
 #[inline]
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 fn matrix_dark(m: &BitMatrix, u: f32, v: f32) -> bool {
     let (x, y) = (u as usize, v as usize);
     x < m.width && y < m.height && m.get(x, y)
 }
 
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 fn dot_dark(m: &BitMatrix, u: f32, v: f32) -> bool {
     let (x, y) = (u as usize, v as usize);
     if x >= m.width || y >= m.height || !m.get(x, y) {
@@ -305,7 +310,6 @@ fn dot_dark(m: &BitMatrix, u: f32, v: f32) -> bool {
     dx * dx + dy * dy <= DOT_FILL * DOT_FILL / 4.0
 }
 
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 fn linear_dark(widths: &[u8], u: f32) -> bool {
     let mut x = u as usize;
     for (i, &w) in widths.iter().enumerate() {
@@ -318,11 +322,6 @@ fn linear_dark(widths: &[u8], u: f32) -> bool {
     false
 }
 
-#[allow(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    clippy::cast_precision_loss // bar counts stay far below 2^24
-)]
 fn four_state_dark(f: &FourState, u: f32, v: f32) -> bool {
     let pitch = f32::from(f.pitch);
     let i = (u / pitch) as usize;
@@ -333,12 +332,6 @@ fn four_state_dark(f: &FourState, u: f32, v: f32) -> bool {
     v >= f32::from(top) && v < f32::from(bottom)
 }
 
-#[allow(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    clippy::cast_precision_loss,
-    clippy::cast_possible_wrap
-)]
 fn hex_dark(m: &BitMatrix, u: f32, v: f32) -> bool {
     let (cx, cy) = BULLSEYE;
     let r = ((u - cx).powi(2) + (v - cy).powi(2)).sqrt();

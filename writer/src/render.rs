@@ -4,6 +4,15 @@
 //! fractional module size such as 2.5 gives alternating 2- and 3-pixel modules
 //! blended at the boundaries rather than a rounded, uneven pattern.
 
+// Rendering converts between module coordinates in `f32` and pixel indices; sizes stay
+// far below 2^24 and the rounded values are clamped or bounds-checked.
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss
+)]
+
 use crate::symbol::{BitMatrix, QuietZone, Symbol, SymbolKind};
 
 /// 8-bit image, row-major without padding.
@@ -103,7 +112,6 @@ pub fn coverage(symbol: &Symbol, options: &RenderOptions) -> (usize, usize, Vec<
     let quarter = (r / 90.0).round();
     if (r - quarter * 90.0).abs() < 1e-3 {
         let (w, h, cov) = upright(symbol, options);
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         return quarter_turns(w, h, &cov, quarter as u8 % 4);
     }
     rotated(symbol, options, r.to_radians())
@@ -111,7 +119,6 @@ pub fn coverage(symbol: &Symbol, options: &RenderOptions) -> (usize, usize, Vec<
 
 /// Size of the unrotated drawing in modules, quiet zone included.
 fn extent(symbol: &Symbol, grid: Option<&BitMatrix>, qz: QuietZone) -> (f32, f32) {
-    #[allow(clippy::cast_precision_loss)]
     let (w, h) = grid.map_or((symbol.width(), symbol.height()), |m| {
         (m.width as f32, m.height as f32)
     });
@@ -150,11 +157,6 @@ fn quarter_turns(w: usize, h: usize, cov: &[f32], turns: u8) -> (usize, usize, V
 }
 
 /// Any other angle: supersample the symbol through the inverse rotation.
-#[allow(
-    clippy::cast_precision_loss,
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss
-)]
 fn rotated(symbol: &Symbol, options: &RenderOptions, angle: f32) -> (usize, usize, Vec<f32>) {
     let s = options.module_size.max(1e-3);
     let qz = options.quiet_zone.unwrap_or(symbol.quiet_zone);
@@ -212,14 +214,12 @@ fn upright(symbol: &Symbol, options: &RenderOptions) -> (usize, usize, Vec<f32>)
     let (w, h) = (pixels(total_w, s), pixels(total_h, s));
     let n = supersampling(s);
     let mut out = vec![0.0; w * h];
-    #[allow(clippy::cast_precision_loss)]
     let step = 1.0 / n as f32;
     for (py, row) in out.chunks_mut(w.max(1)).enumerate() {
         for (px, value) in row.iter_mut().enumerate() {
             let mut dark = 0u32;
             for sy in 0..n {
                 for sx in 0..n {
-                    #[allow(clippy::cast_precision_loss)]
                     let (x, y) = (
                         (px as f32 + (sx as f32 + 0.5) * step) / s - f32::from(qz.left),
                         (py as f32 + (sy as f32 + 0.5) * step) / s - f32::from(qz.top),
@@ -227,7 +227,6 @@ fn upright(symbol: &Symbol, options: &RenderOptions) -> (usize, usize, Vec<f32>)
                     dark += u32::from(symbol.dark_at(x, y));
                 }
             }
-            #[allow(clippy::cast_precision_loss)]
             {
                 *value = dark as f32 / (n * n) as f32;
             }
@@ -282,19 +281,16 @@ pub(crate) fn luma_f(c: [f32; 3]) -> f32 {
 }
 
 #[inline]
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 fn blend(light: f32, dark: f32, coverage: f32) -> u8 {
     (light + (dark - light) * coverage)
         .round()
         .clamp(0.0, 255.0) as u8
 }
 
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 pub(crate) fn pixels(modules: f32, module_size: f32) -> usize {
     (modules * module_size - 1e-3).ceil().max(1.0) as usize
 }
 
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 fn supersampling(module_size: f32) -> usize {
     (8.0 / module_size).ceil().clamp(3.0, 8.0) as usize
 }
@@ -307,11 +303,6 @@ struct AxisWeights {
     weights: Vec<f32>,
 }
 
-#[allow(
-    clippy::cast_possible_truncation,
-    clippy::cast_precision_loss,
-    clippy::cast_possible_wrap
-)]
 fn axis_weights(pixels: usize, s: f32, margin: f32) -> AxisWeights {
     let mut first = Vec::with_capacity(pixels);
     let mut offsets = Vec::with_capacity(pixels + 1);
@@ -325,7 +316,6 @@ fn axis_weights(pixels: usize, s: f32, margin: f32) -> AxisWeights {
         first.push(start);
         let mut m = start;
         loop {
-            #[allow(clippy::cast_precision_loss)]
             let (lo, hi) = (m as f32, (m + 1) as f32);
             if lo >= b {
                 break;
@@ -343,7 +333,6 @@ fn axis_weights(pixels: usize, s: f32, margin: f32) -> AxisWeights {
 }
 
 fn grid_coverage(m: &BitMatrix, qz: QuietZone, s: f32) -> (usize, usize, Vec<f32>) {
-    #[allow(clippy::cast_precision_loss)]
     let (mw, mh) = (m.width as f32, m.height as f32);
     let w = pixels(f32::from(qz.left) + mw + f32::from(qz.right), s);
     let h = pixels(f32::from(qz.top) + mh + f32::from(qz.bottom), s);
@@ -482,7 +471,6 @@ mod tests {
             },
         );
         let (w, h, cov) = coverage(&sym, &opts);
-        #[allow(clippy::cast_precision_loss)]
         let (ew, eh) = rotated_size(w0 as f32, h0 as f32, 30f32.to_radians());
         assert_eq!((w, h), (pixels(ew, 1.0), pixels(eh, 1.0)));
         // Rotation keeps the dark area.

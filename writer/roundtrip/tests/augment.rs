@@ -2,6 +2,9 @@
 //! different formats on one canvas, single effects at moderate strength, and
 //! ground-truth polygons against the reader's.
 
+// Test geometry converts between pixel indices and `f32` on images a few thousand pixels wide.
+#![allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+
 use tapirscan_write::augment::{Background, Code, Effects, Sample, Scene};
 use tapirscan_write::{Format, Options, Symbol, encode};
 use tapirscan_write_roundtrip::{read_formats, reader_format};
@@ -29,7 +32,6 @@ fn check(sample: &Sample) -> (usize, f32) {
         });
         if let Some(b) = hit {
             ok += 1;
-            #[allow(clippy::cast_possible_truncation)]
             let pts: Vec<(f32, f32)> = b
                 .polygon
                 .iter()
@@ -43,7 +45,6 @@ fn check(sample: &Sample) -> (usize, f32) {
 }
 
 fn centre(p: &[(f32, f32)]) -> (f32, f32) {
-    #[allow(clippy::cast_precision_loss)]
     let n = p.len() as f32;
     (
         p.iter().map(|c| c.0).sum::<f32>() / n,
@@ -290,7 +291,6 @@ fn readability_calibration() {
         let mut positive = (0u32, 0u32);
         for seed in 0..per {
             let mut rng = tapirscan_write_roundtrip::Rng::new(seed * 7919 + 13);
-            #[allow(clippy::cast_precision_loss)]
             let uniform = |rng: &mut tapirscan_write_roundtrip::Rng, lo: f32, hi: f32| {
                 lo + (hi - lo) * (rng.next_u64() % 10_000) as f32 / 10_000.0
             };
