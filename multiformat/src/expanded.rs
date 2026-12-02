@@ -562,12 +562,38 @@ struct Block {
     module: f32,
     lo: f32,
     hi: f32,
+    /// Its ends along the first and the last line that read it.
+    first: [f32; 2],
+    last: [f32; 2],
     top: f32,
     bottom: f32,
     angle: f32,
     reverse: bool,
     support: usize,
     line: usize,
+}
+impl Block {
+    fn slant(&self) -> f32 {
+        crate::databar::slant(self.first, self.last, self.top, self.bottom)
+    }
+}
+
+/// The space along the lines between `previous` and the next block `b` of the
+/// same row, where both cross one line: lines at a slant to a row see its
+/// blocks at shifting places.
+fn row_gap(previous: &Block, b: &Block) -> f32 {
+    let slant = if previous.bottom - previous.top >= b.bottom - b.top {
+        previous.slant()
+    } else {
+        b.slant()
+    };
+    let cross = f32::midpoint(previous.top.max(b.top), previous.bottom.min(b.bottom));
+    let at = |block: &Block, end: usize| block.first[end] + (cross - block.top) * slant;
+    if b.reverse {
+        at(previous, 0) - at(b, 1)
+    } else {
+        at(b, 0) - at(previous, 1)
+    }
 }
 /// Assembled symbols kept from one frame before [`Stacked::finish`] reports its
 /// work limit: the support-ranked duplicate filter that follows compares every pair.
@@ -628,6 +654,7 @@ impl Stacked {
                     b.bottom = line.cross;
                     b.lo = b.lo.min(lo);
                     b.hi = b.hi.max(hi);
+                    b.last = [lo, hi];
                 }
             } else if self.blocks.len() < 2048 {
                 self.blocks.push(Block {
@@ -637,6 +664,8 @@ impl Stacked {
                     module: r[k + 8..k + 13].iter().sum::<f32>() / 15.,
                     lo,
                     hi,
+                    first: [lo, hi],
+                    last: [lo, hi],
                     top: line.cross,
                     bottom: line.cross,
                     angle: line.angle,
@@ -719,33 +748,39 @@ impl Stacked {
             let Some(text) = payload(&words) else {
                 return;
             };
-            let lo = path
+            let pieces: Vec<_> = path
                 .iter()
-                .map(|&i| self.blocks[i].lo)
-                .fold(f32::INFINITY, f32::min);
-            let hi = path
-                .iter()
-                .map(|&i| self.blocks[i].hi)
-                .fold(f32::NEG_INFINITY, f32::max);
-            let top = path
-                .iter()
-                .map(|&i| self.blocks[i].top)
-                .fold(f32::INFINITY, f32::min)
-                - step / 2.;
-            let bottom = path
-                .iter()
-                .map(|&i| self.blocks[i].bottom)
-                .fold(f32::NEG_INFINITY, f32::max)
-                + step / 2.;
-            let last = &self.blocks[*path.last().unwrap()];
+                .map(|&i| {
+                    let b = &self.blocks[i];
+                    (b.first, b.last, b.top, b.bottom)
+                })
+                .collect();
             // Same-row symbols are handled by the direct reader. This assembly
             // is only for separated rows, avoiding a second geometry per read.
-            if same_row(root, last, step) {
+            // Lines at a slant see the blocks of one row at shifting places
+            // across them, but at one place along the bars: the middles of
+            // the first and the last block lie within a line of each other
+            // along the bars, or the blocks themselves overlap there.
+            let slant = crate::databar::pooled_slant(&pieces);
+            let norm = slant.hypot(1.);
+            let [first, last] = [pieces[0], pieces[pieces.len() - 1]];
+            let middles = |(start, end, top, bottom): crate::databar::Piece| {
+                let along =
+                    |ends: [f32; 2], y: f32| (slant * f32::midpoint(ends[0], ends[1]) + y) / norm;
+                let [from, to] = [along(start, top), along(end, bottom)];
+                [from.min(to), from.max(to)]
+            };
+            let [first_middle, last_middle] = [middles(first), middles(last)];
+            let [first_bounds, last_bounds] =
+                [first, last].map(|piece| crate::databar::bar_bounds(&piece, slant));
+            if first_middle[0].max(last_middle[0]) <= first_middle[1].min(last_middle[1]) + step
+                || first_bounds[2].max(last_bounds[2]) < first_bounds[3].min(last_bounds[3])
+            {
                 return;
             }
             let c = root.angle.cos();
             let s = root.angle.sin();
-            let polygon = [[lo, top], [hi, top], [hi, bottom], [lo, bottom]]
+            let polygon = crate::databar::slanted_outline(&pieces, step)
                 .map(|[x, y]| [x * c - y * s, x * s + y * c]);
             out.push(crate::Detection {
                 assembled_rows: true,
@@ -788,18 +823,29 @@ impl Stacked {
                 continue;
             }
             if same_row(previous, b, step) {
-                let gap = if b.reverse {
-                    previous.lo - b.hi
-                } else {
-                    b.lo - previous.hi
-                };
-                if b.reverse != previous.reverse || gap.abs() > b.module * 6. {
+                if b.reverse != previous.reverse || row_gap(previous, b).abs() > b.module * 6. {
                     continue;
                 }
             } else {
-                let progression = ((b.top + b.bottom) - (previous.top + previous.bottom)) / 2.
+                // Measured from the block of the row above that it lies under:
+                // along a row that the lines cross at a slant, the previous
+                // block sits higher or lower.
+                let overlap = |a: &Block| a.hi.min(b.hi) - a.lo.max(b.lo);
+                let over = path
+                    .iter()
+                    .rev()
+                    .map(|&i| &self.blocks[i])
+                    .find(|&a| overlap(a) > 0.)
+                    .map_or(previous, |row| {
+                        path.iter()
+                            .map(|&i| &self.blocks[i])
+                            .filter(|&a| same_row(row, a, step))
+                            .max_by(|p, q| overlap(p).total_cmp(&overlap(q)))
+                            .unwrap_or(row)
+                    });
+                let progression = ((b.top + b.bottom) - (over.top + over.bottom)) / 2.
                     * if root.reverse { -1. } else { 1. };
-                let height = (previous.bottom - previous.top).max(b.bottom - b.top);
+                let height = (over.bottom - over.top).max(b.bottom - b.top);
                 // A block of two finders also reads backwards, as the partner
                 // finder with swapped characters, in a direction its row
                 // cannot have; the weak checksum alone lets that through.
@@ -854,6 +900,8 @@ mod stacked_instance_tests {
             module: 1.,
             lo,
             hi: lo + 49.,
+            first: [lo, lo + 49.],
+            last: [lo, lo + 49.],
             top,
             bottom: top + 34.,
             angle: 0.,
@@ -876,6 +924,75 @@ mod stacked_instance_tests {
         assert_eq!(reads([49., 0.], true), 1);
         // The same characters read from left to right are no such row.
         assert_eq!(reads([0., 49.], false), 0);
+    }
+
+    #[test]
+    fn stacked_rows_read_on_lines_at_a_slant() {
+        let character = |value| {
+            let p = table().iter().find(|p| p.value == value).unwrap();
+            (value, p.widths, 0.)
+        };
+        let words = [512, 0, 0, 0, 0, 0, 0];
+        let mut checksum = 0;
+        for (word, row) in words.into_iter().zip([0, 9, 10, 3, 4, 13, 14]) {
+            let mut weight = 1;
+            for _ in 0..row * 8 {
+                weight = weight * 3 % 211;
+            }
+            for width in character(word).1 {
+                checksum += usize::from(width) * weight;
+                weight = weight * 3 % 211;
+            }
+        }
+        let check = character(4 * 211 + checksum % 211);
+        let reads = |degrees: f32| {
+            let (sin, cos) = degrees.to_radians().sin_cos();
+            // A block printed at `lo` along its row and `top` across, seen on
+            // lines turned by `degrees` against the rows: from the first to the
+            // last line that crosses all of it.
+            let block = |finder, left, lo: f32, top: f32, reverse| {
+                let edges = [lo, lo + 49.];
+                let range = |v: f32| edges.map(|u| v * cos - u * sin);
+                let first_line = range(top)[0].max(range(top)[1]);
+                let last_line = range(top + 34.)[0].min(range(top + 34.)[1]);
+                let at = |y: f32| edges.map(|u| u / cos + y * sin / cos);
+                let (first, last) = (at(first_line), at(last_line));
+                Block {
+                    finder,
+                    left,
+                    right: Some(character(0)),
+                    module: 1.,
+                    lo: first[0].min(last[0]),
+                    hi: first[1].max(last[1]),
+                    first,
+                    last,
+                    top: first_line,
+                    bottom: last_line,
+                    angle: 0.,
+                    reverse,
+                    support: 3,
+                    line: 0,
+                }
+            };
+            let mut first = block(1, check, 0., 0., false);
+            first.right = Some(character(512));
+            let blocks = vec![
+                first,
+                block(6, character(0), 49., 0., false),
+                block(3, character(0), 49., 37., true),
+                block(8, character(0), 0., 37., true),
+            ];
+            Stacked { blocks }.finish(1.).0
+        };
+        for degrees in [-12., -6., 0., 6., 12.] {
+            let read = reads(degrees);
+            assert_eq!(read.len(), 1, "{degrees}");
+            // The outline follows the rows, not the lines, within the degree
+            // that the slant of so small a symbol is shrunk toward upright.
+            let [a, b] = [read[0].polygon[0], read[0].polygon[1]];
+            let turn = (b[1] - a[1]).atan2(b[0] - a[0]).to_degrees();
+            assert!((turn + degrees).abs() < 1., "{degrees} {turn}");
+        }
     }
 
     #[test]
@@ -920,6 +1037,8 @@ mod stacked_instance_tests {
             module: 1.,
             lo,
             hi: lo + 49.,
+            first: [lo, lo + 49.],
+            last: [lo, lo + 49.],
             top,
             bottom: top + 34.,
             angle: 0.,

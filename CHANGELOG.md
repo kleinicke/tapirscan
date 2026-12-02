@@ -165,6 +165,11 @@
 - `DataBarExpanded` symbols with a further element after a letter field, such
   as company or logistics data (AI 90–99, 240, 8005), are read instead of
   being dropped.
+- No more wrong `DataBar` values from mirrored stacked DataBar halves on dense
+  test sheets: a mirrored pair is only taken when no upright pair is found.
+- Stacked DataBar, stacked DataBar Expanded and their GS1 Composites read far
+  more often when the image is turned or sheared a few degrees, in every mode,
+  and their outlines follow the bars instead of an axis-aligned box.
 
 ## 1.5.0
 
