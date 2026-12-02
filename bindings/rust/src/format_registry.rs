@@ -3,4 +3,4 @@
 pub const LINEAR_MASK: u64 = 3_299_557_270_015;
 pub const ALL_FORMATS_MASK: u64 = 34_909_459_742_719;
 /// Opt-in linear formats with their own reader, read only when selected.
-pub const ENGINE_OPT_IN_MASK: u64 = 3_299_280_420_864;
+pub const ENGINE_OPT_IN_MASK: u64 = 3_299_548_856_320;

@@ -55,7 +55,7 @@ PRESETS = (
     (
         "2D",
         "MATRIX",
-        "QR Code, Data Matrix, PDF417, Aztec, MaxiCode, Micro QR and rMQR.",
+        "QR Code, Data Matrix, PDF417, Aztec, MaxiCode and Micro QR.",
     ),
 )
 

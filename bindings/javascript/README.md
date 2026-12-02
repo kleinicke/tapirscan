@@ -59,10 +59,10 @@ keyword group; — means it is not included. `common` is the default.
 | `Code39Extended`  | —        | —          | —        | —     | —     | —     | Opt-in: full-ASCII Code 39                                                     |
 | `IATA25`          | —        | —          | —        | —     | —     | —     | Opt-in: IATA 2 of 5                                                            |
 | `Matrix25`        | —        | —          | —        | —     | —     | —     | Opt-in: Matrix 2 of 5                                                          |
-| `Telepen`         | —        | —          | —        | ✓     | —     | ✓     | ASCII and self-identifying AIM numeric/mixed modes                             |
+| `Telepen`         | —        | —          | —        | —     | —     | —     | Opt-in: ASCII and self-identifying AIM numeric/mixed modes                     |
 | `TelepenNumeric`  | —        | —          | —        | —     | —     | —     | Opt-in: legacy numeric interpretation of ASCII-start labels                    |
 | `MicroPDF417`     | —        | —          | —        | —     | —     | —     | Experimental, opt-in: all 34 sizes; image recovery still limited               |
-| `RMQRCode`        | —        | —          | —        | —     | ✓     | ✓     | All 32 sizes; M/H error correction                                             |
+| `RMQRCode`        | —        | —          | —        | —     | —     | —     | Opt-in: all 32 sizes; M/H error correction                                     |
 | `RM4SCC`          | —        | —          | —        | —     | —     | —     | UK postal customer codes (CBC): A–Z, 0–9                                       |
 | `KIX`             | —        | —          | —        | —     | —     | —     | Dutch PostNL addresses: postcode, house number, X and suffix                   |
 | `AustraliaPost`   | —        | —          | —        | —     | —     | —     | FCC 00, 11, 45, 59, 62, 87, 92; N and C customer tables                        |
@@ -79,7 +79,8 @@ keyword group; — means it is not included. `common` is the default.
 <!-- END GENERATED FORMAT MATRIX -->
 
 `Code32`, `PZN`, `MSIPlessey`, `Industrial25`, `Pharmacode`, `Code39Extended`, `IATA25`,
-`Matrix25`, `TelepenNumeric`, `Code11`, `MicroPDF417`, `HanXin`, `GS1Composite` and
+`Matrix25`, `Telepen`, `TelepenNumeric`, `Code11`, `MicroPDF417`, `RMQRCode`, `HanXin`,
+`GS1Composite` and
 the postal formats (`RM4SCC`, `KIX`, `AustraliaPost`, `JapanPost`,
 `IntelligentMail`, `Mailmark`, `KoreaPost`, `POSTNET`, `PLANET`) require explicit
 selection; no group includes them, even `all`. See the [format guide](https://github.com/kleinicke/tapirscan/blob/main/docs/FORMATS.md)

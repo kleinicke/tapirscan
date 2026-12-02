@@ -60,7 +60,7 @@
       "Telepen",
       "Telepen",
       268435456,
-      "Telepen ASCII and self-identifying AIM numeric/mixed modes."
+      "Telepen ASCII and self-identifying AIM numeric/mixed modes (opt-in)."
     ],
     [
       "TelepenNumeric",
@@ -78,7 +78,7 @@
       "RMQRCode",
       "RmQrCode",
       2147483648,
-      "Rectangular Micro QR Code, all 32 sizes at M/H correction."
+      "Rectangular Micro QR Code, all 32 sizes at M/H correction (opt-in)."
     ],
     [
       "RM4SCC",
@@ -164,10 +164,9 @@
       "Code93",
       "DataBar",
       "DataBarExpanded",
-      "DataBarLimited",
-      "Telepen"
+      "DataBarLimited"
     ],
-    "2D": ["QRCode", "DataMatrix", "PDF417", "Aztec", "MaxiCode", "MicroQRCode", "RMQRCode"]
+    "2D": ["QRCode", "DataMatrix", "PDF417", "Aztec", "MaxiCode", "MicroQRCode"]
   },
   "optIn": [
     "Code32",
@@ -178,8 +177,10 @@
     "Code39Extended",
     "IATA25",
     "Matrix25",
+    "Telepen",
     "TelepenNumeric",
     "MicroPDF417",
+    "RMQRCode",
     "RM4SCC",
     "KIX",
     "AustraliaPost",
@@ -199,12 +200,14 @@
     "Pharmacode",
     "IATA25",
     "Matrix25",
+    "Telepen",
     "TelepenNumeric",
     "Code11",
     "KoreaPost"
   ],
   "engineFrameOptIn": [
     "MicroPDF417",
+    "RMQRCode",
     "RM4SCC",
     "KIX",
     "AustraliaPost",

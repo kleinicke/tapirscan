@@ -54,13 +54,13 @@ public enum Format: UInt64, CaseIterable, Sendable, CustomStringConvertible {
     case iata25 = 67108864
     /// Matrix 2 of 5 (Zint: Standard 2 of 5), digits as printed (opt-in).
     case matrix25 = 134217728
-    /// Telepen ASCII and self-identifying AIM numeric/mixed modes.
+    /// Telepen ASCII and self-identifying AIM numeric/mixed modes (opt-in).
     case telepen = 268435456
     /// Opt-in legacy numeric interpretation of Telepen ASCII-start labels.
     case telepenNumeric = 536870912
     /// Experimental `MicroPDF417` stacked barcode (opt-in).
     case microPdf417 = 1073741824
-    /// Rectangular Micro QR Code, all 32 sizes at M/H correction.
+    /// Rectangular Micro QR Code, all 32 sizes at M/H correction (opt-in).
     case rmQrCode = 2147483648
     /// Royal Mail 4-State Customer Code (RM4SCC, CBC), reported without its check character (opt-in).
     case rm4scc = 4294967296
@@ -197,13 +197,13 @@ public struct Formats: OptionSet, Sendable {
     public static let iata25 = Formats(.iata25)
     /// Matrix 2 of 5 (Zint: Standard 2 of 5), digits as printed (opt-in).
     public static let matrix25 = Formats(.matrix25)
-    /// Telepen ASCII and self-identifying AIM numeric/mixed modes.
+    /// Telepen ASCII and self-identifying AIM numeric/mixed modes (opt-in).
     public static let telepen = Formats(.telepen)
     /// Opt-in legacy numeric interpretation of Telepen ASCII-start labels.
     public static let telepenNumeric = Formats(.telepenNumeric)
     /// Experimental `MicroPDF417` stacked barcode (opt-in).
     public static let microPdf417 = Formats(.microPdf417)
-    /// Rectangular Micro QR Code, all 32 sizes at M/H correction.
+    /// Rectangular Micro QR Code, all 32 sizes at M/H correction (opt-in).
     public static let rmQrCode = Formats(.rmQrCode)
     /// Royal Mail 4-State Customer Code (RM4SCC, CBC), reported without its check character (opt-in).
     public static let rm4scc = Formats(.rm4scc)
@@ -237,9 +237,9 @@ public struct Formats: OptionSet, Sendable {
     /// Common linear formats plus QR Code and Data Matrix.
     public static let common: Formats = [.ean13, .upcA, .ean8, .upcE, .code128, .code39, .itf, .qrCode, .dataMatrix]
     /// All linear formats except the opt-in ones, including DataBar variants.
-    public static let linear: Formats = [.ean13, .upcA, .ean8, .upcE, .code128, .code39, .itf, .codabar, .code93, .dataBar, .dataBarExpanded, .dataBarLimited, .telepen]
-    /// QR Code, Data Matrix, PDF417, Aztec, MaxiCode, Micro QR and rMQR.
-    public static let matrix: Formats = [.qrCode, .dataMatrix, .pdf417, .aztec, .maxiCode, .microQrCode, .rmQrCode]
+    public static let linear: Formats = [.ean13, .upcA, .ean8, .upcE, .code128, .code39, .itf, .codabar, .code93, .dataBar, .dataBarExpanded, .dataBarLimited]
+    /// QR Code, Data Matrix, PDF417, Aztec, MaxiCode and Micro QR.
+    public static let matrix: Formats = [.qrCode, .dataMatrix, .pdf417, .aztec, .maxiCode, .microQrCode]
     /// Every format except the opt-in formats, which are selected by name.
-    public static let all: Formats = [.ean13, .upcA, .ean8, .upcE, .code128, .code39, .itf, .codabar, .code93, .dataBar, .dataBarExpanded, .dataBarLimited, .telepen, .qrCode, .dataMatrix, .pdf417, .aztec, .maxiCode, .microQrCode, .rmQrCode]
+    public static let all: Formats = [.ean13, .upcA, .ean8, .upcE, .code128, .code39, .itf, .codabar, .code93, .dataBar, .dataBarExpanded, .dataBarLimited, .qrCode, .dataMatrix, .pdf417, .aztec, .maxiCode, .microQrCode]
 }

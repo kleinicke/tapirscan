@@ -44,10 +44,10 @@ is included in that keyword group; — means it is not included, not unsupported
 | `Code39Extended`  | —        | —          | —        | —     | —     | —     | Opt-in: full-ASCII Code 39                                                     |
 | `IATA25`          | —        | —          | —        | —     | —     | —     | Opt-in: IATA 2 of 5                                                            |
 | `Matrix25`        | —        | —          | —        | —     | —     | —     | Opt-in: Matrix 2 of 5                                                          |
-| `Telepen`         | —        | —          | —        | ✓     | —     | ✓     | ASCII and self-identifying AIM numeric/mixed modes                             |
+| `Telepen`         | —        | —          | —        | —     | —     | —     | Opt-in: ASCII and self-identifying AIM numeric/mixed modes                     |
 | `TelepenNumeric`  | —        | —          | —        | —     | —     | —     | Opt-in: legacy numeric interpretation of ASCII-start labels                    |
 | `MicroPDF417`     | —        | —          | —        | —     | —     | —     | Experimental, opt-in: all 34 sizes; image recovery still limited               |
-| `RMQRCode`        | —        | —          | —        | —     | ✓     | ✓     | All 32 sizes; M/H error correction                                             |
+| `RMQRCode`        | —        | —          | —        | —     | —     | —     | Opt-in: all 32 sizes; M/H error correction                                     |
 | `RM4SCC`          | —        | —          | —        | —     | —     | —     | UK postal customer codes (CBC): A–Z, 0–9                                       |
 | `KIX`             | —        | —          | —        | —     | —     | —     | Dutch PostNL addresses: postcode, house number, X and suffix                   |
 | `AustraliaPost`   | —        | —          | —        | —     | —     | —     | FCC 00, 11, 45, 59, 62, 87, 92; N and C customer tables                        |
@@ -63,11 +63,8 @@ is included in that keyword group; — means it is not included, not unsupported
 
 <!-- END GENERATED FORMAT MATRIX -->
 
-`Code32`, `PZN`, `MSIPlessey`, `Industrial25`, `Pharmacode`, `Code39Extended`, `IATA25`,
-`Matrix25`, `TelepenNumeric`, `MicroPDF417`, `Code11`, `KoreaPost`, the postal formats (`RM4SCC`, `KIX`,
-`AustraliaPost`, `JapanPost`, `IntelligentMail`, `Mailmark`, `POSTNET`,
-`PLANET`), `HanXin` and `GS1Composite` require explicit selection; no group
-includes them, even `all`.
+Formats with — in every group column, `all` included, are opt-in: they are
+read only when selected by name.
 `Code32`, `PZN` and `Code39Extended` read Code 39 symbols another way, and the
 other linear formats have no check character or only a weak one, so other bars
 and noise can read as them. The postal formats and `HanXin` each need their
@@ -116,10 +113,10 @@ The supported public identifiers and native bits are:
 | Code39Extended  |       33554432 | Opt-in Code 39 variant: full-ASCII shift pairs expanded           |
 | IATA25          |       67108864 | Opt-in IATA 2 of 5; digits as printed                             |
 | Matrix25        |      134217728 | Opt-in Matrix 2 of 5 (Zint: Standard 2 of 5); digits as printed   |
-| Telepen         |      268435456 | ASCII and self-identifying AIM numeric/mixed modes                |
-| TelepenNumeric  |      536870912 | Explicit legacy numeric interpretation                            |
-| MicroPDF417     |     1073741824 | All 34 standard row/column variants                               |
-| RMQRCode        |     2147483648 | All 32 standard dimensions, M/H correction                        |
+| Telepen         |      268435456 | Opt-in; ASCII and self-identifying AIM numeric/mixed modes        |
+| TelepenNumeric  |      536870912 | Opt-in legacy numeric interpretation of ASCII-start labels        |
+| MicroPDF417     |     1073741824 | Opt-in; all 34 standard row/column variants                       |
+| RMQRCode        |     2147483648 | Opt-in; all 32 standard dimensions, M/H correction                |
 | RM4SCC          |     4294967296 | Opt-in Royal Mail 4-State; text without its check character       |
 | KIX             |     8589934592 | Opt-in Dutch KIX; Dutch address-shaped text only                  |
 | AustraliaPost   |    17179869184 | Opt-in Australia Post 4-State; FCC, DPID and customer information |
@@ -135,11 +132,11 @@ The supported public identifiers and native bits are:
 
 MicroPDF417 is experimental and must be selected explicitly as `MicroPDF417`;
 it is excluded from `all` and `2D`. Difficult-image recovery is still limited,
-and some non-barcode backgrounds trigger substantial extra work. Telepen and
-rMQR remain included in `all`.
+and some non-barcode backgrounds trigger substantial extra work.
 
 MicroPDF417 and rMQR use their own identifiers; selecting `PDF417` or `QRCode`
-does not enable them. rMQR is included in `2D` and `all`.
+does not enable them. Telepen and rMQR are opt-in as well: no group includes
+them.
 
 Format masks are 64-bit in every binding (`uint64_t` in C, `long` in Java,
 `UInt64` in Swift; JavaScript keeps exact numbers below 2^53). Bits 32768,

@@ -53,13 +53,13 @@ pub const CODE39EXTENDED: u64 = 33_554_432;
 pub const IATA25: u64 = 67_108_864;
 /// Matrix 2 of 5 (Zint: Standard 2 of 5), digits as printed (opt-in).
 pub const MATRIX25: u64 = 134_217_728;
-/// Telepen ASCII and self-identifying AIM numeric/mixed modes.
+/// Telepen ASCII and self-identifying AIM numeric/mixed modes (opt-in).
 pub const TELEPEN: u64 = 268_435_456;
 /// Opt-in legacy numeric interpretation of Telepen ASCII-start labels.
 pub const TELEPEN_NUMERIC: u64 = 536_870_912;
 /// Experimental `MicroPDF417` stacked barcode (opt-in).
 pub const MICRO_PDF417: u64 = 1_073_741_824;
-/// Rectangular Micro QR Code, all 32 sizes at M/H correction.
+/// Rectangular Micro QR Code, all 32 sizes at M/H correction (opt-in).
 pub const RMQR_CODE: u64 = 2_147_483_648;
 /// Royal Mail 4-State Customer Code (RM4SCC, CBC), reported without its check character (opt-in).
 pub const RM4SCC: u64 = 4_294_967_296;

@@ -37,8 +37,9 @@
 - Han Xin Code (`HanXin`, bit 137438953472), versions 1 to 84, selected only by
   name. The Unicode, GS1 and URI modes are not read, and strong perspective
   loses large symbols. See [the format notes](docs/FORMATS.md#han-xin-code).
-- Telepen and rectangular Micro QR (`RMQRCode`) in `all`, and in `1D` and `2D`
-  respectively. Legacy `TelepenNumeric` interpretation remains opt-in.
+- Telepen (`Telepen`, bit 268435456) and rectangular Micro QR (`RMQRCode`, bit
+  2147483648), selected only by name. `TelepenNumeric` reads ASCII-start
+  Telepen labels as digit pairs.
 - Experimental MicroPDF417, selected explicitly as `MicroPDF417`, including
   symbols tilted away from the camera. It is not in `all` or `2D`.
 - Experimental `ScanSession` in the JavaScript, Python, Java, Android, Swift,

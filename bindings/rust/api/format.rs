@@ -70,7 +70,7 @@ pub enum Format {
     Iata25 = 67_108_864,
     /// Matrix 2 of 5 (Zint: Standard 2 of 5), digits as printed (opt-in).
     Matrix25 = 134_217_728,
-    /// Telepen ASCII and self-identifying AIM numeric/mixed modes.
+    /// Telepen ASCII and self-identifying AIM numeric/mixed modes (opt-in).
     Telepen = 268_435_456,
     /// Opt-in legacy numeric interpretation of Telepen ASCII-start labels.
     TelepenNumeric = 536_870_912,
@@ -78,7 +78,7 @@ pub enum Format {
     /// Experimental `MicroPDF417` stacked barcode (opt-in).
     MicroPdf417 = 1_073_741_824,
     #[serde(rename = "RMQRCode")]
-    /// Rectangular Micro QR Code, all 32 sizes at M/H correction.
+    /// Rectangular Micro QR Code, all 32 sizes at M/H correction (opt-in).
     RmQrCode = 2_147_483_648,
     #[serde(rename = "RM4SCC")]
     /// Royal Mail 4-State Customer Code (RM4SCC, CBC), reported without its check character (opt-in).
@@ -217,9 +217,9 @@ impl std::fmt::Display for Format {
 pub(crate) const RETAIL_MASK: u64 = 15;
 pub(crate) const COMMON_LINEAR_MASK: u64 = 127;
 pub(crate) const COMMON_MASK: u64 = 1_663;
-pub(crate) const LINEAR_MASK: u64 = 276_849_151;
-pub(crate) const MATRIX_MASK: u64 = 2_164_399_616;
+pub(crate) const LINEAR_MASK: u64 = 8_413_695;
+pub(crate) const MATRIX_MASK: u64 = 16_915_968;
 pub(crate) const ALL_FORMATS_MASK: u64 = LINEAR_MASK | MATRIX_MASK;
 /// Opt-in formats: selected only by name, never by a preset or `ALL`.
-pub(crate) const OPT_IN_MASK: u64 = 34_907_052_834_816;
+pub(crate) const OPT_IN_MASK: u64 = 34_909_468_753_920;
 pub(crate) const SUPPORTED_MASK: u64 = ALL_FORMATS_MASK | OPT_IN_MASK;

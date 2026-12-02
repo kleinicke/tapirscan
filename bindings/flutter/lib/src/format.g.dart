@@ -56,13 +56,13 @@ enum Format {
   iata25('IATA25', 67108864),
   /// Matrix 2 of 5 (Zint: Standard 2 of 5), digits as printed (opt-in).
   matrix25('Matrix25', 134217728),
-  /// Telepen ASCII and self-identifying AIM numeric/mixed modes.
+  /// Telepen ASCII and self-identifying AIM numeric/mixed modes (opt-in).
   telepen('Telepen', 268435456),
   /// Opt-in legacy numeric interpretation of Telepen ASCII-start labels.
   telepenNumeric('TelepenNumeric', 536870912),
   /// Experimental `MicroPDF417` stacked barcode (opt-in).
   microPdf417('MicroPDF417', 1073741824),
-  /// Rectangular Micro QR Code, all 32 sizes at M/H correction.
+  /// Rectangular Micro QR Code, all 32 sizes at M/H correction (opt-in).
   rmQrCode('RMQRCode', 2147483648),
   /// Royal Mail 4-State Customer Code (RM4SCC, CBC), reported without its check character (opt-in).
   rm4scc('RM4SCC', 4294967296),
@@ -106,13 +106,13 @@ enum Format {
   static const Set<Format> common = {ean13, upcA, ean8, upcE, code128, code39, itf, qrCode, dataMatrix};
 
   /// All linear formats except the opt-in ones, including DataBar variants.
-  static const Set<Format> linear = {ean13, upcA, ean8, upcE, code128, code39, itf, codabar, code93, dataBar, dataBarExpanded, dataBarLimited, telepen};
+  static const Set<Format> linear = {ean13, upcA, ean8, upcE, code128, code39, itf, codabar, code93, dataBar, dataBarExpanded, dataBarLimited};
 
-  /// QR Code, Data Matrix, PDF417, Aztec, MaxiCode, Micro QR and rMQR.
-  static const Set<Format> matrix = {qrCode, dataMatrix, pdf417, aztec, maxiCode, microQrCode, rmQrCode};
+  /// QR Code, Data Matrix, PDF417, Aztec, MaxiCode and Micro QR.
+  static const Set<Format> matrix = {qrCode, dataMatrix, pdf417, aztec, maxiCode, microQrCode};
 
   /// Every format except the opt-in formats, which are selected by name.
-  static const Set<Format> all = {ean13, upcA, ean8, upcE, code128, code39, itf, codabar, code93, dataBar, dataBarExpanded, dataBarLimited, telepen, qrCode, dataMatrix, pdf417, aztec, maxiCode, microQrCode, rmQrCode};
+  static const Set<Format> all = {ean13, upcA, ean8, upcE, code128, code39, itf, codabar, code93, dataBar, dataBarExpanded, dataBarLimited, qrCode, dataMatrix, pdf417, aztec, maxiCode, microQrCode};
 
   @override
   String toString() => id;

@@ -29,10 +29,13 @@ fn default_formats_are_common() {
 fn experimental_micro_pdf417_is_explicit_only() {
     assert_ne!(Formats::ALL | Format::MicroPdf417, Formats::ALL);
     assert_ne!(Formats::MATRIX | Format::MicroPdf417, Formats::MATRIX);
-    assert_eq!(
-        Formats::ALL | Format::Telepen | Format::RmQrCode,
-        Formats::ALL
-    );
+    for format in [Format::Telepen, Format::RmQrCode] {
+        assert_ne!(Formats::ALL | format, Formats::ALL);
+        assert_ne!(
+            Formats::LINEAR | Formats::MATRIX | format,
+            Formats::LINEAR | Formats::MATRIX
+        );
+    }
     let pixels = [255; 64 * 64];
     let mut scanner = Scanner::new(ScannerOptions {
         formats: Format::MicroPdf417.into(),

@@ -25,10 +25,9 @@ ITF, QR Code and Data Matrix) instead of `retail`, in every binding and in C's
 more formats and takes longer per frame; pass `retail` explicitly to keep the
 1.5.0 behavior.
 
-Existing formats keep their bits. `Telepen` (bit 268435456) joins `1D` and
-`all`, and `RMQRCode` (bit 2147483648) joins `2D` and `all`, so those
-selections can return the new formats. All other new formats are opt-in and in
-no group: `TelepenNumeric` and `MicroPDF417` (bits 29 and 30), `RM4SCC`, `KIX`,
+Existing formats keep their bits and groups. Every new format is opt-in and in
+no group, so `1D`, `2D` and `all` return the same formats as before: `Telepen`,
+`TelepenNumeric`, `MicroPDF417` and `RMQRCode` (bits 28 to 31), `RM4SCC`, `KIX`,
 `AustraliaPost`, `JapanPost`, `IntelligentMail` and `HanXin` (bits 32 to 37),
 and `Mailmark`, `Code11`, `KoreaPost`, `POSTNET`, `PLANET` and `GS1Composite`
 (bits 39 to 44). The EAN add-on policy stays a separate option.

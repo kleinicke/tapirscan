@@ -48,12 +48,11 @@ use barcode_multiformat::binarization::Images as Thresholds;
 use barcode_multiformat::formats::COMMON_LINEAR_MASK;
 use barcode_multiformat::formats::{
     AZTEC, CODE39, CODE128, DATA_BAR, DATA_BAR_EXPANDED, EAN8, EAN13, GS1_COMPOSITE, ITF,
-    MATRIX_MASK, MAXI_CODE, MICRO_QR_CODE, QR_CODE, RETAIL_MASK, UPCA, UPCE,
+    MATRIX_MASK, MAXI_CODE, MICRO_QR_CODE, QR_CODE, RETAIL_MASK, TELEPEN, UPCA, UPCE,
 };
 #[cfg(not(feature = "low"))]
 use barcode_multiformat::formats::{
-    CODABAR, CODE93, DATA_BAR_LIMITED, DATA_MATRIX, MICRO_PDF417, RMQR_CODE, TELEPEN,
-    TELEPEN_NUMERIC,
+    CODABAR, CODE93, DATA_BAR_LIMITED, DATA_MATRIX, MICRO_PDF417, RMQR_CODE, TELEPEN_NUMERIC,
 };
 use barcode_multiformat::linear::AddOn;
 use barcode_multiformat::{DetectorMode, MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE};
@@ -1016,8 +1015,8 @@ pub(crate) fn fast_additional(
 
 /// Linear formats that Medium and above read only with the whole-image sweep:
 /// GS1 `DataBar` (stacked rows), `DataBar` Expanded and the opt-in linear formats with their
-/// own reader.
-const SWEPT: u64 = DATA_BAR | DATA_BAR_EXPANDED | ENGINE_OPT_IN_MASK;
+/// own reader. Telepen is read by localized recovery like the other non-retail linear formats.
+const SWEPT: u64 = DATA_BAR | DATA_BAR_EXPANDED | (ENGINE_OPT_IN_MASK & !TELEPEN);
 
 /// Run the linear reader before primary discovery so strong reads can guide deep retries.
 #[expect(

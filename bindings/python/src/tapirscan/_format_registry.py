@@ -130,7 +130,6 @@ linear_formats: tuple[Format, ...] = (
     "DataBar",
     "DataBarExpanded",
     "DataBarLimited",
-    "Telepen",
 )
 matrix_formats: tuple[Format, ...] = (
     "QRCode",
@@ -139,5 +138,4 @@ matrix_formats: tuple[Format, ...] = (
     "Aztec",
     "MaxiCode",
     "MicroQRCode",
-    "RMQRCode",
 )

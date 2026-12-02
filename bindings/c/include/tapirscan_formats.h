@@ -28,10 +28,10 @@
 #define TAPIRSCAN_FORMAT_CODE39EXTENDED 33554432ull /* Extended (full-ASCII) Code 39: a Code 39 symbol with shift pairs expanded (opt-in). */
 #define TAPIRSCAN_FORMAT_IATA25 67108864ull /* IATA 2 of 5, bars-only, digits as printed (opt-in). */
 #define TAPIRSCAN_FORMAT_MATRIX25 134217728ull /* Matrix 2 of 5 (Zint: Standard 2 of 5), digits as printed (opt-in). */
-#define TAPIRSCAN_FORMAT_TELEPEN 268435456ull /* Telepen ASCII and self-identifying AIM numeric/mixed modes. */
+#define TAPIRSCAN_FORMAT_TELEPEN 268435456ull /* Telepen ASCII and self-identifying AIM numeric/mixed modes (opt-in). */
 #define TAPIRSCAN_FORMAT_TELEPEN_NUMERIC 536870912ull /* Opt-in legacy numeric interpretation of Telepen ASCII-start labels. */
 #define TAPIRSCAN_FORMAT_MICRO_PDF417 1073741824ull /* Experimental MicroPDF417 stacked barcode (opt-in). */
-#define TAPIRSCAN_FORMAT_RMQR_CODE 2147483648ull /* Rectangular Micro QR Code, all 32 sizes at M/H correction. */
+#define TAPIRSCAN_FORMAT_RMQR_CODE 2147483648ull /* Rectangular Micro QR Code, all 32 sizes at M/H correction (opt-in). */
 #define TAPIRSCAN_FORMAT_RM4SCC 4294967296ull /* Royal Mail 4-State Customer Code (RM4SCC, CBC), reported without its check character (opt-in). */
 #define TAPIRSCAN_FORMAT_KIX 8589934592ull /* Dutch KIX 4-state code of the Netherlands post, read as a postcode, house number and suffix (opt-in). */
 #define TAPIRSCAN_FORMAT_AUSTRALIA_POST 17179869184ull /* Australia Post 4-State Customer Barcode, reported as FCC, DPID and customer information (opt-in). */
@@ -48,9 +48,9 @@
 #define TAPIRSCAN_FORMATS_RETAIL 15ull /* EAN-13, UPC-A, EAN-8 and UPC-E. */
 #define TAPIRSCAN_FORMATS_COMMON_1D 127ull /* Retail formats plus Code 128, Code 39 and ITF. */
 #define TAPIRSCAN_FORMATS_COMMON 1663ull /* Common linear formats plus QR Code and Data Matrix. */
-#define TAPIRSCAN_FORMATS_LINEAR 276849151ull /* All linear formats except the opt-in ones, including DataBar variants. */
-#define TAPIRSCAN_FORMATS_MATRIX 2164399616ull /* QR Code, Data Matrix, PDF417, Aztec, MaxiCode, Micro QR and rMQR. */
-#define TAPIRSCAN_FORMATS_ALL 2441248767ull /* Every format except the opt-in formats. */
-/* Opt-in formats (Code32, PZN, MSIPlessey, Industrial25, Pharmacode, Code39Extended, IATA25, Matrix25, TelepenNumeric, MicroPDF417, RM4SCC, KIX, AustraliaPost, JapanPost, IntelligentMail, HanXin, Mailmark, Code11, KoreaPost, POSTNET, PLANET, GS1Composite): selected only by name, never by a preset or ALL. */
-#define TAPIRSCAN_FORMATS_OPT_IN 34907052834816ull
+#define TAPIRSCAN_FORMATS_LINEAR 8413695ull /* All linear formats except the opt-in ones, including DataBar variants. */
+#define TAPIRSCAN_FORMATS_MATRIX 16915968ull /* QR Code, Data Matrix, PDF417, Aztec, MaxiCode and Micro QR. */
+#define TAPIRSCAN_FORMATS_ALL 25329663ull /* Every format except the opt-in formats. */
+/* Opt-in formats (Code32, PZN, MSIPlessey, Industrial25, Pharmacode, Code39Extended, IATA25, Matrix25, Telepen, TelepenNumeric, MicroPDF417, RMQRCode, RM4SCC, KIX, AustraliaPost, JapanPost, IntelligentMail, HanXin, Mailmark, Code11, KoreaPost, POSTNET, PLANET, GS1Composite): selected only by name, never by a preset or ALL. */
+#define TAPIRSCAN_FORMATS_OPT_IN 34909468753920ull
 #endif

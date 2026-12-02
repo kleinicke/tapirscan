@@ -79,7 +79,6 @@ export const linearFormats: readonly Format[] = Object.freeze([
   "DataBar",
   "DataBarExpanded",
   "DataBarLimited",
-  "Telepen",
 ]);
 export const matrixFormats: readonly Format[] = Object.freeze([
   "QRCode",
@@ -88,5 +87,4 @@ export const matrixFormats: readonly Format[] = Object.freeze([
   "Aztec",
   "MaxiCode",
   "MicroQRCode",
-  "RMQRCode",
 ]);
