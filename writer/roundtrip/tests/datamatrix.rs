@@ -2,7 +2,7 @@ use std::process::Command;
 use tapirscan_write::{
     Format, Options, QuietZone, Shape, StructuredAppend, Symbol, SymbolKind, encode, render,
 };
-use tapirscan_write_roundtrip::{DIGITS, Rng, read, read_image};
+use tapirscan_write_roundtrip::{DIGITS, Rng, read, read_image, zint_path};
 
 const UPPER: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ 0123456789";
 const LOWER: &[u8] = b"abcdefghijklmnopqrstuvwxyz 0123456789";
@@ -400,7 +400,7 @@ fn options_are_validated() {
 // Zint cross-check
 
 fn zint_matrix(args: &[&str], data: &str) -> Option<Vec<Vec<bool>>> {
-    let out = Command::new("zint")
+    let out = Command::new(zint_path()?)
         .args(["-b", "DATAMATRIX", "--dump"])
         .args(args)
         .args(["-d", data])
@@ -439,7 +439,7 @@ fn matrix_of(symbol: &Symbol) -> Vec<Vec<bool>> {
 }
 
 fn zint_available() -> bool {
-    Command::new("zint").arg("--version").output().is_ok()
+    zint_path().is_some()
 }
 
 /// Render Zint's matrix and read it with the Tapirscan reader.

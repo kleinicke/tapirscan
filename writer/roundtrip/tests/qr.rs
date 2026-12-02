@@ -1,6 +1,6 @@
 use std::process::Command;
 use tapirscan_write::{BitMatrix, Format, Options, StructuredAppend, Symbol, SymbolKind, encode};
-use tapirscan_write_roundtrip::{DIGITS, Rng, read};
+use tapirscan_write_roundtrip::{DIGITS, Rng, read, zint_path};
 
 const UPPER: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:";
 const LOWER: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789 _,;!?";
@@ -433,12 +433,6 @@ fn rmqr_default_size_eci_gs1() {
 
 // ------------------------------------------------------------- Zint reference
 
-fn zint() -> Option<&'static str> {
-    ["zint", "/opt/homebrew/bin/zint", "/usr/local/bin/zint"]
-        .into_iter()
-        .find(|p| Command::new(p).arg("--version").output().is_ok())
-}
-
 /// Matrix rows printed by `zint --dump` (hexadecimal, bit-packed rows).
 fn zint_matrix(exe: &str, args: &[String], data: &[u8], width: usize) -> Option<Vec<Vec<bool>>> {
     let out = Command::new(exe)
@@ -492,7 +486,7 @@ fn same_as_zint(
 
 #[test]
 fn zint_qr_forced_version_level_mask() {
-    let Some(exe) = zint() else {
+    let Some(exe) = zint_path() else {
         eprintln!("zint not found, skipping");
         return;
     };
@@ -542,7 +536,7 @@ fn zint_qr_forced_version_level_mask() {
 
 #[test]
 fn zint_qr_automatic_mask() {
-    let Some(exe) = zint() else {
+    let Some(exe) = zint_path() else {
         return;
     };
     // Zint scores masks with its own penalty rules, so the chosen mask can differ
@@ -584,7 +578,7 @@ fn zint_qr_automatic_mask() {
 
 #[test]
 fn zint_micro_qr() {
-    let Some(exe) = zint() else {
+    let Some(exe) = zint_path() else {
         return;
     };
     let mut rng = Rng::new(42);
@@ -642,7 +636,7 @@ fn zint_micro_qr() {
 
 #[test]
 fn zint_rmqr() {
-    let Some(exe) = zint() else {
+    let Some(exe) = zint_path() else {
         return;
     };
     let mut rng = Rng::new(43);
@@ -683,7 +677,7 @@ fn zint_rmqr() {
 
 #[test]
 fn zint_qr_eci_gs1_structured_append() {
-    let Some(exe) = zint() else {
+    let Some(exe) = zint_path() else {
         return;
     };
     let base = |version: u8| {
@@ -745,7 +739,7 @@ fn zint_qr_eci_gs1_structured_append() {
 
 #[test]
 fn zint_qr_mixed_modes_report() {
-    let Some(exe) = zint() else {
+    let Some(exe) = zint_path() else {
         return;
     };
     // Mixed-mode payloads: optimal segmentations can tie, so only report.
@@ -849,7 +843,7 @@ fn zint_binary(exe: &str, args: &[String], data: &[u8], width: usize) -> Option<
 /// mixed payloads are reported. Every symbol must read back exactly.
 #[test]
 fn kanji_modes() {
-    let exe = zint();
+    let exe = zint_path();
     let mut rng = Rng::new(88);
     let (mut same, mut total, mut mixed_same, mut mixed_total) = (0, 0, 0, 0);
     let mut unread = Vec::new();

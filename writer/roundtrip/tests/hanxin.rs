@@ -1,5 +1,5 @@
 use tapirscan_write::{Error, Format, Options, SymbolKind, encode};
-use tapirscan_write_roundtrip::{DIGITS, Rng, read};
+use tapirscan_write_roundtrip::{DIGITS, Rng, read, zint_path};
 
 const UPPER: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 const LOWER: &[u8] = b"abcdefghijklmnopqrstuvwxyz";
@@ -193,7 +193,7 @@ fn option_errors() {
 fn zint(args: &[String], data: &[u8]) -> Option<Vec<Vec<bool>>> {
     let file = tapirscan_write_roundtrip::temp_file("hanxin");
     std::fs::write(&file, data).ok()?;
-    let out = std::process::Command::new("zint")
+    let out = std::process::Command::new(zint_path()?)
         .args(["-b", "HANXIN", "--dump", "--binary", "-i"])
         .arg(&file)
         .args(args)

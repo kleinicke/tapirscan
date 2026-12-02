@@ -44,7 +44,7 @@ public enum ContentKind {
     /** Slovenian UPN QR payment order with a valid recipient IBAN. Experimental: may change in minor releases. */
     UPN_QR(20, "UPNQR"),
     /** Royal Mail Mailmark 2D (Data Matrix) item data. Experimental: may change in minor releases. */
-    MAILMARK2D(21, "Mailmark2D");
+    MAILMARK_2D(21, "Mailmark2D");
 
     private final int code;
     private final String schemaName;

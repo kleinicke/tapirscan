@@ -1,6 +1,6 @@
 use std::process::Command;
 use tapirscan_write::{Format, FourStateBar, Options, SymbolKind, encode};
-use tapirscan_write_roundtrip::{DIGITS, Rng, read};
+use tapirscan_write_roundtrip::{DIGITS, Rng, read, zint_path};
 
 const UPPER: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 const ALNUM: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
@@ -160,7 +160,7 @@ fn states(format: Format, data: &[u8]) -> String {
 
 /// Bar states of `zint --dump`, or `None` without zint.
 fn zint(barcode: &str, data: &str) -> Option<String> {
-    let out = Command::new("/opt/homebrew/bin/zint")
+    let out = Command::new(zint_path()?)
         .args(["-b", barcode, "-d", data, "--dump"])
         .output()
         .ok()?;
@@ -192,7 +192,7 @@ fn zint(barcode: &str, data: &str) -> Option<String> {
 
 #[test]
 fn matches_zint() {
-    if !std::path::Path::new("/opt/homebrew/bin/zint").exists() {
+    if zint_path().is_none() {
         eprintln!("zint not found, skipping");
         return;
     }
@@ -274,7 +274,7 @@ fn matches_zint() {
 #[test]
 fn mailmark_matches_zint() {
     const L: &[u8] = b"ABDEFGHJLNPQRSTUWXYZ";
-    if !std::path::Path::new("/opt/homebrew/bin/zint").exists() {
+    if zint_path().is_none() {
         eprintln!("zint not found, skipping");
         return;
     }

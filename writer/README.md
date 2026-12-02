@@ -119,8 +119,9 @@ cargo test --features augment
 ```
 
 `roundtrip/` encodes every format through the writer and reads it back with the
-reader crate, and compares symbols with Zint 2.16 when `zint` is on `PATH`. It
-needs the prepared reader package first:
+reader crate, and compares symbols with Zint 2.16: `$ZINT` if set, else `zint`
+on `PATH`. Without Zint the comparisons are skipped, except when `CI` is set,
+where they fail. The crate needs the prepared reader package first:
 
 ```bash
 python3 scripts/prepare_rust.py build/crates/tapirscan --refresh

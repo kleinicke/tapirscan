@@ -1,8 +1,41 @@
 //! Helpers shared by the round-trip tests: render a symbol, read it back with
 //! the Tapirscan reader, and generate random payloads.
 
+use std::process::Command;
+use std::sync::OnceLock;
+
 use tapirscan::{EanAddOnPolicy, Image, Mode, ScannerOptions};
 use tapirscan_write::{Format, RenderOptions, Symbol, render};
+
+/// The Zint executable of the comparison tests: `$ZINT` if set, else `zint` on
+/// `PATH`, else a Homebrew or `/usr/local` install. `None` skips a comparison.
+///
+/// # Panics
+///
+/// If `CI` is set and no Zint runs, so that CI never skips the comparisons.
+#[must_use]
+pub fn zint_path() -> Option<&'static str> {
+    static ZINT: OnceLock<Option<String>> = OnceLock::new();
+    let found = ZINT.get_or_init(|| {
+        let candidates = match std::env::var("ZINT") {
+            Ok(path) => vec![path],
+            Err(_) => ["zint", "/opt/homebrew/bin/zint", "/usr/local/bin/zint"]
+                .map(String::from)
+                .to_vec(),
+        };
+        candidates.into_iter().find(|exe| {
+            Command::new(exe)
+                .arg("--version")
+                .output()
+                .is_ok_and(|out| out.status.success())
+        })
+    });
+    assert!(
+        found.is_some() || std::env::var_os("CI").is_none(),
+        "zint not found: CI must run the Zint comparisons"
+    );
+    found.as_deref()
+}
 
 /// The reader's format with the same name.
 ///

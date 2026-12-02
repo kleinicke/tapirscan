@@ -3,9 +3,7 @@
 //! reader still reads the linear component of a composite symbol.
 use std::process::Command;
 use tapirscan_write::{Format, Options, RenderOptions, SymbolKind, Variant, encode, render};
-use tapirscan_write_roundtrip::{DIGITS, Rng, read_image};
-
-const ZINT: &str = "/opt/homebrew/bin/zint";
+use tapirscan_write_roundtrip::{DIGITS, Rng, read_image, zint_path};
 
 fn gtin_check(body: &[u8]) -> u8 {
     let sum: u32 = body
@@ -19,7 +17,11 @@ fn gtin_check(body: &[u8]) -> u8 {
 
 /// Zint's rows as bit vectors (hex nibbles; the width is rounded up to 4).
 fn zint_rows(args: &[String]) -> Option<Vec<Vec<bool>>> {
-    let out = Command::new(ZINT).args(args).arg("--dump").output().ok()?;
+    let out = Command::new(zint_path()?)
+        .args(args)
+        .arg("--dump")
+        .output()
+        .ok()?;
     if !out.status.success() {
         return None;
     }
@@ -287,8 +289,8 @@ fn same(a: &[Vec<bool>], b: &[Vec<bool>]) -> bool {
 
 #[test]
 fn matches_zint() {
-    if !std::path::Path::new(ZINT).exists() {
-        eprintln!("zint not installed; skipped");
+    if zint_path().is_none() {
+        eprintln!("zint not found, skipping");
         return;
     }
     let mut rng = Rng::new(0xC0_4905);

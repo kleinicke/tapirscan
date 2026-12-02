@@ -1,7 +1,7 @@
 //! Shared matrix-reader invocation. Callers own ordering, concurrency and finalization.
 use crate::formats::{
-    AZTEC, DATA_MATRIX, GS1COMPOSITE, HAN_XIN, MAXI_CODE, MICRO_PDF417, MICRO_QR_CODE, PDF417,
-    QR_CODE, RM_QR_CODE,
+    AZTEC, DATA_MATRIX, GS1_COMPOSITE, HAN_XIN, MAXI_CODE, MICRO_PDF417, MICRO_QR_CODE, PDF417,
+    QR_CODE, RMQR_CODE,
 };
 use crate::{
     Detection, aztec_detect, binarization, dm_detect, han_xin_detect, maxicode_detect, pdf417,
@@ -77,7 +77,7 @@ impl Reader {
                             MICRO_PDF417
                         }
                         != 0,
-                    composite: mask & GS1COMPOSITE != 0,
+                    composite: mask & GS1_COMPOSITE != 0,
                 };
                 return match (stacked.plain || stacked.composite, self) {
                     (false, _) => None,
@@ -85,7 +85,7 @@ impl Reader {
                     (true, _) => Some(Self::MicroPdf417(stacked)),
                 };
             }
-            Self::RmQrCode => RM_QR_CODE,
+            Self::RmQrCode => RMQR_CODE,
             Self::HanXin => HAN_XIN,
             Self::Postal(_) => {
                 let formats = mask & postal::MASK;

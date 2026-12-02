@@ -3,9 +3,10 @@
 use std::path::PathBuf;
 use std::process::Command;
 use tapirscan_write::{Format, Options, SymbolKind, encode};
+use tapirscan_write_roundtrip::zint_path;
 
 fn zint_available() -> bool {
-    Command::new("zint").arg("--version").output().is_ok()
+    zint_path().is_some()
 }
 
 /// Zint's module rows (one per stacked row) for `data`.
@@ -17,7 +18,7 @@ fn zint_rows(
 ) -> Option<Vec<Vec<bool>>> {
     let file: PathBuf = tapirscan_write_roundtrip::temp_file("pdf417");
     std::fs::write(&file, data).ok()?;
-    let out = Command::new("zint")
+    let out = Command::new(zint_path()?)
         .args(["-b", symbology, "--binary", "--dump", "-i"])
         .arg(&file)
         .args(args)

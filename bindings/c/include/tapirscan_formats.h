@@ -15,23 +15,23 @@
 #define TAPIRSCAN_FORMAT_DATA_MATRIX 1024ull /* Data Matrix. */
 #define TAPIRSCAN_FORMAT_PDF417 2048ull /* PDF417 stacked barcode. */
 #define TAPIRSCAN_FORMAT_AZTEC 4096ull /* Aztec Code, including supported Aztec Rune reads. */
-#define TAPIRSCAN_FORMAT_DATA_BAR 8192ull /* GS1 `DataBar`. */
-#define TAPIRSCAN_FORMAT_DATA_BAR_EXPANDED 16384ull /* GS1 `DataBar` Expanded. */
-#define TAPIRSCAN_FORMAT_MAXI_CODE 131072ull /* `MaxiCode`. */
+#define TAPIRSCAN_FORMAT_DATA_BAR 8192ull /* GS1 DataBar. */
+#define TAPIRSCAN_FORMAT_DATA_BAR_EXPANDED 16384ull /* GS1 DataBar Expanded. */
+#define TAPIRSCAN_FORMAT_MAXI_CODE 131072ull /* MaxiCode. */
 #define TAPIRSCAN_FORMAT_CODE32 262144ull /* Italian pharmacy code: a Code 39 symbol reported as its 9-digit number (opt-in). */
 #define TAPIRSCAN_FORMAT_PZN 524288ull /* German pharmacy number: a Code 39 symbol reported as its 8- or 7-digit number (opt-in). */
 #define TAPIRSCAN_FORMAT_MSI_PLESSEY 1048576ull /* MSI Plessey with a mod-10 check digit (opt-in). */
 #define TAPIRSCAN_FORMAT_INDUSTRIAL25 2097152ull /* Industrial 2 of 5 (Standard 2 of 5), bars-only, digits as printed (opt-in). */
 #define TAPIRSCAN_FORMAT_PHARMACODE 4194304ull /* Laetus Pharmacode (one-track), values 32 to 131069 (opt-in). */
-#define TAPIRSCAN_FORMAT_DATA_BAR_LIMITED 8388608ull /* GS1 `DataBar` Limited. */
+#define TAPIRSCAN_FORMAT_DATA_BAR_LIMITED 8388608ull /* GS1 DataBar Limited. */
 #define TAPIRSCAN_FORMAT_MICRO_QR_CODE 16777216ull /* Micro QR Code, versions M1 to M4. */
 #define TAPIRSCAN_FORMAT_CODE39EXTENDED 33554432ull /* Extended (full-ASCII) Code 39: a Code 39 symbol with shift pairs expanded (opt-in). */
 #define TAPIRSCAN_FORMAT_IATA25 67108864ull /* IATA 2 of 5, bars-only, digits as printed (opt-in). */
 #define TAPIRSCAN_FORMAT_MATRIX25 134217728ull /* Matrix 2 of 5 (Zint: Standard 2 of 5), digits as printed (opt-in). */
 #define TAPIRSCAN_FORMAT_TELEPEN 268435456ull /* Telepen ASCII and self-identifying AIM numeric/mixed modes. */
 #define TAPIRSCAN_FORMAT_TELEPEN_NUMERIC 536870912ull /* Opt-in legacy numeric interpretation of Telepen ASCII-start labels. */
-#define TAPIRSCAN_FORMAT_MICRO_PDF417 1073741824ull /* Experimental `MicroPDF417` stacked barcode (opt-in). */
-#define TAPIRSCAN_FORMAT_RM_QR_CODE 2147483648ull /* Rectangular Micro QR Code, all 32 sizes at M/H correction. */
+#define TAPIRSCAN_FORMAT_MICRO_PDF417 1073741824ull /* Experimental MicroPDF417 stacked barcode (opt-in). */
+#define TAPIRSCAN_FORMAT_RMQR_CODE 2147483648ull /* Rectangular Micro QR Code, all 32 sizes at M/H correction. */
 #define TAPIRSCAN_FORMAT_RM4SCC 4294967296ull /* Royal Mail 4-State Customer Code (RM4SCC, CBC), reported without its check character (opt-in). */
 #define TAPIRSCAN_FORMAT_KIX 8589934592ull /* Dutch KIX 4-state code of the Netherlands post, read as a postcode, house number and suffix (opt-in). */
 #define TAPIRSCAN_FORMAT_AUSTRALIA_POST 17179869184ull /* Australia Post 4-State Customer Barcode, reported as FCC, DPID and customer information (opt-in). */
@@ -43,7 +43,7 @@
 #define TAPIRSCAN_FORMAT_KOREA_POST 2199023255552ull /* Korea Post barcode, six digits and a modulo-10 check digit, reported with it (opt-in). */
 #define TAPIRSCAN_FORMAT_POSTNET 4398046511104ull /* USPS POSTNET two-state code, read as the ZIP code digits and the check digit (opt-in). */
 #define TAPIRSCAN_FORMAT_PLANET 8796093022208ull /* USPS PLANET two-state code, read as its digits and the check digit (opt-in). */
-#define TAPIRSCAN_FORMAT_GS1COMPOSITE 17592186044416ull /* GS1 Composite: a linear GS1 symbol with its CC-A, CC-B or CC-C component, read as one combined GS1 element string (opt-in). */
+#define TAPIRSCAN_FORMAT_GS1_COMPOSITE 17592186044416ull /* GS1 Composite: a linear GS1 symbol with its CC-A, CC-B or CC-C component, read as one combined GS1 element string (opt-in). */
 
 #define TAPIRSCAN_FORMATS_RETAIL 15ull /* EAN-13, UPC-A, EAN-8 and UPC-E. */
 #define TAPIRSCAN_FORMATS_COMMON_1D 127ull /* Retail formats plus Code 128, Code 39 and ITF. */

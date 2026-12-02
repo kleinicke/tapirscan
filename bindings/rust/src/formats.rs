@@ -47,12 +47,12 @@ use barcode_multiformat::binarization::Images as Thresholds;
 #[cfg(any(feature = "low", feature = "medium"))]
 use barcode_multiformat::formats::COMMON_LINEAR_MASK;
 use barcode_multiformat::formats::{
-    AZTEC, CODE39, CODE128, DATA_BAR, DATA_BAR_EXPANDED, EAN8, EAN13, GS1COMPOSITE, ITF,
+    AZTEC, CODE39, CODE128, DATA_BAR, DATA_BAR_EXPANDED, EAN8, EAN13, GS1_COMPOSITE, ITF,
     MATRIX_MASK, MAXI_CODE, MICRO_QR_CODE, QR_CODE, RETAIL_MASK, UPCA, UPCE,
 };
 #[cfg(not(feature = "low"))]
 use barcode_multiformat::formats::{
-    CODABAR, CODE93, DATA_BAR_LIMITED, DATA_MATRIX, MICRO_PDF417, RM_QR_CODE, TELEPEN,
+    CODABAR, CODE93, DATA_BAR_LIMITED, DATA_MATRIX, MICRO_PDF417, RMQR_CODE, TELEPEN,
     TELEPEN_NUMERIC,
 };
 use barcode_multiformat::linear::AddOn;
@@ -144,7 +144,7 @@ impl Scanner {
         addons: EanAddOnPolicy,
     ) -> Result<EngineScan, Error> {
         crate::matrix_frontend::with_parallel(options.parallel, || {
-            let paired = mask & GS1COMPOSITE != 0;
+            let paired = mask & GS1_COMPOSITE != 0;
             if addons == EanAddOnPolicy::Ignore && !paired {
                 return self.scan_formats_inner(image, options, mask);
             }
@@ -1847,7 +1847,7 @@ fn retry_format(format: &str) -> u64 {
     match format {
         "QRCode" => QR_CODE,
         "MicroQRCode" => MICRO_QR_CODE,
-        "RMQRCode" => RM_QR_CODE,
+        "RMQRCode" => RMQR_CODE,
         "MicroPDF417" => MICRO_PDF417,
         "DataMatrix" => DATA_MATRIX,
         "Aztec" => AZTEC,
@@ -2009,7 +2009,7 @@ fn matrix_crops(
 #[cfg(all(test, not(feature = "low")))]
 mod matrix_budget_tests {
     use super::{
-        DATA_MATRIX, MAXI_CODE, MICRO_PDF417, MICRO_QR_CODE, QR_CODE, RM_QR_CODE, matrix_retries,
+        DATA_MATRIX, MAXI_CODE, MICRO_PDF417, MICRO_QR_CODE, QR_CODE, RMQR_CODE, matrix_retries,
     };
     use barcode_multiformat::dm_detect::FAIR_CROP_MODE;
     #[test]
@@ -2045,7 +2045,7 @@ mod matrix_budget_tests {
         for (format, mask) in [
             ("MicroQRCode", MICRO_QR_CODE),
             ("MicroPDF417", MICRO_PDF417),
-            ("RMQRCode", RM_QR_CODE),
+            ("RMQRCode", RMQR_CODE),
         ] {
             let mut scan = pending(format);
             assert_eq!(

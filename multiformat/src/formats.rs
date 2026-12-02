@@ -60,7 +60,7 @@ pub const TELEPEN_NUMERIC: u64 = 536_870_912;
 /// Experimental `MicroPDF417` stacked barcode (opt-in).
 pub const MICRO_PDF417: u64 = 1_073_741_824;
 /// Rectangular Micro QR Code, all 32 sizes at M/H correction.
-pub const RM_QR_CODE: u64 = 2_147_483_648;
+pub const RMQR_CODE: u64 = 2_147_483_648;
 /// Royal Mail 4-State Customer Code (RM4SCC, CBC), reported without its check character (opt-in).
 pub const RM4SCC: u64 = 4_294_967_296;
 /// Dutch KIX 4-state code of the Netherlands post, read as a postcode, house number and suffix (opt-in).
@@ -84,7 +84,7 @@ pub const POSTNET: u64 = 4_398_046_511_104;
 /// USPS PLANET two-state code, read as its digits and the check digit (opt-in).
 pub const PLANET: u64 = 8_796_093_022_208;
 /// GS1 Composite: a linear GS1 symbol with its CC-A, CC-B or CC-C component, read as one combined GS1 element string (opt-in).
-pub const GS1COMPOSITE: u64 = 17_592_186_044_416;
+pub const GS1_COMPOSITE: u64 = 17_592_186_044_416;
 
 /// EAN-13, UPC-A, EAN-8 and UPC-E.
 pub const RETAIL_MASK: u64 = 15;

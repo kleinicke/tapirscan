@@ -3,7 +3,7 @@
 
 use std::process::Command;
 use tapirscan_write::{Format, Options, SymbolKind, encode};
-use tapirscan_write_roundtrip::{DIGITS, Rng, read};
+use tapirscan_write_roundtrip::{DIGITS, Rng, read, zint_path};
 
 const MODULES: [f32; 4] = [2.0, 1.5, 3.0, 2.5];
 
@@ -251,7 +251,7 @@ fn telepen() {
 
 /// Zint's module row for `args`, or `None` when Zint is not installed.
 fn zint(args: &[&str]) -> Option<Vec<bool>> {
-    let out = Command::new("/opt/homebrew/bin/zint")
+    let out = Command::new(zint_path()?)
         .args(["--notext", "--noquietzones", "--dump"])
         .args(args)
         .output()

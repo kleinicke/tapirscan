@@ -35,7 +35,7 @@ enum class Format : std::uint64_t {
     Telepen = TAPIRSCAN_FORMAT_TELEPEN,
     TelepenNumeric = TAPIRSCAN_FORMAT_TELEPEN_NUMERIC,
     MicroPdf417 = TAPIRSCAN_FORMAT_MICRO_PDF417,
-    RmQrCode = TAPIRSCAN_FORMAT_RM_QR_CODE,
+    RmQrCode = TAPIRSCAN_FORMAT_RMQR_CODE,
     Rm4scc = TAPIRSCAN_FORMAT_RM4SCC,
     Kix = TAPIRSCAN_FORMAT_KIX,
     AustraliaPost = TAPIRSCAN_FORMAT_AUSTRALIA_POST,
@@ -47,6 +47,6 @@ enum class Format : std::uint64_t {
     KoreaPost = TAPIRSCAN_FORMAT_KOREA_POST,
     Postnet = TAPIRSCAN_FORMAT_POSTNET,
     Planet = TAPIRSCAN_FORMAT_PLANET,
-    Gs1Composite = TAPIRSCAN_FORMAT_GS1COMPOSITE,
+    Gs1Composite = TAPIRSCAN_FORMAT_GS1_COMPOSITE,
 };
 }  // namespace tapirscan

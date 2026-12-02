@@ -1,5 +1,5 @@
 use tapirscan_write::{Error, Format, Options, StructuredAppend, encode};
-use tapirscan_write_roundtrip::{DIGITS, Rng, read};
+use tapirscan_write_roundtrip::{DIGITS, Rng, read, zint_path};
 
 const UPPER: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 const LOWER: &[u8] = b"abcdefghijklmnopqrstuvwxyz";
@@ -196,7 +196,7 @@ fn option_errors() {
 /// Rows of Zint's `--dump` (33 rows of 30 modules in 4 hex bytes), or `None`
 /// when Zint is not installed.
 fn zint_dump(args: &[&str], data: &str) -> Option<Vec<Vec<bool>>> {
-    let out = std::process::Command::new("zint")
+    let out = std::process::Command::new(zint_path()?)
         .args(["-b", "MAXICODE", "--dump", "-d", data])
         .args(args)
         .output()

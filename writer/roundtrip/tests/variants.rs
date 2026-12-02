@@ -3,15 +3,14 @@
 
 use std::process::Command;
 use tapirscan_write::{Format, Linear, Options, Symbol, SymbolKind, Variant, encode};
-use tapirscan_write_roundtrip::{DIGITS, Rng, read};
+use tapirscan_write_roundtrip::{DIGITS, Rng, read, zint_path};
 
-const ZINT: &str = "/opt/homebrew/bin/zint";
 const UPPER: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 const ALNUM: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 const HIBC: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-. $/+%";
 
 fn have_zint() -> bool {
-    let ok = std::path::Path::new(ZINT).exists();
+    let ok = zint_path().is_some();
     if !ok {
         eprintln!("zint not found, skipping");
     }
@@ -20,7 +19,7 @@ fn have_zint() -> bool {
 
 /// Rows of `zint --dump`, trailing light modules removed.
 fn zint(args: &[&str], data: &str) -> Vec<Vec<bool>> {
-    let out = Command::new(ZINT)
+    let out = Command::new(zint_path().expect("zint"))
         .args(["--notext", "--noquietzones", "--dump"])
         .args(args)
         .args(["-d", data])

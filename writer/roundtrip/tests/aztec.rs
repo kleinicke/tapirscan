@@ -1,6 +1,6 @@
 use std::process::Command;
 use tapirscan_write::{Format, Options, StructuredAppend, SymbolKind, Variant, encode};
-use tapirscan_write_roundtrip::{DIGITS, Rng, read};
+use tapirscan_write_roundtrip::{DIGITS, Rng, read, zint_path};
 
 const UPPER: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ ";
 const LOWER: &[u8] = b"abcdefghijklmnopqrstuvwxyz ";
@@ -323,7 +323,7 @@ fn runes() {
 // ---- Zint cross-check ----
 
 fn zint(args: &[&str], data: &str) -> Option<Vec<String>> {
-    let out = Command::new("/opt/homebrew/bin/zint")
+    let out = Command::new(zint_path()?)
         .args(["--dump", "-d", data])
         .args(args)
         .output()

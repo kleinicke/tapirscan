@@ -16,7 +16,7 @@
 
 use barcode_multiformat::composite::{combine, linear_element_string};
 use barcode_multiformat::formats::{
-    CODE128, DATA_BAR, DATA_BAR_EXPANDED, DATA_BAR_LIMITED, EAN8, EAN13, GS1COMPOSITE, UPCA, UPCE,
+    CODE128, DATA_BAR, DATA_BAR_EXPANDED, DATA_BAR_LIMITED, EAN8, EAN13, GS1_COMPOSITE, UPCA, UPCE,
 };
 use barcode_multiformat::numeric::{f64_f32, f64_usize, usize_f64};
 use scanner_types::Format;
@@ -35,10 +35,10 @@ pub(super) const LINEAR: u64 =
 
 /// The mask to scan for the selection `mask`: a composite needs its linear part.
 pub(super) const fn scan_mask(mask: u64) -> u64 {
-    if mask & GS1COMPOSITE == 0 {
+    if mask & GS1_COMPOSITE == 0 {
         mask
     } else {
-        (mask | LINEAR) & !GS1COMPOSITE
+        (mask | LINEAR) & !GS1_COMPOSITE
     }
 }
 
@@ -688,7 +688,7 @@ fn linear_text(barcode: &Barcode) -> Option<String> {
 /// the reads of the selection `mask`. Unpaired components become undecoded
 /// regions when `include_regions` asks for them.
 pub(super) fn pair(scan: &mut EngineScan, mask: u64, include_regions: bool) {
-    if mask & GS1COMPOSITE == 0 {
+    if mask & GS1_COMPOSITE == 0 {
         return;
     }
     let barcodes = std::mem::take(&mut scan.barcodes);
@@ -832,7 +832,7 @@ mod tests {
             read(Format::Ean13, "3312345678903", EAN),
             read(Format::Gs1Composite, "10ABC", CC),
         ]);
-        pair(&mut result, GS1COMPOSITE, false);
+        pair(&mut result, GS1_COMPOSITE, false);
         assert_eq!(result.barcodes.len(), 1);
         let joined = &result.barcodes[0];
         assert_eq!(joined.format, Format::Gs1Composite);
@@ -855,7 +855,7 @@ mod tests {
             read(Format::Gs1Composite, "21X", far),
             read(Format::QrCode, "x", far),
         ]);
-        pair(&mut result, GS1COMPOSITE | Format::QrCode as u64, true);
+        pair(&mut result, GS1_COMPOSITE | Format::QrCode as u64, true);
         let texts: Vec<_> = result.barcodes.iter().map(|b| b.text.as_str()).collect();
         assert_eq!(texts, ["010331234567890310ABC", "x"]);
         assert_eq!(result.undecoded.len(), 1);
@@ -872,7 +872,7 @@ mod tests {
                 [[0., 0.], [60., 0.], [60., 40.], [0., 40.]],
             ),
         ]);
-        pair(&mut result, GS1COMPOSITE | Format::Code128 as u64, false);
+        pair(&mut result, GS1_COMPOSITE | Format::Code128 as u64, false);
         let formats: Vec<_> = result.barcodes.iter().map(|b| b.format).collect();
         assert_eq!(formats, [Format::Code128]);
     }

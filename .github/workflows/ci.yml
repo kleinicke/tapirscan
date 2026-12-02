@@ -118,6 +118,7 @@ jobs:
           export PATH="$PWD/build/zint-encoder/frontend:$PATH"
           cargo test --locked --features augment --manifest-path writer/Cargo.toml
           cargo clippy --locked --all-targets --features augment --manifest-path writer/Cargo.toml -- -D warnings -W clippy::pedantic
+          cargo test --locked --manifest-path writer/abi/Cargo.toml
           cargo clippy --locked --all-targets --manifest-path writer/abi/Cargo.toml -- -D warnings -W clippy::pedantic
           cargo test --locked --release --manifest-path writer/roundtrip/Cargo.toml
           cargo clippy --locked --release --all-targets --manifest-path writer/roundtrip/Cargo.toml -- -D warnings -W clippy::pedantic

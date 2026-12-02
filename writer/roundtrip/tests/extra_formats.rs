@@ -4,13 +4,11 @@
 use std::fmt::Write as _;
 use std::process::Command;
 use tapirscan_write::{Format, Options, SymbolKind, encode};
-use tapirscan_write_roundtrip::{DIGITS, Rng};
-
-const ZINT: &str = "/opt/homebrew/bin/zint";
+use tapirscan_write_roundtrip::{DIGITS, Rng, zint_path};
 
 /// Rows of `zint --dump`.
 fn zint(args: &[&str]) -> Vec<Vec<bool>> {
-    let out = Command::new(ZINT)
+    let out = Command::new(zint_path().expect("zint"))
         .args(["--notext", "--noquietzones", "--dump"])
         .args(args)
         .output()
@@ -36,7 +34,7 @@ fn trim(mut row: Vec<bool>) -> Vec<bool> {
 }
 
 fn have_zint() -> bool {
-    let ok = std::path::Path::new(ZINT).exists();
+    let ok = zint_path().is_some();
     if !ok {
         eprintln!("zint not found, skipping");
     }

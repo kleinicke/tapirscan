@@ -5,25 +5,25 @@
 typedef enum tapirscan_content_kind {
     /* GS1 element string or GS1 Digital Link URI; fields are named by application identifier. */
     TAPIRSCAN_CONTENT_GS1 = 1,
-    /* Web address (`http:`, `https:`, `www.`) or bookmark (`URLTO:`, `MEBKM:`). */
+    /* Web address (http:, https:, www.) or bookmark (URLTO:, MEBKM:). */
     TAPIRSCAN_CONTENT_URL = 2,
-    /* E-mail (`mailto:`, `MATMSG:`, `SMTP:` or a bare address). */
+    /* E-mail (mailto:, MATMSG:, SMTP: or a bare address). */
     TAPIRSCAN_CONTENT_EMAIL = 3,
-    /* Telephone number (`tel:`). */
+    /* Telephone number (tel:). */
     TAPIRSCAN_CONTENT_PHONE = 4,
-    /* Text message (`SMSTO:`, `sms:`, `MMSTO:`, `mms:`). */
+    /* Text message (SMSTO:, sms:, MMSTO:, mms:). */
     TAPIRSCAN_CONTENT_SMS = 5,
-    /* Geographic location (`geo:`). */
+    /* Geographic location (geo:). */
     TAPIRSCAN_CONTENT_GEO = 6,
-    /* Wi-Fi network configuration (`WIFI:`). */
+    /* Wi-Fi network configuration (WIFI:). */
     TAPIRSCAN_CONTENT_WIFI = 7,
-    /* Contact card (vCard, `MECARD:` or `BIZCARD:`). */
+    /* Contact card (vCard, MECARD: or BIZCARD:). */
     TAPIRSCAN_CONTENT_CONTACT = 8,
-    /* Calendar event (iCalendar `VEVENT`). */
+    /* Calendar event (iCalendar VEVENT). */
     TAPIRSCAN_CONTENT_CALENDAR = 9,
-    /* Swiss QR-bill payment part (`SPC`). Experimental: may change in minor releases. */
+    /* Swiss QR-bill payment part (SPC). Experimental: may change in minor releases. */
     TAPIRSCAN_CONTENT_SWISS_QR_BILL = 10,
-    /* EPC/SEPA credit transfer (`BCD`), the European payment QR code. Experimental: may change in minor releases. */
+    /* EPC/SEPA credit transfer (BCD), the European payment QR code. Experimental: may change in minor releases. */
     TAPIRSCAN_CONTENT_EPC_PAYMENT = 11,
     /* Health Industry Bar Code primary and/or secondary data. Experimental: may change in minor releases. */
     TAPIRSCAN_CONTENT_HIBC = 12,
@@ -44,6 +44,6 @@ typedef enum tapirscan_content_kind {
     /* Slovenian UPN QR payment order with a valid recipient IBAN. Experimental: may change in minor releases. */
     TAPIRSCAN_CONTENT_UPN_QR = 20,
     /* Royal Mail Mailmark 2D (Data Matrix) item data. Experimental: may change in minor releases. */
-    TAPIRSCAN_CONTENT_MAILMARK2D = 21
+    TAPIRSCAN_CONTENT_MAILMARK_2D = 21
 } tapirscan_content_kind;
 #endif

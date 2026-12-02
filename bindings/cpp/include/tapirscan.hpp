@@ -17,8 +17,6 @@
 #include <vector>
 
 namespace tapirscan {
-static_assert(sizeof(void*) == 8, "Native ABI 8 requires a 64-bit target");
-
 /// A native failure. `code` is the C status.
 class Error : public std::runtime_error {
 public:

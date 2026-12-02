@@ -47,6 +47,6 @@ enum class ContentKind : std::uint32_t {
     /// Slovenian UPN QR payment order with a valid recipient IBAN. Experimental: may change in minor releases.
     UpnQr = TAPIRSCAN_CONTENT_UPN_QR,
     /// Royal Mail Mailmark 2D (Data Matrix) item data. Experimental: may change in minor releases.
-    Mailmark2D = TAPIRSCAN_CONTENT_MAILMARK2D,
+    Mailmark2D = TAPIRSCAN_CONTENT_MAILMARK_2D,
 };
 }  // namespace tapirscan

@@ -2,9 +2,7 @@
 //! Zint's modules.
 use std::process::Command;
 use tapirscan_write::{Format, Options, SymbolKind, Variant, encode};
-use tapirscan_write_roundtrip::{DIGITS, Rng, read};
-
-const ZINT: &str = "/opt/homebrew/bin/zint";
+use tapirscan_write_roundtrip::{DIGITS, Rng, read, zint_path};
 
 fn gtin_check(body: &[u8]) -> u8 {
     let sum: u32 = body
@@ -18,10 +16,7 @@ fn gtin_check(body: &[u8]) -> u8 {
 
 /// Rows of `0`/`1` characters from `zint --dump`, or `None` without zint.
 fn zint_rows(barcode: u32, data: &str, extra: &[String]) -> Option<Vec<String>> {
-    if !std::path::Path::new(ZINT).exists() {
-        return None;
-    }
-    let out = Command::new(ZINT)
+    let out = Command::new(zint_path()?)
         .args(["-b", &barcode.to_string(), "-d", data, "--dump"])
         .args(extra)
         .output()

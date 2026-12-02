@@ -308,14 +308,29 @@ matrix_formats: tuple[Format, ...] = {preset("2D")}
 '''
 
 
+# Constant names which the word boundaries of the variant would spell badly.
+CONSTANTS = {
+    "RmQrCode": "RMQR_CODE",
+    "Gs1Composite": "GS1_COMPOSITE",
+    "Mailmark2D": "MAILMARK_2D",
+}
+
+
 def constant(variant: str) -> str:
     """Convert a Rust variant such as `QrCode` to `QR_CODE`."""
+    if variant in CONSTANTS:
+        return CONSTANTS[variant]
     return "".join(
         f"_{char}"
         if char.isupper() and index and variant[index - 1].islower()
         else char
         for index, char in enumerate(variant)
     ).upper()
+
+
+def plain(text: str) -> str:
+    """Drop Markdown code spans, for comments which are read as plain text."""
+    return re.sub(r"`([^`]+)`", r"\1", text)
 
 
 def preset_masks(registry: dict[str, Any]) -> list[tuple[str, int, str]]:
@@ -329,7 +344,7 @@ def preset_masks(registry: dict[str, Any]) -> list[tuple[str, int, str]]:
 def c_source(registry: dict[str, Any]) -> str:
     """Render C format bits and preset masks."""
     formats = "\n".join(
-        f"#define TAPIRSCAN_FORMAT_{constant(variant)} {bit}ull /* {text} */"
+        f"#define TAPIRSCAN_FORMAT_{constant(variant)} {bit}ull /* {plain(text)} */"
         for _, variant, bit, text in registry["formats"]
     )
     presets = "\n".join(
@@ -373,7 +388,7 @@ enum class Format : std::uint64_t {{
 def java_source(registry: dict[str, Any], package: str = "org.tapirscan") -> str:
     """Render the Java format enum and preset sets for a package."""
     constants = ",\n".join(
-        f'    /** {text} */\n    {constant(variant)}({bit}L, "{name}")'
+        f'    /** {javadoc(text)} */\n    {constant(variant)}({bit}L, "{name}")'
         for name, variant, bit, text in registry["formats"]
     )
     by_name = {
@@ -687,7 +702,7 @@ CONTENT_KINDS: dict[int, ContentKind] = {{
 def c_content_source(kinds: list[dict[str, Any]]) -> str:
     """Render the C `tapirscan_content_kind` enum."""
     values = "\n".join(
-        f"    /* {kind_doc(kind)} */\n"
+        f"    /* {plain(kind_doc(kind))} */\n"
         f"    TAPIRSCAN_CONTENT_{constant(kind['rust'])} = {kind['code']}"
         + ("," if kind is not kinds[-1] else "")
         for kind in kinds
