@@ -32,7 +32,7 @@ fn run_reader(
         image,
         [width, height],
         effort,
-        crate::MODE_ID as usize,
+        crate::formats::COMPILED_MODE,
         regions,
         binary_images,
     )

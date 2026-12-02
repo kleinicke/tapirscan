@@ -466,6 +466,37 @@ fn direction_agrees(image: &[u8], width: usize, height: usize, group: &Group) ->
         / anisotropy;
     agreement >= 0.55
 }
+/// Whose retry limits the detectors of a scan take.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DetectorMode {
+    /// A scanner mode: 0 Low, 1 Medium, 2 High, 3 and above Very High.
+    Scanner(usize),
+    /// The facade's crops of fair-border Data Matrix regions, in every scanner mode.
+    /// A fair region comes from the dark-on-light thresholds (light-on-dark candidates
+    /// record clean borders only), so its crop searches those with Medium's limits:
+    /// High's 64 unranked candidates go to the crop's texture before the symbol's,
+    /// Medium's four ranked ones reach it. For a Data Matrix-only mask.
+    FairDataMatrixCrop,
+    /// Medium's area-averaged copy of a frame without a read. The copy is small and
+    /// mostly texture: it searches the dark-on-light thresholds, retries its eight
+    /// best-ranked candidates with High's grayscale attempts and reads no crops of its
+    /// own, which cost as much as the rest of the copy and read little. For a Data
+    /// Matrix-only mask.
+    AveragedDataMatrixCopy,
+}
+
+impl DetectorMode {
+    /// The scanner mode whose limits the readers other than Data Matrix take; both Data
+    /// Matrix retries belong to Medium's.
+    #[must_use]
+    pub const fn scanner(self) -> usize {
+        match self {
+            Self::Scanner(mode) => mode,
+            Self::FairDataMatrixCrop | Self::AveragedDataMatrixCopy => 1,
+        }
+    }
+}
+
 /// Scan a row-major grayscale image for the formats selected by `mask`.
 ///
 /// Effort 0 uses axial scanlines; 1 adds diagonal and adaptive-threshold retries,
@@ -477,10 +508,8 @@ pub fn scan(image: &[u8], width: usize, height: usize, mask: u64, effort: usize)
     scan_observed(image, width, height, mask, effort, |_, _| {})
 }
 
-/// [`scan`] for a scanner `mode` (0 Low, 1 Medium, 2 High, 3 and above Very High) whose QR
-/// policy and retry limits for Data Matrix differ although its `effort` does not. With a
-/// Data Matrix-only mask, `mode` may also be [`dm_detect::FAIR_CROP_MODE`] or
-/// [`dm_detect::AVERAGED_COPY_MODE`].
+/// [`scan`] for a [`DetectorMode`], whose QR policy and retry limits for Data Matrix
+/// differ although its `effort` does not.
 #[must_use]
 pub fn scan_for_mode(
     image: &[u8],
@@ -488,7 +517,7 @@ pub fn scan_for_mode(
     height: usize,
     mask: u64,
     effort: usize,
-    mode: usize,
+    mode: DetectorMode,
 ) -> Scan {
     scan_observed_for_mode(image, width, height, mask, effort, mode, |_, _| {})
 }
@@ -504,7 +533,8 @@ pub fn scan_observed(
     effort: usize,
     observe: impl FnMut(&'static str, bool),
 ) -> Scan {
-    scan_observed_for_mode(image, width, height, mask, effort, effort, observe)
+    let mode = DetectorMode::Scanner(effort);
+    scan_observed_for_mode(image, width, height, mask, effort, mode, observe)
 }
 
 /// [`scan_observed`] for a scanner `mode`.
@@ -514,7 +544,7 @@ pub fn scan_observed_for_mode(
     height: usize,
     mask: u64,
     effort: usize,
-    mode: usize,
+    mode: DetectorMode,
     observe: impl FnMut(&'static str, bool),
 ) -> Scan {
     let mut binary_images = binarization::Images::new(image, width, height);
@@ -549,7 +579,7 @@ pub fn scan_with_images(
     mask: u64,
     add_on: linear::AddOn,
     effort: usize,
-    mode: usize,
+    mode: DetectorMode,
     binary_images: &mut binarization::Images<'_>,
     mut observe: impl FnMut(&'static str, bool),
 ) -> Scan {

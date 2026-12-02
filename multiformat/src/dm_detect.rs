@@ -1,4 +1,5 @@
 //! Component hull proposals with ECC200 border scoring and projective sampling.
+use crate::DetectorMode;
 use crate::{Detection, datamatrix, qr_detect::map};
 type Point = [f32; 2];
 fn cross(a: Point, b: Point, c: Point) -> f32 {
@@ -1699,8 +1700,7 @@ fn near_result(results: &[Detection], quad: &[Point; 4]) -> bool {
         (c[0] - d[0]).hypot(c[1] - d[1]) < 8.
     })
 }
-/// Detect with the retry limits of a scanner `mode` (0 Low, 1 Medium, 2 High, 3 and
-/// above Very High), of [`FAIR_CROP_MODE`] or of [`AVERAGED_COPY_MODE`]; `refine` also refines the corners of every
+/// Detect with the retry limits of `mode`; `refine` also refines the corners of every
 /// fair hypothesis.
 pub fn detect(
     w: usize,
@@ -1708,7 +1708,7 @@ pub fn detect(
     regions: &mut crate::regions::Regions,
     binary_images: &mut crate::binarization::Images<'_>,
     refine: bool,
-    mode: usize,
+    mode: DetectorMode,
 ) -> (Vec<Detection>, bool) {
     detect_with_retries(w, h, regions, binary_images, refine, mode_retries(mode))
 }
@@ -1799,39 +1799,22 @@ const FAIR_BORDER: f32 = 0.125;
 /// Lowest localization score of a Data Matrix region with a clean border; regions below
 /// it have a fair border only.
 pub const CLEAN_REGION_SCORE: f32 = 1. - CLEAN_BORDER;
-/// Detector mode of the facade's crops of fair-border Data Matrix regions, in every
-/// scanner mode: a value the facade's scanner modes never take, which only the Data
-/// Matrix detector knows, so pass it with a Data Matrix-only mask. A fair region comes
-/// from the dark-on-light thresholds (light-on-dark candidates record clean borders
-/// only), so its crop searches those with Medium's limits: High's 64 unranked
-/// candidates go to the crop's texture before the symbol's, Medium's four ranked ones
-/// reach it.
-pub const FAIR_CROP_MODE: usize = usize::MAX;
-/// Detector mode of Medium's area-averaged copy of an unread frame, a value the facade's
-/// scanner modes never take. The copy is small and mostly texture: it searches the
-/// dark-on-light thresholds, retries its eight best-ranked candidates with High's
-/// grayscale attempts and reads no crops of its own, which cost as much as the rest of
-/// the copy and read little.
-pub const AVERAGED_COPY_MODE: usize = usize::MAX - 1;
-/// The retry limits of a scanner `mode` (3 and above Very High), of [`FAIR_CROP_MODE`]
-/// or of [`AVERAGED_COPY_MODE`].
-fn mode_retries(mode: usize) -> Retries {
-    if mode == AVERAGED_COPY_MODE {
-        return Retries {
+/// The retry limits of `mode`.
+fn mode_retries(mode: DetectorMode) -> Retries {
+    match mode {
+        DetectorMode::Scanner(mode) => MODE_RETRIES[mode.min(MODE_RETRIES.len() - 1)],
+        DetectorMode::FairDataMatrixCrop => Retries {
+            thresholds: 2,
+            ..MODE_RETRIES[1]
+        },
+        DetectorMode::AveragedDataMatrixCopy => Retries {
             gray: MODE_RETRIES[2].gray,
             crops: 0,
             candidates: 8,
             thresholds: 2,
             ..MODE_RETRIES[1]
-        };
+        },
     }
-    if mode == FAIR_CROP_MODE {
-        return Retries {
-            thresholds: 2,
-            ..MODE_RETRIES[1]
-        };
-    }
-    MODE_RETRIES[mode.min(MODE_RETRIES.len() - 1)]
 }
 /// Sizes per candidate that the grayscale refinement tries.
 const GRAY_SIZES_PER_CANDIDATE: usize = 2;
@@ -2783,16 +2766,16 @@ mod region_error_tests {
     fn a_fair_border_records_a_region_from_medium() {
         // Low keeps clean borders only; Medium and up record the fair one, so the facade
         // retries it on a crop.
-        assert_eq!(recorded(mode_retries(0), false), 0);
-        assert_eq!(recorded(mode_retries(1), false), 1);
-        assert_eq!(recorded(mode_retries(2), false), 1);
-        assert_eq!(recorded(mode_retries(3), false), 1);
+        assert_eq!(recorded(mode_retries(DetectorMode::Scanner(0)), false), 0);
+        assert_eq!(recorded(mode_retries(DetectorMode::Scanner(1)), false), 1);
+        assert_eq!(recorded(mode_retries(DetectorMode::Scanner(2)), false), 1);
+        assert_eq!(recorded(mode_retries(DetectorMode::Scanner(3)), false), 1);
         assert_eq!(recorded(CROP_PASS, false), 0);
     }
 
     #[test]
     fn a_fair_light_on_dark_border_records_no_region() {
-        assert_eq!(recorded(mode_retries(2), true), 0);
+        assert_eq!(recorded(mode_retries(DetectorMode::Scanner(2)), true), 0);
     }
 
     /// Texts read from "TAPIRSCAN-DM-42" (16 x 16, 4 pixels per module), light on dark
@@ -2820,18 +2803,27 @@ mod region_error_tests {
     #[test]
     fn a_fair_crop_searches_the_dark_on_light_thresholds_only() {
         let text = vec!["TAPIRSCAN-DM-42".to_string()];
-        assert_eq!(symbol_reads(mode_retries(1), false), text);
-        assert_eq!(symbol_reads(mode_retries(1), true), text);
-        assert_eq!(symbol_reads(mode_retries(FAIR_CROP_MODE), false), text);
         assert_eq!(
-            symbol_reads(mode_retries(FAIR_CROP_MODE), true),
+            symbol_reads(mode_retries(DetectorMode::Scanner(1)), false),
+            text
+        );
+        assert_eq!(
+            symbol_reads(mode_retries(DetectorMode::Scanner(1)), true),
+            text
+        );
+        assert_eq!(
+            symbol_reads(mode_retries(DetectorMode::FairDataMatrixCrop), false),
+            text
+        );
+        assert_eq!(
+            symbol_reads(mode_retries(DetectorMode::FairDataMatrixCrop), true),
             Vec::<String>::new()
         );
     }
 
     #[test]
     fn an_averaged_copy_reads_no_crops_and_no_light_on_dark_symbols() {
-        let copy = mode_retries(AVERAGED_COPY_MODE);
+        let copy = mode_retries(DetectorMode::AveragedDataMatrixCopy);
         assert_eq!((copy.crops, copy.thresholds), (0, 2));
         assert_eq!((copy.gray, copy.candidates), (MODE_RETRIES[2].gray, 8));
         assert!(copy.ranked);
@@ -2841,15 +2833,17 @@ mod region_error_tests {
 
     #[test]
     fn efforts_above_very_high_keep_its_limits() {
-        // `scan` passes its effort as the mode; the fair crop's is a value the facade's
-        // scanner modes never take.
+        // `scan` passes its effort as the scanner mode.
         let last = MODE_RETRIES[MODE_RETRIES.len() - 1];
         let limits = |r: Retries| (r.gray, r.region_grids, r.crops, r.candidates, r.ranked);
         for mode in [3, 4, 10] {
-            let retries = mode_retries(mode);
+            let retries = mode_retries(DetectorMode::Scanner(mode));
             assert_eq!(retries.thresholds, 4);
             assert_eq!(limits(retries), limits(last));
         }
-        assert_eq!(symbol_reads(mode_retries(4), true), ["TAPIRSCAN-DM-42"]);
+        assert_eq!(
+            symbol_reads(mode_retries(DetectorMode::Scanner(4)), true),
+            ["TAPIRSCAN-DM-42"]
+        );
     }
 }

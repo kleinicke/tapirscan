@@ -56,7 +56,7 @@ use barcode_multiformat::formats::{
     TELEPEN_NUMERIC,
 };
 use barcode_multiformat::linear::AddOn;
-use barcode_multiformat::{MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE};
+use barcode_multiformat::{DetectorMode, MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE};
 use scanner_types::EngineScan;
 use serde_json::{Value, json};
 
@@ -80,6 +80,9 @@ pub(crate) use policy::CropCopy;
 mod composite;
 mod supplements;
 use policy::POLICY;
+
+/// The detector limits of the compiled mode.
+pub(crate) const COMPILED_MODE: DetectorMode = DetectorMode::Scanner(crate::MODE_ID as usize);
 
 /// Frames whose long side exceeds twice the 768-pixel localization raster count
 /// as large: small symbols there fall below the localizer's minimum group size.
@@ -825,7 +828,7 @@ fn has_format_read(scan: &barcode_multiformat::Scan, format: &str) -> bool {
 #[cfg(not(feature = "low"))]
 const MEDIUM_SWEEP_EFFORT: usize = 0;
 #[cfg(not(feature = "low"))]
-const MEDIUM_MODE: usize = 1;
+const MEDIUM_MODE: DetectorMode = DetectorMode::Scanner(1);
 
 #[cfg(not(feature = "low"))]
 fn averaged_pixels(
@@ -894,7 +897,7 @@ fn averaged_matrix_retry(
     height: usize,
     target_long: usize,
     mask: u64,
-    mode: usize,
+    mode: DetectorMode,
 ) -> barcode_multiformat::Scan {
     let (out_width, out_height, smaller) = averaged_pixels(pixels, width, height, target_long);
     let mut scan = scan_reader_with_mode(&smaller, out_width, out_height, mask, 2, mode);
@@ -1154,7 +1157,7 @@ fn scan_additional(
             selected,
             AddOn::Ignore,
             level,
-            crate::MODE_ID as usize,
+            COMPILED_MODE,
             &mut binary_images,
         );
         if let Ok(mut shared) = thresholds.lock() {
@@ -1471,7 +1474,7 @@ fn unread_frame_copies(
             image.height,
             MICRO_QR_CODE,
             POLICY.micro_qr_unread_effort,
-            crate::MODE_ID as usize,
+            COMPILED_MODE,
         ));
     }
     if data_matrix {
@@ -1491,7 +1494,7 @@ fn unread_frame_copies(
 /// High tries the two cheap scales, the finer one on mixed selections' large frames
 /// below `CLOSE_UP_PIXELS` only after the coarse copy left a candidate with a clean
 /// border (fair ones, often texture, do not count). Medium reads its copies with the
-/// lean limits of `AVERAGED_COPY_MODE`, only on frames where the readers above read
+/// lean limits of `DetectorMode::AveragedDataMatrixCopy`, only on frames where the readers above read
 /// nothing, after the retail scan where that runs and only when it read nothing
 /// either, and the finer ones only on full-sensor photos; High and Very High read
 /// those after their own, whatever the candidate test said.
@@ -1525,9 +1528,9 @@ fn data_matrix_averaged_copies(
                 continue;
             }
             let mode = if copy.lean {
-                barcode_multiformat::dm_detect::AVERAGED_COPY_MODE
+                DetectorMode::AveragedDataMatrixCopy
             } else {
-                crate::MODE_ID as usize
+                COMPILED_MODE
             };
             let retry = averaged_matrix_retry(
                 pixels,
@@ -1960,9 +1963,9 @@ fn matrix_crops(
             mask: hinted,
             effort: POLICY.matrix_crop_effort,
             mode: if is_fair {
-                barcode_multiformat::dm_detect::FAIR_CROP_MODE
+                DetectorMode::FairDataMatrixCrop
             } else {
-                crate::MODE_ID as usize
+                COMPILED_MODE
             },
             copies: if is_fair {
                 POLICY.fair_data_matrix_copies
@@ -2014,9 +2017,9 @@ fn matrix_crops(
 #[cfg(all(test, not(feature = "low")))]
 mod matrix_budget_tests {
     use super::{
-        DATA_MATRIX, MAXI_CODE, MICRO_PDF417, MICRO_QR_CODE, QR_CODE, RMQR_CODE, matrix_retries,
+        COMPILED_MODE, DATA_MATRIX, DetectorMode, MAXI_CODE, MICRO_PDF417, MICRO_QR_CODE, QR_CODE,
+        RMQR_CODE, matrix_retries,
     };
-    use barcode_multiformat::dm_detect::FAIR_CROP_MODE;
     #[test]
     fn no_pending_candidates_do_not_invent_work() {
         let mut scan = barcode_multiformat::Scan {
@@ -2177,7 +2180,7 @@ mod matrix_budget_tests {
         regions: Vec<barcode_multiformat::regions::Region>,
         covering: Option<[[f32; 2]; 4]>,
         width: usize,
-    ) -> Vec<([f32; 2], &'static [crate::formats::CropCopy], usize)> {
+    ) -> Vec<([f32; 2], &'static [crate::formats::CropCopy], DetectorMode)> {
         let mut scan = barcode_multiformat::Scan {
             barcodes: covering
                 .map(|polygon| barcode_multiformat::Detection {
@@ -2244,12 +2247,12 @@ mod matrix_budget_tests {
         ];
         let covering = [[55., 5.], [85., 5.], [85., 35.], [55., 35.]];
         let crops = planned(regions, Some(covering), 160);
-        let compiled = crate::MODE_ID as usize;
+        let compiled = COMPILED_MODE;
         assert_eq!(
             crops,
             [
                 ([10., 10.], CropCopy::ALL, compiled),
-                ([110., 10.], fair_copies(), FAIR_CROP_MODE)
+                ([110., 10.], fair_copies(), DetectorMode::FairDataMatrixCrop)
             ]
         );
         if cfg!(feature = "medium") {
@@ -2300,9 +2303,12 @@ mod matrix_budget_tests {
         let fits = crate::signal_recovery::crop_window(&large, [400, 300], budget).is_some();
         assert_eq!(fits, !cfg!(feature = "medium"));
         let crops = planned(vec![large, square(300., 20., 0.9)], None, 400);
-        let mut expected = vec![([300., 10.], fair_copies(), FAIR_CROP_MODE)];
+        let mut expected = vec![([300., 10.], fair_copies(), DetectorMode::FairDataMatrixCrop)];
         if fits {
-            expected.insert(0, ([10., 10.], fair_copies(), FAIR_CROP_MODE));
+            expected.insert(
+                0,
+                ([10., 10.], fair_copies(), DetectorMode::FairDataMatrixCrop),
+            );
         }
         assert_eq!(crops, expected);
     }
@@ -2314,11 +2320,17 @@ mod matrix_budget_tests {
             None,
             160,
         );
-        let first = ([60., 10.], fair_copies(), FAIR_CROP_MODE);
+        let first = ([60., 10.], fair_copies(), DetectorMode::FairDataMatrixCrop);
         if cfg!(feature = "medium") {
             assert_eq!(crops, [first]);
         } else {
-            assert_eq!(crops, [first, ([10., 10.], fair_copies(), FAIR_CROP_MODE)]);
+            assert_eq!(
+                crops,
+                [
+                    first,
+                    ([10., 10.], fair_copies(), DetectorMode::FairDataMatrixCrop)
+                ]
+            );
         }
     }
 
@@ -2499,7 +2511,7 @@ pub(crate) fn scan_reader(
     mask: u64,
     effort: usize,
 ) -> barcode_multiformat::Scan {
-    scan_reader_with_mode(pixels, width, height, mask, effort, crate::MODE_ID as usize)
+    scan_reader_with_mode(pixels, width, height, mask, effort, COMPILED_MODE)
 }
 
 /// [`scan_reader`] whose multiformat detectors (Data Matrix, PDF417, `MaxiCode`) take the
@@ -2511,7 +2523,7 @@ pub(crate) fn scan_reader_with_mode(
     height: usize,
     mask: u64,
     effort: usize,
-    mode: usize,
+    mode: DetectorMode,
 ) -> barcode_multiformat::Scan {
     let mut binary_images = Thresholds::new(pixels, width, height);
     scan_reader_with(
@@ -2540,7 +2552,7 @@ pub(crate) fn scan_reader_add_ons(
         mask,
         AddOn::Read,
         effort,
-        crate::MODE_ID as usize,
+        COMPILED_MODE,
         &mut binary_images,
     )
 }
@@ -2553,7 +2565,7 @@ fn scan_reader_with(
     mask: u64,
     add_on: AddOn,
     effort: usize,
-    mode: usize,
+    mode: DetectorMode,
     binary_images: &mut Thresholds<'_>,
 ) -> barcode_multiformat::Scan {
     if add_on == AddOn::Ignore && mask & AZTEC != 0 && mask & !MATRIX_MASK == 0 {

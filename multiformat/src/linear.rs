@@ -2203,8 +2203,17 @@ mod tests {
             );
             let (image, w, h) = checksum_scene(&runs);
             let mut images = crate::binarization::Images::new(&image, w, h);
-            let result =
-                crate::scan_with_images(&image, w, h, mask, add_on, 1, 1, &mut images, |_, _| {});
+            let result = crate::scan_with_images(
+                &image,
+                w,
+                h,
+                mask,
+                add_on,
+                1,
+                crate::DetectorMode::Scanner(1),
+                &mut images,
+                |_, _| {},
+            );
             assert!(result.barcodes.is_empty(), "{format}");
             assert_eq!(result.regions.len(), 2, "{format}");
             assert!(

@@ -601,7 +601,7 @@ fn components(pixels: &[u8], [width, height]: [usize; 2], wide: bool) -> Vec<Det
             pixels,
             [width, height],
             1,
-            crate::MODE_ID as usize,
+            crate::formats::COMPILED_MODE,
             &mut regions,
             &mut binary_images,
         );

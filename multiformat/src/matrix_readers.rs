@@ -139,7 +139,7 @@ pub fn read(
     image: &[u8],
     [width, height]: [usize; 2],
     effort: usize,
-    mode: usize,
+    mode: crate::DetectorMode,
     regions: &mut regions::Regions,
     binary_images: &mut binarization::Images<'_>,
 ) -> (Vec<Detection>, bool) {
@@ -150,7 +150,7 @@ pub fn read(
             height,
             regions,
             binary_images,
-            qr_detect::Policy::for_mode(mode),
+            qr_detect::Policy::for_mode(mode.scanner()),
             effort,
             symbols,
         ),
@@ -164,12 +164,13 @@ pub fn read(
             regions,
             image,
             binary_images,
-            aztec_detect::Policy::for_mode(mode),
-            mode,
+            aztec_detect::Policy::for_mode(mode.scanner()),
+            mode.scanner(),
         ),
         Reader::MaxiCode => maxicode_detect::detect(width, height, regions, binary_images),
         Reader::Pdf417(stacked) => {
-            let (mut reads, limited) = pdf417::detect(image, width, height, regions, mode);
+            let (mut reads, limited) =
+                pdf417::detect(image, width, height, regions, mode.scanner());
             reads.retain(|read| stacked.keeps(read));
             (reads, limited)
         }
@@ -189,7 +190,7 @@ pub fn read(
             image,
             [width, height],
             effort,
-            mode,
+            mode.scanner(),
             formats,
             regions,
             binary_images,

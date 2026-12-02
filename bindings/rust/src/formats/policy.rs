@@ -10,7 +10,7 @@
 pub(super) struct AveragedCopy {
     /// Long side of the copy in pixels.
     pub long: usize,
-    /// Whether the copy is read with the limits of `AVERAGED_COPY_MODE` instead of the
+    /// Whether the copy is read with the limits of `DetectorMode::AveragedDataMatrixCopy` instead of the
     /// scanner mode's.
     pub lean: bool,
     /// Whether only frames of `PHOTO_PIXELS` and more get the copy.

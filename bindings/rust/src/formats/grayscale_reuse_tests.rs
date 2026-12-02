@@ -157,7 +157,7 @@ fn reader_groups_read_alike_with_a_shared_threshold_cache() {
                         mask,
                         barcode_multiformat::linear::AddOn::Ignore,
                         1,
-                        crate::MODE_ID as usize,
+                        super::COMPILED_MODE,
                         &mut shared
                     )),
                     report(&scan_reader(&image, width, height, mask, 1)),
