@@ -407,8 +407,10 @@ class WasmWriter implements Writer {
     let pixels: Uint8Array | undefined;
     const bg = options.background;
     if (bg !== undefined) {
-      const keys: Record<string, true> | undefined = BACKGROUNDS[bg.type];
-      if (keys === undefined) throw new RangeError(`unknown background: ${String(bg.type)}`);
+      // Untyped callers can name any type.
+      const type: string = bg.type;
+      const keys = (BACKGROUNDS as Partial<Record<string, Record<string, true>>>)[type];
+      if (keys === undefined) throw new RangeError(`unknown background: ${type}`);
       known(bg, "background option", { type: true }, keys);
     }
     if (bg?.type === "solid") lines.push(`background=solid:${color(bg.color)}`);

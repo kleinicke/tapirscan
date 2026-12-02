@@ -109,9 +109,9 @@ class WriteTest(unittest.TestCase):
         with self.assertRaisesRegex(TypeError, "unknown option 'module_size'"):
             encode("QRCode", "x", module_size=3)  # type: ignore[call-arg]
         with self.assertRaisesRegex(ValueError, "channels must be 1 or 4"):
-            image("QRCode", "x", channels=3)  # type: ignore[arg-type]
+            image("QRCode", "x", channels=3)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
         with self.assertRaisesRegex(TypeError, "unknown option"):
-            scene(100, 100, [Code("QRCode", "x", options={"verison": 3})])  # type: ignore[typeddict-unknown-key]
+            scene(100, 100, [Code("QRCode", "x", options={"verison": 3})])  # type: ignore[typeddict-unknown-key]  # ty: ignore[invalid-argument-type, invalid-key]
         with self.assertRaisesRegex(ValueError, "opaque"):
             scene(100, 100, [], background="solid:ffffff80")
 

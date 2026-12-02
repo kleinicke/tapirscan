@@ -72,7 +72,7 @@ class SessionTests(unittest.TestCase):
         self.assertTrue(s.accept(barcode, repeat=True))
         self.assertEqual(s.entries[0].quantity, 2)
         with self.assertRaises(TypeError):
-            s.accept(barcode, "4006381333931")  # ty: ignore[no-matching-overload]
+            s.accept(barcode, "4006381333931")  # ty: ignore[invalid-argument-type]
 
     def test_invalid_inputs(self) -> None:
         """Check invalid inputs behavior."""

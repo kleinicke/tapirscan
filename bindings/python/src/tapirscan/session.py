@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal, overload
+from typing import Literal, cast, overload
 
 from .formats import FORMAT_BITS, Format
 from .results import Barcode
@@ -92,7 +92,8 @@ class ScanSession:
         if not isinstance(text, str) or not isinstance(repeat, bool):
             message = "text must be a string and repeat must be a boolean"
             raise TypeError(message)
-        key = (barcode_format, text)
+        known = cast("Format", barcode_format)
+        key = (known, text)
         previous = self._entries.get(key)
         if previous is not None and not repeat:
             return False
@@ -100,7 +101,7 @@ class ScanSession:
         if quantity > _MAX_QUANTITY:
             message = "quantity exceeds the cross-language safe integer range"
             raise OverflowError(message)
-        self._entries[key] = ScanEntry(barcode_format, text, quantity)
+        self._entries[key] = ScanEntry(known, text, quantity)
         self._history.append(key)
         if self._mode == "single":
             self._finished = True

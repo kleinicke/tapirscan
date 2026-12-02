@@ -104,8 +104,10 @@ interface Settings {
 }
 
 /** An error thrown by a RowReader, carried past the engine failure handling. */
-class ReaderFailure {
-  constructor(readonly error: unknown) {}
+class ReaderFailure extends Error {
+  constructor(readonly error: unknown) {
+    super("The row reader failed");
+  }
 }
 
 /** Check the instance's ABI and open a scanner session in it. */

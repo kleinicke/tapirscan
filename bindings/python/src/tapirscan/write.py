@@ -25,6 +25,8 @@ from typing import TYPE_CHECKING, Any, Literal, TypedDict
 from typing_extensions import Unpack
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from .inputs import PixelImage
 
 ABI_VERSION = 1
@@ -282,7 +284,7 @@ def encode(
     **options: Unpack[SymbolOptions],
 ) -> EncodedSymbol:
     """Encode ``data`` (text as UTF-8, or bytes) into a module grid."""
-    _known(options, SymbolOptions)
+    _known(options, SymbolOptions.__optional_keys__)
     meta, out = _run(["op=encode", *_symbol(format, data, options)])
     qz = meta["quiet_zone"]
     return EncodedSymbol(
@@ -307,7 +309,7 @@ def image(
     **options: Unpack[RenderOptions],
 ) -> WrittenImage:
     """Encode and draw at ``module_size`` pixels per module (fractional is fine)."""
-    _known(options, RenderOptions)
+    _known(options, RenderOptions.__optional_keys__)
     if channels not in (1, 4):
         msg = f"channels must be 1 or 4, got {channels!r}"
         raise ValueError(msg)
@@ -318,7 +320,7 @@ def image(
 
 def svg(format: str, data: Payload, **options: Unpack[RenderOptions]) -> str:  # noqa: A002
     """Encode to an SVG document; ``module_size`` is a module's size in user units."""
-    _known(options, RenderOptions)
+    _known(options, RenderOptions.__optional_keys__)
     _, out = _run(["op=svg", *_symbol(format, data, options), *_render(options)])
     return out.decode()
 
@@ -519,17 +521,16 @@ _CODE_NUMBERS = (
 )
 
 
-def _known(options: object, allowed: type) -> None:
+def _known(options: Mapping[str, object], allowed: frozenset[str]) -> None:
     """Reject misspelt options, which would otherwise be ignored."""
-    keys: frozenset[str] = allowed.__optional_keys__  # type: ignore[attr-defined]
-    for key in options:  # type: ignore[attr-defined]
-        if key not in keys:
+    for key in options:
+        if key not in allowed:
             msg = f"unknown option {key!r}"
             raise TypeError(msg)
 
 
 def _code(code: Code) -> list[str]:
-    _known(code.options, SymbolOptions)
+    _known(code.options, SymbolOptions.__optional_keys__)
     lines = _symbol(code.format, code.data, code.options)
     if code.at is not None:
         lines.append(f"at={_num(code.at[0])},{_num(code.at[1])}")
