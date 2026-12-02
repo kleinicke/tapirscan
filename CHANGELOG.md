@@ -20,11 +20,11 @@
   `KoreaPost` (2199023255552) and `Code11` (1099511627776). All are opt-in:
   selected only by name, in no group, not even `all`. Selections without them
   run no extra work. See [the format notes](docs/FORMATS.md#format-matrix).
-- Added GS1 Composite (`GS1Composite`, bit 17592186044416, experimental and
-  opt-in): an EAN/UPC, DataBar, DataBar Expanded or GS1-128 symbol with its
-  CC-A, CC-B or CC-C component is reported once, as the combined GS1 element
-  string of both parts (ISO/IEC 24723). Selecting it also reads the linear
-  symbol's format. See [the format notes](docs/FORMATS.md#gs1-composite).
+- Added GS1 Composite (`GS1Composite`, bit 17592186044416, opt-in): an
+  EAN/UPC, DataBar, DataBar Expanded or GS1-128 symbol with its CC-A, CC-B or
+  CC-C component is reported once, as the combined GS1 element string of both
+  parts (ISO/IEC 24723). Selecting it also reads the linear symbol's format.
+  See [the format notes](docs/FORMATS.md#gs1-composite).
 - Content: new experimental kinds `Leitcode`, `Identcode`, `UPUS10`, `DPD`,
   `UPNQR` and `Mailmark2D`. Barcode content now also uses the barcode's
   format: 14 ITF digits are a GTIN-14 (`GS1`) when the GS1 check digit holds,

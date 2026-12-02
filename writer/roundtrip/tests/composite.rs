@@ -473,6 +473,81 @@ fn reader_reads_composites() {
 /// A component which starts with an AI 90 value the encoder compacts: up to
 /// three digits and a letter, a tail from one of the three encodations, and
 /// often a following field whose AI may be left out.
+/// White canvas holding `parts` one below the other, or side by side.
+fn sheet(parts: &[tapirscan_write::Image], beside: bool) -> tapirscan_write::Image {
+    let along = |p: &tapirscan_write::Image| if beside { p.width } else { p.height };
+    let across = |p: &tapirscan_write::Image| if beside { p.height } else { p.width };
+    let length: usize = parts.iter().map(along).sum();
+    let breadth = parts.iter().map(across).max().unwrap_or(0);
+    let (width, height) = if beside {
+        (length, breadth)
+    } else {
+        (breadth, length)
+    };
+    let mut data = vec![255; width * height];
+    let mut start = 0;
+    for part in parts {
+        let (x, y) = if beside { (start, 0) } else { (0, start) };
+        for (row, line) in part.data.chunks(part.width).enumerate() {
+            data[(y + row) * width + x..][..part.width].copy_from_slice(line);
+        }
+        start += along(part);
+    }
+    tapirscan_write::Image {
+        data,
+        width,
+        height,
+        ..parts[0].clone()
+    }
+}
+
+/// Several composites on one image each keep their own two parts, including
+/// neighbours of the same linear type.
+#[test]
+fn reader_reads_several_composites() {
+    let mut rng = Rng::new(0xC0_5EE7);
+    let mut wrong = Vec::new();
+    for n in 0..33 {
+        let kinds = [n % 11, if n < 11 { n % 11 } else { (n * 5 + 3) % 11 }];
+        let mut want = Vec::new();
+        let mut parts = Vec::new();
+        for kind in kinds {
+            // Some random UPC-E numbers have no zero-suppressed form.
+            let (case, symbol) = std::iter::repeat_with(|| random_case(&mut rng, kind, false))
+                .take(100)
+                .find_map(|case| {
+                    let symbol = encode(case.format, case.linear.as_bytes(), &case.options());
+                    symbol.ok().map(|symbol| (case, symbol))
+                })
+                .expect("every linear type encodes");
+            parts.push(render::gray(
+                &symbol,
+                &RenderOptions {
+                    module_size: 3.0,
+                    ..RenderOptions::default()
+                },
+            ));
+            want.push(expected(&case));
+        }
+        want.sort();
+        for beside in [false, true] {
+            let image = sheet(&parts, beside);
+            for quarters in [0, 1] {
+                let found = read_formats(
+                    &turned(&image, quarters),
+                    tapirscan::Format::Gs1Composite.into(),
+                );
+                let mut texts: Vec<_> = found.iter().map(|b| bare(&b.text)).collect();
+                texts.sort();
+                if texts != want {
+                    wrong.push((kinds, beside, quarters, want.clone(), texts));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}: {wrong:#?}", wrong.len());
+}
+
 fn compacted_ninety(rng: &mut Rng) -> Vec<(&'static str, String)> {
     const LETTERS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ";
     const ALNUM: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";

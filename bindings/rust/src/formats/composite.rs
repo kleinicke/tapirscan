@@ -102,10 +102,26 @@ impl Frame {
         out
     }
 
+    /// Whether the symbol lies below `component` as the component reads, with
+    /// corner 3 under corner 0: where the linear part of a composite is.
+    fn under(&self, component: &[[f64; 2]; 4]) -> bool {
+        let [a, b, c, d] = *component;
+        let down = [d[0] - a[0] + c[0] - b[0], d[1] - a[1] + c[1] - b[1]];
+        let own = self.point([self.length * 0.5, self.height * 0.5]);
+        let to = [
+            own[0] - (a[0] + b[0] + c[0] + d[0]) * 0.25,
+            own[1] - (a[1] + b[1] + c[1] + d[1]) * 0.25,
+        ];
+        down[0] * to[0] + down[1] * to[1] > 0.
+    }
+
     /// The gap between a component and the linear symbol across the bars, in
-    /// pixels, or `None` unless the component lies over the symbol's length
-    /// and beside one of its long edges.
+    /// pixels, or `None` unless the component lies over the symbol's length,
+    /// beside one of its long edges and above the symbol as it reads itself.
     fn gap(&self, component: &[[f64; 2]; 4]) -> Option<f64> {
+        if !self.under(component) {
+            return None;
+        }
         let [[u0, u1], [v0, v1]] = self.extent(component);
         let overlap = u1.min(self.length) - u0.max(0.);
         if overlap < (u1 - u0).min(self.length) * 0.6 {
@@ -684,6 +700,43 @@ fn linear_text(barcode: &Barcode) -> Option<String> {
     linear_element_string(barcode.format.as_str(), &barcode.text)
 }
 
+/// Which component each linear read of `linear` takes, by index into
+/// `barcodes`, and the components left over. The closest pairs on either side
+/// join first, so that of two composites close together neither takes the
+/// other's part, and each read is used once.
+fn matches(
+    barcodes: &[Barcode],
+    linear: &[(usize, String, Frame)],
+) -> (Vec<Option<usize>>, Vec<usize>) {
+    let components = || {
+        barcodes
+            .iter()
+            .enumerate()
+            .filter(|(_, barcode)| barcode.format == Format::Gs1Composite)
+    };
+    let mut candidates: Vec<(f64, usize, usize)> = components()
+        .flat_map(|(c, component)| {
+            linear.iter().filter_map(move |(i, _, frame)| {
+                Some((frame.gap(&component.polygon)?.abs(), c, *i))
+            })
+        })
+        .collect();
+    candidates.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut joined: Vec<Option<usize>> = vec![None; barcodes.len()];
+    let mut taken = vec![false; barcodes.len()];
+    for (_, c, i) in candidates {
+        if joined[i].is_none() && !taken[c] {
+            joined[i] = Some(c);
+            taken[c] = true;
+        }
+    }
+    let unpaired = components()
+        .map(|(c, _)| c)
+        .filter(|&c| !taken[c])
+        .collect();
+    (joined, unpaired)
+}
+
 /// Join every component of `scan` with the linear read it sits on, then keep
 /// the reads of the selection `mask`. Unpaired components become undecoded
 /// regions when `include_regions` asks for them.
@@ -697,30 +750,7 @@ pub(super) fn pair(scan: &mut EngineScan, mask: u64, include_regions: bool) {
         .enumerate()
         .filter_map(|(i, b)| Some((i, linear_text(b)?, Frame::new(&b.polygon)?)))
         .collect();
-    // The closest linear read beside each component, either side, each used
-    // once; components claim reads greedily in scan order.
-    let mut joined: Vec<Option<usize>> = vec![None; barcodes.len()];
-    let mut consumed = vec![false; barcodes.len()];
-    let mut unpaired = Vec::new();
-    for (c, component) in barcodes.iter().enumerate() {
-        if component.format != Format::Gs1Composite {
-            continue;
-        }
-        let best = linear
-            .iter()
-            .enumerate()
-            .filter(|(_, (i, _, _))| !consumed[*i])
-            .filter_map(|(k, (_, _, frame))| Some((k, frame.gap(&component.polygon)?.abs())))
-            .min_by(|a, b| a.1.total_cmp(&b.1));
-        match best {
-            Some((k, _)) => {
-                let i = linear[k].0;
-                consumed[i] = true;
-                joined[i] = Some(c);
-            }
-            None => unpaired.push(c),
-        }
-    }
+    let (joined, unpaired) = matches(&barcodes, &linear);
     let mut out = Vec::with_capacity(barcodes.len());
     for (i, barcode) in barcodes.iter().enumerate() {
         if let Some(c) = joined[i] {
@@ -847,7 +877,7 @@ mod tests {
     fn upside_down_and_unpaired() {
         // Rotated 180°: corner 0 is bottom right, the component lies below.
         let ean = [[290., 300.], [100., 300.], [100., 200.], [290., 200.]];
-        let below = [[110., 305.], [250., 305.], [250., 350.], [110., 350.]];
+        let below = [[250., 350.], [110., 350.], [110., 305.], [250., 305.]];
         let far = [[600., 150.], [700., 150.], [700., 195.], [600., 195.]];
         let mut result = scan(vec![
             read(Format::Ean13, "3312345678903", ean),
@@ -859,6 +889,39 @@ mod tests {
         let texts: Vec<_> = result.barcodes.iter().map(|b| b.text.as_str()).collect();
         assert_eq!(texts, ["010331234567890310ABC", "x"]);
         assert_eq!(result.undecoded.len(), 1);
+    }
+
+    #[test]
+    fn a_component_under_a_symbol_belongs_to_another_one() {
+        // Upright print below an upright symbol: the top of the next composite.
+        let next = CC.map(|[x, y]| [x, y + 155.]);
+        let mut result = scan(vec![
+            read(Format::Ean13, "3312345678903", EAN),
+            read(Format::Gs1Composite, "21NEXT", next),
+        ]);
+        pair(&mut result, GS1_COMPOSITE, true);
+        assert_eq!(result.barcodes.len(), 0);
+        assert_eq!(result.undecoded.len(), 1);
+    }
+
+    #[test]
+    fn stacked_composites_keep_their_own_parts() {
+        // The component of the lower symbol is reported first and lies within
+        // reach of both; the upper symbol has its own, closer to it.
+        let lower = EAN.map(|[x, y]| [x, y + 170.]);
+        let own = CC.map(|[x, y]| [x, y + 170.]);
+        let mut result = scan(vec![
+            read(Format::Gs1Composite, "21LOWER", own),
+            read(Format::Gs1Composite, "21UPPER", CC),
+            read(Format::Ean13, "3312345678903", EAN),
+            read(Format::Ean13, "5012345678900", lower),
+        ]);
+        pair(&mut result, GS1_COMPOSITE, false);
+        let texts: Vec<_> = result.barcodes.iter().map(|b| b.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            ["010331234567890321UPPER", "010501234567890021LOWER"]
+        );
     }
 
     #[test]

@@ -59,7 +59,7 @@ is included in that keyword group; — means it is not included, not unsupported
 | `KoreaPost`       | —        | —          | —        | —     | —     | —     | Six digits and check digit                                                     |
 | `POSTNET`         | —        | —          | —        | —     | —     | —     | 5, 9 or 11 digits and check digit                                              |
 | `PLANET`          | —        | —          | —        | —     | —     | —     | 11 or 13 digits and check digit                                                |
-| `GS1Composite`    | —        | —          | —        | —     | —     | —     | Experimental, opt-in: combined GS1 element string of linear and 2D parts       |
+| `GS1Composite`    | —        | —          | —        | —     | —     | —     | Opt-in: combined GS1 element string of linear and 2D parts                     |
 
 <!-- END GENERATED FORMAT MATRIX -->
 
@@ -131,7 +131,7 @@ The supported public identifiers and native bits are:
 | KoreaPost       |  2199023255552 | Opt-in Korea Post; six digits and check digit                     |
 | POSTNET         |  4398046511104 | Opt-in USPS POSTNET; digits and check digit                       |
 | PLANET          |  8796093022208 | Opt-in USPS PLANET; digits and check digit                        |
-| GS1Composite    | 17592186044416 | Opt-in, experimental; linear and CC-A/B/C as one element string   |
+| GS1Composite    | 17592186044416 | Opt-in; linear and CC-A/B/C as one element string                 |
 
 MicroPDF417 is experimental and must be selected explicitly as `MicroPDF417`;
 it is excluded from `all` and `2D`. Difficult-image recovery is still limited,
@@ -350,7 +350,7 @@ the check digit. `KoreaPost` is opt-in.
 
 ### GS1 Composite
 
-`GS1Composite` (ISO/IEC 24723, experimental) reads a linear GS1 symbol with
+`GS1Composite` (ISO/IEC 24723) reads a linear GS1 symbol with
 the 2D component printed above it: a CC-A, a CC-B (MicroPDF417-based) or a
 CC-C (PDF417-based) component.
 
@@ -362,6 +362,10 @@ CC-C (PDF417-based) component.
   combined GS1 element string, the linear part first, with GS between fields
   that need one (as DataBar Expanded reports it). Its outline covers both
   parts.
+- All encodation methods of the component are read, including the compacted
+  forms for dates with lot numbers and for AI 90.
+- Several composites on one image each keep their own parts: a component joins
+  the closest linear read below it, in its own reading direction.
 - A component with no linear read below it is not reported, and a linear
   symbol whose component is not read is reported as its own format only when
   that format is selected.

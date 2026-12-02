@@ -87,7 +87,7 @@ keyword group; — means it is not included. `common` is the default.
 | `KoreaPost`       | —        | —          | —        | —     | —     | —     | Six digits and check digit                                                     |
 | `POSTNET`         | —        | —          | —        | —     | —     | —     | 5, 9 or 11 digits and check digit                                              |
 | `PLANET`          | —        | —          | —        | —     | —     | —     | 11 or 13 digits and check digit                                                |
-| `GS1Composite`    | —        | —          | —        | —     | —     | —     | Experimental, opt-in: combined GS1 element string of linear and 2D parts       |
+| `GS1Composite`    | —        | —          | —        | —     | —     | —     | Opt-in: combined GS1 element string of linear and 2D parts                     |
 
 <!-- END GENERATED FORMAT MATRIX -->
 

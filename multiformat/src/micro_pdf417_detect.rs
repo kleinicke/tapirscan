@@ -5,6 +5,8 @@ use crate::{Detection, micro_pdf417_tables as t, numeric::usize_f32 as f, pdf417
 const MAX_OBSERVATIONS: usize = 8192;
 const MAX_HITS: usize = 16384;
 const MAX_LADDERS: usize = 64;
+/// Check codewords a CC-A decode must leave unused.
+const COMPOSITE_SPARE: usize = 2;
 
 /// A row address pattern on one scan line, with or without a readable row.
 #[derive(Clone)]
@@ -728,6 +730,11 @@ fn outlined(
         return None;
     }
     let corrected = reed_prime::correct(&mut words, ecc, &erasures)?;
+    // A CC-A has as few as four check codewords; two errors would spend them all
+    // and leave nothing to confirm the result.
+    if size.composite && 2 * corrected - erasures.len() + COMPOSITE_SPARE > ecc {
+        return None;
+    }
     let data = &words[..words.len() - ecc];
     // A CC-A carries its bit stream base 928; a `MicroPDF417` that starts with
     // codeword 920 is a CC-B and carries it as bytes.
