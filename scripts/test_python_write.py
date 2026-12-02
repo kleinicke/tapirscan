@@ -8,9 +8,10 @@ import os
 import sys
 import threading
 import unittest
+from collections.abc import Callable
 from fractions import Fraction
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(
@@ -38,6 +39,9 @@ HAS_READER = (
         tapirscan._library.library_path(None)  # noqa: SLF001
     ).name
 ).is_file()
+
+# Written formats the reader names the same way.
+ReadBack = Literal["QRCode", "DataMatrix", "Code128", "PDF417"]
 
 
 def read(img: WrittenImage, formats: list[Format]) -> list[str]:
@@ -100,68 +104,44 @@ class WriteTest(unittest.TestCase):
     def test_errors(self) -> None:
         """Bad formats, data, colors and options raise WriteError with a code."""
 
-        def fails(code: str, pattern: str, call: object) -> None:
+        def fails(code: str, pattern: str, call: Callable[[], object]) -> None:
             with self.assertRaisesRegex(WriteError, pattern) as caught:
-                call()  # type: ignore[operator]
+                call()
             self.assertEqual(caught.exception.code, code)
 
+        # Untyped handles: these calls are wrong on purpose.
+        enc: Any = encode
+        img: Any = image
+        scn: Any = scene
+        code: Any = Code
         invalid = "invalid_option"
-        fails(invalid, "unknown format", lambda: encode("Nope", "x"))  # type: ignore[arg-type]
+        fails(invalid, "unknown format", lambda: enc("Nope", "x"))
         fails("invalid_data", "", lambda: encode("EAN13", "12ab"))
         fails("data_too_long", "", lambda: encode("QRCode", "x" * 8000))
         fails(invalid, "color", lambda: image("QRCode", "x", foreground="red"))
         fails(invalid, "line breaks", lambda: encode("EAN13", "1", add_on="1\nx=2"))
-        fails(invalid, "data must be str or bytes", lambda: encode("QRCode", 5))  # type: ignore[arg-type]
-        fails(invalid, "must be True or False", lambda: encode("QRCode", "x", gs1=1))  # type: ignore[typeddict-item]
+        fails(invalid, "data must be str or bytes", lambda: enc("QRCode", 5))
+        fails(invalid, "must be True or False", lambda: enc("QRCode", "x", gs1=1))
+        fails(invalid, "finite number", lambda: enc("QRCode", "x", version="3"))
+        fails(invalid, "decoys", lambda: scn(100, 100, [], decoys=1.9))
+        fails(invalid, "seed", lambda: scn(100, 100, [], seed=1.5))
+        fails(invalid, "effect 'blurr'", lambda: scn(1, 1, [], effects={"blurr": 1}))
+        fails(invalid, "option 'verison'", lambda: enc("QRCode", "x", verison=3))
         fails(
-            invalid,
-            "expected a finite number",
-            lambda: encode("QRCode", "x", version="3"),
-        )  # type: ignore[typeddict-item]
-        fails(invalid, "decoys", lambda: scene(100, 100, [], decoys=1.9))  # type: ignore[arg-type]
-        fails(invalid, "seed", lambda: scene(100, 100, [], seed=1.5))  # type: ignore[arg-type]
-        fails(
-            invalid,
-            "unknown effect 'blurr'",
-            lambda: scene(100, 100, [], effects={"blurr": 1}),
-        )  # type: ignore[typeddict-unknown-key]
-        fails(
-            invalid,
-            "unknown option 'verison'",
-            lambda: encode("QRCode", "x", verison=3),
-        )  # type: ignore[call-arg]
-        fails(
-            invalid,
-            "unknown option 'module_size'",
-            lambda: encode("QRCode", "x", module_size=3),
-        )  # type: ignore[call-arg]
-        fails(
-            invalid, "channels must be 1 or 4", lambda: image("QRCode", "x", channels=3)
-        )  # type: ignore[arg-type]
-        fails(
-            invalid,
-            "unknown option",
-            lambda: scene(100, 100, [Code("QRCode", "x", options={"verison": 3})]),  # type: ignore[typeddict-unknown-key]
+            invalid, "option 'module_size'", lambda: enc("QRCode", "x", module_size=3)
         )
         fails(
-            invalid,
-            "opaque",
-            lambda: scene(
-                100, 100, [], background={"type": "solid", "color": "ffffff80"}
-            ),
+            invalid, "channels must be 1 or 4", lambda: img("QRCode", "x", channels=3)
         )
+        typo = code("QRCode", "x", options={"verison": 3})
+        fails(invalid, "unknown option", lambda: scene(100, 100, [typo]))
+        solid = {"type": "solid", "color": "ffffff80"}
+        fails(invalid, "opaque", lambda: scn(100, 100, [], background=solid))
         fails(
-            invalid,
-            "unknown background",
-            lambda: scene(100, 100, [], background="clutter"),
-        )  # type: ignore[arg-type]
-        fails(
-            invalid,
-            "unknown background option 'colour'",
-            lambda: scene(
-                100, 100, [], background={"type": "solid", "colour": "ffffff"}
-            ),  # type: ignore[typeddict-unknown-key]
+            invalid, "unknown background", lambda: scn(1, 1, [], background="clutter")
         )
+        colour = {"type": "solid", "colour": "ffffff"}
+        fails(invalid, "option 'colour'", lambda: scn(1, 1, [], background=colour))
         self.assertTrue(issubclass(WriteError, ValueError))
 
     def test_scene_is_deterministic(self) -> None:
@@ -211,7 +191,7 @@ class WriteTest(unittest.TestCase):
     @unittest.skipUnless(HAS_READER, "scanner library not built")
     def test_round_trip(self) -> None:
         """Rendered symbols read back through the scanner."""
-        cases: list[tuple[Format, str, SymbolOptions]] = [
+        cases: list[tuple[ReadBack, str, SymbolOptions]] = [
             ("QRCode", "https://example.com/tapir", {}),
             ("DataMatrix", "Tapirscan", {}),
             ("Code128", "ABC-123", {}),

@@ -551,7 +551,7 @@ function text(value: string): string {
 
 function color(value: string): string {
   if (typeof value !== "string" || !/^#?[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/.test(value))
-    throw invalid(`color must be RRGGBB or RRGGBBAA: ${String(value)}`);
+    throw invalid(`color must be RRGGBB or RRGGBBAA: ${value}`);
   return value.replace("#", "");
 }
 

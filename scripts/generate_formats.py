@@ -7,6 +7,7 @@ import difflib
 import json
 import re
 import sys
+import textwrap
 from pathlib import Path
 from typing import Any
 
@@ -988,16 +989,19 @@ def python_writer_source(writer: dict[str, Any]) -> str:
     """Render the writer's format and error-code literals."""
     formats = "\n".join(f'    "{name}",' for name, _, _ in writer["formats"])
     codes = "\n".join(
-        f'    "{code}",  # {description}' for code, description in writer["errors"]
+        textwrap.indent(textwrap.fill(description, 84), "    # ") + f'\n    "{code}",'
+        for code, description in writer["errors"]
     )
     return f'''"""{WRITER_HEADER}"""
 
-from typing import Literal, TypeAlias, get_args
+from typing import Literal, TypeAlias
 
 WriteFormat: TypeAlias = Literal[
 {formats}
 ]
-WRITE_FORMATS: tuple[WriteFormat, ...] = get_args(WriteFormat)
+WRITE_FORMATS: tuple[WriteFormat, ...] = (
+{formats}
+)
 WriteErrorCode: TypeAlias = Literal[
 {codes}
 ]

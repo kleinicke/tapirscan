@@ -44,6 +44,7 @@ class WriteError(ValueError):
     """A payload or option the writer rejects, from the library or this binding."""
 
     def __init__(self, code: WriteErrorCode, message: str) -> None:
+        """Keep the stable `code` beside the message."""
         super().__init__(message)
         self.code: WriteErrorCode = code
 
@@ -304,6 +305,8 @@ class SceneEffects(TypedDict, total=False):
 
 
 class SolidBackground(TypedDict):
+    """One opaque color."""
+
     type: Literal["solid"]
     color: str
 
@@ -312,19 +315,26 @@ class SolidBackground(TypedDict):
 GradientBackground = TypedDict(
     "GradientBackground", {"type": Literal["gradient"], "from": str, "to": str}
 )
+"""A linear blend between two opaque colors at a random angle."""
 
 
 class TextureBackground(TypedDict, total=False):
+    """A color modulated by smooth noise; `amount` 0-1 is the depth."""
+
     type: Literal["texture"]
     color: str
     amount: float
 
 
 class ClutterBackground(TypedDict):
+    """Random shapes and lines over a texture."""
+
     type: Literal["clutter"]
 
 
 class ImageBackground(TypedDict):
+    """A caller-supplied image, scaled to cover the scene."""
+
     type: Literal["image"]
     image: Any
     """A `WrittenImage`, a ``uint8`` NumPy array (H x W, H x W x 3 or 4) or a
@@ -465,13 +475,12 @@ def scene(  # noqa: PLR0913
 
 def _background(bg: SceneBackground) -> tuple[list[str], bytes]:
     """Request lines and photo pixels of a scene background."""
-    kind = bg.get("type") if isinstance(bg, dict) else None
-    allowed = _BACKGROUNDS.get(kind) if isinstance(kind, str) else None
-    if allowed is None:
+    b: dict[str, Any] = dict(bg) if isinstance(bg, dict) else {}
+    kind = b.get("type")
+    if not isinstance(kind, str) or kind not in _BACKGROUNDS:
         msg = f"unknown background: {bg!r}"
         raise _invalid(msg)
-    _known(bg, allowed, "background option")
-    b: dict[str, Any] = dict(bg)
+    _known(b, _BACKGROUNDS[kind], "background option")
     if kind == "image":
         w, h, ch, pixels = _photo(b["image"])
         return [
@@ -480,20 +489,22 @@ def _background(bg: SceneBackground) -> tuple[list[str], bytes]:
             f"image_height={h}",
             f"image_channels={ch}",
         ], pixels
-    value = {
-        "solid": lambda: f"solid:{_color(b['color'])}",
-        "gradient": lambda: f"gradient:{_color(b['from'])},{_color(b['to'])}",
-        "texture": lambda: f"texture:{_color(b['color'])},{_num(b.get('amount', 0.3))}",
-        "clutter": lambda: "clutter",
-    }[kind]
     try:
-        return [f"background={value()}"], b""
+        if kind == "solid":
+            value = f"solid:{_color(b['color'])}"
+        elif kind == "gradient":
+            value = f"gradient:{_color(b['from'])},{_color(b['to'])}"
+        elif kind == "texture":
+            value = f"texture:{_color(b['color'])},{_num(b.get('amount', 0.3))}"
+        else:
+            value = "clutter"
     except KeyError as missing:
         msg = f"{kind} background needs {missing}"
         raise _invalid(msg) from None
+    return [f"background={value}"], b""
 
 
-def _num(value: float) -> str:
+def _num(value: object) -> str:
     # NumPy scalars and fractions are Real too; bools and strings are not numbers.
     if (
         isinstance(value, bool)
@@ -526,7 +537,7 @@ def _text(value: str) -> str:
 _COLOR = re.compile(r"#?[0-9a-fA-F]{6}([0-9a-fA-F]{2})?")
 
 
-def _color(value: str) -> str:
+def _color(value: object) -> str:
     if not isinstance(value, str) or not _COLOR.fullmatch(value):
         msg = f"color must be RRGGBB or RRGGBBAA: {value!r}"
         raise _invalid(msg)
