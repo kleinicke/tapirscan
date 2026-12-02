@@ -79,7 +79,7 @@ mod policy;
 pub(crate) use policy::CropCopy;
 mod composite;
 mod supplements;
-use policy::POLICY;
+use policy::{POLICY, PreservedSweep};
 
 /// The detector limits of the compiled mode.
 pub(crate) const COMPILED_MODE: DetectorMode = DetectorMode::Scanner(crate::MODE_ID as usize);
@@ -1051,21 +1051,23 @@ fn scan_additional(
     // raster. Without retail, the group is ITF and Code 128: localized recovery reads Code 39
     // there, and sweeping it added no read on the 340 Code 39 variations. With retail
     // selected, localized recovery reads ITF at a fraction of the cost.
-    let preserved = if POLICY.preserved_sweep {
+    let preserved = if POLICY.preserved_sweep == PreservedSweep::Off {
+        0
+    } else {
         enabled
             & if !retail {
                 ITF | CODE128
-            } else if is_large_frame(image.width, image.height) || POLICY.preserved_sweep_any_size {
+            } else if is_large_frame(image.width, image.height)
+                || POLICY.preserved_sweep == PreservedSweep::AnySize
+            {
                 CODE128 | CODE39
             } else {
                 0
             }
-    } else {
-        0
     };
     // The denser sweep's scanlines lie between Medium's, which can cross a symbol they
     // miss; from High up the group also runs at Medium's effort where Medium runs it.
-    let coarse_preserved = if POLICY.coarse_preserved_sweep
+    let coarse_preserved = if POLICY.preserved_sweep == PreservedSweep::AnySize
         && (!retail || is_large_frame(image.width, image.height))
     {
         preserved
@@ -1113,7 +1115,7 @@ fn scan_additional(
             | if maxi_apart { MAXI_CODE } else { 0 });
     let groups: Vec<(u64, usize)> = [
         (linear & !preserved, effort),
-        (preserved, POLICY.preserved_sweep_effort),
+        (preserved, POLICY.preserved_sweep.effort()),
         (coarse_preserved, 0),
         (
             matrix_rest,
@@ -1577,7 +1579,7 @@ fn qr_recovery_evidence(
     pixel_count: usize,
     scans: &[barcode_multiformat::Scan],
 ) -> bool {
-    !POLICY.qr_mixed_recovery_needs_region
+    !POLICY.qr_mixed_recovery_by_region
         || mask == QR_CODE
         || pixel_count <= SMALL_FRAME_PIXELS
         || scans.iter().any(has_qr_region)
@@ -1598,11 +1600,11 @@ fn qr_foreground_wanted(
 ) -> bool {
     let selected = mask == QR_CODE
         || (matrix & QR_CODE != 0
-            && (POLICY.qr_foreground_mixed_any_size || pixel_count <= SMALL_FRAME_PIXELS));
+            && (POLICY.qr_mixed_recovery_by_region || pixel_count <= SMALL_FRAME_PIXELS));
     selected
         && pixel_count <= QR_RECOVERY_MAX_PIXELS
         && !scans.iter().any(has_qr_read)
-        && (POLICY.qr_foreground_with_region || !scans.iter().any(has_qr_region))
+        && (POLICY.qr_mixed_recovery_by_region || !scans.iter().any(has_qr_region))
 }
 
 /// High and Very High retries of a single-format QR or `MaxiCode` reader group on
