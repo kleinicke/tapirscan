@@ -120,8 +120,9 @@
   as before on frames without a code and on the timing set, and up to about 0.5%
   longer on frames without a code with all formats; High an estimated 0.5 to 1%
   longer on the timing set and up to about 0.5% longer on frames without a code.
-  Both list more undecoded Data Matrix regions on frames without a code (on 300
-  such images, Medium 16 instead of 5 and High 49 instead of 11).
+  Candidates that only almost pass are not listed as undecoded regions; High and
+  Very High list a few more candidates found inside their crops (on 300 images
+  without a code, High 18 instead of 11; Medium lists as many as before).
 - Large QR codes (version 7 and up) on paper that is not quite flat: a symbol
   whose header reads but whose grid does not decode is sampled again cell by
   cell between its alignment patterns, with the version taken from its version

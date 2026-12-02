@@ -999,13 +999,7 @@ pub(crate) fn fast_additional(
     for scan in scans {
         reads.extend(scan.barcodes.into_iter().map(Read::additional));
         if options.include_regions {
-            unread.extend(scan.regions.into_iter().map(|region| Region {
-                format: region.format,
-                text: region.text,
-                polygon: region.polygon.map(|point| point.map(f64::from)),
-                support: region.support as u64,
-                localization_score: Some(f64::from(region.localization_score)),
-            }));
+            unread.extend(reported_regions(scan.regions));
         }
     }
     let reads = distinct(reads);
@@ -1389,6 +1383,23 @@ fn scan_additional(
     Ok((scans, coverage))
 }
 
+/// The unread regions of a scan as results list them. A Data Matrix candidate with only a
+/// fair border is retried on its crop but not listed: it is often texture.
+fn reported_regions(
+    regions: Vec<barcode_multiformat::regions::Region>,
+) -> impl Iterator<Item = Region> {
+    regions
+        .into_iter()
+        .filter(|region| !fair_data_matrix(region))
+        .map(|region| Region {
+            format: region.format,
+            text: region.text,
+            polygon: region.polygon.map(|point| point.map(f64::from)),
+            support: region.support as u64,
+            localization_score: Some(f64::from(region.localization_score)),
+        })
+}
+
 /// Appends the reads of the 2D readers and the linear sweep, and their unread regions
 /// where requested. Returns whether one of the scans was unfinished.
 fn merge_extras(
@@ -1401,13 +1412,7 @@ fn merge_extras(
     for extra in extras {
         reads.extend(extra.barcodes.into_iter().map(Read::additional));
         if include_regions {
-            unread.extend(extra.regions.into_iter().map(|region| Region {
-                format: region.format,
-                text: region.text,
-                polygon: region.polygon.map(|point| point.map(f64::from)),
-                support: region.support as u64,
-                localization_score: Some(f64::from(region.localization_score)),
-            }));
+            unread.extend(reported_regions(extra.regions));
         }
         unfinished |= extra.unfinished;
     }
@@ -1865,7 +1870,6 @@ const LOCATED_QR_SCORE: f32 = 1.;
 /// symbols is read.
 #[cfg(not(feature = "low"))]
 const REGION_RETRIES: usize = 32;
-#[cfg(not(feature = "low"))]
 /// Whether `region` is a Data Matrix candidate whose border is only fair, not clean.
 fn fair_data_matrix(region: &barcode_multiformat::regions::Region) -> bool {
     region.format == "DataMatrix"
@@ -1916,6 +1920,7 @@ fn matrix_crops(
     scan.unfinished |= scan.regions.iter().any(|region| {
         let selected = retry_format(&region.format);
         mask & selected != 0
+            && !fair_data_matrix(region)
             && !scan.barcodes.iter().any(|read| {
                 read.format == region.format
                     && crate::signal_recovery::covered(region.polygon, read.polygon)
@@ -2252,6 +2257,38 @@ mod matrix_budget_tests {
         } else {
             assert_eq!(fair_copies(), CropCopy::ALL);
         }
+    }
+
+    #[test]
+    fn fair_data_matrix_regions_are_retried_but_not_listed() {
+        // Clean and fair Data Matrix regions, and a QR region with as low a score.
+        let mut qr = square(110., 20., 0.5);
+        qr.format = "QRCode".into();
+        let regions = vec![square(10., 20., 1.), square(60., 20., 0.9), qr];
+        let listed: Vec<_> = super::reported_regions(regions)
+            .map(|region| (region.format, region.polygon[0][0]))
+            .collect();
+        assert_eq!(
+            listed,
+            [("DataMatrix".to_owned(), 10.), ("QRCode".to_owned(), 110.)]
+        );
+        // A fair candidate alone leaves no listed recovery pending.
+        let mut scan = barcode_multiformat::Scan {
+            barcodes: Vec::new(),
+            regions: vec![square(10., 20., 0.9)],
+            unfinished: false,
+            lines: 0,
+        };
+        let pixels = vec![255; 160 * 300];
+        super::matrix_crops(
+            &pixels,
+            [160, 300],
+            DATA_MATRIX,
+            &mut scan,
+            &[],
+            |_, _, _| Vec::new(),
+        );
+        assert!(!scan.unfinished);
     }
 
     #[test]
