@@ -86,6 +86,8 @@ pub(crate) fn decode(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
         }
         at += 6;
     }
+    // The cap, with room left for the stop pattern.
+    *limited |= at + 5 <= r.len();
     None
 }
 
@@ -242,6 +244,18 @@ mod tests {
             let mut cut = symbol.clone();
             cut[0] = 3.;
             assert!(decode_runs(&cut, false, CODE11).is_empty(), "cut {text}");
+        }
+    }
+
+    #[test]
+    fn the_length_cap_is_reported() {
+        for (characters, capped) in [(63, false), (64, true), (80, true)] {
+            let symbol = runs(&"1".repeat(characters), 2., 0.);
+            let mut limited = false;
+            let read = decode(&symbol, 1, &mut limited);
+            // Ones with no check digits are no symbol at any length.
+            assert!(read.is_none(), "{characters}");
+            assert_eq!(limited, capped, "{characters}");
         }
     }
 
