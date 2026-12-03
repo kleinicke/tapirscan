@@ -23,7 +23,9 @@ Future<void> main(List<String> args) async {
   try {
     final result = await scanner.scan(
       PixelImage(
-        image.convert(numChannels: 3).getBytes(order: img.ChannelOrder.rgb),
+        image
+            .convert(format: img.Format.uint8, numChannels: 3)
+            .getBytes(order: img.ChannelOrder.rgb),
         width: image.width,
         height: image.height,
         channels: 3,
