@@ -1,4 +1,6 @@
 //! Independent GS1 `DataBar Expanded` (single-row) decoder and GS1 bit parser.
+
+use crate::databar_tables::{EXPANDED_FINDERS as FINDERS, EXPANDED_SEQUENCES as SEQUENCES};
 use crate::{
     databar::{Pattern, compositions, key, lookup_character, match_finder},
     gs1::element,
@@ -6,32 +8,6 @@ use crate::{
 };
 use std::fmt::Write as _;
 use std::sync::OnceLock;
-const FINDERS: [[u8; 5]; 12] = [
-    [1, 8, 4, 1, 1],
-    [1, 1, 4, 8, 1],
-    [3, 6, 4, 1, 1],
-    [1, 1, 4, 6, 3],
-    [3, 4, 6, 1, 1],
-    [1, 1, 6, 4, 3],
-    [3, 2, 8, 1, 1],
-    [1, 1, 8, 2, 3],
-    [2, 6, 5, 1, 1],
-    [1, 1, 5, 6, 2],
-    [2, 2, 9, 1, 1],
-    [1, 1, 9, 2, 2],
-];
-const SEQUENCES: [&[usize]; 10] = [
-    &[1, 2],
-    &[1, 4, 3],
-    &[1, 6, 3, 8],
-    &[1, 10, 3, 8, 5],
-    &[1, 10, 3, 8, 7, 12],
-    &[1, 10, 3, 8, 9, 12, 11],
-    &[1, 2, 3, 4, 5, 6, 7, 8],
-    &[1, 2, 3, 4, 5, 6, 7, 10, 9],
-    &[1, 2, 3, 4, 5, 6, 7, 10, 11, 12],
-    &[1, 2, 3, 4, 5, 8, 7, 10, 9, 12, 11],
-];
 fn table() -> &'static Vec<Pattern> {
     static TABLE: OnceLock<Vec<Pattern>> = OnceLock::new();
     TABLE.get_or_init(|| {

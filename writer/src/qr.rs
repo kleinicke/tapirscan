@@ -8,6 +8,7 @@
 
 use crate::bits::Bits;
 use crate::gf::Gf;
+use crate::qr_tables::{BLOCKS, ECC as ECC_PER_BLOCK};
 use crate::symbol::{BitMatrix, SymbolKind};
 use crate::{Encoded, Error, Format, Options, Result, gs1};
 
@@ -15,46 +16,6 @@ use crate::{Encoded, Error, Format, Options, Result, gs1};
 mod micro;
 
 const ALNUM: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:";
-
-/// Error-correction codewords per block, by level (L, M, Q, H) and version.
-const ECC_PER_BLOCK: [[u8; 41]; 4] = [
-    [
-        0, 7, 10, 15, 20, 26, 18, 20, 24, 30, 18, 20, 24, 26, 30, 22, 24, 28, 30, 28, 28, 28, 28,
-        30, 30, 26, 28, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30,
-    ],
-    [
-        0, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26, 30, 22, 22, 24, 24, 28, 28, 26, 26, 26, 26, 28,
-        28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28,
-    ],
-    [
-        0, 13, 22, 18, 26, 18, 24, 18, 22, 20, 24, 28, 26, 24, 20, 30, 24, 28, 28, 26, 30, 28, 30,
-        30, 30, 30, 28, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30,
-    ],
-    [
-        0, 17, 28, 22, 16, 22, 28, 26, 26, 24, 28, 24, 28, 22, 24, 24, 30, 28, 28, 26, 28, 30, 24,
-        30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30,
-    ],
-];
-
-/// Error-correction blocks, by level and version.
-const BLOCKS: [[u8; 41]; 4] = [
-    [
-        0, 1, 1, 1, 1, 1, 2, 2, 2, 2, 4, 4, 4, 4, 4, 6, 6, 6, 6, 7, 8, 8, 9, 9, 10, 12, 12, 12, 13,
-        14, 15, 16, 17, 18, 19, 19, 20, 21, 22, 24, 25,
-    ],
-    [
-        0, 1, 1, 1, 2, 2, 4, 4, 4, 5, 5, 5, 8, 9, 9, 10, 10, 11, 13, 14, 16, 17, 17, 18, 20, 21,
-        23, 25, 26, 28, 29, 31, 33, 35, 37, 38, 40, 43, 45, 47, 49,
-    ],
-    [
-        0, 1, 1, 2, 2, 4, 4, 6, 6, 8, 8, 8, 10, 12, 16, 12, 17, 16, 18, 21, 20, 23, 23, 25, 27, 29,
-        34, 34, 35, 38, 40, 43, 45, 48, 51, 53, 56, 59, 62, 65, 68,
-    ],
-    [
-        0, 1, 1, 2, 4, 4, 4, 5, 6, 8, 8, 11, 11, 16, 16, 18, 16, 19, 21, 25, 25, 25, 34, 30, 32,
-        35, 37, 40, 42, 45, 48, 51, 54, 57, 60, 63, 66, 70, 74, 77, 81,
-    ],
-];
 
 pub(crate) fn encode(format: Format, data: &[u8], options: &Options) -> Result<Encoded> {
     if data.is_empty() {
@@ -481,7 +442,7 @@ fn data_codewords(version: usize, ecc: usize) -> usize {
             raw -= 36;
         }
     }
-    raw / 8 - usize::from(ECC_PER_BLOCK[ecc][version]) * usize::from(BLOCKS[ecc][version])
+    raw / 8 - ECC_PER_BLOCK[ecc][version] * BLOCKS[ecc][version]
 }
 
 fn qr_modes(version: usize) -> Modes {
@@ -561,8 +522,8 @@ fn qr(data: &[u8], o: &Options, byte_only: bool) -> Result<BitMatrix> {
         let mut stream = prefix.clone();
         modes.write(&mut stream, &payload, segs, o.gs1);
         let codewords = finish(stream, capacity, 4);
-        let blocks = usize::from(BLOCKS[ecc][version]);
-        let total = capacity / 8 + usize::from(ECC_PER_BLOCK[ecc][version]) * blocks;
+        let blocks = BLOCKS[ecc][version];
+        let total = capacity / 8 + ECC_PER_BLOCK[ecc][version] * blocks;
         let all = interleave(&codewords, total, blocks);
         return Ok(qr_matrix(version, ecc, &all, o.mask));
     }

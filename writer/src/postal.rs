@@ -2,6 +2,7 @@
 //! Intelligent Mail, Korea Post, POSTNET and PLANET.
 
 use crate::gf::Gf;
+use crate::postal_tables::{C_CHARSET, C_TABLE, IMAIL_BIT_POSITIONS as BIT_POSITIONS};
 use crate::symbol::{BitMatrix, FourState, FourStateBar as B, Linear, SymbolKind};
 use crate::{Encoded, Error, Format, Options, Result};
 
@@ -103,75 +104,6 @@ fn kix(data: &[u8]) -> Result<(Vec<B>, String)> {
 }
 
 // --- Australia Post -------------------------------------------------------
-
-/// Bar codes of the C table in the order of [`C_CHARSET`].
-const C_CHARSET: &[u8; 64] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz #";
-const C_TABLE: [[u8; 3]; 64] = [
-    [2, 2, 2],
-    [3, 0, 0],
-    [3, 0, 1],
-    [3, 0, 2],
-    [3, 1, 0],
-    [3, 1, 1],
-    [3, 1, 2],
-    [3, 2, 0],
-    [3, 2, 1],
-    [3, 2, 2],
-    [0, 0, 0],
-    [0, 0, 1],
-    [0, 0, 2],
-    [0, 1, 0],
-    [0, 1, 1],
-    [0, 1, 2],
-    [0, 2, 0],
-    [0, 2, 1],
-    [0, 2, 2],
-    [1, 0, 0],
-    [1, 0, 1],
-    [1, 0, 2],
-    [1, 1, 0],
-    [1, 1, 1],
-    [1, 1, 2],
-    [1, 2, 0],
-    [1, 2, 1],
-    [1, 2, 2],
-    [2, 0, 0],
-    [2, 0, 1],
-    [2, 0, 2],
-    [2, 1, 0],
-    [2, 1, 1],
-    [2, 1, 2],
-    [2, 2, 0],
-    [2, 2, 1],
-    [0, 2, 3],
-    [0, 3, 0],
-    [0, 3, 1],
-    [0, 3, 2],
-    [0, 3, 3],
-    [1, 0, 3],
-    [1, 1, 3],
-    [1, 2, 3],
-    [1, 3, 0],
-    [1, 3, 1],
-    [1, 3, 2],
-    [1, 3, 3],
-    [2, 0, 3],
-    [2, 1, 3],
-    [2, 2, 3],
-    [2, 3, 0],
-    [2, 3, 1],
-    [2, 3, 2],
-    [2, 3, 3],
-    [3, 0, 3],
-    [3, 1, 3],
-    [3, 2, 3],
-    [3, 3, 0],
-    [3, 3, 1],
-    [3, 3, 2],
-    [3, 3, 3],
-    [0, 0, 3],
-    [0, 1, 3],
-];
 
 fn australia_post(data: &[u8]) -> Result<(Vec<B>, String)> {
     let text = crate::ascii(data, "Australia Post")?;
@@ -289,17 +221,6 @@ fn japan_post(data: &[u8]) -> Result<(Vec<B>, String)> {
 }
 
 // --- Intelligent Mail -------------------------------------------------------
-
-/// Bar map: entry `13 * i + j` is the position (1-based) of bit `j` of
-/// character `i`; positions 1-65 are descenders, 66-130 ascenders.
-const BIT_POSITIONS: [u8; 130] = [
-    67, 6, 78, 16, 86, 95, 34, 40, 45, 113, 117, 121, 62, 87, 18, 104, 41, 76, 57, 119, 115, 72,
-    97, 2, 127, 26, 105, 35, 122, 52, 114, 7, 24, 82, 68, 63, 94, 44, 77, 112, 70, 100, 39, 30,
-    107, 15, 125, 85, 10, 65, 54, 88, 20, 106, 46, 66, 8, 116, 29, 61, 99, 80, 90, 37, 123, 51, 25,
-    84, 129, 56, 4, 109, 96, 28, 36, 47, 11, 71, 33, 102, 21, 9, 17, 49, 124, 79, 64, 91, 42, 69,
-    53, 60, 14, 1, 27, 103, 126, 75, 89, 50, 120, 19, 32, 110, 92, 111, 130, 59, 31, 12, 81, 43,
-    55, 5, 74, 22, 101, 128, 58, 118, 48, 108, 38, 98, 93, 23, 83, 13, 73, 3,
-];
 
 /// Table of `length` 13-bit characters with `n` set bits (USPS-B-3200 appendix D).
 fn char_table(n: u32, length: usize) -> Vec<u16> {

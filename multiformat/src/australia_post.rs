@@ -12,6 +12,7 @@
 //! up to trailing filler, and as characters otherwise; a trailing `z` (three
 //! trackers, the same as filler) is not reported.
 use crate::four_state::Bar;
+use crate::postal_tables::{C_CHARSET, C_TABLE};
 use crate::reed_solomon;
 
 const LENGTHS: [usize; 3] = [37, 52, 67];
@@ -20,76 +21,6 @@ const FRAME: [Bar; 2] = [Bar::Ascender, Bar::Tracker];
 const PARITY: usize = 4;
 /// Filler and the bar code of a tracker.
 const FILLER: u8 = 3;
-
-/// Characters of the C table, in the order of [`C_TABLE`].
-const C_CHARSET: &[u8; 64] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz #";
-/// Bar codes (0 full, 1 ascender, 2 descender, 3 tracker) of each C character.
-const C_TABLE: [[u8; 3]; 64] = [
-    [2, 2, 2],
-    [3, 0, 0],
-    [3, 0, 1],
-    [3, 0, 2],
-    [3, 1, 0],
-    [3, 1, 1],
-    [3, 1, 2],
-    [3, 2, 0],
-    [3, 2, 1],
-    [3, 2, 2],
-    [0, 0, 0],
-    [0, 0, 1],
-    [0, 0, 2],
-    [0, 1, 0],
-    [0, 1, 1],
-    [0, 1, 2],
-    [0, 2, 0],
-    [0, 2, 1],
-    [0, 2, 2],
-    [1, 0, 0],
-    [1, 0, 1],
-    [1, 0, 2],
-    [1, 1, 0],
-    [1, 1, 1],
-    [1, 1, 2],
-    [1, 2, 0],
-    [1, 2, 1],
-    [1, 2, 2],
-    [2, 0, 0],
-    [2, 0, 1],
-    [2, 0, 2],
-    [2, 1, 0],
-    [2, 1, 1],
-    [2, 1, 2],
-    [2, 2, 0],
-    [2, 2, 1],
-    [0, 2, 3],
-    [0, 3, 0],
-    [0, 3, 1],
-    [0, 3, 2],
-    [0, 3, 3],
-    [1, 0, 3],
-    [1, 1, 3],
-    [1, 2, 3],
-    [1, 3, 0],
-    [1, 3, 1],
-    [1, 3, 2],
-    [1, 3, 3],
-    [2, 0, 3],
-    [2, 1, 3],
-    [2, 2, 3],
-    [2, 3, 0],
-    [2, 3, 1],
-    [2, 3, 2],
-    [2, 3, 3],
-    [3, 0, 3],
-    [3, 1, 3],
-    [3, 2, 3],
-    [3, 3, 0],
-    [3, 3, 1],
-    [3, 3, 2],
-    [3, 3, 3],
-    [0, 0, 3],
-    [0, 1, 3],
-];
 
 const fn code(bar: Bar) -> u8 {
     match bar {

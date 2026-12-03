@@ -1,19 +1,10 @@
 //! Independent GS1 `DataBar` Omnidirectional width/rank decoder.
 //! Standard group/finder tables are referenced from Zint's BSD-licensed encoder;
 //! composition enumeration and decoding here are project-owned.
+
+use crate::databar_tables::{OMNI_FINDERS as FINDERS, OMNI_WEIGHTS as WEIGHTS};
 use crate::linear::{Read, pattern_error};
 use std::sync::OnceLock;
-const FINDERS: [[u8; 5]; 9] = [
-    [3, 8, 2, 1, 1],
-    [3, 5, 5, 1, 1],
-    [3, 3, 7, 1, 1],
-    [3, 1, 9, 1, 1],
-    [2, 7, 4, 1, 1],
-    [2, 5, 6, 1, 1],
-    [2, 3, 8, 1, 1],
-    [1, 5, 7, 1, 1],
-    [1, 3, 9, 1, 1],
-];
 const GROUPS: [(usize, usize, usize, usize, usize); 9] = [
     (0, 1, 12, 4, 8),
     (161, 10, 10, 6, 6),
@@ -24,12 +15,6 @@ const GROUPS: [(usize, usize, usize, usize, usize); 9] = [
     (336, 20, 7, 8, 4),
     (1036, 48, 9, 6, 6),
     (1516, 81, 11, 4, 8),
-];
-const WEIGHTS: [[usize; 8]; 4] = [
-    [1, 3, 9, 27, 2, 6, 18, 54],
-    [4, 12, 36, 29, 8, 24, 72, 58],
-    [16, 48, 65, 37, 32, 17, 51, 74],
-    [64, 34, 23, 69, 49, 68, 46, 59],
 ];
 #[derive(Clone)]
 pub(crate) struct Pattern {

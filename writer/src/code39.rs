@@ -20,19 +20,12 @@
 //!   always read as PZN-8 without check digit. The text is the number without
 //!   `-`.
 
+use crate::linear_tables::C39 as PATTERNS;
 use crate::symbol::{Linear, SymbolKind};
 use crate::{Encoded, Error, Format, Options, Result, ascii, digits};
 
 pub(crate) const ALPHABET: &[u8; 43] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-. $/+%";
 const CODE32_ALPHABET: &[u8; 32] = b"0123456789BCDFGHJKLMNPQRSTUVWXYZ";
-/// Wide-element bit masks (first element in the highest of nine bits) per
-/// `ALPHABET` index; entry 43 is the `*` start/stop character.
-const PATTERNS: [u16; 44] = [
-    0x034, 0x121, 0x061, 0x160, 0x031, 0x130, 0x070, 0x025, 0x124, 0x064, 0x109, 0x049, 0x148,
-    0x019, 0x118, 0x058, 0x00d, 0x10c, 0x04c, 0x01c, 0x103, 0x043, 0x142, 0x013, 0x112, 0x052,
-    0x007, 0x106, 0x046, 0x016, 0x181, 0x0c1, 0x1c0, 0x091, 0x190, 0x0d0, 0x085, 0x184, 0x0c4,
-    0x0a8, 0x0a2, 0x08a, 0x02a, 0x094,
-];
 
 /// Push the `n` elements of `bits` (first element in the highest bit): set is
 /// wide (3 modules), clear is narrow.

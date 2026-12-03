@@ -10,14 +10,11 @@
 //! Wide:narrow is 3:1, with one narrow module between characters.
 
 use crate::code39::elements;
+use crate::linear_tables::CODA as PATTERNS;
 use crate::symbol::{Linear, SymbolKind};
 use crate::{Encoded, Error, Options, Result};
 
 const ALPHABET: &[u8; 20] = b"0123456789-$:/.+ABCD";
-/// Wide-element masks (first element in the highest of seven bits) per `ALPHABET` index.
-const PATTERNS: [u16; 20] = [
-    3, 6, 9, 96, 18, 66, 33, 36, 48, 72, 12, 24, 69, 81, 84, 21, 26, 41, 11, 14,
-];
 
 pub(crate) fn encode(data: &[u8], options: &Options) -> Result<Encoded> {
     let value = |c: u8| ALPHABET.iter().position(|&a| a == c);
@@ -63,7 +60,7 @@ pub(crate) fn encode(data: &[u8], options: &Options) -> Result<Encoded> {
         if i > 0 {
             widths.push(1);
         }
-        elements(PATTERNS[value(c).unwrap_or(0)], 7, &mut widths);
+        elements(PATTERNS[value(c).unwrap_or(0)].into(), 7, &mut widths);
     }
     Ok((
         SymbolKind::Linear(Linear::new(widths, Linear::DEFAULT_HEIGHT)),

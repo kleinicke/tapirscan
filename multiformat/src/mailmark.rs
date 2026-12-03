@@ -11,41 +11,12 @@
 //! chain ID (2 or 6 digits), item ID (8 digits) and the 9-character postcode
 //! field padded with spaces.
 use crate::four_state::Bar;
+use crate::postal_tables::{
+    MAILMARK_EVEN as EVEN, MAILMARK_EXTENDERS_C as GROUPS_C, MAILMARK_EXTENDERS_L as GROUPS_L,
+    MAILMARK_ODD as ODD, MAILMARK_POSTCODES as POSTCODES,
+};
 use crate::reed_solomon::Field;
 use std::sync::OnceLock;
-
-/// Six-bit symbols with even parity, by base-30 digit.
-const EVEN: [u8; 30] = [
-    0x03, 0x05, 0x06, 0x09, 0x0A, 0x0C, 0x0F, 0x11, 0x12, 0x14, 0x17, 0x18, 0x1B, 0x1D, 0x1E, 0x21,
-    0x22, 0x24, 0x27, 0x28, 0x2B, 0x2D, 0x2E, 0x30, 0x33, 0x35, 0x36, 0x39, 0x3A, 0x3C,
-];
-
-/// Six-bit symbols with odd parity, by base-32 digit.
-const ODD: [u8; 32] = [
-    0x01, 0x02, 0x04, 0x07, 0x08, 0x0B, 0x0D, 0x0E, 0x10, 0x13, 0x15, 0x16, 0x19, 0x1A, 0x1C, 0x1F,
-    0x20, 0x23, 0x25, 0x26, 0x29, 0x2A, 0x2C, 0x2F, 0x31, 0x32, 0x34, 0x37, 0x38, 0x3B, 0x3D, 0x3E,
-];
-
-/// Extender group of each symbol, barcode C.
-const GROUPS_C: [usize; 22] = [
-    3, 5, 7, 11, 13, 14, 16, 17, 19, 0, 1, 2, 4, 6, 8, 9, 10, 12, 15, 18, 20, 21,
-];
-
-/// Extender group of each symbol, barcode L.
-const GROUPS_L: [usize; 26] = [
-    2, 5, 7, 8, 13, 14, 15, 16, 21, 22, 23, 0, 1, 3, 4, 6, 9, 10, 11, 12, 17, 18, 19, 20, 24, 25,
-];
-
-/// Postcode patterns in the order of their value ranges: `A` a letter, `L` a
-/// letter of [`LIMITED`], `N` a digit, `S` a space.
-const POSTCODES: [&[u8; 9]; 6] = [
-    b"ANANLLNLS",
-    b"AANNLLNLS",
-    b"AANNNLLNL",
-    b"AANANLLNL",
-    b"ANNLLNLSS",
-    b"ANNNLLNLS",
-];
 
 /// Letters of the inward code and the delivery point suffix.
 const LIMITED: &[u8; 20] = b"ABDEFGHJLNPQRSTUWXYZ";

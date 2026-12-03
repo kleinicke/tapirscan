@@ -1,4 +1,6 @@
 //! `MaxiCode` circular finder localization and affine hexagonal-grid sampling.
+
+use crate::maxicode_tables::MARKERS;
 use crate::{Detection, maxicode, maxicode_tables::GRID};
 #[derive(Clone)]
 struct Center {
@@ -8,21 +10,6 @@ struct Center {
     sy: f32,
     support: usize,
 }
-const MARKERS: [(usize, usize); 13] = [
-    (0, 28),
-    (0, 29),
-    (9, 10),
-    (9, 11),
-    (10, 11),
-    (15, 7),
-    (16, 8),
-    (16, 20),
-    (17, 20),
-    (22, 10),
-    (23, 10),
-    (22, 17),
-    (23, 17),
-];
 fn pixel(bits: &[bool], w: usize, h: usize, x: f32, y: f32) -> Option<bool> {
     if x < 0. || y < 0. || x >= crate::numeric::usize_f32(w) || y >= crate::numeric::usize_f32(h) {
         None
