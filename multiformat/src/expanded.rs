@@ -1,6 +1,7 @@
 //! Independent GS1 `DataBar Expanded` (single-row) decoder and GS1 bit parser.
 use crate::{
     databar::{Pattern, compositions, key, lookup_character, match_finder},
+    gs1::element,
     linear::{Read, pattern_error},
 };
 use std::fmt::Write as _;
@@ -297,51 +298,6 @@ fn payload_mode(words: &[usize], reset_separator: bool) -> Option<String> {
     (!out.is_empty()).then_some(out)
 }
 
-/// The identifier length, fixed data length (0 if variable), longest data and
-/// whether the data is all digits of the GS1 element starting `rest`.
-fn element(rest: &[u8]) -> Option<(usize, usize, usize, bool)> {
-    let digit = |at: usize| rest.get(at)?.checked_sub(b'0').filter(|&d| d < 10);
-    let two = u16::from(digit(0)?) * 10 + u16::from(digit(1)?);
-    Some(match two {
-        0 => (2, 18, 18, true),
-        1..=3 => (2, 14, 14, true),
-        10 | 21 => (2, 0, 20, false),
-        11..=13 | 15..=17 => (2, 6, 6, true),
-        20 => (2, 2, 2, true),
-        22 => (2, 0, 29, false),
-        30 | 37 => (2, 0, 8, true),
-        90 => (2, 0, 30, false),
-        91..=99 => (2, 0, 90, false),
-        _ => match two * 10 + u16::from(digit(2)?) {
-            235 => (3, 0, 28, false),
-            240 | 241 | 250 | 251 | 253 | 400 | 401 | 403 => (3, 0, 30, false),
-            242 => (3, 0, 6, true),
-            243 | 254 | 420 | 710..=716 => (3, 0, 20, false),
-            255 => (3, 0, 25, true),
-            402 => (3, 17, 17, true),
-            410..=417 => (3, 13, 13, true),
-            421 => (3, 0, 12, false),
-            422 | 424 | 426 => (3, 3, 3, true),
-            423 | 425 => (3, 0, 15, true),
-            427 => (3, 0, 3, false),
-            // The rest have four digits.
-            three => {
-                digit(3)?;
-                match three {
-                    310..=369 | 395 => (4, 6, 6, true),
-                    390 | 392 => (4, 0, 15, true),
-                    391 | 393 => (4, 0, 18, true),
-                    394 => (4, 4, 4, true),
-                    430..=433 | 700..=704 | 723..=725 | 800..=803 | 810 | 811 | 820 => {
-                        (4, 0, 70, false)
-                    }
-                    _ => return None,
-                }
-            }
-        },
-    })
-}
-
 // Some Expanded encoders keep the alphanumeric state across FNC1, others
 // switch to numeric as GS1 specifies. Resolve differing parses only
 // when exactly one has a valid known GS1 element-string structure. Never use
@@ -354,22 +310,20 @@ fn known_gs1(text: &str) -> bool {
             at += 1;
             continue;
         }
-        let Some((ai, fixed, maximum, numeric)) = element(&bytes[at..]) else {
+        let Some(element) = element(&bytes[at..]) else {
             return false;
         };
-        at += ai;
-        let length = if fixed > 0 {
-            fixed
-        } else {
+        at += element.identifier;
+        let length = element.fixed.unwrap_or_else(|| {
             bytes[at..]
                 .iter()
                 .position(|&b| b == 29)
                 .unwrap_or(bytes.len() - at)
-        };
-        if length == 0 || length > maximum || at + length > bytes.len() {
+        });
+        if length == 0 || length > element.maximum || at + length > bytes.len() {
             return false;
         }
-        if numeric && !bytes[at..at + length].iter().all(u8::is_ascii_digit) {
+        if element.numeric && !bytes[at..at + length].iter().all(u8::is_ascii_digit) {
             return false;
         }
         at += length;
