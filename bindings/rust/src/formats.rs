@@ -452,16 +452,14 @@ fn drop_unchecked_fragments(reads: &mut Vec<Read>) {
     // best-ranked one.
     let mut kept: Vec<Read> = Vec::with_capacity(reads.len());
     for read in reads.drain(..) {
-        let duplicate = matches!(
-            read.format.as_str(),
-            "Industrial25" | "IATA25" | "Matrix25" | "Pharmacode" | "Code11" | "KoreaPost"
-        ) && kept.iter().any(|other| {
-            other.format == read.format
-                && other.text == read.text
-                && (overlap_quads(&read.polygon, &other.polygon).0 >= 0.65
-                    || along_same_bars(&other.polygon, &read.polygon, 1.)
-                    || along_same_bars(&read.polygon, &other.polygon, 1.))
-        });
+        let duplicate = barcode_multiformat::linear::is_unchecked_opt_in(&read.format)
+            && kept.iter().any(|other| {
+                other.format == read.format
+                    && other.text == read.text
+                    && (overlap_quads(&read.polygon, &other.polygon).0 >= 0.65
+                        || along_same_bars(&other.polygon, &read.polygon, 1.)
+                        || along_same_bars(&read.polygon, &other.polygon, 1.))
+            });
         if !duplicate {
             kept.push(read);
         }

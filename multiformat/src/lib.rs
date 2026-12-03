@@ -1086,14 +1086,9 @@ pub fn scan_with_images(
         if g.support < 2 && width.min(height) > 4 {
             continue;
         }
-        // The checkless opt-in bar codes need a third agreeing line, as in the
+        // The unchecked opt-in bar codes need a third agreeing line, as in the
         // localized recovery.
-        if g.support < 3
-            && matches!(
-                g.format.as_str(),
-                "Industrial25" | "IATA25" | "Matrix25" | "Pharmacode" | "Code11" | "KoreaPost"
-            )
-        {
+        if g.support < 3 && linear::is_unchecked_opt_in(&g.format) {
             continue;
         }
         if !g.decoded && (g.support < 3 || g.error > 0.08) {

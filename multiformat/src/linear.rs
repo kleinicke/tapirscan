@@ -27,6 +27,34 @@ pub const PHARMACODE: u64 = crate::formats::PHARMACODE;
 pub const CODE11: u64 = crate::formats::CODE11;
 pub const KOREA_POST: u64 = crate::formats::KOREA_POST;
 
+/// The opt-in bar codes with no check or only a weak one. Their reads need a
+/// third agreeing line.
+const UNCHECKED_OPT_IN: [(u64, &str); 6] = [
+    (INDUSTRIAL25, "Industrial25"),
+    (IATA25, "IATA25"),
+    (MATRIX25, "Matrix25"),
+    (PHARMACODE, "Pharmacode"),
+    (CODE11, "Code11"),
+    (KOREA_POST, "KoreaPost"),
+];
+
+/// The format bits of [`is_unchecked_opt_in`].
+pub const UNCHECKED_OPT_IN_MASK: u64 = {
+    let mut mask = 0;
+    let mut index = 0;
+    while index < UNCHECKED_OPT_IN.len() {
+        mask |= UNCHECKED_OPT_IN[index].0;
+        index += 1;
+    }
+    mask
+};
+
+/// Whether `format` names an opt-in bar code with no check or only a weak one.
+#[must_use]
+pub fn is_unchecked_opt_in(format: &str) -> bool {
+    UNCHECKED_OPT_IN.iter().any(|&(_, name)| name == format)
+}
+
 /// EAN/UPC add-on (supplement) policy, passed beside the format mask.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum AddOn {
