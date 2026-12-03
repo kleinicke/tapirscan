@@ -13,7 +13,7 @@ sys.path.insert(
         str(Path(__file__).resolve().parents[1] / "bindings/python/src"),
     ),
 )
-from tapirscan import ScanSession
+from tapirscan import Barcode, ScanSession
 
 
 class SessionTests(unittest.TestCase):
@@ -62,6 +62,17 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(s.mode, "list")
         self.assertEqual(s.finish(), ())
         self.assertTrue(s.finished)
+
+    def test_scan_results(self) -> None:
+        """Check that a scan result and its identity count as one barcode."""
+        barcode = Barcode(text="4006381333931", polygon=(), format="EAN13")
+        s = ScanSession(mode="list")
+        self.assertTrue(s.accept(barcode))
+        self.assertFalse(s.accept("EAN13", "4006381333931"))
+        self.assertTrue(s.accept(barcode, repeat=True))
+        self.assertEqual(s.entries[0].quantity, 2)
+        with self.assertRaises(TypeError):
+            s.accept(barcode, "4006381333931")  # ty: ignore[invalid-argument-type]
 
     def test_invalid_inputs(self) -> None:
         """Check invalid inputs behavior."""

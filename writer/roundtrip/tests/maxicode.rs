@@ -1,5 +1,5 @@
 use tapirscan_write::{Error, Format, Options, StructuredAppend, encode};
-use tapirscan_write_roundtrip::{DIGITS, Rng, read};
+use tapirscan_write_roundtrip::{DIGITS, Rng, read, zint_for, zint_output, zint_path};
 
 const UPPER: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 const LOWER: &[u8] = b"abcdefghijklmnopqrstuvwxyz";
@@ -61,10 +61,8 @@ fn modes_4_5_6() {
         let max = if mode == 5 { 70 } else { 90 };
         let len = rng.range(1, max);
         let data = payload(&mut rng, i / 3, len);
-        let options = Options {
-            mode: Some(mode),
-            ..Options::default()
-        };
+        let mut options = Options::default();
+        options.mode = Some(mode);
         let module = [4.0, 2.5, 5.0, 4.5][i % 4];
         if let Some(got) = read_back(&options, &data, module) {
             assert_eq!(got, data, "mode {mode} {data:?}");
@@ -99,10 +97,8 @@ fn modes_2_3() {
             d.extend_from_slice(&data);
             data = d;
         }
-        let options = Options {
-            primary: Some(primary.clone()),
-            ..Options::default()
-        };
+        let mut options = Options::default();
+        options.primary = Some(primary.clone());
         let mut expected = format!("{postcode}\x1d{country:03}\x1d{class:03}\x1d").into_bytes();
         let mut full = Vec::new();
         if data.starts_with(b"[)>\x1e01\x1d96") && data[7..9].iter().all(u8::is_ascii_digit) {
@@ -133,25 +129,17 @@ fn eci_append_and_init() {
         } else {
             payload(&mut rng, i, 20)
         };
-        let options = Options {
-            eci: Some(eci),
-            mode: Some(if i % 2 == 0 { 4 } else { 6 }),
-            ..Options::default()
-        };
+        let mut options = Options::default();
+        options.eci = Some(eci);
+        options.mode = Some(if i % 2 == 0 { 4 } else { 6 });
         let got = read_back(&options, &data, 4.0).unwrap();
         assert_eq!(got, data, "eci {eci}");
     }
     for (index, total) in [(1u8, 2u8), (2, 2), (3, 8), (8, 8), (5, 7)] {
         let data = payload(&mut rng, 3, 25);
-        let options = Options {
-            structured_append: Some(StructuredAppend {
-                index,
-                count: total,
-                id: 0,
-            }),
-            eci: (index % 2 == 0).then_some(26),
-            ..Options::default()
-        };
+        let mut options = Options::default();
+        options.structured_append = Some(StructuredAppend::new(index, total, 0));
+        options.eci = (index % 2 == 0).then_some(26);
         let symbol = encode(Format::MaxiCode, &data, &options).unwrap();
         let found = read(&symbol, 4.0);
         let sa = found[0]
@@ -165,14 +153,11 @@ fn eci_append_and_init() {
         let got = found[0].payload_bytes.clone().unwrap();
         assert_eq!(got, data);
     }
-    let symbol = encode(
-        Format::MaxiCode,
-        b"INIT",
-        &Options {
-            reader_init: true,
-            ..Options::default()
-        },
-    )
+    let symbol = encode(Format::MaxiCode, b"INIT", &{
+        let mut o = Options::default();
+        o.reader_init = true;
+        o
+    })
     .unwrap();
     let found = read(&symbol, 4.0);
     assert_eq!(found[0].reader_initialization, Some(true));
@@ -180,10 +165,11 @@ fn eci_append_and_init() {
 
 #[test]
 fn option_errors() {
-    let o = |mode, primary: Option<&str>| Options {
-        mode,
-        primary: primary.map(String::from),
-        ..Options::default()
+    let o = |mode, primary: Option<&str>| {
+        let mut o = Options::default();
+        o.mode = mode;
+        o.primary = primary.map(String::from);
+        o
     };
     assert!(encode(Format::MaxiCode, b"A", &o(Some(2), None)).is_err());
     assert!(encode(Format::MaxiCode, b"A", &o(Some(7), None)).is_err());
@@ -193,19 +179,14 @@ fn option_errors() {
     assert!(encode(Format::MaxiCode, &[b'1'; 130], &o(None, None)).is_ok());
 }
 
-/// Rows of Zint's `--dump` (33 rows of 30 modules in 4 hex bytes), or `None`
-/// when Zint is not installed.
-fn zint_dump(args: &[&str], data: &str) -> Option<Vec<Vec<bool>>> {
-    let out = std::process::Command::new("zint")
+/// Rows of Zint's `--dump` (33 rows of 30 modules in 4 hex bytes).
+fn zint_dump(args: &[&str], data: &str) -> Vec<Vec<bool>> {
+    let mut command = std::process::Command::new(zint_path().expect("zint"));
+    command
         .args(["-b", "MAXICODE", "--dump", "-d", data])
-        .args(args)
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let text = String::from_utf8(out.stdout).ok()?;
-    let rows: Vec<Vec<bool>> = text
+        .args(args);
+    String::from_utf8(zint_output(&mut command))
+        .expect("zint dump")
         .lines()
         .map(|line| {
             let bytes: Vec<u8> = line
@@ -216,8 +197,7 @@ fn zint_dump(args: &[&str], data: &str) -> Option<Vec<Vec<bool>>> {
                 .map(|x| bytes[x / 8] & (0x80 >> (x % 8)) != 0)
                 .collect()
         })
-        .collect();
-    Some(rows)
+        .collect()
 }
 
 /// Only payloads whose shortest encoding is unique are compared: where two
@@ -228,99 +208,65 @@ fn zint_dump(args: &[&str], data: &str) -> Option<Vec<Vec<bool>>> {
 #[test]
 fn matches_zint() {
     let cases: &[(&[&str], &str, Options)] = &[
-        (
-            &["--mode=4"],
-            "Hello",
-            Options {
-                mode: Some(4),
-                ..Options::default()
-            },
-        ),
-        (
-            &["--mode=4"],
-            "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
-            Options {
-                mode: Some(4),
-                ..Options::default()
-            },
-        ),
-        (
-            &["--mode=4"],
-            "abc def 0123456789012345 xyz",
-            Options {
-                mode: Some(4),
-                ..Options::default()
-            },
-        ),
-        (
-            &["--mode=4"],
-            "1234567890123456789",
-            Options {
-                mode: Some(4),
-                ..Options::default()
-            },
-        ),
-        (
-            &["--mode=5"],
-            "Enhanced error correction 42",
-            Options {
-                mode: Some(5),
-                ..Options::default()
-            },
-        ),
-        (
-            &["--mode=6"],
-            "Reader programming",
-            Options {
-                mode: Some(6),
-                ..Options::default()
-            },
-        ),
-        (
-            &["--mode=2", "--primary=123456789840001"],
-            "Parcel 7",
-            Options {
-                primary: Some("123456789 840 001".into()),
-                ..Options::default()
-            },
-        ),
-        (
-            &["--mode=3", "--primary=B10500016001"],
-            "Parcel 8",
-            Options {
-                primary: Some("B10500 016 001".into()),
-                ..Options::default()
-            },
-        ),
-        (
-            &["--mode=4", "--eci=26"],
-            "Unicode?",
-            Options {
-                mode: Some(4),
-                eci: Some(26),
-                ..Options::default()
-            },
-        ),
-        (
-            &["--mode=4", "--structapp=2,3"],
-            "Part two",
-            Options {
-                mode: Some(4),
-                structured_append: Some(StructuredAppend {
-                    index: 2,
-                    count: 3,
-                    id: 0,
-                }),
-                ..Options::default()
-            },
-        ),
+        (&["--mode=4"], "Hello", {
+            let mut o = Options::default();
+            o.mode = Some(4);
+            o
+        }),
+        (&["--mode=4"], "ABCDEFGHIJKLMNOPQRSTUVWXYZ", {
+            let mut o = Options::default();
+            o.mode = Some(4);
+            o
+        }),
+        (&["--mode=4"], "abc def 0123456789012345 xyz", {
+            let mut o = Options::default();
+            o.mode = Some(4);
+            o
+        }),
+        (&["--mode=4"], "1234567890123456789", {
+            let mut o = Options::default();
+            o.mode = Some(4);
+            o
+        }),
+        (&["--mode=5"], "Enhanced error correction 42", {
+            let mut o = Options::default();
+            o.mode = Some(5);
+            o
+        }),
+        (&["--mode=6"], "Reader programming", {
+            let mut o = Options::default();
+            o.mode = Some(6);
+            o
+        }),
+        (&["--mode=2", "--primary=123456789840001"], "Parcel 7", {
+            let mut o = Options::default();
+            o.primary = Some("123456789 840 001".into());
+            o
+        }),
+        (&["--mode=3", "--primary=B10500016001"], "Parcel 8", {
+            let mut o = Options::default();
+            o.primary = Some("B10500 016 001".into());
+            o
+        }),
+        (&["--mode=4", "--eci=26"], "Unicode?", {
+            let mut o = Options::default();
+            o.mode = Some(4);
+            o.eci = Some(26);
+            o
+        }),
+        (&["--mode=4", "--structapp=2,3"], "Part two", {
+            let mut o = Options::default();
+            o.mode = Some(4);
+            o.structured_append = Some(StructuredAppend::new(2, 3, 0));
+            o
+        }),
     ];
+    if zint_for("matches_zint").is_none() {
+        return;
+    }
     let mut compared = 0;
     for (args, data, options) in cases {
-        let Some(want) = zint_dump(args, data) else {
-            eprintln!("zint not available, skipping");
-            return;
-        };
+        let want = zint_dump(args, data);
         let symbol = encode(Format::MaxiCode, data.as_bytes(), options).unwrap();
         let tapirscan_write::SymbolKind::Hexagonal(m) = &symbol.kind else {
             panic!("not hexagonal");

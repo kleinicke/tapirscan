@@ -103,6 +103,13 @@ interface Settings {
   experimentalTurbo: number;
 }
 
+/** An error thrown by a RowReader, carried past the engine failure handling. */
+class ReaderFailure extends Error {
+  constructor(readonly error: unknown) {
+    super("The row reader failed");
+  }
+}
+
 /** Check the instance's ABI and open a scanner session in it. */
 function open(instance: WebAssembly.Instance, settings: Settings): [RustExports, number] {
   const { mode, formats, addOnPolicy, experimentalTurbo } = settings;
@@ -283,7 +290,11 @@ export class RustScannerSession {
         exports.tapirscan_input_ptr(this.handle),
         count * row,
       );
-      read(y, count, target);
+      try {
+        read(y, count, target);
+      } catch (error) {
+        throw new ReaderFailure(error);
+      }
       status(exports.tapirscan_push_rows(this.handle, count), "Image rows");
     }
   }
@@ -316,6 +327,8 @@ export class RustScannerSession {
       }
       return scan();
     } catch (error) {
+      // The row reader is not engine code: whatever it throws leaves the engine usable.
+      if (error instanceof ReaderFailure) throw error.error;
       if (!(error instanceof WebAssembly.RuntimeError || error instanceof RangeError)) throw error;
       this.exports = undefined;
       this.handle = 0;

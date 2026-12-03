@@ -53,9 +53,11 @@ public final class ScanSession {
     public List<Entry> entries() {
         return Collections.unmodifiableList(new ArrayList<>(entries.values()));
     }
-    public boolean accept(Barcode barcode) {
+    public boolean accept(Barcode barcode) { return accept(barcode, false); }
+    /** repeat=true deliberately adds a unit; never use it for every frame. */
+    public boolean accept(Barcode barcode, boolean repeat) {
         Objects.requireNonNull(barcode, "barcode");
-        return accept(barcode.format(), barcode.text());
+        return accept(barcode.format(), barcode.text(), repeat);
     }
     public boolean accept(Format format, String text) { return accept(format, text, false); }
     /** repeat=true deliberately adds a unit; never use it for every frame. */

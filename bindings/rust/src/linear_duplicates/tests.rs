@@ -584,6 +584,7 @@ mod assembled_rows {
             bytes: None,
             structured_append: None,
             reader_initialization: false,
+            linked: false,
             addon: None,
             codabar_start_stop: None,
             format: "DataBarExpanded".into(),

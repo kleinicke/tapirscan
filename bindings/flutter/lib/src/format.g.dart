@@ -56,13 +56,13 @@ enum Format {
   iata25('IATA25', 67108864),
   /// Matrix 2 of 5 (Zint: Standard 2 of 5), digits as printed (opt-in).
   matrix25('Matrix25', 134217728),
-  /// Telepen ASCII and self-identifying AIM numeric/mixed modes.
+  /// Telepen ASCII and self-identifying AIM numeric/mixed modes (opt-in).
   telepen('Telepen', 268435456),
   /// Opt-in legacy numeric interpretation of Telepen ASCII-start labels.
   telepenNumeric('TelepenNumeric', 536870912),
   /// Experimental `MicroPDF417` stacked barcode (opt-in).
   microPdf417('MicroPDF417', 1073741824),
-  /// Rectangular Micro QR Code, all 32 sizes at M/H correction.
+  /// Rectangular Micro QR Code, all 32 sizes at M/H correction (opt-in).
   rmQrCode('RMQRCode', 2147483648),
   /// Royal Mail 4-State Customer Code (RM4SCC, CBC), reported without its check character (opt-in).
   rm4scc('RM4SCC', 4294967296),
@@ -75,7 +75,19 @@ enum Format {
   /// USPS Intelligent Mail barcode, reported as tracking code then routing ZIP (opt-in).
   intelligentMail('IntelligentMail', 68719476736),
   /// Han Xin Code (ISO/IEC 20830), versions 1 to 84 (opt-in).
-  hanXin('HanXin', 137438953472);
+  hanXin('HanXin', 137438953472),
+  /// Royal Mail Mailmark 4-state barcodes C and L, read as format, version, class, supply chain, item and destination postcode (opt-in).
+  mailmark('Mailmark', 549755813888),
+  /// Code 11 (USD-8) with one or two modulo-11 check digits, reported with them (opt-in).
+  code11('Code11', 1099511627776),
+  /// Korea Post barcode, six digits and a modulo-10 check digit, reported with it (opt-in).
+  koreaPost('KoreaPost', 2199023255552),
+  /// USPS POSTNET two-state code, read as the ZIP code digits and the check digit (opt-in).
+  postnet('POSTNET', 4398046511104),
+  /// USPS PLANET two-state code, read as its digits and the check digit (opt-in).
+  planet('PLANET', 8796093022208),
+  /// GS1 Composite: a linear GS1 symbol with its CC-A, CC-B or CC-C component, read as one combined GS1 element string (opt-in).
+  gs1Composite('GS1Composite', 17592186044416);
 
   const Format(this.id, this._bit);
 
@@ -94,13 +106,13 @@ enum Format {
   static const Set<Format> common = {ean13, upcA, ean8, upcE, code128, code39, itf, qrCode, dataMatrix};
 
   /// All linear formats except the opt-in ones, including DataBar variants.
-  static const Set<Format> linear = {ean13, upcA, ean8, upcE, code128, code39, itf, codabar, code93, dataBar, dataBarExpanded, dataBarLimited, telepen};
+  static const Set<Format> linear = {ean13, upcA, ean8, upcE, code128, code39, itf, codabar, code93, dataBar, dataBarExpanded, dataBarLimited};
 
-  /// QR Code, Data Matrix, PDF417, Aztec, MaxiCode, Micro QR and rMQR.
-  static const Set<Format> matrix = {qrCode, dataMatrix, pdf417, aztec, maxiCode, microQrCode, rmQrCode};
+  /// QR Code, Data Matrix, PDF417, Aztec, MaxiCode and Micro QR.
+  static const Set<Format> matrix = {qrCode, dataMatrix, pdf417, aztec, maxiCode, microQrCode};
 
   /// Every format except the opt-in formats, which are selected by name.
-  static const Set<Format> all = {ean13, upcA, ean8, upcE, code128, code39, itf, codabar, code93, dataBar, dataBarExpanded, dataBarLimited, telepen, qrCode, dataMatrix, pdf417, aztec, maxiCode, microQrCode, rmQrCode};
+  static const Set<Format> all = {ean13, upcA, ean8, upcE, code128, code39, itf, codabar, code93, dataBar, dataBarExpanded, dataBarLimited, qrCode, dataMatrix, pdf417, aztec, maxiCode, microQrCode};
 
   @override
   String toString() => id;

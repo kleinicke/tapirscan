@@ -20,7 +20,32 @@ template<class T, class = void> struct result_best : std::false_type {};
 template<class T> struct result_best<T, std::void_t<decltype(std::declval<T>().best())>> : std::true_type {};
 static_assert(result_best<tapirscan::ScanResult&>::value && !result_best<tapirscan::ScanResult&&>::value);
 
+static void sessions() {
+    using tapirscan::Format;
+    tapirscan::ScanSession single;
+    assert(!single.undo());
+    assert(single.accept(Format::QrCode, ""));
+    assert(single.finished() && !single.can_undo() && !single.accept(Format::QrCode, "next", true));
+    single.reset();
+    assert(!single.finished() && single.entries().empty());
+
+    tapirscan::ScanSession list(tapirscan::ScanSessionMode::List);
+    tapirscan::Barcode barcode;
+    barcode.format = Format::Ean13;
+    barcode.text = "4006381333931";
+    assert(list.accept(barcode));
+    assert(!list.accept(Format::Ean13, "4006381333931"));
+    assert(list.accept(Format::QrCode, "4006381333931"));
+    assert(list.accept(barcode, true));
+    assert(list.entries()[0].quantity == 2);
+    assert(list.undo() && list.entries()[0].quantity == 1 && list.entries().size() == 2);
+    assert(list.undo() && list.entries().size() == 1);
+    assert(list.undo() && !list.undo());
+    assert(list.finish().empty() && list.finished() && !list.accept(barcode));
+}
+
 int main() {
+    sessions();
     tapirscan::ScanResult result;
     assert(!result.best());
     result.barcodes.resize(2);
@@ -33,7 +58,7 @@ int main() {
     assert(result.best() == &result.barcodes[0]);
     result.barcodes.clear();
     assert(!result.best());
-    for (std::uint64_t bits : {std::uint64_t{0}, std::uint64_t{0x8000}, std::uint64_t{1} << 40}) {
+    for (std::uint64_t bits : {std::uint64_t{0}, std::uint64_t{0x8000}, std::uint64_t{1} << 60}) {
         try { (void)tapirscan::Formats::from_bits(bits); assert(false); }
         catch (const std::invalid_argument&) {}
     }
@@ -70,9 +95,7 @@ int main() {
     auto image = tapirscan::Image::gray(pixels, 3, 3);
     const auto barcodes = scanner.scan(image);
     assert(barcodes.barcodes.empty() && barcodes.values().empty() && !barcodes.best());
-    static_assert(TAPIRSCAN_PARALLEL_DEFAULT == 0, "zeroed options must keep the default");
-    const tapirscan_scanner_options zeroed{};
-    assert(zeroed.parallel == TAPIRSCAN_PARALLEL_DEFAULT);
+    static_assert(TAPIRSCAN_PARALLEL_DEFAULT == 0, "zero must keep the default");
     for (const std::optional<bool> parallel : {std::optional<bool>(true), std::optional<bool>(false), std::optional<bool>()}) {
         tapirscan::ScannerOptions options;
         options.parallel = parallel;
@@ -99,6 +122,13 @@ int main() {
     assert(elements && elements->kind == tapirscan::ContentKind::Gs1);
     assert(elements->get_all("01") == std::vector<std::string>{"09506000134352"});
     assert(!tapirscan::parse_content("plain text"));
+    tapirscan::Barcode leitcode;
+    leitcode.text = "21348075012255";
+    assert(!tapirscan::parse_content(leitcode));
+    leitcode.format = tapirscan::Format::Itf;
+    const auto post = tapirscan::parse_content(leitcode);
+    assert(post && post->kind == tapirscan::ContentKind::Leitcode);
+    assert(post->get("postcode") == std::optional<std::string>("21348"));
     try { (void)tapirscan::parse_content(std::string("\xff")); assert(false); }
     catch (const tapirscan::Error& error) { assert(error.code == TAPIRSCAN_INVALID_ARGUMENT); }
 }

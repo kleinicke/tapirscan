@@ -7,21 +7,10 @@
 //! of the data. The reported text is the 20-digit tracking code followed by
 //! the 0, 5, 9 or 11-digit routing code, without separator.
 use crate::four_state::Bar;
+use crate::postal_tables::IMAIL_BIT_POSITIONS as BIT_POSITIONS;
 use std::sync::OnceLock;
 
 const LENGTH: usize = 65;
-
-/// Bar of each character bit: entry `13 * i + j` is the bar map position
-/// (1-based) of bit `j` of character `i`. Positions 1-65 are the descenders of
-/// bars 1-65, positions 66-130 their ascenders.
-const BIT_POSITIONS: [u8; 130] = [
-    67, 6, 78, 16, 86, 95, 34, 40, 45, 113, 117, 121, 62, 87, 18, 104, 41, 76, 57, 119, 115, 72,
-    97, 2, 127, 26, 105, 35, 122, 52, 114, 7, 24, 82, 68, 63, 94, 44, 77, 112, 70, 100, 39, 30,
-    107, 15, 125, 85, 10, 65, 54, 88, 20, 106, 46, 66, 8, 116, 29, 61, 99, 80, 90, 37, 123, 51, 25,
-    84, 129, 56, 4, 109, 96, 28, 36, 47, 11, 71, 33, 102, 21, 9, 17, 49, 124, 79, 64, 91, 42, 69,
-    53, 60, 14, 1, 27, 103, 126, 75, 89, 50, 120, 19, 32, 110, 92, 111, 130, 59, 31, 12, 81, 43,
-    55, 5, 74, 22, 101, 128, 58, 118, 48, 108, 38, 98, 93, 23, 83, 13, 73, 3,
-];
 
 /// Characters of table I (`n` = 5, 1287 entries) or table II (`n` = 2, 78
 /// entries) by codeword, built as in USPS-B-3200 Appendix D.

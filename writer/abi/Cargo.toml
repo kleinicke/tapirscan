@@ -10,6 +10,9 @@ publish = false
 [lib]
 name = "tapirscan_write"
 crate-type = ["cdylib", "rlib"]
+# The library shares its name with the writer it wraps, which makes rustdoc
+# unable to tell them apart; it has no documentation examples.
+doctest = false
 
 [dependencies]
 tapirscan-write = { path = ".." }

@@ -59,6 +59,16 @@ final class StructuredAppend {
   final int? parity;
 }
 
+/// The parts of a GS1 Composite read. The text starts with the linear symbol's
+/// element string, [linearLength] characters long; the 2D component's element
+/// string follows.
+final class Composite {
+  const Composite({required this.linearFormat, required this.linearLength});
+
+  final Format linearFormat;
+  final int linearLength;
+}
+
 /// A decoded physical instance. Equal values at distinct locations remain separate.
 final class Barcode {
   const Barcode({
@@ -72,6 +82,7 @@ final class Barcode {
     this.readerInitialization,
     this.structuredAppend,
     this.codabarStartStop,
+    this.composite,
   });
 
   final String text;
@@ -101,6 +112,9 @@ final class Barcode {
   /// Codabar start and stop characters (A to D) in reading order, such as
   /// `"AB"`; [text] omits them. Null for other formats.
   final String? codabarStartStop;
+
+  /// The parts of a GS1 Composite read; null for other reads.
+  final Composite? composite;
 
   /// Enclosing integer pixel bounds, from floor(minimum) to ceil(maximum).
   PixelRect get rect {

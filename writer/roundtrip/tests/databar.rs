@@ -2,9 +2,7 @@
 //! Zint's modules.
 use std::process::Command;
 use tapirscan_write::{Format, Options, SymbolKind, Variant, encode};
-use tapirscan_write_roundtrip::{DIGITS, Rng, read};
-
-const ZINT: &str = "/opt/homebrew/bin/zint";
+use tapirscan_write_roundtrip::{DIGITS, Rng, read, zint_for, zint_output, zint_path};
 
 fn gtin_check(body: &[u8]) -> u8 {
     let sum: u32 = body
@@ -16,33 +14,24 @@ fn gtin_check(body: &[u8]) -> u8 {
     b'0' + u8::try_from((10 - sum % 10) % 10).unwrap()
 }
 
-/// Rows of `0`/`1` characters from `zint --dump`, or `None` without zint.
-fn zint_rows(barcode: u32, data: &str, extra: &[String]) -> Option<Vec<String>> {
-    if !std::path::Path::new(ZINT).exists() {
-        return None;
-    }
-    let out = Command::new(ZINT)
+/// Rows of `0`/`1` characters from `zint --dump`.
+fn zint_rows(barcode: u32, data: &str, extra: &[String]) -> Vec<String> {
+    let mut command = Command::new(zint_path().expect("zint"));
+    command
         .args(["-b", &barcode.to_string(), "-d", data, "--dump"])
-        .args(extra)
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    Some(
-        String::from_utf8_lossy(&out.stdout)
-            .lines()
-            .filter(|l| !l.trim().is_empty())
-            .map(|l| {
-                l.split_whitespace()
-                    .flat_map(|t| {
-                        t.chars()
-                            .map(|c| format!("{:04b}", c.to_digit(16).unwrap()))
-                    })
-                    .collect::<String>()
-            })
-            .collect(),
-    )
+        .args(extra);
+    String::from_utf8_lossy(&zint_output(&mut command))
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| {
+            l.split_whitespace()
+                .flat_map(|t| {
+                    t.chars()
+                        .map(|c| format!("{:04b}", c.to_digit(16).unwrap()))
+                })
+                .collect::<String>()
+        })
+        .collect()
 }
 
 fn bits(m: &[bool]) -> String {
@@ -76,9 +65,7 @@ fn compare(
     options: &Options,
     extra: &[String],
 ) {
-    let Some(zrows) = zint_rows(barcode, zint_data, extra) else {
-        return;
-    };
+    let zrows = zint_rows(barcode, zint_data, extra);
     let symbol = encode(format, data.as_bytes(), options).unwrap_or_else(|e| panic!("{data}: {e}"));
     let mine = symbol_rows(&symbol.kind);
     assert_eq!(mine.len(), zrows.len(), "{data}: row count");
@@ -99,15 +86,16 @@ fn gtin13(rng: &mut Rng) -> Vec<u8> {
 
 #[test]
 fn zint_omni_family() {
+    if zint_for("zint_omni_family").is_none() {
+        return;
+    }
     let mut rng = Rng::new(10);
     for _ in 0..60 {
         let d = String::from_utf8(gtin13(&mut rng)).unwrap();
         compare(Format::DataBar, 29, &d, &d, &Options::default(), &[]);
         for (variant, b) in [(Variant::Stacked, 79), (Variant::StackedOmni, 80)] {
-            let o = Options {
-                variant: Some(variant),
-                ..Options::default()
-            };
+            let mut o = Options::default();
+            o.variant = Some(variant);
             compare(Format::DataBar, b, &d, &d, &o, &[]);
         }
     }
@@ -115,10 +103,14 @@ fn zint_omni_family() {
 
 #[test]
 fn zint_limited() {
+    if zint_for("zint_limited").is_none() {
+        return;
+    }
     let mut rng = Rng::new(11);
     for _ in 0..60 {
         let mut b = gtin13(&mut rng);
-        b[0] = b'0' + u8::try_from(rng.range(0, 2)).unwrap();
+        // Limited holds values below 2 * 10^12.
+        b[0] = b'0' + u8::try_from(rng.range(0, 1)).unwrap();
         let d = String::from_utf8(b).unwrap();
         compare(Format::DataBarLimited, 30, &d, &d, &Options::default(), &[]);
     }
@@ -167,6 +159,9 @@ fn expanded_cases() -> Vec<(String, String)> {
 
 #[test]
 fn zint_expanded() {
+    if zint_for("zint_expanded").is_none() {
+        return;
+    }
     for (mine, zint) in expanded_cases() {
         compare(
             Format::DataBarExpanded,
@@ -181,13 +176,14 @@ fn zint_expanded() {
 
 #[test]
 fn zint_expanded_stacked() {
+    if zint_for("zint_expanded_stacked").is_none() {
+        return;
+    }
     let mut bad = Vec::new();
     for (mine, zint) in expanded_cases() {
         for blocks in 1..=6u8 {
-            let o = Options {
-                columns: Some(blocks * 2),
-                ..Options::default()
-            };
+            let mut o = Options::default();
+            o.columns = Some(blocks * 2);
             let extra = [format!("--cols={blocks}")];
             let r = std::panic::catch_unwind(|| {
                 compare(Format::DataBarExpanded, 81, &mine, &zint, &o, &extra);
@@ -241,10 +237,8 @@ fn round_trip_omni_family() {
             (Some(Variant::StackedOmni), g.as_str()),
             (None, g.as_str()),
         ] {
-            let options = Options {
-                variant,
-                ..Options::default()
-            };
+            let mut options = Options::default();
+            options.variant = variant;
             // The check digit is also accepted in the data.
             let data = format!("({}){}", "01", body);
             round_trip(Format::DataBar, &data, &options, module);
@@ -336,10 +330,8 @@ fn round_trip_expanded_stacked() {
     for i in 0..90 {
         let data = random_expanded(&mut rng, i);
         let columns = [2, 4, 6, 8][i % 4];
-        let options = Options {
-            columns: Some(columns),
-            ..Options::default()
-        };
+        let mut options = Options::default();
+        options.columns = Some(columns);
         round_trip(
             Format::DataBarExpanded,
             &data,

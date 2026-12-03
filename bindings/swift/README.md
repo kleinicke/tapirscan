@@ -57,9 +57,10 @@ let qrOnly = try scanner.scan(cgImage, options: ScanOptions(formats: .qrCode))
 ```
 
 Each `Barcode` has `text`, `format`, `polygon`, `rect`, `support`, `payloadBytes`,
-`eanAddOn`, `gs1`, `readerInitialization`, `structuredAppend` and
+`eanAddOn`, `gs1`, `readerInitialization`, `structuredAppend`,
 `codabarStartStop` (Codabar start and stop characters such as `"AB"`, which
-`text` omits); optional fields are `nil` when unavailable.
+`text` omits) and `composite` (the `linearFormat` and `linearLength` of a GS1
+Composite read); optional fields are `nil` when unavailable.
 
 The class is named `BarcodeScanner` so that it does not clash with
 `Foundation.Scanner`. Pixel buffers are read in place:
@@ -153,8 +154,8 @@ The tests run on macOS. Build for iOS with
 
 ## Scan sessions (preview)
 
-Duplicate protection, explicit quantities, undo and finished snapshots are available
-without changing the camera or scanner. See the [shared contract](../../docs/SCAN_SESSIONS.md).
+[Scan sessions](../../docs/SCAN_SESSIONS.md) turn decoded results into a single scan
+or a counted list; the shared page describes their behavior.
 
 ```swift
 let session = ScanSession(mode: .list)
@@ -164,6 +165,3 @@ session.accept(format: .ean13, text: "4006381333931", repeat: true)
 session.undo()
 let entries = session.finish()
 ```
-
-Keep each session on one thread, actor or isolate. Quantities represent accepted
-units; repeatedly seeing a barcode does not count another physical item.

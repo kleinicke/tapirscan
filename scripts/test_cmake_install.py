@@ -37,7 +37,7 @@ int main(void) {
     memset(pixels, 255, sizeof pixels);
     tapirscan_scanner scanner;
     if (tapirscan_scanner_create(NULL, &scanner, NULL) != TAPIRSCAN_OK) return 1;
-    tapirscan_image image = {pixels, sizeof pixels, 64, 64, 1, 0};
+    tapirscan_image image = {sizeof image, 1, sizeof pixels, 64, 64, 0, pixels};
     tapirscan_result result;
     uint64_t count = 1;
     if (tapirscan_scan(scanner, &image, NULL, &result, NULL) != TAPIRSCAN_OK) return 2;

@@ -22,6 +22,12 @@ ContentKind: TypeAlias = Literal[
     "HIBC",
     "VIN",
     "AAMVA",
+    "Leitcode",
+    "Identcode",
+    "UPUS10",
+    "DPD",
+    "UPNQR",
+    "Mailmark2D",
 ]
 CONTENT_KINDS: dict[int, ContentKind] = {
     1: "GS1",
@@ -39,4 +45,10 @@ CONTENT_KINDS: dict[int, ContentKind] = {
     13: "VIN",
     14: "AAMVA",
     15: "ISBN",
+    16: "Leitcode",
+    17: "Identcode",
+    18: "UPUS10",
+    19: "DPD",
+    20: "UPNQR",
+    21: "Mailmark2D",
 }

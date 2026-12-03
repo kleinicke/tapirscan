@@ -88,9 +88,12 @@ unstable schema).
 `Barcode` contains `text()`, `format()`, `polygon()` (four `Point`s in
 source-image pixels, top-left origin), `support()`, and optional
 `payloadBytes()`, `eanAddOn()`, `gs1()`, `readerInitialization()`,
-`structuredAppend()` and `codabarStartStop()` (Codabar start and stop
-characters such as `"AB"`, which `text()` omits). An empty optional means the
-reader did not report it.
+`structuredAppend()`, `codabarStartStop()` (Codabar start and stop
+characters such as `"AB"`, which `text()` omits) and `composite()`. An empty
+optional means the reader did not report it. A GS1 Composite read has a
+`Composite(Format linearFormat, long linearLength)`: its text starts with the
+linear symbol's element string, `linearLength` characters long, and the 2D
+component's element string follows.
 `rect()` returns `Rect(int left, int top, int width, int height)`. `Format.toString()`
 gives names such as `"QRCode"`.
 
@@ -169,8 +172,8 @@ Third-party components retain their own licenses and notices.
 
 ## Scan sessions (preview)
 
-Duplicate protection, explicit quantities, undo and finished snapshots are available
-without changing the camera or scanner. See the [shared contract](../../docs/SCAN_SESSIONS.md).
+[Scan sessions](../../docs/SCAN_SESSIONS.md) turn decoded results into a single scan
+or a counted list; the shared page describes their behavior.
 
 ```java
 var session = new ScanSession(ScanSession.Mode.LIST);
@@ -180,6 +183,3 @@ session.accept(Format.EAN13, "4006381333931", true);
 session.undo();
 var entries = session.finish();
 ```
-
-Keep each session on one thread, actor or isolate. Quantities represent accepted
-units; repeatedly seeing a barcode does not count another physical item.

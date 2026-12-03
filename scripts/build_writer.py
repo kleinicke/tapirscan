@@ -75,7 +75,9 @@ def build_wasm() -> None:
     shutil.copyfile(built, out)
     data = out.read_bytes()
     record = {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
-    (JS_WASM / "write.json").write_text(json.dumps(record, indent=2) + "\n")
+    (JS_WASM / "write.json").write_text(
+        json.dumps(record, indent=2) + "\n", encoding="utf-8"
+    )
     print(f"{out.relative_to(ROOT)}: {record['bytes']} bytes")
 
 

@@ -1,16 +1,14 @@
-//! Code 11, Korea Post, POSTNET, PLANET and DX film edge against Zint. The
-//! reader does not read these formats yet, so Zint equality is the check.
+//! Code 11, Korea Post, POSTNET, PLANET and DX film edge against Zint: bit
+//! equality with Zint's output is the check.
 
 use std::fmt::Write as _;
 use std::process::Command;
 use tapirscan_write::{Format, Options, SymbolKind, encode};
-use tapirscan_write_roundtrip::{DIGITS, Rng};
-
-const ZINT: &str = "/opt/homebrew/bin/zint";
+use tapirscan_write_roundtrip::{DIGITS, Rng, zint_for, zint_path};
 
 /// Rows of `zint --dump`.
 fn zint(args: &[&str]) -> Vec<Vec<bool>> {
-    let out = Command::new(ZINT)
+    let out = Command::new(zint_path().expect("zint"))
         .args(["--notext", "--noquietzones", "--dump"])
         .args(args)
         .output()
@@ -35,14 +33,6 @@ fn trim(mut row: Vec<bool>) -> Vec<bool> {
     row
 }
 
-fn have_zint() -> bool {
-    let ok = std::path::Path::new(ZINT).exists();
-    if !ok {
-        eprintln!("zint not found, skipping");
-    }
-    ok
-}
-
 /// Linear symbol modules vs Zint's single row.
 fn linear(format: Format, data: &[u8], options: &Options, args: &[&str]) -> String {
     let symbol = encode(format, data, options).unwrap();
@@ -63,7 +53,7 @@ fn linear(format: Format, data: &[u8], options: &Options, args: &[&str]) -> Stri
 
 #[test]
 fn code11() {
-    if !have_zint() {
+    if zint_for("code11").is_none() {
         return;
     }
     let mut rng = Rng::new(40);
@@ -71,10 +61,8 @@ fn code11() {
         let len = rng.range(1, 40);
         let data = rng.string(b"0123456789-", len);
         let checks = [2u8, 1, 0][i % 3];
-        let options = Options {
-            check_digits: Some(checks),
-            ..Options::default()
-        };
+        let mut options = Options::default();
+        options.check_digits = Some(checks);
         // Zint: no version = 2 check digits, 1 = one, 2 = none.
         let mut args = vec!["-b", "CODE11"];
         args.extend([None, Some("--vers=1"), Some("--vers=2")][i % 3]);
@@ -85,7 +73,7 @@ fn code11() {
 
 #[test]
 fn korea_post() {
-    if !have_zint() {
+    if zint_for("korea_post").is_none() {
         return;
     }
     let mut rng = Rng::new(41);
@@ -104,7 +92,7 @@ fn korea_post() {
 
 #[test]
 fn postnet_planet() {
-    if !have_zint() {
+    if zint_for("postnet_planet").is_none() {
         return;
     }
     let mut rng = Rng::new(42);
@@ -133,7 +121,7 @@ fn postnet_planet() {
 
 #[test]
 fn dx_film_edge() {
-    if !have_zint() {
+    if zint_for("dx_film_edge").is_none() {
         return;
     }
     let mut rng = Rng::new(43);

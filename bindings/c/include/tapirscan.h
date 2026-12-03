@@ -13,7 +13,22 @@ extern "C" {
    scanner serialize. Results outlive their scanner. Pointer arguments must
    reference valid, aligned, nonoverlapping caller memory. Status failures never
    unwind through C; invalid raw memory and out-of-memory are outside that
-   guarantee. Handle IDs are never reused. */
+   guarantee. Handle IDs are never reused.
+
+   Extending the ABI: every struct except tapirscan_point and tapirscan_error
+   starts with uint32_t struct_size, which the caller sets to sizeof the
+   struct it was compiled with, as in `tapirscan_barcode b = {.struct_size = sizeof b};`.
+   Each struct must be at least its size in this header (ABI 8).
+   - Inputs (scanner options, image, scan options) may be at most 4096 bytes.
+     Bytes past the layout the library knows must be zero, so a setting it
+     does not know fails with INVALID_ARGUMENT instead of being ignored.
+   - Outputs: the library fills the layout it knows, never more than
+     struct_size bytes, and sets struct_size to the bytes written.
+   - A later library version adds fields only at the end of a struct, as
+     whole 8-byte fields (uint64_t, int64_t or double), where zero keeps the
+     earlier behavior. It still accepts the structs of callers built against
+     this header, so TAPIRSCAN_ABI_VERSION stays the same. Fields named
+     reserved are zero in outputs and must be zero in inputs. */
 #define TAPIRSCAN_ABI_VERSION 8u
 
 typedef uint64_t tapirscan_scanner;
@@ -47,8 +62,7 @@ typedef enum tapirscan_ean_add_on_policy {
 /* Whether one scan runs its formats on separate threads where the host allows
    it. Results are identical either way. Use OFF when you already run one
    scanner per core. DEFAULT is ON unless the process environment sets
-   TAPIRSCAN_THREADS to 0 or 1. DEFAULT is 0, so an options struct initialized
-   without this field, such as {mode, formats, policy}, keeps the default. */
+   TAPIRSCAN_THREADS to 0 or 1. */
 typedef enum tapirscan_parallel {
     TAPIRSCAN_PARALLEL_DEFAULT = 0,
     TAPIRSCAN_PARALLEL_OFF = 1,
@@ -59,12 +73,14 @@ typedef enum tapirscan_parallel {
    TAPIRSCAN_MODE_MEDIUM, TAPIRSCAN_FORMATS_COMMON, ..._ADD_ON_IGNORE and
    TAPIRSCAN_PARALLEL_DEFAULT. */
 typedef struct tapirscan_scanner_options {
+    uint32_t struct_size;
     uint32_t mode;              /* tapirscan_mode */
     uint64_t formats;           /* nonempty TAPIRSCAN_FORMAT_* mask */
     uint32_t ean_add_on_policy; /* tapirscan_ean_add_on_policy */
     uint32_t parallel;          /* tapirscan_parallel */
 } tapirscan_scanner_options;
-#define TAPIRSCAN_SCANNER_OPTIONS_INIT {TAPIRSCAN_MODE_MEDIUM, TAPIRSCAN_FORMATS_COMMON, TAPIRSCAN_EAN_ADD_ON_IGNORE, TAPIRSCAN_PARALLEL_DEFAULT}
+#define TAPIRSCAN_SCANNER_OPTIONS_INIT {sizeof(tapirscan_scanner_options), TAPIRSCAN_MODE_MEDIUM, \
+    TAPIRSCAN_FORMATS_COMMON, TAPIRSCAN_EAN_ADD_ON_IGNORE, TAPIRSCAN_PARALLEL_DEFAULT}
 
 /* Optional caller-owned output for create/scan. Cleared on success; on failure
    holds NUL-terminated UTF-8, truncated at a character boundary if necessary.
@@ -80,38 +96,48 @@ typedef struct tapirscan_error { char message[512]; } tapirscan_error;
    (height - 1) * stride + width * channels bytes, must fit in it and in 1 GiB;
    a larger backing buffer, such as a frame around a crop, is fine. */
 typedef struct tapirscan_image {
-    const uint8_t *data;
+    uint32_t struct_size;
+    uint32_t channels;
     uint64_t length;
     uint64_t width;
     uint64_t height;
-    uint32_t channels;
     uint64_t stride;
+    const uint8_t *data;
 } tapirscan_image;
 
-/* Per-scan overrides. NULL or a zero-initialized struct uses the scanner's formats. */
+/* Per-scan overrides. NULL or TAPIRSCAN_SCAN_OPTIONS_INIT uses the scanner's formats. */
 typedef struct tapirscan_scan_options {
+    uint32_t struct_size;
+    uint32_t reserved;
     uint64_t formats; /* 0 or a nonempty TAPIRSCAN_FORMAT_* mask */
 } tapirscan_scan_options;
+#define TAPIRSCAN_SCAN_OPTIONS_INIT {sizeof(tapirscan_scan_options), 0, 0}
 
 /* Source-image pixels, origin top-left, x rightward and y downward. */
 typedef struct tapirscan_point { double x, y; } tapirscan_point;
 
 typedef struct tapirscan_summary {
+    uint32_t struct_size;
+    uint32_t mode;            /* tapirscan_mode */
     uint64_t barcode_count;
     uint64_t undecoded_count;
     uint64_t width, height;   /* supplied image size */
     double elapsed_ms;
-    uint32_t mode;            /* tapirscan_mode */
 } tapirscan_summary;
 
 /* Lengths of absent optional fields are TAPIRSCAN_ABSENT. Tri-state flags are
-   -1 (not reported), 0 or 1. structured_append_count is 0 when absent. */
+   -1 (not reported), 0 or 1. structured_append_count is 0 when absent.
+   A GS1 Composite read sets composite_linear_format to the format bit of its
+   linear symbol and composite_linear_length to the byte length of the linear
+   element string at the start of the text; otherwise they are 0 and
+   TAPIRSCAN_ABSENT. */
 #define TAPIRSCAN_ABSENT UINT64_MAX
 typedef struct tapirscan_barcode {
+    uint32_t struct_size;
+    int32_t gs1;
     tapirscan_point polygon[4];
     uint64_t support;                 /* uncalibrated, reader-specific evidence */
     uint64_t format;                  /* one TAPIRSCAN_FORMAT_* bit */
-    int32_t gs1;
     int32_t reader_initialization;
     int32_t structured_append_parity; /* -1 when absent */
     uint64_t structured_append_index; /* one-based */
@@ -120,10 +146,14 @@ typedef struct tapirscan_barcode {
     uint64_t payload_bytes_length;
     uint64_t ean_add_on_length;
     uint64_t structured_append_id_length;
+    uint64_t composite_linear_format;
+    uint64_t composite_linear_length;
 } tapirscan_barcode;
 
 /* A localized region without an accepted decode. format is 0 when unknown. */
 typedef struct tapirscan_region {
+    uint32_t struct_size;
+    uint32_t reserved;
     tapirscan_point polygon[4];
     uint64_t format;
 } tapirscan_region;
@@ -174,12 +204,15 @@ int32_t tapirscan_result_destroy(tapirscan_result result);
 /* Structured content of decoded text (docs/CONTENT.md). Parsing is independent
    of scanning and works on any UTF-8 text. */
 typedef struct tapirscan_content_summary {
+    uint32_t struct_size;
     uint32_t kind;        /* tapirscan_content_kind */
     uint64_t field_count;
 } tapirscan_content_summary;
 
 /* Byte lengths, excluding the terminating NUL. */
 typedef struct tapirscan_content_lengths {
+    uint32_t struct_size;
+    uint32_t reserved;
     uint64_t name_length;
     uint64_t value_length;
 } tapirscan_content_lengths;
@@ -195,6 +228,11 @@ const char *tapirscan_content_kind_name(uint32_t kind);
    needs no destroy. Invalid UTF-8 returns INVALID_ARGUMENT. */
 int32_t tapirscan_parse_content(const uint8_t *text, uint64_t length, int32_t gs1,
     tapirscan_content *out, tapirscan_error *error);
+/* Same for a read of one format bit, which settles text that is ambiguous
+   alone (ITF-14 GTIN, Deutsche Post Leitcode and Identcode). Barcodes' content
+   should use this. An unknown format bit returns INVALID_ARGUMENT. */
+int32_t tapirscan_parse_barcode_content(uint64_t format, const uint8_t *text, uint64_t length,
+    int32_t gs1, tapirscan_content *out, tapirscan_error *error);
 int32_t tapirscan_content_info(tapirscan_content content, tapirscan_content_summary *out);
 /* index is 0-based, below field_count. */
 int32_t tapirscan_content_field(tapirscan_content content, uint64_t index, tapirscan_content_lengths *out);

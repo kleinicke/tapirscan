@@ -1,7 +1,9 @@
 //! Ordered, bounded recovery of linear symbols inside localized source regions.
 use super::{
     NON_RETAIL_LINEAR, PRIMARY_RETAIL, SHORT_RETAIL, SWEPT, contains_point, gray_image,
-    is_label_sheet_sized, is_large_frame, is_linear_read, policy::POLICY, scan_reader,
+    is_label_sheet_sized, is_large_frame, is_linear_read,
+    policy::{POLICY, PreservedSweep},
+    scan_reader,
 };
 use crate::format_registry::{ENGINE_OPT_IN_MASK, LINEAR_MASK};
 use crate::read::{Read, Region};
@@ -439,10 +441,10 @@ impl Scanner {
                     && oriented_mask & LINEAR_MASK & !COMMON_LINEAR_MASK & !SWEPT != 0
                     && !reads.iter().chain(found.iter()).any(is_linear_read)
                 {
-                    let preserved = if POLICY.preserved_sweep {
-                        ITF | CODE128
-                    } else {
+                    let preserved = if POLICY.preserved_sweep == PreservedSweep::Off {
                         0
+                    } else {
+                        ITF | CODE128
                     };
                     for polygon in hinted.iter().take(UNREAD_BOX_SWEEPS) {
                         found.extend(sweep_box(
@@ -462,7 +464,7 @@ impl Scanner {
                     && oriented_mask & LINEAR_MASK & !COMMON_LINEAR_MASK & !SWEPT != 0
                 {
                     let preserved =
-                        if POLICY.preserved_sweep && large && !POLICY.preserved_sweep_any_size {
+                        if POLICY.preserved_sweep == PreservedSweep::LargeFrames && large {
                             CODE128 | CODE39
                         } else {
                             0

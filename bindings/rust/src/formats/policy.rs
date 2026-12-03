@@ -10,7 +10,7 @@
 pub(super) struct AveragedCopy {
     /// Long side of the copy in pixels.
     pub long: usize,
-    /// Whether the copy is read with the limits of `AVERAGED_COPY_MODE` instead of the
+    /// Whether the copy is read with the limits of `DetectorMode::AveragedDataMatrixCopy` instead of the
     /// scanner mode's.
     pub lean: bool,
     /// Whether only frames of `PHOTO_PIXELS` and more get the copy.
@@ -46,6 +46,29 @@ impl AveragedCopy {
             long,
             lean: true,
             photo_only: true,
+        }
+    }
+}
+
+/// Where the whole-image sweep keeps Code 128 in a group of its own, with ITF without
+/// retail and with Code 39 with retail: retail boxes come from a 768-pixel localization
+/// raster, on which the many small fields of large label photos vanish.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PreservedSweep {
+    Off,
+    /// With retail selected only on large frames; at effort 0.
+    LargeFrames,
+    /// On frames of any size, at effort 1. The group also runs at effort 0 on the frames
+    /// where `LargeFrames` runs it: the effort-1 scanlines, twice as dense, lie between
+    /// the effort-0 ones and can miss a symbol only those cross.
+    AnySize,
+}
+
+impl PreservedSweep {
+    pub(super) const fn effort(self) -> usize {
+        match self {
+            Self::AnySize => 1,
+            Self::Off | Self::LargeFrames => 0,
         }
     }
 }
@@ -92,19 +115,8 @@ pub(super) struct ModePolicy {
     /// Effort of the retail-only supplement sweep that runs once where profiles saw
     /// supplement-like bars but confirmed no value.
     pub supplement_sweep_effort: usize,
-    /// Code 128 stays in a sweep group of its own, with ITF without retail and with
-    /// Code 39 on large frames with retail: retail boxes come from a 768-pixel
-    /// localization raster, on which the many small fields of large label photos vanish.
-    pub preserved_sweep: bool,
-    /// With retail selected, Code 128 and Code 39 stay in that sweep on frames of any
-    /// size, not only on large frames.
-    pub preserved_sweep_any_size: bool,
-    /// Effort of the preserved sweep group.
-    pub preserved_sweep_effort: usize,
-    /// The preserved sweep group also runs at effort 0 on the frames where Medium runs
-    /// it: the effort-1 scanlines, twice as dense, lie between the effort-0 ones and
-    /// can miss a symbol only those cross.
-    pub coarse_preserved_sweep: bool,
+    /// The sweep group that Code 128 stays in on its own.
+    pub preserved_sweep: PreservedSweep,
     /// Strong sweep reads of other linear formats bound the primary retail retries.
     pub sweep_coverage: bool,
     /// EAN-8 and UPC-E are read by the primary retail scan instead of the sweep.
@@ -122,15 +134,12 @@ pub(super) struct ModePolicy {
     pub data_bar_unread_sweep: bool,
     /// Unresolved QR regions are resampled on their projected module grid.
     pub qr_grid_projection: bool,
-    /// The foreground-threshold QR pass also runs for mixed 2D selections on frames
-    /// above `SMALL_FRAME_PIXELS`; QR-only selections always take it.
-    pub qr_foreground_mixed_any_size: bool,
-    /// The foreground-threshold QR pass also runs on frames that left a QR region.
-    pub qr_foreground_with_region: bool,
-    /// With QR sharing the scan with other formats, the foreground-threshold and
+    /// With QR sharing the scan with other formats, the foreground-threshold pass runs
+    /// on frames of any size, also on those that left a QR region, and it and the
     /// equalized/inverted QR recoveries run on frames above `SMALL_FRAME_PIXELS` only
-    /// where a QR candidate region stayed unread.
-    pub qr_mixed_recovery_needs_region: bool,
+    /// where a QR candidate region stayed unread. Otherwise the foreground pass of such
+    /// selections runs on frames up to `SMALL_FRAME_PIXELS` without a QR region.
+    pub qr_mixed_recovery_by_region: bool,
     /// Largest frame, in pixels, whose unread foreground pass is retried sharpened.
     pub qr_restoration_pixels: usize,
     /// Effort of the sharpened QR retry.
@@ -180,8 +189,7 @@ pub(super) struct ModePolicy {
     pub source_profile_cache: bool,
     /// The stripe-box fallback, which always decodes the sparse stripe search's boxes,
     /// also decodes the boxes of the full stripe search that the sparse one did not
-    /// propose. Neither search finds every box the other does: the sparse boxes alone
-    /// read 16 Code 128 fields on large label photos that the full boxes missed.
+    /// propose: neither search finds every box the other does.
     pub full_stripe_fallback: bool,
     /// Large frames localize again on one half-scale raster.
     pub half_scale_proposals: bool,
@@ -204,19 +212,14 @@ impl ModePolicy {
         sweep_effort: 0,
         supplement_profiles: 3,
         supplement_sweep_effort: 0,
-        preserved_sweep: false,
-        preserved_sweep_any_size: false,
-        preserved_sweep_effort: 0,
-        coarse_preserved_sweep: false,
+        preserved_sweep: PreservedSweep::Off,
+        qr_mixed_recovery_by_region: false,
         sweep_coverage: false,
         shared_short_retail: false,
         qr_effort: 0,
         micro_qr_unread_effort: 0,
         data_bar_unread_sweep: false,
         qr_grid_projection: crate::LOW_FAST_PATH,
-        qr_foreground_mixed_any_size: false,
-        qr_foreground_with_region: false,
-        qr_mixed_recovery_needs_region: false,
         qr_restoration_pixels: super::SMALL_FRAME_PIXELS,
         qr_restoration_effort: 1,
         qr_reduced_scales: &[],
@@ -245,7 +248,7 @@ impl ModePolicy {
         sweep_all_linear: false,
         supplement_profiles: 5,
         supplement_sweep_effort: 1,
-        preserved_sweep: true,
+        preserved_sweep: PreservedSweep::LargeFrames,
         sweep_coverage: true,
         shared_short_retail: true,
         qr_effort: 1,
@@ -278,15 +281,11 @@ impl ModePolicy {
         sweep_effort: 2,
         supplement_profiles: 9,
         supplement_sweep_effort: 2,
-        preserved_sweep_any_size: true,
-        preserved_sweep_effort: 1,
-        coarse_preserved_sweep: true,
+        preserved_sweep: PreservedSweep::AnySize,
+        qr_mixed_recovery_by_region: true,
         qr_effort: 2,
         micro_qr_unread_effort: 0,
         data_bar_unread_sweep: false,
-        qr_foreground_mixed_any_size: true,
-        qr_foreground_with_region: true,
-        qr_mixed_recovery_needs_region: true,
         qr_restoration_pixels: super::QR_RECOVERY_MAX_PIXELS,
         qr_restoration_effort: 2,
         qr_reduced_scales: &[1200, 1280],
@@ -330,8 +329,8 @@ impl ModePolicy {
             AveragedCopy::lean_photo(640),
             AveragedCopy::lean_photo(1008),
         ],
-        // Its finer copies read eight Data Matrix symbols that a coarse candidate
-        // would not have admitted.
+        // Its finer copies read Data Matrix symbols that a coarse candidate would
+        // not admit.
         data_matrix_averaged_needs_candidate: false,
         window_proposals: true,
         checksum_free_recovery_proposals: 16,

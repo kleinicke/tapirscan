@@ -1,6 +1,7 @@
 package org.tapirscan.android;
 
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.EnumSet;
@@ -106,7 +107,8 @@ public final class JniTest {
             Rect rect = barcode.rect();
             check(rect.left() >= 0 && rect.width() > 0 && rect.height() > 0
                     && rect.left() + rect.width() <= width && rect.top() + rect.height() <= HEIGHT, "rect " + rect);
-            check(!barcode.eanAddOn().isPresent() && !barcode.structuredAppend().isPresent(), "optional fields");
+            check(!barcode.eanAddOn().isPresent() && !barcode.structuredAppend().isPresent()
+                    && !barcode.composite().isPresent(), "optional fields");
             check(!Tapirscan.parseContent(barcode).isPresent(), "retail text has no content");
             // A direct buffer with padded rows, as camera planes have, is read in place.
             int stride = width + 16;
@@ -224,6 +226,17 @@ public final class JniTest {
         check(Tapirscan.parseContent("0109506000134352", true).get().getAll("01")
                 .equals(Collections.singletonList("09506000134352")), "gs1");
         check(!Tapirscan.parseContent("0109506000134352").isPresent(), "plain digits");
+        byte[] digits = "21348075012255".getBytes(StandardCharsets.UTF_8);
+        Barcode leitcode = new Barcode(digits, Format.ITF.bit(), new double[8], 1, null, null, -1, -1,
+                0, 0, null, -1, null, 0, -1);
+        // The constructor JNI calls: composite parts appear only with a linear format.
+        Barcode parts = new Barcode(digits, Format.GS1_COMPOSITE.bit(), new double[8], 1, null, null, -1, -1,
+                0, 0, null, -1, null, Format.EAN13.bit(), 3);
+        check(!leitcode.composite().isPresent() && parts.composite().get().linearFormat() == Format.EAN13
+                && parts.composite().get().linearLength() == 3, "composite");
+        check(!Tapirscan.parseContent(leitcode.text()).isPresent(), "leitcode text alone");
+        Content post = Tapirscan.parseContent(leitcode).get();
+        check(post.kind() == ContentKind.LEITCODE && "21348".equals(post.get("postcode").get()), "leitcode");
         System.out.println("android JNI bridge: OK");
     }
 }

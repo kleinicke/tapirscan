@@ -398,11 +398,11 @@ fn hypothesis(finders: &[Finder], chosen: [usize; 3], assigned: [usize; 3]) -> O
     })
 }
 
-/// Decode the symbol of a hypothesis, trying neighbouring sizes.
 /// A read with its module-to-image map, size, function information errors
 /// and the finders used.
 type Decoded = (han_xin::Read, [f32; 8], usize, u32, Vec<usize>);
 
+/// Decode the symbol of a hypothesis, trying neighbouring sizes.
 fn decode(
     bits: &[bool],
     size: [usize; 2],
@@ -763,6 +763,7 @@ pub fn detect(
                             bytes: Some(read.bytes),
                             structured_append: None,
                             reader_initialization: false,
+                            linked: false,
                             addon: None,
                             codabar_start_stop: None,
                             format: "HanXin".into(),

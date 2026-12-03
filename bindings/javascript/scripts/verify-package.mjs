@@ -136,6 +136,8 @@ export async function verifyPackage() {
     "dist/support.js",
     "dist/write.d.ts",
     "dist/write.js",
+    "dist/write-registry.d.ts",
+    "dist/write-registry.js",
     "THIRD_PARTY_NOTICES.md",
   ])
     await readFile(new URL(file, pkg));
@@ -157,8 +159,9 @@ async function verifyWriter(packageMetadata) {
   if (binary.byteLength !== record.bytes || sha256(binary) !== record.sha256)
     throw Error("write.wasm does not match write.json: rebuild it with scripts/build_writer.py");
   const { instance } = await WebAssembly.instantiate(binary, {});
-  if (instance.exports.tw_abi_version() !== 1 || instance.exports.tw_has_augment() !== 1)
-    throw Error("write.wasm must be the ABI 1 writer with augmentation");
+  const { abiVersion } = JSON.parse(await readFile(new URL("config/writer.json", root), "utf8"));
+  if (instance.exports.tw_abi_version() !== abiVersion || instance.exports.tw_has_augment() !== 1)
+    throw Error(`write.wasm must be the ABI ${abiVersion} writer with augmentation`);
 }
 
 if (import.meta.url === pathToFileURL(await realpath(process.argv[1])).href) await verifyPackage();

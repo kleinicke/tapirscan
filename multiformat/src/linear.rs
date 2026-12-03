@@ -1,6 +1,8 @@
 //! Independent run-length decoders. Tables describe standardized symbol patterns;
 //! no `ZXing` reader implementation or runtime is used.
 
+use crate::linear_tables::{C39, C93, C128, CODA};
+
 // Format bits as the linear decoders name them; the values come from the
 // generated `crate::formats`.
 pub const EAN13: u64 = crate::formats::EAN13;
@@ -24,6 +26,36 @@ pub const TELEPEN_NUMERIC: u64 = crate::formats::TELEPEN_NUMERIC;
 /// Pharmacode has no start or stop: callers select it only for runs in the image's
 /// reading direction (see [`pharmacode_direction`]).
 pub const PHARMACODE: u64 = crate::formats::PHARMACODE;
+pub const CODE11: u64 = crate::formats::CODE11;
+pub const KOREA_POST: u64 = crate::formats::KOREA_POST;
+
+/// The opt-in bar codes with no check or only a weak one. Their reads need a
+/// third agreeing line.
+const UNCHECKED_OPT_IN: [(u64, &str); 6] = [
+    (INDUSTRIAL25, "Industrial25"),
+    (IATA25, "IATA25"),
+    (MATRIX25, "Matrix25"),
+    (PHARMACODE, "Pharmacode"),
+    (CODE11, "Code11"),
+    (KOREA_POST, "KoreaPost"),
+];
+
+/// The format bits of [`is_unchecked_opt_in`].
+pub const UNCHECKED_OPT_IN_MASK: u64 = {
+    let mut mask = 0;
+    let mut index = 0;
+    while index < UNCHECKED_OPT_IN.len() {
+        mask |= UNCHECKED_OPT_IN[index].0;
+        index += 1;
+    }
+    mask
+};
+
+/// Whether `format` names an opt-in bar code with no check or only a weak one.
+#[must_use]
+pub fn is_unchecked_opt_in(format: &str) -> bool {
+    UNCHECKED_OPT_IN.iter().any(|&(_, name)| name == format)
+}
 
 /// EAN/UPC add-on (supplement) policy, passed beside the format mask.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -83,46 +115,15 @@ pub(crate) fn supplement_parity(digits: &[u8]) -> Option<u8> {
         _ => None,
     }
 }
-const C128: [&[u8; 6]; 107] = [
-    b"212222", b"222122", b"222221", b"121223", b"121322", b"131222", b"122213", b"122312",
-    b"132212", b"221213", b"221312", b"231212", b"112232", b"122132", b"122231", b"113222",
-    b"123122", b"123221", b"223211", b"221132", b"221231", b"213212", b"223112", b"312131",
-    b"311222", b"321122", b"321221", b"312212", b"322112", b"322211", b"212123", b"212321",
-    b"232121", b"111323", b"131123", b"131321", b"112313", b"132113", b"132311", b"211313",
-    b"231113", b"231311", b"112133", b"112331", b"132131", b"113123", b"113321", b"133121",
-    b"313121", b"211331", b"231131", b"213113", b"213311", b"213131", b"311123", b"311321",
-    b"331121", b"312113", b"312311", b"332111", b"314111", b"221411", b"431111", b"111224",
-    b"111422", b"121124", b"121421", b"141122", b"141221", b"112214", b"112412", b"122114",
-    b"122411", b"142112", b"142211", b"241211", b"221114", b"413111", b"241112", b"134111",
-    b"111242", b"121142", b"121241", b"114212", b"124112", b"124211", b"411212", b"421112",
-    b"421211", b"212141", b"214121", b"412121", b"111143", b"111341", b"131141", b"114113",
-    b"114311", b"411113", b"411311", b"113141", b"114131", b"311141", b"411131", b"211412",
-    b"211214", b"211232", b"233111",
-];
 const C39_ALPHABET: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-. $/+%*";
-const C39: [u16; 44] = [
-    0x034, 0x121, 0x061, 0x160, 0x031, 0x130, 0x070, 0x025, 0x124, 0x064, 0x109, 0x049, 0x148,
-    0x019, 0x118, 0x058, 0x00d, 0x10c, 0x04c, 0x01c, 0x103, 0x043, 0x142, 0x013, 0x112, 0x052,
-    0x007, 0x106, 0x046, 0x016, 0x181, 0x0c1, 0x1c0, 0x091, 0x190, 0x0d0, 0x085, 0x184, 0x0c4,
-    0x0a8, 0x0a2, 0x08a, 0x02a, 0x094,
-];
 /// Smallest module width, in pixels, that the run-length matchers accept.
 pub(crate) const MIN_MODULE: f32 = 0.65;
 pub(crate) const ITF_DIGITS: [u8; 10] = [6, 17, 9, 24, 5, 20, 12, 3, 18, 10];
-const CODA: [u8; 20] = [
-    3, 6, 9, 96, 18, 66, 33, 36, 48, 72, 12, 24, 69, 81, 84, 21, 26, 41, 11, 14,
-];
 const CODA_ALPHABET: &[u8] = b"0123456789-$:/.+ABCD";
 /// Codabar start and stop characters in reading order, indexed by
 /// `(start - 16) * 4 + stop - 16`.
 const CODA_START_STOP: [&str; 16] = [
     "AA", "AB", "AC", "AD", "BA", "BB", "BC", "BD", "CA", "CB", "CC", "CD", "DA", "DB", "DC", "DD",
-];
-const C93: [u16; 48] = [
-    0x114, 0x148, 0x144, 0x142, 0x128, 0x124, 0x122, 0x150, 0x112, 0x10a, 0x1a8, 0x1a4, 0x1a2,
-    0x194, 0x192, 0x18a, 0x168, 0x164, 0x162, 0x134, 0x11a, 0x158, 0x14c, 0x146, 0x12c, 0x116,
-    0x1b4, 0x1b2, 0x1ac, 0x1a6, 0x196, 0x19a, 0x16c, 0x166, 0x136, 0x13a, 0x12e, 0x1d4, 0x1d2,
-    0x1ca, 0x16e, 0x176, 0x1ae, 0x126, 0x1da, 0x1d6, 0x132, 0x15e,
 ];
 const C93_ALPHABET: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-. $/+%";
 
@@ -314,6 +315,7 @@ fn code93(
                     error: err / crate::numeric::usize_f32(values.len() + 3),
                     gs1: false,
                     reader_initialization: false,
+                    linked: false,
                 });
             }
             let mut out = String::new();
@@ -368,6 +370,7 @@ fn code93(
                 error: err / crate::numeric::usize_f32(values.len() + 3),
                 gs1: false,
                 reader_initialization: false,
+                linked: false,
             });
         }
         values.push(v);
@@ -378,6 +381,10 @@ fn code93(
 }
 
 #[derive(Debug, Clone)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Decode, GS1, reader-initialization and linkage flags are independent read properties."
+)]
 pub struct Read {
     pub decoded: bool,
     pub addon: Option<String>,
@@ -391,6 +398,8 @@ pub struct Read {
     pub gs1: bool,
     /// Code 128 FNC3: the symbol programs the reader instead of carrying data.
     pub reader_initialization: bool,
+    /// The GS1 linkage flag of a `DataBar` or GS1-128 symbol: a 2D component belongs to it.
+    pub linked: bool,
 }
 
 fn error_adjusted(r: &[f32], p: &[u8]) -> f32 {
@@ -674,6 +683,7 @@ fn ean(r: &[f32], s: usize, mask: u64, policy: AddOn, retain_failed: bool) -> Op
                         error: err / crate::numeric::usize_f32(count),
                         gs1: false,
                         reader_initialization: false,
+                        linked: false,
                     });
                 }
                 continue;
@@ -696,6 +706,7 @@ fn ean(r: &[f32], s: usize, mask: u64, policy: AddOn, retain_failed: bool) -> Op
                         error: err / crate::numeric::usize_f32(count),
                         gs1: false,
                         reader_initialization: false,
+                        linked: false,
                     });
                 }
                 continue;
@@ -711,6 +722,7 @@ fn ean(r: &[f32], s: usize, mask: u64, policy: AddOn, retain_failed: bool) -> Op
                 error: err / crate::numeric::usize_f32(count),
                 gs1: false,
                 reader_initialization: false,
+                linked: false,
             });
         }
     }
@@ -934,10 +946,15 @@ fn code128(r: &[f32], s: usize, retain_failed: bool, limited: &mut bool) -> Opti
             if !valid && (!retain_failed || edge_start || weak > 0) {
                 return None;
             }
-            let (text, gs1, reader_initialization) = if valid {
+            let C128Text {
+                text,
+                gs1,
+                reader_initialization,
+                linked,
+            } = if valid {
                 c128_text(&values)?
             } else {
-                (String::new(), false, false)
+                C128Text::default()
             };
             return Some(Read {
                 decoded: valid,
@@ -950,6 +967,7 @@ fn code128(r: &[f32], s: usize, retain_failed: bool, limited: &mut bool) -> Opti
                 error: err / crate::numeric::usize_f32(values.len()),
                 gs1,
                 reader_initialization,
+                linked,
             });
         }
         if v >= 103 {
@@ -961,9 +979,21 @@ fn code128(r: &[f32], s: usize, retain_failed: bool, limited: &mut bool) -> Opti
     *limited |= at + 7 <= r.len() && values.len() >= 256;
     None
 }
-/// Code 128 values to text, the GS1 flag (leading FNC1) and the reader
-/// initialization flag (FNC3). FNC2 (message append) is dropped, as by zxing-cpp.
-fn c128_text(v: &[usize]) -> Option<(String, bool, bool)> {
+/// What the values of a Code 128 symbol say.
+#[derive(Debug, Default, PartialEq)]
+struct C128Text {
+    text: String,
+    /// A leading FNC1.
+    gs1: bool,
+    /// An FNC3.
+    reader_initialization: bool,
+    /// GS1 Composite linkage: a code set character before the check character,
+    /// which changes nothing in the text (ISO/IEC 24723).
+    linked: bool,
+}
+/// The content of the values up to the check character. FNC2 (message append)
+/// is dropped, as by zxing-cpp.
+fn c128_text(v: &[usize]) -> Option<C128Text> {
     let mut set = v[0] - 103;
     let mut reader_initialization = false;
     let mut shift = false;
@@ -971,7 +1001,9 @@ fn c128_text(v: &[usize]) -> Option<(String, bool, bool)> {
     let mut upper_once = false;
     let mut out = Vec::new();
     let mut gs1 = false;
+    let mut linked = false;
     for (i, &c) in v.iter().enumerate().skip(1) {
+        linked = false;
         if set == 2 {
             match c {
                 0..=99 => {
@@ -980,8 +1012,10 @@ fn c128_text(v: &[usize]) -> Option<(String, bool, bool)> {
                         b'0' + (c % 10).to_le_bytes()[0],
                     ]);
                 }
-                100 => set = 1,
-                101 => set = 0,
+                100 | 101 => {
+                    set = usize::from(c == 100);
+                    linked = true;
+                }
                 102 => {
                     if i == 1 {
                         gs1 = true;
@@ -1009,7 +1043,10 @@ fn c128_text(v: &[usize]) -> Option<(String, bool, bool)> {
             96 => reader_initialization = true,
             97 => {}
             98 => shift = true,
-            99 => set = 2,
+            99 => {
+                set = 2;
+                linked = true;
+            }
             102 => {
                 if i == 1 {
                     gs1 = true;
@@ -1027,6 +1064,7 @@ fn c128_text(v: &[usize]) -> Option<(String, bool, bool)> {
                     }
                 } else {
                     set = usize::from(c != 101);
+                    linked = true;
                 }
             }
             _ => return None,
@@ -1035,11 +1073,12 @@ fn c128_text(v: &[usize]) -> Option<(String, bool, bool)> {
     if shift || upper_once || out.is_empty() {
         return None;
     }
-    Some((
-        out.iter().map(|&b| b as char).collect(),
+    Some(C128Text {
+        text: out.iter().map(|&b| b as char).collect(),
         gs1,
         reader_initialization,
-    ))
+        linked,
+    })
 }
 pub(crate) fn wide_bits(r: &[f32], n: usize, wides: usize) -> Option<(u16, f32)> {
     if r.len() < n {
@@ -1246,6 +1285,7 @@ fn code39_with_gain(
                 error: err / (1. + crate::numeric::usize_f32((at - start_index) / 10)),
                 gs1: false,
                 reader_initialization: false,
+                linked: false,
             });
         }
         out.push(C39_ALPHABET[d]);
@@ -1306,6 +1346,7 @@ fn itf(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
                 error,
                 gs1: false,
                 reader_initialization: false,
+                linked: false,
             });
         }
         if at + 10 > r.len() {
@@ -1489,6 +1530,7 @@ fn codabar(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
                 error: err / (1. + crate::numeric::usize_f32((at - s) / 8)),
                 gs1: false,
                 reader_initialization: false,
+                linked: false,
             });
         }
         out.push(CODA_ALPHABET[c]);
@@ -1664,6 +1706,7 @@ fn msi_finish(r: &[f32], s: usize, end: usize, digits: &[u8]) -> Option<Read> {
         error: deviation / total,
         gs1: false,
         reader_initialization: false,
+        linked: false,
     })
 }
 
@@ -1768,6 +1811,12 @@ fn decode_impl(
         }
         if quiet && found.is_none() && mask & MATRIX25 != 0 {
             found = crate::two_of_five::matrix(r, s, limited);
+        }
+        if quiet && found.is_none() && mask & CODE11 != 0 {
+            found = crate::code11::decode(r, s, limited);
+        }
+        if quiet && found.is_none() && mask & KOREA_POST != 0 {
+            found = crate::korea_post::decode(r, s);
         }
         if quiet && found.is_none() && mask & PHARMACODE != 0 {
             found = crate::pharmacode::decode(r, s);
@@ -1977,6 +2026,7 @@ mod tests {
                             error: err / count as f32,
                             gs1: false,
                             reader_initialization: false,
+                            linked: false,
                         });
                     }
                     continue;
@@ -1992,6 +2042,7 @@ mod tests {
                     error: err / count as f32,
                     gs1: false,
                     reader_initialization: false,
+                    linked: false,
                 });
             }
         }
@@ -2195,8 +2246,19 @@ mod tests {
             );
             let (image, w, h) = checksum_scene(&runs);
             let mut images = crate::binarization::Images::new(&image, w, h);
-            let result =
-                crate::scan_with_images(&image, w, h, mask, add_on, 1, 1, &mut images, |_, _| {});
+            let result = crate::scan_with_images(
+                &image,
+                w,
+                h,
+                crate::Request {
+                    mask,
+                    add_on,
+                    effort: 1,
+                    mode: crate::DetectorMode::Scanner(1),
+                },
+                &mut images,
+                |_, _| {},
+            );
             assert!(result.barcodes.is_empty(), "{format}");
             assert_eq!(result.regions.len(), 2, "{format}");
             assert!(
@@ -2217,26 +2279,41 @@ mod tests {
     }
     #[test]
     fn code128_switches() {
-        assert_eq!(c128_text(&[105, 12, 34, 100, 33, 34]).unwrap().0, "1234AB");
+        let read = |text: &str, gs1, reader_initialization| C128Text {
+            text: text.into(),
+            gs1,
+            reader_initialization,
+            linked: false,
+        };
+        assert_eq!(
+            c128_text(&[105, 12, 34, 100, 33, 34]).unwrap().text,
+            "1234AB"
+        );
         assert_eq!(
             c128_text(&[104, 102, 33, 102, 34]).unwrap(),
-            ("A\u{1d}B".into(), true, false)
+            read("A\u{1d}B", true, false)
         );
         // FNC3 marks reader initialization anywhere in sets A and B; FNC2 is dropped.
         assert_eq!(
             c128_text(&[104, 96, 33, 34]).unwrap(),
-            ("AB".into(), false, true)
+            read("AB", false, true)
         );
         assert_eq!(
             c128_text(&[103, 33, 96, 34]).unwrap(),
-            ("AB".into(), false, true)
+            read("AB", false, true)
         );
         assert_eq!(
             c128_text(&[104, 97, 33, 34]).unwrap(),
-            ("AB".into(), false, false)
+            read("AB", false, false)
         );
+        // A code set character before the check character links a GS1
+        // Composite component: from set B to C, and from set C to A or B.
+        assert!(c128_text(&[104, 102, 33, 99]).unwrap().linked);
+        assert!(c128_text(&[105, 102, 12, 101]).unwrap().linked);
+        assert!(c128_text(&[105, 102, 12, 100]).unwrap().linked);
+        assert!(!c128_text(&[105, 102, 12, 100, 33]).unwrap().linked);
         // In set C, 96 and 97 are digit pairs.
-        assert_eq!(c128_text(&[105, 96, 97]).unwrap().0, "9697");
+        assert_eq!(c128_text(&[105, 96, 97]).unwrap().text, "9697");
         // A symbol of only function characters carries no data.
         assert!(c128_text(&[104, 96, 97]).is_none());
     }

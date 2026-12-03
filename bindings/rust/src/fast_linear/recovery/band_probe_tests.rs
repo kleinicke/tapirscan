@@ -22,20 +22,14 @@ fn probe_requires_a_value_and_restores_confirmation_state() {
             channels: 1,
             stride: 345,
         };
-        let mut candidate = Candidate {
+        let mut candidate = Candidate::new(
             image,
-            im: ImageView::new(&pixels, 345, 60, 1, 345).unwrap(),
-            quad: [[30., 6.], [315., 6.], [315., 54.], [30., 54.]],
-            mask: 1,
-            dense: false,
-            restored: false,
-            profile: SourceProfile::BandEan(1.5),
-            localized: true,
-            remaining: 131_072,
-            observations: Vec::new(),
-            row_positions: Vec::new(),
-            speck_misses: 0,
-        };
+            ImageView::new(&pixels, 345, 60, 1, 345).unwrap(),
+            [[30., 6.], [315., 6.], [315., 54.], [30., 54.]],
+            SourceProfile::BandEan(1.5),
+            1,
+            131_072,
+        );
         let mut sampler = barcode_research_core::fast_profile::Sampler::default();
         sampler.runs = vec![1., 2., 3.];
         let previous_runs = sampler.runs.clone();

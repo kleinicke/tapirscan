@@ -1,13 +1,17 @@
 # Generating barcodes
 
-Tapirscan includes a barcode writer for all 36 formats the scanner reads, plus
-GS1 Composite, application variants and seven formats it does not read yet. It can
+Tapirscan includes a barcode writer for all formats the scanner reads,
+including GS1 Composite, plus application variants and two formats it does not
+read (`DotCode` and `DXFilmEdge`). It can
 also build test scenes: one or more codes, in any mix of formats, placed on a
 synthetic photo with seeded distortions, plus ground truth for every code.
 
 The writer is a separate library (`writer/` in the repository). The scanner's
-WASM, native library and packages do not contain it and do not change when you
-use it.
+WASM and native library do not contain it; the npm package and the wheels ship
+it as a separate file, loaded only when you import it.
+
+The writer API is a preview: names and options may still change between minor
+releases. The formats it draws and the test scenes are part of it to stay.
 
 | Language   | Import                                | Library                          |
 | ---------- | ------------------------------------- | -------------------------------- |
@@ -53,7 +57,7 @@ let img = render::rgba(&symbol, &RenderOptions { module_size: 2.5, ..RenderOptio
   may be fractional; edges are anti-aliased by exact area coverage.
 - `svg` returns a standalone SVG document.
 - `rotate` (clockwise degrees) works for `image` and `svg`. The canvas grows to
-  the rotated bounding box and the corners take the background colour.
+  the rotated bounding box and the corners take the background color.
   Multiples of 90° are exact pixel rotations.
 
 ### Save or show
@@ -80,11 +84,11 @@ canvas.getContext("2d").putImageData(toImageData(img), 0, 0);
 from tapirscan.write import image
 
 img = image("QRCode", "https://example.com", module_size=4, rotate=30)
-img.save("code.png")       # PNG
-data = img.png()           # PNG bytes
-img                        # the last line of a Jupyter cell shows it
+img.save("code.png")  # PNG
+data = img.png()  # PNG bytes
+img  # the last line of a Jupyter cell shows it
 img.to_pil().save("code.jpg", quality=95)  # other formats through Pillow
-arr = img.to_numpy()       # (h, w) or (h, w, 4) uint8, for OpenCV/matplotlib
+arr = img.to_numpy()  # (h, w) or (h, w, 4) uint8, for OpenCV/matplotlib
 ```
 
 ```rust
@@ -101,15 +105,14 @@ Format names are the scanner's (`EAN13`, `QRCode`, `DataBarExpanded`,
 `MicroPDF417`, `HanXin`, …; see [Formats](FORMATS.md)). Payloads are text
 (UTF-8) or bytes.
 
-The writer also draws formats the scanner does not read yet: `DotCode`,
-`Mailmark` (Royal Mail 4-state, barcodes C and L), `Code11`, `DXFilmEdge`,
-`KoreaPost`, `POSTNET` and `PLANET`.
+The writer also draws two formats the scanner does not read: `DotCode` and
+`DXFilmEdge`.
 
 ### Symbol options
 
-Each option has one meaning across formats. An option the format (or its
-variant) does not use raises an error instead of being ignored, and so do
-out-of-range values.
+Ranges, and for `ecc`, `rows` and `columns` the unit, depend on the format. An
+option the format (or its variant) does not use raises an error instead of
+being ignored, and so do out-of-range values.
 
 | Option                                   | Formats and values                                                                                                                                        |
 | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -203,7 +206,9 @@ encodations or bar ratios and are checked by reading them back.
 
 `scene` draws codes onto one canvas, each at its own place and with its own
 distortions, then applies camera effects to the whole image. The same input and
-seed give the same pixels on every platform.
+seed give the same pixels with the same build. The WebAssembly writer agrees
+across machines; native builds use the platform's math library, so their pixels
+can differ slightly between platforms.
 
 ```js
 const { image, codes } = writer.scene({
@@ -232,10 +237,8 @@ sample = scene(
         Code("DataMatrix", "lot 42", random=0.5),
     ],
     seed=7,
-    background="clutter",
-    blur=0.8,
-    noise=4,
-    jpeg_quality=70,
+    background={"type": "clutter"},
+    effects={"blur": 0.8, "noise": 4, "jpeg_quality": 70},
 )
 ```
 
@@ -246,10 +249,13 @@ JavaScript and Python differ only in naming and in how per-code symbol options a
 | JavaScript                                      | Python                                                    |
 | ----------------------------------------------- | --------------------------------------------------------- |
 | camelCase (`modulePx`, `jpegQuality`)           | snake_case (`module_px`, `jpeg_quality`)                  |
-| `scene({ width, height, codes, effects, ... })` | `scene(width, height, codes, **effects)`                  |
+| `scene({ width, height, codes, effects, ... })` | `scene(width, height, codes, effects={...}, ...)`         |
 | symbol options sit beside the code's fields     | `Code(format, data, ..., options=SymbolOptions(...))`     |
 | `encode(...).gridWidth` / `.gridHeight`         | `encode(...).grid_width` / `.grid_height`; `.grid()` rows |
-| `{ type: "clutter" }` background                | `background="clutter"`                                    |
+
+Backgrounds are the same objects in both: `{ type: "solid", color }`,
+`{ type: "gradient", from, to }`, `{ type: "texture", color, amount }`,
+`{ type: "clutter" }` and `{ type: "image", image }`.
 
 ### On your own photo
 
@@ -279,7 +285,7 @@ out = scene(
     photo.height,
     [Code("QRCode", "hello", at=(400, 300), module_px=5, rotate=15)],
     color=True,
-    background=photo,
+    background={"type": "image", "image": photo},
 )
 out.image.to_pil().convert("RGB").save("shelf_with_code.jpg")
 ```
@@ -299,7 +305,7 @@ make it sit in the scene.
 | `shine`                         | 0–1, glossy label: a specular stripe along the bottle and darker sides            |
 | `warp`                          | wavy paper, amplitude in modules                                                  |
 | `mirror`, `invert`              | mirrored, light-on-dark                                                           |
-| `foreground`, `background`      | colours; a transparent background shows the scene                                 |
+| `foreground`, `background`      | opaque `RRGGBB` colors; background `"none"` prints the ink straight on the scene  |
 | `contrast`                      | 0–1, how far ink and paper are apart                                              |
 | `printGrowth` / `print_growth`  | ink spread in modules (negative: thinner bars)                                    |
 | `quietZone`, `barHeight`        | as for `image`                                                                    |
@@ -343,24 +349,40 @@ few modules:
   occluded modules included: what error correction has to absorb.
 - `contrast`: mean light minus mean dark module level, in 8-bit levels.
 
-On random scenes (0.8–3.5 px per module, any rotation, tilt, blur, noise, JPEG)
-the Tapirscan reader read 95% (Code 128) to 100% (QR, Data Matrix, EAN-13) of
-the codes with a positive margin, and nearly all codes with no errors;
-codes with a few percent errors read only sometimes, depending on the error
+On random scenes the Tapirscan reader reads most codes with a positive margin and nearly all codes with no errors; codes with a few percent errors read only sometimes, depending on the error
 correction level. The margin only covers the modules: finding the code needs
 enough resolution as well (MaxiCode's bullseye, for example, needs about
 2–3 px per module).
 
+## Errors
+
+Every rejected payload or option is a `WriteError` in JavaScript and Python
+(a `ValueError` subclass in Python) and an `Error` in Rust, with the same stable
+`code` in each:
+
+| Code             | Cause                                                                                  |
+| ---------------- | -------------------------------------------------------------------------------------- |
+| `invalid_data`   | The payload has characters or a length the format cannot encode.                       |
+| `data_too_long`  | The payload does not fit the largest symbol the options allow.                         |
+| `invalid_option` | An option is unknown, out of range, of the wrong type or does not apply to the format. |
+| `unsupported`    | The library was built without the requested operation, such as scenes.                 |
+| `internal`       | A bug in the writer.                                                                   |
+
+Option and flag types are checked: a number given as a string, a flag that is
+not a boolean, or a fractional `seed` or `decoys` is `invalid_option`, never
+silently converted. Rust's `Error` has the first three; the last two come only
+through the bindings.
+
 ## Coming from other generators
 
-| Library                           | Tapirscan                                                                               |
-| --------------------------------- | --------------------------------------------------------------------------------------- |
-| ZXing `MultiFormatWriter`         | `encode(format, data, options)`; `ecc` is the level or percent, `margin` is `quietZone` |
-| zxing-cpp `WriteBarcode`          | `image` / `svg`; `CreatorOptions` maps to the symbol options                            |
-| Zint                              | same symbols for MaxiCode, Han Xin and Kanji QR; `--scale` is `moduleSize`              |
-| bwip-js                           | `writer.image` or `writer.svg`; `scale` is `moduleSize`                                 |
-| python-barcode, `qrcode`, `segno` | `tapirscan.write.image` / `svg`, one API for all formats                                |
-| Hand-made test images             | `scene` with a seed, and compare reads against `codes`                                  |
+| Library                           | Tapirscan                                                                                      |
+| --------------------------------- | ---------------------------------------------------------------------------------------------- |
+| ZXing `MultiFormatWriter`         | `encode(format, data, options)`; its `ERROR_CORRECTION` hint is `ecc`, `MARGIN` is `quietZone` |
+| zxing-cpp `WriteBarcode`          | `image` / `svg`; `CreatorOptions` maps to the symbol options                                   |
+| Zint                              | same symbols for MaxiCode, Han Xin and Kanji QR; `--scale` is `moduleSize`                     |
+| bwip-js                           | `writer.image` or `writer.svg`; `scale` is `moduleSize`                                        |
+| python-barcode, `qrcode`, `segno` | `tapirscan.write.image` / `svg`, one API for all formats                                       |
+| Hand-made test images             | `scene` with a seed, and compare reads against `codes`                                         |
 
 Differences to keep in mind:
 

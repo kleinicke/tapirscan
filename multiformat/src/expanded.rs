@@ -1,36 +1,14 @@
 //! Independent GS1 `DataBar Expanded` (single-row) decoder and GS1 bit parser.
+
+use crate::bit_reader::Bits;
+use crate::databar_tables::{EXPANDED_FINDERS as FINDERS, EXPANDED_SEQUENCES as SEQUENCES};
 use crate::{
     databar::{Pattern, compositions, key, lookup_character, match_finder},
+    gs1::element,
     linear::{Read, pattern_error},
 };
 use std::fmt::Write as _;
 use std::sync::OnceLock;
-const FINDERS: [[u8; 5]; 12] = [
-    [1, 8, 4, 1, 1],
-    [1, 1, 4, 8, 1],
-    [3, 6, 4, 1, 1],
-    [1, 1, 4, 6, 3],
-    [3, 4, 6, 1, 1],
-    [1, 1, 6, 4, 3],
-    [3, 2, 8, 1, 1],
-    [1, 1, 8, 2, 3],
-    [2, 6, 5, 1, 1],
-    [1, 1, 5, 6, 2],
-    [2, 2, 9, 1, 1],
-    [1, 1, 9, 2, 2],
-];
-const SEQUENCES: [&[usize]; 10] = [
-    &[1, 2],
-    &[1, 4, 3],
-    &[1, 6, 3, 8],
-    &[1, 10, 3, 8, 5],
-    &[1, 10, 3, 8, 7, 12],
-    &[1, 10, 3, 8, 9, 12, 11],
-    &[1, 2, 3, 4, 5, 6, 7, 8],
-    &[1, 2, 3, 4, 5, 6, 7, 10, 9],
-    &[1, 2, 3, 4, 5, 6, 7, 10, 11, 12],
-    &[1, 2, 3, 4, 5, 8, 7, 10, 9, 12, 11],
-];
 fn table() -> &'static Vec<Pattern> {
     static TABLE: OnceLock<Vec<Pattern>> = OnceLock::new();
     TABLE.get_or_init(|| {
@@ -65,28 +43,7 @@ fn table() -> &'static Vec<Pattern> {
         out
     })
 }
-struct Bits {
-    data: Vec<bool>,
-    at: usize,
-}
-impl Bits {
-    fn peek(&self, n: usize) -> Option<usize> {
-        if self.at + n > self.data.len() {
-            return None;
-        }
-        Some(
-            self.data[self.at..self.at + n]
-                .iter()
-                .fold(0, |v, &b| (v << 1) | usize::from(b)),
-        )
-    }
-    fn take(&mut self, n: usize) -> Option<usize> {
-        let v = self.peek(n)?;
-        self.at += n;
-        Some(v)
-    }
-}
-fn gtin(bits: &mut Bits, leading: usize) -> Option<String> {
+fn gtin(bits: &mut Bits<'_>, leading: usize) -> Option<String> {
     if leading > 9 {
         return None;
     }
@@ -110,12 +67,24 @@ fn gtin(bits: &mut Bits, leading: usize) -> Option<String> {
         % 10;
     Some(format!("01{digits}{check}"))
 }
-fn general(bits: &mut Bits, reset_separator: bool) -> Option<String> {
-    let mut mode = 0;
+/// The general-purpose field of `bits`. `filled` streams, those of composite
+/// components, end at their pad pattern.
+pub(crate) fn general(bits: &mut Bits<'_>, reset_separator: bool, filled: bool) -> Option<String> {
+    general_from(bits, false, reset_separator, filled)
+}
+
+/// [`general`] for a field which starts in alphanumeric instead of numeric mode.
+pub(crate) fn general_from(
+    bits: &mut Bits<'_>,
+    alphanumeric: bool,
+    reset_separator: bool,
+    filled: bool,
+) -> Option<String> {
+    let mut mode = u8::from(alphanumeric);
     let mut out = Vec::new();
-    while bits.at < bits.data.len() {
+    while bits.remaining() > 0 {
         if mode == 0 {
-            if bits.data.len() - bits.at < 7 {
+            if bits.remaining() < 7 {
                 if let Some(v) = bits.take(4) {
                     if (1..=10).contains(&v) {
                         out.push(b'0' + (v - 1).to_le_bytes()[0]);
@@ -151,6 +120,11 @@ fn general(bits: &mut Bits, reset_separator: bool) -> Option<String> {
             }
             if bits.peek(5) == Some(4) {
                 bits.take(5)?;
+                // Two latches in a row cancel out: no encoder writes them, so
+                // they are the pad pattern, and what follows is fill.
+                if filled && bits.peek(5) == Some(4) {
+                    break;
+                }
                 mode = if mode == 1 { 2 } else { 1 };
                 continue;
             }
@@ -195,13 +169,12 @@ fn general(bits: &mut Bits, reset_separator: bool) -> Option<String> {
     String::from_utf8(out).ok()
 }
 fn payload_mode(words: &[usize], reset_separator: bool) -> Option<String> {
-    let mut bits = Bits {
-        data: words
-            .iter()
-            .flat_map(|&v| (0..12).rev().map(move |i| (v >> i) & 1 != 0))
-            .collect(),
-        at: 1,
-    };
+    let stream: Vec<bool> = words
+        .iter()
+        .flat_map(|&v| (0..12).rev().map(move |i| (v >> i) & 1 != 0))
+        .collect();
+    // The first bit is the linkage flag.
+    let mut bits = Bits::new(stream.get(1..)?);
     let symbols = words.len() + 1;
     let variable = (symbols % 2) * 2 + usize::from(symbols > 14);
     let mut out;
@@ -211,12 +184,12 @@ fn payload_mode(words: &[usize], reset_separator: bool) -> Option<String> {
         }
         let leading = bits.take(4)?;
         out = gtin(&mut bits, leading)?;
-        out.push_str(&general(&mut bits, reset_separator)?);
+        out.push_str(&general(&mut bits, reset_separator, false)?);
     } else if bits.peek(2) == Some(0) {
         if bits.take(4)? & 3 != variable {
             return None;
         }
-        out = general(&mut bits, reset_separator)?;
+        out = general(&mut bits, reset_separator, false)?;
     } else if matches!(bits.peek(4), Some(4 | 5)) {
         let method = bits.take(4)?;
         out = gtin(&mut bits, 9)?;
@@ -247,7 +220,7 @@ fn payload_mode(words: &[usize], reset_separator: bool) -> Option<String> {
             }
             let _ = write!(out, "{currency:03}");
         }
-        out.push_str(&general(&mut bits, reset_separator)?);
+        out.push_str(&general(&mut bits, reset_separator, false)?);
     } else {
         let method = bits.take(7)?;
         if !(56..=63).contains(&method) {
@@ -292,56 +265,30 @@ fn known_gs1(text: &str) -> bool {
             at += 1;
             continue;
         }
-        let rest = &bytes[at..];
-        let (ai, fixed, maximum, numeric) = if rest.len() >= 4
-            && rest[..4].iter().all(u8::is_ascii_digit)
-            && (rest.starts_with(b"310") || rest.starts_with(b"320"))
-        {
-            (4, 6, 6, true)
-        } else if rest.starts_with(b"392") && rest.get(3).is_some_and(u8::is_ascii_digit) {
-            (4, 0, 15, true)
-        } else if rest.starts_with(b"393") && rest.get(3).is_some_and(u8::is_ascii_digit) {
-            (4, 0, 18, true)
-        } else if rest.starts_with(b"422") {
-            (3, 3, 3, true)
-        } else if rest.starts_with(b"423") {
-            (3, 0, 15, true)
-        } else if rest.starts_with(b"414") {
-            (3, 13, 13, true)
-        } else if rest.starts_with(b"420") {
-            (3, 0, 20, false)
-        } else if rest.len() >= 2 {
-            match &rest[..2] {
-                b"00" => (2, 18, 18, true),
-                b"01" | b"02" => (2, 14, 14, true),
-                b"11" | b"12" | b"13" | b"15" | b"16" | b"17" => (2, 6, 6, true),
-                b"20" => (2, 2, 2, true),
-                b"10" | b"21" => (2, 0, 20, false),
-                b"22" => (2, 0, 29, false),
-                b"30" | b"37" => (2, 0, 8, true),
-                _ => return false,
-            }
-        } else {
+        let Some(element) = element(&bytes[at..]) else {
             return false;
         };
-        at += ai;
-        let length = if fixed > 0 {
-            fixed
-        } else {
+        at += element.identifier;
+        let length = element.fixed.unwrap_or_else(|| {
             bytes[at..]
                 .iter()
                 .position(|&b| b == 29)
                 .unwrap_or(bytes.len() - at)
-        };
-        if length == 0 || length > maximum || at + length > bytes.len() {
+        });
+        if length == 0 || length > element.maximum || at + length > bytes.len() {
             return false;
         }
-        if numeric && !bytes[at..at + length].iter().all(u8::is_ascii_digit) {
+        if element.numeric && !bytes[at..at + length].iter().all(u8::is_ascii_digit) {
             return false;
         }
         at += length;
     }
     true
+}
+/// The linkage flag, the first data bit: a GS1 Composite 2D component belongs
+/// to the symbol (ISO/IEC 24724).
+fn linked(words: &[usize]) -> bool {
+    words.first().is_some_and(|&w| w >> 11 & 1 == 1)
 }
 #[must_use]
 pub fn payload(words: &[usize]) -> Option<String> {
@@ -431,6 +378,7 @@ pub fn decode(r: &[f32], s: usize) -> Option<Read> {
         error: err / crate::numeric::usize_f32(symbols + blocks),
         gs1: true,
         reader_initialization: false,
+        linked: linked(&words),
     })
 }
 #[cfg(test)]
@@ -446,11 +394,73 @@ mod tests {
         );
     }
     #[test]
+    fn identifiers_after_a_letter_field_resolve_the_separator_state() {
+        // Zint codewords. After FNC1 in a letter field the legacy parse reads
+        // other text, so the identifier which follows has to be recognised.
+        for (words, text) in [
+            (
+                &[
+                    147, 130, 394, 914, 1434, 1954, 2425, 3850, 2747, 731, 2812, 796, 2871, 3776,
+                    3381, 3511, 3641, 85, 1733, 3002, 3080,
+                ][..],
+                "10ABCDEFGHIJ\u{1d}21KLMNOPQRST\u{1d}91UVWXYZ1234567890",
+            ),
+            (&[275, 130, 393, 4016, 894, 914], "10ABC\u{1d}91XYZ"),
+            (&[31, 130, 393, 3720, 187, 3868, 2312], "21ABC\u{1d}240XYZ"),
+            (
+                &[19, 130, 393, 3968, 1685, 1457, 1032],
+                "10ABC\u{1d}8005123456",
+            ),
+        ] {
+            assert_eq!(payload(words).as_deref(), Some(text));
+        }
+    }
+    #[test]
+    fn element_identifiers_need_their_digits() {
+        assert!(known_gs1("3922150\u{1d}3103000123\u{1d}99a"));
+        assert!(!known_gs1("W1741927"));
+        assert!(!known_gs1("2QKLMNOPQRST"));
+        assert!(!known_gs1("31A3000123"));
+        assert!(!known_gs1("800"));
+        assert!(!known_gs1("041"));
+    }
+    #[test]
+    fn next_row_lies_under_the_rows_above() {
+        // The second row of a two-column symbol, also where it is one block short.
+        assert!(lies_under((100., 300.), (100., 300.)));
+        assert!(lies_under((100., 300.), (110., 210.)));
+        // The next block of an upright row that lines at 22.5 degrees cut in pieces.
+        assert!(!lies_under((100., 200.), (190., 290.)));
+        assert!(!lies_under((100., 200.), (260., 360.)));
+    }
+    #[test]
     fn domain_covers_twelve_bits() {
         let mut values: Vec<_> = table().iter().map(|p| p.value).collect();
         values.sort_unstable();
         assert_eq!(values, (0..4096).collect::<Vec<_>>());
     }
+}
+
+/// Whether a block spanning `block` along the scan lines lies under the rows
+/// spanning `above`, as the next row of a stacked symbol does. The blocks of
+/// one row cut by slanted lines step along it instead.
+fn lies_under(above: (f32, f32), block: (f32, f32)) -> bool {
+    block.1.min(above.1) - block.0.max(above.0) >= (block.1 - block.0) * 0.75
+}
+
+/// Whether the block at position `index` of `blocks`, `width` of them in each
+/// row, is printed mirrored in a stacked symbol: every second row of an even
+/// number of blocks, except a short last row of an odd number.
+fn mirrored(index: usize, width: usize, blocks: usize) -> bool {
+    let first = index - index % width;
+    width.is_multiple_of(2)
+        && index / width % 2 == 1
+        && (blocks - first).min(width).is_multiple_of(2)
+}
+
+/// Whether two blocks lie on the same scan lines, up to one line step.
+fn same_row(a: &Block, b: &Block, step: f32) -> bool {
+    a.top.max(b.top) <= a.bottom.min(b.bottom) + step
 }
 
 #[derive(Clone)]
@@ -461,12 +471,38 @@ struct Block {
     module: f32,
     lo: f32,
     hi: f32,
+    /// Its ends along the first and the last line that read it.
+    first: [f32; 2],
+    last: [f32; 2],
     top: f32,
     bottom: f32,
     angle: f32,
     reverse: bool,
     support: usize,
     line: usize,
+}
+impl Block {
+    fn slant(&self) -> f32 {
+        crate::databar::slant(self.first, self.last, self.top, self.bottom)
+    }
+}
+
+/// The space along the lines between `previous` and the next block `b` of the
+/// same row, where both cross one line: lines at a slant to a row see its
+/// blocks at shifting places.
+fn row_gap(previous: &Block, b: &Block) -> f32 {
+    let slant = if previous.bottom - previous.top >= b.bottom - b.top {
+        previous.slant()
+    } else {
+        b.slant()
+    };
+    let cross = f32::midpoint(previous.top.max(b.top), previous.bottom.min(b.bottom));
+    let at = |block: &Block, end: usize| block.first[end] + (cross - block.top) * slant;
+    if b.reverse {
+        at(previous, 0) - at(b, 1)
+    } else {
+        at(b, 0) - at(previous, 1)
+    }
 }
 /// Assembled symbols kept from one frame before [`Stacked::finish`] reports its
 /// work limit: the support-ranked duplicate filter that follows compares every pair.
@@ -527,6 +563,7 @@ impl Stacked {
                     b.bottom = line.cross;
                     b.lo = b.lo.min(lo);
                     b.hi = b.hi.max(hi);
+                    b.last = [lo, hi];
                 }
             } else if self.blocks.len() < 2048 {
                 self.blocks.push(Block {
@@ -536,6 +573,8 @@ impl Stacked {
                     module: r[k + 8..k + 13].iter().sum::<f32>() / 15.,
                     lo,
                     hi,
+                    first: [lo, hi],
+                    last: [lo, hi],
                     top: line.cross,
                     bottom: line.cross,
                     angle: line.angle,
@@ -618,39 +657,46 @@ impl Stacked {
             let Some(text) = payload(&words) else {
                 return;
             };
-            let lo = path
+            let pieces: Vec<_> = path
                 .iter()
-                .map(|&i| self.blocks[i].lo)
-                .fold(f32::INFINITY, f32::min);
-            let hi = path
-                .iter()
-                .map(|&i| self.blocks[i].hi)
-                .fold(f32::NEG_INFINITY, f32::max);
-            let top = path
-                .iter()
-                .map(|&i| self.blocks[i].top)
-                .fold(f32::INFINITY, f32::min)
-                - step / 2.;
-            let bottom = path
-                .iter()
-                .map(|&i| self.blocks[i].bottom)
-                .fold(f32::NEG_INFINITY, f32::max)
-                + step / 2.;
-            let last = &self.blocks[*path.last().unwrap()];
+                .map(|&i| {
+                    let b = &self.blocks[i];
+                    (b.first, b.last, b.top, b.bottom)
+                })
+                .collect();
             // Same-row symbols are handled by the direct reader. This assembly
             // is only for separated rows, avoiding a second geometry per read.
-            if root.top.max(last.top) <= root.bottom.min(last.bottom) + step {
+            // Lines at a slant see the blocks of one row at shifting places
+            // across them, but at one place along the bars: the middles of
+            // the first and the last block lie within a line of each other
+            // along the bars, or the blocks themselves overlap there.
+            let slant = crate::databar::pooled_slant(&pieces);
+            let norm = slant.hypot(1.);
+            let [first, last] = [pieces[0], pieces[pieces.len() - 1]];
+            let middles = |(start, end, top, bottom): crate::databar::Piece| {
+                let along =
+                    |ends: [f32; 2], y: f32| (slant * f32::midpoint(ends[0], ends[1]) + y) / norm;
+                let [from, to] = [along(start, top), along(end, bottom)];
+                [from.min(to), from.max(to)]
+            };
+            let [first_middle, last_middle] = [middles(first), middles(last)];
+            let [first_bounds, last_bounds] =
+                [first, last].map(|piece| crate::databar::bar_bounds(&piece, slant));
+            if first_middle[0].max(last_middle[0]) <= first_middle[1].min(last_middle[1]) + step
+                || first_bounds[2].max(last_bounds[2]) < first_bounds[3].min(last_bounds[3])
+            {
                 return;
             }
             let c = root.angle.cos();
             let s = root.angle.sin();
-            let polygon = [[lo, top], [hi, top], [hi, bottom], [lo, bottom]]
+            let polygon = crate::databar::slanted_outline(&pieces, step)
                 .map(|[x, y]| [x * c - y * s, x * s + y * c]);
             out.push(crate::Detection {
                 assembled_rows: true,
                 bytes: None,
                 structured_append: None,
                 reader_initialization: false,
+                linked: linked(&words),
                 addon: None,
                 codabar_start_stop: None,
                 format: "DataBarExpanded".into(),
@@ -664,6 +710,18 @@ impl Stacked {
             return;
         }
         let previous = &self.blocks[*path.last().unwrap()];
+        // The extent of the rows so far along the first one.
+        let above = path
+            .iter()
+            .fold((f32::INFINITY, f32::NEG_INFINITY), |e, &i| {
+                (e.0.min(self.blocks[i].lo), e.1.max(self.blocks[i].hi))
+            });
+        // Blocks in the first row: all so far until one starts a second row.
+        let width = path
+            .windows(2)
+            .position(|pair| !same_row(&self.blocks[pair[0]], &self.blocks[pair[1]], step))
+            .map_or(path.len(), |i| i + 1);
+        let mirror = mirrored(path.len(), width, symbols.div_ceil(2));
         for (i, b) in self.blocks.iter().enumerate() {
             if b.finder != sequence[path.len()]
                 || b.support < 2
@@ -673,21 +731,36 @@ impl Stacked {
             {
                 continue;
             }
-            let same_row = previous.top.max(b.top) <= previous.bottom.min(b.bottom) + step;
-            if same_row {
-                let gap = if b.reverse {
-                    previous.lo - b.hi
-                } else {
-                    b.lo - previous.hi
-                };
-                if b.reverse != previous.reverse || gap.abs() > b.module * 6. {
+            if same_row(previous, b, step) {
+                if b.reverse != previous.reverse || row_gap(previous, b).abs() > b.module * 6. {
                     continue;
                 }
             } else {
-                let progression = ((b.top + b.bottom) - (previous.top + previous.bottom)) / 2.
+                // Measured from the block of the row above that it lies under:
+                // along a row that the lines cross at a slant, the previous
+                // block sits higher or lower.
+                let overlap = |a: &Block| a.hi.min(b.hi) - a.lo.max(b.lo);
+                let over = path
+                    .iter()
+                    .rev()
+                    .map(|&i| &self.blocks[i])
+                    .find(|&a| overlap(a) > 0.)
+                    .map_or(previous, |row| {
+                        path.iter()
+                            .map(|&i| &self.blocks[i])
+                            .filter(|&a| same_row(row, a, step))
+                            .max_by(|p, q| overlap(p).total_cmp(&overlap(q)))
+                            .unwrap_or(row)
+                    });
+                let progression = ((b.top + b.bottom) - (over.top + over.bottom)) / 2.
                     * if root.reverse { -1. } else { 1. };
-                let height = (previous.bottom - previous.top).max(b.bottom - b.top);
-                if progression <= 0.
+                let height = (over.bottom - over.top).max(b.bottom - b.top);
+                // A block of two finders also reads backwards, as the partner
+                // finder with swapped characters, in a direction its row
+                // cannot have; the weak checksum alone lets that through.
+                if (b.reverse != root.reverse) != mirror
+                    || progression <= 0.
+                    || !lies_under(above, (b.lo, b.hi))
                     || progression > height + b.module * 25.
                     || ((b.lo + b.hi) - (root.lo + root.hi)).abs()
                         > root.module * crate::numeric::usize_f32(symbols) * 55.
@@ -708,6 +781,143 @@ impl Stacked {
 #[cfg(test)]
 mod stacked_instance_tests {
     use super::*;
+
+    #[test]
+    fn stacked_rows_are_read_in_their_printed_direction() {
+        let character = |value| {
+            let p = table().iter().find(|p| p.value == value).unwrap();
+            (value, p.widths, 0.)
+        };
+        // Eight characters in two rows of two blocks: finders 1, 6 over 3, 8.
+        let words = [512, 0, 0, 0, 0, 0, 0];
+        let mut checksum = 0;
+        for (word, row) in words.into_iter().zip([0, 9, 10, 3, 4, 13, 14]) {
+            let mut weight = 1;
+            for _ in 0..row * 8 {
+                weight = weight * 3 % 211;
+            }
+            for width in character(word).1 {
+                checksum += usize::from(width) * weight;
+                weight = weight * 3 % 211;
+            }
+        }
+        let check = character(4 * 211 + checksum % 211);
+        let block = |finder, left, lo, top, reverse| Block {
+            finder,
+            left,
+            right: Some(character(0)),
+            module: 1.,
+            lo,
+            hi: lo + 49.,
+            first: [lo, lo + 49.],
+            last: [lo, lo + 49.],
+            top,
+            bottom: top + 34.,
+            angle: 0.,
+            reverse,
+            support: 3,
+            line: 0,
+        };
+        let reads = |second: [f32; 2], reverse| {
+            let mut first = block(1, check, 0., 0., false);
+            first.right = Some(character(512));
+            let blocks = vec![
+                first,
+                block(6, character(0), 49., 0., false),
+                block(3, character(0), second[0], 37., reverse),
+                block(8, character(0), second[1], 37., reverse),
+            ];
+            Stacked { blocks }.finish(1.).0.len()
+        };
+        // The second row is printed mirrored, so it runs from right to left.
+        assert_eq!(reads([49., 0.], true), 1);
+        // The same characters read from left to right are no such row.
+        assert_eq!(reads([0., 49.], false), 0);
+    }
+
+    #[test]
+    fn stacked_rows_read_on_lines_at_a_slant() {
+        let character = |value| {
+            let p = table().iter().find(|p| p.value == value).unwrap();
+            (value, p.widths, 0.)
+        };
+        let words = [512, 0, 0, 0, 0, 0, 0];
+        let mut checksum = 0;
+        for (word, row) in words.into_iter().zip([0, 9, 10, 3, 4, 13, 14]) {
+            let mut weight = 1;
+            for _ in 0..row * 8 {
+                weight = weight * 3 % 211;
+            }
+            for width in character(word).1 {
+                checksum += usize::from(width) * weight;
+                weight = weight * 3 % 211;
+            }
+        }
+        let check = character(4 * 211 + checksum % 211);
+        let reads = |degrees: f32| {
+            let (sin, cos) = degrees.to_radians().sin_cos();
+            // A block printed at `lo` along its row and `top` across, seen on
+            // lines turned by `degrees` against the rows: from the first to the
+            // last line that crosses all of it.
+            let block = |finder, left, lo: f32, top: f32, reverse| {
+                let edges = [lo, lo + 49.];
+                let range = |v: f32| edges.map(|u| v * cos - u * sin);
+                let first_line = range(top)[0].max(range(top)[1]);
+                let last_line = range(top + 34.)[0].min(range(top + 34.)[1]);
+                let at = |y: f32| edges.map(|u| u / cos + y * sin / cos);
+                let (first, last) = (at(first_line), at(last_line));
+                Block {
+                    finder,
+                    left,
+                    right: Some(character(0)),
+                    module: 1.,
+                    lo: first[0].min(last[0]),
+                    hi: first[1].max(last[1]),
+                    first,
+                    last,
+                    top: first_line,
+                    bottom: last_line,
+                    angle: 0.,
+                    reverse,
+                    support: 3,
+                    line: 0,
+                }
+            };
+            let mut first = block(1, check, 0., 0., false);
+            first.right = Some(character(512));
+            let blocks = vec![
+                first,
+                block(6, character(0), 49., 0., false),
+                block(3, character(0), 49., 37., true),
+                block(8, character(0), 0., 37., true),
+            ];
+            Stacked { blocks }.finish(1.).0
+        };
+        for degrees in [-12., -6., 0., 6., 12.] {
+            let read = reads(degrees);
+            assert_eq!(read.len(), 1, "{degrees}");
+            // The outline follows the rows, not the lines, within the degree
+            // that the slant of so small a symbol is shrunk toward upright.
+            let [a, b] = [read[0].polygon[0], read[0].polygon[1]];
+            let turn = (b[1] - a[1]).atan2(b[0] - a[0]).to_degrees();
+            assert!((turn + degrees).abs() < 1., "{degrees} {turn}");
+        }
+    }
+
+    #[test]
+    fn every_second_row_of_an_even_number_of_blocks_is_mirrored() {
+        let rows = |width, blocks| -> Vec<bool> {
+            (0..blocks).map(|i| mirrored(i, width, blocks)).collect()
+        };
+        assert_eq!(rows(1, 3), [false; 3]);
+        assert_eq!(rows(3, 5), [false; 5]);
+        assert_eq!(rows(2, 4), [false, false, true, true]);
+        // A short last row of an odd number of blocks stays upright.
+        assert_eq!(rows(2, 3), [false; 3]);
+        assert_eq!(rows(4, 7), [false; 7]);
+        assert_eq!(rows(4, 6), [false, false, false, false, true, true]);
+        assert_eq!(rows(2, 6), [false, false, true, true, false, false]);
+    }
 
     #[test]
     fn ranked_distinct_preserves_identical_stacked_instances() {
@@ -736,6 +946,8 @@ mod stacked_instance_tests {
             module: 1.,
             lo,
             hi: lo + 49.,
+            first: [lo, lo + 49.],
+            last: [lo, lo + 49.],
             top,
             bottom: top + 34.,
             angle: 0.,

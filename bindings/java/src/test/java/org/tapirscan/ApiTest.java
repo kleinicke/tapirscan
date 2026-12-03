@@ -36,12 +36,17 @@ public final class ApiTest {
         check(new ScanResult(List.of(a, stronger, b)).best().orElseThrow() == stronger);
         check(new ScanResult(List.of()).best().isEmpty());
         check(Native.IMAGE.byteSize() == 48 && Native.SUMMARY.byteSize() == 48);
-        check(Native.BARCODE.byteSize() == 144 && Native.REGION.byteSize() == 72);
-        check(Native.SCANNER_OPTIONS.byteSize() == 24 && Native.SCAN_OPTIONS.byteSize() == 8);
+        check(Native.BARCODE.byteSize() == 160 && Native.REGION.byteSize() == 80);
+        check(Native.SCANNER_OPTIONS.byteSize() == 24 && Native.SCAN_OPTIONS.byteSize() == 16);
         // tapirscan_parallel: 0 is the default, so zeroed native options keep it.
         check(Scanner.parallelCode(null) == 0 && Scanner.parallelCode(false) == 1 && Scanner.parallelCode(true) == 2);
-        check(Native.offset(Native.IMAGE, "stride") == 40);
-        check(Native.CONTENT_SUMMARY.byteSize() == 16 && Native.CONTENT_LENGTHS.byteSize() == 16);
+        check(Native.offset(Native.IMAGE, "channels") == 4 && Native.offset(Native.IMAGE, "stride") == 32);
+        check(Native.offset(Native.IMAGE, "data") == 40);
+        check(Native.offset(Native.SCANNER_OPTIONS, "formats") == 8 && Native.offset(Native.SCAN_OPTIONS, "formats") == 8);
+        check(Native.offset(Native.REGION, "polygon") == 8 && Native.offset(Native.REGION, "format") == 72);
+        check(Native.CONTENT_SUMMARY.byteSize() == 16 && Native.CONTENT_LENGTHS.byteSize() == 24);
+        check(Native.offset(Native.CONTENT_SUMMARY, "fieldCount") == 8);
+        check(Native.offset(Native.CONTENT_LENGTHS, "nameLength") == 8);
         Content wifi = Tapirscan.parseContent("WIFI:S:Café;T:WPA;P:secret;;").orElseThrow();
         check(wifi.kind() == ContentKind.WIFI && wifi.kind().toString().equals("WiFi"));
         check(wifi.get("ssid").equals(Optional.of("Café")) && wifi.get("hidden").isEmpty());
@@ -50,11 +55,16 @@ public final class ApiTest {
                 Optional.empty(), Optional.of(true), Optional.empty(), Optional.empty());
         check(Tapirscan.parseContent(gs1).orElseThrow().get("01").equals(Optional.of("09506000134352")));
         check(Tapirscan.parseContent(gs1.text(), false).isEmpty());
+        Barcode leitcode = new Barcode("21348075012255", Format.ITF, a.polygon(), 1, Optional.empty(),
+                Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty());
+        check(Tapirscan.parseContent(leitcode.text()).isEmpty());
+        Content post = Tapirscan.parseContent(leitcode).orElseThrow();
+        check(post.kind() == ContentKind.LEITCODE && post.get("postcode").equals(Optional.of("21348")));
         check(Tapirscan.parseContent("").isEmpty());
-        check(Native.offset(Native.SUMMARY, "mode") == 40);
+        check(Native.offset(Native.SUMMARY, "mode") == 4 && Native.offset(Native.SUMMARY, "elapsedMs") == 40);
         for (Mode mode : Mode.values()) check(Mode.fromCode(mode.code()) == mode);
         for (Format format : Format.values()) check(Format.fromBit(format.bit()) == format);
-        check(Format.RM_QR_CODE.bit() == 1L << 31);
+        check(Format.RMQR_CODE.bit() == 1L << 31);
         // Formats above bit 31 survive the mask, the native call and the result.
         check(Format.RM4SCC.bit() == 1L << 32 && Format.fromBit(1L << 32) == Format.RM4SCC);
         check(Format.mask(java.util.Set.of(Format.RM4SCC, Format.EAN13)) == (1L << 32 | Format.EAN13.bit()));
@@ -68,7 +78,17 @@ public final class ApiTest {
         } catch (IllegalArgumentException expected) {
             // Native fields are unsigned.
         }
+        check(Native.offset(Native.BARCODE, "polygon") == 8 && Native.offset(Native.BARCODE, "support") == 72);
+        check(Native.offset(Native.BARCODE, "readerInitialization") == 88);
         check(Native.offset(Native.BARCODE, "appendIdLength") == 136);
+        check(Native.offset(Native.BARCODE, "compositeLinearFormat") == 144);
+        check(Native.offset(Native.BARCODE, "compositeLinearLength") == 152);
+        // Composite parts take part in value equality.
+        check(a.composite().isEmpty());
+        Barcode parts = new Barcode(a.text(), a.format(), a.polygon(), a.support(), a.payloadBytes(),
+                a.eanAddOn(), a.gs1(), a.readerInitialization(), a.structuredAppend(), a.codabarStartStop(),
+                Optional.of(new Composite(Format.EAN13, 3)));
+        check(!a.equals(parts) && parts.composite().orElseThrow().linearLength() == 3);
         try (Scanner scanner = new Scanner()) {
             try {
                 scanner.scan(Image.gray(new byte[1], 3, 3));
@@ -113,6 +133,7 @@ public final class ApiTest {
             List<Barcode> read = scanner.scan(postal, ScanOptions.defaults().withFormats(java.util.Set.of(Format.RM4SCC)))
                     .barcodes();
             check(read.size() == 1 && read.get(0).format() == Format.RM4SCC && read.get(0).text().equals("W1J0TR01"));
+            check(read.get(0).composite().isEmpty());
         }
     }
 

@@ -16,9 +16,25 @@
 #include <utility>
 #include <vector>
 
-namespace tapirscan {
-static_assert(sizeof(void*) == 8, "Native ABI 8 requires a 64-bit target");
+// The wrapper copies whole native structs, so it must agree with the header's
+// layouts. Only the image holds a pointer, which makes it 44 bytes on 32-bit
+// x86 and 48 bytes on every other target.
+static_assert(sizeof(tapirscan_image) == 44 || sizeof(tapirscan_image) == 48, "tapirscan_image layout");
+static_assert(offsetof(tapirscan_image, data) == 40, "tapirscan_image layout");
+static_assert(sizeof(tapirscan_scanner_options) == 24, "tapirscan_scanner_options layout");
+static_assert(offsetof(tapirscan_scanner_options, formats) == 8, "tapirscan_scanner_options layout");
+static_assert(sizeof(tapirscan_scan_options) == 16, "tapirscan_scan_options layout");
+static_assert(sizeof(tapirscan_summary) == 48, "tapirscan_summary layout");
+static_assert(offsetof(tapirscan_summary, elapsed_ms) == 40, "tapirscan_summary layout");
+static_assert(sizeof(tapirscan_barcode) == 160, "tapirscan_barcode layout");
+static_assert(offsetof(tapirscan_barcode, polygon) == 8, "tapirscan_barcode layout");
+static_assert(offsetof(tapirscan_barcode, composite_linear_length) == 152, "tapirscan_barcode layout");
+static_assert(sizeof(tapirscan_region) == 80, "tapirscan_region layout");
+static_assert(offsetof(tapirscan_region, format) == 72, "tapirscan_region layout");
+static_assert(sizeof(tapirscan_content_summary) == 16, "tapirscan_content_summary layout");
+static_assert(sizeof(tapirscan_content_lengths) == 24, "tapirscan_content_lengths layout");
 
+namespace tapirscan {
 /// A native failure. `code` is the C status.
 class Error : public std::runtime_error {
 public:
@@ -184,6 +200,13 @@ struct StructuredAppend {
     std::optional<std::uint8_t> parity;
 };
 
+/// The linear part of a GS1 Composite read. The text starts with the linear
+/// symbol's element string, `linear_length` bytes long; the 2D component follows.
+struct Composite {
+    Format linear_format = Format::Ean13;
+    std::uint64_t linear_length = 0;
+};
+
 /// A decoded physical instance. Equal values at distinct locations remain separate.
 struct Barcode {
     std::string text;
@@ -200,12 +223,22 @@ struct Barcode {
     /// Codabar start and stop characters (A to D) in reading order, such as "AB";
     /// `text` omits them. Absent for other formats.
     std::optional<std::string> codabar_start_stop;
+    /// Present for GS1 Composite reads.
+    std::optional<Composite> composite;
 
     /// Enclosing integer pixel bounds: floor of the minimum to ceil of the maximum.
     Rect rect() const;
 };
 
 namespace detail {
+/// A zeroed native output structure with its size set, as the C ABI requires.
+template <class T>
+T sized() {
+    T value{};
+    value.struct_size = sizeof(T);
+    return value;
+}
+
 inline const Barcode* best(const std::vector<Barcode>& barcodes) {
     const Barcode* winner = nullptr;
     for (const auto& barcode : barcodes)
@@ -290,7 +323,7 @@ public:
         std::vector<Barcode> barcodes;
         barcodes.reserve(static_cast<std::size_t>(count));
         for (std::uint64_t i = 0; i < count; ++i) {
-            tapirscan_barcode b{};
+            auto b = sized<tapirscan_barcode>();
             check(tapirscan_result_barcode(handle_, i, &b));
             Barcode barcode;
             barcode.text = copy(handle_, i, TAPIRSCAN_FIELD_TEXT, b.text_length);
@@ -319,13 +352,17 @@ public:
             barcode.codabar_start_stop =
                 optional_copy(handle_, i, TAPIRSCAN_FIELD_CODABAR_START_STOP,
                               b.format == TAPIRSCAN_FORMAT_CODABAR ? 2 : TAPIRSCAN_ABSENT);
+            if (b.composite_linear_format != 0) {
+                barcode.composite = Composite{static_cast<Format>(b.composite_linear_format),
+                                              b.composite_linear_length};
+            }
             barcodes.push_back(std::move(barcode));
         }
         return barcodes;
     }
 
     InspectionResult read() const {
-        tapirscan_summary info{};
+        auto info = sized<tapirscan_summary>();
         check(tapirscan_result_info(handle_, &info));
         InspectionResult result;
         result.barcodes = barcodes();
@@ -335,7 +372,7 @@ public:
         result.elapsed_ms = info.elapsed_ms;
         result.undecoded.reserve(static_cast<std::size_t>(info.undecoded_count));
         for (std::uint64_t i = 0; i < info.undecoded_count; ++i) {
-            tapirscan_region r{};
+            auto r = sized<tapirscan_region>();
             check(tapirscan_result_undecoded(handle_, i, &r));
             UndecodedRegion region;
             if (r.format != 0) region.format = static_cast<Format>(r.format);
@@ -396,7 +433,8 @@ public:
                                      std::to_string(TAPIRSCAN_ABI_VERSION) + ", got " +
                                      std::to_string(abi) + ". Rebuild the native library.");
         }
-        const tapirscan_scanner_options native{static_cast<std::uint32_t>(options.mode),
+        const tapirscan_scanner_options native{sizeof(tapirscan_scanner_options),
+                                               static_cast<std::uint32_t>(options.mode),
                                                options.formats.bits(),
                                                static_cast<std::uint32_t>(options.ean_add_on_policy),
                                                options.parallel ? (*options.parallel ? TAPIRSCAN_PARALLEL_ON : TAPIRSCAN_PARALLEL_OFF)
@@ -436,9 +474,10 @@ public:
 private:
     detail::Result run(const Image& image, const ScanOptions& options, bool inspect) const {
         if (!handle_) throw std::logic_error("Scanner was moved from");
-        const tapirscan_image native_image{image.data,   image.length,   image.width,
-                                           image.height, image.channels, image.stride};
-        const tapirscan_scan_options native{options.formats ? options.formats->bits() : 0u};
+        const tapirscan_image native_image{sizeof(tapirscan_image), image.channels, image.length,
+                                           image.width, image.height, image.stride, image.data};
+        const tapirscan_scan_options native{sizeof(tapirscan_scan_options), 0,
+                                            options.formats ? options.formats->bits() : 0u};
         tapirscan_result result = 0;
         tapirscan_error error{};
         auto status = (inspect ? tapirscan_inspect : tapirscan_scan)(handle_, &native_image, &native, &result, &error);
@@ -464,6 +503,83 @@ inline std::string_view to_string(ContentKind kind) {
 }
 
 /// One named value; names repeat where the payload repeats them.
+/// Preview workflow selection. Single finishes on first acceptance; list finishes explicitly.
+enum class ScanSessionMode { Single, List };
+
+/// Accepted units of an exact format and text, not a count of physical objects.
+struct ScanEntry {
+    Format format = Format::Ean13;
+    std::string text;
+    std::uint64_t quantity = 1;
+};
+
+/// Preview acceptance state over decoded results. It owns no scanner, camera,
+/// storage or UI. Use one thread per session.
+class ScanSession {
+public:
+    explicit ScanSession(ScanSessionMode mode = ScanSessionMode::Single) noexcept : mode_(mode) {}
+
+    ScanSessionMode mode() const noexcept { return mode_; }
+    bool finished() const noexcept { return finished_; }
+    bool can_undo() const noexcept { return !finished_ && !history_.empty(); }
+    /// Snapshot in first-acceptance order, independent of later edits.
+    std::vector<ScanEntry> entries() const { return entries_; }
+
+    /// Accepts one unit; false for a duplicate or a finished session. Set `repeat`
+    /// only for a deliberate user action, never for every camera frame.
+    bool accept(const Barcode& barcode, bool repeat = false) {
+        return accept(barcode.format, barcode.text, repeat);
+    }
+    bool accept(Format format, std::string_view text, bool repeat = false) {
+        if (finished_) return false;
+        const auto at = find(format, text);
+        if (at != entries_.size() && !repeat) return false;
+        history_.emplace_back(format, std::string(text));
+        if (at == entries_.size())
+            entries_.push_back(ScanEntry{format, std::string(text), 1});
+        else
+            ++entries_[at].quantity;
+        finished_ = mode_ == ScanSessionMode::Single;
+        return true;
+    }
+    /// Reverses the latest accepted unit; false when empty or finished.
+    bool undo() {
+        if (!can_undo()) return false;
+        const auto at = find(history_.back().first, history_.back().second);
+        history_.pop_back();
+        if (entries_[at].quantity == 1)
+            entries_.erase(entries_.begin() + static_cast<std::ptrdiff_t>(at));
+        else
+            --entries_[at].quantity;
+        return true;
+    }
+    /// Locks acceptance and returns a snapshot. Does not stop a camera.
+    std::vector<ScanEntry> finish() {
+        finished_ = true;
+        return entries_;
+    }
+    /// Begins an empty session in the same mode.
+    void reset() noexcept {
+        entries_.clear();
+        history_.clear();
+        finished_ = false;
+    }
+
+private:
+    std::size_t find(Format format, std::string_view text) const noexcept {
+        std::size_t at = 0;
+        while (at != entries_.size() &&
+               !(entries_[at].format == format && entries_[at].text == text))
+            ++at;
+        return at;
+    }
+
+    ScanSessionMode mode_;
+    bool finished_ = false;
+    std::vector<ScanEntry> entries_;
+    std::vector<std::pair<Format, std::string>> history_;
+};
+
 struct ContentField {
     std::string name;
     std::string value;
@@ -489,20 +605,22 @@ struct Content {
     }
 };
 
-/// Structured content of decoded text, or empty for plain text. `gs1` is the
-/// barcode's GS1 flag. See docs/CONTENT.md.
-inline std::optional<Content> parse_content(std::string_view text, bool gs1 = false) {
+namespace detail {
+/// `format` is a read's format bit, or 0 for text alone.
+inline std::optional<Content> parse_content(std::uint64_t format, std::string_view text, bool gs1) {
     tapirscan_content handle = 0;
     tapirscan_error error{};
-    auto status = tapirscan_parse_content(reinterpret_cast<const std::uint8_t*>(text.data()), text.size(),
-                                          gs1 ? 1 : 0, &handle, &error);
+    const auto* data = reinterpret_cast<const std::uint8_t*>(text.data());
+    auto status = format == 0
+        ? tapirscan_parse_content(data, text.size(), gs1 ? 1 : 0, &handle, &error)
+        : tapirscan_parse_barcode_content(format, data, text.size(), gs1 ? 1 : 0, &handle, &error);
     if (status != TAPIRSCAN_OK) throw Error(status, error.message);
     if (handle == 0) return std::nullopt;
     struct Guard {
         tapirscan_content handle;
         ~Guard() { tapirscan_content_destroy(handle); }
     } guard{handle};
-    tapirscan_content_summary info{};
+    auto info = sized<tapirscan_content_summary>();
     detail::check(tapirscan_content_info(handle, &info));
     Content content;
     content.kind = static_cast<ContentKind>(info.kind);
@@ -515,16 +633,26 @@ inline std::optional<Content> parse_content(std::string_view text, bool gs1 = fa
         return value;
     };
     for (std::uint64_t i = 0; i < info.field_count; ++i) {
-        tapirscan_content_lengths lengths{};
+        auto lengths = sized<tapirscan_content_lengths>();
         detail::check(tapirscan_content_field(handle, i, &lengths));
         content.fields.push_back({copy(i, TAPIRSCAN_CONTENT_FIELD_NAME, lengths.name_length),
                                   copy(i, TAPIRSCAN_CONTENT_FIELD_VALUE, lengths.value_length)});
     }
     return content;
 }
+}  // namespace detail
 
-/// Structured content of a decoded barcode, using its text and GS1 flag.
+/// Structured content of decoded text, or empty for plain text. `gs1` is the
+/// barcode's GS1 flag. See docs/CONTENT.md.
+inline std::optional<Content> parse_content(std::string_view text, bool gs1 = false) {
+    return detail::parse_content(0, text, gs1);
+}
+
+/// Structured content of a decoded barcode, using its format, text and GS1
+/// flag. The format settles text that is ambiguous alone, such as an ITF-14
+/// GTIN or a Deutsche Post Leitcode.
 inline std::optional<Content> parse_content(const Barcode& barcode) {
-    return parse_content(barcode.text, barcode.gs1.value_or(false));
+    return detail::parse_content(static_cast<std::uint64_t>(barcode.format), barcode.text,
+                                 barcode.gs1.value_or(false));
 }
 }  // namespace tapirscan

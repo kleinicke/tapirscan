@@ -12,7 +12,7 @@ jobs:
       matrix:
         include:
           # platform names the native release asset (scripts/collect_release.py).
-          - os: macos-14
+          - os: macos-15
             platform: macos-arm64
           - os: macos-15-intel
             platform: macos-x64

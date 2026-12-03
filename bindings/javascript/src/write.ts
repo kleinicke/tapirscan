@@ -1,11 +1,30 @@
-// tapirscan/write: barcode generation and synthetic test images.
+// tapirscan/write: barcode generation and synthetic test images (preview API:
+// names and options may still change between minor releases).
 //
 // A separate, import-free WASM module (wasm/write.wasm); loading it never loads
 // the reader. Requests cross the boundary as `key=value` lines (see
 // writer/abi/src/lib.rs) and results come back as JSON plus a byte buffer.
 
-/** Format names, as in `config/formats.json` (e.g. `"QRCode"`, `"EAN13"`). */
-export type WriteFormat = string;
+import { WRITE_ABI_VERSION, type WriteErrorCode, type WriteFormat } from "./write-registry.js";
+
+export { writeFormats, type WriteErrorCode, type WriteFormat } from "./write-registry.js";
+
+/**
+ * Every failure of the writer: a rejected payload or option, from the encoder
+ * or from this binding's own checks, with a stable `code`.
+ */
+export class WriteError extends Error {
+  override name = "WriteError";
+  constructor(
+    readonly code: WriteErrorCode,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/** Binding-side checks report the same code as the library's. */
+const invalid = (message: string) => new WriteError("invalid_option", message);
 
 /**
  * Application variant of a base format (case-insensitive; `"NVE18"` is an
@@ -37,8 +56,9 @@ export type WriteVariant =
 export type Payload = string | Uint8Array;
 
 /**
- * Encoder options. Every field has one meaning across formats; setting a
- * field the format (or variant) does not use throws instead of being ignored.
+ * Encoder options. Ranges, and for `ecc`, `rows` and `columns` the unit,
+ * depend on the format; setting a field the format (or variant) does not use
+ * throws instead of being ignored.
  */
 export interface SymbolOptions {
   /**
@@ -102,7 +122,10 @@ export interface SymbolOptions {
   bearer?: number;
 }
 
-/** Colours are hex `RRGGBB` or `RRGGBBAA`, with or without `#`. */
+/**
+ * Colors are hex `RRGGBB` or `RRGGBBAA`, with or without `#`. Gray images use
+ * the luma of the color and ignore alpha.
+ */
 export interface RenderOptions {
   /** Pixels per module; fractional sizes are anti-aliased. Default 4. */
   moduleSize?: number;
@@ -143,7 +166,7 @@ export interface WriterImage {
   data: Uint8Array;
 }
 
-/** Scene background. */
+/** Scene background. Scene colors are opaque: `RRGGBB`. */
 export type SceneBackground =
   | { type: "solid"; color: string }
   | { type: "gradient"; from: string; to: string }
@@ -188,9 +211,9 @@ export interface SceneCode extends SymbolOptions {
   warp?: number;
   mirror?: boolean;
   invert?: boolean;
-  /** Ink colour. */
+  /** Ink color. */
   foreground?: string;
-  /** Label colour, or `"none"` for ink straight on the background. */
+  /** Label color, or `"none"` for ink straight on the background. */
   background?: string;
   contrast?: number;
   printGrowth?: number;
@@ -209,7 +232,7 @@ export interface SceneCode extends SymbolOptions {
 export interface SceneOptions {
   width: number;
   height: number;
-  /** Same seed and options, same image. */
+  /** Same seed, options and writer build, same image. */
   seed?: number;
   /** RGBA output instead of gray. */
   color?: boolean;
@@ -267,7 +290,7 @@ export interface Writer {
   ): WriterImage;
   /** Encode to an SVG document. `moduleSize` is the user-unit size of a module. */
   svg(format: WriteFormat, data: Payload, options?: SymbolOptions & RenderOptions): string;
-  /** Draw codes onto a canvas with distortions; deterministic per seed. */
+  /** Draw codes onto a canvas with distortions, repeatable by seed. */
   scene(options: SceneOptions): Scene;
   /** Lossless PNG file of an image from `image()` or `scene()`. */
   png(image: WriterImage): Uint8Array;
@@ -292,7 +315,6 @@ interface Exports {
   tw_data_len(): number;
 }
 
-const ABI_VERSION = 1;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
@@ -321,9 +343,9 @@ async function instantiate(options: WriterOptions): Promise<Writer> {
   const source = bytes instanceof Uint8Array ? new Uint8Array(bytes) : bytes;
   const { instance } = await WebAssembly.instantiate(source, {});
   const exports = instance.exports as unknown as Exports;
-  if (exports.tw_abi_version() !== ABI_VERSION)
+  if (exports.tw_abi_version() !== WRITE_ABI_VERSION)
     throw new Error(
-      `write.wasm ABI ${String(exports.tw_abi_version())}, expected ${String(ABI_VERSION)}`,
+      `write.wasm ABI ${String(exports.tw_abi_version())}, expected ${String(WRITE_ABI_VERSION)}`,
     );
   return new WasmWriter(exports);
 }
@@ -355,10 +377,11 @@ class WasmWriter implements Writer {
   constructor(private readonly wasm: Exports) {}
 
   encode(format: WriteFormat, data: Payload, options: SymbolOptions = {}): EncodedSymbol {
+    known(options, "option", SYMBOL);
     const lines = ["op=encode", ...symbolLines(format, data, options)];
     const { meta, bytes } = this.run(lines);
     return {
-      format: meta.format as string,
+      format: meta.format as WriteFormat,
       text: meta.text as string,
       kind: meta.kind as EncodedSymbol["kind"],
       ...(meta.variant === undefined ? {} : { variant: meta.variant as WriteVariant }),
@@ -376,26 +399,39 @@ class WasmWriter implements Writer {
     data: Payload,
     options: SymbolOptions & RenderOptions & { channels?: 1 | 4 } = {},
   ): WriterImage {
-    const op = options.channels === 4 ? "rgba" : "gray";
+    known(options, "option", SYMBOL, RENDER, { channels: true });
+    const channels: unknown = options.channels ?? 1;
+    if (channels !== 1 && channels !== 4) throw invalid("channels must be 1 or 4");
+    const op = channels === 4 ? "rgba" : "gray";
     const lines = [`op=${op}`, ...symbolLines(format, data, options), ...renderLines(options)];
     const { meta, bytes } = this.run(lines);
     return image(meta, bytes);
   }
 
   svg(format: WriteFormat, data: Payload, options: SymbolOptions & RenderOptions = {}): string {
+    known(options, "option", SYMBOL, RENDER);
     const lines = ["op=svg", ...symbolLines(format, data, options), ...renderLines(options)];
     return decoder.decode(this.run(lines).bytes);
   }
 
   scene(options: SceneOptions): Scene {
+    known(options, "scene option", SCENE);
+    known(options.effects ?? {}, "effect", EFFECTS);
     const lines = ["op=scene", `width=${num(options.width)}`, `height=${num(options.height)}`];
     if (options.seed !== undefined) lines.push(`seed=${num(options.seed)}`);
-    if (options.color) lines.push("colour=1");
+    if (flag(options.color, "color")) lines.push("color=1");
     if (options.decoys !== undefined) lines.push(`decoys=${num(options.decoys)}`);
     if (options.randomEffects !== undefined)
       lines.push(`random_effects=${num(options.randomEffects)}`);
     let pixels: Uint8Array | undefined;
     const bg = options.background;
+    if (bg !== undefined) {
+      // Untyped callers can name any type.
+      const type: string = bg.type;
+      const keys = (BACKGROUNDS as Partial<Record<string, Record<string, true>>>)[type];
+      if (keys === undefined) throw invalid(`unknown background: ${type}`);
+      known(bg, "background option", { type: true }, keys);
+    }
     if (bg?.type === "solid") lines.push(`background=solid:${color(bg.color)}`);
     else if (bg?.type === "gradient")
       lines.push(`background=gradient:${color(bg.from)},${color(bg.to)}`);
@@ -419,7 +455,7 @@ class WasmWriter implements Writer {
     for (const code of options.codes) lines.push("code", ...codeLines(code));
     const { meta, bytes } = this.run(lines, pixels);
     const codes = (meta.codes as Record<string, unknown>[]).map((c): SceneTruth => ({
-      format: c.format as string,
+      format: c.format as WriteFormat,
       text: c.text as string,
       corners: c.corners as [number, number][],
       modulePx: c.module_px as number,
@@ -460,7 +496,10 @@ class WasmWriter implements Writer {
       const meta = decoder.decode(
         new Uint8Array(w.memory.buffer, w.tw_meta_ptr(), w.tw_meta_len()),
       );
-      if (status !== 0) throw new Error(camelNames(meta));
+      if (status !== 0) {
+        const { code, message } = JSON.parse(meta) as { code: WriteErrorCode; message: string };
+        throw new WriteError(code, camelNames(message));
+      }
       const bytes = new Uint8Array(w.memory.buffer, w.tw_data_ptr(), w.tw_data_len()).slice();
       return { meta: JSON.parse(meta) as Record<string, unknown>, bytes };
     } finally {
@@ -479,7 +518,7 @@ export function toImageData(img: WriterImage): ImageData {
   if (img.channels === 4) rgba.set(img.data);
   else
     for (let i = 0; i < img.data.length; i++) {
-      const v = img.data[i]!;
+      const v = img.data[i];
       rgba[4 * i] = v;
       rgba[4 * i + 1] = v;
       rgba[4 * i + 2] = v;
@@ -497,27 +536,146 @@ function image(meta: Record<string, unknown>, data: Uint8Array): WriterImage {
   };
 }
 
+function num(value: number): string {
+  // Untyped callers can pass anything; "3" or true must not pass as numbers.
+  if (typeof value !== "number" || !Number.isFinite(value))
+    throw invalid(`not a finite number: ${String(value)}`);
+  return String(value);
+}
+
+function text(value: string): string {
+  if (typeof value !== "string") throw invalid(`not a string: ${String(value)}`);
+  if (/[\r\n]/.test(value)) throw invalid("option values cannot contain line breaks");
+  return value;
+}
+
+function color(value: string): string {
+  if (typeof value !== "string" || !/^#?[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/.test(value))
+    throw invalid(`color must be RRGGBB or RRGGBBAA: ${value}`);
+  return value.replace("#", "");
+}
+
+/** A flag is `true`, `false` or absent; anything else is a mistake. */
+function flag(value: boolean | undefined, name: string): boolean {
+  if (value !== undefined && typeof value !== "boolean")
+    throw invalid(`\`${name}\` must be a boolean: ${String(value)}`);
+  return value === true;
+}
+
 function hex(data: Payload): string {
+  if (typeof data !== "string" && !(data instanceof Uint8Array))
+    throw invalid("data must be a string or a Uint8Array");
   const bytes = typeof data === "string" ? encoder.encode(data) : data;
   let out = "";
   for (const b of bytes) out += b.toString(16).padStart(2, "0");
   return out;
 }
 
-function num(value: number): string {
-  if (!Number.isFinite(value)) throw new RangeError(`not a finite number: ${String(value)}`);
-  return String(value);
-}
+/** The keys of each option object; the types keep these lists complete. */
+type Keys<T> = Record<keyof T, true>;
 
-function text(value: string): string {
-  if (/[\r\n]/.test(value)) throw new RangeError("option values cannot contain line breaks");
-  return value;
-}
+const SYMBOL: Keys<SymbolOptions> = {
+  ecc: true,
+  version: true,
+  layers: true,
+  rows: true,
+  columns: true,
+  mask: true,
+  eci: true,
+  gs1: true,
+  gs1Strict: true,
+  shape: true,
+  dmre: true,
+  compact: true,
+  mode: true,
+  checkDigits: true,
+  addOn: true,
+  readerInit: true,
+  structuredAppend: true,
+  primary: true,
+  multibyte: true,
+  composite: true,
+  compositeType: true,
+  variant: true,
+  bearer: true,
+};
 
-function color(value: string): string {
-  if (!/^#?[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/.test(value))
-    throw new RangeError(`colour must be RRGGBB or RRGGBBAA: ${value}`);
-  return value.replace("#", "");
+const RENDER: Keys<RenderOptions> = {
+  moduleSize: true,
+  quietZone: true,
+  barHeight: true,
+  rotate: true,
+  foreground: true,
+  background: true,
+};
+
+const CODE: Keys<Omit<SceneCode, keyof SymbolOptions>> = {
+  format: true,
+  data: true,
+  at: true,
+  modulePx: true,
+  rotate: true,
+  tilt: true,
+  distance: true,
+  curve: true,
+  warp: true,
+  mirror: true,
+  invert: true,
+  foreground: true,
+  background: true,
+  contrast: true,
+  printGrowth: true,
+  quietZone: true,
+  barHeight: true,
+  damage: true,
+  occlude: true,
+  halftone: true,
+  shine: true,
+  random: true,
+};
+
+const SCENE: Keys<SceneOptions> = {
+  width: true,
+  height: true,
+  seed: true,
+  color: true,
+  background: true,
+  randomEffects: true,
+  effects: true,
+  codes: true,
+  decoys: true,
+};
+
+const EFFECTS: Keys<SceneEffects> = {
+  gradient: true,
+  vignette: true,
+  shadow: true,
+  glare: true,
+  defocus: true,
+  blur: true,
+  motionBlur: true,
+  motionAngle: true,
+  downsample: true,
+  noise: true,
+  shotNoise: true,
+  saltPepper: true,
+  gamma: true,
+  jpegQuality: true,
+};
+
+const BACKGROUNDS: Record<SceneBackground["type"], Record<string, true>> = {
+  solid: { color: true },
+  gradient: { from: true, to: true },
+  texture: { color: true, amount: true },
+  clutter: {},
+  image: { image: true },
+};
+
+/** A misspelt option would otherwise be ignored without a trace. */
+function known(options: object, what: string, ...allowed: Record<string, true>[]): void {
+  for (const [key, value] of Object.entries(options))
+    if (value !== undefined && !allowed.some((keys) => Object.hasOwn(keys, key)))
+      throw invalid(`unknown ${what}: ${key}`);
 }
 
 const snake = (key: string) => key.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
@@ -549,8 +707,8 @@ function symbolLines(format: WriteFormat, data: Payload, o: SymbolOptions): stri
     if (value !== undefined) lines.push(`${snake(key)}=${num(value)}`);
   }
   for (const key of ["gs1", "gs1Strict", "dmre", "readerInit", "multibyte"] as const)
-    if (o[key]) lines.push(`${snake(key)}=1`);
-  if (o.compact !== undefined) lines.push(o.compact ? "compact=1" : "compact=0");
+    if (flag(o[key], key)) lines.push(`${snake(key)}=1`);
+  if (o.compact !== undefined) lines.push(flag(o.compact, "compact") ? "compact=1" : "compact=0");
   if (o.shape !== undefined) lines.push(`shape=${text(o.shape)}`);
   if (o.addOn !== undefined) lines.push(`add_on=${text(o.addOn)}`);
   if (o.primary !== undefined) lines.push(`primary=${text(o.primary)}`);
@@ -579,6 +737,7 @@ function renderLines(o: RenderOptions): string[] {
 }
 
 function codeLines(c: SceneCode): string[] {
+  known(c, "code option", SYMBOL, CODE);
   const lines = symbolLines(c.format, c.data, c);
   if (c.at) lines.push(`at=${num(c.at[0])},${num(c.at[1])}`);
   if (c.tilt) lines.push(`tilt=${num(c.tilt[0])},${num(c.tilt[1])}`);
@@ -600,8 +759,8 @@ function codeLines(c: SceneCode): string[] {
     const value = c[key];
     if (value !== undefined) lines.push(`${snake(key)}=${num(value)}`);
   }
-  if (c.mirror) lines.push("mirror=1");
-  if (c.invert) lines.push("invert=1");
+  if (flag(c.mirror, "mirror")) lines.push("mirror=1");
+  if (flag(c.invert, "invert")) lines.push("invert=1");
   if (c.foreground !== undefined) lines.push(`foreground=${color(c.foreground)}`);
   if (c.background !== undefined)
     lines.push(`background=${c.background === "none" ? "none" : color(c.background)}`);

@@ -27,11 +27,13 @@ final class ScanSession {
   /// Immutable snapshot in first-acceptance order; later edits do not affect it.
   List<ScanEntry> get entries => List.unmodifiable(_entries.values);
 
-  bool acceptBarcode(Barcode barcode, {bool repeat = false}) =>
-      accept(barcode.format, barcode.text, repeat: repeat);
+  /// Add one unit of a scan result; false for a duplicate or finished session.
+  /// Repeat acceptance must be an explicit user action.
+  bool accept(Barcode barcode, {bool repeat = false}) =>
+      acceptText(barcode.format, barcode.text, repeat: repeat);
 
-  /// Add one unit. Repeat acceptance must be an explicit user action.
-  bool accept(Format format, String text, {bool repeat = false}) {
+  /// [accept] for a format and text.
+  bool acceptText(Format format, String text, {bool repeat = false}) {
     if (_finished) return false;
     final key = (format, text);
     final previous = _entries[key];

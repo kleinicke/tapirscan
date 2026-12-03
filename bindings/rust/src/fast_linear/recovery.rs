@@ -243,20 +243,14 @@ fn recover_variant(
     let mut dense_budget = budgets.dense;
     let mut dense_lines = 0;
     for proposal in proposals.iter().take(32) {
-        let mut candidate = Candidate {
+        let mut candidate = Candidate::new(
             image,
             im,
-            quad: proposal.polygon,
-            mask,
-            dense: false,
-            restored: false,
+            proposal.polygon,
             profile,
-            localized: true,
-            remaining: continuity_budget,
-            observations: Vec::new(),
-            row_positions: Vec::new(),
-            speck_misses: 0,
-        };
+            mask,
+            continuity_budget,
+        );
         #[cfg(not(feature = "low"))]
         if matches!(profile, SourceProfile::BandEan(_))
             && !band_has_evidence(&mut candidate, sampler)

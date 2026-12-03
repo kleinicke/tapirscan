@@ -9,21 +9,34 @@ library.
 - C: `tapirscan_format`, the `formats` fields of `tapirscan_scanner_options` and
   `tapirscan_scan_options`, and the `format` fields of `tapirscan_barcode` and
   `tapirscan_region` are `uint64_t`; `tapirscan_format_name` takes a `uint64_t`.
-  The structures grow to 24, 8, 144 and 72 bytes.
+- C: every structure except `tapirscan_point` and `tapirscan_error` starts with
+  `uint32_t struct_size`, which callers set to `sizeof` the structure, for
+  inputs and for result structures alike; zero is rejected. Field orders
+  changed, so positional initializers must be rewritten:
+  `tapirscan_image image = {sizeof image, channels, length, width, height,
+stride, pixels}`, `TAPIRSCAN_SCANNER_OPTIONS_INIT`,
+  `TAPIRSCAN_SCAN_OPTIONS_INIT`, and `tapirscan_barcode barcode = {sizeof
+barcode}` for outputs. See "Extending the ABI" in `tapirscan.h`.
 - C++: `Format` and masks are `std::uint64_t`.
-- Java and Android: `Format.bit()` returns `long`; `RMQRCode` is now
-  `2147483648L` instead of a negative `int`.
+- Java and Android: `Format.bit()` returns `long`.
 - Swift: masks are `UInt64`. Dart and Python read and write 64-bit fields.
 - Raw WebAssembly: adapter ABI 4 passes masks as two 32-bit halves, in
   `tapirscan_create(mode, formats_low, formats_high, addon)` and
   `tapirscan_scan(handle, flags, formats_low, formats_high)`.
 - JavaScript: the public API is unchanged; numeric masks stay exact below 2^53.
 
-Existing formats keep their bits. `RM4SCC` (bit 4294967296) is the first format
-above bit 31, followed by `KIX`, `AustraliaPost`, `JapanPost` and
-`IntelligentMail` (bits 33 to 36) and `HanXin` (bit 37). They are opt-in and
-in no group, so existing selections return the same results. The EAN add-on
-policy stays a separate option.
+The default format selection is now `common` (retail plus Code128, Code39,
+ITF, QR Code and Data Matrix) instead of `retail`, in every binding and in C's
+`TAPIRSCAN_SCANNER_OPTIONS_INIT`. A scanner built with default options reads
+more formats and takes longer per frame; pass `retail` explicitly to keep the
+1.5.0 behavior.
+
+Existing formats keep their bits and groups. Every new format is opt-in and in
+no group, so `1D`, `2D` and `all` return the same formats as before: `Telepen`,
+`TelepenNumeric`, `MicroPDF417` and `RMQRCode` (bits 28 to 31), `RM4SCC`, `KIX`,
+`AustraliaPost`, `JapanPost`, `IntelligentMail` and `HanXin` (bits 32 to 37),
+and `Mailmark`, `Code11`, `KoreaPost`, `POSTNET`, `PLANET` and `GS1Composite`
+(bits 39 to 44). The EAN add-on policy stays a separate option.
 
 ## Upgrading from 1.4.0
 
@@ -136,9 +149,8 @@ Python and JavaScript callers need no source changes. Java and C++ need small on
   `MSI_PLESSEY`, or has a `default`.
 - C++: a `switch` over `Format` warns under `-Wswitch` until it covers the new
   values or has a `default`.
-- C and C++: three-value `tapirscan_scanner_options` initializers from 1.3.0 keep
-  working, but `-Wmissing-field-initializers` warns. Use
-  `TAPIRSCAN_SCANNER_OPTIONS_INIT` or a designated initializer.
+- C and C++: use `TAPIRSCAN_SCANNER_OPTIONS_INIT` or a designated initializer
+  for `tapirscan_scanner_options`.
 
 Two runtime changes affect every native binding:
 

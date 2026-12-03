@@ -82,3 +82,20 @@ pub const CHARS: [[i16; 64]; 5] = [
         146, 147, 148, -1, 32, -1, -1, -1, -1,
     ],
 ];
+
+/// Orientation markers: modules outside the codeword grid that are always dark.
+pub const MARKERS: [(usize, usize); 13] = [
+    (0, 28),
+    (0, 29),
+    (9, 10),
+    (9, 11),
+    (10, 11),
+    (15, 7),
+    (16, 8),
+    (16, 20),
+    (17, 20),
+    (22, 10),
+    (23, 10),
+    (22, 17),
+    (23, 17),
+];

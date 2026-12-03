@@ -37,6 +37,12 @@ export const formatBits = Object.freeze({
   JapanPost: 34359738368,
   IntelligentMail: 68719476736,
   HanXin: 137438953472,
+  Mailmark: 549755813888,
+  Code11: 1099511627776,
+  KoreaPost: 2199023255552,
+  POSTNET: 4398046511104,
+  PLANET: 8796093022208,
+  GS1Composite: 17592186044416,
 } as const);
 export type Format = keyof typeof formatBits;
 export const retailFormats: readonly Format[] = Object.freeze(["EAN13", "UPCA", "EAN8", "UPCE"]);
@@ -73,7 +79,6 @@ export const linearFormats: readonly Format[] = Object.freeze([
   "DataBar",
   "DataBarExpanded",
   "DataBarLimited",
-  "Telepen",
 ]);
 export const matrixFormats: readonly Format[] = Object.freeze([
   "QRCode",
@@ -82,5 +87,4 @@ export const matrixFormats: readonly Format[] = Object.freeze([
   "Aztec",
   "MaxiCode",
   "MicroQRCode",
-  "RMQRCode",
 ]);

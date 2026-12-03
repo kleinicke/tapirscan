@@ -11,6 +11,8 @@
 //! read from Zint 2.16 output (BSD-licensed encoder; 1,505 generated symbols gave
 //! each check sum one pattern). The tests decode one Zint symbol per character
 //! group. Width ranking and decoding here are project-owned.
+
+use crate::databar_tables::LIMITED_CHECKS as CHECKS;
 use crate::linear::{Read, pattern_error};
 
 /// Value offset of a symbol linked to a GS1 Composite 2D component.
@@ -38,98 +40,6 @@ const WEIGHTS: [usize; 28] = {
     }
     w
 };
-/// Check character widths for check sums 0-88, one element per nibble, first element highest.
-const CHECKS: [u64; 89] = [
-    0x11_1111_1111_3311,
-    0x11_1111_1112_3211,
-    0x11_1111_1113_3111,
-    0x11_1111_1211_3211,
-    0x11_1111_1212_3111,
-    0x11_1111_1311_3111,
-    0x11_1112_1111_3211,
-    0x11_1112_1112_3111,
-    0x11_1112_1211_3111,
-    0x11_1113_1111_3111,
-    0x11_1211_1111_3211,
-    0x11_1211_1112_3111,
-    0x11_1211_1211_3111,
-    0x11_1212_1111_3111,
-    0x11_1311_1111_3111,
-    0x12_1111_1111_3211,
-    0x12_1111_1112_3111,
-    0x12_1111_1211_3111,
-    0x12_1112_1111_3111,
-    0x12_1211_1111_3111,
-    0x13_1111_1111_3111,
-    0x11_1111_1121_2311,
-    0x11_1111_1122_2211,
-    0x11_1111_1123_2111,
-    0x11_1111_1221_2211,
-    0x11_1111_1222_2111,
-    0x11_1111_1321_2111,
-    0x11_1112_1121_2211,
-    0x11_1112_1122_2111,
-    0x11_1112_1221_2111,
-    0x11_1113_1121_2111,
-    0x11_1211_1121_2211,
-    0x11_1211_1122_2111,
-    0x11_1211_1221_2111,
-    0x11_1212_1121_2111,
-    0x11_1311_1121_2111,
-    0x12_1111_1121_2211,
-    0x12_1111_1122_2111,
-    0x12_1111_1221_2111,
-    0x12_1112_1121_2111,
-    0x12_1211_1121_2111,
-    0x13_1111_1121_2111,
-    0x11_1111_1131_1311,
-    0x11_1111_1132_1211,
-    0x11_1111_1231_1211,
-    0x11_1211_1131_1211,
-    0x12_1111_1131_1211,
-    0x11_1111_2111_2311,
-    0x11_1111_2112_2211,
-    0x11_1111_2113_2111,
-    0x11_1111_2211_2211,
-    0x11_1211_2111_2211,
-    0x11_1211_2112_2111,
-    0x11_1211_2211_2111,
-    0x11_1212_2111_2111,
-    0x11_1311_2111_2111,
-    0x12_1111_2111_2211,
-    0x12_1111_2112_2111,
-    0x12_1211_2111_2111,
-    0x11_1121_1111_2311,
-    0x11_1121_1112_2211,
-    0x11_1121_1113_2111,
-    0x11_1121_1211_2211,
-    0x11_1121_1212_2111,
-    0x11_1122_1111_2211,
-    0x12_1121_1111_2211,
-    0x12_1121_1112_2111,
-    0x12_1121_1211_2111,
-    0x12_1122_1111_2111,
-    0x12_1221_1111_2111,
-    0x13_1121_1111_2111,
-    0x11_2111_1111_2311,
-    0x11_2111_1112_2211,
-    0x11_2111_1113_2111,
-    0x11_2111_1211_2211,
-    0x11_2111_1212_2111,
-    0x11_2111_1311_2111,
-    0x11_2112_1111_2211,
-    0x11_2112_1112_2111,
-    0x11_2211_1111_2211,
-    0x21_1111_1112_2211,
-    0x21_1111_1113_2111,
-    0x21_1111_1211_2211,
-    0x21_1111_1212_2111,
-    0x21_1111_1311_2111,
-    0x21_1112_1112_2111,
-    0x21_1112_1211_2111,
-    0x21_1211_1112_2111,
-    0x21_1111_1122_1211,
-];
 
 fn nibbles(packed: u64) -> [u8; 14] {
     std::array::from_fn(|i| u8::try_from((packed >> (4 * (13 - i))) & 15).unwrap_or(0))
@@ -308,9 +218,10 @@ pub fn decode(r: &[f32], s: usize) -> Option<Read> {
     }
     // A linear component of a GS1 Composite carries the linkage flag as an
     // offset of 2,015,133,531,096 (ISO/IEC 24724); like the other DataBar
-    // readers, report the GTIN alone.
+    // readers, report the GTIN alone and keep the flag for composite pairing.
     let mut value = left.0 * CHARACTER_VALUES + right.0;
-    if value >= LINKAGE {
+    let linked = value >= LINKAGE;
+    if linked {
         value -= LINKAGE;
     }
     if value >= 2_000_000_000_000 {
@@ -329,6 +240,7 @@ pub fn decode(r: &[f32], s: usize) -> Option<Read> {
         codabar_start_stop: None,
         gs1: true,
         reader_initialization: false,
+        linked,
     })
 }
 

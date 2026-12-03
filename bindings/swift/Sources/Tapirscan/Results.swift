@@ -20,6 +20,14 @@ public struct StructuredAppend: Equatable, Sendable {
     public let parity: Int?
 }
 
+/// The parts of a GS1 Composite read. The text starts with the linear symbol's
+/// element string, `linearLength` characters long; the 2D component's element
+/// string follows.
+public struct Composite: Equatable, Sendable {
+    public let linearFormat: Format
+    public let linearLength: Int
+}
+
 /// A decoded physical instance. Equal values at distinct locations remain separate.
 public struct Barcode: Equatable, Sendable {
     public let text: String
@@ -40,6 +48,8 @@ public struct Barcode: Equatable, Sendable {
     /// Codabar start and stop characters (A to D) in reading order, such as `"AB"`;
     /// `text` omits them. `nil` for other formats.
     public let codabarStartStop: String?
+    /// The parts of a GS1 Composite read; `nil` for other reads.
+    public let composite: Composite?
 
     /// Enclosing integer pixel bounds, from floor(minimum) to ceil(maximum).
     public var rect: Rect {

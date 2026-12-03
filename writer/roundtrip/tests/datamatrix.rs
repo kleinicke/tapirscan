@@ -2,7 +2,7 @@ use std::process::Command;
 use tapirscan_write::{
     Format, Options, QuietZone, Shape, StructuredAppend, Symbol, SymbolKind, encode, render,
 };
-use tapirscan_write_roundtrip::{DIGITS, Rng, read, read_image};
+use tapirscan_write_roundtrip::{DIGITS, Rng, read, read_image, zint_for, zint_output, zint_path};
 
 const UPPER: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ 0123456789";
 const LOWER: &[u8] = b"abcdefghijklmnopqrstuvwxyz 0123456789";
@@ -44,12 +44,11 @@ fn datamatrix_sizes() -> Vec<(u8, u8)> {
 
 /// Options that force the size at `index` in [`datamatrix_sizes`].
 fn size_options(index: usize, (rows, columns): (u8, u8)) -> Options {
-    Options {
-        rows: Some(rows),
-        columns: Some(columns),
-        dmre: index >= 30,
-        ..Options::default()
-    }
+    let mut o = Options::default();
+    o.rows = Some(rows);
+    o.columns = Some(columns);
+    o.dmre = index >= 30;
+    o
 }
 
 fn dm(data: &[u8], options: &Options) -> Symbol {
@@ -138,11 +137,9 @@ fn auto_size_and_shapes() {
             (Shape::Rectangular, true),
             (Shape::Auto, true),
         ] {
-            let options = Options {
-                shape,
-                dmre,
-                ..Options::default()
-            };
+            let mut options = Options::default();
+            options.shape = shape;
+            options.dmre = dmre;
             let result = encode(Format::DataMatrix, &data, &options);
             if shape == Shape::Rectangular && !dmre && len > 98 {
                 assert!(result.is_err());
@@ -165,6 +162,7 @@ fn auto_size_and_shapes() {
                 Shape::Square => assert!(index < 24),
                 Shape::Rectangular => assert!(index >= 24),
                 Shape::Auto => assert!(dmre || index < 30),
+                _ => unreachable!("unknown shape"),
             }
             if !dmre {
                 assert!(index < 30);
@@ -244,10 +242,8 @@ fn gs1() {
         ),
     ];
     for (i, (input, expected)) in cases.iter().enumerate() {
-        let options = Options {
-            gs1: true,
-            ..Options::default()
-        };
+        let mut options = Options::default();
+        options.gs1 = true;
         let symbol = dm(input.as_bytes(), &options);
         let found = read(&symbol, 3.0);
         assert_eq!(found.len(), 1, "case {i}");
@@ -269,10 +265,8 @@ fn eci() {
         } else {
             b"Gr\xfc\xdfe aus K\xf6ln".to_vec()
         };
-        let options = Options {
-            eci: Some(eci),
-            ..Options::default()
-        };
+        let mut options = Options::default();
+        options.eci = Some(eci);
         let symbol = dm(&data, &options);
         expect_eci(&symbol, &data, eci);
     }
@@ -295,13 +289,11 @@ fn reader_init_and_structured_append() {
     let mut rng = Rng::new(14);
     for len in [1, 5, 30, 90] {
         let data = rng.string(UPPER, len);
-        let symbol = dm(
-            &data,
-            &Options {
-                reader_init: true,
-                ..Options::default()
-            },
-        );
+        let symbol = dm(&data, &{
+            let mut o = Options::default();
+            o.reader_init = true;
+            o
+        });
         let b = expect(&symbol, &data, 3.0);
         assert_eq!(b.reader_initialization, Some(true));
         assert!(b.structured_append.is_none());
@@ -314,13 +306,11 @@ fn reader_init_and_structured_append() {
         (1, 16, 12345),
     ] {
         let data = rng.string(LOWER, 25);
-        let symbol = dm(
-            &data,
-            &Options {
-                structured_append: Some(StructuredAppend { index, count, id }),
-                ..Options::default()
-            },
-        );
+        let symbol = dm(&data, &{
+            let mut o = Options::default();
+            o.structured_append = Some(StructuredAppend::new(index, count, id));
+            o
+        });
         let b = expect(&symbol, &data, 3.0);
         let sa = b.structured_append.expect("structured append");
         assert_eq!(
@@ -336,62 +326,53 @@ fn reader_init_and_structured_append() {
 #[test]
 fn options_are_validated() {
     let bad = |o: Options| encode(Format::DataMatrix, b"1234", &o).is_err();
-    assert!(bad(Options {
-        rows: Some(200),
-        columns: Some(200),
-        ..Options::default()
+    assert!(bad({
+        let mut o = Options::default();
+        o.rows = Some(200);
+        o.columns = Some(200);
+        o
     }));
-    assert!(bad(Options {
-        structured_append: Some(StructuredAppend {
-            index: 3,
-            count: 2,
-            id: 0,
-        }),
-        ..Options::default()
+    assert!(bad({
+        let mut o = Options::default();
+        o.structured_append = Some(StructuredAppend::new(3, 2, 0));
+        o
     }));
-    assert!(bad(Options {
-        structured_append: Some(StructuredAppend {
-            index: 1,
-            count: 2,
-            id: 0,
-        }),
-        reader_init: true,
-        ..Options::default()
+    assert!(bad({
+        let mut o = Options::default();
+        o.structured_append = Some(StructuredAppend::new(1, 2, 0));
+        o.reader_init = true;
+        o
     }));
-    assert!(bad(Options {
-        eci: Some(1_000_000),
-        ..Options::default()
+    assert!(bad({
+        let mut o = Options::default();
+        o.eci = Some(1_000_000);
+        o
     }));
-    assert!(bad(Options {
-        rows: Some(10),
-        columns: Some(10),
-        shape: Shape::Rectangular,
-        ..Options::default()
+    assert!(bad({
+        let mut o = Options::default();
+        o.rows = Some(10);
+        o.columns = Some(10);
+        o.shape = Shape::Rectangular;
+        o
     }));
     assert!(encode(Format::DataMatrix, &[b'1'; 4000], &Options::default()).is_err());
     assert!(encode(Format::DataMatrix, b"", &Options::default()).is_err());
     assert!(
-        encode(
-            Format::DataMatrix,
-            &[b'1'; 4],
-            &Options {
-                rows: Some(10),
-                columns: Some(10),
-                ..Options::default()
-            }
-        )
+        encode(Format::DataMatrix, &[b'1'; 4], &{
+            let mut o = Options::default();
+            o.rows = Some(10);
+            o.columns = Some(10);
+            o
+        })
         .is_ok()
     );
     assert!(
-        encode(
-            Format::DataMatrix,
-            &[b'1'; 7],
-            &Options {
-                rows: Some(10),
-                columns: Some(10),
-                ..Options::default()
-            }
-        )
+        encode(Format::DataMatrix, &[b'1'; 7], &{
+            let mut o = Options::default();
+            o.rows = Some(10);
+            o.columns = Some(10);
+            o
+        })
         .is_err()
     );
 }
@@ -399,17 +380,13 @@ fn options_are_validated() {
 // ---------------------------------------------------------------------------
 // Zint cross-check
 
-fn zint_matrix(args: &[&str], data: &str) -> Option<Vec<Vec<bool>>> {
-    let out = Command::new("zint")
+fn zint_matrix(args: &[&str], data: &str) -> Vec<Vec<bool>> {
+    let mut command = Command::new(zint_path().expect("zint"));
+    command
         .args(["-b", "DATAMATRIX", "--dump"])
         .args(args)
-        .args(["-d", data])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let text = String::from_utf8(out.stdout).ok()?;
+        .args(["-d", data]);
+    let text = String::from_utf8(zint_output(&mut command)).expect("zint dump");
     // Each row is hex digits (groups of two); every digit is four modules.
     let rows: Vec<Vec<bool>> = text
         .lines()
@@ -425,8 +402,13 @@ fn zint_matrix(args: &[&str], data: &str) -> Option<Vec<Vec<bool>>> {
         })
         .collect();
     // The bottom row is solid dark across the symbol width.
-    let width = rows.last()?.iter().take_while(|&&d| d).count();
-    Some(rows.into_iter().map(|r| r[..width].to_vec()).collect())
+    let width = rows
+        .last()
+        .expect("zint rows")
+        .iter()
+        .take_while(|&&d| d)
+        .count();
+    rows.into_iter().map(|r| r[..width].to_vec()).collect()
 }
 
 fn matrix_of(symbol: &Symbol) -> Vec<Vec<bool>> {
@@ -436,10 +418,6 @@ fn matrix_of(symbol: &Symbol) -> Vec<Vec<bool>> {
     (0..m.height)
         .map(|y| (0..m.width).map(|x| m.get(x, y)).collect())
         .collect()
-}
-
-fn zint_available() -> bool {
-    Command::new("zint").arg("--version").output().is_ok()
 }
 
 /// Render Zint's matrix and read it with the Tapirscan reader.
@@ -457,20 +435,17 @@ fn read_matrix(rows: &[Vec<bool>]) -> Vec<tapirscan::Barcode> {
         quiet_zone: QuietZone::uniform(2),
         variant: None,
     };
-    let image = render::gray(
-        &symbol,
-        &tapirscan_write::RenderOptions {
-            module_size: 3.0,
-            ..tapirscan_write::RenderOptions::default()
-        },
-    );
+    let image = render::gray(&symbol, &{
+        let mut o = tapirscan_write::RenderOptions::default();
+        o.module_size = 3.0;
+        o
+    });
     read_image(&image, Format::DataMatrix)
 }
 
 #[test]
 fn zint_identical_for_unambiguous_payloads() {
-    if !zint_available() {
-        eprintln!("zint not found; skipping");
+    if zint_for("zint_identical_for_unambiguous_payloads").is_none() {
         return;
     }
     let mut rng = Rng::new(20);
@@ -491,9 +466,7 @@ fn zint_identical_for_unambiguous_payloads() {
             if index >= 30 {
                 args.push("--dmre");
             }
-            let Some(theirs) = zint_matrix(&args, &text) else {
-                panic!("zint failed for size {index} len {len}");
-            };
+            let theirs = zint_matrix(&args, &text);
             let ours = dm(text.as_bytes(), &options);
             assert_eq!(theirs.len(), usize::from(rows), "rows size {index}");
             assert_eq!(theirs[0].len(), usize::from(cols), "cols size {index}");
@@ -506,13 +479,13 @@ fn zint_identical_for_unambiguous_payloads() {
 
 #[test]
 fn zint_identical_ascii_text() {
-    if !zint_available() {
+    if zint_for("zint_identical_ascii_text").is_none() {
         return;
     }
     // Short ASCII strings where C40 etc. do not pay off.
     for text in ["A", "Hello", "AB1", "a", "1a2b", "Test!", "x\ty"] {
         let ours = dm(text.as_bytes(), &Options::default());
-        let theirs = zint_matrix(&[], text).expect("zint");
+        let theirs = zint_matrix(&[], text);
         let ours = matrix_of(&ours);
         assert_eq!(ours.len(), theirs.len(), "{text}");
         assert_eq!(ours, theirs, "{text}");
@@ -521,59 +494,47 @@ fn zint_identical_ascii_text() {
 
 #[test]
 fn zint_options_match_or_both_decode() {
-    if !zint_available() {
+    if zint_for("zint_options_match_or_both_decode").is_none() {
         return;
     }
-    let mut rng = Rng::new(21);
     // Same size and fixed patterns; both matrices decode to the same payload.
     let cases: Vec<(String, Vec<&str>, Options)> = vec![
         (
             "(01)09501101530003(17)250101(10)ABC123".into(),
             vec!["--gs1", "--gs1parens"],
-            Options {
-                gs1: true,
-                ..Options::default()
+            {
+                let mut o = Options::default();
+                o.gs1 = true;
+                o
             },
         ),
-        (
-            "HELLO WORLD".into(),
-            vec!["--init"],
-            Options {
-                reader_init: true,
-                ..Options::default()
-            },
-        ),
+        ("HELLO WORLD".into(), vec!["--init"], {
+            let mut o = Options::default();
+            o.reader_init = true;
+            o
+        }),
         (
             "structured append test".into(),
             vec!["--structapp=2,5,002003"],
-            Options {
-                structured_append: Some(StructuredAppend {
-                    index: 2,
-                    count: 5,
-                    id: 256,
-                }),
-                ..Options::default()
+            {
+                let mut o = Options::default();
+                o.structured_append = Some(StructuredAppend::new(2, 5, 256));
+                o
             },
         ),
-        (
-            "square only 12345678".into(),
-            vec!["--square"],
-            Options {
-                shape: Shape::Square,
-                ..Options::default()
-            },
-        ),
-        (
-            "123456".into(),
-            vec!["--dmre"],
-            Options {
-                dmre: true,
-                ..Options::default()
-            },
-        ),
+        ("square only 12345678".into(), vec!["--square"], {
+            let mut o = Options::default();
+            o.shape = Shape::Square;
+            o
+        }),
+        ("123456".into(), vec!["--dmre"], {
+            let mut o = Options::default();
+            o.dmre = true;
+            o
+        }),
     ];
     for (text, args, options) in cases {
-        let theirs = zint_matrix(&args, &text).expect("zint");
+        let theirs = zint_matrix(&args, &text);
         let ours = matrix_of(&dm(text.as_bytes(), &options));
         println!(
             "{text:?}: ours {}x{} theirs {}x{}",
@@ -608,12 +569,11 @@ fn zint_options_match_or_both_decode() {
             }
         }
     }
-    let _ = &mut rng;
 }
 
 #[test]
 fn zint_size_is_never_smaller_and_both_decode() {
-    if !zint_available() {
+    if zint_for("zint_size_is_never_smaller_and_both_decode").is_none() {
         return;
     }
     let mut rng = Rng::new(22);
@@ -630,7 +590,7 @@ fn zint_size_is_never_smaller_and_both_decode() {
         data.retain(|&b| (32..127).contains(&b));
         let text = String::from_utf8(data).unwrap();
         let ours = matrix_of(&dm(text.as_bytes(), &Options::default()));
-        let theirs = zint_matrix(&[], &text).expect("zint");
+        let theirs = zint_matrix(&[], &text);
         let (a, b) = (ours.len() * ours[0].len(), theirs.len() * theirs[0].len());
         if a > b {
             worse.push(format!(

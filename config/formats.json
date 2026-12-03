@@ -60,7 +60,7 @@
       "Telepen",
       "Telepen",
       268435456,
-      "Telepen ASCII and self-identifying AIM numeric/mixed modes."
+      "Telepen ASCII and self-identifying AIM numeric/mixed modes (opt-in)."
     ],
     [
       "TelepenNumeric",
@@ -78,7 +78,7 @@
       "RMQRCode",
       "RmQrCode",
       2147483648,
-      "Rectangular Micro QR Code, all 32 sizes at M/H correction."
+      "Rectangular Micro QR Code, all 32 sizes at M/H correction (opt-in)."
     ],
     [
       "RM4SCC",
@@ -110,7 +110,43 @@
       68719476736,
       "USPS Intelligent Mail barcode, reported as tracking code then routing ZIP (opt-in)."
     ],
-    ["HanXin", "HanXin", 137438953472, "Han Xin Code (ISO/IEC 20830), versions 1 to 84 (opt-in)."]
+    ["HanXin", "HanXin", 137438953472, "Han Xin Code (ISO/IEC 20830), versions 1 to 84 (opt-in)."],
+    [
+      "Mailmark",
+      "Mailmark",
+      549755813888,
+      "Royal Mail Mailmark 4-state barcodes C and L, read as format, version, class, supply chain, item and destination postcode (opt-in)."
+    ],
+    [
+      "Code11",
+      "Code11",
+      1099511627776,
+      "Code 11 (USD-8) with one or two modulo-11 check digits, reported with them (opt-in)."
+    ],
+    [
+      "KoreaPost",
+      "KoreaPost",
+      2199023255552,
+      "Korea Post barcode, six digits and a modulo-10 check digit, reported with it (opt-in)."
+    ],
+    [
+      "POSTNET",
+      "Postnet",
+      4398046511104,
+      "USPS POSTNET two-state code, read as the ZIP code digits and the check digit (opt-in)."
+    ],
+    [
+      "PLANET",
+      "Planet",
+      8796093022208,
+      "USPS PLANET two-state code, read as its digits and the check digit (opt-in)."
+    ],
+    [
+      "GS1Composite",
+      "Gs1Composite",
+      17592186044416,
+      "GS1 Composite: a linear GS1 symbol with its CC-A, CC-B or CC-C component, read as one combined GS1 element string (opt-in)."
+    ]
   ],
   "presets": {
     "retail": ["EAN13", "UPCA", "EAN8", "UPCE"],
@@ -128,10 +164,9 @@
       "Code93",
       "DataBar",
       "DataBarExpanded",
-      "DataBarLimited",
-      "Telepen"
+      "DataBarLimited"
     ],
-    "2D": ["QRCode", "DataMatrix", "PDF417", "Aztec", "MaxiCode", "MicroQRCode", "RMQRCode"]
+    "2D": ["QRCode", "DataMatrix", "PDF417", "Aztec", "MaxiCode", "MicroQRCode"]
   },
   "optIn": [
     "Code32",
@@ -142,30 +177,46 @@
     "Code39Extended",
     "IATA25",
     "Matrix25",
+    "Telepen",
     "TelepenNumeric",
     "MicroPDF417",
+    "RMQRCode",
     "RM4SCC",
     "KIX",
     "AustraliaPost",
     "JapanPost",
     "IntelligentMail",
-    "HanXin"
+    "HanXin",
+    "Mailmark",
+    "Code11",
+    "KoreaPost",
+    "POSTNET",
+    "PLANET",
+    "GS1Composite"
   ],
-  "engineOptIn": [
+  "engineLinearOptIn": [
     "MSIPlessey",
     "Industrial25",
     "Pharmacode",
     "IATA25",
     "Matrix25",
-    "TelepenNumeric"
+    "Telepen",
+    "TelepenNumeric",
+    "Code11",
+    "KoreaPost"
   ],
-  "engineMatrixOptIn": [
+  "engineFrameOptIn": [
     "MicroPDF417",
+    "RMQRCode",
     "RM4SCC",
     "KIX",
     "AustraliaPost",
     "JapanPost",
     "IntelligentMail",
-    "HanXin"
+    "HanXin",
+    "Mailmark",
+    "POSTNET",
+    "PLANET",
+    "GS1Composite"
   ]
 }

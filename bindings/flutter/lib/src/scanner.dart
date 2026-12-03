@@ -117,6 +117,7 @@ final class Scanner {
     _handle = using((arena) {
       final native = arena<tapirscan_scanner_options>();
       native.ref
+        ..struct_size = sizeOf<tapirscan_scanner_options>()
         ..mode = options.mode._native
         ..formats = _mask(options.formats)
         ..ean_add_on_policy = options.eanAddOnPolicy._native
@@ -210,14 +211,18 @@ ScanResult _scan(int scanner, PixelImage image, int formats) => using((arena) {
   pixels.asTypedList(length).setAll(0, image.bytes);
   final native = arena<tapirscan_image>();
   native.ref
-    ..data = pixels
+    ..struct_size = sizeOf<tapirscan_image>()
+    ..channels = image.channels
     ..length = length
     ..width = image.width
     ..height = image.height
-    ..channels = image.channels
-    ..stride = image.stride;
+    ..stride = image.stride
+    ..data = pixels;
   final options = arena<tapirscan_scan_options>();
-  options.ref.formats = formats;
+  options.ref
+    ..struct_size = sizeOf<tapirscan_scan_options>()
+    ..reserved = 0
+    ..formats = formats;
   final out = arena<Uint64>();
   final error = arena<tapirscan_error>();
   _check(tapirscan_scan(scanner, native, options, out, error), error);
@@ -235,6 +240,7 @@ ScanResult _read(int result, Arena arena) {
   final native = arena<tapirscan_barcode>();
   final barcodes = <Barcode>[];
   for (var i = 0; i < count.value; i++) {
+    native.ref.struct_size = sizeOf<tapirscan_barcode>();
     _check(tapirscan_result_barcode(result, i, native), null);
     final b = native.ref;
     Uint8List? field(int field, int length) {
@@ -296,6 +302,12 @@ ScanResult _read(int result, Arena arena) {
           tapirscan_field.TAPIRSCAN_FIELD_CODABAR_START_STOP,
           format == Format.codabar ? 2 : TAPIRSCAN_ABSENT,
         ),
+        composite: b.composite_linear_format == 0
+            ? null
+            : Composite(
+                linearFormat: formatFromBit(b.composite_linear_format),
+                linearLength: b.composite_linear_length,
+              ),
       ),
     );
   }

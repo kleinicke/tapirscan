@@ -39,6 +39,12 @@ Format: TypeAlias = Literal[
     "JapanPost",
     "IntelligentMail",
     "HanXin",
+    "Mailmark",
+    "Code11",
+    "KoreaPost",
+    "POSTNET",
+    "PLANET",
+    "GS1Composite",
 ]
 FORMAT_BITS: dict[str, int] = {
     "EAN13": 1,
@@ -78,6 +84,12 @@ FORMAT_BITS: dict[str, int] = {
     "JapanPost": 34359738368,
     "IntelligentMail": 68719476736,
     "HanXin": 137438953472,
+    "Mailmark": 549755813888,
+    "Code11": 1099511627776,
+    "KoreaPost": 2199023255552,
+    "POSTNET": 4398046511104,
+    "PLANET": 8796093022208,
+    "GS1Composite": 17592186044416,
 }
 retail_formats: tuple[Format, ...] = (
     "EAN13",
@@ -118,7 +130,6 @@ linear_formats: tuple[Format, ...] = (
     "DataBar",
     "DataBarExpanded",
     "DataBarLimited",
-    "Telepen",
 )
 matrix_formats: tuple[Format, ...] = (
     "QRCode",
@@ -127,5 +138,4 @@ matrix_formats: tuple[Format, ...] = (
     "Aztec",
     "MaxiCode",
     "MicroQRCode",
-    "RMQRCode",
 )

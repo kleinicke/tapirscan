@@ -743,12 +743,9 @@ impl<T> Read<T> {
                         | "DataBar"
                         | "DataBarExpanded"
                         | "DataBarLimited"
-                        | "Industrial25"
-                        | "IATA25"
-                        | "Matrix25"
-                        | "Pharmacode"
                         | "MSIPlessey"
                 )
+                || barcode_multiformat::linear::is_unchecked_opt_in(&self.format)
                 || (crate::LOW_FAST_PATH && self.format == "Code93"))
     }
     fn same_symbol(&self, other: &Self) -> bool {

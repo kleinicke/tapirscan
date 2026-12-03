@@ -62,10 +62,8 @@ fn retail_add_ons() {
                 data[0] = b'0';
                 valid_upce(&mut data);
             }
-            let options = Options {
-                add_on: Some(add_on.clone()),
-                ..Options::default()
-            };
+            let mut options = Options::default();
+            options.add_on = Some(add_on.clone());
             let symbol = encode(format, &data, &options).expect("encode");
             let found = check(format, &data, &options, 2.0);
             assert_eq!(
@@ -111,10 +109,8 @@ fn code128() {
 
 #[test]
 fn gs1_128() {
-    let options = Options {
-        gs1: true,
-        ..Options::default()
-    };
+    let mut options = Options::default();
+    options.gs1 = true;
     let found = check(
         Format::Code128,
         b"(01)09501101530003(10)AB12(17)250101",

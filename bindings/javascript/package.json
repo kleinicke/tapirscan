@@ -60,6 +60,10 @@
       "types": "./dist/write.d.ts",
       "import": "./dist/write.js"
     },
+    "./session": {
+      "types": "./dist/session.d.ts",
+      "import": "./dist/session.js"
+    },
     "./wasm/low.wasm": "./wasm/low.wasm",
     "./wasm/medium.wasm": "./wasm/medium.wasm",
     "./wasm/high.wasm": "./wasm/high.wasm",
@@ -68,10 +72,6 @@
     "./wasm/experimental-turbo4.wasm": "./wasm/experimental-turbo4.wasm",
     "./wasm/experimental-turbo8.wasm": "./wasm/experimental-turbo8.wasm",
     "./wasm/experimental-turbo16.wasm": "./wasm/experimental-turbo16.wasm",
-    "./session": {
-      "types": "./dist/session.d.ts",
-      "import": "./dist/session.js"
-    },
     "./wasm/write.wasm": "./wasm/write.wasm"
   },
   "files": [

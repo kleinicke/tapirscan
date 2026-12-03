@@ -103,9 +103,10 @@ and an optional row `stride`; the last row may be shorter than the stride. Each
 scan copies the pixels into native memory.
 
 Each `Barcode` has `text`, `format`, `polygon`, `rect`, `support`,
-`payloadBytes`, `eanAddOn`, `gs1`, `readerInitialization`, `structuredAppend`
-and `codabarStartStop` (Codabar start and stop characters such as `'AB'`, which
-`text` omits); optional fields are null when unavailable. `polygon`
+`payloadBytes`, `eanAddOn`, `gs1`, `readerInitialization`, `structuredAppend`,
+`codabarStartStop` (Codabar start and stop characters such as `'AB'`, which
+`text` omits) and `composite` (the `linearFormat` and `linearLength` of a GS1
+Composite read); optional fields are null when unavailable. `polygon`
 (`PixelPoint`s) and `rect` (`PixelRect`) are in source-image pixels; the names
 avoid Flutter's `Offset` and `Rect`, for example
 `Rect.fromLTWH(r.left.toDouble(), r.top.toDouble(), r.width.toDouble(), r.height.toDouble())`.
@@ -173,17 +174,14 @@ dart run tool/ffigen.dart  # after changing bindings/c/include/tapirscan.h
 
 ## Scan sessions (preview)
 
-Duplicate protection, explicit quantities, undo and finished snapshots are available
-without changing the camera or scanner. See the [shared contract](../../docs/SCAN_SESSIONS.md).
+[Scan sessions](../../docs/SCAN_SESSIONS.md) turn decoded results into a single scan
+or a counted list; the shared page describes their behavior.
 
 ```dart
 final session = ScanSession(mode: ScanSessionMode.list);
-for (final barcode in result.barcodes) { session.acceptBarcode(barcode); }
+for (final barcode in result.barcodes) { session.accept(barcode); }
 // On an explicit "one more" action:
-session.accept(Format.ean13, '4006381333931', repeat: true);
+session.acceptText(Format.ean13, '4006381333931', repeat: true);
 session.undo();
 final entries = session.finish();
 ```
-
-Keep each session on one thread, actor or isolate. Quantities represent accepted
-units; repeatedly seeing a barcode does not count another physical item.

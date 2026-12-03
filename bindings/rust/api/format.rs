@@ -70,7 +70,7 @@ pub enum Format {
     Iata25 = 67_108_864,
     /// Matrix 2 of 5 (Zint: Standard 2 of 5), digits as printed (opt-in).
     Matrix25 = 134_217_728,
-    /// Telepen ASCII and self-identifying AIM numeric/mixed modes.
+    /// Telepen ASCII and self-identifying AIM numeric/mixed modes (opt-in).
     Telepen = 268_435_456,
     /// Opt-in legacy numeric interpretation of Telepen ASCII-start labels.
     TelepenNumeric = 536_870_912,
@@ -78,7 +78,7 @@ pub enum Format {
     /// Experimental `MicroPDF417` stacked barcode (opt-in).
     MicroPdf417 = 1_073_741_824,
     #[serde(rename = "RMQRCode")]
-    /// Rectangular Micro QR Code, all 32 sizes at M/H correction.
+    /// Rectangular Micro QR Code, all 32 sizes at M/H correction (opt-in).
     RmQrCode = 2_147_483_648,
     #[serde(rename = "RM4SCC")]
     /// Royal Mail 4-State Customer Code (RM4SCC, CBC), reported without its check character (opt-in).
@@ -94,6 +94,21 @@ pub enum Format {
     IntelligentMail = 68_719_476_736,
     /// Han Xin Code (ISO/IEC 20830), versions 1 to 84 (opt-in).
     HanXin = 137_438_953_472,
+    /// Royal Mail Mailmark 4-state barcodes C and L, read as format, version, class, supply chain, item and destination postcode (opt-in).
+    Mailmark = 549_755_813_888,
+    /// Code 11 (USD-8) with one or two modulo-11 check digits, reported with them (opt-in).
+    Code11 = 1_099_511_627_776,
+    /// Korea Post barcode, six digits and a modulo-10 check digit, reported with it (opt-in).
+    KoreaPost = 2_199_023_255_552,
+    #[serde(rename = "POSTNET")]
+    /// USPS POSTNET two-state code, read as the ZIP code digits and the check digit (opt-in).
+    Postnet = 4_398_046_511_104,
+    #[serde(rename = "PLANET")]
+    /// USPS PLANET two-state code, read as its digits and the check digit (opt-in).
+    Planet = 8_796_093_022_208,
+    #[serde(rename = "GS1Composite")]
+    /// GS1 Composite: a linear GS1 symbol with its CC-A, CC-B or CC-C component, read as one combined GS1 element string (opt-in).
+    Gs1Composite = 17_592_186_044_416,
 }
 
 impl Format {
@@ -135,6 +150,12 @@ impl Format {
         Self::JapanPost,
         Self::IntelligentMail,
         Self::HanXin,
+        Self::Mailmark,
+        Self::Code11,
+        Self::KoreaPost,
+        Self::Postnet,
+        Self::Planet,
+        Self::Gs1Composite,
     ];
 
     /// Stable schema name used by language adapters.
@@ -177,6 +198,12 @@ impl Format {
             Self::JapanPost => "JapanPost",
             Self::IntelligentMail => "IntelligentMail",
             Self::HanXin => "HanXin",
+            Self::Mailmark => "Mailmark",
+            Self::Code11 => "Code11",
+            Self::KoreaPost => "KoreaPost",
+            Self::Postnet => "POSTNET",
+            Self::Planet => "PLANET",
+            Self::Gs1Composite => "GS1Composite",
         }
     }
 }
@@ -190,9 +217,9 @@ impl std::fmt::Display for Format {
 pub(crate) const RETAIL_MASK: u64 = 15;
 pub(crate) const COMMON_LINEAR_MASK: u64 = 127;
 pub(crate) const COMMON_MASK: u64 = 1_663;
-pub(crate) const LINEAR_MASK: u64 = 276_849_151;
-pub(crate) const MATRIX_MASK: u64 = 2_164_399_616;
+pub(crate) const LINEAR_MASK: u64 = 8_413_695;
+pub(crate) const MATRIX_MASK: u64 = 16_915_968;
 pub(crate) const ALL_FORMATS_MASK: u64 = LINEAR_MASK | MATRIX_MASK;
 /// Opt-in formats: selected only by name, never by a preset or `ALL`.
-pub(crate) const OPT_IN_MASK: u64 = 272_436_559_872;
+pub(crate) const OPT_IN_MASK: u64 = 34_909_468_753_920;
 pub(crate) const SUPPORTED_MASK: u64 = ALL_FORMATS_MASK | OPT_IN_MASK;

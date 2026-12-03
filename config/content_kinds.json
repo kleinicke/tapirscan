@@ -109,6 +109,54 @@
       "rust": "Isbn",
       "swift": "isbn",
       "description": "International Standard Book Number, from a book's EAN-13 or written out."
+    },
+    {
+      "code": 16,
+      "name": "Leitcode",
+      "rust": "Leitcode",
+      "swift": "leitcode",
+      "description": "Deutsche Post Leitcode: an ITF with 14 digits and a valid Deutsche Post check digit.",
+      "experimental": true
+    },
+    {
+      "code": 17,
+      "name": "Identcode",
+      "rust": "Identcode",
+      "swift": "identcode",
+      "description": "Deutsche Post Identcode: an ITF with 12 digits and a valid Deutsche Post check digit.",
+      "experimental": true
+    },
+    {
+      "code": 18,
+      "name": "UPUS10",
+      "rust": "UpuS10",
+      "swift": "upuS10",
+      "description": "UPU S10 postal item identifier with a valid check digit.",
+      "experimental": true
+    },
+    {
+      "code": 19,
+      "name": "DPD",
+      "rust": "Dpd",
+      "swift": "dpd",
+      "description": "DPD parcel label barcode.",
+      "experimental": true
+    },
+    {
+      "code": 20,
+      "name": "UPNQR",
+      "rust": "UpnQr",
+      "swift": "upnQR",
+      "description": "Slovenian UPN QR payment order with a valid recipient IBAN.",
+      "experimental": true
+    },
+    {
+      "code": 21,
+      "name": "Mailmark2D",
+      "rust": "Mailmark2D",
+      "swift": "mailmark2D",
+      "description": "Royal Mail Mailmark 2D (Data Matrix) item data.",
+      "experimental": true
     }
   ]
 }

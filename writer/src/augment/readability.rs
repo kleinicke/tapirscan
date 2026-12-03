@@ -19,6 +19,7 @@
 //! all show up here, because they all move the centre value towards the
 //! threshold.
 
+// Pixel indices and measures convert between integers and `f32`; images stay far below 2^24.
 #![allow(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
@@ -30,7 +31,7 @@ use crate::Image;
 use crate::render::luma_f;
 
 /// Module centres closer than this (in modules) to an edge of their module
-/// are skipped: their expected colour is ambiguous.
+/// are skipped: their expected color is ambiguous.
 const EDGE: f32 = 0.25;
 /// Scan lines checked across a linear code.
 pub(super) const LINES: u8 = 5;
@@ -64,7 +65,7 @@ pub(super) struct Score {
 }
 
 /// Module centres of an undamaged symbol: `points` yields (u, v, line) in
-/// symbol modules, `dark` is the symbol's colour lookup. Centres whose colour
+/// symbol modules, `dark` is the symbol's color lookup. Centres whose color
 /// changes within [`EDGE`] are dropped; `x_only` checks that along x only
 /// (linear codes, whose bars span the full height).
 pub(super) fn probes(

@@ -2,167 +2,160 @@
 
 ## Unreleased
 
-- Added Royal Mail 4-State Customer Code (`RM4SCC`, bit 4294967296), selected
-  only by name: no group includes it, not even `all`. Text is reported without
-  the trailing check character, which is verified. Selections without it run
-  no extra work.
-- Added the four-state postal codes `KIX` (bit 8589934592), `AustraliaPost`
-  (17179869184), `JapanPost` (34359738368) and `IntelligentMail`
-  (68719476736). Like `RM4SCC`, they are selected only by name and share one
-  bar reader, so selecting several costs about as much as one. `KIX` has no
-  check character: it reads only Dutch address-shaped text from rows with a
-  quiet zone at both ends. See
-  [the format notes](docs/FORMATS.md#four-state-postal-codes).
-- Added Han Xin Code (`HanXin`, bit 137438953472), versions 1 to 84, selected
-  only by name: no group includes it, not even `2D` or `all`. The Unicode, GS1
-  and URI modes are not read, and strong perspective loses large symbols. See
-  [the format notes](docs/FORMATS.md#han-xin-code).
+### Breaking changes
+
+- **The default formats are now `common` in every binding**, no longer
+  retail only: EAN13, UPCA, EAN8, UPCE, Code128, Code39, ITF, QRCode and
+  DataMatrix. **Scanning with the defaults takes noticeably longer per frame.** If you only need EAN/UPC, select
+  `retail` explicitly to keep the previous behavior and speed.
 - Format masks are 64-bit in every binding. Native consumers must rebuild for
-  ABI 8 (`uint64_t` format fields and masks; larger structures); the raw
+  ABI 8 (`uint64_t` format fields and masks; every structure starts with a
+  `struct_size` the caller sets, so later fields can be added without a new
+  ABI); the raw
   WebAssembly adapter is ABI 4 and takes masks as low and high 32-bit halves.
   Existing formats keep their bits, the EAN add-on policy stays a separate
-  option, and the JavaScript API is unchanged. Java's `RMQRCode` bit is now
-  the positive `long` 2147483648. See the [migration guide](docs/API_MIGRATION.md).
-- Scanner formats now default to `common` in every binding: EAN13, UPCA, EAN8,
-  UPCE, Code128, Code39, ITF, QRCode and DataMatrix. Select `retail` explicitly
-  to keep the previous EAN/UPC-only behavior; `common` takes about twice as long
-  per frame (Medium, 300 real product photos).
-- `CameraScanner` asks the camera for continuous autofocus by default
-  (`autoFocus: false` turns it off). Experimental camera controls set zoom,
-  torch, continuous focus and point (tap-to-focus) focus where the browser
-  supports them. iPhone and iPad browsers (WebKit) support zoom and torch but no
-  focus controls, so focus stays automatic there.
-- Experimental `ScanSession` in the JavaScript, Python, Java, Android, Swift and
-  Flutter bindings: it keeps the state of a scanning workflow (duplicates,
-  quantities, undo).
+  option, and the JavaScript API is unchanged. See the
+  [migration guide](docs/API_MIGRATION.md).
 
+### Added
+
+- A barcode writer, separate from the scanner: `tapirscan/write` in JavaScript
+  (its own `wasm/write.wasm`, loaded on first use) and `tapirscan.write` in
+  Python wheels. It draws every format the scanner reads, GS1 Composite
+  components, application variants such as ITF-14 and SSCC-18, and `DotCode`
+  and `DXFilmEdge`, and builds synthetic test scenes with ground truth. The
+  writer API is a preview and may still change in minor releases. Every
+  rejected payload or option is a `WriteError` with a code shared by Rust,
+  JavaScript and Python (`invalid_data`, `data_too_long`, `invalid_option`,
+  `unsupported`, `internal`); unknown option names, wrongly typed values,
+  `image` channel counts other than 1 and 4, and scene colors that are not
+  opaque are errors. A seeded image or scene repeats exactly with the same
+  writer build; native builds on other platforms may differ slightly. See
+  [Generating barcodes](docs/GENERATING_BARCODES.md).
+- Royal Mail 4-State Customer Code (`RM4SCC`, bit 4294967296), `KIX`
+  (8589934592), `AustraliaPost` (17179869184), `JapanPost` (34359738368) and
+  `IntelligentMail` (68719476736). They are selected only by name and share one
+  bar reader, so selecting several costs about as much as one. `RM4SCC` text is
+  reported without the verified check character. `KIX` has none: it reads only
+  Dutch address-shaped text from rows with a quiet zone at both ends. See
+  [the format notes](docs/FORMATS.md#four-state-postal-codes).
+- Han Xin Code (`HanXin`, bit 137438953472), versions 1 to 84, selected only by
+  name. The Unicode, GS1 and URI modes are not read, and strong perspective
+  loses large symbols. See [the format notes](docs/FORMATS.md#han-xin-code).
+- Telepen (`Telepen`, bit 268435456) and rectangular Micro QR (`RMQRCode`, bit
+  2147483648), selected only by name. `TelepenNumeric` reads ASCII-start
+  Telepen labels as digit pairs.
+- Experimental MicroPDF417, selected explicitly as `MicroPDF417`, including
+  symbols tilted away from the camera. It is not in `all` or `2D`.
+- Experimental `ScanSession` in the JavaScript, Python, Java, Android, Swift,
+  Flutter, C++ and Rust bindings: it keeps the state of a scanning workflow
+  (duplicates, quantities, undo). Every binding accepts a decoded barcode; see
+  [scan sessions](docs/SCAN_SESSIONS.md).
+- Experimental camera controls in JavaScript: zoom, torch, continuous focus and
+  tap-to-focus where the browser supports them. iPhone and iPad browsers
+  (WebKit) support zoom and torch but no focus controls. `CameraScanner` asks
+  for continuous autofocus by default (`autoFocus: false` turns it off).
 - Python wheels and native release archives for Linux on musl (Alpine 3.13+ and
-  other musl 1.2+ distributions), on x86_64 and ARM64: `musllinux_1_2` wheels
-  and `linux-x64-musl` and `linux-arm64-musl` archives.
-
-- The Vite development server setup note and the worker start error no longer
-  name Vite 6/7 only: Vite 5 needs the same `optimizeDeps` line.
-
-- Added Telepen and rectangular Micro QR (`RMQRCode`) to `all`; they also
-  belong to `1D` and `2D`, respectively. Legacy `TelepenNumeric` interpretation
-  remains opt-in.
-- Added experimental MicroPDF417 decoding, selected explicitly as
-  `MicroPDF417`. It is excluded from `all` and `2D` while difficult-image
-  recovery and background-dependent scanning costs are improved.
-
-- Android: the AAR now also ships `armeabi-v7a` and `x86` libraries and supports
+  other musl 1.2+ distributions) on x86_64 and ARM64, a `win_arm64` wheel and a
+  `windows-arm64` native library, which the Dart build hook downloads.
+- Android: the AAR also ships `armeabi-v7a` and `x86` libraries and supports
   API 21+ (was API 24+, 64-bit only). Apps with minSdk 21 to 23 need core
   library desugaring for `Optional`. Flutter builds for 32-bit Android, and the
-  release adds `android-arm` and `android-ia32` native archives. The C ABI now
-  builds on 32-bit targets; sizes that do not fit the address space return
-  `TAPIRSCAN_ERROR_ARGUMENT`.
+  release adds `android-arm` and `android-ia32` native archives. The C ABI and
+  the C++ wrapper build on 32-bit targets; sizes that do not fit the address
+  space return `TAPIRSCAN_ERROR_ARGUMENT`.
+- Postal formats `Mailmark` (Royal Mail 4-state C and L, bit 549755813888),
+  `POSTNET` (4398046511104), `PLANET` (8796093022208) and `KoreaPost`
+  (2199023255552), and `Code11` (1099511627776). All are opt-in: selected only
+  by name, in no group, not even `all`. Selections without them run no extra
+  work. See [the format notes](docs/FORMATS.md#format-matrix).
+- GS1 Composite (`GS1Composite`, bit 17592186044416, opt-in): an EAN/UPC,
+  DataBar, DataBar Expanded or GS1-128 symbol with its CC-A, CC-B or CC-C
+  component is reported once, as the combined GS1 element string of both parts
+  (ISO/IEC 24723), with `composite` naming the linear symbol's format and
+  where its element string ends. A DataBar or GS1-128 symbol takes a component
+  only when its linkage flag is set. Selecting it also reads the linear
+  symbol's format. See [the format notes](docs/FORMATS.md#gs1-composite).
+- Experimental content kinds `Leitcode`, `Identcode`, `UPUS10`, `DPD`,
+  `UPNQR` and `Mailmark2D`. Barcode content now also uses the barcode's format:
+  14 ITF digits are a GTIN-14 (`GS1`) when the GS1 check digit holds, else a
+  Deutsche Post `Leitcode`. C adds `tapirscan_parse_barcode_content`; the other
+  bindings use it in their barcode overloads. Variants such as ITF-14, SSCC-18
+  and LOGMARS stay settings of their symbology, not formats; see
+  [the content notes](docs/CONTENT.md#variants-of-a-symbology).
+
+### Reading
+
+- QR codes: more large symbols on paper that is not quite flat, more symbols
+  seen at a steep angle, more symbols beside an already read one and on sheets
+  of several codes, and more large symbols in frames up to Full HD. High and
+  Very High also try one more threshold on frames with finder patterns, which
+  mostly helps synthetic codes with cropped quiet zones. Medium retries large
+  symbols whose data did not decode. The sheet cases cost High more time on large frames it already reads fully.
+- Data Matrix: more small symbols in busy frames and more symbols in frames
+  where nothing was read, from Medium up, and High no longer misses frames
+  that Medium reads. Frames without a code cost Medium a little more time, large unread frames most. High and Very High list a few more
+  undecoded Data Matrix candidates.
+- Medium reads more of what High reads: PDF417 symbols the row reader cannot
+  finish (large label photos take longer where this applies), and
+  Micro QR and DataBar symbols in frames where nothing was read, which adds a little time to such frames. MaxiCode and Micro QR symbols that are found but not
+  read get a crop retry.
+- Sheets of many small linear symbols: when a frame above 1536 pixels already
+  read at least six distinct values, Medium, High and Very High scan it again in
+  overlapping tiles with the selected non-retail linear formats, which reads more symbols and takes longer on such sheets.
+- Very small EAN-13 and UPC-A symbols (about one pixel per module): Medium
+  rescans unread boxes from enlarged crops.
+- Low reads more Data Matrix, QR and blurred, oversampled or faint EAN/UPC
+  symbols. Medium also retries Micro QR evidence, loses fewer linear reads when
+  more formats are selected, and reads more UPC-E.
+- Code 128: FNC3 sets reader initialization (`readerInitialization` true) and
+  is not part of the text; FNC2 is dropped from the text.
 - MSI Plessey (opt-in) tolerates more bar spread from print gain at about 3
   pixels per module, which Belgian pharmacy CNK labels need. Low no longer
   returns the same MSI symbol twice.
-- Code 128: FNC3 sets reader initialization (`readerInitialization` true) and
-  is not part of the text; FNC2 is dropped from the text.
 
-- Medium, High and Very High read more small Data Matrix symbols in busy frames.
-  A candidate that almost passes the border check is now retried on a crop of
-  its own, after every other pending region and with Medium's detector limits in
-  every mode. Medium tries one such candidate per frame, on a sharpened crop;
-  High and Very High try each one on plain, sharpened and doubled crops. On the
-  development images Medium now reads the symbol in 29 more images (11 distinct
-  symbols; 4 of the images are real photos) and High in 33 more, with no reads
-  lost; Low is unchanged. With the default formats, Medium takes about as long
-  as before on frames without a code and on the timing set, and up to about 0.5%
-  longer on frames without a code with all formats; High an estimated 0.5 to 1%
-  longer on the timing set and up to about 0.5% longer on frames without a code.
-  Both list more undecoded Data Matrix regions on frames without a code (on 300
-  such images, Medium 16 instead of 5 and High 49 instead of 11).
-- Large QR codes (version 7 and up) on paper that is not quite flat: a symbol
-  whose header reads but whose grid does not decode is sampled again cell by
-  cell between its alignment patterns, with the version taken from its version
-  information. On BoofCV's high-version QR images Medium reads 28 of 37 codes
-  instead of 8, High 34 instead of 10 and Low 24 instead of 6.
-- Large QR codes in frames up to Full HD: a frame that read nothing but holds
-  three large finder patterns (16-pixel modules or more) that could belong to
-  one symbol is scanned again on a copy halved by averaging, from Medium up.
-  Medium reads 7 more of BoofCV's 1,258 labelled QR codes.
-- QR codes seen at a steep angle: the corner finder of a symbol is taken from
-  the finders' own axes when the finder opposite the longest side does not
-  point along both sides, in every mode. Low, Medium and High read 12 to 13 more
-  codes of a 4,619-image QR set.
-- High and Very High no longer read fewer QR codes than Medium on sheets of
-  several codes above Full HD: a frame that read a code but leaves finder
-  patterns unread is also scanned on a reduced copy, as Medium's frames that
-  read nothing are. High reads 6 more of BoofCV's 1,258 labelled QR codes; it
-  costs High about 8% on those images, up to a quarter on large frames it
-  already reads fully.
-- QR codes whose finder patterns are found but whose modules the usual
-  thresholds split, mostly synthetic codes with cropped quiet zones: a frame
-  that read nothing but holds finder patterns is tried with one more global
-  threshold, in High and Very High and in Medium's retry of unread QR frames. High reads 19 more codes of a 4,619-image QR set
-  and Medium 3.
-- More QR codes beside a read symbol: the windows around unread finder pairs
-  reach up to 1,920 pixels, scanned reduced to at most 640 pixels, and may then
-  cover most of the frame. High and Very High search up to 12 such windows and
-  keep windows whose read symbol lies outside their core.
-- Large QR codes whose grid is found but whose data does not decode get a
-  second try from Medium up: one per frame in a larger crop, and one too large
-  for any crop on a copy reduced to at most 640 pixels. With the windows above,
-  Medium reads 9 more of the 1,258 codes in BoofCV's QR images and High 8 more.
-- MaxiCode and Micro QR symbols that are found but not read get a crop retry,
-  like QR, Data Matrix and Aztec symbols, from Medium up.
-- Medium reads more of what High reads: PDF417 symbols the row reader cannot
-  finish are re-read by template matching (62 more reads on 150 label photos,
-  which take about 50 ms longer where it applies), and frames where nothing was
-  read get a second Micro QR scan with the adaptive threshold and a denser
-  DataBar sweep (together about 2–3 ms more per frame on average with `all`).
-- Data Matrix in frames where nothing was read: Medium scans the frame again on
-  a 320-pixel averaged copy, and frames of 10 MP and more also on 640- and
-  1008-pixel copies, from Medium up. High now reads every Data Matrix frame
-  Medium reads. On 924 Data Matrix photos and scans Medium reads 727 instead of
-  672 and High 745 instead of 728, with no read lost. Frames without a code cost
-  Medium about 2.7 ms more; an unread 12 MP frame about 20 ms more.
-- Very small EAN-13 and UPC-A symbols (about one pixel per module) that Low read
-  but Medium missed: Medium rescans up to two unread boxes with guard patterns
-  from a doubled crop, and keeps a read the source check rejects only when a
-  quadrupled crop gives the same digits. Medium reads 6 more of 2,115 retail
-  photos; frames without a code are unchanged in result and time.
-- MicroPDF417 (experimental) reads symbols tilted away from the camera, whose
-  rows grow wider and further apart down the image, and scans bar directions
-  just beside horizontal and vertical.
-- Windows on ARM64: a `win_arm64` Python wheel and a `windows-arm64` native
-  library on each GitHub release, which the Dart build hook downloads.
-- Faster scans of selections with several 2D formats: PDF417 localization skips
-  angles without guard evidence, and the finer reduced QR copy runs only where a
-  QR candidate remains. Reads are unchanged; with every format selected, Medium
-  takes about 9% less time, with the 2D formats alone about 15% less.
-- Sheets of many small linear symbols: when a frame above 1536 pixels already
-  read at least six distinct values, Medium, High and Very High scan it again in
-  overlapping tiles with the selected non-retail linear formats. On crowded
-  label-sheet photos Medium reads about a quarter more symbols and takes about
-  half as long again there; other frames are unchanged.
-- Low reads more: Data Matrix and QR retry evidence they would have dropped,
-  and blurred, oversampled or faint EAN/UPC rows are decoded again (about 7%
-  more EAN-8 on development images). Medium also retries Micro QR evidence,
-  loses fewer linear reads when more formats are selected, and reads more of the
-  UPC-E symbols Low reads.
-- Faster Low and Medium: QR and Data Matrix stop searching further thresholds
-  once reads explain the frame (QR-only scans of QR images about 20% faster),
-  Medium spends less retry effort on large retail photos (about 9% less) and
-  skips its EAN-13/UPC-A recoveries when neither is selected. Overall, Medium
-  takes about 2% less time on retail and 4% less on common and all-format
-  selections, and Low about 4% less on common and all formats; Low retail scans
-  take as long as before.
+### Speed and reliability
+
+- Faster Low and Medium, most for QR-only scans, large retail photos and selections with several 2D formats. Low retail scans take as long as before.
 - Browser scanners recover instead of failing for good: a WASM engine failure
-  (out of memory, stack overflow) fails that one scan and the next scan starts
-  a fresh engine, also in the core `Scanner`; a worker that reports an error
-  after loading is replaced on the next scan. `CameraScanner` skips a failed frame and stops
-  only when the scanner is disposed or after three failures in a row.
+  (out of memory, stack overflow) fails that one scan and the next scan starts a
+  fresh engine, also in the core `Scanner`; a worker that reports an error after
+  loading is replaced on the next scan. `CameraScanner` skips a failed frame and
+  stops only when the scanner is disposed or after three failures in a row.
 - Faster first frames and video hand-over in the browser: an idle scanner warms
-  up once loaded in Low and Medium, so its first camera frame takes 30% (WebKit)
-  to 50% (Chrome) less time; `<video>` and `VideoFrame` inputs reach the worker
-  as `VideoFrame`s, 2-4 ms faster per 720p frame. Results are unchanged.
+  up once loaded in Low and Medium, so its first camera frame takes much less time; `<video>` and `VideoFrame` inputs reach the worker as `VideoFrame`s, which is faster. Results are unchanged.
 - `CameraScanner` pauses scanning while the video is paused in Safari too, and a
-  custom worker file that imports the worker module with a top-level `await`
-  no longer leaves the scanner waiting forever.
+  custom worker file that imports the worker module with a top-level `await` no
+  longer leaves the scanner waiting forever.
+- The Vite development server setup note and the worker start error cover Vite 5
+  too: it needs the same `optimizeDeps` line.
+
+### Fixed
+
+- JavaScript: an error thrown while the browser worker reads image rows is
+  passed on unchanged instead of being reported as a scanner engine failure.
+- Far fewer false EAN-8 and UPC-E reads on postal barcodes, in every selection
+  that includes retail formats: reads of about one pixel per module are dropped
+  when the bars change along their own height. A very small share of real reads
+  of that size is lost.
+- Retail polygons keep the scan line's axis only within four degrees of the
+  bars, and DataBar Expanded joins stacked rows only when they lie under the
+  rows above, so rotated reads no longer report tilted or trapezoid outlines.
+- A linear read's outline is no longer turned away from the bars when their
+  spacing happens to match the samples that estimate its angle.
+- Far fewer wrong `DataBar` values from stacked DataBar Expanded and stacked
+  DataBar symbols: a `DataBar` half is only accepted when its characters have the
+  module width of its finder, and a stacked half seen on only two rows only
+  joins one whose module widths change alike.
+- No more garbled `DataBarExpanded` values from turned or scaled stacked symbols: rows are joined only when each is read in the direction a
+  stacked symbol prints it.
+- `DataBarExpanded` symbols with a further element after a letter field, such
+  as company or logistics data (AI 90–99, 240, 8005), are read instead of
+  being dropped.
+- No more wrong `DataBar` values from mirrored stacked DataBar halves on dense sheets: a mirrored pair is only taken when no upright pair is found.
+- Stacked DataBar, stacked DataBar Expanded and their GS1 Composites read far
+  more often when the image is turned or sheared a few degrees, in every mode,
+  and their outlines follow the bars instead of an axis-aligned box.
 
 ## 1.5.0
 

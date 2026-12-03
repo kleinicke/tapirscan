@@ -98,7 +98,7 @@ fn gray(pixels: &[u8], width: u64, height: u64) -> ImageC {
         width,
         height,
         channels: 1,
-        stride: 0,
+        ..ImageC::default()
     }
 }
 
@@ -151,15 +151,10 @@ unsafe fn json(result: u64) -> String {
     String::from_utf8(bytes).unwrap()
 }
 
+const SCANNER_OPTIONS: u32 = struct_size_of::<ScannerOptionsC>();
+
 #[test]
-fn layouts_match_the_header() {
-    assert_eq!(std::mem::size_of::<ScannerOptionsC>(), 24);
-    assert_eq!(std::mem::size_of::<ImageC>(), 48);
-    assert_eq!(std::mem::size_of::<ResultInfoC>(), 48);
-    assert_eq!(std::mem::size_of::<BarcodeC>(), 144);
-    assert_eq!(std::mem::size_of::<RegionC>(), 72);
-    assert_eq!(std::mem::size_of::<ContentSummaryC>(), 16);
-    assert_eq!(std::mem::size_of::<ContentLengthsC>(), 16);
+fn abi_version_matches_the_header() {
     assert_eq!(tapirscan_abi_version(), 8);
 }
 
@@ -283,12 +278,50 @@ fn parses_content_through_owned_handles() {
             ),
             ARG
         );
+    }
+}
+
+#[test]
+fn parses_content_by_barcode_format() {
+    let mut handle = 99;
+    let mut summary = ContentSummaryC::default();
+    unsafe {
         assert!(tapirscan_content_kind_name(0).is_null());
         assert_eq!(
             CStr::from_ptr(tapirscan_content_kind_name(15)).to_str(),
             Ok("ISBN")
         );
-        assert!(tapirscan_content_kind_name(16).is_null());
+        assert_eq!(
+            CStr::from_ptr(tapirscan_content_kind_name(21)).to_str(),
+            Ok("Mailmark2D")
+        );
+        assert!(tapirscan_content_kind_name(22).is_null());
+
+        // The format settles text that is ambiguous alone.
+        let leitcode = b"21348075012255";
+        let parse = |format: u64, handle: &mut u64| {
+            tapirscan_parse_barcode_content(
+                format,
+                leitcode.as_ptr(),
+                leitcode.len() as u64,
+                0,
+                handle,
+                std::ptr::null_mut(),
+            )
+        };
+        assert_eq!(parse(Format::Itf as u64, &mut handle), 0);
+        assert_eq!(tapirscan_content_info(handle, &raw mut summary), 0);
+        assert_eq!(
+            CStr::from_ptr(tapirscan_content_kind_name(summary.kind)).to_str(),
+            Ok("Leitcode")
+        );
+        assert_eq!(tapirscan_content_destroy(handle), 0);
+        assert_eq!(parse(Format::Code128 as u64, &mut handle), 0);
+        assert_eq!(handle, 0);
+        assert_eq!(
+            parse(Format::Itf as u64 | Format::Code128 as u64, &mut handle),
+            ARG
+        );
     }
 }
 
@@ -323,13 +356,17 @@ fn formats_above_bit_31_round_trip() {
         let (pixels, width, height) = rm4scc();
         let image = gray(&pixels, width, height);
         let scanner = create(&ScannerOptionsC {
+            struct_size: SCANNER_OPTIONS,
             mode: 1,
             formats: bit | Format::Ean13 as u64,
             ean_add_on_policy: 0,
             parallel: PARALLEL_DEFAULT,
         });
         let common = create(std::ptr::null());
-        let only = ScanOptionsC { formats: bit };
+        let only = ScanOptionsC {
+            formats: bit,
+            ..ScanOptionsC::default()
+        };
         for (scanner, options) in [(scanner, std::ptr::null()), (common, &raw const only)] {
             let (status, result) = scan(scanner, &image, options);
             assert_eq!(status, 0);
@@ -360,6 +397,7 @@ fn codabar_start_stop_is_a_separate_field() {
     let (pixels, width, height) = codabar(&["A123456B", "C40156D", "D7-$:/.+9A"]);
     unsafe {
         let scanner = create(&ScannerOptionsC {
+            struct_size: SCANNER_OPTIONS,
             mode: 1,
             formats: Format::Codabar as u64,
             ean_add_on_policy: 0,
@@ -441,6 +479,14 @@ fn decodes_with_typed_fields_and_owned_results() {
         assert_eq!(barcode.payload_bytes_length, ABSENT);
         assert_eq!(barcode.ean_add_on_length, ABSENT);
         assert_eq!(barcode.structured_append_count, 0);
+        assert_eq!(barcode.struct_size, struct_size_of::<BarcodeC>());
+        assert_eq!(
+            (
+                barcode.composite_linear_format,
+                barcode.composite_linear_length
+            ),
+            (0, ABSENT)
+        );
         assert!(
             barcode
                 .polygon
@@ -480,12 +526,107 @@ fn decodes_with_typed_fields_and_owned_results() {
     }
 }
 
+/// An ABI 8 struct followed by fields of a later version.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Later<T> {
+    known: T,
+    added: u64,
+}
+
+#[test]
+fn struct_sizes_bound_what_is_read_and_written() {
+    let (pixels, width, height) = ean13("4006381333931");
+    let image = gray(&pixels, width, height);
+    let later = |added| Later {
+        known: ImageC {
+            struct_size: struct_size_of::<Later<ImageC>>(),
+            ..image
+        },
+        added,
+    };
+    unsafe {
+        let scanner = create(std::ptr::null());
+        // A larger input is fine while the fields this version does not know are zero.
+        let (status, result) = scan(scanner, &later(0).known, std::ptr::null());
+        assert_eq!((status, info(result).barcode_count), (0, 1));
+        assert_eq!(scan(scanner, &later(1).known, std::ptr::null()), (ARG, 0));
+        for size in [0, struct_size_of::<ImageC>() - 8, 4097] {
+            let small = ImageC {
+                struct_size: size,
+                ..image
+            };
+            assert_eq!(scan(scanner, &small, std::ptr::null()), (ARG, 0));
+        }
+        let options = ScanOptionsC {
+            reserved: 1,
+            ..ScanOptionsC::default()
+        };
+        assert_eq!(scan(scanner, &image, &raw const options), (ARG, 0));
+        let options = ScannerOptionsC {
+            struct_size: SCANNER_OPTIONS - 4,
+            mode: 1,
+            formats: 15,
+            ean_add_on_policy: 0,
+            parallel: PARALLEL_DEFAULT,
+        };
+        let mut handle = 0;
+        let mut error = ErrorC { message: [0; 512] };
+        assert_eq!(
+            tapirscan_scanner_create(&raw const options, &raw mut handle, &raw mut error),
+            ARG
+        );
+        assert!(
+            CStr::from_bytes_until_nul(&error.message)
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .contains("tapirscan_scanner_options.struct_size")
+        );
+
+        // An output is filled up to this version's layout and reports that size.
+        let mut barcode = Later {
+            known: BarcodeC {
+                struct_size: struct_size_of::<Later<BarcodeC>>(),
+                ..BarcodeC::default()
+            },
+            added: 7,
+        };
+        assert_eq!(
+            tapirscan_result_barcode(result, 0, &raw mut barcode.known),
+            0
+        );
+        assert_eq!(
+            (
+                barcode.known.struct_size,
+                barcode.known.text_length,
+                barcode.added
+            ),
+            (struct_size_of::<BarcodeC>(), 13, 7)
+        );
+        let mut small = BarcodeC {
+            struct_size: 8,
+            ..BarcodeC::default()
+        };
+        assert_eq!(tapirscan_result_barcode(result, 0, &raw mut small), ARG);
+        assert_eq!(small.text_length, 0);
+        let mut summary = ResultInfoC {
+            struct_size: 0,
+            ..ResultInfoC::default()
+        };
+        assert_eq!(tapirscan_result_info(result, &raw mut summary), ARG);
+        assert_eq!(tapirscan_result_destroy(result), 0);
+        assert_eq!(tapirscan_scanner_destroy(scanner), 0);
+    }
+}
+
 #[test]
 fn options_select_mode_formats_and_diagnostics() {
     let (pixels, width, height) = ean13("4006381333931");
     let image = gray(&pixels, width, height);
     unsafe {
         let scanner = create(&ScannerOptionsC {
+            struct_size: SCANNER_OPTIONS,
             mode: 2,
             formats: TAPIRSCAN_FORMAT_EAN8,
             ean_add_on_policy: 1,
@@ -497,6 +638,7 @@ fn options_select_mode_formats_and_diagnostics() {
         assert_eq!(tapirscan_result_destroy(result), 0);
         let options = ScanOptionsC {
             formats: TAPIRSCAN_FORMAT_EAN13,
+            ..ScanOptionsC::default()
         };
         let (status, result) = scan(scanner, &image, &raw const options);
         assert_eq!(status, 0);
@@ -517,30 +659,35 @@ fn rejects_invalid_arguments_without_partial_output() {
         );
         for options in [
             ScannerOptionsC {
+                struct_size: SCANNER_OPTIONS,
                 mode: 4,
                 formats: 15,
                 ean_add_on_policy: 0,
                 parallel: PARALLEL_DEFAULT,
             },
             ScannerOptionsC {
+                struct_size: SCANNER_OPTIONS,
                 mode: 1,
                 formats: 0,
                 ean_add_on_policy: 0,
                 parallel: PARALLEL_DEFAULT,
             },
             ScannerOptionsC {
+                struct_size: SCANNER_OPTIONS,
                 mode: 1,
                 formats: 1 << 15,
                 ean_add_on_policy: 0,
                 parallel: PARALLEL_DEFAULT,
             },
             ScannerOptionsC {
+                struct_size: SCANNER_OPTIONS,
                 mode: 1,
-                formats: 1 << 40 | 15,
+                formats: 1 << 60 | 15,
                 ean_add_on_policy: 0,
                 parallel: PARALLEL_DEFAULT,
             },
             ScannerOptionsC {
+                struct_size: SCANNER_OPTIONS,
                 mode: 1,
                 formats: 15,
                 ean_add_on_policy: 3,
@@ -591,8 +738,11 @@ fn rejects_invalid_images_and_scan_options() {
         for image in &invalid {
             assert_eq!(scan(scanner, image, std::ptr::null()), (ARG, 0));
         }
-        for formats in [1 << 15, 1 << 40, u64::MAX] {
-            let options = ScanOptionsC { formats };
+        for formats in [1 << 15, 1 << 60, u64::MAX] {
+            let options = ScanOptionsC {
+                formats,
+                ..ScanOptionsC::default()
+            };
             assert_eq!(scan(scanner, &valid, &raw const options), (ARG, 0));
         }
         let mut result = 9;
@@ -678,6 +828,7 @@ fn detailed_errors_are_per_call_and_cleared_on_success() {
         let mut error = ErrorC { message: [0; 512] };
         let mut scanner = 0;
         let options = ScannerOptionsC {
+            struct_size: SCANNER_OPTIONS,
             mode: 1,
             formats: 0,
             ean_add_on_policy: 0,
@@ -872,6 +1023,7 @@ fn parallel_setting_leaves_results_unchanged() {
     let image = gray(&pixels, width, height);
     let reads = |parallel: u32| unsafe {
         let scanner = create(&ScannerOptionsC {
+            struct_size: SCANNER_OPTIONS,
             mode: 1,
             formats: 25_329_663, // every format except the opt-in ones
             ean_add_on_policy: 0,
@@ -897,6 +1049,7 @@ fn parallel_setting_leaves_results_unchanged() {
     assert_eq!(on, reads(PARALLEL_OFF));
     assert_eq!(on, reads(PARALLEL_DEFAULT));
     let invalid = ScannerOptionsC {
+        struct_size: SCANNER_OPTIONS,
         mode: 1,
         formats: 15,
         ean_add_on_policy: 0,
@@ -938,6 +1091,7 @@ fn highest_format_bit_roundtrips_through_scan_and_result() {
     }
     unsafe {
         let scanner = create(&ScannerOptionsC {
+            struct_size: SCANNER_OPTIONS,
             mode: 1,
             formats: 1 << 31,
             ean_add_on_policy: 0,

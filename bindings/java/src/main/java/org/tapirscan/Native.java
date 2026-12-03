@@ -19,34 +19,48 @@ import java.nio.file.Path;
 /** Native ABI 8 entry points from tapirscan.h, loaded once per JVM. */
 final class Native {
     static final int ABI_VERSION = 8;
+    // Every struct but the point and the error text starts with its own size (struct_size).
     static final MemoryLayout IMAGE = MemoryLayout.structLayout(
-            ADDRESS.withName("data"), JAVA_LONG.withName("length"),
-            JAVA_LONG.withName("width"), JAVA_LONG.withName("height"),
-            JAVA_INT.withName("channels"), MemoryLayout.paddingLayout(4), JAVA_LONG.withName("stride"));
+            JAVA_INT.withName("structSize"), JAVA_INT.withName("channels"), JAVA_LONG.withName("length"),
+            JAVA_LONG.withName("width"), JAVA_LONG.withName("height"), JAVA_LONG.withName("stride"),
+            ADDRESS.withName("data"));
     static final MemoryLayout SUMMARY = MemoryLayout.structLayout(
+            JAVA_INT.withName("structSize"), JAVA_INT.withName("mode"),
             JAVA_LONG.withName("barcodeCount"), JAVA_LONG.withName("undecodedCount"),
-            JAVA_LONG.withName("width"), JAVA_LONG.withName("height"),
-            JAVA_DOUBLE.withName("elapsedMs"), JAVA_INT.withName("mode"), MemoryLayout.paddingLayout(4));
+            JAVA_LONG.withName("width"), JAVA_LONG.withName("height"), JAVA_DOUBLE.withName("elapsedMs"));
     static final MemoryLayout POINT = MemoryLayout.structLayout(JAVA_DOUBLE.withName("x"), JAVA_DOUBLE.withName("y"));
     static final MemoryLayout POLYGON = MemoryLayout.sequenceLayout(4, POINT);
     static final MemoryLayout BARCODE = MemoryLayout.structLayout(
-            POLYGON.withName("polygon"), JAVA_LONG.withName("support"), JAVA_LONG.withName("format"),
-            JAVA_INT.withName("gs1"), JAVA_INT.withName("readerInitialization"), JAVA_INT.withName("parity"),
-            MemoryLayout.paddingLayout(4), JAVA_LONG.withName("appendIndex"), JAVA_LONG.withName("appendCount"),
+            JAVA_INT.withName("structSize"), JAVA_INT.withName("gs1"), POLYGON.withName("polygon"),
+            JAVA_LONG.withName("support"), JAVA_LONG.withName("format"),
+            JAVA_INT.withName("readerInitialization"), JAVA_INT.withName("parity"),
+            JAVA_LONG.withName("appendIndex"), JAVA_LONG.withName("appendCount"),
             JAVA_LONG.withName("textLength"), JAVA_LONG.withName("payloadLength"),
-            JAVA_LONG.withName("addonLength"), JAVA_LONG.withName("appendIdLength"));
+            JAVA_LONG.withName("addonLength"), JAVA_LONG.withName("appendIdLength"),
+            JAVA_LONG.withName("compositeLinearFormat"), JAVA_LONG.withName("compositeLinearLength"));
     static final MemoryLayout REGION = MemoryLayout.structLayout(
-            POLYGON.withName("polygon"), JAVA_LONG.withName("format"));
+            JAVA_INT.withName("structSize"), JAVA_INT.withName("reserved"), POLYGON.withName("polygon"),
+            JAVA_LONG.withName("format"));
     static final MemoryLayout SCANNER_OPTIONS = MemoryLayout.structLayout(
-            JAVA_INT.withName("mode"), MemoryLayout.paddingLayout(4), JAVA_LONG.withName("formats"),
+            JAVA_INT.withName("structSize"), JAVA_INT.withName("mode"), JAVA_LONG.withName("formats"),
             JAVA_INT.withName("addonPolicy"), JAVA_INT.withName("parallel"));
     static final MemoryLayout SCAN_OPTIONS = MemoryLayout.structLayout(
-            JAVA_LONG.withName("formats"));
+            JAVA_INT.withName("structSize"), JAVA_INT.withName("reserved"), JAVA_LONG.withName("formats"));
     static final MemoryLayout ERROR = MemoryLayout.sequenceLayout(512, JAVA_BYTE);
     static final MemoryLayout CONTENT_SUMMARY = MemoryLayout.structLayout(
-            JAVA_INT.withName("kind"), MemoryLayout.paddingLayout(4), JAVA_LONG.withName("fieldCount"));
+            JAVA_INT.withName("structSize"), JAVA_INT.withName("kind"), JAVA_LONG.withName("fieldCount"));
     static final MemoryLayout CONTENT_LENGTHS = MemoryLayout.structLayout(
+            JAVA_INT.withName("structSize"), JAVA_INT.withName("reserved"),
             JAVA_LONG.withName("nameLength"), JAVA_LONG.withName("valueLength"));
+
+    /**
+     * Set a struct's leading struct_size to the size of its segment, as the library requires
+     * of inputs and of output buffers before each call.
+     */
+    static MemorySegment sized(MemorySegment struct) {
+        struct.set(JAVA_INT, 0, Math.toIntExact(struct.byteSize()));
+        return struct;
+    }
 
     static long offset(MemoryLayout layout, String field) {
         return layout.byteOffset(groupElement(field));
@@ -56,7 +70,7 @@ final class Native {
     private static Native instance;
 
     final MethodHandle statusMessage, create, destroy, scan, inspect, count, info, barcode, undecoded, copy,
-            copyJson, jsonLength, destroyResult, parseContent, contentInfo, contentField, contentCopy,
+            copyJson, jsonLength, destroyResult, parseContent, parseBarcodeContent, contentInfo, contentField, contentCopy,
             contentDestroy;
 
     static synchronized Native get() {
@@ -96,6 +110,8 @@ final class Native {
         destroyResult = bind(symbols, "tapirscan_result_destroy", FunctionDescriptor.of(JAVA_INT, JAVA_LONG));
         parseContent = bind(symbols, "tapirscan_parse_content",
                 FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, JAVA_INT, ADDRESS, ADDRESS));
+        parseBarcodeContent = bind(symbols, "tapirscan_parse_barcode_content",
+                FunctionDescriptor.of(JAVA_INT, JAVA_LONG, ADDRESS, JAVA_LONG, JAVA_INT, ADDRESS, ADDRESS));
         contentInfo = bind(symbols, "tapirscan_content_info", FunctionDescriptor.of(JAVA_INT, JAVA_LONG, ADDRESS));
         contentField = bind(symbols, "tapirscan_content_field", FunctionDescriptor.of(JAVA_INT, JAVA_LONG, JAVA_LONG, ADDRESS));
         contentCopy = bind(symbols, "tapirscan_content_copy",

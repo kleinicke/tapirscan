@@ -2,7 +2,7 @@
 //! path). The reader does not read `DotCode`, so equality with Zint is the check.
 
 use tapirscan_write::{Error, Format, Options, StructuredAppend, SymbolKind, encode};
-use tapirscan_write_roundtrip::{DIGITS, Rng, temp_file};
+use tapirscan_write_roundtrip::{DIGITS, Rng, temp_file, zint_for, zint_path};
 
 const UPPER: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 const LOWER: &[u8] = b"abcdefghijklmnopqrstuvwxyz";
@@ -157,7 +157,7 @@ fn gs1_payload(rng: &mut Rng) -> Vec<u8> {
 fn zint(args: &[String], data: &[u8], gs1: bool) -> Option<Vec<Vec<bool>>> {
     let file = temp_file("dotcode");
     std::fs::write(&file, data).ok()?;
-    let mut cmd = std::process::Command::new("zint");
+    let mut cmd = std::process::Command::new(zint_path().expect("zint"));
     cmd.args(["-b", "DOTCODE", "--dump"]);
     if gs1 {
         cmd.args(["--gs1", "--gs1parens", "--gs1nocheck"]);
@@ -166,11 +166,18 @@ fn zint(args: &[String], data: &[u8], gs1: bool) -> Option<Vec<Vec<bool>>> {
     }
     let out = cmd.arg("-i").arg(&file).args(args).output();
     let _ = std::fs::remove_file(&file);
-    let out = out.expect("zint must be installed");
-    let text = String::from_utf8(out.stdout).ok()?;
-    if text.trim().is_empty() || text.starts_with("Error") {
+    let out = out.expect("zint runs");
+    if !out.status.success() {
+        let message = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            out.status.code().is_some() && message.contains("Error"),
+            "zint failed ({}): {message}",
+            out.status
+        );
         return None;
     }
+    let text = String::from_utf8(out.stdout).expect("zint dump");
+    assert!(!text.trim().is_empty(), "zint printed no symbol");
     let rows: Vec<Vec<bool>> = text
         .lines()
         .filter(|l| !l.starts_with("Warning"))
@@ -213,6 +220,9 @@ fn zint_args(o: &Options) -> Vec<String> {
 /// Encode with both and compare; returns whether a symbol was produced.
 fn compare(data: &[u8], o: &Options) -> bool {
     let ours = encode(Format::DotCode, data, o);
+    if zint_path().is_none() {
+        return ours.is_ok();
+    }
     let theirs = zint(&zint_args(o), data, o.gs1);
     match (ours, theirs) {
         (Ok(sym), Some(rows)) => {
@@ -239,6 +249,8 @@ fn compare(data: &[u8], o: &Options) -> bool {
 
 #[test]
 fn automatic_sizes_and_masks() {
+    // Without Zint, `compare` only encodes.
+    let _ = zint_for("automatic_sizes_and_masks (Zint comparison)");
     let mut rng = Rng::new(31);
     let mut done = 0;
     for i in 0..260 * scale() {
@@ -259,23 +271,23 @@ fn automatic_sizes_and_masks() {
 
 #[test]
 fn fixed_columns_and_masks() {
+    // Without Zint, `compare` only encodes.
+    let _ = zint_for("fixed_columns_and_masks (Zint comparison)");
     let mut rng = Rng::new(32);
     let mut done = 0;
     for i in 0..220 * scale() {
         let len = rng.range(1, 80);
         let data = payload(&mut rng, i, len);
-        let options = Options {
-            columns: if i % 3 == 0 {
-                None
-            } else {
-                Some(u8::try_from(rng.range(5, 60)).unwrap())
-            },
-            mask: if i % 4 == 0 {
-                None
-            } else {
-                Some(u8::try_from(i % 8).unwrap())
-            },
-            ..Options::default()
+        let mut options = Options::default();
+        options.columns = if i % 3 == 0 {
+            None
+        } else {
+            Some(u8::try_from(rng.range(5, 60)).unwrap())
+        };
+        options.mask = if i % 4 == 0 {
+            None
+        } else {
+            Some(u8::try_from(i % 8).unwrap())
         };
         if compare(&data, &options) {
             done += 1;
@@ -286,28 +298,24 @@ fn fixed_columns_and_masks() {
 
 #[test]
 fn every_mask_and_wide_columns() {
+    // Without Zint, `compare` only encodes.
+    let _ = zint_for("every_mask_and_wide_columns (Zint comparison)");
     let data = b"Tapirscan DotCode 0123456789 abc \xe9\xff";
     for mask in 0..8u8 {
-        let options = Options {
-            mask: Some(mask),
-            ..Options::default()
-        };
+        let mut options = Options::default();
+        options.mask = Some(mask);
         assert!(compare(data, &options));
     }
     for columns in [5u8, 6, 7, 8, 9, 10, 11, 12, 13, 31, 64, 120, 199, 200] {
-        let options = Options {
-            columns: Some(columns),
-            ..Options::default()
-        };
+        let mut options = Options::default();
+        options.columns = Some(columns);
         compare(data, &options);
         compare(b"1234567890", &options);
     }
     // Out-of-range options are rejected.
     for bad in [4u8, 201] {
-        let options = Options {
-            columns: Some(bad),
-            ..Options::default()
-        };
+        let mut options = Options::default();
+        options.columns = Some(bad);
         assert!(matches!(
             encode(Format::DotCode, b"x", &options),
             Err(Error::InvalidOption(_))
@@ -317,6 +325,8 @@ fn every_mask_and_wide_columns() {
 
 #[test]
 fn eci_reader_init_and_structured_append() {
+    // Without Zint, `compare` only encodes.
+    let _ = zint_for("eci_reader_init_and_structured_append (Zint comparison)");
     let mut rng = Rng::new(33);
     let mut done = 0;
     for i in 0..140 * scale() {
@@ -333,20 +343,12 @@ fn eci_reader_init_and_structured_append() {
             2 => {
                 let count = u8::try_from(rng.range(2, 35)).unwrap();
                 let index = u8::try_from(rng.range(1, usize::from(count))).unwrap();
-                options.structured_append = Some(StructuredAppend {
-                    index,
-                    count,
-                    id: 0,
-                });
+                options.structured_append = Some(StructuredAppend::new(index, count, 0));
             }
             _ => {
                 options.eci = Some(u32::try_from(rng.range(3, 900)).unwrap());
                 options.reader_init = rng.range(0, 1) == 0;
-                options.structured_append = Some(StructuredAppend {
-                    index: 2,
-                    count: 3,
-                    id: 0,
-                });
+                options.structured_append = Some(StructuredAppend::new(2, 3, 0));
             }
         }
         if i % 5 == 0 {
@@ -361,17 +363,17 @@ fn eci_reader_init_and_structured_append() {
 
 #[test]
 fn gs1_payloads() {
+    // Without Zint, `compare` only encodes.
+    let _ = zint_for("gs1_payloads (Zint comparison)");
     let mut rng = Rng::new(34);
     let mut done = 0;
     for i in 0..100 * scale() {
         let data = gs1_payload(&mut rng);
-        let options = Options {
-            gs1: true,
-            reader_init: i % 10 == 0,
-            columns: (i % 3 == 0).then(|| u8::try_from(rng.range(15, 40)).unwrap()),
-            mask: (i % 4 == 0).then(|| u8::try_from(i % 8).unwrap()),
-            ..Options::default()
-        };
+        let mut options = Options::default();
+        options.gs1 = true;
+        options.reader_init = i % 10 == 0;
+        options.columns = (i % 3 == 0).then(|| u8::try_from(rng.range(15, 40)).unwrap());
+        options.mask = (i % 4 == 0).then(|| u8::try_from(i % 8).unwrap());
         if compare(&data, &options) {
             done += 1;
         }
@@ -381,6 +383,8 @@ fn gs1_payloads() {
 
 #[test]
 fn long_payloads() {
+    // Without Zint, `compare` only encodes.
+    let _ = zint_for("long_payloads (Zint comparison)");
     let mut rng = Rng::new(35);
     for kind in 0..12 {
         let data = payload(&mut rng, kind, 400);
@@ -399,41 +403,35 @@ fn long_payloads() {
 #[test]
 fn rejects_bad_options() {
     let bad = [
-        Options {
-            mask: Some(8),
-            ..Options::default()
+        {
+            let mut o = Options::default();
+            o.mask = Some(8);
+            o
         },
-        Options {
-            structured_append: Some(StructuredAppend {
-                index: 1,
-                count: 1,
-                id: 0,
-            }),
-            ..Options::default()
+        {
+            let mut o = Options::default();
+            o.structured_append = Some(StructuredAppend::new(1, 1, 0));
+            o
         },
-        Options {
-            structured_append: Some(StructuredAppend {
-                index: 3,
-                count: 2,
-                id: 0,
-            }),
-            ..Options::default()
+        {
+            let mut o = Options::default();
+            o.structured_append = Some(StructuredAppend::new(3, 2, 0));
+            o
         },
-        Options {
-            structured_append: Some(StructuredAppend {
-                index: 1,
-                count: 2,
-                id: 7,
-            }),
-            ..Options::default()
+        {
+            let mut o = Options::default();
+            o.structured_append = Some(StructuredAppend::new(1, 2, 7));
+            o
         },
-        Options {
-            eci: Some(19),
-            ..Options::default()
+        {
+            let mut o = Options::default();
+            o.eci = Some(19);
+            o
         },
-        Options {
-            eci: Some(811_800),
-            ..Options::default()
+        {
+            let mut o = Options::default();
+            o.eci = Some(811_800);
+            o
         },
     ];
     for o in bad {

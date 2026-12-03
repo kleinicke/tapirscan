@@ -12,6 +12,7 @@ import java.util.Optional;
  * @param payloadBytes original decoded bytes where the reader reports them
  * @param codabarStartStop Codabar start and stop characters (A to D) in reading order,
  *     such as {@code "AB"}, which {@code text} omits; empty for other formats
+ * @param composite the parts of a GS1 Composite read; empty for other reads
  */
 public record Barcode(
         String text,
@@ -23,13 +24,23 @@ public record Barcode(
         Optional<Boolean> gs1,
         Optional<Boolean> readerInitialization,
         Optional<StructuredAppend> structuredAppend,
-        Optional<String> codabarStartStop) {
+        Optional<String> codabarStartStop,
+        Optional<Composite> composite) {
     public Barcode {
         polygon = List.copyOf(polygon);
         payloadBytes = payloadBytes.map(byte[]::clone);
     }
 
-    /** A barcode without Codabar start and stop characters. */
+    /** A barcode without composite parts. */
+    public Barcode(String text, Format format, List<Point> polygon, long support,
+            Optional<byte[]> payloadBytes, Optional<String> eanAddOn, Optional<Boolean> gs1,
+            Optional<Boolean> readerInitialization, Optional<StructuredAppend> structuredAppend,
+            Optional<String> codabarStartStop) {
+        this(text, format, polygon, support, payloadBytes, eanAddOn, gs1, readerInitialization,
+                structuredAppend, codabarStartStop, Optional.empty());
+    }
+
+    /** A barcode without Codabar start and stop characters or composite parts. */
     public Barcode(String text, Format format, List<Point> polygon, long support,
             Optional<byte[]> payloadBytes, Optional<String> eanAddOn, Optional<Boolean> gs1,
             Optional<Boolean> readerInitialization, Optional<StructuredAppend> structuredAppend) {
@@ -52,14 +63,15 @@ public record Barcode(
                 && eanAddOn.equals(b.eanAddOn) && gs1.equals(b.gs1)
                 && readerInitialization.equals(b.readerInitialization)
                 && structuredAppend.equals(b.structuredAppend)
-                && codabarStartStop.equals(b.codabarStartStop);
+                && codabarStartStop.equals(b.codabarStartStop)
+                && composite.equals(b.composite);
     }
 
     @Override
     public int hashCode() {
         return Objects.hash(text, format, polygon, support,
                 Arrays.hashCode(payloadBytes.orElse(null)), eanAddOn, gs1,
-                readerInitialization, structuredAppend, codabarStartStop);
+                readerInitialization, structuredAppend, codabarStartStop, composite);
     }
 
     /** Enclosing integer pixel bounds, from floor(minimum) to ceil(maximum). */

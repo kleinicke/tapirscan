@@ -12,17 +12,20 @@ public final class Tapirscan {
      * text as a GS1 element string. See docs/CONTENT.md.
      */
     public static Optional<Content> parseContent(String text, boolean gs1) {
-        return Content.parse(text, gs1);
+        return Content.parse(0, text, gs1);
     }
 
     /** Structured content of decoded text that is not a GS1 element string. */
     public static Optional<Content> parseContent(String text) {
-        return Content.parse(text, false);
+        return Content.parse(0, text, false);
     }
 
-    /** Structured content of a decoded barcode, using its text and GS1 flag. */
+    /**
+     * Structured content of a decoded barcode, using its format, text and GS1 flag. The
+     * format settles text that is ambiguous alone, such as an ITF-14 GTIN or a Leitcode.
+     */
     public static Optional<Content> parseContent(Barcode barcode) {
-        return Content.parse(barcode.text(), barcode.gs1().orElse(false));
+        return Content.parse(barcode.format().bit(), barcode.text(), barcode.gs1().orElse(false));
     }
 
     static Optional<Barcode> highestSupport(List<Barcode> barcodes) {

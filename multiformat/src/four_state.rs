@@ -6,7 +6,7 @@
 //! works on the connected components of a threshold image. It chains evenly
 //! spaced bar-like components into rows at any orientation, fits the tracker
 //! line through their centroids and classifies each bar by its extent on both
-//! sides. Format decoders (currently RM4SCC) interpret the bar states.
+//! sides. The postal format decoders interpret the bar states.
 use crate::numeric::{f64_f32, usize_f64};
 
 /// One bar's state: which sides of the tracker band it extends to.
@@ -56,6 +56,9 @@ pub struct Row {
     /// Ink or the image border lies where the next bar beyond an end would be:
     /// the row may be a part of a longer one.
     pub open: bool,
+    /// The bars have two heights aligned on one side (POSTNET, PLANET): tall
+    /// bars are [`Bar::Full`] and short ones extend to the aligned side only.
+    pub two_state: bool,
 }
 
 impl Row {
@@ -67,6 +70,7 @@ impl Row {
             bars: self.bars.iter().rev().map(|bar| bar.flipped()).collect(),
             polygon: [c, d, a, b],
             open: self.open,
+            two_state: self.two_state,
         }
     }
 }
@@ -135,11 +139,14 @@ impl Blob {
         let mean = f64::midpoint(xx, yy);
         let spread = ((xx - yy) / 2.).hypot(xy);
         let (major, minor) = (mean + spread, (mean - spread).max(1. / 12.));
-        let angle = 0.5 * (2. * xy).atan2(xx - yy);
         let (length, width) = ((12. * major).sqrt(), (12. * minor).sqrt());
         // Bars are solid rectangles: their area matches their moment extents.
         let fill = m.n / (length * width);
-        (0.6..=1.5).contains(&fill).then_some(Self {
+        if !(0.6..=1.5).contains(&fill) {
+            return None;
+        }
+        let angle = 0.5 * (2. * xy).atan2(xx - yy);
+        Some(Self {
             c: [mx + 0.5, my + 0.5],
             cov: [xx, yy, xy],
             axis: [angle.cos(), angle.sin()],
@@ -186,6 +193,26 @@ fn union(nodes: &mut [Node], own: u32, root: u32) {
     nodes[root as usize].parent = own;
 }
 
+/// The ids of ascending `old` and unordered `new` in ascending order, each
+/// once, into `out`. Cheaper than sorting both when `new` is the short part.
+fn merge_unique(old: &[u32], new: &mut [u32], out: &mut Vec<u32>) {
+    new.sort_unstable();
+    out.clear();
+    let (mut i, mut j) = (0, 0);
+    while i < old.len() || j < new.len() {
+        let id = if j == new.len() || (i < old.len() && old[i] <= new[j]) {
+            i += 1;
+            old[i - 1]
+        } else {
+            j += 1;
+            new[j - 1]
+        };
+        if out.last() != Some(&id) {
+            out.push(id);
+        }
+    }
+}
+
 /// Four-connected components of `bits`, streamed row by row so that memory
 /// follows the image width. Returns `true` when the blob cap stopped the pass.
 fn blobs(bits: &[bool], width: usize, height: usize, max_extent: usize) -> (Vec<Blob>, bool) {
@@ -196,6 +223,7 @@ fn blobs(bits: &[bool], width: usize, height: usize, max_extent: usize) -> (Vec<
     let mut current: Vec<(usize, usize, u32)> = Vec::new();
     let mut pending: Vec<u32> = Vec::new();
     let mut next_pending: Vec<u32> = Vec::new();
+    let mut ordered: Vec<u32> = Vec::new();
     let mut offsets: Vec<usize> = Vec::new();
     let emit = |node: &Node, out: &mut Vec<Blob>| {
         let [x0, y0, x1, y1] = node.bounds;
@@ -209,6 +237,8 @@ fn blobs(bits: &[bool], width: usize, height: usize, max_extent: usize) -> (Vec<
     };
     for y in 0..=height {
         current.clear();
+        // `pending` is ascending up to here; this row appends in any order.
+        let sorted = pending.len();
         if y < height {
             let row = &bits[y * width..(y + 1) * width];
             crate::transition_offsets_into(row, &mut offsets);
@@ -264,9 +294,9 @@ fn blobs(bits: &[bool], width: usize, height: usize, max_extent: usize) -> (Vec<
             nodes[run.2 as usize].row = y;
         }
         next_pending.clear();
-        pending.sort_unstable();
-        pending.dedup();
-        for &id in &pending {
+        let (old, new) = pending.split_at_mut(sorted);
+        merge_unique(old, new, &mut ordered);
+        for &id in &ordered {
             let node = &nodes[id as usize];
             if node.parent != id {
                 free.push(id);
@@ -326,14 +356,15 @@ impl Grid {
             items,
         }
     }
-    fn near(&self, p: [f64; 2], radius: f64, mut visit: impl FnMut(usize)) {
-        let range = |v: f64, n: usize| {
-            let lo = crate::numeric::f64_usize(((v - radius) / self.cell).max(0.));
-            let hi = crate::numeric::f64_usize(((v + radius) / self.cell).max(0.)).min(n - 1);
+    /// Visit the blobs of the cells that the box from `low` to `high` touches.
+    fn within(&self, low: [f64; 2], high: [f64; 2], mut visit: impl FnMut(usize)) {
+        let range = |k: usize, n: usize| {
+            let lo = crate::numeric::f64_usize((low[k] / self.cell).max(0.));
+            let hi = crate::numeric::f64_usize((high[k] / self.cell).max(0.)).min(n - 1);
             lo..=hi
         };
-        for y in range(p[1], self.rows) {
-            for x in range(p[0], self.columns) {
+        for y in range(1, self.rows) {
+            for x in range(0, self.columns) {
                 let cell = y * self.columns + x;
                 for &i in &self.items[self.starts[cell]..self.starts[cell + 1]] {
                     visit(i);
@@ -353,8 +384,8 @@ const fn up_of(u: [f64; 2]) -> [f64; 2] {
 }
 
 fn median(values: &mut [f64]) -> f64 {
-    values.sort_unstable_by(f64::total_cmp);
-    values[values.len() / 2]
+    let middle = values.len() / 2;
+    *values.select_nth_unstable_by(middle, f64::total_cmp).1
 }
 
 /// Principal direction of the member centroids, oriented like `previous`.
@@ -423,26 +454,61 @@ fn chain(blobs: &[Blob], grid: &Grid, seed: usize) -> (Vec<usize>, [f64; 2]) {
         let d = up_of(u);
         let current = &blobs[ends[direction]];
         let (lo, hi) = pitch.map_or((1.2 * width, 6. * width), |p| (0.6 * p, 1.45 * p));
-        let mut best: Option<(f64, usize)> = None;
-        grid.near(current.c, hi + width, |i| {
-            let q = &blobs[i];
-            let du = sign * dot([q.c[0] - current.c[0], q.c[1] - current.c[1]], u);
-            if du < lo || du > hi || best.is_some_and(|(b, _)| b <= du) {
-                return;
+        let next = |low: [f64; 2], high: [f64; 2], wide: bool| {
+            let mut best: Option<(f64, usize)> = None;
+            grid.within(low, high, |i| {
+                let q = &blobs[i];
+                let offset = [q.c[0] - current.c[0], q.c[1] - current.c[1]];
+                let du = sign * dot(offset, u);
+                if du < lo || du > hi || best.is_some_and(|(b, _)| b <= du) {
+                    return;
+                }
+                // Two bars that share the tracker have their centres apart by
+                // less than three quarters of the longer one.
+                if wide && dot(offset, d).abs() > 0.75 * current.length.max(q.length) {
+                    return;
+                }
+                if q.width > 2.2 * width || q.width < 0.45 * width {
+                    return;
+                }
+                // An elongated part must run along the bars.
+                if q.length > 2. * q.width && dot(q.axis, d).abs() < 0.9 {
+                    return;
+                }
+                if shared(current, q, d)
+                    >= tracker.map_or(0.4 * width, |t| (0.6 * t).max(0.4 * width))
+                {
+                    best = Some((du, i));
+                }
+            });
+            best
+        };
+        // The next centre lies ahead by the pitch. With an ascender beside a
+        // descender it is also apart along the bars by up to the length of one
+        // of them, which the second search covers where the first finds none
+        // and the row has enough bars to give its direction.
+        let near = hi + width;
+        let found = next(
+            [current.c[0] - near, current.c[1] - near],
+            [current.c[0] + near, current.c[1] + near],
+            false,
+        )
+        .or_else(|| {
+            if members.len() < WIDE_SEARCH_BARS {
+                return None;
             }
-            if q.width > 2.2 * width || q.width < 0.45 * width {
-                return;
+            let reach = current.length.min(6. * width).max(near);
+            let (mut low, mut high) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+            for (ahead, aside) in [(lo, -reach), (lo, reach), (hi, -reach), (hi, reach)] {
+                for k in 0..2 {
+                    let at = current.c[k] + sign * ahead * u[k] + aside * d[k];
+                    low[k] = low[k].min(at);
+                    high[k] = high[k].max(at);
+                }
             }
-            // An elongated part must run along the bars.
-            if q.length > 2. * q.width && dot(q.axis, d).abs() < 0.9 {
-                return;
-            }
-            if shared(current, q, d) >= tracker.map_or(0.4 * width, |t| (0.6 * t).max(0.4 * width))
-            {
-                best = Some((du, i));
-            }
+            next(low, high, true)
         });
-        if let Some((du, i)) = best {
+        if let Some((du, i)) = found {
             members.push(i);
             ends[direction] = i;
             gaps.push(du);
@@ -461,6 +527,9 @@ fn chain(blobs: &[Blob], grid: &Grid, seed: usize) -> (Vec<usize>, [f64; 2]) {
     members.sort_by(|&a, &b| dot(blobs[a].c, u).total_cmp(&dot(blobs[b].c, u)));
     (members, u)
 }
+
+/// Bars a row needs before the next one is also sought further along the bars.
+const WIDE_SEARCH_BARS: usize = 4;
 
 /// Longest row accepted; RM4SCC symbols in practice have under 100 bars.
 const MAX_ROW_BARS: usize = 256;
@@ -486,14 +555,38 @@ fn split(values: &[f64], pitch: f64) -> Option<f64> {
 /// ascender-only as descender-only bars, so a line through all centroids
 /// estimates it; one through the tracker and full bars, which lie on the
 /// centre line, refines it.
-fn classify(blobs: &[Blob], members: &[usize], u: [f64; 2], ink: &Ink<'_>) -> Option<Row> {
+///
+/// With `two_state`, a row that is no four-state row may still be a two-state
+/// one; four-state rows come out exactly as without it.
+fn classify(
+    blobs: &[Blob],
+    members: &[usize],
+    u: [f64; 2],
+    ink: &Ink<'_>,
+    two_state: bool,
+) -> Option<Row> {
     if members.len() < MIN_BARS || members.len() > MAX_ROW_BARS {
         return None;
     }
     let u = axis_direction(blobs, members, u);
+    let row = classify_as(blobs, members, u, ink, false);
+    if row.is_some() || !two_state {
+        return row;
+    }
+    classify_as(blobs, members, u, ink, true)
+}
+
+/// [`classify`] as a four-state or a two-state row.
+fn classify_as(
+    blobs: &[Blob],
+    members: &[usize],
+    u: [f64; 2],
+    ink: &Ink<'_>,
+    two_state: bool,
+) -> Option<Row> {
     let up = up_of(u);
-    let first = classify_along(blobs, members, fit_direction(blobs, members, u), up, ink)
-        .or_else(|| classify_along(blobs, members, u, up, ink))?;
+    let along = |row| classify_along(blobs, members, row, up, ink, two_state);
+    let first = along(fit_direction(blobs, members, u)).or_else(|| along(u))?;
     let centred: Vec<usize> = members
         .iter()
         .zip(&first.bars)
@@ -503,7 +596,23 @@ fn classify(blobs: &[Blob], members: &[usize], u: [f64; 2], ink: &Ink<'_>) -> Op
     if centred.len() < 4 {
         return Some(first);
     }
-    classify_along(blobs, members, fit_direction(blobs, &centred, u), up, ink).or(Some(first))
+    along(fit_direction(blobs, &centred, u)).or(Some(first))
+}
+
+/// Cuts between short and tall bar ends for a two-state row: one side splits
+/// in two heights and the other is level, so every bar reaches it.
+fn two_state_cuts(tops: &[f64], bottoms: &[f64], pitch: f64) -> Option<(f64, f64)> {
+    let level = |values: &[f64]| {
+        let (low, high) = values
+            .iter()
+            .fold((f64::MAX, f64::MIN), |(l, h), &v| (l.min(v), h.max(v)));
+        high - low < 0.35 * pitch
+    };
+    match (split(tops, pitch), split(bottoms, pitch)) {
+        (Some(top), None) if level(bottoms) => Some((top, f64::NEG_INFINITY)),
+        (None, Some(bottom)) if level(tops) => Some((f64::NEG_INFINITY, bottom)),
+        _ => None,
+    }
 }
 
 fn cross(a: [f64; 2], b: [f64; 2]) -> f64 {
@@ -539,6 +648,7 @@ fn classify_along(
     row: [f64; 2],
     up: [f64; 2],
     ink: &Ink<'_>,
+    two_state: bool,
 ) -> Option<Row> {
     // Bars far from upright to the row are not a four-state row.
     let det = cross(row, up);
@@ -557,8 +667,10 @@ fn classify_along(
     let positions: Vec<f64> = members.iter().map(|&i| coordinates(i).0).collect();
     let mut gaps: Vec<f64> = positions.windows(2).map(|w| w[1] - w[0]).collect();
     let pitch = median(&mut gaps);
-    // `median` sorted the gaps: the first and last are the extremes.
-    if gaps[0] < 0.7 * pitch || gaps[gaps.len() - 1] > 1.3 * pitch {
+    if gaps
+        .iter()
+        .any(|&gap| gap < 0.7 * pitch || gap > 1.3 * pitch)
+    {
         return None;
     }
     let (tops, bottoms): (Vec<f64>, Vec<f64>) = members
@@ -568,7 +680,11 @@ fn classify_along(
             (offset + half, half - offset)
         })
         .unzip();
-    let (top_cut, bottom_cut) = (split(&tops, pitch)?, split(&bottoms, pitch)?);
+    let (top_cut, bottom_cut) = if two_state {
+        two_state_cuts(&tops, &bottoms, pitch)?
+    } else {
+        (split(&tops, pitch)?, split(&bottoms, pitch)?)
+    };
     let top = tops.iter().copied().fold(0., f64::max);
     let bottom = bottoms.iter().copied().fold(0., f64::max);
     // Full bars are a few pitches tall.
@@ -609,6 +725,7 @@ fn classify_along(
     Some(Row {
         bars,
         open,
+        two_state,
         polygon: [
             point(first, top),
             point(last, top),
@@ -694,10 +811,11 @@ pub fn fine_threshold(
     out
 }
 
-/// Rows of evenly spaced bars in a threshold image (`true` is ink). Returns the
-/// rows and whether a work cap stopped the search early.
+/// Rows of evenly spaced bars in a threshold image (`true` is ink), with
+/// two-state rows when `two_state` is set. Returns the rows and whether a work
+/// cap stopped the search early.
 #[must_use]
-pub fn rows(bits: &[bool], width: usize, height: usize) -> (Vec<Row>, bool) {
+pub fn rows(bits: &[bool], width: usize, height: usize, two_state: bool) -> (Vec<Row>, bool) {
     let max_extent = width.max(height) / 4 + 8;
     let (blobs, mut limited) = blobs(bits, width, height, max_extent);
     if blobs.len() < MIN_BARS {
@@ -722,7 +840,7 @@ pub fn rows(bits: &[bool], width: usize, height: usize) -> (Vec<Row>, bool) {
         for &i in &members {
             visited[i] = true;
         }
-        if let Some(row) = classify(&blobs, &members, u, &ink) {
+        if let Some(row) = classify(&blobs, &members, u, &ink, two_state) {
             rows.push(row);
             if rows.len() >= MAX_ROWS {
                 limited = true;
@@ -840,7 +958,7 @@ mod tests {
         use Bar::{Ascender as A, Descender as D, Full as F, Tracker as T};
         let bars = [A, T, F, D, A, F, T, D, A, T, D, F, F];
         let (bits, width, height) = draw(&bars[..]);
-        let (rows, limited) = rows(&bits, width, height);
+        let (rows, limited) = rows(&bits, width, height, false);
         assert!(!limited);
         assert_eq!(rows.len(), 1);
         let row = &rows[0];
@@ -854,22 +972,25 @@ mod tests {
     #[test]
     fn equal_bars_have_no_states() {
         let (bits, width, height) = draw(&[Bar::Full; 20]);
-        assert!(rows(&bits, width, height).0.is_empty());
+        assert!(rows(&bits, width, height, false).0.is_empty());
     }
 
     #[test]
     fn components_stream_by_row() {
         // A U shape joins two columns only at its bottom row.
-        let (width, height) = (5, 6);
+        let (width, height) = (7, 8);
         let mut bits = vec![false; width * height];
         for y in 0..height {
-            bits[y * width + 1] = true;
-            bits[y * width + 3] = true;
+            for x in [1, 2, 4, 5] {
+                bits[y * width + x] = true;
+            }
         }
-        bits[(height - 1) * width + 2] = true;
-        let (found, _) = blobs(&bits, width, height, 100);
-        assert!(found.len() <= 1);
-        let (_, limited) = blobs(&bits, width, height, 100);
-        assert!(!limited);
+        let (apart, limited) = blobs(&bits, width, height, 100);
+        assert_eq!((apart.len(), limited), (2, false));
+        bits[(height - 1) * width + 3] = true;
+        let (joined, limited) = blobs(&bits, width, height, 100);
+        assert_eq!((joined.len(), limited), (1, false));
+        // One component of both columns, centred between them.
+        assert!((joined[0].c[0] - apart[0].c[0].midpoint(apart[1].c[0])).abs() < 1e-9);
     }
 }

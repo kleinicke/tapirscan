@@ -127,8 +127,8 @@ fn random_bars(width: usize, height: usize) -> Vec<u8> {
     data
 }
 
-/// Random bar patterns kept 26 Medium proposals with 1,900 decoding paths at 960x960
-/// (about 300 ms) and gave Medium and High a false EAN-8 read.
+/// Random bar patterns must keep no retail proposals: decoding them is expensive
+/// and risks a false EAN-8 read.
 #[test]
 fn random_bar_frames_keep_no_retail_proposals() {
     let (width, height) = (960, 960);

@@ -136,7 +136,9 @@ serialization only, never while scanning.
 ## Structured content
 
 `barcode.content()` returns the named fields of GS1, Wi-Fi, contact, payment
-and similar payloads; `parse_content(text, gs1)` parses any text.
+and similar payloads, using the barcode's format where it matters (ITF-14
+versus Leitcode); `parse_content(text, gs1)` parses any text and
+`parse_barcode_content(format, text, gs1)` parses text as read from a format.
 
 ```rust
 fn print_content(barcode: &tapirscan::Barcode) {
@@ -182,6 +184,24 @@ Scanning with a mode that is not compiled in returns `Error::InvalidOptions`.
 
 On `wasm32-unknown-unknown`, `elapsed` is zero because no platform clock is
 available.
+
+## Scan sessions (preview)
+
+[Scan sessions](https://github.com/kleinicke/tapirscan/blob/main/docs/SCAN_SESSIONS.md) turn decoded results into a single scan
+or a counted list; the shared page describes their behavior.
+
+```rust,ignore
+use tapirscan::{Format, ScanSession, ScanSessionMode};
+
+let mut session = ScanSession::new(ScanSessionMode::List);
+for barcode in &result.barcodes {
+    session.accept(barcode, false);
+}
+// On an explicit "one more" action:
+session.accept_text(Format::Ean13, "4006381333931", true);
+session.undo();
+let entries = session.finish();
+```
 
 ## License
 

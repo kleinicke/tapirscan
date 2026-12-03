@@ -184,20 +184,14 @@ fn nearby_confirmation_counts_distinct_rows_and_preserves_extent() {
         channels: 1,
         stride: 100,
     };
-    let mut candidate = Candidate {
+    let mut candidate = Candidate::new(
         image,
-        im: ImageView::new(&pixels, 100, 60, 1, 100).unwrap(),
-        quad: [[10., 10.], [90., 10.], [90., 50.], [10., 50.]],
-        mask: linear::CODE128,
-        localized: true,
-        dense: false,
-        restored: false,
-        profile: SourceProfile::Gray(0.),
-        remaining: 100_000,
-        observations: Vec::new(),
-        row_positions: Vec::new(),
-        speck_misses: 0,
-    };
+        ImageView::new(&pixels, 100, 60, 1, 100).unwrap(),
+        [[10., 10.], [90., 10.], [90., 50.], [10., 50.]],
+        SourceProfile::Gray(0.),
+        linear::CODE128,
+        100_000,
+    );
     let read = || linear::Read {
         decoded: true,
         addon: None,
@@ -209,6 +203,7 @@ fn nearby_confirmation_counts_distinct_rows_and_preserves_extent() {
         error: 0.,
         gs1: false,
         reader_initialization: false,
+        linked: false,
     };
     let mut sampler = barcode_research_core::fast_profile::Sampler::default();
     let (mut budget, mut used, mut dense_budget, mut dense_used) = (100_000, 0, 100_000, 0);
@@ -252,6 +247,7 @@ fn truncated_proposal_is_not_a_cropped_image() {
         error: 0.,
         gs1: false,
         reader_initialization: false,
+        linked: false,
     };
     let mut runs = vec![0.5, 1., 1., 1., 1., 3., 1., 1., 0.5];
     assert!(!source_quiet(&runs, &read, image, [[20., 30.], [80., 30.]]));
@@ -407,20 +403,14 @@ fn speck_retries_stay_bounded_in_boxes_without_reads() {
         channels: 1,
         stride: 10,
     };
-    let mut candidate = Candidate {
+    let mut candidate = Candidate::new(
         image,
-        im: ImageView::new(&pixels, 10, 10, 1, 10).unwrap(),
-        quad: [[0., 0.], [9., 0.], [9., 9.], [0., 9.]],
-        mask: linear::EAN8,
-        localized: true,
-        dense: false,
-        restored: false,
-        profile: SourceProfile::Gray(0.),
-        remaining: 0,
-        observations: Vec::new(),
-        row_positions: Vec::new(),
-        speck_misses: 0,
-    };
+        ImageView::new(&pixels, 10, 10, 1, 10).unwrap(),
+        [[0., 0.], [9., 0.], [9., 9.], [0., 9.]],
+        SourceProfile::Gray(0.),
+        linear::EAN8,
+        0,
+    );
     let mut sampler = barcode_research_core::fast_profile::Sampler::default();
     set_runs(&mut sampler, true);
     assert!(despeckle(&mut candidate, &mut sampler));
@@ -451,6 +441,7 @@ fn speck_retries_stay_bounded_in_boxes_without_reads() {
         error: 0.,
         gs1: false,
         reader_initialization: false,
+        linked: false,
     };
     candidate.admit(read, 0., 1., 0, 0.5);
     assert!(despeckle(&mut candidate, &mut sampler));

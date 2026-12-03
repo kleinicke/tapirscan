@@ -20,12 +20,12 @@ pub fn png(image: &Image) -> Vec<u8> {
     let (w, h, c) = (image.width, image.height, image.channels);
     assert!(c == 1 || c == 4, "PNG needs 1 or 4 channels");
     assert!(image.data.len() >= w * h * c, "image data too short");
-    let colour_type = if c == 1 { 0 } else { 6 };
+    let color_type = if c == 1 { 0 } else { 6 };
     let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
     let mut ihdr = Vec::with_capacity(13);
     ihdr.extend_from_slice(&dim(w).to_be_bytes());
     ihdr.extend_from_slice(&dim(h).to_be_bytes());
-    ihdr.extend_from_slice(&[8, colour_type, 0, 0, 0]);
+    ihdr.extend_from_slice(&[8, color_type, 0, 0, 0]);
     chunk(&mut out, *b"IHDR", &ihdr);
     chunk(&mut out, *b"IDAT", &zlib(&filter(&image.data, w, h, c)));
     chunk(&mut out, *b"IEND", &[]);

@@ -9,7 +9,15 @@ fn format_position(bit: usize, width: usize, height: usize, right: bool) -> (usi
         } else {
             (width - 5 + bit - 15, height - 6)
         }
-    } else if bit < 15 {
+    } else {
+        left_format_position(bit)
+    }
+}
+
+/// Module of format bit `bit` in the copy beside the finder, which is in the
+/// same place at every size.
+pub(crate) fn left_format_position(bit: usize) -> (usize, usize) {
+    if bit < 15 {
         (8 + bit / 5, 1 + bit % 5)
     } else {
         (11, 1 + bit - 15)

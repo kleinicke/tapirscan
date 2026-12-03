@@ -14,7 +14,9 @@
 //! use tapirscan_write::{encode, render, Format, Options, RenderOptions};
 //!
 //! let symbol = encode(Format::QrCode, b"https://example.com", &Options::default()).unwrap();
-//! let image = render::gray(&symbol, &RenderOptions { module_size: 4.0, ..RenderOptions::default() });
+//! let mut drawing = RenderOptions::default();
+//! drawing.module_size = 4.0;
+//! let image = render::gray(&symbol, &drawing);
 //! assert_eq!(image.width, (symbol.width() as usize + 8) * 4);
 //! ```
 
@@ -23,10 +25,27 @@
 
 mod bits;
 mod format;
+mod format_registry;
 mod gf;
 mod gs1;
 mod options;
 mod symbol;
+
+// Tables the writer shares with the reader.
+#[path = "../../multiformat/src/databar_tables.rs"]
+mod databar_tables;
+#[path = "../../multiformat/src/han_xin_tables.rs"]
+mod han_xin_tables;
+#[path = "../../multiformat/src/linear_tables.rs"]
+mod linear_tables;
+#[path = "../../multiformat/src/maxicode_tables.rs"]
+mod maxicode_tables;
+#[path = "../../multiformat/src/postal_tables.rs"]
+mod postal_tables;
+#[path = "../../multiformat/src/qr_tables.rs"]
+mod qr_tables;
+#[path = "../../multiformat/src/rmqr_tables.rs"]
+mod rmqr_tables;
 
 pub mod png;
 pub mod render;
@@ -60,7 +79,7 @@ mod variant;
 #[cfg(feature = "augment")]
 pub mod augment;
 
-pub use format::Format;
+pub use format_registry::Format;
 pub use options::{Options, Shape, StructuredAppend};
 pub use render::{Image, RenderOptions};
 pub use symbol::{
@@ -70,6 +89,7 @@ pub use variant::Variant;
 
 /// Encoding failure.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Error {
     /// The payload contains characters or a length the format cannot encode.
     InvalidData(String),
@@ -77,6 +97,19 @@ pub enum Error {
     DataTooLong,
     /// An option is out of range or does not apply to the format.
     InvalidOption(String),
+}
+
+impl Error {
+    /// Stable machine-readable code, the same one the JavaScript and Python
+    /// bindings report: `invalid_data`, `data_too_long` or `invalid_option`.
+    #[must_use]
+    pub const fn code(&self) -> &'static str {
+        match self {
+            Self::InvalidData(_) => "invalid_data",
+            Self::DataTooLong => "data_too_long",
+            Self::InvalidOption(_) => "invalid_option",
+        }
+    }
 }
 
 impl std::fmt::Display for Error {

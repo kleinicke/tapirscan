@@ -21,7 +21,7 @@ shared library contains all four effort modes.
 /* Scan one RGBA frame with a scanner the caller created once and reuses. */
 int32_t scan_rgba(tapirscan_scanner scanner, const uint8_t *pixels, uint64_t width,
                   uint64_t height) {
-    tapirscan_image image = {pixels, width * height * 4, width, height, 4, 0};
+    tapirscan_image image = {sizeof image, 4, width * height * 4, width, height, 0, pixels};
     tapirscan_result result;
     int32_t status = tapirscan_scan(scanner, &image, NULL, &result, NULL);
     if (status != TAPIRSCAN_OK) {
@@ -31,7 +31,7 @@ int32_t scan_rgba(tapirscan_scanner scanner, const uint8_t *pixels, uint64_t wid
     uint64_t count = 0;
     tapirscan_result_count(result, &count);
     for (uint64_t i = 0; i < count; i++) {
-        tapirscan_barcode barcode;
+        tapirscan_barcode barcode = {.struct_size = sizeof barcode};
         if (tapirscan_result_barcode(result, i, &barcode) != TAPIRSCAN_OK) continue;
         char *text = malloc(barcode.text_length + 1); /* the copy adds a NUL */
         if (text && tapirscan_result_copy(result, i, TAPIRSCAN_FIELD_TEXT, (uint8_t *)text,
@@ -47,7 +47,7 @@ int32_t scan_rgba(tapirscan_scanner scanner, const uint8_t *pixels, uint64_t wid
 
 int scan_frames(const uint8_t *const *frames, size_t count, uint64_t width, uint64_t height) {
     tapirscan_scanner scanner;
-    int32_t status = tapirscan_scanner_create(NULL, &scanner, NULL); /* Medium, retail */
+    int32_t status = tapirscan_scanner_create(NULL, &scanner, NULL); /* Medium, common */
     if (status != TAPIRSCAN_OK) return status;
     for (size_t i = 0; i < count && status == TAPIRSCAN_OK; i++) {
         status = scan_rgba(scanner, frames[i], width, height);
@@ -67,7 +67,7 @@ duplicate payloads are described in [API design](https://github.com/kleinicke/ta
 
 Initialize scanner configuration with `TAPIRSCAN_SCANNER_OPTIONS_INIT` and set
 only the fields you change; a zero-initialized `tapirscan_scanner_options` is
-rejected because `formats` 0 is invalid. Pass a caller-owned `tapirscan_error`
+rejected. Pass a caller-owned `tapirscan_error`
 as the final create/scan argument for detailed errors. Its message is cleared on
 success and contains up to 511 UTF-8 bytes on failure; status codes remain
 authoritative. Use a separate error output per call.
@@ -83,7 +83,8 @@ tapirscan_scanner scanner;
 tapirscan_scanner_create(&options, &scanner, NULL);
 
 /* `image` is a tapirscan_image as in the example above. */
-tapirscan_scan_options scan = {TAPIRSCAN_FORMAT_QR_CODE}; /* this call only */
+tapirscan_scan_options scan = TAPIRSCAN_SCAN_OPTIONS_INIT;
+scan.formats = TAPIRSCAN_FORMAT_QR_CODE; /* this call only */
 tapirscan_result result;
 tapirscan_inspect(scanner, &image, &scan, &result, NULL);
 ```
@@ -99,7 +100,7 @@ tapirscan_inspect(scanner, &image, &scan, &result, NULL);
 results are identical either way. Use `TAPIRSCAN_PARALLEL_OFF` when you already
 run one scanner per core. `_DEFAULT` (also selected by `NULL` options) is on
 unless the process environment sets `TAPIRSCAN_THREADS` to `0` or `1`. It is
-zero, so an initializer that leaves `parallel` out keeps the default.
+zero, so a designated initializer that leaves `parallel` out keeps the default.
 
 Presets: `TAPIRSCAN_FORMATS_RETAIL`, `_COMMON_1D`, `_COMMON`, `_LINEAR`,
 `_MATRIX` and `_ALL`, from the generated `tapirscan_formats.h`. See
@@ -109,7 +110,17 @@ Presets: `TAPIRSCAN_FORMATS_RETAIL`, `_COMMON_1D`, `_COMMON`, `_LINEAR`,
 | --------------- | ------- | ------------------------------------------------------------ |
 | `formats`       | `0`     | Readers for this call, replacing the scanner's; 0 keeps them |
 
-`NULL` scan options equal a zero-initialized struct.
+`NULL` scan options equal `TAPIRSCAN_SCAN_OPTIONS_INIT`.
+
+## Structure sizes
+
+Every structure except `tapirscan_point` and `tapirscan_error` starts with
+`uint32_t struct_size`. Set it to `sizeof` the structure before passing it,
+whether the library reads it (options, image) or fills it (barcode, summary,
+region, content summary and lengths); a size of 0 is rejected with
+`TAPIRSCAN_INVALID_ARGUMENT`. The library writes the size it filled back into
+result structures. This lets a later library version append fields without a
+new ABI version; the header's "Extending the ABI" comment gives the rules.
 
 ## Results
 
@@ -122,7 +133,10 @@ field with `tapirscan_result_copy` into a buffer larger than its length; the cop
 is NUL-terminated and preserves embedded NUL bytes. Optional fields
 (`TAPIRSCAN_FIELD_PAYLOAD_BYTES`, `_EAN_ADD_ON`, `_STRUCTURED_APPEND_ID`) report
 `TAPIRSCAN_ABSENT` as their length when unavailable. `gs1` and
-`reader_initialization` are -1 when the reader does not report them.
+`reader_initialization` are -1 when the reader does not report them. A
+`GS1Composite` read sets `composite_linear_format` to the format bit of its
+linear symbol and `composite_linear_length` to the length of the linear element
+string at the start of the text; other reads have 0 and `TAPIRSCAN_ABSENT`.
 `TAPIRSCAN_FIELD_CODABAR_START_STOP`, the Codabar start and stop characters
 such as `AB`, has no length field: Codabar barcodes have two, other formats none.
 
@@ -149,7 +163,7 @@ contact, payment and similar payloads, or 0 for plain text. Pass the barcode's
 tapirscan_content content = 0;
 tapirscan_parse_content((const uint8_t *)text, barcode.text_length, barcode.gs1, &content, NULL);
 if (content) {
-    tapirscan_content_summary summary;
+    tapirscan_content_summary summary = {.struct_size = sizeof summary};
     tapirscan_content_info(content, &summary); /* kind, field_count */
     /* read fields with tapirscan_content_field and tapirscan_content_copy */
     tapirscan_content_destroy(content);
@@ -173,7 +187,8 @@ concurrently, and each scan uses extra threads unless `parallel` is off. Destroy
 and invalid raw memory are outside that guarantee, and valid pointers remain the
 caller's responsibility. Sizes and indices are `uint64_t` on every platform; on
 32-bit platforms values beyond the address space fail with
-`TAPIRSCAN_ERROR_ARGUMENT`.
+`TAPIRSCAN_ERROR_ARGUMENT`. Struct layouts follow the platform's C rules: 32-bit
+x86 aligns 64-bit members to four bytes, so some structs are smaller there.
 
 ## Prebuilt libraries
 

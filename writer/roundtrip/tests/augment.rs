@@ -2,6 +2,9 @@
 //! different formats on one canvas, single effects at moderate strength, and
 //! ground-truth polygons against the reader's.
 
+// Test geometry converts between pixel indices and `f32` on images a few thousand pixels wide.
+#![allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+
 use tapirscan_write::augment::{Background, Code, Effects, Sample, Scene};
 use tapirscan_write::{Format, Options, Symbol, encode};
 use tapirscan_write_roundtrip::{read_formats, reader_format};
@@ -29,7 +32,6 @@ fn check(sample: &Sample) -> (usize, f32) {
         });
         if let Some(b) = hit {
             ok += 1;
-            #[allow(clippy::cast_possible_truncation)]
             let pts: Vec<(f32, f32)> = b
                 .polygon
                 .iter()
@@ -43,7 +45,6 @@ fn check(sample: &Sample) -> (usize, f32) {
 }
 
 fn centre(p: &[(f32, f32)]) -> (f32, f32) {
-    #[allow(clippy::cast_precision_loss)]
     let n = p.len() as f32;
     (
         p.iter().map(|c| c.0).sum::<f32>() / n,
@@ -59,7 +60,7 @@ fn mixed_formats_on_one_canvas() {
         let sample = Scene::new(1600, 1200)
             .seed(seed)
             .background(Background::Texture {
-                colour: [225, 215, 195],
+                color: [225, 215, 195],
                 amount: 0.4,
             })
             .add(
@@ -77,12 +78,13 @@ fn mixed_formats_on_one_canvas() {
                     .module_px(3.0)
                     .random(0.2),
             )
-            .effects(Effects {
-                blur: 0.6,
-                noise: 3.0,
-                gradient: 0.3,
-                jpeg_quality: 85,
-                ..Effects::default()
+            .effects({
+                let mut o = Effects::default();
+                o.blur = 0.6;
+                o.noise = 3.0;
+                o.gradient = 0.3;
+                o.jpeg_quality = 85;
+                o
             })
             .render()
             .expect("render");
@@ -98,86 +100,64 @@ fn mixed_formats_on_one_canvas() {
 #[test]
 fn each_effect_alone_stays_readable() {
     let effects = [
-        (
-            "blur",
-            Effects {
-                blur: 1.0,
-                ..Effects::default()
-            },
-        ),
-        (
-            "defocus",
-            Effects {
-                defocus: 1.5,
-                ..Effects::default()
-            },
-        ),
-        (
-            "motion",
-            Effects {
-                motion_blur: 3.0,
-                motion_angle: 30.0,
-                ..Effects::default()
-            },
-        ),
-        (
-            "noise",
-            Effects {
-                noise: 12.0,
-                ..Effects::default()
-            },
-        ),
-        (
-            "shot",
-            Effects {
-                shot_noise: 1.0,
-                ..Effects::default()
-            },
-        ),
-        (
-            "salt",
-            Effects {
-                salt_pepper: 0.01,
-                ..Effects::default()
-            },
-        ),
-        (
-            "light",
-            Effects {
-                gradient: 0.6,
-                vignette: 0.5,
-                shadow: 0.5,
-                ..Effects::default()
-            },
-        ),
-        (
-            "glare",
-            Effects {
-                glare: 0.5,
-                ..Effects::default()
-            },
-        ),
-        (
-            "gamma",
-            Effects {
-                gamma: 1.8,
-                ..Effects::default()
-            },
-        ),
-        (
-            "down",
-            Effects {
-                downsample: 1.6,
-                ..Effects::default()
-            },
-        ),
-        (
-            "jpeg",
-            Effects {
-                jpeg_quality: 40,
-                ..Effects::default()
-            },
-        ),
+        ("blur", {
+            let mut o = Effects::default();
+            o.blur = 1.0;
+            o
+        }),
+        ("defocus", {
+            let mut o = Effects::default();
+            o.defocus = 1.5;
+            o
+        }),
+        ("motion", {
+            let mut o = Effects::default();
+            o.motion_blur = 3.0;
+            o.motion_angle = 30.0;
+            o
+        }),
+        ("noise", {
+            let mut o = Effects::default();
+            o.noise = 12.0;
+            o
+        }),
+        ("shot", {
+            let mut o = Effects::default();
+            o.shot_noise = 1.0;
+            o
+        }),
+        ("salt", {
+            let mut o = Effects::default();
+            o.salt_pepper = 0.01;
+            o
+        }),
+        ("light", {
+            let mut o = Effects::default();
+            o.gradient = 0.6;
+            o.vignette = 0.5;
+            o.shadow = 0.5;
+            o
+        }),
+        ("glare", {
+            let mut o = Effects::default();
+            o.glare = 0.5;
+            o
+        }),
+        ("gamma", {
+            let mut o = Effects::default();
+            o.gamma = 1.8;
+            o
+        }),
+        ("down", {
+            let mut o = Effects::default();
+            o.downsample = 1.6;
+            o
+        }),
+        ("jpeg", {
+            let mut o = Effects::default();
+            o.jpeg_quality = 40;
+            o
+        }),
     ];
     for (name, e) in effects {
         for (format, data) in [
@@ -207,8 +187,8 @@ fn geometry_and_print() {
         ("gain", |c| c.print_growth(0.3)),
         ("loss", |c| c.print_growth(-0.3)),
         ("mirror", Code::mirror),
-        ("colours", |c| {
-            c.colours([20, 40, 140], [250, 230, 120]).contrast(0.6)
+        ("colors", |c| {
+            c.colors([20, 40, 140], [250, 230, 120]).contrast(0.6)
         }),
         ("transparent", Code::transparent),
         ("halftone", |c| c.halftone(2.2)),
@@ -222,9 +202,9 @@ fn geometry_and_print() {
         ] {
             let sample = Scene::new(600, 400)
                 .seed(11)
-                .colour()
+                .color()
                 .background(Background::Texture {
-                    colour: [200, 200, 200],
+                    color: [200, 200, 200],
                     amount: 0.3,
                 })
                 .add(f(Code::new(sym(format, data)).module_px(3.0).rotate(-12.0)))
@@ -267,9 +247,8 @@ fn random_scenes_mostly_read() {
 /// Read rate of random scenes by readability margin, per format: prints a
 /// table and checks that a positive margin means the code reads (at least 90%
 /// per format; `MaxiCode` is exempt, its bullseye needs 2-3 px per module).
-/// Run with `--ignored --nocapture`.
+/// `--nocapture` shows the table.
 #[test]
-#[ignore = "calibration table, slow"]
 fn readability_calibration() {
     let codes = [
         (Format::QrCode, &b"https://example.com/tapir?id=12345"[..]),
@@ -290,7 +269,6 @@ fn readability_calibration() {
         let mut positive = (0u32, 0u32);
         for seed in 0..per {
             let mut rng = tapirscan_write_roundtrip::Rng::new(seed * 7919 + 13);
-            #[allow(clippy::cast_precision_loss)]
             let uniform = |rng: &mut tapirscan_write_roundtrip::Rng, lo: f32, hi: f32| {
                 lo + (hi - lo) * (rng.next_u64() % 10_000) as f32 / 10_000.0
             };
@@ -307,15 +285,16 @@ fn readability_calibration() {
                             uniform(&mut rng, -25.0, 25.0),
                         ),
                 )
-                .effects(Effects {
-                    blur: uniform(&mut rng, 0.0, 1.6),
-                    noise: uniform(&mut rng, 0.0, 14.0),
-                    jpeg_quality: if rng.next_u64().is_multiple_of(2) {
+                .effects({
+                    let mut o = Effects::default();
+                    o.blur = uniform(&mut rng, 0.0, 1.6);
+                    o.noise = uniform(&mut rng, 0.0, 14.0);
+                    o.jpeg_quality = if rng.next_u64().is_multiple_of(2) {
                         0
                     } else {
                         60
-                    },
-                    ..Effects::default()
+                    };
+                    o
                 })
                 .render();
             let Ok(sample) = sample else { continue };
@@ -377,7 +356,7 @@ fn shine_on_a_bottle() {
         for seed in 0..8u64 {
             let sample = Scene::new(600, 500)
                 .seed(seed)
-                .colour()
+                .color()
                 .add(
                     Code::new(sym(Format::QrCode, b"bottle"))
                         .at(300.0, 250.0)

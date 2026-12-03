@@ -41,7 +41,9 @@ pub(super) fn apply(
         |x: usize, y: usize| f64_f32(image.fixed_luminance(y * image.stride + x * image.channels));
     let mut evidence = 0;
     let mut areas = Vec::new();
-    for barcode in &mut scan.barcodes {
+    // `ignore` only reaches here for a composite selection, for the rest below.
+    let attach = policy != EanAddOnPolicy::Ignore;
+    for barcode in scan.barcodes.iter_mut().filter(|_| attach) {
         let Some(bit) = retail_bit(barcode.format.as_str()) else {
             continue;
         };

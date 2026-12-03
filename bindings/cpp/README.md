@@ -94,8 +94,10 @@ would dangle; bind the result to a variable first.
 
 `Barcode` contains `text`, `format`, `polygon` (four `Point`s in source-image
 pixels, top-left origin), `support`, and optional `payload_bytes`, `ean_add_on`,
-`gs1`, `reader_initialization`, `structured_append` and `codabar_start_stop`
-(Codabar start and stop characters such as `"AB"`, which `text` omits). An empty
+`gs1`, `reader_initialization`, `structured_append`, `codabar_start_stop`
+(Codabar start and stop characters such as `"AB"`, which `text` omits) and
+`composite` (the `linear_format` and `linear_length` of a GS1 Composite read's
+linear part, at the start of `text`). An empty
 optional means the reader did not report it. `rect()` returns a `tapirscan::Rect` with
 `std::int32_t` `left`, `top`, `width` and `height`.
 
@@ -184,6 +186,20 @@ target_link_libraries(my_app PRIVATE tapirscan::cpp)
 ```
 
 The package also installs the C header for C consumers.
+
+## Scan sessions (preview)
+
+[Scan sessions](../../docs/SCAN_SESSIONS.md) turn decoded results into a single scan
+or a counted list; the shared page describes their behavior.
+
+```cpp
+tapirscan::ScanSession session(tapirscan::ScanSessionMode::List);
+for (const auto& barcode : result.barcodes) session.accept(barcode);
+// On an explicit "one more" action:
+session.accept(tapirscan::Format::Ean13, "4006381333931", true);
+session.undo();
+const auto entries = session.finish();
+```
 
 ## License
 

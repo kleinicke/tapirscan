@@ -79,6 +79,7 @@ final class TapirscanTests: XCTestCase {
             XCTAssertEqual(barcode.polygon.count, 4)
             XCTAssertNil(barcode.eanAddOn)
             XCTAssertNil(barcode.structuredAppend)
+            XCTAssertNil(barcode.composite)
             XCTAssertNil(try barcode.content)
             let rect = barcode.rect
             XCTAssertTrue(rect.left >= 0 && rect.top >= 0 && rect.width > 0 && rect.height > 0)
@@ -159,9 +160,18 @@ final class TapirscanTests: XCTestCase {
                 .scan(pixels, width: width, height: height, channels: 1).values
         }
         XCTAssertEqual(reads, [[text], [text], [text]])
-        // Zeroed native options keep the process default.
-        XCTAssertEqual(tapirscan_scanner_options().parallel, TAPIRSCAN_PARALLEL_DEFAULT.rawValue)
-        XCTAssertEqual(TAPIRSCAN_PARALLEL_DEFAULT.rawValue, 0)
+        // Native options whose parallel field is left zero keep the process default.
+        var native = tapirscan_scanner_options()
+        native.mode = Mode.medium.rawValue
+        native.formats = Formats.ean13.rawValue
+        XCTAssertEqual(native.parallel, TAPIRSCAN_PARALLEL_DEFAULT.rawValue)
+        var handle = tapirscan_scanner()
+        // The library rejects a struct whose size the caller did not set.
+        XCTAssertEqual(
+            tapirscan_scanner_create(&native, &handle, nil), Int32(TAPIRSCAN_INVALID_ARGUMENT.rawValue))
+        native.struct_size = UInt32(MemoryLayout<tapirscan_scanner_options>.size)
+        XCTAssertEqual(tapirscan_scanner_create(&native, &handle, nil), Int32(TAPIRSCAN_OK.rawValue))
+        XCTAssertEqual(tapirscan_scanner_destroy(handle), Int32(TAPIRSCAN_OK.rawValue))
     }
 
     func testInspectionReportsTheSameBarcodesAndMetadata() throws {
@@ -305,9 +315,29 @@ final class TapirscanTests: XCTestCase {
         let barcode = Barcode(
             text: "geo:47.37,8.54", format: .qrCode, polygon: [], support: 1, payloadBytes: nil,
             eanAddOn: nil, gs1: nil, readerInitialization: nil, structuredAppend: nil,
-            codabarStartStop: nil)
+            codabarStartStop: nil, composite: nil)
         XCTAssertEqual(try barcode.content?.kind, .geo)
         XCTAssertEqual(try parseContent(barcode)?["latitude"], "47.37")
+        let leitcode = Barcode(
+            text: "21348075012255", format: .itf, polygon: [], support: 1, payloadBytes: nil,
+            eanAddOn: nil, gs1: nil, readerInitialization: nil, structuredAppend: nil,
+            codabarStartStop: nil, composite: nil)
+        XCTAssertNil(try parseContent(leitcode.text))
+        XCTAssertEqual(try parseContent(leitcode)?.kind, .leitcode)
+        XCTAssertEqual(try parseContent(leitcode)?["postcode"], "21348")
+    }
+
+    func testNativeStructLayouts() {
+        XCTAssertEqual(MemoryLayout<tapirscan_scanner_options>.size, 24)
+        XCTAssertEqual(MemoryLayout<tapirscan_image>.size, 48)
+        XCTAssertEqual(MemoryLayout<tapirscan_image>.offset(of: \.data), 40)
+        XCTAssertEqual(MemoryLayout<tapirscan_scan_options>.size, 16)
+        XCTAssertEqual(MemoryLayout<tapirscan_summary>.size, 48)
+        XCTAssertEqual(MemoryLayout<tapirscan_barcode>.size, 160)
+        XCTAssertEqual(MemoryLayout<tapirscan_barcode>.offset(of: \.composite_linear_length), 152)
+        XCTAssertEqual(MemoryLayout<tapirscan_region>.size, 80)
+        XCTAssertEqual(MemoryLayout<tapirscan_content_summary>.size, 16)
+        XCTAssertEqual(MemoryLayout<tapirscan_content_lengths>.size, 24)
     }
 
     func testContentKindNamesMatchTheNativeLibrary() {

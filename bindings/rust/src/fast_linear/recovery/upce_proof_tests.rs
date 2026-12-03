@@ -6,23 +6,6 @@ fn candidate(positions: &[f64], raw_rows: u64) -> Candidate<'static> {
     let mut read = Read::primary([0; 13], q, positions.len(), 0, Vec::new());
     read.format = "UPCE".into();
     Candidate {
-        image: Image {
-            data: pixels,
-            width: 1,
-            height: 1,
-            channels: 1,
-            stride: 1,
-        },
-        im: ImageView::new(pixels, 1, 1, 1, 1).unwrap(),
-        quad: q,
-        mask: linear::UPCE,
-        dense: false,
-        restored: false,
-        profile: SourceProfile::Gray(0.),
-        localized: true,
-        remaining: 0,
-        row_positions: positions.to_vec(),
-        speck_misses: 0,
         observations: vec![super::super::Observation {
             read,
             left: 0.,
@@ -36,6 +19,21 @@ fn candidate(positions: &[f64], raw_rows: u64) -> Candidate<'static> {
             original_rows: raw_rows,
             dense: false,
         }],
+        row_positions: positions.to_vec(),
+        ..Candidate::new(
+            Image {
+                data: pixels,
+                width: 1,
+                height: 1,
+                channels: 1,
+                stride: 1,
+            },
+            ImageView::new(pixels, 1, 1, 1, 1).unwrap(),
+            q,
+            SourceProfile::Gray(0.),
+            linear::UPCE,
+            0,
+        )
     }
 }
 

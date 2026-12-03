@@ -240,6 +240,7 @@ impl Mapping {
         let n = 16;
         let mut out = Vec::with_capacity(4 * n);
         for k in 0..n {
+            // Point counts along an edge are tiny.
             #[allow(clippy::cast_precision_loss)]
             let t = k as f32 / n as f32;
             out.push(self.forward((w * t, 0.0)));

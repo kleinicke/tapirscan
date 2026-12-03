@@ -1226,8 +1226,8 @@ impl Policy {
             // nothing.
             align_anyway: mode != 0,
             offset_erasures: true,
-            // Low resamples in gray only grids with intact format information. In
-            // Medium the erasure retry read nothing extra.
+            // Low resamples in gray only grids with intact format information;
+            // Medium has no use for the erasure retry.
             gray: match mode {
                 0 => GrayRetry::Intact,
                 1 => GrayRetry::Hard,
@@ -1545,7 +1545,6 @@ pub fn detect_symbols(
     let mut used: Vec<Finder> = Vec::new();
     let mut prior_count = 0;
     let mut partial_modes: Vec<(usize, Vec<Finder>)> = Vec::new();
-    // Finders of the latest mode that no read claims.
     // The offset samplings are kept only for the retries that use them.
     let keep_samples = policy.offset_erasures || policy.gray != GrayRetry::Off;
     // A standard pass that stopped with work left and likely holds more symbols,
@@ -1908,6 +1907,7 @@ pub fn detect_symbols(
                                         bytes: Some(read.bytes),
                                         structured_append: read.structured_append,
                                         reader_initialization: false,
+                                        linked: false,
                                         addon: None,
                                         codabar_start_stop: None,
                                         format: "QRCode".into(),
@@ -1960,6 +1960,7 @@ pub fn detect_symbols(
                                         bytes: Some(read.bytes),
                                         structured_append: read.structured_append,
                                         reader_initialization: false,
+                                        linked: false,
                                         addon: None,
                                         codabar_start_stop: None,
                                         format: "QRCode".into(),
@@ -2017,6 +2018,7 @@ pub fn detect_symbols(
                                         bytes: Some(read.bytes),
                                         structured_append: read.structured_append,
                                         reader_initialization: false,
+                                        linked: false,
                                         addon: None,
                                         codabar_start_stop: None,
                                         format: "QRCode".into(),
@@ -2050,6 +2052,7 @@ pub fn detect_symbols(
                                 bytes: Some(read.bytes),
                                 structured_append: read.structured_append,
                                 reader_initialization: false,
+                                linked: false,
                                 addon: None,
                                 codabar_start_stop: None,
                                 format: "QRCode".into(),
@@ -2086,6 +2089,7 @@ pub fn detect_symbols(
                         bytes: Some(read.bytes),
                         structured_append: read.structured_append,
                         reader_initialization: false,
+                        linked: false,
                         addon: None,
                         codabar_start_stop: None,
                         format: "QRCode".into(),

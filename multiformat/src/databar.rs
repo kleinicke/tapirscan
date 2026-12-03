@@ -1,19 +1,10 @@
 //! Independent GS1 `DataBar` Omnidirectional width/rank decoder.
 //! Standard group/finder tables are referenced from Zint's BSD-licensed encoder;
 //! composition enumeration and decoding here are project-owned.
+
+use crate::databar_tables::{OMNI_FINDERS as FINDERS, OMNI_WEIGHTS as WEIGHTS};
 use crate::linear::{Read, pattern_error};
 use std::sync::OnceLock;
-const FINDERS: [[u8; 5]; 9] = [
-    [3, 8, 2, 1, 1],
-    [3, 5, 5, 1, 1],
-    [3, 3, 7, 1, 1],
-    [3, 1, 9, 1, 1],
-    [2, 7, 4, 1, 1],
-    [2, 5, 6, 1, 1],
-    [2, 3, 8, 1, 1],
-    [1, 5, 7, 1, 1],
-    [1, 3, 9, 1, 1],
-];
 const GROUPS: [(usize, usize, usize, usize, usize); 9] = [
     (0, 1, 12, 4, 8),
     (161, 10, 10, 6, 6),
@@ -24,12 +15,6 @@ const GROUPS: [(usize, usize, usize, usize, usize); 9] = [
     (336, 20, 7, 8, 4),
     (1036, 48, 9, 6, 6),
     (1516, 81, 11, 4, 8),
-];
-const WEIGHTS: [[usize; 8]; 4] = [
-    [1, 3, 9, 27, 2, 6, 18, 54],
-    [4, 12, 36, 29, 8, 24, 72, 58],
-    [16, 48, 65, 37, 32, 17, 51, 74],
-    [64, 34, 23, 69, 49, 68, 46, 59],
 ];
 #[derive(Clone)]
 pub(crate) struct Pattern {
@@ -153,6 +138,26 @@ fn character(r: &[f32], inside: bool) -> Option<(usize, [u8; 8], f32)> {
         if inside { 15 } else { 16 },
         &tables()[usize::from(inside)],
     )
+}
+/// Accepted module width of a half's two characters relative to its finder's.
+/// A wider `DataBar` Expanded character (17 modules) read as one of 16 or 15
+/// modules gives about 1.1, while a perspective gradient cancels out because
+/// the characters lie on opposite sides of the finder.
+const HALF_PITCH: std::ops::Range<f32> = 0.9..1.08;
+/// Largest difference between the logarithms of the module gradients of two
+/// stacked halves, which lie in one perspective, when one of them was seen on
+/// no more than [`WEAK_SUPPORT`] rows.
+const HALF_SLOPE_DIFFERENCE: f32 = 0.1;
+const WEAK_SUPPORT: usize = 2;
+/// The module widths of a half's outer and inner character relative to its
+/// five-element finder, or `None` when the characters are not at its pitch.
+fn pitches(outer: &[f32], inner: &[f32], finder: &[f32]) -> Option<(f32, f32)> {
+    let sum = |r: &[f32]| r.iter().sum::<f32>();
+    let module = sum(&finder[..5]) / 15.;
+    let (outer, inner) = (sum(&outer[..8]), sum(&inner[..8]));
+    HALF_PITCH
+        .contains(&((outer + inner) / (31. * module)))
+        .then(|| (outer / (16. * module), inner / (15. * module)))
 }
 /// Shared-scale evaluation for the `DataBar` families' fifteen-module finders.
 /// Every supplied pattern has five widths and a pair of unit widths at an end.
@@ -339,6 +344,8 @@ pub fn decode(runs: &[f32], s: usize) -> Option<Read> {
     inside_left.reverse();
     let mut outside_right = runs[s + 35..s + 43].to_vec();
     outside_right.reverse();
+    pitches(&runs[s + 1..], &runs[s + 14..], &runs[s + 9..])?;
+    pitches(&runs[s + 35..], &runs[s + 22..], &runs[s + 30..])?;
     let outside_left = character(&runs[s + 1..], false)?;
     let b = character(&inside_left, true)?;
     let c = character(&outside_right, false)?;
@@ -390,11 +397,213 @@ pub fn decode(runs: &[f32], s: usize) -> Option<Read> {
         error: (le + re + chars.iter().map(|c| c.2).sum::<f32>()) / 6.,
         gs1: true,
         reader_initialization: false,
+        linked: value >= 10_000_000_000_000,
     })
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// The 23 runs of a left half at four pixels per module, with its outer and
+    /// inner character stretched by the given factors.
+    fn left_half(outer: f32, inner: f32) -> Vec<f32> {
+        let tables = tables();
+        let widths = |w: &[u8], scale: f32| -> Vec<f32> {
+            w.iter().map(|&w| f32::from(w) * 4. * scale).collect()
+        };
+        let mut runs = vec![4.];
+        runs.extend(widths(&tables[0][100].widths, outer));
+        runs.extend(widths(&FINDERS[2], 1.));
+        runs.extend(widths(&tables[1][100].widths, inner).into_iter().rev());
+        runs.push(4.);
+        runs
+    }
+    #[test]
+    fn stacked_halves_require_characters_at_the_finder_pitch() {
+        let accepted = |outer, inner| halves(&left_half(outer, inner), true).len();
+        assert_eq!(accepted(1., 1.), 1);
+        // Perspective narrows one side of the finder and widens the other.
+        assert_eq!(accepted(0.88, 1.12), 1);
+        // Two 17-module DataBar Expanded characters around a similar finder.
+        assert_eq!(accepted(17. / 16., 17. / 15.), 0);
+        assert_eq!(accepted(0.82, 0.82), 0);
+    }
+    /// The runs of a single-row symbol at four pixels per module, with its outer
+    /// and inner characters stretched by the given factors.
+    fn row(outer: f32, inner: f32) -> Vec<f32> {
+        let tables = tables();
+        let characters = [
+            &tables[0][100],
+            &tables[1][200],
+            &tables[0][300],
+            &tables[1][400],
+        ];
+        let mut check = characters
+            .iter()
+            .zip(WEIGHTS)
+            .flat_map(|(c, weights)| c.widths.iter().zip(weights))
+            .map(|(&width, weight)| usize::from(width) * weight)
+            .sum::<usize>()
+            % 79;
+        check += usize::from(check >= 8);
+        check += usize::from(check >= 72);
+        let widths = |w: &[u8], scale: f32| -> Vec<f32> {
+            w.iter().map(|&w| f32::from(w) * 4. * scale).collect()
+        };
+        let reversed = |w: &[u8], scale| widths(w, scale).into_iter().rev();
+        let mut runs = vec![4.];
+        runs.extend(widths(&characters[0].widths, outer));
+        runs.extend(widths(&FINDERS[check / 9], 1.));
+        runs.extend(reversed(&characters[1].widths, inner));
+        runs.extend(widths(&characters[3].widths, inner));
+        runs.extend(reversed(&FINDERS[check % 9], 1.));
+        runs.extend(reversed(&characters[2].widths, outer));
+        runs.extend([4., 4.]);
+        runs
+    }
+    #[test]
+    fn rows_require_characters_at_the_finder_pitch() {
+        assert!(decode(&row(1., 1.), 0).is_some());
+        assert!(decode(&row(17. / 16., 17. / 15.), 0).is_none());
+    }
+    #[test]
+    fn weakly_seen_stacked_halves_must_share_one_gradient() {
+        let half = |side: usize, finder: usize, slope: f32| Half {
+            side,
+            value: 100,
+            checksum: finder,
+            finder,
+            start: 0,
+            end: 0,
+            error: 0.,
+            slope,
+        };
+        let reads = |rows, slope| {
+            let group = |half, top| HalfGroup {
+                half,
+                lo: 0.,
+                hi: 100.,
+                first: [0., 100.],
+                last: [0., 100.],
+                top,
+                bottom: top + 4.,
+                angle: 0.,
+                support: rows,
+                line: 0,
+                reverse: false,
+            };
+            // Finder indices 0 and 1 with a right checksum of 1 pass mod 79.
+            let stacked = Stacked {
+                groups: vec![group(half(0, 0, 1.), 0.), group(half(1, 1, slope), 10.)],
+            };
+            stacked.finish(1.).0.len()
+        };
+        assert_eq!(reads(WEAK_SUPPORT, 1.), 1);
+        assert_eq!(reads(WEAK_SUPPORT, 1.2), 0);
+        assert_eq!(reads(WEAK_SUPPORT + 1, 1.2), 1);
+    }
+    #[test]
+    fn stacked_halves_pair_mirrored_only_without_upright_pairs() {
+        let group = |side: usize, top: f32, reverse| HalfGroup {
+            half: Half {
+                side,
+                value: 100,
+                checksum: side,
+                finder: side,
+                start: 0,
+                end: 0,
+                error: 0.,
+                slope: 1.,
+            },
+            lo: 0.,
+            hi: 100.,
+            first: [0., 100.],
+            last: [0., 100.],
+            top,
+            bottom: top + 4.,
+            angle: 0.,
+            support: 3,
+            line: 0,
+            reverse,
+        };
+        // The tops of the reads' outlines.
+        let reads = |left: f32, rights: &[f32], reverse| {
+            let mut groups = vec![group(0, left, reverse)];
+            groups.extend(rights.iter().map(|&right| group(1, right, reverse)));
+            Stacked { groups }
+                .finish(1.)
+                .0
+                .iter()
+                .map(|d| d.polygon[0][1])
+                .collect::<Vec<_>>()
+        };
+        // Upright, upside down, and mirrored either way when alone.
+        assert_eq!(reads(0., &[10.], false), [-0.5]);
+        assert_eq!(reads(10., &[0.], true), [-0.5]);
+        assert_eq!(reads(10., &[0.], false), [-0.5]);
+        assert_eq!(reads(0., &[10.], true), [-0.5]);
+        // A left half between the right half of its own symbol and that of the
+        // symbol above pairs only with its own.
+        assert_eq!(reads(10., &[0., 20.], false), [9.5]);
+        assert_eq!(reads(10., &[0., 20.], true), [-0.5]);
+        // Nor does a mirrored pair elsewhere read beside an upright one.
+        let groups = vec![
+            group(0, 0., false),
+            group(1, 10., false),
+            group(0, 1010., false),
+            group(1, 1000., false),
+        ];
+        let tops = Stacked { groups }.finish(1.).0;
+        assert_eq!(
+            tops.iter().map(|d| d.polygon[0][1]).collect::<Vec<_>>(),
+            [-0.5]
+        );
+    }
+    #[test]
+    fn slanted_halves_pair_and_outline_along_the_bars() {
+        // Rows tilted by fifteen degrees against the lines: each line meets
+        // them further along the lower it lies.
+        let slant = 15_f32.to_radians().tan();
+        let group = |side: usize, top: f32| {
+            let at = |y: f32| [y * slant, 100. + y * slant];
+            HalfGroup {
+                half: Half {
+                    side,
+                    value: 100,
+                    checksum: side,
+                    finder: side,
+                    start: 0,
+                    end: 0,
+                    error: 0.,
+                    slope: 1.,
+                },
+                lo: at(top)[0],
+                hi: at(top + 40.)[1],
+                first: at(top),
+                last: at(top + 40.),
+                top,
+                bottom: top + 40.,
+                angle: 0.,
+                support: 9,
+                line: 0,
+                reverse: false,
+            }
+        };
+        // Unshifted, the rows overlap along the lines by less than three quarters.
+        let groups = vec![group(0, 0.), group(1, 150.)];
+        assert!(groups[0].hi - groups[1].lo < 0.75 * (groups[0].hi - groups[0].lo));
+        let reads = Stacked { groups }.finish(2.).0;
+        assert_eq!(reads.len(), 1);
+        let p = reads[0].polygon;
+        for i in 0..4 {
+            let [x, y] = [p[(i + 1) % 4][0] - p[i][0], p[(i + 1) % 4][1] - p[i][1]];
+            // Each edge runs along the bars or across them, within the half
+            // degree that the slant is shrunk toward upright.
+            assert!(
+                (x - y * slant).abs() < 1e-2 * x.hypot(y)
+                    || (x * slant + y).abs() < 1e-2 * x.hypot(y)
+            );
+        }
+    }
     #[test]
     fn standard_character_domains_are_complete_and_unique() {
         let tables = tables();
@@ -416,6 +625,8 @@ struct Half {
     start: usize,
     end: usize,
     error: f32,
+    /// Module width of the character right of the finder over the one left of it.
+    slope: f32,
 }
 fn halves(r: &[f32], first_black: bool) -> Vec<Half> {
     let mut out = Vec::new();
@@ -434,6 +645,14 @@ fn halves(r: &[f32], first_black: bool) -> Vec<Half> {
             if !guard(r[s]) || !guard(r[end - 1]) || (side == 1 && !guard(r[s + 1])) {
                 continue;
             }
+            let (outer, inner) = if side == 0 {
+                (s + 1, s + 14)
+            } else {
+                (s + 15, s + 2)
+            };
+            let Some((outer, inner)) = pitches(&r[outer..], &r[inner..], &r[at..]) else {
+                continue;
+            };
             let (outside, inside) = if side == 0 {
                 (
                     character(&r[s + 1..], false),
@@ -466,6 +685,11 @@ fn halves(r: &[f32], first_black: bool) -> Vec<Half> {
                 start: s,
                 end,
                 error: (fe + a.2 + b.2) / 3.,
+                slope: if side == 0 {
+                    inner / outer
+                } else {
+                    outer / inner
+                },
             });
         }
     }
@@ -475,11 +699,111 @@ struct HalfGroup {
     half: Half,
     lo: f32,
     hi: f32,
+    /// Its ends along the first and the last line that read it.
+    first: [f32; 2],
+    last: [f32; 2],
     top: f32,
     bottom: f32,
     angle: f32,
     support: usize,
     line: usize,
+    /// Read right to left: the symbol lies upside down along the scan angle.
+    reverse: bool,
+}
+impl HalfGroup {
+    fn slant(&self) -> f32 {
+        slant(self.first, self.last, self.top, self.bottom)
+    }
+}
+/// How far the ends of a piece read on several lines move along the lines per
+/// pixel across: zero upright, the tangent of its tilt against the lines.
+/// `first` and `last` are its ends on the lines at `top` and `bottom`.
+pub(crate) fn slant(first: [f32; 2], last: [f32; 2], top: f32, bottom: f32) -> f32 {
+    if bottom > top {
+        (last[0] - first[0] + last[1] - first[1]) / 2. / (bottom - top)
+    } else {
+        0.
+    }
+}
+/// A piece of a symbol read on several lines: its ends `first` and `last`
+/// along the first and the last line, at `top` and `bottom` across them.
+pub(crate) type Piece = ([f32; 2], [f32; 2], f32, f32);
+/// The common [`slant`] of `pieces`.
+pub(crate) fn pooled_slant(pieces: &[Piece]) -> f32 {
+    let (shift, span) = pieces.iter().fold((0., 0.), |(shift, span), p| {
+        (
+            shift + (p.1[0] - p.0[0] + p.1[1] - p.0[1]) / 2.,
+            span + p.3 - p.2,
+        )
+    });
+    // The ends sit on whole pixels, so a shift of a pixel or two over a short
+    // span, as on the low rows of truncated stacked symbols, is mostly noise:
+    // shrink it toward upright.
+    let noise = 4. * crate::numeric::usize_f32(pieces.len());
+    if span > 0. {
+        shift / span * (shift * shift / (shift * shift + noise))
+    } else {
+        0.
+    }
+}
+/// The bounds of `piece` across the bars (`u`) and along them (`v`), for
+/// bars at `slant` to the lines, as `[u0, u1, v0, v1]`.
+pub(crate) fn bar_bounds(piece: &Piece, slant: f32) -> [f32; 4] {
+    let norm = slant.hypot(1.);
+    let &(first, last, top, bottom) = piece;
+    [
+        [first[0], top],
+        [first[1], top],
+        [last[0], bottom],
+        [last[1], bottom],
+    ]
+    .iter()
+    .fold(
+        [
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+        ],
+        |b, &[x, y]| {
+            let u = (x - slant * y) / norm;
+            let v = (slant * x + y) / norm;
+            [b[0].min(u), b[1].max(u), b[2].min(v), b[3].max(v)]
+        },
+    )
+}
+/// The outline in line coordinates (along, across) of the smallest box along
+/// the bars that holds every piece, padded by half a line `step` across.
+/// Lines at a slant to the bars see an upright box tilted by the pieces'
+/// common slant.
+pub(crate) fn slanted_outline(pieces: &[Piece], step: f32) -> [[f32; 2]; 4] {
+    let slant = pooled_slant(pieces);
+    let norm = slant.hypot(1.);
+    let bounds = pieces.iter().fold(
+        [
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+        ],
+        |b, piece| {
+            let p = bar_bounds(piece, slant);
+            [
+                b[0].min(p[0]),
+                b[1].max(p[1]),
+                b[2].min(p[2]),
+                b[3].max(p[3]),
+            ]
+        },
+    );
+    let [left, right, top, bottom] = [
+        bounds[0],
+        bounds[1],
+        bounds[2] - step / 2.,
+        bounds[3] + step / 2.,
+    ];
+    [[left, top], [right, top], [right, bottom], [left, bottom]]
+        .map(|[u, v]| [(u + slant * v) / norm, (v - slant * u) / norm])
 }
 #[derive(Default)]
 pub struct Stacked {
@@ -518,6 +842,7 @@ impl Stacked {
                     && g.half.value == h.value
                     && g.half.finder == h.finder
                     && (g.angle - line.angle).abs() < 0.01
+                    && g.reverse == line.reverse
                     && (g.lo - lo).abs() < (hi - lo) * 0.2
                     && (g.hi - hi).abs() < (hi - lo) * 0.2
                     && line.cross - g.bottom <= line.step * 3.
@@ -528,75 +853,104 @@ impl Stacked {
                     g.bottom = line.cross;
                     g.lo = g.lo.min(lo);
                     g.hi = g.hi.max(hi);
+                    g.last = [lo, hi];
                 }
             } else if self.groups.len() < 4096 {
                 self.groups.push(HalfGroup {
                     half: h,
                     lo,
                     hi,
+                    first: [lo, hi],
+                    last: [lo, hi],
                     top: line.cross,
                     bottom: line.cross,
                     angle: line.angle,
                     support: 1,
                     line: line.line,
+                    reverse: line.reverse,
                 });
             }
         }
+    }
+    /// Whether halves `a` (left) and `b` (right) form one symbol, and if so
+    /// whether mirrored: its left half's row lies above the right half's, below
+    /// when read in reverse (upside down), and the other way round mirrored.
+    fn pairing(a: &HalfGroup, b: &HalfGroup, step: f32) -> Option<bool> {
+        let width = (a.hi - a.lo).min(b.hi - b.lo);
+        // Lines at a slant to the rows meet the lower row further along.
+        let slant = if a.bottom - a.top >= b.bottom - b.top {
+            a.slant()
+        } else {
+            b.slant()
+        };
+        let shift = (a.top + a.bottom - b.top - b.bottom) / 2. * slant;
+        let overlap = a.hi.min(b.hi + shift) - a.lo.max(b.lo + shift);
+        let gap = (a.top.max(b.top) - a.bottom.min(b.bottom)).max(0.);
+        if (a.angle - b.angle).abs() > 0.01
+            || a.reverse != b.reverse
+            || overlap < width * 0.75
+            || ((a.hi - a.lo) / (b.hi - b.lo) - 1.).abs() > 0.25
+            || gap > width * 1.5
+            || a.top.max(b.top) < a.bottom.min(b.bottom) - step
+            || (a.support.min(b.support) <= WEAK_SUPPORT
+                && (a.half.slope / b.half.slope).ln().abs() > HALF_SLOPE_DIFFERENCE)
+        {
+            return None;
+        }
+        let mut check = (a.half.checksum + b.half.checksum) % 79;
+        if check >= 8 {
+            check += 1;
+        }
+        if check >= 72 {
+            check += 1;
+        }
+        if check != a.half.finder * 9 + b.half.finder
+            || a.half.value * 4_537_077 + b.half.value >= 20_000_000_000_000
+        {
+            return None;
+        }
+        let below = (b.top + b.bottom) - (a.top + a.bottom) > 0.;
+        Some(below == a.reverse)
     }
     #[must_use]
     pub fn finish(self, step: f32) -> (Vec<crate::Detection>, bool) {
         let mut out: Vec<crate::Detection> = Vec::new();
         let limited = self.groups.len() >= 4096;
-        for a in self
-            .groups
-            .iter()
-            .filter(|g| g.half.side == 0 && g.support >= 2)
-        {
-            for b in self
-                .groups
+        let paired = |side: usize| {
+            self.groups
                 .iter()
-                .filter(|g| g.half.side == 1 && g.support >= 2)
-            {
-                let width = (a.hi - a.lo).min(b.hi - b.lo);
-                let overlap = a.hi.min(b.hi) - a.lo.max(b.lo);
-                let gap = (a.top.max(b.top) - a.bottom.min(b.bottom)).max(0.);
-                if (a.angle - b.angle).abs() > 0.01
-                    || overlap < width * 0.75
-                    || ((a.hi - a.lo) / (b.hi - b.lo) - 1.).abs() > 0.25
-                    || gap > width * 1.5
-                    || a.top.max(b.top) < a.bottom.min(b.bottom) - step
-                {
-                    continue;
-                }
-                let mut check = (a.half.checksum + b.half.checksum) % 79;
-                if check >= 8 {
-                    check += 1;
-                }
-                if check >= 72 {
-                    check += 1;
-                }
-                if check != a.half.finder * 9 + b.half.finder {
-                    continue;
+                .filter(move |g| g.half.side == side && g.support >= 2)
+        };
+        // Mirrored pairs are taken only when no pair reads upright: a mirrored
+        // image mirrors every symbol in it, while in a dense field of upright
+        // symbols the left half of one can match the right half of the symbol
+        // above it by checksum alone.
+        let upright =
+            paired(0).any(|a| paired(1).any(|b| Self::pairing(a, b, step) == Some(false)));
+        for a in paired(0) {
+            for b in paired(1) {
+                match Self::pairing(a, b, step) {
+                    None => continue,
+                    Some(true) if upright => continue,
+                    Some(_) => {}
                 }
                 let value = a.half.value * 4_537_077 + b.half.value;
-                if value >= 20_000_000_000_000 {
-                    continue;
-                }
                 let digits = format!("{:013}", value % 10_000_000_000_000);
                 let check = gtin_check(&digits);
                 let text = format!("01{digits}{check}");
-                let lo = a.lo.min(b.lo);
-                let hi = a.hi.max(b.hi);
-                let top = a.top.min(b.top) - step / 2.;
-                let bottom = a.bottom.max(b.bottom) + step / 2.;
                 let c = a.angle.cos();
                 let s = a.angle.sin();
-                let polygon = [[lo, top], [hi, top], [hi, bottom], [lo, bottom]]
-                    .map(|[x, y]| [x * c - y * s, x * s + y * c]);
-                let center = [
-                    ((lo + hi) * c - (top + bottom) * s) / 2.,
-                    f32::midpoint((lo + hi) * s, (top + bottom) * c),
-                ];
+                let polygon = slanted_outline(
+                    &[
+                        (a.first, a.last, a.top, a.bottom),
+                        (b.first, b.last, b.top, b.bottom),
+                    ],
+                    step,
+                )
+                .map(|[x, y]| [x * c - y * s, x * s + y * c]);
+                let center = polygon
+                    .iter()
+                    .fold([0., 0.], |m, p| [m[0] + p[0] / 4., m[1] + p[1] / 4.]);
                 if out.iter().any(|d| {
                     d.text == text
                         && center[0] >= d.polygon.iter().map(|p| p[0]).fold(f32::INFINITY, f32::min)
@@ -619,6 +973,7 @@ impl Stacked {
                     bytes: None,
                     structured_append: None,
                     reader_initialization: false,
+                    linked: value >= 10_000_000_000_000,
                     addon: None,
                     codabar_start_stop: None,
                     format: "DataBar".into(),

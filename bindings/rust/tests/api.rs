@@ -29,10 +29,13 @@ fn default_formats_are_common() {
 fn experimental_micro_pdf417_is_explicit_only() {
     assert_ne!(Formats::ALL | Format::MicroPdf417, Formats::ALL);
     assert_ne!(Formats::MATRIX | Format::MicroPdf417, Formats::MATRIX);
-    assert_eq!(
-        Formats::ALL | Format::Telepen | Format::RmQrCode,
-        Formats::ALL
-    );
+    for format in [Format::Telepen, Format::RmQrCode] {
+        assert_ne!(Formats::ALL | format, Formats::ALL);
+        assert_ne!(
+            Formats::LINEAR | Formats::MATRIX | format,
+            Formats::LINEAR | Formats::MATRIX
+        );
+    }
     let pixels = [255; 64 * 64];
     let mut scanner = Scanner::new(ScannerOptions {
         formats: Format::MicroPdf417.into(),
@@ -1446,4 +1449,57 @@ fn compact_scans_preserve_inspected_barcodes() {
             }
         }
     }
+}
+
+/// [`TEXT`] at 0.95 pixels per module, slightly blurred: too small to decode as it is.
+fn tiny_retail() -> Vec<u8> {
+    let (module, start, blur) = (0.95, 0.5, 0.03);
+    let row: Vec<f64> = (0..200)
+        .map(|column| {
+            let left = (f64::from(column) - 40. - start) / module;
+            let right = left + 1. / module;
+            let dark: f64 = (0..)
+                .zip(BITS.bytes())
+                .filter(|&(_, bit)| bit == b'1')
+                .map(|(at, _)| (right.min(f64::from(at) + 1.) - left.max(f64::from(at))).max(0.))
+                .sum();
+            220. - 180. * dark / (right - left)
+        })
+        .collect();
+    let blurred: Vec<u8> = (0..row.len())
+        .map(|x| {
+            let before = row[x.saturating_sub(1)];
+            let after = row[(x + 1).min(row.len() - 1)];
+            // In 0..=220, so the rounded value fits a byte.
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let value = ((1. - 2. * blur) * row[x] + blur * (before + after)).round() as u8;
+            value
+        })
+        .collect();
+    (0..100)
+        .flat_map(|y| {
+            if (25..70).contains(&y) {
+                blurred.clone()
+            } else {
+                vec![220; 200]
+            }
+        })
+        .collect()
+}
+
+/// Medium reads a retail code of about one pixel per module on an enlarged copy of its box.
+#[test]
+fn medium_reads_a_tiny_retail_code() {
+    if !cfg!(feature = "mode-medium") {
+        return;
+    }
+    let pixels: Vec<u8> = tiny_retail().iter().flat_map(|&v| [v, v, v]).collect();
+    let mut scanner = Scanner::new(ScannerOptions {
+        mode: Mode::Medium,
+        formats: Format::Ean13.into(),
+        ..ScannerOptions::default()
+    });
+    let result = scanner.scan(Image::rgb(&pixels, 200, 100)).unwrap();
+    let texts: Vec<_> = result.barcodes.iter().map(|b| b.text.as_str()).collect();
+    assert_eq!(texts, [TEXT]);
 }

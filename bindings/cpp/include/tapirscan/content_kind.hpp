@@ -36,5 +36,17 @@ enum class ContentKind : std::uint32_t {
     Aamva = TAPIRSCAN_CONTENT_AAMVA,
     /// International Standard Book Number, from a book's EAN-13 or written out.
     Isbn = TAPIRSCAN_CONTENT_ISBN,
+    /// Deutsche Post Leitcode: an ITF with 14 digits and a valid Deutsche Post check digit. Experimental: may change in minor releases.
+    Leitcode = TAPIRSCAN_CONTENT_LEITCODE,
+    /// Deutsche Post Identcode: an ITF with 12 digits and a valid Deutsche Post check digit. Experimental: may change in minor releases.
+    Identcode = TAPIRSCAN_CONTENT_IDENTCODE,
+    /// UPU S10 postal item identifier with a valid check digit. Experimental: may change in minor releases.
+    UpuS10 = TAPIRSCAN_CONTENT_UPU_S10,
+    /// DPD parcel label barcode. Experimental: may change in minor releases.
+    Dpd = TAPIRSCAN_CONTENT_DPD,
+    /// Slovenian UPN QR payment order with a valid recipient IBAN. Experimental: may change in minor releases.
+    UpnQr = TAPIRSCAN_CONTENT_UPN_QR,
+    /// Royal Mail Mailmark 2D (Data Matrix) item data. Experimental: may change in minor releases.
+    Mailmark2D = TAPIRSCAN_CONTENT_MAILMARK_2D,
 };
 }  // namespace tapirscan

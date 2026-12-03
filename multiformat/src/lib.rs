@@ -3,9 +3,13 @@ pub mod australia_post;
 pub mod aztec;
 pub mod aztec_detect;
 pub mod binarization;
+mod bit_reader;
+pub mod code11;
 pub mod component_geometry;
+pub mod composite;
 pub mod databar;
 pub mod databar_limited;
+mod databar_tables;
 pub mod datamatrix;
 pub mod dm_detect;
 pub mod dm_gray;
@@ -16,19 +20,23 @@ mod finder_budget;
 pub mod formats;
 pub mod four_state;
 pub mod gray_sample;
+pub mod gs1;
 pub mod han_xin;
 pub mod han_xin_detect;
+mod han_xin_tables;
 mod industrial25;
 pub mod intelligent_mail;
 pub mod japan_post;
 pub mod kix;
+pub mod korea_post;
 pub mod linear;
 mod linear_geometry;
+mod linear_tables;
+pub mod mailmark;
 pub mod matrix_readers;
 pub mod maxicode;
 pub mod maxicode_detect;
 mod maxicode_tables;
-pub mod micro_pdf417;
 pub mod micro_pdf417_detect;
 mod micro_pdf417_tables;
 pub mod micro_qr;
@@ -39,6 +47,8 @@ mod pdf417_tables;
 pub mod pdf_localize;
 mod pharmacode;
 pub mod postal;
+mod postal_tables;
+pub mod postnet;
 pub mod qr;
 pub mod qr_detect;
 pub mod qr_enhance;
@@ -89,6 +99,10 @@ pub struct StructuredAppend {
     pub parity: Option<u8>,
 }
 #[derive(Clone, Serialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Row assembly, reader-initialization, GS1 and linkage flags are independent read properties."
+)]
 pub struct Detection {
     /// The outline combines decoded rows, rather than one continuous barcode profile.
     #[serde(skip)]
@@ -103,6 +117,9 @@ pub struct Detection {
         skip_serializing_if = "std::ops::Not::not"
     )]
     pub reader_initialization: bool,
+    /// The GS1 linkage flag of a `DataBar` symbol: a 2D component belongs to it.
+    #[serde(skip)]
+    pub linked: bool,
     #[serde(rename = "eanAddOn", skip_serializing_if = "Option::is_none")]
     pub addon: Option<String>,
     #[serde(rename = "codabarStartStop", skip_serializing_if = "Option::is_none")]
@@ -123,7 +140,7 @@ pub struct Scan {
 }
 #[expect(
     clippy::struct_excessive_bools,
-    reason = "Profile, decode, GS1 and reader-initialization flags are independent read properties."
+    reason = "Profile, decode, GS1, reader-initialization and linkage flags are independent read properties."
 )]
 struct Group {
     profile_only: bool,
@@ -142,6 +159,7 @@ struct Group {
     error: f32,
     gs1: bool,
     reader_initialization: bool,
+    linked: bool,
     last_line: usize,
 }
 
@@ -460,6 +478,37 @@ fn direction_agrees(image: &[u8], width: usize, height: usize, group: &Group) ->
         / anisotropy;
     agreement >= 0.55
 }
+/// Whose retry limits the detectors of a scan take.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DetectorMode {
+    /// A scanner mode: 0 Low, 1 Medium, 2 High, 3 and above Very High.
+    Scanner(usize),
+    /// The facade's crops of fair-border Data Matrix regions, in every scanner mode.
+    /// A fair region comes from the dark-on-light thresholds (light-on-dark candidates
+    /// record clean borders only), so its crop searches those with Medium's limits:
+    /// High's 64 unranked candidates go to the crop's texture before the symbol's,
+    /// Medium's four ranked ones reach it. For a Data Matrix-only mask.
+    FairDataMatrixCrop,
+    /// Medium's area-averaged copy of a frame without a read. The copy is small and
+    /// mostly texture: it searches the dark-on-light thresholds, retries its eight
+    /// best-ranked candidates with High's grayscale attempts and reads no crops of its
+    /// own, which cost as much as the rest of the copy and read little. For a Data
+    /// Matrix-only mask.
+    AveragedDataMatrixCopy,
+}
+
+impl DetectorMode {
+    /// The scanner mode whose limits the readers other than Data Matrix take; both Data
+    /// Matrix retries belong to Medium's.
+    #[must_use]
+    pub const fn scanner(self) -> usize {
+        match self {
+            Self::Scanner(mode) => mode,
+            Self::FairDataMatrixCrop | Self::AveragedDataMatrixCopy => 1,
+        }
+    }
+}
+
 /// Scan a row-major grayscale image for the formats selected by `mask`.
 ///
 /// Effort 0 uses axial scanlines; 1 adds diagonal and adaptive-threshold retries,
@@ -471,10 +520,8 @@ pub fn scan(image: &[u8], width: usize, height: usize, mask: u64, effort: usize)
     scan_observed(image, width, height, mask, effort, |_, _| {})
 }
 
-/// [`scan`] for a scanner `mode` (0 Low, 1 Medium, 2 High, 3 and above Very High) whose QR
-/// policy and retry limits for Data Matrix differ although its `effort` does not. With a
-/// Data Matrix-only mask, `mode` may also be [`dm_detect::FAIR_CROP_MODE`] or
-/// [`dm_detect::AVERAGED_COPY_MODE`].
+/// [`scan`] for a [`DetectorMode`], whose QR policy and retry limits for Data Matrix
+/// differ although its `effort` does not.
 #[must_use]
 pub fn scan_for_mode(
     image: &[u8],
@@ -482,7 +529,7 @@ pub fn scan_for_mode(
     height: usize,
     mask: u64,
     effort: usize,
-    mode: usize,
+    mode: DetectorMode,
 ) -> Scan {
     scan_observed_for_mode(image, width, height, mask, effort, mode, |_, _| {})
 }
@@ -498,7 +545,8 @@ pub fn scan_observed(
     effort: usize,
     observe: impl FnMut(&'static str, bool),
 ) -> Scan {
-    scan_observed_for_mode(image, width, height, mask, effort, effort, observe)
+    let mode = DetectorMode::Scanner(effort);
+    scan_observed_for_mode(image, width, height, mask, effort, mode, observe)
 }
 
 /// [`scan_observed`] for a scanner `mode`.
@@ -508,21 +556,26 @@ pub fn scan_observed_for_mode(
     height: usize,
     mask: u64,
     effort: usize,
-    mode: usize,
+    mode: DetectorMode,
     observe: impl FnMut(&'static str, bool),
 ) -> Scan {
     let mut binary_images = binarization::Images::new(image, width, height);
-    scan_with_images(
-        image,
-        width,
-        height,
+    let request = Request {
         mask,
-        linear::AddOn::Ignore,
+        add_on: linear::AddOn::Ignore,
         effort,
         mode,
-        &mut binary_images,
-        observe,
-    )
+    };
+    scan_with_images(image, width, height, request, &mut binary_images, observe)
+}
+
+/// What [`scan_with_images`] looks for in a frame, and how hard.
+#[derive(Clone, Copy)]
+pub struct Request {
+    pub mask: u64,
+    pub add_on: linear::AddOn,
+    pub effort: usize,
+    pub mode: DetectorMode,
 }
 
 /// [`scan_observed_for_mode`] with an EAN/UPC add-on policy and a threshold cache of
@@ -532,21 +585,20 @@ pub fn scan_observed_for_mode(
     clippy::too_many_lines,
     reason = "The scanner orchestrator keeps reader order, deduplication and aggregate unfinished-work accounting in one transaction."
 )]
-#[expect(
-    clippy::too_many_arguments,
-    reason = "The frame, its selection and mode, the shared cache and the stage hook are independent inputs."
-)]
 pub fn scan_with_images(
     image: &[u8],
     width: usize,
     height: usize,
-    mask: u64,
-    add_on: linear::AddOn,
-    effort: usize,
-    mode: usize,
+    request: Request,
     binary_images: &mut binarization::Images<'_>,
     mut observe: impl FnMut(&'static str, bool),
 ) -> Scan {
+    let Request {
+        mask,
+        add_on,
+        effort,
+        mode,
+    } = request;
     if width == 0 || height == 0 || width.checked_mul(height).is_none_or(|n| n > image.len()) {
         return Scan {
             barcodes: vec![],
@@ -985,6 +1037,7 @@ pub fn scan_with_images(
                             && g.decoded == read.decoded
                             && g.text == read.text
                             && g.reader_initialization == read.reader_initialization
+                            && g.linked == read.linked
                             && (g.addon.is_none() || read.addon.is_none() || g.addon == read.addon)
                             && (g.angle - angle).abs() < 0.01
                             && (g.lo - lo).abs() < length * 0.25
@@ -1023,6 +1076,7 @@ pub fn scan_with_images(
                             error: read.error,
                             gs1: read.gs1,
                             reader_initialization: read.reader_initialization,
+                            linked: read.linked,
                             last_line: line_id,
                         });
                     }
@@ -1040,14 +1094,9 @@ pub fn scan_with_images(
         if g.support < 2 && width.min(height) > 4 {
             continue;
         }
-        // The checkless opt-in bar codes need a third agreeing line, as in the
+        // The unchecked opt-in bar codes need a third agreeing line, as in the
         // localized recovery.
-        if g.support < 3
-            && matches!(
-                g.format.as_str(),
-                "Industrial25" | "IATA25" | "Matrix25" | "Pharmacode"
-            )
-        {
+        if g.support < 3 && linear::is_unchecked_opt_in(&g.format) {
             continue;
         }
         if !g.decoded && (g.support < 3 || g.error > 0.08) {
@@ -1102,6 +1151,7 @@ pub fn scan_with_images(
                 bytes: None,
                 structured_append: None,
                 reader_initialization: g.reader_initialization,
+                linked: g.linked,
                 addon: if addon_confirmed { g.addon } else { None },
                 codabar_start_stop: g.codabar_start_stop,
                 format: g.format,
@@ -1548,6 +1598,7 @@ mod itf_fragment_tests {
             bytes: None,
             structured_append: None,
             reader_initialization: false,
+            linked: false,
             addon: None,
             codabar_start_stop: None,
             format: "ITF".into(),

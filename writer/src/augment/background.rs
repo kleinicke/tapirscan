@@ -15,20 +15,21 @@ use crate::render::luma_f;
 
 /// What the codes are placed on.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum Background {
-    /// One colour (RGB).
+    /// One color (RGB).
     Solid([u8; 3]),
-    /// Linear blend between two colours at a random angle.
+    /// Linear blend between two colors at a random angle.
     Gradient([u8; 3], [u8; 3]),
-    /// Colour modulated by smooth multi-scale noise (paper, cardboard,
+    /// Color modulated by smooth multi-scale noise (paper, cardboard,
     /// fabric); `amount` 0-1 is the modulation depth.
     Texture {
-        /// Base colour.
-        colour: [u8; 3],
+        /// Base color.
+        color: [u8; 3],
         /// Modulation depth, 0-1.
         amount: f32,
     },
-    /// Random shapes and lines in random colours over a texture: a busy
+    /// Random shapes and lines in random colors over a texture: a busy
     /// scene with distracting edges.
     Clutter,
     /// A caller-supplied gray, RGB or RGBA image, scaled to cover the canvas.
@@ -41,7 +42,7 @@ impl Default for Background {
     }
 }
 
-pub(crate) fn colour(c: [u8; 3], channels: usize) -> [f32; 3] {
+pub(crate) fn color(c: [u8; 3], channels: usize) -> [f32; 3] {
     let f = c.map(f32::from);
     if channels == 1 {
         [luma_f(f), 0.0, 0.0]
@@ -55,13 +56,13 @@ pub(crate) fn fill(img: &mut Planes, background: &Background, rng: &mut Rng) {
     let (w, h) = (img.width, img.height);
     match background {
         Background::Solid(c) => {
-            let c = colour(*c, ch);
+            let c = color(*c, ch);
             for (p, &v) in img.planes.iter_mut().zip(&c) {
                 p.fill(v);
             }
         }
         Background::Gradient(a, b) => {
-            let (a, b) = (colour(*a, ch), colour(*b, ch));
+            let (a, b) = (color(*a, ch), color(*b, ch));
             let angle = rng.range(0.0, std::f32::consts::TAU);
             let (dx, dy) = (angle.cos(), angle.sin());
             let half = f32::midpoint(w as f32 * dx.abs(), h as f32 * dy.abs());
@@ -75,8 +76,8 @@ pub(crate) fn fill(img: &mut Planes, background: &Background, rng: &mut Rng) {
                 }
             }
         }
-        Background::Texture { colour: c, amount } => {
-            let c = colour(*c, ch);
+        Background::Texture { color: c, amount } => {
+            let c = color(*c, ch);
             texture(img, c, *amount, rng);
         }
         Background::Clutter => clutter(img, rng),
@@ -105,7 +106,7 @@ fn texture(img: &mut Planes, c: [f32; 3], amount: f32, rng: &mut Rng) {
     let (w, h) = (img.width, img.height);
     let seed = rng.next_u64();
     let base = rng.range(40.0, 160.0);
-    // Slight per-channel tint variation keeps colour textures from looking flat.
+    // Slight per-channel tint variation keeps color textures from looking flat.
     let tint: [f32; 3] = std::array::from_fn(|_| rng.range(-0.1, 0.1) * amount);
     for y in 0..h {
         for x in 0..w {
@@ -128,13 +129,13 @@ fn texture(img: &mut Planes, c: [f32; 3], amount: f32, rng: &mut Rng) {
 
 fn clutter(img: &mut Planes, rng: &mut Rng) {
     let ch = img.planes.len();
-    let random_colour = |rng: &mut Rng| colour(std::array::from_fn(|_| rng.below(256) as u8), ch);
-    let base = random_colour(rng);
+    let random_color = |rng: &mut Rng| color(std::array::from_fn(|_| rng.below(256) as u8), ch);
+    let base = random_color(rng);
     texture(img, base, 0.4, rng);
     let (w, h) = (img.width as f32, img.height as f32);
     let shapes = 12 + rng.below(30);
     for _ in 0..shapes {
-        let c = random_colour(rng);
+        let c = random_color(rng);
         let (cx, cy) = (rng.range(0.0, w), rng.range(0.0, h));
         let size = rng.range(0.03, 0.3) * w.min(h);
         let kind = rng.below(3);

@@ -41,7 +41,7 @@ public final class Scanner implements AutoCloseable {
     public Scanner(ScannerOptions options) {
         this.options = Objects.requireNonNull(options);
         try (Arena arena = Arena.ofConfined()) {
-            MemorySegment config = arena.allocate(Native.SCANNER_OPTIONS);
+            MemorySegment config = Native.sized(arena.allocate(Native.SCANNER_OPTIONS));
             config.set(JAVA_INT, offset(Native.SCANNER_OPTIONS, "mode"), options.mode().code());
             config.set(JAVA_LONG, offset(Native.SCANNER_OPTIONS, "formats"), Format.mask(options.formats()));
             config.set(JAVA_INT, offset(Native.SCANNER_OPTIONS, "addonPolicy"), options.eanAddOnPolicy().code());
@@ -96,14 +96,14 @@ public final class Scanner implements AutoCloseable {
         try (Arena arena = Arena.ofConfined()) {
             // Native code cannot read the Java heap: copy only the addressed bytes.
             MemorySegment pixels = image.pixels().isNative() ? image.pixels() : staged(image.pixels(), length);
-            MemorySegment input = arena.allocate(Native.IMAGE);
+            MemorySegment input = Native.sized(arena.allocate(Native.IMAGE));
             input.set(ADDRESS, offset(Native.IMAGE, "data"), pixels);
             input.set(JAVA_LONG, offset(Native.IMAGE, "length"), length);
             input.set(JAVA_LONG, offset(Native.IMAGE, "width"), image.width());
             input.set(JAVA_LONG, offset(Native.IMAGE, "height"), image.height());
             input.set(JAVA_INT, offset(Native.IMAGE, "channels"), image.channels());
             input.set(JAVA_LONG, offset(Native.IMAGE, "stride"), image.stride());
-            MemorySegment settings = arena.allocate(Native.SCAN_OPTIONS);
+            MemorySegment settings = Native.sized(arena.allocate(Native.SCAN_OPTIONS));
             settings.set(JAVA_LONG, offset(Native.SCAN_OPTIONS, "formats"), scan.formats().map(Format::mask).orElse(0L));
             MemorySegment out = arena.allocate(JAVA_LONG);
             MemorySegment error = arena.allocate(Native.ERROR);
@@ -145,7 +145,7 @@ public final class Scanner implements AutoCloseable {
         List<Barcode> barcodes = new ArrayList<>();
         MemorySegment value = arena.allocate(Native.BARCODE);
         for (long i = 0; i < count; i++) {
-            lib.check(Native.call(lib.barcode, result, i, value));
+            lib.check(Native.call(lib.barcode, result, i, Native.sized(value)));
             long appendCount = value.get(JAVA_LONG, offset(Native.BARCODE, "appendCount"));
             int parity = value.get(JAVA_INT, offset(Native.BARCODE, "parity"));
             Optional<StructuredAppend> append = appendCount == 0 ? Optional.empty()
@@ -153,6 +153,10 @@ public final class Scanner implements AutoCloseable {
                             text(arena, result, i, STRUCTURED_APPEND_ID, value.get(JAVA_LONG, offset(Native.BARCODE, "appendIdLength"))),
                             parity < 0 ? OptionalInt.empty() : OptionalInt.of(parity)));
             Format format = Format.fromBit(value.get(JAVA_LONG, offset(Native.BARCODE, "format")));
+            long linear = value.get(JAVA_LONG, offset(Native.BARCODE, "compositeLinearFormat"));
+            Optional<Composite> composite = linear == 0 ? Optional.empty()
+                    : Optional.of(new Composite(Format.fromBit(linear),
+                            value.get(JAVA_LONG, offset(Native.BARCODE, "compositeLinearLength"))));
             barcodes.add(new Barcode(
                     text(arena, result, i, TEXT, value.get(JAVA_LONG, offset(Native.BARCODE, "textLength"))).orElseThrow(),
                     format,
@@ -163,7 +167,8 @@ public final class Scanner implements AutoCloseable {
                     tristate(value.get(JAVA_INT, offset(Native.BARCODE, "gs1"))),
                     tristate(value.get(JAVA_INT, offset(Native.BARCODE, "readerInitialization"))),
                     append,
-                    text(arena, result, i, CODABAR_START_STOP, format == Format.CODABAR ? 2 : Native.ABSENT)));
+                    text(arena, result, i, CODABAR_START_STOP, format == Format.CODABAR ? 2 : Native.ABSENT),
+                    composite));
         }
         return List.copyOf(barcodes);
     }
@@ -171,12 +176,12 @@ public final class Scanner implements AutoCloseable {
     private InspectionResult read(Arena arena, long result) {
         List<Barcode> barcodes = readBarcodes(arena, result);
         MemorySegment summary = arena.allocate(Native.SUMMARY);
-        lib.check(Native.call(lib.info, result, summary));
+        lib.check(Native.call(lib.info, result, Native.sized(summary)));
         long regions = summary.get(JAVA_LONG, offset(Native.SUMMARY, "undecodedCount"));
         List<UndecodedRegion> undecoded = new ArrayList<>();
         MemorySegment region = arena.allocate(Native.REGION);
         for (long i = 0; i < regions; i++) {
-            lib.check(Native.call(lib.undecoded, result, i, region));
+            lib.check(Native.call(lib.undecoded, result, i, Native.sized(region)));
             long format = region.get(JAVA_LONG, offset(Native.REGION, "format"));
             undecoded.add(new UndecodedRegion(
                     format == 0 ? Optional.empty() : Optional.of(Format.fromBit(format)), polygon(region, Native.REGION)));

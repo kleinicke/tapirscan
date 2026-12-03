@@ -1,6 +1,6 @@
 use std::process::Command;
 use tapirscan_write::{BitMatrix, Format, Options, StructuredAppend, Symbol, SymbolKind, encode};
-use tapirscan_write_roundtrip::{DIGITS, Rng, read};
+use tapirscan_write_roundtrip::{DIGITS, Rng, read, zint_for, zint_output};
 
 const UPPER: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:";
 const LOWER: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789 _,;!?";
@@ -76,11 +76,9 @@ fn qr_every_version_and_level() {
         for ecc in 0..4u8 {
             let len = 3 * usize::from(version) + 5;
             let data = mixed(&mut rng, len);
-            let options = Options {
-                version: Some(version),
-                ecc: Some(ecc),
-                ..Options::default()
-            };
+            let mut options = Options::default();
+            options.version = Some(version);
+            options.ecc = Some(ecc);
             let symbol = encode(Format::QrCode, &data, &options).unwrap();
             assert_eq!(matrix(&symbol).width, 17 + 4 * usize::from(version));
             check(Format::QrCode, &data, &options, 2.0);
@@ -94,11 +92,9 @@ fn qr_every_mask() {
     for version in [1u8, 2, 6, 7, 14, 27, 40] {
         for mask in 0..8u8 {
             let data = mixed(&mut rng, (8 + 2 * usize::from(version)).min(40));
-            let options = Options {
-                version: Some(version),
-                mask: Some(mask),
-                ..Options::default()
-            };
+            let mut options = Options::default();
+            options.version = Some(version);
+            options.mask = Some(mask);
             check(Format::QrCode, &data, &options, 2.5);
         }
     }
@@ -108,10 +104,8 @@ fn qr_every_mask() {
 fn qr_smallest_version_and_full_symbols() {
     let mut rng = Rng::new(12);
     for ecc in 0..4u8 {
-        let options = Options {
-            ecc: Some(ecc),
-            ..Options::default()
-        };
+        let mut options = Options::default();
+        options.ecc = Some(ecc);
         // The longest numeric payload of every few versions fills the symbol.
         for len in [1usize, 17, 34, 58, 101, 202, 427, 800, 1500, 2000] {
             let data = rng.string(DIGITS, len);
@@ -119,18 +113,14 @@ fn qr_smallest_version_and_full_symbols() {
         }
     }
     let max = vec![b'7'; 7089];
-    let options = Options {
-        ecc: Some(0),
-        ..Options::default()
-    };
+    let mut options = Options::default();
+    options.ecc = Some(0);
     let symbol = encode(Format::QrCode, &max, &options).unwrap();
     assert_eq!(matrix(&symbol).width, 177);
     assert!(encode(Format::QrCode, &vec![b'7'; 7090], &options).is_err());
     assert!(encode(Format::QrCode, b"", &options).is_err());
-    let too_small = Options {
-        version: Some(1),
-        ..Options::default()
-    };
+    let mut too_small = Options::default();
+    too_small.version = Some(1);
     assert!(encode(Format::QrCode, &[b'a'; 30], &too_small).is_err());
 }
 
@@ -146,10 +136,8 @@ fn qr_modes() {
             3 => rng.bytes(n),
             _ => mixed(&mut rng, n),
         };
-        let options = Options {
-            ecc: Some(u8::try_from(i % 4).unwrap()),
-            ..Options::default()
-        };
+        let mut options = Options::default();
+        options.ecc = Some(u8::try_from(i % 4).unwrap());
         check(Format::QrCode, &data, &options, [2.0, 3.0, 2.5][i % 3]);
     }
 }
@@ -160,43 +148,36 @@ fn qr_eci() {
     // designator forms, which the reader does not report (unassigned values).
     for eci in [2u32, 3, 4, 9, 13, 20, 22, 26, 27, 28, 29, 30, 170, 899] {
         let data = b"ECI test 12345".to_vec();
-        let options = Options {
-            eci: Some(eci),
-            ..Options::default()
-        };
+        let mut options = Options::default();
+        options.eci = Some(eci);
         check(Format::QrCode, &data, &options, 2.0);
     }
     let found = check(
         Format::QrCode,
         "ECI \u{e4}\u{20ac}".as_bytes(),
-        &Options {
-            eci: Some(26),
-            ..Options::default()
+        &{
+            let mut o = Options::default();
+            o.eci = Some(26);
+            o
         },
         2.0,
     );
     assert_eq!(found.text, "ECI \u{e4}\u{20ac}");
     for eci in [127u32, 128, 16_383, 16_384, 999_999] {
-        let options = Options {
-            eci: Some(eci),
-            ..Options::default()
-        };
+        let mut options = Options::default();
+        options.eci = Some(eci);
         let symbol = encode(Format::QrCode, b"x", &options).unwrap();
         assert_eq!(matrix(&symbol).width, 21);
     }
-    let options = Options {
-        eci: Some(1_000_000),
-        ..Options::default()
-    };
+    let mut options = Options::default();
+    options.eci = Some(1_000_000);
     assert!(encode(Format::QrCode, b"x", &options).is_err());
 }
 
 #[test]
 fn qr_gs1() {
-    let options = Options {
-        gs1: true,
-        ..Options::default()
-    };
+    let mut options = Options::default();
+    options.gs1 = true;
     for input in [
         "(01)09501101530003",
         "(01)09501101530003(17)250101(10)AB%C",
@@ -222,10 +203,8 @@ fn qr_structured_append() {
         (5, 16, 0x00AB),
         (16, 16, 7),
     ] {
-        let options = Options {
-            structured_append: Some(StructuredAppend { index, count, id }),
-            ..Options::default()
-        };
+        let mut options = Options::default();
+        options.structured_append = Some(StructuredAppend::new(index, count, id));
         let data = b"part of a sequence 0123".to_vec();
         let found = check(Format::QrCode, &data, &options, 2.0);
         let sa = found.structured_append.expect("structured append");
@@ -236,21 +215,13 @@ fn qr_structured_append() {
         assert_eq!(sa.parity, Some(u8::try_from(id & 0xff).unwrap()));
     }
     for (index, count, id) in [(0u8, 2u8, 0u16), (3, 2, 0), (1, 1, 0), (1, 17, 0)] {
-        let options = Options {
-            structured_append: Some(StructuredAppend { index, count, id }),
-            ..Options::default()
-        };
+        let mut options = Options::default();
+        options.structured_append = Some(StructuredAppend::new(index, count, id));
         assert!(encode(Format::QrCode, b"x", &options).is_err());
     }
     // The parity byte is one byte wide.
-    let options = Options {
-        structured_append: Some(StructuredAppend {
-            index: 1,
-            count: 2,
-            id: 0x1234,
-        }),
-        ..Options::default()
-    };
+    let mut options = Options::default();
+    options.structured_append = Some(StructuredAppend::new(1, 2, 0x1234));
     assert!(matches!(
         encode(Format::QrCode, b"x", &options),
         Err(tapirscan_write::Error::InvalidOption(_))
@@ -286,12 +257,10 @@ fn micro_qr_every_symbol() {
                     2 if version >= 3 => rng.string(LOWER, n - 2),
                     _ => rng.string(DIGITS, 2),
                 };
-                let options = Options {
-                    version: Some(version),
-                    ecc,
-                    mask,
-                    ..Options::default()
-                };
+                let mut options = Options::default();
+                options.version = Some(version);
+                options.ecc = ecc;
+                options.mask = mask;
                 let symbol = encode(Format::MicroQrCode, &data, &options).unwrap();
                 assert_eq!(matrix(&symbol).width, 9 + 2 * usize::from(version));
                 check(Format::MicroQrCode, &data, &options, 3.0);
@@ -310,11 +279,9 @@ fn micro_qr_every_symbol() {
         (4, 2, 21),
     ] {
         let data = rng.string(DIGITS, digits);
-        let options = Options {
-            version: Some(version),
-            ecc: Some(ecc),
-            ..Options::default()
-        };
+        let mut options = Options::default();
+        options.version = Some(version);
+        options.ecc = Some(ecc);
         check(Format::MicroQrCode, &data, &options, 3.0);
         let longer = rng.string(DIGITS, digits + 1);
         assert!(encode(Format::MicroQrCode, &longer, &options).is_err());
@@ -334,20 +301,15 @@ fn micro_qr_every_symbol() {
         let symbol = encode(Format::MicroQrCode, &data, &o).unwrap();
         assert_eq!(matrix(&symbol).width, width, "{len} digits");
     }
-    let gs1 = Options {
-        gs1: true,
-        ..Options::default()
-    };
+    let mut gs1 = Options::default();
+    gs1.gs1 = true;
     assert!(encode(Format::MicroQrCode, b"1", &gs1).is_err());
     assert!(
-        encode(
-            Format::MicroQrCode,
-            b"1",
-            &Options {
-                ecc: Some(3),
-                ..Options::default()
-            }
-        )
+        encode(Format::MicroQrCode, b"1", &{
+            let mut o = Options::default();
+            o.ecc = Some(3);
+            o
+        })
         .is_err()
     );
 }
@@ -358,12 +320,10 @@ fn rmqr_every_size_and_level() {
     for version in 0..32usize {
         for ecc in [1u8, 3] {
             let mut data = mixed(&mut rng, 1 + version / 8);
-            let options = Options {
-                rows: Some(RMQR_ROWS[version]),
-                columns: Some(RMQR_COLUMNS[version]),
-                ecc: Some(ecc),
-                ..Options::default()
-            };
+            let mut options = Options::default();
+            options.rows = Some(RMQR_ROWS[version]);
+            options.columns = Some(RMQR_COLUMNS[version]);
+            options.ecc = Some(ecc);
             if encode(Format::RmQrCode, &data, &options).is_err() {
                 data = rng.string(DIGITS, 2);
             }
@@ -380,12 +340,10 @@ fn rmqr_full_symbols() {
     let mut rng = Rng::new(31);
     for version in 0..32usize {
         for ecc in [1u8, 3] {
-            let options = Options {
-                rows: Some(RMQR_ROWS[version]),
-                columns: Some(RMQR_COLUMNS[version]),
-                ecc: Some(ecc),
-                ..Options::default()
-            };
+            let mut options = Options::default();
+            options.rows = Some(RMQR_ROWS[version]);
+            options.columns = Some(RMQR_COLUMNS[version]);
+            options.ecc = Some(ecc);
             // Longest numeric payload that still fits.
             let mut len = 1;
             while encode(Format::RmQrCode, &vec![b'1'; len + 1], &options).is_ok() {
@@ -404,55 +362,37 @@ fn rmqr_default_size_eci_gs1() {
     let found = check(
         Format::RmQrCode,
         b"eci",
-        &Options {
-            eci: Some(26),
-            ..Options::default()
+        &{
+            let mut o = Options::default();
+            o.eci = Some(26);
+            o
         },
         3.0,
     );
     println!("rmqr eci text {:?}", found.text);
-    let gs1 = Options {
-        gs1: true,
-        ..Options::default()
-    };
+    let mut gs1 = Options::default();
+    gs1.gs1 = true;
     let symbol = encode(Format::RmQrCode, b"(01)09501101530003(10)ABC", &gs1).unwrap();
     let found = read(&symbol, 3.0);
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].gs1, Some(true));
-    let sa = Options {
-        structured_append: Some(StructuredAppend {
-            index: 1,
-            count: 2,
-            id: 0,
-        }),
-        ..Options::default()
-    };
+    let mut sa = Options::default();
+    sa.structured_append = Some(StructuredAppend::new(1, 2, 0));
     assert!(encode(Format::RmQrCode, b"1", &sa).is_err());
     assert!(encode(Format::RmQrCode, &[b'1'; 400], &Options::default()).is_err());
 }
 
 // ------------------------------------------------------------- Zint reference
 
-fn zint() -> Option<&'static str> {
-    ["zint", "/opt/homebrew/bin/zint", "/usr/local/bin/zint"]
-        .into_iter()
-        .find(|p| Command::new(p).arg("--version").output().is_ok())
-}
-
 /// Matrix rows printed by `zint --dump` (hexadecimal, bit-packed rows).
-fn zint_matrix(exe: &str, args: &[String], data: &[u8], width: usize) -> Option<Vec<Vec<bool>>> {
-    let out = Command::new(exe)
+fn zint_matrix(exe: &str, args: &[String], data: &[u8], width: usize) -> Vec<Vec<bool>> {
+    let mut command = Command::new(exe);
+    command
         .args(args)
         .arg("--dump")
         .arg("-d")
-        .arg(String::from_utf8_lossy(data).as_ref())
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let text = String::from_utf8_lossy(&out.stdout);
-    let rows: Vec<Vec<bool>> = text
+        .arg(String::from_utf8_lossy(data).as_ref());
+    String::from_utf8_lossy(&zint_output(&mut command))
         .lines()
         .filter(|l| !l.trim().is_empty())
         .map(|l| {
@@ -466,8 +406,7 @@ fn zint_matrix(exe: &str, args: &[String], data: &[u8], width: usize) -> Option<
                 .collect();
             bits[..width].to_vec()
         })
-        .collect();
-    Some(rows)
+        .collect()
 }
 
 /// Compare our symbol with Zint's; returns true when identical.
@@ -480,9 +419,7 @@ fn same_as_zint(
 ) -> bool {
     let symbol = encode(format, data, options).unwrap();
     let m = matrix(&symbol);
-    let Some(rows) = zint_matrix(exe, args, data, m.width) else {
-        panic!("zint failed for {args:?}");
-    };
+    let rows = zint_matrix(exe, args, data, m.width);
     rows.len() == m.height
         && rows
             .iter()
@@ -492,8 +429,7 @@ fn same_as_zint(
 
 #[test]
 fn zint_qr_forced_version_level_mask() {
-    let Some(exe) = zint() else {
-        eprintln!("zint not found, skipping");
+    let Some(exe) = zint_for("zint_qr_forced_version_level_mask") else {
         return;
     };
     let mut rng = Rng::new(40);
@@ -509,12 +445,10 @@ fn zint_qr_forced_version_level_mask() {
                 rng.string(LOWER, len),
             ] {
                 // Pure single-mode payloads: all optimal segmentations coincide.
-                let options = Options {
-                    version: Some(version),
-                    ecc: Some(ecc),
-                    mask: Some(mask),
-                    ..Options::default()
-                };
+                let mut options = Options::default();
+                options.version = Some(version);
+                options.ecc = Some(ecc);
+                options.mask = Some(mask);
                 let args = [
                     "-b".to_string(),
                     "58".to_string(),
@@ -542,7 +476,7 @@ fn zint_qr_forced_version_level_mask() {
 
 #[test]
 fn zint_qr_automatic_mask() {
-    let Some(exe) = zint() else {
+    let Some(exe) = zint_for("zint_qr_automatic_mask") else {
         return;
     };
     // Zint scores masks with its own penalty rules, so the chosen mask can differ
@@ -553,11 +487,9 @@ fn zint_qr_automatic_mask() {
     for version in 1..=40u8 {
         for ecc in 0..4u8 {
             let data = rng.string(UPPER, 3 * usize::from(version) + 4);
-            let options = Options {
-                version: Some(version),
-                ecc: Some(ecc),
-                ..Options::default()
-            };
+            let mut options = Options::default();
+            options.version = Some(version);
+            options.ecc = Some(ecc);
             let args = [
                 "-b".to_string(),
                 "58".to_string(),
@@ -570,10 +502,8 @@ fn zint_qr_automatic_mask() {
                 continue;
             }
             let forced = (0..8u8).any(|mask| {
-                let o = Options {
-                    mask: Some(mask),
-                    ..options.clone()
-                };
+                let mut o = options.clone();
+                o.mask = Some(mask);
                 same_as_zint(exe, Format::QrCode, &args, &data, &o)
             });
             assert!(forced, "v{version} ecc{ecc} differs beyond the mask");
@@ -584,7 +514,7 @@ fn zint_qr_automatic_mask() {
 
 #[test]
 fn zint_micro_qr() {
-    let Some(exe) = zint() else {
+    let Some(exe) = zint_for("zint_micro_qr") else {
         return;
     };
     let mut rng = Rng::new(42);
@@ -608,12 +538,10 @@ fn zint_micro_qr() {
                     2 if version >= 3 => rng.string(LOWER, 3),
                     _ => rng.string(DIGITS, 2),
                 };
-                let options = Options {
-                    version: Some(version),
-                    ecc: Some(ecc),
-                    mask: Some(mask),
-                    ..Options::default()
-                };
+                let mut options = Options::default();
+                options.version = Some(version);
+                options.ecc = Some(ecc);
+                options.mask = Some(mask);
                 let args = [
                     "-b".to_string(),
                     "97".to_string(),
@@ -642,7 +570,7 @@ fn zint_micro_qr() {
 
 #[test]
 fn zint_rmqr() {
-    let Some(exe) = zint() else {
+    let Some(exe) = zint_for("zint_rmqr") else {
         return;
     };
     let mut rng = Rng::new(43);
@@ -655,12 +583,10 @@ fn zint_rmqr() {
                 rng.string(UPPER, 3),
                 rng.string(LOWER, 2),
             ] {
-                let options = Options {
-                    rows: Some(RMQR_ROWS[version]),
-                    columns: Some(RMQR_COLUMNS[version]),
-                    ecc: Some(ecc),
-                    ..Options::default()
-                };
+                let mut options = Options::default();
+                options.rows = Some(RMQR_ROWS[version]);
+                options.columns = Some(RMQR_COLUMNS[version]);
+                options.ecc = Some(ecc);
                 let args = [
                     "-b".to_string(),
                     "145".to_string(),
@@ -683,7 +609,7 @@ fn zint_rmqr() {
 
 #[test]
 fn zint_qr_eci_gs1_structured_append() {
-    let Some(exe) = zint() else {
+    let Some(exe) = zint_for("zint_qr_eci_gs1_structured_append") else {
         return;
     };
     let base = |version: u8| {
@@ -695,19 +621,21 @@ fn zint_qr_eci_gs1_structured_append() {
             "--mask=3".to_string(),
         ]
     };
-    let options = |o: Options| Options {
-        version: Some(5),
-        ecc: Some(1),
-        mask: Some(3),
-        ..o
+    let options = |o: Options| {
+        let mut options = o;
+        options.version = Some(5);
+        options.ecc = Some(1);
+        options.mask = Some(3);
+        options
     };
     let mut bad = Vec::new();
     for eci in [3u32, 26, 127, 899, 16_384] {
         let mut args = base(5);
         args.push(format!("--eci={eci}"));
-        let o = options(Options {
-            eci: Some(eci),
-            ..Options::default()
+        let o = options({
+            let mut o = Options::default();
+            o.eci = Some(eci);
+            o
         });
         if !same_as_zint(exe, Format::QrCode, &args, b"ABC 123 xyz", &o) {
             bad.push(format!("eci {eci}"));
@@ -716,9 +644,10 @@ fn zint_qr_eci_gs1_structured_append() {
     for (index, count, id) in [(1u8, 2u8, 0u16), (2, 2, 77), (7, 16, 255)] {
         let mut args = base(5);
         args.push(format!("--structapp={index},{count},{id}"));
-        let o = options(Options {
-            structured_append: Some(StructuredAppend { index, count, id }),
-            ..Options::default()
+        let o = options({
+            let mut o = Options::default();
+            o.structured_append = Some(StructuredAppend::new(index, count, id));
+            o
         });
         if !same_as_zint(exe, Format::QrCode, &args, b"ABC 123 xyz", &o) {
             bad.push(format!("structapp {index},{count},{id}"));
@@ -731,9 +660,10 @@ fn zint_qr_eci_gs1_structured_append() {
     ] {
         let mut args = base(5);
         args.extend(["--gs1", "--gs1parens", "--gs1nocheck"].map(String::from));
-        let o = options(Options {
-            gs1: true,
-            ..Options::default()
+        let o = options({
+            let mut o = Options::default();
+            o.gs1 = true;
+            o
         });
         if !same_as_zint(exe, Format::QrCode, &args, data.as_bytes(), &o) {
             bad.push(format!("gs1 {data}"));
@@ -745,7 +675,7 @@ fn zint_qr_eci_gs1_structured_append() {
 
 #[test]
 fn zint_qr_mixed_modes_report() {
-    let Some(exe) = zint() else {
+    let Some(exe) = zint_for("zint_qr_mixed_modes_report") else {
         return;
     };
     // Mixed-mode payloads: optimal segmentations can tie, so only report.
@@ -759,12 +689,10 @@ fn zint_qr_mixed_modes_report() {
                 d.extend(rng.string(UPPER, 12));
                 d
             };
-            let options = Options {
-                version: Some(version),
-                ecc: Some(1),
-                mask: Some(2),
-                ..Options::default()
-            };
+            let mut options = Options::default();
+            options.version = Some(version);
+            options.ecc = Some(1);
+            options.mask = Some(2);
             let args = [
                 "-b".to_string(),
                 "58".to_string(),
@@ -849,7 +777,7 @@ fn zint_binary(exe: &str, args: &[String], data: &[u8], width: usize) -> Option<
 /// mixed payloads are reported. Every symbol must read back exactly.
 #[test]
 fn kanji_modes() {
-    let exe = zint();
+    let exe = zint_for("kanji_modes (Zint comparison)");
     let mut rng = Rng::new(88);
     let (mut same, mut total, mut mixed_same, mut mixed_total) = (0, 0, 0, 0);
     let mut unread = Vec::new();
@@ -866,18 +794,16 @@ fn kanji_modes() {
             let data = sjis(&mut rng, len, ascii, assigned);
             let rmqr = format == Format::RmQrCode;
             let size = version.map(usize::from);
-            let options = Options {
-                version: if rmqr { None } else { version },
-                rows: size.filter(|_| rmqr).map(|v| RMQR_ROWS[v]),
-                columns: size.filter(|_| rmqr).map(|v| RMQR_COLUMNS[v]),
-                multibyte: true,
-                ecc: Some(1),
-                mask: match format {
-                    Format::QrCode => Some(2),
-                    Format::MicroQrCode => Some(1),
-                    _ => None,
-                },
-                ..Options::default()
+            let mut options = Options::default();
+            options.version = if rmqr { None } else { version };
+            options.rows = size.filter(|_| rmqr).map(|v| RMQR_ROWS[v]);
+            options.columns = size.filter(|_| rmqr).map(|v| RMQR_COLUMNS[v]);
+            options.multibyte = true;
+            options.ecc = Some(1);
+            options.mask = match format {
+                Format::QrCode => Some(2),
+                Format::MicroQrCode => Some(1),
+                _ => None,
             };
             let symbol = match encode(format, &data, &options) {
                 Ok(s) => s,
@@ -888,14 +814,11 @@ fn kanji_modes() {
             if assigned && (found.len() != 1 || payload(&found[0]) != data) {
                 unread.push((format, version, data.clone(), found.first().map(payload)));
             }
-            let plain = encode(
-                format,
-                &data,
-                &Options {
-                    multibyte: false,
-                    ..options.clone()
-                },
-            );
+            let plain = encode(format, &data, &{
+                let mut o = options.clone();
+                o.multibyte = false;
+                o
+            });
             if let Ok(plain) = plain {
                 let (a, b) = (matrix(&symbol), matrix(&plain));
                 assert!(a.width * a.height <= b.width * b.height || version.is_some());

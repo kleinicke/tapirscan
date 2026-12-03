@@ -2,7 +2,8 @@
 
 Scan sessions turn decoded results into an intentional single scan or a list.
 They own no scanner, camera, storage or UI. This is an additive preview API;
-minor releases may refine it. The native ABI and decoder are unchanged.
+minor releases may refine it. Sessions add no decoder behavior and no native
+ABI functions; they are written in each binding's own language.
 
 ## Shared behavior
 
@@ -13,7 +14,6 @@ minor releases may refine it. The native ABI and decoder are unchanged.
 - Finish locks acceptance and undo, including for an empty list. Reset empties the session, clears history and retains the selected mode.
 - Entries and finished results are immutable snapshots unaffected by later edits or reset.
 - Keep each session on one thread, actor or isolate. History grows with accepted units; reset or finish bounded application tasks instead of keeping an unlimited session alive.
-- Quantities have the JavaScript safe-integer ceiling (9,007,199,254,740,991). Overflow is an error (a precondition failure in Swift).
 
 The application decides which decoded results to accept. When several barcodes
 are visible, ask the user to select one or explicitly choose list behavior.
@@ -22,25 +22,25 @@ and JSON serialization remain the application's responsibility.
 
 ## Language coverage
 
-| Binding                 | Session creation                                                                  | Accept a decoded barcode                       |
-| ----------------------- | --------------------------------------------------------------------------------- | ---------------------------------------------- |
-| JavaScript / TypeScript | `new ScanSession({mode: "list"})` from `tapirscan/session`                        | `session.accept(barcode)`                      |
-| Python                  | `ScanSession(mode="list")` from `tapirscan`                                       | `session.accept(barcode.format, barcode.text)` |
-| Java                    | `new ScanSession(ScanSession.Mode.LIST)` from `org.tapirscan`                     | `session.accept(barcode)`                      |
-| Android Java / Kotlin   | Same Java API, package `org.tapirscan.android`                                    | `session.accept(barcode)`                      |
-| Swift                   | `ScanSession(mode: .list)` from `Tapirscan`                                       | `session.accept(barcode)`                      |
-| Dart / Flutter          | `ScanSession(mode: ScanSessionMode.list)` from `package:tapirscan/tapirscan.dart` | `session.acceptBarcode(barcode)`               |
+Every binding except C accepts a decoded barcode as `accept(barcode)` (Rust:
+`accept(barcode, repeat)`).
 
-Java and Android also accept `(Format, String)` directly. Swift accepts
-`(format: Format, text: String)`; Dart accepts `(Format, String)`. Python names
-the format argument `barcode_format`. To add an intentional extra unit, pass
-`repeat=True` in Python, `repeat: true` in JavaScript/Swift/Dart, or a third `true`
-argument to Java's format/text overload.
+| Binding                 | Session creation                                                                  | Accept a format and text                   | Add a unit of a duplicate                 |
+| ----------------------- | --------------------------------------------------------------------------------- | ------------------------------------------ | ----------------------------------------- |
+| JavaScript / TypeScript | `new ScanSession({mode: "list"})` from `tapirscan/session`                        | `session.accept({format, text})`           | `session.accept(barcode, {repeat: true})` |
+| Python                  | `ScanSession(mode="list")` from `tapirscan`                                       | `session.accept(format, text)`             | `session.accept(barcode, repeat=True)`    |
+| Java                    | `new ScanSession(ScanSession.Mode.LIST)` from `org.tapirscan`                     | `session.accept(format, text)`             | `session.accept(barcode, true)`           |
+| Android Java / Kotlin   | Same Java API, package `org.tapirscan.android`                                    | `session.accept(format, text)`             | `session.accept(barcode, true)`           |
+| Swift                   | `ScanSession(mode: .list)` from `Tapirscan`                                       | `session.accept(format: format, text: t)`  | `session.accept(barcode, repeat: true)`   |
+| Dart / Flutter          | `ScanSession(mode: ScanSessionMode.list)` from `package:tapirscan/tapirscan.dart` | `session.acceptText(format, text)`         | `session.accept(barcode, repeat: true)`   |
+| C++                     | `tapirscan::ScanSession session(tapirscan::ScanSessionMode::List)`                | `session.accept(format, text)`             | `session.accept(barcode, true)`           |
+| Rust                    | `ScanSession::new(ScanSessionMode::List)` from `tapirscan`                        | `session.accept_text(format, text, false)` | `session.accept(barcode, true)`           |
 
-All expose `entries`, `finished`, `undo`, `finish` and `reset` (Java uses methods
-for its accessors). The undo availability property is `can_undo` in Python,
-`canUndo` in JavaScript/Swift/Dart, and `canUndo()` in Java/Android.
-C, C++ and Rust remain decoding APIs without a session helper.
+The format-and-text forms take the same repeat option. All sessions offer
+`entries`, `finished`, `undo`, `finish` and `reset` (methods in Java, C++ and
+Rust), and an undo availability property: `canUndo` in JavaScript, Swift and
+Dart, `canUndo()` in Java and Android, `can_undo` in Python and `can_undo()` in
+C++ and Rust. C stays a decoding API without a session.
 
 ## Camera controls are separate
 

@@ -9,7 +9,7 @@ use crate::symbol::{
 };
 
 /// SVG document of `symbol`. Uses `module_size`, `quiet_zone`, `bar_height`
-/// and the colours of `options`; colour alpha becomes opacity.
+/// and the colors of `options`; color alpha becomes opacity.
 #[must_use]
 pub fn to_svg(symbol: &Symbol, options: &RenderOptions) -> String {
     let s = options.module_size;
@@ -30,7 +30,7 @@ pub fn to_svg(symbol: &Symbol, options: &RenderOptions) -> String {
     let _ = write!(
         out,
         r#"<g fill="{}" transform="translate({} {}) scale({s})">"#,
-        colour(options.foreground),
+        color(options.foreground),
         f32::from(qz.left) * s,
         f32::from(qz.top) * s
     );
@@ -101,7 +101,7 @@ pub fn to_svg(symbol: &Symbol, options: &RenderOptions) -> String {
             let _ = write!(
                 out,
                 r#"<circle cx="{cx}" cy="{cy}" r="{r}" fill="none" stroke="{}" stroke-width="{}"/>"#,
-                colour(options.foreground),
+                color(options.foreground),
                 outer - inner
             );
         }
@@ -135,7 +135,7 @@ fn header(w: f32, h: f32, rotation: f32, background: [u8; 4]) -> String {
     let _ = write!(
         out,
         r#"<rect width="100%" height="100%" fill="{}"/>"#,
-        colour(background)
+        color(background)
     );
     if rotation != 0.0 {
         let (cw, ch) = rotated_size(w, h, rotation.to_radians());
@@ -151,12 +151,13 @@ fn header(w: f32, h: f32, rotation: f32, background: [u8; 4]) -> String {
     out
 }
 
+// Symbol sizes stay far below 2^24, so the conversion is exact.
 #[allow(clippy::cast_precision_loss)]
 fn to_f32(v: usize) -> f32 {
     v as f32
 }
 
-fn colour(c: [u8; 4]) -> String {
+fn color(c: [u8; 4]) -> String {
     if c[3] == 255 {
         format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])
     } else {

@@ -3,8 +3,8 @@
 // inside a Tapirscan checkout, it builds one with Cargo. Otherwise, as when
 // installed from pub.dev, it downloads the library from the GitHub release of
 // the package version and verifies it against hook/SHA256SUMS, which the
-// release adds to the package. Unsupported targets, such as 32-bit Android,
-// get no library, and `Tapirscan.isSupported` is false there.
+// release adds to the package. Unsupported targets get no library, and
+// `Tapirscan.isSupported` is false there.
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';

@@ -85,6 +85,48 @@ fn pixels4(
         f32x4_extract_lane::<3>(value),
     ])
 }
+/// Cosine of the angle between a scanline and the bar normal from which
+/// [`refine_retail`] takes the symbol as rotated: four degrees.
+const ROTATED: f32 = 0.9976;
+/// Cosine of eight degrees: bar angle estimates further apart than this cannot
+/// both be right.
+const ALIASED: f32 = 0.9903;
+/// Direction of the dominant gradient inside `quad`, sampled on `columns` by
+/// `rows` points: the normal of its bars. `None` without one clear direction.
+fn bar_normal(
+    image: &[u8],
+    width: usize,
+    height: usize,
+    quad: Quad,
+    [columns, rows]: [u16; 2],
+) -> Option<f32> {
+    let edge = [quad[1][0] - quad[0][0], quad[1][1] - quad[0][1]];
+    let side = [quad[3][0] - quad[0][0], quad[3][1] - quad[0][1]];
+    let mut xx = 0_f64;
+    let mut yy = 0_f64;
+    let mut xy = 0_f64;
+    for j in 0..rows {
+        for i in 0..columns {
+            let u = (f32::from(i) + 0.5) / f32::from(columns);
+            let v = (f32::from(j) + 0.5) / f32::from(rows);
+            let x = crate::numeric::f32_isize((quad[0][0] + edge[0] * u + side[0] * v).round());
+            let y = crate::numeric::f32_isize((quad[0][1] + edge[1] * u + side[1] * v).round());
+            if x < 1 || y < 1 || x >= (width).cast_signed() - 1 || y >= (height).cast_signed() - 1 {
+                continue;
+            }
+            let at = (y).cast_unsigned() * width + (x).cast_unsigned();
+            let dx = f64::from(image[at + 1]) - f64::from(image[at - 1]);
+            let dy = f64::from(image[at + width]) - f64::from(image[at - width]);
+            xx += dx * dx;
+            yy += dy * dy;
+            xy += dx * dy;
+        }
+    }
+    if (xx - yy).hypot(2. * xy) < f64::midpoint(xx, yy) || xx + yy < 100. {
+        return None;
+    }
+    Some(crate::numeric::f64_f32(0.5 * (2. * xy).atan2(xx - yy)))
+}
 pub(crate) fn refine(image: &[u8], width: usize, height: usize, quad: Quad) -> Quad {
     refine_axes(image, width, height, quad, false)
 }
@@ -106,30 +148,21 @@ fn refine_axes(image: &[u8], width: usize, height: usize, quad: Quad, preserve_a
     if length < 30. {
         return quad;
     }
-    let mut xx = 0_f64;
-    let mut yy = 0_f64;
-    let mut xy = 0_f64;
-    for j in 0..5 {
-        for i in 0..64 {
-            let u = (crate::numeric::f64_f32(f64::from(i)) + 0.5) / 64.;
-            let v = (crate::numeric::f64_f32(f64::from(j)) + 0.5) / 5.;
-            let x = crate::numeric::f32_isize((quad[0][0] + edge[0] * u + side[0] * v).round());
-            let y = crate::numeric::f32_isize((quad[0][1] + edge[1] * u + side[1] * v).round());
-            if x < 1 || y < 1 || x >= (width).cast_signed() - 1 || y >= (height).cast_signed() - 1 {
-                continue;
-            }
-            let at = (y).cast_unsigned() * width + (x).cast_unsigned();
-            let dx = f64::from(image[at + 1]) - f64::from(image[at - 1]);
-            let dy = f64::from(image[at + width]) - f64::from(image[at - width]);
-            xx += dx * dx;
-            yy += dy * dy;
-            xy += dx * dy;
+    let Some(mut theta) = bar_normal(image, width, height, quad, [64, 5]) else {
+        return quad;
+    };
+    let turned = |theta: f32| (theta.cos() * edge[0] + theta.sin() * edge[1]).abs() / length;
+    // A few hundred samples can fall into step with the bars and report a wrong
+    // angle. A turn away from the scanline is checked on a denser grid, which
+    // replaces the estimate only when the two clearly disagree.
+    if turned(theta) < ROTATED {
+        let Some(dense) = bar_normal(image, width, height, quad, [257, 17]) else {
+            return quad;
+        };
+        if (dense - theta).cos().abs() < ALIASED {
+            theta = dense;
         }
     }
-    if (xx - yy).hypot(2. * xy) < f64::midpoint(xx, yy) || xx + yy < 100. {
-        return quad;
-    }
-    let mut theta = crate::numeric::f64_f32(0.5 * (2. * xy).atan2(xx - yy));
     if theta.cos() * edge[0] + theta.sin() * edge[1] < 0. {
         theta += std::f32::consts::PI;
     }
@@ -141,8 +174,10 @@ fn refine_axes(image: &[u8], width: usize, height: usize, quad: Quad, preserve_a
     }
     // A valid scanline need not be perpendicular to the bars, especially on
     // curved labels. Preserve its endpoints; extend along the bar direction
-    // instead of rotating the decoded span away from the actual symbol.
-    let (cosine, rotation_sine, axis_width, shear) = if preserve_axis {
+    // instead of rotating the decoded span away from the actual symbol. Bars
+    // more than four degrees off are those of a rotated symbol, whose box
+    // follows them.
+    let (cosine, rotation_sine, axis_width, shear) = if preserve_axis && agreement > ROTATED {
         let u = [edge[0] / length, edge[1] / length];
         let shear = (cosine * u[1] - rotation_sine * u[0]) / agreement;
         (u[0], u[1], length, shear)
@@ -407,6 +442,7 @@ mod tests {
             bytes: None,
             structured_append: None,
             reader_initialization: false,
+            linked: false,
             addon: None,
             codabar_start_stop: None,
             format: "EAN8".into(),
@@ -442,6 +478,82 @@ mod tests {
         assert_eq!(reads.len(), 2);
         assert_eq!(reads[0].polygon[0], [20., 20.]);
         assert_eq!(reads[1].polygon[0], [200., 20.]);
+    }
+    #[test]
+    fn box_angle_survives_samples_in_step_with_the_bars() {
+        let (width, height) = (630_usize, 558_usize);
+        let (sine, cosine) = (-35_f32).to_radians().sin_cos();
+        let mut image = vec![255; width * height];
+        for y in 0..height {
+            for x in 0..width {
+                let (dx, dy) = (
+                    crate::numeric::usize_f32(x) - 315.,
+                    crate::numeric::usize_f32(y) - 279.,
+                );
+                let (along, across) = (dx * cosine + dy * sine, dy * cosine - dx * sine);
+                if along.abs() < 246. && across.abs() < 100. {
+                    let wave = (along * 0.78).sin() + (along * 0.31).sin();
+                    image[y * width + x] = crate::numeric::f32_u8(127.5 + 60. * wave);
+                }
+            }
+        }
+        // A wide decoded span on a line ten degrees off the bar normal.
+        let line: Quad = [[92., 422.7], [459., 55.8], [538.2, 135.], [171.2, 501.9]];
+        // Every point of the sparse grid sits on a stray edge turned 18 degrees.
+        for row in 0..5_u16 {
+            for column in 0..64_u16 {
+                let (along_edge, along_side) =
+                    ((f32::from(column) + 0.5) / 64., (f32::from(row) + 0.5) / 5.);
+                let [x, y] = [0, 1].map(|k| {
+                    let at = line[0][k]
+                        + (line[1][k] - line[0][k]) * along_edge
+                        + (line[3][k] - line[0][k]) * along_side;
+                    crate::numeric::f32_usize(at.round())
+                });
+                (image[y * width + x - 1], image[y * width + x + 1]) = (7, 248);
+                (image[(y - 1) * width + x], image[(y + 1) * width + x]) = (165, 90);
+            }
+        }
+        let sparse = bar_normal(&image, width, height, line, [64, 5]).unwrap();
+        assert!((sparse.to_degrees() + 17.).abs() < 2., "{sparse}");
+        let quad = refine(&image, width, height, line);
+        let slope = (quad[1][1] - quad[0][1])
+            .atan2(quad[1][0] - quad[0][0])
+            .to_degrees();
+        assert!((slope + 35.).abs() < 4., "{slope} {quad:?}");
+    }
+    #[test]
+    fn retail_box_follows_rotated_bars_and_keeps_a_near_perpendicular_line() {
+        let (w, h) = (260_usize, 220_usize);
+        let bars = |degrees: f32| {
+            let (sine, cosine) = degrees.to_radians().sin_cos();
+            let mut image = vec![255; w * h];
+            for y in 0..h {
+                for x in 0..w {
+                    let (dx, dy) = (
+                        crate::numeric::usize_f32(x) - 130.,
+                        crate::numeric::usize_f32(y) - 110.,
+                    );
+                    let (along, across) = (dx * cosine + dy * sine, dy * cosine - dx * sine);
+                    // Soft-edged bars of two widths, as a camera shows them.
+                    if along.abs() < 80. && across.abs() < 45. {
+                        let wave = (along * 0.45).sin() + (along * 0.2).sin();
+                        image[y * w + x] = crate::numeric::f32_u8(127.5 + 60. * wave);
+                    }
+                }
+            }
+            image
+        };
+        let line = [[50., 100.], [210., 100.], [210., 120.], [50., 120.]];
+        let slope = |quad: Quad| {
+            (quad[1][1] - quad[0][1])
+                .atan2(quad[1][0] - quad[0][0])
+                .to_degrees()
+        };
+        let rotated = refine_retail(&bars(15.), w, h, line);
+        assert!((slope(rotated) - 15.).abs() < 2., "{rotated:?}");
+        let near = refine_retail(&bars(2.), w, h, line);
+        assert!(slope(near).abs() < 0.01, "{near:?}");
     }
     #[test]
     fn texture_extent_stops_between_distinct_identical_copies() {

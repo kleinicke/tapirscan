@@ -42,7 +42,8 @@ impl Scale {
     }
 }
 
-/// Return one eight-bit even-parity word, its end run and the local module width.
+/// Return one eight-bit even-parity word, its end run, the local module width
+/// and the fit error.
 /// Only bounded work is spent; a character has at most sixteen runs.
 fn character(runs: &[f32], start: usize, scale: Scale) -> Option<(u8, usize, f32, f32)> {
     let mut word = 0u8;
@@ -217,6 +218,7 @@ pub(crate) fn decode(
                 error: max_error,
                 gs1: false,
                 reader_initialization: false,
+                linked: false,
             });
         }
         if words.len() >= MAX_CODEWORDS {

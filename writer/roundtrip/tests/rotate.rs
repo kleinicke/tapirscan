@@ -20,11 +20,9 @@ fn rotated_renders_read_back() {
         for deg in [0.0, 15.0, 30.0, 45.0, 90.0, 137.0, 180.0, 270.0, -60.0] {
             let module_size = if format == Format::MaxiCode { 5.0 } else { 3.0 };
             for rgba in [false, true] {
-                let opts = RenderOptions {
-                    module_size,
-                    rotation: deg,
-                    ..RenderOptions::default()
-                };
+                let mut opts = RenderOptions::default();
+                opts.module_size = module_size;
+                opts.rotation = deg;
                 let img = if rgba {
                     render::rgba(&symbol, &opts)
                 } else {

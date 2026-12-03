@@ -32,7 +32,7 @@ fn run_reader(
         image,
         [width, height],
         effort,
-        crate::MODE_ID as usize,
+        crate::formats::COMPILED_MODE,
         regions,
         binary_images,
     )
@@ -56,7 +56,10 @@ fn parallel_readers(
     // shared read-only (cloning the cache shares the images); binarization is
     // deterministic, so each reader sees what a fresh cache would compute.
     let mut shared = binarization::Images::new(image, width, height);
-    if readers.iter().any(|&reader| reader != Reader::Pdf417) {
+    if readers
+        .iter()
+        .any(|&reader| !matches!(reader, Reader::Pdf417(_)))
+    {
         // A second thresholding thread pays off from about one megapixel.
         if width * height >= 1 << 20 {
             shared.prefill_parallel();
@@ -70,7 +73,7 @@ fn parallel_readers(
     let shared = &shared;
     let run = |reader: Reader| {
         let mut regions = regions::Regions::default();
-        let mut binary_images = if reader == Reader::Pdf417 {
+        let mut binary_images = if matches!(reader, Reader::Pdf417(_)) {
             binarization::Images::new(image, width, height)
         } else {
             shared.clone()

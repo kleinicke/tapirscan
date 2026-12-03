@@ -1,14 +1,21 @@
 //! Height-modulated postal codes. One run of the four-state bar reader per
 //! threshold image feeds every selected format's decoder, so each further
 //! postal format costs only its decoder on the rows found.
-use crate::formats::{AUSTRALIA_POST, INTELLIGENT_MAIL, JAPAN_POST, KIX, RM4SCC};
+use crate::formats::{
+    AUSTRALIA_POST, INTELLIGENT_MAIL, JAPAN_POST, KIX, MAILMARK, PLANET, POSTNET, RM4SCC,
+};
 use crate::four_state::{self, Bar, Row};
 use crate::{
-    Detection, australia_post, binarization, intelligent_mail, japan_post, kix, regions, rm4scc,
+    Detection, australia_post, binarization, intelligent_mail, japan_post, kix, mailmark, postnet,
+    regions, rm4scc,
 };
 
 /// Every postal format read by this module.
-pub const MASK: u64 = RM4SCC | KIX | AUSTRALIA_POST | JAPAN_POST | INTELLIGENT_MAIL;
+pub const MASK: u64 = FOUR_STATE | TWO_STATE;
+/// Formats of four-state rows.
+const FOUR_STATE: u64 = RM4SCC | KIX | AUSTRALIA_POST | JAPAN_POST | INTELLIGENT_MAIL | MAILMARK;
+/// Formats of two-state rows (see [`four_state::Row::two_state`]).
+const TWO_STATE: u64 = POSTNET | PLANET;
 
 struct Format {
     bit: u64,
@@ -21,10 +28,11 @@ struct Format {
     framed: Option<fn(&[Bar]) -> bool>,
 }
 
-/// Decoders in priority order. The formats have disjoint bar counts, except
-/// that RM4SCC's frame and check character are tried before KIX's bare
-/// characters.
-const FORMATS: [Format; 5] = [
+/// Decoders in priority order. RM4SCC's frame and check character are tried
+/// before KIX's bare characters. POSTNET and PLANET read two-state rows only,
+/// the others four-state rows only; the two share the 62-bar length and are
+/// told apart by their digit patterns.
+const FORMATS: [Format; 8] = [
     Format {
         bit: RM4SCC,
         name: "RM4SCC",
@@ -50,9 +58,27 @@ const FORMATS: [Format; 5] = [
         framed: Some(intelligent_mail::framed),
     },
     Format {
+        bit: MAILMARK,
+        name: "Mailmark",
+        read: |row| either(row, mailmark::decode),
+        framed: None,
+    },
+    Format {
         bit: KIX,
         name: "KIX",
         read: kix::read,
+        framed: None,
+    },
+    Format {
+        bit: POSTNET,
+        name: "POSTNET",
+        read: |row| either(row, postnet::decode_postnet),
+        framed: None,
+    },
+    Format {
+        bit: PLANET,
+        name: "PLANET",
+        read: |row| either(row, postnet::decode_planet),
         framed: None,
     },
 ];
@@ -80,31 +106,28 @@ pub fn detect(
     image: &[u8],
     [width, height]: [usize; 2],
     effort: usize,
+    mode: usize,
     mask: u64,
     regions: &mut regions::Regions,
     binary_images: &mut binarization::Images<'_>,
 ) -> (Vec<Detection>, bool) {
     let selected: Vec<&Format> = FORMATS.iter().filter(|f| mask & f.bit != 0).collect();
+    let two_state = mask & TWO_STATE != 0;
     let mut reads: Vec<Detection> = Vec::new();
     let mut limited = false;
     // The local threshold separates thin bars and the global one recovers large
     // symbols whose bars are wider than the local window. When neither reads,
-    // windows about a module across separate blurred bars.
-    let passes: &[Pass] = match effort {
-        0 => &[Pass::Mode(1)],
-        1 => &[Pass::Mode(1), Pass::Mode(0), Pass::Fine(3)],
-        _ => &[
-            Pass::Mode(1),
-            Pass::Mode(0),
-            Pass::Fine(2),
-            Pass::Fine(4),
-            Pass::Fine(7),
-        ],
+    // windows about a module across separate blurred bars; High and Very High
+    // (`mode` 2 and 3) try a second window size.
+    let passes: &[Pass] = match (effort, mode) {
+        (0, _) => &[Pass::Mode(1)],
+        (_, 0 | 1) => &[Pass::Mode(1), Pass::Mode(0), Pass::Fine(1)],
+        _ => &[Pass::Mode(1), Pass::Mode(0), Pass::Fine(1), Pass::Fine(2)],
     };
     for &pass in passes {
         let (rows, stopped) = match pass {
             Pass::Mode(0) if binary_images.is_duplicate(1) => continue,
-            Pass::Mode(mode) => four_state::rows(binary_images.get(mode), width, height),
+            Pass::Mode(mode) => four_state::rows(binary_images.get(mode), width, height, two_state),
             Pass::Fine(_) if !reads.is_empty() => break,
             Pass::Fine(radius) => {
                 let bits = four_state::fine_threshold(
@@ -114,18 +137,20 @@ pub fn detect(
                     height,
                     radius,
                 );
-                four_state::rows(&bits, width, height)
+                four_state::rows(&bits, width, height, two_state)
             }
         };
         limited |= stopped;
         for row in rows {
             let read = selected
                 .iter()
+                .filter(|f| (f.bit & TWO_STATE != 0) == row.two_state)
                 .find_map(|f| (f.read)(&row).map(|(text, row)| (f.name, text, row)));
             let Some((format, text, row)) = read else {
                 if let Some(f) = selected.iter().find(|f| {
-                    f.framed
-                        .is_some_and(|framed| framed(&row.bars) || framed(&row.rotated().bars))
+                    (f.bit & TWO_STATE != 0) == row.two_state
+                        && f.framed
+                            .is_some_and(|framed| framed(&row.bars) || framed(&row.rotated().bars))
                 }) {
                     regions.add(f.name, row.polygon, 0.5, row.bars.len());
                 }
@@ -148,6 +173,7 @@ pub fn detect(
                 bytes: Some(text.clone().into_bytes()),
                 structured_append: None,
                 reader_initialization: false,
+                linked: false,
                 addon: None,
                 codabar_start_stop: None,
                 format: format.into(),
@@ -170,6 +196,7 @@ pub fn scan(gray: &[u8], width: usize, height: usize, effort: usize, mask: u64) 
     let (reads, _) = detect(
         gray,
         [width, height],
+        effort,
         effort,
         mask,
         &mut regions,

@@ -81,6 +81,8 @@ fn main() {
         "Matrix25" => 134_217_728,
         "Telepen" => barcode_multiformat::formats::TELEPEN,
         "TelepenNumeric" => barcode_multiformat::formats::TELEPEN_NUMERIC,
+        "Code11" => barcode_multiformat::formats::CODE11,
+        "KoreaPost" => barcode_multiformat::formats::KOREA_POST,
         _ => 0,
     };
     if linear_mask != 0 {

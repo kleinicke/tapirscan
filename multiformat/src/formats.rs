@@ -53,14 +53,14 @@ pub const CODE39EXTENDED: u64 = 33_554_432;
 pub const IATA25: u64 = 67_108_864;
 /// Matrix 2 of 5 (Zint: Standard 2 of 5), digits as printed (opt-in).
 pub const MATRIX25: u64 = 134_217_728;
-/// Telepen ASCII and self-identifying AIM numeric/mixed modes.
+/// Telepen ASCII and self-identifying AIM numeric/mixed modes (opt-in).
 pub const TELEPEN: u64 = 268_435_456;
 /// Opt-in legacy numeric interpretation of Telepen ASCII-start labels.
 pub const TELEPEN_NUMERIC: u64 = 536_870_912;
 /// Experimental `MicroPDF417` stacked barcode (opt-in).
 pub const MICRO_PDF417: u64 = 1_073_741_824;
-/// Rectangular Micro QR Code, all 32 sizes at M/H correction.
-pub const RM_QR_CODE: u64 = 2_147_483_648;
+/// Rectangular Micro QR Code, all 32 sizes at M/H correction (opt-in).
+pub const RMQR_CODE: u64 = 2_147_483_648;
 /// Royal Mail 4-State Customer Code (RM4SCC, CBC), reported without its check character (opt-in).
 pub const RM4SCC: u64 = 4_294_967_296;
 /// Dutch KIX 4-state code of the Netherlands post, read as a postcode, house number and suffix (opt-in).
@@ -73,13 +73,26 @@ pub const JAPAN_POST: u64 = 34_359_738_368;
 pub const INTELLIGENT_MAIL: u64 = 68_719_476_736;
 /// Han Xin Code (ISO/IEC 20830), versions 1 to 84 (opt-in).
 pub const HAN_XIN: u64 = 137_438_953_472;
+/// Royal Mail Mailmark 4-state barcodes C and L, read as format, version, class, supply chain, item and destination postcode (opt-in).
+pub const MAILMARK: u64 = 549_755_813_888;
+/// Code 11 (USD-8) with one or two modulo-11 check digits, reported with them (opt-in).
+pub const CODE11: u64 = 1_099_511_627_776;
+/// Korea Post barcode, six digits and a modulo-10 check digit, reported with it (opt-in).
+pub const KOREA_POST: u64 = 2_199_023_255_552;
+/// USPS POSTNET two-state code, read as the ZIP code digits and the check digit (opt-in).
+pub const POSTNET: u64 = 4_398_046_511_104;
+/// USPS PLANET two-state code, read as its digits and the check digit (opt-in).
+pub const PLANET: u64 = 8_796_093_022_208;
+/// GS1 Composite: a linear GS1 symbol with its CC-A, CC-B or CC-C component, read as one combined GS1 element string (opt-in).
+pub const GS1_COMPOSITE: u64 = 17_592_186_044_416;
 
 /// EAN-13, UPC-A, EAN-8 and UPC-E.
 pub const RETAIL_MASK: u64 = 15;
 /// Retail formats plus Code 128, Code 39 and ITF.
 pub const COMMON_LINEAR_MASK: u64 = 127;
-/// QR Code, Data Matrix, PDF417, Aztec, `MaxiCode`, Micro QR, `MicroPDF417` and rMQR.
-pub const MATRIX_MASK: u64 = 273_821_081_088;
+/// The 2D preset plus the opt-in formats read on the frame rather than along
+/// scanlines: `MicroPDF417`, the postal codes, Han Xin and GS1 Composite.
+pub const MATRIX_MASK: u64 = 31_609_902_472_704;
 /// Every linear format the engine reads: the 1D preset plus the opt-in formats
 /// with their own reader.
-pub const ENGINE_LINEAR_MASK: u64 = 1_022_386_687;
+pub const ENGINE_LINEAR_MASK: u64 = 3_299_557_270_015;

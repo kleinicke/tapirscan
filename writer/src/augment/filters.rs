@@ -272,7 +272,7 @@ pub(crate) fn noise(img: &mut Planes, sigma: f32, shot: f32, salt_pepper: f32, r
     for i in 0..n {
         let sp = salt_pepper > 0.0 && rng.chance(salt_pepper);
         let value = if rng.chance(0.5) { 255.0 } else { 0.0 };
-        // The same noise sample for every channel keeps colour noise modest.
+        // The same noise sample for every channel keeps color noise modest.
         let g = rng.normal();
         for p in &mut img.planes {
             if sp {
@@ -310,7 +310,7 @@ const JPEG_CHROMA: [u8; 64] = [
 ];
 
 /// JPEG-like compression: 8×8 DCT, quantisation with the standard tables at
-/// `quality` (1-100), inverse DCT. Colour images are processed in `YCbCr`
+/// `quality` (1-100), inverse DCT. Color images are processed in `YCbCr`
 /// (without chroma subsampling).
 pub(crate) fn jpeg(img: &mut Planes, quality: u8) {
     if quality == 0 || quality >= 100 {
@@ -331,8 +331,8 @@ pub(crate) fn jpeg(img: &mut Planes, quality: u8) {
         };
         a * ((2.0 * n + 1.0) * k * std::f32::consts::PI / 16.0).cos()
     });
-    let colour = img.planes.len() == 3;
-    if colour {
+    let color = img.planes.len() == 3;
+    if color {
         to_ycbcr(img, true);
     }
     let (w, h) = (img.width, img.height);
@@ -359,7 +359,7 @@ pub(crate) fn jpeg(img: &mut Planes, quality: u8) {
             }
         }
     }
-    if colour {
+    if color {
         to_ycbcr(img, false);
     }
 }

@@ -1,13 +1,15 @@
 //! Encoder options and the per-format check of which ones apply.
 //!
-//! Every field has one meaning across formats. A format rejects fields it
-//! does not use instead of ignoring them, and a variant rejects fields it
-//! fixes itself, so a setting never silently has no effect.
+//! Ranges, and for `ecc`, `rows` and `columns` the unit, depend on the format
+//! (see each field). A format rejects fields it does not use instead of
+//! ignoring them, and a variant rejects fields it fixes itself, so a setting
+//! never silently has no effect.
 
 use crate::{Error, Format, Result, Variant};
 
 /// Data Matrix symbol shape.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Shape {
     /// Smallest square or rectangular symbol (square preferred on ties).
     #[default]
@@ -18,8 +20,10 @@ pub enum Shape {
     Rectangular,
 }
 
-/// Position of a symbol in a structured append sequence.
+/// Position of a symbol in a structured append sequence. Build it with
+/// [`StructuredAppend::new`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct StructuredAppend {
     /// Position of this symbol, starting at 1.
     pub index: u8,
@@ -31,8 +35,28 @@ pub struct StructuredAppend {
     pub id: u16,
 }
 
+impl StructuredAppend {
+    /// Symbol `index` (from 1) of `count`, with file identifier `id`.
+    #[must_use]
+    pub const fn new(index: u8, count: u8, id: u16) -> Self {
+        Self { index, count, id }
+    }
+}
+
 /// Encoder options. Every field is optional. A field a format does not use
 /// is an error ([`Error::InvalidOption`]), not ignored.
+///
+/// Start from [`Options::default`] and set the fields you need; new fields
+/// come with new formats:
+///
+/// ```
+/// use tapirscan_write::{encode, Format, Options};
+///
+/// let mut options = Options::default();
+/// options.ecc = Some(3);
+/// let symbol = encode(Format::QrCode, b"tapir", &options).unwrap();
+/// assert_eq!(symbol.text, "tapir");
+/// ```
 ///
 /// | Field | Formats |
 /// |---|---|
@@ -54,6 +78,7 @@ pub struct StructuredAppend {
 /// | `composite`, `composite_type` | EAN/UPC, every `DataBar`, Code 128 with `gs1` |
 /// | `bearer` | ITF |
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 #[allow(clippy::struct_excessive_bools)] // independent format switches, not a state machine
 pub struct Options {
     /// Error-correction level. QR: 0-3 = L, M, Q, H (default M). Micro QR:

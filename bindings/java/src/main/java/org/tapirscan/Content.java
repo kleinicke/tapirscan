@@ -37,7 +37,8 @@ public record Content(ContentKind kind, List<ContentField> fields) {
         return List.copyOf(values);
     }
 
-    static Optional<Content> parse(String text, boolean gs1) {
+    /** {@code format} is a read's format bit, or 0 for text alone. */
+    static Optional<Content> parse(long format, String text, boolean gs1) {
         Native lib = Native.get();
         try (Arena arena = Arena.ofConfined()) {
             byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
@@ -45,18 +46,22 @@ public record Content(ContentKind kind, List<ContentField> fields) {
             MemorySegment.copy(bytes, 0, input, JAVA_BYTE, 0, bytes.length);
             MemorySegment handle = arena.allocate(JAVA_LONG);
             MemorySegment error = arena.allocate(Native.ERROR);
-            lib.check(Native.call(lib.parseContent, input, (long) bytes.length, gs1 ? 1 : 0, handle, error), error);
+            int flag = gs1 ? 1 : 0;
+            lib.check(format == 0
+                    ? Native.call(lib.parseContent, input, (long) bytes.length, flag, handle, error)
+                    : Native.call(lib.parseBarcodeContent, format, input, (long) bytes.length, flag, handle, error),
+                    error);
             long content = handle.get(JAVA_LONG, 0);
             if (content == 0) return Optional.empty();
             try {
                 MemorySegment summary = arena.allocate(Native.CONTENT_SUMMARY);
-                lib.check(Native.call(lib.contentInfo, content, summary));
+                lib.check(Native.call(lib.contentInfo, content, Native.sized(summary)));
                 ContentKind kind = ContentKind.of(summary.get(JAVA_INT, Native.offset(Native.CONTENT_SUMMARY, "kind")));
                 long count = summary.get(JAVA_LONG, Native.offset(Native.CONTENT_SUMMARY, "fieldCount"));
                 List<ContentField> fields = new ArrayList<>();
                 MemorySegment lengths = arena.allocate(Native.CONTENT_LENGTHS);
                 for (long i = 0; i < count; i++) {
-                    lib.check(Native.call(lib.contentField, content, i, lengths));
+                    lib.check(Native.call(lib.contentField, content, i, Native.sized(lengths)));
                     long nameLength = lengths.get(JAVA_LONG, Native.offset(Native.CONTENT_LENGTHS, "nameLength"));
                     long valueLength = lengths.get(JAVA_LONG, Native.offset(Native.CONTENT_LENGTHS, "valueLength"));
                     fields.add(new ContentField(copy(lib, arena, content, i, PART_NAME, nameLength),

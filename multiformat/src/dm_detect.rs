@@ -1,4 +1,5 @@
 //! Component hull proposals with ECC200 border scoring and projective sampling.
+use crate::DetectorMode;
 use crate::{Detection, datamatrix, qr_detect::map};
 type Point = [f32; 2];
 fn cross(a: Point, b: Point, c: Point) -> f32 {
@@ -201,14 +202,14 @@ fn rotated_rectangle(poly: &[Point]) -> Option<[Point; 4]> {
     }
     best
 }
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 struct Span {
     y: usize,
     left: usize,
     right: usize,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 struct Component {
     origin: usize,
     count: usize,
@@ -216,13 +217,8 @@ struct Component {
     x1: usize,
     y0: usize,
     y1: usize,
-    // The initial run stays inline, avoiding a heap allocation for every
-    // isolated texture run. The hull needs only each row's leftmost and
-    // rightmost point, which `component_hull` reduces the spans to.
-    first_span: Span,
-    spans: Vec<Span>,
-    // First entry of the labeller's run list, or `NO_RUN` when the spans above
-    // hold the rows (the reference extractor).
+    // First entry of the component's run list. The hull needs only each row's
+    // leftmost and rightmost point, which `component_hull` reduces the runs to.
     head: usize,
 }
 
@@ -239,19 +235,6 @@ fn find_component(parents: &mut [usize], mut index: usize) -> usize {
         index = parent;
     }
     root
-}
-
-#[cfg(test)]
-fn append_component_span(component: &mut Component, span: Span) {
-    if component.spans.is_empty() && component.first_span.y == span.y {
-        component.first_span.left = component.first_span.left.min(span.left);
-        component.first_span.right = component.first_span.right.max(span.right);
-    } else if let Some(last) = component.spans.last_mut().filter(|last| last.y == span.y) {
-        last.left = last.left.min(span.left);
-        last.right = last.right.max(span.right);
-    } else {
-        component.spans.push(span);
-    }
 }
 
 // Connected-component labelling over horizontal runs. A current run overlaps
@@ -325,45 +308,12 @@ struct Components {
 }
 
 impl Components {
-    /// Components that carry their spans, without run lists.
-    #[cfg(test)]
-    fn stored(list: Vec<Component>) -> Self {
-        Self {
-            list,
-            runs: Vec::new(),
-        }
-    }
-
-    /// The row spans of `component`: its run list, or the spans the reference
-    /// extractor stored.
-    fn spans<'a>(&'a self, component: &'a Component) -> impl Iterator<Item = Span> + 'a {
-        let stored = component
-            .spans
-            .iter()
-            .chain(std::iter::once(&component.first_span))
-            .copied()
-            .filter(move |_| component.head == NO_RUN);
-        let listed = std::iter::successors(
-            (component.head != NO_RUN).then_some(component.head),
-            move |&run| Some(self.runs[run].next).filter(|&next| next != NO_RUN),
-        )
-        .map(move |run| self.runs[run].span);
-        stored.chain(listed)
-    }
-
-    /// Fill the spans of `component` from its run list, once.
-    #[cfg(test)]
-    fn gather(&self, component: &mut Component) {
-        let mut run = std::mem::replace(&mut component.head, NO_RUN);
-        if run == NO_RUN {
-            return;
-        }
-        component.first_span = self.runs[run].span;
-        run = self.runs[run].next;
-        while run != NO_RUN {
-            append_component_span(component, self.runs[run].span);
-            run = self.runs[run].next;
-        }
+    /// The row spans of `component`.
+    fn spans(&self, component: &Component) -> impl Iterator<Item = Span> + '_ {
+        std::iter::successors(Some(component.head), move |&run| {
+            Some(self.runs[run].next).filter(|&next| next != NO_RUN)
+        })
+        .map(move |run| self.runs[run].span)
     }
 }
 
@@ -471,7 +421,7 @@ impl Labeller {
         root
     }
 
-    /// The eligible components (all of them for tests); their spans are gathered later.
+    /// The eligible components (all of them for tests).
     fn finish(self, retain_ineligible_for_test: bool) -> Components {
         let mut list = Vec::new();
         for (label, &parent) in self.parents.iter().enumerate() {
@@ -486,8 +436,6 @@ impl Labeller {
                 x1,
                 y0,
                 y1,
-                first_span: Span::default(),
-                spans: Vec::new(),
                 head: self.ends[label][0],
             };
             if retain_ineligible_for_test || component_is_eligible(&component) {
@@ -499,6 +447,18 @@ impl Labeller {
             runs: self.runs,
         }
     }
+}
+
+/// Append `spans`, at least one, to `runs` as one list and return its first entry.
+#[cfg(test)]
+fn push_run_list(runs: &mut Vec<Run>, spans: impl Iterator<Item = Span>) -> usize {
+    let head = runs.len();
+    for span in spans {
+        let next = runs.len() + 1;
+        runs.push(Run { span, next });
+    }
+    runs.last_mut().expect("a component has a row").next = NO_RUN;
+    head
 }
 
 // Flood-fill reference extractor; tests check the streaming labeller against it.
@@ -521,6 +481,7 @@ fn flood_fill_components_impl(
 ) -> Components {
     let mut seen = vec![false; image.len()];
     let mut components = Vec::new();
+    let mut runs: Vec<Run> = Vec::new();
     let mut row_min = vec![w; h];
     let mut row_max = vec![0; h];
     // Reused across components: texture yields millions of tiny components.
@@ -590,17 +551,14 @@ fn flood_fill_components_impl(
             && height >= 7
             && crate::numeric::usize_f32(count) / crate::numeric::usize_f32(width * height) <= 0.92;
         if eligible || retain_ineligible_for_test {
-            let mut spans = Vec::with_capacity(touched_rows.len());
-            for &y in &touched_rows {
-                spans.push(Span {
+            let head = push_run_list(
+                &mut runs,
+                touched_rows.iter().map(|&y| Span {
                     y,
                     left: row_min[y],
                     right: row_max[y] + 1,
-                });
-                row_min[y] = w;
-                row_max[y] = 0;
-            }
-            let first_span = spans.pop().expect("component touched at least one row");
+                }),
+            );
             components.push(Component {
                 origin,
                 count,
@@ -608,18 +566,18 @@ fn flood_fill_components_impl(
                 x1,
                 y0,
                 y1,
-                first_span,
-                spans,
-                head: NO_RUN,
+                head,
             });
-        } else {
-            for &y in &touched_rows {
-                row_min[y] = w;
-                row_max[y] = 0;
-            }
+        }
+        for &y in &touched_rows {
+            row_min[y] = w;
+            row_max[y] = 0;
         }
     }
-    Components::stored(components)
+    Components {
+        list: components,
+        runs,
+    }
 }
 
 fn component_hull(
@@ -840,39 +798,19 @@ mod component_fastpath_tests {
         hull: Vec<Point>,
     }
 
-    fn stored_spans(component: &Component) -> impl Iterator<Item = Span> + '_ {
-        component
-            .spans
-            .iter()
-            .chain(std::iter::once(&component.first_span))
-            .copied()
-    }
-
-    /// The components with their spans gathered.
-    fn gathered(components: Components) -> Vec<Component> {
-        let mut list = std::mem::take(&mut { components.list });
-        let components = Components {
-            list: Vec::new(),
-            runs: components.runs,
-        };
-        for component in &mut list {
-            components.gather(component);
-        }
-        list
-    }
-
-    fn signatures(components: Components, h: usize) -> Vec<ComponentSignature> {
+    fn signatures(components: &Components, h: usize) -> Vec<ComponentSignature> {
         let mut row_min = vec![usize::MAX; h];
         let mut row_max = vec![0; h];
         let mut touched_rows = Vec::new();
-        let mut signatures: Vec<_> = gathered(components)
-            .into_iter()
+        let mut signatures: Vec<_> = components
+            .list
+            .iter()
             .map(|component| ComponentSignature {
                 origin: component.origin,
                 count: component.count,
                 bounds: (component.x0, component.x1, component.y0, component.y1),
                 hull: component_hull(
-                    stored_spans(&component),
+                    components.spans(component),
                     &mut row_min,
                     &mut row_max,
                     &mut touched_rows,
@@ -885,8 +823,8 @@ mod component_fastpath_tests {
 
     fn assert_streaming_matches_flood_fill(image: &[bool], w: usize, h: usize) {
         assert_eq!(
-            signatures(fast_all_components(image, w, h), h),
-            signatures(flood_fill_all_components(image, w, h), h),
+            signatures(&fast_all_components(image, w, h), h),
+            signatures(&flood_fill_all_components(image, w, h), h),
             "component count, bounds, row extremes, or hull changed"
         );
         assert_eq!(
@@ -897,38 +835,38 @@ mod component_fastpath_tests {
         let inverse: Vec<bool> = image.iter().map(|&bit| !bit).collect();
         let [direct, inverted] = fast_component_pair(image, w, h);
         assert_eq!(
-            signatures(direct, h),
-            signatures(fast_components(image, w, h), h),
+            signatures(&direct, h),
+            signatures(&fast_components(image, w, h), h),
             "paired labelling changed the direct components"
         );
         assert_eq!(
-            signatures(inverted, h),
-            signatures(fast_components(&inverse, w, h), h),
+            signatures(&inverted, h),
+            signatures(&fast_components(&inverse, w, h), h),
             "paired labelling changed the inverse components"
         );
         let mut row_min = vec![usize::MAX; h];
         let mut row_max = vec![0; h];
         let mut touched_rows = Vec::new();
-        for component in gathered(fast_all_components(image, w, h))
-            .into_iter()
-            .chain(gathered(fast_all_components(&inverse, w, h)))
-        {
-            assert_eq!(
-                component_hull(
-                    stored_spans(&component),
-                    &mut row_min,
-                    &mut row_max,
-                    &mut touched_rows,
-                ),
-                sorted_component_hull_reference(&component),
-                "integer-sorted hull differs from the float-sorted hull"
-            );
+        for components in [
+            fast_all_components(image, w, h),
+            fast_all_components(&inverse, w, h),
+        ] {
+            for component in &components.list {
+                assert_eq!(
+                    component_hull(
+                        components.spans(component),
+                        &mut row_min,
+                        &mut row_max,
+                        &mut touched_rows,
+                    ),
+                    sorted_component_hull_reference(components.spans(component).collect()),
+                    "integer-sorted hull differs from the float-sorted hull"
+                );
+            }
         }
     }
 
-    fn sorted_component_hull_reference(component: &Component) -> Vec<Point> {
-        let mut spans = component.spans.clone();
-        spans.push(component.first_span);
+    fn sorted_component_hull_reference(mut spans: Vec<Span>) -> Vec<Point> {
         spans.sort_unstable_by_key(|span| (span.y, span.left));
         let mut boundary = Vec::with_capacity(spans.len() * 2);
         let mut start = 0;
@@ -957,66 +895,30 @@ mod component_fastpath_tests {
 
     #[test]
     fn row_scratch_preserves_sorted_span_hull_with_duplicates_and_collinear_rows() {
-        let component = Component {
-            origin: 0,
-            count: 1,
-            x0: 2,
-            x1: 15,
-            y0: 1,
-            y1: 9,
-            first_span: Span {
-                y: 5,
-                left: 5,
-                right: 12,
-            },
-            // Late root unions can put the same row in non-adjacent entries.
-            // Include repeated endpoints and collinear rows so `hull` receives
-            // the same point set as `sorted_component_hull_reference`.
-            spans: vec![
-                Span {
-                    y: 9,
-                    left: 8,
-                    right: 9,
-                },
-                Span {
-                    y: 1,
-                    left: 2,
-                    right: 15,
-                },
-                Span {
-                    y: 5,
-                    left: 5,
-                    right: 12,
-                },
-                Span {
-                    y: 9,
-                    left: 8,
-                    right: 9,
-                },
-                Span {
-                    y: 3,
-                    left: 3,
-                    right: 14,
-                },
-                Span {
-                    y: 7,
-                    left: 6,
-                    right: 11,
-                },
-            ],
-            head: NO_RUN,
-        };
+        // Late root unions can put the same row in non-adjacent entries.
+        // Include repeated endpoints and collinear rows so `hull` receives
+        // the same point set as `sorted_component_hull_reference`.
+        let spans = [
+            (5, 5, 12),
+            (9, 8, 9),
+            (1, 2, 15),
+            (5, 5, 12),
+            (9, 8, 9),
+            (3, 3, 14),
+            (7, 6, 11),
+        ]
+        .map(|(y, left, right)| Span { y, left, right });
         let mut row_min = vec![usize::MAX; 10];
         let mut row_max = vec![0; 10];
         let mut touched_rows = Vec::new();
         assert_eq!(
             component_hull(
-                stored_spans(&component),
+                spans.into_iter(),
                 &mut row_min,
                 &mut row_max,
                 &mut touched_rows,
             ),
-            sorted_component_hull_reference(&component)
+            sorted_component_hull_reference(spans.to_vec())
         );
         assert!(touched_rows.is_empty(), "{touched_rows:?}");
         assert!(row_min.iter().all(|&value| value == usize::MAX));
@@ -1077,9 +979,10 @@ mod component_fastpath_tests {
         }
         paint(&mut image, w, 3, 1);
         paint(&mut image, w, 20, 1);
-        let components = gathered(fast_all_components(&image, w, h));
-        assert_eq!(components.len(), 1);
-        assert_eq!(components[0].spans.len(), 1);
+        let components = fast_all_components(&image, w, h);
+        assert_eq!(components.list.len(), 1);
+        // One entry per row: the two runs of the second row share theirs.
+        assert_eq!(components.spans(&components.list[0]).count(), 2);
         assert_streaming_matches_flood_fill(&image, w, h);
     }
 
@@ -1096,7 +999,7 @@ mod component_fastpath_tests {
         for x in 2..24 {
             paint(&mut image, w, x, 2);
         }
-        let components = gathered(fast_all_components(&image, w, h));
+        let components = fast_all_components(&image, w, h).list;
         assert_eq!(components.len(), 1);
         assert_eq!(components[0].origin, 1);
         assert_streaming_matches_flood_fill(&image, w, h);
@@ -1699,8 +1602,7 @@ fn near_result(results: &[Detection], quad: &[Point; 4]) -> bool {
         (c[0] - d[0]).hypot(c[1] - d[1]) < 8.
     })
 }
-/// Detect with the retry limits of a scanner `mode` (0 Low, 1 Medium, 2 High, 3 and
-/// above Very High), of [`FAIR_CROP_MODE`] or of [`AVERAGED_COPY_MODE`]; `refine` also refines the corners of every
+/// Detect with the retry limits of `mode`; `refine` also refines the corners of every
 /// fair hypothesis.
 pub fn detect(
     w: usize,
@@ -1708,7 +1610,7 @@ pub fn detect(
     regions: &mut crate::regions::Regions,
     binary_images: &mut crate::binarization::Images<'_>,
     refine: bool,
-    mode: usize,
+    mode: DetectorMode,
 ) -> (Vec<Detection>, bool) {
     detect_with_retries(w, h, regions, binary_images, refine, mode_retries(mode))
 }
@@ -1799,39 +1701,22 @@ const FAIR_BORDER: f32 = 0.125;
 /// Lowest localization score of a Data Matrix region with a clean border; regions below
 /// it have a fair border only.
 pub const CLEAN_REGION_SCORE: f32 = 1. - CLEAN_BORDER;
-/// Detector mode of the facade's crops of fair-border Data Matrix regions, in every
-/// scanner mode: a value the facade's scanner modes never take, which only the Data
-/// Matrix detector knows, so pass it with a Data Matrix-only mask. A fair region comes
-/// from the dark-on-light thresholds (light-on-dark candidates record clean borders
-/// only), so its crop searches those with Medium's limits: High's 64 unranked
-/// candidates go to the crop's texture before the symbol's, Medium's four ranked ones
-/// reach it.
-pub const FAIR_CROP_MODE: usize = usize::MAX;
-/// Detector mode of Medium's area-averaged copy of an unread frame, a value the facade's
-/// scanner modes never take. The copy is small and mostly texture: it searches the
-/// dark-on-light thresholds, retries its eight best-ranked candidates with High's
-/// grayscale attempts and reads no crops of its own, which cost as much as the rest of
-/// the copy and read little.
-pub const AVERAGED_COPY_MODE: usize = usize::MAX - 1;
-/// The retry limits of a scanner `mode` (3 and above Very High), of [`FAIR_CROP_MODE`]
-/// or of [`AVERAGED_COPY_MODE`].
-fn mode_retries(mode: usize) -> Retries {
-    if mode == AVERAGED_COPY_MODE {
-        return Retries {
+/// The retry limits of `mode`.
+fn mode_retries(mode: DetectorMode) -> Retries {
+    match mode {
+        DetectorMode::Scanner(mode) => MODE_RETRIES[mode.min(MODE_RETRIES.len() - 1)],
+        DetectorMode::FairDataMatrixCrop => Retries {
+            thresholds: 2,
+            ..MODE_RETRIES[1]
+        },
+        DetectorMode::AveragedDataMatrixCopy => Retries {
             gray: MODE_RETRIES[2].gray,
             crops: 0,
             candidates: 8,
             thresholds: 2,
             ..MODE_RETRIES[1]
-        };
+        },
     }
-    if mode == FAIR_CROP_MODE {
-        return Retries {
-            thresholds: 2,
-            ..MODE_RETRIES[1]
-        };
-    }
-    MODE_RETRIES[mode.min(MODE_RETRIES.len() - 1)]
 }
 /// Sizes per candidate that the grayscale refinement tries.
 const GRAY_SIZES_PER_CANDIDATE: usize = 2;
@@ -2049,6 +1934,7 @@ fn detect_with_retries(
                                 bytes: Some(read.bytes),
                                 structured_append: read.structured_append,
                                 reader_initialization: read.reader_initialization,
+                                linked: false,
                                 addon: None,
                                 codabar_start_stop: None,
                                 format: "DataMatrix".into(),
@@ -2140,6 +2026,7 @@ fn detect_with_retries(
                     bytes: Some(read.bytes),
                     structured_append: read.structured_append,
                     reader_initialization: read.reader_initialization,
+                    linked: false,
                     addon: None,
                     codabar_start_stop: None,
                     format: "DataMatrix".into(),
@@ -2228,6 +2115,7 @@ fn refine_queue(
                 bytes: Some(read.bytes),
                 structured_append: read.structured_append,
                 reader_initialization: read.reader_initialization,
+                linked: false,
                 addon: None,
                 codabar_start_stop: None,
                 format: "DataMatrix".into(),
@@ -2783,16 +2671,16 @@ mod region_error_tests {
     fn a_fair_border_records_a_region_from_medium() {
         // Low keeps clean borders only; Medium and up record the fair one, so the facade
         // retries it on a crop.
-        assert_eq!(recorded(mode_retries(0), false), 0);
-        assert_eq!(recorded(mode_retries(1), false), 1);
-        assert_eq!(recorded(mode_retries(2), false), 1);
-        assert_eq!(recorded(mode_retries(3), false), 1);
+        assert_eq!(recorded(mode_retries(DetectorMode::Scanner(0)), false), 0);
+        assert_eq!(recorded(mode_retries(DetectorMode::Scanner(1)), false), 1);
+        assert_eq!(recorded(mode_retries(DetectorMode::Scanner(2)), false), 1);
+        assert_eq!(recorded(mode_retries(DetectorMode::Scanner(3)), false), 1);
         assert_eq!(recorded(CROP_PASS, false), 0);
     }
 
     #[test]
     fn a_fair_light_on_dark_border_records_no_region() {
-        assert_eq!(recorded(mode_retries(2), true), 0);
+        assert_eq!(recorded(mode_retries(DetectorMode::Scanner(2)), true), 0);
     }
 
     /// Texts read from "TAPIRSCAN-DM-42" (16 x 16, 4 pixels per module), light on dark
@@ -2820,18 +2708,27 @@ mod region_error_tests {
     #[test]
     fn a_fair_crop_searches_the_dark_on_light_thresholds_only() {
         let text = vec!["TAPIRSCAN-DM-42".to_string()];
-        assert_eq!(symbol_reads(mode_retries(1), false), text);
-        assert_eq!(symbol_reads(mode_retries(1), true), text);
-        assert_eq!(symbol_reads(mode_retries(FAIR_CROP_MODE), false), text);
         assert_eq!(
-            symbol_reads(mode_retries(FAIR_CROP_MODE), true),
+            symbol_reads(mode_retries(DetectorMode::Scanner(1)), false),
+            text
+        );
+        assert_eq!(
+            symbol_reads(mode_retries(DetectorMode::Scanner(1)), true),
+            text
+        );
+        assert_eq!(
+            symbol_reads(mode_retries(DetectorMode::FairDataMatrixCrop), false),
+            text
+        );
+        assert_eq!(
+            symbol_reads(mode_retries(DetectorMode::FairDataMatrixCrop), true),
             Vec::<String>::new()
         );
     }
 
     #[test]
     fn an_averaged_copy_reads_no_crops_and_no_light_on_dark_symbols() {
-        let copy = mode_retries(AVERAGED_COPY_MODE);
+        let copy = mode_retries(DetectorMode::AveragedDataMatrixCopy);
         assert_eq!((copy.crops, copy.thresholds), (0, 2));
         assert_eq!((copy.gray, copy.candidates), (MODE_RETRIES[2].gray, 8));
         assert!(copy.ranked);
@@ -2841,15 +2738,17 @@ mod region_error_tests {
 
     #[test]
     fn efforts_above_very_high_keep_its_limits() {
-        // `scan` passes its effort as the mode; the fair crop's is a value the facade's
-        // scanner modes never take.
+        // `scan` passes its effort as the scanner mode.
         let last = MODE_RETRIES[MODE_RETRIES.len() - 1];
         let limits = |r: Retries| (r.gray, r.region_grids, r.crops, r.candidates, r.ranked);
         for mode in [3, 4, 10] {
-            let retries = mode_retries(mode);
+            let retries = mode_retries(DetectorMode::Scanner(mode));
             assert_eq!(retries.thresholds, 4);
             assert_eq!(limits(retries), limits(last));
         }
-        assert_eq!(symbol_reads(mode_retries(4), true), ["TAPIRSCAN-DM-42"]);
+        assert_eq!(
+            symbol_reads(mode_retries(DetectorMode::Scanner(4)), true),
+            ["TAPIRSCAN-DM-42"]
+        );
     }
 }

@@ -11,11 +11,13 @@ mod engine;
 mod format;
 mod pixels;
 mod reduce;
+mod session;
 mod timer;
 mod types;
-pub use content::{Content, ContentKind, Field, parse_content};
+pub use content::{Content, ContentKind, Field, parse_barcode_content, parse_content};
 pub use format::Format;
 pub use pixels::Image;
+pub use session::{ScanEntry, ScanSession, ScanSessionMode};
 pub use types::*;
 
 /// Rows of an image above the working size, reduced as they arrive.
@@ -250,7 +252,6 @@ impl Scanner {
             size,
             options,
             diagnostics,
-            true,
         )?;
         // Like `inspect`, report the reduction and the scan, but not the caller's
         // time spent producing rows.
@@ -276,16 +277,11 @@ impl Scanner {
             [image.width, image.height],
             options,
             diagnostics,
-            true,
         )
     }
 
-    /// Scan `source`, the supplied image or its reduction, reporting results in
-    /// the coordinates of the supplied `size`. `tiles` permits the sheet tile pass.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "The private entry carries the timer, reduction and tile permission of one call."
-    )]
+    /// Scan `source`, the supplied image or its reduction, with the sheet tile pass,
+    /// reporting results in the coordinates of the supplied `size`.
     fn run_source(
         &mut self,
         start: &timer::Timer,
@@ -294,9 +290,26 @@ impl Scanner {
         size: [usize; 2],
         options: ScanOptions,
         diagnostics: bool,
-        tiles: bool,
     ) -> Result<InspectionResult, Error> {
         let formats = options.formats.unwrap_or(self.options.formats);
+        let mut result = self.scan_frame(start, source, size, formats, diagnostics)?;
+        self.scan_sheet_tiles(start, source, formats, &mut result)?;
+        if let Some(reduced) = reduced {
+            result.restore_geometry(reduced.scale(size), [source.width, source.height]);
+        }
+        result.elapsed = start.elapsed();
+        Ok(result)
+    }
+
+    /// One engine scan of the whole of `source`.
+    fn scan_frame(
+        &mut self,
+        start: &timer::Timer,
+        source: Image<'_>,
+        size: [usize; 2],
+        formats: Formats,
+        diagnostics: bool,
+    ) -> Result<InspectionResult, Error> {
         let addons = self.options.ean_add_on_policy;
         // Each arm calls the exact selected host/core pair.
         macro_rules! run {
@@ -349,13 +362,6 @@ impl Scanner {
         };
         // Code32 and PZN are interpretations of Code 39 reads.
         code39_variants::apply(formats.bits(), &mut result.barcodes, &mut result.undecoded);
-        if tiles {
-            self.scan_sheet_tiles(start, source, formats, &mut result)?;
-        }
-        if let Some(reduced) = reduced {
-            result.restore_geometry(reduced.scale(size), [source.width, source.height]);
-        }
-        result.elapsed = start.elapsed();
         Ok(result)
     }
 
@@ -380,9 +386,7 @@ impl Scanner {
         {
             return Ok(());
         }
-        let options = ScanOptions {
-            formats: Some(Formats::try_from(bits)?),
-        };
+        let formats = Formats::try_from(bits)?;
         let mut extra: Vec<Barcode> = Vec::new();
         for [x, y, width, height] in sheet_tiles(source.width, source.height) {
             let tile = Image {
@@ -392,8 +396,7 @@ impl Scanner {
                 channels: source.channels,
                 stride: source.stride,
             };
-            let tile_result =
-                self.run_source(start, tile, None, [width, height], options, false, false)?;
+            let tile_result = self.scan_frame(start, tile, [width, height], formats, false)?;
             let offset = [pixel(x), pixel(y)];
             for mut barcode in tile_result.barcodes {
                 for point in &mut barcode.polygon {
@@ -417,7 +420,7 @@ impl Scanner {
 /// Frames above this long side may take the sheet tile pass.
 const TILE_SHEET_SIDE: usize = 1536;
 /// Distinct values whose full-frame scan marks a sheet of symbols. Only frames with many
-/// symbols pay for the tiles; about half of them read more there.
+/// symbols pay for the tiles.
 const TILE_SHEET_READS: usize = 6;
 /// Sheet tile side and overlap, in source pixels: a tile puts the localization raster
 /// at about full resolution, and the overlap keeps a symbol of a few hundred pixels whole.

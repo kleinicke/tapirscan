@@ -8,7 +8,10 @@ import os
 import sys
 import threading
 import unittest
+from collections.abc import Callable
+from fractions import Fraction
 from pathlib import Path
+from typing import Any, Literal, cast
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(
@@ -20,7 +23,9 @@ import tapirscan
 from tapirscan import Format
 from tapirscan.write import (
     Code,
+    ImageBackground,
     SymbolOptions,
+    WriteError,
     WrittenImage,
     encode,
     image,
@@ -34,6 +39,9 @@ HAS_READER = (
         tapirscan._library.library_path(None)  # noqa: SLF001
     ).name
 ).is_file()
+
+# Written formats the reader names the same way.
+ReadBack = Literal["QRCode", "DataMatrix", "Code128", "PDF417"]
 
 
 def read(img: WrittenImage, formats: list[Format]) -> list[str]:
@@ -75,7 +83,7 @@ class WriteTest(unittest.TestCase):
         self.assertEqual((itf14.format, itf14.variant), ("ITF", "ITF14"))
         self.assertEqual(itf14.text, "12345678901231")
         self.assertEqual(itf14.kind, "matrix")  # bearer box
-        bare = encode("ITF", "1234567890123", variant="itf14", bearer=0)
+        bare = encode("ITF", "1234567890123", variant=cast("Any", "itf14"), bearer=0)
         self.assertEqual((bare.kind, encode("ITF", "12").variant), ("linear", None))
         self.assertEqual(encode("DotCode", "dots").kind, "dots")
 
@@ -88,21 +96,53 @@ class WriteTest(unittest.TestCase):
             "Aztec", "x", channels=4, foreground="#204080", background="ffffff00"
         )
         self.assertEqual(len(rgba.data), rgba.width * rgba.height * 4)
+        fraction = image("Code128", "ABC", module_size=Fraction(5, 2), quiet_zone=4)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
+        self.assertEqual(fraction.width, gray.width)
         doc = svg("PDF417", "svg", columns=2, module_size=2)
         self.assertTrue(doc.lstrip().startswith(("<svg", "<?xml")))
 
     def test_errors(self) -> None:
-        """Bad formats, data, colours and options raise."""
-        with self.assertRaisesRegex(ValueError, "unknown format"):
-            encode("Nope", "x")
-        with self.assertRaises(ValueError):
-            encode("EAN13", "12ab")
-        with self.assertRaisesRegex(ValueError, "colour"):
-            image("QRCode", "x", foreground="red")
-        with self.assertRaisesRegex(ValueError, "line breaks"):
-            encode("EAN13", "1", add_on="1\nx=2")
-        with self.assertRaisesRegex(TypeError, "unknown effect"):
-            scene(100, 100, [], blurr=1)
+        """Bad formats, data, colors and options raise WriteError with a code."""
+
+        def fails(code: str, pattern: str, call: Callable[[], object]) -> None:
+            with self.assertRaisesRegex(WriteError, pattern) as caught:
+                call()
+            self.assertEqual(caught.exception.code, code)
+
+        # Untyped handles: these calls are wrong on purpose.
+        enc: Any = encode
+        img: Any = image
+        scn: Any = scene
+        code: Any = Code
+        invalid = "invalid_option"
+        fails(invalid, "unknown format", lambda: enc("Nope", "x"))
+        fails("invalid_data", "", lambda: encode("EAN13", "12ab"))
+        fails("data_too_long", "", lambda: encode("QRCode", "x" * 8000))
+        fails(invalid, "color", lambda: image("QRCode", "x", foreground="red"))
+        fails(invalid, "line breaks", lambda: encode("EAN13", "1", add_on="1\nx=2"))
+        fails(invalid, "data must be str or bytes", lambda: enc("QRCode", 5))
+        fails(invalid, "must be True or False", lambda: enc("QRCode", "x", gs1=1))
+        fails(invalid, "finite number", lambda: enc("QRCode", "x", version="3"))
+        fails(invalid, "decoys", lambda: scn(100, 100, [], decoys=1.9))
+        fails(invalid, "seed", lambda: scn(100, 100, [], seed=1.5))
+        fails(invalid, "effect 'blurr'", lambda: scn(1, 1, [], effects={"blurr": 1}))
+        fails(invalid, "option 'verison'", lambda: enc("QRCode", "x", verison=3))
+        fails(
+            invalid, "option 'module_size'", lambda: enc("QRCode", "x", module_size=3)
+        )
+        fails(
+            invalid, "channels must be 1 or 4", lambda: img("QRCode", "x", channels=3)
+        )
+        typo = code("QRCode", "x", options={"verison": 3})
+        fails(invalid, "unknown option", lambda: scene(100, 100, [typo]))
+        solid = {"type": "solid", "color": "ffffff80"}
+        fails(invalid, "opaque", lambda: scn(100, 100, [], background=solid))
+        fails(
+            invalid, "unknown background", lambda: scn(1, 1, [], background="clutter")
+        )
+        colour = {"type": "solid", "colour": "ffffff"}
+        fails(invalid, "option 'colour'", lambda: scn(1, 1, [], background=colour))
+        self.assertTrue(issubclass(WriteError, ValueError))
 
     def test_scene_is_deterministic(self) -> None:
         """A seed reproduces a scene, and its codes read back."""
@@ -110,17 +150,19 @@ class WriteTest(unittest.TestCase):
             Code("QRCode", "scene", at=(180, 240), module_px=4, rotate=15),
             Code("EAN13", "400638133393", at=(470, 240), module_px=2, tilt=(10, 0)),
         ]
-        a = scene(
-            640, 480, codes, seed=11, background="clutter", noise=2, jpeg_quality=80
-        )
-        b = scene(
-            640, 480, codes, seed=11, background="clutter", noise=2, jpeg_quality=80
-        )
+        options: dict[str, Any] = {
+            "seed": 11,
+            "background": {"type": "clutter"},
+            "effects": {"noise": 2, "jpeg_quality": 80},
+        }
+        a = scene(640, 480, codes, **options)
+        b = scene(640, 480, codes, **options)
         self.assertEqual(a.image.data, b.image.data)
         self.assertEqual([c.text for c in a.codes], ["scene", "4006381333931"])
         self.assertEqual(len(a.codes[0].corners), 4)
         tile = WrittenImage(4, 4, 1, bytes([90]) * 16)
-        rgb = scene(200, 200, [Code("Aztec", "c")], color=True, background=tile)
+        photo: ImageBackground = {"type": "image", "image": tile}
+        rgb = scene(200, 200, [Code("Aztec", "c")], color=True, background=photo)
         self.assertEqual(len(rgb.image.data), 200 * 200 * 4)
         if HAS_READER:
             self.assertEqual(
@@ -149,7 +191,7 @@ class WriteTest(unittest.TestCase):
     @unittest.skipUnless(HAS_READER, "scanner library not built")
     def test_round_trip(self) -> None:
         """Rendered symbols read back through the scanner."""
-        cases: list[tuple[Format, str, SymbolOptions]] = [
+        cases: list[tuple[ReadBack, str, SymbolOptions]] = [
             ("QRCode", "https://example.com/tapir", {}),
             ("DataMatrix", "Tapirscan", {}),
             ("Code128", "ABC-123", {}),
@@ -158,6 +200,25 @@ class WriteTest(unittest.TestCase):
         for fmt, data, options in cases:
             img = image(fmt, data, module_size=3, **options)
             self.assertEqual(read(img, [fmt]), [data], fmt)
+
+    @unittest.skipUnless(HAS_READER, "scanner library not built")
+    def test_composite_parts(self) -> None:
+        """A GS1 Composite read names its linear part."""
+        img = image("EAN13", "331234567890", composite="(99)1234-abcd", module_size=3)
+        (barcode,) = tapirscan.scan(
+            img.pixel_image(), mode="medium", formats=["GS1Composite"]
+        ).barcodes
+        self.assertEqual(barcode.format, "GS1Composite")
+        self.assertEqual(barcode.text, "0103312345678903991234-abcd")
+        self.assertEqual(barcode.composite, tapirscan.Composite("EAN13", 16))
+        self.assertEqual(
+            barcode.as_dict()["composite"],
+            {"linear_format": "EAN13", "linear_length": 16},
+        )
+        (linear,) = tapirscan.scan(
+            img.pixel_image(), mode="medium", formats=["EAN13"]
+        ).barcodes
+        self.assertIsNone(linear.composite)
 
 
 if __name__ == "__main__":

@@ -90,7 +90,9 @@ final img.Image photo = img.decodePng(
 )!;
 
 PixelImage rgb(img.Image image) => PixelImage(
-  image.convert(numChannels: 3).getBytes(order: img.ChannelOrder.rgb),
+  image
+      .convert(format: img.Format.uint8, numChannels: 3)
+      .getBytes(order: img.ChannelOrder.rgb),
   width: image.width,
   height: image.height,
   channels: 3,
@@ -115,7 +117,9 @@ Uint8List paddedLuma(PixelImage gray, int stride) {
 }
 
 PixelImage luma(img.Image image) {
-  final gray = img.grayscale(image.convert(numChannels: 3));
+  final gray = img.grayscale(
+    image.convert(format: img.Format.uint8, numChannels: 3),
+  );
   final bytes = Uint8List(image.width * image.height);
   var i = 0;
   for (final pixel in gray) {
@@ -138,6 +142,7 @@ void main() {
     expect(result.values, [_ean]);
     final barcode = result.best!;
     expect(barcode.format, Format.ean13);
+    expect(barcode.composite, isNull);
     expect(barcode.polygon, hasLength(4));
     expect(barcode.rect.left, inInclusiveRange(40, 60));
     expect(barcode.rect.width, greaterThan(300));

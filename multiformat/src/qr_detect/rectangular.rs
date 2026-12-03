@@ -38,11 +38,7 @@ fn transform(frame: [f32; 6], scale: f32, angle: f32) -> Transform {
 fn header(image: &[bool], size: [usize; 2], t: &Transform) -> Option<usize> {
     let mut word = 0u32;
     for bit in 0..18 {
-        let (x, y) = if bit < 15 {
-            (8 + bit / 5, 1 + bit % 5)
-        } else {
-            (11, 1 + bit - 15)
-        };
+        let (x, y) = rmqr::left_format_position(bit);
         word |= u32::from(module(image, size, t, x, y)?) << bit;
     }
     let mut best = (usize::MAX, 19);
@@ -206,6 +202,7 @@ pub fn detect(
                             error: f(payload.corrected),
                             structured_append: payload.structured_append,
                             reader_initialization: false,
+                            linked: false,
                             gs1: payload.gs1,
                             assembled_rows: false,
                             addon: None,

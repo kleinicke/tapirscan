@@ -5,7 +5,7 @@
 pub(crate) struct CropReader {
     pub mask: u64,
     pub effort: usize,
-    pub mode: usize,
+    pub mode: barcode_multiformat::DetectorMode,
     pub copies: &'static [crate::formats::CropCopy],
 }
 

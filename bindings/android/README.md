@@ -76,9 +76,12 @@ for group membership and opt-in formats.
 
 Each `Barcode` has `text()`, `format()`, `polygon()`, `rect()`, `support()`,
 `payloadBytes()`, `eanAddOn()`, `gs1()`, `readerInitialization()`,
-`structuredAppend()` and `codabarStartStop()` (Codabar start and stop characters
-such as `"AB"`, which `text()` omits); optional fields are `Optional`s, empty
-when unavailable.
+`structuredAppend()`, `codabarStartStop()` (Codabar start and stop characters
+such as `"AB"`, which `text()` omits) and `composite()`; optional fields are
+`Optional`s, empty when unavailable. For a GS1 Composite read, `composite()` gives
+`linearFormat()` and `linearLength()`: the text starts with the linear symbol's
+element string, `linearLength` characters long, and the 2D component's element
+string follows.
 The class is named `Scanner` like its Java counterpart; import it by name rather
 than with `java.util.*`.
 
@@ -170,8 +173,8 @@ runs its test; it needs only a JDK and the native library
 
 ## Scan sessions (preview)
 
-Duplicate protection, explicit quantities, undo and finished snapshots are available
-without changing the camera or scanner. See the [shared contract](../../docs/SCAN_SESSIONS.md).
+[Scan sessions](../../docs/SCAN_SESSIONS.md) turn decoded results into a single scan
+or a counted list; the shared page describes their behavior.
 
 ```java
 ScanSession session = new ScanSession(ScanSession.Mode.LIST);
@@ -181,6 +184,3 @@ session.accept(Format.EAN13, "4006381333931", true);
 session.undo();
 java.util.List<ScanSession.Entry> entries = session.finish();
 ```
-
-Keep each session on one thread, actor or isolate. Quantities represent accepted
-units; repeatedly seeing a barcode does not count another physical item.
