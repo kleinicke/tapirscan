@@ -248,18 +248,15 @@ pub(crate) fn scan(
         }
         let q = proposal.polygon;
         let mut candidate = Candidate {
-            image,
-            im,
-            quad: q,
-            dense: false,
-            restored: false,
-            profile: SourceProfile::Gray(0.),
             localized: proposal.score > 0. || matches!(TIER, 8 | 16),
-            mask: mask & crate::format_registry::LINEAR_MASK,
-            remaining: continuity_budget,
-            observations: Vec::new(),
-            row_positions: Vec::new(),
-            speck_misses: 0,
+            ..Candidate::new(
+                image,
+                im,
+                q,
+                SourceProfile::Gray(0.),
+                mask & crate::format_registry::LINEAR_MASK,
+                continuity_budget,
+            )
         };
         // A bounded normalized axis retry recovers large clean symbols when sparse
         // localization clips their start/stop bars. Both axes run after an empty local pass.
@@ -310,15 +307,15 @@ pub(crate) fn scan(
                     && o.anchor + delta <= 1.
                     && matches!(o.read.format.as_str(), "EAN13" | "UPCA" | "EAN8" | "UPCE")
                 {
-                    recovery_seed = Some((
-                        q,
-                        o.anchor,
+                    recovery_seed = Some(RecoverySeed {
+                        quad: q,
+                        anchor: o.anchor,
                         delta,
-                        o.read.text.clone(),
-                        o.read.format.clone(),
-                        o.left,
-                        o.right,
-                    ));
+                        text: o.read.text.clone(),
+                        format: o.read.format.clone(),
+                        left: o.left,
+                        right: o.right,
+                    });
                     break;
                 }
             }
@@ -372,20 +369,14 @@ pub(crate) fn scan(
     }
     if reads.is_empty() && matches!(TIER, 2 | 4 | 8) {
         for proposal in proposals.iter().skip(local_count + 2).take(1) {
-            let mut candidate = Candidate {
+            let mut candidate = Candidate::new(
                 image,
                 im,
-                quad: proposal.polygon,
-                dense: false,
-                restored: false,
-                profile: SourceProfile::Gray(0.),
-                localized: true,
-                mask: mask & crate::format_registry::LINEAR_MASK,
-                remaining: continuity_budget,
-                observations: Vec::new(),
-                row_positions: Vec::new(),
-                speck_misses: 0,
-            };
+                proposal.polygon,
+                SourceProfile::Gray(0.),
+                mask & crate::format_registry::LINEAR_MASK,
+                continuity_budget,
+            );
             for (row, &v) in ROWS.iter().enumerate() {
                 sample_line(&mut candidate, &mut scanner.fast_profiles, row, v);
                 lines += 1;
@@ -437,20 +428,14 @@ pub(crate) fn scan(
             .enumerate()
             .flat_map(|(i, p)| profiles.iter().map(move |s| (i, p, s)))
         {
-            let mut candidate = Candidate {
+            let mut candidate = Candidate::new(
                 image,
                 im,
-                quad: proposal.polygon,
-                dense: false,
-                restored: false,
+                proposal.polygon,
                 profile,
-                localized: true,
-                mask: mask & RETAIL_MASK,
+                mask & RETAIL_MASK,
                 remaining,
-                observations: Vec::new(),
-                row_positions: Vec::new(),
-                speck_misses: 0,
-            };
+            );
             for (row, &v) in ROWS.iter().enumerate() {
                 sample_line(&mut candidate, &mut scanner.fast_profiles, row, v);
                 lines += 1;
@@ -466,20 +451,14 @@ pub(crate) fn scan(
         if TIER == 0 && recovered.is_empty() && mask & linear::EAN13 != 0 {
             for backward in [false, true] {
                 if let Some(proposal) = proposals.first().filter(|_| local_count > 0) {
-                    let mut candidate = Candidate {
+                    let mut candidate = Candidate::new(
                         image,
                         im,
-                        quad: proposal.polygon,
-                        dense: false,
-                        restored: false,
-                        profile: SourceProfile::Deghost(backward),
-                        localized: true,
-                        mask: 1,
+                        proposal.polygon,
+                        SourceProfile::Deghost(backward),
+                        1,
                         remaining,
-                        observations: Vec::new(),
-                        row_positions: Vec::new(),
-                        speck_misses: 0,
-                    };
+                    );
                     for (row, &v) in ROWS.iter().enumerate() {
                         sample_line(&mut candidate, &mut scanner.fast_profiles, row, v);
                         lines += 1;
@@ -501,20 +480,14 @@ pub(crate) fn scan(
         if TIER == 0 && recovered.is_empty() && ghosted.is_empty() {
             let mut remaining = 32_768;
             for (proposal, _) in proposals.iter().zip(evidence).filter(|(_, seen)| *seen) {
-                let mut candidate = Candidate {
+                let mut candidate = Candidate::new(
                     image,
                     im,
-                    quad: proposal.polygon,
-                    dense: false,
-                    restored: false,
-                    profile: SourceProfile::Sharpened(SHARPENED_CONTRAST),
-                    localized: true,
-                    mask: mask & RETAIL_MASK,
+                    proposal.polygon,
+                    SourceProfile::Sharpened(SHARPENED_CONTRAST),
+                    mask & RETAIL_MASK,
                     remaining,
-                    observations: Vec::new(),
-                    row_positions: Vec::new(),
-                    speck_misses: 0,
-                };
+                );
                 for (row, &v) in ROWS.iter().enumerate() {
                     sample_line(&mut candidate, &mut scanner.fast_profiles, row, v);
                     lines += 1;
@@ -562,34 +535,32 @@ pub(crate) fn scan(
     }
     if reads.is_empty()
         && TIER != 0
-        && let Some((q, anchor, delta, text, format, left, right)) = recovery_seed
+        && let Some(seed) = recovery_seed
     {
-        let mut candidate = Candidate {
+        let mut candidate = Candidate::new(
             image,
             im,
-            quad: q,
-            dense: false,
-            restored: false,
-            profile: SourceProfile::Gray(1.5),
-            localized: true,
-            mask: mask & RETAIL_MASK,
-            remaining: 32768,
-            observations: Vec::new(),
-            row_positions: Vec::new(),
-            speck_misses: 0,
-        };
-        for (row, v) in [anchor - delta, anchor, anchor + delta]
-            .into_iter()
-            .enumerate()
+            seed.quad,
+            SourceProfile::Gray(1.5),
+            mask & RETAIL_MASK,
+            32768,
+        );
+        for (row, v) in [
+            seed.anchor - seed.delta,
+            seed.anchor,
+            seed.anchor + seed.delta,
+        ]
+        .into_iter()
+        .enumerate()
         {
             sample_line(&mut candidate, &mut scanner.fast_profiles, row, v);
             lines += 1;
         }
         candidate.observations.retain(|o| {
-            o.read.text == text
-                && o.read.format == format
-                && (o.left - left).abs() < 0.06
-                && (o.right - right).abs() < 0.06
+            o.read.text == seed.text
+                && o.read.format == seed.format
+                && (o.left - seed.left).abs() < 0.06
+                && (o.right - seed.right).abs() < 0.06
                 && o.read.support >= 3
         });
         let mut recovered = Vec::new();
@@ -816,18 +787,15 @@ fn border_discovery(
                 continue;
             }
             let mut candidate = Candidate {
-                image,
-                im,
-                quad: q,
-                dense: false,
-                restored: false,
-                profile: SourceProfile::Gray(0.),
                 localized: false,
-                mask: mask & crate::format_registry::LINEAR_MASK,
-                remaining: budget,
-                observations: Vec::new(),
-                row_positions: Vec::new(),
-                speck_misses: 0,
+                ..Candidate::new(
+                    image,
+                    im,
+                    q,
+                    SourceProfile::Gray(0.),
+                    mask & crate::format_registry::LINEAR_MASK,
+                    budget,
+                )
             };
             for (row, offset) in [2., 6., 14., 30.].into_iter().enumerate() {
                 let fraction = offset * scale / height;
@@ -976,6 +944,19 @@ impl SourceProfile {
         }
     }
 }
+
+/// A retail value that one box read on too few rows: where to sample it again.
+#[cfg(feature = "low")]
+struct RecoverySeed {
+    quad: Quad,
+    anchor: f64,
+    delta: f64,
+    text: String,
+    format: String,
+    left: f64,
+    right: f64,
+}
+
 struct Candidate<'a> {
     image: Image<'a>,
     im: ImageView<'a>,
@@ -992,7 +973,33 @@ struct Candidate<'a> {
     /// speck-free decode read nothing.
     speck_misses: usize,
 }
-impl Candidate<'_> {
+
+impl<'a> Candidate<'a> {
+    /// A localized box that nothing has sampled yet.
+    fn new(
+        image: Image<'a>,
+        im: ImageView<'a>,
+        quad: Quad,
+        profile: SourceProfile,
+        mask: u64,
+        remaining: usize,
+    ) -> Self {
+        Self {
+            image,
+            im,
+            quad,
+            mask,
+            dense: false,
+            profile,
+            restored: false,
+            localized: true,
+            remaining,
+            observations: Vec::new(),
+            row_positions: Vec::new(),
+            speck_misses: 0,
+        }
+    }
+
     fn append_confirmed(
         self,
         recovery: bool,
@@ -1225,6 +1232,13 @@ fn sample_line(
 ) {
     sample_line_density(candidate, sampler, row, v, false);
 }
+/// The thresholds a sampled row is read with, in this order: between local
+/// extrema, adaptive, and one level for the whole line.
+const LOCAL_THRESHOLD: usize = 0;
+const ADAPTIVE_THRESHOLD: usize = 1;
+const WHOLE_LINE_THRESHOLD: usize = 2;
+const THRESHOLDS: usize = 3;
+
 fn sample_line_density(
     candidate: &mut Candidate<'_>,
     sampler: &mut barcode_research_core::fast_profile::Sampler,
@@ -1240,13 +1254,15 @@ fn sample_line_density(
     };
 
     let enhanced = candidate.profile.contrast() > 0.;
-    let methods = if enhanced { 6 } else { 3 };
+    // Every threshold on the sampled profile, then for enhanced profiles every
+    // threshold again on the restored one.
+    let methods = if enhanced { 2 * THRESHOLDS } else { THRESHOLDS };
     for method in 0..methods {
-        candidate.restored = method >= 3;
+        candidate.restored = method >= THRESHOLDS;
         // Code39 has no mandatory checksum. Restored narrow bars can turn H
         // into B consistently across rows, so only original profiles may add it;
         // the same holds for the checkless opt-in bar codes.
-        let active_mask = if method >= 3 {
+        let active_mask = if candidate.restored {
             candidate.mask & !UNCHECKED_BARS
         } else {
             candidate.mask
@@ -1254,7 +1270,7 @@ fn sample_line_density(
         if active_mask == 0 {
             break;
         }
-        if method == 3 {
+        if method == THRESHOLDS {
             let deghost = candidate.profile.deghost();
             if !cfg!(feature = "low") && candidate.profile.wide() {
                 sampler.restore_contrast_wide(1.5);
@@ -1268,14 +1284,16 @@ fn sample_line_density(
                 sampler.restore_contrast(candidate.profile.contrast());
             }
         }
-        if candidate.profile.global_only() && method != 5 {
+        let threshold = method % THRESHOLDS;
+        if candidate.profile.global_only()
+            && !(candidate.restored && threshold == WHOLE_LINE_THRESHOLD)
+        {
             continue;
         }
-        let method = method % 3;
-        if method == 1 {
-            sampler.adaptive_threshold();
-        } else {
-            sampler.threshold(method == 0);
+        match threshold {
+            LOCAL_THRESHOLD => sampler.threshold(true),
+            ADAPTIVE_THRESHOLD => sampler.adaptive_threshold(),
+            _ => sampler.threshold(false),
         }
         let (decoded, mut decoded_wide) =
             decode_runs(candidate, sampler, [a, b], active_mask, row, v);

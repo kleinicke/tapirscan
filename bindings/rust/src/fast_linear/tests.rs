@@ -184,20 +184,14 @@ fn nearby_confirmation_counts_distinct_rows_and_preserves_extent() {
         channels: 1,
         stride: 100,
     };
-    let mut candidate = Candidate {
+    let mut candidate = Candidate::new(
         image,
-        im: ImageView::new(&pixels, 100, 60, 1, 100).unwrap(),
-        quad: [[10., 10.], [90., 10.], [90., 50.], [10., 50.]],
-        mask: linear::CODE128,
-        localized: true,
-        dense: false,
-        restored: false,
-        profile: SourceProfile::Gray(0.),
-        remaining: 100_000,
-        observations: Vec::new(),
-        row_positions: Vec::new(),
-        speck_misses: 0,
-    };
+        ImageView::new(&pixels, 100, 60, 1, 100).unwrap(),
+        [[10., 10.], [90., 10.], [90., 50.], [10., 50.]],
+        SourceProfile::Gray(0.),
+        linear::CODE128,
+        100_000,
+    );
     let read = || linear::Read {
         decoded: true,
         addon: None,
@@ -409,20 +403,14 @@ fn speck_retries_stay_bounded_in_boxes_without_reads() {
         channels: 1,
         stride: 10,
     };
-    let mut candidate = Candidate {
+    let mut candidate = Candidate::new(
         image,
-        im: ImageView::new(&pixels, 10, 10, 1, 10).unwrap(),
-        quad: [[0., 0.], [9., 0.], [9., 9.], [0., 9.]],
-        mask: linear::EAN8,
-        localized: true,
-        dense: false,
-        restored: false,
-        profile: SourceProfile::Gray(0.),
-        remaining: 0,
-        observations: Vec::new(),
-        row_positions: Vec::new(),
-        speck_misses: 0,
-    };
+        ImageView::new(&pixels, 10, 10, 1, 10).unwrap(),
+        [[0., 0.], [9., 0.], [9., 9.], [0., 9.]],
+        SourceProfile::Gray(0.),
+        linear::EAN8,
+        0,
+    );
     let mut sampler = barcode_research_core::fast_profile::Sampler::default();
     set_runs(&mut sampler, true);
     assert!(despeckle(&mut candidate, &mut sampler));
