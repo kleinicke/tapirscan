@@ -19,6 +19,7 @@ from collect_release import (
     PLATFORMS,
     check_crate,
     main,
+    native_assets,
     wheel_platform,
 )
 
@@ -113,6 +114,38 @@ class ReleaseArtifacts(unittest.TestCase):
                 archive.addfile(info, io.BytesIO(b"L"))
             with self.assertRaisesRegex(SystemExit, "THIRD_PARTY_NOTICES"):
                 check_crate(crate, "1.1.0")
+
+    def test_musl_libraries(self) -> None:
+        """Ship a musl library as built, not as the wheel holds it."""
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            wheels = root / "WHEELS_RUN"
+            native = root / "NATIVE_RUN"
+            wheels.mkdir()
+            write_native_inputs(root, wheels, native)
+            header = library("linux-arm64")[1]
+            built = header + b"libgcc_s.so.1\0"
+            bundled = header + b"libgcc_s-2d945d6c.so.1\0"
+            directory = write_desktop(wheels, native, "musllinux_1_2_aarch64", bundled)
+            (directory / "libtapirscan.so").write_bytes(built)
+            with patch("collect_release.ROOT", root):
+                paths = list(wheels.glob("*.whl"))
+                assets = native_assets(root, paths, "1.1.0")
+                name = "tapirscan-1.1.0-linux-arm64-musl"
+                with zipfile.ZipFile(io.BytesIO(assets[f"{name}.zip"])) as archive:
+                    self.assertEqual(archive.read(f"{name}/lib/libtapirscan.so"), built)
+
+                (directory / "libtapirscan.so").write_bytes(header)
+                with self.assertRaisesRegex(SystemExit, "does not match its wheel"):
+                    native_assets(root, paths, "1.1.0")
+                write_desktop(wheels, native, "musllinux_1_2_aarch64", header)
+
+                # Only musl wheels are rewritten.
+                glibc = "manylinux_2_28_aarch64"
+                directory = write_desktop(wheels, native, glibc, bundled)
+                (directory / "libtapirscan.so").write_bytes(built)
+                with self.assertRaisesRegex(SystemExit, "differs from its wheel"):
+                    native_assets(root, paths, "1.1.0")
 
     def test_complete_bundle_and_missing_platform(self) -> None:
         """Only a complete same-version bundle is accepted; hashes cover its files."""

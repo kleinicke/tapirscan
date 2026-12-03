@@ -3,6 +3,7 @@
 import hashlib
 import io
 import json
+import re
 import shutil
 import tarfile
 import zipfile
@@ -133,6 +134,17 @@ def wheel_library(wheel: Path) -> tuple[str, bytes]:
     fail(f"Missing native library: {wheel.name}")
 
 
+def grafted_libgcc(built: bytes, bundled: bytes) -> bool:
+    """Whether auditwheel moved a musl library to a libgcc_s copy of its own.
+
+    It adds that copy to the wheel under a hashed name and rewrites the library
+    to load it, so the library inside the wheel does not work outside the wheel.
+    """
+    system = b"libgcc_s.so.1\0"
+    copy = re.compile(rb"libgcc_s-[0-9a-f]+\.so\.1\0")
+    return system in built and not copy.search(built) and bool(copy.search(bundled))
+
+
 def architecture(data: bytes) -> str | None:
     """Return the CPU architecture of an ELF, Mach-O or PE library."""
     if data[:4] == b"\x7fELF":
@@ -198,8 +210,10 @@ def native_assets(staging: Path, wheels: list[Path], version: str) -> dict[str, 
 
     Desktop libraries are the ones inside the tested wheels; the native
     artifact of the same wheel job must hold the identical library and adds the
-    Windows import library. Android and iOS libraries come from the Android and
-    Swift CI jobs, which build them for the Dart package.
+    Windows import library. The musl libraries are the exception: they come from
+    that artifact, as built, and load the system's libgcc_s. Android and iOS
+    libraries come from the Android and Swift CI jobs, which build them for the
+    Dart package.
     """
     native = staging / "NATIVE_RUN"
     assets: dict[str, dict[str, bytes]] = {}
@@ -209,9 +223,13 @@ def native_assets(staging: Path, wheels: list[Path], version: str) -> dict[str, 
         built = single(
             list((native / f"native-{platform}").rglob(name)), f"{platform} library"
         )
-        if built.read_bytes() != data:
+        original = built.read_bytes()
+        if platform.endswith("-musl"):
+            if original != data and not grafted_libgcc(original, data):
+                fail(f"The {platform} native artifact does not match its wheel")
+        elif original != data:
             fail(f"The {platform} native artifact differs from its wheel's library")
-        libraries = {name: data}
+        libraries = {name: original}
         if name == "tapirscan.dll":
             implib = single(
                 list(built.parent.glob("tapirscan.dll.lib")), "DLL import library"

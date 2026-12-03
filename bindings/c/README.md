@@ -200,7 +200,8 @@ file. Each archive is an install tree: `include/` (C and C++ headers), `lib/`
 (the shared library; on Windows `tapirscan.dll` and its import library
 `tapirscan.dll.lib`), `lib/cmake/Tapirscan/` for `find_package(Tapirscan)` and
 `share/licenses/tapirscan/`. Compile with `-Iinclude` and link `lib/`; ship the
-library with the application.
+library with the application. The musl libraries need the system's `libgcc_s`
+(on Alpine, `apk add libgcc`).
 
 ## Building
 
