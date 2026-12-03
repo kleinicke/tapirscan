@@ -35,6 +35,8 @@ test("package verification rejects WASM files built from different source", asyn
       "bindings/javascript/src/index.ts",
       "bindings/javascript/wasm/build.json",
       "bindings/javascript/THIRD_PARTY_NOTICES.md",
+      // The writer ABI version that verify-package.mjs expects of write.wasm.
+      "config/writer.json",
       ...[
         "index.js",
         "index.d.ts",
@@ -63,6 +65,8 @@ test("package verification rejects WASM files built from different source", asyn
         "support.d.ts",
         "write.js",
         "write.d.ts",
+        "write-registry.js",
+        "write-registry.d.ts",
       ].map((name) => `bindings/javascript/dist/${name}`),
       ...Object.keys(manifest.files).map((file) => `bindings/javascript/wasm/${file}`),
       "bindings/javascript/wasm/write.wasm",
