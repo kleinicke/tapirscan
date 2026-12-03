@@ -21,6 +21,7 @@ cargo fetch --locked --manifest-path bindings/rust/Cargo.toml
 node tools/quality/install.mjs        # quality tools and formatting hook
 python3 scripts/build_native.py       # native library with all four modes
 python3 scripts/build_wasm.py         # WASM files into bindings/javascript/wasm/
+python3 scripts/build_writer.py --wasm --native  # barcode writer, same places
 npm ci --prefix bindings/javascript && npm run build --prefix bindings/javascript
 node tools/quality/all.mjs            # all static checks
 ```
@@ -51,6 +52,11 @@ generated sources. Generated sources are build outputs, not a second implementat
 to edit. Native and WASM builds hold an operating-system lock on that package, so
 concurrent builds of one checkout wait for each other; the lock is released when
 its build exits, however it exits.
+
+`build_writer.py` builds the [barcode writer](../writer/README.md), a separate
+library: `--wasm` writes `write.wasm` beside the reader's WASM files and
+`--native` the `tapirscan_write` library into `build/native`. The npm package and
+the wheels ship it, so build it before packing them.
 
 ### Reproducible WASM builds
 

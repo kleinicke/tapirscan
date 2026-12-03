@@ -173,8 +173,8 @@ runs its test; it needs only a JDK and the native library
 
 ## Scan sessions (preview)
 
-Duplicate protection, explicit quantities, undo and finished snapshots are available
-without changing the camera or scanner. See the [shared contract](../../docs/SCAN_SESSIONS.md).
+[Scan sessions](../../docs/SCAN_SESSIONS.md) turn decoded results into a single scan
+or a counted list; the shared page describes their behavior.
 
 ```java
 ScanSession session = new ScanSession(ScanSession.Mode.LIST);
@@ -184,6 +184,3 @@ session.accept(Format.EAN13, "4006381333931", true);
 session.undo();
 java.util.List<ScanSession.Entry> entries = session.finish();
 ```
-
-Keep each session on one thread, actor or isolate. Quantities represent accepted
-units; repeatedly seeing a barcode does not count another physical item.

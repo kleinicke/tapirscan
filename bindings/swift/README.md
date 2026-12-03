@@ -154,8 +154,8 @@ The tests run on macOS. Build for iOS with
 
 ## Scan sessions (preview)
 
-Duplicate protection, explicit quantities, undo and finished snapshots are available
-without changing the camera or scanner. See the [shared contract](../../docs/SCAN_SESSIONS.md).
+[Scan sessions](../../docs/SCAN_SESSIONS.md) turn decoded results into a single scan
+or a counted list; the shared page describes their behavior.
 
 ```swift
 let session = ScanSession(mode: .list)
@@ -165,6 +165,3 @@ session.accept(format: .ean13, text: "4006381333931", repeat: true)
 session.undo()
 let entries = session.finish()
 ```
-
-Keep each session on one thread, actor or isolate. Quantities represent accepted
-units; repeatedly seeing a barcode does not count another physical item.

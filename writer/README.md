@@ -11,7 +11,8 @@ options may still change between minor releases.
 
 - JavaScript: `tapirscan/write` ([README](../bindings/javascript/README.md#generating-barcodes))
 - Python: `tapirscan.write` ([README](../bindings/python/README.md#generating-barcodes))
-- Guide and migration notes: [Generating barcodes](../docs/GENERATING_BARCODES.md)
+- All options, application variants, scenes and migration notes:
+  [Generating barcodes](../docs/GENERATING_BARCODES.md)
 
 ## Encode and draw
 
@@ -33,13 +34,10 @@ let png: Vec<u8> = render::gray(&symbol, &drawing).to_png();
 `encode` returns a `Symbol`: a module matrix (2D and stacked codes), bar widths
 (linear codes), four-state bars (postal codes) or a hexagon grid (MaxiCode), plus
 the human-readable text and the quiet zone the format needs. `Options` holds the
-format options (error correction, version, Aztec layers, rows and columns, mask,
-ECI, GS1, Data Matrix shape and DMRE, Aztec compact, MaxiCode mode and primary
-message, check digits, EAN/UPC add-ons, reader initialisation and structured
-append). Ranges, and for `ecc`, `rows` and `columns` the unit, depend on the
-format. A field the format or its variant does not use, and an out-of-range
-value, return `Error::InvalidOption`; nothing is silently ignored. Stacked DataBar and the
-Aztec Rune are variants (`Variant::Stacked`, `StackedOmni`, `Rune`).
+[symbol options](../docs/GENERATING_BARCODES.md#symbol-options).
+A field the format or its variant does not use, and an out-of-range value,
+return `Error::InvalidOption`; nothing is silently ignored. Stacked DataBar and
+the Aztec Rune are variants (`Variant::Stacked`, `StackedOmni`, `Rune`).
 
 `Options`, `RenderOptions`, `Effects` and the result types are
 `#[non_exhaustive]` so that fields can be added: start from `Default::default()`
@@ -80,27 +78,12 @@ for truth in &sample.codes {
 # Ok::<(), tapirscan_write::Error>(())
 ```
 
-Per code: position, module size, rotation, perspective tilt, cylinder curve,
-paper warp, mirroring, inversion, opaque colors or no label, contrast, print growth
-(ink spread), quiet zone, bar height, damage, occlusions, halftone print, a
-glossy `shine` (specular stripe along a curved label) and a `random(strength)`
-shortcut. Whole image: gradient light, vignette, shadow,
-glare, defocus, Gaussian and motion blur, downsampling, Gaussian, shot and
-salt-and-pepper noise, gamma and JPEG-like block quantisation, or
-`Effects::random(seed, strength)`. Backgrounds: solid, gradient, texture,
-clutter or your own image. `Scene::decoys(n)` adds barcode-like patches that are
-not codes (their corners are in `Sample::decoys`).
-
-Each `Truth` has the format, text, the four corners in pixels (top-left,
-top-right, bottom-right, bottom-left of the symbol, quiet zone excluded), the
-smallest module size after distortion (`module_px`) and the smallest bar or cell
-after print growth and downsampling (`element_px`), and a readability margin
-measured on the final image: `margin` (the weakest module centre's distance
-from the local light/dark threshold, 1 clean, 0 on it, negative wrong),
-`margin_p5`, `errors` (share of module centres on the wrong side) and
-`contrast`. The same scene and seed give the same image with the same build.
-WebAssembly builds agree across machines; native builds use the platform's math
-library, so their pixels can differ slightly between platforms.
+Codes take their own distortions and the whole image camera effects; each
+`Truth` has the format, text, corners, module size and a readability margin
+measured on the final image. The guide lists the
+[distortions](../docs/GENERATING_BARCODES.md#per-code),
+[image effects and backgrounds](../docs/GENERATING_BARCODES.md#whole-image) and
+[ground-truth fields](../docs/GENERATING_BARCODES.md#ground-truth).
 
 ## Formats
 
@@ -117,13 +100,9 @@ Formats the reader does not read: DotCode and DX film edge.
 `composite` adds a GS1 Composite component (CC-A, CC-B or CC-C) above EAN/UPC,
 any DataBar or GS1-128.
 
-`variant` selects an application profile of a base format: data rules, check
-digits and fixed options, with the symbol still reported as the base format
-(as a reader reports it). ITF-14, Leitcode and Identcode over ITF (`bearer`
-sets the ITF bearer box); LOGMARS and VIN over Code 39; UPU S10, DPD, SSCC-18
-(NVE-18) and EAN-14 over Code 128; HIBC over Code 39, Code 128, Data Matrix,
-QR, PDF417, MicroPDF417 and Aztec; UPNQR over QR; Mailmark 2D over Data Matrix;
-DataBar Truncated over DataBar.
+`variant` selects an
+[application profile](../docs/GENERATING_BARCODES.md#application-variants)
+of a base format, such as ITF-14, SSCC-18 or HIBC.
 
 `multibyte` (or ECI 20 for QR and rMQR, ECI 29/31/32 for Han Xin) treats the
 payload as Shift JIS or GB 18030 and uses Kanji or the region, double-byte and

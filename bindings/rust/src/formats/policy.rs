@@ -189,8 +189,7 @@ pub(super) struct ModePolicy {
     pub source_profile_cache: bool,
     /// The stripe-box fallback, which always decodes the sparse stripe search's boxes,
     /// also decodes the boxes of the full stripe search that the sparse one did not
-    /// propose. Neither search finds every box the other does: the sparse boxes alone
-    /// read 16 Code 128 fields on large label photos that the full boxes missed.
+    /// propose: neither search finds every box the other does.
     pub full_stripe_fallback: bool,
     /// Large frames localize again on one half-scale raster.
     pub half_scale_proposals: bool,
@@ -330,8 +329,8 @@ impl ModePolicy {
             AveragedCopy::lean_photo(640),
             AveragedCopy::lean_photo(1008),
         ],
-        // Its finer copies read eight Data Matrix symbols that a coarse candidate
-        // would not have admitted.
+        // Its finer copies read Data Matrix symbols that a coarse candidate would
+        // not admit.
         data_matrix_averaged_needs_candidate: false,
         window_proposals: true,
         checksum_free_recovery_proposals: 16,

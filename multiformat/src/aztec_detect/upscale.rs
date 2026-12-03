@@ -50,8 +50,7 @@ struct Policy {
     targets: usize,
     /// Enlargement factors tried per candidate, from `TARGET_MODULES`.
     factors: usize,
-    /// Enlarged pixels all windows of one scan may search (about 5 ms per
-    /// 200,000 pixels).
+    /// Enlarged pixels all windows of one scan may search.
     pixels: usize,
     /// Worst accepted ring mismatch (of 81 cells) and widest accepted ring, in pixels.
     max_fit: usize,

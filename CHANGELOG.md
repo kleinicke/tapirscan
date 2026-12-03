@@ -6,8 +6,7 @@
 
 - **The default formats are now `common` in every binding**, no longer
   retail only: EAN13, UPCA, EAN8, UPCE, Code128, Code39, ITF, QRCode and
-  DataMatrix. **Scanning with the defaults takes about twice as long per frame
-  as before** (Medium, product photos). If you only need EAN/UPC, select
+  DataMatrix. **Scanning with the defaults takes noticeably longer per frame.** If you only need EAN/UPC, select
   `retail` explicitly to keep the previous behavior and speed.
 - Format masks are 64-bit in every binding. Native consumers must rebuild for
   ABI 8 (`uint64_t` format fields and masks; every structure starts with a
@@ -92,22 +91,18 @@
   of several codes, and more large symbols in frames up to Full HD. High and
   Very High also try one more threshold on frames with finder patterns, which
   mostly helps synthetic codes with cropped quiet zones. Medium retries large
-  symbols whose data did not decode. The sheet cases cost High up to a quarter
-  more time on large frames it already reads fully.
+  symbols whose data did not decode. The sheet cases cost High more time on large frames it already reads fully.
 - Data Matrix: more small symbols in busy frames and more symbols in frames
   where nothing was read, from Medium up, and High no longer misses frames
-  that Medium reads. Frames without a code cost Medium a few milliseconds more,
-  an unread 12 MP frame about 20 ms more. High and Very High list a few more
+  that Medium reads. Frames without a code cost Medium a little more time, large unread frames most. High and Very High list a few more
   undecoded Data Matrix candidates.
 - Medium reads more of what High reads: PDF417 symbols the row reader cannot
-  finish (large label photos take about 50 ms longer where this applies), and
-  Micro QR and DataBar symbols in frames where nothing was read (about 2 to 3 ms
-  per frame with `all`). MaxiCode and Micro QR symbols that are found but not
+  finish (large label photos take longer where this applies), and
+  Micro QR and DataBar symbols in frames where nothing was read, which adds a little time to such frames. MaxiCode and Micro QR symbols that are found but not
   read get a crop retry.
 - Sheets of many small linear symbols: when a frame above 1536 pixels already
   read at least six distinct values, Medium, High and Very High scan it again in
-  overlapping tiles with the selected non-retail linear formats, reading about a
-  quarter more symbols in about half as much time again on such sheets.
+  overlapping tiles with the selected non-retail linear formats, which reads more symbols and takes longer on such sheets.
 - Very small EAN-13 and UPC-A symbols (about one pixel per module): Medium
   rescans unread boxes from enlarged crops.
 - Low reads more Data Matrix, QR and blurred, oversampled or faint EAN/UPC
@@ -121,21 +116,14 @@
 
 ### Speed and reliability
 
-- Faster Low and Medium: QR-only scans of QR images are about 20% faster, and
-  Medium takes about 9% less time on large retail photos. Selections with several
-  2D formats are faster too (Medium about 9% less with every format, 15% with
-  the 2D formats alone). Overall, Medium takes about 2 to 4% less time on
-  retail, common and all-format selections, and Low about 4% less on common and
-  all formats; Low retail scans take as long as before.
+- Faster Low and Medium, most for QR-only scans, large retail photos and selections with several 2D formats. Low retail scans take as long as before.
 - Browser scanners recover instead of failing for good: a WASM engine failure
   (out of memory, stack overflow) fails that one scan and the next scan starts a
   fresh engine, also in the core `Scanner`; a worker that reports an error after
   loading is replaced on the next scan. `CameraScanner` skips a failed frame and
   stops only when the scanner is disposed or after three failures in a row.
 - Faster first frames and video hand-over in the browser: an idle scanner warms
-  up once loaded in Low and Medium, so its first camera frame takes 30% (WebKit)
-  to 50% (Chrome) less time; `<video>` and `VideoFrame` inputs reach the worker
-  as `VideoFrame`s, 2-4 ms faster per 720p frame. Results are unchanged.
+  up once loaded in Low and Medium, so its first camera frame takes much less time; `<video>` and `VideoFrame` inputs reach the worker as `VideoFrame`s, which is faster. Results are unchanged.
 - `CameraScanner` pauses scanning while the video is paused in Safari too, and a
   custom worker file that imports the worker module with a top-level `await` no
   longer leaves the scanner waiting forever.
@@ -159,14 +147,12 @@
   DataBar symbols: a `DataBar` half is only accepted when its characters have the
   module width of its finder, and a stacked half seen on only two rows only
   joins one whose module widths change alike.
-- Garbled `DataBarExpanded` values from stacked symbols are gone in rotation
-  and scale tests: rows are joined only when each is read in the direction a
+- No more garbled `DataBarExpanded` values from turned or scaled stacked symbols: rows are joined only when each is read in the direction a
   stacked symbol prints it.
 - `DataBarExpanded` symbols with a further element after a letter field, such
   as company or logistics data (AI 90–99, 240, 8005), are read instead of
   being dropped.
-- No more wrong `DataBar` values from mirrored stacked DataBar halves on dense
-  test sheets: a mirrored pair is only taken when no upright pair is found.
+- No more wrong `DataBar` values from mirrored stacked DataBar halves on dense sheets: a mirrored pair is only taken when no upright pair is found.
 - Stacked DataBar, stacked DataBar Expanded and their GS1 Composites read far
   more often when the image is turned or sheared a few degrees, in every mode,
   and their outlines follow the bars instead of an axis-aligned box.

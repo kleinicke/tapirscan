@@ -189,9 +189,8 @@ The package also installs the C header for C consumers.
 
 ## Scan sessions (preview)
 
-Duplicate protection, explicit quantities, undo and finished snapshots are
-available without changing the scanner. See the
-[shared contract](../../docs/SCAN_SESSIONS.md).
+[Scan sessions](../../docs/SCAN_SESSIONS.md) turn decoded results into a single scan
+or a counted list; the shared page describes their behavior.
 
 ```cpp
 tapirscan::ScanSession session(tapirscan::ScanSessionMode::List);
@@ -201,9 +200,6 @@ session.accept(tapirscan::Format::Ean13, "4006381333931", true);
 session.undo();
 const auto entries = session.finish();
 ```
-
-Keep each session on one thread. Quantities represent accepted units; repeatedly
-seeing a barcode does not count another physical item.
 
 ## License
 

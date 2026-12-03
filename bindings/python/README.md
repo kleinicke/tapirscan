@@ -512,7 +512,7 @@ rejected payload or option raises `WriteError` (a `ValueError`) with the
 encoder's message and a `.code` shared with JavaScript: `"invalid_data"`,
 `"data_too_long"`, `"invalid_option"`, `"unsupported"` or `"internal"`. Types are
 checked, not converted: `encode("QRCode", 5)` and `decoys=1.9` are errors. See
-[Generating barcodes](../../docs/GENERATING_BARCODES.md) for every option.
+[Generating barcodes](https://github.com/kleinicke/tapirscan/blob/main/docs/GENERATING_BARCODES.md) for every option.
 
 ## License
 
@@ -522,8 +522,8 @@ Third-party components retain their own licenses and notices.
 
 ## Scan sessions (preview)
 
-Duplicate protection, explicit quantities, undo and finished snapshots are available
-without changing the camera or scanner. See the [shared contract](../../docs/SCAN_SESSIONS.md).
+[Scan sessions](https://github.com/kleinicke/tapirscan/blob/main/docs/SCAN_SESSIONS.md) turn decoded results into a single scan
+or a counted list; the shared page describes their behavior.
 
 ```python
 from tapirscan import ScanSession
@@ -536,6 +536,3 @@ session.accept("EAN13", "4006381333931", repeat=True)
 session.undo()
 entries = session.finish()
 ```
-
-Keep each session on one thread, actor or isolate. Quantities represent accepted
-units; repeatedly seeing a barcode does not count another physical item.

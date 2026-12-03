@@ -12,8 +12,7 @@ of every binding that parses content (Dart does not).
 Per-binding guides: [C](../bindings/c/README.md), [C++](../bindings/cpp/README.md),
 [Java](../bindings/java/README.md), [Python](../bindings/python/README.md),
 [Swift](../bindings/swift/README.md), [Android](../bindings/android/README.md) and
-[Dart/Flutter](../bindings/flutter/README.md) (the last three are previews built
-from source).
+[Dart/Flutter](../bindings/flutter/README.md) (the last three are previews).
 Shared semantics (support, undecoded regions, image limits) are in
 [API design](API_DESIGN.md); the raw WebAssembly adapter has its own ABI in
 [bindings/wasm](../bindings/wasm/README.md).

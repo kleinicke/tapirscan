@@ -243,12 +243,9 @@ full bar. They share one reader:
   rows of evenly spaced bars at any angle and on mildly sheared symbols, and
   every row is tried in both directions, so upside-down symbols read too.
 - All of them, and `Mailmark`, `POSTNET` and `PLANET`, are opt-in. Selecting
-  any of them adds one bar-row search over the whole image (about 10 ms per
-  megapixel in Medium); further postal formats add only their decoders on the
+  any of them adds one bar-row search over the whole image; further postal formats add only their decoders on the
   rows found. Other selections never run it.
-- POSTNET and PLANET use only two bar heights. The row search yields such
-  two-state rows only when one of them is selected, so four-state results do
-  not change.
+- POSTNET and PLANET use only two bar heights. The row search yields such two-state rows only when one of them is selected.
 
 #### RM4SCC
 
@@ -353,8 +350,8 @@ the gaps between each digit's four bars give its value. Every digit read
 backwards is another digit, so the reader rejects a symbol that also reads
 validly the other way. The text is the six digits in their natural order and
 the check digit. `KoreaPost` is opt-in.
-Its evidence is thinner than the other postal formats': it is verified against
-Zint's output, not printed mail, and it reads camera-like frames less often.
+It is verified only against Zint's output, not printed mail, and reads camera-like frames
+less often than the other postal formats.
 
 ### GS1 Composite
 
@@ -399,9 +396,7 @@ CC-C (PDF417-based) component.
 modules per side) at all four error correction levels.
 
 - It is opt-in and in no group, not even `2D` or `all`. Selecting it adds a
-  finder search over the whole image, about 25 ms per megapixel in Medium on
-  a desktop CPU and up to 40 ms on photos full of text or fine texture, which
-  is several times the cost of `QRCode`. Other selections never run it.
+  finder search over the whole image, which costs several times as much as `QRCode`, most on photos full of text or fine texture. Other selections never run it.
 - The numeric, text, binary, both Chinese region, double-byte and four-byte
   modes and ECI are read. Text is returned as UTF-8: data after an ECI uses
   that character set, Chinese modes are GB 18030, and binary data is read as
@@ -505,9 +500,7 @@ These are internal reader effort levels, not comparable work or confidence score
 
 When EAN13 and UPCA are both enabled, zero-prefixed EAN13 is returned as UPCA.
 
-Polygons are in input-image coordinates. Metadata such as GS1, reader
-initialization and structured append is available directly on Python/JavaScript
-barcodes and retained in raw JSON. Structured-append
+Polygons are in input-image coordinates. GS1, reader initialization and structured append are fields of the barcode in every binding, unset where a reader does not report them. Structured-append
 indices are one-based; symbols are not automatically assembled across frames.
 Initialization payloads are data and never executed as configuration.
 Non-character/general-purpose ECI is not interpreted as text. Source images

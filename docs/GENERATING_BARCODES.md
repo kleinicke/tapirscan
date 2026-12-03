@@ -349,10 +349,7 @@ few modules:
   occluded modules included: what error correction has to absorb.
 - `contrast`: mean light minus mean dark module level, in 8-bit levels.
 
-On random scenes (0.8–3.5 px per module, any rotation, tilt, blur, noise, JPEG)
-the Tapirscan reader read 95% (Code 128) to 100% (QR, Data Matrix, EAN-13) of
-the codes with a positive margin, and nearly all codes with no errors;
-codes with a few percent errors read only sometimes, depending on the error
+On random scenes the Tapirscan reader reads most codes with a positive margin and nearly all codes with no errors; codes with a few percent errors read only sometimes, depending on the error
 correction level. The margin only covers the modules: finding the code needs
 enough resolution as well (MaxiCode's bullseye, for example, needs about
 2–3 px per module).
@@ -378,14 +375,14 @@ through the bindings.
 
 ## Coming from other generators
 
-| Library                           | Tapirscan                                                                               |
-| --------------------------------- | --------------------------------------------------------------------------------------- |
-| ZXing `MultiFormatWriter`         | `encode(format, data, options)`; `ecc` is the level or percent, `margin` is `quietZone` |
-| zxing-cpp `WriteBarcode`          | `image` / `svg`; `CreatorOptions` maps to the symbol options                            |
-| Zint                              | same symbols for MaxiCode, Han Xin and Kanji QR; `--scale` is `moduleSize`              |
-| bwip-js                           | `writer.image` or `writer.svg`; `scale` is `moduleSize`                                 |
-| python-barcode, `qrcode`, `segno` | `tapirscan.write.image` / `svg`, one API for all formats                                |
-| Hand-made test images             | `scene` with a seed, and compare reads against `codes`                                  |
+| Library                           | Tapirscan                                                                                      |
+| --------------------------------- | ---------------------------------------------------------------------------------------------- |
+| ZXing `MultiFormatWriter`         | `encode(format, data, options)`; its `ERROR_CORRECTION` hint is `ecc`, `MARGIN` is `quietZone` |
+| zxing-cpp `WriteBarcode`          | `image` / `svg`; `CreatorOptions` maps to the symbol options                                   |
+| Zint                              | same symbols for MaxiCode, Han Xin and Kanji QR; `--scale` is `moduleSize`                     |
+| bwip-js                           | `writer.image` or `writer.svg`; `scale` is `moduleSize`                                        |
+| python-barcode, `qrcode`, `segno` | `tapirscan.write.image` / `svg`, one API for all formats                                       |
+| Hand-made test images             | `scene` with a seed, and compare reads against `codes`                                         |
 
 Differences to keep in mind:
 

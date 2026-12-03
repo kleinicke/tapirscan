@@ -174,8 +174,8 @@ dart run tool/ffigen.dart  # after changing bindings/c/include/tapirscan.h
 
 ## Scan sessions (preview)
 
-Duplicate protection, explicit quantities, undo and finished snapshots are available
-without changing the camera or scanner. See the [shared contract](../../docs/SCAN_SESSIONS.md).
+[Scan sessions](../../docs/SCAN_SESSIONS.md) turn decoded results into a single scan
+or a counted list; the shared page describes their behavior.
 
 ```dart
 final session = ScanSession(mode: ScanSessionMode.list);
@@ -185,6 +185,3 @@ session.acceptText(Format.ean13, '4006381333931', repeat: true);
 session.undo();
 final entries = session.finish();
 ```
-
-Keep each session on one thread, actor or isolate. Quantities represent accepted
-units; repeatedly seeing a barcode does not count another physical item.

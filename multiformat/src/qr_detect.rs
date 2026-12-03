@@ -1226,8 +1226,8 @@ impl Policy {
             // nothing.
             align_anyway: mode != 0,
             offset_erasures: true,
-            // Low resamples in gray only grids with intact format information. In
-            // Medium the erasure retry read nothing extra.
+            // Low resamples in gray only grids with intact format information;
+            // Medium has no use for the erasure retry.
             gray: match mode {
                 0 => GrayRetry::Intact,
                 1 => GrayRetry::Hard,

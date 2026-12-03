@@ -187,9 +187,8 @@ available.
 
 ## Scan sessions (preview)
 
-Duplicate protection, explicit quantities, undo and finished snapshots are
-available without changing the scanner. See the
-[shared contract](../../docs/SCAN_SESSIONS.md).
+[Scan sessions](https://github.com/kleinicke/tapirscan/blob/main/docs/SCAN_SESSIONS.md) turn decoded results into a single scan
+or a counted list; the shared page describes their behavior.
 
 ```rust,ignore
 use tapirscan::{Format, ScanSession, ScanSessionMode};
@@ -203,9 +202,6 @@ session.accept_text(Format::Ean13, "4006381333931", true);
 session.undo();
 let entries = session.finish();
 ```
-
-Keep each session on one thread. Quantities represent accepted units; repeatedly
-seeing a barcode does not count another physical item.
 
 ## License
 

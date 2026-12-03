@@ -23,6 +23,8 @@ if content and content.kind == "WiFi":
 | Swift      | `parseContent(barcode)`, `barcode.content`  | `parseContent(text, gs1: false)`              |
 | Android    | `Tapirscan.parseContent(barcode)`           | `Tapirscan.parseContent(text)`, `(text, gs1)` |
 
+Dart and Flutter do not parse content.
+
 Plain text has no content: an empty optional, `None`, `nil`, an absent
 `content` field or a 0 handle (see the
 [C guide](../bindings/c/README.md#structured-content)); Swift calls throw native
@@ -31,8 +33,9 @@ its own flag; Python's `gs1` overrides the flag when given.
 
 A `Content` has a `kind` and `fields` in payload order. Each field is a
 `name`/`value` pair; a name repeats when the payload repeats it, such as a
-contact's phone numbers. `get(name)` returns the first value, `get_all(name)`
-every value (`getAll` in Java and Android, `all` in Swift). Values are
+contact's phone numbers. `get(name)` returns the first value (`content[name]` in
+Swift), `get_all(name)` every value (`getAll` in Java and Android, `all` in
+Swift). Values are
 unescaped but otherwise as encoded: dates, amounts and coordinates stay text.
 
 GS1 element strings carry no visible marker, so they are parsed only when the
