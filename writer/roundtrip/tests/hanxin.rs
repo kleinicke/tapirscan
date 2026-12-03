@@ -1,5 +1,5 @@
 use tapirscan_write::{Error, Format, Options, SymbolKind, encode};
-use tapirscan_write_roundtrip::{DIGITS, Rng, read, zint_path};
+use tapirscan_write_roundtrip::{DIGITS, Rng, read, zint_for, zint_output, zint_path};
 
 const UPPER: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 const LOWER: &[u8] = b"abcdefghijklmnopqrstuvwxyz";
@@ -184,21 +184,18 @@ fn option_errors() {
 }
 
 /// Zint's `--dump` rows (a trailing partial byte of up to four modules is one
-/// hex digit), or `None` when Zint is not installed.
-fn zint(args: &[String], data: &[u8]) -> Option<Vec<Vec<bool>>> {
+/// hex digit).
+fn zint(args: &[String], data: &[u8]) -> Vec<Vec<bool>> {
     let file = tapirscan_write_roundtrip::temp_file("hanxin");
-    std::fs::write(&file, data).ok()?;
-    let out = std::process::Command::new(zint_path()?)
+    std::fs::write(&file, data).unwrap();
+    let mut command = std::process::Command::new(zint_path().expect("zint"));
+    command
         .args(["-b", "HANXIN", "--dump", "--binary", "-i"])
         .arg(&file)
-        .args(args)
-        .output();
+        .args(args);
+    let out = zint_output(&mut command);
     let _ = std::fs::remove_file(&file);
-    let out = out.ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let text = String::from_utf8(out.stdout).ok()?;
+    let text = String::from_utf8(out).expect("zint dump");
     let rows: Vec<Vec<bool>> = text
         .lines()
         .map(|l| {
@@ -212,7 +209,7 @@ fn zint(args: &[String], data: &[u8]) -> Option<Vec<Vec<bool>>> {
         })
         .collect();
     // The symbol is square; the last byte of a row is padded with zeros.
-    Some(rows.iter().map(|r| r[..rows.len()].to_vec()).collect())
+    rows.iter().map(|r| r[..rows.len()].to_vec()).collect()
 }
 
 /// Forced version, level and mask, and fully automatic choices (smallest
@@ -287,13 +284,12 @@ fn matches_zint() {
             },
         ));
     }
-    if zint_path().is_none() {
-        eprintln!("zint not available, skipping");
+    if zint_for("matches_zint").is_none() {
         return;
     }
     let mut compared = 0;
     for (args, data, options) in &cases {
-        let want = zint(args, data).unwrap_or_else(|| panic!("zint failed: {args:?}"));
+        let want = zint(args, data);
         let symbol = encode(Format::HanXin, data, options).unwrap();
         let SymbolKind::Matrix(m) = &symbol.kind else {
             panic!()
@@ -343,8 +339,7 @@ fn gb18030(rng: &mut Rng, len: usize) -> Vec<u8> {
 /// `--fullmultibyte`, and read back byte for byte.
 #[test]
 fn multibyte_matches_zint_and_reads() {
-    if zint_path().is_none() {
-        eprintln!("zint not available, skipping");
+    if zint_for("multibyte_matches_zint_and_reads").is_none() {
         return;
     }
     let mut rng = Rng::new(77);
@@ -362,7 +357,7 @@ fn multibyte_matches_zint_and_reads() {
             args.push(format!("--mask={}", i % 4));
             options.mask = Some(u8::try_from(i % 4).unwrap());
         }
-        let want = zint(&args, &data).unwrap_or_else(|| panic!("zint failed: {args:?}"));
+        let want = zint(&args, &data);
         let symbol = encode(Format::HanXin, &data, &options).unwrap();
         let SymbolKind::Matrix(m) = &symbol.kind else {
             panic!()

@@ -2,7 +2,7 @@ use std::process::Command;
 use tapirscan_write::{
     Format, Options, QuietZone, Shape, StructuredAppend, Symbol, SymbolKind, encode, render,
 };
-use tapirscan_write_roundtrip::{DIGITS, Rng, read, read_image, zint_path};
+use tapirscan_write_roundtrip::{DIGITS, Rng, read, read_image, zint_for, zint_output, zint_path};
 
 const UPPER: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ 0123456789";
 const LOWER: &[u8] = b"abcdefghijklmnopqrstuvwxyz 0123456789";
@@ -380,17 +380,13 @@ fn options_are_validated() {
 // ---------------------------------------------------------------------------
 // Zint cross-check
 
-fn zint_matrix(args: &[&str], data: &str) -> Option<Vec<Vec<bool>>> {
-    let out = Command::new(zint_path()?)
+fn zint_matrix(args: &[&str], data: &str) -> Vec<Vec<bool>> {
+    let mut command = Command::new(zint_path().expect("zint"));
+    command
         .args(["-b", "DATAMATRIX", "--dump"])
         .args(args)
-        .args(["-d", data])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let text = String::from_utf8(out.stdout).ok()?;
+        .args(["-d", data]);
+    let text = String::from_utf8(zint_output(&mut command)).expect("zint dump");
     // Each row is hex digits (groups of two); every digit is four modules.
     let rows: Vec<Vec<bool>> = text
         .lines()
@@ -406,8 +402,13 @@ fn zint_matrix(args: &[&str], data: &str) -> Option<Vec<Vec<bool>>> {
         })
         .collect();
     // The bottom row is solid dark across the symbol width.
-    let width = rows.last()?.iter().take_while(|&&d| d).count();
-    Some(rows.into_iter().map(|r| r[..width].to_vec()).collect())
+    let width = rows
+        .last()
+        .expect("zint rows")
+        .iter()
+        .take_while(|&&d| d)
+        .count();
+    rows.into_iter().map(|r| r[..width].to_vec()).collect()
 }
 
 fn matrix_of(symbol: &Symbol) -> Vec<Vec<bool>> {
@@ -417,10 +418,6 @@ fn matrix_of(symbol: &Symbol) -> Vec<Vec<bool>> {
     (0..m.height)
         .map(|y| (0..m.width).map(|x| m.get(x, y)).collect())
         .collect()
-}
-
-fn zint_available() -> bool {
-    zint_path().is_some()
 }
 
 /// Render Zint's matrix and read it with the Tapirscan reader.
@@ -448,8 +445,7 @@ fn read_matrix(rows: &[Vec<bool>]) -> Vec<tapirscan::Barcode> {
 
 #[test]
 fn zint_identical_for_unambiguous_payloads() {
-    if !zint_available() {
-        eprintln!("zint not found; skipping");
+    if zint_for("zint_identical_for_unambiguous_payloads").is_none() {
         return;
     }
     let mut rng = Rng::new(20);
@@ -470,9 +466,7 @@ fn zint_identical_for_unambiguous_payloads() {
             if index >= 30 {
                 args.push("--dmre");
             }
-            let Some(theirs) = zint_matrix(&args, &text) else {
-                panic!("zint failed for size {index} len {len}");
-            };
+            let theirs = zint_matrix(&args, &text);
             let ours = dm(text.as_bytes(), &options);
             assert_eq!(theirs.len(), usize::from(rows), "rows size {index}");
             assert_eq!(theirs[0].len(), usize::from(cols), "cols size {index}");
@@ -485,13 +479,13 @@ fn zint_identical_for_unambiguous_payloads() {
 
 #[test]
 fn zint_identical_ascii_text() {
-    if !zint_available() {
+    if zint_for("zint_identical_ascii_text").is_none() {
         return;
     }
     // Short ASCII strings where C40 etc. do not pay off.
     for text in ["A", "Hello", "AB1", "a", "1a2b", "Test!", "x\ty"] {
         let ours = dm(text.as_bytes(), &Options::default());
-        let theirs = zint_matrix(&[], text).expect("zint");
+        let theirs = zint_matrix(&[], text);
         let ours = matrix_of(&ours);
         assert_eq!(ours.len(), theirs.len(), "{text}");
         assert_eq!(ours, theirs, "{text}");
@@ -500,7 +494,7 @@ fn zint_identical_ascii_text() {
 
 #[test]
 fn zint_options_match_or_both_decode() {
-    if !zint_available() {
+    if zint_for("zint_options_match_or_both_decode").is_none() {
         return;
     }
     // Same size and fixed patterns; both matrices decode to the same payload.
@@ -540,7 +534,7 @@ fn zint_options_match_or_both_decode() {
         }),
     ];
     for (text, args, options) in cases {
-        let theirs = zint_matrix(&args, &text).expect("zint");
+        let theirs = zint_matrix(&args, &text);
         let ours = matrix_of(&dm(text.as_bytes(), &options));
         println!(
             "{text:?}: ours {}x{} theirs {}x{}",
@@ -579,7 +573,7 @@ fn zint_options_match_or_both_decode() {
 
 #[test]
 fn zint_size_is_never_smaller_and_both_decode() {
-    if !zint_available() {
+    if zint_for("zint_size_is_never_smaller_and_both_decode").is_none() {
         return;
     }
     let mut rng = Rng::new(22);
@@ -596,7 +590,7 @@ fn zint_size_is_never_smaller_and_both_decode() {
         data.retain(|&b| (32..127).contains(&b));
         let text = String::from_utf8(data).unwrap();
         let ours = matrix_of(&dm(text.as_bytes(), &Options::default()));
-        let theirs = zint_matrix(&[], &text).expect("zint");
+        let theirs = zint_matrix(&[], &text);
         let (a, b) = (ours.len() * ours[0].len(), theirs.len() * theirs[0].len());
         if a > b {
             worse.push(format!(

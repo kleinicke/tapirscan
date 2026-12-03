@@ -1,34 +1,22 @@
-//! Compare module matrices with Zint (`zint --dump`); skipped when `zint` is absent.
+//! Compare module matrices with Zint (`zint --dump`); skipped without Zint.
 
 use std::path::PathBuf;
 use std::process::Command;
 use tapirscan_write::{Format, Options, SymbolKind, encode};
-use tapirscan_write_roundtrip::zint_path;
-
-fn zint_available() -> bool {
-    zint_path().is_some()
-}
+use tapirscan_write_roundtrip::{zint_for, zint_output, zint_path};
 
 /// Zint's module rows (one per stacked row) for `data`.
-fn zint_rows(
-    symbology: &str,
-    data: &[u8],
-    args: &[String],
-    width: usize,
-) -> Option<Vec<Vec<bool>>> {
+fn zint_rows(symbology: &str, data: &[u8], args: &[String], width: usize) -> Vec<Vec<bool>> {
     let file: PathBuf = tapirscan_write_roundtrip::temp_file("pdf417");
-    std::fs::write(&file, data).ok()?;
-    let out = Command::new(zint_path()?)
+    std::fs::write(&file, data).unwrap();
+    let mut command = Command::new(zint_path().expect("zint"));
+    command
         .args(["-b", symbology, "--binary", "--dump", "-i"])
         .arg(&file)
-        .args(args)
-        .output()
-        .ok()?;
+        .args(args);
+    let out = zint_output(&mut command);
     let _ = std::fs::remove_file(&file);
-    if !out.status.success() {
-        return None;
-    }
-    let rows = String::from_utf8_lossy(&out.stdout)
+    String::from_utf8_lossy(&out)
         .lines()
         .map(|line| {
             let mut bits = Vec::new();
@@ -39,8 +27,7 @@ fn zint_rows(
             bits.truncate(width);
             bits
         })
-        .collect();
-    Some(rows)
+        .collect()
 }
 
 /// Our rows, one per stacked row.
@@ -149,8 +136,7 @@ fn cases() -> Vec<Case> {
 
 #[test]
 fn pdf417_against_zint() {
-    if !zint_available() {
-        eprintln!("zint not found, skipping");
+    if zint_for("pdf417_against_zint").is_none() {
         return;
     }
     let (mut identical, mut structural) = (0, 0);
@@ -163,7 +149,7 @@ fn pdf417_against_zint() {
             format!("--cols={}", case.columns),
             format!("--secure={}", case.ecc.unwrap()),
         ];
-        let theirs = zint_rows("PDF417", &case.data, &args, width).expect("zint");
+        let theirs = zint_rows("PDF417", &case.data, &args, width);
         let mut ours = our_rows(Format::Pdf417, &case.data, &options, 3);
         // Zint's dump leaves the final module of the 18-module stop pattern
         // clear; the specification (and the reader) have it dark, so the last
@@ -215,8 +201,7 @@ fn pdf417_against_zint() {
 
 #[test]
 fn micro_against_zint() {
-    if !zint_available() {
-        eprintln!("zint not found, skipping");
+    if zint_for("micro_against_zint").is_none() {
         return;
     }
     let numeric = b"3141592653589793238462643383279502884197".to_vec();
@@ -241,9 +226,7 @@ fn micro_against_zint() {
             }
             let width = width_of(Format::MicroPdf417, &data, &options);
             let args = vec![format!("--cols={columns}")];
-            let Some(theirs) = zint_rows("MICROPDF417", &data, &args, width) else {
-                continue;
-            };
+            let theirs = zint_rows("MICROPDF417", &data, &args, width);
             total += 1;
             let mut ours = our_rows(Format::MicroPdf417, &data, &options, 2);
             let mut theirs = theirs;

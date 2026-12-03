@@ -1,6 +1,6 @@
 use std::process::Command;
 use tapirscan_write::{Format, Options, StructuredAppend, SymbolKind, Variant, encode};
-use tapirscan_write_roundtrip::{DIGITS, Rng, read, zint_path};
+use tapirscan_write_roundtrip::{DIGITS, Rng, read, zint_for, zint_output, zint_path};
 
 const UPPER: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ ";
 const LOWER: &[u8] = b"abcdefghijklmnopqrstuvwxyz ";
@@ -299,18 +299,13 @@ fn runes() {
 
 // ---- Zint cross-check ----
 
-fn zint(args: &[&str], data: &str) -> Option<Vec<String>> {
-    let out = Command::new(zint_path()?)
-        .args(["--dump", "-d", data])
-        .args(args)
-        .output()
-        .ok()?;
-    out.status.success().then(|| {
-        String::from_utf8_lossy(&out.stdout)
-            .lines()
-            .map(|l| l.trim().replace(' ', ""))
-            .collect()
-    })
+fn zint(args: &[&str], data: &str) -> Vec<String> {
+    let mut command = Command::new(zint_path().expect("zint"));
+    command.args(["--dump", "-d", data]).args(args);
+    String::from_utf8_lossy(&zint_output(&mut command))
+        .lines()
+        .map(|l| l.trim().replace(' ', ""))
+        .collect()
 }
 
 fn rows(symbol: &tapirscan_write::Symbol) -> Vec<String> {
@@ -335,13 +330,12 @@ fn rows(symbol: &tapirscan_write::Symbol) -> Vec<String> {
 
 #[test]
 fn zint_runes() {
-    if zint(&[], "1").is_none() {
-        eprintln!("zint missing; skipped");
+    if zint_for("zint_runes").is_none() {
         return;
     }
     for v in 0..=255u32 {
         let d = v.to_string();
-        let z = zint(&["-b", "AZRUNE"], &d).expect("zint");
+        let z = zint(&["-b", "AZRUNE"], &d);
         let mut o = Options::default();
         o.variant = Some(Variant::Rune);
         let symbol = encode(Format::Aztec, d.as_bytes(), &o).unwrap();
@@ -354,8 +348,7 @@ const SECURE: [u8; 4] = [10, 23, 36, 50];
 
 #[test]
 fn zint_matrices() {
-    if zint(&[], "1").is_none() {
-        eprintln!("zint missing; skipped");
+    if zint_for("zint_matrices").is_none() {
         return;
     }
     // Payloads whose high-level encoding is unique (one character class, no
@@ -375,9 +368,7 @@ fn zint_matrices() {
             let text = String::from_utf8(d.clone()).unwrap();
             for (si, ecc) in SECURE.iter().enumerate() {
                 let secure = format!("--secure={}", si + 1);
-                let Some(z) = zint(&["-b", "AZTEC", &secure], &text) else {
-                    continue;
-                };
+                let z = zint(&["-b", "AZTEC", &secure], &text);
                 let mut o = Options::default();
                 o.ecc = Some(*ecc);
                 let symbol = encode(Format::Aztec, &d, &o).unwrap();
@@ -405,7 +396,7 @@ fn zint_matrices() {
 /// differ, and not for single-class payloads.
 #[test]
 fn zint_forced_sizes() {
-    if zint(&[], "1").is_none() {
+    if zint_for("zint_forced_sizes").is_none() {
         return;
     }
     let mut rng = Rng::new(22);
@@ -428,12 +419,9 @@ fn zint_forced_sizes() {
                     d.push(b'A' + u8::from(set == LOWER) * 32);
                 }
                 let text = String::from_utf8(d.clone()).unwrap();
-                let Some(z) = zint(&["-b", "AZTEC", &format!("--vers={version}")], &text) else {
-                    continue;
-                };
-                let Ok(symbol) = encode(Format::Aztec, &d, &o) else {
-                    continue;
-                };
+                let z = zint(&["-b", "AZTEC", &format!("--vers={version}")], &text);
+                let symbol = encode(Format::Aztec, &d, &o)
+                    .unwrap_or_else(|e| panic!("version {version} {text}: {e}"));
                 assert_eq!(rows(&symbol), z, "version {version} {text}");
                 compared += 1;
             }
@@ -445,7 +433,7 @@ fn zint_forced_sizes() {
 
 #[test]
 fn zint_structure_for_every_size() {
-    if zint(&[], "1").is_none() {
+    if zint_for("zint_structure_for_every_size").is_none() {
         return;
     }
     // Same size forced: the finder, orientation marks, reference grid and
@@ -460,8 +448,7 @@ fn zint_structure_for_every_size() {
         let z = zint(
             &["-b", "AZTEC", &format!("--vers={version}"), "--secure=1"],
             &d,
-        )
-        .expect("zint");
+        );
         let mut o = Options::default();
         o.compact = Some(compact);
         o.layers = Some(layers);

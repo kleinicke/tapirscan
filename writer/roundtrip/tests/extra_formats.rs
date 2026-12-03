@@ -4,7 +4,7 @@
 use std::fmt::Write as _;
 use std::process::Command;
 use tapirscan_write::{Format, Options, SymbolKind, encode};
-use tapirscan_write_roundtrip::{DIGITS, Rng, zint_path};
+use tapirscan_write_roundtrip::{DIGITS, Rng, zint_for, zint_path};
 
 /// Rows of `zint --dump`.
 fn zint(args: &[&str]) -> Vec<Vec<bool>> {
@@ -33,14 +33,6 @@ fn trim(mut row: Vec<bool>) -> Vec<bool> {
     row
 }
 
-fn have_zint() -> bool {
-    let ok = zint_path().is_some();
-    if !ok {
-        eprintln!("zint not found, skipping");
-    }
-    ok
-}
-
 /// Linear symbol modules vs Zint's single row.
 fn linear(format: Format, data: &[u8], options: &Options, args: &[&str]) -> String {
     let symbol = encode(format, data, options).unwrap();
@@ -61,7 +53,7 @@ fn linear(format: Format, data: &[u8], options: &Options, args: &[&str]) -> Stri
 
 #[test]
 fn code11() {
-    if !have_zint() {
+    if zint_for("code11").is_none() {
         return;
     }
     let mut rng = Rng::new(40);
@@ -81,7 +73,7 @@ fn code11() {
 
 #[test]
 fn korea_post() {
-    if !have_zint() {
+    if zint_for("korea_post").is_none() {
         return;
     }
     let mut rng = Rng::new(41);
@@ -100,7 +92,7 @@ fn korea_post() {
 
 #[test]
 fn postnet_planet() {
-    if !have_zint() {
+    if zint_for("postnet_planet").is_none() {
         return;
     }
     let mut rng = Rng::new(42);
@@ -129,7 +121,7 @@ fn postnet_planet() {
 
 #[test]
 fn dx_film_edge() {
-    if !have_zint() {
+    if zint_for("dx_film_edge").is_none() {
         return;
     }
     let mut rng = Rng::new(43);

@@ -3,7 +3,7 @@
 //! reader still reads the linear component of a composite symbol.
 use std::process::Command;
 use tapirscan_write::{Format, Options, RenderOptions, SymbolKind, Variant, encode, render};
-use tapirscan_write_roundtrip::{DIGITS, Rng, read_formats, read_formats_in, zint_path};
+use tapirscan_write_roundtrip::{DIGITS, Rng, read_formats, read_formats_in, zint_for, zint_path};
 
 fn gtin_check(body: &[u8]) -> u8 {
     let sum: u32 = body
@@ -15,14 +15,21 @@ fn gtin_check(body: &[u8]) -> u8 {
     b'0' + u8::try_from((10 - sum % 10) % 10).unwrap()
 }
 
-/// Zint's rows as bit vectors (hex nibbles; the width is rounded up to 4).
+/// Zint's rows as bit vectors (hex nibbles; the width is rounded up to 4), or
+/// `None` when Zint refuses the input.
 fn zint_rows(args: &[String]) -> Option<Vec<Vec<bool>>> {
-    let out = Command::new(zint_path()?)
+    let out = Command::new(zint_path().expect("zint"))
         .args(args)
         .arg("--dump")
         .output()
-        .ok()?;
+        .expect("zint runs");
     if !out.status.success() {
+        let message = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            out.status.code().is_some() && message.contains("Error"),
+            "zint {args:?} failed ({}): {message}",
+            out.status
+        );
         return None;
     }
     Some(
@@ -288,8 +295,7 @@ fn same(a: &[Vec<bool>], b: &[Vec<bool>]) -> bool {
 
 #[test]
 fn matches_zint() {
-    if zint_path().is_none() {
-        eprintln!("zint not found, skipping");
+    if zint_for("matches_zint").is_none() {
         return;
     }
     let mut rng = Rng::new(0xC0_4905);
@@ -369,7 +375,10 @@ fn matches_zint() {
             .collect::<Vec<_>>()
             .join("\n")
     );
-    assert!(compared >= 300, "too few comparisons: {compared}");
+    // The cases are deterministic: Zint 2.16 refuses 37 of the 440, and we
+    // refuse those too.
+    assert_eq!(lenient, 0, "symbols for input that Zint refuses");
+    assert!(compared >= 400, "too few comparisons: {compared}");
 }
 
 /// The characters of a bracketed or raw element string, without separators.
@@ -626,6 +635,8 @@ fn compacted_ninety(rng: &mut Rng) -> Vec<(&'static str, String)> {
 /// component types.
 #[test]
 fn reader_reads_compacted_ai90() {
+    let with_zint = zint_for("reader_reads_compacted_ai90 (Zint comparison)").is_some();
+    let mut compared = 0;
     let mut rng = Rng::new(0xC0_4907);
     let mut read = [0_usize; 3];
     let mut failures = Vec::new();
@@ -667,12 +678,13 @@ fn reader_reads_compacted_ai90() {
         let Ok((rows, _)) = ours(&case) else {
             continue;
         };
-        if let Some(theirs) = zint_rows(&case.zint_args()) {
+        if with_zint && let Some(theirs) = zint_rows(&case.zint_args()) {
             assert!(
                 same(&rows, &theirs),
                 "differs from Zint: {}",
                 case.composite
             );
+            compared += 1;
         }
         let symbol = encode(case.format, case.linear.as_bytes(), &case.options()).unwrap();
         let image = render::gray(&symbol, &{
@@ -691,7 +703,13 @@ fn reader_reads_compacted_ai90() {
             failures.push(format!("{}: {texts:?} for {expected:?}", case.composite));
         }
     }
-    eprintln!("compacted AI 90 read by component type CC-A, CC-B, CC-C: {read:?}");
+    eprintln!(
+        "compacted AI 90 read by component type CC-A, CC-B, CC-C: {read:?} ({compared} identical to Zint)"
+    );
+    assert!(
+        !with_zint || compared >= 350,
+        "too few comparisons: {compared}"
+    );
     assert!(
         failures.is_empty(),
         "{} misreads:\n{}",

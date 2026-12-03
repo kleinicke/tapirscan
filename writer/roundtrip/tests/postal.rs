@@ -1,6 +1,6 @@
 use std::process::Command;
 use tapirscan_write::{Format, FourStateBar, Options, SymbolKind, encode};
-use tapirscan_write_roundtrip::{DIGITS, Rng, read, zint_path};
+use tapirscan_write_roundtrip::{DIGITS, Rng, read, zint_for, zint_output, zint_path};
 
 const UPPER: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 const ALNUM: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
@@ -159,14 +159,11 @@ fn states(format: Format, data: &[u8]) -> String {
         .collect()
 }
 
-/// Bar states of `zint --dump`, or `None` without zint.
-fn zint(barcode: &str, data: &str) -> Option<String> {
-    let out = Command::new(zint_path()?)
-        .args(["-b", barcode, "-d", data, "--dump"])
-        .output()
-        .ok()?;
-    assert!(out.status.success(), "zint {barcode} {data}");
-    let text = String::from_utf8(out.stdout).unwrap();
+/// Bar states of `zint --dump`.
+fn zint(barcode: &str, data: &str) -> String {
+    let mut command = Command::new(zint_path().expect("zint"));
+    command.args(["-b", barcode, "-d", data, "--dump"]);
+    let text = String::from_utf8(zint_output(&mut command)).unwrap();
     let rows: Vec<Vec<bool>> = text
         .lines()
         .map(|l| {
@@ -177,30 +174,27 @@ fn zint(barcode: &str, data: &str) -> Option<String> {
         })
         .collect();
     assert_eq!(rows.len(), 3);
-    Some(
-        (0..rows[1].len())
-            .step_by(2)
-            .filter(|&i| rows[1][i])
-            .map(|i| match (rows[0][i], rows[2][i]) {
-                (true, true) => 'F',
-                (true, false) => 'A',
-                (false, true) => 'D',
-                _ => 'T',
-            })
-            .collect(),
-    )
+    (0..rows[1].len())
+        .step_by(2)
+        .filter(|&i| rows[1][i])
+        .map(|i| match (rows[0][i], rows[2][i]) {
+            (true, true) => 'F',
+            (true, false) => 'A',
+            (false, true) => 'D',
+            _ => 'T',
+        })
+        .collect()
 }
 
 #[test]
 fn matches_zint() {
-    if zint_path().is_none() {
-        eprintln!("zint not found, skipping");
+    if zint_for("matches_zint").is_none() {
         return;
     }
     let mut rng = Rng::new(15);
     let mut compared = 0;
     let mut same = |format: Format, ours: &[u8], name: &str, theirs: &str| {
-        let expected = zint(name, theirs).expect("zint");
+        let expected = zint(name, theirs);
         assert_eq!(
             states(format, ours),
             expected,
@@ -275,8 +269,7 @@ fn matches_zint() {
 #[test]
 fn mailmark_matches_zint() {
     const L: &[u8] = b"ABDEFGHJLNPQRSTUWXYZ";
-    if zint_path().is_none() {
-        eprintln!("zint not found, skipping");
+    if zint_for("mailmark_matches_zint").is_none() {
         return;
     }
     let mut rng = Rng::new(16);
@@ -311,7 +304,7 @@ fn mailmark_matches_zint() {
         }
         let text = String::from_utf8(data.clone()).unwrap();
         let ours = states(Format::Mailmark, &data);
-        let theirs = zint("MAILMARK_4S", &text).unwrap();
+        let theirs = zint("MAILMARK_4S", &text);
         assert_eq!(ours, theirs, "Mailmark {text:?}");
         assert_eq!(ours.len(), if long { 78 } else { 66 });
     }

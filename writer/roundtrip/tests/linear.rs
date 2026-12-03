@@ -3,7 +3,7 @@
 
 use std::process::Command;
 use tapirscan_write::{Format, Options, SymbolKind, encode};
-use tapirscan_write_roundtrip::{DIGITS, Rng, read, zint_path};
+use tapirscan_write_roundtrip::{DIGITS, Rng, read, zint_for, zint_output, zint_path};
 
 const MODULES: [f32; 4] = [2.0, 1.5, 3.0, 2.5];
 
@@ -248,15 +248,13 @@ fn telepen() {
 // ---------------------------------------------------------------------------
 // Zint comparison
 
-/// Zint's module row for `args`, or `None` when Zint is not installed.
-fn zint(args: &[&str]) -> Option<Vec<bool>> {
-    let out = Command::new(zint_path()?)
+/// Zint's module row for `args`.
+fn zint(args: &[&str]) -> Vec<bool> {
+    let mut command = Command::new(zint_path().expect("zint"));
+    command
         .args(["--notext", "--noquietzones", "--dump"])
-        .args(args)
-        .output()
-        .ok()?;
-    assert!(out.status.success(), "zint {args:?}: {out:?}");
-    let text = String::from_utf8(out.stdout).unwrap();
+        .args(args);
+    let text = String::from_utf8(zint_output(&mut command)).unwrap();
     let row = text.lines().next().unwrap();
     let mut bits = Vec::new();
     for h in row.split_whitespace() {
@@ -268,7 +266,7 @@ fn zint(args: &[&str]) -> Option<Vec<bool>> {
     while bits.last() == Some(&false) {
         bits.pop();
     }
-    Some(bits)
+    bits
 }
 
 /// `bits` with every two-module run stretched to three.
@@ -300,6 +298,9 @@ type Case<'a> = (Format, &'a str, &'a [u8], &'a Options, Vec<&'a str>);
 
 #[test]
 fn matches_zint() {
+    if zint_for("matches_zint").is_none() {
+        return;
+    }
     let none = Options::default();
     let check = with_check();
     let cases: Vec<Case> = vec![
@@ -385,10 +386,7 @@ fn matches_zint() {
         let text = std::str::from_utf8(data).unwrap();
         let mut args = vec!["-b", name, "--binary", "-d", text];
         args.extend(extra);
-        let Some(expected) = zint(&args) else {
-            eprintln!("zint not found: skipping");
-            return;
-        };
+        let expected = zint(&args);
         let mine = modules(format, data, options);
         // Zint draws the Code 39 and Codabar wide elements twice as wide as
         // narrow ones; the writer uses 3:1 like the reader's tables.

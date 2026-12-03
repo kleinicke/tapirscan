@@ -1,5 +1,5 @@
 use tapirscan_write::{Error, Format, Options, StructuredAppend, encode};
-use tapirscan_write_roundtrip::{DIGITS, Rng, read, zint_path};
+use tapirscan_write_roundtrip::{DIGITS, Rng, read, zint_for, zint_output, zint_path};
 
 const UPPER: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 const LOWER: &[u8] = b"abcdefghijklmnopqrstuvwxyz";
@@ -179,19 +179,14 @@ fn option_errors() {
     assert!(encode(Format::MaxiCode, &[b'1'; 130], &o(None, None)).is_ok());
 }
 
-/// Rows of Zint's `--dump` (33 rows of 30 modules in 4 hex bytes), or `None`
-/// when Zint is not installed.
-fn zint_dump(args: &[&str], data: &str) -> Option<Vec<Vec<bool>>> {
-    let out = std::process::Command::new(zint_path()?)
+/// Rows of Zint's `--dump` (33 rows of 30 modules in 4 hex bytes).
+fn zint_dump(args: &[&str], data: &str) -> Vec<Vec<bool>> {
+    let mut command = std::process::Command::new(zint_path().expect("zint"));
+    command
         .args(["-b", "MAXICODE", "--dump", "-d", data])
-        .args(args)
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let text = String::from_utf8(out.stdout).ok()?;
-    let rows: Vec<Vec<bool>> = text
+        .args(args);
+    String::from_utf8(zint_output(&mut command))
+        .expect("zint dump")
         .lines()
         .map(|line| {
             let bytes: Vec<u8> = line
@@ -202,8 +197,7 @@ fn zint_dump(args: &[&str], data: &str) -> Option<Vec<Vec<bool>>> {
                 .map(|x| bytes[x / 8] & (0x80 >> (x % 8)) != 0)
                 .collect()
         })
-        .collect();
-    Some(rows)
+        .collect()
 }
 
 /// Only payloads whose shortest encoding is unique are compared: where two
@@ -267,13 +261,12 @@ fn matches_zint() {
             o
         }),
     ];
-    if zint_path().is_none() {
-        eprintln!("zint not available, skipping");
+    if zint_for("matches_zint").is_none() {
         return;
     }
     let mut compared = 0;
     for (args, data, options) in cases {
-        let want = zint_dump(args, data).unwrap_or_else(|| panic!("zint failed: {args:?}"));
+        let want = zint_dump(args, data);
         let symbol = encode(Format::MaxiCode, data.as_bytes(), options).unwrap();
         let tapirscan_write::SymbolKind::Hexagonal(m) = &symbol.kind else {
             panic!("not hexagonal");

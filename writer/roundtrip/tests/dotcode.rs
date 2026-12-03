@@ -2,7 +2,7 @@
 //! path). The reader does not read `DotCode`, so equality with Zint is the check.
 
 use tapirscan_write::{Error, Format, Options, StructuredAppend, SymbolKind, encode};
-use tapirscan_write_roundtrip::{DIGITS, Rng, temp_file, zint_path};
+use tapirscan_write_roundtrip::{DIGITS, Rng, temp_file, zint_for, zint_path};
 
 const UPPER: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 const LOWER: &[u8] = b"abcdefghijklmnopqrstuvwxyz";
@@ -157,7 +157,7 @@ fn gs1_payload(rng: &mut Rng) -> Vec<u8> {
 fn zint(args: &[String], data: &[u8], gs1: bool) -> Option<Vec<Vec<bool>>> {
     let file = temp_file("dotcode");
     std::fs::write(&file, data).ok()?;
-    let mut cmd = std::process::Command::new(zint_path()?);
+    let mut cmd = std::process::Command::new(zint_path().expect("zint"));
     cmd.args(["-b", "DOTCODE", "--dump"]);
     if gs1 {
         cmd.args(["--gs1", "--gs1parens", "--gs1nocheck"]);
@@ -167,10 +167,17 @@ fn zint(args: &[String], data: &[u8], gs1: bool) -> Option<Vec<Vec<bool>>> {
     let out = cmd.arg("-i").arg(&file).args(args).output();
     let _ = std::fs::remove_file(&file);
     let out = out.expect("zint runs");
-    let text = String::from_utf8(out.stdout).ok()?;
-    if text.trim().is_empty() || text.starts_with("Error") {
+    if !out.status.success() {
+        let message = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            out.status.code().is_some() && message.contains("Error"),
+            "zint failed ({}): {message}",
+            out.status
+        );
         return None;
     }
+    let text = String::from_utf8(out.stdout).expect("zint dump");
+    assert!(!text.trim().is_empty(), "zint printed no symbol");
     let rows: Vec<Vec<bool>> = text
         .lines()
         .filter(|l| !l.starts_with("Warning"))
@@ -242,6 +249,8 @@ fn compare(data: &[u8], o: &Options) -> bool {
 
 #[test]
 fn automatic_sizes_and_masks() {
+    // Without Zint, `compare` only encodes.
+    let _ = zint_for("automatic_sizes_and_masks (Zint comparison)");
     let mut rng = Rng::new(31);
     let mut done = 0;
     for i in 0..260 * scale() {
@@ -262,6 +271,8 @@ fn automatic_sizes_and_masks() {
 
 #[test]
 fn fixed_columns_and_masks() {
+    // Without Zint, `compare` only encodes.
+    let _ = zint_for("fixed_columns_and_masks (Zint comparison)");
     let mut rng = Rng::new(32);
     let mut done = 0;
     for i in 0..220 * scale() {
@@ -287,6 +298,8 @@ fn fixed_columns_and_masks() {
 
 #[test]
 fn every_mask_and_wide_columns() {
+    // Without Zint, `compare` only encodes.
+    let _ = zint_for("every_mask_and_wide_columns (Zint comparison)");
     let data = b"Tapirscan DotCode 0123456789 abc \xe9\xff";
     for mask in 0..8u8 {
         let mut options = Options::default();
@@ -312,6 +325,8 @@ fn every_mask_and_wide_columns() {
 
 #[test]
 fn eci_reader_init_and_structured_append() {
+    // Without Zint, `compare` only encodes.
+    let _ = zint_for("eci_reader_init_and_structured_append (Zint comparison)");
     let mut rng = Rng::new(33);
     let mut done = 0;
     for i in 0..140 * scale() {
@@ -348,6 +363,8 @@ fn eci_reader_init_and_structured_append() {
 
 #[test]
 fn gs1_payloads() {
+    // Without Zint, `compare` only encodes.
+    let _ = zint_for("gs1_payloads (Zint comparison)");
     let mut rng = Rng::new(34);
     let mut done = 0;
     for i in 0..100 * scale() {
@@ -366,6 +383,8 @@ fn gs1_payloads() {
 
 #[test]
 fn long_payloads() {
+    // Without Zint, `compare` only encodes.
+    let _ = zint_for("long_payloads (Zint comparison)");
     let mut rng = Rng::new(35);
     for kind in 0..12 {
         let data = payload(&mut rng, kind, 400);

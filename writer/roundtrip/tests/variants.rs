@@ -3,19 +3,11 @@
 
 use std::process::Command;
 use tapirscan_write::{Format, Linear, Options, Symbol, SymbolKind, Variant, encode};
-use tapirscan_write_roundtrip::{DIGITS, Rng, read, zint_path};
+use tapirscan_write_roundtrip::{DIGITS, Rng, read, zint_for, zint_path};
 
 const UPPER: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 const ALNUM: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 const HIBC: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-. $/+%";
-
-fn have_zint() -> bool {
-    let ok = zint_path().is_some();
-    if !ok {
-        eprintln!("zint not found, skipping");
-    }
-    ok
-}
 
 /// Rows of `zint --dump`, trailing light modules removed.
 fn zint(args: &[&str], data: &str) -> Vec<Vec<bool>> {
@@ -140,7 +132,7 @@ fn str(b: &[u8]) -> String {
 
 #[test]
 fn itf_variants() {
-    if !have_zint() {
+    if zint_for("itf_variants").is_none() {
         return;
     }
     let mut rng = Rng::new(70);
@@ -209,7 +201,7 @@ fn itf_variants() {
 
 #[test]
 fn code39_variants() {
-    if !have_zint() {
+    if zint_for("code39_variants").is_none() {
         return;
     }
     let mut rng = Rng::new(71);
@@ -262,7 +254,7 @@ fn code39_variants() {
 
 #[test]
 fn code128_variants() {
-    if !have_zint() {
+    if zint_for("code128_variants").is_none() {
         return;
     }
     let mut rng = Rng::new(72);
@@ -327,7 +319,7 @@ fn code128_variants() {
 
 #[test]
 fn databar_truncated() {
-    if !have_zint() {
+    if zint_for("databar_truncated").is_none() {
         return;
     }
     let mut rng = Rng::new(73);
@@ -369,7 +361,7 @@ fn matrix_case(
 
 #[test]
 fn hibc_2d() {
-    if !have_zint() {
+    if zint_for("hibc_2d").is_none() {
         return;
     }
     let mut rng = Rng::new(74);
@@ -407,7 +399,7 @@ fn hibc_2d() {
 
 #[test]
 fn upnqr() {
-    if !have_zint() {
+    if zint_for("upnqr").is_none() {
         return;
     }
     let mut rng = Rng::new(75);
@@ -452,7 +444,7 @@ fn upnqr() {
 
 #[test]
 fn mailmark_2d() {
-    if !have_zint() {
+    if zint_for("mailmark_2d").is_none() {
         return;
     }
     let mut rng = Rng::new(76);

@@ -1,6 +1,7 @@
 //! Helpers shared by the round-trip tests: render a symbol, read it back with
 //! the Tapirscan reader, and generate random payloads.
 
+use std::io::Write as _;
 use std::process::Command;
 use std::sync::OnceLock;
 
@@ -35,6 +36,37 @@ pub fn zint_path() -> Option<&'static str> {
         "zint not found: CI must run the Zint comparisons"
     );
     found.as_deref()
+}
+
+/// [`zint_path`] for the comparison test `test`; without Zint, says that the
+/// test is skipped.
+#[must_use]
+pub fn zint_for(test: &str) -> Option<&'static str> {
+    let found = zint_path();
+    if found.is_none() {
+        // Written directly: the test harness hides what passing tests print
+        // through `eprintln!`.
+        let _ = writeln!(std::io::stderr(), "zint not found: SKIPPED {test}");
+    }
+    found
+}
+
+/// What a Zint run printed.
+///
+/// # Panics
+///
+/// If Zint cannot be run or reports failure.
+#[must_use]
+pub fn zint_output(command: &mut Command) -> Vec<u8> {
+    let out = command.output().expect("zint runs");
+    assert!(
+        out.status.success(),
+        "{command:?} failed ({}): {}{}",
+        out.status,
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    out.stdout
 }
 
 /// The reader's format with the same name.
