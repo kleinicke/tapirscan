@@ -407,7 +407,10 @@ class Images(unittest.TestCase):
             content,
             {"kind": "GS1", "fields": [{"name": "01", "value": "09506000134352"}]},
         )
-        self.assertEqual(Barcode.__match_args__[-2:], ("content", "codabar_start_stop"))
+        self.assertEqual(
+            Barcode.__match_args__[-3:],
+            ("content", "codabar_start_stop", "composite"),
+        )
 
     def test_content_kind_names(self) -> None:
         """Every generated content kind matches the native name for its number."""
