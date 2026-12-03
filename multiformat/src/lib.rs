@@ -560,17 +560,22 @@ pub fn scan_observed_for_mode(
     observe: impl FnMut(&'static str, bool),
 ) -> Scan {
     let mut binary_images = binarization::Images::new(image, width, height);
-    scan_with_images(
-        image,
-        width,
-        height,
+    let request = Request {
         mask,
-        linear::AddOn::Ignore,
+        add_on: linear::AddOn::Ignore,
         effort,
         mode,
-        &mut binary_images,
-        observe,
-    )
+    };
+    scan_with_images(image, width, height, request, &mut binary_images, observe)
+}
+
+/// What [`scan_with_images`] looks for in a frame, and how hard.
+#[derive(Clone, Copy)]
+pub struct Request {
+    pub mask: u64,
+    pub add_on: linear::AddOn,
+    pub effort: usize,
+    pub mode: DetectorMode,
 }
 
 /// [`scan_observed_for_mode`] with an EAN/UPC add-on policy and a threshold cache of
@@ -580,21 +585,20 @@ pub fn scan_observed_for_mode(
     clippy::too_many_lines,
     reason = "The scanner orchestrator keeps reader order, deduplication and aggregate unfinished-work accounting in one transaction."
 )]
-#[expect(
-    clippy::too_many_arguments,
-    reason = "The frame, its selection and mode, the shared cache and the stage hook are independent inputs."
-)]
 pub fn scan_with_images(
     image: &[u8],
     width: usize,
     height: usize,
-    mask: u64,
-    add_on: linear::AddOn,
-    effort: usize,
-    mode: DetectorMode,
+    request: Request,
     binary_images: &mut binarization::Images<'_>,
     mut observe: impl FnMut(&'static str, bool),
 ) -> Scan {
+    let Request {
+        mask,
+        add_on,
+        effort,
+        mode,
+    } = request;
     if width == 0 || height == 0 || width.checked_mul(height).is_none_or(|n| n > image.len()) {
         return Scan {
             barcodes: vec![],

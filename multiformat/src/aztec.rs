@@ -285,14 +285,11 @@ fn decode_matrix_impl(
         if !valid {
             continue;
         }
-        if let Some((bytes, text, gs1, structured_append)) = parse(&bits) {
+        if let Some(payload) = parse(&bits) {
             return Some(Payload {
-                structured_append,
                 reader_initialization: mode.reader_initialization,
-                bytes,
-                text,
                 corrected,
-                gs1,
+                ..payload
             });
         }
     }
@@ -302,7 +299,9 @@ fn decode_matrix_impl(
     clippy::too_many_lines,
     reason = "The Aztec control-table state machine keeps latch, shift, ECI and binary transitions in one audited dispatch loop."
 )]
-fn parse(bits: &[bool]) -> Option<(Vec<u8>, String, bool, Option<crate::StructuredAppend>)> {
+/// The payload of the data bits; the caller adds what the mode message and the
+/// error correction tell.
+fn parse(bits: &[bool]) -> Option<Payload> {
     let sequence_header = bits.len() >= 10 && value(&bits[..5]) == 29 && value(&bits[5..10]) == 29;
     let mut reader = Bits::new(bits);
     let mut table = 0;
@@ -452,7 +451,14 @@ fn parse(bits: &[bool]) -> Option<(Vec<u8>, String, bool, Option<crate::Structur
     } else {
         None
     };
-    Some((bytes, text, gs1, structured_append))
+    Some(Payload {
+        structured_append,
+        reader_initialization: false,
+        bytes,
+        text,
+        corrected: 0,
+        gs1,
+    })
 }
 
 #[cfg(test)]
@@ -479,25 +485,25 @@ mod tests {
             (10, 5),
             (21, 5),
         ]);
-        assert_eq!(parse(&input).unwrap().1, "3333hIT");
+        assert_eq!(parse(&input).unwrap().text, "3333hIT");
     }
     #[test]
     fn trailing_binary_padding_stops_at_data_boundary() {
         let input = bits(&[(2, 5), (31, 5), (31, 5), (b'a' as usize, 8)]);
-        assert_eq!(parse(&input).unwrap().1, "Aa");
+        assert_eq!(parse(&input).unwrap().text, "Aa");
         let input = bits(&[(2, 5), (31, 5), (0, 5)]);
-        assert_eq!(parse(&input).unwrap().1, "A");
+        assert_eq!(parse(&input).unwrap().text, "A");
     }
     #[test]
     fn structured_append_header_is_metadata_not_payload() {
         let header = b" Z1.txt DG3456";
         let mut values = vec![(29, 5), (29, 5), (31, 5), (header.len(), 5)];
         values.extend(header.iter().map(|&b| (b as usize, 8)));
-        let (bytes, text, _, sequence) = parse(&bits(&values)).unwrap();
-        assert_eq!(bytes, b"3456");
-        assert_eq!(text, "3456");
+        let read = parse(&bits(&values)).unwrap();
+        assert_eq!(read.bytes, b"3456");
+        assert_eq!(read.text, "3456");
         assert_eq!(
-            sequence,
+            read.structured_append,
             Some(crate::StructuredAppend {
                 index: 4,
                 count: 7,

@@ -618,7 +618,7 @@ fn read_oriented(gray: &[u8], w: usize, h: usize, mirrored: bool) -> Option<Dete
         let Some((read, corrected)) = decode_group(&rows) else {
             continue;
         };
-        let Some((format, text, gs1, read)) = read.reported("PDF417") else {
+        let Some(read) = read.reported("PDF417") else {
             continue;
         };
         let (top, bottom) = rows
@@ -638,12 +638,12 @@ fn read_oriented(gray: &[u8], w: usize, h: usize, mirrored: bool) -> Option<Dete
             linked: false,
             addon: None,
             codabar_start_stop: None,
-            format: format.into(),
-            text,
+            format: read.format.into(),
+            text: read.text,
             polygon: [[x0, top], [x1, top], [x1, bottom], [x0, bottom]],
             support: rows.len(),
             error: numeric::usize_f32(corrected),
-            gs1,
+            gs1: read.gs1,
         });
     }
     None

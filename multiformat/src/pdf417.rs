@@ -572,19 +572,33 @@ pub(crate) struct DecodedPayload {
     pub(crate) component: bool,
 }
 impl DecodedPayload {
-    /// Format, text and GS1 flag of a read: a composite component's element
-    /// string, or `None` for a component whose bit stream does not decode.
-    pub(crate) fn reported(
-        self,
-        format: &'static str,
-    ) -> Option<(&'static str, String, bool, Self)> {
-        if self.component {
+    /// The read as it is reported: as `format`, or as a composite component with
+    /// its element string, or `None` for a component whose bit stream does not
+    /// decode.
+    pub(crate) fn reported(self, format: &'static str) -> Option<Reported> {
+        let (format, text) = if self.component {
             let text = crate::composite::component_text(&self.bytes)?;
-            Some(("GS1Composite", text, true, self))
+            ("GS1Composite", text)
         } else {
-            Some((format, self.text.clone(), false, self))
-        }
+            (format, self.text)
+        };
+        Some(Reported {
+            format,
+            text,
+            gs1: self.component,
+            bytes: self.bytes,
+            reader_initialization: self.reader_initialization,
+            structured_append: self.structured_append,
+        })
     }
+}
+pub(crate) struct Reported {
+    pub(crate) format: &'static str,
+    pub(crate) text: String,
+    pub(crate) gs1: bool,
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) reader_initialization: bool,
+    pub(crate) structured_append: Option<crate::StructuredAppend>,
 }
 /// Text-compaction codewords as ASCII, as used by the Macro PDF417 file id.
 fn text_codewords(values: &[usize]) -> Option<String> {
@@ -1024,11 +1038,8 @@ fn detect_axes(
                 if group.iter().any(|r| r.right.is_some()) || compact_region_valid(&group) {
                     regions.add("PDF417", polygon, 1., group.len());
                 }
-                if let Some((format, text, gs1, read, corrected)) =
-                    decode_group(&group).and_then(|(read, corrected)| {
-                        let (format, text, gs1, read) = read.reported("PDF417")?;
-                        Some((format, text, gs1, read, corrected))
-                    })
+                if let Some((read, corrected)) = decode_group(&group)
+                    .and_then(|(read, corrected)| Some((read.reported("PDF417")?, corrected)))
                 {
                     let x0 = group.iter().map(|r| r.x0).fold(f32::INFINITY, f32::min);
                     let x1 = group.iter().map(|r| r.x1).fold(f32::NEG_INFINITY, f32::max);
@@ -1037,7 +1048,7 @@ fn detect_axes(
                     let polygon = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
                         .map(|p| if vertical { [p[1], p[0]] } else { p });
                     if !results.iter().any(|r| {
-                        r.text == text
+                        r.text == read.text
                             && (r.polygon[0][0] - polygon[0][0])
                                 .hypot(r.polygon[0][1] - polygon[0][1])
                                 < (x1 - x0) * 0.3
@@ -1050,12 +1061,12 @@ fn detect_axes(
                             linked: false,
                             addon: None,
                             codabar_start_stop: None,
-                            format: format.into(),
-                            text,
+                            format: read.format.into(),
+                            text: read.text,
                             polygon,
                             support: group.len(),
                             error: crate::numeric::usize_f32(corrected),
-                            gs1,
+                            gs1: read.gs1,
                         });
                     }
                 }

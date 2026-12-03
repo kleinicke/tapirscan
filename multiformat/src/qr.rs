@@ -364,45 +364,26 @@ fn decode_matrix_impl(matrix: &[bool], n: usize, uncertain: Option<&[bool]>) -> 
         };
         data.extend_from_slice(&block[..lengths[i]]);
     }
-    let (bytes, text, gs1, structured_append) = parse(&data, version)?;
     Some(Payload {
-        structured_append,
-        reader_initialization: false,
-        bytes,
-        text,
         corrected,
-        gs1,
+        ..parse(&data, version)?
     })
 }
 fn text_segment(bytes: &[u8], eci: Option<usize>) -> Option<String> {
     crate::encoding::decode(bytes, eci)
 }
 pub(crate) fn parse_rmqr(data: &[u8], version: usize) -> Option<Payload> {
-    let (bytes, text, gs1, structured_append) = parse_segments(data, version, true)?;
-    Some(Payload {
-        bytes,
-        text,
-        gs1,
-        structured_append,
-        corrected: 0,
-        reader_initialization: false,
-    })
+    parse_segments(data, version, true)
 }
-fn parse(
-    data: &[u8],
-    version: usize,
-) -> Option<(Vec<u8>, String, bool, Option<crate::StructuredAppend>)> {
+fn parse(data: &[u8], version: usize) -> Option<Payload> {
     parse_segments(data, version, false)
 }
 #[expect(
     clippy::too_many_lines,
     reason = "The QR segment dispatcher shares version-dependent lengths, ECI, FNC1 and structured-append state."
 )]
-fn parse_segments(
-    data: &[u8],
-    v: usize,
-    rectangular: bool,
-) -> Option<(Vec<u8>, String, bool, Option<crate::StructuredAppend>)> {
+/// The payload of the data codewords; the caller counts the corrections.
+fn parse_segments(data: &[u8], v: usize, rectangular: bool) -> Option<Payload> {
     let mut structured_append = None;
     let mut bits = BitReader::new(data);
     let mut out = Vec::new();
@@ -577,7 +558,14 @@ fn parse_segments(
     if out.is_empty() {
         return None;
     }
-    Some((out, text, gs1, structured_append))
+    Some(Payload {
+        structured_append,
+        reader_initialization: false,
+        bytes: out,
+        text,
+        corrected: 0,
+        gs1,
+    })
 }
 
 /// Whether both format copies of a sampled grid lie within two bits of the same
@@ -648,10 +636,10 @@ mod structured_tests {
                     .fold(0_u8, |v, (i, &b)| v | (b << (7 - i)))
             })
             .collect();
-        let (_, text, _, metadata) = parse(&bytes, 1).unwrap();
-        assert_eq!(text, "3456");
+        let read = parse(&bytes, 1).unwrap();
+        assert_eq!(read.text, "3456");
         assert_eq!(
-            metadata,
+            read.structured_append,
             Some(crate::StructuredAppend {
                 index: 4,
                 count: 7,

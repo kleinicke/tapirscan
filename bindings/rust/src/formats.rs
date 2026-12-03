@@ -2583,10 +2583,12 @@ fn scan_reader_with(
             pixels,
             width,
             height,
-            mask,
-            add_on,
-            effort,
-            mode,
+            barcode_multiformat::Request {
+                mask,
+                add_on,
+                effort,
+                mode,
+            },
             binary_images,
             |_, _| {},
         )

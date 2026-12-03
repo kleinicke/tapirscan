@@ -626,22 +626,17 @@ pub fn decode_matrix(matrix: &[bool], w: usize, h: usize) -> Option<Payload> {
     let data: Vec<u8> = (0..size.data)
         .map(|i| blocks[i % size.blocks][i / size.blocks])
         .collect();
-    let (bytes, text, gs1, reader_initialization, structured_append) = parse(&data)?;
     Some(Payload {
-        structured_append,
-        reader_initialization,
-        bytes,
-        text,
         corrected,
-        gs1,
+        ..parse(&data)?
     })
 }
-type ParsedData = (Vec<u8>, String, bool, bool, Option<crate::StructuredAppend>);
 #[expect(
     clippy::too_many_lines,
     reason = "The Data Matrix mode dispatcher shares cursor, upper-shift, ECI and payload state across the symbol encodings."
 )]
-fn parse(data: &[u8]) -> Option<ParsedData> {
+/// The payload of the data codewords; the caller counts the corrections.
+fn parse(data: &[u8]) -> Option<Payload> {
     let mut reader_initialization = false;
     let mut structured_append = None;
     let mut text = String::new();
@@ -851,7 +846,14 @@ fn parse(data: &[u8]) -> Option<ParsedData> {
         &out[segment_start..],
         Some(encoding),
     )?);
-    Some((out, text, gs1, reader_initialization, structured_append))
+    Some(Payload {
+        structured_append,
+        reader_initialization,
+        bytes: out,
+        text,
+        corrected: 0,
+        gs1,
+    })
 }
 
 #[cfg(test)]
@@ -860,16 +862,16 @@ mod metadata_tests {
     #[test]
     fn reader_initialization_is_only_a_leading_control() {
         let read = parse(&[234, 66, 129]).unwrap();
-        assert_eq!(read.1, "A");
-        assert!(read.3);
+        assert_eq!(read.text, "A");
+        assert!(read.reader_initialization);
         assert!(parse(&[66, 234, 129]).is_none());
     }
     #[test]
     fn sequence_header_preserves_payload_and_file_identifier() {
         let read = parse(&[233, 0x3a, 1, 1, 66, 67, 129]).unwrap();
-        assert_eq!(read.1, "AB");
+        assert_eq!(read.text, "AB");
         assert_eq!(
-            read.4,
+            read.structured_append,
             Some(crate::StructuredAppend {
                 index: 4,
                 count: 7,
