@@ -23,7 +23,11 @@ barcode}` for outputs. See "Extending the ABI" in `tapirscan.h`.
 - Raw WebAssembly: adapter ABI 4 passes masks as two 32-bit halves, in
   `tapirscan_create(mode, formats_low, formats_high, addon)` and
   `tapirscan_scan(handle, flags, formats_low, formats_high)`.
-- JavaScript: the public API is unchanged; numeric masks stay exact below 2^53.
+- Rust: `Formats` is built with `TryFrom<u64>` instead of `TryFrom<u32>`, and
+  `Format` is `#[repr(u64)]`. Change integer casts to `format as u64`: `as u32`
+  still compiles and silently loses the formats at bit 32 and above.
+- JavaScript: calls are unchanged and numeric masks stay exact below 2^53. The
+  `Format` and `ContentKind` types have new members.
 
 The default format selection is now `common` (retail plus Code128, Code39,
 ITF, QR Code and Data Matrix) instead of `retail`, in every binding and in C's
@@ -37,6 +41,32 @@ no group, so `1D`, `2D` and `all` return the same formats as before: `Telepen`,
 `AustraliaPost`, `JapanPost`, `IntelligentMail` and `HanXin` (bits 32 to 37),
 and `Mailmark`, `Code11`, `KoreaPost`, `POSTNET`, `PLANET` and `GS1Composite`
 (bits 39 to 44). The EAN add-on policy stays a separate option.
+
+Barcodes gain the optional `composite`, set for GS1 Composite reads. Java record
+patterns of `Barcode` need the new last component, while its previous
+constructor remains.
+
+Exhaustive switches over the format and content-kind enums need the new members
+or a default. The new formats are the sixteen above; the new content kinds are
+`Leitcode`, `Identcode`, `UPUS10`, `DPD`, `UPNQR` and `Mailmark2D`.
+
+- Java: `switch` expressions over `Format` or `ContentKind` need the new
+  constants, such as `RMQR_CODE`, `GS1_COMPOSITE`, `UPU_S10` and `MAILMARK_2D`.
+- Android: a Kotlin `when` or Java `switch` over `org.tapirscan.android.Format`
+  or `ContentKind` needs the new members or an `else`/`default` branch.
+- C++: a `switch` over `Format` or `ContentKind` warns under `-Wswitch` until it
+  covers the new values or has a `default`.
+- Swift: a `switch` over `Format` or `ContentKind` needs the new cases or a
+  `default`.
+- Dart: a `switch` over `Format` or `ContentKind` needs the new values or a
+  wildcard case.
+- TypeScript: a `switch` that checks the `Format` or `ContentKind` union for
+  exhaustiveness needs the new strings or a `default`.
+
+Apps that switch on `content.kind` can see the new kinds for text that had other
+or no content before; `Leitcode` and `Identcode` come only from ITF barcodes, as
+described under
+[variants of a symbology](CONTENT.md#variants-of-a-symbology).
 
 ## Upgrading from 1.4.0
 

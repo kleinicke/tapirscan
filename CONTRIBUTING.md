@@ -39,14 +39,14 @@ format commitments, or distribution changes before building a large patch.
 The binding guides and [API design](docs/API_DESIGN.md) describe the public API.
 See [upgrading from earlier versions](docs/API_MIGRATION.md) when moving between releases.
 
-Versions 1.3.0 and 1.4.0 are explicit early-library exceptions to this policy.
-Version 1.4.0 retains its minor version despite Rust source changes and the
-native ABI 8 rebuild requirement; the migration guide lists the affected calls
-and types. Version 1.5.0 makes the Rust result structs `#[non_exhaustive]`,
-which breaks struct literals and full destructuring, and adds a component to the
-Java `Barcode` record, which breaks record patterns; see
-[the migration notes](docs/API_MIGRATION.md#upgrading-from-140). The
-compatibility rules below apply to subsequent releases.
+Versions 1.3.0, 1.4.0 and 1.6.0 are explicit early-library exceptions to this
+policy. Version 1.4.0 retains its minor version despite Rust source changes and the
+native ABI 7 rebuild requirement. Version 1.5.0 makes the Rust result structs
+`#[non_exhaustive]`, which breaks struct literals and full destructuring, and adds
+a component to the Java `Barcode` record, which breaks record patterns. Version
+1.6.0 changes the default formats to `common` and requires a native ABI 8 rebuild.
+The [migration guide](docs/API_MIGRATION.md) lists the affected calls and types.
+The compatibility rules below apply to subsequent releases.
 
 Apart from the experimental APIs below, documented
 functions, defaults, result fields, identifiers and ownership/error contracts
@@ -65,8 +65,10 @@ image. Those outputs are not bit-for-bit compatibility promises. Supported forma
 Experimental APIs may change or be removed in minor releases: the JavaScript
 `experimentalTurbo` option, the content kinds marked experimental in
 [structured content](docs/CONTENT.md#kinds), the JavaScript camera controller
-(`tapirscan/camera`), the scan-session helpers (JavaScript, Python, Java, Android, Swift and Dart), and the Swift, Android and Dart bindings. The camera
-controller and these bindings are previews; the bindings are built from source.
+(`tapirscan/camera`), the scan-session helpers (JavaScript, Python, C++, Rust,
+Java, Android, Swift and Dart), the barcode writer, and the Swift, Android and
+Dart bindings. The camera controller, the writer and these bindings are
+previews.
 
 Undocumented internal counters, private modules and generated build paths are not
 public interfaces. The C ABI is version 8; Rust binary ABI stability is not

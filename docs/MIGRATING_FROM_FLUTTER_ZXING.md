@@ -3,17 +3,15 @@
 Covers [`flutter_zxing`](https://pub.dev/packages/flutter_zxing) 3.x, the Flutter
 plugin over zxing-cpp. Tapirscan's [Dart package](../bindings/flutter/README.md)
 replaces its decoder; it has no camera widget, so camera code stays in the app.
-The package is a preview built from source; see its setup section first.
+The package is a preview; see its setup section first.
 
 ## Install
 
-```yaml
-dependencies:
-  tapirscan:
-    git:
-      url: https://github.com/kleinicke/tapirscan
-      path: bindings/flutter
+```sh
+flutter pub add tapirscan
 ```
+
+The package downloads a prebuilt native library, so Rust is not needed.
 
 flutter_zxing uses one global `zx` and passes `DecodeParams` with every call.
 Tapirscan uses a `Scanner` created once with its options and disposed when done:

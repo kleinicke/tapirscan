@@ -1,6 +1,12 @@
 # Release notes
 
-## Unreleased
+## 1.6.0
+
+Native consumers must rebuild for ABI 8, and a scanner with default options now
+reads the `common` formats, which takes longer per frame than the retail
+formats of 1.5.0. Select `retail` to keep the previous behavior. Reads, geometry
+and timing can differ from 1.5.0. See the
+[migration notes](docs/API_MIGRATION.md#upgrading-from-150).
 
 ### Breaking changes
 

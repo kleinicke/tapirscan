@@ -93,25 +93,27 @@ python -c 'import sys; from PIL import Image; import tapirscan; [print(f"{b.form
 
 ## Format mapping
 
-| ZBar (`type`, `ZBarSymbol`) | Tapirscan                    | Notes                                                           |
-| --------------------------- | ---------------------------- | --------------------------------------------------------------- |
-| `EAN13`                     | `EAN13`                      | Becomes `UPCA` for zero-prefixed reads when `UPCA` is selected. |
-| `UPCA`                      | `UPCA`                       | 12 digits.                                                      |
-| `EAN8`, `UPCE`              | `EAN8`, `UPCE`               |                                                                 |
-| `ISBN13`, `ISBN10`          | `EAN13`                      | Content kind `ISBN`: [ISBN](#ean-13-upc-a-and-isbn).            |
-| `EAN2`, `EAN5`              | none                         | [`ean_add_on_policy`](#ean-2-and-ean-5-supplements).            |
-| `I25`                       | `ITF`                        |                                                                 |
-| `CODE39`                    | `Code39`                     | Standard characters only; check characters stay in `text`.      |
-| `CODE93`, `CODE128`         | `Code93`, `Code128`          | Code128 includes GS1-128: [GS1](#gs1).                          |
-| `CODABAR`                   | `Codabar`                    |                                                                 |
-| `DATABAR`, `DATABAR_EXP`    | `DataBar`, `DataBarExpanded` | Stacked variants included.                                      |
-| `QRCODE`                    | `QRCode`                     | Model 2; no Model 1 or rMQR (Micro QR is `MicroQRCode`).        |
-| `PDF417`                    | `PDF417`                     | No Micro PDF417.                                                |
-| `SQCODE`, `COMPOSITE`       | none                         | Not supported.                                                  |
+| ZBar (`type`, `ZBarSymbol`) | Tapirscan                    | Notes                                                                       |
+| --------------------------- | ---------------------------- | --------------------------------------------------------------------------- |
+| `EAN13`                     | `EAN13`                      | Becomes `UPCA` for zero-prefixed reads when `UPCA` is selected.             |
+| `UPCA`                      | `UPCA`                       | 12 digits.                                                                  |
+| `EAN8`, `UPCE`              | `EAN8`, `UPCE`               |                                                                             |
+| `ISBN13`, `ISBN10`          | `EAN13`                      | Content kind `ISBN`: [ISBN](#ean-13-upc-a-and-isbn).                        |
+| `EAN2`, `EAN5`              | none                         | [`ean_add_on_policy`](#ean-2-and-ean-5-supplements).                        |
+| `I25`                       | `ITF`                        |                                                                             |
+| `CODE39`                    | `Code39`                     | Standard characters only; check characters stay in `text`.                  |
+| `CODE93`, `CODE128`         | `Code93`, `Code128`          | Code128 includes GS1-128: [GS1](#gs1).                                      |
+| `CODABAR`                   | `Codabar`                    |                                                                             |
+| `DATABAR`, `DATABAR_EXP`    | `DataBar`, `DataBarExpanded` | Stacked variants included.                                                  |
+| `QRCODE`                    | `QRCode`                     | Model 2; no Model 1. Micro QR is `MicroQRCode`, rMQR the opt-in `RMQRCode`. |
+| `PDF417`                    | `PDF417`                     | Micro PDF417 is the opt-in `MicroPDF417`.                                   |
+| `COMPOSITE`                 | `GS1Composite`               | Opt-in.                                                                     |
+| `SQCODE`                    | none                         | Not supported.                                                              |
 
 Tapirscan also reads `DataMatrix`, `Aztec`, `MaxiCode`, `MicroQRCode`, `DataBarLimited`, and,
 only when named, `Code32`, `PZN`, `MSIPlessey`, `Industrial25`, `Pharmacode`, `Code39Extended`,
-`IATA25` and `Matrix25`. Identifiers are case-sensitive. zbar-wasm
+`IATA25`, `Matrix25`, `Telepen`, `TelepenNumeric`, `MicroPDF417`, `RMQRCode`, `HanXin`,
+`Code11`, `GS1Composite` and the [postal formats](FORMATS.md). Identifiers are case-sensitive. zbar-wasm
 `typeName` is `"ZBAR_EAN13"`; strip `ZBAR_`.
 
 ### EAN-13, UPC-A and ISBN

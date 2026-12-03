@@ -4,6 +4,13 @@ The Dart package has the version of the Tapirscan release it binds. The
 [release notes](https://github.com/kleinicke/tapirscan/blob/main/CHANGELOG.md)
 describe the scanner and every binding.
 
+## 1.6.0
+
+- Breaking: scanners with default options read the `common` formats instead of
+  the retail formats, and format masks are 64-bit (native ABI 8).
+- New opt-in formats, experimental scan sessions, and the scanner changes in the
+  release notes.
+
 ## 1.5.0
 
 - First version (preview). Installed from pub.dev, the build hook downloads the

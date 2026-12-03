@@ -174,7 +174,7 @@ dart run tool/ffigen.dart  # after changing bindings/c/include/tapirscan.h
 
 ## Scan sessions (preview)
 
-[Scan sessions](../../docs/SCAN_SESSIONS.md) turn decoded results into a single scan
+[Scan sessions](https://github.com/kleinicke/tapirscan/blob/main/docs/SCAN_SESSIONS.md) turn decoded results into a single scan
 or a counted list; the shared page describes their behavior.
 
 ```dart
