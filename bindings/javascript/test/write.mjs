@@ -65,10 +65,13 @@ test("encodes, draws and reads back", async () => {
 test("rejects bad input with the encoder's message", async () => {
   const writer = await createWriter();
   assert.throws(() => writer.encode("Nope", "x"), /unknown format/);
-  assert.throws(() => writer.encode("EAN13", "12ab"), Error);
   const invalidOption = { name: "WriteError", code: "invalid_option" };
   assert.throws(() => writer.encode("Nope", "x"), invalidOption);
-  assert.throws(() => writer.encode("EAN13", "12ab"), { code: "invalid_data" });
+  assert.throws(() => writer.encode("EAN13", "12ab"), {
+    name: "WriteError",
+    code: "invalid_data",
+    message: /\S/,
+  });
   assert.throws(() => writer.encode("QRCode", "x".repeat(8000)), { code: "data_too_long" });
   assert.throws(() => writer.encode("QRCode", "x", { version: "3" }), invalidOption);
   assert.throws(() => writer.encode("QRCode", "x", { gs1: 1 }), invalidOption);

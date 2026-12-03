@@ -978,16 +978,19 @@ mod tests {
     #[test]
     fn components_stream_by_row() {
         // A U shape joins two columns only at its bottom row.
-        let (width, height) = (5, 6);
+        let (width, height) = (7, 8);
         let mut bits = vec![false; width * height];
         for y in 0..height {
-            bits[y * width + 1] = true;
-            bits[y * width + 3] = true;
+            for x in [1, 2, 4, 5] {
+                bits[y * width + x] = true;
+            }
         }
-        bits[(height - 1) * width + 2] = true;
-        let (found, _) = blobs(&bits, width, height, 100);
-        assert!(found.len() <= 1);
-        let (_, limited) = blobs(&bits, width, height, 100);
-        assert!(!limited);
+        let (apart, limited) = blobs(&bits, width, height, 100);
+        assert_eq!((apart.len(), limited), (2, false));
+        bits[(height - 1) * width + 3] = true;
+        let (joined, limited) = blobs(&bits, width, height, 100);
+        assert_eq!((joined.len(), limited), (1, false));
+        // One component of both columns, centred between them.
+        assert!((joined[0].c[0] - apart[0].c[0].midpoint(apart[1].c[0])).abs() < 1e-9);
     }
 }

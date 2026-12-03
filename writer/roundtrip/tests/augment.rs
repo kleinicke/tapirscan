@@ -247,9 +247,8 @@ fn random_scenes_mostly_read() {
 /// Read rate of random scenes by readability margin, per format: prints a
 /// table and checks that a positive margin means the code reads (at least 90%
 /// per format; `MaxiCode` is exempt, its bullseye needs 2-3 px per module).
-/// Run with `--ignored --nocapture`.
+/// `--nocapture` shows the table.
 #[test]
-#[ignore = "calibration table, slow"]
 fn readability_calibration() {
     let codes = [
         (Format::QrCode, &b"https://example.com/tapir?id=12345"[..]),
