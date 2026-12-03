@@ -84,6 +84,19 @@ async function preparePage(page) {
         });
       },
       live: (stream) => stream.getTracks().some((track) => track.readyState === "live"),
+      sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+      /**
+       * Resolve once `condition()` holds, or reject after `ms`. Use it instead of a fixed
+       * sleep for anything that must happen; slow runners need an unknown time.
+       */
+      async waitFor(condition, what, ms = 15000) {
+        // Not performance.now(), which tests may replace.
+        const deadline = Date.now() + ms;
+        while (!condition()) {
+          if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+      },
       /** Fake a page visibility change; "visible" restores the real state. */
       setVisibility(state) {
         if (state === "visible") delete document.visibilityState;
@@ -355,7 +368,7 @@ for (const [name, launch] of browsers) {
     test("start while hidden waits until the page is shown", async (context) => {
       if (skip) return context.skip(skip);
       const outcome = await page.evaluate(async () => {
-        const { camera, medium, video, log, live, setVisibility } = globalThis.t;
+        const { camera, medium, video, log, live, setVisibility, waitFor } = globalThis.t;
         const scanner = new medium.Scanner();
         const controller = new camera.CameraScanner(video, scanner);
         const before = log.streams.length;
@@ -363,8 +376,8 @@ for (const [name, launch] of browsers) {
         const started = await controller.start();
         const whileHidden = log.streams.length - before;
         setVisibility("visible");
-        await new Promise((resolve) => setTimeout(resolve, 100));
-        const opened = live(log.streams.at(-1)) && controller.track?.readyState === "live";
+        await waitFor(() => controller.track?.readyState === "live", "the camera to open");
+        const opened = log.streams.length - before === 1 && live(log.streams.at(-1));
         controller.stop();
         scanner.dispose();
         return { started, whileHidden, running: controller.running, opened };
@@ -454,7 +467,7 @@ for (const [name, launch] of browsers) {
     test("onDetect reports a barcode once, after confirmations consecutive reads", async (context) => {
       if (skip) return context.skip(skip);
       const outcome = await page.evaluate(async () => {
-        const { camera, medium, video } = globalThis.t;
+        const { camera, medium, video, sleep, waitFor } = globalThis.t;
         const scanner = new medium.Scanner({ formats: ["EAN13"] });
         let reads = 0;
         let readsAtDetect = -1;
@@ -474,8 +487,10 @@ for (const [name, launch] of browsers) {
         });
         await controller.start();
         await firstDetection;
-        // The barcode stays in view, so it is not reported again.
-        await new Promise((resolve) => setTimeout(resolve, 500));
+        // The barcode stays in view, so it is not reported again: wait for more reads,
+        // over at least the time after which a missing barcode may be forgotten.
+        await sleep(500);
+        await waitFor(() => reads >= readsAtDetect + 10, "more reads");
         controller.stop();
         scanner.dispose();
         return { readsAtDetect, detected, readsAfter: reads };
@@ -483,13 +498,13 @@ for (const [name, launch] of browsers) {
       const text = await page.evaluate(() => globalThis.t.text);
       assert.equal(outcome.readsAtDetect, 3);
       assert.deepEqual(outcome.detected, [text]);
-      assert.ok(outcome.readsAfter > 3, `reads after detection: ${outcome.readsAfter}`);
+      assert.ok(outcome.readsAfter >= 13, `reads: ${outcome.readsAfter}`);
     });
 
     test("scanInterval spaces scans apart", async (context) => {
       if (skip) return context.skip(skip);
       const gaps = await page.evaluate(async () => {
-        const { camera, medium, video } = globalThis.t;
+        const { camera, medium, video, waitFor } = globalThis.t;
         const scanner = new medium.Scanner({ formats: ["EAN13"] });
         const starts = [];
         const timed = {
@@ -500,39 +515,44 @@ for (const [name, launch] of browsers) {
         };
         const controller = new camera.CameraScanner(video, timed, { scanInterval: 250 });
         await controller.start();
-        await new Promise((resolve) => setTimeout(resolve, 1600));
+        await waitFor(() => starts.length >= 5, "five scans");
         controller.stop();
         scanner.dispose();
         return starts.slice(1).map((time, i) => time - starts[i]);
       });
-      assert.ok(gaps.length >= 3, `scans: ${gaps.length + 1}`);
+      assert.ok(gaps.length >= 4, `scans: ${gaps.length + 1}`);
       // Timers may fire a few milliseconds early.
       assert.ok(Math.min(...gaps) >= 245, `gaps: ${gaps.join(", ")}`);
     });
 
+    // Forgetting a barcode depends on the time between scans, so these tests replace
+    // performance.now(): every scan takes a set time, however slow the runner is.
+
     /**
-     * Run onDetect with `confirmations: 2` while scans after the first detection
-     * read nothing until `hide(misses, ms)` returns false, given the scans missed
-     * and the milliseconds since the first miss. Resolves after `detections`
-     * detections, or `settle` ms after the barcode is shown again.
+     * Run onDetect with `confirmations: 2`, 100 ms per scan, while scans after the
+     * first detection read nothing until at least `hideScans` scans and `hideMs`
+     * have passed. Resolves after `detections` detections, or ten reads after the
+     * barcode is shown again.
      */
-    async function detectAround(hideScans, hideMs, detections, settle) {
+    async function detectAround(hideScans, hideMs, detections) {
       return page.evaluate(
-        async ([hideScans, hideMs, detections, settle]) => {
-          const { camera, medium, video } = globalThis.t;
+        async ([hideScans, hideMs, detections]) => {
+          const { camera, medium, video, waitFor } = globalThis.t;
           const scanner = new medium.Scanner({ formats: ["EAN13"] });
+          let clock = 0;
           let scans = 0;
           let hiding = false;
           let misses = 0;
           let hiddenSince = 0;
           let lastHidden = -1;
-          let shown;
-          const shownAgain = new Promise((resolve) => (shown = resolve));
+          let shown = false;
+          let readsAfter = 0;
           const flaky = {
             async scan(source, options) {
               scans++;
+              const now = clock;
+              clock += 100;
               if (hiding) {
-                const now = performance.now();
                 if (misses === 0) hiddenSince = now;
                 if (misses < hideScans || now - hiddenSince < hideMs) {
                   misses++;
@@ -540,7 +560,7 @@ for (const [name, launch] of browsers) {
                   return { barcodes: [], values: [], best: undefined };
                 }
                 hiding = false;
-                shown();
+                shown = true;
               }
               return scanner.scan(source, options);
             },
@@ -552,37 +572,42 @@ for (const [name, launch] of browsers) {
           };
           window.addEventListener("error", onReported);
           const detectedAt = [];
-          let enough;
-          const done = new Promise((resolve) => (enough = resolve));
           const controller = new camera.CameraScanner(video, flaky, {
             confirmations: 2,
+            onScan(result) {
+              if (shown && result.barcodes.length > 0) readsAfter++;
+            },
             onDetect() {
               detectedAt.push(scans);
-              if (detectedAt.length === detections) enough();
               if (detectedAt.length === 1) {
                 hiding = true;
                 throw new Error("app bug");
               }
             },
           });
-          await controller.start();
-          await Promise.race([
-            done,
-            shownAgain.then(() => new Promise((resolve) => setTimeout(resolve, settle))),
-          ]);
-          controller.stop();
-          scanner.dispose();
-          window.removeEventListener("error", onReported);
+          performance.now = () => clock;
+          try {
+            await controller.start();
+            await waitFor(
+              () => detectedAt.length >= detections || readsAfter >= 10,
+              "the barcode to be read again",
+            );
+          } finally {
+            delete performance.now;
+            controller.stop();
+            scanner.dispose();
+            window.removeEventListener("error", onReported);
+          }
           return { detectedAt, lastHidden, misses, reported };
         },
-        [hideScans, hideMs, detections, settle],
+        [hideScans, hideMs, detections],
       );
     }
 
     test("onDetect ignores a barcode missing from a few scans; its errors are reported", async (context) => {
       if (skip) return context.skip(skip);
-      // Three missed scans take far less than 500 ms.
-      const outcome = await detectAround(3, 0, 2, 800);
+      // Three missed scans of 100 ms stay below 500 ms.
+      const outcome = await detectAround(3, 0, 2);
       assert.equal(outcome.misses, 3);
       assert.deepEqual(outcome.detectedAt.length, 1);
       assert.deepEqual(outcome.reported, ["app bug"]);
@@ -591,30 +616,42 @@ for (const [name, launch] of browsers) {
     test("onDetect ignores a barcode missing for 500 ms in fewer than three scans", async (context) => {
       if (skip) return context.skip(skip);
       const outcome = await page.evaluate(async () => {
-        const { camera, medium, video } = globalThis.t;
+        const { camera, medium, video, waitFor } = globalThis.t;
         const scanner = new medium.Scanner({ formats: ["EAN13"] });
+        let clock = 0;
         let hide = 0;
-        // After the first detection, two scans read nothing and take 400 ms each.
+        let readsAfter = 0;
+        // After the first detection, two scans read nothing and take 400 ms each; the
+        // others take 100 ms.
         const slow = {
           async scan(source, options) {
             if (hide > 0) {
               hide--;
-              await new Promise((resolve) => setTimeout(resolve, 400));
+              clock += 400;
               return { barcodes: [], values: [], best: undefined };
             }
+            clock += 100;
             return scanner.scan(source, options);
           },
         };
         let detections = 0;
         const controller = new camera.CameraScanner(video, slow, {
+          onScan(result) {
+            if (detections > 0 && hide === 0 && result.barcodes.length > 0) readsAfter++;
+          },
           onDetect() {
             if (++detections === 1) hide = 2;
           },
         });
-        await controller.start();
-        await new Promise((resolve) => setTimeout(resolve, 1500));
-        controller.stop();
-        scanner.dispose();
+        performance.now = () => clock;
+        try {
+          await controller.start();
+          await waitFor(() => detections > 1 || readsAfter >= 10, "reads after the gap");
+        } finally {
+          delete performance.now;
+          controller.stop();
+          scanner.dispose();
+        }
         return { detections, hide };
       });
       assert.deepEqual(outcome, { detections: 1, hide: 0 });
@@ -622,7 +659,7 @@ for (const [name, launch] of browsers) {
 
     test("onDetect reports again after the barcode was gone for three scans and 500 ms", async (context) => {
       if (skip) return context.skip(skip);
-      const outcome = await detectAround(3, 600, 2, 5000);
+      const outcome = await detectAround(3, 600, 2);
       assert.ok(outcome.misses >= 3, `misses: ${outcome.misses}`);
       // Two reads after the gap confirm the barcode again.
       assert.equal(outcome.detectedAt.length, 2);
@@ -687,7 +724,7 @@ for (const [name, launch] of browsers) {
     test("a tiny region scans at least 3×3 pixels, cropped once per frame", async (context) => {
       if (skip) return context.skip(skip);
       const outcome = await page.evaluate(async () => {
-        const { camera, medium, video } = globalThis.t;
+        const { camera, medium, video, sleep, waitFor } = globalThis.t;
         const scanner = new medium.Scanner();
         const sizes = [];
         const recording = {
@@ -709,9 +746,11 @@ for (const [name, launch] of browsers) {
             onError: (error) => errors.push(error.message),
           });
           await controller.start();
-          await new Promise((resolve) => setTimeout(resolve, 500));
+          await waitFor(() => sizes.length >= 5, "five scans");
           controller.stop();
-          await new Promise((resolve) => setTimeout(resolve, 100));
+          // A crop started before stop() still reaches its scan.
+          await waitFor(() => sizes.length >= crops, "the last crop to be scanned");
+          await sleep(100);
         } finally {
           window.createImageBitmap = original;
           scanner.dispose();
@@ -796,17 +835,23 @@ for (const [name, launch] of browsers) {
     test("a reopen waits for a camera request that is still pending", async (context) => {
       if (skip) return context.skip(skip);
       const outcome = await page.evaluate(async () => {
-        const { camera, medium, video, log, setDelay, live, setVisibility } = globalThis.t;
+        const { camera, medium, video, log, live, setVisibility, sleep, waitFor } = globalThis.t;
         const scanner = new medium.Scanner();
         const saved = navigator.mediaDevices;
         let pending = 0;
         let overlapped = 0;
+        // The first request stays open, like a permission prompt, until answered.
+        let answer;
+        let prompt = new Promise((resolve) => (answer = resolve));
         Object.defineProperty(navigator, "mediaDevices", {
           configurable: true,
           value: {
             async getUserMedia(constraints) {
               if (++pending > 1) overlapped++;
               try {
+                const waiting = prompt;
+                prompt = undefined;
+                await waiting;
                 return await saved.getUserMedia(constraints);
               } finally {
                 pending--;
@@ -816,15 +861,18 @@ for (const [name, launch] of browsers) {
         });
         const controller = new camera.CameraScanner(video, scanner);
         const before = log.streams.length;
-        setDelay(300);
         const starting = controller.start();
         // Hidden and shown while the permission prompt is open.
-        await new Promise((resolve) => setTimeout(resolve, 50));
+        await waitFor(() => pending === 1, "the camera request");
         setVisibility("hidden");
         setVisibility("visible");
+        // Time for a second request, which must not be made yet.
+        await sleep(100);
+        answer();
         const started = await starting;
-        await new Promise((resolve) => setTimeout(resolve, 600));
-        setDelay(0);
+        await waitFor(() => controller.track?.readyState === "live", "the camera to reopen");
+        // Time for a further request, which must not be made.
+        await sleep(100);
         const streams = log.streams.slice(before);
         const result = {
           started,
@@ -850,7 +898,7 @@ for (const [name, launch] of browsers) {
     test("handlers that call stop() receive nothing more from that frame", async (context) => {
       if (skip) return context.skip(skip);
       const outcome = await page.evaluate(async () => {
-        const { camera, video } = globalThis.t;
+        const { camera, video, sleep, waitFor } = globalThis.t;
         const barcodes = ["1", "2"].map((text) => ({ format: "QRCode", text }));
         const scanner = {
           scan: () => Promise.resolve({ barcodes, values: ["1", "2"], best: barcodes[0] }),
@@ -868,8 +916,9 @@ for (const [name, launch] of browsers) {
             },
           });
           await controller.start();
-          await new Promise((resolve) => setTimeout(resolve, 300));
-          controller.stop();
+          await waitFor(() => !controller.running, `stop() in ${stopIn}`);
+          // Time for calls that must not follow.
+          await sleep(300);
           return calls;
         };
         return { onScan: await run("onScan"), onDetect: await run("onDetect") };
@@ -880,7 +929,7 @@ for (const [name, launch] of browsers) {
     test("an error in onError is reported, not left unhandled", async (context) => {
       if (skip) return context.skip(skip);
       const outcome = await page.evaluate(async () => {
-        const { camera, medium, video } = globalThis.t;
+        const { camera, medium, video, sleep, waitFor } = globalThis.t;
         const scanner = new medium.Scanner();
         const reported = [];
         const unhandled = [];
@@ -901,7 +950,9 @@ for (const [name, launch] of browsers) {
         });
         await controller.start();
         scanner.dispose();
-        await new Promise((resolve) => setTimeout(resolve, 500));
+        await waitFor(() => reported.length > 0, "the reported error");
+        // Time for further reports and rejections, which must not follow.
+        await sleep(300);
         window.removeEventListener("error", onReported);
         window.removeEventListener("unhandledrejection", onUnhandled);
         return { reported, unhandled, running: controller.running };
@@ -912,31 +963,45 @@ for (const [name, launch] of browsers) {
     test("a paused video pauses scanning; a replaced video source stops it", async (context) => {
       if (skip) return context.skip(skip);
       const outcome = await page.evaluate(async () => {
-        const { camera, medium, video } = globalThis.t;
+        const { camera, medium, video, sleep, waitFor } = globalThis.t;
         const scanner = new medium.Scanner();
+        let begun = 0;
+        let running = 0;
+        const counted = {
+          async scan(source, options) {
+            begun++;
+            running++;
+            try {
+              return await scanner.scan(source, options);
+            } finally {
+              running--;
+            }
+          },
+        };
         let scans = 0;
         const errors = [];
-        const controller = new camera.CameraScanner(video, scanner, {
+        const controller = new camera.CameraScanner(video, counted, {
           onScan: () => scans++,
           onError: (error) => errors.push(error.message),
         });
         await controller.start();
+        await waitFor(() => scans > 0, "the first scan");
         video.pause();
-        await new Promise((resolve) => setTimeout(resolve, 300));
+        const begunAtPause = begun;
+        await waitFor(() => running === 0, "the scan in flight");
+        // Time for scans, which must not start while paused.
+        await sleep(300);
+        const paused = { playing: !video.paused, scanning: begun > begunAtPause };
         const before = scans;
-        await new Promise((resolve) => setTimeout(resolve, 300));
-        const paused = { playing: !video.paused, scanning: scans > before };
         await video.play();
-        await new Promise((resolve) => setTimeout(resolve, 300));
-        const resumed = scans > before;
+        await waitFor(() => scans > before, "scanning to resume");
         video.srcObject = null;
-        await new Promise((resolve) => setTimeout(resolve, 100));
+        await waitFor(() => errors.length > 0, "the error for the replaced source");
         scanner.dispose();
-        return { paused, resumed, errors, running: controller.running };
+        return { paused, errors, running: controller.running };
       });
       assert.deepEqual(outcome, {
         paused: { playing: false, scanning: false },
-        resumed: true,
         errors: ["The video element's source was replaced"],
         running: false,
       });
@@ -945,7 +1010,7 @@ for (const [name, launch] of browsers) {
     test("without onError, a failure is reported to the global handler", async (context) => {
       if (skip) return context.skip(skip);
       const outcome = await page.evaluate(async () => {
-        const { camera, medium, video } = globalThis.t;
+        const { camera, medium, video, sleep, waitFor } = globalThis.t;
         const scanner = new medium.Scanner();
         const reported = [];
         const onReported = (event) => {
@@ -956,7 +1021,9 @@ for (const [name, launch] of browsers) {
         const controller = new camera.CameraScanner(video, scanner);
         await controller.start();
         scanner.dispose();
-        await new Promise((resolve) => setTimeout(resolve, 500));
+        await waitFor(() => reported.length > 0, "the reported error");
+        // Time for further reports, which must not follow.
+        await sleep(300);
         window.removeEventListener("error", onReported);
         return { reported, running: controller.running };
       });
