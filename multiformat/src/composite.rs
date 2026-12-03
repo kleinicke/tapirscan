@@ -11,7 +11,8 @@
 //! The text is the raw element string with GS (29) between fields that need
 //! one, as `DataBar` Expanded and GS1-128 report it; the linear part comes first.
 
-use crate::expanded::{Bits, general, general_from};
+use crate::bit_reader::Bits;
+use crate::expanded::{general, general_from};
 use crate::gs1::{ai_length, predefined_length};
 
 /// Codeword that marks a PDF417 or `MicroPDF417` symbol as a CC-B or CC-C.
@@ -53,10 +54,7 @@ pub fn bits_from_bytes(bytes: &[u8]) -> Vec<bool> {
 /// and GS1 specify.
 #[must_use]
 pub fn payload(data: &[bool]) -> Option<String> {
-    let mut bits = Bits {
-        data: data.to_vec(),
-        at: 0,
-    };
+    let mut bits = Bits::new(data);
     if bits.take(1)? == 0 {
         return general(&mut bits, true, true);
     }
@@ -89,7 +87,7 @@ pub fn payload(data: &[bool]) -> Option<String> {
 /// The element string of a stream which starts with a compacted AI 90: its
 /// digits and first letter, then the rest of its value in alpha, numeric or
 /// alphanumeric encodation, where the AI of the next field may be left out.
-fn ninety(bits: &mut Bits) -> Option<String> {
+fn ninety(bits: &mut Bits<'_>) -> Option<String> {
     // `0`, `10` or `11`, first for the encodation and then for the next AI.
     let mut choice = || -> Option<usize> {
         Some(match bits.take(1)? {

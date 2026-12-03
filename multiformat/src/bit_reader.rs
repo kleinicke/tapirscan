@@ -1,4 +1,5 @@
-//! Bit reader over the corrected data codewords of a matrix symbol.
+//! Bit readers over the corrected data of a symbol: [`BitReader`] for codewords
+//! of eight bits, [`Bits`] for streams already split into single bits.
 
 /// Reads a byte stream from the most significant bit on, up to an end position.
 #[derive(Clone, Copy)]
@@ -45,9 +46,50 @@ impl<'a> BitReader<'a> {
     }
 }
 
+/// Reads single bits, the most significant first.
+pub(crate) struct Bits<'a> {
+    data: &'a [bool],
+    at: usize,
+}
+
+impl<'a> Bits<'a> {
+    pub(crate) fn new(data: &'a [bool]) -> Self {
+        Self { data, at: 0 }
+    }
+
+    pub(crate) fn remaining(&self) -> usize {
+        self.data.len() - self.at
+    }
+
+    /// The value of the next `n` bits, or nothing if fewer are left.
+    pub(crate) fn peek(&self, n: usize) -> Option<usize> {
+        let next = self.data.get(self.at..self.at + n)?;
+        Some(next.iter().fold(0, |v, &b| (v << 1) | usize::from(b)))
+    }
+
+    /// [`Self::peek`] which consumes what it returns.
+    pub(crate) fn take(&mut self, n: usize) -> Option<usize> {
+        let v = self.peek(n)?;
+        self.at += n;
+        Some(v)
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::BitReader;
+    use super::{BitReader, Bits};
+
+    #[test]
+    fn single_bits_stop_at_the_end() {
+        let mut bits = Bits::new(&[true, false, true, true]);
+        assert_eq!(bits.peek(3), Some(0b101));
+        assert_eq!(bits.take(3), Some(0b101));
+        assert_eq!(bits.take(2), None);
+        assert_eq!(
+            (bits.remaining(), bits.take(1), bits.take(1)),
+            (1, Some(1), None)
+        );
+    }
 
     #[test]
     fn reads_across_bytes_and_stops_at_its_end() {

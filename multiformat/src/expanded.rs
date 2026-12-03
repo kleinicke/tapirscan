@@ -1,5 +1,6 @@
 //! Independent GS1 `DataBar Expanded` (single-row) decoder and GS1 bit parser.
 
+use crate::bit_reader::Bits;
 use crate::databar_tables::{EXPANDED_FINDERS as FINDERS, EXPANDED_SEQUENCES as SEQUENCES};
 use crate::{
     databar::{Pattern, compositions, key, lookup_character, match_finder},
@@ -42,28 +43,7 @@ fn table() -> &'static Vec<Pattern> {
         out
     })
 }
-pub(crate) struct Bits {
-    pub(crate) data: Vec<bool>,
-    pub(crate) at: usize,
-}
-impl Bits {
-    pub(crate) fn peek(&self, n: usize) -> Option<usize> {
-        if self.at + n > self.data.len() {
-            return None;
-        }
-        Some(
-            self.data[self.at..self.at + n]
-                .iter()
-                .fold(0, |v, &b| (v << 1) | usize::from(b)),
-        )
-    }
-    pub(crate) fn take(&mut self, n: usize) -> Option<usize> {
-        let v = self.peek(n)?;
-        self.at += n;
-        Some(v)
-    }
-}
-fn gtin(bits: &mut Bits, leading: usize) -> Option<String> {
+fn gtin(bits: &mut Bits<'_>, leading: usize) -> Option<String> {
     if leading > 9 {
         return None;
     }
@@ -89,22 +69,22 @@ fn gtin(bits: &mut Bits, leading: usize) -> Option<String> {
 }
 /// The general-purpose field of `bits`. `filled` streams, those of composite
 /// components, end at their pad pattern.
-pub(crate) fn general(bits: &mut Bits, reset_separator: bool, filled: bool) -> Option<String> {
+pub(crate) fn general(bits: &mut Bits<'_>, reset_separator: bool, filled: bool) -> Option<String> {
     general_from(bits, false, reset_separator, filled)
 }
 
 /// [`general`] for a field which starts in alphanumeric instead of numeric mode.
 pub(crate) fn general_from(
-    bits: &mut Bits,
+    bits: &mut Bits<'_>,
     alphanumeric: bool,
     reset_separator: bool,
     filled: bool,
 ) -> Option<String> {
     let mut mode = u8::from(alphanumeric);
     let mut out = Vec::new();
-    while bits.at < bits.data.len() {
+    while bits.remaining() > 0 {
         if mode == 0 {
-            if bits.data.len() - bits.at < 7 {
+            if bits.remaining() < 7 {
                 if let Some(v) = bits.take(4) {
                     if (1..=10).contains(&v) {
                         out.push(b'0' + (v - 1).to_le_bytes()[0]);
@@ -189,13 +169,12 @@ pub(crate) fn general_from(
     String::from_utf8(out).ok()
 }
 fn payload_mode(words: &[usize], reset_separator: bool) -> Option<String> {
-    let mut bits = Bits {
-        data: words
-            .iter()
-            .flat_map(|&v| (0..12).rev().map(move |i| (v >> i) & 1 != 0))
-            .collect(),
-        at: 1,
-    };
+    let stream: Vec<bool> = words
+        .iter()
+        .flat_map(|&v| (0..12).rev().map(move |i| (v >> i) & 1 != 0))
+        .collect();
+    // The first bit is the linkage flag.
+    let mut bits = Bits::new(stream.get(1..)?);
     let symbols = words.len() + 1;
     let variable = (symbols % 2) * 2 + usize::from(symbols > 14);
     let mut out;

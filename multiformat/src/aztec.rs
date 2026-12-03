@@ -1,4 +1,5 @@
 //! Independent Aztec compact/full matrix decoder, including mode-message ECC.
+use crate::bit_reader::Bits;
 use crate::{qr::Payload, reed_solomon};
 fn value(bits: &[bool]) -> u16 {
     bits.iter().fold(0, |v, &b| (v << 1) | u16::from(b))
@@ -297,27 +298,13 @@ fn decode_matrix_impl(
     }
     None
 }
-struct Bits<'a> {
-    bits: &'a [bool],
-    at: usize,
-}
-impl Bits<'_> {
-    fn read(&mut self, n: usize) -> Option<usize> {
-        if self.at + n > self.bits.len() {
-            return None;
-        }
-        let v = value(&self.bits[self.at..self.at + n]) as usize;
-        self.at += n;
-        Some(v)
-    }
-}
 #[expect(
     clippy::too_many_lines,
     reason = "The Aztec control-table state machine keeps latch, shift, ECI and binary transitions in one audited dispatch loop."
 )]
 fn parse(bits: &[bool]) -> Option<(Vec<u8>, String, bool, Option<crate::StructuredAppend>)> {
     let sequence_header = bits.len() >= 10 && value(&bits[..5]) == 29 && value(&bits[5..10]) == 29;
-    let mut reader = Bits { bits, at: 0 };
+    let mut reader = Bits::new(bits);
     let mut table = 0;
     let mut latch = 0;
     let mut bytes = Vec::new();
@@ -325,13 +312,13 @@ fn parse(bits: &[bool]) -> Option<(Vec<u8>, String, bool, Option<crate::Structur
     let mut eci_encoding = 3;
     let mut segment_start = 0;
     let mut text = String::new();
-    while reader.at < bits.len() {
+    while reader.remaining() > 0 {
         if table == 5 {
-            let Some(mut count) = reader.read(5) else {
+            let Some(mut count) = reader.take(5) else {
                 break;
             };
             if count == 0 {
-                let Some(extended) = reader.read(11) else {
+                let Some(extended) = reader.take(11) else {
                     break;
                 };
                 count = extended + 31;
@@ -339,9 +326,9 @@ fn parse(bits: &[bool]) -> Option<(Vec<u8>, String, bool, Option<crate::Structur
             // The descriptor defines the data-bit boundary. Trailing binary
             // shift padding may announce bytes beyond that boundary; consume
             // only complete bytes and never manufacture missing data.
-            let available = (bits.len() - reader.at) / 8;
+            let available = reader.remaining() / 8;
             for _ in 0..count.min(available) {
-                bytes.push((reader.read(8)?).to_le_bytes()[0]);
+                bytes.push((reader.take(8)?).to_le_bytes()[0]);
             }
             if count > available {
                 break;
@@ -349,7 +336,7 @@ fn parse(bits: &[bool]) -> Option<(Vec<u8>, String, bool, Option<crate::Structur
             table = latch;
             continue;
         }
-        let Some(c) = reader.read(if table == 4 { 4 } else { 5 }) else {
+        let Some(c) = reader.take(if table == 4 { 4 } else { 5 }) else {
             break;
         };
         let mut control = None;
@@ -376,7 +363,7 @@ fn parse(bits: &[bool]) -> Option<(Vec<u8>, String, bool, Option<crate::Structur
             },
             3 => match c {
                 0 => {
-                    let n = reader.read(3)?;
+                    let n = reader.take(3)?;
                     if n == 0 {
                         gs1 = true;
                         if !bytes.is_empty() {
@@ -385,7 +372,7 @@ fn parse(bits: &[bool]) -> Option<(Vec<u8>, String, bool, Option<crate::Structur
                     } else if n <= 6 {
                         let mut eci = 0;
                         for _ in 0..n {
-                            let digit = reader.read(4)?;
+                            let digit = reader.take(4)?;
                             if !(2..=11).contains(&digit) {
                                 return None;
                             }
