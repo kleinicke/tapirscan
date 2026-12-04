@@ -242,6 +242,8 @@ fn rs_encode(nd: usize, nc: usize, wd: &mut [u8]) {
 struct Source<'a> {
     s: &'a [u8],
     gs1: bool,
+    /// Where the implied trailer of a format macro starts, else the length.
+    end: usize,
 }
 
 impl Source<'_> {
@@ -331,6 +333,19 @@ impl Source<'_> {
         (k - i, count)
     }
 
+    /// `count` codewords of a shift to set B from `i`, cut short before the
+    /// implied trailer of a macro: the reader appends that itself. Zint shifts
+    /// into it, and its symbol then reads with the trailer twice.
+    fn shiftable(&self, mut i: usize, count: usize) -> usize {
+        (0..count)
+            .take_while(|_| {
+                let inside = i < self.end;
+                i += self.datum_b(i).max(1);
+                inside
+            })
+            .count()
+    }
+
     fn binary(&self, i: usize) -> bool {
         i < self.s.len() && self.s[i] >= 128
     }
@@ -407,7 +422,11 @@ fn encode_message(
     reader_init: bool,
     structapp: Option<(u8, u8)>,
 ) -> Message {
-    let src = Source { s: data, gs1 };
+    let mut src = Source {
+        s: data,
+        gs1,
+        end: data.len(),
+    };
     let length = data.len();
     let mut cw: Vec<u8> = Vec::with_capacity(length * 2 + 16);
     let mut mode = b'C';
@@ -457,6 +476,10 @@ fn encode_message(
                 position += 7;
             }
         }
+    }
+
+    if inside_macro != 0 {
+        src.end -= if inside_macro == 100 { 1 } else { 2 };
     }
 
     if eci > 0 {
@@ -572,6 +595,7 @@ fn step_c(src: &Source, cw: &mut Vec<u8>, mode: &mut u8, position: &mut usize) {
         cw.push(101);
         *mode = b'A';
     } else if (1..=4).contains(&nx) {
+        let nx = src.shiftable(p, nx);
         cw.push(101 + nx as u8);
         shift_b_chars(src, cw, position, nx);
     } else {
@@ -682,6 +706,7 @@ fn step_a(src: &Source, cw: &mut Vec<u8>, mode: &mut u8, position: &mut usize) {
     // E4
     let (_, nx) = src.ahead_b(p);
     if (1..=6).contains(&nx) {
+        let nx = src.shiftable(p, nx);
         cw.push(95 + nx as u8);
         shift_b_chars(src, cw, position, nx);
     } else {

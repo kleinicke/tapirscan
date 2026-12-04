@@ -1,46 +1,57 @@
-//! Project-owned prime-field error/erasure correction for PDF417.
-fn add(a: usize, b: usize) -> usize {
-    (a + b) % 929
+//! Project-owned error/erasure correction over the prime fields of PDF417
+//! (929) and `DotCode` (113). Both use the generator 3 and check words whose
+//! roots start at its first power.
+fn add<const P: usize>(a: usize, b: usize) -> usize {
+    (a + b) % P
 }
-fn sub(a: usize, b: usize) -> usize {
-    (a + 929 - b) % 929
+fn sub<const P: usize>(a: usize, b: usize) -> usize {
+    (a + P - b) % P
 }
-fn mul(a: usize, b: usize) -> usize {
-    a * b % 929
+fn mul<const P: usize>(a: usize, b: usize) -> usize {
+    a * b % P
 }
-fn pow(mut x: usize, mut n: usize) -> usize {
+fn pow<const P: usize>(mut x: usize, mut n: usize) -> usize {
     let mut out = 1;
     while n > 0 {
         if n & 1 != 0 {
-            out = mul(out, x);
+            out = mul::<P>(out, x);
         }
-        x = mul(x, x);
+        x = mul::<P>(x, x);
         n >>= 1;
     }
     out
 }
-fn div(a: usize, b: usize) -> usize {
-    mul(a, pow(b, 927))
+fn div<const P: usize>(a: usize, b: usize) -> usize {
+    mul::<P>(a, pow::<P>(b, P - 2))
 }
-fn exp(n: usize) -> usize {
-    pow(3, n % 928)
+fn exp<const P: usize>(n: usize) -> usize {
+    pow::<P>(3, n % (P - 1))
 }
-fn eval(p: &[usize], x: usize) -> usize {
-    p.iter().fold(0, |a, &b| add(mul(a, x), b))
+fn eval<const P: usize>(p: &[usize], x: usize) -> usize {
+    p.iter().fold(0, |a, &b| add::<P>(mul::<P>(a, x), b))
+}
+/// Correct a PDF417 code word in place from `ecc` check words; returns the
+/// number of corrected positions.
+pub fn correct(code: &mut [usize], ecc: usize, erasures: &[usize]) -> Option<usize> {
+    correct_in::<929>(code, ecc, erasures)
+}
+/// [`correct`] for the `DotCode` field.
+pub fn correct_dots(code: &mut [usize], ecc: usize, erasures: &[usize]) -> Option<usize> {
+    correct_in::<113>(code, ecc, erasures)
 }
 #[expect(
     clippy::too_many_lines,
     reason = "The Reed-Solomon correction transaction validates locator roots and magnitudes before committing corrections to the caller buffer."
 )]
-pub fn correct(code: &mut [usize], ecc: usize, erasures: &[usize]) -> Option<usize> {
-    if code.len() > 928
+fn correct_in<const P: usize>(code: &mut [usize], ecc: usize, erasures: &[usize]) -> Option<usize> {
+    if code.len() > P - 1
         || ecc >= code.len()
         || erasures.len() > ecc
-        || code.iter().any(|&n| n >= 929)
+        || code.iter().any(|&n| n >= P)
     {
         return None;
     }
-    let synd: Vec<_> = (1..=ecc).map(|i| eval(code, exp(i))).collect();
+    let synd: Vec<_> = (1..=ecc).map(|i| eval::<P>(code, exp::<P>(i))).collect();
     if synd.iter().all(|&x| x == 0) {
         return Some(0);
     }
@@ -49,9 +60,9 @@ pub fn correct(code: &mut [usize], ecc: usize, erasures: &[usize]) -> Option<usi
         if i >= code.len() {
             return None;
         }
-        let x = exp(code.len() - 1 - i);
+        let x = exp::<P>(code.len() - 1 - i);
         for j in 0..reduced.len() - 1 {
-            reduced[j] = sub(reduced[j + 1], mul(x, reduced[j]));
+            reduced[j] = sub::<P>(reduced[j + 1], mul::<P>(x, reduced[j]));
         }
         reduced.pop();
     }
@@ -65,16 +76,16 @@ pub fn correct(code: &mut [usize], ecc: usize, erasures: &[usize]) -> Option<usi
     for n in 0..nsynd {
         let mut discrepancy = reduced[n];
         for i in 1..=degree {
-            discrepancy = add(discrepancy, mul(c[i], reduced[n - i]));
+            discrepancy = add::<P>(discrepancy, mul::<P>(c[i], reduced[n - i]));
         }
         if discrepancy == 0 {
             shift += 1;
             continue;
         }
         let old = c.clone();
-        let factor = div(discrepancy, previous);
+        let factor = div::<P>(discrepancy, previous);
         for j in 0..=nsynd - shift {
-            c[j + shift] = sub(c[j + shift], mul(factor, b[j]));
+            c[j + shift] = sub::<P>(c[j + shift], mul::<P>(factor, b[j]));
         }
         if 2 * degree <= n {
             degree = n + 1 - degree;
@@ -90,8 +101,12 @@ pub fn correct(code: &mut [usize], ecc: usize, erasures: &[usize]) -> Option<usi
     }
     let mut locations: Vec<usize> = (0..code.len())
         .filter(|&i| {
-            let x = exp(928 - (code.len() - 1 - i) % 928);
-            c[..=degree].iter().rev().fold(0, |a, &b| add(mul(a, x), b)) == 0
+            let x = exp::<P>(P - 1 - (code.len() - 1 - i) % (P - 1));
+            c[..=degree]
+                .iter()
+                .rev()
+                .fold(0, |a, &b| add::<P>(mul::<P>(a, x), b))
+                == 0
         })
         .collect();
     if locations.len() != degree {
@@ -108,36 +123,42 @@ pub fn correct(code: &mut [usize], ecc: usize, erasures: &[usize]) -> Option<usi
     // power is required. Polynomial coefficients here are ascending.
     let mut locator = vec![1];
     for &i in &locations {
-        let x = exp(code.len() - 1 - i);
+        let x = exp::<P>(code.len() - 1 - i);
         let mut next = vec![0; locator.len() + 1];
         for (j, &v) in locator.iter().enumerate() {
-            next[j] = add(next[j], v);
-            next[j + 1] = sub(next[j + 1], mul(v, x));
+            next[j] = add::<P>(next[j], v);
+            next[j + 1] = sub::<P>(next[j + 1], mul::<P>(v, x));
         }
         locator = next;
     }
     let mut omega = vec![0; n];
     for j in 0..n {
         for k in 0..=j {
-            omega[j] = add(omega[j], mul(locator[k], synd[j - k]));
+            omega[j] = add::<P>(omega[j], mul::<P>(locator[k], synd[j - k]));
         }
     }
     let derivative: Vec<_> = locator
         .iter()
         .enumerate()
         .skip(1)
-        .map(|(i, &v)| mul(i, v))
+        .map(|(i, &v)| mul::<P>(i, v))
         .collect();
     for &i in &locations {
-        let z = exp(928 - (code.len() - 1 - i) % 928);
-        let denominator = derivative.iter().rev().fold(0, |a, &b| add(mul(a, z), b));
+        let z = exp::<P>(P - 1 - (code.len() - 1 - i) % (P - 1));
+        let denominator = derivative
+            .iter()
+            .rev()
+            .fold(0, |a, &b| add::<P>(mul::<P>(a, z), b));
         if denominator == 0 {
             return None;
         }
-        let numerator = omega.iter().rev().fold(0, |a, &b| add(mul(a, z), b));
-        code[i] = add(code[i], div(numerator, denominator));
+        let numerator = omega
+            .iter()
+            .rev()
+            .fold(0, |a, &b| add::<P>(mul::<P>(a, z), b));
+        code[i] = add::<P>(code[i], div::<P>(numerator, denominator));
     }
-    if (1..=ecc).any(|i| eval(code, exp(i)) != 0) {
+    if (1..=ecc).any(|i| eval::<P>(code, exp::<P>(i)) != 0) {
         return None;
     }
     Some(n)
@@ -151,8 +172,8 @@ mod tests {
         for i in 1..=ecc {
             let mut next = vec![0; generator.len() + 1];
             for (j, &v) in generator.iter().enumerate() {
-                next[j] = add(next[j], v);
-                next[j + 1] = sub(next[j + 1], mul(v, exp(i)));
+                next[j] = add::<929>(next[j], v);
+                next[j + 1] = sub::<929>(next[j + 1], mul::<929>(v, exp::<929>(i)));
             }
             generator = next;
         }
@@ -161,11 +182,11 @@ mod tests {
         for i in 0..data.len() {
             let factor = work[i];
             for j in 0..generator.len() {
-                work[i + j] = sub(work[i + j], mul(factor, generator[j]));
+                work[i + j] = sub::<929>(work[i + j], mul::<929>(factor, generator[j]));
             }
         }
         let mut out = data.to_vec();
-        out.extend(work[data.len()..].iter().map(|&v| sub(0, v)));
+        out.extend(work[data.len()..].iter().map(|&v| sub::<929>(0, v)));
         out
     }
     #[test]
@@ -173,7 +194,7 @@ mod tests {
         for ecc in [2, 4, 8, 16, 32] {
             let data: Vec<_> = (0..50).map(|i| (i * 73 + 19) % 929).collect();
             let original = encode(&data, ecc);
-            assert!((1..=ecc).all(|i| eval(&original, exp(i)) == 0));
+            assert!((1..=ecc).all(|i| eval::<929>(&original, exp::<929>(i)) == 0));
             for erased in 0..=ecc {
                 let errors = (ecc - erased) / 2;
                 let mut damaged = original.clone();
@@ -183,7 +204,7 @@ mod tests {
                 }
                 for i in 0..errors {
                     let at = damaged.len() - 1 - i;
-                    damaged[at] = add(damaged[at], i + 57);
+                    damaged[at] = add::<929>(damaged[at], i + 57);
                 }
                 assert!(
                     correct(&mut damaged, ecc, &positions).is_some(),
