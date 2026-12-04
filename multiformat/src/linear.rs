@@ -21,6 +21,7 @@ pub const MSI_PLESSEY: u64 = crate::formats::MSI_PLESSEY;
 pub const INDUSTRIAL25: u64 = crate::formats::INDUSTRIAL25;
 pub const IATA25: u64 = crate::formats::IATA25;
 pub const MATRIX25: u64 = crate::formats::MATRIX25;
+pub const DATALOGIC25: u64 = crate::formats::DATALOGIC25;
 pub const TELEPEN: u64 = crate::formats::TELEPEN;
 pub const TELEPEN_NUMERIC: u64 = crate::formats::TELEPEN_NUMERIC;
 /// Pharmacode has no start or stop: callers select it only for runs in the image's
@@ -31,10 +32,11 @@ pub const KOREA_POST: u64 = crate::formats::KOREA_POST;
 
 /// The opt-in bar codes with no check or only a weak one. Their reads need a
 /// third agreeing line.
-const UNCHECKED_OPT_IN: [(u64, &str); 6] = [
+const UNCHECKED_OPT_IN: [(u64, &str); 7] = [
     (INDUSTRIAL25, "Industrial25"),
     (IATA25, "IATA25"),
     (MATRIX25, "Matrix25"),
+    (DATALOGIC25, "Datalogic25"),
     (PHARMACODE, "Pharmacode"),
     (CODE11, "Code11"),
     (KOREA_POST, "KoreaPost"),
@@ -1710,6 +1712,26 @@ fn msi_finish(r: &[f32], s: usize, end: usize, digits: &[u8]) -> Option<Read> {
     })
 }
 
+/// The first read at `s` of the selected opt-in bar codes with no check or only a
+/// weak one; each needs the left quiet zone.
+fn unchecked_opt_in(r: &[f32], s: usize, mask: u64, limited: &mut bool) -> Option<Read> {
+    type Reader = fn(&[f32], usize, &mut bool) -> Option<Read>;
+    const READERS: [(u64, Reader); 8] = [
+        (MSI_PLESSEY, msi),
+        (INDUSTRIAL25, crate::industrial25::decode),
+        (IATA25, crate::two_of_five::iata),
+        (MATRIX25, crate::two_of_five::matrix),
+        (DATALOGIC25, crate::two_of_five::datalogic),
+        (CODE11, crate::code11::decode),
+        (KOREA_POST, |r, s, _| crate::korea_post::decode(r, s)),
+        (PHARMACODE, |r, s, _| crate::pharmacode::decode(r, s)),
+    ];
+    READERS
+        .iter()
+        .filter(|(bit, _)| mask & bit != 0)
+        .find_map(|(_, read)| read(r, s, limited))
+}
+
 #[must_use]
 pub fn decode(r: &[f32], first_black: bool, mask: u64) -> Vec<Read> {
     decode_impl(r, first_black, mask, AddOn::Ignore, false, &mut false)
@@ -1800,26 +1822,8 @@ fn decode_impl(
         if quiet && found.is_none() && mask & (TELEPEN | TELEPEN_NUMERIC) != 0 {
             found = crate::telepen::decode(r, s, mask & TELEPEN_NUMERIC != 0, limited);
         }
-        if quiet && found.is_none() && mask & MSI_PLESSEY != 0 {
-            found = msi(r, s, limited);
-        }
-        if quiet && found.is_none() && mask & INDUSTRIAL25 != 0 {
-            found = crate::industrial25::decode(r, s, limited);
-        }
-        if quiet && found.is_none() && mask & IATA25 != 0 {
-            found = crate::two_of_five::iata(r, s, limited);
-        }
-        if quiet && found.is_none() && mask & MATRIX25 != 0 {
-            found = crate::two_of_five::matrix(r, s, limited);
-        }
-        if quiet && found.is_none() && mask & CODE11 != 0 {
-            found = crate::code11::decode(r, s, limited);
-        }
-        if quiet && found.is_none() && mask & KOREA_POST != 0 {
-            found = crate::korea_post::decode(r, s);
-        }
-        if quiet && found.is_none() && mask & PHARMACODE != 0 {
-            found = crate::pharmacode::decode(r, s);
+        if quiet && found.is_none() {
+            found = unchecked_opt_in(r, s, mask, limited);
         }
         if let Some(read) = found {
             s = read.end;

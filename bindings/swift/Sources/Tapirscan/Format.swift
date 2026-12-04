@@ -86,6 +86,8 @@ public enum Format: UInt64, CaseIterable, Sendable, CustomStringConvertible {
     case planet = 8796093022208
     /// GS1 Composite: a linear GS1 symbol with its CC-A, CC-B or CC-C component, read as one combined GS1 element string (opt-in).
     case gs1Composite = 17592186044416
+    /// Datalogic 2 of 5, digits as printed (opt-in).
+    case datalogic25 = 35184372088832
 
     /// Stable name shared with the other language bindings, such as `"QRCode"`.
     public var name: String {
@@ -132,6 +134,7 @@ public enum Format: UInt64, CaseIterable, Sendable, CustomStringConvertible {
         case .postnet: "POSTNET"
         case .planet: "PLANET"
         case .gs1Composite: "GS1Composite"
+        case .datalogic25: "Datalogic25"
         }
     }
 
@@ -229,6 +232,8 @@ public struct Formats: OptionSet, Sendable {
     public static let planet = Formats(.planet)
     /// GS1 Composite: a linear GS1 symbol with its CC-A, CC-B or CC-C component, read as one combined GS1 element string (opt-in).
     public static let gs1Composite = Formats(.gs1Composite)
+    /// Datalogic 2 of 5, digits as printed (opt-in).
+    public static let datalogic25 = Formats(.datalogic25)
 
     /// EAN-13, UPC-A, EAN-8 and UPC-E.
     public static let retail: Formats = [.ean13, .upcA, .ean8, .upcE]

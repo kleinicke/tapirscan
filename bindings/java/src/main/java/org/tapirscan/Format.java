@@ -90,7 +90,9 @@ public enum Format {
     /** USPS PLANET two-state code, read as its digits and the check digit (opt-in). */
     PLANET(8796093022208L, "PLANET"),
     /** GS1 Composite: a linear GS1 symbol with its CC-A, CC-B or CC-C component, read as one combined GS1 element string (opt-in). */
-    GS1_COMPOSITE(17592186044416L, "GS1Composite");
+    GS1_COMPOSITE(17592186044416L, "GS1Composite"),
+    /** Datalogic 2 of 5, digits as printed (opt-in). */
+    DATALOGIC25(35184372088832L, "Datalogic25");
 
     /** EAN-13, UPC-A, EAN-8 and UPC-E. */
     public static final Set<Format> RETAIL =

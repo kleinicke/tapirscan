@@ -70,7 +70,7 @@ impl StructuredAppend {
 /// | `gs1` | Code 128, QR, rMQR, Data Matrix, Aztec, `DotCode` |
 /// | `shape`, `dmre` | Data Matrix |
 /// | `mode`, `primary` | `MaxiCode` |
-/// | `check_digits` | Code 39 (not Extended), ITF, Codabar, Industrial/IATA/Matrix 2 of 5, Code 11 |
+/// | `check_digits` | Code 39 (not Extended), ITF, Codabar, Industrial/IATA/Matrix/Datalogic 2 of 5, Code 11 |
 /// | `add_on` | EAN-13, EAN-8, UPC-A, UPC-E |
 /// | `reader_init` | Code 128, Data Matrix, PDF417, Aztec, `MaxiCode`, `DotCode` |
 /// | `structured_append` | QR, Data Matrix, PDF417, `MicroPDF417`, Aztec, `MaxiCode`, `DotCode` |
@@ -121,7 +121,7 @@ pub struct Options {
     /// `MaxiCode` mode 2-6 (default: 2 or 3 with a primary message, else 4).
     pub mode: Option<u8>,
     /// Number of optional check characters. Code 39, ITF, Codabar and
-    /// Industrial/IATA/Matrix 2 of 5: 0 (default) or 1. Code 11: 0-2
+    /// Industrial/IATA/Matrix/Datalogic 2 of 5: 0 (default) or 1. Code 11: 0-2
     /// (default 2). Formats whose check digits are mandatory always add them.
     pub check_digits: Option<u8>,
     /// Retail two- or five-digit supplement (EAN-2/EAN-5).
@@ -269,6 +269,7 @@ fn accepted(format: Format) -> &'static [Field] {
         | Format::Industrial25
         | Format::Iata25
         | Format::Matrix25
+        | Format::Datalogic25
         | Format::Code11 => &[CheckDigits],
         Format::Itf => &[CheckDigits, Bearer],
         Format::DataBar | Format::DataBarLimited => &[Composite, CompositeType],

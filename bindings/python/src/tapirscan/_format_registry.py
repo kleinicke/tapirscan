@@ -45,6 +45,7 @@ Format: TypeAlias = Literal[
     "POSTNET",
     "PLANET",
     "GS1Composite",
+    "Datalogic25",
 ]
 FORMAT_BITS: dict[str, int] = {
     "EAN13": 1,
@@ -90,6 +91,7 @@ FORMAT_BITS: dict[str, int] = {
     "POSTNET": 4398046511104,
     "PLANET": 8796093022208,
     "GS1Composite": 17592186044416,
+    "Datalogic25": 35184372088832,
 }
 retail_formats: tuple[Format, ...] = (
     "EAN13",

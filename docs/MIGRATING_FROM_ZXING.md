@@ -89,7 +89,7 @@ EAN/UPC formats; `"all"` reads all but the opt-in formats.
 | `DXFilmEdge`                                             | none                                | none                                                 |
 | none                                                     | none                                | `MSIPlessey` (opt-in)                                |
 | none                                                     | none                                | `Industrial25`, `Pharmacode` (opt-in)                |
-| none                                                     | none                                | `IATA25`, `Matrix25` (opt-in)                        |
+| none                                                     | none                                | `IATA25`, `Matrix25`, `Datalogic25` (opt-in)         |
 | `QRCode`, `QRCodeModel2`                                 | `QR_CODE`                           | `QRCode`                                             |
 | `MicroQRCode`                                            | `MICRO_QR_CODE`                     | `MicroQRCode`                                        |
 | `RMQRCode`                                               | none                                | `RMQRCode`                                           |

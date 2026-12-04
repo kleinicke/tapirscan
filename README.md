@@ -81,11 +81,12 @@ is included in that keyword group; — means it is not included, not unsupported
 | `POSTNET`         | —        | —          | —        | —     | —     | —     | 5, 9 or 11 digits and check digit                                              |
 | `PLANET`          | —        | —          | —        | —     | —     | —     | 11 or 13 digits and check digit                                                |
 | `GS1Composite`    | —        | —          | —        | —     | —     | —     | Opt-in: combined GS1 element string of linear and 2D parts                     |
+| `Datalogic25`     | —        | —          | —        | —     | —     | —     | Opt-in: Datalogic 2 of 5                                                       |
 
 <!-- END GENERATED FORMAT MATRIX -->
 
 `Code32`, `PZN`, `MSIPlessey`, `Industrial25`, `Pharmacode`, `Code39Extended`, `IATA25`,
-`Matrix25`, `Telepen`, `TelepenNumeric`, `Code11`, `MicroPDF417`, `RMQRCode`, `HanXin`,
+`Matrix25`, `Datalogic25`, `Telepen`, `TelepenNumeric`, `Code11`, `MicroPDF417`, `RMQRCode`, `HanXin`,
 `GS1Composite` and
 the postal formats (`RM4SCC`, `KIX`, `AustraliaPost`, `JapanPost`,
 `IntelligentMail`, `Mailmark`, `KoreaPost`, `POSTNET`, `PLANET`) require explicit

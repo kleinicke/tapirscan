@@ -127,7 +127,7 @@ being ignored, and so do out-of-range values.
 | `gs1Strict` / `gs1_strict`               | with `gs1`: also check AI lengths, dates and check digits (01, 00, 02, 10-17, 20, 21, 30, 31xx-36xx, 37, 41x, 420 …); bracketed form only; other AIs pass |
 | `shape`, `dmre`                          | Data Matrix                                                                                                                                               |
 | `mode`, `primary`                        | MaxiCode (mode 2-6)                                                                                                                                       |
-| `checkDigits` / `check_digits`           | Code 39, ITF, Codabar, Industrial/IATA/Matrix 2 of 5: 0 or 1; Code 11: 0-2 (default 2)                                                                    |
+| `checkDigits` / `check_digits`           | Code 39, ITF, Codabar, Industrial/IATA/Matrix/Datalogic 2 of 5: 0 or 1; Code 11: 0-2 (default 2)                                                          |
 | `addOn` / `add_on`                       | EAN-13, UPC-A, EAN-8, UPC-E                                                                                                                               |
 | `readerInit` / `reader_init`             | Code 128, Data Matrix, PDF417, Aztec, MaxiCode, DotCode                                                                                                   |
 | `structuredAppend` / `structured_append` | QR, Data Matrix, PDF417, MicroPDF417, Aztec, MaxiCode, DotCode                                                                                            |

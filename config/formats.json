@@ -146,7 +146,8 @@
       "Gs1Composite",
       17592186044416,
       "GS1 Composite: a linear GS1 symbol with its CC-A, CC-B or CC-C component, read as one combined GS1 element string (opt-in)."
-    ]
+    ],
+    ["Datalogic25", "Datalogic25", 35184372088832, "Datalogic 2 of 5, digits as printed (opt-in)."]
   ],
   "presets": {
     "retail": ["EAN13", "UPCA", "EAN8", "UPCE"],
@@ -192,7 +193,8 @@
     "KoreaPost",
     "POSTNET",
     "PLANET",
-    "GS1Composite"
+    "GS1Composite",
+    "Datalogic25"
   ],
   "engineLinearOptIn": [
     "MSIPlessey",
@@ -203,7 +205,8 @@
     "Telepen",
     "TelepenNumeric",
     "Code11",
-    "KoreaPost"
+    "KoreaPost",
+    "Datalogic25"
   ],
   "engineFrameOptIn": [
     "MicroPDF417",

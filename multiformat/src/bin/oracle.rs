@@ -79,6 +79,7 @@ fn main() {
         "Pharmacode" => 4_194_304,
         "IATA25" => 67_108_864,
         "Matrix25" => 134_217_728,
+        "Datalogic25" => 35_184_372_088_832,
         "Telepen" => barcode_multiformat::formats::TELEPEN,
         "TelepenNumeric" => barcode_multiformat::formats::TELEPEN_NUMERIC,
         "Code11" => barcode_multiformat::formats::CODE11,

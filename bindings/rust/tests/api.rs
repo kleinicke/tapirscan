@@ -807,12 +807,14 @@ fn industrial25_and_pharmacode_are_read_only_when_selected() {
     assert_ne!(texts[0], "1234");
 }
 
-/// Module widths of IATA (`matrix` false) or Matrix 2 of 5 `text`, bars first.
-fn two_of_five_bits(text: &str, matrix: bool) -> String {
+/// Module widths of IATA, Matrix or Datalogic 2 of 5 `text`, bars first.
+fn two_of_five_bits(text: &str, format: Format) -> String {
     const PATTERNS: [&str; 10] = [
         "nnwwn", "wnnnw", "nwnnw", "wwnnn", "nnwnw", "wnwnn", "nwwnn", "nnnww", "wnnwn", "nwnwn",
     ];
-    let mut widths: Vec<usize> = if matrix {
+    let matrix = format != Format::Iata25;
+    let long = format == Format::Matrix25;
+    let mut widths: Vec<usize> = if long {
         vec![4, 1, 1, 1, 1, 1]
     } else {
         vec![1, 1, 1, 1]
@@ -828,7 +830,7 @@ fn two_of_five_bits(text: &str, matrix: bool) -> String {
             widths.push(1);
         }
     }
-    widths.extend(if matrix {
+    widths.extend(if long {
         [4, 1, 1, 1, 1].as_slice()
     } else {
         [3, 1, 1].as_slice()
@@ -841,9 +843,9 @@ fn two_of_five_bits(text: &str, matrix: bool) -> String {
 }
 
 #[test]
-fn iata25_and_matrix25_are_read_only_when_selected() {
-    for (matrix, format) in [(false, Format::Iata25), (true, Format::Matrix25)] {
-        let (pixels, width, height) = code39_image(&two_of_five_bits("4711", matrix));
+fn iata_matrix_and_datalogic_25_are_read_only_when_selected() {
+    for format in [Format::Iata25, Format::Matrix25, Format::Datalogic25] {
+        let (pixels, width, height) = code39_image(&two_of_five_bits("4711", format));
         for mode in compiled_modes() {
             let scan = |formats: Formats| {
                 let mut scanner = Scanner::new(ScannerOptions {
@@ -870,6 +872,7 @@ fn iata25_and_matrix25_are_read_only_when_selected() {
     }
     assert_eq!(Format::Iata25.as_str(), "IATA25");
     assert_eq!(Format::Matrix25.as_str(), "Matrix25");
+    assert_eq!(Format::Datalogic25.as_str(), "Datalogic25");
 }
 
 /// GS1 `DataBar` Limited 0123456789012 (Zint 2.16): element widths from the first bar.

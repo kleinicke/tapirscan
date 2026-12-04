@@ -28,6 +28,7 @@ export const writeFormats = Object.freeze([
   "Code39Extended",
   "IATA25",
   "Matrix25",
+  "Datalogic25",
   "Telepen",
   "TelepenNumeric",
   "MicroPDF417",

@@ -28,6 +28,7 @@
     ["Code39Extended", "Full-ASCII Code 39."],
     ["IATA25", "IATA 2 of 5."],
     ["Matrix25", "Matrix 2 of 5."],
+    ["Datalogic25", "Datalogic 2 of 5."],
     ["Telepen", "Telepen (ASCII)."],
     ["TelepenNumeric", "Telepen numeric."],
     ["MicroPDF417", "`MicroPDF417`."],

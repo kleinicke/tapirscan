@@ -95,7 +95,7 @@ export interface SymbolOptions {
   /** MaxiCode mode 2-6. */
   mode?: number;
   /**
-   * Optional check characters: Code 39, ITF, Codabar, Industrial/IATA/Matrix
+   * Optional check characters: Code 39, ITF, Codabar, Industrial/IATA/Matrix/Datalogic
    * 2 of 5 take 0 (default) or 1; Code 11 takes 0-2 (default 2).
    */
   checkDigits?: number;

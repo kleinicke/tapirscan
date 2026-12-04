@@ -774,8 +774,10 @@ test("Extended Code 39, IATA 2 of 5 and Matrix 2 of 5 are opt-in", async () => {
     "wnnwn",
     "nwnwn",
   ];
-  const twoOfFive = (text, matrix) => {
-    const widths = matrix ? [4, 1, 1, 1, 1, 1] : [1, 1, 1, 1];
+  const twoOfFive = (text, format) => {
+    const matrix = format !== "IATA25";
+    const long = format === "Matrix25";
+    const widths = long ? [4, 1, 1, 1, 1, 1] : [1, 1, 1, 1];
     for (const d of text) {
       for (const c of patterns[Number(d)]) {
         widths.push(c === "w" ? 3 : 1);
@@ -783,15 +785,16 @@ test("Extended Code 39, IATA 2 of 5 and Matrix 2 of 5 are opt-in", async () => {
       }
       if (matrix) widths.push(1);
     }
-    widths.push(...(matrix ? [4, 1, 1, 1, 1] : [3, 1, 1]));
+    widths.push(...(long ? [4, 1, 1, 1, 1] : [3, 1, 1]));
     return widths.map((w, i) => (i % 2 === 0 ? "1" : "0").repeat(w)).join("");
   };
   // Code 39 "+H+I" (Zint 2.16 `-b 9 -d hi`).
   const extended = "10010110110101001010010010110101001101010010100100101011010011010100101101101";
   for (const [format, image, text] of [
     ["Code39Extended", draw(extended), "hi"],
-    ["IATA25", draw(twoOfFive("4711", false)), "4711"],
-    ["Matrix25", draw(twoOfFive("4711", true)), "4711"],
+    ["IATA25", draw(twoOfFive("4711", "IATA25")), "4711"],
+    ["Matrix25", draw(twoOfFive("4711", "Matrix25")), "4711"],
+    ["Datalogic25", draw(twoOfFive("4711", "Datalogic25")), "4711"],
   ]) {
     const scanner = await Scanner.create({ formats: format });
     try {

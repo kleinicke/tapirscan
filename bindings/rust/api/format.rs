@@ -109,6 +109,8 @@ pub enum Format {
     #[serde(rename = "GS1Composite")]
     /// GS1 Composite: a linear GS1 symbol with its CC-A, CC-B or CC-C component, read as one combined GS1 element string (opt-in).
     Gs1Composite = 17_592_186_044_416,
+    /// Datalogic 2 of 5, digits as printed (opt-in).
+    Datalogic25 = 35_184_372_088_832,
 }
 
 impl Format {
@@ -156,6 +158,7 @@ impl Format {
         Self::Postnet,
         Self::Planet,
         Self::Gs1Composite,
+        Self::Datalogic25,
     ];
 
     /// Stable schema name used by language adapters.
@@ -204,6 +207,7 @@ impl Format {
             Self::Postnet => "POSTNET",
             Self::Planet => "PLANET",
             Self::Gs1Composite => "GS1Composite",
+            Self::Datalogic25 => "Datalogic25",
         }
     }
 }
@@ -221,5 +225,5 @@ pub(crate) const LINEAR_MASK: u64 = 8_413_695;
 pub(crate) const MATRIX_MASK: u64 = 16_915_968;
 pub(crate) const ALL_FORMATS_MASK: u64 = LINEAR_MASK | MATRIX_MASK;
 /// Opt-in formats: selected only by name, never by a preset or `ALL`.
-pub(crate) const OPT_IN_MASK: u64 = 34_909_468_753_920;
+pub(crate) const OPT_IN_MASK: u64 = 70_093_840_842_752;
 pub(crate) const SUPPORTED_MASK: u64 = ALL_FORMATS_MASK | OPT_IN_MASK;

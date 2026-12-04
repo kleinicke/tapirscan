@@ -89,7 +89,7 @@ measured on the final image. The guide lists the
 
 All reader formats: EAN-13, UPC-A, EAN-8, UPC-E (with EAN-2/EAN-5 add-ons),
 Code 128, Code 39, Code 39 Extended, Code 32, PZN, Code 93, ITF, Industrial 2 of
-5, IATA 2 of 5, Matrix 2 of 5, Codabar, MSI Plessey, Telepen, Telepen Numeric,
+5, IATA 2 of 5, Matrix 2 of 5, Datalogic 2 of 5, Codabar, MSI Plessey, Telepen, Telepen Numeric,
 Pharmacode, GS1 DataBar (Omnidirectional, Stacked, Stacked Omnidirectional),
 DataBar Limited, DataBar Expanded (and Expanded Stacked), QR Code, Micro QR, rMQR,
 Data Matrix (with DMRE), Aztec, PDF417, MicroPDF417, MaxiCode, Han Xin, RM4SCC,

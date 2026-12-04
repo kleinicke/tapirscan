@@ -415,14 +415,14 @@ fn along_same_bars(long: &crate::Quad, short: &crate::Quad, across_limit: f64) -
 
 /// MSI Plessey, the 2 of 5 variants and Pharmacode have no per-character check: a
 /// threshold pass that erases part of a symbol can leave a fragment that still reads
-/// (an MSI prefix whose last digit passes the mod-10 check, Industrial, IATA or Matrix
-/// 2 of 5 digits before an erased run that looks like its stop and quiet zone, any run of
+/// (an MSI prefix whose last digit passes the mod-10 check, Industrial, IATA, Matrix or
+/// Datalogic 2 of 5 digits before an erased run that looks like its stop and quiet zone, any run of
 /// Pharmacode bars). Drop such a read
 /// when a longer read of the same symbol that contains it covers it.
 fn drop_unchecked_fragments(reads: &mut Vec<Read>) {
     let contains = |long: &Read, short: &Read| match short.format.as_str() {
         "MSIPlessey" => long.text.len() > short.text.len() && long.text.starts_with(&short.text),
-        "Industrial25" | "IATA25" | "Matrix25" => {
+        "Industrial25" | "IATA25" | "Matrix25" | "Datalogic25" => {
             long.text.len() > short.text.len() && long.text.contains(&short.text)
         }
         "Pharmacode" => match (pharmacode_bars(&long.text), pharmacode_bars(&short.text)) {

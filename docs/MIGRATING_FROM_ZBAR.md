@@ -112,7 +112,7 @@ python -c 'import sys; from PIL import Image; import tapirscan; [print(f"{b.form
 
 Tapirscan also reads `DataMatrix`, `Aztec`, `MaxiCode`, `MicroQRCode`, `DataBarLimited`, and,
 only when named, `Code32`, `PZN`, `MSIPlessey`, `Industrial25`, `Pharmacode`, `Code39Extended`,
-`IATA25`, `Matrix25`, `Telepen`, `TelepenNumeric`, `MicroPDF417`, `RMQRCode`, `HanXin`,
+`IATA25`, `Matrix25`, `Datalogic25`, `Telepen`, `TelepenNumeric`, `MicroPDF417`, `RMQRCode`, `HanXin`,
 `Code11`, `GS1Composite` and the [postal formats](FORMATS.md). Identifiers are case-sensitive. zbar-wasm
 `typeName` is `"ZBAR_EAN13"`; strip `ZBAR_`.
 

@@ -175,7 +175,7 @@ pub(crate) fn encode_plain(format: Format, data: &[u8], options: &Options) -> Re
         Format::Itf => itf::encode(data, options)?,
         Format::Codabar => codabar::encode(data, options)?,
         Format::MsiPlessey => msi::encode(data, options)?,
-        Format::Industrial25 | Format::Iata25 | Format::Matrix25 => {
+        Format::Industrial25 | Format::Iata25 | Format::Matrix25 | Format::Datalogic25 => {
             two_of_five::encode(format, data, options)?
         }
         Format::Pharmacode => pharmacode::encode(data, options)?,

@@ -87,7 +87,9 @@ enum Format {
   /// USPS PLANET two-state code, read as its digits and the check digit (opt-in).
   planet('PLANET', 8796093022208),
   /// GS1 Composite: a linear GS1 symbol with its CC-A, CC-B or CC-C component, read as one combined GS1 element string (opt-in).
-  gs1Composite('GS1Composite', 17592186044416);
+  gs1Composite('GS1Composite', 17592186044416),
+  /// Datalogic 2 of 5, digits as printed (opt-in).
+  datalogic25('Datalogic25', 35184372088832);
 
   const Format(this.id, this._bit);
 

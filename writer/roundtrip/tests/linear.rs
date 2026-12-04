@@ -174,7 +174,12 @@ fn msi() {
 #[test]
 fn two_of_five() {
     let mut rng = Rng::new(17);
-    for format in [Format::Industrial25, Format::Iata25, Format::Matrix25] {
+    for format in [
+        Format::Industrial25,
+        Format::Iata25,
+        Format::Matrix25,
+        Format::Datalogic25,
+    ] {
         for i in 0..40 {
             let n = rng.range(2, 14);
             let data = rng.string(DIGITS, n);
@@ -296,6 +301,71 @@ fn modules(format: Format, data: &[u8], options: &Options) -> Vec<bool> {
 /// Format, Zint name, data, options, extra Zint arguments.
 type Case<'a> = (Format, &'a str, &'a [u8], &'a Options, Vec<&'a str>);
 
+fn zint_cases<'a>(none: &'a Options, check: &'a Options) -> Vec<Case<'a>> {
+    vec![
+        (Format::Code39, "CODE39", b"AB-12 $/+%", none, vec![]),
+        (Format::Code39, "CODE39", b"AB-12", check, vec!["--vers=1"]),
+        (
+            Format::Code39Extended,
+            "EXCODE39",
+            b"a$b%+/\x01~",
+            none,
+            vec![],
+        ),
+        (Format::Code32, "CODE32", b"01234567", none, vec![]),
+        (Format::Pzn, "PZN", b"0253287", none, vec![]),
+        (Format::Code93, "CODE93", b"TEST93", none, vec![]),
+        (Format::Code93, "CODE93", b"a$b%+/\x01~Z", none, vec![]),
+        (Format::Itf, "C25INTER", b"12345678", none, vec![]),
+        (Format::Itf, "C25INTER", b"1234567", check, vec!["--vers=1"]),
+        (Format::Codabar, "CODABAR", b"A1234-$:/.+B", none, vec![]),
+        (
+            Format::MsiPlessey,
+            "MSI_PLESSEY",
+            b"1234567",
+            none,
+            vec!["--vers=1"],
+        ),
+        (Format::Matrix25, "C25STANDARD", b"123456", none, vec![]),
+        (Format::Industrial25, "C25IND", b"123456", none, vec![]),
+        (Format::Iata25, "C25IATA", b"123456", none, vec![]),
+        (Format::Datalogic25, "C25LOGIC", b"0123456789", none, vec![]),
+        (
+            Format::Matrix25,
+            "C25STANDARD",
+            b"12345",
+            check,
+            vec!["--vers=1"],
+        ),
+        (
+            Format::Industrial25,
+            "C25IND",
+            b"12345",
+            check,
+            vec!["--vers=1"],
+        ),
+        (Format::Iata25, "C25IATA", b"12345", check, vec!["--vers=1"]),
+        (Format::Pharmacode, "PHARMA", b"131070", none, vec![]),
+        (Format::Pharmacode, "PHARMA", b"1234", none, vec![]),
+        (Format::Telepen, "TELEPEN", b"Hello, World", none, vec![]),
+        (Format::TelepenNumeric, "TELEPEN_NUM", b"1234", none, vec![]),
+        (
+            Format::TelepenNumeric,
+            "TELEPEN_NUM",
+            b"12345",
+            none,
+            vec![],
+        ),
+        (
+            Format::TelepenNumeric,
+            "TELEPEN_NUM",
+            b"123X45",
+            none,
+            vec![],
+        ),
+    ]
+}
+
 #[test]
 fn matches_zint() {
     if zint_for("matches_zint").is_none() {
@@ -303,86 +373,7 @@ fn matches_zint() {
     }
     let none = Options::default();
     let check = with_check();
-    let cases: Vec<Case> = vec![
-        (Format::Code39, "CODE39", b"AB-12 $/+%", &none, vec![]),
-        (Format::Code39, "CODE39", b"AB-12", &check, vec!["--vers=1"]),
-        (
-            Format::Code39Extended,
-            "EXCODE39",
-            b"a$b%+/\x01~",
-            &none,
-            vec![],
-        ),
-        (Format::Code32, "CODE32", b"01234567", &none, vec![]),
-        (Format::Pzn, "PZN", b"0253287", &none, vec![]),
-        (Format::Code93, "CODE93", b"TEST93", &none, vec![]),
-        (Format::Code93, "CODE93", b"a$b%+/\x01~Z", &none, vec![]),
-        (Format::Itf, "C25INTER", b"12345678", &none, vec![]),
-        (
-            Format::Itf,
-            "C25INTER",
-            b"1234567",
-            &check,
-            vec!["--vers=1"],
-        ),
-        (Format::Codabar, "CODABAR", b"A1234-$:/.+B", &none, vec![]),
-        (
-            Format::MsiPlessey,
-            "MSI_PLESSEY",
-            b"1234567",
-            &none,
-            vec!["--vers=1"],
-        ),
-        (Format::Matrix25, "C25STANDARD", b"123456", &none, vec![]),
-        (Format::Industrial25, "C25IND", b"123456", &none, vec![]),
-        (Format::Iata25, "C25IATA", b"123456", &none, vec![]),
-        (
-            Format::Matrix25,
-            "C25STANDARD",
-            b"12345",
-            &check,
-            vec!["--vers=1"],
-        ),
-        (
-            Format::Industrial25,
-            "C25IND",
-            b"12345",
-            &check,
-            vec!["--vers=1"],
-        ),
-        (
-            Format::Iata25,
-            "C25IATA",
-            b"12345",
-            &check,
-            vec!["--vers=1"],
-        ),
-        (Format::Pharmacode, "PHARMA", b"131070", &none, vec![]),
-        (Format::Pharmacode, "PHARMA", b"1234", &none, vec![]),
-        (Format::Telepen, "TELEPEN", b"Hello, World", &none, vec![]),
-        (
-            Format::TelepenNumeric,
-            "TELEPEN_NUM",
-            b"1234",
-            &none,
-            vec![],
-        ),
-        (
-            Format::TelepenNumeric,
-            "TELEPEN_NUM",
-            b"12345",
-            &none,
-            vec![],
-        ),
-        (
-            Format::TelepenNumeric,
-            "TELEPEN_NUM",
-            b"123X45",
-            &none,
-            vec![],
-        ),
-    ];
-    for (format, name, data, options, extra) in cases {
+    for (format, name, data, options, extra) in zint_cases(&none, &check) {
         let text = std::str::from_utf8(data).unwrap();
         let mut args = vec!["-b", name, "--binary", "-d", text];
         args.extend(extra);

@@ -44,6 +44,7 @@
 #define TAPIRSCAN_FORMAT_POSTNET 4398046511104ull /* USPS POSTNET two-state code, read as the ZIP code digits and the check digit (opt-in). */
 #define TAPIRSCAN_FORMAT_PLANET 8796093022208ull /* USPS PLANET two-state code, read as its digits and the check digit (opt-in). */
 #define TAPIRSCAN_FORMAT_GS1_COMPOSITE 17592186044416ull /* GS1 Composite: a linear GS1 symbol with its CC-A, CC-B or CC-C component, read as one combined GS1 element string (opt-in). */
+#define TAPIRSCAN_FORMAT_DATALOGIC25 35184372088832ull /* Datalogic 2 of 5, digits as printed (opt-in). */
 
 #define TAPIRSCAN_FORMATS_RETAIL 15ull /* EAN-13, UPC-A, EAN-8 and UPC-E. */
 #define TAPIRSCAN_FORMATS_COMMON_1D 127ull /* Retail formats plus Code 128, Code 39 and ITF. */
@@ -51,6 +52,6 @@
 #define TAPIRSCAN_FORMATS_LINEAR 8413695ull /* All linear formats except the opt-in ones, including DataBar variants. */
 #define TAPIRSCAN_FORMATS_MATRIX 16915968ull /* QR Code, Data Matrix, PDF417, Aztec, MaxiCode and Micro QR. */
 #define TAPIRSCAN_FORMATS_ALL 25329663ull /* Every format except the opt-in formats. */
-/* Opt-in formats (Code32, PZN, MSIPlessey, Industrial25, Pharmacode, Code39Extended, IATA25, Matrix25, Telepen, TelepenNumeric, MicroPDF417, RMQRCode, RM4SCC, KIX, AustraliaPost, JapanPost, IntelligentMail, HanXin, Mailmark, Code11, KoreaPost, POSTNET, PLANET, GS1Composite): selected only by name, never by a preset or ALL. */
-#define TAPIRSCAN_FORMATS_OPT_IN 34909468753920ull
+/* Opt-in formats (Code32, PZN, MSIPlessey, Industrial25, Pharmacode, Code39Extended, IATA25, Matrix25, Telepen, TelepenNumeric, MicroPDF417, RMQRCode, RM4SCC, KIX, AustraliaPost, JapanPost, IntelligentMail, HanXin, Mailmark, Code11, KoreaPost, POSTNET, PLANET, GS1Composite, Datalogic25): selected only by name, never by a preset or ALL. */
+#define TAPIRSCAN_FORMATS_OPT_IN 70093840842752ull
 #endif

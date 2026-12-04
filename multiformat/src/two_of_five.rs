@@ -1,5 +1,5 @@
-//! IATA 2 of 5 and Matrix 2 of 5: the 2 of 5 digit patterns (five elements, two of
-//! them wide) with their own start and stop. Neither has a mandatory check digit,
+//! IATA, Matrix and Datalogic 2 of 5: the 2 of 5 digit patterns (five elements, two of
+//! them wide) with their own start and stop. None has a mandatory check digit,
 //! so the digits are returned as printed.
 //!
 //! - IATA 2 of 5 encodes digits in the bars only, like Industrial 2 of 5; all
@@ -7,6 +7,8 @@
 //! - Matrix 2 of 5 (Zint calls it Standard 2 of 5) encodes digits in bar, space,
 //!   bar, space, bar, each digit followed by a narrow space. Start: a four-module
 //!   bar and five narrow elements; stop: a four-module bar and four narrow elements.
+//! - Datalogic 2 of 5 (China Post) encodes digits as Matrix 2 of 5 does, between
+//!   the IATA start and stop (those of Interleaved 2 of 5).
 //!
 //! As for Industrial 2 of 5, the whole symbol must fit one physical model and show
 //! quiet zones of at least seven narrow modules on both sides.
@@ -188,12 +190,7 @@ pub(crate) fn matrix(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
             let mut elements: Vec<(f32, Class)> = vec![(r[s], Class::Long)];
             elements.extend(r[s + 1..s + 6].iter().map(|&w| (w, Class::Narrow)));
             for (k, &d) in digits.iter().enumerate() {
-                let first = s + 6 + k * 6;
-                for i in 0..5 {
-                    let wide = ITF_DIGITS[usize::from(d)] & (16 >> i) != 0;
-                    elements.push((r[first + i], if wide { Class::Wide } else { Class::Narrow }));
-                }
-                elements.push((r[first + 5], Class::Narrow));
+                matrix_digit(r, s + 6 + k * 6, d, &mut elements);
             }
             elements.push((r[at], Class::Long));
             elements.extend(r[at + 1..at + 5].iter().map(|&w| (w, Class::Narrow)));
@@ -204,28 +201,99 @@ pub(crate) fn matrix(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
         if at + 6 > r.len() {
             return None;
         }
-        let elements: [f32; 5] =
-            std::array::from_fn(|i| r[at + i] + if i % 2 == 0 { -spread } else { spread });
-        let (pattern, _) = wide_bits(&elements, 5, 2)?;
-        if r[at + 5] > unit * 1.8 {
-            return None;
-        }
-        digits.push(digit(pattern)?);
+        digits.push(read_matrix_digit(r, at, unit, spread)?);
         at += 6;
     }
     *limited |= at + 5 <= r.len();
     None
 }
 
+/// Datalogic 2 of 5 runs starting at bar `s`; `r[s - 1]` must be the left quiet zone.
+/// Its guards and digits are the shortest of the family, so a read needs at least
+/// [`DATALOGIC_DIGITS`] digits.
+pub(crate) fn datalogic(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
+    if s == 0 || s + 4 + 6 * DATALOGIC_DIGITS + 3 > r.len() {
+        return None;
+    }
+    // Start: two narrow bars and their spaces. Ink spread is measured on them.
+    let unit = r[s..s + 4].iter().sum::<f32>() / 4.;
+    let spread = (f32::midpoint(r[s], r[s + 2]) - f32::midpoint(r[s + 1], r[s + 3])) / 2.;
+    let corrected = |i: usize| r[s + i] + if i.is_multiple_of(2) { -spread } else { spread };
+    if spread.abs() > unit * 0.5 || (0..4).any(|i| (corrected(i) - unit).abs() > unit * 0.4) {
+        return None;
+    }
+    let mut digits = Vec::new();
+    let mut at = s + 4;
+    while digits.len() < 64 {
+        // The stop (wide bar, narrow space, narrow bar) is followed by the quiet zone.
+        if digits.len() >= DATALOGIC_DIGITS
+            && r.get(at + 3).is_some_and(|&q| q >= unit * 5.)
+            && r[at] > unit * 1.5
+        {
+            let mut elements: Vec<(f32, Class)> =
+                r[s..s + 4].iter().map(|&w| (w, Class::Narrow)).collect();
+            for (k, &d) in digits.iter().enumerate() {
+                matrix_digit(r, s + 4 + k * 6, d, &mut elements);
+            }
+            elements.extend([
+                (r[at], Class::Wide),
+                (r[at + 1], Class::Narrow),
+                (r[at + 2], Class::Narrow),
+            ]);
+            if let Some(read) = finish(r, s, at + 3, &elements, &digits, "Datalogic25") {
+                return Some(read);
+            }
+        }
+        if at + 6 > r.len() {
+            return None;
+        }
+        digits.push(read_matrix_digit(r, at, unit, spread)?);
+        at += 6;
+    }
+    *limited |= at + 3 <= r.len();
+    None
+}
+
+/// The fewest digits of a Datalogic 2 of 5 read.
+const DATALOGIC_DIGITS: usize = 2;
+
+/// The digit of the six runs from bar `at`: bar, space, bar, space, bar (two of
+/// them wide) and a narrow space.
+fn read_matrix_digit(r: &[f32], at: usize, unit: f32, spread: f32) -> Option<u8> {
+    let elements: [f32; 5] =
+        std::array::from_fn(|i| r[at + i] + if i % 2 == 0 { -spread } else { spread });
+    let (pattern, _) = wide_bits(&elements, 5, 2)?;
+    if r[at + 5] > unit * 1.8 {
+        return None;
+    }
+    digit(pattern)
+}
+
+/// Append the model elements of digit `d`, whose six runs start at bar `first`.
+fn matrix_digit(r: &[f32], first: usize, d: u8, elements: &mut Vec<(f32, Class)>) {
+    for i in 0..5 {
+        let wide = ITF_DIGITS[usize::from(d)] & (16 >> i) != 0;
+        elements.push((r[first + i], if wide { Class::Wide } else { Class::Narrow }));
+    }
+    elements.push((r[first + 5], Class::Narrow));
+}
+
 #[cfg(test)]
 mod tests {
-    use crate::linear::{IATA25, INDUSTRIAL25, ITF_DIGITS, MATRIX25, decode};
+    use crate::linear::{DATALOGIC25, IATA25, INDUSTRIAL25, ITF, ITF_DIGITS, MATRIX25, decode};
+
+    const ALL: [(u64, &str); 3] = [
+        (IATA25, "IATA25"),
+        (MATRIX25, "Matrix25"),
+        (DATALOGIC25, "Datalogic25"),
+    ];
 
     /// Module widths of a symbol, bars first, without quiet zones.
-    fn modules(text: &str, matrix: bool) -> Vec<u8> {
+    fn modules(text: &str, mask: u64) -> Vec<u8> {
+        let (matrix, long) = (mask != IATA25, mask == MATRIX25);
         let digits = text.bytes().map(|b| usize::from(b - b'0'));
         let element = |d: usize, i: usize| if ITF_DIGITS[d] & (16 >> i) != 0 { 3 } else { 1 };
-        let mut out: Vec<u8> = if matrix {
+        let mut out: Vec<u8> = if long {
             vec![4, 1, 1, 1, 1, 1]
         } else {
             vec![1, 1, 1, 1]
@@ -241,13 +309,13 @@ mod tests {
                 out.push(1);
             }
         }
-        out.extend::<&[u8]>(if matrix { &[4, 1, 1, 1, 1] } else { &[3, 1, 1] });
+        out.extend::<&[u8]>(if long { &[4, 1, 1, 1, 1] } else { &[3, 1, 1] });
         out
     }
 
-    fn runs(text: &str, matrix: bool, module: f32, spread: f32) -> Vec<f32> {
+    fn runs(text: &str, mask: u64, module: f32, spread: f32) -> Vec<f32> {
         let mut out = vec![12. * module];
-        for (i, &w) in modules(text, matrix).iter().enumerate() {
+        for (i, &w) in modules(text, mask).iter().enumerate() {
             let s = if i % 2 == 0 { spread } else { -spread };
             out.push(f32::from(w) * module + s);
         }
@@ -257,39 +325,42 @@ mod tests {
 
     #[test]
     fn reads_zint_runs() {
-        // Zint 2.16 `-b 4 -d 4711` and `-b 2 -d 4711`.
+        // Zint 2.16 `-b 4 -d 4711`, `-b 2 -d 4711` and `-b 6 -d 12`.
         assert_eq!(
-            modules("4711", false),
+            modules("4711", IATA25),
             [
                 1, 1, 1, 1, 1, 1, 1, 1, 3, 1, 1, 1, 3, 1, 1, 1, 1, 1, 1, 1, 3, 1, 3, 1, 3, 1, 1, 1,
                 1, 1, 1, 1, 3, 1, 3, 1, 1, 1, 1, 1, 1, 1, 3, 1, 3, 1, 1
             ]
         );
         assert_eq!(
-            modules("4711", true),
+            modules("4711", MATRIX25),
             [
                 4, 1, 1, 1, 1, 1, 1, 1, 3, 1, 3, 1, 1, 1, 1, 3, 3, 1, 3, 1, 1, 1, 3, 1, 3, 1, 1, 1,
                 3, 1, 4, 1, 1, 1, 1
             ]
         );
+        assert_eq!(
+            modules("12", DATALOGIC25),
+            [1, 1, 1, 1, 3, 1, 1, 1, 3, 1, 1, 3, 1, 1, 3, 1, 3, 1, 1]
+        );
     }
 
     #[test]
-    fn reads_both_variants_only_when_selected() {
+    fn reads_each_variant_only_when_selected() {
         for (text, module, spread) in [
-            ("1", 2., 0.),
+            ("12", 2., 0.),
             ("47110", 2.5, 0.4),
             ("0099887766554433", 1.6, -0.3),
         ] {
-            for (matrix, mask, format) in [(false, IATA25, "IATA25"), (true, MATRIX25, "Matrix25")]
-            {
-                let symbol = runs(text, matrix, module, spread);
+            for (mask, format) in ALL {
+                let symbol = runs(text, mask, module, spread);
                 let reads = decode(&symbol, false, mask);
                 assert_eq!(reads.len(), 1, "{format} {text}");
                 assert_eq!((reads[0].format, reads[0].text.as_str()), (format, text));
-                let other = if matrix { IATA25 } else { MATRIX25 };
-                assert!(decode(&symbol, false, other | INDUSTRIAL25).is_empty());
-                assert!(decode(&symbol, false, 511).is_empty());
+                let others = ALL.iter().fold(INDUSTRIAL25 | ITF, |m, v| m | v.0) & !mask;
+                assert!(decode(&symbol, false, others).is_empty(), "{format} {text}");
+                assert!(decode(&symbol, false, 511 & !ITF).is_empty());
                 let mut cut = symbol.clone();
                 cut[0] = 3.;
                 assert!(decode(&cut, false, mask).is_empty(), "{format} cut {text}");
@@ -307,7 +378,7 @@ mod tests {
                 2. + f32::from(state.to_be_bytes()[0]) * 6. / 255.
             }));
             runs.push(40.);
-            let d = decode(&runs, false, IATA25 | MATRIX25);
+            let d = decode(&runs, false, IATA25 | MATRIX25 | DATALOGIC25);
             assert!(d.is_empty(), "{d:?} {runs:?}");
         }
     }

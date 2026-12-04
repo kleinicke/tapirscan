@@ -60,6 +60,7 @@ is included in that keyword group; — means it is not included, not unsupported
 | `POSTNET`         | —        | —          | —        | —     | —     | —     | 5, 9 or 11 digits and check digit                                              |
 | `PLANET`          | —        | —          | —        | —     | —     | —     | 11 or 13 digits and check digit                                                |
 | `GS1Composite`    | —        | —          | —        | —     | —     | —     | Opt-in: combined GS1 element string of linear and 2D parts                     |
+| `Datalogic25`     | —        | —          | —        | —     | —     | —     | Opt-in: Datalogic 2 of 5                                                       |
 
 <!-- END GENERATED FORMAT MATRIX -->
 
@@ -138,6 +139,7 @@ The supported public identifiers and native bits are:
 | POSTNET         |  4398046511104 | Opt-in USPS POSTNET; digits and check digit                       |
 | PLANET          |  8796093022208 | Opt-in USPS PLANET; digits and check digit                        |
 | GS1Composite    | 17592186044416 | Opt-in; linear and CC-A/B/C as one element string                 |
+| Datalogic25     | 35184372088832 | Opt-in Datalogic 2 of 5; digits as printed                        |
 
 MicroPDF417 is experimental and must be selected explicitly as `MicroPDF417`;
 it is excluded from `all` and `2D`. Difficult-image recovery is still limited,
@@ -215,9 +217,9 @@ digit if the symbol has one. A read needs:
 
 `Industrial25` is opt-in.
 
-### IATA 2 of 5 and Matrix 2 of 5
+### IATA, Matrix and Datalogic 2 of 5
 
-Both use the same five-element digit patterns with two wide elements, with their
+All use the same five-element digit patterns with two wide elements, with their
 own start and stop, and no mandatory check digit (digits are returned as printed):
 
 - IATA 2 of 5 (`IATA25`, Zint `C25IATA`), used on airline baggage tags, encodes
@@ -227,10 +229,14 @@ own start and stop, and no mandatory check digit (digits are returned as printed
   encodes each digit in three bars and two spaces, followed by a narrow space,
   between a four-module start bar with five narrow elements and a four-module
   stop bar with four narrow elements.
+- Datalogic 2 of 5 (`Datalogic25`, Zint `C25LOGIC`, also called China Post)
+  encodes digits as Matrix 2 of 5 does, between the IATA start and stop. These
+  short guards are also those of ITF, but no complete symbol of one of the three
+  also fits another. A `Datalogic25` read needs at least two digits.
 
 A read needs quiet zones of at least seven narrow modules on both sides and one
 narrow and one wide element width across the symbol (after removing ink spread).
-Both formats are opt-in; their symbols are never reported as another 2 of 5
+All three are opt-in, and a complete symbol is never reported as another 2 of 5
 variant.
 
 ### Four-state postal codes

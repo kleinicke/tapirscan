@@ -48,5 +48,6 @@ enum class Format : std::uint64_t {
     Postnet = TAPIRSCAN_FORMAT_POSTNET,
     Planet = TAPIRSCAN_FORMAT_PLANET,
     Gs1Composite = TAPIRSCAN_FORMAT_GS1_COMPOSITE,
+    Datalogic25 = TAPIRSCAN_FORMAT_DATALOGIC25,
 };
 }  // namespace tapirscan

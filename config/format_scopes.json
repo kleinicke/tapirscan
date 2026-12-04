@@ -40,5 +40,6 @@
   "KoreaPost": "Six digits and check digit",
   "POSTNET": "5, 9 or 11 digits and check digit",
   "PLANET": "11 or 13 digits and check digit",
-  "GS1Composite": "Opt-in: combined GS1 element string of linear and 2D parts"
+  "GS1Composite": "Opt-in: combined GS1 element string of linear and 2D parts",
+  "Datalogic25": "Opt-in: Datalogic 2 of 5"
 }

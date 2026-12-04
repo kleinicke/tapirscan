@@ -96,7 +96,8 @@ class SymbolOptions(TypedDict, total=False):
     Data Matrix and rMQR in modules; ``columns`` is also DotCode width in dots
     and DataBar Expanded segments per row. ``mask``: QR 0-7, Micro QR 0-3,
     Han Xin 0-3, DotCode 0-7. ``mode``: MaxiCode 2-6. ``check_digits``: Code 39,
-    ITF, Codabar, Industrial/IATA/Matrix 2 of 5 take 0 or 1, Code 11 0-2.
+    ITF, Codabar, Industrial/IATA/Matrix/Datalogic 2 of 5 take 0 or 1,
+    Code 11 0-2.
     ``structured_append``: (index from 1, count, file id); the id is the QR
     parity 0-255 or the Data Matrix/PDF417/Aztec file id, 0 for MaxiCode and
     DotCode.

@@ -43,6 +43,7 @@ export const formatBits = Object.freeze({
   POSTNET: 4398046511104,
   PLANET: 8796093022208,
   GS1Composite: 17592186044416,
+  Datalogic25: 35184372088832,
 } as const);
 export type Format = keyof typeof formatBits;
 export const retailFormats: readonly Format[] = Object.freeze(["EAN13", "UPCA", "EAN8", "UPCE"]);

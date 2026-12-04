@@ -1,5 +1,11 @@
 # Release notes
 
+## Unreleased
+
+### Added
+
+- Datalogic 2 of 5 (`Datalogic25`, opt-in), read and written.
+
 ## 1.6.0
 
 Native consumers must rebuild for ABI 8, and a scanner with default options now

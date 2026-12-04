@@ -56,6 +56,8 @@ pub enum Format {
     Iata25,
     /// Matrix 2 of 5.
     Matrix25,
+    /// Datalogic 2 of 5.
+    Datalogic25,
     /// Telepen (ASCII).
     Telepen,
     /// Telepen numeric.
@@ -121,6 +123,7 @@ impl Format {
         Self::Code39Extended,
         Self::Iata25,
         Self::Matrix25,
+        Self::Datalogic25,
         Self::Telepen,
         Self::TelepenNumeric,
         Self::MicroPdf417,
@@ -170,6 +173,7 @@ impl Format {
             Self::Code39Extended => "Code39Extended",
             Self::Iata25 => "IATA25",
             Self::Matrix25 => "Matrix25",
+            Self::Datalogic25 => "Datalogic25",
             Self::Telepen => "Telepen",
             Self::TelepenNumeric => "TelepenNumeric",
             Self::MicroPdf417 => "MicroPDF417",
