@@ -74,6 +74,8 @@ public enum Format: UInt64, CaseIterable, Sendable, CustomStringConvertible {
     case intelligentMail = 68719476736
     /// Han Xin Code (ISO/IEC 20830), versions 1 to 84 (opt-in).
     case hanXin = 137438953472
+    /// `DotCode` (AIM), dot matrix symbols (opt-in).
+    case dotCode = 274877906944
     /// Royal Mail Mailmark 4-state barcodes C and L, read as format, version, class, supply chain, item and destination postcode (opt-in).
     case mailmark = 549755813888
     /// Code 11 (USD-8) with one or two modulo-11 check digits, reported with them (opt-in).
@@ -128,6 +130,7 @@ public enum Format: UInt64, CaseIterable, Sendable, CustomStringConvertible {
         case .japanPost: "JapanPost"
         case .intelligentMail: "IntelligentMail"
         case .hanXin: "HanXin"
+        case .dotCode: "DotCode"
         case .mailmark: "Mailmark"
         case .code11: "Code11"
         case .koreaPost: "KoreaPost"
@@ -220,6 +223,8 @@ public struct Formats: OptionSet, Sendable {
     public static let intelligentMail = Formats(.intelligentMail)
     /// Han Xin Code (ISO/IEC 20830), versions 1 to 84 (opt-in).
     public static let hanXin = Formats(.hanXin)
+    /// `DotCode` (AIM), dot matrix symbols (opt-in).
+    public static let dotCode = Formats(.dotCode)
     /// Royal Mail Mailmark 4-state barcodes C and L, read as format, version, class, supply chain, item and destination postcode (opt-in).
     public static let mailmark = Formats(.mailmark)
     /// Code 11 (USD-8) with one or two modulo-11 check digits, reported with them (opt-in).

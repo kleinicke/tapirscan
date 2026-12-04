@@ -94,6 +94,8 @@ pub enum Format {
     IntelligentMail = 68_719_476_736,
     /// Han Xin Code (ISO/IEC 20830), versions 1 to 84 (opt-in).
     HanXin = 137_438_953_472,
+    /// `DotCode` (AIM), dot matrix symbols (opt-in).
+    DotCode = 274_877_906_944,
     /// Royal Mail Mailmark 4-state barcodes C and L, read as format, version, class, supply chain, item and destination postcode (opt-in).
     Mailmark = 549_755_813_888,
     /// Code 11 (USD-8) with one or two modulo-11 check digits, reported with them (opt-in).
@@ -152,6 +154,7 @@ impl Format {
         Self::JapanPost,
         Self::IntelligentMail,
         Self::HanXin,
+        Self::DotCode,
         Self::Mailmark,
         Self::Code11,
         Self::KoreaPost,
@@ -201,6 +204,7 @@ impl Format {
             Self::JapanPost => "JapanPost",
             Self::IntelligentMail => "IntelligentMail",
             Self::HanXin => "HanXin",
+            Self::DotCode => "DotCode",
             Self::Mailmark => "Mailmark",
             Self::Code11 => "Code11",
             Self::KoreaPost => "KoreaPost",
@@ -225,5 +229,5 @@ pub(crate) const LINEAR_MASK: u64 = 8_413_695;
 pub(crate) const MATRIX_MASK: u64 = 16_915_968;
 pub(crate) const ALL_FORMATS_MASK: u64 = LINEAR_MASK | MATRIX_MASK;
 /// Opt-in formats: selected only by name, never by a preset or `ALL`.
-pub(crate) const OPT_IN_MASK: u64 = 70_093_840_842_752;
+pub(crate) const OPT_IN_MASK: u64 = 70_368_718_749_696;
 pub(crate) const SUPPORTED_MASK: u64 = ALL_FORMATS_MASK | OPT_IN_MASK;

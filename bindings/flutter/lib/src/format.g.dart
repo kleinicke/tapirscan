@@ -76,6 +76,8 @@ enum Format {
   intelligentMail('IntelligentMail', 68719476736),
   /// Han Xin Code (ISO/IEC 20830), versions 1 to 84 (opt-in).
   hanXin('HanXin', 137438953472),
+  /// `DotCode` (AIM), dot matrix symbols (opt-in).
+  dotCode('DotCode', 274877906944),
   /// Royal Mail Mailmark 4-state barcodes C and L, read as format, version, class, supply chain, item and destination postcode (opt-in).
   mailmark('Mailmark', 549755813888),
   /// Code 11 (USD-8) with one or two modulo-11 check digits, reported with them (opt-in).

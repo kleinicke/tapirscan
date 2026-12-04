@@ -1044,6 +1044,71 @@ fn han_xin_is_read_only_when_selected() {
     assert_eq!(Format::HanXin.as_str(), "HanXin");
 }
 
+/// `DotCode` "Hello 123" (Zint 2.16 `-b 115`), one character per dot position.
+const DOT_CODE: [&str; 15] = [
+    "#.#...#.#...#.#.....#.",
+    ".#.....#.#...#.....#.#",
+    "..#.....#.#.#.....#.#.",
+    ".#.....#...#.#.#...#.#",
+    "..#.#.#.#.#.......#...",
+    "...#.#.#...#.#.......#",
+    "..#.#...#.......#...#.",
+    "...#.#...#.....#.#.#.#",
+    "#.#.#...#.#...#.....#.",
+    ".#.#.......#.#.......#",
+    "#...#.#...#.#...#.#...",
+    ".#.#.#...#...#.......#",
+    "....#.#.#.......#.#...",
+    ".....#.#...#...#.#....",
+    "#.#.#.#.....#.#.#.#...",
+];
+
+#[test]
+fn dot_code_is_read_only_when_selected() {
+    let (scale, margin) = (8, 3);
+    let width = (22 + 2 * margin) * scale;
+    let height = (15 + 2 * margin) * scale;
+    let mut pixels = vec![255; width * height];
+    for (y, row) in DOT_CODE.iter().enumerate() {
+        for (x, _) in row.bytes().enumerate().filter(|&(_, cell)| cell == b'#') {
+            // A disk of 0.4 modules radius, in doubled pixel coordinates.
+            let centre = |cell: usize| 2 * (cell + margin) * scale + scale;
+            for py in (y + margin) * scale..(y + margin + 1) * scale {
+                for px in (x + margin) * scale..(x + margin + 1) * scale {
+                    let dx = (2 * px + 1).abs_diff(centre(x));
+                    let dy = (2 * py + 1).abs_diff(centre(y));
+                    if 25 * (dx * dx + dy * dy) <= 16 * scale * scale * 4 {
+                        pixels[py * width + px] = 0;
+                    }
+                }
+            }
+        }
+    }
+    for mode in compiled_modes() {
+        let scan = |formats: Formats| {
+            let mut scanner = Scanner::new(ScannerOptions {
+                mode,
+                formats,
+                ..ScannerOptions::default()
+            });
+            let result = scanner.scan(Image::gray(&pixels, width, height)).unwrap();
+            result
+                .barcodes
+                .into_iter()
+                .map(|b| (b.format, b.text))
+                .collect::<Vec<_>>()
+        };
+        let expected = [(Format::DotCode, "Hello 123".to_string())];
+        assert_eq!(scan(Format::DotCode.into()), expected, "{mode:?}");
+        assert_eq!(scan(Format::DotCode | Format::QrCode), expected, "{mode:?}");
+        assert_eq!(scan(Formats::ALL), Vec::new(), "{mode:?}");
+        assert_eq!(scan(Formats::MATRIX), Vec::new(), "{mode:?}");
+    }
+    assert_eq!(Format::DotCode as u64, 1 << 38);
+    assert_ne!(Formats::ALL | Format::DotCode, Formats::ALL);
+    assert_eq!(Format::DotCode.as_str(), "DotCode");
+}
+
 /// A 16x16 Data Matrix ("TAPIRSCAN-DM-42") drawn at 80 pixels per module, low
 /// contrast and heavily blurred, as in close-up phone photos. At this scale the
 /// module-scale localizer finds nothing; High and Very High read it on a reduced copy.

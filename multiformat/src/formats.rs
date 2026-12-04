@@ -73,6 +73,8 @@ pub const JAPAN_POST: u64 = 34_359_738_368;
 pub const INTELLIGENT_MAIL: u64 = 68_719_476_736;
 /// Han Xin Code (ISO/IEC 20830), versions 1 to 84 (opt-in).
 pub const HAN_XIN: u64 = 137_438_953_472;
+/// `DotCode` (AIM), dot matrix symbols (opt-in).
+pub const DOT_CODE: u64 = 274_877_906_944;
 /// Royal Mail Mailmark 4-state barcodes C and L, read as format, version, class, supply chain, item and destination postcode (opt-in).
 pub const MAILMARK: u64 = 549_755_813_888;
 /// Code 11 (USD-8) with one or two modulo-11 check digits, reported with them (opt-in).
@@ -94,7 +96,7 @@ pub const RETAIL_MASK: u64 = 15;
 pub const COMMON_LINEAR_MASK: u64 = 127;
 /// The 2D preset plus the opt-in formats read on the frame rather than along
 /// scanlines: `MicroPDF417`, the postal codes, Han Xin and GS1 Composite.
-pub const MATRIX_MASK: u64 = 31_609_902_472_704;
+pub const MATRIX_MASK: u64 = 31_884_780_379_648;
 /// Every linear format the engine reads: the 1D preset plus the opt-in formats
 /// with their own reader.
 pub const ENGINE_LINEAR_MASK: u64 = 38_483_929_358_847;

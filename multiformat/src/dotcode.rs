@@ -271,6 +271,7 @@ pub fn decode_grid(dots: &[f32], width: usize, height: usize) -> Option<Read> {
             code[start + i * step] = value;
         }
     }
+    corrected -= forced_corners(&stream, &words, &code);
     let mask = code[0];
     let weight = *[0, 3, 7, 17].get(mask)?;
     let message: Vec<usize> = code[1..=data]
@@ -282,6 +283,25 @@ pub fn decode_grid(dots: &[f32], width: usize, height: usize) -> Option<Read> {
     read.corrected = corrected;
     read.check_words = ecc;
     Some(read)
+}
+
+/// The corrected codewords whose only difference from the dots as read is a
+/// printed corner: the mask variants 4 to 7 print the six corners whether their
+/// codewords have a dot there or not, so these corrections are no damage.
+fn forced_corners(stream: &[f32], words: &[Word], code: &[usize]) -> usize {
+    let corners = stream.len() - 6;
+    (1..words.len())
+        .filter(|&i| {
+            code[i] != words[i].value && {
+                let first = 2 + (i - 1) * WORD;
+                (0..WORD).all(|k| {
+                    let printed = DOT_PATTERNS[code[i]] >> (WORD - 1 - k) & 1 == 1;
+                    let read = stream[first + k] > 0.5;
+                    read == printed || read && first + k >= corners
+                })
+            }
+        })
+        .count()
 }
 
 /// Code set of the message state machine.
@@ -303,6 +323,8 @@ struct Message<'a> {
     declared_eci: bool,
     /// Pending base-103 digits of the binary set.
     binary: Vec<usize>,
+    /// Bytes still missing of an ECI number in binary data, and those read.
+    binary_eci: Option<(u16, usize)>,
 }
 
 impl Message<'_> {
@@ -372,22 +394,48 @@ impl Message<'_> {
         Some(())
     }
 
-    /// End a binary group: `k + 1` digits in base 103 hold `k` bytes.
+    /// End a binary group: `k + 1` digits in base 103 hold `k` values in base
+    /// 259, bytes and ECI changes.
     fn flush_binary(&mut self) -> Option<()> {
         if self.binary.is_empty() {
             return Some(());
         }
         let count = self.binary.len().checked_sub(1).filter(|&n| n > 0)?;
         let mut value = self.binary.drain(..).fold(0u64, |a, d| a * 103 + d as u64);
-        let mut bytes = [0u8; 5];
-        for byte in bytes[..count].iter_mut().rev() {
-            *byte = u8::try_from(value % 259).ok()?;
+        let mut values = [0u16; 5];
+        for digit in values[..count].iter_mut().rev() {
+            *digit = u16::try_from(value % 259).ok()?;
             value /= 259;
         }
         if value != 0 {
             return None;
         }
-        self.bytes.extend_from_slice(&bytes[..count]);
+        values[..count]
+            .iter()
+            .try_for_each(|&v| self.binary_value(v))
+    }
+
+    /// A value above 255 announces the one to three bytes of an ECI number,
+    /// which may continue in the next group.
+    fn binary_value(&mut self, value: u16) -> Option<()> {
+        let byte = u8::try_from(value).ok();
+        match self.binary_eci {
+            Some((missing, number)) => {
+                let number = number << 8 | usize::from(byte?);
+                if missing > 1 {
+                    self.binary_eci = Some((missing - 1, number));
+                } else {
+                    self.binary_eci = None;
+                    self.flush_text()?;
+                    self.eci = number;
+                    self.declared_eci = true;
+                }
+            }
+            None => match byte {
+                Some(byte) => self.bytes.push(byte),
+                None => self.binary_eci = Some((value - 255, 0)),
+            },
+        }
         Some(())
     }
 
@@ -430,6 +478,9 @@ impl Message<'_> {
             }
             (Set::Binary, 103..=111) => {
                 self.flush_binary()?;
+                if self.binary_eci.is_some() {
+                    return None;
+                }
                 match value {
                     103..=108 => self.pairs(value - 101)?,
                     109 => return Some(Set::A),
@@ -488,6 +539,7 @@ fn parse(words: &[usize]) -> Option<Read> {
         eci: 3,
         declared_eci: false,
         binary: Vec::new(),
+        binary_eci: None,
     };
     let mut set = Set::C;
     let mut reader_initialization = false;
@@ -529,6 +581,9 @@ fn parse(words: &[usize]) -> Option<Read> {
         set = message.step(set, value)?;
     }
     message.flush_binary()?;
+    if message.binary_eci.is_some() {
+        return None;
+    }
     message.bytes.extend_from_slice(macro_end);
     if message.bytes.is_empty() {
         return None;
@@ -547,12 +602,12 @@ fn parse(words: &[usize]) -> Option<Read> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// Dot darkness of a `zint --dump` matrix of `width` columns: rows of hex
     /// bytes, leftmost column in the high bit.
-    fn grid<const N: usize>((width, rows): (usize, [&str; N])) -> Vec<f32> {
+    pub(crate) fn grid<const N: usize>((width, rows): (usize, [&str; N])) -> Vec<f32> {
         rows.iter()
             .flat_map(|row| {
                 let bits: Vec<bool> = row
@@ -572,7 +627,7 @@ mod tests {
     }
 
     /// `zint -d 'Tapirscan DotCode 2026'`
-    const PLAIN: (usize, [&str; 21]) = (
+    pub(crate) const PLAIN: (usize, [&str; 21]) = (
         32,
         [
             "88 AA 02 0A",
@@ -598,6 +653,22 @@ mod tests {
             "82 0A A0 88",
         ],
     );
+
+    /// `zint -d 'é' --seg1=9,γ`: the ECI changes within binary data.
+    const BINARY_ECI: (usize, [&str; 12]) = (
+        19,
+        [
+            "8A A0 2", "40 54 0", "82 88 8", "05 41 4", "08 8A 2", "15 15 0", "A2 2A 2", "44 04 4",
+            "A8 22 A", "50 50 4", "20 A8 8", "51 05 4",
+        ],
+    );
+
+    #[test]
+    fn reads_an_eci_change_within_binary_data() {
+        let found = read(BINARY_ECI);
+        assert_eq!(found.bytes, [0xe9, 0xe3]);
+        assert_eq!(found.text, "\u{e9}\u{3b3}");
+    }
 
     /// `zint --binary -i FILE --structapp=11,18`; `FILE` holds the bytes asserted below.
     const BINARY_APPENDED: (usize, [&str; 21]) = (

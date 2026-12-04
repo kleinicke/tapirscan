@@ -79,6 +79,8 @@ public enum Format {
     INTELLIGENT_MAIL(68719476736L, "IntelligentMail"),
     /** Han Xin Code (ISO/IEC 20830), versions 1 to 84 (opt-in). */
     HAN_XIN(137438953472L, "HanXin"),
+    /** {@code DotCode} (AIM), dot matrix symbols (opt-in). */
+    DOT_CODE(274877906944L, "DotCode"),
     /** Royal Mail Mailmark 4-state barcodes C and L, read as format, version, class, supply chain, item and destination postcode (opt-in). */
     MAILMARK(549755813888L, "Mailmark"),
     /** Code 11 (USD-8) with one or two modulo-11 check digits, reported with them (opt-in). */

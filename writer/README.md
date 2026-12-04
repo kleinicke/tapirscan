@@ -96,7 +96,7 @@ Data Matrix (with DMRE), Aztec, PDF417, MicroPDF417, MaxiCode, Han Xin, RM4SCC,
 KIX, Australia Post, Japan Post, Intelligent Mail, Royal Mail Mailmark 4-state
 (barcodes C and L), Code 11, Korea Post, POSTNET and PLANET.
 
-Formats the reader does not read: DotCode and DX film edge.
+The one format the reader does not read is DX film edge.
 `composite` adds a GS1 Composite component (CC-A, CC-B or CC-C) above EAN/UPC,
 any DataBar or GS1-128.
 

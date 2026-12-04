@@ -54,6 +54,7 @@ is included in that keyword group; — means it is not included, not unsupported
 | `JapanPost`       | —        | —          | —        | —     | —     | —     | Postcode and address: 0–9, -, A–Z                                              |
 | `IntelligentMail` | —        | —          | —        | —     | —     | —     | 20-digit tracking code and 0/5/9/11-digit routing ZIP                          |
 | `HanXin`          | —        | —          | —        | —     | —     | —     | Versions 1–84; no Unicode, GS1 or URI mode                                     |
+| `DotCode`         | —        | —          | —        | —     | —     | —     | Opt-in: dot symbols of 5 to 200 dot columns and rows; not mirrored             |
 | `Mailmark`        | —        | —          | —        | —     | —     | —     | Barcode C (66 bars) and barcode L (78 bars)                                    |
 | `Code11`          | —        | —          | —        | —     | —     | —     | Digits and dash; check digit C up to 10 data characters, C and K at any length |
 | `KoreaPost`       | —        | —          | —        | —     | —     | —     | Six digits and check digit                                                     |

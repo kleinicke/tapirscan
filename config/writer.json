@@ -39,11 +39,7 @@
     ["JapanPost", "Japan Post 4-State Customer Code."],
     ["IntelligentMail", "USPS Intelligent Mail barcode."],
     ["HanXin", "Han Xin Code."],
-    [
-      "DotCode",
-      "`DotCode` (AIM ISS): dots on a checkerboard grid. Not read by Tapirscan.",
-      "DotCode"
-    ],
+    ["DotCode", "`DotCode` (AIM ISS): dots on a checkerboard grid."],
     ["Mailmark", "Royal Mail Mailmark 4-state (barcode C, 22 characters, or L, 26)."],
     ["Code11", "Code 11 with one or two check digits."],
     [

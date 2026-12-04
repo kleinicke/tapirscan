@@ -37,6 +37,7 @@ export const formatBits = Object.freeze({
   JapanPost: 34359738368,
   IntelligentMail: 68719476736,
   HanXin: 137438953472,
+  DotCode: 274877906944,
   Mailmark: 549755813888,
   Code11: 1099511627776,
   KoreaPost: 2199023255552,

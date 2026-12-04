@@ -38,6 +38,7 @@
 #define TAPIRSCAN_FORMAT_JAPAN_POST 34359738368ull /* Japan Post 4-State Customer Code, reported without its check character and padding (opt-in). */
 #define TAPIRSCAN_FORMAT_INTELLIGENT_MAIL 68719476736ull /* USPS Intelligent Mail barcode, reported as tracking code then routing ZIP (opt-in). */
 #define TAPIRSCAN_FORMAT_HAN_XIN 137438953472ull /* Han Xin Code (ISO/IEC 20830), versions 1 to 84 (opt-in). */
+#define TAPIRSCAN_FORMAT_DOT_CODE 274877906944ull /* DotCode (AIM), dot matrix symbols (opt-in). */
 #define TAPIRSCAN_FORMAT_MAILMARK 549755813888ull /* Royal Mail Mailmark 4-state barcodes C and L, read as format, version, class, supply chain, item and destination postcode (opt-in). */
 #define TAPIRSCAN_FORMAT_CODE11 1099511627776ull /* Code 11 (USD-8) with one or two modulo-11 check digits, reported with them (opt-in). */
 #define TAPIRSCAN_FORMAT_KOREA_POST 2199023255552ull /* Korea Post barcode, six digits and a modulo-10 check digit, reported with it (opt-in). */
@@ -52,6 +53,6 @@
 #define TAPIRSCAN_FORMATS_LINEAR 8413695ull /* All linear formats except the opt-in ones, including DataBar variants. */
 #define TAPIRSCAN_FORMATS_MATRIX 16915968ull /* QR Code, Data Matrix, PDF417, Aztec, MaxiCode and Micro QR. */
 #define TAPIRSCAN_FORMATS_ALL 25329663ull /* Every format except the opt-in formats. */
-/* Opt-in formats (Code32, PZN, MSIPlessey, Industrial25, Pharmacode, Code39Extended, IATA25, Matrix25, Telepen, TelepenNumeric, MicroPDF417, RMQRCode, RM4SCC, KIX, AustraliaPost, JapanPost, IntelligentMail, HanXin, Mailmark, Code11, KoreaPost, POSTNET, PLANET, GS1Composite, Datalogic25): selected only by name, never by a preset or ALL. */
-#define TAPIRSCAN_FORMATS_OPT_IN 70093840842752ull
+/* Opt-in formats (Code32, PZN, MSIPlessey, Industrial25, Pharmacode, Code39Extended, IATA25, Matrix25, Telepen, TelepenNumeric, MicroPDF417, RMQRCode, RM4SCC, KIX, AustraliaPost, JapanPost, IntelligentMail, HanXin, DotCode, Mailmark, Code11, KoreaPost, POSTNET, PLANET, GS1Composite, Datalogic25): selected only by name, never by a preset or ALL. */
+#define TAPIRSCAN_FORMATS_OPT_IN 70368718749696ull
 #endif

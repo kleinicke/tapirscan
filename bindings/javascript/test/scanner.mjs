@@ -948,3 +948,56 @@ test("HanXin (format bit 37) is opt-in and read by name", async () => {
     }
   }
 });
+
+test("DotCode (format bit 38) is opt-in and read by name", async () => {
+  // "Hello 123" (Zint 2.16 -b 115), one character per dot position.
+  const rows = [
+    "#.#...#.#...#.#.....#.",
+    ".#.....#.#...#.....#.#",
+    "..#.....#.#.#.....#.#.",
+    ".#.....#...#.#.#...#.#",
+    "..#.#.#.#.#.......#...",
+    "...#.#.#...#.#.......#",
+    "..#.#...#.......#...#.",
+    "...#.#...#.....#.#.#.#",
+    "#.#.#...#.#...#.....#.",
+    ".#.#.......#.#.......#",
+    "#...#.#...#.#...#.#...",
+    ".#.#.#...#...#.......#",
+    "....#.#.#.......#.#...",
+    ".....#.#...#...#.#....",
+    "#.#.#.#.....#.#.#.#...",
+  ];
+  const scale = 8,
+    margin = 3,
+    width = (rows[0].length + 2 * margin) * scale,
+    height = (rows.length + 2 * margin) * scale,
+    data = new Uint8Array(width * height).fill(255);
+  rows.forEach((row, y) =>
+    [...row].forEach((cell, x) => {
+      if (cell !== "#") return;
+      for (let py = 0; py < scale; py++) {
+        for (let px = 0; px < scale; px++) {
+          const distance = Math.hypot(px + 0.5 - scale / 2, py + 0.5 - scale / 2);
+          if (distance <= 0.4 * scale) {
+            data[((y + margin) * scale + py) * width + (x + margin) * scale + px] = 0;
+          }
+        }
+      }
+    }),
+  );
+  const image = { data, width, height, channels: 1, stride: width };
+  for (const mode of ["low", "medium", "high", "very-high"]) {
+    for (const formats of ["all", "2D", ["DotCode", "QRCode"]]) {
+      const scanner = await Scanner.create({ mode, loadWasm, formats });
+      try {
+        const read = scanner.scan(image).barcodes.map((b) => [b.format, b.text]);
+        assert.deepEqual(read, Array.isArray(formats) ? [["DotCode", "Hello 123"]] : [], mode);
+        const only = scanner.scan(image, { formats: "DotCode" }).barcodes.map((b) => b.text);
+        assert.deepEqual(only, ["Hello 123"], mode);
+      } finally {
+        scanner.dispose();
+      }
+    }
+  }
+});

@@ -1,8 +1,8 @@
 //! `DotCode` symbols compared module by module with Zint 2.16 (`zint` on the
-//! path). The reader does not read `DotCode`, so equality with Zint is the check.
+//! path), and rendered symbols read back with the reader.
 
 use tapirscan_write::{Error, Format, Options, StructuredAppend, SymbolKind, encode};
-use tapirscan_write_roundtrip::{DIGITS, Rng, temp_file, zint_for, zint_path};
+use tapirscan_write_roundtrip::{DIGITS, Rng, read, temp_file, zint_for, zint_path};
 
 const UPPER: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 const LOWER: &[u8] = b"abcdefghijklmnopqrstuvwxyz";
@@ -441,4 +441,96 @@ fn rejects_bad_options() {
         ));
     }
     assert!(encode(Format::DotCode, b"", &Options::default()).is_err());
+}
+
+/// The one symbol read from a rendering at `module` pixels per module.
+fn read_one(data: &[u8], options: &Options, module: f32) -> Option<tapirscan::Barcode> {
+    let symbol = match encode(Format::DotCode, data, options) {
+        Ok(symbol) => symbol,
+        Err(Error::DataTooLong) => return None,
+        Err(e) => panic!("encode {data:02x?} {options:?}: {e}"),
+    };
+    let mut found = read(&symbol, module);
+    assert_eq!(found.len(), 1, "at {module} px: {data:02x?} {options:?}");
+    found.pop()
+}
+
+fn bytes(found: &tapirscan::Barcode) -> Vec<u8> {
+    found
+        .payload_bytes
+        .clone()
+        .unwrap_or_else(|| found.text.clone().into_bytes())
+}
+
+#[test]
+fn reads_back_random_payloads() {
+    let mut rng = Rng::new(36);
+    let mut done = 0;
+    for i in 0..120 * scale() {
+        let len = if i % 20 == 0 {
+            rng.range(100, 250)
+        } else {
+            rng.range(1, 60)
+        };
+        let data = payload(&mut rng, i, len);
+        let mut options = Options::default();
+        options.mask = (i % 3 == 0).then(|| u8::try_from(i % 8).unwrap());
+        let module = [4., 5., 7.5][i % 3];
+        if let Some(found) = read_one(&data, &options, module) {
+            assert_eq!(bytes(&found), data, "{options:?} at {module} px");
+            done += 1;
+        }
+    }
+    assert!(done > 110 * scale(), "{done}");
+}
+
+#[test]
+fn reads_back_structured_append_and_reader_init() {
+    let mut options = Options::default();
+    options.structured_append = Some(StructuredAppend::new(2, 5, 0));
+    let found = read_one(b"part two", &options, 5.).expect("fits");
+    let append = found.structured_append.as_ref().expect("structured append");
+    assert_eq!((append.index, append.count), (2, 5));
+    assert_eq!(bytes(&found), b"part two");
+
+    let mut options = Options::default();
+    options.reader_init = true;
+    let found = read_one(b"setup", &options, 5.).expect("fits");
+    assert_eq!(found.reader_initialization, Some(true));
+}
+
+#[test]
+fn writes_an_implied_macro_trailer_once() {
+    // A short macro 05 message that ends in its trailer: the trailer is implied
+    // by the macro and must not be encoded a second time.
+    let data = [91, 41, 62, 30, 48, 54, 29, 0, 97, 0, 30, 28, 9, 97, 30, 4];
+    let found = read_one(&data, &Options::default(), 5.).expect("fits");
+    assert_eq!(bytes(&found), data);
+}
+
+#[test]
+fn reads_a_symbol_with_many_dots_two_modules_apart() {
+    // Around some dots of this symbol most neighbours are two modules away,
+    // which once split it into the lattices of every second dot.
+    let data = b"-loL0Ri3gC1EIjsIm93xX";
+    for module in [4., 5., 10.] {
+        let found = read_one(data, &Options::default(), module).expect("fits");
+        assert_eq!(bytes(&found), data);
+    }
+}
+
+#[test]
+fn reads_the_smallest_symbols() {
+    // Few data codewords, which must read without a correction. In "BE" and
+    // the like, the printed corners of the mask cover codeword dots.
+    let options = Options::default();
+    let short = (b' '..=b'~').map(|c| vec![c]);
+    let digits = (0..100).map(|n| format!("{n:02}").into_bytes());
+    let corners = ["BE", "a4", "3E", "H1", "CC", "8585", "2110"].map(|t| t.as_bytes().to_vec());
+    for data in short.chain(digits).chain(corners) {
+        for module in [4.0, 5.0, 7.5] {
+            let found = read_one(&data, &options, module).expect("fits");
+            assert_eq!(bytes(&found), data, "at {module} px");
+        }
+    }
 }

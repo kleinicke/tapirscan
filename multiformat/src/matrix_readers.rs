@@ -1,11 +1,11 @@
 //! Shared matrix-reader invocation. Callers own ordering, concurrency and finalization.
 use crate::formats::{
-    AZTEC, DATA_MATRIX, GS1_COMPOSITE, HAN_XIN, MAXI_CODE, MICRO_PDF417, MICRO_QR_CODE, PDF417,
-    QR_CODE, RMQR_CODE,
+    AZTEC, DATA_MATRIX, DOT_CODE, GS1_COMPOSITE, HAN_XIN, MAXI_CODE, MICRO_PDF417, MICRO_QR_CODE,
+    PDF417, QR_CODE, RMQR_CODE,
 };
 use crate::{
-    Detection, aztec_detect, binarization, dm_detect, han_xin_detect, maxicode_detect, pdf417,
-    postal, qr_detect, regions,
+    Detection, aztec_detect, binarization, dm_detect, dotcode_detect, han_xin_detect,
+    maxicode_detect, pdf417, postal, qr_detect, regions,
 };
 
 /// What a stacked reader reports: its own format, the GS1 Composite
@@ -46,6 +46,7 @@ pub enum Reader {
     /// The postal formats of the mask, read by the shared four-state bar reader.
     Postal(u64),
     HanXin,
+    DotCode,
 }
 
 impl Reader {
@@ -87,6 +88,7 @@ impl Reader {
             }
             Self::RmQrCode => RMQR_CODE,
             Self::HanXin => HAN_XIN,
+            Self::DotCode => DOT_CODE,
             Self::Postal(_) => {
                 let formats = mask & postal::MASK;
                 return if formats == 0 {
@@ -112,13 +114,14 @@ impl Reader {
             Self::RmQrCode => "RMQRCode",
             Self::Postal(_) => "Postal",
             Self::HanXin => "HanXin",
+            Self::DotCode => "DotCode",
         }
     }
 }
 
 /// Fixed reader order, also used when merging concurrent reader results. Restrict
 /// each entry to the selected formats with [`Reader::select`].
-pub const ORDER: [Reader; 9] = [
+pub const ORDER: [Reader; 10] = [
     Reader::QrCode(qr_detect::Symbols {
         qr: true,
         micro: true,
@@ -131,6 +134,7 @@ pub const ORDER: [Reader; 9] = [
     Reader::RmQrCode,
     Reader::Postal(postal::MASK),
     Reader::HanXin,
+    Reader::DotCode,
 ];
 
 /// Run exactly one reader using the caller's region accumulator and threshold cache.
@@ -196,5 +200,8 @@ pub fn read(
             binary_images,
         ),
         Reader::HanXin => han_xin_detect::detect(width, height, regions, binary_images),
+        Reader::DotCode => {
+            dotcode_detect::detect(width, height, regions, binary_images, mode.scanner())
+        }
     }
 }

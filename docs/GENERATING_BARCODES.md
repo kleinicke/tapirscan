@@ -1,8 +1,8 @@
 # Generating barcodes
 
 Tapirscan includes a barcode writer for all formats the scanner reads,
-including GS1 Composite, plus application variants and two formats it does not
-read (`DotCode` and `DXFilmEdge`). It can
+including GS1 Composite, plus application variants and one format it does not
+read (`DXFilmEdge`). It can
 also build test scenes: one or more codes, in any mix of formats, placed on a
 synthetic photo with seeded distortions, plus ground truth for every code.
 
@@ -105,8 +105,7 @@ Format names are the scanner's (`EAN13`, `QRCode`, `DataBarExpanded`,
 `MicroPDF417`, `HanXin`, …; see [Formats](FORMATS.md)). Payloads are text
 (UTF-8) or bytes.
 
-The writer also draws two formats the scanner does not read: `DotCode` and
-`DXFilmEdge`.
+The writer also draws one format the scanner does not read: `DXFilmEdge`.
 
 ### Symbol options
 

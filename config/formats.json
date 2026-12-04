@@ -111,6 +111,7 @@
       "USPS Intelligent Mail barcode, reported as tracking code then routing ZIP (opt-in)."
     ],
     ["HanXin", "HanXin", 137438953472, "Han Xin Code (ISO/IEC 20830), versions 1 to 84 (opt-in)."],
+    ["DotCode", "DotCode", 274877906944, "`DotCode` (AIM), dot matrix symbols (opt-in)."],
     [
       "Mailmark",
       "Mailmark",
@@ -188,6 +189,7 @@
     "JapanPost",
     "IntelligentMail",
     "HanXin",
+    "DotCode",
     "Mailmark",
     "Code11",
     "KoreaPost",
@@ -217,6 +219,7 @@
     "JapanPost",
     "IntelligentMail",
     "HanXin",
+    "DotCode",
     "Mailmark",
     "POSTNET",
     "PLANET",

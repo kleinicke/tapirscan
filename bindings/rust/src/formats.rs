@@ -485,6 +485,7 @@ fn is_linear_read(read: &Read) -> bool {
             | "JapanPost"
             | "IntelligentMail"
             | "HanXin"
+            | "DotCode"
             | "Mailmark"
             | "POSTNET"
             | "PLANET"

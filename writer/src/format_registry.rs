@@ -78,7 +78,7 @@ pub enum Format {
     IntelligentMail,
     /// Han Xin Code.
     HanXin,
-    /// `DotCode` (AIM ISS): dots on a checkerboard grid. Not read by Tapirscan.
+    /// `DotCode` (AIM ISS): dots on a checkerboard grid.
     DotCode,
     /// Royal Mail Mailmark 4-state (barcode C, 22 characters, or L, 26).
     Mailmark,

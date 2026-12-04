@@ -5,6 +5,15 @@
 ### Added
 
 - Datalogic 2 of 5 (`Datalogic25`, opt-in), read and written.
+- `DotCode` reading (opt-in; the writer already drew it): turned and inverted
+  symbols, 5 to 200 dot columns and rows. Mirrored symbols are not read, and
+  small, blurred or merged dots are missed more often than other 2D codes,
+  most of all in Low, which searches with fewer thresholds.
+
+### Fixed
+
+- Writer: a `DotCode` macro message that implies its trailer no longer encodes
+  the trailer a second time.
 
 ## 1.6.0
 
