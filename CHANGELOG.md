@@ -54,6 +54,9 @@
   such as `contrast` 1 or `damage` 0.
 - Writer: a `DotCode` macro message that implies its trailer no longer encodes
   the trailer a second time.
+- EAN-13, UPC-A and EAN-8 symbols with a left digit clearly printed in the
+  wrong (even) parity where only odd parity is allowed are no longer read. For EAN-13 that is
+  the first left digit, for EAN-8 any of the four.
 
 ## 1.6.0
 

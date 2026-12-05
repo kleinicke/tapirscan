@@ -11,7 +11,8 @@
 )]
 use super::{Position, Reads};
 use crate::SHORT_RETAIL;
-use crate::run_ean::{digit, digit_pair};
+use crate::ean::clearly_even;
+use crate::run_ean::digit_pair;
 use barcode_multiformat::formats::{EAN8, UPCE};
 
 const UPC_PARITY: [u8; 10] = [56, 52, 50, 49, 44, 38, 35, 42, 41, 37];
@@ -96,7 +97,11 @@ fn decode_widths_base(w: &[f32], format: u64, calls: &mut usize) -> Option<([u8;
         let (mut cost, mut max, mut gap) = (0f32, 0f32, f32::INFINITY);
         for (i, output) in digits.iter_mut().enumerate() {
             let at = 3 + i * 4 + if i >= 4 { 5 } else { 0 };
-            let d = digit(&w[at..at + 4], b'L');
+            let [d, even] = digit_pair(&w[at..at + 4]);
+            // All four left digits are L parity.
+            if i < 4 && clearly_even(d.cost, even.cost) {
+                return None;
+            }
             *output = d.value;
             cost += d.cost;
             max = max.max(d.cost);
@@ -465,4 +470,58 @@ pub fn source_ean8_evidence(widths: &[f32]) -> Option<([u8; 8], f32, f32)> {
     }
     let mut calls = 0;
     decode_widths(widths, 4, &mut calls)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::source_ean8_evidence;
+
+    #[test]
+    fn rejects_even_parity_in_the_ean8_left_half() {
+        // Run widths of digits 0 to 9 in L parity; G parity is each reversed.
+        const L: [[u8; 4]; 10] = [
+            [3, 2, 1, 1],
+            [2, 2, 2, 1],
+            [2, 1, 2, 2],
+            [1, 4, 1, 1],
+            [1, 1, 3, 2],
+            [1, 2, 3, 1],
+            [1, 1, 1, 4],
+            [1, 3, 1, 2],
+            [1, 2, 1, 3],
+            [3, 1, 1, 2],
+        ];
+        // G(5) and G(9) pass every cost gate against L(5) and L(9).
+        let digits = [5u8, 9, 5, 9, 1, 2, 3, 0];
+        let digits = (0..10)
+            .map(|check| {
+                let mut digits = digits;
+                digits[7] = check;
+                digits
+            })
+            .find(|digits| super::checksum(digits))
+            .unwrap();
+        let widths = |even: Option<usize>| -> Vec<f32> {
+            let digit = |i: usize| {
+                let mut runs = L[usize::from(digits[i])];
+                if even == Some(i) {
+                    runs.reverse();
+                }
+                runs
+            };
+            let mut out = vec![1, 1, 1];
+            (0..4).for_each(|i| out.extend(digit(i)));
+            out.extend([1; 5]);
+            (4..8).for_each(|i| out.extend(digit(i)));
+            out.extend([1; 3]);
+            out.into_iter().map(|w| 3.0 * f32::from(w)).collect()
+        };
+        assert_eq!(
+            source_ean8_evidence(&widths(None)).map(|read| read.0),
+            Some(digits)
+        );
+        for even in 0..4 {
+            assert!(source_ean8_evidence(&widths(Some(even))).is_none());
+        }
+    }
 }

@@ -1,7 +1,7 @@
 //! Experimental visual EAN run-width likelihood. Checksum only rejects the best
 //! visual parity; it never selects a weaker valid alternative. No heap allocation.
 #![forbid(unsafe_code)]
-use crate::ean;
+use crate::ean::{self, clearly_even};
 #[derive(Clone, Copy)]
 pub(crate) struct Digit {
     pub(crate) value: u8,
@@ -158,6 +158,10 @@ pub fn decode_visual_evidence(widths: &[f32]) -> Option<Evidence> {
         } else {
             right[j - 6] = digit(w, b'R');
         }
+    }
+    // Every leading digit prints the first left digit in L parity.
+    if clearly_even(left[0][0].cost, left[0][1].cost) {
+        return None;
     }
     let mut best = None;
     let mut best_cost = f32::INFINITY;

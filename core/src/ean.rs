@@ -138,6 +138,13 @@ fn digit(p: &[f32], side: u8) -> Digit {
         },
     )
 }
+/// Whether a digit that may only be printed in odd (L) parity looks even (G),
+/// from the costs of its best fit in each. G has to fit clearly better: noise
+/// alone often makes a real L digit look slightly more like G, while the
+/// patterns of 5 and of 9 in G are close enough to L to pass the cost gates.
+pub(crate) fn clearly_even(odd_cost: f32, even_cost: f32) -> bool {
+    even_cost < 0.5 * odd_cost
+}
 fn digit_pair(p: &[f32]) -> [Digit; 2] {
     let e = errors(p);
     [digit_from_errors(&e, 0), digit_from_errors(&e, 1)]
@@ -222,6 +229,10 @@ pub fn visual_fit(p: &[f32], max_cost: f32, min_gap: f32) -> Option<Result> {
     for j in 0..6 {
         left[j] = digit_pair(&p[3 + j * 7..10 + j * 7]);
         right[j] = digit(&p[50 + j * 7..57 + j * 7], b'R');
+    }
+    // Every leading digit prints the first left digit in L parity.
+    if clearly_even(left[0][0].cost, left[0][1].cost) {
+        return None;
     }
     let mut best: Option<Result> = None;
     let mut tied = false;
@@ -384,6 +395,33 @@ mod tests {
         assert!(visual_support(&[f32::NAN; 95], &[0; 13]).is_none());
     }
 
+    #[test]
+    fn rejects_even_parity_on_the_first_left_digit() {
+        // G(5) and G(9) pass every cost gate against L(5) and L(9).
+        for second in [5, 9] {
+            let mut digits = [4, second, 0, 6, 3, 8, 1, 3, 3, 3, 9, 3, 0];
+            digits[12] = (0..10)
+                .find(|&c| {
+                    digits[12] = c;
+                    checksum(&digits)
+                })
+                .unwrap();
+            let mut modules = encode(&digits);
+            assert_eq!(decode(&modules, 0.1, 0.02).map(|r| r.digits), Some(digits));
+            for (i, module) in modules[3..10].iter_mut().enumerate() {
+                *module = bit(usize::from(second), b'G', i);
+            }
+            assert!(decode(&modules, 0.1, 0.02).is_none());
+            assert!(crate::run_ean::decode(&widths(&modules)).is_none());
+            assert!(decode_blurred(&modules).is_none());
+        }
+    }
+    fn widths(modules: &[f32]) -> Vec<f32> {
+        modules
+            .chunk_by(|a, b| a.to_bits() == b.to_bits())
+            .map(|run| 3.0 * crate::numeric::usize_f32(run.len()))
+            .collect()
+    }
     #[test]
     fn checksum_cannot_select_a_weaker_visual_parity() {
         // Deterministic noisy invalid-checksum fixture. A checksum-first decoder

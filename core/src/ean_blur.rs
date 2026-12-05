@@ -1,7 +1,7 @@
 //! Diagnostic finite forward model: blurred rectangular modules, no run count.
 //! Fixed Gaussian cell integrals at sigma .45/.65/.85 module units, radius two.
 //! Input is normalized module-center darkness; gain, bias and phase are not fit.
-use super::{Digit, PARITY, Result, bit, checksum};
+use super::{Digit, PARITY, Result, bit, checksum, clearly_even};
 pub const BLUR_SIGMAS: [f32; 3] = [0.45, 0.65, 0.85];
 const KERNELS: [[f32; 3]; 3] = [
     [0.733_479_5, 0.132_831_2, 0.000_429_046_5],
@@ -202,7 +202,17 @@ pub fn decode_blurred(p: &[f32]) -> Option<BlurredResult> {
             (*models_entry) = Some(visual(p, m, guard));
         }
     }
-    select_models(&models)
+    select_models(&models).filter(|r| {
+        // Every leading digit prints the first left digit in L parity.
+        let model = BLUR_SIGMAS
+            .iter()
+            .position(|s| s.to_bits() == r.sigma.to_bits())
+            .unwrap_or(0);
+        !clearly_even(
+            blurred_digit(&p[3..10], model, 0).cost,
+            blurred_digit(&p[3..10], model, 1).cost,
+        )
+    })
 }
 fn select_models(models: &[Option<Visual>; 3]) -> Option<BlurredResult> {
     let mut best: Option<Visual> = None;
