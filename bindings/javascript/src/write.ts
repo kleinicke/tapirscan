@@ -166,66 +166,148 @@ export interface WriterImage {
   data: Uint8Array;
 }
 
-/** Scene background. Scene colors are opaque: `RRGGBB`. */
+/** Scene background. Scene colors are opaque: `RRGGBB`; omitted, the canvas is white. */
 export type SceneBackground =
   | { type: "solid"; color: string }
   | { type: "gradient"; from: string; to: string }
   | { type: "texture"; color: string; amount?: number }
   | { type: "clutter" }
+  /** No background: an RGBA image with a real alpha channel, also for gray scenes. */
+  | { type: "transparent" }
   /** A photo to draw on: gray/RGBA `WriterImage` or canvas `ImageData`, scaled to cover. */
   | { type: "image"; image: WriterImage | ImageData };
 
-/** Whole-image camera and print effects; 0 or absent means off. */
+/**
+ * What print damage looks like: `"mixed"` (default; a worn label, tears rarely),
+ * thin scratches, rubbed-off scuffs, ink voids, ink blots, printhead dropout
+ * lines, torn-off label pieces, or `"cells"` (independent module flips).
+ */
+export type DamageKind =
+  "mixed" | "scratches" | "scuffs" | "voids" | "blots" | "dropout" | "tears" | "cells";
+
+/**
+ * What covers a code: `"mixed"` (default), opaque stickers, translucent tape,
+ * fingertips or clusters of dirt.
+ */
+export type OccluderKind = "mixed" | "sticker" | "tape" | "finger" | "dirt";
+
+/**
+ * Whole-image camera and print effects; 0 or absent means off. Ranges are
+ * inclusive; `scene()` rejects values outside them with `invalid_option`.
+ */
 export interface SceneEffects {
+  /** 0-1: uneven illumination, a linear brightness ramp. */
   gradient?: number;
+  /** 0-1: darkening towards the corners. */
   vignette?: number;
+  /** 0-1: a soft-edged shadow across part of the image. */
   shadow?: number;
+  /** 0-1: bright specular glare spots. */
   glare?: number;
+  /** 0-50: defocus blur radius in pixels. */
   defocus?: number;
+  /** 0-50: Gaussian blur sigma in pixels. */
   blur?: number;
+  /** 0-200: linear motion blur length in pixels. */
   motionBlur?: number;
+  /** Direction of the motion blur in degrees (any finite angle). */
   motionAngle?: number;
+  /** 0, or 1-16: resolution is divided by this factor and scaled back up. */
   downsample?: number;
+  /** 0-255: Gaussian sensor noise sigma in 8-bit levels. */
   noise?: number;
+  /** 0-100: signal-dependent noise sigma at full white in 8-bit levels. */
   shotNoise?: number;
+  /** 0-1: share of pixels hit by impulse noise, one channel towards black or white. */
   saltPepper?: number;
+  /** 0 (off), or 0.1-10: gamma applied to the final tones (above 1 darkens). */
   gamma?: number;
-  /** 1-100; JPEG-like block quantisation. */
+  /**
+   * A whole number, 1-100, or 0 for none: JPEG-like block quantisation. Color
+   * images also lose chroma resolution (4:2:0).
+   */
   jpegQuality?: number;
+  /** 0-50: red/blue shift in pixels at the corners (color scenes only). */
+  chromatic?: number;
+  /** 0-1: white balance error, a warm or cool cast with a green or magenta tint (color scenes only). */
+  whiteBalance?: number;
 }
 
-/** One code placed in a scene. */
+/**
+ * One code placed in a scene. Ranges are inclusive; `scene()` rejects values
+ * outside them with `invalid_option`.
+ */
 export interface SceneCode extends SymbolOptions {
   format: WriteFormat;
   data: Payload;
   /** Centre in pixels; omitted codes are placed where they fit. */
   at?: [number, number];
-  /** Pixels per module before perspective. */
+  /** Smallest module size in pixels after distortion, above 0 to 1000 (default 3). */
   modulePx?: number;
-  /** Degrees. */
+  /** Clockwise rotation in degrees. */
   rotate?: number;
-  /** Perspective yaw and pitch in degrees. */
+  /** Perspective yaw and pitch in degrees, each -85 to 85. */
   tilt?: [number, number];
+  /** Camera distance in label diagonals, 0.5-100 (default 2.5); smaller is a stronger perspective. */
   distance?: number;
+  /** 0-80: wrap around a bottle, in degrees the label's half width covers (0 = flat). */
   curve?: number;
+  /** 0-10: smooth paper warp amplitude in modules. */
   warp?: number;
+  /** 0-5: crumpled paper, the height scale of sharp folds in modules (typically 0.5-3). */
+  crumple?: number;
+  /** Mirror the code left to right. */
   mirror?: boolean;
+  /** Swap dark and light. */
   invert?: boolean;
   /** Ink color. */
   foreground?: string;
   /** Label color, or `"none"` for ink straight on the background. */
   background?: string;
+  /** 0-1: contrast between ink and label (default 1, the colors as given). */
   contrast?: number;
+  /** -1 to 1: print gain (positive) or loss in modules. */
   printGrowth?: number;
   quietZone?: number | [number, number, number, number];
+  /** Bar height in modules for linear codes, a whole number 1-65535. */
   barHeight?: number;
+  /** Share (0-1) of the symbol area damaged; for `damageKind: "cells"` the share of cells flipped. */
   damage?: number;
-  /** Number of occluding shapes. */
-  occlude?: number;
+  /** What the damage looks like; `"dropout"` gives thermal printhead streaks. */
+  damageKind?: DamageKind;
+  /** Number of things in front of the code, a whole number 0-20, of kind `occluderKind`. */
+  occluders?: number;
+  /** What covers the code. */
+  occluderKind?: OccluderKind;
+  /** 0.1-5: size factor of the occluders (default 1). */
+  occluderSize?: number;
+  /**
+   * Where the occluders sit, in shares of the symbol ([0, 0] top left, [1, 1]
+   * bottom right), each -5 to 5; omitted picks random places. A finger reaches
+   * in from the nearest label edge with its tip there.
+   */
+  occluderAt?: [number, number];
+  /** 0-10: halftone screen period in modules (0 = solid ink). */
   halftone?: number;
+  /** 0-10: shown on a display with this pixel pitch in modules (0 = printed). */
+  screen?: number;
   /** 0-1: glossy surface with a specular stripe (along the bottle when curved). */
   shine?: number;
-  /** 0-1: draw unset per-code distortions at random with this strength. */
+  /** 0-1: paper grain, mottling and fibres of the label (needs a label). */
+  grain?: number;
+  /** 0-1: ragged ink edges, ink bleeding and breaking along the paper's fibres. */
+  roughEdges?: number;
+  /** 0-1: faded, uneven ink in soft patches and mottles. */
+  fade?: number;
+  /** Opaque bottle color `RRGGBB`, drawn around the label; needs a `curve` of at least 1. */
+  bottle?: string;
+  /** Share (0-1) of a randomly placed code's width and height that may lie off the canvas. */
+  offCanvas?: number;
+  /**
+   * 0-1: random tilt, curve, warp, crumple, contrast, print growth, damage,
+   * occluders and shine of this strength, for those that are omitted (any value
+   * you set wins, 0 included); never rotates the code.
+   */
   random?: number;
 }
 
@@ -237,11 +319,15 @@ export interface SceneOptions {
   /** RGBA output instead of gray. */
   color?: boolean;
   background?: SceneBackground;
-  /** 0-1: draw unset whole-image effects at random with this strength. */
+  /** 0-1: draw the whole-image effects omitted from `effects` at random with this strength. */
   randomEffects?: number;
   effects?: SceneEffects;
   codes: SceneCode[];
-  /** Number of barcode-like patches that are not codes (bars, stripes, cells, rings). */
+  /**
+   * Up to this many barcode-like patches that are not codes (bars, stripes,
+   * cells, rings), a whole number 0-255; only as many as find room are placed,
+   * and `Scene.decoys` lists them.
+   */
   decoys?: number;
 }
 
@@ -251,6 +337,18 @@ export interface SceneTruth {
   text: string;
   /** Symbol corners (top-left, top-right, bottom-right, bottom-left) in pixels. */
   corners: [number, number][];
+  /**
+   * Symbol outline in pixels, following curve, warp and crumple: 64 points
+   * clockwise from the top-left corner, 16 per edge (the corners are points
+   * 0, 16, 32 and 48).
+   */
+  outline: [number, number][];
+  /**
+   * Share (0-1) of the symbol under occluders, where they are at least half
+   * opaque: stickers, fingers, dirt and the dense parts of tape. Also set when
+   * `errors` stays 0 because a linear code still has a clean scan line.
+   */
+  covered: number;
   /** Smallest effective module size in pixels after perspective. */
   modulePx: number;
   /** Smallest bar or space in pixels (linear codes). */
@@ -270,9 +368,12 @@ export interface SceneTruth {
   errors: number;
   /** Mean light minus mean dark module level, in 8-bit levels. */
   contrast: number;
+  /** Share (0-1) of module centres on the canvas and facing the camera. */
+  visible: number;
 }
 
 export interface Scene {
+  /** RGBA with a real alpha channel on a transparent background; see {@link flatten}. */
   image: WriterImage;
   codes: SceneTruth[];
   /** Corners of each decoy patch: places where a reader should find nothing. */
@@ -438,6 +539,7 @@ class WasmWriter implements Writer {
     else if (bg?.type === "texture")
       lines.push(`background=texture:${color(bg.color)},${num(bg.amount ?? 0.3)}`);
     else if (bg?.type === "clutter") lines.push("background=clutter");
+    else if (bg?.type === "transparent") lines.push("background=transparent");
     else if (bg?.type === "image") {
       const img = bg.image;
       const { width, height, data } = img;
@@ -458,6 +560,8 @@ class WasmWriter implements Writer {
       format: c.format as WriteFormat,
       text: c.text as string,
       corners: c.corners as [number, number][],
+      outline: c.outline as [number, number][],
+      covered: c.covered as number,
       modulePx: c.module_px as number,
       elementPx: c.element_px as number,
       mirrored: c.mirrored as boolean,
@@ -466,6 +570,7 @@ class WasmWriter implements Writer {
       marginP5: c.margin_p5 as number,
       errors: c.errors as number,
       contrast: c.contrast as number,
+      visible: c.visible as number,
     }));
     return { image: image(meta, bytes), codes, decoys: meta.decoys as [number, number][][] };
   }
@@ -525,6 +630,28 @@ export function toImageData(img: WriterImage): ImageData {
       rgba[4 * i + 3] = 255;
     }
   return new ImageData(rgba, img.width, img.height);
+}
+
+/**
+ * The image composited over an opaque `background` (`RRGGBB`), with alpha 255.
+ * The scanner ignores alpha, so flatten a transparent render (a transparent
+ * scene, or a `background` with alpha) before reading it. Gray images have no
+ * alpha and are returned as they are.
+ */
+export function flatten(img: WriterImage, background = "ffffff"): WriterImage {
+  const hexColor = color(background);
+  if (hexColor.length === 8 && !/ff$/i.test(hexColor))
+    throw invalid(`flatten needs an opaque color: ${background}`);
+  if (img.channels !== 4) return img;
+  const rgb = [0, 2, 4].map((i) => Number.parseInt(hexColor.slice(i, i + 2), 16));
+  const data = new Uint8Array(img.data);
+  for (let i = 0; i < data.length; i += 4) {
+    const a = data[i + 3];
+    for (let k = 0; k < 3; k++)
+      data[i + k] = Math.floor((data[i + k] * a + rgb[k] * (255 - a) + 127) / 255);
+    data[i + 3] = 255;
+  }
+  return { width: img.width, height: img.height, channels: 4, data };
 }
 
 function image(meta: Record<string, unknown>, data: Uint8Array): WriterImage {
@@ -619,6 +746,7 @@ const CODE: Keys<Omit<SceneCode, keyof SymbolOptions>> = {
   distance: true,
   curve: true,
   warp: true,
+  crumple: true,
   mirror: true,
   invert: true,
   foreground: true,
@@ -628,9 +756,19 @@ const CODE: Keys<Omit<SceneCode, keyof SymbolOptions>> = {
   quietZone: true,
   barHeight: true,
   damage: true,
-  occlude: true,
+  damageKind: true,
+  occluders: true,
+  occluderKind: true,
+  occluderSize: true,
+  occluderAt: true,
   halftone: true,
+  screen: true,
   shine: true,
+  grain: true,
+  roughEdges: true,
+  fade: true,
+  bottle: true,
+  offCanvas: true,
   random: true,
 };
 
@@ -661,6 +799,8 @@ const EFFECTS: Keys<SceneEffects> = {
   saltPepper: true,
   gamma: true,
   jpegQuality: true,
+  chromatic: true,
+  whiteBalance: true,
 };
 
 const BACKGROUNDS: Record<SceneBackground["type"], Record<string, true>> = {
@@ -668,6 +808,7 @@ const BACKGROUNDS: Record<SceneBackground["type"], Record<string, true>> = {
   gradient: { from: true, to: true },
   texture: { color: true, amount: true },
   clutter: {},
+  transparent: {},
   image: { image: true },
 };
 
@@ -741,19 +882,27 @@ function codeLines(c: SceneCode): string[] {
   const lines = symbolLines(c.format, c.data, c);
   if (c.at) lines.push(`at=${num(c.at[0])},${num(c.at[1])}`);
   if (c.tilt) lines.push(`tilt=${num(c.tilt[0])},${num(c.tilt[1])}`);
+  if (c.occluderAt) lines.push(`occluder_at=${num(c.occluderAt[0])},${num(c.occluderAt[1])}`);
   for (const key of [
     "modulePx",
     "rotate",
     "distance",
     "curve",
     "warp",
+    "crumple",
     "contrast",
     "printGrowth",
     "barHeight",
     "damage",
-    "occlude",
+    "occluders",
+    "occluderSize",
     "halftone",
+    "screen",
     "shine",
+    "grain",
+    "roughEdges",
+    "fade",
+    "offCanvas",
     "random",
   ] as const) {
     const value = c[key];
@@ -764,6 +913,9 @@ function codeLines(c: SceneCode): string[] {
   if (c.foreground !== undefined) lines.push(`foreground=${color(c.foreground)}`);
   if (c.background !== undefined)
     lines.push(`background=${c.background === "none" ? "none" : color(c.background)}`);
+  if (c.bottle !== undefined) lines.push(`bottle=${color(c.bottle)}`);
+  if (c.damageKind !== undefined) lines.push(`damage_kind=${text(c.damageKind)}`);
+  if (c.occluderKind !== undefined) lines.push(`occluder_kind=${text(c.occluderKind)}`);
   if (c.quietZone !== undefined) lines.push(quietZone(c.quietZone));
   return lines;
 }

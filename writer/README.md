@@ -78,9 +78,17 @@ for truth in &sample.codes {
 # Ok::<(), tapirscan_write::Error>(())
 ```
 
+The canvas is plain white unless `background` says otherwise;
+`Background::Transparent` gives an image with a real alpha channel; readers
+ignore alpha, so `Image::flatten` it over a color before reading. `curve`
+wraps a label around a bottle, and `random` distortions never rotate a code.
+
 Codes take their own distortions and the whole image camera effects; each
-`Truth` has the format, text, corners, module size and a readability margin
-measured on the final image. The guide lists the
+`Truth` has the format, text, corners, outline, module size, the share covered
+by occluders and a readability margin measured on the final image. Every option
+has one range, and `render` (like `Effects::random`) returns an error for values
+outside it instead of clamping them. The `Option` fields of `Code` are the ones
+`random` may draw; a set value always wins. The guide lists the
 [distortions](../docs/GENERATING_BARCODES.md#per-code),
 [image effects and backgrounds](../docs/GENERATING_BARCODES.md#whole-image) and
 [ground-truth fields](../docs/GENERATING_BARCODES.md#ground-truth).

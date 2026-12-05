@@ -509,6 +509,11 @@ for truth in sample.codes:
     print(truth.format, truth.text, truth.corners, truth.module_px)
 ```
 
+The canvas is plain white unless `background` says otherwise;
+`background={"type": "transparent"}` gives an image with a real alpha channel.
+The scanner ignores alpha: `pixel_image()` composites it over white, and
+`flatten("RRGGBB")` over a color of your choice.
+
 `sample.image` is a `WrittenImage` (`width`, `height`, `channels`, `data`). A
 rejected payload or option raises `WriteError` (a `ValueError`) with the
 encoder's message and a `.code` shared with JavaScript: `"invalid_data"`,

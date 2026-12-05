@@ -226,3 +226,23 @@ export async function ownedCameraConsumer(track: MediaStreamTrack) {
   await controls.setContinuousFocus();
   controls.dispose();
 }
+
+import type { SceneCode, SceneTruth } from "tapirscan/write";
+export function sceneConsumer(truth: SceneTruth) {
+  const code: SceneCode = {
+    format: "QRCode",
+    data: "x",
+    occluders: 1,
+    occluderKind: "finger",
+    occluderSize: 2,
+    occluderAt: [0.5, 0.5],
+    grain: 0.2,
+    roughEdges: 0.2,
+    fade: 0.2,
+  };
+  // @ts-expect-error The old name is gone.
+  const old: SceneCode = { format: "QRCode", data: "x", occlude: 1 };
+  const outline: [number, number][] = truth.outline;
+  const covered: number = truth.covered;
+  return { code, old, outline, covered };
+}

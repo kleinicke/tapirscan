@@ -23,7 +23,10 @@ import tapirscan
 from tapirscan import Format
 from tapirscan.write import (
     Code,
+    CodeTruth,
     ImageBackground,
+    Scene,
+    SceneEffects,
     SymbolOptions,
     WriteError,
     WrittenImage,
@@ -168,6 +171,161 @@ class WriteTest(unittest.TestCase):
             self.assertEqual(
                 read(a.image, ["QRCode", "EAN13"]), ["4006381333931", "scene"]
             )
+        clear = scene(
+            200, 200, [Code("Aztec", "c")], background={"type": "transparent"}
+        )
+        self.assertEqual(clear.image.channels, 4)
+        self.assertEqual(set(clear.image.data[3::4]) >= {0, 255}, True)
+        flat = clear.image.flatten()
+        self.assertEqual(set(flat.data[3::4]), {255})
+        self.assertEqual(clear.image.pixel_image().data, flat.data)
+
+    def test_flatten(self) -> None:
+        """Flatten composites over an opaque color and leaves opaque images."""
+        data = bytes([0, 0, 0, 0, 10, 20, 30, 255, 0, 100, 200, 128])
+        rgba = WrittenImage(3, 1, 4, data)
+        self.assertEqual(
+            list(rgba.flatten().data),
+            [255, 255, 255, 255, 10, 20, 30, 255, 127, 177, 227, 255],
+        )
+        self.assertEqual(list(rgba.flatten("#102030").data[:4]), [16, 32, 48, 255])
+        gray = image("QRCode", "x")
+        self.assertIs(gray.flatten(), gray)
+        with self.assertRaisesRegex(WriteError, "opaque"):
+            rgba.flatten("ffffff80")
+
+    def test_scene_options(self) -> None:
+        """Distortion, damage and effect options reach the writer."""
+
+        def render(
+            change: dict[str, Any] | None = None, effects: SceneEffects | None = None
+        ) -> Scene:
+            return scene(
+                400,
+                300,
+                [Code("QRCode", "worn", at=(200, 150), module_px=5, **(change or {}))],
+                seed=7,
+                color=True,
+                background={"type": "solid", "color": "808080"},
+                effects=effects,
+            )
+
+        plain = render().image.data
+        changes: list[dict[str, Any]] = [
+            {"crumple": 1.5},
+            {"screen": 0.4},
+            {"damage": 0.1},
+            {"damage": 0.1, "damage_kind": "dropout"},
+            {"occluders": 1},
+            {"occluders": 1, "occluder_kind": "sticker"},
+            {"occluders": 1, "occluder_kind": "sticker", "occluder_size": 2},
+            {"occluders": 1, "occluder_kind": "sticker", "occluder_at": (0.5, 0.5)},
+            {"grain": 0.6},
+            {"rough_edges": 0.6},
+            {"fade": 0.6},
+            {"halftone": 0.5},
+        ]
+        for change in changes:
+            self.assertNotEqual(render(change).image.data, plain, change)
+        self.assertNotEqual(
+            render({"curve": 40, "bottle": "#285a32"}).image.data,
+            render({"curve": 40}).image.data,
+        )
+        self.assertNotEqual(render(effects={"chromatic": 3}).image.data, plain)
+        self.assertNotEqual(render(effects={"white_balance": 0.8}).image.data, plain)
+        self.assertEqual(render().codes[0].visible, 1)
+        cut = scene(
+            200,
+            200,
+            [Code("QRCode", "cut", at=(10, 100), module_px=5, off_canvas=0.5)],
+        )
+        self.assertTrue(0 < cut.codes[0].visible < 1)
+        bad: list[tuple[dict[str, Any], str]] = [
+            ({"damage_kind": "scratch"}, "unknown damage_kind: scratch"),
+            ({"occluder_kind": "thumb"}, "unknown occluder_kind: thumb"),
+            ({"bottle": "285a3280"}, "opaque"),
+        ]
+        for change, message in bad:
+            with self.assertRaisesRegex(WriteError, message):
+                render(change)
+
+    def test_scene_ranges(self) -> None:
+        """Values outside an option's range are errors; explicit ones win."""
+
+        def render(change: dict[str, Any] | None = None, **options: Any) -> Scene:  # noqa: ANN401
+            code = Code("QRCode", "range", **(change or {}))
+            return scene(400, 400, [code], **options)
+
+        bad_code: list[tuple[dict[str, Any], str]] = [
+            ({"damage": 5}, "`damage` must be between 0 and 1, got 5"),
+            ({"damage": -1}, "`damage`"),
+            ({"damage": float("nan")}, "finite number"),
+            ({"curve": 170}, "`curve` must be between 0 and 80"),
+            ({"warp": -2}, "`warp`"),
+            ({"distance": -1}, "`distance`"),
+            ({"module_px": 0}, "`module_px`"),
+            ({"print_growth": 3}, "`print_growth`"),
+            ({"tilt": (90, 0)}, "`tilt`"),
+            ({"occluders": 200}, "`occluders` must be between 0 and 20"),
+            ({"occluder_size": 0}, "`occluder_size`"),
+            ({"occluder_at": (9, 0)}, "`occluder_at`"),
+            ({"grain": 2}, "`grain`"),
+            ({"grain": 0.5, "background": "none"}, "`grain`"),
+            ({"rough_edges": -0.1}, "`rough_edges`"),
+            ({"fade": 2}, "`fade`"),
+            ({"bottle": "285a32"}, "`bottle`"),
+            ({"bar_height": 0}, "`bar_height`"),
+        ]
+        for change, message in bad_code:
+            with self.assertRaisesRegex(WriteError, message):
+                render(change)
+        bad_effects: list[tuple[Any, str]] = [
+            ({"noise": float("nan")}, "finite number"),
+            ({"blur": -3}, "`blur`"),
+            ({"salt_pepper": 5}, "`salt_pepper`"),
+            ({"jpeg_quality": 200}, "`jpeg_quality` must be between 0 and 100"),
+            ({"downsample": 0.5}, "`downsample`"),
+        ]
+        for effects, message in bad_effects:
+            with self.assertRaisesRegex(WriteError, message):
+                render(effects=effects)
+        with self.assertRaisesRegex(WriteError, "`random_effects`"):
+            render(random_effects=2)
+        with self.assertRaisesRegex(WriteError, "`decoys` must be between 0 and 255"):
+            render(decoys=256)
+        compressed = render(effects={"jpeg_quality": 100}).image.data
+        self.assertNotEqual(compressed, render().image.data)
+        for seed in range(8):
+            kept = render({"damage": 0, "occluders": 0, "random": 1}, seed=seed)
+            self.assertEqual(kept.codes[0].covered, 0)
+
+    def test_outline_and_covered(self) -> None:
+        """The truth follows curved labels and reports occlusion of linear codes."""
+
+        def truth(**change: Any) -> CodeTruth:  # noqa: ANN401
+            code = Code(
+                "EAN13",
+                "400638133393",
+                at=(250, 150),
+                module_px=3,
+                bar_height=60,
+                **change,
+            )
+            return scene(500, 300, [code], seed=5).codes[0]
+
+        clean = truth(curve=60)
+        self.assertEqual(clean.covered, 0)
+        self.assertEqual(len(clean.outline), 64)
+        self.assertEqual(clean.outline[::16], clean.corners)
+        straight = (clean.corners[0][1] + clean.corners[1][1]) / 2
+        self.assertGreater(abs(clean.outline[8][1] - straight), 2)
+        finger = truth(
+            occluders=1,
+            occluder_kind="finger",
+            occluder_size=2,
+            occluder_at=(0.5, 0.5),
+        )
+        self.assertGreater(finger.covered, 0.02)
 
     def test_threads(self) -> None:
         """Concurrent calls from threads keep their outputs apart."""

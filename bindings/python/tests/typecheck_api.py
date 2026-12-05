@@ -2,6 +2,7 @@
 
 import tapirscan as barcode
 from tapirscan import Barcode, ImageInput, InspectionResult, PixelImage, ScanResult
+from tapirscan.write import Code, CodeTruth
 from typing_extensions import assert_type
 
 
@@ -44,3 +45,21 @@ def consumer(image: ImageInput, scanner: barcode.Scanner) -> None:
     barcode.inspect(object())  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
     result[0]  # type: ignore[index]  # ty: ignore[not-subscriptable]
     result.barcodes[0].text = "overwrite"  # type: ignore[misc]  # ty: ignore[invalid-assignment]
+
+
+def scene_consumer(truth: CodeTruth) -> None:
+    """Scene option names and ground truth types."""
+    Code(
+        "QRCode",
+        "x",
+        occluders=1,
+        occluder_kind="finger",
+        occluder_size=2,
+        occluder_at=(0.5, 0.5),
+        grain=0.2,
+        rough_edges=0.2,
+        fade=0.2,
+    )
+    Code("QRCode", "x", occlude=1)  # type: ignore[call-arg]  # ty: ignore[unknown-argument]
+    assert_type(truth.outline, tuple[tuple[float, float], ...])
+    assert_type(truth.covered, float)

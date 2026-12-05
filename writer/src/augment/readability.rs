@@ -62,6 +62,7 @@ pub(super) struct Score {
     pub margin_p5: f32,
     pub errors: f32,
     pub contrast: f32,
+    pub visible: f32,
 }
 
 /// Module centres of an undamaged symbol: `points` yields (u, v, line) in
@@ -106,7 +107,7 @@ pub(super) fn probes(
 }
 
 /// Luminance of the final image at a canvas point, bilinear between pixel
-/// centres.
+/// centres. Transparent pixels count as seen over white.
 fn luminance(img: &Image, (x, y): (f32, f32)) -> f32 {
     let (w, h) = (img.width, img.height);
     let px = |i: usize, j: usize| -> f32 {
@@ -114,7 +115,8 @@ fn luminance(img: &Image, (x, y): (f32, f32)) -> f32 {
         if img.channels == 1 {
             f32::from(img.data[k])
         } else {
-            luma_f([k, k + 1, k + 2].map(|i| f32::from(img.data[i])))
+            let v = luma_f([k, k + 1, k + 2].map(|i| f32::from(img.data[i])));
+            255.0 + (v - 255.0) * f32::from(img.data[k + 3]) / 255.0
         }
     };
     bilinear_by(w, h, x - 0.5, y - 0.5, px)
@@ -142,6 +144,7 @@ pub(super) fn score(probes: &[Probe], img: &Image) -> Score {
         margin_p5: -1.0,
         errors: 1.0,
         contrast: 0.0,
+        visible: 0.0,
     })
 }
 
@@ -181,11 +184,17 @@ fn score_line(probes: &[Probe], values: &[Option<f32>], idx: &[usize]) -> Score 
     };
     let mut margins = Vec::with_capacity(idx.len());
     let mut wrong = 0usize;
+    let mut seen = 0usize;
     for &i in idx {
         let Some(v) = values[i] else {
+            // Off the canvas or turned away: as bad as a module can be.
             wrong += 1;
+            if probes[i].intact {
+                margins.push(-1.0);
+            }
             continue;
         };
+        seen += 1;
         let (bx, by) = bin(i);
         let mut local = [0.0f32; 4];
         for y in by.saturating_sub(1)..(by + 2).min(nby) {
@@ -226,5 +235,10 @@ fn score_line(probes: &[Probe], values: &[Option<f32>], idx: &[usize]) -> Score 
             wrong as f32 / idx.len() as f32
         },
         contrast,
+        visible: if idx.is_empty() {
+            0.0
+        } else {
+            seen as f32 / idx.len() as f32
+        },
     }
 }

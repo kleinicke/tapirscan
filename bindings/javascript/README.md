@@ -990,6 +990,11 @@ const { image, codes } = writer.scene({
 for (const c of codes) console.log(c.format, c.text, c.corners, c.modulePx);
 ```
 
+The canvas is plain white unless `background` says otherwise;
+`{ type: "transparent" }` gives an image with a real alpha channel. The scanner
+ignores alpha, so pass such an image through `flatten(image, "ffffff")` (exported
+by `tapirscan/write`) before reading it.
+
 The same options and seed give the same pixels with the same package version. See
 [Generating barcodes](https://github.com/kleinicke/tapirscan/blob/main/docs/GENERATING_BARCODES.md) for every distortion and
 effect.

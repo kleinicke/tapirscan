@@ -12,13 +12,18 @@
 use super::rng::Rng;
 use crate::render::luma_f;
 
-/// Planar image: `channels` planes of `width * height` samples.
+/// Planar image: `channels` color planes of `width * height` samples, plus an
+/// alpha plane on a transparent canvas.
 #[derive(Clone, Debug)]
 #[allow(clippy::struct_field_names)] // `Planes::planes` is the plane list itself
 pub(crate) struct Planes {
     pub(crate) width: usize,
     pub(crate) height: usize,
     pub(crate) planes: Vec<Vec<f32>>,
+    /// Opacity (0-255) of a transparent canvas, `None` for an opaque one.
+    /// While it is there, the color planes are premultiplied by it, up to
+    /// [`Planes::unpremultiply`].
+    pub(crate) alpha: Option<Vec<f32>>,
 }
 
 impl Planes {
@@ -27,19 +32,37 @@ impl Planes {
             width,
             height,
             planes: vec![vec![0.0; width * height]; channels],
+            alpha: None,
         }
     }
 
+    /// Apply a spatial filter to every plane, alpha included: with
+    /// premultiplied color that blurs and resamples transparency correctly.
     fn each(&mut self, mut f: impl FnMut(&mut [f32], usize, usize)) {
         let (w, h) = (self.width, self.height);
-        for p in &mut self.planes {
+        for p in self.planes.iter_mut().chain(&mut self.alpha) {
             f(p, w, h);
+        }
+    }
+
+    /// Turn premultiplied color into straight color. Fully transparent pixels
+    /// become white, for viewers that ignore alpha.
+    pub(crate) fn unpremultiply(&mut self) {
+        let Some(alpha) = &self.alpha else { return };
+        for p in &mut self.planes {
+            for (v, &a) in p.iter_mut().zip(alpha) {
+                *v = if a < 0.5 { 255.0 } else { *v * 255.0 / a };
+            }
         }
     }
 }
 
+/// Share of the light that still reaches the darkest spot of a gradient,
+/// vignette or shadow: scattered ambient light.
+const AMBIENT: f32 = 0.15;
+
 /// Multiply by a smooth light field: linear gradient, vignette and a soft
-/// shadow edge; then add a glare spot.
+/// shadow edge over an ambient floor; then add a glare spot.
 pub(crate) fn illuminate(
     img: &mut Planes,
     gradient: f32,
@@ -73,21 +96,23 @@ pub(crate) fn illuminate(
                 let t = ((fx * sx + fy * sy - s_off) / soft).clamp(-1.0, 1.0);
                 m *= 1.0 - shadow * 0.5 * (1.0 + t);
             }
-            field[y * img.width + x] = m.max(0.0);
+            field[y * img.width + x] = AMBIENT + (1.0 - AMBIENT) * m.max(0.0);
             if glare > 0.0 {
                 let d2 = ((x as f32 - glx).powi(2) + (y as f32 - gly).powi(2)) / (2.0 * gls * gls);
                 add[y * img.width + x] = glare * (-d2).exp();
             }
         }
     }
-    img.each(|p, _, _| {
+    for p in &mut img.planes {
         for (i, v) in p.iter_mut().enumerate() {
             *v *= field[i];
             if let Some(&g) = add.get(i) {
-                *v += (255.0 - *v) * g;
+                // Premultiplied white on a transparent canvas.
+                let white = img.alpha.as_ref().map_or(255.0, |a| a[i]);
+                *v += (white - *v) * g;
             }
         }
-    });
+    }
 }
 
 /// Separable Gaussian blur.
@@ -263,25 +288,90 @@ pub(crate) fn resample(img: &mut Planes, factor: f32) {
     });
 }
 
-/// Gaussian, signal-dependent (shot) and salt-and-pepper noise.
-pub(crate) fn noise(img: &mut Planes, sigma: f32, shot: f32, salt_pepper: f32, rng: &mut Rng) {
-    if sigma <= 0.0 && shot <= 0.0 && salt_pepper <= 0.0 {
+/// Gaussian and signal-dependent (shot) noise.
+pub(crate) fn noise(img: &mut Planes, sigma: f32, shot: f32, rng: &mut Rng) {
+    if sigma <= 0.0 && shot <= 0.0 {
         return;
     }
     let n = img.width * img.height;
     for i in 0..n {
-        let sp = salt_pepper > 0.0 && rng.chance(salt_pepper);
-        let value = if rng.chance(0.5) { 255.0 } else { 0.0 };
         // The same noise sample for every channel keeps color noise modest.
         let g = rng.normal();
         for p in &mut img.planes {
-            if sp {
-                p[i] = value;
-                continue;
-            }
             let v = p[i];
             let sd = (sigma * sigma + shot * v.max(0.0)).sqrt();
             p[i] = v + sd * g;
+        }
+    }
+}
+
+/// Impulse noise on about `share` of the pixels, like hot, stuck and dead
+/// sensor pixels: each pulls one color channel (every channel of a gray
+/// image) part or all of the way to black or white, and demosaicing smears a
+/// quarter of that into the four neighbours.
+pub(crate) fn salt_pepper(img: &mut Planes, share: f32, rng: &mut Rng) {
+    if share <= 0.0 {
+        return;
+    }
+    let (w, h) = (img.width, img.height);
+    let count = (share.min(1.0) * (w * h) as f32).round() as usize;
+    let ch = img.planes.len();
+    for _ in 0..count {
+        let i = rng.below(w * h);
+        let target = if rng.chance(0.5) { 255.0 } else { 0.0 };
+        let strength = rng.range(0.5, 1.0);
+        let k = if ch == 1 { 0 } else { rng.below(ch) };
+        let (x, y) = (i % w, i / w);
+        let p = &mut img.planes[k];
+        p[i] += (target - p[i]) * strength;
+        let around = [
+            (x > 0).then(|| i - 1),
+            (x + 1 < w).then(|| i + 1),
+            (y > 0).then(|| i - w),
+            (y + 1 < h).then(|| i + w),
+        ];
+        for j in around.into_iter().flatten() {
+            p[j] += (target - p[j]) * strength * 0.25;
+        }
+    }
+}
+
+/// Lateral chromatic aberration: red magnified and blue shrunk about the
+/// image centre so that they sit `shift` pixels off green in the corners.
+/// Gray images are left as they are.
+pub(crate) fn chromatic(img: &mut Planes, shift: f32) {
+    if shift <= 0.0 || img.planes.len() != 3 {
+        return;
+    }
+    let (w, h) = (img.width, img.height);
+    let (cx, cy) = (w as f32 / 2.0, h as f32 / 2.0);
+    let k = shift / cx.hypot(cy).max(1.0);
+    for (plane, s) in [(0, 1.0 + k), (2, 1.0 - k)] {
+        let src = img.planes[plane].clone();
+        let p = &mut img.planes[plane];
+        for y in 0..h {
+            for x in 0..w {
+                let (fx, fy) = (x as f32 + 0.5 - cx, y as f32 + 0.5 - cy);
+                // Sample where this color came from.
+                p[y * w + x] = bilinear(&src, w, h, cx + fx / s - 0.5, cy + fy / s - 0.5);
+            }
+        }
+    }
+}
+
+/// White balance error of `strength` (0-1): a warm or cool cast with a
+/// slight green or magenta tint, as from a wrong color temperature. Gray
+/// images are left as they are.
+pub(crate) fn white_balance(img: &mut Planes, strength: f32, rng: &mut Rng) {
+    if strength <= 0.0 || img.planes.len() != 3 {
+        return;
+    }
+    let warm = rng.range(-1.0, 1.0) * strength;
+    let tint = rng.range(-1.0, 1.0) * strength;
+    let gains = [1.0 + 0.3 * warm, 1.0 + 0.1 * tint, 1.0 - 0.3 * warm];
+    for (p, g) in img.planes.iter_mut().zip(gains) {
+        for v in p.iter_mut() {
+            *v *= g;
         }
     }
 }
@@ -291,11 +381,9 @@ pub(crate) fn gamma(img: &mut Planes, gamma: f32) {
     if (gamma - 1.0).abs() < 1e-3 {
         return;
     }
-    img.each(|p, _, _| {
-        for v in p.iter_mut() {
-            *v = 255.0 * (v.clamp(0.0, 255.0) / 255.0).powf(gamma);
-        }
-    });
+    for v in img.planes.iter_mut().flatten() {
+        *v = 255.0 * (v.clamp(0.0, 255.0) / 255.0).powf(gamma);
+    }
 }
 
 const JPEG_LUMA: [u8; 64] = [
@@ -310,13 +398,13 @@ const JPEG_CHROMA: [u8; 64] = [
 ];
 
 /// JPEG-like compression: 8×8 DCT, quantisation with the standard tables at
-/// `quality` (1-100), inverse DCT. Color images are processed in `YCbCr`
-/// (without chroma subsampling).
+/// `quality` (1-100, 0 = off), inverse DCT. Color images are processed in `YCbCr`
+/// with 4:2:0 chroma subsampling (chroma averaged over 2×2 pixels).
 pub(crate) fn jpeg(img: &mut Planes, quality: u8) {
-    if quality == 0 || quality >= 100 {
+    if quality == 0 {
         return;
     }
-    let q = u32::from(quality.clamp(1, 99));
+    let q = u32::from(quality);
     let scale = if q < 50 { 5000 / q } else { 200 - 2 * q };
     let table = |base: &[u8; 64]| -> [f32; 64] {
         std::array::from_fn(|i| ((u32::from(base[i]) * scale + 50) / 100).clamp(1, 255) as f32)
@@ -332,10 +420,25 @@ pub(crate) fn jpeg(img: &mut Planes, quality: u8) {
         a * ((2.0 * n + 1.0) * k * std::f32::consts::PI / 16.0).cos()
     });
     let color = img.planes.len() == 3;
+    let (w, h) = (img.width, img.height);
     if color {
         to_ycbcr(img, true);
+        for p in &mut img.planes[1..] {
+            for by in (0..h).step_by(2) {
+                for bx in (0..w).step_by(2) {
+                    let idx: Vec<usize> = [(0, 0), (1, 0), (0, 1), (1, 1)]
+                        .iter()
+                        .filter(|&&(dx, dy)| bx + dx < w && by + dy < h)
+                        .map(|&(dx, dy)| (by + dy) * w + bx + dx)
+                        .collect();
+                    let mean = idx.iter().map(|&i| p[i]).sum::<f32>() / idx.len() as f32;
+                    for i in idx {
+                        p[i] = mean;
+                    }
+                }
+            }
+        }
     }
-    let (w, h) = (img.width, img.height);
     for (pi, p) in img.planes.iter_mut().enumerate() {
         let qt = if pi == 0 { &ql } else { &qc };
         let mut block = [0.0f32; 64];

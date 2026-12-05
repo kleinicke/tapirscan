@@ -34,6 +34,31 @@ impl Image {
     pub fn to_png(&self) -> Vec<u8> {
         crate::png::png(self)
     }
+
+    /// The image composited over an opaque `background`, with alpha 255.
+    ///
+    /// The reader ignores alpha, so a transparent render (a code on a
+    /// transparent augment background, or a [`RenderOptions::background`]
+    /// with alpha below 255) reads as whatever
+    /// its color channels hold. Flatten it first to see it as it would look on
+    /// paper or a screen. Gray images have no alpha and are returned as they
+    /// are.
+    #[must_use]
+    pub fn flatten(&self, background: [u8; 3]) -> Image {
+        let mut out = self.clone();
+        if self.channels != 4 {
+            return out;
+        }
+        for p in out.data.as_chunks_mut::<4>().0 {
+            let a = u32::from(p[3]);
+            for (v, &b) in p[..3].iter_mut().zip(&background) {
+                let mixed = (u32::from(*v) * a + u32::from(b) * (255 - a) + 127) / 255;
+                *v = u8::try_from(mixed).unwrap_or(u8::MAX);
+            }
+            p[3] = 255;
+        }
+        out
+    }
 }
 
 /// Raster settings. Start from [`RenderOptions::default`] and set the fields
@@ -391,6 +416,28 @@ mod tests {
             SymbolKind::Linear(Linear::new(vec![1, 1, 2, 1], 2)),
             String::new(),
         )
+    }
+
+    #[test]
+    fn flatten_composites_over_the_background() {
+        let img = Image {
+            width: 3,
+            height: 1,
+            channels: 4,
+            data: vec![10, 20, 30, 255, 200, 100, 0, 0, 0, 0, 0, 128],
+        };
+        let flat = img.flatten([255, 255, 255]);
+        assert_eq!(
+            flat.data,
+            vec![10, 20, 30, 255, 255, 255, 255, 255, 127, 127, 127, 255]
+        );
+        let gray = Image {
+            width: 1,
+            height: 1,
+            channels: 1,
+            data: vec![9],
+        };
+        assert_eq!(gray.flatten([255, 0, 0]), gray);
     }
 
     #[test]

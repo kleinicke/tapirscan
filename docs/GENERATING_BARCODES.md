@@ -254,7 +254,7 @@ JavaScript and Python differ only in naming and in how per-code symbol options a
 
 Backgrounds are the same objects in both: `{ type: "solid", color }`,
 `{ type: "gradient", from, to }`, `{ type: "texture", color, amount }`,
-`{ type: "clutter" }` and `{ type: "image", image }`.
+`{ type: "clutter" }`, `{ type: "image", image }` and `{ type: "transparent" }`.
 
 ### On your own photo
 
@@ -295,44 +295,153 @@ make it sit in the scene.
 
 ### Per code
 
-| Option                          | Effect                                                                            |
-| ------------------------------- | --------------------------------------------------------------------------------- |
-| `at`, `modulePx` / `module_px`  | centre in pixels, module size in pixels                                           |
-| `rotate`                        | in-plane rotation (degrees)                                                       |
-| `tilt`, `distance`              | perspective tilt (yaw, pitch in degrees); camera distance in label diagonals      |
-| `curve`                         | wrapped around a cylinder (degrees over the half width; more is a thinner bottle) |
-| `shine`                         | 0–1, glossy label: a specular stripe along the bottle and darker sides            |
-| `warp`                          | wavy paper, amplitude in modules                                                  |
-| `mirror`, `invert`              | mirrored, light-on-dark                                                           |
-| `foreground`, `background`      | opaque `RRGGBB` colors; background `"none"` prints the ink straight on the scene  |
-| `contrast`                      | 0–1, how far ink and paper are apart                                              |
-| `printGrowth` / `print_growth`  | ink spread in modules (negative: thinner bars)                                    |
-| `quietZone`, `barHeight`        | as for `image`                                                                    |
-| `damage`, `occlude`, `halftone` | fraction of flipped cells, number of blobs, dot period (px)                       |
-| `random`                        | 0–1, draws all unset distortions at that strength                                 |
+Every number has one range, the same in Rust, JavaScript and Python (ends
+included). A value outside it, or one that is not finite, is an
+`invalid_option` error; nothing is clamped. `damageKind`, `occluderKind`,
+`occluderSize` and `occluderAt` only matter with `damage` or `occluders`.
+
+| Option                           | Range (default)               | Effect                                                                                       |
+| -------------------------------- | ----------------------------- | -------------------------------------------------------------------------------------------- |
+| `at`                             | pixels (a free spot)          | centre of the code                                                                           |
+| `modulePx` / `module_px`         | above 0 to 1000 (3)           | smallest module size in pixels after distortion                                              |
+| `rotate`                         | any angle (0)                 | clockwise in-plane rotation in degrees                                                       |
+| `tilt`                           | yaw and pitch, each -85 to 85 | perspective tilt in degrees                                                                  |
+| `distance`                       | 0.5–100 (2.5)                 | camera distance in label diagonals; smaller is a stronger perspective                        |
+| `curve`                          | 0–80 (0)                      | label on a bottle: degrees its half width wraps around a cylinder (more is a thinner bottle) |
+| `bottle`                         | opaque `RRGGBB`               | draws the bottle itself around a curved label; needs a `curve` of at least 1                 |
+| `shine`                          | 0–1 (0)                       | glossy label: a specular stripe along the bottle and still darker sides                      |
+| `warp`                           | 0–10 (0)                      | wavy paper: how far the print moves at most, in modules                                      |
+| `crumple`                        | 0–5 (0)                       | crumpled paper with sharp folds: height scale in modules (typically 0.5–3)                   |
+| `mirror`, `invert`               | flags                         | mirrored, light-on-dark                                                                      |
+| `foreground`, `background`       | opaque `RRGGBB`               | ink and label colors; background `"none"` prints the ink straight on the scene               |
+| `contrast`                       | 0–1 (1)                       | how far ink and paper are apart                                                              |
+| `printGrowth` / `print_growth`   | -1 to 1 (0)                   | ink spread in modules (negative: thinner bars)                                               |
+| `quietZone` / `quiet_zone`       | as for `image`                | quiet zone in modules                                                                        |
+| `barHeight` / `bar_height`       | whole number, 1–65535         | bar height of linear codes in modules                                                        |
+| `grain`                          | 0–1 (0)                       | paper grain: mottling and fibres that darken paper and ink unevenly; needs a label           |
+| `roughEdges` / `rough_edges`     | 0–1 (0)                       | ragged ink edges: ink bleeds and breaks along the paper's fibres, by up to about 0.4 modules |
+| `fade`                           | 0–1 (0)                       | faded, uneven ink in soft patches and mottles, as from a worn ribbon or an old print         |
+| `damage`                         | 0–1 (0)                       | share of the symbol area damaged; for kind `cells`, share of module cells flipped            |
+| `damageKind` / `damage_kind`     | see below (`mixed`)           | what the damage looks like                                                                   |
+| `occluders`                      | whole number, 0–20 (0)        | number of things in front of the code                                                        |
+| `occluderKind` / `occluder_kind` | see below (`mixed`)           | what they are                                                                                |
+| `occluderSize` / `occluder_size` | 0.1–5 (1)                     | factor on their usual size                                                                   |
+| `occluderAt` / `occluder_at`     | each -5 to 5 (random)         | where they sit, in shares of the symbol: (0, 0) its top-left, (1, 1) its bottom-right corner |
+| `halftone`                       | 0–10 (0)                      | halftone screen period in modules (0: solid ink)                                             |
+| `screen`                         | 0–10 (0)                      | code shown on a display: pixel pitch in modules (0: printed)                                 |
+| `offCanvas` / `off_canvas`       | 0–1 (0)                       | share of a randomly placed code's width and height that may lie off the canvas               |
+| `random`                         | 0–1 (0)                       | random distortions of that strength, see below                                               |
+
+`random` draws `tilt`, `curve`, `warp`, `crumple`, `contrast`, `printGrowth`,
+`damage`, `occluders` and `shine` from the scene seed, each only if you leave it
+out: any value you set wins, `contrast: 1` or `damage: 0` included. It never
+rotates a code in the image plane and adds no paper effects (`grain`,
+`roughEdges`, `fade`). Every random feature has its own stream, so adding one
+option leaves the others as they were.
+
+Damage kinds:
+
+| `damageKind` | Looks like                                                                         |
+| ------------ | ---------------------------------------------------------------------------------- |
+| `mixed`      | a worn label: scratches, scuffs, voids, blots and dropout lines, tears rarely      |
+| `scratches`  | thin, long, slightly bent scratches that take the ink off                          |
+| `scuffs`     | soft, streaky patches rubbed off                                                   |
+| `voids`      | small round spots without ink, in clusters                                         |
+| `blots`      | ink blots and smears                                                               |
+| `dropout`    | thin unprinted lines across the label along the print direction (failed printhead) |
+| `tears`      | pieces torn off corners or edges; the scene shows through                          |
+| `cells`      | independent module cells flipped                                                   |
+
+Occluders:
+
+| `occluderKind` | Looks like                                        |
+| -------------- | ------------------------------------------------- |
+| `mixed`        | any of the below                                  |
+| `sticker`      | opaque rounded rectangles of paper or plastic     |
+| `tape`         | translucent strips; the code often stays readable |
+| `finger`       | a shaded fingertip reaching in from an edge       |
+| `dirt`         | clusters of soft, semi-opaque spots               |
+
+Random places often miss the symbol or only graze it. To be sure of a hit, set
+`occluderAt` inside it, for example (0.5, 0.5), and raise `occluderSize`; to
+keep an occluder off the symbol, place it well outside with a small size, for
+example `occluderAt` (0.5, -2.5) and `occluderSize` 0.3. Stickers, tape and
+dirt are centred on that point; a finger reaches in from the nearest label edge
+and ends with its tip there. `covered` in the ground truth says what was hit.
+
+A halftone screen prints ink as dots, solid black included, which keeps small
+unprinted gaps; in color scenes black gets its own screen and other inks one per
+channel. A `halftone` period close to a camera pixel, or a `screen` pitch close
+to one, produces moiré. A display shows its subpixel stripes on colored scenes.
+
+There are no material presets; these combinations are good starting points:
+
+| Material       | Options                                                                                                      |
+| -------------- | ------------------------------------------------------------------------------------------------------------ |
+| matte paper    | `foreground` `1e1c1c`, `background` `ece9e2`, `grain` 0.25, `roughEdges` 0.15, `printGrowth` 0.08            |
+| coarse paper   | `foreground` `2d241c`, `background` `c4a880`, `grain` 0.9, `roughEdges` 0.5, `fade` 0.25, `printGrowth` 0.15 |
+| glossy plastic | `foreground` `08080a`, `background` `fafafc`, `shine` 0.5, `curve` 35, `warp` 0.4                            |
+
+A curved label is seen by a level camera: the middle column keeps its shape,
+and towards the sides columns narrow, the top and bottom edges curve towards each
+other and the surface gets darker. A smaller `distance` curves the edges more.
+`modulePx` stays the smallest module, which is now at the sides, so the middle
+grows with `curve`. `corners` are the four symbol corners; the edges between
+them are curved (see `outline`). Strong curves are harder to read, above all for 2D and postal
+codes.
 
 ### Whole image
 
-`gradient`, `vignette`, `shadow`, `glare` (lighting); `defocus`, `blur`,
-`motionBlur` + `motionAngle` (blur); `downsample` (render larger, scale down);
-`noise`, `shotNoise`, `saltPepper`; `gamma`; `jpegQuality` (JPEG-like 8×8 block
-quantisation). `randomEffects` / `random_effects` (0–1) draws all unset effects.
+These go in `effects`; 0 or absent means off, and the ranges are checked like
+those of a code.
+
+| Effect                                    | Range                   | What it does                                                                       |
+| ----------------------------------------- | ----------------------- | ---------------------------------------------------------------------------------- |
+| `gradient`, `vignette`, `shadow`, `glare` | 0–1                     | lighting: brightness ramp, dark corners, soft shadow, specular spots               |
+| `chromatic`                               | 0–50                    | red/blue shift in pixels at the corners (color scenes only)                        |
+| `defocus`                                 | 0–50                    | defocus blur radius in pixels                                                      |
+| `blur`                                    | 0–50                    | Gaussian blur sigma in pixels                                                      |
+| `motionBlur` / `motion_blur`              | 0–200                   | motion blur length in pixels                                                       |
+| `motionAngle` / `motion_angle`            | any angle               | its direction in degrees                                                           |
+| `downsample`                              | 0 or 1–16               | render larger, scale down by this factor and back up                               |
+| `noise`                                   | 0–255                   | Gaussian sensor noise sigma in 8-bit levels                                        |
+| `shotNoise` / `shot_noise`                | 0–100                   | signal-dependent noise sigma at full white                                         |
+| `saltPepper` / `salt_pepper`              | 0–1                     | share of pixels hit by impulse noise, each moving one channel with a little spread |
+| `whiteBalance` / `white_balance`          | 0–1                     | warm or cool cast with a green or magenta tint (color scenes only)                 |
+| `gamma`                                   | 0 or 0.1–10             | gamma on the final tones (above 1 darkens)                                         |
+| `jpegQuality` / `jpeg_quality`            | 0 or whole number 1–100 | JPEG-like 8×8 block quantisation, with 4:2:0 chroma on color images; 0 is none     |
+
+Very small blur values (a fraction of a pixel) can leave the image unchanged.
+`randomEffects` / `random_effects` (0–1) draws the effects you do not set; one
+you set wins, 0 included.
+
 Backgrounds: solid, gradient, texture, clutter (random shapes and text-like
 strokes) or your own image, scaled to cover. `color` produces RGBA instead of
-gray.
+gray. The default background is plain white (`solid` `ffffff`). `transparent`
+gives the image a real alpha channel (RGBA even without `color`) in which only
+codes and decoys are opaque; add the code's `background="none"` to leave nothing
+but the ink. The readability fields judge a transparent image over white. The
+scanner ignores alpha, so composite a transparent render over an opaque color
+before reading it: `flatten(image, "ffffff")` from `tapirscan/write` in
+JavaScript, `image.flatten("ffffff")` in Python (`pixel_image()` already does
+so over white) and `Image::flatten` in Rust.
 
-`decoys` adds that many barcode-like patches that are not codes (bars of
-random widths, even zebra stripes, random cells, nested squares), placed away
-from the codes. Their corners come back in `decoys`: a reader should find
-nothing there.
+`decoys` (0–255) adds up to that many barcode-like patches that are not codes
+(bars of random widths, even zebra stripes, random cells, nested squares),
+placed away from the codes. Only as many as find room are drawn; their corners
+come back in the result's `decoys`, where a reader should find nothing.
 
 ### Ground truth
 
 Each entry of `codes` has `format`, `text` (what a scanner should return),
 `corners` (top-left, top-right, bottom-right, bottom-left of the symbol without
-quiet zone, in output pixels), `modulePx` (the smallest module size after
-distortion), `elementPx` (the smallest bar or cell after print growth and
+quiet zone, in output pixels), `outline`, `modulePx` (the smallest module size
+after distortion), `elementPx` (the smallest bar or cell after print growth and
 downsampling), `mirrored` and `inverted`.
+
+`outline` is the symbol's edge as a polygon that follows curve, warp and
+crumple: 64 points clockwise from the top-left corner, 16 per edge, so the four
+`corners` are its points 0, 16, 32 and 48.
 
 The readability fields say whether the finished image still carries the code.
 For every module centre of the undamaged symbol the final pixels are compared
@@ -346,7 +455,14 @@ few modules:
 - `marginP5` / `margin_p5`: the 5th percentile, robust to a few bad pixels.
 - `errors`: the share of module centres on the wrong side, damaged and
   occluded modules included: what error correction has to absorb.
+- `covered`: the share (0–1) of the symbol under occluders, where they are at
+  least half opaque: stickers, fingers, dirt and the dense parts of tape;
+  shadows do not count. A linear code can have `errors` 0 and a finger over it,
+  because one clean scan line is enough; `covered` shows the finger.
 - `contrast`: mean light minus mean dark module level, in 8-bit levels.
+- `visible`: the share (0–1) of module centres that are on the canvas and face
+  the camera; below 1 the code is cut off or turned away on a bottle. Linear
+  codes report their best scan line.
 
 On random scenes the Tapirscan reader reads most codes with a positive margin and nearly all codes with no errors; codes with a few percent errors read only sometimes, depending on the error
 correction level. The margin only covers the modules: finding the code needs

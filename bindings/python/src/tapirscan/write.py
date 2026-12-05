@@ -35,7 +35,7 @@ from ._write_registry import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
 
     from .inputs import PixelImage
 
@@ -80,6 +80,15 @@ Variant = Literal[
     "StackedOmni",
     "Rune",
 ]
+
+
+DamageKind = Literal[
+    "mixed", "scratches", "scuffs", "voids", "blots", "dropout", "tears", "cells"
+]
+"""What print damage looks like; ``"mixed"`` (default) is a worn label with
+rare tears, ``"cells"`` flips independent module cells."""
+OccluderKind = Literal["mixed", "sticker", "tape", "finger", "dirt"]
+"""What covers a code; ``"mixed"`` (default) draws from the other kinds."""
 
 
 class SymbolOptions(TypedDict, total=False):
@@ -210,43 +219,118 @@ class WrittenImage:
     def _repr_png_(self) -> bytes:
         return self.png()
 
+    def flatten(self, background: str = "ffffff") -> WrittenImage:
+        """Composite over an opaque ``background`` (``RRGGBB``), with alpha 255.
+
+        The scanner ignores alpha, so flatten a transparent render (a
+        transparent scene, or a ``background`` with alpha) before reading it.
+        Gray and fully opaque images are returned as they are.
+        """
+        value = _color(background)
+        rgba = bytes.fromhex(value)
+        if rgba[3:] not in (b"", b"\xff"):
+            msg = f"flatten needs an opaque color: {background!r}"
+            raise _invalid(msg)
+        alpha = self.data[3::4]
+        if self.channels != 4 or alpha.count(255) == len(alpha):  # noqa: PLR2004
+            return self
+        out = bytearray(self.data)
+        for pixel, a in enumerate(alpha):
+            if a != 255:  # noqa: PLR2004
+                i = 4 * pixel
+                for k in range(3):
+                    out[i + k] = (out[i + k] * a + rgba[k] * (255 - a) + 127) // 255
+                out[i + 3] = 255
+        return WrittenImage(self.width, self.height, self.channels, bytes(out))
+
     def pixel_image(self) -> PixelImage:
-        """Scanner input: ``tapirscan.scan(img.pixel_image())``."""
+        """Scanner input: ``tapirscan.scan(img.pixel_image())``.
+
+        The scanner ignores alpha, so transparent pixels are composited over
+        white; use `flatten` first for another color.
+        """
         from .inputs import PixelImage  # noqa: PLC0415
 
         return PixelImage(
-            self.data, width=self.width, height=self.height, channels=self.channels
+            self.flatten().data,
+            width=self.width,
+            height=self.height,
+            channels=self.channels,
         )
 
 
 @dataclass
 class Code:
-    """One code placed in a scene; unset distortions stay off unless ``random``."""
+    """One code placed in a scene; unset distortions stay off unless ``random``.
+
+    Ranges are inclusive; `scene` raises `WriteError` for values outside them.
+    """
 
     format: WriteFormat
     data: Payload
     at: tuple[float, float] | None = None
+    """Centre in pixels; unset places the code where it fits."""
     module_px: float | None = None
+    """Smallest module size in pixels after distortion, above 0 to 1000 (default 3)."""
     rotate: float | None = None
+    """Clockwise rotation in degrees."""
     tilt: tuple[float, float] | None = None
+    """Perspective yaw and pitch in degrees, each -85 to 85."""
     distance: float | None = None
+    """Camera distance in label diagonals, 0.5-100 (default 2.5); less is stronger."""
     curve: float | None = None
+    """0-80: wrap around a bottle, in degrees the label's half width covers."""
     warp: float | None = None
+    """0-10: smooth paper warp amplitude in modules."""
+    crumple: float | None = None
+    """0-5: crumpled paper, height scale of sharp folds in modules (typically 0.5-3)."""
     mirror: bool = False
     invert: bool = False
     foreground: str | None = None
+    """Ink color."""
     background: str | None = None
     """Label color, or ``"none"`` for ink straight on the scene background."""
     contrast: float | None = None
+    """0-1: contrast between ink and label (default 1, the colors as given)."""
     print_growth: float | None = None
+    """-1 to 1: print gain (positive) or loss in modules."""
     quiet_zone: QuietZone | None = None
     bar_height: int | None = None
+    """Bar height in modules for linear codes, 1-65535."""
     damage: float | None = None
-    occlude: int | None = None
+    """Share (0-1) of the symbol area damaged; for ``"cells"``, of cells flipped."""
+    damage_kind: DamageKind | None = None
+    """What the damage looks like; ``"dropout"`` gives thermal printhead streaks."""
+    occluders: int | None = None
+    """0-20: number of things in front of the code, of kind ``occluder_kind``."""
+    occluder_kind: OccluderKind | None = None
+    occluder_size: float | None = None
+    """0.1-5: size factor of the occluders (default 1)."""
+    occluder_at: tuple[float, float] | None = None
+    """Where the occluders sit, in shares of the symbol ((0, 0) top left, (1, 1)
+    bottom right), each -5 to 5; unset picks random places. A finger reaches in
+    from the nearest label edge with its tip there."""
     halftone: float | None = None
+    """0-10: halftone screen period in modules (0 = solid ink)."""
+    screen: float | None = None
+    """0-10: shown on a display, pixel pitch in modules (0 = printed)."""
     shine: float | None = None
     """0-1: glossy surface with a specular stripe (along the bottle when curved)."""
+    grain: float | None = None
+    """0-1: paper grain, mottling and fibres of the label (needs a label)."""
+    rough_edges: float | None = None
+    """0-1: ragged ink edges, ink bleeding and breaking along the paper's fibres."""
+    fade: float | None = None
+    """0-1: faded, uneven ink in soft patches and mottles."""
+    bottle: str | None = None
+    """Opaque bottle color ``RRGGBB``, drawn around the label; needs a ``curve``
+    of at least 1."""
+    off_canvas: float | None = None
+    """Share (0-1) of a randomly placed code's width and height allowed off canvas."""
     random: float | None = None
+    """0-1: random tilt, curve, warp, crumple, contrast, print growth, damage,
+    occluders and shine of this strength, for those left unset (any value you set
+    wins, 0 included); never rotates."""
     options: SymbolOptions = field(default_factory=SymbolOptions)
 
 
@@ -258,13 +342,22 @@ class CodeTruth:
     on the final image at the module centre (1 clean, 0 on the threshold,
     negative wrong; linear codes: best of five scan lines; -1 when nothing is
     visible), ``margin_p5`` its 5th percentile, ``errors`` the share of module
-    centres on the wrong side (damage and occlusion included) and ``contrast``
-    the mean light minus mean dark level in 8-bit levels.
+    centres on the wrong side (damage and occlusion included), ``contrast``
+    the mean light minus mean dark level in 8-bit levels and ``visible`` the
+    share (0-1) of module centres on the canvas and facing the camera.
+
+    ``outline`` follows curve, warp and crumple: 64 points clockwise from the
+    top-left corner, 16 per edge (corners are points 0, 16, 32 and 48).
+    ``covered`` is the share (0-1) of the symbol under occluders where they are
+    at least half opaque (stickers, fingers, dirt, dense parts of tape); it is
+    set even when a linear code keeps a clean scan line and ``errors`` is 0.
     """
 
     format: WriteFormat
     text: str
     corners: tuple[tuple[float, float], ...]
+    outline: tuple[tuple[float, float], ...]
+    covered: float
     module_px: float
     element_px: float
     mirrored: bool
@@ -273,6 +366,7 @@ class CodeTruth:
     margin_p5: float
     errors: float
     contrast: float
+    visible: float
 
 
 @dataclass(frozen=True)
@@ -280,29 +374,50 @@ class Scene:
     """A synthetic image and the codes in it."""
 
     image: WrittenImage
+    """RGBA with a real alpha channel on a transparent background; see `flatten`."""
     codes: tuple[CodeTruth, ...]
     decoys: tuple[tuple[tuple[float, float], ...], ...] = ()
     """Corners of each decoy patch: places where a reader should find nothing."""
 
 
 class SceneEffects(TypedDict, total=False):
-    """Whole-image camera and print effects; 0 or absent means off."""
+    """Whole-image camera and print effects; 0 or absent means off.
+
+    Ranges are inclusive; `scene` raises `WriteError` for values outside them.
+    """
 
     gradient: float
+    """0-1: uneven illumination, a linear brightness ramp."""
     vignette: float
+    """0-1: darkening towards the corners."""
     shadow: float
+    """0-1: a soft-edged shadow across part of the image."""
     glare: float
+    """0-1: bright specular glare spots."""
     defocus: float
+    """0-50: defocus blur radius in pixels."""
     blur: float
+    """0-50: Gaussian blur sigma in pixels."""
     motion_blur: float
+    """0-200: linear motion blur length in pixels."""
     motion_angle: float
+    """Direction of the motion blur in degrees (any finite angle)."""
     downsample: float
+    """0, or 1-16: resolution is divided by this factor and scaled back up."""
     noise: float
+    """0-255: Gaussian sensor noise sigma in 8-bit levels."""
     shot_noise: float
+    """0-100: signal-dependent noise sigma at full white in 8-bit levels."""
     salt_pepper: float
+    """0-1: share of pixels hit by impulse noise, one channel with a little spread."""
     gamma: float
-    jpeg_quality: float
-    """1-100; JPEG-like block quantisation."""
+    """0 (off), or 0.1-10: gamma applied to the final tones (above 1 darkens)."""
+    jpeg_quality: int
+    """1-100, or 0 for none: JPEG-like block quantisation, 4:2:0 chroma on color."""
+    chromatic: float
+    """0-50: red/blue shift in pixels at the corners (color scenes only)."""
+    white_balance: float
+    """0-1: warm or cool cast with a green or magenta tint (color scenes only)."""
 
 
 class SolidBackground(TypedDict):
@@ -333,6 +448,12 @@ class ClutterBackground(TypedDict):
     type: Literal["clutter"]
 
 
+class TransparentBackground(TypedDict):
+    """No background: an RGBA image with a real alpha channel, also for gray scenes."""
+
+    type: Literal["transparent"]
+
+
 class ImageBackground(TypedDict):
     """A caller-supplied image, scaled to cover the scene."""
 
@@ -347,6 +468,7 @@ SceneBackground = (
     | GradientBackground
     | TextureBackground
     | ClutterBackground
+    | TransparentBackground
     | ImageBackground
 )
 """Scene background, as in JavaScript; scene colors are opaque ``RRGGBB``."""
@@ -357,6 +479,7 @@ _BACKGROUNDS: dict[str, frozenset[str]] = {
     "texture": frozenset({"type", "color", "amount"}),
     "clutter": frozenset({"type"}),
     "image": frozenset({"type", "image"}),
+    "transparent": frozenset({"type"}),
 }
 
 
@@ -425,12 +548,14 @@ def scene(  # noqa: PLR0913
 
     ``background`` is ``{"type": "solid", "color": "RRGGBB"}``,
     ``{"type": "gradient", "from": ..., "to": ...}``,
-    ``{"type": "texture", "color": ..., "amount": 0.3}``, ``{"type": "clutter"}``
+    ``{"type": "texture", "color": ..., "amount": 0.3}``, ``{"type": "clutter"}``,
+    ``{"type": "transparent"}`` (an RGBA image with a real alpha channel)
     or ``{"type": "image", "image": photo}`` to draw on a photo (see
     `ImageBackground`); pass the photo's size to keep it unscaled. ``effects``
-    are the whole-image effects; ``random_effects`` (0-1) draws the unset ones
-    at random. ``decoys`` adds that many barcode-like patches that are not
-    codes, away from the codes.
+    are the whole-image effects; ``random_effects`` (0-1) draws the ones not in
+    ``effects`` at random. ``decoys`` (0-255) adds up to that many barcode-like
+    patches that are not codes, away from the codes: only as many as find room,
+    listed in `Scene.decoys`.
     """
     lines = [
         "op=scene",
@@ -459,6 +584,8 @@ def scene(  # noqa: PLR0913
             format=t["format"],
             text=t["text"],
             corners=tuple((float(x), float(y)) for x, y in t["corners"]),
+            outline=tuple((float(x), float(y)) for x, y in t["outline"]),
+            covered=t["covered"],
             module_px=t["module_px"],
             element_px=t["element_px"],
             mirrored=t["mirrored"],
@@ -467,6 +594,7 @@ def scene(  # noqa: PLR0913
             margin_p5=t["margin_p5"],
             errors=t["errors"],
             contrast=t["contrast"],
+            visible=t["visible"],
         )
         for t in meta["codes"]
     )
@@ -498,7 +626,7 @@ def _background(bg: SceneBackground) -> tuple[list[str], bytes]:
         elif kind == "texture":
             value = f"texture:{_color(b['color'])},{_num(b.get('amount', 0.3))}"
         else:
-            value = "clutter"
+            value = kind
     except KeyError as missing:
         msg = f"{kind} background needs {missing}"
         raise _invalid(msg) from None
@@ -640,14 +768,34 @@ _CODE_NUMBERS = (
     "distance",
     "curve",
     "warp",
+    "crumple",
     "contrast",
     "print_growth",
     "bar_height",
     "damage",
-    "occlude",
+    "occluders",
+    "occluder_size",
     "halftone",
+    "screen",
     "shine",
+    "grain",
+    "rough_edges",
+    "fade",
+    "off_canvas",
     "random",
+)
+
+
+def _label_color(value: object) -> str:
+    return "none" if value == "none" else _color(value)
+
+
+_CODE_STRINGS: tuple[tuple[str, Callable[[Any], str]], ...] = (
+    ("foreground", _color),
+    ("background", _label_color),
+    ("bottle", _color),
+    ("damage_kind", _text),
+    ("occluder_kind", _text),
 )
 
 
@@ -664,10 +812,10 @@ def _known(
 def _code(code: Code) -> list[str]:
     _known(code.options, SymbolOptions.__optional_keys__)
     lines = _symbol(code.format, code.data, code.options)
-    if code.at is not None:
-        lines.append(f"at={_num(code.at[0])},{_num(code.at[1])}")
-    if code.tilt is not None:
-        lines.append(f"tilt={_num(code.tilt[0])},{_num(code.tilt[1])}")
+    pairs = (("at", code.at), ("tilt", code.tilt), ("occluder_at", code.occluder_at))
+    for key, pair in pairs:
+        if pair is not None:
+            lines.append(f"{key}={_num(pair[0])},{_num(pair[1])}")
     for key in _CODE_NUMBERS:
         if (v := getattr(code, key)) is not None:
             lines.append(f"{key}={_num(v)}")
@@ -675,11 +823,9 @@ def _code(code: Code) -> list[str]:
         lines.append("mirror=1")
     if _flag(code.invert, "invert"):
         lines.append("invert=1")
-    if code.foreground is not None:
-        lines.append(f"foreground={_color(code.foreground)}")
-    if code.background is not None:
-        bg = "none" if code.background == "none" else _color(code.background)
-        lines.append(f"background={bg}")
+    for key, convert in _CODE_STRINGS:
+        if (v := getattr(code, key)) is not None:
+            lines.append(f"{key}={convert(v)}")
     if code.quiet_zone is not None:
         lines.append(_quiet_zone(code.quiet_zone))
     return lines
@@ -753,9 +899,11 @@ __all__ = [
     "ClutterBackground",
     "Code",
     "CodeTruth",
+    "DamageKind",
     "EncodedSymbol",
     "GradientBackground",
     "ImageBackground",
+    "OccluderKind",
     "RenderOptions",
     "Scene",
     "SceneBackground",
@@ -763,6 +911,7 @@ __all__ = [
     "SolidBackground",
     "SymbolOptions",
     "TextureBackground",
+    "TransparentBackground",
     "Variant",
     "WriteError",
     "WriteErrorCode",

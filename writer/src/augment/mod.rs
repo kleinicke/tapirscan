@@ -23,8 +23,15 @@
 //! assert!(sample.codes[0].module_px > 3.9);
 //! ```
 //!
+//! Every option has one range; [`Scene::render`] rejects values outside it
+//! (and non-finite ones) instead of clamping them.
+//!
 //! The same scene and seed give the same image with the same build. Pixels can
-//! differ slightly between platforms, whose math libraries differ.
+//! differ slightly between platforms, whose math libraries differ. Every
+//! random feature of a code (each kind of jitter, damage, warp, crumple,
+//! shine, occluders, grain, rough edges, fade, placement) and of the effects
+//! (lighting, noise, impulse noise, white balance) draws from its own stream,
+//! so turning one on or off leaves the others as they were.
 
 // Pixel coordinates and counts convert between `usize` and `f32`; canvases
 // stay far below 2^24 pixels per side, so the conversions are exact.
@@ -35,80 +42,147 @@
 )]
 
 mod background;
+mod check;
 mod decoy;
 mod filters;
 mod geometry;
+mod marks;
+mod paper;
 mod readability;
 mod rng;
 
 pub use background::Background;
+pub use marks::{Damage, Occluder};
 
 use crate::render::grid;
 use crate::symbol::{BitMatrix, QuietZone, Symbol, SymbolKind};
 use crate::{Error, Format, Image, Result};
 use filters::Planes;
 use geometry::{Mapping, Shape, bounds};
+use marks::{Cover, Mark, cover_at, damage_at};
+use paper::Paper;
 use readability::Probe;
 use rng::{Rng, mix};
 
 /// One code to place on a [`Scene`]. Every distortion defaults to none; the
 /// builder methods set them.
+///
+/// The `Option` fields are the ones [`random`](Self::random) can draw: `None`
+/// leaves the option to it (off without `random`), any set value wins, the
+/// default value included. Ranges are inclusive; [`Scene::render`] rejects
+/// values outside them.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Code {
     /// The symbol to draw.
     pub symbol: Symbol,
     /// Centre of the code on the canvas in pixels; `None` picks a random
-    /// position where the code fits fully and overlaps no other code.
-    pub center: Option<(f32, f32)>,
+    /// position where the code fits (see [`off_canvas`](Self::off_canvas))
+    /// and overlaps no other code.
+    pub at: Option<(f32, f32)>,
     /// Smallest module size in pixels after all geometric distortions (the
-    /// narrowest bar of a linear code, or the thinnest cell side).
+    /// narrowest bar of a linear code, or the thinnest cell side): above 0,
+    /// at most 1000. Default 3.
     pub module_px: f32,
-    /// In-plane rotation in degrees, clockwise.
-    pub rotation: f32,
+    /// In-plane rotation in degrees, clockwise (any finite angle).
+    pub rotate: f32,
     /// Perspective tilt in degrees: (yaw about the vertical axis, pitch about
-    /// the horizontal axis).
-    pub tilt: (f32, f32),
-    /// Camera distance in label diagonals; smaller is a stronger perspective.
+    /// the horizontal axis), each -85 to 85. On a curved label, yaw turns the
+    /// bottle about its own axis, so the label moves around it and its far
+    /// side turns away.
+    pub tilt: Option<(f32, f32)>,
+    /// Camera distance in label diagonals, 0.5-100; smaller is a stronger
+    /// perspective. Default 2.5.
     pub distance: f32,
-    /// Cylinder curvature: the angle in degrees the label's half width wraps
-    /// around a vertical cylinder (0 = flat, up to about 80).
-    pub curvature: f32,
-    /// Smooth paper warp amplitude in modules.
-    pub warp: f32,
+    /// Cylinder curvature, 0-80: the angle in degrees the label's half width
+    /// wraps around a vertical cylinder, like a label on a bottle (0 = flat).
+    /// The middle stays as it is; towards the sides columns narrow, the top
+    /// and bottom edges curve and the surface gets darker.
+    pub curve: Option<f32>,
+    /// Smooth paper warp amplitude in modules, 0-10: how far the print moves
+    /// at most. The waves get longer where needed to keep the warp smooth.
+    pub warp: Option<f32>,
+    /// Crumpled paper, 0-5: height scale of sharp folds in modules (typically
+    /// 0.5-3). The print bends at the creases and the facets catch the light
+    /// differently.
+    pub crumple: Option<f32>,
     /// Mirror the code left to right.
-    pub mirrored: bool,
-    /// Swap dark and light (light modules on a dark background).
-    pub inverted: bool,
+    pub mirror: bool,
+    /// Swap dark and light: the label (or, without a label, the area of the
+    /// label) is inked and the symbol's dark modules are left out.
+    pub invert: bool,
     /// Ink color (RGB).
     pub foreground: [u8; 3],
     /// Label color (RGB) behind the symbol and its quiet zone; `None` prints
     /// directly on the scene background.
     pub background: Option<[u8; 3]>,
-    /// Contrast between ink and label, 0-1 (1 = the colors as given).
-    pub contrast: f32,
-    /// Print gain (positive) or loss (negative) in modules: dark elements grow
-    /// by this much in total, light ones shrink by it.
-    pub print_growth: f32,
+    /// Contrast between ink and label, 0-1 (1 = the colors as given, the
+    /// default); the ink's opacity without a label.
+    pub contrast: Option<f32>,
+    /// Print gain (positive) or loss (negative) in modules, -1 to 1: inked
+    /// areas grow by this much in total, unprinted ones shrink by it.
+    pub print_growth: Option<f32>,
     /// Quiet zone in modules; `None` keeps the symbol's recommended one. Use
     /// smaller values to truncate it.
     pub quiet_zone: Option<QuietZone>,
-    /// Bar height in modules for linear codes; `None` keeps the default.
+    /// Bar height in modules for linear codes, at least 1; `None` keeps the
+    /// default.
     pub bar_height: Option<u16>,
-    /// Fraction (0-1) of module cells flipped between dark and light.
-    pub damage: f32,
-    /// Number of opaque blobs (stickers, fingers) drawn over the code.
-    pub occlusions: u8,
-    /// Halftone screen period in pixels (0 = solid ink). Prints both colors
-    /// as a 45° dot screen; small periods cause moiré.
+    /// Share (0-1) of the symbol area hit by print damage of kind
+    /// [`damage_kind`](Self::damage_kind); for [`Damage::Cells`] the share of
+    /// module cells flipped.
+    pub damage: Option<f32>,
+    /// What the damage looks like.
+    pub damage_kind: Damage,
+    /// Number of things in front of the code, 0-20, of kind
+    /// [`occluder_kind`](Self::occluder_kind).
+    pub occluders: Option<u8>,
+    /// What covers the code.
+    pub occluder_kind: Occluder,
+    /// Size of the occluders, 0.1-5, as a factor on their usual size
+    /// (default 1). Large ones reliably reach into the symbol.
+    pub occluder_size: f32,
+    /// Where the occluders sit, in shares of the symbol: (0, 0) its top-left
+    /// corner, (1, 1) its bottom-right, each -5 to 5. Stickers, tape and dirt
+    /// are centred there; a finger reaches in from the nearest label edge
+    /// with its tip there. `None` picks random places.
+    pub occluder_at: Option<(f32, f32)>,
+    /// Halftone screen period in modules, 0-10 (0 = solid ink). Prints the
+    /// label and ink colors as a dot screen that follows the label: black on
+    /// a screen at 45°, and in color the rest on one more screen per channel.
+    /// Even solid ink keeps small unprinted gaps between the dots. Periods
+    /// near a pixel cause moiré.
     pub halftone: f32,
+    /// Show the code on a display with this pixel pitch in modules, 0-10 (0 =
+    /// printed): a dark grid between the pixels and, in color, red, green
+    /// and blue subpixel stripes. Pitches near the camera's pixel size cause
+    /// moiré.
+    pub screen: f32,
     /// Glossy surface, 0-1: a specular stripe along the label (along the
     /// bottle on a curved label) that washes ink out towards white, plus
-    /// darker sides on a curved label. 0 = matte.
-    pub shine: f32,
+    /// still darker sides on a curved label. 0 = matte.
+    pub shine: Option<f32>,
+    /// Paper grain, 0-1: fine mottling and fibres of the label, which darken
+    /// paper and ink unevenly. Needs a label.
+    pub grain: f32,
+    /// Ragged ink edges, 0-1: ink bleeds and breaks along the paper's
+    /// fibres, moving edges by up to about 0.4 modules.
+    pub rough_edges: f32,
+    /// Faded, uneven ink, 0-1: ink density drops in soft patches and mottles,
+    /// as from a worn ribbon or an old print.
+    pub fade: f32,
+    /// Bottle color (RGB) on a curved label: the cylinder is drawn around the
+    /// label and half a label height above and below it, lit like the label.
+    /// Needs [`curve`](Self::curve) of at least 1.
+    pub bottle: Option<[u8; 3]>,
+    /// Share (0-1) of a randomly placed code's width and height that may lie
+    /// off the canvas. 0 keeps the whole code on the canvas.
+    pub off_canvas: f32,
     /// Strength (0-1) of extra random geometry and print variation, drawn
-    /// from the scene seed: rotation, tilt, curvature, warp, contrast, print
-    /// growth, damage and occlusions.
+    /// from the scene seed: tilt, curve, warp, crumple, contrast, print
+    /// growth, damage, occluders and shine, each only where the option is
+    /// `None`. It never rotates the code in the image plane; set
+    /// [`rotate`](Self::rotate) for that.
     pub random: f32,
 }
 
@@ -118,25 +192,36 @@ impl Code {
     pub fn new(symbol: Symbol) -> Self {
         Self {
             symbol,
-            center: None,
+            at: None,
             module_px: 3.0,
-            rotation: 0.0,
-            tilt: (0.0, 0.0),
+            rotate: 0.0,
+            tilt: None,
             distance: 2.5,
-            curvature: 0.0,
-            warp: 0.0,
-            mirrored: false,
-            inverted: false,
+            curve: None,
+            warp: None,
+            crumple: None,
+            mirror: false,
+            invert: false,
             foreground: [0, 0, 0],
             background: Some([255, 255, 255]),
-            contrast: 1.0,
-            print_growth: 0.0,
+            contrast: None,
+            print_growth: None,
             quiet_zone: None,
             bar_height: None,
-            damage: 0.0,
-            occlusions: 0,
+            damage: None,
+            damage_kind: Damage::default(),
+            occluders: None,
+            occluder_kind: Occluder::default(),
+            occluder_size: 1.0,
+            occluder_at: None,
             halftone: 0.0,
-            shine: 0.0,
+            screen: 0.0,
+            shine: None,
+            grain: 0.0,
+            rough_edges: 0.0,
+            fade: 0.0,
+            bottle: None,
+            off_canvas: 0.0,
             random: 0.0,
         }
     }
@@ -144,7 +229,7 @@ impl Code {
     /// Centre the code at (`x`, `y`) pixels.
     #[must_use]
     pub fn at(mut self, x: f32, y: f32) -> Self {
-        self.center = Some((x, y));
+        self.at = Some((x, y));
         self
     }
 
@@ -158,42 +243,57 @@ impl Code {
     /// Rotate clockwise by `degrees`.
     #[must_use]
     pub fn rotate(mut self, degrees: f32) -> Self {
-        self.rotation = degrees;
+        self.rotate = degrees;
         self
     }
 
     /// Perspective tilt in degrees (yaw, pitch).
     #[must_use]
     pub fn tilt(mut self, yaw: f32, pitch: f32) -> Self {
-        self.tilt = (yaw, pitch);
+        self.tilt = Some((yaw, pitch));
+        self
+    }
+
+    /// Camera distance in label diagonals (default 2.5; smaller is a
+    /// stronger perspective).
+    #[must_use]
+    pub fn distance(mut self, diagonals: f32) -> Self {
+        self.distance = diagonals;
         self
     }
 
     /// Wrap around a cylinder (degrees covered by the half width).
     #[must_use]
     pub fn curve(mut self, degrees: f32) -> Self {
-        self.curvature = degrees;
+        self.curve = Some(degrees);
         self
     }
 
     /// Paper warp amplitude in modules.
     #[must_use]
     pub fn warp(mut self, modules: f32) -> Self {
-        self.warp = modules;
+        self.warp = Some(modules);
+        self
+    }
+
+    /// Crumpled paper with folds of about this height scale in modules.
+    #[must_use]
+    pub fn crumple(mut self, modules: f32) -> Self {
+        self.crumple = Some(modules);
         self
     }
 
     /// Mirror left to right.
     #[must_use]
     pub fn mirror(mut self) -> Self {
-        self.mirrored = true;
+        self.mirror = true;
         self
     }
 
     /// Light modules on a dark background.
     #[must_use]
     pub fn invert(mut self) -> Self {
-        self.inverted = true;
+        self.invert = true;
         self
     }
 
@@ -215,14 +315,14 @@ impl Code {
     /// Ink-to-label contrast, 0-1.
     #[must_use]
     pub fn contrast(mut self, contrast: f32) -> Self {
-        self.contrast = contrast;
+        self.contrast = Some(contrast);
         self
     }
 
     /// Print gain (positive) or loss (negative) in modules.
     #[must_use]
     pub fn print_growth(mut self, modules: f32) -> Self {
-        self.print_growth = modules;
+        self.print_growth = Some(modules);
         self
     }
 
@@ -240,31 +340,101 @@ impl Code {
         self
     }
 
-    /// Flip this fraction of module cells.
+    /// Damage this share (0-1) of the symbol area.
     #[must_use]
-    pub fn damage(mut self, fraction: f32) -> Self {
-        self.damage = fraction;
+    pub fn damage(mut self, share: f32) -> Self {
+        self.damage = Some(share);
         self
     }
 
-    /// Draw `count` opaque blobs over the code.
+    /// What the damage looks like.
     #[must_use]
-    pub fn occlude(mut self, count: u8) -> Self {
-        self.occlusions = count;
+    pub fn damage_kind(mut self, kind: Damage) -> Self {
+        self.damage_kind = kind;
         self
     }
 
-    /// Halftone screen with this period in pixels.
+    /// Put `count` occluders in front of the code.
     #[must_use]
-    pub fn halftone(mut self, period_px: f32) -> Self {
-        self.halftone = period_px;
+    pub fn occluders(mut self, count: u8) -> Self {
+        self.occluders = Some(count);
+        self
+    }
+
+    /// What covers the code.
+    #[must_use]
+    pub fn occluder_kind(mut self, kind: Occluder) -> Self {
+        self.occluder_kind = kind;
+        self
+    }
+
+    /// Size factor of the occluders.
+    #[must_use]
+    pub fn occluder_size(mut self, factor: f32) -> Self {
+        self.occluder_size = factor;
+        self
+    }
+
+    /// Place the occluders at these shares of the symbol.
+    #[must_use]
+    pub fn occluder_at(mut self, x: f32, y: f32) -> Self {
+        self.occluder_at = Some((x, y));
+        self
+    }
+
+    /// Halftone screen with this period in modules.
+    #[must_use]
+    pub fn halftone(mut self, period_modules: f32) -> Self {
+        self.halftone = period_modules;
+        self
+    }
+
+    /// Show on a display with this pixel pitch in modules.
+    #[must_use]
+    pub fn screen(mut self, pitch_modules: f32) -> Self {
+        self.screen = pitch_modules;
         self
     }
 
     /// Glossy surface with a specular stripe of this strength (0-1).
     #[must_use]
     pub fn shine(mut self, strength: f32) -> Self {
-        self.shine = strength;
+        self.shine = Some(strength);
+        self
+    }
+
+    /// Paper grain of this strength (0-1).
+    #[must_use]
+    pub fn grain(mut self, strength: f32) -> Self {
+        self.grain = strength;
+        self
+    }
+
+    /// Ragged ink edges of this strength (0-1).
+    #[must_use]
+    pub fn rough_edges(mut self, strength: f32) -> Self {
+        self.rough_edges = strength;
+        self
+    }
+
+    /// Faded, uneven ink of this strength (0-1).
+    #[must_use]
+    pub fn fade(mut self, strength: f32) -> Self {
+        self.fade = strength;
+        self
+    }
+
+    /// Draw the bottle of a curved label in this color (RGB).
+    #[must_use]
+    pub fn bottle(mut self, color: [u8; 3]) -> Self {
+        self.bottle = Some(color);
+        self
+    }
+
+    /// Let a randomly placed code reach this share (0-1) off the canvas.
+    #[must_use]
+    pub fn off_canvas(mut self, share: f32) -> Self {
+        self.off_canvas = share;
         self
     }
 
@@ -277,9 +447,11 @@ impl Code {
 }
 
 /// Whole-image effects, applied in this order after the codes are drawn:
-/// illumination, defocus, Gaussian blur, motion blur, down-and-up sampling,
-/// noise, gamma, JPEG-like compression. Every field defaults to off; start
-/// from [`Effects::default`] and set the ones you need.
+/// illumination, chromatic aberration, defocus, Gaussian blur, motion blur,
+/// down-and-up sampling, noise, impulse noise, white balance, gamma,
+/// JPEG-like compression. Every field defaults to off; start from
+/// [`Effects::default`] and set the ones you need. Ranges are inclusive;
+/// [`Scene::render`] rejects values outside them.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 #[non_exhaustive]
 pub struct Effects {
@@ -291,34 +463,49 @@ pub struct Effects {
     pub shadow: f32,
     /// Specular glare spot strength, 0-1.
     pub glare: f32,
-    /// Defocus disk radius in pixels.
+    /// Defocus disk radius in pixels, 0-50.
     pub defocus: f32,
-    /// Gaussian blur sigma in pixels.
+    /// Gaussian blur sigma in pixels, 0-50.
     pub blur: f32,
-    /// Motion blur length in pixels.
+    /// Motion blur length in pixels, 0-200.
     pub motion_blur: f32,
-    /// Motion blur direction in degrees.
+    /// Motion blur direction in degrees (any finite angle).
     pub motion_angle: f32,
-    /// Downsample by this factor, then upscale back (1 or less = off).
+    /// Downsample by this factor, then upscale back: 1-16, or 0 (1 = off).
     pub downsample: f32,
-    /// Gaussian noise sigma (0-255 scale).
+    /// Gaussian noise sigma (0-255 scale), 0-255.
     pub noise: f32,
-    /// Signal-dependent (Poisson-like) noise: variance = `shot_noise` × value.
+    /// Signal-dependent (Poisson-like) noise, 0-100: variance =
+    /// `shot_noise` × value.
     pub shot_noise: f32,
-    /// Fraction of pixels set to pure black or white.
+    /// Share (0-1) of pixels hit by impulse noise (hot, stuck and dead sensor
+    /// pixels): each moves one channel part or all of the way to black or
+    /// white, smeared a little into its neighbours.
     pub salt_pepper: f32,
-    /// Gamma curve exponent (0 or 1 = off).
+    /// Gamma curve exponent: 0.1-10, or 0 (1 = off).
     pub gamma: f32,
-    /// JPEG-like block quantisation quality, 1-99 (0 = off).
+    /// JPEG-like block quantisation quality, 1-100, or 0 (off); color images
+    /// also lose chroma resolution (4:2:0).
     pub jpeg_quality: u8,
+    /// Lateral chromatic aberration, 0-50: red and blue shift by this many
+    /// pixels against green in the image corners (color scenes only).
+    pub chromatic: f32,
+    /// White balance error, 0-1: a warm or cool cast with a green or magenta
+    /// tint (color scenes only).
+    pub white_balance: f32,
 }
 
 impl Effects {
     /// Random effects for `seed` at `strength` 0 (none) to 1 (harsh but
-    /// mostly still readable for 3+ pixel modules).
-    #[must_use]
-    pub fn random(seed: u64, strength: f32) -> Self {
-        let s = strength.clamp(0.0, 1.0);
+    /// mostly still readable for 3+ pixel modules). Set fields afterwards to
+    /// override what was drawn.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidOption`] for a `strength` outside 0-1.
+    pub fn random(seed: u64, strength: f32) -> Result<Self> {
+        check::within("random_effects", strength, 0.0, 1.0)?;
+        let s = strength;
         let mut r = Rng::new(mix(seed ^ 0x00EF_FEC7));
         let mut maybe = |p: f32, lo: f32, hi: f32| {
             let on = r.chance(p * s.sqrt());
@@ -339,7 +526,10 @@ impl Effects {
         let salt_pepper = maybe(0.15, 0.0005, 0.01);
         let gamma = 1.0 + maybe(0.4, -0.4, 0.6);
         let jpeg = maybe(0.5, 0.0, 1.0);
-        Self {
+        // Drawn last, so that the draws above stay as they were.
+        let chromatic = maybe(0.2, 0.5, 2.5);
+        let white_balance = maybe(0.3, 0.2, 0.8);
+        Ok(Self {
             gradient,
             vignette,
             shadow,
@@ -358,7 +548,9 @@ impl Effects {
             } else {
                 0
             },
-        }
+            chromatic,
+            white_balance,
+        })
     }
 }
 
@@ -372,9 +564,23 @@ pub struct Truth {
     pub text: String,
     /// Corners of the symbol (quiet zone excluded) in output pixels, in the
     /// symbol's own order: top-left, top-right, bottom-right, bottom-left.
-    /// Mirrored codes therefore list them counter-clockwise.
+    /// Mirrored codes therefore list them counter-clockwise. They can lie
+    /// off the canvas.
     pub corners: [(f32, f32); 4],
-    /// Smallest module size in pixels after the geometric distortions.
+    /// The symbol's edge as a closed polygon of 64 points in output pixels,
+    /// 16 per edge, following curved, warped and crumpled labels: it starts at
+    /// the top-left corner and passes the other corners, in the order of
+    /// [`corners`](Self::corners), at indices 16, 32 and 48. Points on the
+    /// hidden side of a bottle are projected too (see
+    /// [`visible`](Self::visible)).
+    pub outline: Vec<(f32, f32)>,
+    /// Share (0-1) of the symbol area hidden behind occluders: where they are
+    /// at least half opaque, so shadows do not count and translucent tape only
+    /// where it is that dense (wrinkles, edges, strong sheen). Unlike
+    /// [`errors`](Self::errors) it does not depend on the scan line.
+    pub covered: f32,
+    /// Smallest module size in pixels after the geometric distortions (over
+    /// the part that faces the camera).
     pub module_px: f32,
     /// Smallest bar, space or cell in pixels after print growth and
     /// downsampling as well: the resolution a reader really gets.
@@ -388,8 +594,9 @@ pub struct Truth {
     /// (the sign flipped for a dark one), with `L` and `D` the mean light and
     /// dark centre levels within a few modules and `T` their midpoint. 1 is a
     /// module as clean as its neighbours, 0 sits on the threshold, negative
-    /// is on the wrong side. Damaged and occluded modules are left out; linear
-    /// codes report their best of five scan lines. -1 when nothing is visible.
+    /// is on the wrong side. Damaged and occluded modules are left out; an
+    /// intact module off the canvas or turned away counts as -1. Linear
+    /// codes report their best of five scan lines.
     pub margin: f32,
     /// 5th percentile of the same margins: robust to a few bad pixels.
     pub margin_p5: f32,
@@ -399,6 +606,10 @@ pub struct Truth {
     pub errors: f32,
     /// Mean light minus mean dark centre level, in 8-bit levels (absolute).
     pub contrast: f32,
+    /// Share of module centres (0-1) on the canvas and facing the camera.
+    /// Below 1 the code is cut off by the canvas edge or turned away on a
+    /// bottle. Linear codes: of the best scan line.
+    pub visible: f32,
 }
 
 /// A rendered scene: the image plus one [`Truth`] per code, in the order the
@@ -406,7 +617,9 @@ pub struct Truth {
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Sample {
-    /// Gray (1 channel) or RGBA (4 channels) image.
+    /// Gray (1 channel) or RGBA (4 channels) image; RGBA with straight alpha
+    /// on a [`Background::Transparent`] scene. Readers ignore alpha: use
+    /// [`Image::flatten`] to see such an image over a background color.
     pub image: Image,
     /// Ground truth per code.
     pub codes: Vec<Truth>,
@@ -433,8 +646,10 @@ pub struct Scene {
     pub codes: Vec<Code>,
     /// Whole-image effects.
     pub effects: Effects,
-    /// Number of barcode-like patches that are not codes (bars, zebra
-    /// stripes, random cells, nested squares), placed away from the codes.
+    /// Number of barcode-like patches that are not codes (bars with guards,
+    /// zebra stripes, grids with broken finders, text lines and more),
+    /// placed away from the codes. Up to this many: a patch that finds no
+    /// free room is left out, and [`Sample::decoys`] lists the placed ones.
     pub decoys: u8,
 }
 
@@ -454,7 +669,8 @@ impl Scene {
         }
     }
 
-    /// Add `count` barcode-like patches that are not codes.
+    /// Add up to `count` barcode-like patches that are not codes, as room
+    /// allows.
     #[must_use]
     pub fn decoys(mut self, count: u8) -> Self {
         self.decoys = count;
@@ -502,9 +718,10 @@ impl Scene {
     /// # Errors
     ///
     /// [`Error::InvalidOption`] for an empty canvas, a background image whose
-    /// data does not match its size, a non-positive or non-finite code option,
-    /// a tilt too steep for the camera distance, or a randomly placed code
-    /// that does not fit next to the others.
+    /// data does not match its size, an option outside its range, `bottle`
+    /// without `curve`, `grain` without a label, a tilt too steep for the
+    /// camera distance, or a randomly placed code that does not fit next to
+    /// the others.
     pub fn render(&self) -> Result<Sample> {
         if self.width == 0 || self.height == 0 {
             return Err(Error::InvalidOption("empty canvas".into()));
@@ -519,6 +736,11 @@ impl Scene {
                 "background image needs width * height * channels bytes".into(),
             ));
         }
+        check::background(&self.background)?;
+        check::effects(&self.effects)?;
+        for code in &self.codes {
+            check::code(code)?;
+        }
         let root = Rng::new(mix(self.seed));
         let channels = if self.color { 3 } else { 1 };
         let mut img = Planes::new(self.width, self.height, channels);
@@ -528,20 +750,21 @@ impl Scene {
             .iter()
             .enumerate()
             .map(|(i, code)| {
-                let mut rng = root.fork(100 + i as u64);
-                Prepared::new(code, &mut rng, channels).map(|p| (p, rng))
+                let base = root.fork(100 + i as u64);
+                Prepared::new(code, &base, channels).map(|p| (p, base))
             })
             .collect::<Result<Vec<_>>>()?;
         // Codes at explicit positions first, so random ones keep clear of them
         // whatever their order in the scene.
         let mut placed: Vec<Option<(f32, f32, f32, f32)>> = vec![None; self.codes.len()];
         for explicit in [true, false] {
-            for (i, (code, (p, rng))) in self.codes.iter().zip(&mut prepared).enumerate() {
-                if code.center.is_some() != explicit {
+            for (i, (code, (p, base))) in self.codes.iter().zip(&mut prepared).enumerate() {
+                if code.at.is_some() != explicit {
                     continue;
                 }
                 let taken: Vec<_> = placed.iter().flatten().copied().collect();
-                p.mapping = place(p.mapping.clone(), code, &taken, self, rng)?;
+                let mut rng = base.fork(stream::PLACE);
+                p.mapping = place(p.mapping.clone(), code, &taken, self, &mut rng)?;
                 placed[i] = Some(bounds(&p.mapping.outline()));
             }
         }
@@ -561,15 +784,24 @@ impl Scene {
             &mut root.fork(3),
         );
         let e = &self.effects;
-        let mut rng = root.fork(2);
         filters::illuminate(
-            &mut img, e.gradient, e.vignette, e.shadow, e.glare, &mut rng,
+            &mut img,
+            e.gradient,
+            e.vignette,
+            e.shadow,
+            e.glare,
+            &mut root.fork(2),
         );
+        filters::chromatic(&mut img, e.chromatic);
         filters::defocus(&mut img, e.defocus);
         filters::gaussian(&mut img, e.blur);
         filters::motion(&mut img, e.motion_blur, e.motion_angle.to_radians());
         filters::resample(&mut img, e.downsample);
-        filters::noise(&mut img, e.noise, e.shot_noise, e.salt_pepper, &mut rng);
+        // Noise, color and compression work on straight color.
+        img.unpremultiply();
+        filters::noise(&mut img, e.noise, e.shot_noise, &mut root.fork(4));
+        filters::salt_pepper(&mut img, e.salt_pepper, &mut root.fork(5));
+        filters::white_balance(&mut img, e.white_balance, &mut root.fork(6));
         if e.gamma > 0.0 {
             filters::gamma(&mut img, e.gamma);
         }
@@ -577,8 +809,8 @@ impl Scene {
         let image = to_image(&img);
         for (t, p) in truths.iter_mut().zip(&probes) {
             let s = readability::score(p, &image);
-            (t.margin, t.margin_p5, t.errors, t.contrast) =
-                (s.margin, s.margin_p5, s.errors, s.contrast);
+            (t.margin, t.margin_p5, t.errors, t.contrast, t.visible) =
+                (s.margin, s.margin_p5, s.errors, s.contrast, s.visible);
         }
         Ok(Sample {
             image,
@@ -591,25 +823,137 @@ impl Scene {
 fn to_image(img: &Planes) -> Image {
     let n = img.width * img.height;
     let q = |v: f32| v.round().clamp(0.0, 255.0) as u8;
-    let data = if img.planes.len() == 1 {
+    let ch = img.planes.len();
+    let channels = if ch == 1 && img.alpha.is_none() { 1 } else { 4 };
+    let data = if channels == 1 {
         img.planes[0].iter().map(|&v| q(v)).collect()
     } else {
         let mut out = Vec::with_capacity(n * 4);
         for i in 0..n {
-            out.extend([
-                q(img.planes[0][i]),
-                q(img.planes[1][i]),
-                q(img.planes[2][i]),
-                255,
-            ]);
+            let a = img.alpha.as_ref().map_or(255, |a| q(a[i]));
+            // Rounding can leave an invisible pixel with any color.
+            out.extend(std::array::from_fn::<u8, 3, _>(|k| {
+                if a == 0 {
+                    255
+                } else {
+                    q(img.planes[k.min(ch - 1)][i])
+                }
+            }));
+            out.push(a);
         }
         out
     };
     Image {
         width: img.width,
         height: img.height,
-        channels: if img.planes.len() == 1 { 1 } else { 4 },
+        channels,
         data,
+    }
+}
+
+/// Random streams of one code, forked from the code's own generator.
+mod stream {
+    pub const YAW: u64 = 10;
+    pub const PITCH: u64 = 11;
+    pub const CURVATURE: u64 = 12;
+    pub const WARP_AMOUNT: u64 = 13;
+    pub const CONTRAST: u64 = 14;
+    pub const GROWTH: u64 = 15;
+    pub const DAMAGE_AMOUNT: u64 = 16;
+    pub const OCCLUSIONS: u64 = 17;
+    pub const CRUMPLE_AMOUNT: u64 = 18;
+    pub const DAMAGE: u64 = 20;
+    pub const WARP: u64 = 21;
+    pub const CRUMPLE: u64 = 22;
+    pub const OCCLUDERS: u64 = 23;
+    pub const PLACE: u64 = 24;
+    pub const BOTTLE: u64 = 25;
+    pub const GRAIN: u64 = 26;
+    pub const ROUGH: u64 = 27;
+    pub const FADE: u64 = 28;
+    pub const SHINE: u64 = 0x5348_494E;
+}
+
+/// Darkening of a matte cylinder where it turns away: the share of light lost
+/// at 90 degrees.
+const SIDE_SHADE: f32 = 0.3;
+
+/// The bottle around a curved label: a body of the label's radius from row
+/// `body.0` to `body.1` (label modules), a shoulder narrowing to the neck, and
+/// a cap.
+#[derive(Clone, Copy, Debug)]
+struct Bottle {
+    color: [f32; 3],
+    cap: [f32; 3],
+    /// Body radius in modules.
+    radius: f32,
+    body: (f32, f32),
+    shoulder: f32,
+    /// Neck radius as a share of the body's.
+    neck: f32,
+    neck_len: f32,
+    cap_len: f32,
+}
+
+impl Bottle {
+    /// Cap colors: white, black, red, blue, gold, green.
+    const CAPS: [[u8; 3]; 6] = [
+        [235, 235, 230],
+        [25, 25, 28],
+        [190, 30, 35],
+        [30, 70, 160],
+        [200, 160, 60],
+        [40, 120, 60],
+    ];
+
+    fn new(color: [f32; 3], radius: f32, height: f32, channels: usize, rng: &mut Rng) -> Self {
+        let cap = Self::CAPS[rng.below(Self::CAPS.len())];
+        Self {
+            color,
+            cap: background::color(cap, channels),
+            radius,
+            body: (
+                -radius * rng.range(0.1, 0.7),
+                height + radius * rng.range(0.3, 1.8),
+            ),
+            shoulder: radius * rng.range(0.4, 1.0),
+            neck: rng.range(0.3, 0.45),
+            neck_len: radius * rng.range(0.3, 0.9),
+            cap_len: radius * rng.range(0.25, 0.45),
+        }
+    }
+
+    /// Top and bottom rows of the bottle.
+    fn rows(&self) -> (f32, f32) {
+        (
+            self.body.0 - self.shoulder - self.neck_len - self.cap_len,
+            self.body.1,
+        )
+    }
+
+    /// Radius share (0-1) at label row `y` and whether it is the cap, or
+    /// `None` past the bottle.
+    fn profile(&self, y: f32) -> Option<(f32, bool)> {
+        let (top, bottom) = self.rows();
+        let bevel = 0.1 * self.radius;
+        let neck_top = self.body.0 - self.shoulder - self.neck_len;
+        Some(if y < top || y > bottom {
+            return None;
+        } else if y > bottom - bevel {
+            // A rounded base.
+            let t = (y - bottom + bevel) / bevel;
+            (1.0 - 0.1 * (1.0 - (1.0 - t * t).max(0.0).sqrt()), false)
+        } else if y >= self.body.0 {
+            (1.0, false)
+        } else if y >= self.body.0 - self.shoulder {
+            let s = (self.body.0 - y) / self.shoulder;
+            let ease = 0.5 + 0.5 * (std::f32::consts::PI * s).cos();
+            (self.neck + (1.0 - self.neck) * ease, false)
+        } else if y >= neck_top {
+            (self.neck, false)
+        } else {
+            (self.neck * 1.15, true)
+        })
     }
 }
 
@@ -642,14 +986,25 @@ struct Prepared {
     /// Symbol size in modules.
     symbol_size: (f32, f32),
     mirrored: bool,
+    inverted: bool,
     growth: f32,
+    /// Ink color, contrast applied on a label.
     ink: [f32; 3],
-    /// Opacity of the ink over the scene (only below 1 without a label).
+    /// Opacity of full ink over the scene (the contrast without a label).
     ink_alpha: f32,
     label: Option<[f32; 3]>,
-    /// Label rectangles (x, y, w, h) in modules with a color.
-    blobs: Vec<Blob>,
-    halftone: f32,
+    marks: Vec<Mark>,
+    covers: Vec<Cover>,
+    /// Share of the symbol area behind occluders.
+    covered: f32,
+    /// Grain, ragged edges and fading of the print.
+    paper: Paper,
+    /// Halftone period in modules and screen directions (cos, sin): one per
+    /// color channel, then black.
+    halftone: (f32, [(f32, f32); 4]),
+    /// Display pixel pitch in modules.
+    screen: f32,
+    channels: usize,
     samples: usize,
     /// Only the x direction carries data (linear and postal codes).
     linear: bool,
@@ -657,69 +1012,38 @@ struct Prepared {
     probes: Vec<Probe>,
     /// Specular stripe strength, centre and width (surface angles, radians).
     shine: (f32, f32, f32),
+    /// The bottle, on a curved label only.
+    bottle: Option<Bottle>,
 }
-
-/// A label rectangle (x, y, w, h) in modules and its color.
-type Blob = ((f32, f32, f32, f32), [f32; 3]);
 
 impl Prepared {
     #[allow(clippy::too_many_lines)] // resolves every per-code option in one pass
-    fn new(code: &Code, rng: &mut Rng, channels: usize) -> Result<Self> {
-        if !(code.module_px > 0.0 && code.module_px.is_finite()) {
-            return Err(Error::InvalidOption("module_px must be positive".into()));
-        }
-        let (cx, cy) = code.center.unwrap_or_default();
-        let values = [
-            cx,
-            cy,
-            code.rotation,
-            code.tilt.0,
-            code.tilt.1,
-            code.distance,
-            code.curvature,
-            code.warp,
-            code.contrast,
-            code.print_growth,
-            code.damage,
-            code.halftone,
-            code.shine,
-            code.random,
-        ];
-        if !values.iter().all(|v| v.is_finite()) {
-            return Err(Error::InvalidOption("code options must be finite".into()));
-        }
-        let s = code.random.clamp(0.0, 1.0);
-        // Any rotation is equally plausible, so random rotation ignores the strength.
-        let rotation = code.rotation
-            + if s > 0.0 {
-                rng.range(-180.0, 180.0)
-            } else {
-                0.0
-            };
-        let mut jitter = |p: f32, lo: f32, hi: f32| {
-            if s > 0.0 && rng.chance(p) {
-                rng.range(lo, hi) * s
-            } else {
-                0.0
-            }
+    fn new(code: &Code, base: &Rng, channels: usize) -> Result<Self> {
+        let s = code.random;
+        // Random draws an unset option: with chance `p`, `at` plus a value in
+        // `lo..hi` scaled by the strength. Each option draws from its own
+        // stream whether or not it is used.
+        let fill = |value: Option<f32>, at: f32, tag: u64, p: f32, lo: f32, hi: f32| {
+            let mut r = base.fork(tag);
+            let on = r.chance(p);
+            let d = r.range(lo, hi) * s;
+            value.unwrap_or(if s > 0.0 && on { at + d } else { at })
         };
-        // module_px is the smallest module, so the label grows as 1/cos(tilt):
-        // keep each angle off 90 degrees.
-        if code.tilt.0.abs() > MAX_TILT || code.tilt.1.abs() > MAX_TILT {
-            return Err(Error::InvalidOption(format!(
-                "tilt angles are limited to ±{MAX_TILT} degrees"
-            )));
-        }
+        let (yaw, pitch) = (code.tilt.map(|t| t.0), code.tilt.map(|t| t.1));
         let tilt = (
-            (code.tilt.0 + jitter(0.7, -40.0, 40.0)).clamp(-MAX_TILT, MAX_TILT),
-            (code.tilt.1 + jitter(0.7, -40.0, 40.0)).clamp(-MAX_TILT, MAX_TILT),
+            fill(yaw, 0.0, stream::YAW, 0.7, -40.0, 40.0),
+            fill(pitch, 0.0, stream::PITCH, 0.7, -40.0, 40.0),
         );
-        let curvature = code.curvature + jitter(0.3, 0.0, 60.0);
-        let warp = code.warp + jitter(0.3, 0.0, 1.5);
-        let contrast = (code.contrast * (1.0 - jitter(0.5, 0.0, 0.6))).clamp(0.0, 1.0);
-        let growth = code.print_growth + jitter(0.5, -0.25, 0.25);
-        let damage = (code.damage + jitter(0.2, 0.0, 0.04)).clamp(0.0, 1.0);
-        let occlusions = usize::from(code.occlusions) + usize::from(jitter(0.15, 1.0, 1.01) > 0.0);
+        let curve = fill(code.curve, 0.0, stream::CURVATURE, 0.3, 0.0, 60.0);
+        let warp = fill(code.warp, 0.0, stream::WARP_AMOUNT, 0.3, 0.0, 1.5);
+        let crumple = fill(code.crumple, 0.0, stream::CRUMPLE_AMOUNT, 0.15, 0.3, 2.0);
+        let contrast = fill(code.contrast, 1.0, stream::CONTRAST, 0.5, -0.6, 0.0);
+        let growth = fill(code.print_growth, 0.0, stream::GROWTH, 0.5, -0.25, 0.25);
+        let damage = fill(code.damage, 0.0, stream::DAMAGE_AMOUNT, 0.2, 0.0, 0.06);
+        let occluders =
+            usize::from(code.occluders.unwrap_or_else(|| {
+                u8::from(s > 0.0 && base.fork(stream::OCCLUSIONS).chance(0.15))
+            }));
 
         let symbol = &code.symbol;
         let qz = code.quiet_zone.unwrap_or(symbol.quiet_zone);
@@ -732,35 +1056,66 @@ impl Prepared {
             Lookup::Shape(sym) => (sym.width(), sym.height()),
         };
         let mut probes = module_probes(symbol, &lookup, symbol_size);
-        if damage > 0.0 {
-            let seed = rng.next_u64();
-            let m = match &mut lookup {
-                Lookup::Grid(m) => m,
-                Lookup::Shape(sym) => match &mut sym.kind {
-                    SymbolKind::Hexagonal(m) | SymbolKind::Matrix(m) | SymbolKind::Dots(m) => m,
-                    _ => unreachable!("grid() covers every other kind"),
-                },
-            };
-            let threshold = (f64::from(damage) * 16_777_216.0) as u64;
-            for (i, cell) in m.modules.iter_mut().enumerate() {
-                if mix(seed ^ i as u64) >> 40 < threshold {
-                    *cell = !*cell;
-                }
-            }
-        }
         let offset = (f32::from(qz.left), f32::from(qz.top));
         let size = (
             offset.0 + symbol_size.0 + f32::from(qz.right),
             offset.1 + symbol_size.1 + f32::from(qz.bottom),
         );
-        let shape = Shape {
-            rotation: rotation.to_radians(),
+        let symbol_x = if code.mirror {
+            size.0 - offset.0 - symbol_size.0
+        } else {
+            offset.0
+        };
+        let mut marks = Vec::new();
+        if damage > 0.0 {
+            let mut rng = base.fork(stream::DAMAGE);
+            if code.damage_kind == Damage::Cells {
+                let seed = rng.next_u64();
+                let m = match &mut lookup {
+                    Lookup::Grid(m) => m,
+                    Lookup::Shape(sym) => match &mut sym.kind {
+                        SymbolKind::Hexagonal(m) | SymbolKind::Matrix(m) | SymbolKind::Dots(m) => m,
+                        _ => unreachable!("grid() covers every other kind"),
+                    },
+                };
+                let threshold = (f64::from(damage) * 16_777_216.0) as u64;
+                for (i, cell) in m.modules.iter_mut().enumerate() {
+                    if mix(seed ^ i as u64) >> 40 < threshold {
+                        *cell = !*cell;
+                    }
+                }
+            } else {
+                marks = marks::damage(
+                    code.damage_kind,
+                    damage,
+                    (symbol_x, offset.1, symbol_size.0, symbol_size.1),
+                    size,
+                    &mut rng,
+                );
+            }
+        }
+        let shape = |tilt: (f32, f32), curve: f32, warp: f32, crumple: f32| Shape {
+            rotation: 0.0,
             tilt: (tilt.0.to_radians(), tilt.1.to_radians()),
             distance: code.distance,
-            curvature: curvature.to_radians(),
+            curvature: curve.to_radians(),
             warp,
+            crumple,
         };
-        let mapping = Mapping::new(size, &shape, rng);
+        let flat = |sh: &Shape| Mapping::new(size, sh, &mut Rng::new(0), &mut Rng::new(0));
+        // Yaw and pitch together (and yaw on a bottle) also turn the label's
+        // middle row; undo what the random part adds, so that random never
+        // rotates.
+        let set = (code.tilt.unwrap_or_default(), code.curve.unwrap_or(0.0));
+        let roll = flat(&shape(tilt, curve, 0.0, 0.0)).roll()
+            - flat(&shape(set.0, set.1, 0.0, 0.0)).roll();
+        let mut mapping = Mapping::new(
+            size,
+            &shape(tilt, curve, warp, crumple),
+            &mut base.fork(stream::WARP),
+            &mut base.fork(stream::CRUMPLE),
+        );
+        mapping.set_rotation(code.rotate.to_radians() - roll);
         // Past a tenfold magnification the near edge heads for the camera
         // plane and the projected label stretches without bound.
         if mapping.min_depth() < 0.1 {
@@ -768,87 +1123,108 @@ impl Prepared {
                 "tilt is too steep for the camera distance".into(),
             ));
         }
-        // Own stream, so adding shine leaves every other random draw as it was.
-        let mut light = rng.fork(0x5348_494E);
-        let shine = (code.shine
-            + if s > 0.0 && light.chance(0.3) {
-                light.range(0.3, 0.9) * s
-            } else {
-                0.0
-            })
-        .clamp(0.0, 1.0);
+        let mut light = base.fork(stream::SHINE);
+        let (on, amount) = (light.chance(0.3), light.range(0.3, 0.9));
+        let shine = code
+            .shine
+            .unwrap_or(if s > 0.0 && on { amount * s } else { 0.0 });
         let span = if mapping.curved() {
-            shape.curvature.min(std::f32::consts::FRAC_PI_2 * 0.95)
+            curve.to_radians()
         } else {
             0.5
         };
         let shine = (shine, light.range(-0.6, 0.6) * span, light.range(0.08, 0.2));
 
-        let (mut ink, mut label) = (
-            background::color(code.foreground, channels),
-            code.background.map(|c| background::color(c, channels)),
-        );
-        // Ink opacity over the scene: contrast on a transparent code.
-        let mut ink_alpha = 1.0;
-        match label {
-            Some(l) => {
-                for k in 0..3 {
-                    ink[k] = l[k] + (ink[k] - l[k]) * contrast;
-                }
+        let label = code.background.map(|c| background::color(c, channels));
+        let mut ink = background::color(code.foreground, channels);
+        if let Some(l) = label {
+            for k in 0..3 {
+                ink[k] = l[k] + (ink[k] - l[k]) * contrast;
             }
-            None if !code.inverted => ink_alpha = contrast,
-            None => {}
         }
-        if code.inverted {
-            // Without a label, an inverted code is the background color of
-            // the ink: draw the ink as the label and leave modules unprinted.
-            let l = label.unwrap_or([255.0; 3]);
-            (ink, label) = (l, Some(ink));
-        }
-        let blobs: Vec<Blob> = (0..occlusions)
-            .map(|_| {
-                let (w, h) = (size.0 * rng.range(0.08, 0.3), size.1 * rng.range(0.08, 0.3));
-                let rect = (rng.range(0.0, size.0 - w), rng.range(0.0, size.1 - h), w, h);
-                let c: [u8; 3] = std::array::from_fn(|_| rng.below(256) as u8);
-                (rect, background::color(c, channels))
-            })
-            .collect();
+        let ink_alpha = if label.is_some() { 1.0 } else { contrast };
+        // The symbol's own (u, v) in modules to label coordinates.
+        let to_label = |(u, v): (f32, f32)| {
+            let lx = offset.0 + u;
+            (if code.mirror { size.0 - lx } else { lx }, offset.1 + v)
+        };
+        let covers = marks::covers(
+            &marks::Occluders {
+                kind: code.occluder_kind,
+                count: occluders,
+                size: code.occluder_size,
+                at: code
+                    .occluder_at
+                    .map(|(x, y)| to_label((x * symbol_size.0, y * symbol_size.1))),
+            },
+            size,
+            channels,
+            &mut base.fork(stream::OCCLUDERS),
+        );
+        let covered = marks::covered(&covers, (symbol_x, offset.1), symbol_size);
         for p in &mut probes {
             let (u, v) = p.cell;
-            let lx = offset.0 + u;
-            let l = (if code.mirrored { size.0 - lx } else { lx }, offset.1 + v);
-            let occluded = blobs.iter().any(|((bx, by, bw, bh), _)| {
-                l.0 >= *bx && l.0 < bx + bw && l.1 >= *by && l.1 < by + bh
-            });
-            p.intact = !occluded && lookup.dark(u, v) == p.dark;
+            let l = to_label(p.cell);
+            let printed = lookup.dark(u, v) != code.invert;
+            let (ink, hole) = damage_at(&marks, l, f32::from(u8::from(printed)));
+            let dark = (ink >= 0.5) != code.invert;
+            p.intact = dark == p.dark && hole < 0.5 && !marks::hidden(&covers, l);
         }
         let linear = matches!(
             symbol.kind,
             SymbolKind::Linear(_) | SymbolKind::FourState(_)
         );
-        let samples = if code.halftone > 0.0 || code.module_px < 2.0 {
+        let fine = code.halftone > 0.0 || code.screen > 0.0 || code.rough_edges > 0.0;
+        let samples = if fine || code.module_px < 2.0 {
             4
         } else if code.module_px < 5.0 {
             3
         } else {
             2
         };
+        // The classic screen angles of cyan, magenta, yellow and black; gray
+        // images print black only.
+        let angles = [15.0f32, 75.0, 0.0, 45.0];
+        let dirs = angles.map(|a: f32| {
+            let (s, c) = a.to_radians().sin_cos();
+            (c, s)
+        });
+        let bottle = code.bottle.zip(mapping.radius()).map(|(c, r)| {
+            Bottle::new(
+                background::color(c, channels),
+                r,
+                size.1,
+                channels,
+                &mut base.fork(stream::BOTTLE),
+            )
+        });
         Ok(Self {
             mapping,
             lookup,
             offset,
             symbol_size,
-            mirrored: code.mirrored,
+            mirrored: code.mirror,
+            inverted: code.invert,
             growth,
             ink,
             ink_alpha,
             label,
-            blobs,
-            halftone: code.halftone,
+            marks,
+            covers,
+            covered,
+            paper: Paper::new(
+                (code.grain, base.fork(stream::GRAIN)),
+                (code.rough_edges, base.fork(stream::ROUGH)),
+                (code.fade, base.fork(stream::FADE)),
+            ),
+            halftone: (code.halftone, dirs),
+            screen: code.screen,
+            channels,
             samples,
             linear,
             probes,
             shine,
+            bottle,
         })
     }
 
@@ -889,29 +1265,46 @@ impl Prepared {
         self.lookup.dark(u, v)
     }
 
-    /// Glossy lighting at label column `x`: darker sides on a cylinder and a
-    /// specular stripe that blends towards white.
+    /// Lighting at label point `p`: darker sides on a cylinder, more so when
+    /// it shines, facets of crumpled paper, and a specular stripe that blends
+    /// towards white. `c` is color premultiplied by `alpha` (0-255), which
+    /// light leaves as it is.
     #[inline]
-    fn light(&self, x: f32, c: [f32; 3]) -> [f32; 3] {
-        let (strength, at, width) = self.shine;
-        if strength <= 0.0 {
+    fn light(&self, p: (f32, f32), c: [f32; 3], alpha: f32) -> [f32; 3] {
+        let (strength, _, _) = self.shine;
+        if strength <= 0.0 && !self.mapping.curved() && self.mapping.creases.is_empty() {
             return c;
         }
-        let a = self.mapping.surface_angle(x);
-        let diffuse = if self.mapping.curved() {
-            1.0 - 0.5 * strength * (1.0 - a.cos())
-        } else {
-            1.0
-        };
+        self.light_facing(p, self.mapping.surface_angle(p.0), 1.0, c, alpha)
+    }
+
+    /// [`Self::light`] for a surface whose normal turns `a` (radians) from
+    /// the viewing axis about the vertical, with an extra diffuse factor
+    /// `tilt`.
+    #[inline]
+    fn light_facing(&self, p: (f32, f32), a: f32, tilt: f32, c: [f32; 3], alpha: f32) -> [f32; 3] {
+        let (strength, at, width) = self.shine;
+        let curved = self.mapping.curved();
+        let crumpled = !self.mapping.creases.is_empty();
+        let mut diffuse = tilt
+            * if curved {
+                1.0 - (SIDE_SHADE + (0.5 - SIDE_SHADE) * strength) * (1.0 - a.cos().max(0.0))
+            } else {
+                1.0
+            };
+        if crumpled {
+            diffuse *= self.mapping.crumple_light(p);
+        }
         let d = (a - at) / width;
         let spec = strength * (-d * d).exp();
         c.map(|v| {
-            let v = v * diffuse;
-            v + (255.0 - v) * spec
+            let v = (v * diffuse).min(alpha);
+            v + (alpha - v) * spec
         })
     }
 
-    /// Ink at a label point, with print growth.
+    /// Symbol dark at a label point, with print growth: inked areas grow and
+    /// unprinted ones shrink, so on an inverted code the dark modules shrink.
     #[inline]
     fn inked(&self, p: (f32, f32)) -> bool {
         let lx = if self.mirrored {
@@ -920,38 +1313,227 @@ impl Prepared {
             p.0
         };
         let (u, v) = (lx - self.offset.0, p.1 - self.offset.1);
-        let g = self.growth / 2.0;
-        if g == 0.0 {
-            return self.dark(u, v);
-        }
-        let probes = [(u - g, v), (u + g, v), (u, v - g), (u, v + g)];
-        let probes = if self.linear {
-            &probes[..2]
+        let g = if self.inverted {
+            -self.growth
         } else {
-            &probes[..]
+            self.growth
+        } / 2.0;
+        let dark = if g == 0.0 {
+            self.dark(u, v)
+        } else {
+            let probes = [(u - g, v), (u + g, v), (u, v - g), (u, v + g)];
+            let probes = if self.linear {
+                &probes[..2]
+            } else {
+                &probes[..]
+            };
+            if g > 0.0 {
+                self.dark(u, v) || probes.iter().any(|&(a, b)| self.dark(a, b))
+            } else {
+                self.dark(u, v) && probes.iter().all(|&(a, b)| self.dark(a, b))
+            }
         };
-        if g > 0.0 {
-            self.dark(u, v) || probes.iter().any(|&(a, b)| self.dark(a, b))
+        dark != self.inverted
+    }
+
+    /// Color `c` (0-255) at label point `p` as printed through the halftone
+    /// screen: black takes the part all channels share, on its own screen, so
+    /// neutral tones stay neutral; the rest is screened per channel. Dots
+    /// cover at most [`HALFTONE_MAX`], so solid ink keeps small gaps.
+    fn screened(&self, p: (f32, f32), c: [f32; 3]) -> [f32; 3] {
+        let cover = c.map(|v| (1.0 - v / 255.0).clamp(0.0, 1.0));
+        let black = if self.channels == 1 {
+            cover[0]
         } else {
-            self.dark(u, v) && probes.iter().all(|&(a, b)| self.dark(a, b))
+            cover[0].min(cover[1]).min(cover[2])
+        };
+        if self.screen_at(p, 3) < black.min(HALFTONE_MAX) {
+            return [0.0; 3];
+        }
+        if self.channels == 1 {
+            return [255.0; 3];
+        }
+        std::array::from_fn(|k| {
+            let rest = (cover[k] - black) / (1.0 - black).max(1e-3);
+            if self.screen_at(p, k) < rest.min(HALFTONE_MAX) {
+                0.0
+            } else {
+                255.0
+            }
+        })
+    }
+
+    /// Halftone screen value (0-1) of screen `k` at label point `p`: a dot
+    /// prints where it is below the ink coverage.
+    #[inline]
+    fn screen_at(&self, p: (f32, f32), k: usize) -> f32 {
+        let (period, dirs) = self.halftone;
+        let (c, s) = dirs[k];
+        let (u, v) = ((p.0 * c + p.1 * s) / period, (-p.0 * s + p.1 * c) / period);
+        0.5 + 0.25 * ((std::f32::consts::TAU * u).cos() + (std::f32::consts::TAU * v).cos())
+    }
+
+    /// Display pixel mask at label point `p` per channel: a dark grid
+    /// between pixels and, in color, one subpixel stripe per channel.
+    #[inline]
+    fn display_at(&self, p: (f32, f32)) -> [f32; 3] {
+        let pitch = self.screen;
+        let (fx, fy) = ((p.0 / pitch).rem_euclid(1.0), (p.1 / pitch).rem_euclid(1.0));
+        let grid = if fx < 0.1 || fy < 0.1 { 0.2 } else { 1.0 };
+        if self.channels == 1 {
+            return [grid; 3];
+        }
+        // Subpixel k is brightest in the k-th third of the pixel.
+        std::array::from_fn(|k| {
+            let t = std::f32::consts::TAU * (fx - (k as f32 + 0.5) / 3.0);
+            grid * (1.0 + 0.6 * t.cos())
+        })
+    }
+
+    /// Straight color and opacity (0-1) of the print at a label point.
+    #[inline]
+    fn print(&self, p: (f32, f32)) -> ([f32; 3], f32) {
+        let ink = f32::from(u8::from(self.inked(self.paper.ragged(p))));
+        let (ink, hole) = if self.marks.is_empty() {
+            (ink, 0.0)
+        } else {
+            damage_at(&self.marks, p, ink)
+        };
+        let ink = ink * self.paper.density(p);
+        let halftone = self.halftone.0 > 0.0;
+        if let Some(l) = self.label {
+            let mut c: [f32; 3] = std::array::from_fn(|k| l[k] + (self.ink[k] - l[k]) * ink);
+            if halftone {
+                c = self.screened(p, c);
+            }
+            let tone = self.paper.tone(p);
+            c = c.map(|v| v * tone);
+            if self.screen > 0.0 {
+                let m = self.display_at(p);
+                for k in 0..3 {
+                    c[k] = (c[k] * m[k]).min(255.0);
+                }
+            }
+            (c, 1.0 - hole)
+        } else {
+            let mut a = self.ink_alpha * ink;
+            if halftone {
+                a = f32::from(u8::from(self.screen_at(p, 3) < a.min(HALFTONE_MAX)));
+            }
+            (self.ink, a * (1.0 - hole))
         }
     }
 
+    /// Canvas area to draw: the label, overhanging occluders and the bottle.
+    fn region(&self) -> (f32, f32, f32, f32) {
+        let (lw, lh) = self.mapping.size;
+        let mut r = (0.0f32, 0.0f32, lw, lh);
+        for c in self.covers.iter().filter(|c| c.overhang) {
+            let b = c.bounds;
+            r = (r.0.min(b.0), r.1.min(b.1), r.2.max(b.2), r.3.max(b.3));
+        }
+        if let Some(b) = &self.bottle {
+            let (top, bottom) = b.rows();
+            r.1 = r.1.min(top);
+            r.3 = r.3.max(bottom);
+        }
+        let wide = r.0 < 0.0 || r.2 > lw;
+        match self.mapping.body_bounds(r.1, r.3) {
+            Some(body) if wide || self.bottle.is_some() => body,
+            _ => bounds(&self.mapping.outline_of(r)),
+        }
+    }
+
+    /// Lit bottle color at label point `p` (a point on the label's cylinder),
+    /// or `None` where the bottle is narrower than the cylinder or ends.
+    #[inline]
+    fn bottle_at(&self, p: (f32, f32)) -> Option<[f32; 3]> {
+        let b = self.bottle.as_ref()?;
+        let (share, cap) = b.profile(p.1)?;
+        // Seen from the front, a narrower section at the same height covers
+        // the part of the cylinder within its own silhouette; its normal
+        // turns faster.
+        let s = self.mapping.surface_angle(p.0).sin() / share;
+        if s.abs() >= 1.0 {
+            return None;
+        }
+        let a = s.asin();
+        // Slope of the outline (radius per row): the shoulder faces up, into
+        // the light, and away from the camera.
+        let e = 0.05 * b.radius;
+        let r = |y: f32| b.profile(y).map_or(share, |v| v.0) * b.radius;
+        let slope = (r(p.1 + e) - r(p.1 - e)) / (2.0 * e);
+        let tilt = ((1.0 + 0.3 * slope) / slope.hypot(1.0)).clamp(0.5, 1.2);
+        let color = if cap {
+            // Ribs around the cap.
+            let rib = 0.9 + 0.1 * (a * 24.0).sin();
+            b.cap.map(|v| v * rib)
+        } else {
+            b.color
+        };
+        Some(self.light_facing(p, a, tilt, color, 255.0))
+    }
+
+    /// Composite straight `color` at `opacity` (0-1) over premultiplied
+    /// `(c, a)`.
+    #[inline]
+    fn over(color: [f32; 3], opacity: f32, (c, a): ([f32; 3], f32)) -> ([f32; 3], f32) {
+        (
+            std::array::from_fn(|k| color[k] * opacity + c[k] * (1.0 - opacity)),
+            255.0 * opacity + a * (1.0 - opacity),
+        )
+    }
+
+    /// Color (premultiplied) and opacity of one sample at label point `p`
+    /// over the canvas `under`, or `None` where nothing of this code is.
+    #[inline]
+    fn sample(&self, p: (f32, f32), under: ([f32; 3], f32)) -> Option<([f32; 3], f32)> {
+        let (lw, lh) = self.mapping.size;
+        let in_label = p.0 >= 0.0 && p.1 >= 0.0 && p.0 < lw && p.1 < lh;
+        let mut out = None;
+        let mut base = under;
+        if let Some(c) = self.bottle_at(p) {
+            base = (c, 255.0);
+            out = Some(base);
+        }
+        if in_label {
+            let (color, opacity) = self.print(p);
+            out = Some(if self.label.is_none() && self.shine.0 > 0.0 {
+                // A glossy wrap over the scene lights what shows through too.
+                let (c, a) = Self::over(color, opacity, base);
+                (self.light(p, c, a), a)
+            } else {
+                Self::over(self.light(p, color, 255.0), opacity, base)
+            });
+        }
+        if let Some((color, opacity, on_surface)) = cover_at(&self.covers, p, in_label, false) {
+            let color = if on_surface {
+                self.light(p, color, 255.0)
+            } else {
+                color
+            };
+            out = Some(Self::over(color, opacity, out.unwrap_or(base)));
+        }
+        out
+    }
+
     fn draw(&self, img: &mut Planes) {
-        let (x0, y0, x1, y1) = bounds(&self.mapping.outline());
+        let (x0, y0, x1, y1) = self.region();
         let (w, h) = (img.width, img.height);
         let xs = (x0.floor().max(0.0) as usize)..((x1.ceil().max(0.0) as usize).min(w));
         let ys = (y0.floor().max(0.0) as usize)..((y1.ceil().max(0.0) as usize).min(h));
         let n = self.samples;
         let step = 1.0 / n as f32;
         let ch = img.planes.len();
-        let (lw, lh) = self.mapping.size;
         for y in ys {
             for x in xs.clone() {
                 let i = y * w + x;
+                // Color (premultiplied on a transparent canvas) and opacity.
                 let canvas: [f32; 3] =
                     std::array::from_fn(|k| if k < ch { img.planes[k][i] } else { 0.0 });
+                let canvas_alpha = img.alpha.as_ref().map_or(255.0, |a| a[i]);
                 let mut acc = [0.0f32; 3];
+                let mut acc_alpha = 0.0;
                 let mut touched = false;
                 for sy in 0..n {
                     for sx in 0..n {
@@ -959,47 +1541,30 @@ impl Prepared {
                             x as f32 + (sx as f32 + 0.5) * step,
                             y as f32 + (sy as f32 + 0.5) * step,
                         );
-                        let color = match self.mapping.inverse(c) {
-                            Some(p) if p.0 >= 0.0 && p.1 >= 0.0 && p.0 < lw && p.1 < lh => {
+                        let hit = self
+                            .mapping
+                            .inverse(c)
+                            .and_then(|p| self.sample(p, (canvas, canvas_alpha)));
+                        let (color, alpha) = match hit {
+                            Some(v) => {
                                 touched = true;
-                                let blob = self.blobs.iter().find(|((bx, by, bw, bh), _)| {
-                                    p.0 >= *bx && p.0 < bx + bw && p.1 >= *by && p.1 < by + bh
-                                });
-                                let base = match blob {
-                                    Some((_, color)) => *color,
-                                    None if self.inked(p) => {
-                                        let a = self.ink_alpha;
-                                        std::array::from_fn(|k| {
-                                            self.ink[k] * a + canvas[k] * (1.0 - a)
-                                        })
-                                    }
-                                    None => self.label.unwrap_or(canvas),
-                                };
-                                let surface = if self.halftone > 0.0 && blob.is_none() {
-                                    let period = self.halftone;
-                                    let r = std::f32::consts::FRAC_1_SQRT_2; // 45° screen
-                                    let (u, v) = ((c.0 + c.1) * r, (c.1 - c.0) * r);
-                                    let t = 0.5
-                                        + 0.25
-                                            * ((std::f32::consts::TAU * u / period).cos()
-                                                + (std::f32::consts::TAU * v / period).cos());
-                                    base.map(|b| if t < 1.0 - b / 255.0 { 0.0 } else { 255.0 })
-                                } else {
-                                    base
-                                };
-                                self.light(p.0, surface)
+                                v
                             }
-                            _ => canvas,
+                            None => (canvas, canvas_alpha),
                         };
                         for k in 0..ch {
                             acc[k] += color[k];
                         }
+                        acc_alpha += alpha;
                     }
                 }
                 if touched {
                     let inv = 1.0 / (n * n) as f32;
                     for (plane, a) in img.planes.iter_mut().zip(&acc).take(ch) {
                         plane[i] = a * inv;
+                    }
+                    if let Some(alpha) = &mut img.alpha {
+                        alpha[i] = acc_alpha * inv;
                     }
                 }
             }
@@ -1011,8 +1576,19 @@ impl Prepared {
         let (sw, sh) = self.symbol_size;
         let lw = self.mapping.size.0;
         let mirror = |x: f32| if self.mirrored { lw - x } else { x };
-        let corners = [(ox, oy), (ox + sw, oy), (ox + sw, oy + sh), (ox, oy + sh)]
-            .map(|(x, y)| self.mapping.forward((mirror(x), y)));
+        let edges = [(ox, oy), (ox + sw, oy), (ox + sw, oy + sh), (ox, oy + sh)];
+        let project = |(x, y): (f32, f32)| self.mapping.forward((mirror(x), y));
+        let corners = edges.map(project);
+        let outline = (0..4)
+            .flat_map(|e| {
+                let (a, b) = (edges[e], edges[(e + 1) % 4]);
+                (0..OUTLINE_STEPS).map(move |k| {
+                    let t = f32::from(k) / f32::from(OUTLINE_STEPS);
+                    (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t)
+                })
+            })
+            .map(project)
+            .collect();
         let module_px = self
             .mapping
             .min_module(self.symbol_area(), true, !self.linear);
@@ -1022,15 +1598,18 @@ impl Prepared {
             format: code.symbol.format,
             text: code.symbol.text.clone(),
             corners,
+            outline,
+            covered: self.covered,
             module_px,
             element_px,
             mirrored: self.mirrored,
-            inverted: code.inverted,
+            inverted: code.invert,
             // Set from the final image in `Scene::render`.
             margin: 0.0,
             margin_p5: 0.0,
             errors: 0.0,
             contrast: 0.0,
+            visible: 0.0,
         }
     }
 }
@@ -1066,8 +1645,12 @@ fn module_probes(symbol: &Symbol, lookup: &Lookup, size: (f32, f32)) -> Vec<Prob
     }
 }
 
-/// Largest yaw or pitch in degrees.
-const MAX_TILT: f32 = 85.0;
+/// Largest share of a halftone cell that gets ink, so that even solid ink
+/// shows its screen.
+const HALFTONE_MAX: f32 = 0.8;
+
+/// Outline points per symbol edge.
+const OUTLINE_STEPS: u8 = 16;
 
 /// Scale the mapping to the requested module size and choose its centre.
 fn place(
@@ -1081,8 +1664,6 @@ fn place(
         code.symbol.kind,
         SymbolKind::Linear(_) | SymbolKind::FourState(_)
     );
-    // Thickness at scale 1 over the whole label is a good proxy for the symbol
-    // area; refine on the symbol area after scaling.
     let qz = code.quiet_zone.unwrap_or(code.symbol.quiet_zone);
     let (w, h) = mapping.size;
     let area = (
@@ -1091,9 +1672,8 @@ fn place(
         (w - f32::from(qz.left) - f32::from(qz.right)).max(1e-3),
         (h - f32::from(qz.top) - f32::from(qz.bottom)).max(1e-3),
     );
-    // A mirrored symbol sits at the mirrored position; thickness is symmetric
-    // enough under the smooth maps used here, but be exact.
-    let area = if code.mirrored {
+    // A mirrored symbol sits at the mirrored position.
+    let area = if code.mirror {
         (w - area.0 - area.2, area.1, area.2, area.3)
     } else {
         area
@@ -1101,23 +1681,30 @@ fn place(
     mapping.scale = 1.0;
     mapping.centre = (0.0, 0.0);
     let unit = mapping.min_module(area, true, !linear);
-    mapping.scale = code.module_px / unit.max(1e-6);
+    if unit <= 0.0 {
+        return Err(Error::InvalidOption(
+            "the code is turned away from the camera".into(),
+        ));
+    }
+    mapping.scale = code.module_px / unit;
     let (bx0, by0, bx1, by1) = bounds(&mapping.outline());
-    if let Some(c) = code.center {
+    if let Some(c) = code.at {
         // Centre the label's bounding box on the requested point.
         mapping.centre = (c.0 - f32::midpoint(bx0, bx1), c.1 - f32::midpoint(by0, by1));
         return Ok(mapping);
     }
     let (cw, ch) = (scene.width as f32, scene.height as f32);
     let (bw, bh) = (bx1 - bx0, by1 - by0);
-    if bw > cw || bh > ch {
+    let off = code.off_canvas;
+    let (mx, my) = (bw * off, bh * off);
+    if bw - mx > cw || bh - my > ch {
         return Err(Error::InvalidOption(format!(
             "{} code of {bw:.0}x{bh:.0} px does not fit the {cw}x{ch} canvas",
             code.symbol.format.name()
         )));
     }
     for _ in 0..400 {
-        let (x, y) = (rng.range(0.0, cw - bw), rng.range(0.0, ch - bh));
+        let (x, y) = (rng.range(-mx, cw - bw + mx), rng.range(-my, ch - bh + my));
         let rect = (x, y, x + bw, y + bh);
         if placed
             .iter()
@@ -1143,16 +1730,118 @@ mod tests {
         Symbol::new(Format::QrCode, SymbolKind::Matrix(m), String::new())
     }
 
+    /// Matrix symbol of 2x2-module checks.
+    fn checker(n: usize) -> Symbol {
+        let mut m = BitMatrix::new(n, n);
+        for (i, v) in m.modules.iter_mut().enumerate() {
+            *v = (i % n / 2 + i / n / 2).is_multiple_of(2);
+        }
+        Symbol::new(Format::QrCode, SymbolKind::Matrix(m), String::new())
+    }
+
     #[test]
     fn same_seed_same_image() {
         let scene = Scene::new(200, 150)
             .seed(9)
             .background(Background::Clutter)
             .add(Code::new(block(10)).random(1.0))
-            .effects(Effects::random(4, 1.0));
+            .effects(Effects::random(4, 1.0).unwrap());
         let (a, b) = (scene.render().unwrap(), scene.render().unwrap());
         assert_eq!(a, b);
         assert_ne!(a.image, scene.clone().seed(10).render().unwrap().image);
+    }
+
+    #[test]
+    fn random_never_rotates() {
+        // Angle of the line through the middles of the left and right edges.
+        let angle = |code: Code, seed: u64| {
+            let sample = Scene::new(500, 500)
+                .seed(seed)
+                .add(code.at(250.0, 250.0).module_px(4.0))
+                .render()
+                .unwrap();
+            let [tl, tr, br, bl] = sample.codes[0].corners;
+            (tr.1 + br.1 - tl.1 - bl.1)
+                .atan2(tr.0 + br.0 - tl.0 - bl.0)
+                .to_degrees()
+        };
+        for seed in 0..40 {
+            let a = angle(Code::new(block(20)).random(1.0), seed);
+            assert!(a.abs() < 6.0, "seed {seed}: {a}");
+            let a = angle(Code::new(block(20)).random(1.0).rotate(90.0), seed);
+            assert!((a - 90.0).abs() < 6.0, "seed {seed}: {a}");
+        }
+    }
+
+    #[test]
+    fn transparent_background_has_alpha() {
+        let render = |code: Code| {
+            Scene::new(200, 200)
+                .background(Background::Transparent)
+                .add(code.at(100.0, 100.0).module_px(4.0).quiet_zone(2))
+                .render()
+                .unwrap()
+        };
+        // (x, y) -> [r, g, b, a]
+        let at = |s: &Sample, x: usize, y: usize| s.image.data[(y * 200 + x) * 4..][..4].to_vec();
+        let labelled = render(Code::new(block(10)));
+        assert_eq!(labelled.image.channels, 4);
+        assert_eq!(at(&labelled, 5, 5), [255, 255, 255, 0]);
+        assert_eq!(at(&labelled, 100, 100), [0, 0, 0, 255]);
+        // The quiet zone is the opaque label, unless ink is printed straight
+        // onto the scene.
+        assert_eq!(at(&labelled, 100, 76), [255; 4]);
+        let bare = render(Code::new(block(10)).transparent());
+        assert_eq!(at(&bare, 100, 76)[3], 0);
+        assert_eq!(at(&bare, 100, 100), [0, 0, 0, 255]);
+        // Readability sees through to white paper.
+        let mut stripes = BitMatrix::new(10, 10);
+        for (i, m) in stripes.modules.iter_mut().enumerate() {
+            *m = i % 2 == 0;
+        }
+        let stripes = Symbol::new(Format::QrCode, SymbolKind::Matrix(stripes), String::new());
+        let margin = render(Code::new(stripes).transparent()).codes[0].margin;
+        assert!(margin > 0.9, "{margin}");
+        // Anti-aliased edges keep the ink color and only fade out.
+        let turned = render(Code::new(block(10)).transparent().rotate(20.0));
+        let partial: Vec<_> = turned
+            .image
+            .data
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|p| (1..255).contains(&p[3]))
+            .collect();
+        assert_ne!(partial.len(), 0);
+        assert!(partial.iter().all(|p| p[..3] == [0, 0, 0]), "{partial:?}");
+    }
+
+    #[test]
+    fn curved_labels_are_shaded_towards_the_sides() {
+        // An empty symbol: only the label itself is drawn.
+        let symbol = Symbol::new(
+            Format::QrCode,
+            SymbolKind::Matrix(BitMatrix::new(20, 20)),
+            String::new(),
+        );
+        let sample = Scene::new(400, 300)
+            .background(Background::Solid([0, 0, 0]))
+            .add(
+                Code::new(symbol)
+                    .at(200.0, 150.0)
+                    .module_px(5.0)
+                    .curve(60.0),
+            )
+            .render()
+            .unwrap();
+        let row: Vec<u8> = sample.image.data[150 * 400..151 * 400].to_vec();
+        let left = row.iter().position(|&v| v > 100).unwrap();
+        let right = row.iter().rposition(|&v| v > 100).unwrap();
+        assert!(row[200] >= 254, "{}", row[200]);
+        for side in [row[left + 2], row[right - 2]] {
+            assert!((150..235).contains(&side), "{side}");
+        }
+        assert!(row[left..200].is_sorted() && row[200..=right].iter().rev().is_sorted());
     }
 
     #[test]
@@ -1212,7 +1901,8 @@ mod tests {
                         .at(200.0, 200.0)
                         .module_px(module)
                         .rotate(rot)
-                        .damage(damage),
+                        .damage(damage)
+                        .damage_kind(Damage::Cells),
                 )
                 .effects(Effects {
                     blur,
@@ -1313,5 +2003,573 @@ mod tests {
             .add(Code::new(block(30)).module_px(4.0))
             .render();
         assert!(r.is_err());
+    }
+
+    /// Prepared code for `seed`, as `Scene::render` makes it for code 0.
+    fn prepare(code: &Code, seed: u64) -> Prepared {
+        Prepared::new(code, &Rng::new(mix(seed)).fork(100), 1).unwrap()
+    }
+
+    #[test]
+    fn features_draw_from_their_own_streams() {
+        let qr = || Code::new(block(21)).module_px(3.0);
+        for seed in 0..10 {
+            // Occluders stay where they were when damage, warp or crumple is
+            // added, and damage when occluders, warp or halftone are added.
+            let covers = |c: Code| format!("{:?}", prepare(&c.occluders(3), seed).covers);
+            let marks = |c: Code| format!("{:?}", prepare(&c.damage(0.05), seed).marks);
+            let waves = |c: Code| format!("{:?}", prepare(&c.warp(1.0), seed).mapping.waves);
+            assert_eq!(
+                covers(qr()),
+                covers(qr().damage(0.1).warp(1.0).crumple(1.0))
+            );
+            assert_eq!(
+                marks(qr()),
+                marks(qr().occluders(4).warp(1.0).halftone(0.7))
+            );
+            assert_eq!(
+                waves(qr()),
+                waves(qr().crumple(1.0).damage(0.1).occluders(2))
+            );
+            // Random placement ignores the print options.
+            let corners = |c: Code| {
+                Scene::new(400, 300)
+                    .seed(seed)
+                    .add(c)
+                    .render()
+                    .unwrap()
+                    .codes[0]
+                    .corners
+            };
+            assert_eq!(
+                corners(qr()),
+                corners(
+                    qr().damage(0.1)
+                        .occluders(3)
+                        .contrast(0.6)
+                        .print_growth(0.2)
+                        .halftone(0.7)
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn noise_does_not_depend_on_other_effects() {
+        let render = |noise: f32, gradient: f32, salt: f32| {
+            let e = Effects {
+                noise,
+                gradient,
+                salt_pepper: salt,
+                ..Effects::default()
+            };
+            Scene::new(120, 80)
+                .seed(3)
+                .background(Background::Solid([128, 128, 128]))
+                .effects(e)
+                .render()
+                .unwrap()
+                .image
+                .data
+        };
+        let residual = |gradient: f32, salt: f32| -> Vec<i32> {
+            let (clean, noisy) = (render(0.0, gradient, salt), render(6.0, gradient, salt));
+            clean
+                .iter()
+                .zip(&noisy)
+                .map(|(&a, &b)| i32::from(b) - i32::from(a))
+                .collect()
+        };
+        let plain = residual(0.0, 0.0);
+        for other in [residual(0.4, 0.0), residual(0.0, 0.002)] {
+            // Equal up to rounding, apart from the few impulse pixels.
+            let off = plain
+                .iter()
+                .zip(&other)
+                .filter(|(a, b)| (*a - *b).abs() > 1)
+                .count();
+            assert!(off * 50 < plain.len(), "{off}");
+        }
+    }
+
+    #[test]
+    fn inverted_code_without_label_keeps_its_contrast() {
+        let sample = Scene::new(100, 100)
+            .add(
+                Code::new(block(10))
+                    .at(50.0, 50.0)
+                    .module_px(4.0)
+                    .quiet_zone(2)
+                    .transparent()
+                    .invert()
+                    .contrast(0.5),
+            )
+            .render()
+            .unwrap();
+        let at = |x: usize, y: usize| sample.image.data[y * 100 + x];
+        // All-dark modules invert to bare scene; the quiet zone gets the ink,
+        // at half opacity rather than as an opaque box.
+        assert_eq!(at(50, 50), 255);
+        assert!((120..=135).contains(&at(50, 26)), "{}", at(50, 26));
+        assert!(sample.codes[0].inverted);
+    }
+
+    #[test]
+    fn halftone_without_label_leaves_the_scene_alone() {
+        let render = |code: Code| {
+            Scene::new(160, 160)
+                .seed(4)
+                .background(Background::Texture {
+                    color: [180, 180, 180],
+                    amount: 0.5,
+                })
+                .add(
+                    code.at(80.0, 80.0)
+                        .module_px(4.0)
+                        .quiet_zone(3)
+                        .transparent(),
+                )
+                .render()
+                .unwrap()
+                .image
+                .data
+        };
+        let (solid, screened) = (
+            render(Code::new(block(10)).contrast(0.5)),
+            render(Code::new(block(10)).contrast(0.5).halftone(0.7)),
+        );
+        // The quiet zone ring (pixels 12..20 from the symbol) is untouched.
+        for y in [42, 46, 114, 118] {
+            for x in (42..118).step_by(3) {
+                assert_eq!(solid[y * 160 + x], screened[y * 160 + x], "{x},{y}");
+            }
+        }
+        // The half-tone ink itself is screened.
+        assert_ne!(
+            solid[80 * 160 + 80..][..40],
+            screened[80 * 160 + 80..][..40]
+        );
+    }
+
+    #[test]
+    fn codes_cut_off_by_the_canvas_report_what_is_visible() {
+        let sample = Scene::new(100, 100)
+            .add(Code::new(block(20)).at(0.0, 50.0).module_px(3.0))
+            .render()
+            .unwrap();
+        let v = sample.codes[0].visible;
+        assert!((0.4..0.6).contains(&v), "{v}");
+        assert!(sample.codes[0].margin < 0.0);
+
+        let visible = |off: f32| -> Vec<f32> {
+            (0..30)
+                .map(|seed| {
+                    Scene::new(200, 200)
+                        .seed(seed)
+                        .add(Code::new(block(20)).module_px(3.0).off_canvas(off))
+                        .render()
+                        .unwrap()
+                        .codes[0]
+                        .visible
+                })
+                .collect()
+        };
+        assert!(visible(0.0).iter().all(|&v| v >= 1.0));
+        let cut = visible(0.5);
+        assert!(cut.iter().any(|&v| v < 0.9), "{cut:?}");
+        assert!(cut.iter().all(|&v| v > 0.2), "{cut:?}");
+    }
+
+    #[test]
+    fn random_keeps_explicit_values() {
+        let mut filled = 0;
+        for seed in 0..30 {
+            let set = prepare(
+                &Code::new(block(10))
+                    .random(1.0)
+                    .transparent()
+                    .contrast(0.7)
+                    .print_growth(0.1),
+                seed,
+            );
+            assert!((set.ink_alpha - 0.7).abs() < 1e-6, "{}", set.ink_alpha);
+            assert!((set.growth - 0.1).abs() < 1e-6, "{}", set.growth);
+            let free = prepare(&Code::new(block(10)).random(1.0).transparent(), seed);
+            filled += usize::from(free.growth.abs() > 0.0 || free.ink_alpha < 1.0);
+        }
+        assert!(filled > 10, "{filled}");
+    }
+
+    #[test]
+    fn bottle_narrows_to_a_neck_and_cap() {
+        for seed in 0..20 {
+            let b = Bottle::new([0.0; 3], 50.0, 30.0, 3, &mut Rng::new(seed));
+            let (top, bottom) = b.rows();
+            assert!(top < 0.0 && bottom > 30.0);
+            // The label sits on the full body.
+            for y in [0.0, 15.0, 30.0] {
+                assert_eq!(b.profile(y), Some((1.0, false)));
+            }
+            let (neck, cap) = b.profile(top + 0.01).expect("cap");
+            assert!(cap && neck < 0.6, "{neck}");
+            assert_eq!(b.profile(top - 0.01), None);
+            assert_eq!(b.profile(bottom + 0.01), None);
+        }
+    }
+
+    #[test]
+    fn bottle_screen_and_crumple_render() {
+        for code in [
+            Code::new(checker(15))
+                .curve(50.0)
+                .bottle([40, 90, 50])
+                .shine(0.5),
+            Code::new(checker(15)).screen(0.3),
+            Code::new(checker(15)).crumple(1.5),
+        ] {
+            let sample = Scene::new(200, 200)
+                .seed(1)
+                .color()
+                .add(code.at(100.0, 100.0).module_px(4.0))
+                .render()
+                .unwrap();
+            assert!(sample.codes[0].visible > 0.9);
+            assert!(sample.codes[0].margin_p5 > 0.0, "{:?}", sample.codes[0]);
+        }
+    }
+
+    fn invalid(scene: &Scene, name: &str) {
+        match scene.render() {
+            Err(Error::InvalidOption(m)) => assert!(m.contains(&format!("`{name}`")), "{m}"),
+            other => panic!("{name}: {:?}", other.map(|s| s.codes)),
+        }
+    }
+
+    #[test]
+    fn code_options_outside_their_range_are_rejected() {
+        let base = || Code::new(block(10)).at(100.0, 100.0);
+        let bad: [(&str, Code); 24] = [
+            ("module_px", base().module_px(0.0)),
+            ("module_px", base().module_px(f32::NAN)),
+            ("rotate", base().rotate(f32::INFINITY)),
+            ("tilt", base().tilt(86.0, 0.0)),
+            ("tilt", base().tilt(0.0, f32::NAN)),
+            ("distance", base().distance(-1.0)),
+            ("curve", base().curve(170.0)),
+            ("curve", base().curve(-40.0)),
+            ("warp", base().warp(-2.0)),
+            ("crumple", base().crumple(50.0)),
+            ("contrast", base().contrast(80.0)),
+            ("print_growth", base().print_growth(3.0)),
+            ("bar_height", base().bar_height(0)),
+            ("damage", base().damage(5.0)),
+            ("damage", base().damage(-1.0)),
+            ("occluders", base().occluders(21)),
+            ("occluder_size", base().occluder_size(0.0)),
+            ("occluder_at", base().occluder_at(9.0, 0.0)),
+            ("halftone", base().halftone(-1.0)),
+            ("screen", base().screen(f32::NAN)),
+            ("shine", base().shine(2.0)),
+            ("grain", base().grain(1.5)),
+            ("rough_edges", base().rough_edges(-0.5)),
+            ("fade", base().fade(f32::NAN)),
+        ];
+        for (name, code) in bad {
+            invalid(&Scene::new(200, 200).add(code), name);
+        }
+        invalid(
+            &Scene::new(200, 200).add(base().off_canvas(2.0)),
+            "off_canvas",
+        );
+        invalid(&Scene::new(200, 200).add(base().random(-1.0)), "random");
+        invalid(&Scene::new(200, 200).add(base().bottle([0; 3])), "bottle");
+        invalid(
+            &Scene::new(200, 200).add(base().bottle([0; 3]).curve(0.0)),
+            "bottle",
+        );
+        invalid(
+            &Scene::new(200, 200).add(base().transparent().grain(0.5)),
+            "grain",
+        );
+        invalid(
+            &Scene::new(200, 200).background(Background::Texture {
+                color: [0; 3],
+                amount: f32::NAN,
+            }),
+            "amount",
+        );
+    }
+
+    #[test]
+    fn effects_outside_their_range_are_rejected() {
+        type Set = fn(&mut Effects);
+        let bad: [(&str, Set); 17] = [
+            ("noise", |e| e.noise = f32::NAN),
+            ("noise", |e| e.noise = 300.0),
+            ("blur", |e| e.blur = -3.0),
+            ("defocus", |e| e.defocus = f32::INFINITY),
+            ("motion_blur", |e| e.motion_blur = 201.0),
+            ("motion_angle", |e| e.motion_angle = f32::NAN),
+            ("downsample", |e| e.downsample = 0.5),
+            ("gamma", |e| e.gamma = -1.0),
+            ("gradient", |e| e.gradient = 1.5),
+            ("vignette", |e| e.vignette = -0.1),
+            ("shadow", |e| e.shadow = 2.0),
+            ("glare", |e| e.glare = f32::NAN),
+            ("shot_noise", |e| e.shot_noise = -1.0),
+            ("salt_pepper", |e| e.salt_pepper = 5.0),
+            ("jpeg_quality", |e| e.jpeg_quality = 101),
+            ("chromatic", |e| e.chromatic = 51.0),
+            ("white_balance", |e| e.white_balance = 1.1),
+        ];
+        for (name, set) in bad {
+            let mut e = Effects::default();
+            set(&mut e);
+            invalid(&Scene::new(40, 40).effects(e), name);
+        }
+        for strength in [-0.1, 1.1, f32::NAN] {
+            assert!(Effects::random(1, strength).is_err(), "{strength}");
+        }
+        for seed in 0..200 {
+            let e = Effects::random(seed, 1.0).unwrap();
+            check::effects(&e).unwrap();
+        }
+    }
+
+    #[test]
+    fn jpeg_quality_100_compresses() {
+        let render = |jpeg_quality: u8| {
+            let e = Effects {
+                jpeg_quality,
+                ..Effects::default()
+            };
+            Scene::new(100, 100)
+                .seed(2)
+                .background(Background::Clutter)
+                .effects(e)
+                .render()
+                .unwrap()
+                .image
+                .data
+        };
+        assert_ne!(render(0), render(100));
+        assert_ne!(render(99), render(100));
+    }
+
+    #[test]
+    fn random_keeps_explicit_defaults() {
+        let code = Code::new(block(10))
+            .transparent()
+            .tilt(0.0, 0.0)
+            .curve(0.0)
+            .warp(0.0)
+            .crumple(0.0)
+            .contrast(1.0)
+            .print_growth(0.0)
+            .damage(0.0)
+            .occluders(0)
+            .shine(0.0)
+            .random(1.0);
+        for seed in 0..100 {
+            let p = prepare(&code, seed);
+            let plain = prepare(&Code::new(block(10)).transparent(), seed);
+            assert!(p.marks.is_empty() && p.covers.is_empty(), "seed {seed}");
+            assert!(p.mapping.waves.is_empty() && p.mapping.creases.is_empty());
+            assert!(!p.mapping.curved());
+            assert_eq!(
+                (
+                    p.ink_alpha.to_bits(),
+                    p.growth.to_bits(),
+                    p.shine.0.to_bits()
+                ),
+                (1f32.to_bits(), 0, 0)
+            );
+            assert_eq!(p.mapping.outline(), plain.mapping.outline(), "seed {seed}");
+        }
+    }
+
+    /// One 200x200 render of a 20-module block at 5 pixels per module.
+    fn centred(code: Code) -> Sample {
+        Scene::new(200, 200)
+            .seed(5)
+            .add(code.at(100.0, 100.0).module_px(5.0))
+            .render()
+            .unwrap()
+    }
+
+    #[test]
+    fn halftone_screens_pure_black() {
+        let plain = centred(Code::new(block(20)));
+        for code in [
+            Code::new(block(20)).halftone(1.0),
+            Code::new(block(20)).halftone(1.0).transparent(),
+        ] {
+            let dots = centred(code);
+            let inside: Vec<u8> = (60..140)
+                .flat_map(|y| dots.image.data[y * 200 + 60..y * 200 + 140].to_vec())
+                .collect();
+            let light = inside.iter().filter(|&&v| v > 200).count();
+            // About a fifth of solid ink stays unprinted.
+            assert!(
+                (inside.len() / 20..inside.len() / 3).contains(&light),
+                "{light}"
+            );
+            assert_ne!(dots.image, plain.image);
+            // Paper stays clean.
+            assert_eq!(dots.image.data[5 * 200 + 5], 255);
+        }
+    }
+
+    #[test]
+    fn halftone_keeps_black_neutral_in_color() {
+        let sample = Scene::new(200, 200)
+            .color()
+            .add(
+                Code::new(block(20))
+                    .at(100.0, 100.0)
+                    .module_px(5.0)
+                    .halftone(1.0),
+            )
+            .render()
+            .unwrap();
+        let pixels = sample.image.data.as_chunks::<4>().0;
+        assert!(pixels.iter().all(|p| p[0] == p[1] && p[1] == p[2]));
+    }
+
+    #[test]
+    fn covered_and_occluder_placement() {
+        let ean =
+            crate::encode(Format::Ean13, b"400638133393", &crate::Options::default()).unwrap();
+        let run = |code: Code, seed: u64| {
+            Scene::new(400, 300)
+                .seed(seed)
+                .add(code.at(200.0, 150.0).module_px(2.0))
+                .render()
+                .unwrap()
+                .codes[0]
+                .clone()
+        };
+        for kind in [
+            Occluder::Sticker,
+            Occluder::Finger,
+            Occluder::Dirt,
+            Occluder::Tape,
+        ] {
+            for seed in 0..20 {
+                let base = || Code::new(ean.clone()).occluders(1).occluder_kind(kind);
+                // Large and centred on the symbol: reaches into it.
+                let hit = run(base().occluder_size(2.0).occluder_at(0.5, 0.5), seed);
+                // Small and far away: misses it.
+                let miss = run(base().occluder_size(0.3).occluder_at(0.5, -2.5), seed);
+                assert!(miss.covered <= 0.0, "{kind:?} {seed}: {}", miss.covered);
+                assert!(miss.errors <= 0.0, "{kind:?} {seed}: {}", miss.errors);
+                match kind {
+                    // Mostly translucent: how much it hides varies.
+                    Occluder::Tape => {}
+                    Occluder::Dirt => assert!(hit.covered > 0.0, "{seed}"),
+                    _ => assert!(hit.covered > 0.05, "{kind:?} {seed}: {}", hit.covered),
+                }
+            }
+        }
+        // A finger over some bars leaves a clean scan line, but not `covered`.
+        let finger = run(
+            Code::new(ean)
+                .bar_height(60)
+                .occluders(1)
+                .occluder_kind(Occluder::Finger)
+                .occluder_size(0.5)
+                .occluder_at(0.5, 0.8),
+            1,
+        );
+        assert!(finger.errors <= 0.0 && finger.covered > 0.02, "{finger:?}");
+    }
+
+    #[test]
+    fn outline_follows_the_label() {
+        let off_chord = |t: &Truth| {
+            assert_eq!(t.outline.len(), 64);
+            for (k, c) in t.corners.iter().enumerate() {
+                assert_eq!(t.outline[16 * k], *c);
+            }
+            // Distance of the middle of the top edge from the straight line.
+            let [a, b, ..] = t.corners;
+            let m = t.outline[8];
+            let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+            (dx * (m.1 - a.1) - dy * (m.0 - a.0)).abs() / dx.hypot(dy)
+        };
+        let flat = centred(Code::new(block(20)).rotate(20.0).tilt(20.0, 10.0));
+        assert!(off_chord(&flat.codes[0]) < 0.01);
+        let curved = centred(Code::new(block(20)).curve(60.0).tilt(0.0, 25.0));
+        assert!(
+            off_chord(&curved.codes[0]) > 3.0,
+            "{}",
+            off_chord(&curved.codes[0])
+        );
+    }
+
+    #[test]
+    fn paper_options_change_the_print() {
+        let plain = centred(Code::new(checker(20)));
+        for code in [
+            Code::new(checker(20)).grain(0.6),
+            Code::new(checker(20)).rough_edges(0.6),
+            Code::new(checker(20)).fade(0.6),
+        ] {
+            let s = centred(code);
+            assert_ne!(s.image, plain.image);
+            assert_eq!(s.codes[0].corners, plain.codes[0].corners);
+            assert_eq!(s.image.data[5 * 200 + 5], 255, "the scene stays clean");
+            assert!(s.codes[0].errors < 0.02, "{:?}", s.codes[0]);
+        }
+        // Grain only darkens, fading only lightens ink, rough edges keep the
+        // inside of modules.
+        let darker = |s: &Sample| {
+            s.image
+                .data
+                .iter()
+                .zip(&plain.image.data)
+                .all(|(a, b)| a <= b)
+        };
+        let lighter = |s: &Sample| {
+            s.image
+                .data
+                .iter()
+                .zip(&plain.image.data)
+                .all(|(a, b)| a >= b)
+        };
+        assert!(darker(&centred(Code::new(checker(20)).grain(1.0))));
+        assert!(lighter(&centred(Code::new(checker(20)).fade(1.0))));
+        let rough = centred(Code::new(block(20)).rough_edges(1.0));
+        assert_eq!(rough.image.data[100 * 200 + 100], 0);
+    }
+
+    #[test]
+    fn paper_streams_are_independent() {
+        let print = |code: Code, at: (f32, f32)| prepare(&code, 3).print(at).0[0];
+        let qr = || Code::new(block(21));
+        let points: Vec<(f32, f32)> = (0..400)
+            .map(|i| (4.5 + (i % 20) as f32, 4.5 + (i / 20) as f32))
+            .collect();
+        for &p in &points {
+            // Inside solid ink and away from edges, each layer's factor stays
+            // the same whatever the others are.
+            let f = print(qr().fade(0.5), p);
+            let g = print(qr().grain(0.5), (1.0, p.1)) / 255.0;
+            let both = print(qr().fade(0.5).grain(0.5).rough_edges(0.5), p);
+            let tone = prepare(&qr().grain(0.5), 3).paper.tone(p);
+            assert!((both - f * tone).abs() < 1e-3, "{p:?} {both} {f} {tone}");
+            assert!(g <= 1.0);
+        }
+        for seed in 0..5 {
+            let base = || Code::new(block(21)).occluders(2).damage(0.05).warp(1.0);
+            let state = |c: Code| {
+                let p = prepare(&c, seed);
+                format!("{:?}{:?}{:?}", p.covers, p.marks, p.mapping.waves)
+            };
+            assert_eq!(
+                state(base()),
+                state(base().grain(1.0).rough_edges(1.0).fade(1.0))
+            );
+        }
     }
 }

@@ -34,6 +34,11 @@ pub enum Background {
     Clutter,
     /// A caller-supplied gray, RGB or RGBA image, scaled to cover the canvas.
     Image(Image),
+    /// No background: the image gets a real alpha channel (always 4 channels,
+    /// also for gray scenes) and only codes and decoys are opaque. Pair it
+    /// with [`Code::transparent`](super::Code::transparent) for ink without a
+    /// label.
+    Transparent,
 }
 
 impl Default for Background {
@@ -82,11 +87,13 @@ pub(crate) fn fill(img: &mut Planes, background: &Background, rng: &mut Rng) {
         }
         Background::Clutter => clutter(img, rng),
         Background::Image(src) => scaled(img, src),
+        // Color planes are premultiplied, so empty means all zero.
+        Background::Transparent => img.alpha = Some(vec![0.0; w * h]),
     }
 }
 
 /// Smooth value noise in [0, 1] on a lattice of `cell` pixels.
-fn value_noise(x: f32, y: f32, cell: f32, seed: u64) -> f32 {
+pub(crate) fn value_noise(x: f32, y: f32, cell: f32, seed: u64) -> f32 {
     let (gx, gy) = (x / cell, y / cell);
     let (ix, iy) = (gx.floor(), gy.floor());
     let (fx, fy) = (gx - ix, gy - iy);
@@ -163,6 +170,45 @@ fn clutter(img: &mut Planes, rng: &mut Rng) {
                 if inside {
                     for (k, p) in img.planes.iter_mut().enumerate() {
                         p[y * img.width + x] = c[k];
+                    }
+                }
+            }
+        }
+    }
+    // Printed text: lines of letter-like glyphs, mostly dark on the clutter.
+    for _ in 0..rng.below(7) {
+        let c = color(std::array::from_fn(|_| rng.below(90) as u8), ch);
+        let unit = rng.range(0.5, 2.0);
+        let (cols, rows) = (6 + rng.below(30), 1 + rng.below(6));
+        let (x0, y0) = (rng.range(0.0, w), rng.range(0.0, h));
+        let (sa, ca) = rng.range(-0.3, 0.3).sin_cos();
+        let seeds: Vec<u64> = (0..cols * rows).map(|_| rng.next_u64()).collect();
+        let (tw, th) = (cols as f32 * 6.0 * unit, rows as f32 * 10.0 * unit);
+        let reach = tw + th;
+        for y in (y0 - reach).max(0.0) as usize..((y0 + reach).min(h)) as usize {
+            for x in (x0 - reach).max(0.0) as usize..((x0 + reach).min(w)) as usize {
+                // Two by two samples per pixel.
+                let mut hits = 0u8;
+                for (sx, sy) in [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)] {
+                    let (dx, dy) = (x as f32 + sx - x0, y as f32 + sy - y0);
+                    let (u, v) = ((dx * ca + dy * sa) / unit, (-dx * sa + dy * ca) / unit);
+                    if u < 0.0 || v < 0.0 || u >= tw / unit || v >= th / unit {
+                        continue;
+                    }
+                    let (col, row) = (u as usize / 6, v as usize / 10);
+                    let (gx, gy) = (u as usize % 6, v as usize % 10);
+                    if gx < 5
+                        && gy < 7
+                        && crate::augment::decoy::glyph(seeds[row * cols + col] | 1, gx, gy)
+                    {
+                        hits += 1;
+                    }
+                }
+                if hits > 0 {
+                    let t = f32::from(hits) / 4.0;
+                    for (k, p) in img.planes.iter_mut().enumerate() {
+                        let v = &mut p[y * img.width + x];
+                        *v += (c[k] - *v) * t;
                     }
                 }
             }

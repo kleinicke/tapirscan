@@ -9,9 +9,49 @@
   symbols, 5 to 200 dot columns and rows. Mirrored symbols are not read, and
   small, blurred or merged dots are missed more often than other 2D codes,
   most of all in Low, which searches with fewer thresholds.
+- Writer scenes: a `transparent` background (`Background::Transparent`) gives
+  an image with a real alpha channel in which only codes and decoys are opaque.
+- Writer scenes: crumpled paper (`crumple`), codes on displays (`screen`), drawn
+  bottles (`bottle`), codes partly off the canvas (`off_canvas`), damage and
+  occluder kinds (`damage_kind`, `occluder_kind`), `chromatic` aberration,
+  `white_balance`, a `visible` ground-truth field and a `flatten` helper for
+  transparent renders (camelCase names in JavaScript).
+- Writer scenes: paper grain (`grain`), ragged ink edges (`rough_edges`) and
+  faded ink (`fade`); occluder size and place (`occluder_size`, `occluder_at`);
+  ground truth `outline` (the symbol edge following curve, warp and crumple)
+  and `covered` (share under occluders, also on linear codes that still have a
+  clean scan line).
+
+### Changed
+
+- Writer scenes: a `curve`d label now looks like one on a bottle. The middle
+  column keeps its shape, the top and bottom edges curve towards each other at
+  the sides, and the sides are shaded without `shine`. The same input gives
+  other pixels than before, and 2D and postal codes on strong curves read
+  somewhat less often (Han Xin most, from about 55 degrees).
+- Writer scenes: `random` no longer rotates codes in the image plane; set
+  `rotate` for that. Seeds give other scenes than before.
+- Writer scenes: `halftone` is now a period in modules (was pixels), `damage`
+  the damaged share of the symbol area (flipped cells only for kind `cells`)
+  and `occlude` is renamed to `occluders`. `jpeg_quality` subsamples chroma on
+  color images and `salt_pepper` moves one channel with a little spread.
+  Halftone also screens pure black and white, which it used to leave solid.
+- Writer scenes: every option has one range and a value outside it is an error
+  instead of being clamped or ignored (for example `damage` above 1, negative
+  `blur`, `curve` above 80, `bottle` on a flat label). `jpeg_quality` is 0
+  (off) or 1-100, and 100 now compresses. `decoys` is 0-255 and documented as
+  an upper bound.
+- Writer scenes in Rust: the `Code` fields are named like their builders
+  (`rotate`, `curve`, `mirror`, `invert`, `occluders`), the options `random`
+  draws are `Option`s and `Effects::random` returns a `Result`.
+- Writer ABI 3: rebuild the writer library or WASM with the bindings.
+- Python writer: `WrittenImage.pixel_image()` composites transparent pixels
+  over white.
 
 ### Fixed
 
+- Writer scenes: `random` no longer overrides a value you set to its default,
+  such as `contrast` 1 or `damage` 0.
 - Writer: a `DotCode` macro message that implies its trailer no longer encodes
   the trailer a second time.
 
