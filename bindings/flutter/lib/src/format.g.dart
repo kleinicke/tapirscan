@@ -60,7 +60,7 @@ enum Format {
   telepen('Telepen', 268435456),
   /// Opt-in legacy numeric interpretation of Telepen ASCII-start labels.
   telepenNumeric('TelepenNumeric', 536870912),
-  /// Experimental `MicroPDF417` stacked barcode (opt-in).
+  /// `MicroPDF417` stacked barcode, all 34 sizes (opt-in).
   microPdf417('MicroPDF417', 1073741824),
   /// Rectangular Micro QR Code, all 32 sizes at M/H correction (opt-in).
   rmQrCode('RMQRCode', 2147483648),

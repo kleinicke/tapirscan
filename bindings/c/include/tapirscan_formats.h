@@ -30,7 +30,7 @@
 #define TAPIRSCAN_FORMAT_MATRIX25 134217728ull /* Matrix 2 of 5 (Zint: Standard 2 of 5), digits as printed (opt-in). */
 #define TAPIRSCAN_FORMAT_TELEPEN 268435456ull /* Telepen ASCII and self-identifying AIM numeric/mixed modes (opt-in). */
 #define TAPIRSCAN_FORMAT_TELEPEN_NUMERIC 536870912ull /* Opt-in legacy numeric interpretation of Telepen ASCII-start labels. */
-#define TAPIRSCAN_FORMAT_MICRO_PDF417 1073741824ull /* Experimental MicroPDF417 stacked barcode (opt-in). */
+#define TAPIRSCAN_FORMAT_MICRO_PDF417 1073741824ull /* MicroPDF417 stacked barcode, all 34 sizes (opt-in). */
 #define TAPIRSCAN_FORMAT_RMQR_CODE 2147483648ull /* Rectangular Micro QR Code, all 32 sizes at M/H correction (opt-in). */
 #define TAPIRSCAN_FORMAT_RM4SCC 4294967296ull /* Royal Mail 4-State Customer Code (RM4SCC, CBC), reported without its check character (opt-in). */
 #define TAPIRSCAN_FORMAT_KIX 8589934592ull /* Dutch KIX 4-state code of the Netherlands post, read as a postcode, house number and suffix (opt-in). */

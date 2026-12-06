@@ -206,11 +206,12 @@ fn micro_against_zint() {
     }
     let numeric = b"3141592653589793238462643383279502884197".to_vec();
     let datas: Vec<(&str, Vec<u8>, bool)> = vec![
-        // Zint always writes an explicit latch first; we start in the implicit
-        // byte mode and for text use the first codeword as a raw byte, so the
-        // codewords differ (both are valid) and only the sizes are compared.
-        ("bytes5", vec![0x90; 5], false),
-        ("bytes", (0x80..0x9a).collect(), false),
+        // MicroPDF417 starts in byte compaction. Zint states every latch; we
+        // state the byte latch only where the symbol has room, and may start
+        // text with a raw byte, so codewords can differ (both are valid) and
+        // then only the sizes are compared.
+        ("bytes5", vec![0x90; 5], true),
+        ("bytes", (0x80..0x9a).collect(), true),
         ("numeric", numeric, true),
         ("upper", b"HELLO WORLD".to_vec(), false),
         ("mixed", b"Hello, World! 123".to_vec(), false),

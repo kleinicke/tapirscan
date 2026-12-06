@@ -1,5 +1,8 @@
-use tapirscan_write::{Error, Format, Options, StructuredAppend, SymbolKind, encode};
-use tapirscan_write_roundtrip::{DIGITS, Rng, read};
+use tapirscan_write::augment::{Code, Scene};
+use tapirscan_write::{
+    BitMatrix, Error, Format, Options, StructuredAppend, Symbol, SymbolKind, encode,
+};
+use tapirscan_write_roundtrip::{DIGITS, Rng, read, read_formats, reader_format};
 
 const MODULES: [f32; 4] = [2.0, 3.0, 2.5, 4.0];
 
@@ -249,4 +252,63 @@ fn micro_payloads() {
         options.eci = Some(26);
         round(Format::MicroPdf417, b"eci 123", &options, 3.0);
     }
+}
+
+/// The symbol with its rows `to` modules high instead of two.
+fn row_height(mut symbol: Symbol, to: usize) -> Symbol {
+    let SymbolKind::Matrix(matrix) = &symbol.kind else {
+        panic!("not a matrix");
+    };
+    let rows = matrix.height / 2;
+    let mut out = BitMatrix::new(matrix.width, rows * to);
+    for row in 0..rows {
+        for y in 0..to {
+            for x in 0..matrix.width {
+                out.set(x, row * to + y, matrix.get(x, row * 2));
+            }
+        }
+    }
+    symbol.kind = SymbolKind::Matrix(out);
+    symbol
+}
+
+/// Perspective changes the module width along a row: by a half and more at
+/// these angles on a symbol this close to the camera.
+#[test]
+fn micro_in_perspective() {
+    let mut rng = Rng::new(22);
+    // Yaw, pitch and in-plane rotation in degrees, row height in modules.
+    let views = [
+        (35.0, 0.0, 0.0, 2),
+        (-35.0, 0.0, 0.0, 2),
+        (50.0, 0.0, 0.0, 2),
+        (-50.0, 0.0, 0.0, 2),
+        (45.0, 0.0, 30.0, 2),
+        (35.0, 20.0, 0.0, 3),
+        (30.0, 25.0, 60.0, 3),
+    ];
+    let mut failed = Vec::new();
+    for columns in 1..=4u8 {
+        let data = rng.string(b"ABCDEFGHJKLMNPRSTUVWXYZ0123456789", 14);
+        let mut options = Options::default();
+        options.columns = Some(columns);
+        let symbol = encode(Format::MicroPdf417, &data, &options).expect("encode");
+        for (yaw, pitch, rotate, height) in views {
+            let sample = Scene::new(900, 900)
+                .add(
+                    Code::new(row_height(symbol.clone(), height))
+                        .at(450.0, 450.0)
+                        .module_px(3.0)
+                        .tilt(yaw, pitch)
+                        .rotate(rotate),
+                )
+                .render()
+                .expect("render");
+            let found = read_formats(&sample.image, reader_format(Format::MicroPdf417).into());
+            if found.len() != 1 || payload_of(&found[0]) != data {
+                failed.push((columns, yaw, pitch, rotate));
+            }
+        }
+    }
+    assert!(failed.is_empty(), "not read: {failed:?}");
 }

@@ -45,7 +45,7 @@ flutter_zxing combines `int` constants with `|`; Tapirscan takes a `Set<Format>`
 | `linearCodes`, `matrixCodes`, `any` (the default)     | `Format.linear`, `Format.matrix`, `Format.all`                                                                              |
 | `microQRCode`, `dataBarLimited`                       | `microQrCode`, `dataBarLimited`                                                                                             |
 | `rmqrCode`, `telepen`                                 | `rmQrCode`, `telepen`                                                                                                       |
-| `microPdf417`                                         | `microPdf417` (opt-in, experimental)                                                                                        |
+| `microPdf417`                                         | `microPdf417` (opt-in)                                                                                                      |
 | `dxFilmEdge`                                          | not supported                                                                                                               |
 | none                                                  | `code32`, `pzn`, `msiPlessey`, `industrial25`, `pharmacode`, `code39Extended`, `iata25`, `matrix25`, `datalogic25` (opt-in) |
 

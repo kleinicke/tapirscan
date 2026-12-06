@@ -26,7 +26,7 @@ fn default_formats_are_common() {
 }
 
 #[test]
-fn experimental_micro_pdf417_is_explicit_only() {
+fn micro_pdf417_is_explicit_only() {
     assert_ne!(Formats::ALL | Format::MicroPdf417, Formats::ALL);
     assert_ne!(Formats::MATRIX | Format::MicroPdf417, Formats::MATRIX);
     for format in [Format::Telepen, Format::RmQrCode] {
