@@ -238,11 +238,13 @@ pub struct Code {
     /// Swap dark and light: the label (or, without a label, the area of the
     /// label) is inked and the symbol's dark modules are left out.
     pub invert: bool,
-    /// Ink color (RGB).
-    pub foreground: [u8; 3],
-    /// Label color (RGB) behind the symbol and its quiet zone; `None` prints
-    /// directly on the scene background.
-    pub background: Option<[u8; 3]>,
+    /// Ink color (RGBA). An alpha below 255 prints the ink translucent: the
+    /// label or the scene shows through it.
+    pub foreground: [u8; 4],
+    /// Label color (RGBA) behind the symbol and its quiet zone; `None` prints
+    /// directly on the scene background. An alpha below 255 gives a
+    /// translucent label.
+    pub background: Option<[u8; 4]>,
     /// Contrast between ink and label, 0-1 (1 = the colors as given, the
     /// default); the ink's opacity without a label.
     pub contrast: f32,
@@ -341,8 +343,8 @@ impl Code {
             crumple: 0.0,
             mirror: false,
             invert: false,
-            foreground: [0, 0, 0],
-            background: Some([255, 255, 255]),
+            foreground: [0, 0, 0, 255],
+            background: Some([255, 255, 255, 255]),
             contrast: 1.0,
             print_growth: 0.0,
             human_readable: false,
@@ -445,9 +447,9 @@ impl Code {
         self
     }
 
-    /// Ink and label colors (RGB).
+    /// Ink and label colors (RGBA).
     #[must_use]
-    pub fn colors(mut self, foreground: [u8; 3], background: [u8; 3]) -> Self {
+    pub fn colors(mut self, foreground: [u8; 4], background: [u8; 4]) -> Self {
         self.foreground = foreground;
         self.background = Some(background);
         self
@@ -936,9 +938,10 @@ impl Scene {
                 self.channels
             )));
         }
-        if self.channels == 1 && matches!(self.background, Background::Transparent) {
+        if self.channels == 1 && !self.background.is_opaque() {
             return Err(Error::InvalidOption(
-                "a transparent background needs `channels` 4".into(),
+                "a transparent background, or a color with alpha below 255, needs `channels` 4"
+                    .into(),
             ));
         }
         check::background(&self.background)?;
@@ -1177,9 +1180,12 @@ struct Prepared {
     growth: f32,
     /// Ink color, contrast applied on a label.
     ink: [f32; 3],
-    /// Opacity of full ink over the scene (the contrast without a label).
+    /// Opacity of full ink over what is under it: the alpha of the ink color,
+    /// times the contrast without a label.
     ink_alpha: f32,
     label: Option<[f32; 3]>,
+    /// Opacity of the label color.
+    label_alpha: f32,
     marks: Vec<Mark>,
     covers: Vec<Cover>,
     /// Share of the symbol area behind occluders.
@@ -1287,14 +1293,22 @@ impl Prepared {
         } = code.specular;
         let shine = (strength, position * span, width * span);
 
-        let label = code.background.map(|c| background::color(c, channels));
-        let mut ink = background::color(code.foreground, channels);
+        let label = code
+            .background
+            .map(|c| background::color(background::rgb(c), channels));
+        let label_alpha = code.background.map_or(1.0, |c| f32::from(c[3]) / 255.0);
+        let ink_scale = f32::from(code.foreground[3]) / 255.0;
+        let mut ink = background::color(background::rgb(code.foreground), channels);
         if let Some(l) = label {
             for k in 0..3 {
                 ink[k] = l[k] + (ink[k] - l[k]) * code.contrast;
             }
         }
-        let ink_alpha = if label.is_some() { 1.0 } else { code.contrast };
+        let ink_alpha = if label.is_some() {
+            ink_scale
+        } else {
+            code.contrast * ink_scale
+        };
         // The symbol's own (u, v) in modules to label coordinates.
         let to_label = |(u, v): (f32, f32)| {
             let lx = offset.0 + u;
@@ -1344,6 +1358,7 @@ impl Prepared {
             growth: code.print_growth,
             ink,
             ink_alpha,
+            label_alpha,
             label,
             marks,
             covers,
@@ -1538,7 +1553,28 @@ impl Prepared {
         let ink = ink * self.paper.density(p);
         let halftone = self.halftone.0 > 0.0;
         if let Some(l) = self.label {
-            let mut c: [f32; 3] = std::array::from_fn(|k| l[k] + (self.ink[k] - l[k]) * ink);
+            // The ink layer over the label layer, as straight color and
+            // opacity. Opaque colors skip the arithmetic that would only add
+            // rounding.
+            let (mut c, opacity): ([f32; 3], f32) =
+                if self.ink_alpha >= 1.0 && self.label_alpha >= 1.0 {
+                    (
+                        std::array::from_fn(|k| l[k] + (self.ink[k] - l[k]) * ink),
+                        1.0,
+                    )
+                } else {
+                    let o = ink * self.ink_alpha;
+                    let under = self.label_alpha * (1.0 - o);
+                    let total = o + under;
+                    let c = std::array::from_fn(|k| {
+                        if total > 0.0 {
+                            (self.ink[k] * o + l[k] * under) / total
+                        } else {
+                            l[k]
+                        }
+                    });
+                    (c, total)
+                };
             if halftone {
                 c = self.screened(p, c);
             }
@@ -1550,7 +1586,7 @@ impl Prepared {
                     c[k] = (c[k] * m[k]).min(255.0);
                 }
             }
-            (c, 1.0 - hole)
+            (c, opacity * (1.0 - hole))
         } else {
             let mut a = self.ink_alpha * ink;
             if halftone {
@@ -2051,7 +2087,7 @@ mod tests {
             String::new(),
         );
         let sample = Scene::new(400, 300)
-            .background(Background::Solid([0, 0, 0]))
+            .background(Background::Solid([0, 0, 0, 255]))
             .add(
                 Code::new(symbol, 0.0, 0.0)
                     .at(200.0, 150.0)
@@ -2212,7 +2248,7 @@ mod tests {
                 radius: 0.1,
             };
             Scene::new(w, h)
-                .background(Background::Solid([60, 60, 60]))
+                .background(Background::Solid([60, 60, 60, 255]))
                 .effects(Effects {
                     glare,
                     ..Effects::default()
@@ -2240,12 +2276,12 @@ mod tests {
         let (w, h) = (400_usize, 300_usize);
         let render = |position: f32| {
             Scene::new(w, h)
-                .background(Background::Solid([0, 0, 0]))
+                .background(Background::Solid([0, 0, 0, 255]))
                 .add(
                     Code::new(empty(20), 0.0, 0.0)
                         .at(200.0, 150.0)
                         .module_size(5.0)
-                        .colors([0, 0, 0], [80, 80, 80])
+                        .colors([0, 0, 0, 255], [80, 80, 80, 255])
                         .specular(1.0, position, 0.15),
                 )
                 .render()
@@ -2343,7 +2379,7 @@ mod tests {
     fn gradient_keeps_the_mean_brightness() {
         let mean = |gradient: f32, angle: f32| {
             let img = Scene::new(240, 160)
-                .background(Background::Solid([128, 128, 128]))
+                .background(Background::Solid([128, 128, 128, 255]))
                 .effects(Effects {
                     gradient,
                     gradient_angle: angle,
@@ -2361,7 +2397,7 @@ mod tests {
         }
         // And it does change the picture: bright on one side, dark on the other.
         let img = Scene::new(240, 160)
-            .background(Background::Solid([128, 128, 128]))
+            .background(Background::Solid([128, 128, 128, 255]))
             .effects(Effects {
                 gradient: 0.8,
                 gradient_angle: 0.0,
@@ -2429,7 +2465,7 @@ mod tests {
             };
             Scene::new(120, 80)
                 .seed(3)
-                .background(Background::Solid([128, 128, 128]))
+                .background(Background::Solid([128, 128, 128, 255]))
                 .effects(e)
                 .render()
                 .unwrap()
@@ -2484,7 +2520,7 @@ mod tests {
             Scene::new(160, 160)
                 .seed(4)
                 .background(Background::Texture {
-                    color: [180, 180, 180],
+                    color: [180, 180, 180, 255],
                     amount: 0.5,
                 })
                 .add(
@@ -2684,7 +2720,7 @@ mod tests {
         );
         invalid(
             &Scene::new(200, 200).background(Background::Texture {
-                color: [0; 3],
+                color: [0, 0, 0, 255],
                 amount: f32::NAN,
             }),
             "amount",

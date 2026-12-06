@@ -68,19 +68,67 @@ impl Image {
 /// cannot recover from.
 pub const MAX_SIDE: usize = 16_384;
 
-/// Module size when neither `module_size`, `width` nor `height` is set.
+/// Module size when neither `module_size`, `module_mm`, `width` nor `height`
+/// is set.
 const DEFAULT_MODULE_SIZE: f32 = 4.0;
+
+/// Millimetres in an inch, for [`RenderOptions::module_mm`] and
+/// [`RenderOptions::dpi`].
+pub const MM_PER_INCH: f32 = 25.4;
+
+/// Pixels of background colour around the finished image, per side.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Padding {
+    /// Pixels on the left.
+    pub left: u32,
+    /// Pixels on the right.
+    pub right: u32,
+    /// Pixels at the top.
+    pub top: u32,
+    /// Pixels at the bottom.
+    pub bottom: u32,
+}
+
+impl Padding {
+    /// The same number of pixels on every side.
+    #[must_use]
+    pub const fn uniform(pixels: u32) -> Self {
+        Self {
+            left: pixels,
+            right: pixels,
+            top: pixels,
+            bottom: pixels,
+        }
+    }
+
+    /// Whether there is no padding.
+    #[must_use]
+    pub const fn is_none(&self) -> bool {
+        self.left == 0 && self.right == 0 && self.top == 0 && self.bottom == 0
+    }
+
+    /// Pixels added to the width and to the height.
+    fn extra(&self) -> (usize, usize) {
+        (
+            self.left as usize + self.right as usize,
+            self.top as usize + self.bottom as usize,
+        )
+    }
+}
 
 /// Render settings. Start from [`RenderOptions::default`] and set the fields
 /// you need.
 ///
-/// The size of the image comes from one of three places: nothing (4 pixels per
-/// module), [`module_size`](Self::module_size), or [`width`](Self::width)
-/// and/or [`height`](Self::height). Setting `width` or `height` together with
-/// `module_size` or `bar_height` is an [`Error::InvalidOption`].
+/// The size of the image comes from one of four places: nothing (4 pixels per
+/// module), [`module_size`](Self::module_size), a physical size
+/// ([`module_mm`](Self::module_mm) at [`dpi`](Self::dpi)), or
+/// [`width`](Self::width) and/or [`height`](Self::height). Setting two of
+/// these, or `width` or `height` together with `bar_height`, is an
+/// [`Error::InvalidOption`].
 ///
 /// With `width` and `height` the image has exactly that size in pixels, after
-/// rotation; the area the symbol does not cover is background colour. A
+/// rotation and including the [`padding`](Self::padding); the area the symbol
+/// does not cover is background colour. A
 /// linear symbol drawn upright or turned by a multiple of 90 degrees fills the
 /// image: its bars take the width, and the bar height fills what the text and
 /// guard bars leave over. Any other symbol (and any other angle) is drawn as
@@ -96,6 +144,18 @@ pub struct RenderOptions {
     /// Fractional values are allowed; edges are anti-aliased by exact area
     /// coverage. Must be finite and above 0.
     pub module_size: Option<f32>,
+    /// Physical size of a module in millimetres, finite and above 0. Needs
+    /// [`dpi`](Self::dpi) and sets the module size to `module_mm / 25.4 * dpi`
+    /// pixels. An error together with `module_size`, `width` or `height`.
+    pub module_mm: Option<f32>,
+    /// Resolution in pixels per inch, finite and above 0; needs
+    /// [`module_mm`](Self::module_mm). With the SVG output the document gets
+    /// the matching physical width and height in millimetres.
+    pub dpi: Option<f32>,
+    /// Pixels of background colour around the finished image: outside the
+    /// quiet zone (which is in modules) and after rotation, so `left` is the
+    /// left of the image. `width` and `height` include it. Default none.
+    pub padding: Padding,
     /// Quiet zone in modules; `None` uses the symbol's recommended one.
     pub quiet_zone: Option<QuietZone>,
     /// Bar height in modules for linear symbols, finite and above 0; `None`
@@ -140,6 +200,9 @@ impl Default for RenderOptions {
     fn default() -> Self {
         Self {
             module_size: None,
+            module_mm: None,
+            dpi: None,
+            padding: Padding::default(),
             quiet_zone: None,
             bar_height: None,
             width: None,
@@ -160,12 +223,60 @@ fn invalid<T>(message: impl Into<String>) -> Result<T> {
 }
 
 impl RenderOptions {
+    /// Pixels per module when `module_size` or `module_mm` with `dpi` set it.
+    fn module_px(&self) -> Option<f32> {
+        self.module_size.or_else(|| {
+            self.module_mm
+                .zip(self.dpi)
+                .map(|(mm, dpi)| mm / MM_PER_INCH * dpi)
+        })
+    }
+
     /// Everything that can be checked without the symbol.
     fn validate(&self) -> Result<()> {
         if let Some(s) = self.module_size
             && !(s.is_finite() && s > 0.0)
         {
             return invalid("module_size must be a finite number above 0");
+        }
+        for (name, v) in [("module_mm", self.module_mm), ("dpi", self.dpi)] {
+            if let Some(v) = v
+                && !(v.is_finite() && v > 0.0)
+            {
+                return invalid(format!("{name} must be a finite number above 0"));
+            }
+        }
+        match (self.module_mm, self.dpi) {
+            (Some(_), None) => return invalid("module_mm needs dpi"),
+            (None, Some(_)) => return invalid("dpi needs module_mm"),
+            (Some(_), Some(_)) => {
+                if self.module_px().is_none_or(|s| !(s.is_finite() && s > 0.0)) {
+                    return invalid("module_mm at this dpi is not a usable size in pixels");
+                }
+                for (name, set) in [
+                    ("module_size", self.module_size.is_some()),
+                    ("width", self.width.is_some()),
+                    ("height", self.height.is_some()),
+                ] {
+                    if set {
+                        return invalid(format!(
+                            "module_mm and dpi compute the module size; {name} cannot be set as well"
+                        ));
+                    }
+                }
+            }
+            (None, None) => {}
+        }
+        let pad = self.padding;
+        for (name, v) in [
+            ("left", pad.left),
+            ("right", pad.right),
+            ("top", pad.top),
+            ("bottom", pad.bottom),
+        ] {
+            if v as usize > MAX_SIDE {
+                return invalid(format!("padding {name} is limited to {MAX_SIDE} pixels"));
+            }
         }
         if !self.rotate.is_finite() {
             return invalid("rotate must be a finite angle in degrees");
@@ -255,8 +366,10 @@ pub(crate) struct Layout {
     pub art: Art,
     /// Pixels per module.
     pub s: f32,
-    /// Image size in pixels after rotation.
+    /// Size in pixels of the rotated drawing, without the padding.
     pub image: (usize, usize),
+    /// Padding around it.
+    pub pad: Padding,
     /// Clockwise rotation in degrees: a multiple of 90 in `[0, 360)` when the
     /// image is turned in quarters, else the normalized angle.
     pub turn: f32,
@@ -282,7 +395,7 @@ pub(crate) fn layout(symbol: &Symbol, options: &RenderOptions) -> Result<Layout>
     let (s, image, art) = if exact {
         solve(symbol, options, quarters, rotation)?
     } else {
-        let s = options.module_size.unwrap_or(DEFAULT_MODULE_SIZE);
+        let s = options.module_px().unwrap_or(DEFAULT_MODULE_SIZE);
         precheck(symbol, options, s, quarters.is_some())?;
         let art = hrt::art(symbol, options);
         let (mw, mh) = extent(&art);
@@ -295,7 +408,8 @@ pub(crate) fn layout(symbol: &Symbol, options: &RenderOptions) -> Result<Layout>
         };
         (s, image, art)
     };
-    if image.0 > MAX_SIDE || image.1 > MAX_SIDE {
+    let (extra_w, extra_h) = options.padding.extra();
+    if image.0 + extra_w > MAX_SIDE || image.1 + extra_h > MAX_SIDE {
         return invalid(format!("images are limited to {MAX_SIDE} pixels a side"));
     }
     let (mw, mh) = extent(&art);
@@ -311,11 +425,20 @@ pub(crate) fn layout(symbol: &Symbol, options: &RenderOptions) -> Result<Layout>
         art,
         s,
         image,
+        pad: options.padding,
         turn,
         quarters,
         pivot,
         offset,
     })
+}
+
+impl Layout {
+    /// Size of the finished image: the drawing and its padding.
+    pub(crate) fn full(&self) -> (usize, usize) {
+        let (w, h) = self.pad.extra();
+        (self.image.0 + w, self.image.1 + h)
+    }
 }
 
 /// Offset of a drawing `content` pixels long on a canvas `canvas` pixels
@@ -336,7 +459,8 @@ fn precheck(symbol: &Symbol, options: &RenderOptions, s: f32, quarters: bool) ->
     let h = f32::from(qz.top) + height + f32::from(qz.bottom);
     // A turned image is never wider or taller than w + h.
     let side = if quarters { w.max(h) } else { w + h };
-    if side * s > MAX_SIDE as f32 {
+    let (extra_w, extra_h) = options.padding.extra();
+    if side * s + extra_w.max(extra_h) as f32 > MAX_SIDE as f32 {
         return invalid(format!("images are limited to {MAX_SIDE} pixels a side"));
     }
     Ok(())
@@ -350,9 +474,18 @@ fn solve(
     quarters: Option<u8>,
     rotation: f32,
 ) -> Result<(f32, (usize, usize), Art)> {
+    // The padding is part of the requested size; the drawing gets the rest.
+    let (extra_w, extra_h) = options.padding.extra();
+    let room = |side: Option<u32>, extra: usize, name: &str| match side {
+        Some(v) if v as usize <= extra => invalid(format!(
+            "the padding takes {extra} pixels, which leaves no room in a {name} of {v}"
+        )),
+        Some(v) => Ok(Some(v as usize - extra)),
+        None => Ok(None),
+    };
     let (width, height) = (
-        options.width.map(|v| v as usize),
-        options.height.map(|v| v as usize),
+        room(options.width, extra_w, "width")?,
+        room(options.height, extra_h, "height")?,
     );
     let sideways = quarters.is_some_and(|q| q % 2 == 1);
     let fill = width.is_some() && height.is_some() && matches!(symbol.kind, SymbolKind::Linear(_));
@@ -438,14 +571,30 @@ fn solve(
 /// range (see [`RenderOptions`]), and for images above 16384 pixels a side.
 pub fn coverage(symbol: &Symbol, options: &RenderOptions) -> Result<(usize, usize, Vec<f32>)> {
     let l = layout(symbol, options)?;
-    Ok(match l.quarters {
+    let (w, h, cov) = match l.quarters {
         Some(0) => upright(symbol, &l),
         Some(q) => {
             let (w, h, cov) = upright(symbol, &l);
             quarter_turns(w, h, &cov, q)
         }
         None => rotated(symbol, &l),
-    })
+    };
+    Ok(pad(w, h, cov, l.pad))
+}
+
+/// The coverage of a `w` × `h` image inside the padding, which is light.
+fn pad(w: usize, h: usize, cov: Vec<f32>, p: Padding) -> (usize, usize, Vec<f32>) {
+    if p.is_none() {
+        return (w, h, cov);
+    }
+    let (extra_w, extra_h) = p.extra();
+    let (full_w, full_h) = (w + extra_w, h + extra_h);
+    let mut out = vec![0.0; full_w * full_h];
+    for (y, row) in cov.chunks_exact(w).enumerate() {
+        let start = (y + p.top as usize) * full_w + p.left as usize;
+        out[start..start + w].copy_from_slice(row);
+    }
+    (full_w, full_h, out)
 }
 
 /// Size of the unrotated drawing in modules, margins included.
@@ -614,14 +763,17 @@ pub fn gray(symbol: &Symbol, options: &RenderOptions) -> Result<Image> {
 /// [`Error::InvalidOption`] as for [`coverage`].
 pub fn rgba(symbol: &Symbol, options: &RenderOptions) -> Result<Image> {
     let (width, height, cov) = coverage(symbol, options)?;
+    let (fg, bg) = (options.foreground, options.background);
     let mut data = Vec::with_capacity(cov.len() * 4);
-    for &c in &cov {
-        for k in 0..4 {
-            data.push(blend(
-                f32::from(options.background[k]),
-                f32::from(options.foreground[k]),
-                c,
-            ));
+    if fg[3] == 255 && bg[3] == 255 {
+        for &c in &cov {
+            data.extend(std::array::from_fn::<u8, 4, _>(|k| {
+                blend(f32::from(bg[k]), f32::from(fg[k]), c)
+            }));
+        }
+    } else {
+        for &c in &cov {
+            data.extend(over(fg, bg, c));
         }
     }
     Ok(Image {
@@ -630,6 +782,29 @@ pub fn rgba(symbol: &Symbol, options: &RenderOptions) -> Result<Image> {
         channels: 4,
         data,
     })
+}
+
+/// Ink `fg` covering `coverage` of a pixel over a `bg` pixel: the straight
+/// RGBA of an ink layer (opacity `coverage` times its alpha) composited over
+/// the background, which a viewer shows the same as the SVG's layers.
+fn over(fg: [u8; 4], bg: [u8; 4], coverage: f32) -> [u8; 4] {
+    let ink = coverage * f32::from(fg[3]) / 255.0;
+    let under = f32::from(bg[3]) / 255.0 * (1.0 - ink);
+    let alpha = ink + under;
+    if alpha <= 0.0 {
+        return [bg[0], bg[1], bg[2], 0];
+    }
+    let channel = |k: usize| {
+        ((f32::from(fg[k]) * ink + f32::from(bg[k]) * under) / alpha)
+            .round()
+            .clamp(0.0, 255.0) as u8
+    };
+    [
+        channel(0),
+        channel(1),
+        channel(2),
+        (alpha * 255.0).round().clamp(0.0, 255.0) as u8,
+    ]
 }
 
 pub(crate) fn luma(c: [u8; 4]) -> f32 {

@@ -130,20 +130,37 @@ export interface RenderOptions {
   /** Pixels per module; fractional sizes are anti-aliased. Default 4. Must be above 0. */
   moduleSize?: number;
   /**
+   * Physical size of a module in millimetres; needs `dpi` and gives a module
+   * of `moduleMm / 25.4 * dpi` pixels. An error together with `moduleSize`,
+   * `width` or `height`. The SVG then also gets its physical width and height
+   * in millimetres (the `viewBox` stays in pixels).
+   */
+  moduleMm?: number;
+  /** Pixels per inch for `moduleMm`; an error without it. */
+  dpi?: number;
+  /**
    * Exact width of the final image in pixels, after `rotate`. With only one of
    * `width` and `height`, the other follows the symbol's aspect ratio. With
    * both, a linear code at a quarter-turn rotation gets the module size from
    * `width` and bars that fill the remaining height (less text and guard bar
    * extension); any other symbol or angle is drawn as large as fits with
    * square modules and centred, and the rest of the image is `background`.
-   * An error together with `moduleSize` or `barHeight`, and when the module
-   * size would be under 1 pixel (turn a tall, narrow request with `rotate`).
+   * `padding` counts towards it. An error together with `moduleSize`,
+   * `moduleMm` or `barHeight`, and when the module size would be under 1 pixel
+   * (turn a tall, narrow request with `rotate`).
    */
   width?: number;
   /** Exact height of the final image in pixels; see `width`. */
   height?: number;
   /** With `width` or `height`: use a whole number of pixels per module (rounded down, from 1). */
   snap?: boolean;
+  /**
+   * Pixels of background colour around the finished image, one value or
+   * `[left, right, top, bottom]` (whole numbers): outside the quiet zone,
+   * which is in modules, and after `rotate`, so left is the left of the
+   * image. `width` and `height` include it.
+   */
+  padding?: number | [number, number, number, number];
   /** Quiet zone in modules: one value or `[left, right, top, bottom]`. Default: the format's. */
   quietZone?: number | [number, number, number, number];
   /** Bar height in modules for linear codes. */
@@ -198,7 +215,11 @@ export interface WriterImage {
   data: Uint8Array;
 }
 
-/** Scene background. Scene colors are opaque: `RRGGBB`; omitted, the canvas is white. */
+/**
+ * Scene background. Colors are `RRGGBB` or `RRGGBBAA`; omitted, the canvas is
+ * white. An alpha below `ff` makes the canvas partly transparent, which needs
+ * `channels: 4`.
+ */
 export type SceneBackground =
   | { type: "solid"; color: string }
   /** Linear blend; `angle` is the direction in degrees, 0 (default) from the left edge to the right, 90 from top to bottom. */
@@ -375,9 +396,12 @@ export interface SceneCode extends SymbolOptions {
   mirror?: boolean;
   /** Swap dark and light. */
   invert?: boolean;
-  /** Ink color. */
+  /** Ink color `RRGGBB` or `RRGGBBAA`: with an alpha below `ff` the label or the scene shows through the ink. */
   foreground?: string;
-  /** Label color, or `"transparent"` for ink straight on the scene's background. */
+  /**
+   * Label color `RRGGBB` or `RRGGBBAA` (translucent below `ff`), or
+   * `"transparent"` for ink straight on the scene's background.
+   */
   background?: string;
   /** 0-1: contrast between ink and label (default 1, the colors as given). */
   contrast?: number;
@@ -1017,9 +1041,12 @@ const SYMBOL: Keys<SymbolOptions> = {
 
 const RENDER: Keys<RenderOptions> = {
   moduleSize: true,
+  moduleMm: true,
+  dpi: true,
   width: true,
   height: true,
   snap: true,
+  padding: true,
   quietZone: true,
   barHeight: true,
   humanReadable: true,
@@ -1206,12 +1233,19 @@ function quietZone(q: number | [number, number, number, number]): string {
   return `quiet_zone=${(typeof q === "number" ? [q] : q).map(num).join(",")}`;
 }
 
+function padding(p: number | [number, number, number, number]): string {
+  return `padding=${(typeof p === "number" ? [p] : p).map(num).join(",")}`;
+}
+
 function renderLines(o: RenderOptions): string[] {
   const lines: string[] = [];
   if (o.moduleSize !== undefined) lines.push(`module_size=${num(o.moduleSize)}`);
+  if (o.moduleMm !== undefined) lines.push(`module_mm=${num(o.moduleMm)}`);
+  if (o.dpi !== undefined) lines.push(`dpi=${num(o.dpi)}`);
   if (o.width !== undefined) lines.push(`width=${num(o.width)}`);
   if (o.height !== undefined) lines.push(`height=${num(o.height)}`);
   if (flag(o.snap, "snap")) lines.push("snap=1");
+  if (o.padding !== undefined) lines.push(padding(o.padding));
   if (o.quietZone !== undefined) lines.push(quietZone(o.quietZone));
   if (o.barHeight !== undefined) lines.push(`bar_height=${num(o.barHeight)}`);
   lines.push(...printLines(o));

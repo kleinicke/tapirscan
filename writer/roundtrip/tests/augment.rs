@@ -83,7 +83,7 @@ fn mixed_formats_on_one_canvas() {
             Scene::new(1600, 1200)
                 .seed(seed)
                 .background(Background::Texture {
-                    color: [225, 215, 195],
+                    color: [225, 215, 195, 255],
                     amount: 0.4,
                 })
                 .effects({
@@ -213,7 +213,8 @@ fn geometry_and_print() {
         ("loss", |c| c.print_growth(-0.3)),
         ("mirror", Code::mirror),
         ("colors", |c| {
-            c.colors([20, 40, 140], [250, 230, 120]).contrast(0.6)
+            c.colors([20, 40, 140, 255], [250, 230, 120, 255])
+                .contrast(0.6)
         }),
         ("transparent", Code::transparent),
         ("halftone", |c| c.halftone(0.75)),
@@ -222,20 +223,20 @@ fn geometry_and_print() {
         ("fade", |c| c.fade(0.4)),
         // The knob combinations of docs/GENERATING_BARCODES.md.
         ("matte paper", |c| {
-            c.colors([30, 28, 28], [236, 233, 226])
+            c.colors([30, 28, 28, 255], [236, 233, 226, 255])
                 .grain(0.25)
                 .rough_edges(0.15)
                 .print_growth(0.08)
         }),
         ("coarse paper", |c| {
-            c.colors([45, 36, 28], [196, 168, 128])
+            c.colors([45, 36, 28, 255], [196, 168, 128, 255])
                 .grain(0.9)
                 .rough_edges(0.5)
                 .fade(0.25)
                 .print_growth(0.15)
         }),
         ("glossy plastic", |c| {
-            c.colors([8, 8, 10], [250, 250, 252])
+            c.colors([8, 8, 10, 255], [250, 250, 252, 255])
                 .specular(0.5, 0.2, 0.3)
                 .curve(35.0)
                 .warp(0.4)
@@ -252,7 +253,7 @@ fn geometry_and_print() {
                 .seed(11)
                 .channels(4)
                 .background(Background::Texture {
-                    color: [200, 200, 200],
+                    color: [200, 200, 200, 255],
                     amount: 0.3,
                 })
                 .add(f(Code::new(sym(format, data), 300.0, 200.0)

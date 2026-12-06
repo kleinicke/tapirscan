@@ -87,6 +87,31 @@ A QR code at 100 x 1000 is drawn as a 100 x 100 symbol centred in the image.
 `snap` (default `false`) rounds the module size down to a whole number of
 pixels, from 1, when `width` or `height` is given; it needs one of them.
 
+**Physical size.** `moduleMm` and `dpi` (Python `module_mm`, `dpi`) give the
+module size in millimetres at a print resolution: a module is
+`moduleMm / 25.4 * dpi` pixels (0.5 mm at 254 dpi is 5 px). Give both or
+neither. They replace `moduleSize`, `width` and `height` and are an error
+together with them; `barHeight` still works. For `image` they only set the
+module size, with the usual rounding of the image to whole pixels. An `svg`
+with `dpi` gets a physical `width` and `height` in `mm` (its `viewBox` stays in
+pixels); without `dpi` the SVG size is in pixels.
+
+**Pixel padding.** `padding` (one value, or `[left, right, top, bottom]` in
+JavaScript and a 4-tuple in Python, whole pixels) adds a border of `background`
+colour around the finished image, outside the quiet zone. `quietZone` is part of
+the symbol and counts in modules; `padding` is not and counts in pixels. It is
+added after `rotate`, so left, right, top and bottom refer to the final image,
+and it counts towards `width` and `height`: `width: 300, padding: 10` gives a
+300 px wide image with a 280 px wide symbol area. An error if nothing is left.
+
+```js
+writer.image("QRCode", "https://example.com", { moduleMm: 0.5, dpi: 254, padding: 10 });
+```
+
+```python
+image("QRCode", "https://example.com", module_mm=0.5, dpi=254, padding=10)
+```
+
 ```js
 writer.image("EAN13", "400638133393", { width: 1000, height: 100 });
 writer.image("QRCode", "https://example.com", { width: 300, snap: true });
@@ -182,7 +207,7 @@ and a file id: the QR parity byte (0-255), the Data Matrix, PDF417 or Aztec
 file id, or 0 for MaxiCode and DotCode, which have none. In JS it is
 `{ index, count, id }`, in Python `(index, count, id)`.
 
-Render options: `moduleSize`, `width`, `height` and `snap` (see
+Render options: `moduleSize`, `moduleMm` and `dpi`, `padding`, `width`, `height` and `snap` (see
 [exact output size](#exact-output-size)), `quietZone`
 (one value or four), `barHeight` (linear codes, in modules; may be fractional), `rotate`
 (clockwise degrees), `foreground`, `background` (`RRGGBB` or `RRGGBBAA`) and
@@ -371,6 +396,8 @@ Backgrounds are the same objects in both: `{ type: "solid", color }`,
 `{ type: "gradient", from, to, angle }` (`angle` in degrees: 0 brightens towards
 the right, 90 towards the bottom; default 0), `{ type: "texture", color, amount }`,
 `{ type: "clutter" }`, `{ type: "image", image }` and `{ type: "transparent" }`.
+Colors are `RRGGBB` or `RRGGBBAA`; a color with alpha below `ff` needs
+`channels: 4`. Only `bottle` colors stay opaque.
 
 ### Random scenes
 
@@ -507,7 +534,7 @@ included). A value outside it, or one that is not finite, is an
 | `warp`                               | 0–10 (0)                                   | wavy paper: how far the print moves at most, in modules                                      |
 | `crumple`                            | 0–5 (0)                                    | crumpled paper with sharp folds: height scale in modules (typically 0.5–3)                   |
 | `mirror`, `invert`                   | flags                                      | mirrored, light-on-dark                                                                      |
-| `foreground`, `background`           | opaque `RRGGBB`                            | ink and label colors; background `"transparent"` prints the ink straight on the scene        |
+| `foreground`, `background`           | `RRGGBB` or `RRGGBBAA`                     | ink and label colors; background `"transparent"` prints the ink straight on the scene        |
 | `contrast`                           | 0–1 (1)                                    | how far ink and paper are apart                                                              |
 | `printGrowth` / `print_growth`       | -1 to 1 (0)                                | ink spread in modules (negative: thinner bars)                                               |
 | `quietZone` / `quiet_zone`           | as for `image`                             | quiet zone in modules                                                                        |

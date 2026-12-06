@@ -488,6 +488,8 @@ img = image("EAN13", "400638133393", module_size=2.5)  # gray; channels=4 for RG
 pixels = img.pixel_image()  # scan it with tapirscan.scan(pixels)
 grid = encode("DataMatrix", "Tapirscan", shape="rectangular")
 rows = grid.grid()  # one bytes object per row, 1 = dark
+# Physical size and a pixel border; colors take RRGGBB or RRGGBBAA.
+img = image("QRCode", "https://example.com", module_mm=0.5, dpi=254, padding=10)
 ```
 
 `scene` places several codes, also of different formats, on one canvas with

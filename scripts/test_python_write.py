@@ -4,6 +4,7 @@
 Build the writer first: ``python3 scripts/build_writer.py --native``.
 """
 
+import hashlib
 import os
 import sys
 import threading
@@ -57,6 +58,49 @@ def read(img: WrittenImage, formats: list[Format]) -> list[str]:
         formats=formats,
     )
     return sorted(b.text for b in result.barcodes)
+
+
+def parity_cases() -> dict[str, bytes]:
+    """Render what the JS tests repeat option for option; both pin the digests."""
+    solid = cast("Any", {"type": "solid", "color": "14783c80"})
+    return {
+        "rgba_padded": image(
+            "QRCode",
+            "PARITY",
+            module_size=4,
+            channels=4,
+            padding=(2, 3, 4, 5),
+            foreground="c8141480",
+            background="0a0ac8",
+        ).data,
+        "physical": image("QRCode", "PARITY", module_mm=0.25, dpi=300).data,
+        "svg": svg("QRCode", "PARITY", module_mm=0.5, dpi=254, padding=5).encode(),
+        "scene_rgba": scene(
+            120,
+            120,
+            [
+                Code(
+                    "QRCode",
+                    "PARITY",
+                    at=(60, 60),
+                    module_size=3,
+                    foreground="c8141480",
+                    background="f0f078c8",
+                )
+            ],
+            seed=3,
+            channels=4,
+            background=solid,
+        ).image.data,
+    }
+
+
+PARITY_DIGESTS: dict[str, str] = {
+    "rgba_padded": "999f4f0b45f02cf6",
+    "physical": "0fe9c780d1949b37",
+    "svg": "a833310d082f929c",
+    "scene_rgba": "83d7fed8dc8edb7b",
+}
 
 
 class WriteTest(unittest.TestCase):
@@ -165,7 +209,7 @@ class WriteTest(unittest.TestCase):
         typo = code("QRCode", "x", options={"verison": 3})
         fails(invalid, "unknown option", lambda: scene(100, 100, [typo]))
         solid = {"type": "solid", "color": "ffffff80"}
-        fails(invalid, "opaque", lambda: scn(100, 100, [], background=solid))
+        fails(invalid, "channels", lambda: scn(100, 100, [], background=solid))
         fails(
             invalid, "unknown background", lambda: scn(1, 1, [], background="clutter")
         )
@@ -510,7 +554,7 @@ class WriteTest(unittest.TestCase):
         stars = svg("Code39", "AB", human_readable=True, asterisks=True)
         self.assertGreater(len(stars), len(svg("Code39", "AB", human_readable=True)))
         with self.assertRaisesRegex(WriteError, "human_readable"):
-            svg("EAN13", data, human_readable=1)  # type: ignore[typeddict-item]
+            svg("EAN13", data, human_readable=cast("Any", 1))
         made = scene(
             500, 300, [Code("EAN13", data, at=(250, 150), human_readable=True)]
         )
@@ -566,6 +610,70 @@ class WriteTest(unittest.TestCase):
             img.pixel_image(), mode="medium", formats=["EAN13"]
         ).barcodes
         self.assertIsNone(linear.composite)
+
+    def test_physical_size_padding_and_rgba(self) -> None:
+        """moduleMm/dpi, padding and RGBA colors; the JS tests pin the same digests."""
+        px = image("QRCode", "PARITY", module_size=5)
+        mm = image("QRCode", "PARITY", module_mm=0.5, dpi=254)
+        self.assertEqual(mm, px)
+        padded = image("QRCode", "PARITY", module_size=5, padding=(3, 5, 7, 11))
+        self.assertEqual((padded.width, padded.height), (px.width + 8, px.height + 18))
+        self.assertEqual(
+            image("QRCode", "PARITY", module_size=5, padding=4).width, px.width + 8
+        )
+        fitted = image("QRCode", "PARITY", width=300, height=200, padding=10)
+        self.assertEqual((fitted.width, fitted.height), (300, 200))
+        for bad in (
+            {"module_mm": 0.5},
+            {"dpi": 300},
+            {"module_mm": 0.5, "dpi": 300, "module_size": 2},
+            {"module_mm": 0.5, "dpi": 300, "width": 100},
+        ):
+            with self.assertRaises(WriteError, msg=str(bad)):
+                image("QRCode", "PARITY", **cast("Any", bad))
+        with self.assertRaises(WriteError):
+            image("QRCode", "PARITY", padding=cast("Any", (1, 2, 3)))
+        with self.assertRaises(WriteError):
+            image("QRCode", "PARITY", width=20, padding=10)
+        doc = svg("QRCode", "PARITY", module_mm=0.5, dpi=254, padding=5)
+        self.assertIn('width="', doc)
+        self.assertIn("mm", doc)
+        self.assertIn("translate(5 5)", doc)
+
+        # Translucent ink composites over the background; the middle of a
+        # finder pattern module is the ink over blue at half strength.
+        inked = image(
+            "QRCode",
+            "PARITY",
+            module_size=4,
+            channels=4,
+            foreground="c8000080",
+            background="0000c8",
+        )
+        colors = {inked.data[i : i + 4] for i in range(0, len(inked.data), 4)}
+        self.assertIn(bytes([0, 0, 200, 255]), colors)
+        self.assertIn(bytes([100, 0, 100, 255]), colors)
+        with self.assertRaisesRegex(WriteError, "channels"):
+            scene(
+                64,
+                64,
+                [Code("QRCode", "x", at=(32, 32))],
+                background={"type": "solid", "color": "14783c80"},
+            )
+        translucent = scene(
+            64,
+            64,
+            [Code("QRCode", "x", at=(32, 32), module_size=2)],
+            channels=4,
+            background={"type": "solid", "color": "14783c80"},
+        )
+        self.assertEqual(translucent.image.data[3], 0x80)
+
+        digests = {
+            name: hashlib.sha256(value).hexdigest()[:16]
+            for name, value in parity_cases().items()
+        }
+        self.assertEqual(digests, PARITY_DIGESTS)
 
 
 if __name__ == "__main__":

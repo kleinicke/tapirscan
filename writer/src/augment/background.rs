@@ -17,14 +17,16 @@ use crate::render::luma_f;
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum Background {
-    /// One color (RGB).
-    Solid([u8; 3]),
+    /// One color (RGBA). An alpha below 255 leaves the canvas partly
+    /// transparent, which needs `channels` 4.
+    Solid([u8; 4]),
     /// Linear blend from one color to another.
     Gradient {
-        /// Color at the start.
-        from: [u8; 3],
-        /// Color at the end.
-        to: [u8; 3],
+        /// Color (RGBA) at the start.
+        from: [u8; 4],
+        /// Color (RGBA) at the end; the blend of the two alphas is
+        /// premultiplied, so a fully transparent end fades out.
+        to: [u8; 4],
         /// Direction of the blend in degrees (any finite angle): 0 runs from
         /// `from` at the left edge to `to` at the right, 90 from the top
         /// edge to the bottom edge.
@@ -33,8 +35,8 @@ pub enum Background {
     /// Color modulated by smooth multi-scale noise (paper, cardboard,
     /// fabric); `amount` 0-1 is the modulation depth.
     Texture {
-        /// Base color.
-        color: [u8; 3],
+        /// Base color (RGBA); the alpha is the same everywhere.
+        color: [u8; 4],
         /// Modulation depth, 0-1.
         amount: f32,
     },
@@ -52,8 +54,26 @@ pub enum Background {
 
 impl Default for Background {
     fn default() -> Self {
-        Self::Solid([255, 255, 255])
+        Self::Solid([255, 255, 255, 255])
     }
+}
+
+impl Background {
+    /// Whether every pixel is opaque. Anything else gives a transparent
+    /// image, which has 4 channels.
+    pub(crate) fn is_opaque(&self) -> bool {
+        match self {
+            Self::Solid(c) | Self::Texture { color: c, .. } => c[3] == 255,
+            Self::Gradient { from, to, .. } => from[3] == 255 && to[3] == 255,
+            Self::Transparent => false,
+            Self::Clutter | Self::Image(_) => true,
+        }
+    }
+}
+
+/// The color part of an RGBA color.
+pub(crate) fn rgb(c: [u8; 4]) -> [u8; 3] {
+    [c[0], c[1], c[2]]
 }
 
 pub(crate) fn color(c: [u8; 3], channels: usize) -> [f32; 3] {
@@ -70,13 +90,21 @@ pub(crate) fn fill(img: &mut Planes, background: &Background, rng: &mut Rng) {
     let (w, h) = (img.width, img.height);
     match background {
         Background::Solid(c) => {
-            let c = color(*c, ch);
-            for (p, &v) in img.planes.iter_mut().zip(&c) {
-                p.fill(v);
+            let alpha = f32::from(c[3]);
+            for (p, &v) in img.planes.iter_mut().zip(&color(rgb(*c), ch)) {
+                p.fill(v * alpha / 255.0);
+            }
+            if c[3] != 255 {
+                img.alpha = Some(vec![alpha; w * h]);
             }
         }
         Background::Gradient { from, to, angle } => {
-            let (a, b) = (color(*from, ch), color(*to, ch));
+            // Blended premultiplied, so that a transparent end fades out
+            // instead of passing through its (unrelated) color.
+            let pre = |c: [u8; 4]| color(rgb(c), ch).map(|v| v * f32::from(c[3]) / 255.0);
+            let (a, b) = (pre(*from), pre(*to));
+            let (alpha_a, alpha_b) = (f32::from(from[3]), f32::from(to[3]));
+            let mut alpha = (from[3] != 255 || to[3] != 255).then(|| vec![0.0; w * h]);
             let (dy, dx) = angle.to_radians().sin_cos();
             let half = f32::midpoint(w as f32 * dx.abs(), h as f32 * dy.abs());
             for y in 0..h {
@@ -86,12 +114,22 @@ pub(crate) fn fill(img: &mut Planes, background: &Background, rng: &mut Rng) {
                     for (k, p) in img.planes.iter_mut().enumerate() {
                         p[y * w + x] = a[k] + (b[k] - a[k]) * t;
                     }
+                    if let Some(alpha) = &mut alpha {
+                        alpha[y * w + x] = alpha_a + (alpha_b - alpha_a) * t;
+                    }
                 }
             }
+            img.alpha = alpha;
         }
         Background::Texture { color: c, amount } => {
-            let c = color(*c, ch);
-            texture(img, c, *amount, rng);
+            texture(img, color(rgb(*c), ch), *amount, rng);
+            if c[3] != 255 {
+                let alpha = f32::from(c[3]);
+                for v in img.planes.iter_mut().flatten() {
+                    *v *= alpha / 255.0;
+                }
+                img.alpha = Some(vec![alpha; w * h]);
+            }
         }
         Background::Clutter => clutter(img, rng),
         Background::Image(src) => scaled(img, src),

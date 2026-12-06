@@ -19,7 +19,7 @@ use std::fmt::Write as _;
 use std::str::FromStr;
 
 use tapirscan_write::{
-    BitMatrix, Format, Options, QuietZone, RenderOptions, Shape, StructuredAppend, Symbol,
+    BitMatrix, Format, Options, Padding, QuietZone, RenderOptions, Shape, StructuredAppend, Symbol,
     SymbolKind, Variant, encode, render, svg,
 };
 
@@ -282,9 +282,12 @@ const SYMBOL_KEYS: &[&str] = &[
 const RENDER_KEYS: &[&str] = &[
     "op",
     "module_size",
+    "module_mm",
+    "dpi",
     "width",
     "height",
     "snap",
+    "padding",
     "rotate",
     "quiet_zone",
     "bar_height",
@@ -300,8 +303,9 @@ const RENDER_KEYS: &[&str] = &[
 ///
 /// - `encode`, `gray`, `rgba`, `svg`: one symbol from the symbol keys
 ///   (`format`, `data` as hex, and the [`Options`] fields), drawn with
-///   `module_size`, `width`, `height`, `snap`, `quiet_zone` (`n` or
-///   `left,right,top,bottom`), `bar_height`, `human_readable`, `guard_bars`,
+///   `module_size`, `module_mm` with `dpi`, `width`, `height`, `snap`,
+///   `padding` (pixels) and `quiet_zone` (modules), each `n` or
+///   `left,right,top,bottom`, `bar_height`, `human_readable`, `guard_bars`,
 ///   `asterisks` (the fields of [`RenderOptions`], which checks and explains
 ///   them; flags are `true` or `false`), `rotate` (clockwise degrees),
 ///   `foreground` and `background` (hex RGB or RGBA). The result
@@ -320,7 +324,9 @@ const RENDER_KEYS: &[&str] = &[
 ///   nothing is drawn. `at` and `tilt` are pairs `x,y`; `glare` is
 ///   `strength,x,y,radius`, `specular` is `strength,position,width`,
 ///   `damage_mix` six and `halftone_angles` four numbers;
-///   `occluder=kind,x,y,size` lines place occluders; `bottle` is an opaque
+///   `occluder=kind,x,y,size` lines place occluders; colors (`background`
+///   `solid:`, `gradient:` and `texture:`, a code's `foreground` and
+///   `background`) are hex RGB or RGBA, and `bottle` an opaque
 ///   hex RGB color, with `cap`, `bottle_top`, `bottle_bottom`, `shoulder`,
 ///   `neck`, `neck_length` and `cap_length` for its look; `damage_kind` is
 ///   the name of a `Damage`; `background=transparent` leaves a code's ink
@@ -475,12 +481,12 @@ fn color(s: &str) -> Res<[u8; 4]> {
     }
 }
 
-/// A scene color. Scenes are opaque, so any other alpha is an error.
+/// An opaque color, such as the bottle's: any other alpha is an error.
 #[cfg(feature = "augment")]
 fn rgb(s: &str) -> Res<[u8; 3]> {
     match color(s)? {
         [r, g, b, 255] => Ok([r, g, b]),
-        _ => Err(format!("scene colors are opaque: {s}").into()),
+        _ => Err(format!("this color is opaque: {s}").into()),
     }
 }
 
@@ -495,6 +501,21 @@ fn quiet_zone(k: &Keys) -> Res<Option<QuietZone>> {
             bottom,
         }),
         Some(_) => return Err("quiet_zone is n or left,right,top,bottom".into()),
+    })
+}
+
+/// `padding` in pixels: `n` or `left,right,top,bottom`.
+fn padding(k: &Keys) -> Res<Padding> {
+    Ok(match k.list::<u32>("padding")?.as_deref() {
+        None => Padding::default(),
+        Some(&[n]) => Padding::uniform(n),
+        Some(&[left, right, top, bottom]) => Padding {
+            left,
+            right,
+            top,
+            bottom,
+        },
+        Some(_) => return Err("padding is n or left,right,top,bottom".into()),
     })
 }
 
@@ -514,6 +535,9 @@ fn render_options(k: &Keys) -> Res<RenderOptions> {
     // Ranges are the renderer's to check.
     o.bar_height = k.num("bar_height")?;
     o.module_size = k.num("module_size")?;
+    o.module_mm = k.num("module_mm")?;
+    o.dpi = k.num("dpi")?;
+    o.padding = padding(k)?;
     o.width = k.num("width")?;
     o.height = k.num("height")?;
     o.snap = k.flag("snap")?;
@@ -804,7 +828,7 @@ fn scene_background(head: &Keys, pixels: &[u8]) -> Res<Background> {
         return Ok(Background::default());
     };
     Ok(match spec.split_once(':').unwrap_or((spec, "")) {
-        ("solid", c) => Background::Solid(rgb(c)?),
+        ("solid", c) => Background::Solid(color(c)?),
         ("gradient", c) => {
             let parts: Vec<&str> = c.split(',').collect();
             let angle = match parts[..] {
@@ -813,15 +837,15 @@ fn scene_background(head: &Keys, pixels: &[u8]) -> Res<Background> {
                 _ => return Err("gradient:from,to[,angle]".into()),
             };
             Background::Gradient {
-                from: rgb(parts[0])?,
-                to: rgb(parts[1])?,
+                from: color(parts[0])?,
+                to: color(parts[1])?,
                 angle,
             }
         }
         ("texture", c) => {
             let (c, amount) = c.split_once(',').unwrap_or((c, "0.3"));
             Background::Texture {
-                color: rgb(c)?,
+                color: color(c)?,
                 amount: amount.trim().parse().map_err(|_| "bad texture amount")?,
             }
         }
@@ -1033,12 +1057,12 @@ fn base_code(k: &Keys) -> Res<Code> {
     c.guard_bars = guard_bars(k)?;
     c.asterisks = k.flag("asterisks")?;
     if let Some(v) = k.get("foreground") {
-        c.foreground = rgb(v)?;
+        c.foreground = color(v)?;
     }
     match k.get("background") {
         None => {}
         Some("transparent") => c.background = None,
-        Some(v) => c.background = Some(rgb(v)?),
+        Some(v) => c.background = Some(color(v)?),
     }
     if let Some(v) = k.get("damage_kind") {
         c.damage_kind = Damage::from_name(v).ok_or_else(|| format!("unknown damage_kind: {v}"))?;
@@ -1378,6 +1402,48 @@ mod tests {
         assert!(String::from_utf8(svg).unwrap().contains("width=\"300\""));
     }
 
+    #[test]
+    fn physical_size_and_padding() {
+        const QR: &str = "op=gray\nformat=QRCode\ndata=41424344\n";
+        let plain = size_of(&format!("{QR}module_size=5")).unwrap();
+        assert_eq!(
+            size_of(&format!("{QR}module_mm=0.5\ndpi=254")).unwrap(),
+            plain
+        );
+        assert_eq!(
+            size_of(&format!("{QR}module_size=5\npadding=3,5,7,11")).unwrap(),
+            (plain.0 + 8, plain.1 + 18)
+        );
+        assert_eq!(
+            size_of(&format!("{QR}module_size=5\npadding=4")).unwrap(),
+            (plain.0 + 8, plain.1 + 8)
+        );
+        assert_eq!(
+            size_of(&format!("{QR}width=200\nheight=100\npadding=10")).unwrap(),
+            (200, 100)
+        );
+        for bad in [
+            "module_mm=0.5",
+            "dpi=300",
+            "module_mm=0.5\ndpi=300\nmodule_size=2",
+            "module_mm=0.5\ndpi=300\nwidth=100",
+            "module_mm=0\ndpi=300",
+            "padding=1,2,3",
+            "padding=-1",
+            "padding=x",
+        ] {
+            assert!(size_of(&format!("{QR}{bad}")).is_err(), "{bad}");
+        }
+        let (_, svg) = run(
+            b"op=svg\nformat=QRCode\ndata=41\nmodule_mm=0.5\ndpi=254\npadding=5",
+            &[],
+        )
+        .unwrap();
+        let svg = String::from_utf8(svg).unwrap();
+        assert!(svg.contains("mm\" height=\""), "{svg}");
+        assert!(svg.contains("translate(5 5)"), "{svg}");
+    }
+
     #[cfg(feature = "augment")]
     #[test]
     fn scene_with_two_codes() {
@@ -1396,12 +1462,17 @@ mod tests {
         run(req.as_bytes(), &bg).unwrap();
         let req = "op=scene\nwidth=200\nheight=120\nbackground=solid:ffffff80\n\
                    code\nformat=Code128\ndata=41\nat=100,60\nmodule_size=1";
+        // A translucent color is a transparent canvas, which needs 4 channels.
         assert!(
             run(req.as_bytes(), &[])
                 .unwrap_err()
                 .message
-                .contains("opaque")
+                .contains("channels")
         );
+        let wide = req.replace("height=120", "height=120\nchannels=4");
+        let (meta, data) = run(wide.as_bytes(), &[]).unwrap();
+        assert!(meta.contains("\"channels\":4"), "{meta}");
+        assert_eq!(data[3], 0x80);
         run(req.replace("ffffff80", "ffffffff").as_bytes(), &[]).unwrap();
         // A transparent scene needs four channels.
         let req = req.replace("solid:ffffff80", "transparent");

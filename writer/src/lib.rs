@@ -83,7 +83,7 @@ pub mod augment;
 
 pub use format_registry::Format;
 pub use options::{Options, Shape, StructuredAppend};
-pub use render::{Image, RenderOptions};
+pub use render::{Image, Padding, RenderOptions};
 pub use symbol::{
     BitMatrix, DOT_FILL, FourState, FourStateBar, Linear, QuietZone, Symbol, SymbolKind,
 };

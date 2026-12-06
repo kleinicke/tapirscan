@@ -36,9 +36,22 @@
   - The scene option `color` is `channels` (1 or 4); a transparent background
     needs 4. The code label colour `"none"` is `"transparent"`.
   - SVG output keeps a partly transparent colour as `fill-opacity`.
-  - Not done: RGBA scene and ink colours (colours stay opaque `RRGGBB`). The ABI
-    JSON of `random_scene` is itself the serialisation of the exact scene.
-  - The writer ABI version is 7.
+  - Scene backgrounds (solid, gradient, texture) and the code `foreground` and
+    `background` take `RRGGBB` or `RRGGBBAA`; a colour with alpha below 255
+    needs `channels` 4. Ink alpha composites over the label, then the scene.
+    Bottle colours stay opaque. The random layer draws opaque colours unless a
+    colour is given.
+  - `render::rgba` composites a non-opaque colour as ink over the background,
+    so edge pixels over a transparent background keep the ink colour.
+  - New render options `moduleMm` + `dpi` (module size in millimetres at a
+    resolution; an error with `moduleSize`, `width` or `height`; the SVG gets
+    `mm` width and height with `dpi`) and `padding` (pixels, one or four values,
+    outside the quiet zone, after `rotate`, counted in `width` and `height`).
+    Not done: PNG `pHYs` resolution metadata.
+  - Golden-hash tests pin the pixels of each major effect
+    (`writer/roundtrip/tests/golden.rs`).
+  - The ABI JSON of `random_scene` is itself the serialisation of the exact scene.
+  - The writer ABI version is 8.
 - Writer: changed options (JavaScript, Python and ABI keys), all ranges checked:
   - `glare` is one spot `{ strength, x, y, radius }` (fractions of the canvas
     width, height and shorter side), no longer a number.

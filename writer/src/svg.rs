@@ -4,7 +4,7 @@
 use std::fmt::Write as _;
 
 use crate::Result;
-use crate::render::{Layout, RenderOptions, layout};
+use crate::render::{Layout, MM_PER_INCH, RenderOptions, layout};
 use crate::symbol::{
     BULLSEYE, BULLSEYE_RADII, BitMatrix, DOT_FILL, HEX_FILL, HEX_HEIGHT, HEX_ROW, Symbol,
     SymbolKind,
@@ -12,8 +12,9 @@ use crate::symbol::{
 
 /// SVG document of `symbol`, drawn as [`crate::render`] draws it with all of
 /// `options`; color alpha becomes opacity. The text is paths, so no font is
-/// needed. The document is as many user units wide and high as the raster
-/// image is pixels, at the same module size and position.
+/// needed. The `viewBox` is as many user units wide and high as the raster
+/// image is pixels (padding included), at the same module size and position.
+/// With `dpi` set, `width` and `height` are that size in millimetres.
 ///
 /// # Errors
 ///
@@ -23,7 +24,7 @@ pub fn to_svg(symbol: &Symbol, options: &RenderOptions) -> Result<String> {
     let l = layout(symbol, options)?;
     let (s, art) = (l.s, &l.art);
     let qz = art.margin;
-    let mut out = header(&l, options.background);
+    let mut out = header(&l, options);
     let _ = write!(
         out,
         r#"<g {} transform="translate({} {}) scale({s})">"#,
@@ -104,6 +105,9 @@ pub fn to_svg(symbol: &Symbol, options: &RenderOptions) -> Result<String> {
     if l.turn != 0.0 {
         out.push_str("</g>");
     }
+    if !l.pad.is_none() {
+        out.push_str("</g>");
+    }
     out.push_str("</svg>");
     Ok(out)
 }
@@ -128,14 +132,26 @@ fn runs(out: &mut String, m: &BitMatrix, edge: impl Fn(usize) -> f32) {
     }
 }
 
-/// The `<svg>` element and background; for a rotation also the opening of a
-/// group that turns the canvas of the drawing about the centre of the image.
-fn header(l: &Layout, background: [u8; 4]) -> String {
+/// The `<svg>` element and background; for padding and for a rotation also the
+/// opening of the groups that move the drawing inside the padding and turn
+/// its canvas about its centre.
+fn header(l: &Layout, options: &RenderOptions) -> String {
     let (w, h) = l.image;
+    let (full_w, full_h) = l.full();
     let mut out = String::new();
+    // With a physical module size the document is as large on paper: the
+    // pixels of the viewBox are 1/dpi inch.
+    let size = |pixels: usize| {
+        options.dpi.map_or_else(
+            || pixels.to_string(),
+            |dpi| format!("{}mm", millimetres(pixels, dpi)),
+        )
+    };
     let _ = write!(
         out,
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}"{}>"#,
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{}" height="{}" viewBox="0 0 {full_w} {full_h}"{}>"#,
+        size(full_w),
+        size(full_h),
         if l.turn == 0.0 {
             r#" shape-rendering="crispEdges""#
         } else {
@@ -145,8 +161,15 @@ fn header(l: &Layout, background: [u8; 4]) -> String {
     let _ = write!(
         out,
         r#"<rect width="100%" height="100%" {}/>"#,
-        paint("fill", background)
+        paint("fill", options.background)
     );
+    if !l.pad.is_none() {
+        let _ = write!(
+            out,
+            r#"<g transform="translate({} {})">"#,
+            l.pad.left, l.pad.top
+        );
+    }
     if l.turn != 0.0 {
         let _ = write!(
             out,
@@ -159,6 +182,12 @@ fn header(l: &Layout, background: [u8; 4]) -> String {
         );
     }
     out
+}
+
+/// `pixels` at `dpi` in millimetres, to 3 decimals without trailing zeros.
+fn millimetres(pixels: usize, dpi: f32) -> String {
+    let text = format!("{:.3}", to_f32(pixels) * MM_PER_INCH / dpi);
+    text.trim_end_matches('0').trim_end_matches('.').to_owned()
 }
 
 // Symbol sizes stay far below 2^24, so the conversion is exact.

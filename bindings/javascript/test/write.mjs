@@ -2,6 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { inflateSync } from "node:zlib";
 import { Scanner } from "../dist/index.js";
 import { createWriter, flatten, toImageData } from "../dist/write.js";
@@ -97,7 +98,7 @@ test("rejects bad input with the encoder's message", async () => {
   assert.throws(() => writer.scene({ ...scene, codes: [code] }), /unknown code option: modulPx/);
   assert.throws(
     () => writer.scene({ ...scene, background: { type: "solid", color: "ffffff80" } }),
-    /opaque/,
+    /channels/,
   );
   assert.throws(
     () => writer.scene({ ...scene, background: { type: "solid", colour: "ffffff" } }),
@@ -692,4 +693,93 @@ test("randomScene draws an exact scene that scene() renders", async () => {
   } finally {
     scanner.dispose?.();
   }
+});
+
+test("physical size, padding and RGBA colors match the Python binding", async () => {
+  const writer = await createWriter();
+  const image = (options) => writer.image("QRCode", "PARITY", options);
+  const px = image({ moduleSize: 5 });
+  const mm = image({ moduleMm: 0.5, dpi: 254 });
+  assert.deepEqual([mm.width, mm.height, mm.data], [px.width, px.height, px.data]);
+  const padded = image({ moduleSize: 5, padding: [3, 5, 7, 11] });
+  assert.deepEqual([padded.width, padded.height], [px.width + 8, px.height + 18]);
+  assert.equal(image({ moduleSize: 5, padding: 4 }).width, px.width + 8);
+  const fitted = image({ width: 300, height: 200, padding: 10 });
+  assert.deepEqual([fitted.width, fitted.height], [300, 200]);
+  for (const bad of [
+    { moduleMm: 0.5 },
+    { dpi: 300 },
+    { moduleMm: 0.5, dpi: 300, moduleSize: 2 },
+    { moduleMm: 0.5, dpi: 300, width: 100 },
+    { padding: [1, 2, 3] },
+    { width: 20, padding: 10 },
+  ])
+    assert.throws(() => image(bad), { code: "invalid_option" }, JSON.stringify(bad));
+  const doc = writer.svg("QRCode", "PARITY", { moduleMm: 0.5, dpi: 254, padding: 5 });
+  assert.match(doc, /width="[\d.]+mm"/);
+  assert.match(doc, /translate\(5 5\)/);
+
+  const inked = image({
+    moduleSize: 4,
+    channels: 4,
+    foreground: "c8000080",
+    background: "0000c8",
+  });
+  const colors = new Set();
+  for (let i = 0; i < inked.data.length; i += 4) colors.add(inked.data.subarray(i, i + 4).join());
+  assert.ok(colors.has("0,0,200,255"));
+  assert.ok(colors.has("100,0,100,255"));
+  const solid = { type: "solid", color: "14783c80" };
+  assert.throws(
+    () =>
+      writer.scene({
+        width: 64,
+        height: 64,
+        background: solid,
+        codes: [{ format: "QRCode", data: "x", at: [32, 32] }],
+      }),
+    /channels/,
+  );
+
+  const digest = (data) => createHash("sha256").update(data).digest("hex").slice(0, 16);
+  assert.deepEqual(
+    {
+      rgba_padded: digest(
+        image({
+          moduleSize: 4,
+          channels: 4,
+          padding: [2, 3, 4, 5],
+          foreground: "c8141480",
+          background: "0a0ac8",
+        }).data,
+      ),
+      physical: digest(image({ moduleMm: 0.25, dpi: 300 }).data),
+      svg: digest(writer.svg("QRCode", "PARITY", { moduleMm: 0.5, dpi: 254, padding: 5 })),
+      scene_rgba: digest(
+        writer.scene({
+          width: 120,
+          height: 120,
+          seed: 3,
+          channels: 4,
+          background: solid,
+          codes: [
+            {
+              format: "QRCode",
+              data: "PARITY",
+              at: [60, 60],
+              moduleSize: 3,
+              foreground: "c8141480",
+              background: "f0f078c8",
+            },
+          ],
+        }).image.data,
+      ),
+    },
+    {
+      rgba_padded: "999f4f0b45f02cf6",
+      physical: "0fe9c780d1949b37",
+      svg: "a833310d082f929c",
+      scene_rgba: "83d7fed8dc8edb7b",
+    },
+  );
 });
