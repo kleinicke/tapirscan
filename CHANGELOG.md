@@ -9,8 +9,7 @@
   and `svg::to_svg` return a `Result`; `RenderOptions::module_size` and
   `bar_height` are `Option<f32>`; a module size that is not above 0 or a
   non-finite rotation is an error instead of being clamped, and images are
-  limited to 16384 pixels a side. The bar height may be fractional. The writer
-  ABI version is 5.
+  limited to 16384 pixels a side. The bar height may be fractional.
 - Writer: the augmentation scene is exact. The core does what its parameters
   say; hidden random draws became explicit parameters, and only texture
   realisations (noise, grain, warp waves, creases, damage marks, occluder,
@@ -20,8 +19,27 @@
   the others. In the Rust core `at` is required (`Code::new(symbol, x, y)`),
   `Scene` no longer places codes or retries, and `off_canvas`, placement and the
   tilt/curve roll compensation moved to `augment::random` (`Loose`,
-  `RandomScene`); `random` and `randomEffects` keep working by drawing explicit
-  values. Changed options (JavaScript, Python and ABI keys), all ranges checked:
+  `RandomScene`).
+- Writer: a separate random layer draws the open options from a seed and
+  returns an explicit exact scene: `augment::random::scene(&spec, seed)` in
+  Rust, `randomScene()` in JavaScript, `random_scene()` in Python and the ABI
+  operation `random_scene` (which returns the scene as JSON). `scene()` no
+  longer takes random keys (`random`, `randomEffects`, `offCanvas`, a number in
+  `occluders`, `occluderKind`, `occluderSize`, a code without `at`); these move
+  to `randomScene()`. Each open option is a number, `"auto"` (drawn at the
+  strength of `random`, 0.5 by default) or a `[lo, hi]` range (`Draw` in Rust).
+  The drawn values are the same in all bindings for the same seed. Seeds accept
+  a number, a `bigint` or decimal digits up to 2^64 - 1 (an int or digits in
+  Python). Also renamed or changed in every binding and the ABI:
+  - `modulePx` / `module_px` is `moduleSize` / `module_size` (also in the
+    ground truth), and `rotation` is `rotate`.
+  - The scene option `color` is `channels` (1 or 4); a transparent background
+    needs 4. The code label colour `"none"` is `"transparent"`.
+  - SVG output keeps a partly transparent colour as `fill-opacity`.
+  - Not done: RGBA scene and ink colours (colours stay opaque `RRGGBB`). The ABI
+    JSON of `random_scene` is itself the serialisation of the exact scene.
+  - The writer ABI version is 7.
+- Writer: changed options (JavaScript, Python and ABI keys), all ranges checked:
   - `glare` is one spot `{ strength, x, y, radius }` (fractions of the canvas
     width, height and shorter side), no longer a number.
   - `shine` is replaced by `specular` `{ strength, position, width }` (position
@@ -34,9 +52,8 @@
   - New explicit options: `seed`, `bottle` as an object (cap colour, body,
     shoulder, neck and cap proportions), `halftoneAngles`, `samples`,
     `damageMix`; `occluders` is a list of `{ kind, at, size }` (a number still
-    draws that many randomly), replacing `occluderAt`; the occluder kind
-    `mixed` is gone.
-    The writer ABI version is 6.
+    only in `randomScene()` a number draws that many), replacing `occluderAt`;
+    the occluder kind `mixed` is gone.
 - Writer: `image` and `svg` now agree on the size for fractional module sizes
   (the canvas rounds up), and the SVG of a rotated code is centred like the
   image.

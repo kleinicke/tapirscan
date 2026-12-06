@@ -1,7 +1,11 @@
-//! Random front end of the exact scene: draws every open option of a
-//! [`Loose`] code (placement, tilt, curvature, warp and crumple amounts,
-//! contrast, print growth, damage, occluders, shine, bottle) from a seed and
-//! hands explicit values to the core, which does exactly what they say.
+//! The random layer on top of the exact scene: [`scene`] draws every open
+//! option of a [`RandomScene`] (placement, tilt, curvature, warp and crumple
+//! amounts, contrast, print growth, damage, occluders, specular stripe,
+//! bottle, and with [`RandomScene::random_effects`] the lighting, glare, blur
+//! and noise of the image) from a seed and returns an explicit [`Scene`],
+//! which does exactly what it says. An option of a [`Loose`] code is
+//! [`Auto`](Draw::Auto) (drawn at the code's strength), a fixed value or a
+//! [`Range`](Draw::Range).
 //!
 //! Every option draws from its own stream of the code's seed, whether or not
 //! it is used, so setting one leaves the others as they were. Random never
@@ -40,8 +44,72 @@ const CAPS: [[u8; 3]; 6] = [
     [40, 120, 60],
 ];
 
-/// A code with open options: `None` fields are drawn at random (off without
-/// [`random`](Self::random)), any set value wins, the default value included.
+/// How one open option of a [`Loose`] code is settled.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Draw {
+    /// Drawn by the code's strength ([`Loose::random`]) from the default
+    /// range of the option; with strength 0 the option keeps its default.
+    #[default]
+    Auto,
+    /// This value, the default value included.
+    Fixed(f32),
+    /// Uniform in `lo..hi`, whatever the strength (`lo` at most `hi`).
+    Range(f32, f32),
+}
+
+impl From<f32> for Draw {
+    fn from(value: f32) -> Self {
+        Self::Fixed(value)
+    }
+}
+
+impl Draw {
+    /// The value: the fixed one, `auto` for [`Auto`](Self::Auto), or a
+    /// uniform draw of a range from the stream `name` of `seed`. Use it for
+    /// options that have no [`Loose`] of their own, such as the effects.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidOption`] for a range that is empty or not finite.
+    pub fn value(self, auto: f32, seed: u64, name: &str) -> Result<f32> {
+        self.check(name)?;
+        Ok(match self {
+            Self::Auto => auto,
+            Self::Fixed(v) => v,
+            Self::Range(lo, hi) => {
+                let key = name.bytes().fold(0x5EED, |k, b| mix(k ^ u64::from(b)));
+                Rng::new(mix(seed ^ key)).range(lo, hi)
+            }
+        })
+    }
+
+    fn check(self, name: &str) -> Result<()> {
+        match self {
+            Self::Range(lo, hi) if !(lo.is_finite() && hi.is_finite() && lo <= hi) => Err(
+                Error::InvalidOption(format!("`{name}` range must be lo <= hi, got {lo} to {hi}")),
+            ),
+            _ => Ok(()),
+        }
+    }
+
+    /// The fixed value, or 0 for an open option.
+    fn fixed(self) -> f32 {
+        if let Self::Fixed(v) = self { v } else { 0.0 }
+    }
+
+    /// The value for a draw `unit` (0-1) of a range, or `auto`.
+    fn settle(self, auto: f32, unit: f32) -> f32 {
+        match self {
+            Self::Auto => auto,
+            Self::Fixed(v) => v,
+            Self::Range(lo, hi) => lo + (hi - lo) * unit,
+        }
+    }
+}
+
+/// A code with open options: options left [`Auto`](Draw::Auto) are drawn at
+/// random (nothing is drawn without [`random`](Self::random)), any set value
+/// wins, the default value included.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Loose {
@@ -54,31 +122,34 @@ pub struct Loose {
     /// Share (0-1) of a randomly placed code's width and height that may lie
     /// off the canvas.
     pub off_canvas: f32,
-    /// Strength (0-1) of the random draws.
+    /// Strength (0-1) of the [`Auto`](Draw::Auto) draws.
     pub random: f32,
-    /// Tilt (yaw, pitch) in degrees.
-    pub tilt: Option<(f32, f32)>,
-    /// Cylinder curvature in degrees.
-    pub curve: Option<f32>,
-    /// Paper warp in modules.
-    pub warp: Option<f32>,
-    /// Crumple height in modules.
-    pub crumple: Option<f32>,
-    /// Ink-to-label contrast.
-    pub contrast: Option<f32>,
-    /// Print growth in modules.
-    pub print_growth: Option<f32>,
-    /// Damaged share of the symbol.
-    pub damage: Option<f32>,
-    /// Number of occluders to draw (0-20); `None` draws none or one.
-    pub occluders: Option<u8>,
+    /// Tilt (yaw, pitch) in degrees. Default range of an auto draw: 70 % of
+    /// the codes get -40 to 40 each, times the strength.
+    pub tilt: [Draw; 2],
+    /// Cylinder curvature in degrees (30 %: 0 to 60).
+    pub curve: Draw,
+    /// Paper warp in modules (30 %: 0 to 1.5).
+    pub warp: Draw,
+    /// Crumple height in modules (15 %: 0.3 to 2).
+    pub crumple: Draw,
+    /// Ink-to-label contrast (50 %: 1 minus 0 to 0.6).
+    pub contrast: Draw,
+    /// Print growth in modules (50 %: -0.25 to 0.25).
+    pub print_growth: Draw,
+    /// Damaged share of the symbol (20 %: 0 to 0.06).
+    pub damage: Draw,
+    /// Number of occluders (0-20; a range includes both ends). Auto draws
+    /// none, or one with a chance of 15 %.
+    pub occluders: Draw,
     /// Kind of the drawn occluders; `None` mixes them.
     pub occluder_kind: Option<Occluder>,
     /// Size factor of the drawn occluders.
     pub occluder_size: f32,
-    /// Specular strength; `None` draws it with the stripe's position and
-    /// width, a set one keeps the code's own position and width.
-    pub shine: Option<f32>,
+    /// Specular strength, position and width. Auto draws a stripe with a
+    /// chance of 30 %: strength 0.3 to 0.9 times the strength, position -0.6
+    /// to 0.6, width 0.16 to 0.4.
+    pub specular: [Draw; 3],
     /// Draw a bottle of this body color with random proportions and cap.
     pub bottle: Option<[u8; 3]>,
 }
@@ -92,19 +163,50 @@ impl Loose {
             at: None,
             off_canvas: 0.0,
             random: 0.0,
-            tilt: None,
-            curve: None,
-            warp: None,
-            crumple: None,
-            contrast: None,
-            print_growth: None,
-            damage: None,
-            occluders: None,
+            tilt: [Draw::Auto; 2],
+            curve: Draw::Auto,
+            warp: Draw::Auto,
+            crumple: Draw::Auto,
+            contrast: Draw::Auto,
+            print_growth: Draw::Auto,
+            damage: Draw::Auto,
+            occluders: Draw::Auto,
             occluder_kind: None,
             occluder_size: 1.0,
-            shine: None,
+            specular: [Draw::Auto; 3],
             bottle: None,
         }
+    }
+
+    fn check(&self) -> Result<()> {
+        check::within("random", self.random, 0.0, 1.0)?;
+        check::within("off_canvas", self.off_canvas, 0.0, 1.0)?;
+        check::within("occluder_size", self.occluder_size, 0.1, 5.0)?;
+        for (name, draw) in [
+            ("tilt", self.tilt[0]),
+            ("tilt", self.tilt[1]),
+            ("curve", self.curve),
+            ("warp", self.warp),
+            ("crumple", self.crumple),
+            ("contrast", self.contrast),
+            ("print_growth", self.print_growth),
+            ("damage", self.damage),
+            ("occluders", self.occluders),
+            ("specular", self.specular[0]),
+            ("specular", self.specular[1]),
+            ("specular", self.specular[2]),
+        ] {
+            draw.check(name)?;
+        }
+        if let Draw::Fixed(n) = self.occluders {
+            check::within("occluders", n, 0.0, 20.0)?;
+            if n.fract() != 0.0 {
+                return Err(Error::InvalidOption(format!(
+                    "`occluders` must be a whole number, got {n}"
+                )));
+            }
+        }
+        Ok(())
     }
 }
 
@@ -117,6 +219,9 @@ pub struct RandomScene {
     pub scene: Scene,
     /// The codes, drawn in order.
     pub codes: Vec<Loose>,
+    /// With a strength (0-1), the scene's effects are replaced by
+    /// [`Effects::random`] of the scene seed at that strength.
+    pub random_effects: Option<f32>,
 }
 
 impl RandomScene {
@@ -126,6 +231,7 @@ impl RandomScene {
         Self {
             scene,
             codes: Vec::new(),
+            random_effects: None,
         }
     }
 
@@ -145,13 +251,14 @@ impl RandomScene {
     /// randomly placed code that does not fit next to the others.
     pub fn resolve(&self) -> Result<Scene> {
         let mut scene = self.scene.clone();
+        if let Some(strength) = self.random_effects {
+            scene.effects = Effects::random(scene.seed, strength)?;
+        }
         let plain: Vec<Code> = self.codes.iter().map(|l| l.code.clone()).collect();
         let seeds = code_seeds(scene.seed, &plain);
         let mut codes = Vec::with_capacity(plain.len());
         for ((loose, code), &seed) in self.codes.iter().zip(plain).zip(&seeds) {
-            check::within("random", loose.random, 0.0, 1.0)?;
-            check::within("off_canvas", loose.off_canvas, 0.0, 1.0)?;
-            check::within("occluder_size", loose.occluder_size, 0.1, 5.0)?;
+            loose.check()?;
             let mut code = draw(loose, code, &Rng::new(mix(seed)));
             code.seed = Some(seed);
             check::code(&code)?;
@@ -205,6 +312,20 @@ impl RandomScene {
     }
 }
 
+/// The random scene of `spec` for `seed`: the scene seed becomes `seed` and
+/// every open option is drawn from it. The result is an exact [`Scene`]
+/// (explicit positions, per-code seeds, effects) that renders the same
+/// image whenever it is rendered, and that can be stored and edited.
+///
+/// # Errors
+///
+/// As [`RandomScene::resolve`].
+pub fn scene(spec: &RandomScene, seed: u64) -> Result<Scene> {
+    let mut spec = spec.clone();
+    spec.scene.seed = seed;
+    spec.resolve()
+}
+
 /// Pick a centre where the box of `size` pixels (at most `off` of it off the
 /// canvas) overlaps none of `placed`.
 fn free_place(
@@ -245,25 +366,20 @@ fn free_place(
 fn draw(loose: &Loose, mut code: Code, base: &Rng) -> Code {
     let s = loose.random;
     // With chance `p`, `at` plus a value in `lo..hi` scaled by the strength.
-    // Each option draws from its own stream whether or not it is used.
-    let fill = |value: Option<f32>, at: f32, tag: u64, p: f32, lo: f32, hi: f32| {
+    // Each option draws from its own stream whether or not it is used; a
+    // range takes its value from the stream's third draw.
+    let fill = |d: Draw, at: f32, tag: u64, p: f32, lo: f32, hi: f32| {
         let mut r = base.fork(tag);
         let on = r.chance(p);
-        let d = r.range(lo, hi) * s;
-        value.unwrap_or(if s > 0.0 && on { at + d } else { at })
+        let delta = r.range(lo, hi) * s;
+        let auto = if s > 0.0 && on { at + delta } else { at };
+        d.settle(auto, r.unit())
     };
-    let set_tilt = loose.tilt.unwrap_or_default();
-    let set_curve = loose.curve.unwrap_or(0.0);
+    let set_tilt = (loose.tilt[0].fixed(), loose.tilt[1].fixed());
+    let set_curve = loose.curve.fixed();
     let tilt = (
-        fill(loose.tilt.map(|t| t.0), 0.0, stream::YAW, 0.7, -40.0, 40.0),
-        fill(
-            loose.tilt.map(|t| t.1),
-            0.0,
-            stream::PITCH,
-            0.7,
-            -40.0,
-            40.0,
-        ),
+        fill(loose.tilt[0], 0.0, stream::YAW, 0.7, -40.0, 40.0),
+        fill(loose.tilt[1], 0.0, stream::PITCH, 0.7, -40.0, 40.0),
     );
     let curve = fill(loose.curve, 0.0, stream::CURVATURE, 0.3, 0.0, 60.0);
     code.warp = fill(loose.warp, 0.0, stream::WARP_AMOUNT, 0.3, 0.0, 1.5);
@@ -278,10 +394,17 @@ fn draw(loose: &Loose, mut code: Code, base: &Rng) -> Code {
     code.rotate -= roll(&code, tilt, curve) - roll(&code, set_tilt, set_curve);
 
     // Occluders: those of the code, plus the drawn ones.
-    let count = loose.occluders.map_or_else(
-        || usize::from(s > 0.0 && base.fork(stream::OCCLUSIONS).chance(0.15)),
-        usize::from,
-    );
+    let mut counter = base.fork(stream::OCCLUSIONS);
+    let one = s > 0.0 && counter.chance(0.15);
+    let count = match loose.occluders {
+        Draw::Auto => usize::from(one),
+        Draw::Fixed(n) => n as usize,
+        Draw::Range(lo, hi) => ((lo + (hi + 1.0 - lo) * counter.unit())
+            .floor()
+            .min(hi)
+            .max(lo) as usize)
+            .min(20),
+    };
     if count > 0 {
         let lay = layout(&code);
         let (lw, lh) = lay.size;
@@ -311,18 +434,16 @@ fn draw(loose: &Loose, mut code: Code, base: &Rng) -> Code {
         }
     }
 
-    // Shine: a specular stripe at a random place. A set strength keeps the
-    // code's own position and width.
+    // Specular: a stripe at a random place.
     let mut light = base.fork(stream::SHINE);
     let (on, amount) = (light.chance(0.3), light.range(0.3, 0.9));
     let (position, width) = (light.range(-0.6, 0.6), light.range(0.16, 0.4));
-    if let Some(strength) = loose.shine {
-        code.specular.strength = strength;
-    } else {
-        code.specular.strength = if s > 0.0 && on { amount * s } else { 0.0 };
-        code.specular.position = position;
-        code.specular.width = width;
-    }
+    let units = [light.unit(), light.unit(), light.unit()];
+    let [strength, place, wide] = loose.specular;
+    code.specular.strength =
+        strength.settle(if s > 0.0 && on { amount * s } else { 0.0 }, units[0]);
+    code.specular.position = place.settle(position, units[1]);
+    code.specular.width = wide.settle(width, units[2]);
 
     if let Some(color) = loose.bottle {
         let mut r = base.fork(stream::BOTTLE);
@@ -436,7 +557,7 @@ mod tests {
     fn loose(n: usize, text: &str, random: f32) -> Loose {
         Loose {
             random,
-            ..Loose::new(Code::new(block(n, text), 0.0, 0.0).module_px(3.0))
+            ..Loose::new(Code::new(block(n, text), 0.0, 0.0).module_size(3.0))
         }
     }
 
@@ -456,7 +577,7 @@ mod tests {
     fn too_big_is_an_error() {
         let r = RandomScene::new(Scene::new(50, 50))
             .add(Loose::new(
-                Code::new(block(30, "a"), 0.0, 0.0).module_px(4.0),
+                Code::new(block(30, "a"), 0.0, 0.0).module_size(4.0),
             ))
             .render();
         assert!(r.is_err());
@@ -482,15 +603,15 @@ mod tests {
     #[test]
     fn explicit_values_win_and_defaults_count() {
         let mut l = loose(12, "a", 1.0);
-        l.tilt = Some((0.0, 0.0));
-        l.curve = Some(0.0);
-        l.warp = Some(0.0);
-        l.crumple = Some(0.0);
-        l.contrast = Some(1.0);
-        l.print_growth = Some(0.0);
-        l.damage = Some(0.0);
-        l.occluders = Some(0);
-        l.shine = Some(0.0);
+        l.tilt = [Draw::Fixed(0.0); 2];
+        l.curve = Draw::Fixed(0.0);
+        l.warp = Draw::Fixed(0.0);
+        l.crumple = Draw::Fixed(0.0);
+        l.contrast = Draw::Fixed(1.0);
+        l.print_growth = Draw::Fixed(0.0);
+        l.damage = Draw::Fixed(0.0);
+        l.occluders = Draw::Fixed(0.0);
+        l.specular = [Draw::Fixed(0.0), Draw::Auto, Draw::Auto];
         l.at = Some((100.0, 80.0));
         for seed in 0..20 {
             let scene = RandomScene::new(Scene::new(200, 160).seed(seed))
@@ -590,5 +711,42 @@ mod tests {
         }
         assert_eq!(Effects::random(3, 0.0).unwrap().gradient, 0.0);
         assert!(Effects::random(3, 1.5).is_err());
+    }
+
+    #[test]
+    fn ranges_are_drawn_inside_and_checked() {
+        let mut l = loose(12, "a", 0.0);
+        l.curve = Draw::Range(10.0, 20.0);
+        l.occluders = Draw::Range(2.0, 3.0);
+        l.specular = [Draw::Range(0.5, 0.6), Draw::Fixed(0.1), Draw::Auto];
+        for seed in 0..20 {
+            let scene = RandomScene::new(Scene::new(200, 160).seed(seed))
+                .add(l.clone())
+                .resolve()
+                .unwrap();
+            let c = &scene.codes[0];
+            assert!((10.0..=20.0).contains(&c.curve), "{}", c.curve);
+            assert!((2..=3).contains(&c.occluders.len()));
+            assert!((0.5..=0.6).contains(&c.specular.strength));
+            assert_eq!(c.specular.position.to_bits(), 0.1_f32.to_bits());
+        }
+        l.warp = Draw::Range(2.0, 1.0);
+        assert!(
+            RandomScene::new(Scene::new(200, 160))
+                .add(l)
+                .resolve()
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn scene_function_sets_the_seed_and_effects() {
+        let mut spec = RandomScene::new(Scene::new(300, 200)).add(loose(12, "a", 1.0));
+        spec.random_effects = Some(0.8);
+        let (a, b) = (scene(&spec, 9).unwrap(), scene(&spec, 9).unwrap());
+        assert_eq!(a, b);
+        assert_eq!(a.seed, 9);
+        assert_eq!(a.effects, Effects::random(9, 0.8).unwrap());
+        assert_ne!(a, scene(&spec, 10).unwrap());
     }
 }

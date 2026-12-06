@@ -26,7 +26,7 @@ let mut drawing = RenderOptions::default();
 drawing.module_size = Some(2.5);
 let rgba = render::rgba(&symbol, &drawing)?;
 let document = svg::to_svg(&symbol, &RenderOptions::default())?;
-drawing.rotation = 30.0;
+drawing.rotate = 30.0;
 let png: Vec<u8> = render::gray(&symbol, &drawing)?.to_png();
 # Ok::<(), tapirscan_write::Error>(())
 ```
@@ -49,7 +49,7 @@ it and the ABI's error codes and version are generated from
 
 `RenderOptions::module_size` may be fractional: edges are anti-aliased by exact
 area coverage, so a 2.5 px module renders as alternating 2 and 3 px columns with
-gray edges, like a camera would see it. `rotation` turns the code clockwise
+gray edges, like a camera would see it. `rotate` turns the code clockwise
 (degrees) on a canvas grown to fit; multiples of 90 are exact. `Image::to_png`
 writes a lossless PNG (gray or RGBA) without dependencies.
 
@@ -84,12 +84,12 @@ effects.jpeg_quality = 70;
 let sample = Scene::new(1920, 1080)
     .seed(7)
     .background(Background::Clutter)
-    .add(Code::new(qr, 600.0, 500.0).module_px(4.0).rotate(20.0).tilt(15.0, -10.0))
-    .add(Code::new(ean, 1300.0, 600.0).module_px(2.0).curve(30.0))
+    .add(Code::new(qr, 600.0, 500.0).module_size(4.0).rotate(20.0).tilt(15.0, -10.0))
+    .add(Code::new(ean, 1300.0, 600.0).module_size(2.0).curve(30.0))
     .effects(effects)
     .render()?;
 for truth in &sample.codes {
-    println!("{} {:?} {:.1}px", truth.text, truth.corners, truth.module_px);
+    println!("{} {:?} {:.1}px", truth.text, truth.corners, truth.module_size);
 }
 # Ok::<(), tapirscan_write::Error>(())
 ```
@@ -112,7 +112,11 @@ creases, damage marks, occluder and clutter shapes), each seeded by the code's
 and text, so adding or reordering codes leaves the others unchanged. For
 generated data, `RandomScene` takes `Loose` codes, draws their open options
 (position, tilt, curvature, damage and the like; never an image-plane rotation)
-and hands the exact scene to the core. The guide lists the
+and returns it: `augment::random::scene(&spec, seed)` gives the exact `Scene`
+(positions, per-code seeds, effects) to store, edit and render, and
+`RandomScene::render` draws and renders in one go. Each open option is a
+`Draw`: `Auto` (the default, drawn at the code's `random` strength), `Fixed`
+or a `Range`. The guide lists the
 [distortions](../docs/GENERATING_BARCODES.md#per-code),
 [image effects and backgrounds](../docs/GENERATING_BARCODES.md#whole-image) and
 [ground-truth fields](../docs/GENERATING_BARCODES.md#ground-truth).

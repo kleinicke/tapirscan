@@ -303,6 +303,12 @@ encodations or bar ratios and are checked by reading them back.
 
 ## Test scenes with ground truth
 
+Two layers make test scenes, and they are kept apart. `scene` is the exact
+generator: it draws what you specify, nothing else. `randomScene` /
+`random_scene` is the random layer: it draws the options you leave open from a
+seed and returns an exact scene, which you can store, edit and `scene` again.
+This section covers the exact generator; [random scenes](#random-scenes) follow.
+
 `scene` draws codes onto one canvas, each at its own place and with its own
 distortions, then applies camera effects to the whole image. The same input and
 seed give the same pixels with the same build. The WebAssembly writer agrees
@@ -317,9 +323,9 @@ const { image, codes } = writer.scene({
   background: { type: "clutter" },
   effects: { blur: 0.8, noise: 4, jpegQuality: 70 },
   codes: [
-    { format: "QRCode", data: "hello", at: [600, 500], modulePx: 4, rotate: 20, tilt: [15, -10] },
-    { format: "EAN13", data: "400638133393", at: [1300, 600], modulePx: 2, curve: 30 },
-    { format: "DataMatrix", data: "lot 42", random: 0.5 },
+    { format: "QRCode", data: "hello", at: [600, 500], moduleSize: 4, rotate: 20, tilt: [15, -10] },
+    { format: "EAN13", data: "400638133393", at: [1300, 600], moduleSize: 2, curve: 30 },
+    { format: "DataMatrix", data: "lot 42", at: [900, 300], moduleSize: 3, damage: 0.03 },
   ],
 });
 ```
@@ -331,9 +337,11 @@ sample = scene(
     1920,
     1080,
     [
-        Code("QRCode", "hello", at=(600, 500), module_px=4, rotate=20, tilt=(15, -10)),
-        Code("EAN13", "400638133393", at=(1300, 600), module_px=2, curve=30),
-        Code("DataMatrix", "lot 42", random=0.5),
+        Code(
+            "QRCode", "hello", at=(600, 500), module_size=4, rotate=20, tilt=(15, -10)
+        ),
+        Code("EAN13", "400638133393", at=(1300, 600), module_size=2, curve=30),
+        Code("DataMatrix", "lot 42", at=(900, 300), module_size=3, damage=0.03),
     ],
     seed=7,
     background={"type": "clutter"},
@@ -341,19 +349,20 @@ sample = scene(
 )
 ```
 
-The core draws exactly what its parameters say. Only texture realisations
-(noise, grain, warp waves, crumple creases, damage marks, occluder, clutter and
-decoy shapes) use random numbers, each from its own seed. A code's `seed`
+Every code needs `at`. The generator draws exactly what its parameters say;
+only texture realisations (noise, grain, warp waves, crumple creases, damage
+marks, occluder, clutter and decoy shapes) use random numbers, each from its own
+seed. A code's `seed` (a number, a `bigint` or decimal digits up to 2^64 - 1)
 defaults to the scene `seed` mixed with a key of its format and text (identical
 codes are numbered in order), so adding, removing or reordering other codes
-never changes it. Codes without `at` are placed at random free spots by the
-`random` front end; a code that does not fit raises an error.
+never changes it. `channels` is 1 (gray, default) or 4 (RGBA); a transparent
+background needs 4.
 
 JavaScript and Python differ only in naming and in how per-code symbol options are passed:
 
 | JavaScript                                      | Python                                                    |
 | ----------------------------------------------- | --------------------------------------------------------- |
-| camelCase (`modulePx`, `jpegQuality`)           | snake_case (`module_px`, `jpeg_quality`)                  |
+| camelCase (`moduleSize`, `jpegQuality`)         | snake_case (`module_size`, `jpeg_quality`)                |
 | `scene({ width, height, codes, effects, ... })` | `scene(width, height, codes, effects={...}, ...)`         |
 | symbol options sit beside the code's fields     | `Code(format, data, ..., options=SymbolOptions(...))`     |
 | `encode(...).gridWidth` / `.gridHeight`         | `encode(...).grid_width` / `.grid_height`; `.grid()` rows |
@@ -362,6 +371,79 @@ Backgrounds are the same objects in both: `{ type: "solid", color }`,
 `{ type: "gradient", from, to, angle }` (`angle` in degrees: 0 brightens towards
 the right, 90 towards the bottom; default 0), `{ type: "texture", color, amount }`,
 `{ type: "clutter" }`, `{ type: "image", image }` and `{ type: "transparent" }`.
+
+### Random scenes
+
+`randomScene` (JavaScript) and `random_scene` (Python) take the same codes with
+open options, draw them from the scene `seed` and return the exact scene that
+`scene` renders, so what was drawn is visible and editable:
+
+```js
+const spec = {
+  width: 1920,
+  height: 1080,
+  seed: 7,
+  random: 0.5,
+  codes: [
+    { format: "QRCode", data: "hello", moduleSize: 4 },
+    { format: "EAN13", data: "400638133393", moduleSize: 2, curve: [20, 40], occluders: 2 },
+  ],
+};
+const exact = writer.randomScene(spec); // every option explicit: `at`, `tilt`, `seed`, ...
+const { image, codes } = writer.scene(exact);
+```
+
+```python
+from tapirscan.write import RandomCode, random_scene
+
+exact = random_scene(
+    1920,
+    1080,
+    [
+        RandomCode("QRCode", "hello", module_size=4),
+        RandomCode("EAN13", "400638133393", module_size=2, curve=(20, 40), occluders=2),
+    ],
+    seed=7,
+    random=0.5,
+)
+sample = exact.render()  # same as scene(...) with the fields of `exact`
+```
+
+Each open option takes a number (used as it is), `"auto"` (the default: drawn
+at the code's `random` strength from the usual range below) or a range
+`[lo, hi]` (`(lo, hi)` in Python: drawn uniformly from it at any strength,
+ends included). A code without `at` is placed where it fits and overlaps no
+other code; one that does not fit is an error. `offCanvas` (0–1, default 0)
+lets that share of its width and height lie off the canvas. `random` (0–1,
+default 0.5) is the strength of all auto draws: with `random: 0` nothing is
+drawn and the code stays plain. Per code `random` overrides the scene's;
+`randomEffects` (default `random`) is the strength of the whole-image effects,
+and an effect you give, as a number or range, wins. The same seed, spec and
+writer build give the same exact scene in JavaScript, Python and Rust.
+
+Every option has its own random stream, keyed by the code's format and text,
+so adding or reordering codes, or pinning one option, leaves the other draws as
+they were. Rotation is never drawn, and neither are paper effects (`grain`,
+`roughEdges`, `fade`), halftone or screen.
+
+| Option                         | Auto draw at `random: 1`                                                      |
+| ------------------------------ | ----------------------------------------------------------------------------- |
+| `tilt` (yaw, pitch)            | 70 % of the codes: each -40 to 40 degrees                                     |
+| `curve`                        | 30 %: 0 to 60                                                                 |
+| `warp`                         | 30 %: 0 to 1.5                                                                |
+| `crumple`                      | 15 %: 0.3 to 2                                                                |
+| `contrast`                     | 50 %: 1 minus 0 to 0.6                                                        |
+| `printGrowth`                  | 50 %: -0.25 to 0.25                                                           |
+| `damage`                       | 20 %: 0 to 0.06                                                               |
+| `occluders`                    | 15 %: one, of a mixed kind (`occluderKind`, `occluderSize` set kind and size) |
+| `specular`                     | 30 %: strength 0.3 to 0.9, position -0.6 to 0.6, width 0.16 to 0.4            |
+| `bottle` given as a bare color | random proportions; a `curve` of at least 1 is needed                         |
+
+The chances and ranges scale with the strength; at 0.5 about half as many codes
+get each option and the ranges are about half as wide. `occluders` is a list
+(placed exactly, nothing more drawn), a number 0–20 or a range (that many
+drawn). In `specular`, each of `strength`, `position`, `width` can be a number,
+`"auto"` or a range.
 
 ### On your own photo
 
@@ -374,9 +456,9 @@ const photo = ctx.getImageData(0, 0, canvas.width, canvas.height); // or a Write
 const { image, codes } = writer.scene({
   width: photo.width,
   height: photo.height,
-  color: true,
+  channels: 4,
   background: { type: "image", image: photo },
-  codes: [{ format: "QRCode", data: "hello", at: [400, 300], modulePx: 5, rotate: 15 }],
+  codes: [{ format: "QRCode", data: "hello", at: [400, 300], moduleSize: 5, rotate: 15 }],
 });
 ctx.putImageData(toImageData(image), 0, 0);
 ```
@@ -389,62 +471,57 @@ photo = Image.open("shelf.jpg")  # or a uint8 NumPy array
 out = scene(
     photo.width,
     photo.height,
-    [Code("QRCode", "hello", at=(400, 300), module_px=5, rotate=15)],
-    color=True,
+    [Code("QRCode", "hello", at=(400, 300), module_size=5, rotate=15)],
+    channels=4,
     background={"type": "image", "image": photo},
 )
 out.image.to_pil().convert("RGB").save("shelf_with_code.jpg")
 ```
 
-The code is printed on a white label by default; `background="none"` on the
-code draws the ink straight onto the photo, and `tilt`, `curve` or `contrast`
+The code is printed on a white label by default; `background: "transparent"`
+on the code draws the ink straight onto the photo, and `tilt`, `curve` or `contrast`
 make it sit in the scene.
 
 ### Per code
 
 Every number has one range, the same in Rust, JavaScript and Python (ends
 included). A value outside it, or one that is not finite, is an
-`invalid_option` error; nothing is clamped. `damageKind`, `occluderKind`,
-`occluderSize` only matters with a number in `occluders`, and `damageMix` only
-with kind `mixed`.
+`invalid_option` error; nothing is clamped. `damageMix` only matters with kind
+`mixed`.
 
-| Option                               | Range (default)                                 | Effect                                                                                       |
-| ------------------------------------ | ----------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| `at`                                 | pixels (a free spot)                            | centre of the label: the code with its quiet zone, text and longer guard bars                |
-| `seed`                               | whole number (from scene)                       | seed of this code's textures; default: scene seed mixed with a key of format and text        |
-| `modulePx` / `module_px`             | above 0 to 1000 (3)                             | smallest module size in pixels after distortion                                              |
-| `rotate`                             | any angle (0)                                   | clockwise in-plane rotation in degrees                                                       |
-| `tilt`                               | yaw and pitch, each -85 to 85                   | perspective tilt in degrees                                                                  |
-| `distance`                           | 0.5–100 (2.5)                                   | camera distance in label diagonals; smaller is a stronger perspective                        |
-| `curve`                              | 0–80 (0)                                        | label on a bottle: degrees its half width wraps around a cylinder (more is a thinner bottle) |
-| `bottle`                             | opaque `RRGGBB` or object                       | draws the bottle around a curved label (needs a `curve` of at least 1); see below            |
-| `specular`                           | `{ strength, position, width }`                 | glossy label: one specular stripe, see below                                                 |
-| `sideShade` / `side_shade`           | 0–1 (0.3)                                       | how much the dark sides of a curved label are shaded                                         |
-| `samples`                            | whole number, 1–8 (3)                           | samples per pixel and side for anti-aliasing                                                 |
-| `halftoneAngles` / `halftone_angles` | four angles (15, 75, 0, 45)                     | screen angles in degrees of the black, cyan, magenta and yellow halftone screens             |
-| `damageMix` / `damage_mix`           | six weights ≥ 0 (3, 2, 2.6, 1.4, 0.7, 0.3)      | scratches, scuffs, voids, blots, dropout, tears in kind `mixed`; not all zero                |
-| `warp`                               | 0–10 (0)                                        | wavy paper: how far the print moves at most, in modules                                      |
-| `crumple`                            | 0–5 (0)                                         | crumpled paper with sharp folds: height scale in modules (typically 0.5–3)                   |
-| `mirror`, `invert`                   | flags                                           | mirrored, light-on-dark                                                                      |
-| `foreground`, `background`           | opaque `RRGGBB`                                 | ink and label colors; background `"none"` prints the ink straight on the scene               |
-| `contrast`                           | 0–1 (1)                                         | how far ink and paper are apart                                                              |
-| `printGrowth` / `print_growth`       | -1 to 1 (0)                                     | ink spread in modules (negative: thinner bars)                                               |
-| `quietZone` / `quiet_zone`           | as for `image`                                  | quiet zone in modules                                                                        |
-| `barHeight` / `bar_height`           | whole number, 1–65535                           | bar height of linear codes in modules                                                        |
-| `humanReadable`, `guardBars`         | as for `image`                                  | [printed text and guard bars](#printed-text-and-guard-bars); distortions apply to them too   |
-| `asterisks`                          | flag                                            | `*` around a printed Code 39 line                                                            |
-| `grain`                              | 0–1 (0)                                         | paper grain: mottling and fibres that darken paper and ink unevenly; needs a label           |
-| `roughEdges` / `rough_edges`         | 0–1 (0)                                         | ragged ink edges: ink bleeds and breaks along the paper's fibres, by up to about 0.4 modules |
-| `fade`                               | 0–1 (0)                                         | faded, uneven ink in soft patches and mottles, as from a worn ribbon or an old print         |
-| `damage`                             | 0–1 (0)                                         | share of the symbol area damaged; for kind `cells`, share of module cells flipped            |
-| `damageKind` / `damage_kind`         | see below (`mixed`)                             | what the damage looks like                                                                   |
-| `occluders`                          | list of `{ kind, at, size? }`, or a number 0–20 | exact occluders (below), or that many drawn by `random`                                      |
-| `occluderKind` / `occluder_kind`     | see below                                       | kind of the drawn ones (with a number in `occluders`)                                        |
-| `occluderSize` / `occluder_size`     | 0.1–5 (1)                                       | size factor of the drawn ones                                                                |
-| `halftone`                           | 0–10 (0)                                        | halftone screen period in modules (0: solid ink)                                             |
-| `screen`                             | 0–10 (0)                                        | code shown on a display: pixel pitch in modules (0: printed)                                 |
-| `offCanvas` / `off_canvas`           | 0–1 (0)                                         | share of a randomly placed code's width and height that may lie off the canvas               |
-| `random`                             | 0–1 (0)                                         | random distortions of that strength, see below                                               |
+| Option                               | Range (default)                            | Effect                                                                                       |
+| ------------------------------------ | ------------------------------------------ | -------------------------------------------------------------------------------------------- |
+| `at`                                 | pixels (required)                          | centre of the label: the code with its quiet zone, text and longer guard bars                |
+| `seed`                               | 0 to 2^64 - 1 (from scene)                 | seed of this code's textures; default: scene seed mixed with a key of format and text        |
+| `moduleSize` / `module_size`         | above 0 to 1000 (3)                        | smallest module size in pixels after distortion                                              |
+| `rotate`                             | any angle (0)                              | clockwise in-plane rotation in degrees                                                       |
+| `tilt`                               | yaw and pitch, each -85 to 85              | perspective tilt in degrees                                                                  |
+| `distance`                           | 0.5–100 (2.5)                              | camera distance in label diagonals; smaller is a stronger perspective                        |
+| `curve`                              | 0–80 (0)                                   | label on a bottle: degrees its half width wraps around a cylinder (more is a thinner bottle) |
+| `bottle`                             | opaque `RRGGBB` or object                  | draws the bottle around a curved label (needs a `curve` of at least 1); see below            |
+| `specular`                           | `{ strength, position, width }`            | glossy label: one specular stripe, see below                                                 |
+| `sideShade` / `side_shade`           | 0–1 (0.3)                                  | how much the dark sides of a curved label are shaded                                         |
+| `samples`                            | whole number, 1–8 (3)                      | samples per pixel and side for anti-aliasing                                                 |
+| `halftoneAngles` / `halftone_angles` | four angles (15, 75, 0, 45)                | screen angles in degrees of the black, cyan, magenta and yellow halftone screens             |
+| `damageMix` / `damage_mix`           | six weights ≥ 0 (3, 2, 2.6, 1.4, 0.7, 0.3) | scratches, scuffs, voids, blots, dropout, tears in kind `mixed`; not all zero                |
+| `warp`                               | 0–10 (0)                                   | wavy paper: how far the print moves at most, in modules                                      |
+| `crumple`                            | 0–5 (0)                                    | crumpled paper with sharp folds: height scale in modules (typically 0.5–3)                   |
+| `mirror`, `invert`                   | flags                                      | mirrored, light-on-dark                                                                      |
+| `foreground`, `background`           | opaque `RRGGBB`                            | ink and label colors; background `"transparent"` prints the ink straight on the scene        |
+| `contrast`                           | 0–1 (1)                                    | how far ink and paper are apart                                                              |
+| `printGrowth` / `print_growth`       | -1 to 1 (0)                                | ink spread in modules (negative: thinner bars)                                               |
+| `quietZone` / `quiet_zone`           | as for `image`                             | quiet zone in modules                                                                        |
+| `barHeight` / `bar_height`           | whole number, 1–65535                      | bar height of linear codes in modules                                                        |
+| `humanReadable`, `guardBars`         | as for `image`                             | [printed text and guard bars](#printed-text-and-guard-bars); distortions apply to them too   |
+| `asterisks`                          | flag                                       | `*` around a printed Code 39 line                                                            |
+| `grain`                              | 0–1 (0)                                    | paper grain: mottling and fibres that darken paper and ink unevenly; needs a label           |
+| `roughEdges` / `rough_edges`         | 0–1 (0)                                    | ragged ink edges: ink bleeds and breaks along the paper's fibres, by up to about 0.4 modules |
+| `fade`                               | 0–1 (0)                                    | faded, uneven ink in soft patches and mottles, as from a worn ribbon or an old print         |
+| `damage`                             | 0–1 (0)                                    | share of the symbol area damaged; for kind `cells`, share of module cells flipped            |
+| `damageKind` / `damage_kind`         | see below (`mixed`)                        | what the damage looks like                                                                   |
+| `occluders`                          | list of `{ kind, at, size? }`              | exactly these occluders (below)                                                              |
+| `halftone`                           | 0–10 (0)                                   | halftone screen period in modules (0: solid ink)                                             |
+| `screen`                             | 0–10 (0)                                   | code shown on a display: pixel pitch in modules (0: printed)                                 |
 
 `specular` has `strength` (0–1: how far the stripe washes ink out towards
 white), `position` (-1 to 1) and `width` (0.01–2: the half width where the
@@ -465,15 +542,8 @@ share of the body's), `neckLength` / `neck_length` (0–3, 0.6) and `capLength` 
 Occluders are given exactly as `{ kind, at, size }`: `at` is where they sit in
 shares of the symbol ((0, 0) its top-left, (1, 1) its bottom-right corner, each
 -5 to 5) and `size` a factor on their usual size (0.1–5, default 1). A plain
-number in `occluders` has the random front end draw that many places.
-
-`random` draws `tilt`, `curve`, `warp`, `crumple`, `contrast`, `printGrowth`,
-`damage`, `occluders`, a `specular` stripe and the bottle proportions from the
-scene seed, each only if you leave it out: any value you set wins,
-`contrast: 1` or `damage: 0` included. It never rotates a code in the image
-plane and adds no paper effects (`grain`, `roughEdges`, `fade`). It draws
-explicit values and hands them to the exact core, and every random feature has
-its own stream, so adding one option leaves the others as they were.
+number is only for [random scenes](#random-scenes), where it draws that many
+places (`occluderKind`, `occluderSize` set their kind and size there).
 
 Damage kinds:
 
@@ -520,7 +590,7 @@ There are no material presets; these combinations are good starting points:
 A curved label is seen by a level camera: the middle column keeps its shape,
 and towards the sides columns narrow, the top and bottom edges curve towards each
 other and the surface gets darker. A smaller `distance` curves the edges more.
-`modulePx` stays the smallest module, which is now at the sides, so the middle
+`moduleSize` stays the smallest module, which is now at the sides, so the middle
 grows with `curve`. `corners` are the four symbol corners; the edges between
 them are curved (see `outline`). Strong curves are harder to read, above all for 2D and postal
 codes.
@@ -553,15 +623,16 @@ those of a code.
 | `jpegQuality` / `jpeg_quality`       | 0 or whole number 1–100      | JPEG-like 8×8 block quantisation, with 4:2:0 chroma on color images; 0 is none                                                                                                                                                                                               |
 
 Very small blur values (a fraction of a pixel) can leave the image unchanged.
-`randomEffects` / `random_effects` (0–1) draws the effects you do not set; one
-you set wins, 0 included.
+In a [random scene](#random-scenes), `randomEffects` / `random_effects` (0–1)
+draws the effects you do not set, and each effect can be a number or a range;
+one you set wins, 0 included.
 
 Backgrounds: solid, gradient, texture, clutter (random shapes and text-like
-strokes) or your own image, scaled to cover. `color` produces RGBA instead of
-gray. The default background is plain white (`solid` `ffffff`). `transparent`
-gives the image a real alpha channel (RGBA even without `color`) in which only
-codes and decoys are opaque; add the code's `background="none"` to leave nothing
-but the ink. The readability fields judge a transparent image over white. The
+strokes) or your own image, scaled to cover. `channels: 4` produces RGBA instead
+of gray. The default background is plain white (`solid` `ffffff`). `transparent`
+gives the image a real alpha channel in which only codes and decoys are opaque
+(it needs `channels: 4`); add the code's `background` `"transparent"` to leave
+nothing but the ink. The readability fields judge a transparent image over white. The
 scanner ignores alpha, so composite a transparent render over an opaque color
 before reading it: `flatten(image, "ffffff")` from `tapirscan/write` in
 JavaScript, `image.flatten("ffffff")` in Python (`pixel_image()` already does
@@ -576,7 +647,7 @@ come back in the result's `decoys`, where a reader should find nothing.
 
 Each entry of `codes` has `format`, `text` (what a scanner should return),
 `corners` (top-left, top-right, bottom-right, bottom-left of the symbol without
-quiet zone, in output pixels), `outline`, `modulePx` (the smallest module size
+quiet zone, in output pixels), `outline`, `moduleSize` (the smallest module size
 after distortion), `elementPx` (the smallest bar or cell after print growth and
 downsampling), `mirrored` and `inverted`.
 

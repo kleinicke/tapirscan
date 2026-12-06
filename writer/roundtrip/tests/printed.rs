@@ -130,7 +130,7 @@ fn turned_symbols_read_with_text() {
         let symbol = encode(format, data.as_bytes(), &options).expect("encode");
         for angle in [90.0, 180.0, 17.0] {
             let mut o = drawn(true, 3.0);
-            o.rotation = angle;
+            o.rotate = angle;
             let found = read_image(&render::gray(&symbol, &o).expect("renders"), format);
             assert_eq!(found.len(), 1, "{format} {data} at {angle}: {found:?}");
             assert_eq!(found[0].text, symbol.text, "{format} {data} at {angle}");
@@ -155,7 +155,7 @@ fn scenes_read_with_text() {
         for s in &symbols {
             let mut loose = Loose::new(
                 Code::new(s.clone(), 0.0, 0.0)
-                    .module_px(3.0)
+                    .module_size(3.0)
                     .human_readable(),
             );
             loose.random = 0.2;

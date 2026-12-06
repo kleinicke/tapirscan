@@ -21,10 +21,10 @@ import re
 import sys
 import threading
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from numbers import Integral, Real
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, TypedDict
+from typing import TYPE_CHECKING, Any, Literal, TypedDict, cast
 
 from typing_extensions import NotRequired, Unpack
 
@@ -355,21 +355,25 @@ class Bottle(TypedDict):
 
 @dataclass
 class Code:
-    """One code placed in a scene; unset distortions stay off unless ``random``.
+    """One code placed exactly in a scene; unset distortions stay off.
 
-    Ranges are inclusive; `scene` raises `WriteError` for values outside them.
+    Nothing is drawn at random: `scene` renders what is given. Ranges are
+    inclusive; `scene` raises `WriteError` for values outside them. For codes
+    whose open options are drawn from a seed, see `RandomCode` and `random_scene`.
     """
 
     format: WriteFormat
     data: Payload
     at: tuple[float, float] | None = None
-    """Centre in pixels; unset places the code where it fits (the random front end)."""
-    seed: int | None = None
+    """Centre of the label in pixels; `scene` needs it, `random_scene` places a
+    code without."""
+    seed: int | str | None = None
     """Seed of this code's texture realisations (noise, grain, warp waves,
-    creases, damage marks, occluder shapes). Unset: the scene seed mixed with a
-    key of the code's format and text (identical codes are numbered), so adding
-    or reordering codes never changes the others."""
-    module_px: float | None = None
+    creases, damage marks, occluder shapes), up to 2**64 - 1 (an int or decimal
+    digits). Unset: the scene seed mixed with a key of the code's format and
+    text (identical codes are numbered), so adding or reordering codes never
+    changes the others."""
+    module_size: float | None = None
     """Smallest module size in pixels after distortion, above 0 to 1000 (default 3)."""
     rotate: float | None = None
     """Clockwise rotation in degrees."""
@@ -388,7 +392,7 @@ class Code:
     foreground: str | None = None
     """Ink color."""
     background: str | None = None
-    """Label color, or ``"none"`` for ink straight on the scene background."""
+    """Label color, or ``"transparent"`` for ink straight on the scene background."""
     contrast: float | None = None
     """0-1: contrast between ink and label (default 1, the colors as given)."""
     print_growth: float | None = None
@@ -410,13 +414,8 @@ class Code:
     """Weights of the kinds of ``"mixed"`` damage, six numbers >= 0, not all zero:
     scratches, scuffs, voids, blots, dropout, tears (default 3, 2, 2.6, 1.4, 0.7,
     0.3; tears only appear with ``damage`` of 0.08 and more)."""
-    occluders: int | Sequence[Occluder] | None = None
-    """A list places exactly those occluders; a number (0-20) has the random
-    front end draw that many of kind ``occluder_kind``."""
-    occluder_kind: OccluderKind | None = None
-    """Kind of the randomly drawn occluders (with a number in ``occluders``)."""
-    occluder_size: float | None = None
-    """0.1-5: size factor of the randomly drawn occluders (default 1)."""
+    occluders: Sequence[Occluder] | None = None
+    """Exactly these occluders."""
     halftone: float | None = None
     """0-10: halftone screen period in modules (0 = solid ink)."""
     halftone_angles: tuple[float, float, float, float] | None = None
@@ -425,7 +424,7 @@ class Code:
     screen: float | None = None
     """0-10: shown on a display, pixel pitch in modules (0 = printed)."""
     specular: Specular | None = None
-    """Glossy stripe; see `Specular`. With ``random``, leaving it out draws one."""
+    """Glossy stripe; see `Specular`."""
     side_shade: float | None = None
     """0-1: how much the dark sides of a curved label are shaded (default 0.3)."""
     samples: int | None = None
@@ -439,14 +438,62 @@ class Code:
     bottle: str | Bottle | None = None
     """Opaque bottle color ``RRGGBB``, or a `Bottle` with its proportions, drawn
     around the label; needs a ``curve`` of at least 1."""
+    options: SymbolOptions = field(default_factory=SymbolOptions)
+
+
+Draw = float | Literal["auto"] | tuple[float, float]
+"""An open option of a random scene: a number is used as it is; ``"auto"`` (the
+default) draws it at the code's strength from the option's usual range; a
+``(lo, hi)`` pair draws uniformly from that range at any strength."""
+
+
+class RandomSpecular(TypedDict, total=False):
+    """A glossy stripe whose fields are `Draw` values (``"auto"`` when omitted)."""
+
+    strength: Draw
+    position: Draw
+    width: Draw
+
+
+@dataclass
+class RandomCode(Code):
+    """A code whose open options `random_scene` draws from the seed.
+
+    Fields left unset are drawn as ``"auto"`` at ``random`` strength (each is
+    only used some of the time, see `docs/GENERATING_BARCODES.md`); a number
+    pins an option and a ``(lo, hi)`` range draws from it. The drawn values come
+    back as an exact `Code` in `RandomScene`; ``rotate`` is never drawn.
+    """
+
+    tilt: tuple[Draw, Draw] | None = None  # type: ignore[assignment]
+    """Yaw and pitch in degrees; auto: 70 % of the codes get -40 to 40 each."""
+    curve: Draw | None = None  # type: ignore[assignment]
+    """Auto: 30 % of the codes get 0 to 60."""
+    warp: Draw | None = None  # type: ignore[assignment]
+    """Auto: 30 %: 0 to 1.5."""
+    crumple: Draw | None = None  # type: ignore[assignment]
+    """Auto: 15 %: 0.3 to 2."""
+    contrast: Draw | None = None  # type: ignore[assignment]
+    """Auto: 50 %: 1 minus 0 to 0.6."""
+    print_growth: Draw | None = None  # type: ignore[assignment]
+    """Auto: 50 %: -0.25 to 0.25."""
+    damage: Draw | None = None  # type: ignore[assignment]
+    """Auto: 20 %: 0 to 0.06."""
+    specular: RandomSpecular | None = None  # type: ignore[assignment]
+    """Auto: 30 % get a stripe of strength 0.3 to 0.9, position -0.6 to 0.6,
+    width 0.16 to 0.4; each field can be pinned or ranged."""
+    occluders: Draw | Sequence[Occluder] | None = None  # type: ignore[assignment]
+    """A list places exactly those occluders (nothing more is drawn); a number or
+    range of 0-20 draws that many (kind ``occluder_kind``); auto draws one with 15 %."""
+    occluder_kind: OccluderKind | None = None
+    """Kind of the drawn occluders; mixed when unset."""
+    occluder_size: float | None = None
+    """0.1-5: size factor of the drawn occluders (default 1)."""
     off_canvas: float | None = None
     """Share (0-1) of a randomly placed code's width and height allowed off canvas."""
     random: float | None = None
-    """0-1: random tilt, curve, warp, crumple, contrast, print growth, damage,
-    occluders, specular stripe and bottle proportions of this strength, for those
-    left unset (any value you set
-    wins, 0 included); never rotates."""
-    options: SymbolOptions = field(default_factory=SymbolOptions)
+    """0-1: strength of this code's auto draws (default: the scene's); 0 draws
+    nothing."""
 
 
 @dataclass(frozen=True)
@@ -478,7 +525,7 @@ class CodeTruth:
     corners: tuple[tuple[float, float], ...]
     outline: tuple[tuple[float, float], ...]
     covered: float
-    module_px: float
+    module_size: float
     element_px: float
     mirrored: bool
     inverted: bool
@@ -673,55 +720,39 @@ def svg(format: WriteFormat, data: Payload, **options: Unpack[RenderOptions]) ->
 def scene(  # noqa: PLR0913
     width: int,
     height: int,
-    codes: list[Code],
+    codes: Sequence[Code],
     *,
-    seed: int = 0,
-    color: bool = False,
+    seed: int | str = 0,
+    channels: Literal[1, 4] = 1,
     background: SceneBackground | None = None,
-    random_effects: float | None = None,
     effects: SceneEffects | None = None,
     decoys: int = 0,
 ) -> Scene:
-    """Draw codes with distortions onto a canvas, repeatable by ``seed``.
+    """Draw codes exactly as given onto a canvas; nothing is drawn at random.
 
-    The same arguments give the same image with the same writer library.
+    The same arguments give the same image with the same writer library
+    (``seed`` only drives textures: noise, grain, warp waves, creases).
+    Every code needs ``at``. ``random_scene`` draws the open options from a
+    seed and returns such an exact scene.
 
-    ``background`` is ``{"type": "solid", "color": "RRGGBB"}``,
+    ``channels`` is 1 (gray, default) or 4 (RGBA; a transparent background needs
+    it). ``background`` is ``{"type": "solid", "color": "RRGGBB"}``,
     ``{"type": "gradient", "from": ..., "to": ...}``,
     ``{"type": "texture", "color": ..., "amount": 0.3}``, ``{"type": "clutter"}``,
     ``{"type": "transparent"}`` (an RGBA image with a real alpha channel)
     or ``{"type": "image", "image": photo}`` to draw on a photo (see
     `ImageBackground`); pass the photo's size to keep it unscaled. ``effects``
-    are the whole-image effects; ``random_effects`` (0-1) draws the ones not in
-    ``effects`` at random. ``decoys`` (0-255) adds up to that many barcode-like
-    patches that are not codes, away from the codes: only as many as find room,
-    listed in `Scene.decoys`.
+    are the whole-image effects. ``decoys`` (0-255) adds up to that many
+    barcode-like patches that are not codes, away from the codes: only as many
+    as find room, listed in `Scene.decoys`.
     """
-    lines = [
-        "op=scene",
-        f"width={_num(width)}",
-        f"height={_num(height)}",
-        f"seed={_num(seed)}",
-    ]
-    if _flag(color, "color"):
-        lines.append("color=1")
-    if decoys != 0:
-        lines.append(f"decoys={_num(decoys)}")
-    if random_effects is not None:
-        lines.append(f"random_effects={_num(random_effects)}")
-    pixels = b""
-    if background is not None:
-        bg_lines, pixels = _background(background)
-        lines += bg_lines
-    if effects is not None:
-        _known(effects, SceneEffects.__optional_keys__, "effect")
-        for key, value in effects.items():
-            if key == "glare":
-                lines.append(f"glare={_parts(value, 'glare', _GLARE)}")
-            else:
-                lines.append(f"{key}={_num(value)}")
+    lines, pixels = _scene_head("scene", width, height, seed, channels, decoys)
+    lines, pixels = _scene_parts(lines, pixels, background, effects, random=False)
     for code in codes:
-        lines += ["code", *_code(code)]
+        if isinstance(code, RandomCode):
+            msg = "a RandomCode has open options; use random_scene()"
+            raise _invalid(msg)
+        lines += ["code", *_code(code, random=False)]
     meta, out = _run(lines, pixels)
     truths = tuple(
         CodeTruth(
@@ -731,7 +762,7 @@ def scene(  # noqa: PLR0913
             corners=tuple((float(x), float(y)) for x, y in t["corners"]),
             outline=tuple((float(x), float(y)) for x, y in t["outline"]),
             covered=t["covered"],
-            module_px=t["module_px"],
+            module_size=t["module_size"],
             element_px=t["element_px"],
             mirrored=t["mirrored"],
             inverted=t["inverted"],
@@ -745,6 +776,162 @@ def scene(  # noqa: PLR0913
     )
     quads = tuple(tuple(tuple(p) for p in q) for q in meta.get("decoys", ()))
     return Scene(image=_image(meta, out), codes=truths, decoys=quads)
+
+
+@dataclass(frozen=True)
+class RandomScene:
+    """The exact scene `random_scene` drew: what it drew is all in these fields.
+
+    `render` (or `scene` with the same fields) gives the same image every time,
+    on any binding.
+    """
+
+    width: int
+    height: int
+    seed: int
+    channels: Literal[1, 4]
+    codes: tuple[Code, ...]
+    """Every code with all its drawn options as exact values."""
+    effects: SceneEffects
+    """The whole-image effects, the ones you gave and the drawn ones."""
+    background: SceneBackground | None = None
+    decoys: int = 0
+
+    def render(self) -> Scene:
+        """Draw the scene exactly as stored."""
+        return scene(
+            self.width,
+            self.height,
+            self.codes,
+            seed=self.seed,
+            channels=self.channels,
+            background=self.background,
+            effects=self.effects,
+            decoys=self.decoys,
+        )
+
+
+def random_scene(  # noqa: PLR0913
+    width: int,
+    height: int,
+    codes: Sequence[RandomCode | Code],
+    *,
+    seed: int | str = 0,
+    channels: Literal[1, 4] = 1,
+    background: SceneBackground | None = None,
+    effects: Mapping[str, Draw | Glare] | None = None,
+    random: float = 0.5,
+    random_effects: float | None = None,
+    decoys: int = 0,
+) -> RandomScene:
+    """Draw the open options of a scene from ``seed`` and return it exactly.
+
+    The same seed, spec and writer library give the same `RandomScene` (and
+    image) on every binding. A code without ``at`` is placed where it fits and
+    overlaps no other code. ``random`` (0-1, default 0.5) is the strength of the
+    codes' ``"auto"`` draws (0 draws nothing), ``random_effects`` that of the
+    whole-image effects (default ``random``); an effect you give, as a number
+    or a ``(lo, hi)`` range, wins. A bare bottle color gets random proportions.
+    Render the result with `RandomScene.render`.
+    """
+    lines, pixels = _scene_head("random_scene", width, height, seed, channels, decoys)
+    lines, pixels = _scene_parts(lines, pixels, background, effects, random=True)
+    lines.append(
+        f"random_effects={_num(random if random_effects is None else random_effects)}"
+    )
+    for code in codes:
+        lines += ["code", *_code(code, random=True)]
+        if getattr(code, "random", None) is None:
+            lines.append(f"random={_num(random)}")
+    meta, _ = _run(lines, pixels)
+    drawn = [_drawn(code, d) for code, d in zip(codes, meta["codes"], strict=True)]
+    return RandomScene(
+        width=width,
+        height=height,
+        seed=int(meta["seed"]),
+        channels=channels,
+        codes=tuple(drawn),
+        effects=_drawn_effects(meta["effects"]),
+        background=background,
+        decoys=decoys,
+    )
+
+
+def _scene_head(  # noqa: PLR0913, PLR0917
+    op: str,
+    width: int,
+    height: int,
+    seed: int | str,
+    channels: int,
+    decoys: int,
+) -> tuple[list[str], bytes]:
+    if channels not in (1, 4) or isinstance(channels, bool):
+        msg = f"channels must be 1 or 4: {channels!r}"
+        raise _invalid(msg)
+    lines = [
+        f"op={op}",
+        f"width={_num(width)}",
+        f"height={_num(height)}",
+        f"seed={_seed(seed)}",
+        f"channels={channels}",
+    ]
+    if decoys != 0:
+        lines.append(f"decoys={_num(decoys)}")
+    return lines, b""
+
+
+def _scene_parts(
+    lines: list[str],
+    pixels: bytes,
+    background: SceneBackground | None,
+    effects: Mapping[str, Any] | None,
+    *,
+    random: bool,
+) -> tuple[list[str], bytes]:
+    if background is not None:
+        bg_lines, pixels = _background(background)
+        lines = [*lines, *bg_lines]
+    if effects is not None:
+        _known(effects, SceneEffects.__optional_keys__, "effect")
+        for key, value in effects.items():
+            if key == "glare":
+                lines.append(f"glare={_parts(value, 'glare', _GLARE)}")
+            else:
+                lines.append(f"{key}={_draw(value) if random else _num(value)}")
+    return lines, pixels
+
+
+def _drawn_effects(meta: Mapping[str, Any]) -> SceneEffects:
+    """Convert the drawn effects JSON to `SceneEffects`."""
+    out: dict[str, Any] = dict(meta)
+    if "jpeg_quality" in out:
+        out["jpeg_quality"] = round(out["jpeg_quality"])
+    return cast("SceneEffects", out)
+
+
+def _drawn(code: Code, d: Mapping[str, Any]) -> Code:
+    """Put the drawn values from the library's JSON into the code."""
+    base = {f.name: getattr(code, f.name) for f in fields(Code)}
+    base["at"] = tuple(d["at"])
+    base["seed"] = int(d["seed"])
+    for key in (
+        "rotate",
+        "curve",
+        "warp",
+        "crumple",
+        "contrast",
+        "print_growth",
+        "damage",
+    ):
+        base[key] = d.get(key)
+    base["tilt"] = tuple(d["tilt"]) if "tilt" in d else None
+    base["specular"] = d.get("specular")
+    base["occluders"] = [
+        {"kind": o["kind"], "at": tuple(o["at"]), "size": o["size"]}
+        for o in d.get("occluders", ())
+    ]
+    base["bottle"] = d.get("bottle")
+    return Code(**base)
 
 
 def _background(bg: SceneBackground) -> tuple[list[str], bytes]:
@@ -927,39 +1114,63 @@ def _print(human_readable: object, guard_bars: object, asterisks: object) -> lis
 
 
 _CODE_NUMBERS = (
-    "module_px",
+    "module_size",
     "rotate",
     "distance",
-    "curve",
-    "warp",
-    "crumple",
-    "contrast",
-    "print_growth",
     "bar_height",
-    "damage",
-    "occluder_size",
     "halftone",
     "screen",
     "side_shade",
     "samples",
-    "seed",
     "grain",
     "rough_edges",
     "fade",
-    "off_canvas",
-    "random",
 )
+# Open in a random scene: a number, "auto" or a range there, a number otherwise.
+_CODE_DRAWS = ("curve", "warp", "crumple", "contrast", "print_growth", "damage")
+_RANDOM_NUMBERS = ("occluder_size", "off_canvas", "random")
+
+_U64_MAX = (1 << 64) - 1
+
+
+def _seed(value: object) -> str:
+    """Spell a seed (an int or decimal digits, up to 2**64 - 1) as decimal digits."""
+    if (isinstance(value, str) and value.isascii() and value.isdigit()) or (
+        isinstance(value, Integral) and not isinstance(value, bool)
+    ):
+        number = int(value)
+    else:
+        msg = f"seed must be a whole number or decimal digits: {value!r}"
+        raise _invalid(msg)
+    if not 0 <= number <= _U64_MAX:
+        msg = f"seed must be between 0 and 2**64 - 1: {value!r}"
+        raise _invalid(msg)
+    return str(number)
+
+
+def _draw(value: object) -> str:
+    """Spell an open option: a number, ``"auto"`` or a ``(lo, hi)`` range."""
+    if isinstance(value, str):
+        if value != "auto":
+            msg = f'expected a number, "auto" or a (lo, hi) range, got {value!r}'
+            raise _invalid(msg)
+        return value
+    if isinstance(value, (tuple, list)):
+        if len(value) != 2:  # noqa: PLR2004
+            msg = "a range takes two numbers (lo, hi)"
+            raise _invalid(msg)
+        return f"{_num(value[0])}:{_num(value[1])}"
+    return _num(value)
 
 
 def _label_color(value: object) -> str:
-    return "none" if value == "none" else _color(value)
+    return "transparent" if value == "transparent" else _color(value)
 
 
 _CODE_STRINGS: tuple[tuple[str, Callable[[Any], str]], ...] = (
     ("foreground", _color),
     ("background", _label_color),
     ("damage_kind", _text),
-    ("occluder_kind", _text),
 )
 
 
@@ -997,14 +1208,16 @@ def _list(values: object, length: int, name: str) -> str:
     return ",".join(_num(v) for v in values)
 
 
-def _occluders(value: object) -> list[str]:
+def _occluders(value: object, *, random: bool) -> list[str]:
     if value is None:
         return []
-    if isinstance(value, (list, tuple)):
+    if isinstance(value, (list, tuple)) and not (
+        random and len(value) == 2 and not isinstance(value[0], Mapping)  # noqa: PLR2004
+    ):
         lines = []
         for o in value:
             if not isinstance(o, Mapping):
-                msg = "`occluders` takes a number or a list of mappings"
+                msg = "`occluders` takes a list of mappings"
                 raise _invalid(msg)
             _known(o, frozenset({"kind", "at", "size"}), "occluder option")
             if "kind" not in o or "at" not in o:
@@ -1013,8 +1226,13 @@ def _occluders(value: object) -> list[str]:
             x, y = o["at"]
             size = _num(o.get("size", 1))
             lines.append(f"occluder={_text(o['kind'])},{_num(x)},{_num(y)},{size}")
+        if random and not lines:
+            lines.append("occluders=0")
         return lines
-    return [f"occluders={_num(value)}"]
+    if not random:
+        msg = "`occluders` must be a list; use random_scene() to draw them"
+        raise _invalid(msg)
+    return [f"occluders={_draw(value)}"]
 
 
 def _bottle(value: object) -> list[str]:
@@ -1052,27 +1270,67 @@ def _known(
             raise _invalid(msg)
 
 
-def _structured(code: Code) -> list[str]:
+def _structured(code: Code, *, random: bool) -> list[str]:
     """Lines of the options that take lists or small mappings."""
     lines = []
     for key, count in (("damage_mix", 6), ("halftone_angles", 4)):
         if (v := getattr(code, key)) is not None:
             lines.append(f"{key}={_list(v, count, key)}")
     if code.specular is not None:
-        lines.append(f"specular={_parts(code.specular, 'specular', _SPECULAR)}")
-    return [*lines, *_occluders(code.occluders), *_bottle(code.bottle)]
+        if random:
+            sp = code.specular
+            _known(sp, frozenset(_SPECULAR), "specular option")
+            lines.append(
+                "specular=" + ",".join(_draw(sp.get(n, "auto")) for n in _SPECULAR)
+            )
+        else:
+            lines.append(f"specular={_parts(code.specular, 'specular', _SPECULAR)}")
+    return [*lines, *_occluders(code.occluders, random=random), *_bottle(code.bottle)]
 
 
-def _code(code: Code) -> list[str]:
+def _placement(code: Code, *, random: bool) -> list[str]:
+    lines = []
+    if code.at is not None:
+        lines.append(f"at={_num(code.at[0])},{_num(code.at[1])}")
+    elif not random:
+        msg = "a code in a scene needs `at`; random_scene() places it"
+        raise _invalid(msg)
+    if code.tilt is not None:
+        if len(code.tilt) != 2:  # noqa: PLR2004
+            msg = "`tilt` takes 2 values"
+            raise _invalid(msg)
+        draw = _draw if random else _num
+        lines.append(f"tilt={draw(code.tilt[0])},{draw(code.tilt[1])}")
+    return lines
+
+
+def _random_only(code: Code) -> list[str]:
+    """Lines of the options only the random layer knows."""
+    lines = [
+        f"{key}={_num(v)}"
+        for key in _RANDOM_NUMBERS
+        if (v := getattr(code, key, None)) is not None
+    ]
+    if (kind := getattr(code, "occluder_kind", None)) is not None:
+        lines.append(f"occluder_kind={_text(kind)}")
+    return lines
+
+
+def _code(code: Code, *, random: bool) -> list[str]:  # noqa: C901
     _known(code.options, SymbolOptions.__optional_keys__)
     lines = _symbol(code.format, code.data, code.options)
-    for key, pair in (("at", code.at), ("tilt", code.tilt)):
-        if pair is not None:
-            lines.append(f"{key}={_num(pair[0])},{_num(pair[1])}")
-    lines += _structured(code)
+    lines += _placement(code, random=random)
+    lines += _structured(code, random=random)
+    for key in _CODE_DRAWS:
+        if (v := getattr(code, key)) is not None:
+            lines.append(f"{key}={_draw(v) if random else _num(v)}")
     for key in _CODE_NUMBERS:
         if (v := getattr(code, key)) is not None:
             lines.append(f"{key}={_num(v)}")
+    if code.seed is not None:
+        lines.append(f"seed={_seed(code.seed)}")
+    if random:
+        lines += _random_only(code)
     lines += _print(code.human_readable, code.guard_bars, code.asterisks)
     if _flag(code.mirror, "mirror"):
         lines.append("mirror=1")
@@ -1156,12 +1414,16 @@ __all__ = [
     "Code",
     "CodeTruth",
     "DamageKind",
+    "Draw",
     "EncodedSymbol",
     "Glare",
     "GradientBackground",
     "ImageBackground",
     "Occluder",
     "OccluderKind",
+    "RandomCode",
+    "RandomScene",
+    "RandomSpecular",
     "RenderOptions",
     "Scene",
     "SceneBackground",
@@ -1179,6 +1441,7 @@ __all__ = [
     "encode",
     "image",
     "library_path",
+    "random_scene",
     "scene",
     "svg",
 ]

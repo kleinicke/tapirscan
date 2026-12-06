@@ -14,13 +14,13 @@
 //! let sample = Scene::new(640, 480)
 //!     .seed(7)
 //!     .background(Background::Clutter)
-//!     .add(Code::new(qr, 200.0, 150.0).module_px(4.0).rotate(20.0).tilt(15.0, -10.0))
-//!     .add(Code::new(ean, 450.0, 360.0).module_px(2.0))
+//!     .add(Code::new(qr, 200.0, 150.0).module_size(4.0).rotate(20.0).tilt(15.0, -10.0))
+//!     .add(Code::new(ean, 450.0, 360.0).module_size(2.0))
 //!     .effects(effects)
 //!     .render()
 //!     .unwrap();
 //! assert_eq!(sample.codes.len(), 2);
-//! assert!(sample.codes[0].module_px > 3.9);
+//! assert!(sample.codes[0].module_size > 3.9);
 //! ```
 //!
 //! # Exact scenes
@@ -66,13 +66,13 @@ mod filters;
 mod geometry;
 mod marks;
 mod paper;
-mod random;
+pub mod random;
 mod readability;
 mod rng;
 
 pub use background::Background;
 pub use marks::{Damage, Occluder};
-pub use random::{Loose, RandomScene};
+pub use random::{Draw, Loose, RandomScene};
 
 use crate::hrt::{self, Run};
 use crate::render::RenderOptions;
@@ -209,7 +209,7 @@ pub struct Code {
     /// Smallest module size in pixels after all geometric distortions (the
     /// narrowest bar of a linear code, or the thinnest cell side): above 0,
     /// at most 1000. Default 3.
-    pub module_px: f32,
+    pub module_size: f32,
     /// In-plane rotation in degrees, clockwise (any finite angle).
     pub rotate: f32,
     /// Perspective tilt in degrees: (yaw about the vertical axis, pitch about
@@ -332,7 +332,7 @@ impl Code {
             symbol,
             at: (x, y),
             seed: None,
-            module_px: 3.0,
+            module_size: 3.0,
             rotate: 0.0,
             tilt: (0.0, 0.0),
             distance: 2.5,
@@ -383,8 +383,8 @@ impl Code {
 
     /// Smallest module size in pixels after distortion.
     #[must_use]
-    pub fn module_px(mut self, px: f32) -> Self {
-        self.module_px = px;
+    pub fn module_size(mut self, px: f32) -> Self {
+        self.module_size = px;
         self
     }
 
@@ -774,7 +774,7 @@ pub struct Truth {
     pub covered: f32,
     /// Smallest module size in pixels after the geometric distortions (over
     /// the part that faces the camera).
-    pub module_px: f32,
+    pub module_size: f32,
     /// Smallest bar, space or cell in pixels after print growth and
     /// downsampling as well: the resolution a reader really gets.
     pub element_px: f32,
@@ -831,8 +831,9 @@ pub struct Scene {
     pub height: usize,
     /// Seed for every random choice.
     pub seed: u64,
-    /// Output RGBA instead of gray.
-    pub color: bool,
+    /// Output channels: 1 (gray) or 4 (RGBA, as the [`Image`] of
+    /// [`render`](crate::render)). A [`Background::Transparent`] needs 4.
+    pub channels: usize,
     /// Background.
     pub background: Background,
     /// Codes, drawn in order (later ones on top).
@@ -854,7 +855,7 @@ impl Scene {
             width,
             height,
             seed: 0,
-            color: false,
+            channels: 1,
             background: Background::default(),
             codes: Vec::new(),
             effects: Effects::default(),
@@ -877,10 +878,10 @@ impl Scene {
         self
     }
 
-    /// RGBA output instead of gray.
+    /// Output channels: 1 (gray) or 4 (RGBA).
     #[must_use]
-    pub fn color(mut self) -> Self {
-        self.color = true;
+    pub fn channels(mut self, channels: usize) -> Self {
+        self.channels = channels;
         self
     }
 
@@ -929,13 +930,24 @@ impl Scene {
                 "background image needs width * height * channels bytes".into(),
             ));
         }
+        if !matches!(self.channels, 1 | 4) {
+            return Err(Error::InvalidOption(format!(
+                "`channels` must be 1 or 4, got {}",
+                self.channels
+            )));
+        }
+        if self.channels == 1 && matches!(self.background, Background::Transparent) {
+            return Err(Error::InvalidOption(
+                "a transparent background needs `channels` 4".into(),
+            ));
+        }
         check::background(&self.background)?;
         check::effects(&self.effects)?;
         for code in &self.codes {
             check::code(code)?;
         }
         let root = Rng::new(mix(self.seed));
-        let channels = if self.color { 3 } else { 1 };
+        let channels = if self.channels == 4 { 3 } else { 1 };
         let mut img = Planes::new(self.width, self.height, channels);
         background::fill(&mut img, &self.background, &mut root.fork(1));
         let seeds = code_seeds(self.seed, &self.codes);
@@ -1713,11 +1725,11 @@ impl Prepared {
             })
             .map(project)
             .collect();
-        let module_px = self
+        let module_size = self
             .mapping
             .min_module(self.symbol_area(), true, !self.linear);
         let element_px =
-            module_px * (1.0 - self.growth.abs()).max(0.0) / effects.downsample.max(1.0);
+            module_size * (1.0 - self.growth.abs()).max(0.0) / effects.downsample.max(1.0);
         Truth {
             format: code.symbol.format,
             text: code.symbol.text.clone(),
@@ -1725,7 +1737,7 @@ impl Prepared {
             corners,
             outline,
             covered: self.covered,
-            module_px,
+            module_size,
             element_px,
             mirrored: self.mirrored,
             inverted: code.invert,
@@ -1896,7 +1908,7 @@ fn fit(mapping: &mut Mapping, code: &Code, area: (f32, f32, f32, f32)) -> Result
             "the code is turned away from the camera".into(),
         ));
     }
-    mapping.scale = code.module_px / unit;
+    mapping.scale = code.module_size / unit;
     let (bx0, by0, bx1, by1) = bounds(&mapping.outline());
     mapping.centre = (
         code.at.0 - f32::midpoint(bx0, bx1),
@@ -1931,7 +1943,7 @@ mod tests {
         let place = |code: Code| {
             let sample = Scene::new(600, 400)
                 .seed(3)
-                .add(code.at(300.0, 200.0).module_px(3.0))
+                .add(code.at(300.0, 200.0).module_size(3.0))
                 .render()
                 .unwrap();
             (sample.image, sample.codes[0].clone())
@@ -1979,11 +1991,20 @@ mod tests {
     }
 
     #[test]
+    fn transparent_background_needs_four_channels() {
+        let scene = Scene::new(50, 50).background(Background::Transparent);
+        assert!(scene.clone().render().is_err());
+        assert!(scene.channels(4).render().is_ok());
+        assert!(Scene::new(50, 50).channels(3).render().is_err());
+    }
+
+    #[test]
     fn transparent_background_has_alpha() {
         let render = |code: Code| {
             Scene::new(200, 200)
+                .channels(4)
                 .background(Background::Transparent)
-                .add(code.at(100.0, 100.0).module_px(4.0).quiet_zone(2))
+                .add(code.at(100.0, 100.0).module_size(4.0).quiet_zone(2))
                 .render()
                 .unwrap()
         };
@@ -2034,7 +2055,7 @@ mod tests {
             .add(
                 Code::new(symbol, 0.0, 0.0)
                     .at(200.0, 150.0)
-                    .module_px(5.0)
+                    .module_size(5.0)
                     .curve(60.0),
             )
             .render()
@@ -2055,7 +2076,7 @@ mod tests {
             .add(
                 Code::new(block(20), 0.0, 0.0)
                     .at(150.0, 150.0)
-                    .module_px(5.0)
+                    .module_size(5.0)
                     .rotate(30.0)
                     .tilt(20.0, -15.0)
                     .quiet_zone(2),
@@ -2075,7 +2096,7 @@ mod tests {
             assert!(at(ix, iy) < 30, "inside {x},{y}");
             assert!(at(ox, oy) > 225, "outside {x},{y}");
         }
-        assert!((t.module_px - 5.0).abs() < 0.05, "{}", t.module_px);
+        assert!((t.module_size - 5.0).abs() < 0.05, "{}", t.module_size);
     }
 
     #[test]
@@ -2089,7 +2110,7 @@ mod tests {
                 .add(
                     Code::new(sym.clone(), 0.0, 0.0)
                         .at(200.0, 200.0)
-                        .module_px(module)
+                        .module_size(module)
                         .rotate(rot)
                         .damage(damage)
                         .damage_kind(Damage::Cells),
@@ -2223,7 +2244,7 @@ mod tests {
                 .add(
                     Code::new(empty(20), 0.0, 0.0)
                         .at(200.0, 150.0)
-                        .module_px(5.0)
+                        .module_size(5.0)
                         .colors([0, 0, 0], [80, 80, 80])
                         .specular(1.0, position, 0.15),
                 )
@@ -2269,7 +2290,7 @@ mod tests {
                 text.to_string(),
             );
             Code::new(sym, 0.0, 0.0)
-                .module_px(3.0)
+                .module_size(3.0)
                 .warp(1.0)
                 .damage(0.05)
         };
@@ -2359,7 +2380,7 @@ mod tests {
 
     #[test]
     fn features_draw_from_their_own_streams() {
-        let qr = || Code::new(block(21), 150.0, 100.0).module_px(3.0);
+        let qr = || Code::new(block(21), 150.0, 100.0).module_size(3.0);
         let dirt = |x: f32| Occlusion::new(Occluder::Dirt, x, 0.5, 1.0);
         let with = |c: Code, n: usize| (0..n).fold(c, |c, i| c.occlude(dirt(0.2 * i as f32)));
         for seed in 0..10 {
@@ -2441,7 +2462,7 @@ mod tests {
             .add(
                 Code::new(block(10), 0.0, 0.0)
                     .at(50.0, 50.0)
-                    .module_px(4.0)
+                    .module_size(4.0)
                     .quiet_zone(2)
                     .transparent()
                     .invert()
@@ -2468,7 +2489,7 @@ mod tests {
                 })
                 .add(
                     code.at(80.0, 80.0)
-                        .module_px(4.0)
+                        .module_size(4.0)
                         .quiet_zone(3)
                         .transparent(),
                 )
@@ -2497,7 +2518,11 @@ mod tests {
     #[test]
     fn codes_cut_off_by_the_canvas_report_what_is_visible() {
         let sample = Scene::new(100, 100)
-            .add(Code::new(block(20), 0.0, 0.0).at(0.0, 50.0).module_px(3.0))
+            .add(
+                Code::new(block(20), 0.0, 0.0)
+                    .at(0.0, 50.0)
+                    .module_size(3.0),
+            )
             .render()
             .unwrap();
         let v = sample.codes[0].visible;
@@ -2538,8 +2563,8 @@ mod tests {
         ] {
             let sample = Scene::new(200, 200)
                 .seed(1)
-                .color()
-                .add(code.at(100.0, 100.0).module_px(4.0))
+                .channels(4)
+                .add(code.at(100.0, 100.0).module_size(4.0))
                 .render()
                 .unwrap();
             assert!(sample.codes[0].visible > 0.9);
@@ -2564,8 +2589,8 @@ mod tests {
             width: w,
         };
         let bad: Vec<(&str, Code)> = vec![
-            ("module_px", base().module_px(0.0)),
-            ("module_px", base().module_px(f32::NAN)),
+            ("module_size", base().module_size(0.0)),
+            ("module_size", base().module_size(f32::NAN)),
             ("at", base().at(f32::NAN, 0.0)),
             ("rotate", base().rotate(f32::INFINITY)),
             ("tilt", base().tilt(86.0, 0.0)),
@@ -2737,7 +2762,7 @@ mod tests {
     fn centred(code: Code) -> Sample {
         Scene::new(200, 200)
             .seed(5)
-            .add(code.at(100.0, 100.0).module_px(5.0))
+            .add(code.at(100.0, 100.0).module_size(5.0))
             .render()
             .unwrap()
     }
@@ -2768,11 +2793,11 @@ mod tests {
     #[test]
     fn halftone_keeps_black_neutral_in_color() {
         let sample = Scene::new(200, 200)
-            .color()
+            .channels(4)
             .add(
                 Code::new(block(20), 0.0, 0.0)
                     .at(100.0, 100.0)
-                    .module_px(5.0)
+                    .module_size(5.0)
                     .halftone(1.0),
             )
             .render()
@@ -2788,7 +2813,7 @@ mod tests {
         let run = |code: Code, seed: u64| {
             Scene::new(400, 300)
                 .seed(seed)
-                .add(code.at(200.0, 150.0).module_px(2.0))
+                .add(code.at(200.0, 150.0).module_size(2.0))
                 .render()
                 .unwrap()
                 .codes[0]

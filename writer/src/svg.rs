@@ -26,8 +26,8 @@ pub fn to_svg(symbol: &Symbol, options: &RenderOptions) -> Result<String> {
     let mut out = header(&l, options.background);
     let _ = write!(
         out,
-        r#"<g fill="{}" transform="translate({} {}) scale({s})">"#,
-        color(options.foreground),
+        r#"<g {} transform="translate({} {}) scale({s})">"#,
+        paint("fill", options.foreground),
         l.offset.0 + f32::from(qz.left) * s,
         l.offset.1 + f32::from(qz.top) * s
     );
@@ -84,8 +84,8 @@ pub fn to_svg(symbol: &Symbol, options: &RenderOptions) -> Result<String> {
             let r = f32::midpoint(outer, inner);
             let _ = write!(
                 out,
-                r#"<circle cx="{cx}" cy="{cy}" r="{r}" fill="none" stroke="{}" stroke-width="{}"/>"#,
-                color(options.foreground),
+                r#"<circle cx="{cx}" cy="{cy}" r="{r}" fill="none" {} stroke-width="{}"/>"#,
+                paint("stroke", options.foreground),
                 outer - inner
             );
         }
@@ -144,8 +144,8 @@ fn header(l: &Layout, background: [u8; 4]) -> String {
     );
     let _ = write!(
         out,
-        r#"<rect width="100%" height="100%" fill="{}"/>"#,
-        color(background)
+        r#"<rect width="100%" height="100%" {}/>"#,
+        paint("fill", background)
     );
     if l.turn != 0.0 {
         let _ = write!(
@@ -167,16 +167,41 @@ fn to_f32(v: usize) -> f32 {
     v as f32
 }
 
-fn color(c: [u8; 4]) -> String {
-    if c[3] == 255 {
-        format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])
-    } else {
-        format!(
-            "rgba({},{},{},{:.3})",
-            c[0],
-            c[1],
-            c[2],
+/// A `fill` or `stroke` attribute of the color, with `-opacity` for a
+/// partly transparent one (SVG 1.1 has no `rgba()` notation).
+fn paint(property: &str, c: [u8; 4]) -> String {
+    let mut out = format!("{property}=\"#{:02x}{:02x}{:02x}\"", c[0], c[1], c[2]);
+    if c[3] != 255 {
+        let _ = write!(
+            out,
+            " {property}-opacity=\"{:.3}\"",
             f32::from(c[3]) / 255.0
-        )
+        );
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::paint;
+
+    #[test]
+    fn opaque_paint_has_no_opacity() {
+        assert_eq!(
+            paint("fill", [0x12, 0xab, 0xff, 255]),
+            r##"fill="#12abff""##
+        );
+    }
+
+    #[test]
+    fn partly_transparent_paint_uses_opacity() {
+        assert_eq!(
+            paint("stroke", [0, 0, 0, 128]),
+            r##"stroke="#000000" stroke-opacity="0.502""##
+        );
+        assert_eq!(
+            paint("fill", [255, 255, 255, 0]),
+            r##"fill="#ffffff" fill-opacity="0.000""##
+        );
     }
 }

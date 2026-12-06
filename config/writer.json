@@ -1,5 +1,5 @@
 {
-  "abiVersion": 6,
+  "abiVersion": 7,
   "notWritten": ["GS1Composite"],
   "formats": [
     ["EAN13", "EAN-13 (with optional EAN-2/EAN-5 add-on)."],

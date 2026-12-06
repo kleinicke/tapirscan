@@ -2,7 +2,7 @@
 
 import tapirscan as barcode
 from tapirscan import Barcode, ImageInput, InspectionResult, PixelImage, ScanResult
-from tapirscan.write import Code, CodeTruth
+from tapirscan.write import Code, CodeTruth, RandomCode, RandomScene, random_scene
 from typing_extensions import assert_type
 
 
@@ -59,6 +59,21 @@ def scene_consumer(truth: CodeTruth) -> None:
         rough_edges=0.2,
         fade=0.2,
     )
+    RandomCode(
+        "QRCode",
+        "x",
+        tilt=("auto", (-10, 10)),
+        curve=(0, 30),
+        occluders=2,
+        specular={"strength": 0.5},
+        bottle="285a32",
+        occluder_kind="tape",
+        random=0.7,
+    )
+    drawn = random_scene(300, 200, [RandomCode("QRCode", "x")], seed=2**64 - 1)
+    assert_type(drawn, RandomScene)
+    assert_type(drawn.render().codes, tuple[CodeTruth, ...])
+    Code("QRCode", "x", random=1)  # type: ignore[call-arg]  # ty: ignore[unknown-argument]
     Code("QRCode", "x", occlude=1)  # type: ignore[call-arg]  # ty: ignore[unknown-argument]
     assert_type(truth.outline, tuple[tuple[float, float], ...])
     assert_type(truth.covered, float)

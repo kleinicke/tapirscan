@@ -22,7 +22,7 @@ fn exact_sizes_read_back() {
         let mut o = RenderOptions::default();
         o.width = width;
         o.height = height;
-        o.rotation = rotation;
+        o.rotate = rotation;
         o
     };
     for (format, text, options, size) in [

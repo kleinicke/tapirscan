@@ -348,20 +348,17 @@ export interface SceneEffects {
 export interface SceneCode extends SymbolOptions {
   format: WriteFormat;
   data: Payload;
-  /**
-   * Centre of the label in pixels. Omitted, the code is placed at random where
-   * it fits, from the code's seed (see `offCanvas`).
-   */
-  at?: [number, number];
+  /** Centre of the label in pixels. */
+  at: [number, number];
   /**
    * Seed of this code's textures (noise, grain, warp waves, crumple creases,
    * damage marks, occluder shapes). Omitted: the scene `seed` mixed with a key
    * of the code's format and text, so inserting or reordering codes leaves the
    * others unchanged (identical codes are numbered in order).
    */
-  seed?: number;
+  seed?: Seed;
   /** Smallest module size in pixels after distortion, above 0 to 1000 (default 3). */
-  modulePx?: number;
+  moduleSize?: number;
   /** Clockwise rotation in degrees. */
   rotate?: number;
   /** Perspective yaw and pitch in degrees, each -85 to 85. */
@@ -380,7 +377,7 @@ export interface SceneCode extends SymbolOptions {
   invert?: boolean;
   /** Ink color. */
   foreground?: string;
-  /** Label color, or `"none"` for ink straight on the background. */
+  /** Label color, or `"transparent"` for ink straight on the scene's background. */
   background?: string;
   /** 0-1: contrast between ink and label (default 1, the colors as given). */
   contrast?: number;
@@ -399,16 +396,8 @@ export interface SceneCode extends SymbolOptions {
   damage?: number;
   /** What the damage looks like; `"dropout"` gives thermal printhead streaks. */
   damageKind?: DamageKind;
-  /**
-   * Things in front of the code: a list of occluders placed exactly, or a
-   * whole number 0-20 of occluders at random places (of kind `occluderKind`,
-   * mixed when omitted, and size `occluderSize`), drawn from the code's seed.
-   */
-  occluders?: number | SceneOccluder[];
-  /** Kind of the randomly placed occluders (with a number in `occluders`). */
-  occluderKind?: OccluderKind;
-  /** 0.1-5: size factor of the randomly placed occluders (default 1). */
-  occluderSize?: number;
+  /** Things in front of the code, placed exactly. */
+  occluders?: SceneOccluder[];
   /**
    * Weights of the kinds of `damageKind: "mixed"` damage, six numbers >= 0 that
    * are not all zero: scratches, scuffs, voids, blots, dropout and tears
@@ -422,10 +411,7 @@ export interface SceneCode extends SymbolOptions {
   halftoneAngles?: [number, number, number, number];
   /** 0-10: shown on a display with this pixel pitch in modules (0 = printed). */
   screen?: number;
-  /**
-   * Glossy surface with a specular stripe. With `random`, omitting it draws one;
-   * a given one is used as it is.
-   */
+  /** Glossy surface with a specular stripe; omitted, the label is matte. */
   specular?: SceneSpecular;
   /** 0-1: how much the dark sides of a curved label are shaded (default 0.3). */
   sideShade?: number;
@@ -439,31 +425,29 @@ export interface SceneCode extends SymbolOptions {
   fade?: number;
   /**
    * A bottle drawn around the label; needs a `curve` of at least 1. A color
-   * `RRGGBB` alone uses the default proportions (random ones with `random`).
+   * `RRGGBB` alone uses the default proportions.
    */
   bottle?: string | SceneBottle;
-  /** Share (0-1) of a randomly placed code's width and height that may lie off the canvas. */
-  offCanvas?: number;
-  /**
-   * 0-1: random tilt, curve, warp, crumple, contrast, print growth, damage,
-   * occluders, specular stripe and bottle proportions of this strength, for
-   * those that are omitted (any value you set wins, 0 included); never rotates
-   * the code. They are drawn by the random front end, which hands the exact
-   * values to the scene.
-   */
-  random?: number;
 }
+
+/** A seed: a whole number 0 to 2^64 - 1, as a number (up to 2^53 - 1), a bigint or a decimal string. */
+export type Seed = number | bigint | string;
+
+/**
+ * An option of a random scene: a number, used as it is; `"auto"` (the
+ * default), drawn at the strength of the code from the option's usual
+ * range; or `[lo, hi]`, drawn uniformly from that range at any strength.
+ */
+export type Draw = number | "auto" | [number, number];
 
 export interface SceneOptions {
   width: number;
   height: number;
   /** Same seed, options and writer build, same image. */
-  seed?: number;
-  /** RGBA output instead of gray. */
-  color?: boolean;
+  seed?: Seed;
+  /** 1 (gray, default) or 4 (RGBA; a transparent background needs it). */
+  channels?: 1 | 4;
   background?: SceneBackground;
-  /** 0-1: draw the whole-image effects omitted from `effects` at random with this strength. */
-  randomEffects?: number;
   effects?: SceneEffects;
   codes: SceneCode[];
   /**
@@ -472,6 +456,64 @@ export interface SceneOptions {
    * and `Scene.decoys` lists them.
    */
   decoys?: number;
+}
+
+/** A code of a random scene: the options of the random layer are open. */
+export interface RandomSceneCode extends Omit<
+  SceneCode,
+  | "at"
+  | "tilt"
+  | "curve"
+  | "warp"
+  | "crumple"
+  | "contrast"
+  | "printGrowth"
+  | "damage"
+  | "specular"
+  | "occluders"
+> {
+  /** Centre of the label in pixels. Omitted, it is placed where it fits and overlaps no other code (see `offCanvas`). */
+  at?: [number, number];
+  /** Yaw and pitch in degrees; auto: 70 % of the codes get -40 to 40 each. */
+  tilt?: [Draw, Draw];
+  /** Auto: 30 % of the codes get 0 to 60. */
+  curve?: Draw;
+  /** Auto: 30 %: 0 to 1.5. */
+  warp?: Draw;
+  /** Auto: 15 %: 0.3 to 2. */
+  crumple?: Draw;
+  /** Auto: 50 %: 1 minus 0 to 0.6. */
+  contrast?: Draw;
+  /** Auto: 50 %: -0.25 to 0.25. */
+  printGrowth?: Draw;
+  /** Auto: 20 %: 0 to 0.06. */
+  damage?: Draw;
+  /** Auto: 30 % get a stripe of strength 0.3 to 0.9, position -0.6 to 0.6, width 0.16 to 0.4. */
+  specular?: { strength?: Draw; position?: Draw; width?: Draw };
+  /**
+   * Occluders: a list placed exactly (nothing more is drawn), or a number 0-20
+   * of random ones (a range includes both ends); auto draws one with 15 %.
+   */
+  occluders?: Draw | SceneOccluder[];
+  /** Kind of the drawn occluders; mixed when omitted. */
+  occluderKind?: OccluderKind;
+  /** 0.1-5: size factor of the drawn occluders (default 1). */
+  occluderSize?: number;
+  /** Share (0-1) of a randomly placed code's width and height that may lie off the canvas (default 0). */
+  offCanvas?: number;
+  /** 0-1: strength of this code's auto draws (default: the spec's `random`, else 0.5); 0 draws nothing. */
+  random?: number;
+}
+
+/** A scene whose open options are drawn by `randomScene()`. */
+export interface RandomSceneSpec extends Omit<SceneOptions, "codes" | "effects"> {
+  /** 0-1: default strength of the codes' auto draws (default 0.5). */
+  random?: number;
+  /** 0-1: strength of the drawn whole-image effects (default `random`); 0 draws none. Effects you give win. */
+  randomEffects?: number;
+  /** Effects as numbers, `"auto"` or `[lo, hi]` ranges; omitted ones are drawn at `randomEffects`. */
+  effects?: { [K in keyof SceneEffects]: K extends "glare" ? SceneGlare : Draw };
+  codes: RandomSceneCode[];
 }
 
 /** Ground truth of one code in a scene. */
@@ -499,7 +541,7 @@ export interface SceneTruth {
    */
   covered: number;
   /** Smallest effective module size in pixels after perspective. */
-  modulePx: number;
+  moduleSize: number;
   /** Smallest bar or space in pixels (linear codes). */
   elementPx: number;
   mirrored: boolean;
@@ -540,8 +582,15 @@ export interface Writer {
   ): WriterImage;
   /** Encode to an SVG document. `moduleSize` is the user-unit size of a module. */
   svg(format: WriteFormat, data: Payload, options?: SymbolOptions & RenderOptions): string;
-  /** Draw codes onto a canvas with distortions, repeatable by seed. */
+  /** Draw codes exactly as given onto a canvas with distortions, repeatable by seed. Nothing is drawn at random. */
   scene(options: SceneOptions): Scene;
+  /**
+   * Draw the open options of a random scene from its seed and return the
+   * exact scene: every position, seed, tilt, effect and so on as a value you
+   * can store, edit and pass to `scene()`. The same spec and seed give the
+   * same scene.
+   */
+  randomScene(spec: RandomSceneSpec): SceneOptions;
   /** Lossless PNG file of an image from `image()` or `scene()`. */
   png(image: WriterImage): Uint8Array;
 }
@@ -668,12 +717,74 @@ class WasmWriter implements Writer {
   scene(options: SceneOptions): Scene {
     known(options, "scene option", SCENE);
     known(options.effects ?? {}, "effect", EFFECTS);
-    const lines = ["op=scene", `width=${num(options.width)}`, `height=${num(options.height)}`];
-    if (options.seed !== undefined) lines.push(`seed=${num(options.seed)}`);
-    if (flag(options.color, "color")) lines.push("color=1");
+    const { lines, pixels } = this.sceneLines("scene", options, false);
+    for (const code of options.codes) lines.push("code", ...codeLines(code, false));
+    const { meta, bytes } = this.run(lines, pixels);
+    const codes = (meta.codes as Record<string, unknown>[]).map((c): SceneTruth => ({
+      format: c.format as WriteFormat,
+      text: c.text as string,
+      printed: c.printed as string,
+      corners: c.corners as [number, number][],
+      outline: c.outline as [number, number][],
+      covered: c.covered as number,
+      moduleSize: c.module_size as number,
+      elementPx: c.element_px as number,
+      mirrored: c.mirrored as boolean,
+      inverted: c.inverted as boolean,
+      margin: c.margin as number,
+      marginP5: c.margin_p5 as number,
+      errors: c.errors as number,
+      contrast: c.contrast as number,
+      visible: c.visible as number,
+    }));
+    return { image: image(meta, bytes), codes, decoys: meta.decoys as [number, number][][] };
+  }
+
+  randomScene(spec: RandomSceneSpec): SceneOptions {
+    known(spec, "scene option", SCENE, { random: true, randomEffects: true });
+    known(spec.effects ?? {}, "effect", EFFECTS);
+    const { lines, pixels } = this.sceneLines("random_scene", spec, true);
+    const strength = spec.random ?? 0.5;
+    lines.push(`random_effects=${num(spec.randomEffects ?? strength)}`);
+    for (const code of spec.codes)
+      lines.push("code", ...codeLines({ random: strength, ...code }, true));
+    const { meta } = this.run(lines, pixels);
+    const drawn = camelKeys(meta) as {
+      seed: string;
+      effects: SceneEffects;
+      codes: Record<string, unknown>[];
+    };
+    const codes = spec.codes.map((code, i): SceneCode => {
+      const kept: Record<string, unknown> = { ...code };
+      for (const key of ["random", "offCanvas", "occluderKind", "occluderSize"]) delete kept[key];
+      return { ...kept, ...drawn.codes[i] } as unknown as SceneCode;
+    });
+    const out: SceneOptions = {
+      width: spec.width,
+      height: spec.height,
+      seed: drawn.seed,
+      effects: drawn.effects,
+      codes,
+    };
+    if (spec.channels !== undefined) out.channels = spec.channels;
+    if (spec.background !== undefined) out.background = spec.background;
+    if (spec.decoys !== undefined) out.decoys = spec.decoys;
+    return out;
+  }
+
+  private sceneLines(
+    op: string,
+    options: SceneOptions | RandomSceneSpec,
+    random: boolean,
+  ): { lines: string[]; pixels: Uint8Array | undefined } {
+    const lines = [`op=${op}`, `width=${num(options.width)}`, `height=${num(options.height)}`];
+    if (options.seed !== undefined) lines.push(`seed=${seedText(options.seed)}`);
+    if (options.channels !== undefined) {
+      const channels: unknown = options.channels;
+      if (channels !== 1 && channels !== 4) throw invalid("channels must be 1 or 4");
+      lines.push(`channels=${String(channels)}`);
+    }
     if (options.decoys !== undefined) lines.push(`decoys=${num(options.decoys)}`);
-    if (options.randomEffects !== undefined)
-      lines.push(`random_effects=${num(options.randomEffects)}`);
     let pixels: Uint8Array | undefined;
     const bg = options.background;
     if (bg !== undefined) {
@@ -706,28 +817,9 @@ class WasmWriter implements Writer {
       if (value === undefined) continue;
       if (key === "glare") {
         lines.push(`glare=${parts(value as SceneGlare, "glare", GLARE).join(",")}`);
-      } else lines.push(`${snake(key)}=${num(value as number)}`);
+      } else lines.push(`${snake(key)}=${draw(value as Draw, random)}`);
     }
-    for (const code of options.codes) lines.push("code", ...codeLines(code));
-    const { meta, bytes } = this.run(lines, pixels);
-    const codes = (meta.codes as Record<string, unknown>[]).map((c): SceneTruth => ({
-      format: c.format as WriteFormat,
-      text: c.text as string,
-      printed: c.printed as string,
-      corners: c.corners as [number, number][],
-      outline: c.outline as [number, number][],
-      covered: c.covered as number,
-      modulePx: c.module_px as number,
-      elementPx: c.element_px as number,
-      mirrored: c.mirrored as boolean,
-      inverted: c.inverted as boolean,
-      margin: c.margin as number,
-      marginP5: c.margin_p5 as number,
-      errors: c.errors as number,
-      contrast: c.contrast as number,
-      visible: c.visible as number,
-    }));
-    return { image: image(meta, bytes), codes, decoys: meta.decoys as [number, number][][] };
+    return { lines, pixels };
   }
 
   png(img: WriterImage): Uint8Array {
@@ -825,6 +917,47 @@ function num(value: number): string {
   return String(value);
 }
 
+const U64_MAX = (1n << 64n) - 1n;
+
+/** A seed as decimal digits; JSON and doubles lose the low bits above 2^53. */
+function seedText(value: Seed): string {
+  let n: bigint;
+  if (typeof value === "bigint") n = value;
+  else if (typeof value === "number") {
+    if (!Number.isSafeInteger(value) || value < 0)
+      throw invalid(
+        `seed must be a whole number from 0 up to 2^53 - 1 as a number: ${String(value)}`,
+      );
+    n = BigInt(value);
+  } else if (typeof value === "string" && /^\d+$/.test(value)) n = BigInt(value);
+  else throw invalid(`seed must be a number, a bigint or decimal digits: ${String(value)}`);
+  if (n < 0n || n > U64_MAX) throw invalid(`seed must be between 0 and 2^64 - 1: ${String(value)}`);
+  return n.toString();
+}
+
+/** The value of an open option: a number, or in a random scene `"auto"` or `[lo, hi]`. */
+function draw(value: Draw, random: boolean): string {
+  if (!random) return num(value as number);
+  if (value === "auto") return "auto";
+  if (Array.isArray(value)) {
+    if (value.length !== 2) throw invalid("a range takes two numbers [lo, hi]");
+    return `${num(value[0])}:${num(value[1])}`;
+  }
+  return num(value);
+}
+
+/** The keys of drawn JSON in the spelling of the options. */
+function camelKeys(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(camelKeys);
+  if (typeof value !== "object" || value === null) return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([k, v]) => [
+      k.replace(/_([a-z0-9])/g, (_, c: string) => c.toUpperCase()),
+      camelKeys(v),
+    ]),
+  );
+}
+
 function text(value: string): string {
   if (typeof value !== "string") throw invalid(`not a string: ${String(value)}`);
   if (/[\r\n]/.test(value)) throw invalid("option values cannot contain line breaks");
@@ -902,7 +1035,7 @@ const CODE: Keys<Omit<SceneCode, keyof SymbolOptions>> = {
   data: true,
   at: true,
   seed: true,
-  modulePx: true,
+  moduleSize: true,
   rotate: true,
   tilt: true,
   distance: true,
@@ -923,8 +1056,6 @@ const CODE: Keys<Omit<SceneCode, keyof SymbolOptions>> = {
   damage: true,
   damageKind: true,
   occluders: true,
-  occluderKind: true,
-  occluderSize: true,
   damageMix: true,
   halftone: true,
   halftoneAngles: true,
@@ -936,6 +1067,12 @@ const CODE: Keys<Omit<SceneCode, keyof SymbolOptions>> = {
   roughEdges: true,
   fade: true,
   bottle: true,
+};
+
+const RANDOM_CODE: Keys<Omit<RandomSceneCode, keyof SymbolOptions>> = {
+  ...CODE,
+  occluderKind: true,
+  occluderSize: true,
   offCanvas: true,
   random: true,
 };
@@ -955,9 +1092,8 @@ const SCENE: Keys<SceneOptions> = {
   width: true,
   height: true,
   seed: true,
-  color: true,
+  channels: true,
   background: true,
-  randomEffects: true,
   effects: true,
   codes: true,
   decoys: true,
@@ -1095,54 +1231,75 @@ function printLines(o: Pick<RenderOptions, "humanReadable" | "guardBars" | "aste
   return lines;
 }
 
-function codeLines(c: SceneCode): string[] {
-  known(c, "code option", SYMBOL, CODE);
+function codeLines(c: SceneCode | RandomSceneCode, random: boolean): string[] {
+  known(c, "code option", SYMBOL, random ? RANDOM_CODE : CODE);
   const lines = symbolLines(c.format, c.data, c);
-  if (c.at) lines.push(`at=${num(c.at[0])},${num(c.at[1])}`);
-  if (c.tilt) lines.push(`tilt=${num(c.tilt[0])},${num(c.tilt[1])}`);
+  const at: unknown = c.at;
+  if (at !== undefined) lines.push(`at=${list(at as number[], 2, "at")}`);
+  else if (!random) throw invalid("a code in a scene needs `at`; randomScene() places it");
+  if (c.tilt) {
+    if (!Array.isArray(c.tilt) || c.tilt.length !== 2) throw invalid("`tilt` takes 2 values");
+    lines.push(`tilt=${(c.tilt as Draw[]).map((v) => draw(v, random)).join(",")}`);
+  }
   if (c.damageMix) lines.push(`damage_mix=${list(c.damageMix, 6, "damageMix")}`);
   if (c.halftoneAngles)
     lines.push(`halftone_angles=${list(c.halftoneAngles, 4, "halftoneAngles")}`);
-  if (c.specular) lines.push(`specular=${parts(c.specular, "specular", SPECULAR).join(",")}`);
-  if (typeof c.occluders === "object") {
-    if (!Array.isArray(c.occluders)) throw invalid("`occluders` must be a number or a list");
-    for (const o of c.occluders) {
+  if (c.specular) {
+    if (random) {
+      const sp = c.specular as { strength?: Draw; position?: Draw; width?: Draw };
+      known(sp, "specular option", Object.fromEntries(SPECULAR.map((n) => [n, true as const])));
+      lines.push(`specular=${SPECULAR.map((n) => draw(sp[n] ?? "auto", true)).join(",")}`);
+    } else
+      lines.push(`specular=${parts(c.specular as SceneSpecular, "specular", SPECULAR).join(",")}`);
+  }
+  const occluders: unknown = c.occluders;
+  if (Array.isArray(occluders) && occluders.every((o) => typeof o === "object" && o !== null)) {
+    for (const o of occluders as SceneOccluder[]) {
       const [x, y] = o.at ?? [];
       lines.push(`occluder=${text(o.kind)},${num(x)},${num(y)},${num(o.size ?? 1)}`);
     }
-  } else if (c.occluders !== undefined) lines.push(`occluders=${num(c.occluders)}`);
+    if (random && occluders.length === 0) lines.push("occluders=0");
+  } else if (occluders !== undefined) {
+    if (!random) throw invalid("`occluders` must be a list; use randomScene() to draw them");
+    lines.push(`occluders=${draw(occluders as Draw, true)}`);
+  }
+  for (const key of ["curve", "warp", "crumple", "contrast", "printGrowth", "damage"] as const) {
+    const value = c[key];
+    if (value !== undefined) lines.push(`${snake(key)}=${draw(value, random)}`);
+  }
   for (const key of [
-    "modulePx",
+    "moduleSize",
     "rotate",
     "distance",
-    "curve",
-    "warp",
-    "crumple",
-    "contrast",
-    "printGrowth",
     "barHeight",
-    "damage",
-    "occluderSize",
     "halftone",
     "screen",
     "sideShade",
     "samples",
-    "seed",
     "grain",
     "roughEdges",
     "fade",
-    "offCanvas",
-    "random",
   ] as const) {
     const value = c[key];
     if (value !== undefined) lines.push(`${snake(key)}=${num(value)}`);
+  }
+  if (c.seed !== undefined) lines.push(`seed=${seedText(c.seed)}`);
+  if (random) {
+    const r = c as RandomSceneCode;
+    for (const key of ["occluderSize", "offCanvas", "random"] as const) {
+      const value = r[key];
+      if (value !== undefined) lines.push(`${snake(key)}=${num(value)}`);
+    }
+    if (r.occluderKind !== undefined) lines.push(`occluder_kind=${text(r.occluderKind)}`);
   }
   lines.push(...printLines(c));
   if (flag(c.mirror, "mirror")) lines.push("mirror=1");
   if (flag(c.invert, "invert")) lines.push("invert=1");
   if (c.foreground !== undefined) lines.push(`foreground=${color(c.foreground)}`);
   if (c.background !== undefined)
-    lines.push(`background=${c.background === "none" ? "none" : color(c.background)}`);
+    lines.push(
+      `background=${c.background === "transparent" ? "transparent" : color(c.background)}`,
+    );
   if (typeof c.bottle === "string") lines.push(`bottle=${color(c.bottle)}`);
   else if (c.bottle !== undefined) {
     const b = c.bottle;
@@ -1160,7 +1317,6 @@ function codeLines(c: SceneCode): string[] {
       if (b[key] !== undefined) lines.push(`${name}=${num(b[key])}`);
   }
   if (c.damageKind !== undefined) lines.push(`damage_kind=${text(c.damageKind)}`);
-  if (c.occluderKind !== undefined) lines.push(`occluder_kind=${text(c.occluderKind)}`);
   if (c.quietZone !== undefined) lines.push(quietZone(c.quietZone));
   return lines;
 }

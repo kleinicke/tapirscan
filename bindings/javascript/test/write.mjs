@@ -89,8 +89,8 @@ test("rejects bad input with the encoder's message", async () => {
   assert.throws(() => writer.image("QRCode", "x", { channels: 3 }), /channels must be 1 or 4/);
   assert.throws(() => writer.svg("QRCode", "x", { channels: 4 }), /unknown option: channels/);
   const scene = { width: 100, height: 100, codes: [] };
-  assert.throws(() => writer.scene({ ...scene, colour: true }), /unknown scene option/);
-  assert.throws(() => writer.scene({ ...scene, color: 1 }), /`color` must be a boolean/);
+  assert.throws(() => writer.scene({ ...scene, color: true }), /unknown scene option/);
+  assert.throws(() => writer.scene({ ...scene, channels: 3 }), /channels must be 1 or 4/);
   assert.throws(() => writer.scene({ ...scene, decoys: 1.9 }), invalidOption);
   assert.throws(() => writer.scene({ ...scene, effects: { blurr: 1 } }), /unknown effect/);
   const code = { format: "Code128", data: "A", modulPx: 2 };
@@ -114,8 +114,8 @@ test("scenes are deterministic and carry ground truth", async () => {
     background: { type: "clutter" },
     effects: { noise: 2, blur: 0.4, jpegQuality: 80 },
     codes: [
-      { format: "QRCode", data: "scene", at: [180, 240], modulePx: 4, rotate: 15 },
-      { format: "EAN13", data: "400638133393", at: [470, 240], modulePx: 2, tilt: [10, 0] },
+      { format: "QRCode", data: "scene", at: [180, 240], moduleSize: 4, rotate: 15 },
+      { format: "EAN13", data: "400638133393", at: [470, 240], moduleSize: 2, tilt: [10, 0] },
     ],
   };
   const a = writer.scene(options);
@@ -130,7 +130,7 @@ test("scenes are deterministic and carry ground truth", async () => {
     ],
   );
   assert.equal(a.codes[0].corners.length, 4);
-  assert.ok(a.codes[0].modulePx > 3 && a.codes[0].modulePx <= 4.01);
+  assert.ok(a.codes[0].moduleSize > 3 && a.codes[0].moduleSize <= 4.01);
   for (const c of a.codes) {
     assert.ok(c.margin > 0 && c.margin <= c.marginP5, JSON.stringify(c));
     assert.equal(c.errors, 0);
@@ -150,9 +150,9 @@ test("scenes are deterministic and carry ground truth", async () => {
   const colour = writer.scene({
     width: 200,
     height: 200,
-    color: true,
+    channels: 4,
     background: { type: "image", image: bg },
-    codes: [{ format: "Aztec", data: "colour" }],
+    codes: [{ format: "Aztec", data: "colour", at: [100, 100] }],
   });
   assert.equal(colour.image.channels, 4);
   assert.equal(colour.image.data.length, 200 * 200 * 4);
@@ -161,8 +161,9 @@ test("scenes are deterministic and carry ground truth", async () => {
   const clear = writer.scene({
     width: 200,
     height: 200,
+    channels: 4,
     background: { type: "transparent" },
-    codes: [{ format: "Aztec", data: "clear" }],
+    codes: [{ format: "Aztec", data: "clear", at: [100, 100] }],
   });
   assert.equal(clear.image.channels, 4);
   const alpha = clear.image.data.filter((_, i) => i % 4 === 3);
@@ -179,7 +180,7 @@ test("scenes are deterministic and carry ground truth", async () => {
         format: "QRCode",
         data: "bottle",
         at: [250, 200],
-        modulePx: 5,
+        moduleSize: 5,
         curve: 50,
         specular: { strength: 0.4, position: 0.2, width: 0.3 },
       },
@@ -276,9 +277,9 @@ test("draws a code onto a photo and leaves the rest unchanged", async () => {
   const { image, codes } = writer.scene({
     width,
     height,
-    color: true,
+    channels: 4,
     background: { type: "image", image: photo },
-    codes: [{ format: "QRCode", data: "pasted", at: [100, 120], modulePx: 3, rotate: 25 }],
+    codes: [{ format: "QRCode", data: "pasted", at: [100, 120], moduleSize: 3, rotate: 25 }],
   });
   const xs = codes[0].corners.map((p) => p[0]);
   const right = Math.ceil(Math.max(...xs)) + 20; // past the label
@@ -303,7 +304,7 @@ test("rejects scene options outside their range", async () => {
       width: 400,
       height: 400,
       ...extra,
-      codes: [{ format: "QRCode", data: "range", ...options }],
+      codes: [{ format: "QRCode", data: "range", at: [200, 200], ...options }],
     });
   for (const [options, message] of [
     [{ damage: 5 }, /`damage` must be between 0 and 1, got 5/],
@@ -311,11 +312,9 @@ test("rejects scene options outside their range", async () => {
     [{ curve: 170 }, /`curve` must be between 0 and 80/],
     [{ warp: -2 }, /`warp`/],
     [{ distance: -1 }, /`distance`/],
-    [{ modulePx: 0 }, /`modulePx`/],
+    [{ moduleSize: 0 }, /`moduleSize`/],
     [{ printGrowth: 3 }, /`printGrowth`/],
     [{ tilt: [90, 0] }, /`tilt`/],
-    [{ occluders: 200 }, /`occluders` must be between 0 and 20/],
-    [{ occluderSize: 0 }, /`occluderSize`/],
     [{ occluders: [{ kind: "sticker", at: [9, 0] }] }, /`occluder at`/],
     [{ specular: { strength: 2, position: 0, width: 0.3 } }, /`specular strength`/],
     [{ specular: 0.5 }, /`specular`/],
@@ -324,7 +323,7 @@ test("rejects scene options outside their range", async () => {
     [{ damageMix: [0, 0, 0, 0, 0, 0] }, /`damageMix`/],
     [{ halftoneAngles: [1, 2, 3] }, /`halftoneAngles`/],
     [{ grain: 2 }, /`grain`/],
-    [{ grain: 0.5, background: "none" }, /`grain`/],
+    [{ grain: 0.5, background: "transparent" }, /`grain`/],
     [{ roughEdges: -0.1 }, /`roughEdges`/],
     [{ fade: 2 }, /`fade`/],
     [{ bottle: "285a32" }, /`bottle`/],
@@ -339,15 +338,12 @@ test("rejects scene options outside their range", async () => {
   ])
     assert.throws(() => render({}, { effects }), { code: "invalid_option", message });
   assert.throws(() => render({}, { effects: { noise: NaN } }), { code: "invalid_option" });
-  assert.throws(() => render({}, { randomEffects: 2 }), /`randomEffects`/);
+  assert.throws(() => render({}, { randomEffects: 2 }), /unknown scene option: randomEffects/);
   assert.throws(() => render({}, { decoys: 256 }), /`decoys` must be between 0 and 255/);
   assert.notDeepEqual(
     render({}, { effects: { jpegQuality: 100 } }).image.data,
     render().image.data,
   );
-  // Explicitly set values survive `random`, defaults included.
-  const set = { damage: 0, occluders: 0, random: 1 };
-  for (let seed = 0; seed < 8; seed++) assert.equal(render(set, { seed }).codes[0].covered, 0);
 });
 
 test("reports the outline and the covered share", async () => {
@@ -362,7 +358,7 @@ test("reports the outline and the covered share", async () => {
           format: "EAN13",
           data: "400638133393",
           at: [250, 150],
-          modulePx: 3,
+          moduleSize: 3,
           barHeight: 60,
           ...options,
         },
@@ -385,13 +381,13 @@ test("reports the outline and the covered share", async () => {
 
 test("passes distortion, damage and effect options through and flattens", async () => {
   const writer = await createWriter();
-  const base = { format: "QRCode", data: "worn", at: [200, 150], modulePx: 5 };
+  const base = { format: "QRCode", data: "worn", at: [200, 150], moduleSize: 5 };
   const render = (code = {}, effects = {}) =>
     writer.scene({
       width: 400,
       height: 300,
       seed: 7,
-      color: true,
+      channels: 4,
       background: { type: "solid", color: "808080" },
       effects,
       codes: [{ ...base, ...code }],
@@ -405,9 +401,7 @@ test("passes distortion, damage and effect options through and flattens", async 
     { curve: 40 },
     { damage: 0.1 },
     { damage: 0.1, damageKind: "dropout" },
-    { occluders: 1 },
-    { occluders: 1, occluderKind: "sticker" },
-    { occluders: 1, occluderKind: "sticker", occluderSize: 2 },
+    { occluders: [{ kind: "dirt", at: [0.4, 0.5], size: 2 }] },
     { occluders: [{ kind: "sticker", at: [0.5, 0.5] }] },
     { specular: { strength: 0.6, position: 0.3, width: 0.3 }, curve: 30 },
     { sideShade: 0.8, curve: 40 },
@@ -445,17 +439,20 @@ test("passes distortion, damage and effect options through and flattens", async 
     "cells",
   ])
     render({ damage: 0.05, damageKind });
-  for (const occluder of ["sticker", "tape", "finger", "dirt"])
-    render({ occluders: 1, occluderKind: occluder });
+  for (const kind of ["sticker", "tape", "finger", "dirt"])
+    render({ occluders: [{ kind, at: [0.5, 0.5] }] });
   const cut = writer.scene({
     width: 200,
     height: 200,
-    codes: [{ ...base, at: [10, 100], offCanvas: 0.5 }],
+    codes: [{ ...base, at: [10, 100] }],
   });
   assert.ok(cut.codes[0].visible > 0 && cut.codes[0].visible < 1, `${cut.codes[0].visible}`);
 
   assert.throws(() => render({ damageKind: "scratch" }), /unknown damage_kind: scratch/);
-  assert.throws(() => render({ occluderKind: "thumb" }), /unknown occluder_kind: thumb/);
+  assert.throws(() => render({ occluderKind: "thumb" }), /unknown code option: occluderKind$/);
+  assert.throws(() => render({ occluders: 1 }), /must be a list/);
+  assert.throws(() => render({ random: 1 }), /unknown code option: random$/);
+  assert.throws(() => render({ curve: "auto" }), { code: "invalid_option" });
   assert.throws(() => render({ occluderAt: [0, 0] }), /unknown code option: occluderAt$/);
   assert.throws(() => render({ shine: 0.5 }), /unknown code option: shine$/);
   assert.throws(() => render({ bottle: "285a3280" }), /opaque/);
@@ -480,8 +477,9 @@ test("passes distortion, damage and effect options through and flattens", async 
   const clear = writer.scene({
     width: 200,
     height: 200,
+    channels: 4,
     background: { type: "transparent" },
-    codes: [{ format: "QRCode", data: "clear", modulePx: 5 }],
+    codes: [{ format: "QRCode", data: "clear", at: [100, 100], moduleSize: 5 }],
   });
   const scanner = await Scanner.create({ mode: "medium", loadWasm });
   try {
@@ -559,7 +557,15 @@ test("prints text and guard bars", async () => {
     const scene = writer.scene({
       width: 500,
       height: 300,
-      codes: [{ format: "EAN13", data: "400638133393", humanReadable: true, guardBars: true }],
+      codes: [
+        {
+          format: "EAN13",
+          data: "400638133393",
+          at: [250, 150],
+          humanReadable: true,
+          guardBars: true,
+        },
+      ],
     });
     assert.equal(scene.codes[0].printed, "4 006381 333931");
     assert.deepEqual(scanner.scan(scene.image).values, ["4006381333931"]);
@@ -570,12 +576,12 @@ test("prints text and guard bars", async () => {
 
 test("glare is one spot at its position and codes keep their own seed", async () => {
   const writer = await createWriter();
-  const code = { format: "QRCode", data: "spot", at: [100, 100], modulePx: 4 };
+  const code = { format: "QRCode", data: "spot", at: [100, 100], moduleSize: 4 };
   const render = (effects, codes = [code]) =>
     writer.scene({
       width: 200,
       height: 200,
-      color: true,
+      channels: 4,
       background: { type: "solid", color: "808080" },
       seed: 4,
       effects,
@@ -590,11 +596,100 @@ test("glare is one spot at its position and codes keep their own seed", async ()
   const damaged = { ...code, at: [150, 150], damage: 0.2 };
   const alone = render({}, [damaged]);
   const second = render({}, [
-    { format: "Aztec", data: "first", at: [40, 40], modulePx: 3 },
+    { format: "Aztec", data: "first", at: [40, 40], moduleSize: 3 },
     damaged,
   ]);
   let same = 0;
   for (let y = 110; y < 190; y++)
     for (let x = 110; x < 190; x++) same += luma(alone, x, y) === luma(second, x, y) ? 1 : 0;
   assert.equal(same, 80 * 80);
+});
+
+test("randomScene draws an exact scene that scene() renders", async () => {
+  const writer = await createWriter();
+  const spec = {
+    width: 500,
+    height: 400,
+    seed: 18446744073709551615n,
+    random: 0.8,
+    background: { type: "texture", color: "e0e0e0" },
+    effects: { noise: [1, 3], blur: 0.5 },
+    codes: [
+      { format: "QRCode", data: "random one", moduleSize: 3, curve: [10, 20], warp: 0 },
+      { format: "Code128", data: "RANDOM2", moduleSize: 2, at: [300, 300], random: 0 },
+      { format: "Aztec", data: "bottle", moduleSize: 3, bottle: "285a32", curve: 30 },
+    ],
+  };
+  const a = writer.randomScene(spec);
+  assert.deepEqual(a, writer.randomScene(spec), "same spec, same scene");
+  assert.equal(a.seed, "18446744073709551615", "seeds stay exact beyond 2^53");
+  assert.equal(writer.randomScene({ ...spec, seed: "18446744073709551615" }).seed, a.seed);
+  assert.notDeepEqual(writer.randomScene({ ...spec, seed: 1 }), a);
+  assert.deepEqual(a.codes[1].at, [300, 300]);
+  assert.equal(a.codes[1].tilt[0], 0, "random 0 draws nothing");
+  assert.equal(a.codes[0].warp, 0);
+  assert.ok(a.codes[0].curve >= 10 && a.codes[0].curve <= 20, `${a.codes[0].curve}`);
+  assert.ok(a.effects.noise >= 1 && a.effects.noise <= 3 && a.effects.blur === 0.5);
+  assert.equal(typeof a.codes[0].seed, "string");
+  assert.equal(a.codes[2].bottle.color, "285a32");
+  for (const c of a.codes)
+    assert.ok(Array.isArray(c.at) && !("random" in c) && !("offCanvas" in c));
+  assert.deepEqual(a.background, spec.background);
+
+  // The drawn scene is exact: rendering it twice, or after storing it as JSON, gives one image.
+  const image = writer.scene(a).image;
+  assert.deepEqual(writer.scene(a).image.data, image.data);
+  assert.deepEqual(writer.scene(JSON.parse(JSON.stringify(a))).image.data, image.data);
+  // Editing one value changes only what it controls.
+  const moved = structuredClone(a);
+  moved.codes[1].at = [320, 300];
+  assert.notDeepEqual(writer.scene(moved).image.data, image.data);
+
+  // Reordering or inserting codes keeps the others' textures and options.
+  const swapped = writer.randomScene({ ...spec, codes: [...spec.codes].reverse() });
+  assert.deepEqual(swapped.codes.map((c) => c.seed).sort(), a.codes.map((c) => c.seed).sort());
+  const text = (c) => c.data;
+  const same = (code) => a.codes.find((c) => text(c) === text(code)).seed;
+  for (const code of swapped.codes) assert.equal(code.seed, same(code));
+
+  // A bigint seed works in exact scenes too; invalid ones are errors.
+  const exact = { width: 100, height: 100, codes: [] };
+  writer.scene({ ...exact, seed: 2n ** 64n - 1n });
+  for (const seed of [-1, 1.5, 2 ** 53, 2n ** 64n, "1e3", "-4", "", Number.NaN])
+    assert.throws(() => writer.scene({ ...exact, seed }), { code: "invalid_option" }, String(seed));
+
+  // Bad ranges and misplaced options are errors, not silent.
+  const one = (code, extra = {}) =>
+    writer.randomScene({
+      width: 300,
+      height: 200,
+      ...extra,
+      codes: [{ format: "QRCode", data: "x", moduleSize: 3, ...code }],
+    });
+  assert.throws(() => one({ warp: [2, 1] }), /warp/);
+  assert.throws(() => one({ random: 2 }), /random/);
+  assert.throws(() => one({ curve: "much" }), { code: "invalid_option" });
+  assert.throws(() => one({ tilt: [1] }), /tilt/);
+  assert.throws(() => one({}, { randomEffects: 2 }), /random_effects|randomEffects/);
+  assert.throws(() => one({ modulePx: 2 }), /unknown code option: modulePx/);
+  assert.throws(() => one({ occluders: [{ kind: "tape", at: [0.5, 0.5] }], seed: -1 }), /seed/);
+  assert.equal(one({ occluders: [{ kind: "tape", at: [0.5, 0.5] }] }).codes[0].occluders.length, 1);
+  const crowded = one({ occluders: [3, 3], occluderKind: "sticker" }).codes[0].occluders;
+  assert.ok(crowded.length >= 3 && crowded.every((o) => o.kind === "sticker"));
+
+  // The drawn scene still reads.
+  const scanner = await Scanner.create({ mode: "medium", loadWasm });
+  try {
+    const clean = writer.randomScene({
+      width: 400,
+      height: 300,
+      seed: 5,
+      random: 0,
+      randomEffects: 0,
+      codes: [{ format: "QRCode", data: "drawn", moduleSize: 4 }],
+    });
+    assert.deepEqual(scanner.scan(writer.scene(clean).image).values, ["drawn"]);
+  } finally {
+    scanner.dispose?.();
+  }
 });

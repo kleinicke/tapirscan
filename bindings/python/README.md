@@ -481,7 +481,7 @@ library that platform wheels bundle next to the scanner. Its API is a preview:
 names and options may still change between minor releases.
 
 ```python
-from tapirscan.write import Code, encode, image, scene, svg
+from tapirscan.write import Code, RandomCode, encode, image, random_scene, scene, svg
 
 doc = svg("QRCode", "https://example.com", module_size=4)
 img = image("EAN13", "400638133393", module_size=2.5)  # gray; channels=4 for RGBA
@@ -498,19 +498,37 @@ sample = scene(
     1280,
     720,
     [
-        Code("QRCode", "hello", at=(400, 360), module_px=4, rotate=20, tilt=(15, -10)),
-        Code("EAN13", "400638133393", at=(900, 360), module_px=2, curve=30),
+        Code(
+            "QRCode", "hello", at=(400, 360), module_size=4, rotate=20, tilt=(15, -10)
+        ),
+        Code("EAN13", "400638133393", at=(900, 360), module_size=2, curve=30),
     ],
     seed=7,
     background={"type": "clutter"},
     effects={"blur": 0.8, "noise": 4, "jpeg_quality": 70},
 )
 for truth in sample.codes:
-    print(truth.format, truth.text, truth.corners, truth.module_px)
+    print(truth.format, truth.text, truth.corners, truth.module_size)
+```
+
+`scene` draws exactly what you give it (every code needs `at`; `channels=4`
+gives RGBA). `random_scene` draws the options you leave open from the `seed`
+(an int or decimal digits) and returns an exact `RandomScene`; an option can be
+a number, `"auto"` or a `(lo, hi)` range:
+
+```python
+exact = random_scene(
+    1280,
+    720,
+    [RandomCode("QRCode", "hello", module_size=4, curve=(10, 30))],
+    seed=7,
+)
+sample = exact.render()
 ```
 
 The canvas is plain white unless `background` says otherwise;
-`background={"type": "transparent"}` gives an image with a real alpha channel.
+`background={"type": "transparent"}` (with `channels=4`) gives an image with a
+real alpha channel.
 The scanner ignores alpha: `pixel_image()` composites it over white, and
 `flatten("RRGGBB")` over a color of your choice.
 

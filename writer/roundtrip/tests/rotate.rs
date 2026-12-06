@@ -1,4 +1,4 @@
-//! Rotated plain renders (`RenderOptions::rotation`) read back.
+//! Rotated plain renders (`RenderOptions::rotate`) read back.
 
 use tapirscan_write::{Format, Options, RenderOptions, encode_str, render};
 use tapirscan_write_roundtrip::read_image;
@@ -22,7 +22,7 @@ fn rotated_renders_read_back() {
             for rgba in [false, true] {
                 let mut opts = RenderOptions::default();
                 opts.module_size = Some(module_size);
-                opts.rotation = deg;
+                opts.rotate = deg;
                 let img = if rgba {
                     render::rgba(&symbol, &opts).expect("renders")
                 } else {

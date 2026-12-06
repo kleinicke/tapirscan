@@ -133,7 +133,7 @@ pub struct RenderOptions {
     /// the canvas grows to the bounding box of the rotated symbol and quiet
     /// zone; the corners use `background`. Multiples of 90 are exact pixel
     /// rotations.
-    pub rotation: f32,
+    pub rotate: f32,
 }
 
 impl Default for RenderOptions {
@@ -150,7 +150,7 @@ impl Default for RenderOptions {
             asterisks: false,
             foreground: [0, 0, 0, 255],
             background: [255, 255, 255, 255],
-            rotation: 0.0,
+            rotate: 0.0,
         }
     }
 }
@@ -167,7 +167,7 @@ impl RenderOptions {
         {
             return invalid("module_size must be a finite number above 0");
         }
-        if !self.rotation.is_finite() {
+        if !self.rotate.is_finite() {
             return invalid("rotate must be a finite angle in degrees");
         }
         if let Some(h) = self.bar_height
@@ -273,7 +273,7 @@ pub(crate) struct Layout {
 /// Image size, module size and drawing for `options`.
 pub(crate) fn layout(symbol: &Symbol, options: &RenderOptions) -> Result<Layout> {
     options.validate()?;
-    let rotation = options.rotation.rem_euclid(360.0);
+    let rotation = options.rotate.rem_euclid(360.0);
     let nearest = (rotation / 90.0).round();
     let quarters = ((rotation - nearest * 90.0).abs() < 1e-3).then_some(nearest as u8 % 4);
     let turn = quarters.map_or(rotation, |q| f32::from(q) * 90.0);
@@ -843,7 +843,7 @@ mod tests {
             gray_of(
                 &bars(),
                 &RenderOptions {
-                    rotation: deg,
+                    rotate: deg,
                     ..opts
                 },
             )
@@ -872,14 +872,14 @@ mod tests {
     fn any_angle_fits_the_canvas() {
         let opts = RenderOptions {
             module_size: Some(4.0),
-            rotation: 30.0,
+            rotate: 30.0,
             ..RenderOptions::default()
         };
         let sym = bars();
         let (w0, h0, cov0) = coverage(
             &sym,
             &RenderOptions {
-                rotation: 0.0,
+                rotate: 0.0,
                 ..opts
             },
         )
@@ -932,7 +932,7 @@ mod tests {
             (
                 "rotate",
                 RenderOptions {
-                    rotation: f32::NAN,
+                    rotate: f32::NAN,
                     ..RenderOptions::default()
                 },
             ),
@@ -991,7 +991,7 @@ mod tests {
                     for human_readable in [false, true] {
                         let o = RenderOptions {
                             module_size: Some(module_size),
-                            rotation,
+                            rotate: rotation,
                             human_readable,
                             ..RenderOptions::default()
                         };
@@ -1001,7 +1001,7 @@ mod tests {
             }
             for rotation in [0.0, 90.0, 45.0] {
                 let o = RenderOptions {
-                    rotation,
+                    rotate: rotation,
                     ..exact(Some(300), Some(200))
                 };
                 if matches!(symbol.kind, SymbolKind::Linear(_)) && rotation.rem_euclid(90.0) != 0.0
@@ -1073,7 +1073,7 @@ mod tests {
         let turned = gray_of(
             &ean(),
             &RenderOptions {
-                rotation: 90.0,
+                rotate: 90.0,
                 ..exact(Some(100), Some(1000))
             },
         );
@@ -1081,7 +1081,7 @@ mod tests {
         let m = margins(
             &ean(),
             &RenderOptions {
-                rotation: 90.0,
+                rotate: 90.0,
                 ..exact(Some(100), Some(1000))
             },
         )
@@ -1110,13 +1110,7 @@ mod tests {
         let o = exact(Some(100), Some(1000));
         let m = message(gray(&ean(), &o));
         assert!(m.contains("smaller than 1 pixel"), "{m}");
-        let turned = gray_of(
-            &ean(),
-            &RenderOptions {
-                rotation: 90.0,
-                ..o
-            },
-        );
+        let turned = gray_of(&ean(), &RenderOptions { rotate: 90.0, ..o });
         assert_eq!((turned.width, turned.height), (100, 1000));
     }
 
@@ -1155,7 +1149,7 @@ mod tests {
         let side = gray_of(
             &ean(),
             &RenderOptions {
-                rotation: 90.0,
+                rotate: 90.0,
                 ..exact(Some(400), None)
             },
         );
@@ -1190,7 +1184,7 @@ mod tests {
     fn other_angles_and_four_state_codes_fit_and_centre() {
         let sym = qr();
         let o = RenderOptions {
-            rotation: 45.0,
+            rotate: 45.0,
             ..exact(Some(200), Some(200))
         };
         let image = gray_of(&sym, &o);
@@ -1203,7 +1197,7 @@ mod tests {
             gray(
                 &code128(),
                 &RenderOptions {
-                    rotation: 45.0,
+                    rotate: 45.0,
                     ..exact(Some(300), None)
                 }
             )

@@ -227,11 +227,12 @@ export async function ownedCameraConsumer(track: MediaStreamTrack) {
   controls.dispose();
 }
 
-import type { SceneCode, SceneTruth } from "tapirscan/write";
+import type { RandomSceneSpec, SceneCode, SceneOptions, SceneTruth } from "tapirscan/write";
 export function sceneConsumer(truth: SceneTruth) {
   const code: SceneCode = {
     format: "QRCode",
     data: "x",
+    at: [100, 100],
     occluders: [{ kind: "finger", at: [0.5, 0.5], size: 2 }],
     specular: { strength: 0.3, position: 0, width: 0.3 },
     bottle: { color: "285a32", cap: "ffffff" },
@@ -240,8 +241,36 @@ export function sceneConsumer(truth: SceneTruth) {
     fade: 0.2,
   };
   // @ts-expect-error The old name is gone.
-  const old: SceneCode = { format: "QRCode", data: "x", occlude: 1 };
+  const old: SceneCode = { format: "QRCode", data: "x", at: [0, 0], occlude: 1 };
+  // @ts-expect-error A scene draws nothing: a code needs its position.
+  const floating: SceneCode = { format: "QRCode", data: "x" };
+  // @ts-expect-error The random options belong to randomScene().
+  const drawn: SceneCode = { format: "QRCode", data: "x", at: [0, 0], random: 0.5 };
+  const spec: RandomSceneSpec = {
+    width: 400,
+    height: 300,
+    seed: 2n ** 64n - 1n,
+    random: 0.6,
+    effects: { noise: [1, 3], blur: "auto", glare: { strength: 0.3, x: 0.5, y: 0.5, radius: 0.2 } },
+    codes: [
+      {
+        format: "QRCode",
+        data: "x",
+        tilt: ["auto", [-20, 20]],
+        curve: [0, 30],
+        occluders: [1, 2],
+        specular: { strength: [0.3, 0.6] },
+      },
+    ],
+  };
+  const exact: SceneOptions = {
+    width: 1,
+    height: 1,
+    seed: "18446744073709551615",
+    channels: 4,
+    codes: [code],
+  };
   const outline: [number, number][] = truth.outline;
   const covered: number = truth.covered;
-  return { code, old, outline, covered };
+  return { code, old, floating, drawn, spec, exact, outline, covered };
 }

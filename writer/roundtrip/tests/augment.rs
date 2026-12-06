@@ -5,7 +5,9 @@
 // Test geometry converts between pixel indices and `f32` on images a few thousand pixels wide.
 #![allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
 
-use tapirscan_write::augment::{Background, Code, Effects, Loose, RandomScene, Sample, Scene};
+use tapirscan_write::augment::{
+    Background, Code, Effects, Loose, RandomScene, Sample, Scene, random,
+};
 use tapirscan_write::{Format, Options, Symbol, encode};
 use tapirscan_write_roundtrip::{read_formats, reader_format};
 
@@ -94,15 +96,15 @@ fn mixed_formats_on_one_canvas() {
                 }),
         )
         .add(loose(
-            Code::new(sym(Format::Ean13, b"400638133393"), 0.0, 0.0).module_px(3.0),
+            Code::new(sym(Format::Ean13, b"400638133393"), 0.0, 0.0).module_size(3.0),
             0.3,
         ))
         .add(loose(
-            Code::new(sym(Format::Code128, b"Tapir-42/x"), 0.0, 0.0).module_px(3.0),
+            Code::new(sym(Format::Code128, b"Tapir-42/x"), 0.0, 0.0).module_size(3.0),
             0.3,
         ))
         .add(loose(
-            Code::new(sym(Format::Rm4scc, b"SN34RD1A"), 0.0, 0.0).module_px(3.0),
+            Code::new(sym(Format::Rm4scc, b"SN34RD1A"), 0.0, 0.0).module_size(3.0),
             0.2,
         ))
         .render()
@@ -187,7 +189,7 @@ fn each_effect_alone_stays_readable() {
                 .seed(5)
                 .add(
                     Code::new(sym(format, data), 360.0, 180.0)
-                        .module_px(3.5)
+                        .module_size(3.5)
                         .rotate(8.0),
                 )
                 .effects(e)
@@ -248,13 +250,13 @@ fn geometry_and_print() {
         ] {
             let sample = Scene::new(600, 400)
                 .seed(11)
-                .color()
+                .channels(4)
                 .background(Background::Texture {
                     color: [200, 200, 200],
                     amount: 0.3,
                 })
                 .add(f(Code::new(sym(format, data), 300.0, 200.0)
-                    .module_px(3.0)
+                    .module_size(3.0)
                     .rotate(-12.0)))
                 .render()
                 .expect("render");
@@ -280,8 +282,11 @@ fn transparent_background_reads() {
         ] {
             let sample = Scene::new(600, 400)
                 .seed(2)
+                .channels(4)
                 .background(Background::Transparent)
-                .add(f(Code::new(sym(format, data), 300.0, 200.0).module_px(3.0)))
+                .add(f(
+                    Code::new(sym(format, data), 300.0, 200.0).module_size(3.0)
+                ))
                 .effects({
                     let mut o = Effects::default();
                     o.blur = 0.8;
@@ -314,7 +319,7 @@ fn random_scenes_mostly_read() {
                 .effects(Effects::random(seed, 0.5).expect("strength")),
         )
         .add(loose(
-            Code::new(sym(Format::Ean13, b"978020137962"), 0.0, 0.0).module_px(3.5),
+            Code::new(sym(Format::Ean13, b"978020137962"), 0.0, 0.0).module_size(3.5),
             0.5,
         ))
         .render()
@@ -358,7 +363,7 @@ fn readability_calibration() {
                 .seed(seed)
                 .add(
                     Code::new(symbol.clone(), 260.0, 260.0)
-                        .module_px(module)
+                        .module_size(module)
                         .rotate(uniform(&mut rng, -45.0, 45.0))
                         .tilt(
                             uniform(&mut rng, -25.0, 25.0),
@@ -436,10 +441,10 @@ fn shine_on_a_bottle() {
         for seed in 0..8u64 {
             let sample = Scene::new(600, 500)
                 .seed(seed)
-                .color()
+                .channels(4)
                 .add(
                     Code::new(sym(Format::QrCode, b"bottle"), 300.0, 250.0)
-                        .module_px(5.0)
+                        .module_size(5.0)
                         .curve(55.0)
                         .specular(shine, 0.0, 0.3),
                 )
@@ -467,7 +472,7 @@ fn decoys_read_as_nothing() {
             .seed(seed)
             .background(Background::Clutter)
             .decoys(6)
-            .add(Code::new(sym(Format::Ean13, b"400638133393"), 400.0, 300.0).module_px(2.5))
+            .add(Code::new(sym(Format::Ean13, b"400638133393"), 400.0, 300.0).module_size(2.5))
             .render()
             .expect("render");
         patches += sample.decoys.len();
@@ -486,4 +491,71 @@ fn decoys_read_as_nothing() {
         .map(|r| r.0)
         .collect::<std::collections::BTreeSet<_>>();
     assert!(scenes.len() <= 2, "{false_reads:?}");
+}
+
+/// The random layer returns an exact scene: rendering it again, or the spec
+/// itself, gives the same pixels, and what it drew still reads.
+#[test]
+fn random_layer_gives_an_exact_scene() {
+    let spec = RandomScene::new(Scene::new(900, 700))
+        .add(loose(
+            Code::new(sym(Format::QrCode, b"drawn"), 0.0, 0.0).module_size(4.0),
+            0.5,
+        ))
+        .add(loose(
+            Code::new(sym(Format::Ean13, b"400638133393"), 0.0, 0.0).module_size(2.0),
+            0.5,
+        ));
+    let mut read = 0;
+    for seed in 0..6u64 {
+        let exact = random::scene(&spec, seed).expect("resolve");
+        assert_eq!(exact.seed, seed);
+        assert!(exact.codes.iter().all(|c| c.seed.is_some()));
+        let a = exact.render().expect("render");
+        let b = exact.render().expect("render");
+        assert_eq!(a.image, b.image);
+        let mut with_seed = spec.clone();
+        with_seed.scene = with_seed.scene.seed(seed);
+        assert_eq!(with_seed.render().expect("render").image, a.image);
+        read += check(&a).0;
+    }
+    assert!(read >= 9, "{read}/12 read");
+}
+
+/// Adding a code to a random scene leaves the draws of the others alone.
+#[test]
+fn inserting_a_code_keeps_the_others() {
+    let qr = || {
+        loose(
+            Code::new(sym(Format::QrCode, b"first"), 0.0, 0.0).module_size(3.0),
+            1.0,
+        )
+    };
+    let aztec = || {
+        loose(
+            Code::new(sym(Format::Aztec, b"second"), 0.0, 0.0).module_size(3.0),
+            1.0,
+        )
+    };
+    for seed in 0..5u64 {
+        let base = Scene::new(1200, 900).seed(seed);
+        let one = RandomScene::new(base.clone()).add(qr()).resolve().unwrap();
+        let two = RandomScene::new(base.clone())
+            .add(qr())
+            .add(aztec())
+            .resolve()
+            .unwrap();
+        assert_eq!(one.codes[0], two.codes[0], "seed {seed}");
+        // In front instead: the drawn options (not the free place) match.
+        let front = RandomScene::new(base)
+            .add(aztec())
+            .add(qr())
+            .resolve()
+            .unwrap();
+        let (a, b) = (&two.codes[0], &front.codes[1]);
+        assert_eq!((a.seed, a.tilt, a.curve), (b.seed, b.tilt, b.curve));
+        assert_eq!(a.rotate, b.rotate);
+        assert_eq!(a.warp, b.warp);
+        assert_eq!(a.print_growth, b.print_growth);
+    }
 }

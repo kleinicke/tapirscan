@@ -25,6 +25,7 @@ from tapirscan.write import (
     Code,
     CodeTruth,
     ImageBackground,
+    RandomCode,
     Scene,
     SceneEffects,
     SymbolOptions,
@@ -32,6 +33,7 @@ from tapirscan.write import (
     WrittenImage,
     encode,
     image,
+    random_scene,
     scene,
     svg,
 )
@@ -174,8 +176,8 @@ class WriteTest(unittest.TestCase):
     def test_scene_is_deterministic(self) -> None:
         """A seed reproduces a scene, and its codes read back."""
         codes = [
-            Code("QRCode", "scene", at=(180, 240), module_px=4, rotate=15),
-            Code("EAN13", "400638133393", at=(470, 240), module_px=2, tilt=(10, 0)),
+            Code("QRCode", "scene", at=(180, 240), module_size=4, rotate=15),
+            Code("EAN13", "400638133393", at=(470, 240), module_size=2, tilt=(10, 0)),
         ]
         options: dict[str, Any] = {
             "seed": 11,
@@ -189,14 +191,20 @@ class WriteTest(unittest.TestCase):
         self.assertEqual(len(a.codes[0].corners), 4)
         tile = WrittenImage(4, 4, 1, bytes([90]) * 16)
         photo: ImageBackground = {"type": "image", "image": tile}
-        rgb = scene(200, 200, [Code("Aztec", "c")], color=True, background=photo)
+        rgb = scene(
+            200, 200, [Code("Aztec", "c", at=(100, 100))], channels=4, background=photo
+        )
         self.assertEqual(len(rgb.image.data), 200 * 200 * 4)
         if HAS_READER:
             self.assertEqual(
                 read(a.image, ["QRCode", "EAN13"]), ["4006381333931", "scene"]
             )
         clear = scene(
-            200, 200, [Code("Aztec", "c")], background={"type": "transparent"}
+            200,
+            200,
+            [Code("Aztec", "c", at=(100, 100))],
+            channels=4,
+            background={"type": "transparent"},
         )
         self.assertEqual(clear.image.channels, 4)
         self.assertEqual(set(clear.image.data[3::4]) >= {0, 255}, True)
@@ -227,9 +235,13 @@ class WriteTest(unittest.TestCase):
             return scene(
                 400,
                 300,
-                [Code("QRCode", "worn", at=(200, 150), module_px=5, **(change or {}))],
+                [
+                    Code(
+                        "QRCode", "worn", at=(200, 150), module_size=5, **(change or {})
+                    )
+                ],
                 seed=7,
-                color=True,
+                channels=4,
                 background={"type": "solid", "color": "808080"},
                 effects=effects,
             )
@@ -240,10 +252,9 @@ class WriteTest(unittest.TestCase):
             {"screen": 0.4},
             {"damage": 0.1},
             {"damage": 0.1, "damage_kind": "dropout"},
-            {"occluders": 1},
-            {"occluders": 1, "occluder_kind": "sticker"},
-            {"occluders": 1, "occluder_kind": "sticker", "occluder_size": 2},
+            {"occluders": [{"kind": "dirt", "at": (0.4, 0.4)}]},
             {"occluders": [{"kind": "sticker", "at": (0.5, 0.5)}]},
+            {"occluders": [{"kind": "sticker", "at": (0.5, 0.5), "size": 2}]},
             {"specular": {"strength": 0.6, "position": 0.3, "width": 0.3}, "curve": 30},
             {"side_shade": 0.8, "curve": 40},
             {"bottle": {"color": "285a32", "cap": "ff0000", "top": 1}, "curve": 40},
@@ -269,12 +280,15 @@ class WriteTest(unittest.TestCase):
         cut = scene(
             200,
             200,
-            [Code("QRCode", "cut", at=(10, 100), module_px=5, off_canvas=0.5)],
+            [Code("QRCode", "cut", at=(10, 100), module_size=5)],
         )
         self.assertTrue(0 < cut.codes[0].visible < 1)
         bad: list[tuple[dict[str, Any], str]] = [
             ({"damage_kind": "scratch"}, "unknown damage_kind: scratch"),
-            ({"occluder_kind": "thumb"}, "unknown occluder_kind: thumb"),
+            (
+                {"occluders": [{"kind": "thumb", "at": (0.5, 0.5)}]},
+                "unknown occluder: thumb",
+            ),
             ({"bottle": "285a3280"}, "opaque"),
         ]
         for change, message in bad:
@@ -285,7 +299,7 @@ class WriteTest(unittest.TestCase):
         """Values outside an option's range are errors; explicit ones win."""
 
         def render(change: dict[str, Any] | None = None, **options: Any) -> Scene:  # noqa: ANN401
-            code = Code("QRCode", "range", **(change or {}))
+            code = Code("QRCode", "range", at=(200, 200), **(change or {}))
             return scene(400, 400, [code], **options)
 
         bad_code: list[tuple[dict[str, Any], str]] = [
@@ -295,11 +309,10 @@ class WriteTest(unittest.TestCase):
             ({"curve": 170}, "`curve` must be between 0 and 80"),
             ({"warp": -2}, "`warp`"),
             ({"distance": -1}, "`distance`"),
-            ({"module_px": 0}, "`module_px`"),
+            ({"module_size": 0}, "`module_size`"),
             ({"print_growth": 3}, "`print_growth`"),
             ({"tilt": (90, 0)}, "`tilt`"),
-            ({"occluders": 200}, "`occluders` must be between 0 and 20"),
-            ({"occluder_size": 0}, "`occluder_size`"),
+            ({"occluders": 2}, "`occluders` must be a list"),
             ({"occluders": [{"kind": "sticker", "at": (9, 0)}]}, "`occluder at`"),
             (
                 {"specular": {"strength": 2, "position": 0, "width": 0.3}},
@@ -311,7 +324,7 @@ class WriteTest(unittest.TestCase):
             ({"damage_mix": (0, 0, 0, 0, 0, 0)}, "`damage_mix`"),
             ({"halftone_angles": (1, 2, 3)}, "`halftone_angles`"),
             ({"grain": 2}, "`grain`"),
-            ({"grain": 0.5, "background": "none"}, "`grain`"),
+            ({"grain": 0.5, "background": "transparent"}, "`grain`"),
             ({"rough_edges": -0.1}, "`rough_edges`"),
             ({"fade": 2}, "`fade`"),
             ({"bottle": "285a32"}, "`bottle`"),
@@ -330,15 +343,112 @@ class WriteTest(unittest.TestCase):
         for effects, message in bad_effects:
             with self.assertRaisesRegex(WriteError, message):
                 render(effects=effects)
-        with self.assertRaisesRegex(WriteError, "`random_effects`"):
-            render(random_effects=2)
         with self.assertRaisesRegex(WriteError, "`decoys` must be between 0 and 255"):
             render(decoys=256)
         compressed = render(effects={"jpeg_quality": 100}).image.data
         self.assertNotEqual(compressed, render().image.data)
-        for seed in range(8):
-            kept = render({"damage": 0, "occluders": 0, "random": 1}, seed=seed)
-            self.assertEqual(kept.codes[0].covered, 0)
+
+    def test_random_scene(self) -> None:
+        """The random layer draws open options from the seed into an exact scene."""
+        spec = [
+            RandomCode("QRCode", "drawn", module_size=4),
+            RandomCode("EAN13", "400638133393", module_size=1, curve=(20, 30)),
+        ]
+        a = random_scene(700, 600, spec, seed=21, random=1)
+        b = random_scene(700, 600, spec, seed=21, random=1)
+        self.assertEqual(a, b)
+        self.assertNotEqual(a, random_scene(700, 600, spec, seed=22, random=1))
+        self.assertTrue(all(c.at is not None and c.seed is not None for c in a.codes))
+        self.assertTrue(20 <= (a.codes[1].curve or 0) <= 30)  # noqa: PLR2004
+        self.assertEqual([c.module_size for c in a.codes], [4, 1])
+        shown = a.render()
+        self.assertEqual(shown.image.data, a.render().image.data)
+        exact = scene(
+            700, 600, a.codes, seed=a.seed, effects=a.effects, channels=a.channels
+        )
+        self.assertEqual(exact.image.data, shown.image.data)
+        # Adding a code leaves the others alone.
+        more = random_scene(
+            700, 600, [*spec, RandomCode("Aztec", "z")], seed=21, random=1
+        )
+        self.assertEqual(more.codes[1].tilt, a.codes[1].tilt)
+        self.assertEqual(more.codes[1].seed, a.codes[1].seed)
+        # Pinned values win; strength 0 draws nothing.
+        pinned = random_scene(
+            300,
+            300,
+            [RandomCode("QRCode", "p", at=(150, 150), tilt=(10, 0), damage=0.05)],
+            seed=3,
+            random=1,
+        )
+        self.assertEqual(pinned.codes[0].tilt, (10, 0))
+        self.assertEqual(pinned.codes[0].damage, 0.05)
+        quiet = random_scene(
+            300, 300, [RandomCode("QRCode", "q", at=(150, 150))], seed=3, random=0
+        )
+        self.assertEqual(quiet.codes[0].tilt, (0, 0))
+        self.assertEqual(quiet.codes[0].curve, 0)
+        self.assertEqual(quiet.codes[0].occluders, [])
+        drawn = random_scene(
+            400,
+            400,
+            [
+                RandomCode(
+                    "QRCode",
+                    "o",
+                    at=(200, 200),
+                    occluders=(2, 2),
+                    occluder_kind="sticker",
+                    curve=30,
+                    bottle="285a32",
+                )
+            ],
+            seed=9,
+        )
+        self.assertEqual(len(drawn.codes[0].occluders or []), 2)
+        self.assertIsNotNone(drawn.codes[0].bottle)
+        # Seeds reach 2**64 - 1 as ints or decimal digits.
+        big = 2**64 - 1
+        self.assertEqual(
+            random_scene(100, 100, [], seed=big).seed,
+            random_scene(100, 100, [], seed=str(big)).seed,
+        )
+        fails: list[tuple[Callable[[], object], str]] = [
+            (lambda: random_scene(100, 100, [], seed=2**64), "seed"),
+            (lambda: random_scene(100, 100, [], seed=-1), "seed"),
+            (lambda: random_scene(100, 100, [], random_effects=2), "`random_effects`"),
+            (
+                lambda: random_scene(
+                    100, 100, [RandomCode("QRCode", "x", occluder_size=0)]
+                ),
+                "`occluder_size`",
+            ),
+            (
+                lambda: random_scene(
+                    100,
+                    100,
+                    [RandomCode("QRCode", "x", curve="maybe")],  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
+                ),
+                "auto",
+            ),
+            (
+                lambda: scene(100, 100, [RandomCode("QRCode", "x", at=(1, 1))]),
+                "random_scene",
+            ),
+            (lambda: scene(100, 100, [Code("QRCode", "x")]), "needs `at`"),
+            (
+                lambda: scene(
+                    100,
+                    100,
+                    [Code("QRCode", "x", at=(50, 50), background="transparent")],
+                    background={"type": "transparent"},
+                ),
+                "channels",
+            ),
+        ]
+        for call, message in fails:
+            with self.assertRaisesRegex(WriteError, message):
+                call()
 
     def test_outline_and_covered(self) -> None:
         """The truth follows curved labels and reports occlusion of linear codes."""
@@ -348,7 +458,7 @@ class WriteTest(unittest.TestCase):
                 "EAN13",
                 "400638133393",
                 at=(250, 150),
-                module_px=3,
+                module_size=3,
                 bar_height=60,
                 **change,
             )
@@ -371,7 +481,7 @@ class WriteTest(unittest.TestCase):
         image_ = scene(
             200,
             200,
-            [Code("QRCode", "spot", at=(100, 100), module_px=4)],
+            [Code("QRCode", "spot", at=(100, 100), module_size=4)],
             seed=4,
             background={"type": "solid", "color": "808080"},
             effects=cast("SceneEffects", {"glare": glare}),
@@ -401,7 +511,9 @@ class WriteTest(unittest.TestCase):
         self.assertGreater(len(stars), len(svg("Code39", "AB", human_readable=True)))
         with self.assertRaisesRegex(WriteError, "human_readable"):
             svg("EAN13", data, human_readable=1)  # type: ignore[typeddict-item]
-        made = scene(500, 300, [Code("EAN13", data, human_readable=True)])
+        made = scene(
+            500, 300, [Code("EAN13", data, at=(250, 150), human_readable=True)]
+        )
         self.assertEqual(made.codes[0].printed, "4 006381 333931")
 
     def test_threads(self) -> None:

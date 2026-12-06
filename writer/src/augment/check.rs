@@ -85,10 +85,10 @@ pub(super) fn effects(e: &Effects) -> Result<()> {
 }
 
 pub(super) fn code(c: &Code) -> Result<()> {
-    if !(c.module_px > 0.0 && c.module_px <= 1000.0) {
+    if !(c.module_size > 0.0 && c.module_size <= 1000.0) {
         return Err(invalid(format!(
-            "`module_px` must be above 0 and at most 1000, got {}",
-            c.module_px
+            "`module_size` must be above 0 and at most 1000, got {}",
+            c.module_size
         )));
     }
     finite("at", c.at.0)?;

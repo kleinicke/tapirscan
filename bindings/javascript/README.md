@@ -985,15 +985,30 @@ const { image, codes } = writer.scene({
   background: { type: "clutter" },
   effects: { blur: 0.8, noise: 4, jpegQuality: 70 },
   codes: [
-    { format: "QRCode", data: "hello", at: [400, 360], modulePx: 4, rotate: 20, tilt: [15, -10] },
-    { format: "EAN13", data: "400638133393", at: [900, 360], modulePx: 2, curve: 30 },
+    { format: "QRCode", data: "hello", at: [400, 360], moduleSize: 4, rotate: 20, tilt: [15, -10] },
+    { format: "EAN13", data: "400638133393", at: [900, 360], moduleSize: 2, curve: 30 },
   ],
 });
-for (const c of codes) console.log(c.format, c.text, c.corners, c.modulePx);
+for (const c of codes) console.log(c.format, c.text, c.corners, c.moduleSize);
+```
+
+`scene` draws exactly what you give it (every code needs `at`; `channels: 4`
+gives RGBA). `randomScene` draws the options you leave open from the `seed` (a
+number, a bigint or decimal digits) and returns the exact scene to pass to
+`scene`; an option can be a number, `"auto"` or a `[lo, hi]` range:
+
+```js
+const exact = writer.randomScene({
+  width: 1280,
+  height: 720,
+  seed: 7,
+  codes: [{ format: "QRCode", data: "hello", moduleSize: 4, curve: [10, 30] }],
+});
+const { image, codes } = writer.scene(exact);
 ```
 
 The canvas is plain white unless `background` says otherwise;
-`{ type: "transparent" }` gives an image with a real alpha channel. The scanner
+`{ type: "transparent" }` (with `channels: 4`) gives an image with a real alpha channel. The scanner
 ignores alpha, so pass such an image through `flatten(image, "ffffff")` (exported
 by `tapirscan/write`) before reading it.
 
