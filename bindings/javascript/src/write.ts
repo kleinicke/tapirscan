@@ -201,7 +201,8 @@ export interface WriterImage {
 /** Scene background. Scene colors are opaque: `RRGGBB`; omitted, the canvas is white. */
 export type SceneBackground =
   | { type: "solid"; color: string }
-  | { type: "gradient"; from: string; to: string }
+  /** Linear blend; `angle` is the direction in degrees, 0 (default) from the left edge to the right, 90 from top to bottom. */
+  | { type: "gradient"; from: string; to: string; angle?: number }
   | { type: "texture"; color: string; amount?: number }
   | { type: "clutter" }
   /** No background: an RGBA image with a real alpha channel, also for gray scenes. */
@@ -221,21 +222,94 @@ export type DamageKind =
  * What covers a code: `"mixed"` (default), opaque stickers, translucent tape,
  * fingertips or clusters of dirt.
  */
-export type OccluderKind = "mixed" | "sticker" | "tape" | "finger" | "dirt";
+export type OccluderKind = "sticker" | "tape" | "finger" | "dirt";
+
+/** One occluder in front of a code, placed exactly. */
+export interface SceneOccluder {
+  kind: OccluderKind;
+  /**
+   * Where it sits, in shares of the symbol ([0, 0] its top left, [1, 1] its
+   * bottom right), each -5 to 5: sticker, tape and dirt are centred there, a
+   * finger reaches in from the nearest label edge with its tip there.
+   */
+  at: [number, number];
+  /** 0.1-5: size factor on its usual size (default 1). */
+  size?: number;
+}
+
+/** Specular glare spot of the whole image: one soft spot that whitens what lies under it. */
+export interface SceneGlare {
+  /** 0-1: share of the way each pixel at the spot's centre goes to white. */
+  strength: number;
+  /** 0-1: centre across the canvas width (0 left edge, 1 right edge). */
+  x: number;
+  /** 0-1: centre down the canvas height (0 top edge, 1 bottom edge). */
+  y: number;
+  /** 0.01-1: radius where the spot has fallen to 1/e of its strength, as a share of the canvas's shorter side. */
+  radius: number;
+}
+
+/** Glossy label: one specular stripe along the label (along the bottle when curved). */
+export interface SceneSpecular {
+  /** 0-1: how far the stripe washes ink out towards white. */
+  strength: number;
+  /**
+   * -1 to 1: where it sits across the label. On a flat label, a share of the
+   * half label width from the middle (-1 the left edge, 1 the right edge): a
+   * straight band. On a curved label (`curve`), the same share of the surface
+   * angle `curve`, so the stripe runs along the bottle that far round. Tilt
+   * yaw turns a curved label and moves the stripe with it.
+   */
+  position: number;
+  /** 0.01-2: half width where the stripe has fallen to 1/e, in the units of `position`. */
+  width: number;
+}
+
+/** A bottle drawn around a curved label; omitted proportions use the defaults. */
+export interface SceneBottle {
+  /** Opaque body color `RRGGBB`. */
+  color: string;
+  /** Cap color (default `ebebe6`). */
+  cap?: string;
+  /** 0-3: body above the label's top edge, in label heights (default 0.4). */
+  top?: number;
+  /** 0-5: body below the label's bottom edge, in label heights (default 1.05). */
+  bottom?: number;
+  /** 0.05-3: length of the shoulder to the neck (default 0.7). */
+  shoulder?: number;
+  /** 0.1-0.95: neck radius as a share of the body's (default 0.375). */
+  neck?: number;
+  /** 0-3: length of the neck (default 0.6). */
+  neckLength?: number;
+  /** 0.05-2: length of the cap (default 0.35). */
+  capLength?: number;
+}
 
 /**
  * Whole-image camera and print effects; 0 or absent means off. Ranges are
  * inclusive; `scene()` rejects values outside them with `invalid_option`.
  */
 export interface SceneEffects {
-  /** 0-1: uneven illumination, a linear brightness ramp. */
+  /**
+   * 0-1: uneven illumination, a linear brightness ramp: the light changes by
+   * this share across half the canvas diagonal, brighter on one side and
+   * darker on the other by as much, so the mean brightness stays.
+   */
   gradient?: number;
+  /** Direction in degrees in which the gradient gets brighter: 0 towards the right, 90 towards the bottom (default 0). */
+  gradientAngle?: number;
   /** 0-1: darkening towards the corners. */
   vignette?: number;
   /** 0-1: a soft-edged shadow across part of the image. */
   shadow?: number;
-  /** 0-1: bright specular glare spots. */
-  glare?: number;
+  /** Direction in degrees in which the shadow lies: 0 the right side is dark, 90 the bottom (default 0). */
+  shadowAngle?: number;
+  /** -0.5 to 0.5: the shadow's edge from the canvas centre along `shadowAngle`, as a share of the shorter side (default 0). */
+  shadowOffset?: number;
+  /** 0.001-1: width of the shadow's edge as a share of the shorter side (default 0.08). */
+  shadowSoftness?: number;
+  /** One specular glare spot; absent means none. */
+  glare?: SceneGlare;
   /** 0-50: defocus blur radius in pixels. */
   defocus?: number;
   /** 0-50: Gaussian blur sigma in pixels. */
@@ -261,8 +335,10 @@ export interface SceneEffects {
   jpegQuality?: number;
   /** 0-50: red/blue shift in pixels at the corners (color scenes only). */
   chromatic?: number;
-  /** 0-1: white balance error, a warm or cool cast with a green or magenta tint (color scenes only). */
-  whiteBalance?: number;
+  /** -1 to 1: white balance warmth, red gains and blue loses 0.3 x warmth of its level (negative: cool; color scenes only). */
+  warmth?: number;
+  /** -1 to 1: white balance tint, green gains 0.1 x tint of its level (negative: magenta; color scenes only). */
+  tint?: number;
 }
 
 /**
@@ -272,8 +348,18 @@ export interface SceneEffects {
 export interface SceneCode extends SymbolOptions {
   format: WriteFormat;
   data: Payload;
-  /** Centre in pixels; omitted codes are placed where they fit. */
+  /**
+   * Centre of the label in pixels. Omitted, the code is placed at random where
+   * it fits, from the code's seed (see `offCanvas`).
+   */
   at?: [number, number];
+  /**
+   * Seed of this code's textures (noise, grain, warp waves, crumple creases,
+   * damage marks, occluder shapes). Omitted: the scene `seed` mixed with a key
+   * of the code's format and text, so inserting or reordering codes leaves the
+   * others unchanged (identical codes are numbered in order).
+   */
+  seed?: number;
   /** Smallest module size in pixels after distortion, above 0 to 1000 (default 3). */
   modulePx?: number;
   /** Clockwise rotation in degrees. */
@@ -313,38 +399,57 @@ export interface SceneCode extends SymbolOptions {
   damage?: number;
   /** What the damage looks like; `"dropout"` gives thermal printhead streaks. */
   damageKind?: DamageKind;
-  /** Number of things in front of the code, a whole number 0-20, of kind `occluderKind`. */
-  occluders?: number;
-  /** What covers the code. */
+  /**
+   * Things in front of the code: a list of occluders placed exactly, or a
+   * whole number 0-20 of occluders at random places (of kind `occluderKind`,
+   * mixed when omitted, and size `occluderSize`), drawn from the code's seed.
+   */
+  occluders?: number | SceneOccluder[];
+  /** Kind of the randomly placed occluders (with a number in `occluders`). */
   occluderKind?: OccluderKind;
-  /** 0.1-5: size factor of the occluders (default 1). */
+  /** 0.1-5: size factor of the randomly placed occluders (default 1). */
   occluderSize?: number;
   /**
-   * Where the occluders sit, in shares of the symbol ([0, 0] top left, [1, 1]
-   * bottom right), each -5 to 5; omitted picks random places. A finger reaches
-   * in from the nearest label edge with its tip there.
+   * Weights of the kinds of `damageKind: "mixed"` damage, six numbers >= 0 that
+   * are not all zero: scratches, scuffs, voids, blots, dropout and tears
+   * (default 3, 2, 2.6, 1.4, 0.7, 0.3; tears only appear with `damage` of 0.08
+   * or more).
    */
-  occluderAt?: [number, number];
+  damageMix?: [number, number, number, number, number, number];
   /** 0-10: halftone screen period in modules (0 = solid ink). */
   halftone?: number;
+  /** Screen angles in degrees of the halftone's black, cyan, magenta and yellow screens (default 15, 75, 0, 45). */
+  halftoneAngles?: [number, number, number, number];
   /** 0-10: shown on a display with this pixel pitch in modules (0 = printed). */
   screen?: number;
-  /** 0-1: glossy surface with a specular stripe (along the bottle when curved). */
-  shine?: number;
+  /**
+   * Glossy surface with a specular stripe. With `random`, omitting it draws one;
+   * a given one is used as it is.
+   */
+  specular?: SceneSpecular;
+  /** 0-1: how much the dark sides of a curved label are shaded (default 0.3). */
+  sideShade?: number;
+  /** 1-8: samples per pixel and side for anti-aliasing (default 3). */
+  samples?: number;
   /** 0-1: paper grain, mottling and fibres of the label (needs a label). */
   grain?: number;
   /** 0-1: ragged ink edges, ink bleeding and breaking along the paper's fibres. */
   roughEdges?: number;
   /** 0-1: faded, uneven ink in soft patches and mottles. */
   fade?: number;
-  /** Opaque bottle color `RRGGBB`, drawn around the label; needs a `curve` of at least 1. */
-  bottle?: string;
+  /**
+   * A bottle drawn around the label; needs a `curve` of at least 1. A color
+   * `RRGGBB` alone uses the default proportions (random ones with `random`).
+   */
+  bottle?: string | SceneBottle;
   /** Share (0-1) of a randomly placed code's width and height that may lie off the canvas. */
   offCanvas?: number;
   /**
    * 0-1: random tilt, curve, warp, crumple, contrast, print growth, damage,
-   * occluders and shine of this strength, for those that are omitted (any value
-   * you set wins, 0 included); never rotates the code.
+   * occluders, specular stripe and bottle proportions of this strength, for
+   * those that are omitted (any value you set wins, 0 included); never rotates
+   * the code. They are drawn by the random front end, which hands the exact
+   * values to the scene.
    */
   random?: number;
 }
@@ -580,7 +685,7 @@ class WasmWriter implements Writer {
     }
     if (bg?.type === "solid") lines.push(`background=solid:${color(bg.color)}`);
     else if (bg?.type === "gradient")
-      lines.push(`background=gradient:${color(bg.from)},${color(bg.to)}`);
+      lines.push(`background=gradient:${color(bg.from)},${color(bg.to)},${num(bg.angle ?? 0)}`);
     else if (bg?.type === "texture")
       lines.push(`background=texture:${color(bg.color)},${num(bg.amount ?? 0.3)}`);
     else if (bg?.type === "clutter") lines.push("background=clutter");
@@ -597,8 +702,12 @@ class WasmWriter implements Writer {
       );
       pixels = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
     }
-    for (const [key, value] of Object.entries(options.effects ?? {}))
-      if (value !== undefined) lines.push(`${snake(key)}=${num(value as number)}`);
+    for (const [key, value] of Object.entries(options.effects ?? {})) {
+      if (value === undefined) continue;
+      if (key === "glare") {
+        lines.push(`glare=${parts(value as SceneGlare, "glare", GLARE).join(",")}`);
+      } else lines.push(`${snake(key)}=${num(value as number)}`);
+    }
     for (const code of options.codes) lines.push("code", ...codeLines(code));
     const { meta, bytes } = this.run(lines, pixels);
     const codes = (meta.codes as Record<string, unknown>[]).map((c): SceneTruth => ({
@@ -792,6 +901,7 @@ const CODE: Keys<Omit<SceneCode, keyof SymbolOptions>> = {
   format: true,
   data: true,
   at: true,
+  seed: true,
   modulePx: true,
   rotate: true,
   tilt: true,
@@ -815,16 +925,30 @@ const CODE: Keys<Omit<SceneCode, keyof SymbolOptions>> = {
   occluders: true,
   occluderKind: true,
   occluderSize: true,
-  occluderAt: true,
+  damageMix: true,
   halftone: true,
+  halftoneAngles: true,
   screen: true,
-  shine: true,
+  specular: true,
+  sideShade: true,
+  samples: true,
   grain: true,
   roughEdges: true,
   fade: true,
   bottle: true,
   offCanvas: true,
   random: true,
+};
+
+const BOTTLE: Keys<SceneBottle> = {
+  color: true,
+  cap: true,
+  top: true,
+  bottom: true,
+  shoulder: true,
+  neck: true,
+  neckLength: true,
+  capLength: true,
 };
 
 const SCENE: Keys<SceneOptions> = {
@@ -841,8 +965,12 @@ const SCENE: Keys<SceneOptions> = {
 
 const EFFECTS: Keys<SceneEffects> = {
   gradient: true,
+  gradientAngle: true,
   vignette: true,
   shadow: true,
+  shadowAngle: true,
+  shadowOffset: true,
+  shadowSoftness: true,
   glare: true,
   defocus: true,
   blur: true,
@@ -855,12 +983,27 @@ const EFFECTS: Keys<SceneEffects> = {
   gamma: true,
   jpegQuality: true,
   chromatic: true,
-  whiteBalance: true,
+  warmth: true,
+  tint: true,
 };
+
+const GLARE = ["strength", "x", "y", "radius"] as const;
+const SPECULAR = ["strength", "position", "width"] as const;
+
+/** The numbers of an object whose fields are all required, in the order of `names`. */
+function parts<T extends object>(o: T, what: string, names: readonly string[]): string[] {
+  if (typeof o !== "object" || o === null) throw invalid(`\`${what}\` must be an object`);
+  known(o, `${what} option`, Object.fromEntries(names.map((n) => [n, true as const])));
+  return names.map((n) => {
+    const v = (o as Record<string, unknown>)[n];
+    if (v === undefined) throw invalid(`\`${what}\` needs \`${n}\``);
+    return num(v as number);
+  });
+}
 
 const BACKGROUNDS: Record<SceneBackground["type"], Record<string, true>> = {
   solid: { color: true },
-  gradient: { from: true, to: true },
+  gradient: { from: true, to: true, angle: true },
   texture: { color: true, amount: true },
   clutter: {},
   transparent: {},
@@ -917,6 +1060,12 @@ function symbolLines(format: WriteFormat, data: Payload, o: SymbolOptions): stri
   return lines;
 }
 
+function list(values: number[], length: number, name: string): string {
+  if (!Array.isArray(values) || values.length !== length)
+    throw invalid(`\`${name}\` takes ${length} numbers`);
+  return values.map(num).join(",");
+}
+
 function quietZone(q: number | [number, number, number, number]): string {
   return `quiet_zone=${(typeof q === "number" ? [q] : q).map(num).join(",")}`;
 }
@@ -951,7 +1100,17 @@ function codeLines(c: SceneCode): string[] {
   const lines = symbolLines(c.format, c.data, c);
   if (c.at) lines.push(`at=${num(c.at[0])},${num(c.at[1])}`);
   if (c.tilt) lines.push(`tilt=${num(c.tilt[0])},${num(c.tilt[1])}`);
-  if (c.occluderAt) lines.push(`occluder_at=${num(c.occluderAt[0])},${num(c.occluderAt[1])}`);
+  if (c.damageMix) lines.push(`damage_mix=${list(c.damageMix, 6, "damageMix")}`);
+  if (c.halftoneAngles)
+    lines.push(`halftone_angles=${list(c.halftoneAngles, 4, "halftoneAngles")}`);
+  if (c.specular) lines.push(`specular=${parts(c.specular, "specular", SPECULAR).join(",")}`);
+  if (typeof c.occluders === "object") {
+    if (!Array.isArray(c.occluders)) throw invalid("`occluders` must be a number or a list");
+    for (const o of c.occluders) {
+      const [x, y] = o.at ?? [];
+      lines.push(`occluder=${text(o.kind)},${num(x)},${num(y)},${num(o.size ?? 1)}`);
+    }
+  } else if (c.occluders !== undefined) lines.push(`occluders=${num(c.occluders)}`);
   for (const key of [
     "modulePx",
     "rotate",
@@ -963,11 +1122,12 @@ function codeLines(c: SceneCode): string[] {
     "printGrowth",
     "barHeight",
     "damage",
-    "occluders",
     "occluderSize",
     "halftone",
     "screen",
-    "shine",
+    "sideShade",
+    "samples",
+    "seed",
     "grain",
     "roughEdges",
     "fade",
@@ -983,7 +1143,22 @@ function codeLines(c: SceneCode): string[] {
   if (c.foreground !== undefined) lines.push(`foreground=${color(c.foreground)}`);
   if (c.background !== undefined)
     lines.push(`background=${c.background === "none" ? "none" : color(c.background)}`);
-  if (c.bottle !== undefined) lines.push(`bottle=${color(c.bottle)}`);
+  if (typeof c.bottle === "string") lines.push(`bottle=${color(c.bottle)}`);
+  else if (c.bottle !== undefined) {
+    const b = c.bottle;
+    known(b, "bottle option", BOTTLE);
+    lines.push(`bottle=${color(b.color)}`);
+    if (b.cap !== undefined) lines.push(`cap=${color(b.cap)}`);
+    for (const [key, name] of [
+      ["top", "bottle_top"],
+      ["bottom", "bottle_bottom"],
+      ["shoulder", "shoulder"],
+      ["neck", "neck"],
+      ["neckLength", "neck_length"],
+      ["capLength", "cap_length"],
+    ] as const)
+      if (b[key] !== undefined) lines.push(`${name}=${num(b[key])}`);
+  }
   if (c.damageKind !== undefined) lines.push(`damage_kind=${text(c.damageKind)}`);
   if (c.occluderKind !== undefined) lines.push(`occluder_kind=${text(c.occluderKind)}`);
   if (c.quietZone !== undefined) lines.push(quietZone(c.quietZone));

@@ -243,7 +243,14 @@ class WriteTest(unittest.TestCase):
             {"occluders": 1},
             {"occluders": 1, "occluder_kind": "sticker"},
             {"occluders": 1, "occluder_kind": "sticker", "occluder_size": 2},
-            {"occluders": 1, "occluder_kind": "sticker", "occluder_at": (0.5, 0.5)},
+            {"occluders": [{"kind": "sticker", "at": (0.5, 0.5)}]},
+            {"specular": {"strength": 0.6, "position": 0.3, "width": 0.3}, "curve": 30},
+            {"side_shade": 0.8, "curve": 40},
+            {"bottle": {"color": "285a32", "cap": "ff0000", "top": 1}, "curve": 40},
+            {"halftone": 0.5, "halftone_angles": (20, 70, 5, 40)},
+            {"damage": 0.1, "damage_mix": (1, 0, 0, 0, 0, 0)},
+            {"samples": 1},
+            {"seed": 99, "damage": 0.1},
             {"grain": 0.6},
             {"rough_edges": 0.6},
             {"fade": 0.6},
@@ -256,7 +263,8 @@ class WriteTest(unittest.TestCase):
             render({"curve": 40}).image.data,
         )
         self.assertNotEqual(render(effects={"chromatic": 3}).image.data, plain)
-        self.assertNotEqual(render(effects={"white_balance": 0.8}).image.data, plain)
+        self.assertNotEqual(render(effects={"warmth": 0.8}).image.data, plain)
+        self.assertNotEqual(render(effects={"tint": -0.6}).image.data, plain)
         self.assertEqual(render().codes[0].visible, 1)
         cut = scene(
             200,
@@ -292,7 +300,16 @@ class WriteTest(unittest.TestCase):
             ({"tilt": (90, 0)}, "`tilt`"),
             ({"occluders": 200}, "`occluders` must be between 0 and 20"),
             ({"occluder_size": 0}, "`occluder_size`"),
-            ({"occluder_at": (9, 0)}, "`occluder_at`"),
+            ({"occluders": [{"kind": "sticker", "at": (9, 0)}]}, "`occluder at`"),
+            (
+                {"specular": {"strength": 2, "position": 0, "width": 0.3}},
+                "`specular strength`",
+            ),
+            ({"specular": {"strength": 0.5}}, "`specular` needs"),
+            ({"side_shade": 2}, "`side_shade`"),
+            ({"samples": 0}, "`samples`"),
+            ({"damage_mix": (0, 0, 0, 0, 0, 0)}, "`damage_mix`"),
+            ({"halftone_angles": (1, 2, 3)}, "`halftone_angles`"),
             ({"grain": 2}, "`grain`"),
             ({"grain": 0.5, "background": "none"}, "`grain`"),
             ({"rough_edges": -0.1}, "`rough_edges`"),
@@ -344,12 +361,26 @@ class WriteTest(unittest.TestCase):
         straight = (clean.corners[0][1] + clean.corners[1][1]) / 2
         self.assertGreater(abs(clean.outline[8][1] - straight), 2)
         finger = truth(
-            occluders=1,
-            occluder_kind="finger",
-            occluder_size=2,
-            occluder_at=(0.5, 0.5),
+            occluders=[{"kind": "finger", "at": (0.5, 0.5), "size": 2}],
         )
         self.assertGreater(finger.covered, 0.02)
+
+    def test_glare_is_one_spot(self) -> None:
+        """Glare is an object with its position; a bare number is an error."""
+        glare = {"strength": 1, "x": 0.9, "y": 0.1, "radius": 0.1}
+        image_ = scene(
+            200,
+            200,
+            [Code("QRCode", "spot", at=(100, 100), module_px=4)],
+            seed=4,
+            background={"type": "solid", "color": "808080"},
+            effects=cast("SceneEffects", {"glare": glare}),
+        ).image
+        px = image_.data[(20 * 200 + 180) * image_.channels]
+        self.assertGreater(px, 240)
+        self.assertLess(image_.data[(180 * 200 + 20) * image_.channels], 200)
+        with self.assertRaises(WriteError):
+            scene(200, 200, [], effects=cast("SceneEffects", {"glare": 0.5}))
 
     def test_human_readable(self) -> None:
         """Text and guard bars widen the margins; truth carries the printed line."""

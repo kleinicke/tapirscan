@@ -1,7 +1,7 @@
 //! Symbols drawn with their human-readable text and extended guard bars read
 //! exactly as the bare bars do.
 
-use tapirscan_write::augment::{Code, Scene};
+use tapirscan_write::augment::{Code, Loose, RandomScene, Scene};
 use tapirscan_write::{Format, Options, RenderOptions, Symbol, Variant, encode, render};
 use tapirscan_write_roundtrip::{read_formats, read_image, reader_format};
 
@@ -151,14 +151,15 @@ fn scenes_read_with_text() {
     .collect();
     let (mut read, mut total) = (0, 0);
     for seed in 0..8u64 {
-        let mut scene = Scene::new(1600, 1200).seed(seed);
+        let mut scene = RandomScene::new(Scene::new(1600, 1200).seed(seed));
         for s in &symbols {
-            scene = scene.add(
-                Code::new(s.clone())
+            let mut loose = Loose::new(
+                Code::new(s.clone(), 0.0, 0.0)
                     .module_px(3.0)
-                    .human_readable()
-                    .random(0.2),
+                    .human_readable(),
             );
+            loose.random = 0.2;
+            scene = scene.add(loose);
         }
         let sample = scene.render().expect("render");
         let formats = symbols

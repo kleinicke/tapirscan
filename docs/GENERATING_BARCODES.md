@@ -341,7 +341,13 @@ sample = scene(
 )
 ```
 
-Codes without `at` are placed at random free spots; a code that does not fit raises an error.
+The core draws exactly what its parameters say. Only texture realisations
+(noise, grain, warp waves, crumple creases, damage marks, occluder, clutter and
+decoy shapes) use random numbers, each from its own seed. A code's `seed`
+defaults to the scene `seed` mixed with a key of its format and text (identical
+codes are numbered in order), so adding, removing or reordering other codes
+never changes it. Codes without `at` are placed at random free spots by the
+`random` front end; a code that does not fit raises an error.
 
 JavaScript and Python differ only in naming and in how per-code symbol options are passed:
 
@@ -353,7 +359,8 @@ JavaScript and Python differ only in naming and in how per-code symbol options a
 | `encode(...).gridWidth` / `.gridHeight`         | `encode(...).grid_width` / `.grid_height`; `.grid()` rows |
 
 Backgrounds are the same objects in both: `{ type: "solid", color }`,
-`{ type: "gradient", from, to }`, `{ type: "texture", color, amount }`,
+`{ type: "gradient", from, to, angle }` (`angle` in degrees: 0 brightens towards
+the right, 90 towards the bottom; default 0), `{ type: "texture", color, amount }`,
 `{ type: "clutter" }`, `{ type: "image", image }` and `{ type: "transparent" }`.
 
 ### On your own photo
@@ -398,48 +405,75 @@ make it sit in the scene.
 Every number has one range, the same in Rust, JavaScript and Python (ends
 included). A value outside it, or one that is not finite, is an
 `invalid_option` error; nothing is clamped. `damageKind`, `occluderKind`,
-`occluderSize` and `occluderAt` only matter with `damage` or `occluders`.
+`occluderSize` only matters with a number in `occluders`, and `damageMix` only
+with kind `mixed`.
 
-| Option                           | Range (default)               | Effect                                                                                       |
-| -------------------------------- | ----------------------------- | -------------------------------------------------------------------------------------------- |
-| `at`                             | pixels (a free spot)          | centre of the label: the code with its quiet zone, text and longer guard bars                |
-| `modulePx` / `module_px`         | above 0 to 1000 (3)           | smallest module size in pixels after distortion                                              |
-| `rotate`                         | any angle (0)                 | clockwise in-plane rotation in degrees                                                       |
-| `tilt`                           | yaw and pitch, each -85 to 85 | perspective tilt in degrees                                                                  |
-| `distance`                       | 0.5–100 (2.5)                 | camera distance in label diagonals; smaller is a stronger perspective                        |
-| `curve`                          | 0–80 (0)                      | label on a bottle: degrees its half width wraps around a cylinder (more is a thinner bottle) |
-| `bottle`                         | opaque `RRGGBB`               | draws the bottle itself around a curved label; needs a `curve` of at least 1                 |
-| `shine`                          | 0–1 (0)                       | glossy label: a specular stripe along the bottle and still darker sides                      |
-| `warp`                           | 0–10 (0)                      | wavy paper: how far the print moves at most, in modules                                      |
-| `crumple`                        | 0–5 (0)                       | crumpled paper with sharp folds: height scale in modules (typically 0.5–3)                   |
-| `mirror`, `invert`               | flags                         | mirrored, light-on-dark                                                                      |
-| `foreground`, `background`       | opaque `RRGGBB`               | ink and label colors; background `"none"` prints the ink straight on the scene               |
-| `contrast`                       | 0–1 (1)                       | how far ink and paper are apart                                                              |
-| `printGrowth` / `print_growth`   | -1 to 1 (0)                   | ink spread in modules (negative: thinner bars)                                               |
-| `quietZone` / `quiet_zone`       | as for `image`                | quiet zone in modules                                                                        |
-| `barHeight` / `bar_height`       | whole number, 1–65535         | bar height of linear codes in modules                                                        |
-| `humanReadable`, `guardBars`     | as for `image`                | [printed text and guard bars](#printed-text-and-guard-bars); distortions apply to them too   |
-| `asterisks`                      | flag                          | `*` around a printed Code 39 line                                                            |
-| `grain`                          | 0–1 (0)                       | paper grain: mottling and fibres that darken paper and ink unevenly; needs a label           |
-| `roughEdges` / `rough_edges`     | 0–1 (0)                       | ragged ink edges: ink bleeds and breaks along the paper's fibres, by up to about 0.4 modules |
-| `fade`                           | 0–1 (0)                       | faded, uneven ink in soft patches and mottles, as from a worn ribbon or an old print         |
-| `damage`                         | 0–1 (0)                       | share of the symbol area damaged; for kind `cells`, share of module cells flipped            |
-| `damageKind` / `damage_kind`     | see below (`mixed`)           | what the damage looks like                                                                   |
-| `occluders`                      | whole number, 0–20 (0)        | number of things in front of the code                                                        |
-| `occluderKind` / `occluder_kind` | see below (`mixed`)           | what they are                                                                                |
-| `occluderSize` / `occluder_size` | 0.1–5 (1)                     | factor on their usual size                                                                   |
-| `occluderAt` / `occluder_at`     | each -5 to 5 (random)         | where they sit, in shares of the symbol: (0, 0) its top-left, (1, 1) its bottom-right corner |
-| `halftone`                       | 0–10 (0)                      | halftone screen period in modules (0: solid ink)                                             |
-| `screen`                         | 0–10 (0)                      | code shown on a display: pixel pitch in modules (0: printed)                                 |
-| `offCanvas` / `off_canvas`       | 0–1 (0)                       | share of a randomly placed code's width and height that may lie off the canvas               |
-| `random`                         | 0–1 (0)                       | random distortions of that strength, see below                                               |
+| Option                               | Range (default)                                 | Effect                                                                                       |
+| ------------------------------------ | ----------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `at`                                 | pixels (a free spot)                            | centre of the label: the code with its quiet zone, text and longer guard bars                |
+| `seed`                               | whole number (from scene)                       | seed of this code's textures; default: scene seed mixed with a key of format and text        |
+| `modulePx` / `module_px`             | above 0 to 1000 (3)                             | smallest module size in pixels after distortion                                              |
+| `rotate`                             | any angle (0)                                   | clockwise in-plane rotation in degrees                                                       |
+| `tilt`                               | yaw and pitch, each -85 to 85                   | perspective tilt in degrees                                                                  |
+| `distance`                           | 0.5–100 (2.5)                                   | camera distance in label diagonals; smaller is a stronger perspective                        |
+| `curve`                              | 0–80 (0)                                        | label on a bottle: degrees its half width wraps around a cylinder (more is a thinner bottle) |
+| `bottle`                             | opaque `RRGGBB` or object                       | draws the bottle around a curved label (needs a `curve` of at least 1); see below            |
+| `specular`                           | `{ strength, position, width }`                 | glossy label: one specular stripe, see below                                                 |
+| `sideShade` / `side_shade`           | 0–1 (0.3)                                       | how much the dark sides of a curved label are shaded                                         |
+| `samples`                            | whole number, 1–8 (3)                           | samples per pixel and side for anti-aliasing                                                 |
+| `halftoneAngles` / `halftone_angles` | four angles (15, 75, 0, 45)                     | screen angles in degrees of the black, cyan, magenta and yellow halftone screens             |
+| `damageMix` / `damage_mix`           | six weights ≥ 0 (3, 2, 2.6, 1.4, 0.7, 0.3)      | scratches, scuffs, voids, blots, dropout, tears in kind `mixed`; not all zero                |
+| `warp`                               | 0–10 (0)                                        | wavy paper: how far the print moves at most, in modules                                      |
+| `crumple`                            | 0–5 (0)                                         | crumpled paper with sharp folds: height scale in modules (typically 0.5–3)                   |
+| `mirror`, `invert`                   | flags                                           | mirrored, light-on-dark                                                                      |
+| `foreground`, `background`           | opaque `RRGGBB`                                 | ink and label colors; background `"none"` prints the ink straight on the scene               |
+| `contrast`                           | 0–1 (1)                                         | how far ink and paper are apart                                                              |
+| `printGrowth` / `print_growth`       | -1 to 1 (0)                                     | ink spread in modules (negative: thinner bars)                                               |
+| `quietZone` / `quiet_zone`           | as for `image`                                  | quiet zone in modules                                                                        |
+| `barHeight` / `bar_height`           | whole number, 1–65535                           | bar height of linear codes in modules                                                        |
+| `humanReadable`, `guardBars`         | as for `image`                                  | [printed text and guard bars](#printed-text-and-guard-bars); distortions apply to them too   |
+| `asterisks`                          | flag                                            | `*` around a printed Code 39 line                                                            |
+| `grain`                              | 0–1 (0)                                         | paper grain: mottling and fibres that darken paper and ink unevenly; needs a label           |
+| `roughEdges` / `rough_edges`         | 0–1 (0)                                         | ragged ink edges: ink bleeds and breaks along the paper's fibres, by up to about 0.4 modules |
+| `fade`                               | 0–1 (0)                                         | faded, uneven ink in soft patches and mottles, as from a worn ribbon or an old print         |
+| `damage`                             | 0–1 (0)                                         | share of the symbol area damaged; for kind `cells`, share of module cells flipped            |
+| `damageKind` / `damage_kind`         | see below (`mixed`)                             | what the damage looks like                                                                   |
+| `occluders`                          | list of `{ kind, at, size? }`, or a number 0–20 | exact occluders (below), or that many drawn by `random`                                      |
+| `occluderKind` / `occluder_kind`     | see below                                       | kind of the drawn ones (with a number in `occluders`)                                        |
+| `occluderSize` / `occluder_size`     | 0.1–5 (1)                                       | size factor of the drawn ones                                                                |
+| `halftone`                           | 0–10 (0)                                        | halftone screen period in modules (0: solid ink)                                             |
+| `screen`                             | 0–10 (0)                                        | code shown on a display: pixel pitch in modules (0: printed)                                 |
+| `offCanvas` / `off_canvas`           | 0–1 (0)                                         | share of a randomly placed code's width and height that may lie off the canvas               |
+| `random`                             | 0–1 (0)                                         | random distortions of that strength, see below                                               |
+
+`specular` has `strength` (0–1: how far the stripe washes ink out towards
+white), `position` (-1 to 1) and `width` (0.01–2: the half width where the
+stripe has fallen to 1/e, in the units of `position`). On a flat label
+`position` is a share of the half label width from the middle (-1 the left
+edge, 1 the right edge) and the stripe is a straight band there. On a curved
+label (`curve`) it is the same share of the surface angle `curve`, so the
+stripe runs along the bottle that far round; tilt yaw turns a curved label and
+moves the stripe with it. The dark sides of a curved label are shaded
+separately by `sideShade`.
+
+A `bottle` object has `color` and optionally `cap` (`ebebe6`), `top` (0–3, 0.4:
+body above the label in label heights), `bottom` (0–5, 1.05), `shoulder`
+(0.05–3, 0.7: length of the shoulder), `neck` (0.1–0.95, 0.375: neck radius as a
+share of the body's), `neckLength` / `neck_length` (0–3, 0.6) and `capLength` /
+`cap_length` (0.05–2, 0.35).
+
+Occluders are given exactly as `{ kind, at, size }`: `at` is where they sit in
+shares of the symbol ((0, 0) its top-left, (1, 1) its bottom-right corner, each
+-5 to 5) and `size` a factor on their usual size (0.1–5, default 1). A plain
+number in `occluders` has the random front end draw that many places.
 
 `random` draws `tilt`, `curve`, `warp`, `crumple`, `contrast`, `printGrowth`,
-`damage`, `occluders` and `shine` from the scene seed, each only if you leave it
-out: any value you set wins, `contrast: 1` or `damage: 0` included. It never
-rotates a code in the image plane and adds no paper effects (`grain`,
-`roughEdges`, `fade`). Every random feature has its own stream, so adding one
-option leaves the others as they were.
+`damage`, `occluders`, a `specular` stripe and the bottle proportions from the
+scene seed, each only if you leave it out: any value you set wins,
+`contrast: 1` or `damage: 0` included. It never rotates a code in the image
+plane and adds no paper effects (`grain`, `roughEdges`, `fade`). It draws
+explicit values and hands them to the exact core, and every random feature has
+its own stream, so adding one option leaves the others as they were.
 
 Damage kinds:
 
@@ -458,16 +492,15 @@ Occluders:
 
 | `occluderKind` | Looks like                                        |
 | -------------- | ------------------------------------------------- |
-| `mixed`        | any of the below                                  |
 | `sticker`      | opaque rounded rectangles of paper or plastic     |
 | `tape`         | translucent strips; the code often stays readable |
 | `finger`       | a shaded fingertip reaching in from an edge       |
 | `dirt`         | clusters of soft, semi-opaque spots               |
 
-Random places often miss the symbol or only graze it. To be sure of a hit, set
-`occluderAt` inside it, for example (0.5, 0.5), and raise `occluderSize`; to
-keep an occluder off the symbol, place it well outside with a small size, for
-example `occluderAt` (0.5, -2.5) and `occluderSize` 0.3. Stickers, tape and
+Random places often miss the symbol or only graze it. To be sure of a hit, give
+`at` inside it, for example (0.5, 0.5), and raise `size`; to keep an occluder
+off the symbol, place it well outside with a small size, for example `at`
+(0.5, -2.5) and `size` 0.3. Stickers, tape and
 dirt are centred on that point; a finger reaches in from the nearest label edge
 and ends with its tip there. `covered` in the ground truth says what was hit.
 
@@ -482,7 +515,7 @@ There are no material presets; these combinations are good starting points:
 | -------------- | ------------------------------------------------------------------------------------------------------------ |
 | matte paper    | `foreground` `1e1c1c`, `background` `ece9e2`, `grain` 0.25, `roughEdges` 0.15, `printGrowth` 0.08            |
 | coarse paper   | `foreground` `2d241c`, `background` `c4a880`, `grain` 0.9, `roughEdges` 0.5, `fade` 0.25, `printGrowth` 0.15 |
-| glossy plastic | `foreground` `08080a`, `background` `fafafc`, `shine` 0.5, `curve` 35, `warp` 0.4                            |
+| glossy plastic | `foreground` `08080a`, `background` `fafafc`, `specular` (0.5, 0.2, 0.3), `curve` 35, `warp` 0.4             |
 
 A curved label is seen by a level camera: the middle column keeps its shape,
 and towards the sides columns narrow, the top and bottom edges curve towards each
@@ -497,21 +530,27 @@ codes.
 These go in `effects`; 0 or absent means off, and the ranges are checked like
 those of a code.
 
-| Effect                                    | Range                   | What it does                                                                       |
-| ----------------------------------------- | ----------------------- | ---------------------------------------------------------------------------------- |
-| `gradient`, `vignette`, `shadow`, `glare` | 0–1                     | lighting: brightness ramp, dark corners, soft shadow, specular spots               |
-| `chromatic`                               | 0–50                    | red/blue shift in pixels at the corners (color scenes only)                        |
-| `defocus`                                 | 0–50                    | defocus blur radius in pixels                                                      |
-| `blur`                                    | 0–50                    | Gaussian blur sigma in pixels                                                      |
-| `motionBlur` / `motion_blur`              | 0–200                   | motion blur length in pixels                                                       |
-| `motionAngle` / `motion_angle`            | any angle               | its direction in degrees                                                           |
-| `downsample`                              | 0 or 1–16               | render larger, scale down by this factor and back up                               |
-| `noise`                                   | 0–255                   | Gaussian sensor noise sigma in 8-bit levels                                        |
-| `shotNoise` / `shot_noise`                | 0–100                   | signal-dependent noise sigma at full white                                         |
-| `saltPepper` / `salt_pepper`              | 0–1                     | share of pixels hit by impulse noise, each moving one channel with a little spread |
-| `whiteBalance` / `white_balance`          | 0–1                     | warm or cool cast with a green or magenta tint (color scenes only)                 |
-| `gamma`                                   | 0 or 0.1–10             | gamma on the final tones (above 1 darkens)                                         |
-| `jpegQuality` / `jpeg_quality`            | 0 or whole number 1–100 | JPEG-like 8×8 block quantisation, with 4:2:0 chroma on color images; 0 is none     |
+| Effect                               | Range                        | What it does                                                                                                                                                                                                                                                                 |
+| ------------------------------------ | ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `gradient`, `vignette`, `shadow`     | 0–1                          | lighting: brightness ramp (mean-neutral), dark corners, soft shadow                                                                                                                                                                                                          |
+| `gradientAngle` / `gradient_angle`   | any angle (0)                | direction in which the ramp brightens: 0 to the right, 90 to the bottom                                                                                                                                                                                                      |
+| `shadowAngle` / `shadow_angle`       | any angle (0)                | direction in which the shadow lies: 0 the right side is dark, 90 the bottom                                                                                                                                                                                                  |
+| `shadowOffset` / `shadow_offset`     | -0.5 to 0.5 (0)              | its edge from the canvas centre, as a share of the shorter side                                                                                                                                                                                                              |
+| `shadowSoftness` / `shadow_softness` | 0.001–1 (0.08)               | width of its edge as a share of the shorter side                                                                                                                                                                                                                             |
+| `glare`                              | `{ strength, x, y, radius }` | one bright spot: `strength` 0–1 is the share of the way to white at its centre, `x` and `y` (0–1) its centre as fractions of the canvas width and height (0 left/top, 1 right/bottom), `radius` (0.01–1) where it has fallen to 1/e, as a share of the canvas's shorter side |
+| `chromatic`                          | 0–50                         | red/blue shift in pixels at the corners (color scenes only)                                                                                                                                                                                                                  |
+| `defocus`                            | 0–50                         | defocus blur radius in pixels                                                                                                                                                                                                                                                |
+| `blur`                               | 0–50                         | Gaussian blur sigma in pixels                                                                                                                                                                                                                                                |
+| `motionBlur` / `motion_blur`         | 0–200                        | motion blur length in pixels                                                                                                                                                                                                                                                 |
+| `motionAngle` / `motion_angle`       | any angle                    | its direction in degrees                                                                                                                                                                                                                                                     |
+| `downsample`                         | 0 or 1–16                    | render larger, scale down by this factor and back up                                                                                                                                                                                                                         |
+| `noise`                              | 0–255                        | Gaussian sensor noise sigma in 8-bit levels                                                                                                                                                                                                                                  |
+| `shotNoise` / `shot_noise`           | 0–100                        | signal-dependent noise sigma at full white                                                                                                                                                                                                                                   |
+| `saltPepper` / `salt_pepper`         | 0–1                          | share of pixels hit by impulse noise, each moving one channel with a little spread                                                                                                                                                                                           |
+| `warmth`                             | -1 to 1 (0)                  | white balance: red gains and blue loses 0.3 × warmth of its level (color scenes)                                                                                                                                                                                             |
+| `tint`                               | -1 to 1 (0)                  | white balance: green gains 0.1 × tint of its level (color scenes only)                                                                                                                                                                                                       |
+| `gamma`                              | 0 or 0.1–10                  | gamma on the final tones (above 1 darkens)                                                                                                                                                                                                                                   |
+| `jpegQuality` / `jpeg_quality`       | 0 or whole number 1–100      | JPEG-like 8×8 block quantisation, with 4:2:0 chroma on color images; 0 is none                                                                                                                                                                                               |
 
 Very small blur values (a fraction of a pixel) can leave the image unchanged.
 `randomEffects` / `random_effects` (0–1) draws the effects you do not set; one

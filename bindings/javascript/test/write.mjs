@@ -175,7 +175,14 @@ test("scenes are deterministic and carry ground truth", async () => {
     seed: 3,
     decoys: 3,
     codes: [
-      { format: "QRCode", data: "bottle", at: [250, 200], modulePx: 5, curve: 50, shine: 0.4 },
+      {
+        format: "QRCode",
+        data: "bottle",
+        at: [250, 200],
+        modulePx: 5,
+        curve: 50,
+        specular: { strength: 0.4, position: 0.2, width: 0.3 },
+      },
     ],
   });
   assert.equal(bottle.decoys.length, 3);
@@ -309,7 +316,13 @@ test("rejects scene options outside their range", async () => {
     [{ tilt: [90, 0] }, /`tilt`/],
     [{ occluders: 200 }, /`occluders` must be between 0 and 20/],
     [{ occluderSize: 0 }, /`occluderSize`/],
-    [{ occluderAt: [9, 0] }, /`occluderAt`/],
+    [{ occluders: [{ kind: "sticker", at: [9, 0] }] }, /`occluder at`/],
+    [{ specular: { strength: 2, position: 0, width: 0.3 } }, /`specular strength`/],
+    [{ specular: 0.5 }, /`specular`/],
+    [{ sideShade: 2 }, /`sideShade`/],
+    [{ samples: 0 }, /`samples`/],
+    [{ damageMix: [0, 0, 0, 0, 0, 0] }, /`damageMix`/],
+    [{ halftoneAngles: [1, 2, 3] }, /`halftoneAngles`/],
     [{ grain: 2 }, /`grain`/],
     [{ grain: 0.5, background: "none" }, /`grain`/],
     [{ roughEdges: -0.1 }, /`roughEdges`/],
@@ -365,10 +378,7 @@ test("reports the outline and the covered share", async () => {
   const [a, b] = clean.corners;
   assert.ok(Math.abs(clean.outline[8][1] - (a[1] + b[1]) / 2) > 2, `${clean.outline[8]}`);
   const finger = render({
-    occluders: 1,
-    occluderKind: "finger",
-    occluderSize: 2,
-    occluderAt: [0.5, 0.5],
+    occluders: [{ kind: "finger", at: [0.5, 0.5], size: 2 }],
   });
   assert.ok(finger.covered > 0.02, `${finger.covered}`);
 });
@@ -398,7 +408,14 @@ test("passes distortion, damage and effect options through and flattens", async 
     { occluders: 1 },
     { occluders: 1, occluderKind: "sticker" },
     { occluders: 1, occluderKind: "sticker", occluderSize: 2 },
-    { occluders: 1, occluderKind: "sticker", occluderAt: [0.5, 0.5] },
+    { occluders: [{ kind: "sticker", at: [0.5, 0.5] }] },
+    { specular: { strength: 0.6, position: 0.3, width: 0.3 }, curve: 30 },
+    { sideShade: 0.8, curve: 40 },
+    { bottle: { color: "285a32", cap: "ff0000", top: 1 }, curve: 40 },
+    { halftone: 0.5, halftoneAngles: [20, 70, 5, 40] },
+    { damage: 0.1, damageMix: [1, 0, 0, 0, 0, 0] },
+    { samples: 1 },
+    { seed: 99, damage: 0.1 },
     { grain: 0.6 },
     { roughEdges: 0.6 },
     { fade: 0.6 },
@@ -409,7 +426,13 @@ test("passes distortion, damage and effect options through and flattens", async 
     render({ curve: 40, bottle: "#285a32" }).image.data,
     render({ curve: 40 }).image.data,
   );
-  for (const effects of [{ chromatic: 3 }, { whiteBalance: 0.8 }])
+  for (const effects of [
+    { chromatic: 3 },
+    { warmth: 0.8 },
+    { tint: -0.6 },
+    { gradientAngle: 90, gradient: 0.3 },
+    { shadowAngle: 45, shadow: 0.4 },
+  ])
     assert.notDeepEqual(render({}, effects).image.data, plain, JSON.stringify(effects));
   for (const damageKind of [
     "mixed",
@@ -422,7 +445,7 @@ test("passes distortion, damage and effect options through and flattens", async 
     "cells",
   ])
     render({ damage: 0.05, damageKind });
-  for (const occluder of ["mixed", "sticker", "tape", "finger", "dirt"])
+  for (const occluder of ["sticker", "tape", "finger", "dirt"])
     render({ occluders: 1, occluderKind: occluder });
   const cut = writer.scene({
     width: 200,
@@ -433,7 +456,8 @@ test("passes distortion, damage and effect options through and flattens", async 
 
   assert.throws(() => render({ damageKind: "scratch" }), /unknown damage_kind: scratch/);
   assert.throws(() => render({ occluderKind: "thumb" }), /unknown occluder_kind: thumb/);
-  assert.throws(() => render({ occluder: "sticker" }), /unknown code option: occluder$/);
+  assert.throws(() => render({ occluderAt: [0, 0] }), /unknown code option: occluderAt$/);
+  assert.throws(() => render({ shine: 0.5 }), /unknown code option: shine$/);
   assert.throws(() => render({ bottle: "285a3280" }), /opaque/);
   assert.throws(() => render({ screen: "1" }), { code: "invalid_option" });
 
@@ -542,4 +566,35 @@ test("prints text and guard bars", async () => {
   } finally {
     scanner.dispose?.();
   }
+});
+
+test("glare is one spot at its position and codes keep their own seed", async () => {
+  const writer = await createWriter();
+  const code = { format: "QRCode", data: "spot", at: [100, 100], modulePx: 4 };
+  const render = (effects, codes = [code]) =>
+    writer.scene({
+      width: 200,
+      height: 200,
+      color: true,
+      background: { type: "solid", color: "808080" },
+      seed: 4,
+      effects,
+      codes,
+    }).image.data;
+  const luma = (data, x, y) => data[(y * 200 + x) * 4];
+  const glare = render({ glare: { strength: 1, x: 0.9, y: 0.1, radius: 0.1 } });
+  assert.ok(luma(glare, 180, 20) > 240, "centre of the spot is white");
+  assert.ok(luma(glare, 20, 180) < 200, "far corner is untouched");
+  assert.throws(() => render({ glare: 0.5 }), /glare/);
+  // The same code gets the same damage whatever is placed before it.
+  const damaged = { ...code, at: [150, 150], damage: 0.2 };
+  const alone = render({}, [damaged]);
+  const second = render({}, [
+    { format: "Aztec", data: "first", at: [40, 40], modulePx: 3 },
+    damaged,
+  ]);
+  let same = 0;
+  for (let y = 110; y < 190; y++)
+    for (let x = 110; x < 190; x++) same += luma(alone, x, y) === luma(second, x, y) ? 1 : 0;
+  assert.equal(same, 80 * 80);
 });

@@ -232,10 +232,9 @@ export function sceneConsumer(truth: SceneTruth) {
   const code: SceneCode = {
     format: "QRCode",
     data: "x",
-    occluders: 1,
-    occluderKind: "finger",
-    occluderSize: 2,
-    occluderAt: [0.5, 0.5],
+    occluders: [{ kind: "finger", at: [0.5, 0.5], size: 2 }],
+    specular: { strength: 0.3, position: 0, width: 0.3 },
+    bottle: { color: "285a32", cap: "ffffff" },
     grain: 0.2,
     roughEdges: 0.2,
     fade: 0.2,

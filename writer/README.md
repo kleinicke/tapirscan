@@ -84,8 +84,8 @@ effects.jpeg_quality = 70;
 let sample = Scene::new(1920, 1080)
     .seed(7)
     .background(Background::Clutter)
-    .add(Code::new(qr).at(600.0, 500.0).module_px(4.0).rotate(20.0).tilt(15.0, -10.0))
-    .add(Code::new(ean).at(1300.0, 600.0).module_px(2.0).curve(30.0))
+    .add(Code::new(qr, 600.0, 500.0).module_px(4.0).rotate(20.0).tilt(15.0, -10.0))
+    .add(Code::new(ean, 1300.0, 600.0).module_px(2.0).curve(30.0))
     .effects(effects)
     .render()?;
 for truth in &sample.codes {
@@ -97,14 +97,22 @@ for truth in &sample.codes {
 The canvas is plain white unless `background` says otherwise;
 `Background::Transparent` gives an image with a real alpha channel; readers
 ignore alpha, so `Image::flatten` it over a color before reading. `curve`
-wraps a label around a bottle, and `random` distortions never rotate a code.
+wraps a label around a bottle.
 
 Codes take their own distortions and the whole image camera effects; each
 `Truth` has the format, text, corners, outline, module size, the share covered
 by occluders and a readability margin measured on the final image. Every option
 has one range, and `render` (like `Effects::random`) returns an error for values
-outside it instead of clamping them. The `Option` fields of `Code` are the ones
-`random` may draw; a set value always wins. The guide lists the
+outside it instead of clamping them.
+
+A scene is exact: it does what its parameters say, and every `Code` needs its
+centre. Randomness is left only to textures (noise, grain, warp waves, crumple
+creases, damage marks, occluder and clutter shapes), each seeded by the code's
+`seed`, which defaults to the scene seed mixed with a key of the code's format
+and text, so adding or reordering codes leaves the others unchanged. For
+generated data, `RandomScene` takes `Loose` codes, draws their open options
+(position, tilt, curvature, damage and the like; never an image-plane rotation)
+and hands the exact scene to the core. The guide lists the
 [distortions](../docs/GENERATING_BARCODES.md#per-code),
 [image effects and backgrounds](../docs/GENERATING_BARCODES.md#whole-image) and
 [ground-truth fields](../docs/GENERATING_BARCODES.md#ground-truth).

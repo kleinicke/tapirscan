@@ -9,6 +9,7 @@
     clippy::cast_possible_wrap
 )]
 
+use super::Effects;
 use super::rng::Rng;
 use crate::render::luma_f;
 
@@ -57,32 +58,28 @@ impl Planes {
     }
 }
 
-/// Share of the light that still reaches the darkest spot of a gradient,
-/// vignette or shadow: scattered ambient light.
+/// Share of the light that still reaches the darkest spot of a vignette or
+/// shadow: scattered ambient light. The gradient is not limited by it.
 const AMBIENT: f32 = 0.15;
 
-/// Multiply by a smooth light field: linear gradient, vignette and a soft
-/// shadow edge over an ambient floor; then add a glare spot.
-pub(crate) fn illuminate(
-    img: &mut Planes,
-    gradient: f32,
-    vignette: f32,
-    shadow: f32,
-    glare: f32,
-    rng: &mut Rng,
-) {
+/// Multiply by a smooth light field: linear gradient (mean-neutral: it
+/// brightens one side by as much as it darkens the other), vignette and a soft
+/// shadow edge over an ambient floor; then add a glare spot. Every position,
+/// angle and size comes from `e`.
+pub(crate) fn illuminate(img: &mut Planes, e: &Effects) {
+    let (gradient, vignette, shadow) = (e.gradient, e.vignette, e.shadow);
+    let glare = e.glare.strength;
     if gradient <= 0.0 && vignette <= 0.0 && shadow <= 0.0 && glare <= 0.0 {
         return;
     }
     let (w, h) = (img.width as f32, img.height as f32);
-    let ga = rng.range(0.0, std::f32::consts::TAU);
-    let (gx, gy) = (ga.cos(), ga.sin());
-    let sa = rng.range(0.0, std::f32::consts::TAU);
-    let (sx, sy) = (sa.cos(), sa.sin());
-    let s_off = rng.range(-0.3, 0.3) * w.min(h);
-    let soft = rng.range(0.02, 0.15) * w.min(h);
-    let (glx, gly) = (rng.range(0.1, 0.9) * w, rng.range(0.1, 0.9) * h);
-    let gls = rng.range(0.05, 0.25) * w.min(h);
+    let shorter = w.min(h);
+    let (gy, gx) = e.gradient_angle.to_radians().sin_cos();
+    let (sy, sx) = e.shadow_angle.to_radians().sin_cos();
+    let s_off = e.shadow_offset * shorter;
+    let soft = e.shadow_softness * shorter;
+    let (glx, gly) = (e.glare.x * w, e.glare.y * h);
+    let gls = e.glare.radius * shorter;
     let diag = w.hypot(h) / 2.0;
     let mut field = vec![0.0f32; img.width * img.height];
     let mut add = vec![0.0f32; if glare > 0.0 { field.len() } else { 0 }];
@@ -90,13 +87,13 @@ pub(crate) fn illuminate(
         let fy = y as f32 + 0.5 - h / 2.0;
         for x in 0..img.width {
             let fx = x as f32 + 0.5 - w / 2.0;
-            let mut m = 1.0 + gradient * (fx * gx + fy * gy) / diag - gradient * 0.5;
-            m *= 1.0 - vignette * (fx * fx + fy * fy) / (diag * diag);
+            let lit = 1.0 + gradient * (fx * gx + fy * gy) / diag;
+            let mut m = 1.0 - vignette * (fx * fx + fy * fy) / (diag * diag);
             if shadow > 0.0 {
                 let t = ((fx * sx + fy * sy - s_off) / soft).clamp(-1.0, 1.0);
                 m *= 1.0 - shadow * 0.5 * (1.0 + t);
             }
-            field[y * img.width + x] = AMBIENT + (1.0 - AMBIENT) * m.max(0.0);
+            field[y * img.width + x] = lit.max(0.0) * (AMBIENT + (1.0 - AMBIENT) * m.max(0.0));
             if glare > 0.0 {
                 let d2 = ((x as f32 - glx).powi(2) + (y as f32 - gly).powi(2)) / (2.0 * gls * gls);
                 add[y * img.width + x] = glare * (-d2).exp();
@@ -359,16 +356,14 @@ pub(crate) fn chromatic(img: &mut Planes, shift: f32) {
     }
 }
 
-/// White balance error of `strength` (0-1): a warm or cool cast with a
-/// slight green or magenta tint, as from a wrong color temperature. Gray
-/// images are left as they are.
-pub(crate) fn white_balance(img: &mut Planes, strength: f32, rng: &mut Rng) {
-    if strength <= 0.0 || img.planes.len() != 3 {
+/// White balance error: red gains and blue loses `0.3 * warmth` (negative
+/// `warmth`: a cool cast), green gains `0.1 * tint` (negative: magenta), as
+/// from a wrong color temperature. Gray images are left as they are.
+pub(crate) fn white_balance(img: &mut Planes, warmth: f32, tint: f32) {
+    if (warmth == 0.0 && tint == 0.0) || img.planes.len() != 3 {
         return;
     }
-    let warm = rng.range(-1.0, 1.0) * strength;
-    let tint = rng.range(-1.0, 1.0) * strength;
-    let gains = [1.0 + 0.3 * warm, 1.0 + 0.1 * tint, 1.0 - 0.3 * warm];
+    let gains = [1.0 + 0.3 * warmth, 1.0 + 0.1 * tint, 1.0 - 0.3 * warmth];
     for (p, g) in img.planes.iter_mut().zip(gains) {
         for v in p.iter_mut() {
             *v *= g;

@@ -5,12 +5,19 @@
 // Test geometry converts between pixel indices and `f32` on images a few thousand pixels wide.
 #![allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
 
-use tapirscan_write::augment::{Background, Code, Effects, Sample, Scene};
+use tapirscan_write::augment::{Background, Code, Effects, Loose, RandomScene, Sample, Scene};
 use tapirscan_write::{Format, Options, Symbol, encode};
 use tapirscan_write_roundtrip::{read_formats, reader_format};
 
 fn sym(format: Format, data: &[u8]) -> Symbol {
     encode(format, data, &Options::default()).expect("encode")
+}
+
+/// A code whose position and distortions are drawn at `random` strength.
+fn loose(code: Code, random: f32) -> Loose {
+    let mut l = Loose::new(code);
+    l.random = random;
+    l
 }
 
 /// How many truths were read with the right text, and the polygon centre error.
@@ -70,37 +77,36 @@ fn mixed_formats_on_one_canvas() {
     let mut read = 0;
     let mut total = 0;
     for seed in 0..12u64 {
-        let sample = Scene::new(1600, 1200)
-            .seed(seed)
-            .background(Background::Texture {
-                color: [225, 215, 195],
-                amount: 0.4,
-            })
-            .add(
-                Code::new(sym(Format::Ean13, b"400638133393"))
-                    .module_px(3.0)
-                    .random(0.3),
-            )
-            .add(
-                Code::new(sym(Format::Code128, b"Tapir-42/x"))
-                    .module_px(3.0)
-                    .random(0.3),
-            )
-            .add(
-                Code::new(sym(Format::Rm4scc, b"SN34RD1A"))
-                    .module_px(3.0)
-                    .random(0.2),
-            )
-            .effects({
-                let mut o = Effects::default();
-                o.blur = 0.6;
-                o.noise = 3.0;
-                o.gradient = 0.3;
-                o.jpeg_quality = 85;
-                o
-            })
-            .render()
-            .expect("render");
+        let sample = RandomScene::new(
+            Scene::new(1600, 1200)
+                .seed(seed)
+                .background(Background::Texture {
+                    color: [225, 215, 195],
+                    amount: 0.4,
+                })
+                .effects({
+                    let mut o = Effects::default();
+                    o.blur = 0.6;
+                    o.noise = 3.0;
+                    o.gradient = 0.3;
+                    o.jpeg_quality = 85;
+                    o
+                }),
+        )
+        .add(loose(
+            Code::new(sym(Format::Ean13, b"400638133393"), 0.0, 0.0).module_px(3.0),
+            0.3,
+        ))
+        .add(loose(
+            Code::new(sym(Format::Code128, b"Tapir-42/x"), 0.0, 0.0).module_px(3.0),
+            0.3,
+        ))
+        .add(loose(
+            Code::new(sym(Format::Rm4scc, b"SN34RD1A"), 0.0, 0.0).module_px(3.0),
+            0.2,
+        ))
+        .render()
+        .expect("render");
         let (ok, err) = check(&sample);
         read += ok;
         total += sample.codes.len();
@@ -153,7 +159,7 @@ fn each_effect_alone_stays_readable() {
         }),
         ("glare", {
             let mut o = Effects::default();
-            o.glare = 0.5;
+            o.glare.strength = 0.5;
             o
         }),
         ("gamma", {
@@ -179,7 +185,11 @@ fn each_effect_alone_stays_readable() {
         ] {
             let sample = Scene::new(720, 360)
                 .seed(5)
-                .add(Code::new(sym(format, data)).module_px(3.5).rotate(8.0))
+                .add(
+                    Code::new(sym(format, data), 360.0, 180.0)
+                        .module_px(3.5)
+                        .rotate(8.0),
+                )
                 .effects(e)
                 .render()
                 .expect("render");
@@ -224,7 +234,7 @@ fn geometry_and_print() {
         }),
         ("glossy plastic", |c| {
             c.colors([8, 8, 10], [250, 250, 252])
-                .shine(0.5)
+                .specular(0.5, 0.2, 0.3)
                 .curve(35.0)
                 .warp(0.4)
         }),
@@ -243,7 +253,9 @@ fn geometry_and_print() {
                     color: [200, 200, 200],
                     amount: 0.3,
                 })
-                .add(f(Code::new(sym(format, data)).module_px(3.0).rotate(-12.0)))
+                .add(f(Code::new(sym(format, data), 300.0, 200.0)
+                    .module_px(3.0)
+                    .rotate(-12.0)))
                 .render()
                 .expect("render");
             if check(&sample).0 != 1 {
@@ -269,7 +281,7 @@ fn transparent_background_reads() {
             let sample = Scene::new(600, 400)
                 .seed(2)
                 .background(Background::Transparent)
-                .add(f(Code::new(sym(format, data)).module_px(3.0)))
+                .add(f(Code::new(sym(format, data), 300.0, 200.0).module_px(3.0)))
                 .effects({
                     let mut o = Effects::default();
                     o.blur = 0.8;
@@ -291,21 +303,22 @@ fn random_scenes_mostly_read() {
     let mut read = 0;
     let n = 30u64;
     for seed in 0..n {
-        let sample = Scene::new(800, 800)
-            .seed(seed)
-            .background(if seed % 2 == 0 {
-                Background::Clutter
-            } else {
-                Background::default()
-            })
-            .add(
-                Code::new(sym(Format::Ean13, b"978020137962"))
-                    .module_px(3.5)
-                    .random(0.5),
-            )
-            .effects(Effects::random(seed, 0.5).expect("strength"))
-            .render()
-            .expect("render");
+        let sample = RandomScene::new(
+            Scene::new(800, 800)
+                .seed(seed)
+                .background(if seed % 2 == 0 {
+                    Background::Clutter
+                } else {
+                    Background::default()
+                })
+                .effects(Effects::random(seed, 0.5).expect("strength")),
+        )
+        .add(loose(
+            Code::new(sym(Format::Ean13, b"978020137962"), 0.0, 0.0).module_px(3.5),
+            0.5,
+        ))
+        .render()
+        .expect("render");
         read += check(&sample).0;
     }
     eprintln!("random scenes at strength 0.5: {read}/{n}");
@@ -344,8 +357,7 @@ fn readability_calibration() {
             let sample = Scene::new(520, 520)
                 .seed(seed)
                 .add(
-                    Code::new(symbol.clone())
-                        .at(260.0, 260.0)
+                    Code::new(symbol.clone(), 260.0, 260.0)
                         .module_px(module)
                         .rotate(uniform(&mut rng, -45.0, 45.0))
                         .tilt(
@@ -426,11 +438,10 @@ fn shine_on_a_bottle() {
                 .seed(seed)
                 .color()
                 .add(
-                    Code::new(sym(Format::QrCode, b"bottle"))
-                        .at(300.0, 250.0)
+                    Code::new(sym(Format::QrCode, b"bottle"), 300.0, 250.0)
                         .module_px(5.0)
                         .curve(55.0)
-                        .shine(shine),
+                        .specular(shine, 0.0, 0.3),
                 )
                 .render()
                 .expect("render");
@@ -456,7 +467,7 @@ fn decoys_read_as_nothing() {
             .seed(seed)
             .background(Background::Clutter)
             .decoys(6)
-            .add(Code::new(sym(Format::Ean13, b"400638133393")).module_px(2.5))
+            .add(Code::new(sym(Format::Ean13, b"400638133393"), 400.0, 300.0).module_px(2.5))
             .render()
             .expect("render");
         patches += sample.decoys.len();

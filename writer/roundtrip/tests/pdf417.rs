@@ -296,8 +296,7 @@ fn micro_in_perspective() {
         for (yaw, pitch, rotate, height) in views {
             let sample = Scene::new(900, 900)
                 .add(
-                    Code::new(row_height(symbol.clone(), height))
-                        .at(450.0, 450.0)
+                    Code::new(row_height(symbol.clone(), height), 450.0, 450.0)
                         .module_px(3.0)
                         .tilt(yaw, pitch)
                         .rotate(rotate),

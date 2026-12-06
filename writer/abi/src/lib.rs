@@ -182,6 +182,16 @@ impl<'a> Keys<'a> {
             .map(|&(_, v)| v)
     }
 
+    /// Every value of a repeated key, in request order.
+    #[cfg(feature = "augment")]
+    fn all(&self, key: &str) -> Vec<&'a str> {
+        self.0
+            .iter()
+            .filter(|(k, _)| *k == key)
+            .map(|&(_, v)| v)
+            .collect()
+    }
+
     fn num<T: FromStr>(&self, key: &str) -> Res<Option<T>> {
         self.get(key)
             .map(|v| {
@@ -305,10 +315,15 @@ const RENDER_KEYS: &[&str] = &[
 ///   each starting with a line `code`. The keys are named after the fields of
 ///   `Scene`, `Effects` and `Code` in `tapirscan_write::augment`, which give
 ///   their units and ranges; values outside them are `invalid_option` errors.
-///   `at`, `tilt` and `occluder_at` are pairs `x,y`, `bottle` is an opaque
-///   hex RGB color, `damage_kind` and `occluder_kind` are the names of
-///   `Damage` and `Occluder`. A key that is left out keeps the default (and,
-///   for the options `random` draws, leaves them to it).
+///   `at` and `tilt` are pairs `x,y`; `glare` is `strength,x,y,radius`,
+///   `specular` is `strength,position,width`, `damage_mix` six and
+///   `halftone_angles` four numbers; `occluder=kind,x,y,size` lines place
+///   occluders exactly (`occluders=N` has `random` draw N); `bottle` is an
+///   opaque hex RGB color, with `cap`, `bottle_top`, `bottle_bottom`,
+///   `shoulder`, `neck`, `neck_length` and `cap_length` for its look;
+///   `damage_kind` and `occluder_kind` are the names of `Damage` and
+///   `Occluder`. A key that is left out keeps the default (and, for the
+///   options `random` draws, leaves them to it).
 ///
 /// # Errors
 ///
@@ -585,7 +600,10 @@ fn scene(_: &Keys, _: &[Keys], _: &[u8]) -> Res<Out> {
 }
 
 #[cfg(feature = "augment")]
-use tapirscan_write::augment::{Background, Code, Damage, Effects, Occluder, Scene};
+use tapirscan_write::augment::{
+    Background, Bottle, Code, Damage, Effects, Glare, Loose, Occluder, Occlusion, RandomScene,
+    Scene,
+};
 
 #[cfg(feature = "augment")]
 const SCENE_KEYS: &[&str] = &[
@@ -601,8 +619,12 @@ const SCENE_KEYS: &[&str] = &[
     "decoys",
     "random_effects",
     "gradient",
+    "gradient_angle",
     "vignette",
     "shadow",
+    "shadow_angle",
+    "shadow_offset",
+    "shadow_softness",
     "glare",
     "defocus",
     "blur",
@@ -615,12 +637,14 @@ const SCENE_KEYS: &[&str] = &[
     "gamma",
     "jpeg_quality",
     "chromatic",
-    "white_balance",
+    "warmth",
+    "tint",
 ];
 
 #[cfg(feature = "augment")]
 const CODE_KEYS: &[&str] = &[
     "at",
+    "seed",
     "module_px",
     "rotate",
     "tilt",
@@ -641,17 +665,28 @@ const CODE_KEYS: &[&str] = &[
     "asterisks",
     "damage",
     "damage_kind",
+    "damage_mix",
+    "occluder",
     "occluders",
     "occluder_kind",
     "occluder_size",
-    "occluder_at",
     "halftone",
+    "halftone_angles",
     "screen",
-    "shine",
+    "specular",
+    "side_shade",
     "grain",
     "rough_edges",
     "fade",
     "bottle",
+    "cap",
+    "bottle_top",
+    "bottle_bottom",
+    "shoulder",
+    "neck",
+    "neck_length",
+    "cap_length",
+    "samples",
     "off_canvas",
     "random",
 ];
@@ -671,10 +706,11 @@ fn scene(head: &Keys, codes: &[Keys], pixels: &[u8]) -> Res<Out> {
         .effects(effects(head, seed)?);
     s.color = head.flag("color")?;
     s.decoys = head.int("decoys", 0, u8::MAX)?.unwrap_or(0);
+    let mut scene = RandomScene::new(s);
     for k in codes {
-        s = s.add(code(k)?);
+        scene = scene.add(code(k)?);
     }
-    let sample = s.render()?;
+    let sample = scene.render()?;
     let img = &sample.image;
     let mut meta = format!(
         "{{\"width\":{},\"height\":{},\"channels\":{},\"codes\":[",
@@ -738,8 +774,17 @@ fn scene_background(head: &Keys, pixels: &[u8]) -> Res<Background> {
     Ok(match spec.split_once(':').unwrap_or((spec, "")) {
         ("solid", c) => Background::Solid(rgb(c)?),
         ("gradient", c) => {
-            let (a, b) = c.split_once(',').ok_or("gradient:from,to")?;
-            Background::Gradient(rgb(a)?, rgb(b)?)
+            let parts: Vec<&str> = c.split(',').collect();
+            let angle = match parts[..] {
+                [_, _] => 0.0,
+                [_, _, angle] => angle.trim().parse().map_err(|_| "bad gradient angle")?,
+                _ => return Err("gradient:from,to[,angle]".into()),
+            };
+            Background::Gradient {
+                from: rgb(parts[0])?,
+                to: rgb(parts[1])?,
+                angle,
+            }
         }
         ("texture", c) => {
             let (c, amount) = c.split_once(',').unwrap_or((c, "0.3"));
@@ -789,9 +834,12 @@ fn effects(head: &Keys, seed: u64) -> Res<Effects> {
     }
     effect!(
         gradient,
+        gradient_angle,
         vignette,
         shadow,
-        glare,
+        shadow_angle,
+        shadow_offset,
+        shadow_softness,
         defocus,
         blur,
         motion_blur,
@@ -802,29 +850,90 @@ fn effects(head: &Keys, seed: u64) -> Res<Effects> {
         salt_pepper,
         gamma,
         chromatic,
-        white_balance
+        warmth,
+        tint
     );
+    if let Some(v) = head.list::<f32>("glare")? {
+        let [strength, x, y, radius] = v[..] else {
+            return Err("`glare` takes four numbers strength,x,y,radius".into());
+        };
+        effects.glare = Glare {
+            strength,
+            x,
+            y,
+            radius,
+        };
+    }
     if let Some(v) = head.int("jpeg_quality", 0, 100)? {
         effects.jpeg_quality = v;
     }
     Ok(effects)
 }
 
+/// A list of exactly `N` numbers.
 #[cfg(feature = "augment")]
-fn code(k: &Keys) -> Res<Code> {
-    k.check(&[SYMBOL_KEYS, CODE_KEYS])?;
-    let mut c = Code::new(symbol(k)?);
-    let pair = |key: &str| -> Res<Option<(f32, f32)>> {
-        k.list::<f32>(key)?
-            .map(|v| match v[..] {
-                [x, y] => Ok((x, y)),
-                _ => Err(format!("`{key}` takes two numbers x,y").into()),
-            })
-            .transpose()
+fn numbers<const N: usize>(k: &Keys, key: &str, what: &str) -> Res<Option<[f32; N]>> {
+    k.list::<f32>(key)?
+        .map(|v| {
+            <[f32; N]>::try_from(v).map_err(|_| Failure::from(format!("`{key}` takes {what}")))
+        })
+        .transpose()
+}
+
+/// The bottle of a code: explicit proportions from the keys, or, with
+/// `random` above 0 and none of them given, random ones.
+#[cfg(feature = "augment")]
+fn bottle(k: &Keys, loose: &mut Loose) -> Res<()> {
+    const PARTS: [&str; 7] = [
+        "cap",
+        "bottle_top",
+        "bottle_bottom",
+        "shoulder",
+        "neck",
+        "neck_length",
+        "cap_length",
+    ];
+    let Some(color) = k.get("bottle") else {
+        return match PARTS.iter().find(|p| k.get(p).is_some()) {
+            Some(part) => Err(format!("`{part}` needs `bottle`").into()),
+            None => Ok(()),
+        };
     };
-    c.at = pair("at")?;
-    c.tilt = pair("tilt")?;
-    c.occluder_at = pair("occluder_at")?;
+    let color = rgb(color)?;
+    if loose.random > 0.0 && PARTS.iter().all(|p| k.get(p).is_none()) {
+        loose.bottle = Some(color);
+        return Ok(());
+    }
+    let mut b = Bottle::new(color);
+    if let Some(v) = k.get("cap") {
+        b.cap = rgb(v)?;
+    }
+    for (key, field) in [
+        ("bottle_top", &mut b.top),
+        ("bottle_bottom", &mut b.bottom),
+        ("shoulder", &mut b.shoulder),
+        ("neck", &mut b.neck),
+        ("neck_length", &mut b.neck_length),
+        ("cap_length", &mut b.cap_length),
+    ] {
+        if let Some(v) = k.num(key)? {
+            *field = v;
+        }
+    }
+    loose.code.bottle = Some(b);
+    Ok(())
+}
+
+#[cfg(feature = "augment")]
+fn code(k: &Keys) -> Res<Loose> {
+    k.check(&[SYMBOL_KEYS, CODE_KEYS])?;
+    let mut c = Code::new(symbol(k)?, 0.0, 0.0);
+    let at = numbers::<2>(k, "at", "two numbers x,y")?.map(|[x, y]| (x, y));
+    let tilt = numbers::<2>(k, "tilt", "two numbers x,y")?.map(|[x, y]| (x, y));
+    if let Some((x, y)) = at {
+        c.at = (x, y);
+    }
+    c.seed = k.num("seed")?;
     macro_rules! field {
         ($($f:ident),*) => {$(
             if let Some(v) = k.num(stringify!($f))? {
@@ -832,27 +941,29 @@ fn code(k: &Keys) -> Res<Code> {
             }
         )*};
     }
-    // Fields that `random` may draw: set only when the key is present.
-    macro_rules! optional {
-        ($($f:ident),*) => {$(
-            c.$f = k.num(stringify!($f))?;
-        )*};
-    }
     field!(
         module_px,
         rotate,
         distance,
-        occluder_size,
         halftone,
         screen,
+        side_shade,
         grain,
         rough_edges,
-        fade,
-        off_canvas,
-        random
+        fade
     );
-    optional!(curve, warp, crumple, contrast, print_growth, damage, shine);
-    c.occluders = k.int("occluders", 0, 20)?;
+    if let Some(v) = k.int("samples", 1, 8)? {
+        c.samples = v;
+    }
+    if let Some(v) = numbers::<6>(k, "damage_mix", "six numbers")? {
+        c.damage_mix = v;
+    }
+    if let Some(v) = numbers::<4>(k, "halftone_angles", "four numbers")? {
+        c.halftone_angles = v;
+    }
+    if let Some([strength, position, width]) = numbers::<3>(k, "specular", "three numbers")? {
+        c = c.specular(strength, position, width);
+    }
     c.mirror = k.flag("mirror")?;
     c.invert = k.flag("invert")?;
     c.human_readable = k.flag("human_readable")?;
@@ -866,19 +977,55 @@ fn code(k: &Keys) -> Res<Code> {
         Some("none") => c.background = None,
         Some(v) => c.background = Some(rgb(v)?),
     }
-    if let Some(v) = k.get("bottle") {
-        c.bottle = Some(rgb(v)?);
-    }
     if let Some(v) = k.get("damage_kind") {
         c.damage_kind = Damage::from_name(v).ok_or_else(|| format!("unknown damage_kind: {v}"))?;
     }
-    if let Some(v) = k.get("occluder_kind") {
-        c.occluder_kind =
-            Occluder::from_name(v).ok_or_else(|| format!("unknown occluder_kind: {v}"))?;
-    }
     c.quiet_zone = quiet_zone(k)?;
     c.bar_height = k.int("bar_height", 1, u16::MAX)?;
-    Ok(c)
+
+    // Options `random` draws when they are left out.
+    let mut loose = Loose::new(c);
+    loose.at = at;
+    loose.tilt = tilt;
+    loose.off_canvas = k.num("off_canvas")?.unwrap_or(0.0);
+    loose.random = k.num("random")?.unwrap_or(0.0);
+    loose.curve = k.num("curve")?;
+    loose.warp = k.num("warp")?;
+    loose.crumple = k.num("crumple")?;
+    loose.contrast = k.num("contrast")?;
+    loose.print_growth = k.num("print_growth")?;
+    loose.damage = k.num("damage")?;
+    loose.occluder_size = k.num("occluder_size")?.unwrap_or(1.0);
+    if let Some(v) = k.get("occluder_kind") {
+        loose.occluder_kind =
+            Some(Occluder::from_name(v).ok_or_else(|| format!("unknown occluder_kind: {v}"))?);
+    }
+    loose.occluders = k.int("occluders", 0, 20)?;
+    for spec in k.all("occluder") {
+        let parts: Vec<&str> = spec.split(',').map(str::trim).collect();
+        let [kind, x, y, size] = parts[..] else {
+            return Err("`occluder` takes kind,x,y,size".into());
+        };
+        let kind = Occluder::from_name(kind).ok_or_else(|| format!("unknown occluder: {kind}"))?;
+        let num = |v: &str| {
+            v.parse::<f32>()
+                .map_err(|_| Failure::from(format!("bad occluder: {spec}")))
+        };
+        loose
+            .code
+            .occluders
+            .push(Occlusion::new(kind, num(x)?, num(y)?, num(size)?));
+    }
+    // Explicit occluders without a count draw no more.
+    if loose.occluders.is_none() && !loose.code.occluders.is_empty() {
+        loose.occluders = Some(0);
+    }
+    if let Some(v) = k.get("specular") {
+        let strength = v.split(',').next().unwrap_or_default();
+        loose.shine = Some(strength.trim().parse().map_err(|_| "bad specular")?);
+    }
+    bottle(k, &mut loose)?;
+    Ok(loose)
 }
 
 #[cfg(test)]
@@ -1070,64 +1217,85 @@ mod tests {
 
     #[cfg(feature = "augment")]
     #[test]
+    #[allow(clippy::too_many_lines)] // one table of keys
     fn scene_options_and_names() {
         use super::{Keys, code};
 
         let req = "op=scene\nwidth=400\nheight=300\nseed=5\ncolor=1\nchromatic=1.5\n\
-                   white_balance=0.5\ncode\nformat=QRCode\ndata=41\nat=200,150\nmodule_px=4\n\
-                   distance=3\ncurve=40\ncrumple=0.5\nscreen=0.4\nbottle=285a32\noff_canvas=0.2\n\
-                   damage=0.05\ndamage_kind=scratches\noccluders=1\noccluder_kind=tape\n\
-                   occluder_size=2\noccluder_at=0.5,0.5\ngrain=0.3\nrough_edges=0.3\nfade=0.3\n\
-                   halftone=0.5";
+                   warmth=0.5\ntint=-0.2\nglare=0.5,0.3,0.6,0.2\ngradient=0.4\n\
+                   gradient_angle=30\nshadow=0.4\nshadow_angle=90\nshadow_offset=0.1\n\
+                   shadow_softness=0.2\n\
+                   code\nformat=QRCode\ndata=41\nat=200,150\nmodule_px=4\n\
+                   distance=3\ncurve=40\ncrumple=0.5\nscreen=0.4\nbottle=285a32\ncap=ff0000\n\
+                   bottle_top=0.5\ndamage=0.05\ndamage_kind=scratches\n\
+                   occluder=tape,0.5,0.5,2\noccluder=dirt,0.2,0.8,1\ngrain=0.3\n\
+                   rough_edges=0.3\nfade=0.3\nhalftone=0.5\nhalftone_angles=10,20,30,40\n\
+                   specular=0.4,0.2,0.3\nside_shade=0.2\nsamples=2\nseed=9";
         let (meta, data) = run(req.as_bytes(), &[]).unwrap();
         assert_eq!(data.len(), 400 * 300 * 4);
         assert!(meta.contains("\"visible\":1}"), "{meta}");
         assert!(meta.contains("\"outline\":[[") && meta.contains("\"covered\":"));
-        // Every new key reaches its field.
+        // Every key reaches its field.
         let parsed = code(&Keys(vec![
             ("format", "QRCode"),
             ("data", "41"),
+            ("at", "10,20"),
+            ("seed", "77"),
             ("crumple", "0.5"),
             ("screen", "0.4"),
             ("bottle", "285a32"),
+            ("cap", "ff0000"),
+            ("bottle_top", "0.5"),
+            ("neck_length", "0.8"),
             ("off_canvas", "0.2"),
             ("damage_kind", "dropout"),
-            ("occluder_kind", "finger"),
-            ("occluders", "0"),
+            ("damage_mix", "1,2,3,4,5,6"),
+            ("occluder", "finger,0.5,-1,2"),
+            ("occluder", "sticker,0.1,0.2,1.5"),
             ("occluder_size", "2"),
-            ("occluder_at", "0.5,-1"),
             ("grain", "0.1"),
             ("rough_edges", "0.2"),
             ("fade", "0.3"),
             ("damage", "0"),
+            ("specular", "0.4,-0.5,0.2"),
+            ("side_shade", "0.1"),
+            ("halftone_angles", "1,2,3,4"),
+            ("samples", "5"),
         ]))
         .unwrap();
+        let c = &parsed.code;
         assert_eq!(parsed.crumple, Some(0.5));
         // Present keys are explicit, even at the default; absent ones are
         // left to `random`.
         assert_eq!(parsed.damage, Some(0.0));
         assert_eq!(parsed.occluders, Some(0));
         assert_eq!(parsed.warp, None);
-        assert_eq!(parsed.occluder_at, Some((0.5, -1.0)));
-        assert_eq!(
-            [
-                parsed.occluder_size,
-                parsed.grain,
-                parsed.rough_edges,
-                parsed.fade
-            ],
-            [2.0, 0.1, 0.2, 0.3]
-        );
-        assert!((parsed.screen - 0.4).abs() < 1e-6);
+        assert_eq!(parsed.at, Some((10.0, 20.0)));
+        assert_eq!(c.seed, Some(77));
+        assert_eq!(c.occluders.len(), 2);
+        assert_eq!(c.occluders[0].at, (0.5, -1.0));
+        assert_eq!(c.occluders[1].kind.name(), "sticker");
+        assert_eq!([c.grain, c.rough_edges, c.fade], [0.1, 0.2, 0.3]);
+        assert!((c.screen - 0.4).abs() < 1e-6);
         assert!((parsed.off_canvas - 0.2).abs() < 1e-6);
-        assert_eq!(parsed.bottle, Some([40, 90, 50]));
-        assert_eq!(parsed.damage_kind.name(), "dropout");
-        assert_eq!(parsed.occluder_kind.name(), "finger");
+        let b = c.bottle.unwrap();
+        assert_eq!((b.color, b.cap), ([40, 90, 50], [255, 0, 0]));
+        assert!((b.top - 0.5).abs() < 1e-6 && (b.neck_length - 0.8).abs() < 1e-6);
+        assert!((b.shoulder - 0.7).abs() < 1e-6, "defaults stay explicit");
+        assert_eq!(c.damage_kind.name(), "dropout");
+        assert_eq!(c.damage_mix, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+        assert_eq!(c.halftone_angles, [1.0, 2.0, 3.0, 4.0]);
+        assert_eq!(c.samples, 5);
+        assert_eq!(parsed.shine, Some(0.4));
+        assert_eq!((c.specular.position, c.specular.width), (-0.5, 0.2));
+        assert!((c.side_shade - 0.1).abs() < 1e-6);
         for (bad, message) in [
             ("damage_kind=scratch", "unknown damage_kind: scratch"),
-            ("occluder_kind=thumb", "unknown occluder_kind: thumb"),
+            ("occluder=thumb,0,0,1", "unknown occluder: thumb"),
+            ("occluder=tape,0,0", "`occluder` takes kind,x,y,size"),
             ("occlude=1", "unknown key: occlude"),
-            ("damage=5", "`damage` must be between 0 and 1, got 5"),
+            ("shine=1", "unknown key: shine"),
+            ("damage=5", "damage"),
             (
                 "occluders=-1",
                 "`occluders` must be between 0 and 20, got -1",
@@ -1140,17 +1308,53 @@ mod tests {
                 "bar_height=0",
                 "`bar_height` must be between 1 and 65535, got 0",
             ),
-            ("curve=170", "`curve` must be between 0 and 80, got 170"),
+            ("curve=170", "curve"),
             ("at=1", "`at` takes two numbers x,y"),
+            ("specular=0.5", "`specular` takes three numbers"),
+            ("specular=0.5,2,0.3", "specular position"),
+            (
+                "halftone_angles=1,2",
+                "`halftone_angles` takes four numbers",
+            ),
+            ("damage_mix=1,2", "`damage_mix` takes six numbers"),
+            ("cap=ff0000", "`cap` needs `bottle`"),
+            ("samples=9", "`samples` must be between 1 and 8, got 9"),
             ("bottle=285a3280", "opaque"),
         ] {
-            let req =
-                format!("op=scene\nwidth=200\nheight=120\ncode\nformat=Code128\ndata=41\n{bad}");
+            let req = format!(
+                "op=scene\nwidth=200\nheight=120\ncode\nformat=Code128\ndata=41\nat=100,60\nmodule_px=1\n{bad}"
+            );
             let error = run(req.as_bytes(), &[]).unwrap_err();
-            assert_eq!(error.code, "invalid_option");
+            assert_eq!(error.code, "invalid_option", "{bad}");
             assert!(error.message.contains(message), "{}", error.message);
         }
+    }
+
+    #[cfg(feature = "augment")]
+    #[test]
+    fn explicit_scene_is_exact_and_codes_keep_their_seeds() {
+        let one = "code\nformat=Code128\ndata=41\nat=60,60\nmodule_px=1\nwarp=1\ndamage=0.05";
+        let two = "code\nformat=Code128\ndata=42\nat=300,60\nmodule_px=1\nwarp=1\ndamage=0.05";
+        let head = "op=scene\nwidth=360\nheight=120\nseed=3\n";
+        let a = run(format!("{head}{one}\n{two}").as_bytes(), &[]).unwrap();
+        let b = run(format!("{head}{two}\n{one}").as_bytes(), &[]).unwrap();
+        assert_eq!(a.1, b.1, "reordering codes changes nothing");
+        // A code without `at` is drawn at random.
+        let req = format!("{head}code\nformat=Code128\ndata=41\nmodule_px=1\nrandom=1");
+        assert!(run(req.as_bytes(), &[]).is_ok());
+        // Gradient background with an angle.
+        let req = "op=scene\nwidth=40\nheight=20\nbackground=gradient:000000,ffffff,0";
+        let (_, px) = run(req.as_bytes(), &[]).unwrap();
+        assert!(px[39] > px[0] + 200, "{} {}", px[0], px[39]);
+    }
+
+    #[cfg(feature = "augment")]
+    #[test]
+    fn scene_effects_are_checked() {
         for (bad, message) in [
+            ("glare=0.5", "`glare` takes four numbers"),
+            ("glare=0.5,2,0.5,0.1", "glare x"),
+            ("white_balance=0.5", "unknown key: white_balance"),
             ("noise=nan", "`noise` must be between 0 and 255, got NaN"),
             (
                 "jpeg_quality=200",

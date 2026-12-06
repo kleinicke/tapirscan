@@ -16,11 +16,13 @@ use super::decoy::glyph;
 use super::rng::{Rng, mix};
 
 /// How a code's print is damaged; [`Code::damage`](super::Code::damage) sets
-/// how much.
+/// how much and [`Code::damage_mix`](super::Code::damage_mix) the shares of
+/// the kinds in a [`Damage::Mixed`] print.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Damage {
-    /// A mix of the kinds below (tears rarely), like a worn label.
+    /// A mix of the kinds below, like a worn label, in the shares of
+    /// [`Code::damage_mix`](super::Code::damage_mix).
     #[default]
     Mixed,
     /// Thin, long, slightly bent lines where the ink is gone.
@@ -77,14 +79,11 @@ impl Damage {
     }
 }
 
-/// What covers part of a code; [`Code::occluders`](super::Code::occluders)
-/// sets how many.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+/// What covers part of a code; an [`Occlusion`](super::Occlusion) names the
+/// kind, place and size of each one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Occluder {
-    /// A mix of the kinds below.
-    #[default]
-    Mixed,
     /// Opaque rounded paper or plastic rectangles at an angle.
     Sticker,
     /// Translucent strips of tape across the code (codes stay readable
@@ -97,20 +96,13 @@ pub enum Occluder {
 }
 
 impl Occluder {
-    /// Every kind, [`Occluder::Mixed`] first.
-    pub const ALL: [Self; 5] = [
-        Self::Mixed,
-        Self::Sticker,
-        Self::Tape,
-        Self::Finger,
-        Self::Dirt,
-    ];
+    /// Every kind.
+    pub const ALL: [Self; 4] = [Self::Sticker, Self::Tape, Self::Finger, Self::Dirt];
 
     /// Lower-case name, as the bindings spell it.
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
-            Self::Mixed => "mixed",
             Self::Sticker => "sticker",
             Self::Tape => "tape",
             Self::Finger => "finger",
@@ -449,11 +441,27 @@ pub(crate) fn damage_at(marks: &[Mark], p: Point, ink: f32) -> (f32, f32) {
     (ink, hole)
 }
 
+/// The kinds of a mixed print, in the order of the weights of
+/// [`Code::damage_mix`](super::Code::damage_mix).
+const MIXED: [Damage; 6] = [
+    Damage::Scratches,
+    Damage::Scuffs,
+    Damage::Voids,
+    Damage::Blots,
+    Damage::Dropout,
+    Damage::Tears,
+];
+
+/// Default shares of the kinds in a mixed print (scratches, scuffs, voids,
+/// blots, dropout, tears).
+pub(crate) const DAMAGE_MIX: [f32; 6] = [3.0, 2.0, 2.6, 1.4, 0.7, 0.3];
+
 /// Damage marks of `kind` until they cover about `amount` of the symbol
 /// area `symbol` (x, y, width, height in label modules) on a label of
 /// `label` modules.
 pub(crate) fn damage(
     kind: Damage,
+    mix: &[f32; 6],
     amount: f32,
     symbol: (f32, f32, f32, f32),
     label: (f32, f32),
@@ -479,16 +487,21 @@ pub(crate) fn damage(
     while total < target && marks.len() < 600 {
         let pick = match kind {
             Damage::Mixed => {
-                let t = rng.range(0.0, 10.0);
-                match t {
-                    _ if t < 3.0 => Damage::Scratches,
-                    _ if t < 5.0 => Damage::Scuffs,
-                    _ if t < 7.6 => Damage::Voids,
-                    _ if t < 9.0 => Damage::Blots,
-                    // A tear is large: only in heavier damage, and only one.
-                    _ if t < 9.7 || tears > 0 || amount < 0.08 => Damage::Dropout,
-                    _ => Damage::Tears,
+                // A tear is large: only in heavier damage, and only one.
+                let mut w = *mix;
+                if tears > 0 || amount < 0.08 {
+                    w[5] = 0.0;
                 }
+                let mut t = rng.range(0.0, w.iter().sum::<f32>());
+                let mut chosen = MIXED[0];
+                for (kind, share) in MIXED.into_iter().zip(w) {
+                    if t < share {
+                        chosen = kind;
+                        break;
+                    }
+                    t -= share;
+                }
+                chosen
             }
             k => k,
         };
@@ -1068,35 +1081,26 @@ pub(crate) fn covered(covers: &[Cover], origin: Point, size: (f32, f32)) -> f32 
     count as f32 / (f32::from(nx) * f32::from(ny))
 }
 
-/// The occluders of one code.
+/// One occluder, placed.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Occluders {
+pub(crate) struct Placed {
     pub kind: Occluder,
-    pub count: usize,
-    /// Factor on their usual size.
+    /// Its place in label modules.
+    pub at: Point,
+    /// Factor on its usual size.
     pub size: f32,
-    /// Their place in label modules; `None` picks random ones.
-    pub at: Option<Point>,
 }
 
 /// The shapes of `occluders` on a label of `label` modules.
 #[allow(clippy::too_many_lines)] // one arm per occluder kind, each short
 pub(crate) fn covers(
-    occluders: &Occluders,
+    occluders: &[Placed],
     label: (f32, f32),
     channels: usize,
     rng: &mut Rng,
 ) -> Vec<Cover> {
     let (lw, lh) = label;
     let whole: Rect = (0.0, 0.0, lw, lh);
-    let Occluders {
-        kind,
-        count,
-        size,
-        at,
-    } = *occluders;
-    // Sizes of the occluders follow the label's sides.
-    let (small, large) = (size * lw.min(lh), size * lw.max(lh));
     let paint = |c: [f32; 3]| color(c.map(|v| v.clamp(0.0, 255.0) as u8), channels);
     let mut out = Vec::new();
     let mut push = |form: Form, soft: f32, c: [f32; 3], opacity: f32, look: Look| {
@@ -1115,22 +1119,14 @@ pub(crate) fn covers(
     };
     let shade = paint([22.0, 18.0, 16.0]);
     let mut tone = None;
-    for _ in 0..count {
-        let pick = match kind {
-            Occluder::Mixed => {
-                let t = rng.range(0.0, 1.0);
-                match t {
-                    _ if t < 0.3 => Occluder::Sticker,
-                    _ if t < 0.5 => Occluder::Tape,
-                    _ if t < 0.75 => Occluder::Finger,
-                    _ => Occluder::Dirt,
-                }
-            }
-            k => k,
-        };
-        // Drawn even when the place is given, so that the rest stays.
-        let random = (rng.range(0.0, lw), rng.range(0.0, lh));
-        let centre = at.unwrap_or(random);
+    for &Placed {
+        kind: pick,
+        at: centre,
+        size,
+    } in occluders
+    {
+        // Sizes of the occluders follow the label's sides.
+        let (small, large) = (size * lw.min(lh), size * lw.max(lh));
         match pick {
             Occluder::Sticker => {
                 let half = (rng.range(0.1, 0.28) * small, rng.range(0.06, 0.18) * small);
@@ -1245,26 +1241,14 @@ pub(crate) fn covers(
                 );
             }
             Occluder::Finger => {
-                // A finger reaching in from one of the label's edges, the
-                // hand far off past it.
-                let random_side = rng.below(4);
-                let side = at.map_or(random_side, |(x, y)| {
-                    // The label edge nearest to the given tip.
-                    let gaps = [y, lw - x, lh - y, x];
-                    (0..4).fold(0, |a, b| if gaps[b] < gaps[a] { b } else { a })
-                });
-                let t = rng.range(0.15, 0.85);
-                let (edge, inward) = match side {
-                    0 => ((lw * t, 0.0), (0.0, 1.0)),
-                    1 => ((lw, lh * t), (-1.0, 0.0)),
-                    2 => ((lw * t, lh), (0.0, -1.0)),
-                    _ => ((0.0, lh * t), (1.0, 0.0)),
-                };
+                // A finger reaching in from the label's edge nearest to its
+                // tip, the hand far off past it.
+                let gaps = [centre.1, lw - centre.0, lh - centre.1, centre.0];
+                let side = (0..4).fold(0, |a, b| if gaps[b] < gaps[a] { b } else { a });
+                let inward = [(0.0, 1.0), (-1.0, 0.0), (0.0, -1.0), (1.0, 0.0)][side];
                 let (s, c) = rng.range(-0.35, 0.35).sin_cos();
                 let dir: Point = (inward.0 * c - inward.1 * s, inward.0 * s + inward.1 * c);
-                let across = size * if side.is_multiple_of(2) { lh } else { lw };
                 let half = rng.range(0.1, 0.18) * small;
-                let reach = rng.range(0.1, 0.4) * across;
                 // One person: every finger has the same skin.
                 let tone = *tone.get_or_insert_with(|| skin(rng));
                 let nail = rng.chance(0.7).then(|| {
@@ -1282,11 +1266,9 @@ pub(crate) fn covers(
                 for f in 0..fingers {
                     let f = f as f32;
                     let back = f * rng.range(0.6, 1.4) * half;
-                    // `depth` modules in from `from` along the finger.
-                    let (from, depth) = at.map_or((edge, reach - back), |p| (p, -back));
                     let tip = (
-                        from.0 + dir.0 * depth - dir.1 * side_step * f,
-                        from.1 + dir.1 * depth + dir.0 * side_step * f,
+                        centre.0 - dir.0 * back - dir.1 * side_step * f,
+                        centre.1 - dir.1 * back + dir.0 * side_step * f,
                     );
                     let form = Form::Finger {
                         tip,
@@ -1351,7 +1333,6 @@ pub(crate) fn covers(
                     );
                 }
             }
-            Occluder::Mixed => {}
         }
     }
     out
@@ -1377,12 +1358,11 @@ mod tests {
         let label = (40.0, 40.0);
         let mut shaded = 0;
         for seed in 0..8 {
-            let fingers = Occluders {
+            let fingers = [(10.0, 0.0), (30.0, 40.0)].map(|at| Placed {
                 kind: Occluder::Finger,
-                count: 2,
+                at,
                 size: 1.0,
-                at: None,
-            };
+            });
             let covers = covers(&fingers, label, 3, &mut Rng::new(seed));
             assert!(covers.iter().any(|c| c.shadow));
             for j in -20..60 {
@@ -1413,6 +1393,7 @@ mod tests {
                 for seed in 0..8 {
                     let marks = damage(
                         kind,
+                        &DAMAGE_MIX,
                         amount,
                         (4.0, 4.0, 25.0, 25.0),
                         (33.0, 33.0),

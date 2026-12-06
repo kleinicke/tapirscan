@@ -19,8 +19,17 @@ use crate::render::luma_f;
 pub enum Background {
     /// One color (RGB).
     Solid([u8; 3]),
-    /// Linear blend between two colors at a random angle.
-    Gradient([u8; 3], [u8; 3]),
+    /// Linear blend from one color to another.
+    Gradient {
+        /// Color at the start.
+        from: [u8; 3],
+        /// Color at the end.
+        to: [u8; 3],
+        /// Direction of the blend in degrees (any finite angle): 0 runs from
+        /// `from` at the left edge to `to` at the right, 90 from the top
+        /// edge to the bottom edge.
+        angle: f32,
+    },
     /// Color modulated by smooth multi-scale noise (paper, cardboard,
     /// fabric); `amount` 0-1 is the modulation depth.
     Texture {
@@ -66,10 +75,9 @@ pub(crate) fn fill(img: &mut Planes, background: &Background, rng: &mut Rng) {
                 p.fill(v);
             }
         }
-        Background::Gradient(a, b) => {
-            let (a, b) = (color(*a, ch), color(*b, ch));
-            let angle = rng.range(0.0, std::f32::consts::TAU);
-            let (dx, dy) = (angle.cos(), angle.sin());
+        Background::Gradient { from, to, angle } => {
+            let (a, b) = (color(*from, ch), color(*to, ch));
+            let (dy, dx) = angle.to_radians().sin_cos();
             let half = f32::midpoint(w as f32 * dx.abs(), h as f32 * dy.abs());
             for y in 0..h {
                 for x in 0..w {

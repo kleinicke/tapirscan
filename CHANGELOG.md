@@ -11,6 +11,32 @@
   non-finite rotation is an error instead of being clamped, and images are
   limited to 16384 pixels a side. The bar height may be fractional. The writer
   ABI version is 5.
+- Writer: the augmentation scene is exact. The core does what its parameters
+  say; hidden random draws became explicit parameters, and only texture
+  realisations (noise, grain, warp waves, creases, damage marks, occluder,
+  clutter and decoy shapes) stay random, each from its own seed. Each code has a
+  `seed`, by default the scene seed mixed with a key of its format and text
+  (identical codes numbered), so inserting or reordering codes does not change
+  the others. In the Rust core `at` is required (`Code::new(symbol, x, y)`),
+  `Scene` no longer places codes or retries, and `off_canvas`, placement and the
+  tilt/curve roll compensation moved to `augment::random` (`Loose`,
+  `RandomScene`); `random` and `randomEffects` keep working by drawing explicit
+  values. Changed options (JavaScript, Python and ABI keys), all ranges checked:
+  - `glare` is one spot `{ strength, x, y, radius }` (fractions of the canvas
+    width, height and shorter side), no longer a number.
+  - `shine` is replaced by `specular` `{ strength, position, width }` (position
+    across the label width, or a surface angle on a curved label) and
+    `sideShade`; a flat label gets a real straight stripe at `position`.
+  - `gradient` is mean-neutral and takes `gradientAngle` (also `angle` on a
+    gradient background); `shadow` takes `shadowAngle`, `shadowOffset` and
+    `shadowSoftness`.
+  - `whiteBalance` is replaced by `warmth` and `tint`.
+  - New explicit options: `seed`, `bottle` as an object (cap colour, body,
+    shoulder, neck and cap proportions), `halftoneAngles`, `samples`,
+    `damageMix`; `occluders` is a list of `{ kind, at, size }` (a number still
+    draws that many randomly), replacing `occluderAt`; the occluder kind
+    `mixed` is gone.
+    The writer ABI version is 6.
 - Writer: `image` and `svg` now agree on the size for fractional module sizes
   (the canvas rounds up), and the SVG of a rotated code is centred like the
   image.

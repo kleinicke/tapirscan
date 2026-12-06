@@ -20,12 +20,13 @@ import os
 import re
 import sys
 import threading
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from numbers import Integral, Real
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, TypedDict
 
-from typing_extensions import Unpack
+from typing_extensions import NotRequired, Unpack
 
 from ._write_registry import (
     WRITE_ABI_VERSION,
@@ -35,7 +36,7 @@ from ._write_registry import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable, Sequence
 
     from .inputs import PixelImage
 
@@ -87,8 +88,8 @@ DamageKind = Literal[
 ]
 """What print damage looks like; ``"mixed"`` (default) is a worn label with
 rare tears, ``"cells"`` flips independent module cells."""
-OccluderKind = Literal["mixed", "sticker", "tape", "finger", "dirt"]
-"""What covers a code; ``"mixed"`` (default) draws from the other kinds."""
+OccluderKind = Literal["sticker", "tape", "finger", "dirt"]
+"""What covers a code."""
 
 
 class SymbolOptions(TypedDict, total=False):
@@ -290,6 +291,68 @@ class WrittenImage:
         )
 
 
+class Occluder(TypedDict):
+    """One thing in front of a code, placed exactly."""
+
+    kind: OccluderKind
+    at: tuple[float, float]
+    """In shares of the symbol ((0, 0) its top left, (1, 1) its bottom right),
+    each -5 to 5: sticker, tape and dirt are centred there, a finger reaches in
+    from the nearest label edge with its tip there."""
+    size: NotRequired[float]
+    """0.1-5: size factor on its usual size (default 1)."""
+
+
+class Specular(TypedDict):
+    """A glossy stripe; all fields are required."""
+
+    strength: float
+    """0-1: how far the stripe washes ink out towards white."""
+    position: float
+    """-1 to 1: where it sits across the label, as a share of the half label
+    width from the middle (-1 left edge, 1 right edge). On a flat label it is a
+    straight band; on a curved label (``curve``) the same share of the surface
+    angle ``curve``, so the stripe runs along the bottle that far round."""
+    width: float
+    """0.01-2: half width where the stripe has fallen to 1/e, in the units of
+    ``position``."""
+
+
+class Glare(TypedDict):
+    """One bright spot; all fields are required."""
+
+    strength: float
+    """0-1: share of the way each pixel at the spot's centre goes to white."""
+    x: float
+    """0-1: centre across the canvas width (0 left edge, 1 right edge)."""
+    y: float
+    """0-1: centre down the canvas height (0 top edge, 1 bottom edge)."""
+    radius: float
+    """0.01-1: radius where the spot has fallen to 1/e of its strength, as a
+    share of the canvas's shorter side."""
+
+
+class Bottle(TypedDict):
+    """An opaque bottle around a curved label; only ``color`` is required."""
+
+    color: str
+    """Opaque body color ``RRGGBB``."""
+    cap: NotRequired[str]
+    """Cap color (default ``ebebe6``)."""
+    top: NotRequired[float]
+    """0-3: body above the label's top edge, in label heights (default 0.4)."""
+    bottom: NotRequired[float]
+    """0-5: body below the label's bottom edge, in label heights (default 1.05)."""
+    shoulder: NotRequired[float]
+    """0.05-3: length of the shoulder to the neck (default 0.7)."""
+    neck: NotRequired[float]
+    """0.1-0.95: neck radius as a share of the body's (default 0.375)."""
+    neck_length: NotRequired[float]
+    """0-3: length of the neck (default 0.6)."""
+    cap_length: NotRequired[float]
+    """0.05-2: length of the cap (default 0.35)."""
+
+
 @dataclass
 class Code:
     """One code placed in a scene; unset distortions stay off unless ``random``.
@@ -300,7 +363,12 @@ class Code:
     format: WriteFormat
     data: Payload
     at: tuple[float, float] | None = None
-    """Centre in pixels; unset places the code where it fits."""
+    """Centre in pixels; unset places the code where it fits (the random front end)."""
+    seed: int | None = None
+    """Seed of this code's texture realisations (noise, grain, warp waves,
+    creases, damage marks, occluder shapes). Unset: the scene seed mixed with a
+    key of the code's format and text (identical codes are numbered), so adding
+    or reordering codes never changes the others."""
     module_px: float | None = None
     """Smallest module size in pixels after distortion, above 0 to 1000 (default 3)."""
     rotate: float | None = None
@@ -338,35 +406,45 @@ class Code:
     """Share (0-1) of the symbol area damaged; for ``"cells"``, of cells flipped."""
     damage_kind: DamageKind | None = None
     """What the damage looks like; ``"dropout"`` gives thermal printhead streaks."""
-    occluders: int | None = None
-    """0-20: number of things in front of the code, of kind ``occluder_kind``."""
+    damage_mix: tuple[float, float, float, float, float, float] | None = None
+    """Weights of the kinds of ``"mixed"`` damage, six numbers >= 0, not all zero:
+    scratches, scuffs, voids, blots, dropout, tears (default 3, 2, 2.6, 1.4, 0.7,
+    0.3; tears only appear with ``damage`` of 0.08 and more)."""
+    occluders: int | Sequence[Occluder] | None = None
+    """A list places exactly those occluders; a number (0-20) has the random
+    front end draw that many of kind ``occluder_kind``."""
     occluder_kind: OccluderKind | None = None
+    """Kind of the randomly drawn occluders (with a number in ``occluders``)."""
     occluder_size: float | None = None
-    """0.1-5: size factor of the occluders (default 1)."""
-    occluder_at: tuple[float, float] | None = None
-    """Where the occluders sit, in shares of the symbol ((0, 0) top left, (1, 1)
-    bottom right), each -5 to 5; unset picks random places. A finger reaches in
-    from the nearest label edge with its tip there."""
+    """0.1-5: size factor of the randomly drawn occluders (default 1)."""
     halftone: float | None = None
     """0-10: halftone screen period in modules (0 = solid ink)."""
+    halftone_angles: tuple[float, float, float, float] | None = None
+    """Screen angles in degrees of the black, cyan, magenta and yellow screens
+    (default 15, 75, 0, 45)."""
     screen: float | None = None
     """0-10: shown on a display, pixel pitch in modules (0 = printed)."""
-    shine: float | None = None
-    """0-1: glossy surface with a specular stripe (along the bottle when curved)."""
+    specular: Specular | None = None
+    """Glossy stripe; see `Specular`. With ``random``, leaving it out draws one."""
+    side_shade: float | None = None
+    """0-1: how much the dark sides of a curved label are shaded (default 0.3)."""
+    samples: int | None = None
+    """1-8: samples per pixel and side for anti-aliasing (default 3)."""
     grain: float | None = None
     """0-1: paper grain, mottling and fibres of the label (needs a label)."""
     rough_edges: float | None = None
     """0-1: ragged ink edges, ink bleeding and breaking along the paper's fibres."""
     fade: float | None = None
     """0-1: faded, uneven ink in soft patches and mottles."""
-    bottle: str | None = None
-    """Opaque bottle color ``RRGGBB``, drawn around the label; needs a ``curve``
-    of at least 1."""
+    bottle: str | Bottle | None = None
+    """Opaque bottle color ``RRGGBB``, or a `Bottle` with its proportions, drawn
+    around the label; needs a ``curve`` of at least 1."""
     off_canvas: float | None = None
     """Share (0-1) of a randomly placed code's width and height allowed off canvas."""
     random: float | None = None
     """0-1: random tilt, curve, warp, crumple, contrast, print growth, damage,
-    occluders and shine of this strength, for those left unset (any value you set
+    occluders, specular stripe and bottle proportions of this strength, for those
+    left unset (any value you set
     wins, 0 included); never rotates."""
     options: SymbolOptions = field(default_factory=SymbolOptions)
 
@@ -429,13 +507,25 @@ class SceneEffects(TypedDict, total=False):
     """
 
     gradient: float
-    """0-1: uneven illumination, a linear brightness ramp."""
+    """0-1: uneven illumination, a linear brightness ramp that keeps the mean."""
+    gradient_angle: float
+    """Direction in degrees in which the gradient gets brighter: 0 towards the
+    right, 90 towards the bottom (default 0)."""
     vignette: float
     """0-1: darkening towards the corners."""
     shadow: float
     """0-1: a soft-edged shadow across part of the image."""
-    glare: float
-    """0-1: bright specular glare spots."""
+    shadow_angle: float
+    """Direction in degrees in which the shadow lies: 0 the right side is dark,
+    90 the bottom (default 0)."""
+    shadow_offset: float
+    """-0.5 to 0.5: the shadow's edge from the canvas centre along
+    ``shadow_angle``, as a share of the shorter side (default 0)."""
+    shadow_softness: float
+    """0.001-1: width of the shadow's edge as a share of the shorter side
+    (default 0.08)."""
+    glare: Glare
+    """One bright spot; see `Glare`."""
     defocus: float
     """0-50: defocus blur radius in pixels."""
     blur: float
@@ -458,8 +548,12 @@ class SceneEffects(TypedDict, total=False):
     """1-100, or 0 for none: JPEG-like block quantisation, 4:2:0 chroma on color."""
     chromatic: float
     """0-50: red/blue shift in pixels at the corners (color scenes only)."""
-    white_balance: float
-    """0-1: warm or cool cast with a green or magenta tint (color scenes only)."""
+    warmth: float
+    """-1 to 1: white balance warmth, red gains and blue loses 0.3 x warmth of its
+    level (negative: cool; color scenes only)."""
+    tint: float
+    """-1 to 1: white balance tint, green gains 0.1 x tint of its level (negative:
+    magenta; color scenes only)."""
 
 
 class SolidBackground(TypedDict):
@@ -471,9 +565,12 @@ class SolidBackground(TypedDict):
 
 # "from" is a keyword, so this one uses the functional syntax.
 GradientBackground = TypedDict(
-    "GradientBackground", {"type": Literal["gradient"], "from": str, "to": str}
+    "GradientBackground",
+    {"type": Literal["gradient"], "from": str, "to": str, "angle": float},
+    total=False,
 )
-"""A linear blend between two opaque colors at a random angle."""
+"""A linear blend from ``from`` to ``to`` along ``angle`` degrees (0 towards the
+right, 90 towards the bottom; default 0)."""
 
 
 class TextureBackground(TypedDict, total=False):
@@ -517,7 +614,7 @@ SceneBackground = (
 
 _BACKGROUNDS: dict[str, frozenset[str]] = {
     "solid": frozenset({"type", "color"}),
-    "gradient": frozenset({"type", "from", "to"}),
+    "gradient": frozenset({"type", "from", "to", "angle"}),
     "texture": frozenset({"type", "color", "amount"}),
     "clutter": frozenset({"type"}),
     "image": frozenset({"type", "image"}),
@@ -618,7 +715,11 @@ def scene(  # noqa: PLR0913
         lines += bg_lines
     if effects is not None:
         _known(effects, SceneEffects.__optional_keys__, "effect")
-        lines += [f"{k}={_num(v)}" for k, v in effects.items()]
+        for key, value in effects.items():
+            if key == "glare":
+                lines.append(f"glare={_parts(value, 'glare', _GLARE)}")
+            else:
+                lines.append(f"{key}={_num(value)}")
     for code in codes:
         lines += ["code", *_code(code)]
     meta, out = _run(lines, pixels)
@@ -666,7 +767,8 @@ def _background(bg: SceneBackground) -> tuple[list[str], bytes]:
         if kind == "solid":
             value = f"solid:{_color(b['color'])}"
         elif kind == "gradient":
-            value = f"gradient:{_color(b['from'])},{_color(b['to'])}"
+            angle = _num(b.get("angle", 0))
+            value = f"gradient:{_color(b['from'])},{_color(b['to'])},{angle}"
         elif kind == "texture":
             value = f"texture:{_color(b['color'])},{_num(b.get('amount', 0.3))}"
         else:
@@ -835,11 +937,12 @@ _CODE_NUMBERS = (
     "print_growth",
     "bar_height",
     "damage",
-    "occluders",
     "occluder_size",
     "halftone",
     "screen",
-    "shine",
+    "side_shade",
+    "samples",
+    "seed",
     "grain",
     "rough_edges",
     "fade",
@@ -855,10 +958,88 @@ def _label_color(value: object) -> str:
 _CODE_STRINGS: tuple[tuple[str, Callable[[Any], str]], ...] = (
     ("foreground", _color),
     ("background", _label_color),
-    ("bottle", _color),
     ("damage_kind", _text),
     ("occluder_kind", _text),
 )
+
+
+_GLARE = ("strength", "x", "y", "radius")
+_SPECULAR = ("strength", "position", "width")
+_BOTTLE_KEYS = (
+    ("top", "bottle_top"),
+    ("bottom", "bottle_bottom"),
+    ("shoulder", "shoulder"),
+    ("neck", "neck"),
+    ("neck_length", "neck_length"),
+    ("cap_length", "cap_length"),
+)
+
+
+def _parts(value: Mapping[str, object], what: str, names: tuple[str, ...]) -> str:
+    """Join the numbers of a mapping whose fields are all required, in order."""
+    if not isinstance(value, Mapping):
+        msg = f"`{what}` must be a mapping"
+        raise _invalid(msg)
+    _known(value, frozenset(names), f"{what} option")
+    out = []
+    for name in names:
+        if name not in value:
+            msg = f"`{what}` needs `{name}`"
+            raise _invalid(msg)
+        out.append(_num(value[name]))
+    return ",".join(out)
+
+
+def _list(values: object, length: int, name: str) -> str:
+    if not isinstance(values, (tuple, list)) or len(values) != length:
+        msg = f"`{name}` takes {length} numbers"
+        raise _invalid(msg)
+    return ",".join(_num(v) for v in values)
+
+
+def _occluders(value: object) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, (list, tuple)):
+        lines = []
+        for o in value:
+            if not isinstance(o, Mapping):
+                msg = "`occluders` takes a number or a list of mappings"
+                raise _invalid(msg)
+            _known(o, frozenset({"kind", "at", "size"}), "occluder option")
+            if "kind" not in o or "at" not in o:
+                msg = "an occluder needs `kind` and `at`"
+                raise _invalid(msg)
+            x, y = o["at"]
+            size = _num(o.get("size", 1))
+            lines.append(f"occluder={_text(o['kind'])},{_num(x)},{_num(y)},{size}")
+        return lines
+    return [f"occluders={_num(value)}"]
+
+
+def _bottle(value: object) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return [f"bottle={_color(value)}"]
+    if not isinstance(value, Mapping):
+        msg = "`bottle` must be a color or a mapping"
+        raise _invalid(msg)
+    _known(
+        value,
+        frozenset({"color", "cap", *(k for k, _ in _BOTTLE_KEYS)}),
+        "bottle option",
+    )
+    if "color" not in value:
+        msg = "`bottle` needs `color`"
+        raise _invalid(msg)
+    lines = [f"bottle={_color(value['color'])}"]
+    if "cap" in value:
+        lines.append(f"cap={_color(value['cap'])}")
+    lines += [
+        f"{name}={_num(value[key])}" for key, name in _BOTTLE_KEYS if key in value
+    ]
+    return lines
 
 
 def _known(
@@ -871,13 +1052,24 @@ def _known(
             raise _invalid(msg)
 
 
+def _structured(code: Code) -> list[str]:
+    """Lines of the options that take lists or small mappings."""
+    lines = []
+    for key, count in (("damage_mix", 6), ("halftone_angles", 4)):
+        if (v := getattr(code, key)) is not None:
+            lines.append(f"{key}={_list(v, count, key)}")
+    if code.specular is not None:
+        lines.append(f"specular={_parts(code.specular, 'specular', _SPECULAR)}")
+    return [*lines, *_occluders(code.occluders), *_bottle(code.bottle)]
+
+
 def _code(code: Code) -> list[str]:
     _known(code.options, SymbolOptions.__optional_keys__)
     lines = _symbol(code.format, code.data, code.options)
-    pairs = (("at", code.at), ("tilt", code.tilt), ("occluder_at", code.occluder_at))
-    for key, pair in pairs:
+    for key, pair in (("at", code.at), ("tilt", code.tilt)):
         if pair is not None:
             lines.append(f"{key}={_num(pair[0])},{_num(pair[1])}")
+    lines += _structured(code)
     for key in _CODE_NUMBERS:
         if (v := getattr(code, key)) is not None:
             lines.append(f"{key}={_num(v)}")
@@ -959,19 +1151,23 @@ def _run(lines: list[str], pixels: bytes = b"") -> tuple[dict[str, Any], bytes]:
 
 __all__ = [
     "WRITE_FORMATS",
+    "Bottle",
     "ClutterBackground",
     "Code",
     "CodeTruth",
     "DamageKind",
     "EncodedSymbol",
+    "Glare",
     "GradientBackground",
     "ImageBackground",
+    "Occluder",
     "OccluderKind",
     "RenderOptions",
     "Scene",
     "SceneBackground",
     "SceneEffects",
     "SolidBackground",
+    "Specular",
     "SymbolOptions",
     "TextureBackground",
     "TransparentBackground",
