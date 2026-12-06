@@ -128,7 +128,7 @@ int main() {
     leitcode.format = tapirscan::Format::Itf;
     const auto post = tapirscan::parse_content(leitcode);
     assert(post && post->kind == tapirscan::ContentKind::Leitcode);
-    assert(post->get("postcode") == std::optional<std::string>("21348"));
+    assert(post->get("postalCode") == std::optional<std::string>("21348"));
     try { (void)tapirscan::parse_content(std::string("\xff")); assert(false); }
     catch (const tapirscan::Error& error) { assert(error.code == TAPIRSCAN_INVALID_ARGUMENT); }
 }

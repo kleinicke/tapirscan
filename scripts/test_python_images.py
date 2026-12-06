@@ -334,7 +334,7 @@ class Images(unittest.TestCase):
         parsed = barcode.parse_content(leitcode, library_dir=LIBS)
         if parsed is None:
             self.fail("Leitcode not recognized")
-        self.assertEqual((parsed.kind, parsed.get("postcode")), ("Leitcode", "21348"))
+        self.assertEqual((parsed.kind, parsed.get("postalCode")), ("Leitcode", "21348"))
         vcard = barcode.parse_content(
             "BEGIN:VCARD\nFN:Zoë\nTEL:1\nTEL:2\nEND:VCARD", library_dir=LIBS
         )

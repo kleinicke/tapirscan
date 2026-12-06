@@ -236,7 +236,7 @@ public final class JniTest {
                 && parts.composite().get().linearLength() == 3, "composite");
         check(!Tapirscan.parseContent(leitcode.text()).isPresent(), "leitcode text alone");
         Content post = Tapirscan.parseContent(leitcode).get();
-        check(post.kind() == ContentKind.LEITCODE && "21348".equals(post.get("postcode").get()), "leitcode");
+        check(post.kind() == ContentKind.LEITCODE && "21348".equals(post.get("postalCode").get()), "leitcode");
         System.out.println("android JNI bridge: OK");
     }
 }

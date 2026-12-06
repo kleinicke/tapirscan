@@ -29,38 +29,38 @@ pub enum ContentKind {
     Contact = 8,
     /// Calendar event (iCalendar `VEVENT`).
     Calendar = 9,
-    /// Swiss QR-bill payment part (`SPC`). Experimental: may change in minor releases.
+    /// Swiss QR-bill payment part (`SPC`).
     #[serde(rename = "SwissQRBill")]
     SwissQrBill = 10,
-    /// EPC/SEPA credit transfer (`BCD`), the European payment QR code. Experimental: may change in minor releases.
+    /// EPC/SEPA credit transfer (`BCD`), the European payment QR code.
     #[serde(rename = "EPCPayment")]
     EpcPayment = 11,
-    /// Health Industry Bar Code primary and/or secondary data. Experimental: may change in minor releases.
+    /// Health Industry Bar Code primary and/or secondary data.
     #[serde(rename = "HIBC")]
     Hibc = 12,
-    /// Vehicle identification number with a valid check digit. Experimental: may change in minor releases.
+    /// Vehicle identification number with a valid check digit.
     #[serde(rename = "VIN")]
     Vin = 13,
-    /// AAMVA driver's license or identification card. Experimental: may change in minor releases.
+    /// AAMVA driver's license or identification card.
     #[serde(rename = "AAMVA")]
     Aamva = 14,
     /// International Standard Book Number, from a book's EAN-13 or written out.
     #[serde(rename = "ISBN")]
     Isbn = 15,
-    /// Deutsche Post Leitcode: an ITF with 14 digits and a valid Deutsche Post check digit. Experimental: may change in minor releases.
+    /// Deutsche Post Leitcode: an ITF with 14 digits and a valid Deutsche Post check digit.
     Leitcode = 16,
-    /// Deutsche Post Identcode: an ITF with 12 digits and a valid Deutsche Post check digit. Experimental: may change in minor releases.
+    /// Deutsche Post Identcode: an ITF with 12 digits and a valid Deutsche Post check digit.
     Identcode = 17,
-    /// UPU S10 postal item identifier with a valid check digit. Experimental: may change in minor releases.
+    /// UPU S10 postal item identifier with a valid check digit.
     #[serde(rename = "UPUS10")]
     UpuS10 = 18,
-    /// DPD parcel label barcode. Experimental: may change in minor releases.
+    /// DPD parcel label barcode.
     #[serde(rename = "DPD")]
     Dpd = 19,
-    /// Slovenian UPN QR payment order with a valid recipient IBAN. Experimental: may change in minor releases.
+    /// Slovenian UPN QR payment order with a valid control sum and recipient IBAN.
     #[serde(rename = "UPNQR")]
     UpnQr = 20,
-    /// Royal Mail Mailmark 2D (Data Matrix) item data. Experimental: may change in minor releases.
+    /// Royal Mail Mailmark 2D (Data Matrix) item data.
     Mailmark2D = 21,
 }
 

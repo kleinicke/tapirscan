@@ -360,6 +360,10 @@ fn payment_slips() {
                 ("iban", "CH4431999123000889012"),
                 ("creditorName", "Robert Schneider AG"),
                 ("creditorAddress", "Rue du Lac 1268, 2501 Biel"),
+                ("creditorStreet", "Rue du Lac"),
+                ("creditorBuildingNumber", "1268"),
+                ("creditorPostalCode", "2501"),
+                ("creditorTown", "Biel"),
                 ("creditorCountry", "CH"),
                 ("amount", "1949.75"),
                 ("currency", "CHF"),
@@ -396,17 +400,100 @@ fn payment_slips() {
             ContentKind::EpcPayment,
             pairs(&[
                 ("bic", "BHBLDEHHXXX"),
-                ("name", "Franz Mustermann"),
+                ("creditorName", "Franz Mustermann"),
                 ("iban", "DE71110220330123456789"),
                 ("currency", "EUR"),
                 ("amount", "12.30"),
-                ("purpose", "GDDS"),
+                ("purposeCode", "GDDS"),
                 ("reference", "RF18539007547034"),
                 ("information", "Thanks")
             ])
         )
     );
-    assert_eq!(parse_content(&epc.replace("SCT", "XYZ"), false), None);
+    for (from, to) in [
+        ("SCT", "XYZ"),
+        ("SCT", "INST"),
+        ("002", "003"),
+        ("\n1\nSCT", "\n9\nSCT"),
+        ("Franz Mustermann", ""),
+        ("EUR12.30", "USD12.30"),
+        ("EUR12.30", "12.30"),
+        ("EUR12.30", "EUR"),
+        ("EUR12.30", "EURabc"),
+        ("EUR12.30", "EUR12,30"),
+        ("EUR12.30", "EUR0.00"),
+        ("EUR12.30", "EUR1000000000"),
+        ("EUR12.30", "EUR1.234"),
+    ] {
+        assert_eq!(parse_content(&epc.replace(from, to), false), None, "{to}");
+    }
+    let message = "BCD\n001\n1\nSCT\n\nExample\nDE71110220330123456789\n\n\n\nInvoice 7";
+    assert_eq!(
+        parsed(message, false).1,
+        pairs(&[
+            ("creditorName", "Example"),
+            ("iban", "DE71110220330123456789"),
+            ("message", "Invoice 7")
+        ])
+    );
+}
+
+#[test]
+fn swiss_bill_validation() {
+    let bill = swiss_bill("CH4431999123000889012");
+    let lines: Vec<&str> = bill.split("\r\n").collect();
+    let with = |changes: &[(usize, &str)]| {
+        let mut lines = lines.clone();
+        for &(index, value) in changes {
+            lines[index] = value;
+        }
+        parse_content(&lines.join("\n"), false)
+    };
+    for (index, value) in [
+        (1, "0100"),
+        (1, "02zz"),
+        (2, "9"),
+        (4, "X"),
+        // A combined address labelled structured, or the reverse.
+        (4, "K"),
+        (8, ""),
+        (9, ""),
+        (5, ""),
+        (10, ""),
+        (10, "ZZ"),
+        (18, "abc"),
+        (18, "12.345"),
+        (19, "USD"),
+        (27, "XXX"),
+        (27, "NON"),
+        (27, "SCOR"),
+        (28, "210000000003139471430009018"),
+        (28, ""),
+    ] {
+        assert_eq!(with(&[(index, value)]), None, "line {index}: {value:?}");
+    }
+    for changes in [
+        &[(18, "")][..],
+        &[(18, "0.00"), (19, "EUR")],
+        &[(27, "SCOR"), (28, "RF18 5390 0754 7034")],
+        &[(27, "NON"), (28, "")],
+    ] {
+        assert!(with(changes).is_some(), "{changes:?}");
+    }
+    assert_eq!(with(&[(27, "SCOR"), (28, "RF19539007547034")]), None);
+    let combined = with(&[
+        (4, "K"),
+        (6, "Rue du Lac 1268"),
+        (7, "2501 Biel"),
+        (8, ""),
+        (9, ""),
+    ])
+    .expect("combined address");
+    assert_eq!(
+        combined.get("creditorAddress"),
+        Some("Rue du Lac 1268, 2501 Biel")
+    );
+    assert_eq!(combined.get("creditorTown"), None);
 }
 
 fn hibc_symbol(data: &str) -> String {
@@ -435,6 +522,7 @@ fn hibc_labels() {
             ("productId", "1234"),
             ("unitOfMeasure", "5"),
             ("expiry", "20015"),
+            ("expiryFormat", "YYJJJ"),
             ("lot", "10X")
         ])
     );
@@ -444,6 +532,7 @@ fn hibc_labels() {
         pairs(&[
             ("quantity", "24"),
             ("expiry", "331012"),
+            ("expiryFormat", "YYMMDD"),
             ("serial", "LOT9"),
             ("link", "X")
         ])
@@ -458,6 +547,97 @@ fn hibc_labels() {
         pairs(&[("serial", "SN42"), ("link", "X")])
     );
     assert_eq!(parse_content("+A999123450", false), None);
+}
+
+#[test]
+fn hibc_supplemental_data() {
+    let primary = [
+        ("labelerId", "A999"),
+        ("productId", "1234"),
+        ("unitOfMeasure", "5"),
+    ];
+    let with_primary = |rest: &[(&str, &str)]| pairs(&[&primary[..], rest].concat());
+    // The examples of ANSI/HIBC 2.6, section 2.3.2.
+    assert_eq!(
+        parsed("+A99912345/$$52001510X3/16D20111212/S77DEFG457", false).1,
+        with_primary(&[
+            ("expiry", "20015"),
+            ("expiryFormat", "YYJJJ"),
+            ("lot", "10X3"),
+            ("manufactureDate", "20111212"),
+            ("serial", "77DEFG45"),
+        ])
+    );
+    assert_eq!(
+        parsed("+A99912345/$10X3/16D20111231/14D202001313", false).1,
+        with_primary(&[
+            ("lot", "10X3"),
+            ("manufactureDate", "20111231"),
+            ("expiry", "20200131"),
+            ("expiryFormat", "YYYYMMDD"),
+        ])
+    );
+    assert_eq!(
+        parsed("+A99912349/$10X3/16D20111231/14D20200131/Q500Z", false)
+            .1
+            .last(),
+        Some(&("quantity".to_string(), "500".to_string()))
+    );
+    // A separate secondary symbol, whose link character may be `/`.
+    for link in ["G", "/"] {
+        assert_eq!(
+            parsed(&hibc_symbol(&format!("+$10X3/SAB12/ZZ9{link}")), false).1,
+            pairs(&[
+                ("lot", "10X3"),
+                ("serial", "AB12"),
+                ("supplemental", "ZZ9"),
+                ("link", link)
+            ])
+        );
+    }
+    // The Julian secondary without `$`, with and without a lot.
+    assert_eq!(
+        parsed(&hibc_symbol("+05271L"), false).1,
+        pairs(&[
+            ("expiry", "05271"),
+            ("expiryFormat", "YYJJJ"),
+            ("link", "L")
+        ])
+    );
+    assert_eq!(
+        parsed(&hibc_symbol("+05271AB12L"), false).1,
+        pairs(&[
+            ("expiry", "05271"),
+            ("expiryFormat", "YYJJJ"),
+            ("lot", "AB12"),
+            ("link", "L")
+        ])
+    );
+    // Every date flag names its layout; a legacy quantity of zero stays.
+    for (data, expiry, format) in [
+        ("+$$0905LOTL", "0905", "MMYY"),
+        ("+$$2092805LOTL", "092805", "MMDDYY"),
+        ("+$$405092822LOTL", "05092822", "YYMMDDHH"),
+        ("+$$60527122LOTL", "0527122", "YYJJJHH"),
+    ] {
+        let content = parse_content(&hibc_symbol(data), false).expect(data);
+        assert_eq!(content.get("expiry"), Some(expiry), "{data}");
+        assert_eq!(content.get("expiryFormat"), Some(format), "{data}");
+        assert_eq!(content.get("lot"), Some("LOT"), "{data}");
+    }
+    let content = parse_content(&hibc_symbol("+$$8007LOTL"), false).expect("quantity");
+    assert_eq!(content.get("quantity"), Some("0"));
+    assert_eq!(content.get("expiry"), None);
+    // Signed numbers whose last digit happens to be the check character.
+    for number in ["+4905018990", "+4366017990"] {
+        assert_eq!(parse_content(number, false), None, "{number}");
+    }
+    // Products have 1 to 18 letters and digits.
+    for bad in ["+A9991", "+A999 2345"] {
+        assert_eq!(parse_content(&hibc_symbol(bad), false), None, "{bad}");
+    }
+    assert!(parse_content(&hibc_symbol("+A99912345678901234567855"), false).is_none());
+    assert!(parse_content(&hibc_symbol("+A999123456789012345675"), false).is_some());
 }
 
 #[test]
@@ -481,6 +661,14 @@ fn vehicle_identification_numbers() {
         parsed("I1M8GDM9AXKP042788", false).1[0].1,
         "1M8GDM9AXKP042788"
     );
+    // The letters R to Z carry weighted values in these.
+    for vin in [
+        "5YJSA1E27HF000001",
+        "WVWZZZ1J93W386752",
+        "1FTSW21R98EB00001",
+    ] {
+        assert_eq!(parsed(vin, false).0, ContentKind::Vin, "{vin}");
+    }
     // Wrong check digit, forbidden letters and plain 17-digit numbers are not VINs.
     for bad in [
         "1M8GDM9A1KP042788",
@@ -521,6 +709,41 @@ fn aamva_licenses() {
         )
     );
     assert_eq!(parse_content("@\nANSI 6360140400", false), None);
+}
+
+#[test]
+fn aamva_subfile_layouts() {
+    // The element after the subfile type is kept whatever it is.
+    for first in ["DAC", "DCA", "DBB", "DAG", "DAU", "DDE"] {
+        let text = format!(
+            "@\n\u{1e}\rANSI 636000100002DL00410100ZV01410010DL{first}VALUE\nDAQ123\r\
+             ZVZVAX\r"
+        );
+        let content = parse_content(&text, false).expect(first);
+        assert_eq!(content.get("documentType"), Some("DL"), "{first}");
+        assert_eq!(content.get("licenseNumber"), Some("123"), "{first}");
+        assert_eq!(
+            content.fields.len(),
+            if first == "DDE" { 4 } else { 5 },
+            "{first}"
+        );
+    }
+    // Text inside a value is not a subfile type.
+    let street = "@\n\u{1e}\rANSI 636000100001DL00310050DLDCSDOE\nDAGDLDAQ ROAD\r";
+    let content = parse_content(street, false).expect("street");
+    assert_eq!(content.get("street"), Some("DLDAQ ROAD"));
+    assert_eq!(content.get("licenseNumber"), None);
+    // An identity card, month-first or year-first dates as encoded.
+    let card = "@\n\u{1e}\rANSI 636012100001ID00310050IDDAQA1\nDCSDOE\nDBB19900131\nDCGCAN\r";
+    let content = parse_content(card, false).expect("identity card");
+    assert_eq!(content.get("documentType"), Some("ID"));
+    assert_eq!(content.get("dateOfBirth"), Some("19900131"));
+    // Version 1 headers have no jurisdiction version number.
+    let first = "@\n\u{1e}\rANSI 6360000102DL00390100ZV01390010DLDAQ123\nDAAPUBLIC,JOHN\r";
+    let content = parse_content(first, false).expect("version 1");
+    assert_eq!(content.get("version"), Some("1"));
+    assert_eq!(content.get("licenseNumber"), Some("123"));
+    assert_eq!(content.get("fullName"), Some("PUBLIC,JOHN"));
 }
 
 #[test]
@@ -825,7 +1048,7 @@ fn itf_variants_by_check_digit() {
         Some((
             ContentKind::Leitcode,
             pairs(&[
-                ("postcode", "21348"),
+                ("postalCode", "21348"),
                 ("street", "075"),
                 ("houseNumber", "012"),
                 ("product", "25"),
@@ -871,14 +1094,32 @@ fn postal_item_identifiers() {
         (
             ContentKind::Dpd,
             pairs(&[
-                ("postcode", "0071106"),
+                ("postalCode", "0071106"),
                 ("parcelNumber", "01782532948375"),
                 ("service", "101"),
                 ("country", "276"),
             ])
         )
     );
-    assert_eq!(parse_content("%00711060178253294837510127X", false), None);
+    for bad in [
+        "%00711060178253294837510127X",
+        "%00711060178ABCDEFGHIJ101276",
+    ] {
+        assert_eq!(parse_content(bad, false), None, "{bad}");
+    }
+    assert_eq!(parsed("RR123456785ZA", false).0, ContentKind::UpuS10);
+    // Reserved service indicators and unassigned country codes.
+    for bad in [
+        "JA123456785DE",
+        "KZ123456785DE",
+        "SA123456785DE",
+        "TZ123456785DE",
+        "WA123456785DE",
+        "RR123456785XX",
+        "RR123456785UK",
+    ] {
+        assert_eq!(parse_content(bad, false), None, "{bad}");
+    }
     let mailmark = "JGB 012100123412345678AB19XY1A 0             www.xyz.com";
     assert_eq!(
         parsed(mailmark, false),
@@ -891,15 +1132,40 @@ fn postal_item_identifiers() {
                 ("supplyChain", "1001234"),
                 ("item", "12345678"),
                 ("destination", "AB19XY1A"),
-                ("returnToSender", "0"),
+                ("serviceType", "0"),
                 ("customerContent", "www.xyz.com"),
             ])
         )
     );
+    let returned = "JGB 012100123412345678XY11     4AB19XY       \r\n";
+    let content = parse_content(returned, false).expect("Mailmark");
+    assert_eq!(content.get("serviceType"), Some("4"));
+    assert_eq!(content.get("returnPostalCode"), Some("AB19XY"));
+    assert_eq!(content.get("customerContent"), None);
+    // Fields outside their character sets, and used reserved positions.
+    for (position, value) in [
+        (4, " "),
+        (6, "a"),
+        (22, "-"),
+        (31, "7"),
+        (31, " "),
+        (39, "X"),
+    ] {
+        let mut bad = mailmark.to_string();
+        bad.replace_range(position..=position, value);
+        assert_eq!(parse_content(&bad, false), None, "{position}: {value:?}");
+    }
+}
+
+/// UPN QR text of the given lines with its control sum.
+fn upn_text(lines: &[&str]) -> String {
+    let text = lines.join("\n") + "\n";
+    format!("{text}{:03}\n", text.chars().count())
 }
 
 #[test]
 fn upn_qr_payment_orders() {
+    // The example of the ZBS guide for programmers, control sum 201.
     let lines = [
         "UPNQR",
         "",
@@ -907,30 +1173,61 @@ fn upn_qr_payment_orders() {
         "",
         "",
         "Janez Novak",
-        "Lepa ulica 1",
+        "Dunajska ulica 1",
         "1000 Ljubljana",
-        "00000010000",
+        "00000008105",
         "",
         "",
-        "OTHR",
-        "Placilo racuna",
-        "31.12.2026",
-        "SI85011000100000012",
-        "SI00123456789",
-        "Podjetje d.o.o.",
-        "Trg 2",
+        "RENT",
+        "Plačilo najemnine za marec 2017",
+        "01.04.2017",
+        "SI56020170014356205",
+        "SI121234567890120",
+        "RentaCar d.o.o.",
+        "Pohorska ulica 22",
         "2000 Maribor",
-        "190",
     ];
-    let content = parse_content(&lines.join("\n"), false).unwrap();
-    assert_eq!(content.kind, ContentKind::UpnQr);
-    assert_eq!(content.get("payerName"), Some("Janez Novak"));
-    assert_eq!(content.get("amount"), Some("00000010000"));
-    assert_eq!(content.get("purposeCode"), Some("OTHR"));
-    assert_eq!(content.get("iban"), Some("SI85011000100000012"));
-    assert_eq!(content.get("reference"), Some("SI00123456789"));
-    assert_eq!(content.get("city"), Some("2000 Maribor"));
-    let mut bad = lines;
-    bad[14] = "SI85011000100000013";
-    assert_eq!(parse_content(&bad.join("\n"), false), None);
+    let text = upn_text(&lines);
+    assert!(text.ends_with("\n201\n"));
+    assert_eq!(
+        parsed(&text, false),
+        (
+            ContentKind::UpnQr,
+            pairs(&[
+                ("debtorName", "Janez Novak"),
+                ("debtorStreet", "Dunajska ulica 1"),
+                ("debtorTown", "1000 Ljubljana"),
+                ("amount", "81.05"),
+                ("currency", "EUR"),
+                ("purposeCode", "RENT"),
+                ("purpose", "Plačilo najemnine za marec 2017"),
+                ("dueDate", "01.04.2017"),
+                ("iban", "SI56020170014356205"),
+                ("reference", "SI121234567890120"),
+                ("creditorName", "RentaCar d.o.o."),
+                ("creditorStreet", "Pohorska ulica 22"),
+                ("creditorTown", "2000 Maribor"),
+            ])
+        )
+    );
+    // Trailing reserve spaces and CRLF do not count.
+    assert!(parse_content(&format!("{text}    "), false).is_some());
+    assert!(parse_content(&text.replace('\n', "\r\n"), false).is_some());
+    let mut blank = lines;
+    blank[8] = "00000000000";
+    let content = parse_content(&upn_text(&blank), false).expect("blank amount");
+    assert_eq!(content.get("amount"), None);
+    assert_eq!(content.get("currency"), None);
+    for (index, value) in [(8, "81.05"), (8, ""), (14, "SI56020170014356206")] {
+        let mut bad = lines;
+        bad[index] = value;
+        assert_eq!(parse_content(&upn_text(&bad), false), None, "{value:?}");
+    }
+    for control in ["\n200\n", "\n\n", ""] {
+        assert_eq!(
+            parse_content(&text.replace("\n201\n", control), false),
+            None,
+            "{control:?}"
+        );
+    }
 }

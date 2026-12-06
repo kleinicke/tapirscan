@@ -21,29 +21,29 @@ public enum ContentKind {
     CONTACT(8, "Contact"),
     /** Calendar event (iCalendar {@code VEVENT}). */
     CALENDAR(9, "Calendar"),
-    /** Swiss QR-bill payment part ({@code SPC}). Experimental: may change in minor releases. */
+    /** Swiss QR-bill payment part ({@code SPC}). */
     SWISS_QR_BILL(10, "SwissQRBill"),
-    /** EPC/SEPA credit transfer ({@code BCD}), the European payment QR code. Experimental: may change in minor releases. */
+    /** EPC/SEPA credit transfer ({@code BCD}), the European payment QR code. */
     EPC_PAYMENT(11, "EPCPayment"),
-    /** Health Industry Bar Code primary and/or secondary data. Experimental: may change in minor releases. */
+    /** Health Industry Bar Code primary and/or secondary data. */
     HIBC(12, "HIBC"),
-    /** Vehicle identification number with a valid check digit. Experimental: may change in minor releases. */
+    /** Vehicle identification number with a valid check digit. */
     VIN(13, "VIN"),
-    /** AAMVA driver's license or identification card. Experimental: may change in minor releases. */
+    /** AAMVA driver's license or identification card. */
     AAMVA(14, "AAMVA"),
     /** International Standard Book Number, from a book's EAN-13 or written out. */
     ISBN(15, "ISBN"),
-    /** Deutsche Post Leitcode: an ITF with 14 digits and a valid Deutsche Post check digit. Experimental: may change in minor releases. */
+    /** Deutsche Post Leitcode: an ITF with 14 digits and a valid Deutsche Post check digit. */
     LEITCODE(16, "Leitcode"),
-    /** Deutsche Post Identcode: an ITF with 12 digits and a valid Deutsche Post check digit. Experimental: may change in minor releases. */
+    /** Deutsche Post Identcode: an ITF with 12 digits and a valid Deutsche Post check digit. */
     IDENTCODE(17, "Identcode"),
-    /** UPU S10 postal item identifier with a valid check digit. Experimental: may change in minor releases. */
+    /** UPU S10 postal item identifier with a valid check digit. */
     UPU_S10(18, "UPUS10"),
-    /** DPD parcel label barcode. Experimental: may change in minor releases. */
+    /** DPD parcel label barcode. */
     DPD(19, "DPD"),
-    /** Slovenian UPN QR payment order with a valid recipient IBAN. Experimental: may change in minor releases. */
+    /** Slovenian UPN QR payment order with a valid control sum and recipient IBAN. */
     UPN_QR(20, "UPNQR"),
-    /** Royal Mail Mailmark 2D (Data Matrix) item data. Experimental: may change in minor releases. */
+    /** Royal Mail Mailmark 2D (Data Matrix) item data. */
     MAILMARK_2D(21, "Mailmark2D");
 
     private final int code;

@@ -324,7 +324,7 @@ final class TapirscanTests: XCTestCase {
             codabarStartStop: nil, composite: nil)
         XCTAssertNil(try parseContent(leitcode.text))
         XCTAssertEqual(try parseContent(leitcode)?.kind, .leitcode)
-        XCTAssertEqual(try parseContent(leitcode)?["postcode"], "21348")
+        XCTAssertEqual(try parseContent(leitcode)?["postalCode"], "21348")
     }
 
     func testNativeStructLayouts() {

@@ -63,8 +63,7 @@ every component do not stay compatible.
 Decoder improvements can change reads, geometry, ordering and runtime on a given
 image. Those outputs are not bit-for-bit compatibility promises. Supported format variants and limitations are documented in [format coverage](docs/FORMATS.md).
 Experimental APIs may change or be removed in minor releases: the JavaScript
-`experimentalTurbo` option, the content kinds marked experimental in
-[structured content](docs/CONTENT.md#kinds), the JavaScript camera controller
+`experimentalTurbo` option, the JavaScript camera controller
 (`tapirscan/camera`), the scan-session helpers (JavaScript, Python, C++, Rust,
 Java, Android, Swift and Dart), the barcode writer, and the Swift, Android and
 Dart bindings. The camera controller, the writer and these bindings are

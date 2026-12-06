@@ -24,29 +24,29 @@ enum class ContentKind : std::uint32_t {
     Contact = TAPIRSCAN_CONTENT_CONTACT,
     /// Calendar event (iCalendar `VEVENT`).
     Calendar = TAPIRSCAN_CONTENT_CALENDAR,
-    /// Swiss QR-bill payment part (`SPC`). Experimental: may change in minor releases.
+    /// Swiss QR-bill payment part (`SPC`).
     SwissQrBill = TAPIRSCAN_CONTENT_SWISS_QR_BILL,
-    /// EPC/SEPA credit transfer (`BCD`), the European payment QR code. Experimental: may change in minor releases.
+    /// EPC/SEPA credit transfer (`BCD`), the European payment QR code.
     EpcPayment = TAPIRSCAN_CONTENT_EPC_PAYMENT,
-    /// Health Industry Bar Code primary and/or secondary data. Experimental: may change in minor releases.
+    /// Health Industry Bar Code primary and/or secondary data.
     Hibc = TAPIRSCAN_CONTENT_HIBC,
-    /// Vehicle identification number with a valid check digit. Experimental: may change in minor releases.
+    /// Vehicle identification number with a valid check digit.
     Vin = TAPIRSCAN_CONTENT_VIN,
-    /// AAMVA driver's license or identification card. Experimental: may change in minor releases.
+    /// AAMVA driver's license or identification card.
     Aamva = TAPIRSCAN_CONTENT_AAMVA,
     /// International Standard Book Number, from a book's EAN-13 or written out.
     Isbn = TAPIRSCAN_CONTENT_ISBN,
-    /// Deutsche Post Leitcode: an ITF with 14 digits and a valid Deutsche Post check digit. Experimental: may change in minor releases.
+    /// Deutsche Post Leitcode: an ITF with 14 digits and a valid Deutsche Post check digit.
     Leitcode = TAPIRSCAN_CONTENT_LEITCODE,
-    /// Deutsche Post Identcode: an ITF with 12 digits and a valid Deutsche Post check digit. Experimental: may change in minor releases.
+    /// Deutsche Post Identcode: an ITF with 12 digits and a valid Deutsche Post check digit.
     Identcode = TAPIRSCAN_CONTENT_IDENTCODE,
-    /// UPU S10 postal item identifier with a valid check digit. Experimental: may change in minor releases.
+    /// UPU S10 postal item identifier with a valid check digit.
     UpuS10 = TAPIRSCAN_CONTENT_UPU_S10,
-    /// DPD parcel label barcode. Experimental: may change in minor releases.
+    /// DPD parcel label barcode.
     Dpd = TAPIRSCAN_CONTENT_DPD,
-    /// Slovenian UPN QR payment order with a valid recipient IBAN. Experimental: may change in minor releases.
+    /// Slovenian UPN QR payment order with a valid control sum and recipient IBAN.
     UpnQr = TAPIRSCAN_CONTENT_UPN_QR,
-    /// Royal Mail Mailmark 2D (Data Matrix) item data. Experimental: may change in minor releases.
+    /// Royal Mail Mailmark 2D (Data Matrix) item data.
     Mailmark2D = TAPIRSCAN_CONTENT_MAILMARK_2D,
 };
 }  // namespace tapirscan

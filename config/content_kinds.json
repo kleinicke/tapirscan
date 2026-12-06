@@ -68,40 +68,35 @@
       "name": "SwissQRBill",
       "rust": "SwissQrBill",
       "swift": "swissQRBill",
-      "description": "Swiss QR-bill payment part (`SPC`).",
-      "experimental": true
+      "description": "Swiss QR-bill payment part (`SPC`)."
     },
     {
       "code": 11,
       "name": "EPCPayment",
       "rust": "EpcPayment",
       "swift": "epcPayment",
-      "description": "EPC/SEPA credit transfer (`BCD`), the European payment QR code.",
-      "experimental": true
+      "description": "EPC/SEPA credit transfer (`BCD`), the European payment QR code."
     },
     {
       "code": 12,
       "name": "HIBC",
       "rust": "Hibc",
       "swift": "hibc",
-      "description": "Health Industry Bar Code primary and/or secondary data.",
-      "experimental": true
+      "description": "Health Industry Bar Code primary and/or secondary data."
     },
     {
       "code": 13,
       "name": "VIN",
       "rust": "Vin",
       "swift": "vin",
-      "description": "Vehicle identification number with a valid check digit.",
-      "experimental": true
+      "description": "Vehicle identification number with a valid check digit."
     },
     {
       "code": 14,
       "name": "AAMVA",
       "rust": "Aamva",
       "swift": "aamva",
-      "description": "AAMVA driver's license or identification card.",
-      "experimental": true
+      "description": "AAMVA driver's license or identification card."
     },
     {
       "code": 15,
@@ -115,48 +110,42 @@
       "name": "Leitcode",
       "rust": "Leitcode",
       "swift": "leitcode",
-      "description": "Deutsche Post Leitcode: an ITF with 14 digits and a valid Deutsche Post check digit.",
-      "experimental": true
+      "description": "Deutsche Post Leitcode: an ITF with 14 digits and a valid Deutsche Post check digit."
     },
     {
       "code": 17,
       "name": "Identcode",
       "rust": "Identcode",
       "swift": "identcode",
-      "description": "Deutsche Post Identcode: an ITF with 12 digits and a valid Deutsche Post check digit.",
-      "experimental": true
+      "description": "Deutsche Post Identcode: an ITF with 12 digits and a valid Deutsche Post check digit."
     },
     {
       "code": 18,
       "name": "UPUS10",
       "rust": "UpuS10",
       "swift": "upuS10",
-      "description": "UPU S10 postal item identifier with a valid check digit.",
-      "experimental": true
+      "description": "UPU S10 postal item identifier with a valid check digit."
     },
     {
       "code": 19,
       "name": "DPD",
       "rust": "Dpd",
       "swift": "dpd",
-      "description": "DPD parcel label barcode.",
-      "experimental": true
+      "description": "DPD parcel label barcode."
     },
     {
       "code": 20,
       "name": "UPNQR",
       "rust": "UpnQr",
       "swift": "upnQR",
-      "description": "Slovenian UPN QR payment order with a valid recipient IBAN.",
-      "experimental": true
+      "description": "Slovenian UPN QR payment order with a valid control sum and recipient IBAN."
     },
     {
       "code": 21,
       "name": "Mailmark2D",
       "rust": "Mailmark2D",
       "swift": "mailmark2D",
-      "description": "Royal Mail Mailmark 2D (Data Matrix) item data.",
-      "experimental": true
+      "description": "Royal Mail Mailmark 2D (Data Matrix) item data."
     }
   ]
 }

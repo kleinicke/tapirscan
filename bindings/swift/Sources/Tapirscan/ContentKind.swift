@@ -20,29 +20,29 @@ public enum ContentKind: UInt32, CaseIterable, Sendable, CustomStringConvertible
     case contact = 8
     /// Calendar event (iCalendar `VEVENT`).
     case calendar = 9
-    /// Swiss QR-bill payment part (`SPC`). Experimental: may change in minor releases.
+    /// Swiss QR-bill payment part (`SPC`).
     case swissQRBill = 10
-    /// EPC/SEPA credit transfer (`BCD`), the European payment QR code. Experimental: may change in minor releases.
+    /// EPC/SEPA credit transfer (`BCD`), the European payment QR code.
     case epcPayment = 11
-    /// Health Industry Bar Code primary and/or secondary data. Experimental: may change in minor releases.
+    /// Health Industry Bar Code primary and/or secondary data.
     case hibc = 12
-    /// Vehicle identification number with a valid check digit. Experimental: may change in minor releases.
+    /// Vehicle identification number with a valid check digit.
     case vin = 13
-    /// AAMVA driver's license or identification card. Experimental: may change in minor releases.
+    /// AAMVA driver's license or identification card.
     case aamva = 14
     /// International Standard Book Number, from a book's EAN-13 or written out.
     case isbn = 15
-    /// Deutsche Post Leitcode: an ITF with 14 digits and a valid Deutsche Post check digit. Experimental: may change in minor releases.
+    /// Deutsche Post Leitcode: an ITF with 14 digits and a valid Deutsche Post check digit.
     case leitcode = 16
-    /// Deutsche Post Identcode: an ITF with 12 digits and a valid Deutsche Post check digit. Experimental: may change in minor releases.
+    /// Deutsche Post Identcode: an ITF with 12 digits and a valid Deutsche Post check digit.
     case identcode = 17
-    /// UPU S10 postal item identifier with a valid check digit. Experimental: may change in minor releases.
+    /// UPU S10 postal item identifier with a valid check digit.
     case upuS10 = 18
-    /// DPD parcel label barcode. Experimental: may change in minor releases.
+    /// DPD parcel label barcode.
     case dpd = 19
-    /// Slovenian UPN QR payment order with a valid recipient IBAN. Experimental: may change in minor releases.
+    /// Slovenian UPN QR payment order with a valid control sum and recipient IBAN.
     case upnQR = 20
-    /// Royal Mail Mailmark 2D (Data Matrix) item data. Experimental: may change in minor releases.
+    /// Royal Mail Mailmark 2D (Data Matrix) item data.
     case mailmark2D = 21
 
     /// Stable name shared with the other bindings, such as `"WiFi"`.

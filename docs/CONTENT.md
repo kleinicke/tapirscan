@@ -88,32 +88,32 @@ Inspection reports are unstable engine diagnostics and carry no `content`.
 
 ## Kinds
 
-Kinds marked _experimental_ may change their fields or recognition, or be
-removed, in minor releases. The other kinds and their field names are stable.
+The kinds and their field names are stable. Minor releases may add kinds and
+fields.
 
-| Kind                         | Recognized by                                                      |
-| ---------------------------- | ------------------------------------------------------------------ |
-| `GS1`                        | GS1 flag; `]C1`, `]d2`, `]Q3`, `]e0`, `]J1`; `(01)…`; Digital Link |
-| `URL`                        | `http://`, `https://`, `www.` with a host name; `URLTO:`, `MEBKM:` |
-| `Email`                      | `mailto:`, `MATMSG:`, `SMTP:`; text that is one e-mail address     |
-| `Phone`                      | `tel:`                                                             |
-| `SMS`                        | `SMSTO:`, `MMSTO:`, `sms:`, `mms:`                                 |
-| `Geo`                        | `geo:`                                                             |
-| `WiFi`                       | `WIFI:`                                                            |
-| `Contact`                    | vCard, `MECARD:`, `BIZCARD:`                                       |
-| `Calendar`                   | iCalendar `VEVENT`                                                 |
-| `ISBN`                       | 978 and 979 (not 979-0) EAN-13 digits, `ISBN …`, `urn:isbn:`       |
-| `SwissQRBill` (experimental) | `SPC` with an `EPD` trailer                                        |
-| `EPCPayment` (experimental)  | SEPA credit transfer, `BCD`                                        |
-| `HIBC` (experimental)        | `+` and a valid mod-43 check character                             |
-| `VIN` (experimental)         | 17 characters with a valid check digit                             |
-| `AAMVA` (experimental)       | `@` and an `ANSI ` or `AAMVA` header                               |
-| `Leitcode` (experimental)    | ITF barcode, 14 digits, Deutsche Post check digit                  |
-| `Identcode` (experimental)   | ITF barcode, 12 digits, Deutsche Post check digit                  |
-| `UPUS10` (experimental)      | 2 letters, 8 digits, check digit, 2-letter country                 |
-| `DPD` (experimental)         | `%` and 27 characters ending in 6 digits                           |
-| `UPNQR` (experimental)       | `UPNQR` with a valid recipient IBAN                                |
-| `Mailmark2D` (experimental)  | `JGB ` and the Mailmark 2D item data                               |
+| Kind          | Recognized by                                                      |
+| ------------- | ------------------------------------------------------------------ |
+| `GS1`         | GS1 flag; `]C1`, `]d2`, `]Q3`, `]e0`, `]J1`; `(01)…`; Digital Link |
+| `URL`         | `http://`, `https://`, `www.` with a host name; `URLTO:`, `MEBKM:` |
+| `Email`       | `mailto:`, `MATMSG:`, `SMTP:`; text that is one e-mail address     |
+| `Phone`       | `tel:`                                                             |
+| `SMS`         | `SMSTO:`, `MMSTO:`, `sms:`, `mms:`                                 |
+| `Geo`         | `geo:`                                                             |
+| `WiFi`        | `WIFI:`                                                            |
+| `Contact`     | vCard, `MECARD:`, `BIZCARD:`                                       |
+| `Calendar`    | iCalendar `VEVENT`                                                 |
+| `ISBN`        | 978 and 979 (not 979-0) EAN-13 digits, `ISBN …`, `urn:isbn:`       |
+| `SwissQRBill` | `SPC` bill of data version `0200` with an `EPD` trailer            |
+| `EPCPayment`  | SEPA credit transfer: `BCD` with identification `SCT`              |
+| `HIBC`        | `+`, the HIBC data structure and a valid mod-43 check character    |
+| `VIN`         | 17 characters with a valid check digit                             |
+| `AAMVA`       | `@` and an `ANSI ` or `AAMVA` header                               |
+| `Leitcode`    | ITF barcode, 14 digits, Deutsche Post check digit                  |
+| `Identcode`   | ITF barcode, 12 digits, Deutsche Post check digit                  |
+| `UPUS10`      | 2 letters, 8 digits, check digit, ISO country code                 |
+| `DPD`         | `%` and 27 characters, the last 16 digits                          |
+| `UPNQR`       | `UPNQR` with a valid control sum and recipient IBAN                |
+| `Mailmark2D`  | `JGB ` and the Mailmark 2D item data                               |
 
 Without a scheme, only `www.` addresses are URLs: names such as `example.com`
 cannot be told apart from ordinary text, so they stay plain. The `URL` field of a
@@ -140,15 +140,26 @@ cannot be told apart from ordinary text, so they stay plain. The `URL` field of 
 - **Calendar:** `summary`, `start`, `end`, `duration`, `location`,
   `description`, `organizer`, `url`.
 - **SwissQRBill:** `iban`, `creditorName`, `creditorAddress`,
-  `creditorCountry`, `amount`, `currency`, the same three `debtor…` fields,
-  `referenceType`, `reference`, `message`, `billingInformation`,
-  `alternativeScheme`.
-- **EPCPayment:** `bic`, `name`, `iban`, `currency`, `amount`, `purpose`,
-  `reference`, `text`, `information`.
-- **HIBC:** `labelerId`, `productId`, `unitOfMeasure`; secondary data
-  `quantity`, `expiry`, `lot` or `serial`; `link` on a separate secondary symbol.
-- **VIN:** `vin`, `wmi`, `vds`, `vis`, `modelYear`, `plant`, `serial`. An `I`
-  prefix on Code 39 labels is removed.
+  `creditorStreet`, `creditorBuildingNumber`, `creditorPostalCode`,
+  `creditorTown`, `creditorCountry`, `amount`, `currency`, the same `debtor…`
+  fields, `referenceType`, `reference`, `message`, `billingInformation`,
+  `alternativeScheme`. `creditorAddress` is the address in one line; street,
+  building number, postal code and town come separately only from structured
+  addresses.
+- **EPCPayment:** `bic`, `creditorName`, `iban`, `currency`, `amount`,
+  `purposeCode`, `reference`, `message`, `information`.
+- **HIBC:** `labelerId`, `productId`, `unitOfMeasure`; secondary and
+  supplemental data `quantity`, `expiry`, `expiryFormat`, `lot`, `serial`,
+  `manufactureDate`, `supplemental`; `link` on a separate secondary symbol.
+  `expiryFormat` names the layout of `expiry`: `MMYY`, `MMDDYY`, `YYMMDD`,
+  `YYMMDDHH`, `YYJJJ`, `YYJJJHH` (`JJJ` is the day of the year) or `YYYYMMDD`.
+  Supplemental data with another identifier or an unexpected form is kept whole
+  as `supplemental`.
+- **VIN:** `vin`, `wmi`, `vds`, `vis`, `modelYear`, `plant`, `serial`. The last
+  three are positions 10, 11 and 12–17 as North American VINs use them
+  (49 CFR 565.15); other manufacturers may use these positions differently.
+  `modelYear` is the year's code character. An `I` prefix on Code 39 labels is
+  removed.
 - **AAMVA:** `issuerId`, `version`, `documentType` (`DL`, `ID`),
   `licenseNumber`, `lastName`, `firstName`, `middleName`, `fullName`,
   `dateOfBirth`, `expirationDate`, `issueDate`, `sex`, `street`, `street2`,
@@ -160,16 +171,27 @@ cannot be told apart from ordinary text, so they stay plain. The `URL` field of 
   is not in the number; many books print it in a five-digit supplement, by a
   convention that varies by country. Read it as `eanAddOn` with the
   `eanAddOnPolicy` `read`.
-- **Leitcode:** `postcode`, `street`, `houseNumber`, `product`.
-  **Identcode:** `center`, `customer`, `delivery`.
-- **UPUS10:** `serviceIndicator`, `serial`, `check`, `country`.
-- **DPD:** `postcode`, `parcelNumber`, `service`, `country`.
-- **UPNQR:** `payerIban`, `deposit`, `withdrawal`, `payerReference`,
-  `payerName`, `payerStreet`, `payerCity`, `amount`, `paymentDate`, `urgent`,
-  `purposeCode`, `purpose`, `dueDate`, `iban`, `reference`, `name`, `street`,
-  `city`.
+- **Leitcode:** `postalCode`, `street`, `houseNumber`, `product`.
+- **Identcode:** `center`, `customer`, `delivery`. `customer` and `delivery`
+  split the middle digits at the nominal three and six; Deutsche Post also
+  assigns customer numbers of other lengths.
+- **UPUS10:** `serviceIndicator`, `serial`, `check`, `country` (two letters).
+- **DPD:** `postalCode`, `parcelNumber`, `service`, `country` (three digits,
+  ISO 3166 numeric).
+- **UPNQR:** `debtorIban`, `deposit`, `withdrawal`, `debtorReference`,
+  `debtorName`, `debtorStreet`, `debtorTown`, `amount`, `currency`,
+  `paymentDate`, `urgent`, `purposeCode`, `purpose`, `dueDate`, `iban`,
+  `reference`, `creditorName`, `creditorStreet`, `creditorTown`. The town
+  lines include the postal code.
 - **Mailmark2D:** `informationType`, `version`, `class`, `supplyChain`, `item`,
-  `destination`, `returnToSender`, `returnPostcode`, `customerContent`.
+  `destination`, `serviceType`, `returnPostalCode`, `customerContent`.
+
+The three payment kinds share their names: `iban` and `creditor…` for the
+recipient, `debtor…` for the payer, `purposeCode` for the four-letter purpose
+code, `purpose` for a purpose in free text, `message` for unstructured
+remittance text, and `amount` as a decimal number with a dot beside `currency`.
+`amount` is as encoded in `SwissQRBill` and `EPCPayment`, and has two decimals
+in `UPNQR`; a blank amount is absent, as every empty field is.
 
 ## Validation
 
@@ -177,16 +199,28 @@ A payload that fails these checks has no content, rather than partial fields:
 
 - **GS1:** known application identifiers, fixed-length elements of the right
   length, and GTIN/SSCC/GLN check digits.
-- **Payments:** the IBAN checksum; Swiss QR-bills also need a Swiss or
-  Liechtenstein IBAN and all mandatory lines.
-- **HIBC:** the check character. **VIN:** the position-9 check digit, so VINs
-  without one (common in Europe) are not recognized.
+- **SwissQRBill:** data version `0200` in UTF-8 coding with every line up to
+  `EPD`, a Swiss or Liechtenstein IBAN, the creditor's name, address type and
+  country (structured addresses also need postal code and town), `CHF` or
+  `EUR`, a well-formed amount if present, and a QR reference or ISO 11649
+  creditor reference with valid check digits, or no reference. Whether the
+  reference type suits the IBAN is not checked.
+- **EPCPayment:** version `001` or `002`, a character set from `1` to `8`,
+  `SCT`, the recipient's name, the IBAN checksum and, if present, a nonzero
+  amount in `EUR`. The BIC is not checked.
+- **HIBC:** the check character, the primary data's layout and the dates and
+  quantities of secondary data. A separate secondary symbol in the Julian form
+  (without `$`) is recognized only if it contains a letter, so that signed
+  numbers such as phone numbers stay plain.
+- **VIN:** the position-9 check digit, so VINs without one (common in Europe)
+  are not recognized.
 - **AAMVA:** a license number or last name.
 - **Leitcode, Identcode:** the Deutsche Post check digit (weights 4 and 9).
-  **UPUS10:** the mod-11 check digit. **UPNQR:** the recipient IBAN.
-- **DPD, Mailmark2D:** nothing but the layout; DPD labels carry no check digit
-  in the barcode text. The two country letters of a `UPUS10` item are not
-  looked up in ISO 3166.
+- **UPUS10:** the mod-11 check digit, a service indicator not starting with
+  `J`, `K`, `S`, `T` or `W`, and an ISO 3166-1 alpha-2 country code.
+- **UPNQR:** the control sum, an eleven-digit amount and the recipient IBAN.
+- **DPD, Mailmark2D:** the layout only; neither text has a check digit. DPD
+  labels with another identification tag than `%` are not recognized.
 - **URL:** a host after `http://` or `https://`, and no whitespace in the
   address.
 - **ISBN:** the check digit. A 10-digit ISBN needs the `ISBN` or `urn:isbn:`

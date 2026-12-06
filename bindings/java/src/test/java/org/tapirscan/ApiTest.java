@@ -59,7 +59,7 @@ public final class ApiTest {
                 Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty());
         check(Tapirscan.parseContent(leitcode.text()).isEmpty());
         Content post = Tapirscan.parseContent(leitcode).orElseThrow();
-        check(post.kind() == ContentKind.LEITCODE && post.get("postcode").equals(Optional.of("21348")));
+        check(post.kind() == ContentKind.LEITCODE && post.get("postalCode").equals(Optional.of("21348")));
         check(Tapirscan.parseContent("").isEmpty());
         check(Native.offset(Native.SUMMARY, "mode") == 4 && Native.offset(Native.SUMMARY, "elapsedMs") == 40);
         for (Mode mode : Mode.values()) check(Mode.fromCode(mode.code()) == mode);

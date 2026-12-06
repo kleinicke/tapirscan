@@ -2,8 +2,33 @@
 
 ## Unreleased
 
+### Breaking changes
+
+- Structured content: some fields of formerly experimental kinds are renamed.
+
+  | Kind              | Before                                     | After                                            |
+  | ----------------- | ------------------------------------------ | ------------------------------------------------ |
+  | `Leitcode`, `DPD` | `postcode`                                 | `postalCode`                                     |
+  | `Mailmark2D`      | `returnPostcode`, `returnToSender`         | `returnPostalCode`, `serviceType`                |
+  | `EPCPayment`      | `name`, `purpose`, `text`                  | `creditorName`, `purposeCode`, `message`         |
+  | `UPNQR`           | `payerIban`, `payerReference`, `payerName` | `debtorIban`, `debtorReference`, `debtorName`    |
+  | `UPNQR`           | `payerStreet`, `payerCity`                 | `debtorStreet`, `debtorTown`                     |
+  | `UPNQR`           | `name`, `street`, `city`                   | `creditorName`, `creditorStreet`, `creditorTown` |
+
+  The `UPNQR` `amount` is now a decimal number such as `12.50` with `currency`
+  `EUR` (was eleven digits of cents), and both are absent for a blank amount.
+
+- Structured content: `SwissQRBill`, `EPCPayment`, `HIBC`, `UPNQR`,
+  `Mailmark2D`, `UPUS10` and `DPD` check more of their standards, so some
+  malformed texts that had content are now plain; see
+  [validation](docs/CONTENT.md#validation).
+
 ### Added
 
+- Structured content: all kinds and their field names are now stable. New
+  fields: street, building number, postal code and town of structured
+  `SwissQRBill` addresses; `HIBC` `expiryFormat`, `manufactureDate` and
+  `supplemental`.
 - Datalogic 2 of 5 (`Datalogic25`, opt-in), read and written.
 - `DotCode` reading (opt-in; the writer already drew it): turned and inverted
   symbols, 5 to 200 dot columns and rows. Mirrored symbols are not read, and
@@ -50,6 +75,13 @@
 
 ### Fixed
 
+- Structured content: VINs with the letters R to Z in weighted positions were
+  checked with wrong letter values, so valid VINs had no content and some
+  invalid ones did.
+- Structured content: `AAMVA` licenses lost the first element of a subfile in
+  some layouts, and `DL` or `ID` inside a value could cut it.
+- Structured content: `HIBC` supplemental data and secondary data with a `/`
+  link character were read wrongly.
 - Writer scenes: `random` no longer overrides a value you set to its default,
   such as `contrast` 1 or `damage` 0.
 - Writer: a `DotCode` macro message that implies its trailer no longer encodes

@@ -289,10 +289,8 @@ and refined the evaluation process.
 ## Project status
 
 Tapirscan supports the linear and 2D formats listed in [format coverage](docs/FORMATS.md).
-Turbo presets, the content kinds marked experimental in
-[structured content](docs/CONTENT.md#kinds), the JavaScript camera controller
-(`tapirscan/camera`) and the Swift, Android and Dart previews may
-change in minor releases. Release artifacts are published only for
+Turbo presets, the JavaScript camera controller (`tapirscan/camera`) and the
+Swift, Android and Dart previews may change in minor releases. Release artifacts are published only for
 platforms whose release workflows pass. See the
 [compatibility policy](CONTRIBUTING.md#api-stability) for API stability.
 
