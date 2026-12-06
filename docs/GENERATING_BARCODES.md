@@ -46,7 +46,8 @@ let img = render::rgba(&symbol, &RenderOptions { module_size: 2.5, ..RenderOptio
 ```
 
 - `encode` returns the module grid (one byte per module, 1 = dark), the
-  human-readable text (with check digits), the symbol kind (`matrix`, `linear`,
+  scanned `text` (with check digits), the [`printed` line](#printed-text-and-guard-bars),
+  the symbol kind (`matrix`, `linear`,
   `four_state`, `hexagonal`, `dots`), the variant if one was set and the quiet
   zone the format needs. Its grid is `gridWidth` x `gridHeight` modules (Python `grid_width` and
   `grid_height`); Python `grid()` splits the bytes into rows. `modulesWide`/`modulesHigh` give the
@@ -143,7 +144,65 @@ file id, or 0 for MaxiCode and DotCode, which have none. In JS it is
 
 Render options: `moduleSize`, `quietZone`
 (one value or four), `barHeight` (linear codes, in modules), `rotate`
-(clockwise degrees), `foreground`, `background` (`RRGGBB` or `RRGGBBAA`).
+(clockwise degrees), `foreground`, `background` (`RRGGBB` or `RRGGBBAA`) and
+the three of [printed text and guard bars](#printed-text-and-guard-bars):
+`humanReadable` / `human_readable`, `guardBars` / `guard_bars` and `asterisks`.
+
+### Printed text and guard bars
+
+```js
+writer.image("EAN13", "400638133393", { moduleSize: 3, humanReadable: true });
+writer.encode("Code128", "(01)09501101530003(10)AB12", { gs1: true }).printed;
+// "(01)09501101530003(10)AB12"; .text is what a scanner returns, without brackets
+```
+
+```python
+image("EAN13", "400638133393", module_size=3, human_readable=True)
+```
+
+```rust
+let symbol = encode(Format::Ean13, b"400638133393", &Options::default())?;
+let svg = svg::to_svg(&symbol, &RenderOptions { human_readable: true, ..RenderOptions::default() });
+```
+
+| Option                             | Default | Effect                                                                        |
+| ---------------------------------- | ------- | ----------------------------------------------------------------------------- |
+| `humanReadable` / `human_readable` | off     | draws the symbol's `printed` line                                             |
+| `guardBars` / `guard_bars`         | on      | EAN/UPC guard bars reach 5 modules below the others; `false` keeps them flush |
+| `asterisks`                        | off     | `*` around the printed line of Code 39 and Code 39 Extended                   |
+
+The text uses a built-in bitmap font (printable ASCII; other characters are
+drawn as a box, control characters as spaces), so PNG, SVG, rotated images and
+scenes show the same pixels without any installed font. It is not OCR-B: a
+5 × 7 pixel face, stretched to 8 modules high in retail digits, with a slashed
+zero to tell it from the letter O.
+
+`encode` returns two strings. `text` is what a scanner returns. `printed` is
+the line drawn with `humanReadable`, and is empty for 2D codes:
+
+| Symbol                    | Printed line and place                                                                                                                                                                                         |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| EAN-13                    | first digit left of the left guard, 6 + 6 under the halves: `4 006381 333931`                                                                                                                                  |
+| EAN-8                     | 4 + 4 under the halves                                                                                                                                                                                         |
+| UPC-A                     | smaller number system and check digits outside, 5 + 5 inside; the first and last characters' bars reach down with the guards; an add-on sits 12 modules away so the check digit keeps 5 modules from the guard |
+| UPC-E                     | smaller number system and check digits outside, 6 inside                                                                                                                                                       |
+| EAN-2 / EAN-5 add-on      | digits above the add-on, whose bars start lower and end with the guard bars                                                                                                                                    |
+| GS1-128, DataBar Expanded | element strings with application identifiers in parentheses (Code 128 with `gs1`)                                                                                                                              |
+| DataBar, DataBar Limited  | `(01)` and the GTIN-14                                                                                                                                                                                         |
+| ITF-14                    | `1 23 45678 90123 1` below the bearer box, 2.1 modules away (GS1 asks for 1.02 mm at the nominal 0.495 mm module)                                                                                              |
+| UPU S10, HIBC             | S10 in its groups; HIBC between asterisks                                                                                                                                                                      |
+| Code 32, PZN              | `A` and the digits; `PZN - ` and the digits                                                                                                                                                                    |
+| other linear and postal   | the scanned text, centred below                                                                                                                                                                                |
+
+Retail digits follow the GS1 General Specifications layout: they start one
+module below the bars, are 8 modules high, and stand between guard bars that
+reach five modules down. A centred line shrinks to three quarters or half size
+when it is wider than the symbol. The linear part of an EAN/UPC composite gets
+the same layout; the 2D component's data is not printed. Quiet-zone marks
+(`<`, `>`), text above the bars and text for 2D codes are not drawn.
+
+Text and longer bars never change the module grid. They enlarge the image:
+the quiet zone grows on any side where they need more room.
 
 ### GS1 Composite
 
@@ -302,7 +361,7 @@ included). A value outside it, or one that is not finite, is an
 
 | Option                           | Range (default)               | Effect                                                                                       |
 | -------------------------------- | ----------------------------- | -------------------------------------------------------------------------------------------- |
-| `at`                             | pixels (a free spot)          | centre of the code                                                                           |
+| `at`                             | pixels (a free spot)          | centre of the label: the code with its quiet zone, text and longer guard bars                |
 | `modulePx` / `module_px`         | above 0 to 1000 (3)           | smallest module size in pixels after distortion                                              |
 | `rotate`                         | any angle (0)                 | clockwise in-plane rotation in degrees                                                       |
 | `tilt`                           | yaw and pitch, each -85 to 85 | perspective tilt in degrees                                                                  |
@@ -318,6 +377,8 @@ included). A value outside it, or one that is not finite, is an
 | `printGrowth` / `print_growth`   | -1 to 1 (0)                   | ink spread in modules (negative: thinner bars)                                               |
 | `quietZone` / `quiet_zone`       | as for `image`                | quiet zone in modules                                                                        |
 | `barHeight` / `bar_height`       | whole number, 1–65535         | bar height of linear codes in modules                                                        |
+| `humanReadable`, `guardBars`     | as for `image`                | [printed text and guard bars](#printed-text-and-guard-bars); distortions apply to them too   |
+| `asterisks`                      | flag                          | `*` around a printed Code 39 line                                                            |
 | `grain`                          | 0–1 (0)                       | paper grain: mottling and fibres that darken paper and ink unevenly; needs a label           |
 | `roughEdges` / `rough_edges`     | 0–1 (0)                       | ragged ink edges: ink bleeds and breaks along the paper's fibres, by up to about 0.4 modules |
 | `fade`                           | 0–1 (0)                       | faded, uneven ink in soft patches and mottles, as from a worn ribbon or an old print         |
@@ -438,6 +499,13 @@ Each entry of `codes` has `format`, `text` (what a scanner should return),
 quiet zone, in output pixels), `outline`, `modulePx` (the smallest module size
 after distortion), `elementPx` (the smallest bar or cell after print growth and
 downsampling), `mirrored` and `inverted`.
+
+`printed` is the line drawn with the code, empty without `humanReadable`.
+`corners` and `outline` mean the same with and without text: they enclose the
+bars or modules at their nominal height (an ITF bearer box is part of them), not
+the text or the longer guard bars. Occluders, `damage` and the readability
+fields likewise refer to the bars. Because `at` centres the whole label, printed
+text moves the bars of a code placed with `at` up a little.
 
 `outline` is the symbol's edge as a polygon that follows curve, warp and
 crumple: 64 points clockwise from the top-left corner, 16 per edge, so the four

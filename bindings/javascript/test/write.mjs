@@ -466,3 +466,54 @@ test("passes distortion, damage and effect options through and flattens", async 
     scanner.dispose?.();
   }
 });
+
+test("prints text and guard bars", async () => {
+  const writer = await createWriter();
+  const ean = writer.encode("EAN13", "400638133393");
+  assert.equal(ean.printed, "4 006381 333931");
+  assert.equal(writer.encode("QRCode", "x").printed, "");
+  const gs1 = writer.encode("Code128", "(01)09501101530003", { gs1: true });
+  assert.equal(gs1.printed, "(01)09501101530003");
+
+  const size = (options) => {
+    const { width, height } = writer.image("EAN13", "400638133393", { moduleSize: 2, ...options });
+    return [width, height];
+  };
+  assert.deepEqual(size({ guardBars: false }), [226, 138]);
+  assert.deepEqual(size({ humanReadable: true }), [226, 158]);
+  assert.deepEqual(size({}), [226, 148]);
+  // False is not the same as unset (on): text without longer guards.
+  const flat = writer.image("EAN13", "400638133393", { humanReadable: true, guardBars: false });
+  const long = writer.image("EAN13", "400638133393", { humanReadable: true });
+  assert.notDeepEqual(flat.data, long.data);
+
+  const star = writer.svg("Code39", "AB", { humanReadable: true });
+  const stars = writer.svg("Code39", "AB", { humanReadable: true, asterisks: true });
+  assert.ok(stars.length > star.length);
+  assert.throws(() => writer.svg("EAN13", "400638133393", { humanReadable: 1 }), /humanReadable/);
+  assert.throws(() => writer.svg("EAN13", "400638133393", { guardBars: "no" }), /guardBars/);
+
+  const formats = ["EAN13", "UPCA", "Code39", "ITF"];
+  const scanner = await Scanner.create({ mode: "medium", loadWasm, formats });
+  try {
+    for (const [format, data, options] of [
+      ["EAN13", "400638133393", {}],
+      ["UPCA", "03600029145", {}],
+      ["Code39", "AB-12", { asterisks: true }],
+      ["ITF", "1234567890123", { variant: "ITF14" }],
+    ]) {
+      const image = writer.image(format, data, { ...options, moduleSize: 3, humanReadable: true });
+      const { text } = writer.encode(format, data, { variant: options.variant });
+      assert.deepEqual(scanner.scan(image).values, [text], format);
+    }
+    const scene = writer.scene({
+      width: 500,
+      height: 300,
+      codes: [{ format: "EAN13", data: "400638133393", humanReadable: true, guardBars: true }],
+    });
+    assert.equal(scene.codes[0].printed, "4 006381 333931");
+    assert.deepEqual(scanner.scan(scene.image).values, ["4006381333931"]);
+  } finally {
+    scanner.dispose?.();
+  }
+});

@@ -223,8 +223,17 @@ pub struct Symbol {
     pub format: Format,
     /// Geometry.
     pub kind: SymbolKind,
-    /// Human-readable text (for retail codes, the digits including the check digit).
+    /// What the symbol says: the encoded data as text, as a reader reports it
+    /// (for retail codes, the digits including the check digit; separators of
+    /// GS1 data and add-on digits have their own rules, see the format).
     pub text: String,
+    /// The line [`crate::RenderOptions::human_readable`] prints, which can
+    /// differ from [`text`](Self::text): grouped retail digits (with the
+    /// add-on's), GS1 application identifiers in parentheses, prefixes such
+    /// as `PZN - `. Empty for matrix codes. Replace it to print something
+    /// else; retail codes keep their digit layout as long as the groups
+    /// between the spaces keep their lengths.
+    pub printed: String,
     /// Recommended quiet zone.
     pub quiet_zone: QuietZone,
     /// Application variant the symbol was encoded as ([`crate::Options::variant`]).
@@ -244,10 +253,12 @@ impl Symbol {
             quiet_zone.top = 0;
             quiet_zone.bottom = 0;
         }
+        let printed = crate::hrt::printed(format, &text);
         Self {
             format,
             kind,
             text,
+            printed,
             quiet_zone,
             variant: None,
         }

@@ -514,6 +514,10 @@ The canvas is plain white unless `background` says otherwise;
 The scanner ignores alpha: `pixel_image()` composites it over white, and
 `flatten("RRGGBB")` over a color of your choice.
 
+`human_readable=True` (for `image`, `svg` and `Code`) draws the symbol's
+`printed` line in a built-in font and lengthens EAN/UPC guard bars
+(`guard_bars`); `asterisks=True` adds them around Code 39 text.
+
 `sample.image` is a `WrittenImage` (`width`, `height`, `channels`, `data`). A
 rejected payload or option raises `WriteError` (a `ValueError`) with the
 encoder's message and a `.code` shared with JavaScript: `"invalid_data"`,

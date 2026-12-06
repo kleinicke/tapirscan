@@ -964,8 +964,10 @@ const grid = writer.encode("DataMatrix", "Tapirscan", { shape: "rectangular" });
 `moduleSize` may be fractional. Symbol options include `ecc`, `version`, `mask`,
 `columns`, `eci`, `gs1`, `shape`, `dmre`, `compact`, `mode`, `checkDigits`,
 `addOn`, `readerInit`, `structuredAppend` and `primary` (MaxiCode). Render options
-are `moduleSize`, `quietZone`, `barHeight`, `rotate`, `foreground` and
-`background` (hex colors). `writeFormats` lists the format names, and
+are `moduleSize`, `quietZone`, `barHeight`, `rotate`, `foreground`,
+`background` (hex colors), `humanReadable` (draw the symbol's `printed` line),
+`guardBars` (longer EAN/UPC guard bars; on unless `false`) and `asterisks`
+(Code 39). `writeFormats` lists the format names, and
 `WriteFormat` is their union type. A rejected payload or option throws a
 `WriteError` with the encoder's message and a `code` shared with Python:
 `"invalid_data"`, `"data_too_long"`, `"invalid_option"`, `"unsupported"` or

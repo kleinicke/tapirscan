@@ -133,6 +133,16 @@ export interface RenderOptions {
   quietZone?: number | [number, number, number, number];
   /** Bar height in modules for linear codes. */
   barHeight?: number;
+  /**
+   * Draw the human-readable text, `EncodedSymbol.printed`: the retail layout
+   * for EAN, UPC and their add-ons, one line below the bars for other linear
+   * codes. Other symbols have none. The quiet zone grows to hold the text.
+   */
+  humanReadable?: boolean;
+  /** Longer guard bars on EAN and UPC codes. Default: `true`. */
+  guardBars?: boolean;
+  /** Print Code 39 (and Code 32) text between its start and stop asterisks. */
+  asterisks?: boolean;
   /** Clockwise rotation in degrees; the canvas grows to fit and the corners use `background`. */
   rotate?: number;
   foreground?: string;
@@ -142,8 +152,14 @@ export interface RenderOptions {
 /** Module grid of an encoded symbol, without the quiet zone. */
 export interface EncodedSymbol {
   format: WriteFormat;
-  /** Human-readable text (retail codes include the check digit). */
+  /** What a reader returns (retail codes include the check digit). */
   text: string;
+  /**
+   * The text printed with the symbol when `humanReadable` is set, which can
+   * differ from `text`: GS1 application identifiers in parentheses, groups
+   * separated by spaces. Empty for symbols without a printed line.
+   */
+  printed: string;
   kind: "matrix" | "linear" | "four_state" | "hexagonal" | "dots";
   /** Variant the symbol was encoded with, if any. */
   variant?: WriteVariant;
@@ -153,6 +169,7 @@ export interface EncodedSymbol {
   /** Symbol size in modules (MaxiCode hexagons make it fractional). */
   modulesWide: number;
   modulesHigh: number;
+  /** The format's quiet zone `[left, right, top, bottom]` in modules, without printed text. */
   quietZone: [number, number, number, number];
   /** `gridWidth * gridHeight` bytes, row by row; 1 is dark. */
   modules: Uint8Array;
@@ -271,6 +288,12 @@ export interface SceneCode extends SymbolOptions {
   quietZone?: number | [number, number, number, number];
   /** Bar height in modules for linear codes, a whole number 1-65535. */
   barHeight?: number;
+  /** Print the human-readable text; distortions apply to it too. See `RenderOptions`. */
+  humanReadable?: boolean;
+  /** Longer guard bars on EAN and UPC codes. Default: `true`. */
+  guardBars?: boolean;
+  /** Print Code 39 (and Code 32) text between its start and stop asterisks. */
+  asterisks?: boolean;
   /** Share (0-1) of the symbol area damaged; for `damageKind: "cells"` the share of cells flipped. */
   damage?: number;
   /** What the damage looks like; `"dropout"` gives thermal printhead streaks. */
@@ -335,7 +358,13 @@ export interface SceneOptions {
 export interface SceneTruth {
   format: WriteFormat;
   text: string;
-  /** Symbol corners (top-left, top-right, bottom-right, bottom-left) in pixels. */
+  /** The printed line, as `EncodedSymbol.printed`; empty without `humanReadable`. */
+  printed: string;
+  /**
+   * Corners of the bars or modules at their nominal size (top-left, top-right,
+   * bottom-right, bottom-left) in pixels. Printed text and longer guard bars
+   * lie outside them.
+   */
   corners: [number, number][];
   /**
    * Symbol outline in pixels, following curve, warp and crumple: 64 points
@@ -484,6 +513,7 @@ class WasmWriter implements Writer {
     return {
       format: meta.format as WriteFormat,
       text: meta.text as string,
+      printed: meta.printed as string,
       kind: meta.kind as EncodedSymbol["kind"],
       ...(meta.variant === undefined ? {} : { variant: meta.variant as WriteVariant }),
       gridWidth: meta.grid_width as number,
@@ -559,6 +589,7 @@ class WasmWriter implements Writer {
     const codes = (meta.codes as Record<string, unknown>[]).map((c): SceneTruth => ({
       format: c.format as WriteFormat,
       text: c.text as string,
+      printed: c.printed as string,
       corners: c.corners as [number, number][],
       outline: c.outline as [number, number][],
       covered: c.covered as number,
@@ -731,6 +762,9 @@ const RENDER: Keys<RenderOptions> = {
   moduleSize: true,
   quietZone: true,
   barHeight: true,
+  humanReadable: true,
+  guardBars: true,
+  asterisks: true,
   rotate: true,
   foreground: true,
   background: true,
@@ -755,6 +789,9 @@ const CODE: Keys<Omit<SceneCode, keyof SymbolOptions>> = {
   printGrowth: true,
   quietZone: true,
   barHeight: true,
+  humanReadable: true,
+  guardBars: true,
+  asterisks: true,
   damage: true,
   damageKind: true,
   occluders: true,
@@ -871,9 +908,20 @@ function renderLines(o: RenderOptions): string[] {
   if (o.moduleSize !== undefined) lines.push(`module_size=${num(o.moduleSize)}`);
   if (o.quietZone !== undefined) lines.push(quietZone(o.quietZone));
   if (o.barHeight !== undefined) lines.push(`bar_height=${num(o.barHeight)}`);
+  lines.push(...printLines(o));
   if (o.rotate !== undefined) lines.push(`rotate=${num(o.rotate)}`);
   if (o.foreground !== undefined) lines.push(`foreground=${color(o.foreground)}`);
   if (o.background !== undefined) lines.push(`background=${color(o.background)}`);
+  return lines;
+}
+
+function printLines(o: Pick<RenderOptions, "humanReadable" | "guardBars" | "asterisks">): string[] {
+  const lines: string[] = [];
+  if (flag(o.humanReadable, "humanReadable")) lines.push("human_readable=1");
+  // Unset follows `humanReadable`, so false is said too.
+  if (o.guardBars !== undefined)
+    lines.push(flag(o.guardBars, "guardBars") ? "guard_bars=1" : "guard_bars=0");
+  if (flag(o.asterisks, "asterisks")) lines.push("asterisks=1");
   return lines;
 }
 
@@ -908,6 +956,7 @@ function codeLines(c: SceneCode): string[] {
     const value = c[key];
     if (value !== undefined) lines.push(`${snake(key)}=${num(value)}`);
   }
+  lines.push(...printLines(c));
   if (flag(c.mirror, "mirror")) lines.push("mirror=1");
   if (flag(c.invert, "invert")) lines.push("invert=1");
   if (c.foreground !== undefined) lines.push(`foreground=${color(c.foreground)}`);

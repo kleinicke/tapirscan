@@ -275,6 +275,9 @@ const RENDER_KEYS: &[&str] = &[
     "rotate",
     "quiet_zone",
     "bar_height",
+    "human_readable",
+    "guard_bars",
+    "asterisks",
     "foreground",
     "background",
 ];
@@ -285,9 +288,13 @@ const RENDER_KEYS: &[&str] = &[
 /// - `encode`, `gray`, `rgba`, `svg`: one symbol from the symbol keys
 ///   (`format`, `data` as hex, and the [`Options`] fields), drawn with
 ///   `module_size`, `quiet_zone` (`n` or `left,right,top,bottom`),
-///   `bar_height`, `rotate` (clockwise degrees), `foreground` and
-///   `background` (hex RGB or RGBA). `encode`
-///   returns the module grid, one byte per module.
+///   `bar_height`, `human_readable`, `guard_bars`, `asterisks` (the fields of
+///   [`RenderOptions`]; flags are `true` or `false`), `rotate` (clockwise
+///   degrees), `foreground` and `background` (hex RGB or RGBA). The result
+///   names the symbol's `text` and `printed` line, and as `quiet_zone` the
+///   margins around the symbol as drawn, which text and extended guard bars
+///   widen. `encode` returns the module grid, one byte per module: bars at
+///   their nominal height, without text.
 /// - `png`: `width`, `height` and `channels` (1 or 4) describe the pixel
 ///   bytes passed alongside the request; returns them as a PNG file.
 /// - `scene` (with the `augment` feature): scene keys, then one block per code,
@@ -461,10 +468,20 @@ fn quiet_zone(k: &Keys) -> Res<Option<QuietZone>> {
     })
 }
 
+/// Left out, EAN/UPC guard bars are extended.
+fn guard_bars(k: &Keys) -> Res<Option<bool>> {
+    k.get("guard_bars")
+        .map(|_| k.flag("guard_bars"))
+        .transpose()
+}
+
 fn render_options(k: &Keys) -> Res<RenderOptions> {
     let mut o = RenderOptions::default();
     o.quiet_zone = quiet_zone(k)?;
     o.bar_height = k.num("bar_height")?;
+    o.human_readable = k.flag("human_readable")?;
+    o.guard_bars = guard_bars(k)?;
+    o.asterisks = k.flag("asterisks")?;
     if let Some(s) = k.num::<f32>("module_size")? {
         if !(s > 0.0 && s <= 1000.0) {
             return Err("module_size must be in (0, 1000]".into());
@@ -490,37 +507,43 @@ fn render_options(k: &Keys) -> Res<RenderOptions> {
 /// symbol at a large `module_size` would otherwise abort on allocation, which
 /// WebAssembly cannot recover from.
 fn check_image_size(symbol: &Symbol, options: &RenderOptions) -> Res<()> {
-    let qz = options.quiet_zone.unwrap_or(symbol.quiet_zone);
     let height = match (&symbol.kind, options.bar_height) {
         (SymbolKind::Linear(_), Some(h)) => f32::from(h.max(1)),
         _ => symbol.height(),
     };
-    let w = f32::from(qz.left) + symbol.width() + f32::from(qz.right);
-    let h = f32::from(qz.top) + height + f32::from(qz.bottom);
-    // A turned image is never wider or taller than w + h.
-    let side = if options.rotation.rem_euclid(90.0) == 0.0 {
-        w.max(h)
-    } else {
-        w + h
+    let check = |qz: QuietZone| -> Res<()> {
+        let w = f32::from(qz.left) + symbol.width() + f32::from(qz.right);
+        let h = f32::from(qz.top) + height + f32::from(qz.bottom);
+        // A turned image is never wider or taller than w + h.
+        let side = if options.rotation.rem_euclid(90.0) == 0.0 {
+            w.max(h)
+        } else {
+            w + h
+        };
+        if side * options.module_size > 16_384.0 {
+            return Err("images are limited to 16384 pixels a side".into());
+        }
+        Ok(())
     };
-    if side * options.module_size > 16_384.0 {
-        return Err("images are limited to 16384 pixels a side".into());
-    }
-    Ok(())
+    // The quiet zone first: laying out text and bars of a symbol that is
+    // already too large would allocate them.
+    check(options.quiet_zone.unwrap_or(symbol.quiet_zone))?;
+    check(render::margins(symbol, options))
 }
 
 fn output(op: &str, symbol: &Symbol, options: &RenderOptions) -> Out {
     let mut meta = format!(
-        "{{\"format\":{},\"text\":{},\"modules_wide\":{},\"modules_high\":{}",
+        "{{\"format\":{},\"text\":{},\"printed\":{},\"modules_wide\":{},\"modules_high\":{}",
         json(symbol.format.name()),
         json(&symbol.text),
+        json(&symbol.printed),
         symbol.width(),
         symbol.height(),
     );
     if let Some(v) = symbol.variant {
         let _ = write!(meta, ",\"variant\":{}", json(v.name()));
     }
-    let qz = options.quiet_zone.unwrap_or(symbol.quiet_zone);
+    let qz = render::margins(symbol, options);
     let _ = write!(
         meta,
         ",\"quiet_zone\":[{},{},{},{}]",
@@ -644,6 +667,9 @@ const CODE_KEYS: &[&str] = &[
     "print_growth",
     "quiet_zone",
     "bar_height",
+    "human_readable",
+    "guard_bars",
+    "asterisks",
     "damage",
     "damage_kind",
     "occluders",
@@ -691,9 +717,10 @@ fn scene(head: &Keys, codes: &[Keys], pixels: &[u8]) -> Res<Out> {
         }
         let _ = write!(
             meta,
-            "{{\"format\":{},\"text\":{},\"corners\":[",
+            "{{\"format\":{},\"text\":{},\"printed\":{},\"corners\":[",
             json(t.format.name()),
-            json(&t.text)
+            json(&t.text),
+            json(&t.printed)
         );
         for (j, (x, y)) in t.corners.iter().enumerate() {
             let sep = if j > 0 { "," } else { "" };
@@ -859,6 +886,9 @@ fn code(k: &Keys) -> Res<Code> {
     c.occluders = k.int("occluders", 0, 20)?;
     c.mirror = k.flag("mirror")?;
     c.invert = k.flag("invert")?;
+    c.human_readable = k.flag("human_readable")?;
+    c.guard_bars = guard_bars(k)?;
+    c.asterisks = k.flag("asterisks")?;
     if let Some(v) = k.get("foreground") {
         c.foreground = rgb(v)?;
     }
@@ -885,6 +915,28 @@ fn code(k: &Keys) -> Res<Code> {
 #[cfg(test)]
 mod tests {
     use super::{ERROR_CODES, run, tw_meta_len, tw_meta_ptr, tw_run};
+
+    #[test]
+    fn text_widens_the_margins_not_the_grid() {
+        let ean = "op=OP\nformat=EAN13\ndata=343030363338313333333933\nmodule_size=2";
+        let meta = |op: &str, extra: &str| {
+            let request = format!("{}\n{extra}", ean.replace("OP", op));
+            run(request.as_bytes(), &[]).expect("renders").0
+        };
+        let plain = meta("gray", "guard_bars=false");
+        assert!(plain.contains("\"printed\":\"4 006381 333931\""), "{plain}");
+        assert!(plain.contains("\"quiet_zone\":[11,7,0,0]"), "{plain}");
+        assert!(plain.contains("\"height\":138"), "{plain}");
+        let guards = meta("gray", "");
+        assert!(guards.contains("\"quiet_zone\":[11,7,0,5]"), "{guards}");
+        let text = meta("gray", "human_readable=true");
+        assert!(text.contains("\"quiet_zone\":[11,7,0,10]"), "{text}");
+        assert!(text.contains("\"height\":158"), "{text}");
+        let bare = meta("gray", "human_readable=true\nguard_bars=false");
+        assert!(bare.contains("\"quiet_zone\":[11,7,0,10]"), "{bare}");
+        let grid = meta("encode", "human_readable=true");
+        assert!(grid.contains("\"grid_height\":69"), "{grid}");
+    }
 
     #[test]
     fn errors_carry_codes() {

@@ -13,6 +13,7 @@
     clippy::cast_sign_loss
 )]
 
+use crate::hrt::{self, Art};
 use crate::symbol::{BitMatrix, QuietZone, Symbol, SymbolKind};
 
 /// 8-bit image, row-major without padding.
@@ -73,6 +74,18 @@ pub struct RenderOptions {
     pub quiet_zone: Option<QuietZone>,
     /// Bar height in modules for linear symbols; `None` keeps the default.
     pub bar_height: Option<u16>,
+    /// Print the symbol's [`printed`](Symbol::printed) line in the built-in
+    /// font: retail digits in their places around the guard bars, add-on
+    /// digits above the add-on, otherwise one line centred below. Matrix
+    /// codes have no line.
+    pub human_readable: bool,
+    /// Let the guard bars of EAN and UPC symbols (and the first and last
+    /// characters' bars of UPC-A) reach 5 modules below the others. `None`
+    /// lets them reach down, as the GS1 General Specifications require. Other symbols
+    /// have no guard bars.
+    pub guard_bars: Option<bool>,
+    /// Print the start and stop asterisks around a Code 39 line.
+    pub asterisks: bool,
     /// Dark color (RGBA).
     pub foreground: [u8; 4],
     /// Light color (RGBA), also used for the quiet zone.
@@ -89,6 +102,9 @@ impl Default for RenderOptions {
             module_size: 4.0,
             quiet_zone: None,
             bar_height: None,
+            human_readable: false,
+            guard_bars: None,
+            asterisks: false,
             foreground: [0, 0, 0, 255],
             background: [255, 255, 255, 255],
             rotation: 0.0,
@@ -128,6 +144,16 @@ pub fn grid(symbol: &Symbol, bar_height: Option<u16>) -> Option<BitMatrix> {
     }
 }
 
+/// From the symbol to the edges of the image, in modules: the quiet zone,
+/// widened where the human-readable text or guard bars of `options` need the
+/// room. The image is `margin.left + symbol width + margin.right` modules
+/// wide and, with `bar_height` for the symbol height, as high accordingly;
+/// the symbol starts `margin.left`, `margin.top` modules in.
+#[must_use]
+pub fn margins(symbol: &Symbol, options: &RenderOptions) -> QuietZone {
+    hrt::art(symbol, options).margin
+}
+
 /// Dark coverage (0 = light, 1 = dark) of every pixel, row-major.
 #[must_use]
 pub fn coverage(symbol: &Symbol, options: &RenderOptions) -> (usize, usize, Vec<f32>) {
@@ -136,23 +162,40 @@ pub fn coverage(symbol: &Symbol, options: &RenderOptions) -> (usize, usize, Vec<
     } else {
         0.0
     };
+    let art = hrt::art(symbol, options);
+    let s = options.module_size.max(1e-3);
     let quarter = (r / 90.0).round();
     if (r - quarter * 90.0).abs() < 1e-3 {
-        let (w, h, cov) = upright(symbol, options);
+        let (w, h, cov) = upright(symbol, &art, s);
         return quarter_turns(w, h, &cov, quarter as u8 % 4);
     }
-    rotated(symbol, options, r.to_radians())
+    rotated(symbol, &art, s, r.to_radians())
 }
 
-/// Size of the unrotated drawing in modules, quiet zone included.
-fn extent(symbol: &Symbol, grid: Option<&BitMatrix>, qz: QuietZone) -> (f32, f32) {
-    let (w, h) = grid.map_or((symbol.width(), symbol.height()), |m| {
-        (m.width as f32, m.height as f32)
-    });
+/// Size of the unrotated drawing in modules, margins included.
+fn extent(art: &Art) -> (f32, f32) {
+    let m = art.margin;
     (
-        f32::from(qz.left) + w + f32::from(qz.right),
-        f32::from(qz.top) + h + f32::from(qz.bottom),
+        f32::from(m.left) + art.size.0 + f32::from(m.right),
+        f32::from(m.top) + art.size.1 + f32::from(m.bottom),
     )
+}
+
+/// Whether the point (`u`, `v`), in modules from the symbol's corner, is
+/// inked.
+#[inline]
+fn dark(symbol: &Symbol, art: &Art, u: f32, v: f32) -> bool {
+    let bar = match &art.bars {
+        Some(m) => {
+            u >= 0.0
+                && v >= 0.0
+                && (u as usize) < m.width
+                && (v as usize) < m.height
+                && m.get(u as usize, v as usize)
+        }
+        None => symbol.dark_at(u, v),
+    };
+    bar || art.text.iter().any(|run| run.dark(u, v))
 }
 
 /// Canvas size of a `w` × `h` rectangle turned by `angle` radians.
@@ -184,30 +227,21 @@ fn quarter_turns(w: usize, h: usize, cov: &[f32], turns: u8) -> (usize, usize, V
 }
 
 /// Any other angle: supersample the symbol through the inverse rotation.
-fn rotated(symbol: &Symbol, options: &RenderOptions, angle: f32) -> (usize, usize, Vec<f32>) {
-    let s = options.module_size.max(1e-3);
-    let qz = options.quiet_zone.unwrap_or(symbol.quiet_zone);
-    let grid = grid(symbol, options.bar_height);
-    let (mw, mh) = extent(symbol, grid.as_ref(), qz);
+fn rotated(symbol: &Symbol, art: &Art, s: f32, angle: f32) -> (usize, usize, Vec<f32>) {
+    let (mw, mh) = extent(art);
     let (cw, ch) = rotated_size(mw * s, mh * s, angle);
     let (w, h) = (pixels(cw, 1.0), pixels(ch, 1.0));
     let (sin, cos) = angle.sin_cos();
     // Module coordinates of pixel-space offsets from the canvas centre.
     let (cx, cy) = (w as f32 / 2.0, h as f32 / 2.0);
-    let (ox, oy) = (mw / 2.0 - f32::from(qz.left), mh / 2.0 - f32::from(qz.top));
+    let (ox, oy) = (
+        mw / 2.0 - f32::from(art.margin.left),
+        mh / 2.0 - f32::from(art.margin.top),
+    );
     let dark = |dx: f32, dy: f32| {
         let u = (dx * cos + dy * sin) / s + ox;
         let v = (dy * cos - dx * sin) / s + oy;
-        match &grid {
-            Some(m) => {
-                u >= 0.0
-                    && v >= 0.0
-                    && (u as usize) < m.width
-                    && (v as usize) < m.height
-                    && m.get(u as usize, v as usize)
-            }
-            None => symbol.dark_at(u, v),
-        }
+        dark(symbol, art, u, v)
     };
     let n = supersampling(s).max(4);
     let step = 1.0 / n as f32;
@@ -229,32 +263,39 @@ fn rotated(symbol: &Symbol, options: &RenderOptions, angle: f32) -> (usize, usiz
 }
 
 /// Unrotated coverage.
-fn upright(symbol: &Symbol, options: &RenderOptions) -> (usize, usize, Vec<f32>) {
-    let s = options.module_size.max(1e-3);
-    let qz = options.quiet_zone.unwrap_or(symbol.quiet_zone);
-    if let Some(m) = grid(symbol, options.bar_height) {
-        return grid_coverage(&m, qz, s);
+fn upright(symbol: &Symbol, art: &Art, s: f32) -> (usize, usize, Vec<f32>) {
+    let (mw, mh) = extent(art);
+    let (w, h) = (pixels(mw, s), pixels(mh, s));
+    let (left, top) = (f32::from(art.margin.left), f32::from(art.margin.top));
+    let mut out = vec![0.0; w * h];
+    if let Some(m) = &art.bars {
+        add_grid(&mut out, w, m, (s, s), (left, top));
+        for run in &art.text {
+            let offset = ((left + run.x) / run.px, (top + run.y) / run.py);
+            add_grid(&mut out, w, &run.bits, (s * run.px, s * run.py), offset);
+        }
+        // Text edges that share a pixel with a bar's add up.
+        for v in &mut out {
+            *v = v.min(1.0);
+        }
+        return (w, h, out);
     }
     // MaxiCode hexagons and DotCode dots: supersample the exact geometry.
-    let total_w = f32::from(qz.left) + symbol.width() + f32::from(qz.right);
-    let total_h = f32::from(qz.top) + symbol.height() + f32::from(qz.bottom);
-    let (w, h) = (pixels(total_w, s), pixels(total_h, s));
     let n = supersampling(s);
-    let mut out = vec![0.0; w * h];
     let step = 1.0 / n as f32;
-    for (py, row) in out.chunks_mut(w.max(1)).enumerate() {
+    for (py, row) in out.chunks_mut(w).enumerate() {
         for (px, value) in row.iter_mut().enumerate() {
-            let mut dark = 0u32;
+            let mut count = 0u32;
             for sy in 0..n {
                 for sx in 0..n {
-                    let (x, y) = (
-                        (px as f32 + (sx as f32 + 0.5) * step) / s - f32::from(qz.left),
-                        (py as f32 + (sy as f32 + 0.5) * step) / s - f32::from(qz.top),
+                    let (u, v) = (
+                        (px as f32 + (sx as f32 + 0.5) * step) / s - left,
+                        (py as f32 + (sy as f32 + 0.5) * step) / s - top,
                     );
-                    dark += u32::from(symbol.dark_at(x, y));
+                    count += u32::from(dark(symbol, art, u, v));
                 }
             }
-            *value = dark as f32 / (n * n) as f32;
+            *value = count as f32 / (n * n) as f32;
         }
     }
     (w, h, out)
@@ -357,16 +398,28 @@ fn axis_weights(pixels: usize, s: f32, margin: f32) -> AxisWeights {
     }
 }
 
-fn grid_coverage(m: &BitMatrix, qz: QuietZone, s: f32) -> (usize, usize, Vec<f32>) {
-    let (mw, mh) = (m.width as f32, m.height as f32);
-    let w = pixels(f32::from(qz.left) + mw + f32::from(qz.right), s);
-    let h = pixels(f32::from(qz.top) + mh + f32::from(qz.bottom), s);
-    let xs = axis_weights(w, s, f32::from(qz.left));
-    let ys = axis_weights(h, s, f32::from(qz.top));
-    let mut out = vec![0.0f32; w * h];
+/// Add the coverage of the cells of `m`, `s.0` pixels wide and `s.1` high,
+/// with the first one `margin` cells from the image's top-left corner, to an
+/// image `w` pixels wide.
+fn add_grid(out: &mut [f32], w: usize, m: &BitMatrix, s: (f32, f32), margin: (f32, f32)) {
+    let h = out.len() / w;
+    // Only the pixels the cells reach.
+    let end = |from: f32, cells: usize, size: f32, limit: usize| {
+        pixels(from + cells as f32, size).min(limit)
+    };
+    let (x0, y0) = (
+        ((margin.0 * s.0).max(0.0) as usize).min(w),
+        ((margin.1 * s.1).max(0.0) as usize).min(h),
+    );
+    let (x1, y1) = (
+        end(margin.0, m.width, s.0, w),
+        end(margin.1, m.height, s.1, h),
+    );
+    let xs = axis_weights(w, s.0, margin.0);
+    let ys = axis_weights(h, s.1, margin.1);
     let mut blended = vec![0.0f32; m.width];
     let mut last: Option<(isize, &[f32])> = None;
-    for (py, row) in out.chunks_mut(w).enumerate() {
+    for (py, row) in out.chunks_mut(w).enumerate().take(y1).skip(y0) {
         let wy = &ys.weights[ys.offsets[py]..ys.offsets[py + 1]];
         let fy = ys.first[py];
         if last != Some((fy, wy)) {
@@ -388,7 +441,7 @@ fn grid_coverage(m: &BitMatrix, qz: QuietZone, s: f32) -> (usize, usize, Vec<f32
             }
             last = Some((fy, wy));
         }
-        for (px, value) in row.iter_mut().enumerate() {
+        for (px, value) in row.iter_mut().enumerate().take(x1).skip(x0) {
             let wx = &xs.weights[xs.offsets[px]..xs.offsets[px + 1]];
             let fx = xs.first[px];
             let mut acc = 0.0;
@@ -399,10 +452,9 @@ fn grid_coverage(m: &BitMatrix, qz: QuietZone, s: f32) -> (usize, usize, Vec<f32
                     acc += weight * blended[x];
                 }
             }
-            *value = acc;
+            *value += acc;
         }
     }
-    (w, h, out)
 }
 
 #[cfg(test)]

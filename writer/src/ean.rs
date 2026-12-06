@@ -162,7 +162,7 @@ pub(crate) fn encode(format: Format, data: &[u8], options: &Options) -> Result<E
             }
             _ => return Err(Error::InvalidData("add-on needs 2 or 5 digits".into())),
         };
-        m.extend(std::iter::repeat_n(false, 9));
+        m.extend(std::iter::repeat_n(false, crate::hrt::add_on_gap(format)));
         pattern("1011", &mut m);
         let n = a.len();
         for (i, &x) in a.iter().enumerate() {

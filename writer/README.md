@@ -33,7 +33,7 @@ let png: Vec<u8> = render::gray(&symbol, &drawing).to_png();
 
 `encode` returns a `Symbol`: a module matrix (2D and stacked codes), bar widths
 (linear codes), four-state bars (postal codes) or a hexagon grid (MaxiCode), plus
-the human-readable text and the quiet zone the format needs. `Options` holds the
+the scanned text, the printed line and the quiet zone the format needs. `Options` holds the
 [symbol options](../docs/GENERATING_BARCODES.md#symbol-options).
 A field the format or its variant does not use, and an out-of-range value,
 return `Error::InvalidOption`; nothing is silently ignored. Stacked DataBar and
@@ -52,6 +52,11 @@ area coverage, so a 2.5 px module renders as alternating 2 and 3 px columns with
 gray edges, like a camera would see it. `rotation` turns the code clockwise
 (degrees) on a canvas grown to fit; multiples of 90 are exact. `Image::to_png`
 writes a lossless PNG (gray or RGBA) without dependencies.
+
+`RenderOptions::human_readable` draws the symbol's `printed` line in a built-in
+font, with retail digits in their places and longer EAN/UPC guard bars
+(`guard_bars`); scene codes take the same through `Code::human_readable`. See
+[printed text and guard bars](../docs/GENERATING_BARCODES.md#printed-text-and-guard-bars).
 
 ## Scenes: several codes, ground truth (feature `augment`)
 
