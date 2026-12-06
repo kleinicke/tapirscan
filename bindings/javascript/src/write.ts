@@ -779,8 +779,8 @@ class WasmWriter implements Writer {
       codes: Record<string, unknown>[];
     };
     const codes = spec.codes.map((code, i): SceneCode => {
-      const kept: Record<string, unknown> = { ...code };
-      for (const key of ["random", "offCanvas", "occluderKind", "occluderSize"]) delete kept[key];
+      const dropped = new Set(["random", "offCanvas", "occluderKind", "occluderSize"]);
+      const kept = Object.fromEntries(Object.entries(code).filter(([key]) => !dropped.has(key)));
       return { ...kept, ...drawn.codes[i] } as unknown as SceneCode;
     });
     const out: SceneOptions = {
@@ -838,6 +838,7 @@ class WasmWriter implements Writer {
       pixels = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
     }
     for (const [key, value] of Object.entries(options.effects ?? {})) {
+      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- plain JS callers may pass undefined
       if (value === undefined) continue;
       if (key === "glare") {
         lines.push(`glare=${parts(value as SceneGlare, "glare", GLARE).join(",")}`);
@@ -954,7 +955,7 @@ function seedText(value: Seed): string {
       );
     n = BigInt(value);
   } else if (typeof value === "string" && /^\d+$/.test(value)) n = BigInt(value);
-  else throw invalid(`seed must be a number, a bigint or decimal digits: ${String(value)}`);
+  else throw invalid(`seed must be a number, a bigint or decimal digits: ${value}`);
   if (n < 0n || n > U64_MAX) throw invalid(`seed must be between 0 and 2^64 - 1: ${String(value)}`);
   return n.toString();
 }
@@ -964,6 +965,7 @@ function draw(value: Draw, random: boolean): string {
   if (!random) return num(value as number);
   if (value === "auto") return "auto";
   if (Array.isArray(value)) {
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- plain JS callers may pass any length
     if (value.length !== 2) throw invalid("a range takes two numbers [lo, hi]");
     return `${num(value[0])}:${num(value[1])}`;
   }
@@ -1154,7 +1156,8 @@ const GLARE = ["strength", "x", "y", "radius"] as const;
 const SPECULAR = ["strength", "position", "width"] as const;
 
 /** The numbers of an object whose fields are all required, in the order of `names`. */
-function parts<T extends object>(o: T, what: string, names: readonly string[]): string[] {
+function parts(o: object, what: string, names: readonly string[]): string[] {
+  // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- plain JS callers may pass anything
   if (typeof o !== "object" || o === null) throw invalid(`\`${what}\` must be an object`);
   known(o, `${what} option`, Object.fromEntries(names.map((n) => [n, true as const])));
   return names.map((n) => {
@@ -1225,7 +1228,7 @@ function symbolLines(format: WriteFormat, data: Payload, o: SymbolOptions): stri
 
 function list(values: number[], length: number, name: string): string {
   if (!Array.isArray(values) || values.length !== length)
-    throw invalid(`\`${name}\` takes ${length} numbers`);
+    throw invalid(`\`${name}\` takes ${String(length)} numbers`);
   return values.map(num).join(",");
 }
 
@@ -1272,6 +1275,7 @@ function codeLines(c: SceneCode | RandomSceneCode, random: boolean): string[] {
   if (at !== undefined) lines.push(`at=${list(at as number[], 2, "at")}`);
   else if (!random) throw invalid("a code in a scene needs `at`; randomScene() places it");
   if (c.tilt) {
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- plain JS callers may pass any length
     if (!Array.isArray(c.tilt) || c.tilt.length !== 2) throw invalid("`tilt` takes 2 values");
     lines.push(`tilt=${(c.tilt as Draw[]).map((v) => draw(v, random)).join(",")}`);
   }
@@ -1280,15 +1284,15 @@ function codeLines(c: SceneCode | RandomSceneCode, random: boolean): string[] {
     lines.push(`halftone_angles=${list(c.halftoneAngles, 4, "halftoneAngles")}`);
   if (c.specular) {
     if (random) {
-      const sp = c.specular as { strength?: Draw; position?: Draw; width?: Draw };
+      const sp = c.specular as Record<string, Draw | undefined>;
       known(sp, "specular option", Object.fromEntries(SPECULAR.map((n) => [n, true as const])));
       lines.push(`specular=${SPECULAR.map((n) => draw(sp[n] ?? "auto", true)).join(",")}`);
-    } else
-      lines.push(`specular=${parts(c.specular as SceneSpecular, "specular", SPECULAR).join(",")}`);
+    } else lines.push(`specular=${parts(c.specular, "specular", SPECULAR).join(",")}`);
   }
   const occluders: unknown = c.occluders;
   if (Array.isArray(occluders) && occluders.every((o) => typeof o === "object" && o !== null)) {
     for (const o of occluders as SceneOccluder[]) {
+      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- plain JS callers may omit `at`
       const [x, y] = o.at ?? [];
       lines.push(`occluder=${text(o.kind)},${num(x)},${num(y)},${num(o.size ?? 1)}`);
     }
