@@ -104,6 +104,30 @@ class WriteTest(unittest.TestCase):
         doc = svg("PDF417", "svg", columns=2, module_size=2)
         self.assertTrue(doc.lstrip().startswith(("<svg", "<?xml")))
 
+    def test_exact_size(self) -> None:
+        """`width` and `height` give the final image size."""
+        ean = "400638133393"
+        wide = image("EAN13", ean, width=1000, height=100)
+        self.assertEqual((wide.width, wide.height), (1000, 100))
+        self.assertEqual(image("EAN13", ean, width=400).width, 400)
+        self.assertEqual(image("EAN13", ean, height=100).height, 100)
+        qr = image("QRCode", "hello", width=100, height=1000)
+        self.assertEqual((qr.width, qr.height), (100, 1000))
+        data = "ABCDEFGHIJKL"
+        with self.assertRaisesRegex(WriteError, "module") as caught:
+            image("Code128", data, width=100, height=1000)
+        self.assertEqual(caught.exception.code, "invalid_option")
+        turned = image("Code128", data, width=100, height=1000, rotate=90)
+        self.assertEqual((turned.width, turned.height), (100, 1000))
+        with self.assertRaisesRegex(WriteError, "module_size"):
+            image("EAN13", ean, width=400, module_size=2)
+        with self.assertRaisesRegex(WriteError, "snap"):
+            image("EAN13", ean, snap=True)
+        with self.assertRaisesRegex(WriteError, "module_size"):
+            image("EAN13", ean, module_size=0)
+        doc = svg("QRCode", "hello", width=300, height=300)
+        self.assertIn('width="300"', doc)
+
     def test_errors(self) -> None:
         """Bad formats, data, colors and options raise WriteError with a code."""
 

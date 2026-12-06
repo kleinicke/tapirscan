@@ -144,8 +144,24 @@ class RenderOptions(SymbolOptions, total=False):
     """
 
     module_size: float
+    """Pixels per module, above 0 (default 4); fractional sizes are anti-aliased."""
+    width: int
+    """Exact width in pixels of the final image, after ``rotate``. With only one
+    of ``width`` and ``height`` the other follows the symbol's aspect ratio. With
+    both, a linear code at a quarter-turn rotation gets the module size from
+    ``width`` and bars that fill the remaining height (less text and guard bar
+    extension); any other symbol or angle is drawn as large as fits with square
+    modules and centred, and the rest of the image is ``background``. An error
+    together with ``module_size`` or ``bar_height``, and when the module size
+    would be under 1 pixel (turn a tall, narrow request with ``rotate``)."""
+    height: int
+    """Exact height in pixels of the final image; see ``width``."""
+    snap: bool
+    """With ``width`` or ``height``: use a whole number of pixels per module
+    (rounded down, from 1)."""
     quiet_zone: QuietZone
-    bar_height: int
+    bar_height: float
+    """Bar height in modules for linear codes."""
     human_readable: bool
     """Draw `EncodedSymbol.printed`: the retail layout for EAN, UPC and their
     add-ons, one line below the bars for other linear codes. Other symbols have
@@ -779,6 +795,11 @@ def _render(o: RenderOptions) -> list[str]:
     lines = []
     if (size := o.get("module_size")) is not None:
         lines.append(f"module_size={_num(size)}")
+    lines += [
+        f"{k}={_num(v)}" for k in ("width", "height") if (v := o.get(k)) is not None
+    ]
+    if _flag(o.get("snap"), "snap"):
+        lines.append("snap=1")
     if (q := o.get("quiet_zone")) is not None:
         lines.append(_quiet_zone(q))
     if (h := o.get("bar_height")) is not None:

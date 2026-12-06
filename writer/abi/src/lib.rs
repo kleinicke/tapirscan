@@ -272,6 +272,9 @@ const SYMBOL_KEYS: &[&str] = &[
 const RENDER_KEYS: &[&str] = &[
     "op",
     "module_size",
+    "width",
+    "height",
+    "snap",
     "rotate",
     "quiet_zone",
     "bar_height",
@@ -287,10 +290,11 @@ const RENDER_KEYS: &[&str] = &[
 ///
 /// - `encode`, `gray`, `rgba`, `svg`: one symbol from the symbol keys
 ///   (`format`, `data` as hex, and the [`Options`] fields), drawn with
-///   `module_size`, `quiet_zone` (`n` or `left,right,top,bottom`),
-///   `bar_height`, `human_readable`, `guard_bars`, `asterisks` (the fields of
-///   [`RenderOptions`]; flags are `true` or `false`), `rotate` (clockwise
-///   degrees), `foreground` and `background` (hex RGB or RGBA). The result
+///   `module_size`, `width`, `height`, `snap`, `quiet_zone` (`n` or
+///   `left,right,top,bottom`), `bar_height`, `human_readable`, `guard_bars`,
+///   `asterisks` (the fields of [`RenderOptions`], which checks and explains
+///   them; flags are `true` or `false`), `rotate` (clockwise degrees),
+///   `foreground` and `background` (hex RGB or RGBA). The result
 ///   names the symbol's `text` and `printed` line, and as `quiet_zone` the
 ///   margins around the symbol as drawn, which text and extended guard bars
 ///   widen. `encode` returns the module grid, one byte per module: bars at
@@ -361,10 +365,7 @@ pub fn run(request: &[u8], pixels: &[u8]) -> Res<Out> {
             head.check(&[SYMBOL_KEYS, RENDER_KEYS])?;
             let symbol = symbol(&head)?;
             let options = render_options(&head)?;
-            if matches!(op, "gray" | "rgba") {
-                check_image_size(&symbol, &options)?;
-            }
-            Ok(output(op, &symbol, &options))
+            output(op, &symbol, &options)
         }
         other => Err(format!("unknown op: {other}").into()),
     }
@@ -478,20 +479,16 @@ fn guard_bars(k: &Keys) -> Res<Option<bool>> {
 fn render_options(k: &Keys) -> Res<RenderOptions> {
     let mut o = RenderOptions::default();
     o.quiet_zone = quiet_zone(k)?;
-    o.bar_height = k.num("bar_height")?;
     o.human_readable = k.flag("human_readable")?;
     o.guard_bars = guard_bars(k)?;
     o.asterisks = k.flag("asterisks")?;
-    if let Some(s) = k.num::<f32>("module_size")? {
-        if !(s > 0.0 && s <= 1000.0) {
-            return Err("module_size must be in (0, 1000]".into());
-        }
-        o.module_size = s;
-    }
+    // Ranges are the renderer's to check.
+    o.bar_height = k.num("bar_height")?;
+    o.module_size = k.num("module_size")?;
+    o.width = k.num("width")?;
+    o.height = k.num("height")?;
+    o.snap = k.flag("snap")?;
     if let Some(r) = k.num::<f32>("rotate")? {
-        if !r.is_finite() {
-            return Err("rotate must be a finite angle in degrees".into());
-        }
         o.rotation = r;
     }
     if let Some(c) = k.get("foreground") {
@@ -503,35 +500,7 @@ fn render_options(k: &Keys) -> Res<RenderOptions> {
     Ok(o)
 }
 
-/// Images are limited to 16384 pixels a side, like scene canvases: a large
-/// symbol at a large `module_size` would otherwise abort on allocation, which
-/// WebAssembly cannot recover from.
-fn check_image_size(symbol: &Symbol, options: &RenderOptions) -> Res<()> {
-    let height = match (&symbol.kind, options.bar_height) {
-        (SymbolKind::Linear(_), Some(h)) => f32::from(h.max(1)),
-        _ => symbol.height(),
-    };
-    let check = |qz: QuietZone| -> Res<()> {
-        let w = f32::from(qz.left) + symbol.width() + f32::from(qz.right);
-        let h = f32::from(qz.top) + height + f32::from(qz.bottom);
-        // A turned image is never wider or taller than w + h.
-        let side = if options.rotation.rem_euclid(90.0) == 0.0 {
-            w.max(h)
-        } else {
-            w + h
-        };
-        if side * options.module_size > 16_384.0 {
-            return Err("images are limited to 16384 pixels a side".into());
-        }
-        Ok(())
-    };
-    // The quiet zone first: laying out text and bars of a symbol that is
-    // already too large would allocate them.
-    check(options.quiet_zone.unwrap_or(symbol.quiet_zone))?;
-    check(render::margins(symbol, options))
-}
-
-fn output(op: &str, symbol: &Symbol, options: &RenderOptions) -> Out {
+fn output(op: &str, symbol: &Symbol, options: &RenderOptions) -> Res<Out> {
     let mut meta = format!(
         "{{\"format\":{},\"text\":{},\"printed\":{},\"modules_wide\":{},\"modules_high\":{}",
         json(symbol.format.name()),
@@ -543,19 +512,19 @@ fn output(op: &str, symbol: &Symbol, options: &RenderOptions) -> Out {
     if let Some(v) = symbol.variant {
         let _ = write!(meta, ",\"variant\":{}", json(v.name()));
     }
-    let qz = render::margins(symbol, options);
+    let qz = render::margins(symbol, options)?;
     let _ = write!(
         meta,
         ",\"quiet_zone\":[{},{},{},{}]",
         qz.left, qz.right, qz.top, qz.bottom
     );
     let data = match op {
-        "svg" => svg::to_svg(symbol, options).into_bytes(),
+        "svg" => svg::to_svg(symbol, options)?.into_bytes(),
         "gray" | "rgba" => {
             let img = if op == "gray" {
-                render::gray(symbol, options)
+                render::gray(symbol, options)?
             } else {
-                render::rgba(symbol, options)
+                render::rgba(symbol, options)?
             };
             let _ = write!(
                 meta,
@@ -587,7 +556,7 @@ fn output(op: &str, symbol: &Symbol, options: &RenderOptions) -> Out {
         }
     };
     meta.push('}');
-    (meta, data)
+    Ok((meta, data))
 }
 
 fn json(s: &str) -> String {
@@ -1025,6 +994,46 @@ mod tests {
                 .message
                 .contains("16384")
         );
+    }
+
+    fn size_of(req: &str) -> crate::Res<(u32, u32)> {
+        let (meta, _) = run(req.as_bytes(), &[])?;
+        let field = |name: &str| -> u32 {
+            let key = format!("\"{name}\":");
+            let at = meta.find(&key).unwrap() + key.len();
+            let end = meta[at..].find([',', '}']).unwrap();
+            meta[at..at + end].parse().unwrap()
+        };
+        Ok((field("width"), field("height")))
+    }
+
+    #[test]
+    fn exact_sizes() {
+        const EAN: &str = "op=gray\nformat=EAN13\ndata=343030363338313333333933\n";
+        const C128: &str = "op=gray\nformat=Code128\ndata=414243444546474849505152\n";
+        assert_eq!(
+            size_of(&format!("{EAN}width=1000\nheight=100")).unwrap(),
+            (1000, 100)
+        );
+        let w = size_of(&format!("{EAN}width=400")).unwrap();
+        assert_eq!(w.0, 400);
+        let h = size_of(&format!("{EAN}height=100")).unwrap();
+        assert_eq!(h.1, 100);
+        let err = size_of(&format!("{C128}width=100\nheight=1000")).unwrap_err();
+        assert!(err.message.contains("module"), "{}", err.message);
+        assert_eq!(
+            size_of(&format!("{C128}width=100\nheight=1000\nrotate=90")).unwrap(),
+            (100, 1000)
+        );
+        let qr = "op=gray\nformat=QRCode\ndata=41424344\nwidth=100\nheight=1000";
+        assert_eq!(size_of(qr).unwrap(), (100, 1000));
+        let err = size_of(&format!("{EAN}width=400\nmodule_size=2")).unwrap_err();
+        assert!(err.message.contains("module_size"), "{}", err.message);
+        assert!(size_of(&format!("{EAN}snap=true")).is_err());
+        assert!(size_of(&format!("{EAN}module_size=0")).is_err());
+        assert!(size_of(&format!("{EAN}rotate=nan")).is_err());
+        let (_, svg) = run(b"op=svg\nformat=QRCode\ndata=41\nwidth=300", &[]).unwrap();
+        assert!(String::from_utf8(svg).unwrap().contains("width=\"300\""));
     }
 
     #[cfg(feature = "augment")]

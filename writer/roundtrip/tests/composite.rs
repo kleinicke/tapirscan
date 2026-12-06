@@ -446,9 +446,10 @@ fn reader_reads_composites() {
         };
         let image = render::gray(&symbol, &{
             let mut o = RenderOptions::default();
-            o.module_size = 4.0;
+            o.module_size = Some(4.0);
             o
-        });
+        })
+        .expect("renders");
         for quarters in 0..4 {
             tried[kind] += 1;
             let found = read_formats(
@@ -488,9 +489,10 @@ fn composite_results_name_their_linear_part() {
             .unwrap_or_else(|e| panic!("{}: {e}", case.zint));
         let image = render::gray(&symbol, &{
             let mut o = RenderOptions::default();
-            o.module_size = 4.0;
+            o.module_size = Some(4.0);
             o
-        });
+        })
+        .expect("renders");
         let linear_format = match case.format {
             Format::Ean13 => tapirscan::Format::Ean13,
             Format::Upca => tapirscan::Format::Upca,
@@ -572,11 +574,14 @@ fn reader_reads_several_composites() {
                     symbol.ok().map(|symbol| (case, symbol))
                 })
                 .expect("every linear type encodes");
-            parts.push(render::gray(&symbol, &{
-                let mut o = RenderOptions::default();
-                o.module_size = 3.0;
-                o
-            }));
+            parts.push(
+                render::gray(&symbol, &{
+                    let mut o = RenderOptions::default();
+                    o.module_size = Some(3.0);
+                    o
+                })
+                .expect("renders"),
+            );
             want.push(expected(&case));
         }
         want.sort();
@@ -689,9 +694,10 @@ fn reader_reads_compacted_ai90() {
         let symbol = encode(case.format, case.linear.as_bytes(), &case.options()).unwrap();
         let image = render::gray(&symbol, &{
             let mut o = RenderOptions::default();
-            o.module_size = 4.0;
+            o.module_size = Some(4.0);
             o
-        });
+        })
+        .expect("renders");
         let texts: Vec<_> = read_formats(&image, tapirscan::Format::Gs1Composite.into())
             .iter()
             .map(|b| b.text.clone())

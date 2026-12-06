@@ -23,11 +23,11 @@ let mut options = Options::default();
 options.ecc = Some(1);
 let symbol = encode(Format::QrCode, b"https://example.com", &options)?;
 let mut drawing = RenderOptions::default();
-drawing.module_size = 2.5;
-let rgba = render::rgba(&symbol, &drawing);
-let document = svg::to_svg(&symbol, &RenderOptions::default());
+drawing.module_size = Some(2.5);
+let rgba = render::rgba(&symbol, &drawing)?;
+let document = svg::to_svg(&symbol, &RenderOptions::default())?;
 drawing.rotation = 30.0;
-let png: Vec<u8> = render::gray(&symbol, &drawing).to_png();
+let png: Vec<u8> = render::gray(&symbol, &drawing)?.to_png();
 # Ok::<(), tapirscan_write::Error>(())
 ```
 
@@ -52,6 +52,17 @@ area coverage, so a 2.5 px module renders as alternating 2 and 3 px columns with
 gray edges, like a camera would see it. `rotation` turns the code clockwise
 (degrees) on a canvas grown to fit; multiples of 90 are exact. `Image::to_png`
 writes a lossless PNG (gray or RGBA) without dependencies.
+
+`render` and `svg` check the options and return `Error::InvalidOption` for a
+module size that is not above 0, a non-finite rotation or an image larger than
+`render::MAX_SIDE` (16384) pixels a side. `RenderOptions::width` and `height`
+fix the size of the final image instead of `module_size`: one of them keeps the
+aspect ratio; both fill the image with a linear code at a quarter turn (the bars
+take the remaining height) and otherwise draw the largest symbol that fits,
+centred on background padding. Setting them together with `module_size` or
+`bar_height` is an error, as is a module size under 1 px; `snap` rounds the
+module size down to whole pixels. See
+[exact output size](../docs/GENERATING_BARCODES.md#exact-output-size).
 
 `RenderOptions::human_readable` draws the symbol's `printed` line in a built-in
 font, with retail digits in their places and longer EAN/UPC guard bars

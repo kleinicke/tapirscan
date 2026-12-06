@@ -42,7 +42,7 @@ grid = encode("DataMatrix", "Tapirscan", shape="rectangular")
 use tapirscan_write::{encode, render, Format, Options, RenderOptions};
 
 let symbol = encode(Format::QrCode, b"https://example.com", &Options::default())?;
-let img = render::rgba(&symbol, &RenderOptions { module_size: 2.5, ..RenderOptions::default() });
+let img = render::rgba(&symbol, &RenderOptions { module_size: Some(2.5), ..RenderOptions::default() });
 ```
 
 - `encode` returns the module grid (one byte per module, 1 = dark), the
@@ -60,6 +60,46 @@ let img = render::rgba(&symbol, &RenderOptions { module_size: 2.5, ..RenderOptio
 - `rotate` (clockwise degrees) works for `image` and `svg`. The canvas grows to
   the rotated bounding box and the corners take the background color.
   Multiples of 90° are exact pixel rotations.
+- Output is deterministic: the same symbol and options give the same pixels, and
+  `image` and `svg` agree on the size for any module size and angle.
+
+### Exact output size
+
+`moduleSize` / `module_size` sets the pixels per module and the image size
+follows from it. To fix the image size instead, give `width` and/or `height`
+(pixels, of the final image, after `rotate`). They are an error together with
+`moduleSize` or `barHeight`, and `moduleSize` must be above 0.
+
+| Given                                         | Result                                                                                                                                                                         |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `width` only                                  | that width; the height follows the symbol's aspect ratio                                                                                                                       |
+| `height` only                                 | that height; the width follows the symbol's aspect ratio                                                                                                                       |
+| both, linear code, rotation 0, 90, 180 or 270 | `width` fixes the module size and the bars fill the remaining height (less text and guard bar extension; fractional bar heights are anti-aliased). An error if nothing is left |
+| both, anything else                           | the largest symbol that fits with square modules, centred on padding                                                                                                           |
+
+The extra area is `background`. A linear code with both given at a rotation that
+is not a multiple of 90 is an error, because the bars cannot fill a turned
+image. A module size under 1 pixel is an error too, as the bars would not
+resolve: an `EAN13` at 1000 x 100 works, but the same code at 100 x 1000 would
+need modules narrower than a pixel at rotation 0 (it works with `rotate: 90`).
+A QR code at 100 x 1000 is drawn as a 100 x 100 symbol centred in the image.
+
+`snap` (default `false`) rounds the module size down to a whole number of
+pixels, from 1, when `width` or `height` is given; it needs one of them.
+
+```js
+writer.image("EAN13", "400638133393", { width: 1000, height: 100 });
+writer.image("QRCode", "https://example.com", { width: 300, snap: true });
+```
+
+```python
+image("EAN13", "400638133393", width=1000, height=100)
+image("QRCode", "https://example.com", width=300, snap=True)
+```
+
+Sizes above 16384 pixels a side are an error, as are non-finite sizes and
+angles; the Rust core checks all of this, so every binding reports the same
+`invalid_option` error.
 
 ### Save or show
 
@@ -142,8 +182,9 @@ and a file id: the QR parity byte (0-255), the Data Matrix, PDF417 or Aztec
 file id, or 0 for MaxiCode and DotCode, which have none. In JS it is
 `{ index, count, id }`, in Python `(index, count, id)`.
 
-Render options: `moduleSize`, `quietZone`
-(one value or four), `barHeight` (linear codes, in modules), `rotate`
+Render options: `moduleSize`, `width`, `height` and `snap` (see
+[exact output size](#exact-output-size)), `quietZone`
+(one value or four), `barHeight` (linear codes, in modules; may be fractional), `rotate`
 (clockwise degrees), `foreground`, `background` (`RRGGBB` or `RRGGBBAA`) and
 the three of [printed text and guard bars](#printed-text-and-guard-bars):
 `humanReadable` / `human_readable`, `guardBars` / `guard_bars` and `asterisks`.

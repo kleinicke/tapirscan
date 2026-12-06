@@ -3,8 +3,8 @@
 
 use std::fmt::Write as _;
 
-use crate::hrt;
-use crate::render::{RenderOptions, pixels, rotated_size};
+use crate::Result;
+use crate::render::{Layout, RenderOptions, layout};
 use crate::symbol::{
     BULLSEYE, BULLSEYE_RADII, BitMatrix, DOT_FILL, HEX_FILL, HEX_HEIGHT, HEX_ROW, Symbol,
     SymbolKind,
@@ -12,30 +12,28 @@ use crate::symbol::{
 
 /// SVG document of `symbol`, drawn as [`crate::render`] draws it with all of
 /// `options`; color alpha becomes opacity. The text is paths, so no font is
-/// needed.
-#[must_use]
-pub fn to_svg(symbol: &Symbol, options: &RenderOptions) -> String {
-    let s = options.module_size;
-    let art = hrt::art(symbol, options);
-    let (qz, (w, h)) = (art.margin, art.size);
-    let total_w = (f32::from(qz.left) + w + f32::from(qz.right)) * s;
-    let total_h = (f32::from(qz.top) + h + f32::from(qz.bottom)) * s;
-    let rotation = if options.rotation.is_finite() {
-        options.rotation.rem_euclid(360.0)
-    } else {
-        0.0
-    };
-    let mut out = header(total_w, total_h, rotation, options.background);
+/// needed. The document is as many user units wide and high as the raster
+/// image is pixels, at the same module size and position.
+///
+/// # Errors
+///
+/// [`crate::Error::InvalidOption`] for the options [`crate::render::gray`]
+/// rejects.
+pub fn to_svg(symbol: &Symbol, options: &RenderOptions) -> Result<String> {
+    let l = layout(symbol, options)?;
+    let (s, art) = (l.s, &l.art);
+    let qz = art.margin;
+    let mut out = header(&l, options.background);
     let _ = write!(
         out,
         r#"<g fill="{}" transform="translate({} {}) scale({s})">"#,
         color(options.foreground),
-        f32::from(qz.left) * s,
-        f32::from(qz.top) * s
+        l.offset.0 + f32::from(qz.left) * s,
+        l.offset.1 + f32::from(qz.top) * s
     );
     if let Some(m) = &art.bars {
         out.push_str("<path d=\"");
-        runs(&mut out, m);
+        runs(&mut out, m, |r| art.row_edge(r));
         out.push_str("\"/>");
     } else if let SymbolKind::Dots(m) = &symbol.kind {
         // Each dot is a full circle drawn as two arcs.
@@ -99,20 +97,22 @@ pub fn to_svg(symbol: &Symbol, options: &RenderOptions) -> String {
             r#"<path shape-rendering="geometricPrecision" transform="translate({} {}) scale({} {})" d=""#,
             run.x, run.y, run.px, run.py
         );
-        runs(&mut out, &run.bits);
+        runs(&mut out, &run.bits, to_f32);
         out.push_str("\"/>");
     }
     out.push_str("</g>");
-    if rotation != 0.0 {
+    if l.turn != 0.0 {
         out.push_str("</g>");
     }
     out.push_str("</svg>");
-    out
+    Ok(out)
 }
 
-/// Path data for the dark cells of `m`, one rectangle per run in a row.
-fn runs(out: &mut String, m: &BitMatrix) {
+/// Path data for the dark cells of `m`, one rectangle per run in a row; row
+/// `r` starts `edge(r)` cells from the top.
+fn runs(out: &mut String, m: &BitMatrix, edge: impl Fn(usize) -> f32) {
     for y in 0..m.height {
+        let (top, high) = (edge(y), edge(y + 1) - edge(y));
         let mut x = 0;
         while x < m.width {
             if m.get(x, y) {
@@ -120,7 +120,7 @@ fn runs(out: &mut String, m: &BitMatrix) {
                 while x < m.width && m.get(x, y) {
                     x += 1;
                 }
-                let _ = write!(out, "M{start} {y}h{}v1h-{}z", x - start, x - start);
+                let _ = write!(out, "M{start} {top}h{}v{high}h-{}z", x - start, x - start);
             } else {
                 x += 1;
             }
@@ -129,37 +129,33 @@ fn runs(out: &mut String, m: &BitMatrix) {
 }
 
 /// The `<svg>` element and background; for a rotation also the opening of a
-/// group that turns the drawing about the centre of its bounding box.
-fn header(w: f32, h: f32, rotation: f32, background: [u8; 4]) -> String {
+/// group that turns the canvas of the drawing about the centre of the image.
+fn header(l: &Layout, background: [u8; 4]) -> String {
+    let (w, h) = l.image;
     let mut out = String::new();
-    if rotation == 0.0 {
-        let _ = write!(
-            out,
-            r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}" shape-rendering="crispEdges">"#
-        );
-    } else {
-        // Same canvas as the raster renderer: the rotated bounding box.
-        let (cw, ch) = rotated_size(w, h, rotation.to_radians());
-        let (cw, ch) = (pixels(cw, 1.0), pixels(ch, 1.0));
-        let _ = write!(
-            out,
-            r#"<svg xmlns="http://www.w3.org/2000/svg" width="{cw}" height="{ch}" viewBox="0 0 {cw} {ch}">"#
-        );
-    }
+    let _ = write!(
+        out,
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}"{}>"#,
+        if l.turn == 0.0 {
+            r#" shape-rendering="crispEdges""#
+        } else {
+            ""
+        }
+    );
     let _ = write!(
         out,
         r#"<rect width="100%" height="100%" fill="{}"/>"#,
         color(background)
     );
-    if rotation != 0.0 {
-        let (cw, ch) = rotated_size(w, h, rotation.to_radians());
+    if l.turn != 0.0 {
         let _ = write!(
             out,
-            r#"<g transform="translate({} {}) rotate({rotation}) translate({} {})">"#,
-            to_f32(pixels(cw, 1.0)) / 2.0,
-            to_f32(pixels(ch, 1.0)) / 2.0,
-            -w / 2.0,
-            -h / 2.0
+            r#"<g transform="translate({} {}) rotate({}) translate({} {})">"#,
+            to_f32(w) / 2.0,
+            to_f32(h) / 2.0,
+            l.turn,
+            -l.pivot.0 / 2.0,
+            -l.pivot.1 / 2.0
         );
     }
     out

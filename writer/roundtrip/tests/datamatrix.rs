@@ -438,9 +438,10 @@ fn read_matrix(rows: &[Vec<bool>]) -> Vec<tapirscan::Barcode> {
     };
     let image = render::gray(&symbol, &{
         let mut o = tapirscan_write::RenderOptions::default();
-        o.module_size = 3.0;
+        o.module_size = Some(3.0);
         o
-    });
+    })
+    .expect("renders");
     read_image(&image, Format::DataMatrix)
 }
 

@@ -15,8 +15,8 @@
 //!
 //! let symbol = encode(Format::QrCode, b"https://example.com", &Options::default()).unwrap();
 //! let mut drawing = RenderOptions::default();
-//! drawing.module_size = 4.0;
-//! let image = render::gray(&symbol, &drawing);
+//! drawing.module_size = Some(4.0);
+//! let image = render::gray(&symbol, &drawing).unwrap();
 //! assert_eq!(image.width, (symbol.width() as usize + 8) * 4);
 //! ```
 

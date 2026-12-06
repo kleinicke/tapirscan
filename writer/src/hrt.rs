@@ -243,15 +243,57 @@ pub(crate) struct Art {
     /// leave room for their digits.
     #[cfg_attr(not(feature = "augment"), allow(dead_code))] // scene probes
     pub full_from: f32,
+    /// A linear symbol of fractional bar height: the index of its last bar
+    /// row and that row's height in modules (the rows before it are one
+    /// module high, the rows after it, the guard bars' extension, too).
+    pub stretch: Option<(usize, f32)>,
+}
+
+impl Art {
+    /// Where row `r` of `bars` starts, in modules from the top of the bars.
+    pub fn row_edge(&self, r: usize) -> f32 {
+        match self.stretch {
+            Some((last, height)) if r > last => r as f32 + height - 1.0,
+            _ => r as f32,
+        }
+    }
+
+    /// The row of `bars` that covers `v` modules from the top of the bars.
+    pub fn row_at(&self, v: f32) -> Option<usize> {
+        if v < 0.0 {
+            return None;
+        }
+        Some(match self.stretch {
+            Some((last, height)) if v >= last as f32 => {
+                let below = v - last as f32 - height;
+                if below < 0.0 {
+                    last
+                } else {
+                    last + 1 + below as usize
+                }
+            }
+            _ => v as usize,
+        })
+    }
 }
 
 pub(crate) fn art(symbol: &Symbol, options: &RenderOptions) -> Art {
     let mut bars = grid(symbol, options.bar_height);
+    let base_rows = bars.as_ref().map_or(0, |m| m.height);
+    // Linear bars are as high as asked, though drawn from whole rows.
+    let bar_height = match (&symbol.kind, options.bar_height) {
+        (SymbolKind::Linear(_), Some(h)) => Some(h),
+        _ => None,
+    };
     let size = bars
         .as_ref()
         .map_or((symbol.width(), symbol.height()), |m| {
-            (m.width as f32, m.height as f32)
+            (m.width as f32, bar_height.unwrap_or(m.height as f32))
         });
+    let stretch = bar_height.and_then(|h| {
+        let last = h - (base_rows - 1) as f32;
+        ((last - 1.0).abs() > 1e-6).then_some((base_rows - 1, last))
+    });
     let quiet = options.quiet_zone.unwrap_or(symbol.quiet_zone);
     // Only an EAN/UPC composite is a matrix symbol with a retail layout.
     let layout = match symbol.kind {
@@ -300,7 +342,7 @@ pub(crate) fn art(symbol: &Symbol, options: &RenderOptions) -> Art {
             *m = reshape(m, down, r.guards, x0, add_on.map(|a| (a, top)));
         }
         if placed {
-            let y = height as f32 + GAP;
+            let y = size.1 + GAP;
             digits(r, &groups, (x0 as f32, y), symbol.format, &mut text);
             if let (Some(start), Some(&add_digits)) = (add_on, groups.get(r.groups.len())) {
                 // Each digit over its character: 4 modules of start guard,
@@ -314,7 +356,7 @@ pub(crate) fn art(symbol: &Symbol, options: &RenderOptions) -> Art {
         }
     }
     if !placed {
-        let below = bars.as_ref().map_or(size.1, |m| m.height as f32);
+        let below = size.1 + bars.as_ref().map_or(0, |m| m.height - base_rows) as f32;
         let around = f32::from(quiet.left) + f32::from(quiet.right);
         let gap = if symbol.variant == Some(Variant::Itf14) {
             BEARER_GAP
@@ -323,7 +365,8 @@ pub(crate) fn art(symbol: &Symbol, options: &RenderOptions) -> Art {
         };
         text.extend(centred(&line, size.0, around, below + gap));
     }
-    let margin = margin(quiet, size, bars.as_ref(), &text);
+    let down = bars.as_ref().map_or(0, |m| m.height - base_rows);
+    let margin = margin(quiet, size, down, &text);
     Art {
         bars,
         text,
@@ -331,6 +374,7 @@ pub(crate) fn art(symbol: &Symbol, options: &RenderOptions) -> Art {
         size,
         margin,
         full_from,
+        stretch,
     }
 }
 
@@ -410,11 +454,11 @@ fn centred(line: &str, width: f32, around: f32, y: f32) -> Option<Run> {
     Some(run)
 }
 
-fn margin(quiet: QuietZone, size: (f32, f32), bars: Option<&BitMatrix>, text: &[Run]) -> QuietZone {
+/// The margins around a symbol of `size` whose bars reach `down` rows below.
+fn margin(quiet: QuietZone, size: (f32, f32), down: usize, text: &[Run]) -> QuietZone {
     let whole = |v: f32| (v - 1e-3).ceil().clamp(0.0, f32::from(u16::MAX)) as u16;
-    let longer = bars.map_or(0.0, |m| m.height as f32 - size.1);
     let mut out = quiet;
-    out.bottom = whole(longer + f32::from(quiet.bottom));
+    out.bottom = whole(down as f32 + f32::from(quiet.bottom));
     for run in text {
         out.left = out.left.max(whole(-run.x));
         out.right = out.right.max(whole(run.right() - size.0));
@@ -617,18 +661,19 @@ mod tests {
     #[test]
     fn nothing_changes_for_matrix_codes_and_guards_are_the_default() {
         let ean = plain(Format::Ean13, "400638133393");
+        let gray = |s: &Symbol, o: &RenderOptions| render::gray(s, o).expect("renders");
         assert_eq!(
-            render::gray(&ean, &RenderOptions::default()),
-            render::gray(&ean, &drawn(false, Some(true)))
+            gray(&ean, &RenderOptions::default()),
+            gray(&ean, &drawn(false, Some(true)))
         );
         assert!(
-            render::gray(&ean, &RenderOptions::default()).height
-                > render::gray(&ean, &drawn(false, Some(false))).height
+            gray(&ean, &RenderOptions::default()).height
+                > gray(&ean, &drawn(false, Some(false))).height
         );
         let qr = plain(Format::QrCode, "x");
         assert_eq!(
-            render::gray(&qr, &RenderOptions::default()),
-            render::gray(&qr, &drawn(true, Some(true)))
+            gray(&qr, &RenderOptions::default()),
+            gray(&qr, &drawn(true, Some(true)))
         );
     }
 
@@ -636,13 +681,18 @@ mod tests {
     fn png_and_svg_have_the_same_size() {
         let s = plain(Format::Ean13, "400638133393");
         let o = drawn(true, None);
-        let image = render::gray(&s, &o);
-        let svg = svg::to_svg(&s, &o);
+        let image = render::gray(&s, &o).expect("renders");
+        let svg = svg::to_svg(&s, &o).expect("renders");
         assert!(svg.contains(&format!("width=\"{}\"", image.width)), "{svg}");
         assert!(
             svg.contains(&format!("height=\"{}\"", image.height)),
             "{svg}"
         );
-        assert!(svg.len() > svg::to_svg(&s, &RenderOptions::default()).len());
+        assert!(
+            svg.len()
+                > svg::to_svg(&s, &RenderOptions::default())
+                    .expect("renders")
+                    .len()
+        );
     }
 }

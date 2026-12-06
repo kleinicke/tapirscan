@@ -467,6 +467,32 @@ test("passes distortion, damage and effect options through and flattens", async 
   }
 });
 
+test("draws to an exact size", async () => {
+  const writer = await createWriter();
+  const size = (format, data, options) => {
+    const { width, height } = writer.image(format, data, options);
+    return [width, height];
+  };
+  assert.deepEqual(size("EAN13", "400638133393", { width: 1000, height: 100 }), [1000, 100]);
+  assert.equal(size("EAN13", "400638133393", { width: 400 })[0], 400);
+  assert.equal(size("EAN13", "400638133393", { height: 100 })[1], 100);
+  assert.deepEqual(size("QRCode", "hello", { width: 100, height: 1000 }), [100, 1000]);
+  const long = "ABCDEFGHIJKL";
+  assert.throws(() => writer.image("Code128", long, { width: 100, height: 1000 }), {
+    code: "invalid_option",
+    message: /module/,
+  });
+  assert.deepEqual(size("Code128", long, { width: 100, height: 1000, rotate: 90 }), [100, 1000]);
+  assert.throws(() => writer.image("EAN13", "400638133393", { width: 400, moduleSize: 2 }), {
+    code: "invalid_option",
+    message: /module_size/,
+  });
+  assert.throws(() => writer.image("EAN13", "400638133393", { snap: true }), /snap/);
+  assert.throws(() => writer.image("EAN13", "400638133393", { moduleSize: 0 }), /module_size/);
+  assert.throws(() => writer.image("EAN13", "400638133393", { snap: 1 }), /snap/);
+  assert.match(writer.svg("QRCode", "hello", { width: 300, height: 300 }), /width="300"/);
+});
+
 test("prints text and guard bars", async () => {
   const writer = await createWriter();
   const ean = writer.encode("EAN13", "400638133393");

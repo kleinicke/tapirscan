@@ -83,7 +83,7 @@ fn cases() -> Vec<(Format, &'static str, Options)> {
 
 fn drawn(human_readable: bool, module_size: f32) -> RenderOptions {
     let mut o = RenderOptions::default();
-    o.module_size = module_size;
+    o.module_size = Some(module_size);
     o.human_readable = human_readable;
     o.asterisks = human_readable;
     o
@@ -105,8 +105,8 @@ fn every_format_reads_with_text_and_guard_bars() {
         assert!(!symbol.printed.is_empty(), "{format}");
         for module_size in [2.0, 3.0, 2.5] {
             let what = format!("{format} {data:?} at {module_size} px");
-            let bare = render::gray(&symbol, &drawn(false, module_size));
-            let printed = render::gray(&symbol, &drawn(true, module_size));
+            let bare = render::gray(&symbol, &drawn(false, module_size)).expect("renders");
+            let printed = render::gray(&symbol, &drawn(true, module_size)).expect("renders");
             assert!(printed.height >= bare.height && printed.data != bare.data);
             let expected = only(&bare, &symbol, &what);
             let found = read_image(&printed, format);
@@ -117,7 +117,7 @@ fn every_format_reads_with_text_and_guard_bars() {
             }
         }
         if let Some(add_on) = &options.add_on {
-            let image = render::gray(&symbol, &drawn(true, 3.0));
+            let image = render::gray(&symbol, &drawn(true, 3.0)).expect("renders");
             assert_eq!(only(&image, &symbol, data).1.as_ref(), Some(add_on));
         }
     }
@@ -131,7 +131,7 @@ fn turned_symbols_read_with_text() {
         for angle in [90.0, 180.0, 17.0] {
             let mut o = drawn(true, 3.0);
             o.rotation = angle;
-            let found = read_image(&render::gray(&symbol, &o), format);
+            let found = read_image(&render::gray(&symbol, &o).expect("renders"), format);
             assert_eq!(found.len(), 1, "{format} {data} at {angle}: {found:?}");
             assert_eq!(found[0].text, symbol.text, "{format} {data} at {angle}");
         }

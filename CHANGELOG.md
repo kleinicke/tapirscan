@@ -4,6 +4,17 @@
 
 ### Breaking changes
 
+- Writer: render options are checked in the Rust core, so every binding and
+  Rust callers get the same `invalid_option` errors. `render::gray`, `rgba`
+  and `svg::to_svg` return a `Result`; `RenderOptions::module_size` and
+  `bar_height` are `Option<f32>`; a module size that is not above 0 or a
+  non-finite rotation is an error instead of being clamped, and images are
+  limited to 16384 pixels a side. The bar height may be fractional. The writer
+  ABI version is 5.
+- Writer: `image` and `svg` now agree on the size for fractional module sizes
+  (the canvas rounds up), and the SVG of a rotated code is centred like the
+  image.
+
 - Structured content: some fields of formerly experimental kinds are renamed.
 
   | Kind              | Before                                     | After                                            |
@@ -25,6 +36,13 @@
 
 ### Added
 
+- Writer: exact output size with `width` and `height` (pixels, after
+  rotation) and `snap` for whole pixels per module; see
+  [exact output size](docs/GENERATING_BARCODES.md#exact-output-size). One side
+  keeps the aspect ratio; both make a linear code fill the image (module size
+  from the width, bars take the remaining height) and centre anything else on
+  padding. Together with `moduleSize`/`barHeight`, or with a module size under
+  1 px, they are an error.
 - Structured content: all kinds and their field names are now stable. New
   fields: street, building number, postal code and town of structured
   `SwissQRBill` addresses; `HIBC` `expiryFormat`, `manufactureDate` and

@@ -92,9 +92,10 @@ pub fn reader_format(format: Format) -> tapirscan::Format {
 pub fn read(symbol: &Symbol, module_size: f32) -> Vec<tapirscan::Barcode> {
     let image = render::gray(symbol, &{
         let mut o = RenderOptions::default();
-        o.module_size = module_size;
+        o.module_size = Some(module_size);
         o
-    });
+    })
+    .expect("renders");
     read_image(&image, symbol.format)
 }
 

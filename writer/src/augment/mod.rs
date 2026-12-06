@@ -1100,7 +1100,7 @@ impl Prepared {
         let art = hrt::art(
             symbol,
             &RenderOptions {
-                bar_height: code.bar_height,
+                bar_height: code.bar_height.map(f32::from),
                 quiet_zone: code.quiet_zone,
                 human_readable: code.human_readable,
                 guard_bars: code.guard_bars,

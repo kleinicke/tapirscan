@@ -13,7 +13,7 @@ const COLUMN: u16 = 950;
 /// Draw a Code 128 symbol of `text` with its corner at `(x, y)`.
 fn place(sheet: &mut [u8], text: &str, options: &RenderOptions, x: u16, y: u16) {
     let symbol = encode(Format::Code128, text.as_bytes(), &Options::default()).expect("encode");
-    let image = render::gray(&symbol, options);
+    let image = render::gray(&symbol, options).expect("renders");
     let (width, x, y) = (usize::from(WIDTH), usize::from(x), usize::from(y));
     for row in 0..image.height {
         sheet[(y + row) * width + x..][..image.width]
@@ -26,11 +26,11 @@ fn place(sheet: &mut [u8], text: &str, options: &RenderOptions, x: u16, y: u16) 
 fn sheet(with_large: bool) -> Vec<u8> {
     let mut sheet = vec![255u8; usize::from(WIDTH) * usize::from(HEIGHT)];
     let mut large = RenderOptions::default();
-    large.module_size = 6.0;
-    large.bar_height = Some(40);
+    large.module_size = Some(6.0);
+    large.bar_height = Some(40.0);
     let mut small = RenderOptions::default();
-    small.module_size = 2.0;
-    small.bar_height = Some(7);
+    small.module_size = Some(2.0);
+    small.bar_height = Some(7.0);
     for i in 0..COUNT {
         let (column, row) = (i % 4, i / 4);
         if with_large {

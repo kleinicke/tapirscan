@@ -15,6 +15,7 @@
 
 use crate::hrt::{self, Art};
 use crate::symbol::{BitMatrix, QuietZone, Symbol, SymbolKind};
+use crate::{Error, Result};
 
 /// 8-bit image, row-major without padding.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -62,18 +63,56 @@ impl Image {
     }
 }
 
-/// Raster settings. Start from [`RenderOptions::default`] and set the fields
+/// Largest side of an image in pixels, like scene canvases: a large symbol at
+/// a large module size would otherwise abort on allocation, which WebAssembly
+/// cannot recover from.
+pub const MAX_SIDE: usize = 16_384;
+
+/// Module size when neither `module_size`, `width` nor `height` is set.
+const DEFAULT_MODULE_SIZE: f32 = 4.0;
+
+/// Render settings. Start from [`RenderOptions::default`] and set the fields
 /// you need.
+///
+/// The size of the image comes from one of three places: nothing (4 pixels per
+/// module), [`module_size`](Self::module_size), or [`width`](Self::width)
+/// and/or [`height`](Self::height). Setting `width` or `height` together with
+/// `module_size` or `bar_height` is an [`Error::InvalidOption`].
+///
+/// With `width` and `height` the image has exactly that size in pixels, after
+/// rotation; the area the symbol does not cover is background colour. A
+/// linear symbol drawn upright or turned by a multiple of 90 degrees fills the
+/// image: its bars take the width, and the bar height fills what the text and
+/// guard bars leave over. Any other symbol (and any other angle) is drawn as
+/// large as fits with square modules, centred in the image. A module is never
+/// smaller than 1 pixel; a request that needs it to be is an error, so a
+/// linear symbol in a tall narrow image has to be rotated by 90 degrees.
+///
+/// [`Error::InvalidOption`]: crate::Error::InvalidOption
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct RenderOptions {
-    /// Pixels per module (the narrowest bar, or one matrix cell). Fractional
-    /// values are allowed; edges are anti-aliased by exact area coverage.
-    pub module_size: f32,
+    /// Pixels per module (the narrowest bar, or one matrix cell); `None` is 4.
+    /// Fractional values are allowed; edges are anti-aliased by exact area
+    /// coverage. Must be finite and above 0.
+    pub module_size: Option<f32>,
     /// Quiet zone in modules; `None` uses the symbol's recommended one.
     pub quiet_zone: Option<QuietZone>,
-    /// Bar height in modules for linear symbols; `None` keeps the default.
-    pub bar_height: Option<u16>,
+    /// Bar height in modules for linear symbols, finite and above 0; `None`
+    /// keeps the default. Fractional heights are drawn exactly.
+    pub bar_height: Option<f32>,
+    /// Exact width of the image in pixels after rotation. With only `width`
+    /// set, the module size follows from it and the height follows the
+    /// aspect ratio.
+    pub width: Option<u32>,
+    /// Exact height of the image in pixels after rotation; see
+    /// [`width`](Self::width).
+    pub height: Option<u32>,
+    /// With `width` or `height`: use a whole number of pixels per module
+    /// (rounded down, when that is at least 1) so that every module edge falls
+    /// on a pixel. The symbol then often does not fill the image and is
+    /// centred on background.
+    pub snap: bool,
     /// Print the symbol's [`printed`](Symbol::printed) line in the built-in
     /// font: retail digits in their places around the guard bars, add-on
     /// digits above the add-on, otherwise one line centred below. Matrix
@@ -90,18 +129,22 @@ pub struct RenderOptions {
     pub foreground: [u8; 4],
     /// Light color (RGBA), also used for the quiet zone.
     pub background: [u8; 4],
-    /// Clockwise rotation in degrees. The canvas grows to the bounding box of
-    /// the rotated symbol and quiet zone; the corners use `background`.
-    /// Multiples of 90 are exact pixel rotations.
+    /// Clockwise rotation in degrees (finite). Without `width` and `height`
+    /// the canvas grows to the bounding box of the rotated symbol and quiet
+    /// zone; the corners use `background`. Multiples of 90 are exact pixel
+    /// rotations.
     pub rotation: f32,
 }
 
 impl Default for RenderOptions {
     fn default() -> Self {
         Self {
-            module_size: 4.0,
+            module_size: None,
             quiet_zone: None,
             bar_height: None,
+            width: None,
+            height: None,
+            snap: false,
             human_readable: false,
             guard_bars: None,
             asterisks: false,
@@ -112,16 +155,64 @@ impl Default for RenderOptions {
     }
 }
 
+fn invalid<T>(message: impl Into<String>) -> Result<T> {
+    Err(Error::InvalidOption(message.into()))
+}
+
+impl RenderOptions {
+    /// Everything that can be checked without the symbol.
+    fn validate(&self) -> Result<()> {
+        if let Some(s) = self.module_size
+            && !(s.is_finite() && s > 0.0)
+        {
+            return invalid("module_size must be a finite number above 0");
+        }
+        if !self.rotation.is_finite() {
+            return invalid("rotate must be a finite angle in degrees");
+        }
+        if let Some(h) = self.bar_height
+            && !(h.is_finite() && h > 0.0)
+        {
+            return invalid("bar_height must be a finite number of modules above 0");
+        }
+        for (name, side) in [("width", self.width), ("height", self.height)] {
+            if let Some(v) = side
+                && !(1..=MAX_SIDE).contains(&(v as usize))
+            {
+                return invalid(format!("{name} must be between 1 and {MAX_SIDE} pixels"));
+            }
+        }
+        if self.width.is_some() || self.height.is_some() {
+            for (name, set) in [
+                ("module_size", self.module_size.is_some()),
+                ("bar_height", self.bar_height.is_some()),
+            ] {
+                if set {
+                    return invalid(format!(
+                        "width and height compute the size of the image; {name} cannot be set as well"
+                    ));
+                }
+            }
+        } else if self.snap {
+            return invalid("snap needs width or height");
+        }
+        Ok(())
+    }
+}
+
 /// Module grid of a symbol: matrix codes as they are, linear codes as one
-/// row repeated `bar_height` times, four-state bars on a grid of whole modules.
-/// `MaxiCode` and `DotCode` are not drawn as square cells and return `None`.
+/// row repeated for the bar height (rounded down to whole rows, at least
+/// one), four-state bars on a grid of whole modules. `MaxiCode` and `DotCode`
+/// are not drawn as square cells and return `None`.
 #[must_use]
-pub fn grid(symbol: &Symbol, bar_height: Option<u16>) -> Option<BitMatrix> {
+pub fn grid(symbol: &Symbol, bar_height: Option<f32>) -> Option<BitMatrix> {
     match &symbol.kind {
         SymbolKind::Matrix(m) => Some(m.clone()),
         SymbolKind::Linear(l) => {
             let row = l.modules();
-            let height = usize::from(bar_height.unwrap_or(l.height).max(1));
+            let height = bar_height.map_or(usize::from(l.height).max(1), |h| {
+                (h.floor().clamp(1.0, MAX_SIDE as f32)) as usize
+            });
             let mut m = BitMatrix::new(row.len(), height);
             for y in 0..height {
                 m.modules[y * row.len()..(y + 1) * row.len()].copy_from_slice(&row);
@@ -149,31 +240,216 @@ pub fn grid(symbol: &Symbol, bar_height: Option<u16>) -> Option<BitMatrix> {
 /// room. The image is `margin.left + symbol width + margin.right` modules
 /// wide and, with `bar_height` for the symbol height, as high accordingly;
 /// the symbol starts `margin.left`, `margin.top` modules in.
-#[must_use]
-pub fn margins(symbol: &Symbol, options: &RenderOptions) -> QuietZone {
-    hrt::art(symbol, options).margin
+///
+/// # Errors
+///
+/// [`Error::InvalidOption`] for the options [`gray`] rejects.
+pub fn margins(symbol: &Symbol, options: &RenderOptions) -> Result<QuietZone> {
+    Ok(layout(symbol, options)?.art.margin)
+}
+
+/// Where everything goes: the module size, the drawing and the canvas it
+/// stands on. Raster and SVG output are both made from it, which keeps their
+/// sizes the same.
+pub(crate) struct Layout {
+    pub art: Art,
+    /// Pixels per module.
+    pub s: f32,
+    /// Image size in pixels after rotation.
+    pub image: (usize, usize),
+    /// Clockwise rotation in degrees: a multiple of 90 in `[0, 360)` when the
+    /// image is turned in quarters, else the normalized angle.
+    pub turn: f32,
+    /// Number of quarter turns, `None` for any other angle.
+    pub quarters: Option<u8>,
+    /// Canvas the drawing stands on before it is turned: for quarter turns
+    /// the image turned back, else the size of the drawing.
+    pub pivot: (f32, f32),
+    /// Top-left corner of the drawing on that canvas, in pixels. Zero unless
+    /// `width` and `height` leave room around the symbol.
+    pub offset: (f32, f32),
+}
+
+/// Image size, module size and drawing for `options`.
+pub(crate) fn layout(symbol: &Symbol, options: &RenderOptions) -> Result<Layout> {
+    options.validate()?;
+    let rotation = options.rotation.rem_euclid(360.0);
+    let nearest = (rotation / 90.0).round();
+    let quarters = ((rotation - nearest * 90.0).abs() < 1e-3).then_some(nearest as u8 % 4);
+    let turn = quarters.map_or(rotation, |q| f32::from(q) * 90.0);
+    let sideways = quarters.is_some_and(|q| q % 2 == 1);
+    let exact = options.width.is_some() || options.height.is_some();
+    let (s, image, art) = if exact {
+        solve(symbol, options, quarters, rotation)?
+    } else {
+        let s = options.module_size.unwrap_or(DEFAULT_MODULE_SIZE);
+        precheck(symbol, options, s, quarters.is_some())?;
+        let art = hrt::art(symbol, options);
+        let (mw, mh) = extent(&art);
+        let image = if quarters.is_some() {
+            let (w, h) = (pixels(mw, s), pixels(mh, s));
+            if sideways { (h, w) } else { (w, h) }
+        } else {
+            let (cw, ch) = rotated_size(mw * s, mh * s, rotation.to_radians());
+            (pixels(cw, 1.0), pixels(ch, 1.0))
+        };
+        (s, image, art)
+    };
+    if image.0 > MAX_SIDE || image.1 > MAX_SIDE {
+        return invalid(format!("images are limited to {MAX_SIDE} pixels a side"));
+    }
+    let (mw, mh) = extent(&art);
+    let content = (mw * s, mh * s);
+    let (pivot, offset) = if quarters.is_some() {
+        let canvas = if sideways { (image.1, image.0) } else { image };
+        let (cw, ch) = (canvas.0 as f32, canvas.1 as f32);
+        ((cw, ch), (centre(cw, content.0), centre(ch, content.1)))
+    } else {
+        (content, (0.0, 0.0))
+    };
+    Ok(Layout {
+        art,
+        s,
+        image,
+        turn,
+        quarters,
+        pivot,
+        offset,
+    })
+}
+
+/// Offset of a drawing `content` pixels long on a canvas `canvas` pixels
+/// long: centred, on a whole pixel.
+fn centre(canvas: f32, content: f32) -> f32 {
+    ((canvas - content) / 2.0 + 1e-3).floor().max(0.0)
+}
+
+/// The size check that runs before anything is laid out, from the quiet zone
+/// alone: text and bars of a symbol that is already too large would allocate.
+fn precheck(symbol: &Symbol, options: &RenderOptions, s: f32, quarters: bool) -> Result<()> {
+    let qz = options.quiet_zone.unwrap_or(symbol.quiet_zone);
+    let height = match (&symbol.kind, options.bar_height) {
+        (SymbolKind::Linear(_), Some(h)) => h,
+        _ => symbol.height(),
+    };
+    let w = f32::from(qz.left) + symbol.width() + f32::from(qz.right);
+    let h = f32::from(qz.top) + height + f32::from(qz.bottom);
+    // A turned image is never wider or taller than w + h.
+    let side = if quarters { w.max(h) } else { w + h };
+    if side * s > MAX_SIDE as f32 {
+        return invalid(format!("images are limited to {MAX_SIDE} pixels a side"));
+    }
+    Ok(())
+}
+
+/// Module size, image size and drawing for a request with `width` or
+/// `height`.
+fn solve(
+    symbol: &Symbol,
+    options: &RenderOptions,
+    quarters: Option<u8>,
+    rotation: f32,
+) -> Result<(f32, (usize, usize), Art)> {
+    let (width, height) = (
+        options.width.map(|v| v as usize),
+        options.height.map(|v| v as usize),
+    );
+    let sideways = quarters.is_some_and(|q| q % 2 == 1);
+    let fill = width.is_some() && height.is_some() && matches!(symbol.kind, SymbolKind::Linear(_));
+    if fill && quarters.is_none() {
+        return invalid(format!(
+            "a linear symbol cannot fill a width and a height when rotated by {rotation} degrees: \
+             rotate by a multiple of 90 or set only one of them"
+        ));
+    }
+    let mut art = hrt::art(symbol, options);
+    let (mw, mh) = extent(&art);
+    // The drawing's bounding box in the image, in modules.
+    let (bw, bh) = match quarters {
+        Some(_) if sideways => (mh, mw),
+        Some(_) => (mw, mh),
+        None => rotated_size(mw, mh, rotation.to_radians()),
+    };
+    let fit = match (width, height) {
+        // The bars run along the width (or, turned, the height).
+        (Some(w), Some(h)) if fill => (if sideways { h } else { w }) as f32 / mw,
+        (Some(w), Some(h)) => (w as f32 / bw).min(h as f32 / bh),
+        (Some(w), None) => w as f32 / bw,
+        (None, Some(h)) => h as f32 / bh,
+        (None, None) => unreachable!("solve is called with a width or a height"),
+    };
+    let s = if options.snap && fit >= 1.0 {
+        fit.floor()
+    } else {
+        fit
+    };
+    if s < 1.0 {
+        return invalid(format!(
+            "the symbol needs {mw} by {mh} modules, which are {s:.2} pixels at the requested size: \
+             modules cannot be smaller than 1 pixel. Ask for a larger image{}",
+            if fill {
+                ", or rotate by 90 degrees to run the bars along the longer side"
+            } else {
+                ""
+            }
+        ));
+    }
+    if fill {
+        // Pixels the bars may take: the canvas before turning, less the quiet
+        // zone, text and guard bars, which are fixed in modules. A few rounds
+        // settle the add-on case, where the digits' room depends on the bars.
+        let canvas = if sideways { width } else { height }.unwrap_or_default() as f32;
+        for _ in 0..8 {
+            let around = extent(&art).1 - art.size.1;
+            let bars = canvas / s - around;
+            if bars * s < 1.0 {
+                return invalid(format!(
+                    "the quiet zone, text and guard bars leave {:.2} pixels for the bars; \
+                     ask for a larger image or print less",
+                    bars * s
+                ));
+            }
+            if (bars - art.size.1).abs() < 1e-4 {
+                break;
+            }
+            art = hrt::art(
+                symbol,
+                &RenderOptions {
+                    bar_height: Some(bars),
+                    ..*options
+                },
+            );
+        }
+    }
+    let image = match (width, height) {
+        (Some(w), Some(h)) => (w, h),
+        (Some(w), None) => (w, pixels(bh, s)),
+        (None, Some(h)) => (pixels(bw, s), h),
+        (None, None) => unreachable!("solve is called with a width or a height"),
+    };
+    Ok((s, image, art))
 }
 
 /// Dark coverage (0 = light, 1 = dark) of every pixel, row-major.
-#[must_use]
-pub fn coverage(symbol: &Symbol, options: &RenderOptions) -> (usize, usize, Vec<f32>) {
-    let r = if options.rotation.is_finite() {
-        options.rotation.rem_euclid(360.0)
-    } else {
-        0.0
-    };
-    let art = hrt::art(symbol, options);
-    let s = options.module_size.max(1e-3);
-    let quarter = (r / 90.0).round();
-    if (r - quarter * 90.0).abs() < 1e-3 {
-        let (w, h, cov) = upright(symbol, &art, s);
-        return quarter_turns(w, h, &cov, quarter as u8 % 4);
-    }
-    rotated(symbol, &art, s, r.to_radians())
+///
+/// # Errors
+///
+/// [`Error::InvalidOption`] for options that are not finite, positive or in
+/// range (see [`RenderOptions`]), and for images above 16384 pixels a side.
+pub fn coverage(symbol: &Symbol, options: &RenderOptions) -> Result<(usize, usize, Vec<f32>)> {
+    let l = layout(symbol, options)?;
+    Ok(match l.quarters {
+        Some(0) => upright(symbol, &l),
+        Some(q) => {
+            let (w, h, cov) = upright(symbol, &l);
+            quarter_turns(w, h, &cov, q)
+        }
+        None => rotated(symbol, &l),
+    })
 }
 
 /// Size of the unrotated drawing in modules, margins included.
-fn extent(art: &Art) -> (f32, f32) {
+pub(crate) fn extent(art: &Art) -> (f32, f32) {
     let m = art.margin;
     (
         f32::from(m.left) + art.size.0 + f32::from(m.right),
@@ -190,8 +466,9 @@ fn dark(symbol: &Symbol, art: &Art, u: f32, v: f32) -> bool {
             u >= 0.0
                 && v >= 0.0
                 && (u as usize) < m.width
-                && (v as usize) < m.height
-                && m.get(u as usize, v as usize)
+                && art
+                    .row_at(v)
+                    .is_some_and(|y| y < m.height && m.get(u as usize, y))
         }
         None => symbol.dark_at(u, v),
     };
@@ -227,11 +504,11 @@ fn quarter_turns(w: usize, h: usize, cov: &[f32], turns: u8) -> (usize, usize, V
 }
 
 /// Any other angle: supersample the symbol through the inverse rotation.
-fn rotated(symbol: &Symbol, art: &Art, s: f32, angle: f32) -> (usize, usize, Vec<f32>) {
+fn rotated(symbol: &Symbol, l: &Layout) -> (usize, usize, Vec<f32>) {
+    let (art, s) = (&l.art, l.s);
+    let (sin, cos) = l.turn.to_radians().sin_cos();
     let (mw, mh) = extent(art);
-    let (cw, ch) = rotated_size(mw * s, mh * s, angle);
-    let (w, h) = (pixels(cw, 1.0), pixels(ch, 1.0));
-    let (sin, cos) = angle.sin_cos();
+    let (w, h) = l.image;
     // Module coordinates of pixel-space offsets from the canvas centre.
     let (cx, cy) = (w as f32 / 2.0, h as f32 / 2.0);
     let (ox, oy) = (
@@ -262,17 +539,29 @@ fn rotated(symbol: &Symbol, art: &Art, s: f32, angle: f32) -> (usize, usize, Vec
     (w, h, out)
 }
 
-/// Unrotated coverage.
-fn upright(symbol: &Symbol, art: &Art, s: f32) -> (usize, usize, Vec<f32>) {
-    let (mw, mh) = extent(art);
-    let (w, h) = (pixels(mw, s), pixels(mh, s));
+/// Unrotated coverage on the canvas before turning.
+fn upright(symbol: &Symbol, l: &Layout) -> (usize, usize, Vec<f32>) {
+    let (art, s) = (&l.art, l.s);
+    let (w, h) = (l.pivot.0 as usize, l.pivot.1 as usize);
+    let (ox, oy) = l.offset;
     let (left, top) = (f32::from(art.margin.left), f32::from(art.margin.top));
     let mut out = vec![0.0; w * h];
     if let Some(m) = &art.bars {
-        add_grid(&mut out, w, m, (s, s), (left, top));
+        add_grid(
+            &mut out,
+            w,
+            m,
+            |c| ox + (left + c as f32) * s,
+            |r| oy + (top + art.row_edge(r)) * s,
+        );
         for run in &art.text {
-            let offset = ((left + run.x) / run.px, (top + run.y) / run.py);
-            add_grid(&mut out, w, &run.bits, (s * run.px, s * run.py), offset);
+            add_grid(
+                &mut out,
+                w,
+                &run.bits,
+                |c| ox + (left + run.x + c as f32 * run.px) * s,
+                |r| oy + (top + run.y + r as f32 * run.py) * s,
+            );
         }
         // Text edges that share a pixel with a bar's add up.
         for v in &mut out {
@@ -289,8 +578,8 @@ fn upright(symbol: &Symbol, art: &Art, s: f32) -> (usize, usize, Vec<f32>) {
             for sy in 0..n {
                 for sx in 0..n {
                     let (u, v) = (
-                        (px as f32 + (sx as f32 + 0.5) * step) / s - left,
-                        (py as f32 + (sy as f32 + 0.5) * step) / s - top,
+                        ((px as f32 + (sx as f32 + 0.5) * step) - ox) / s - left,
+                        ((py as f32 + (sy as f32 + 0.5) * step) - oy) / s - top,
                     );
                     count += u32::from(dark(symbol, art, u, v));
                 }
@@ -302,23 +591,29 @@ fn upright(symbol: &Symbol, art: &Art, s: f32) -> (usize, usize, Vec<f32>) {
 }
 
 /// Gray image: the luma of the foreground and background colors.
-#[must_use]
-pub fn gray(symbol: &Symbol, options: &RenderOptions) -> Image {
-    let (width, height, cov) = coverage(symbol, options);
+///
+/// # Errors
+///
+/// [`Error::InvalidOption`] as for [`coverage`].
+pub fn gray(symbol: &Symbol, options: &RenderOptions) -> Result<Image> {
+    let (width, height, cov) = coverage(symbol, options)?;
     let (fg, bg) = (luma(options.foreground), luma(options.background));
     let data = cov.iter().map(|&c| blend(bg, fg, c)).collect();
-    Image {
+    Ok(Image {
         width,
         height,
         channels: 1,
         data,
-    }
+    })
 }
 
 /// RGBA image.
-#[must_use]
-pub fn rgba(symbol: &Symbol, options: &RenderOptions) -> Image {
-    let (width, height, cov) = coverage(symbol, options);
+///
+/// # Errors
+///
+/// [`Error::InvalidOption`] as for [`coverage`].
+pub fn rgba(symbol: &Symbol, options: &RenderOptions) -> Result<Image> {
+    let (width, height, cov) = coverage(symbol, options)?;
     let mut data = Vec::with_capacity(cov.len() * 4);
     for &c in &cov {
         for k in 0..4 {
@@ -329,12 +624,12 @@ pub fn rgba(symbol: &Symbol, options: &RenderOptions) -> Image {
             ));
         }
     }
-    Image {
+    Ok(Image {
         width,
         height,
         channels: 4,
         data,
-    }
+    })
 }
 
 pub(crate) fn luma(c: [u8; 4]) -> f32 {
@@ -361,33 +656,32 @@ fn supersampling(module_size: f32) -> usize {
     (8.0 / module_size).ceil().clamp(3.0, 8.0) as usize
 }
 
-/// Per output pixel along one axis: first module index and the area weight of
-/// each module the pixel overlaps (weights sum to one).
+/// Per output pixel along one axis: first cell it overlaps and the area
+/// weight of each cell it overlaps (weights sum to one inside the grid).
 struct AxisWeights {
-    first: Vec<isize>,
+    first: Vec<usize>,
     offsets: Vec<usize>,
     weights: Vec<f32>,
 }
 
-fn axis_weights(pixels: usize, s: f32, margin: f32) -> AxisWeights {
+/// `edge(c)` is the pixel coordinate where cell `c` starts (`edge(cells)`
+/// where the last one ends), increasing.
+fn axis_weights(pixels: usize, cells: usize, edge: &impl Fn(usize) -> f32) -> AxisWeights {
     let mut first = Vec::with_capacity(pixels);
     let mut offsets = Vec::with_capacity(pixels + 1);
     let mut weights = Vec::with_capacity(pixels * 2);
     offsets.push(0);
+    let mut c = 0;
     for p in 0..pixels {
-        let a = p as f32 / s - margin;
-        let b = (p + 1) as f32 / s - margin;
-        let span = b - a;
-        let start = a.floor() as isize;
-        first.push(start);
-        let mut m = start;
-        loop {
-            let (lo, hi) = (m as f32, (m + 1) as f32);
-            if lo >= b {
-                break;
-            }
-            weights.push(((hi.min(b) - lo.max(a)) / span).max(0.0));
-            m += 1;
+        let (lo, hi) = (p as f32, (p + 1) as f32);
+        while c < cells && edge(c + 1) <= lo {
+            c += 1;
+        }
+        first.push(c);
+        let mut k = c;
+        while k < cells && edge(k) < hi {
+            weights.push((edge(k + 1).min(hi) - edge(k).max(lo)).max(0.0));
+            k += 1;
         }
         offsets.push(weights.len());
     }
@@ -398,27 +692,26 @@ fn axis_weights(pixels: usize, s: f32, margin: f32) -> AxisWeights {
     }
 }
 
-/// Add the coverage of the cells of `m`, `s.0` pixels wide and `s.1` high,
-/// with the first one `margin` cells from the image's top-left corner, to an
-/// image `w` pixels wide.
-fn add_grid(out: &mut [f32], w: usize, m: &BitMatrix, s: (f32, f32), margin: (f32, f32)) {
+/// Add the coverage of the cells of `m` to an image `w` pixels wide. Cell
+/// column `c` starts at pixel `xe(c)`, cell row `r` at pixel `ye(r)`; the
+/// last of each ends at the start of the one after it.
+fn add_grid(
+    out: &mut [f32],
+    w: usize,
+    m: &BitMatrix,
+    xe: impl Fn(usize) -> f32,
+    ye: impl Fn(usize) -> f32,
+) {
     let h = out.len() / w;
     // Only the pixels the cells reach.
-    let end = |from: f32, cells: usize, size: f32, limit: usize| {
-        pixels(from + cells as f32, size).min(limit)
-    };
-    let (x0, y0) = (
-        ((margin.0 * s.0).max(0.0) as usize).min(w),
-        ((margin.1 * s.1).max(0.0) as usize).min(h),
-    );
-    let (x1, y1) = (
-        end(margin.0, m.width, s.0, w),
-        end(margin.1, m.height, s.1, h),
-    );
-    let xs = axis_weights(w, s.0, margin.0);
-    let ys = axis_weights(h, s.1, margin.1);
+    let from = |v: f32, limit: usize| (v.max(0.0) as usize).min(limit);
+    let to = |v: f32, limit: usize| ((v - 1e-3).ceil().max(0.0) as usize).min(limit);
+    let (x0, y0) = (from(xe(0), w), from(ye(0), h));
+    let (x1, y1) = (to(xe(m.width), w), to(ye(m.height), h));
+    let xs = axis_weights(w, m.width, &xe);
+    let ys = axis_weights(h, m.height, &ye);
     let mut blended = vec![0.0f32; m.width];
-    let mut last: Option<(isize, &[f32])> = None;
+    let mut last: Option<(usize, &[f32])> = None;
     for (py, row) in out.chunks_mut(w).enumerate().take(y1).skip(y0) {
         let wy = &ys.weights[ys.offsets[py]..ys.offsets[py + 1]];
         let fy = ys.first[py];
@@ -426,9 +719,7 @@ fn add_grid(out: &mut [f32], w: usize, m: &BitMatrix, s: (f32, f32), margin: (f3
             // Vertical blend of the module rows this pixel row overlaps.
             blended.fill(0.0);
             for (k, &weight) in wy.iter().enumerate() {
-                let Ok(y) = usize::try_from(fy + k.cast_signed()) else {
-                    continue;
-                };
+                let y = fy + k;
                 if y >= m.height || weight == 0.0 {
                     continue;
                 }
@@ -446,10 +737,8 @@ fn add_grid(out: &mut [f32], w: usize, m: &BitMatrix, s: (f32, f32), margin: (f3
             let fx = xs.first[px];
             let mut acc = 0.0;
             for (k, &weight) in wx.iter().enumerate() {
-                if let Ok(x) = usize::try_from(fx + k.cast_signed())
-                    && x < m.width
-                {
-                    acc += weight * blended[x];
+                if let Some(&b) = blended.get(fx + k) {
+                    acc += weight * b;
                 }
             }
             *value += acc;
@@ -460,7 +749,7 @@ fn add_grid(out: &mut [f32], w: usize, m: &BitMatrix, s: (f32, f32), margin: (f3
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Format, Linear};
+    use crate::{Format, Linear, Options, encode};
 
     fn bars() -> Symbol {
         Symbol::new(
@@ -492,26 +781,55 @@ mod tests {
         assert_eq!(gray.flatten([255, 0, 0]), gray);
     }
 
-    #[test]
-    fn integer_scale_is_exact() {
-        let opts = RenderOptions {
-            module_size: 2.0,
+    fn sized(module_size: f32) -> RenderOptions {
+        RenderOptions {
+            module_size: Some(module_size),
             quiet_zone: Some(QuietZone::default()),
             ..RenderOptions::default()
-        };
-        let img = gray(&bars(), &opts);
+        }
+    }
+
+    fn gray_of(symbol: &Symbol, options: &RenderOptions) -> Image {
+        gray(symbol, options).expect("renders")
+    }
+
+    fn ean() -> Symbol {
+        encode(Format::Ean13, b"400638133393", &Options::default()).expect("encode")
+    }
+
+    fn qr() -> Symbol {
+        encode(Format::QrCode, b"hello", &Options::default()).expect("encode")
+    }
+
+    fn code128() -> Symbol {
+        encode(Format::Code128, b"HELLO", &Options::default()).expect("encode")
+    }
+
+    fn exact(width: Option<u32>, height: Option<u32>) -> RenderOptions {
+        RenderOptions {
+            width,
+            height,
+            ..RenderOptions::default()
+        }
+    }
+
+    fn message(result: Result<Image>) -> String {
+        match result {
+            Err(Error::InvalidOption(m)) => m,
+            other => panic!("expected an option error, got {:?}", other.map(|i| i.width)),
+        }
+    }
+
+    #[test]
+    fn integer_scale_is_exact() {
+        let img = gray_of(&bars(), &sized(2.0));
         assert_eq!((img.width, img.height), (10, 4));
         assert_eq!(&img.data[..10], &[0, 0, 255, 255, 0, 0, 0, 0, 255, 255]);
     }
 
     #[test]
     fn fractional_scale_blends_edges() {
-        let opts = RenderOptions {
-            module_size: 1.5,
-            quiet_zone: Some(QuietZone::default()),
-            ..RenderOptions::default()
-        };
-        let img = gray(&bars(), &opts);
+        let img = gray_of(&bars(), &sized(1.5));
         assert_eq!(img.width, 8);
         // Module edges at 1.5, 3, 6: pixel 1 is half dark.
         assert_eq!(&img.data[..8], &[0, 128, 255, 0, 0, 0, 255, 255]);
@@ -519,14 +837,10 @@ mod tests {
 
     #[test]
     fn quarter_turns_are_exact() {
-        let opts = RenderOptions {
-            module_size: 2.0,
-            quiet_zone: Some(QuietZone::default()),
-            ..RenderOptions::default()
-        };
-        let base = gray(&bars(), &opts);
+        let opts = sized(2.0);
+        let base = gray_of(&bars(), &opts);
         let turned = |deg: f32| {
-            gray(
+            gray_of(
                 &bars(),
                 &RenderOptions {
                     rotation: deg,
@@ -557,7 +871,7 @@ mod tests {
     #[test]
     fn any_angle_fits_the_canvas() {
         let opts = RenderOptions {
-            module_size: 4.0,
+            module_size: Some(4.0),
             rotation: 30.0,
             ..RenderOptions::default()
         };
@@ -568,13 +882,357 @@ mod tests {
                 rotation: 0.0,
                 ..opts
             },
-        );
-        let (w, h, cov) = coverage(&sym, &opts);
+        )
+        .expect("renders");
+        let (w, h, cov) = coverage(&sym, &opts).expect("renders");
         let (ew, eh) = rotated_size(w0 as f32, h0 as f32, 30f32.to_radians());
         assert_eq!((w, h), (pixels(ew, 1.0), pixels(eh, 1.0)));
         // Rotation keeps the dark area.
         let (a, b): (f32, f32) = (cov0.iter().sum(), cov.iter().sum());
         assert!((a - b).abs() < 0.03 * a, "{a} vs {b}");
-        assert!(crate::svg::to_svg(&sym, &opts).contains("rotate(30)"));
+        assert!(
+            crate::svg::to_svg(&sym, &opts)
+                .expect("renders")
+                .contains("rotate(30)")
+        );
+    }
+
+    #[test]
+    fn bad_options_are_errors() {
+        let sym = qr();
+        for (what, options) in [
+            (
+                "module_size",
+                RenderOptions {
+                    module_size: Some(0.0),
+                    ..RenderOptions::default()
+                },
+            ),
+            (
+                "module_size",
+                RenderOptions {
+                    module_size: Some(-1.0),
+                    ..RenderOptions::default()
+                },
+            ),
+            (
+                "module_size",
+                RenderOptions {
+                    module_size: Some(f32::NAN),
+                    ..RenderOptions::default()
+                },
+            ),
+            (
+                "module_size",
+                RenderOptions {
+                    module_size: Some(f32::INFINITY),
+                    ..RenderOptions::default()
+                },
+            ),
+            (
+                "rotate",
+                RenderOptions {
+                    rotation: f32::NAN,
+                    ..RenderOptions::default()
+                },
+            ),
+            (
+                "bar_height",
+                RenderOptions {
+                    bar_height: Some(0.0),
+                    ..RenderOptions::default()
+                },
+            ),
+            ("width", exact(Some(0), None)),
+            ("height", exact(None, Some(16_385))),
+            (
+                "snap",
+                RenderOptions {
+                    snap: true,
+                    ..RenderOptions::default()
+                },
+            ),
+            (
+                "module_size",
+                RenderOptions {
+                    module_size: Some(2.0),
+                    ..exact(Some(100), None)
+                },
+            ),
+            (
+                "bar_height",
+                RenderOptions {
+                    bar_height: Some(10.0),
+                    ..exact(Some(100), Some(100))
+                },
+            ),
+        ] {
+            let m = message(gray(&sym, &options));
+            assert!(m.contains(what), "{what}: {m}");
+            assert!(crate::svg::to_svg(&sym, &options).is_err(), "{what}");
+        }
+        // The side limit, with and without a width.
+        let m = message(gray(&sym, &sized(1000.0)));
+        assert!(m.contains("16384"), "{m}");
+        let long = RenderOptions {
+            module_size: Some(4.0),
+            bar_height: Some(1e9),
+            ..RenderOptions::default()
+        };
+        assert!(gray(&code128(), &long).is_err());
+    }
+
+    #[test]
+    fn svg_and_raster_sizes_agree() {
+        let symbols = [ean(), qr(), code128()];
+        for symbol in &symbols {
+            for module_size in [1.0, 2.5, 3.3, 0.7] {
+                for rotation in [0.0, 90.0, 180.0, 270.0, 30.0, 123.0] {
+                    for human_readable in [false, true] {
+                        let o = RenderOptions {
+                            module_size: Some(module_size),
+                            rotation,
+                            human_readable,
+                            ..RenderOptions::default()
+                        };
+                        same_size(symbol, &o);
+                    }
+                }
+            }
+            for rotation in [0.0, 90.0, 45.0] {
+                let o = RenderOptions {
+                    rotation,
+                    ..exact(Some(300), Some(200))
+                };
+                if matches!(symbol.kind, SymbolKind::Linear(_)) && rotation.rem_euclid(90.0) != 0.0
+                {
+                    assert!(gray(symbol, &o).is_err());
+                    continue;
+                }
+                same_size(symbol, &o);
+            }
+        }
+    }
+
+    fn same_size(symbol: &Symbol, o: &RenderOptions) {
+        let image = gray_of(symbol, o);
+        let svg = crate::svg::to_svg(symbol, o).expect("renders");
+        assert!(
+            svg.contains(&format!(
+                "width=\"{}\" height=\"{}\" viewBox=\"0 0 {} {}\"",
+                image.width, image.height, image.width, image.height
+            )),
+            "{:?}: {} x {}\n{}",
+            o,
+            image.width,
+            image.height,
+            &svg[..200.min(svg.len())]
+        );
+    }
+
+    #[test]
+    fn a_fractional_module_size_rounds_the_canvas_up() {
+        // 113 modules (95 + 2 x 9 quiet zone modules is the EAN-13 default
+        // 11 + 7; whatever it is) at 2.5 pixels.
+        let o = sized(2.5);
+        let image = gray_of(&ean(), &o);
+        let (mw, _) = extent(&hrt::art(&ean(), &o));
+        assert_eq!(image.width, (mw * 2.5).ceil() as usize);
+        let svg = crate::svg::to_svg(&ean(), &o).expect("renders");
+        assert!(svg.contains(&format!("width=\"{}\"", image.width)), "{svg}");
+    }
+
+    fn dark_box(image: &Image) -> (usize, usize, usize, usize) {
+        let (mut x0, mut y0, mut x1, mut y1) = (usize::MAX, usize::MAX, 0, 0);
+        for y in 0..image.height {
+            for x in 0..image.width {
+                if image.data[y * image.width + x] < 128 {
+                    x0 = x0.min(x);
+                    y0 = y0.min(y);
+                    x1 = x1.max(x);
+                    y1 = y1.max(y);
+                }
+            }
+        }
+        (x0, y0, x1 + 1, y1 + 1)
+    }
+
+    #[test]
+    fn exact_size_of_a_linear_code_fills_the_image() {
+        let o = RenderOptions {
+            guard_bars: Some(false),
+            quiet_zone: Some(QuietZone::default()),
+            ..exact(Some(1000), Some(100))
+        };
+        let image = gray_of(&ean(), &o);
+        assert_eq!((image.width, image.height), (1000, 100));
+        // The bars run edge to edge in both directions.
+        assert_eq!(dark_box(&image), (0, 0, 1000, 100));
+        // A turned image has the requested size too, with the bars along the
+        // height.
+        let turned = gray_of(
+            &ean(),
+            &RenderOptions {
+                rotation: 90.0,
+                ..exact(Some(100), Some(1000))
+            },
+        );
+        assert_eq!((turned.width, turned.height), (100, 1000));
+        let m = margins(
+            &ean(),
+            &RenderOptions {
+                rotation: 90.0,
+                ..exact(Some(100), Some(1000))
+            },
+        )
+        .expect("margins");
+        assert_eq!((m.left, m.right), (11, 7));
+    }
+
+    #[test]
+    fn ean13_1000_by_100_leaves_room_for_text() {
+        let o = RenderOptions {
+            human_readable: true,
+            ..exact(Some(1000), Some(100))
+        };
+        let a = layout(&ean(), &o).expect("layout");
+        let (mw, mh) = extent(&a.art);
+        // Fractional bar height: width fixes the module, the rest is bars.
+        let s = a.s;
+        assert!((s * mw - 1000.0).abs() < 0.01, "{s} {mw}");
+        assert!((s * mh - 100.0).abs() < 0.01, "{s} {mh}");
+        assert!(a.art.size.1 > 0.0 && a.art.stretch.is_some());
+        assert_eq!(gray_of(&ean(), &o).data.len(), 100_000);
+    }
+
+    #[test]
+    fn narrow_tall_linear_code_needs_a_turn() {
+        let o = exact(Some(100), Some(1000));
+        let m = message(gray(&ean(), &o));
+        assert!(m.contains("smaller than 1 pixel"), "{m}");
+        let turned = gray_of(
+            &ean(),
+            &RenderOptions {
+                rotation: 90.0,
+                ..o
+            },
+        );
+        assert_eq!((turned.width, turned.height), (100, 1000));
+    }
+
+    #[test]
+    fn a_matrix_code_is_centred_on_padding() {
+        let o = RenderOptions {
+            quiet_zone: Some(QuietZone::default()),
+            ..exact(Some(100), Some(1000))
+        };
+        let sym = qr();
+        let image = gray_of(&sym, &o);
+        assert_eq!((image.width, image.height), (100, 1000));
+        let side = sym.width() as usize;
+        let (x0, y0, x1, y1) = dark_box(&image);
+        // The symbol is the 100 pixels wide square in the middle.
+        assert_eq!((x0, x1), (0, 100));
+        assert_eq!((y0, y1), (450, 550));
+        assert!(100.0 / side as f32 >= 1.0);
+        // Padding is background: nothing dark above and below.
+        assert!(image.data[..450 * 100].iter().all(|&v| v == 255));
+    }
+
+    #[test]
+    fn one_side_follows_the_aspect_ratio() {
+        let sym = qr();
+        let wide = gray_of(&sym, &exact(Some(210), None));
+        assert_eq!((wide.width, wide.height), (210, 210));
+        let tall = gray_of(&sym, &exact(None, Some(300)));
+        assert_eq!((tall.width, tall.height), (300, 300));
+        let linear = gray_of(&ean(), &exact(Some(400), None));
+        let base = layout(&ean(), &RenderOptions::default()).expect("layout");
+        let (mw, mh) = extent(&base.art);
+        assert_eq!(linear.width, 400);
+        assert_eq!(linear.height, (mh * 400.0 / mw - 1e-3).ceil() as usize);
+        // Turned, the long side is the height.
+        let side = gray_of(
+            &ean(),
+            &RenderOptions {
+                rotation: 90.0,
+                ..exact(Some(400), None)
+            },
+        );
+        assert_eq!(side.width, 400);
+        assert!(side.height > side.width);
+    }
+
+    #[test]
+    fn snap_uses_whole_pixels_per_module() {
+        let sym = qr();
+        let side = (sym.width() as usize) + 8;
+        let o = RenderOptions {
+            snap: true,
+            ..exact(Some(side as u32 * 3 + 2), Some(side as u32 * 3 + 2))
+        };
+        let image = gray_of(&sym, &o);
+        assert_eq!(image.width, side * 3 + 2);
+        // Whole pixels per module: only black and white.
+        assert!(image.data.iter().all(|&v| v == 0 || v == 255));
+        let l = layout(&sym, &o).expect("layout");
+        assert_eq!(l.s, 3.0);
+        assert_eq!(l.offset, (1.0, 1.0));
+        // Below one pixel snapping cannot help.
+        let small = RenderOptions {
+            snap: true,
+            ..exact(Some(10), Some(10))
+        };
+        assert!(gray(&sym, &small).is_err());
+    }
+
+    #[test]
+    fn other_angles_and_four_state_codes_fit_and_centre() {
+        let sym = qr();
+        let o = RenderOptions {
+            rotation: 45.0,
+            ..exact(Some(200), Some(200))
+        };
+        let image = gray_of(&sym, &o);
+        assert_eq!((image.width, image.height), (200, 200));
+        // A linear code cannot fill both at a slanted angle.
+        let m = message(gray(&code128(), &o));
+        assert!(m.contains("multiple of 90"), "{m}");
+        // One side is fine.
+        assert!(
+            gray(
+                &code128(),
+                &RenderOptions {
+                    rotation: 45.0,
+                    ..exact(Some(300), None)
+                }
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn a_fractional_bar_height_is_drawn_to_the_pixel() {
+        let o = RenderOptions {
+            module_size: Some(2.0),
+            bar_height: Some(10.5),
+            quiet_zone: Some(QuietZone::default()),
+            ..RenderOptions::default()
+        };
+        let sym = encode(Format::Code39, b"A", &Options::default()).expect("encode");
+        let image = gray_of(&sym, &o);
+        assert_eq!(image.height, 21);
+        // The first bar is dark all the way down.
+        let col = (0..image.height)
+            .map(|y| image.data[y * image.width])
+            .collect::<Vec<_>>();
+        assert!(col.iter().all(|&v| v == 0), "{col:?}");
+        let half = RenderOptions {
+            bar_height: Some(10.25),
+            ..o
+        };
+        let image = gray_of(&sym, &half);
+        assert_eq!(image.height, 21);
+        assert_eq!(image.data[20 * image.width], 128);
     }
 }

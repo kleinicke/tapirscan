@@ -127,8 +127,23 @@ export interface SymbolOptions {
  * the luma of the color and ignore alpha.
  */
 export interface RenderOptions {
-  /** Pixels per module; fractional sizes are anti-aliased. Default 4. */
+  /** Pixels per module; fractional sizes are anti-aliased. Default 4. Must be above 0. */
   moduleSize?: number;
+  /**
+   * Exact width of the final image in pixels, after `rotate`. With only one of
+   * `width` and `height`, the other follows the symbol's aspect ratio. With
+   * both, a linear code at a quarter-turn rotation gets the module size from
+   * `width` and bars that fill the remaining height (less text and guard bar
+   * extension); any other symbol or angle is drawn as large as fits with
+   * square modules and centred, and the rest of the image is `background`.
+   * An error together with `moduleSize` or `barHeight`, and when the module
+   * size would be under 1 pixel (turn a tall, narrow request with `rotate`).
+   */
+  width?: number;
+  /** Exact height of the final image in pixels; see `width`. */
+  height?: number;
+  /** With `width` or `height`: use a whole number of pixels per module (rounded down, from 1). */
+  snap?: boolean;
   /** Quiet zone in modules: one value or `[left, right, top, bottom]`. Default: the format's. */
   quietZone?: number | [number, number, number, number];
   /** Bar height in modules for linear codes. */
@@ -760,6 +775,9 @@ const SYMBOL: Keys<SymbolOptions> = {
 
 const RENDER: Keys<RenderOptions> = {
   moduleSize: true,
+  width: true,
+  height: true,
+  snap: true,
   quietZone: true,
   barHeight: true,
   humanReadable: true,
@@ -906,6 +924,9 @@ function quietZone(q: number | [number, number, number, number]): string {
 function renderLines(o: RenderOptions): string[] {
   const lines: string[] = [];
   if (o.moduleSize !== undefined) lines.push(`module_size=${num(o.moduleSize)}`);
+  if (o.width !== undefined) lines.push(`width=${num(o.width)}`);
+  if (o.height !== undefined) lines.push(`height=${num(o.height)}`);
+  if (flag(o.snap, "snap")) lines.push("snap=1");
   if (o.quietZone !== undefined) lines.push(quietZone(o.quietZone));
   if (o.barHeight !== undefined) lines.push(`bar_height=${num(o.barHeight)}`);
   lines.push(...printLines(o));

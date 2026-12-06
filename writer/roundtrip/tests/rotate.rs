@@ -21,12 +21,12 @@ fn rotated_renders_read_back() {
             let module_size = if format == Format::MaxiCode { 5.0 } else { 3.0 };
             for rgba in [false, true] {
                 let mut opts = RenderOptions::default();
-                opts.module_size = module_size;
+                opts.module_size = Some(module_size);
                 opts.rotation = deg;
                 let img = if rgba {
-                    render::rgba(&symbol, &opts)
+                    render::rgba(&symbol, &opts).expect("renders")
                 } else {
-                    render::gray(&symbol, &opts)
+                    render::gray(&symbol, &opts).expect("renders")
                 };
                 let reads = read_image(&img, format);
                 if !reads.iter().any(|b| b.text == symbol.text) {
