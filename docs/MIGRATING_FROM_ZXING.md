@@ -96,7 +96,7 @@ EAN/UPC formats; `"all"` reads all but the opt-in formats.
 | `QRCodeModel1`                                           | none                                | none                                                 |
 | `DataMatrix`                                             | `DATA_MATRIX`                       | `DataMatrix`                                         |
 | `PDF417`, `CompactPDF417`                                | `PDF_417`                           | `PDF417`                                             |
-| `MicroPDF417`                                            | none                                | `MicroPDF417` (opt-in, experimental)                 |
+| `MicroPDF417`                                            | none                                | `MicroPDF417` (opt-in)                               |
 | `Aztec`, `AztecCode`, `AztecRune`                        | `AZTEC`                             | `Aztec` (includes Rune)                              |
 | `MaxiCode`                                               | `MAXICODE`                          | `MaxiCode`                                           |
 | `All`, `AllReadable`                                     |                                     | `"all"` (opt-in formats stay excluded)               |

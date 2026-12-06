@@ -24,6 +24,16 @@
 
 ### Changed
 
+- `MicroPDF417` is no longer marked experimental. It stays opt-in: no format
+  group includes it. [Its limits](docs/FORMATS.md#micropdf417) are listed with
+  the formats.
+- `MicroPDF417` and GS1 Composite reading follows the module width as it changes
+  along a row: symbols turned about their vertical axis, which were mostly missed
+  from about 30 degrees, are now read up to about 50 degrees in rendered tests.
+- Writer: `MicroPDF417` symbols whose data starts in byte compaction state the
+  latch (901) where the symbol has room. Byte compaction is the symbology's
+  default, but some other readers assume PDF417's text compaction and returned
+  wrong text. Such symbols have other codewords than before.
 - Writer scenes: a `curve`d label now looks like one on a bottle. The middle
   column keeps its shape, the top and bottom edges curve towards each other at
   the sides, and the sides are shaded without `shine`. The same input gives

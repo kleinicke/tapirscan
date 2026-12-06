@@ -75,7 +75,7 @@ pub enum Format {
     /// Opt-in legacy numeric interpretation of Telepen ASCII-start labels.
     TelepenNumeric = 536_870_912,
     #[serde(rename = "MicroPDF417")]
-    /// Experimental `MicroPDF417` stacked barcode (opt-in).
+    /// `MicroPDF417` stacked barcode, all 34 sizes (opt-in).
     MicroPdf417 = 1_073_741_824,
     #[serde(rename = "RMQRCode")]
     /// Rectangular Micro QR Code, all 32 sizes at M/H correction (opt-in).

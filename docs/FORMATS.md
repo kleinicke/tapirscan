@@ -46,7 +46,7 @@ is included in that keyword group; — means it is not included, not unsupported
 | `Matrix25`        | —        | —          | —        | —     | —     | —     | Opt-in: Matrix 2 of 5                                                          |
 | `Telepen`         | —        | —          | —        | —     | —     | —     | Opt-in: ASCII and self-identifying AIM numeric/mixed modes                     |
 | `TelepenNumeric`  | —        | —          | —        | —     | —     | —     | Opt-in: legacy numeric interpretation of ASCII-start labels                    |
-| `MicroPDF417`     | —        | —          | —        | —     | —     | —     | Experimental, opt-in: all 34 sizes; image recovery still limited               |
+| `MicroPDF417`     | —        | —          | —        | —     | —     | —     | Opt-in: all 34 sizes                                                           |
 | `RMQRCode`        | —        | —          | —        | —     | —     | —     | Opt-in: all 32 sizes; M/H error correction                                     |
 | `RM4SCC`          | —        | —          | —        | —     | —     | —     | UK postal customer codes (CBC): A–Z, 0–9                                       |
 | `KIX`             | —        | —          | —        | —     | —     | —     | Dutch PostNL addresses: postcode, house number, X and suffix                   |
@@ -142,9 +142,7 @@ The supported public identifiers and native bits are:
 | GS1Composite    | 17592186044416 | Opt-in; linear and CC-A/B/C as one element string                 |
 | Datalogic25     | 35184372088832 | Opt-in Datalogic 2 of 5; digits as printed                        |
 
-MicroPDF417 is experimental and must be selected explicitly as `MicroPDF417`;
-it is excluded from `all` and `2D`. Difficult-image recovery is still limited,
-and some non-barcode backgrounds trigger substantial extra work.
+[MicroPDF417](#micropdf417) must be selected by name; no group includes it.
 
 MicroPDF417 and rMQR use their own identifiers; selecting `PDF417` or `QRCode`
 does not enable them. Telepen and rMQR are opt-in as well: no group includes
@@ -159,6 +157,34 @@ The compact matrix readers support rotation, multiple symbols and bounded crop
 retries. Strong perspective and print damage remain limitations; very long rMQR
 symbols at oblique angles may be missed. Standard dimension support is not a
 camera-image accuracy guarantee.
+
+### MicroPDF417
+
+All 34 sizes are read, at any in-plane rotation. `MicroPDF417` must be selected
+by name: it is not part of `all`, `2D` or any other group, and selecting
+`PDF417` does not enable it. Known limits, measured on rendered images unless
+said otherwise:
+
+- Perspective: symbols turned about their vertical axis are read up to about
+  50 degrees. Turned about both axes, symbols with rows two modules high are
+  mostly missed at 35 degrees of yaw with 20 of pitch (rows three modules high
+  are still read), and at 35 degrees of each none is read.
+- Shear: sheared symbols are often missed; at a shear of 0.3 about one in three
+  with horizontal and three in four with vertical shear.
+- Blur: at a Gaussian blur of 0.6 module, symbols with rows two modules high are
+  missed more often than ones with taller rows or than PDF417, and at 0.75
+  module none are read.
+- Evidence: recall comes mostly from synthetic images. Only a few photographs of
+  real MicroPDF417 labels were available, so expect misses on difficult camera
+  images that these figures do not show.
+- Cost: adding MicroPDF417 to a scan takes a median of about 8 ms on
+  photographs (M1 Pro, 338 real photographs at Low). Against the build before
+  these fixes, the same selection ran 0.7% slower at Low and unchanged at High
+  with the common formats, and 2% slower with MicroPDF417 alone. Bar-dense
+  synthetic backgrounds are the worst case: 12 MP stripes and noise cost about
+  10% more (1.35 s to 1.51 s for stripes). The sweep is not bounded further,
+  because every shortcut tried lost reads (skipping the second binarization
+  lost up to 132 reads on the synthetic generator set).
 
 ### Pharmacy numbers in Code 39 (Code32, PZN)
 

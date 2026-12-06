@@ -58,7 +58,7 @@ public enum Format: UInt64, CaseIterable, Sendable, CustomStringConvertible {
     case telepen = 268435456
     /// Opt-in legacy numeric interpretation of Telepen ASCII-start labels.
     case telepenNumeric = 536870912
-    /// Experimental `MicroPDF417` stacked barcode (opt-in).
+    /// `MicroPDF417` stacked barcode, all 34 sizes (opt-in).
     case microPdf417 = 1073741824
     /// Rectangular Micro QR Code, all 32 sizes at M/H correction (opt-in).
     case rmQrCode = 2147483648
@@ -207,7 +207,7 @@ public struct Formats: OptionSet, Sendable {
     public static let telepen = Formats(.telepen)
     /// Opt-in legacy numeric interpretation of Telepen ASCII-start labels.
     public static let telepenNumeric = Formats(.telepenNumeric)
-    /// Experimental `MicroPDF417` stacked barcode (opt-in).
+    /// `MicroPDF417` stacked barcode, all 34 sizes (opt-in).
     public static let microPdf417 = Formats(.microPdf417)
     /// Rectangular Micro QR Code, all 32 sizes at M/H correction (opt-in).
     public static let rmQrCode = Formats(.rmQrCode)

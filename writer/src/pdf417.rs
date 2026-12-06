@@ -453,8 +453,16 @@ fn macro_codewords(index: u8, total: u8, id: u16, out: &mut Vec<u16>) -> Result<
     Ok(())
 }
 
+/// The data codewords of a symbol.
+struct DataWords {
+    words: Vec<u16>,
+    /// Where `MicroPDF417` data begins in byte compaction without a latch; a
+    /// 901 inserted there states the same.
+    implicit_byte_at: Option<usize>,
+}
+
 /// Prefix (reader init, ECI), compacted data and Macro suffix.
-fn data_codewords(data: &[u8], options: &Options, micro: bool) -> Result<Vec<u16>> {
+fn data_codewords(data: &[u8], options: &Options, micro: bool) -> Result<DataWords> {
     if data.is_empty() {
         return Err(Error::InvalidData("PDF417 needs at least one byte".into()));
     }
@@ -465,11 +473,16 @@ fn data_codewords(data: &[u8], options: &Options, micro: bool) -> Result<Vec<u16
     if let Some(eci) = options.eci {
         eci_codewords(eci, &mut words)?;
     }
+    let start = words.len();
     words.extend(compact(data, micro)?);
+    let implicit_byte_at = (micro && words[start] < 900).then_some(start);
     if let Some(crate::StructuredAppend { index, count, id }) = options.structured_append {
         macro_codewords(index, count, id, &mut words)?;
     }
-    Ok(words)
+    Ok(DataWords {
+        words,
+        implicit_byte_at,
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -541,7 +554,7 @@ fn full(data: &[u8], options: &Options) -> Result<SymbolKind> {
     if options.rows.is_some_and(|r| !(3..=90).contains(&r)) {
         return Err(Error::InvalidOption("PDF417 rows are 3-90".into()));
     }
-    let mut words = data_codewords(data, options, false)?;
+    let mut words = data_codewords(data, options, false)?.words;
     let level = options
         .ecc
         .map_or_else(|| default_level(words.len() + 1), usize::from);
@@ -631,14 +644,28 @@ fn micro(data: &[u8], options: &Options) -> Result<SymbolKind> {
             "no MicroPDF417 size has these rows and columns".into(),
         ));
     }
-    let mut words = data_codewords(data, options, true)?;
+    let DataWords {
+        mut words,
+        implicit_byte_at,
+    } = data_codewords(data, options, true)?;
     let capacity =
         |v: usize| micro_columns(v) * usize::from(MICRO_ROWS[v]) - usize::from(MICRO_ECC[v]);
-    let variant = candidates
-        .into_iter()
-        .filter(|&v| capacity(v) >= words.len())
-        .min_by_key(|&v| capacity(v) + usize::from(MICRO_ECC[v]))
-        .ok_or(Error::DataTooLong)?;
+    let smallest = |length: usize| {
+        candidates
+            .iter()
+            .copied()
+            .filter(|&v| capacity(v) >= length)
+            .min_by_key(|&v| capacity(v) + usize::from(MICRO_ECC[v]))
+    };
+    let variant = smallest(words.len()).ok_or(Error::DataTooLong)?;
+    // MicroPDF417 starts in byte compaction (ISO/IEC 24728), but some readers
+    // assume PDF417's text compaction: state the latch when the symbol that
+    // holds the data has room for it.
+    if let Some(at) = implicit_byte_at
+        && smallest(words.len() + 1) == Some(variant)
+    {
+        words.insert(at, 901);
+    }
     let ecc_count = usize::from(MICRO_ECC[variant]);
     words.resize(capacity(variant), 900);
     let check = pdf417_ecc(&words, ecc_count);
@@ -706,6 +733,27 @@ pub(crate) fn rap_rows(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn micro_states_the_byte_latch_when_it_fits() {
+        // The smallest size, one column of eleven rows, holds four data words.
+        let drawn = |data: &[u8]| match micro(data, &Options::default()).unwrap() {
+            SymbolKind::Matrix(matrix) => matrix,
+            _ => unreachable!(),
+        };
+        let expected = |data: &[u16]| {
+            let mut words = data.to_vec();
+            words.extend(pdf417_ecc(&words, usize::from(MICRO_ECC[0])));
+            stack_rows(&micro_rows(&words, 0), 2)
+        };
+        assert_eq!(drawn(&[0x80, 0x81]), expected(&[901, 128, 129, 900]));
+        // No room for the latch: the symbol keeps its size and starts in the
+        // byte mode that MicroPDF417 implies.
+        assert_eq!(
+            drawn(&[0x80, 0x81, 0x82, 0x83]),
+            expected(&[128, 129, 130, 131])
+        );
+    }
 
     #[test]
     fn rejects_more_than_928_codewords() {

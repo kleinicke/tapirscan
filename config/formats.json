@@ -72,7 +72,7 @@
       "MicroPDF417",
       "MicroPdf417",
       1073741824,
-      "Experimental `MicroPDF417` stacked barcode (opt-in)."
+      "`MicroPDF417` stacked barcode, all 34 sizes (opt-in)."
     ],
     [
       "RMQRCode",

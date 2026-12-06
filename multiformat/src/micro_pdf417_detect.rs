@@ -9,6 +9,8 @@ const MAX_LADDERS: usize = 64;
 const COMPOSITE_SPARE: usize = 2;
 /// Bar growth in modules that row addresses are tried with, none first.
 const GAINS: [f32; 5] = [0., -0.3, 0.3, -0.6, 0.6];
+/// How much the module may differ between the two ends of a row in perspective.
+const PERSPECTIVE: f32 = 1.8;
 
 /// A row address pattern on one scan line, with or without a readable row.
 #[derive(Clone)]
@@ -368,6 +370,41 @@ fn right_rows(
         }
     }
 }
+/// The first run of codeword `col` in a row of `cols` columns whose left row
+/// address is at `at`.
+fn column_run(at: usize, cols: usize, col: usize) -> usize {
+    at + 6 + 8 * col + usize::from(cols >= 3 && col + 2 >= cols) * 6
+}
+/// Whether the stop bar, the other row addresses and the codewords of a row of
+/// `cols` columns belong to the left row address at `runs[at]`: all of its
+/// `module`, or of a module that changes evenly towards the right row address,
+/// as along a row seen in perspective.
+fn row_shape(
+    runs: &[usize],
+    edges: &[usize],
+    (at, module): (usize, f32),
+    cols: usize,
+    right: usize,
+) -> bool {
+    let origin = edges[at];
+    let length = f(edges[right] - origin);
+    // Whether the parts fit a module going from `module` to `end`. Products
+    // stand for the ratios: dense images repeat this check the most.
+    let fits = |end: f32| {
+        let slope = (end - module) / (2. * length);
+        let pitch = |from: usize, count: usize, modules: f32| {
+            let along = f(edges[from] + edges[from + count] - 2 * origin);
+            let expected = (module + slope * along) * modules;
+            (f(edges[from + count] - edges[from]) - expected).abs() <= 0.3 * expected
+        };
+        (f(runs[right + 6]) - end).abs() <= 0.7 * end
+            && (cols < 3 || pitch(column_run(at, cols, cols - 2) - 6, 6, 10.))
+            && (0..cols).all(|col| pitch(column_run(at, cols, col), 8, 17.))
+    };
+    let end = f(edges[right + 6] - edges[right]) / 10.;
+    (end - module).abs() <= 0.3 * module && fits(module)
+        || (module / PERSPECTIVE..=module * PERSPECTIVE).contains(&end) && fits(end)
+}
 /// Rows and row addresses of one scan line. `runs[i]` starts at `edges[i]`;
 /// bars are the runs whose index has the parity of `start`. `composite` adds
 /// the CC-A sizes of GS1 Composite symbols.
@@ -400,10 +437,6 @@ fn rows(
         if !starts {
             continue;
         }
-        let fits = |pitch: f32| (pitch / module - 1.).abs() <= 0.3;
-        let pitch = |from: usize, runs_count: usize, modules: f32| {
-            fits(f(runs[from..from + runs_count].iter().sum()) / modules)
-        };
         // Sizes with the same column count share every position: the cheap
         // pitch tests of a count run once, and they run before any codeword
         // is decoded.
@@ -421,18 +454,8 @@ fn rows(
             if right + 7 > runs.len() {
                 continue;
             }
-            let shape = *shapes[cols].get_or_insert_with(|| {
-                (f(runs[right + 6]) / module - 1.).abs() <= 0.7
-                    && pitch(right, 6, 10.)
-                    && centre.is_none_or(|centre| pitch(centre, 6, 10.))
-                    && (0..cols).all(|col| {
-                        let pos = at
-                            + 6
-                            + 8 * col
-                            + usize::from(centre.is_some_and(|c| c <= at + 6 + 8 * col)) * 6;
-                        pitch(pos, 8, 17.)
-                    })
-            });
+            let shape = *shapes[cols]
+                .get_or_insert_with(|| row_shape(runs, edges, (at, module), cols, right));
             if !shape
                 || !address_matches(&runs[right..right + 6], tables.side_widths[candidate.right])
                 || centre.is_some_and(|centre| {
@@ -446,10 +469,7 @@ fn rows(
             }
             let mut words = [0; 4];
             let complete = (0..cols).all(|col| {
-                let pos = at
-                    + 6
-                    + 8 * col
-                    + usize::from(centre.is_some_and(|c| c <= at + 6 + 8 * col)) * 6;
+                let pos = column_run(at, cols, col);
                 let word = decoded[pos - at].get_or_insert_with(|| codeword(&runs[pos..pos + 8]));
                 word.is_some_and(|(value, cluster)| {
                     words[col] = value;
@@ -915,20 +935,26 @@ fn row_ends(
         let from = stacks[i].start();
         left.push((f(row), from));
         let reach = span(candidate.cols) * module;
+        // The reach of a row whose module changes evenly towards `other`.
+        let towards = |other: &Stack| span(candidate.cols) * f32::midpoint(module, other.module());
         let partner = by_address[(candidate.right + k) % 52]
             .iter()
             .map(|&j| &stacks[j])
             .filter(|other| {
                 let to = other.start();
-                (0.86..1.16).contains(&((to[0] - from[0]) / reach))
-                    && (to[1] - from[1]).abs() < reach * 0.35
-                    && (0.6..1.6).contains(&(other.module() / module))
+                let gap = (to[0] - from[0]) / reach;
+                // The outer limits of both shapes, which is where most stacks end.
+                if (to[1] - from[1]).abs() >= reach * 0.35 || !(0.66..1.63).contains(&gap) {
+                    return false;
+                }
+                let ratio = other.module() / module;
+                (0.75..1.35).contains(&gap) && (0.6..1.6).contains(&ratio)
+                    || (0.86..1.16).contains(&(gap * reach / towards(other)))
+                        && (1. / PERSPECTIVE..PERSPECTIVE).contains(&ratio)
             })
-            .min_by(|a, b| {
-                (a.start()[0] - from[0] - reach)
-                    .abs()
-                    .total_cmp(&(b.start()[0] - from[0] - reach).abs())
-            });
+            .map(|other| ((other.start()[0] - from[0] - towards(other)).abs(), other))
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, other)| other);
         if let Some(other) = partner {
             right.push((f(row), other.stop()));
         }

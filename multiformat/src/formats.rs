@@ -57,7 +57,7 @@ pub const MATRIX25: u64 = 134_217_728;
 pub const TELEPEN: u64 = 268_435_456;
 /// Opt-in legacy numeric interpretation of Telepen ASCII-start labels.
 pub const TELEPEN_NUMERIC: u64 = 536_870_912;
-/// Experimental `MicroPDF417` stacked barcode (opt-in).
+/// `MicroPDF417` stacked barcode, all 34 sizes (opt-in).
 pub const MICRO_PDF417: u64 = 1_073_741_824;
 /// Rectangular Micro QR Code, all 32 sizes at M/H correction (opt-in).
 pub const RMQR_CODE: u64 = 2_147_483_648;
