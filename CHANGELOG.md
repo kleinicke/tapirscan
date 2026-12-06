@@ -29,6 +29,12 @@
   fields: street, building number, postal code and town of structured
   `SwissQRBill` addresses; `HIBC` `expiryFormat`, `manufactureDate` and
   `supplemental`.
+- Writer: optional human-readable text (`human_readable` / `humanReadable`) in a
+  built-in font, the same in PNG, SVG and scenes, with the GS1 layout for EAN,
+  UPC and add-ons (also on the linear part of a GS1 Composite), extended guard
+  bars on EAN/UPC symbols (`guard_bars` / `guardBars`, on unless set to false)
+  and Code 39 `asterisks`. Symbols report the printed line as
+  `printed` beside the scanned `text`, and so does scene ground truth.
 - Datalogic 2 of 5 (`Datalogic25`, opt-in), read and written.
 - `DotCode` reading (opt-in; the writer already drew it): turned and inverted
   symbols, 5 to 200 dot columns and rows. Mirrored symbols are not read, and
@@ -79,7 +85,7 @@
 - Writer scenes in Rust: the `Code` fields are named like their builders
   (`rotate`, `curve`, `mirror`, `invert`, `occluders`), the options `random`
   draws are `Option`s and `Effects::random` returns a `Result`.
-- Writer ABI 3: rebuild the writer library or WASM with the bindings.
+- Writer ABI 4: rebuild the writer library or WASM with the bindings.
 - Python writer: `WrittenImage.pixel_image()` composites transparent pixels
   over white.
 

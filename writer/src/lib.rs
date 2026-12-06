@@ -24,10 +24,12 @@
 #![allow(clippy::many_single_char_names)]
 
 mod bits;
+mod font;
 mod format;
 mod format_registry;
 mod gf;
 mod gs1;
+mod hrt;
 mod options;
 mod symbol;
 
@@ -147,6 +149,7 @@ pub fn encode(format: Format, data: &[u8], options: &Options) -> Result<Symbol> 
         Some(v) => variant::encode(v, format, data, options)?,
         None => encode_plain(format, data, options)?,
     };
+    hrt::variant(&mut symbol);
     let bearer = options.bearer.unwrap_or(match options.variant {
         Some(Variant::Itf14) => 5,
         _ => 0,
@@ -161,7 +164,9 @@ pub fn encode(format: Format, data: &[u8], options: &Options) -> Result<Symbol> 
 pub(crate) fn encode_plain(format: Format, data: &[u8], options: &Options) -> Result<Symbol> {
     if options.composite.is_some() {
         let (kind, text) = composite::encode(format, data, options)?;
-        return Ok(Symbol::new(format, kind, text));
+        let mut symbol = Symbol::new(format, kind, text);
+        hrt::complete(&mut symbol, data, options);
+        return Ok(symbol);
     }
     let kind_text = match format {
         Format::Ean13 | Format::Upca | Format::Ean8 | Format::Upce => {
@@ -205,7 +210,9 @@ pub(crate) fn encode_plain(format: Format, data: &[u8], options: &Options) -> Re
         Format::DxFilmEdge => dxfilmedge::encode(data, options)?,
     };
     let (kind, text) = kind_text;
-    Ok(Symbol::new(format, kind, text))
+    let mut symbol = Symbol::new(format, kind, text);
+    hrt::complete(&mut symbol, data, options);
+    Ok(symbol)
 }
 
 /// Encode a UTF-8 string; see [`encode`].

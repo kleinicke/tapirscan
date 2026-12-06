@@ -88,6 +88,20 @@ pub(crate) fn parse(data: &[u8]) -> Result<Vec<u8>> {
     Ok(out)
 }
 
+/// The printed form of bracketed element strings: every AI in parentheses.
+/// `None` when the data is not bracketed.
+pub(crate) fn printed(data: &[u8]) -> Option<String> {
+    let elements = elements(data).ok().flatten()?;
+    let mut out = String::new();
+    for (ai, value) in elements {
+        out.push('(');
+        out.extend(ai.iter().map(|&c| char::from(c)));
+        out.push(')');
+        out.extend(value.iter().map(|&c| char::from(c)));
+    }
+    Some(out)
+}
+
 /// The GS1 check digit (mod 10, weights 3 and 1 from the right) of `body`.
 fn check_digit(body: &[u8]) -> u8 {
     let sum: u32 = body

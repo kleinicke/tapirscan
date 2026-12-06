@@ -327,6 +327,28 @@ class WriteTest(unittest.TestCase):
         )
         self.assertGreater(finger.covered, 0.02)
 
+    def test_human_readable(self) -> None:
+        """Text and guard bars widen the margins; truth carries the printed line."""
+        self.assertEqual(encode("EAN13", "400638133393").printed, "4 006381 333931")
+        self.assertEqual(encode("QRCode", "x").printed, "")
+        data = "400638133393"
+        plain = image("EAN13", data, module_size=2, guard_bars=False)
+        text = image("EAN13", data, module_size=2, human_readable=True)
+        guards = image("EAN13", data, module_size=2)
+        self.assertEqual((plain.width, plain.height), (226, 138))
+        self.assertEqual((text.width, text.height), (226, 158))
+        self.assertEqual((guards.width, guards.height), (226, 148))
+        # False is not the same as unset (on): text without longer guards.
+        flat = image("EAN13", data, human_readable=True, guard_bars=False)
+        long = image("EAN13", data, human_readable=True)
+        self.assertNotEqual(flat.data, long.data)
+        stars = svg("Code39", "AB", human_readable=True, asterisks=True)
+        self.assertGreater(len(stars), len(svg("Code39", "AB", human_readable=True)))
+        with self.assertRaisesRegex(WriteError, "human_readable"):
+            svg("EAN13", data, human_readable=1)  # type: ignore[typeddict-item]
+        made = scene(500, 300, [Code("EAN13", data, human_readable=True)])
+        self.assertEqual(made.codes[0].printed, "4 006381 333931")
+
     def test_threads(self) -> None:
         """Concurrent calls from threads keep their outputs apart."""
         errors: list[BaseException] = []

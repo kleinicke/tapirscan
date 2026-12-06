@@ -146,6 +146,14 @@ class RenderOptions(SymbolOptions, total=False):
     module_size: float
     quiet_zone: QuietZone
     bar_height: int
+    human_readable: bool
+    """Draw `EncodedSymbol.printed`: the retail layout for EAN, UPC and their
+    add-ons, one line below the bars for other linear codes. Other symbols have
+    none. The quiet zone grows to hold the text."""
+    guard_bars: bool | None
+    """Longer guard bars on EAN and UPC codes; unset means on."""
+    asterisks: bool
+    """Print Code 39 (and Code 32) text between its start and stop asterisks."""
     rotate: float
     """Clockwise degrees; the canvas grows to fit, corners use ``background``."""
     foreground: str
@@ -154,10 +162,17 @@ class RenderOptions(SymbolOptions, total=False):
 
 @dataclass(frozen=True)
 class EncodedSymbol:
-    """Module grid without the quiet zone; ``modules`` holds one byte per module."""
+    """Module grid without the quiet zone; ``modules`` holds one byte per module.
+
+    ``text`` is what a reader returns. ``printed`` is the human-readable text
+    drawn with ``human_readable``, which can differ: GS1 application identifiers
+    in parentheses, groups separated by spaces; empty for symbols without a
+    printed line. ``quiet_zone`` is the format's, without printed text.
+    """
 
     format: WriteFormat
     text: str
+    printed: str
     kind: Literal["matrix", "linear", "four_state", "hexagonal", "dots"]
     grid_width: int
     grid_height: int
@@ -297,6 +312,12 @@ class Code:
     quiet_zone: QuietZone | None = None
     bar_height: int | None = None
     """Bar height in modules for linear codes, 1-65535."""
+    human_readable: bool = False
+    """Print the human-readable text; distortions apply to it too."""
+    guard_bars: bool | None = None
+    """Longer guard bars on EAN and UPC codes; unset means on."""
+    asterisks: bool = False
+    """Print Code 39 (and Code 32) text between its start and stop asterisks."""
     damage: float | None = None
     """Share (0-1) of the symbol area damaged; for ``"cells"``, of cells flipped."""
     damage_kind: DamageKind | None = None
@@ -338,6 +359,10 @@ class Code:
 class CodeTruth:
     """Ground truth of one code in a scene; corners are TL, TR, BR, BL in pixels.
 
+    ``corners`` and ``outline`` bound the bars or modules at their nominal size:
+    printed text and longer guard bars lie outside them. ``printed`` is the
+    printed line as `EncodedSymbol.printed`, empty without ``human_readable``.
+
     ``margin`` is the readability margin of the weakest intact module, sampled
     on the final image at the module centre (1 clean, 0 on the threshold,
     negative wrong; linear codes: best of five scan lines; -1 when nothing is
@@ -355,6 +380,7 @@ class CodeTruth:
 
     format: WriteFormat
     text: str
+    printed: str
     corners: tuple[tuple[float, float], ...]
     outline: tuple[tuple[float, float], ...]
     covered: float
@@ -495,6 +521,7 @@ def encode(
     return EncodedSymbol(
         format=meta["format"],
         text=meta["text"],
+        printed=meta["printed"],
         kind=meta["kind"],
         grid_width=meta["grid_width"],
         grid_height=meta["grid_height"],
@@ -583,6 +610,7 @@ def scene(  # noqa: PLR0913
         CodeTruth(
             format=t["format"],
             text=t["text"],
+            printed=t["printed"],
             corners=tuple((float(x), float(y)) for x, y in t["corners"]),
             outline=tuple((float(x), float(y)) for x, y in t["outline"]),
             covered=t["covered"],
@@ -755,10 +783,23 @@ def _render(o: RenderOptions) -> list[str]:
         lines.append(_quiet_zone(q))
     if (h := o.get("bar_height")) is not None:
         lines.append(f"bar_height={_num(h)}")
+    lines += _print(o.get("human_readable"), o.get("guard_bars"), o.get("asterisks"))
     if (r := o.get("rotate")) is not None:
         lines.append(f"rotate={_num(r)}")
     colors = ("foreground", "background")
     lines += [f"{k}={_color(v)}" for k in colors if (v := o.get(k)) is not None]
+    return lines
+
+
+def _print(human_readable: object, guard_bars: object, asterisks: object) -> list[str]:
+    lines = []
+    if _flag(human_readable, "human_readable"):
+        lines.append("human_readable=1")
+    # Unset follows `human_readable`, so False is said too.
+    if guard_bars is not None:
+        lines.append(f"guard_bars={int(_flag(guard_bars, 'guard_bars'))}")
+    if _flag(asterisks, "asterisks"):
+        lines.append("asterisks=1")
     return lines
 
 
@@ -819,6 +860,7 @@ def _code(code: Code) -> list[str]:
     for key in _CODE_NUMBERS:
         if (v := getattr(code, key)) is not None:
             lines.append(f"{key}={_num(v)}")
+    lines += _print(code.human_readable, code.guard_bars, code.asterisks)
     if _flag(code.mirror, "mirror"):
         lines.append("mirror=1")
     if _flag(code.invert, "invert"):

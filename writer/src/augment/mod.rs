@@ -54,7 +54,8 @@ mod rng;
 pub use background::Background;
 pub use marks::{Damage, Occluder};
 
-use crate::render::grid;
+use crate::hrt::{self, Run};
+use crate::render::RenderOptions;
 use crate::symbol::{BitMatrix, QuietZone, Symbol, SymbolKind};
 use crate::{Error, Format, Image, Result};
 use filters::Planes;
@@ -73,12 +74,14 @@ use rng::{Rng, mix};
 /// values outside them.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
+#[allow(clippy::struct_excessive_bools)] // independent switches of one print
 pub struct Code {
     /// The symbol to draw.
     pub symbol: Symbol,
-    /// Centre of the code on the canvas in pixels; `None` picks a random
-    /// position where the code fits (see [`off_canvas`](Self::off_canvas))
-    /// and overlaps no other code.
+    /// Centre of the code's label (quiet zone included) on the canvas in
+    /// pixels; `None` picks a random position where the code fits (see
+    /// [`off_canvas`](Self::off_canvas)) and overlaps no other code. Printed
+    /// text and longer guard bars widen the label, which moves the bars.
     pub at: Option<(f32, f32)>,
     /// Smallest module size in pixels after all geometric distortions (the
     /// narrowest bar of a linear code, or the thinnest cell side): above 0,
@@ -122,8 +125,18 @@ pub struct Code {
     /// Print gain (positive) or loss (negative) in modules, -1 to 1: inked
     /// areas grow by this much in total, unprinted ones shrink by it.
     pub print_growth: Option<f32>,
+    /// Print the symbol's line of text, as
+    /// [`RenderOptions::human_readable`]. It is part of the print: every
+    /// distortion, damage and occluder reaches it, and the label grows to hold
+    /// it.
+    pub human_readable: bool,
+    /// Extended guard bars, as [`RenderOptions::guard_bars`].
+    pub guard_bars: Option<bool>,
+    /// Asterisks around a Code 39 line, as [`RenderOptions::asterisks`].
+    pub asterisks: bool,
     /// Quiet zone in modules; `None` keeps the symbol's recommended one. Use
-    /// smaller values to truncate it.
+    /// smaller values to truncate it. Printed text and extended guard bars
+    /// widen it where they need the room.
     pub quiet_zone: Option<QuietZone>,
     /// Bar height in modules for linear codes, at least 1; `None` keeps the
     /// default.
@@ -206,6 +219,9 @@ impl Code {
             background: Some([255, 255, 255]),
             contrast: None,
             print_growth: None,
+            human_readable: false,
+            guard_bars: None,
+            asterisks: false,
             quiet_zone: None,
             bar_height: None,
             damage: None,
@@ -323,6 +339,28 @@ impl Code {
     #[must_use]
     pub fn print_growth(mut self, modules: f32) -> Self {
         self.print_growth = Some(modules);
+        self
+    }
+
+    /// Print the symbol's line of text, with extended guard bars on retail
+    /// codes.
+    #[must_use]
+    pub fn human_readable(mut self) -> Self {
+        self.human_readable = true;
+        self
+    }
+
+    /// Extended guard bars on or off, whether or not text is printed.
+    #[must_use]
+    pub fn guard_bars(mut self, extended: bool) -> Self {
+        self.guard_bars = Some(extended);
+        self
+    }
+
+    /// Asterisks around a Code 39 line.
+    #[must_use]
+    pub fn asterisks(mut self) -> Self {
+        self.asterisks = true;
         self
     }
 
@@ -560,12 +598,18 @@ impl Effects {
 pub struct Truth {
     /// Format.
     pub format: Format,
-    /// The symbol's text.
+    /// The symbol's text: what a reader reports.
     pub text: String,
+    /// The line printed with the symbol, [`Symbol::printed`] as drawn; empty
+    /// without [`Code::human_readable`].
+    pub printed: String,
     /// Corners of the symbol (quiet zone excluded) in output pixels, in the
     /// symbol's own order: top-left, top-right, bottom-right, bottom-left.
     /// Mirrored codes therefore list them counter-clockwise. They can lie
-    /// off the canvas.
+    /// off the canvas. The symbol is the bars or modules at their nominal
+    /// size: printed text and the longer part of extended guard bars lie
+    /// outside, so the corners are the same corners of the bars with or
+    /// without them.
     pub corners: [(f32, f32); 4],
     /// The symbol's edge as a closed polygon of 64 points in output pixels,
     /// 16 per edge, following curved, warped and crumpled labels: it starts at
@@ -764,7 +808,8 @@ impl Scene {
                 }
                 let taken: Vec<_> = placed.iter().flatten().copied().collect();
                 let mut rng = base.fork(stream::PLACE);
-                p.mapping = place(p.mapping.clone(), code, &taken, self, &mut rng)?;
+                let area = p.symbol_area();
+                p.mapping = place(p.mapping.clone(), code, area, &taken, self, &mut rng)?;
                 placed[i] = Some(bounds(&p.mapping.outline()));
             }
         }
@@ -980,8 +1025,14 @@ impl Lookup {
 
 struct Prepared {
     mapping: Mapping,
+    /// The bars or modules.
     lookup: Lookup,
-    /// Quiet zone (left, top) in modules: the symbol's offset in the label.
+    /// The printed text, in symbol coordinates.
+    text: Vec<Run>,
+    /// The line it spells.
+    line: String,
+    /// Quiet zone (left, top) in modules, widened for text and longer bars:
+    /// the symbol's offset in the label.
     offset: (f32, f32),
     /// Symbol size in modules.
     symbol_size: (f32, f32),
@@ -1046,16 +1097,24 @@ impl Prepared {
             }));
 
         let symbol = &code.symbol;
-        let qz = code.quiet_zone.unwrap_or(symbol.quiet_zone);
-        let mut lookup = match grid(symbol, code.bar_height) {
+        let art = hrt::art(
+            symbol,
+            &RenderOptions {
+                bar_height: code.bar_height,
+                quiet_zone: code.quiet_zone,
+                human_readable: code.human_readable,
+                guard_bars: code.guard_bars,
+                asterisks: code.asterisks,
+                ..RenderOptions::default()
+            },
+        );
+        let qz = art.margin;
+        let mut lookup = match art.bars {
             Some(m) => Lookup::Grid(m),
             None => Lookup::Shape(symbol.clone()),
         };
-        let symbol_size = match &lookup {
-            Lookup::Grid(m) => (m.width as f32, m.height as f32),
-            Lookup::Shape(sym) => (sym.width(), sym.height()),
-        };
-        let mut probes = module_probes(symbol, &lookup, symbol_size);
+        let symbol_size = art.size;
+        let mut probes = module_probes(symbol, &lookup, symbol_size, art.full_from);
         let offset = (f32::from(qz.left), f32::from(qz.top));
         let size = (
             offset.0 + symbol_size.0 + f32::from(qz.right),
@@ -1079,7 +1138,9 @@ impl Prepared {
                     },
                 };
                 let threshold = (f64::from(damage) * 16_777_216.0) as u64;
-                for (i, cell) in m.modules.iter_mut().enumerate() {
+                // Only the symbol proper, not the ends of longer guard bars.
+                let cells = m.width * m.height.min(symbol_size.1.ceil() as usize);
+                for (i, cell) in m.modules.iter_mut().take(cells).enumerate() {
                     if mix(seed ^ i as u64) >> 40 < threshold {
                         *cell = !*cell;
                     }
@@ -1201,6 +1262,8 @@ impl Prepared {
         Ok(Self {
             mapping,
             lookup,
+            text: art.text,
+            line: art.line,
             offset,
             symbol_size,
             mirrored: code.mirror,
@@ -1260,9 +1323,15 @@ impl Prepared {
         (x, self.offset.1, self.symbol_size.0, self.symbol_size.1)
     }
 
+    /// Whether anything is printed at (`u`, `v`) in symbol coordinates.
     #[inline]
     fn dark(&self, u: f32, v: f32) -> bool {
-        self.lookup.dark(u, v)
+        self.lookup.dark(u, v) || self.lettered(u, v)
+    }
+
+    #[inline]
+    fn lettered(&self, u: f32, v: f32) -> bool {
+        self.text.iter().any(|run| run.dark(u, v))
     }
 
     /// Lighting at label point `p`: darker sides on a cylinder, more so when
@@ -1321,17 +1390,10 @@ impl Prepared {
         let dark = if g == 0.0 {
             self.dark(u, v)
         } else {
-            let probes = [(u - g, v), (u + g, v), (u, v - g), (u, v + g)];
-            let probes = if self.linear {
-                &probes[..2]
-            } else {
-                &probes[..]
-            };
-            if g > 0.0 {
-                self.dark(u, v) || probes.iter().any(|&(a, b)| self.dark(a, b))
-            } else {
-                self.dark(u, v) && probes.iter().all(|&(a, b)| self.dark(a, b))
-            }
+            let bars = |u, v| self.lookup.dark(u, v);
+            // Bars of linear codes only grow sideways; text grows all round.
+            grown(bars, (u, v), g, !self.linear)
+                || !self.text.is_empty() && grown(|u, v| self.lettered(u, v), (u, v), g, true)
         };
         dark != self.inverted
     }
@@ -1597,6 +1659,7 @@ impl Prepared {
         Truth {
             format: code.symbol.format,
             text: code.symbol.text.clone(),
+            printed: self.line.clone(),
             corners,
             outline,
             covered: self.covered,
@@ -1614,17 +1677,32 @@ impl Prepared {
     }
 }
 
+/// Whether `at` is inked after print growth by `g` modules (negative: loss)
+/// on each side of what `dark` draws, sideways and, if `both`, up and down.
+#[inline]
+fn grown(dark: impl Fn(f32, f32) -> bool, at: (f32, f32), g: f32, both: bool) -> bool {
+    let (u, v) = at;
+    let probes = [(u - g, v), (u + g, v), (u, v - g), (u, v + g)];
+    let probes = &probes[..if both { 4 } else { 2 }];
+    if g > 0.0 {
+        dark(u, v) || probes.iter().any(|&(a, b)| dark(a, b))
+    } else {
+        dark(u, v) && probes.iter().all(|&(a, b)| dark(a, b))
+    }
+}
+
 /// Module centres of the undamaged symbol (see [`readability`]): every cell
 /// of a matrix, dot or postal grid, every hexagon of `MaxiCode`, and every
-/// module along five scan lines of a linear code.
-fn module_probes(symbol: &Symbol, lookup: &Lookup, size: (f32, f32)) -> Vec<Probe> {
+/// module along five scan lines of a linear code, spread over the rows from
+/// `full_from` down in which every bar is present.
+fn module_probes(symbol: &Symbol, lookup: &Lookup, size: (f32, f32), full_from: f32) -> Vec<Probe> {
     let dark = |u, v| lookup.dark(u, v);
     let (w, h) = (size.0.ceil() as usize, size.1.ceil() as usize);
     match &symbol.kind {
         SymbolKind::Linear(_) => {
             let n = readability::LINES;
             let points = (0..n).flat_map(move |k| {
-                let v = size.1 * f32::from(2 * k + 1) / f32::from(2 * n);
+                let v = full_from + (size.1 - full_from) * f32::from(2 * k + 1) / f32::from(2 * n);
                 (0..w).map(move |x| (x as f32 + 0.5, v, k))
             });
             readability::probes(points, dark, true)
@@ -1656,6 +1734,7 @@ const OUTLINE_STEPS: u8 = 16;
 fn place(
     mut mapping: Mapping,
     code: &Code,
+    area: (f32, f32, f32, f32),
     placed: &[(f32, f32, f32, f32)],
     scene: &Scene,
     rng: &mut Rng,
@@ -1664,20 +1743,6 @@ fn place(
         code.symbol.kind,
         SymbolKind::Linear(_) | SymbolKind::FourState(_)
     );
-    let qz = code.quiet_zone.unwrap_or(code.symbol.quiet_zone);
-    let (w, h) = mapping.size;
-    let area = (
-        f32::from(qz.left).min(w),
-        f32::from(qz.top).min(h),
-        (w - f32::from(qz.left) - f32::from(qz.right)).max(1e-3),
-        (h - f32::from(qz.top) - f32::from(qz.bottom)).max(1e-3),
-    );
-    // A mirrored symbol sits at the mirrored position.
-    let area = if code.mirror {
-        (w - area.0 - area.2, area.1, area.2, area.3)
-    } else {
-        area
-    };
     mapping.scale = 1.0;
     mapping.centre = (0.0, 0.0);
     let unit = mapping.min_module(area, true, !linear);
@@ -1737,6 +1802,41 @@ mod tests {
             *v = (i % n / 2 + i / n / 2).is_multiple_of(2);
         }
         Symbol::new(Format::QrCode, SymbolKind::Matrix(m), String::new())
+    }
+
+    #[test]
+    fn text_leaves_the_truth_corners_on_the_bars() {
+        let ean = crate::encode(Format::Ean13, b"400638133393", &crate::Options::default())
+            .expect("encode");
+        let place = |code: Code| {
+            let sample = Scene::new(600, 400)
+                .seed(3)
+                .add(code.at(300.0, 200.0).module_px(3.0))
+                .render()
+                .unwrap();
+            (sample.image, sample.codes[0].clone())
+        };
+        let (plain_image, plain) = place(Code::new(ean.clone()).guard_bars(false));
+        let (image, text) = place(Code::new(ean).human_readable());
+        // The label grows downward, so the same bars sit higher around the
+        // same centre.
+        let relative = |c: [(f32, f32); 4]| c.map(|p| (p.0 - c[0].0, p.1 - c[0].1));
+        for (a, b) in relative(plain.corners).iter().zip(relative(text.corners)) {
+            assert!((a.0 - b.0).abs() < 0.05 && (a.1 - b.1).abs() < 0.05);
+        }
+        assert_eq!(plain.printed, "");
+        assert_eq!(text.printed, "4 006381 333931");
+        // Ink appears below the bars, and none of it counts as damage.
+        let below = |i: &crate::Image, corners: [(f32, f32); 4]| {
+            let y = corners[3].1 as usize + 4;
+            i.data[y * i.width..(y + 30) * i.width]
+                .iter()
+                .filter(|&&v| v < 128)
+                .count()
+        };
+        assert_eq!(below(&plain_image, plain.corners), 0);
+        assert!(below(&image, text.corners) > 100);
+        assert!(text.errors == 0.0, "{}", text.errors);
     }
 
     #[test]

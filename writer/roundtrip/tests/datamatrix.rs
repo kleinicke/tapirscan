@@ -434,6 +434,7 @@ fn read_matrix(rows: &[Vec<bool>]) -> Vec<tapirscan::Barcode> {
         text: String::new(),
         quiet_zone: QuietZone::uniform(2),
         variant: None,
+        printed: String::new(),
     };
     let image = render::gray(&symbol, &{
         let mut o = tapirscan_write::RenderOptions::default();

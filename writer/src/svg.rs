@@ -3,22 +3,21 @@
 
 use std::fmt::Write as _;
 
-use crate::render::{RenderOptions, grid, pixels, rotated_size};
+use crate::hrt;
+use crate::render::{RenderOptions, pixels, rotated_size};
 use crate::symbol::{
-    BULLSEYE, BULLSEYE_RADII, DOT_FILL, HEX_FILL, HEX_HEIGHT, HEX_ROW, Symbol, SymbolKind,
+    BULLSEYE, BULLSEYE_RADII, BitMatrix, DOT_FILL, HEX_FILL, HEX_HEIGHT, HEX_ROW, Symbol,
+    SymbolKind,
 };
 
-/// SVG document of `symbol`. Uses `module_size`, `quiet_zone`, `bar_height`
-/// and the colors of `options`; color alpha becomes opacity.
+/// SVG document of `symbol`, drawn as [`crate::render`] draws it with all of
+/// `options`; color alpha becomes opacity. The text is paths, so no font is
+/// needed.
 #[must_use]
 pub fn to_svg(symbol: &Symbol, options: &RenderOptions) -> String {
     let s = options.module_size;
-    let qz = options.quiet_zone.unwrap_or(symbol.quiet_zone);
-    let grid = grid(symbol, options.bar_height);
-    let (w, h) = match &grid {
-        Some(m) => (to_f32(m.width), to_f32(m.height)),
-        None => (symbol.width(), symbol.height()),
-    };
+    let art = hrt::art(symbol, options);
+    let (qz, (w, h)) = (art.margin, art.size);
     let total_w = (f32::from(qz.left) + w + f32::from(qz.right)) * s;
     let total_h = (f32::from(qz.top) + h + f32::from(qz.bottom)) * s;
     let rotation = if options.rotation.is_finite() {
@@ -34,22 +33,9 @@ pub fn to_svg(symbol: &Symbol, options: &RenderOptions) -> String {
         f32::from(qz.left) * s,
         f32::from(qz.top) * s
     );
-    if let Some(m) = grid {
+    if let Some(m) = &art.bars {
         out.push_str("<path d=\"");
-        for y in 0..m.height {
-            let mut x = 0;
-            while x < m.width {
-                if m.get(x, y) {
-                    let start = x;
-                    while x < m.width && m.get(x, y) {
-                        x += 1;
-                    }
-                    let _ = write!(out, "M{start} {y}h{}v1h-{}z", x - start, x - start);
-                } else {
-                    x += 1;
-                }
-            }
-        }
+        runs(&mut out, m);
         out.push_str("\"/>");
     } else if let SymbolKind::Dots(m) = &symbol.kind {
         // Each dot is a full circle drawn as two arcs.
@@ -106,12 +92,40 @@ pub fn to_svg(symbol: &Symbol, options: &RenderOptions) -> String {
             );
         }
     }
+    for run in &art.text {
+        // Font pixels need not fall on pixels of the image, so smooth them.
+        let _ = write!(
+            out,
+            r#"<path shape-rendering="geometricPrecision" transform="translate({} {}) scale({} {})" d=""#,
+            run.x, run.y, run.px, run.py
+        );
+        runs(&mut out, &run.bits);
+        out.push_str("\"/>");
+    }
     out.push_str("</g>");
     if rotation != 0.0 {
         out.push_str("</g>");
     }
     out.push_str("</svg>");
     out
+}
+
+/// Path data for the dark cells of `m`, one rectangle per run in a row.
+fn runs(out: &mut String, m: &BitMatrix) {
+    for y in 0..m.height {
+        let mut x = 0;
+        while x < m.width {
+            if m.get(x, y) {
+                let start = x;
+                while x < m.width && m.get(x, y) {
+                    x += 1;
+                }
+                let _ = write!(out, "M{start} {y}h{}v1h-{}z", x - start, x - start);
+            } else {
+                x += 1;
+            }
+        }
+    }
 }
 
 /// The `<svg>` element and background; for a rotation also the opening of a
