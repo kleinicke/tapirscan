@@ -25,7 +25,8 @@ which can take several times longer; those frames raise its average. Image
 content, selected formats, effort mode and hardware all affect the result.
 
 These findings describe the benchmark workloads; the [benchmark guide](BENCHMARKS.md)
-sets out how to reproduce comparisons on a fixed image set.
+sets out how to reproduce comparisons on a fixed image set. The
+[benchmark page](https://tapirscan.dev/benchmark/) shows published results.
 
 ## Three ways to find a readable pattern
 

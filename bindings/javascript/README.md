@@ -14,7 +14,7 @@ every decoded barcode with its `text`, `format` and source-image `polygon` / `re
   scenes with several distorted codes plus their ground truth
   ([Generating barcodes](#generating-barcodes)).
 
-[Try the live demo](https://tapirscan.f-kleinicke.de) · [Browser apps](#browser-apps-react-and-svelte) · [Core API](#core-api) · [WASM loading](#wasm-loading) · [All options](#all-options) · [Results](#results)
+[Try the live demo](https://tapirscan.dev) · [Browser apps](#browser-apps-react-and-svelte) · [Core API](#core-api) · [WASM loading](#wasm-loading) · [All options](#all-options) · [Results](#results)
 
 ```sh
 npm install tapirscan
@@ -1019,5 +1019,5 @@ effect.
 ## License
 
 Tapirscan is dual-licensed under **MIT OR Apache-2.0**, at your option.
-See the [full license texts](https://tapirscan.f-kleinicke.de/license/).
+See the [full license texts](https://tapirscan.dev/license/).
 Third-party components retain their own licenses and notices.

@@ -4,7 +4,7 @@
 strings and `result.barcodes` pairs each one with its `format` and source-image
 `polygon` / `rect`. Both are empty when nothing is decoded.
 
-[Try the live demo](https://tapirscan.f-kleinicke.de) · [Quick start](#quick-start) · [Functions](#functions) · [All options](#all-options) · [Results](#results)
+[Try the live demo](https://tapirscan.dev) · [Quick start](#quick-start) · [Functions](#functions) · [All options](#all-options) · [Results](#results)
 
 ```python
 import tapirscan
@@ -548,7 +548,7 @@ checked, not converted: `encode("QRCode", 5)` and `decoys=1.9` are errors. See
 ## License
 
 Tapirscan is dual-licensed under **MIT OR Apache-2.0**, at your option.
-See the [full license texts](https://tapirscan.f-kleinicke.de/license/).
+See the [full license texts](https://tapirscan.dev/license/).
 Third-party components retain their own licenses and notices.
 
 ## Scan sessions (preview)

@@ -6,7 +6,7 @@
 
 Orientation-aware barcode scanning for JavaScript, Python, Rust, C, C++, Java, Swift, Android and Dart.
 
-[Documentation](https://tapirscan.f-kleinicke.de/docs/) · [Try the live demo](https://tapirscan.f-kleinicke.de) · [npm](https://www.npmjs.com/package/tapirscan) · [PyPI](https://pypi.org/project/tapirscan/) · [JavaScript](bindings/javascript/README.md) · [Python](bindings/python/README.md) · [How it works](docs/ARCHITECTURE.md) · [Compare scanners](docs/COMPARISON.md)
+[Documentation](https://tapirscan.dev/docs/) · [Try the live demo](https://tapirscan.dev) · [Benchmark](https://tapirscan.dev/benchmark/) · [npm](https://www.npmjs.com/package/tapirscan) · [PyPI](https://pypi.org/project/tapirscan/) · [JavaScript](bindings/javascript/README.md) · [Python](bindings/python/README.md) · [How it works](docs/ARCHITECTURE.md) · [Compare scanners](docs/COMPARISON.md)
 
 </div>
 
@@ -100,14 +100,14 @@ for selection syntax, variant details and EAN/UPC supplements.
 
 ## Try it
 
-**[Open the camera and photo demo →](https://tapirscan.f-kleinicke.de)**
+**[Open the camera and photo demo →](https://tapirscan.dev)**
 
 Start with Pesto, choose another example, load a photo, or scan with your camera.
 Medium, zxing-cpp and ZBar are enabled initially to compare the same image. Images are
 processed in your browser. Choose Retail, Common or other format selections to
 compare the readers.
 
-[![Tapirscan demo comparing scanners on the default Pesto photo](docs/assets/demo.jpg)](https://tapirscan.f-kleinicke.de)
+[![Tapirscan demo comparing scanners on the default Pesto photo](docs/assets/demo.jpg)](https://tapirscan.dev)
 
 ## Language support
 
@@ -222,7 +222,8 @@ zxing-cpp, and a typical 4K frame less**. Frames in which no barcode is found
 quickly get extra recovery work and can take several times longer, so the
 **average** scan takes longer than zxing-cpp's.
 
-**[Read the illustrated comparison and benchmark context](docs/COMPARISON.md).**
+**[See the benchmark](https://tapirscan.dev/benchmark/)**, or
+**[read the illustrated comparison](docs/COMPARISON.md).**
 
 ## Choose an effort mode
 

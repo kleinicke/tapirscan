@@ -167,7 +167,7 @@ Foreign Function & Memory API, which Android lacks; Android apps use the
 ## License
 
 Tapirscan is dual-licensed under **MIT OR Apache-2.0**, at your option.
-See the [full license texts](https://tapirscan.f-kleinicke.de/license/).
+See the [full license texts](https://tapirscan.dev/license/).
 Third-party components retain their own licenses and notices.
 
 ## Scan sessions (preview)
