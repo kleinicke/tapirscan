@@ -1,5 +1,5 @@
 name: tapirscan
-version: 1.6.0
+version: 1.7.0
 description: >-
   Barcode scanner for Dart and Flutter: 1D and 2D formats, several barcodes per
   image, over the native Tapirscan library through dart:ffi.

@@ -1,75 +1,12 @@
 # Release notes
 
-## Unreleased
+## 1.7.0
+
+The scanner API only changes in some structured content fields. The writer has a
+new, incompatible scene API; see
+[upgrading from 1.6.0](docs/API_MIGRATION.md#upgrading-from-160).
 
 ### Breaking changes
-
-- Writer: render options are checked in the Rust core, so every binding and
-  Rust callers get the same `invalid_option` errors. `render::gray`, `rgba`
-  and `svg::to_svg` return a `Result`; `RenderOptions::module_size` and
-  `bar_height` are `Option<f32>`; a module size that is not above 0 or a
-  non-finite rotation is an error instead of being clamped, and images are
-  limited to 16384 pixels a side. The bar height may be fractional.
-- Writer: the augmentation scene is exact. The core does what its parameters
-  say; hidden random draws became explicit parameters, and only texture
-  realisations (noise, grain, warp waves, creases, damage marks, occluder,
-  clutter and decoy shapes) stay random, each from its own seed. Each code has a
-  `seed`, by default the scene seed mixed with a key of its format and text
-  (identical codes numbered), so inserting or reordering codes does not change
-  the others. In the Rust core `at` is required (`Code::new(symbol, x, y)`),
-  `Scene` no longer places codes or retries, and `off_canvas`, placement and the
-  tilt/curve roll compensation moved to `augment::random` (`Loose`,
-  `RandomScene`).
-- Writer: a separate random layer draws the open options from a seed and
-  returns an explicit exact scene: `augment::random::scene(&spec, seed)` in
-  Rust, `randomScene()` in JavaScript, `random_scene()` in Python and the ABI
-  operation `random_scene` (which returns the scene as JSON). `scene()` no
-  longer takes random keys (`random`, `randomEffects`, `offCanvas`, a number in
-  `occluders`, `occluderKind`, `occluderSize`, a code without `at`); these move
-  to `randomScene()`. Each open option is a number, `"auto"` (drawn at the
-  strength of `random`, 0.5 by default) or a `[lo, hi]` range (`Draw` in Rust).
-  The drawn values are the same in all bindings for the same seed. Seeds accept
-  a number, a `bigint` or decimal digits up to 2^64 - 1 (an int or digits in
-  Python). Also renamed or changed in every binding and the ABI:
-  - `modulePx` / `module_px` is `moduleSize` / `module_size` (also in the
-    ground truth), and `rotation` is `rotate`.
-  - The scene option `color` is `channels` (1 or 4); a transparent background
-    needs 4. The code label colour `"none"` is `"transparent"`.
-  - SVG output keeps a partly transparent colour as `fill-opacity`.
-  - Scene backgrounds (solid, gradient, texture) and the code `foreground` and
-    `background` take `RRGGBB` or `RRGGBBAA`; a colour with alpha below 255
-    needs `channels` 4. Ink alpha composites over the label, then the scene.
-    Bottle colours stay opaque. The random layer draws opaque colours unless a
-    colour is given.
-  - `render::rgba` composites a non-opaque colour as ink over the background,
-    so edge pixels over a transparent background keep the ink colour.
-  - New render options `moduleMm` + `dpi` (module size in millimetres at a
-    resolution; an error with `moduleSize`, `width` or `height`; the SVG gets
-    `mm` width and height with `dpi`) and `padding` (pixels, one or four values,
-    outside the quiet zone, after `rotate`, counted in `width` and `height`).
-    Not done: PNG `pHYs` resolution metadata.
-  - Golden-hash tests pin the pixels of each major effect
-    (`writer/roundtrip/tests/golden.rs`).
-  - The ABI JSON of `random_scene` is itself the serialisation of the exact scene.
-  - The writer ABI version is 8.
-- Writer: changed options (JavaScript, Python and ABI keys), all ranges checked:
-  - `glare` is one spot `{ strength, x, y, radius }` (fractions of the canvas
-    width, height and shorter side), no longer a number.
-  - `shine` is replaced by `specular` `{ strength, position, width }` (position
-    across the label width, or a surface angle on a curved label) and
-    `sideShade`; a flat label gets a real straight stripe at `position`.
-  - `gradient` is mean-neutral and takes `gradientAngle` (also `angle` on a
-    gradient background); `shadow` takes `shadowAngle`, `shadowOffset` and
-    `shadowSoftness`.
-  - `whiteBalance` is replaced by `warmth` and `tint`.
-  - New explicit options: `seed`, `bottle` as an object (cap colour, body,
-    shoulder, neck and cap proportions), `halftoneAngles`, `samples`,
-    `damageMix`; `occluders` is a list of `{ kind, at, size }` (a number still
-    only in `randomScene()` a number draws that many), replacing `occluderAt`;
-    the occluder kind `mixed` is gone.
-- Writer: `image` and `svg` now agree on the size for fractional module sizes
-  (the canvas rounds up), and the SVG of a rotated code is centred like the
-  image.
 
 - Structured content: some fields of formerly experimental kinds are renamed.
 
@@ -90,42 +27,73 @@
   malformed texts that had content are now plain; see
   [validation](docs/CONTENT.md#validation).
 
+- Writer ABI 8 replaces ABI 2: rebuild the writer library or WASM with the
+  bindings.
+- Writer: `scene()` is exact and draws nothing at random on its own. Every code
+  needs `at`. The new `randomScene()` (JavaScript), `random_scene()` (Python),
+  `augment::random::scene` (Rust) and ABI operation `random_scene` draw the open
+  options from a seed and return an exact scene that you can store, edit and
+  render. `random`, `randomEffects`, codes without `at` and a number of
+  occluders move there. Random scenes no longer rotate codes in the image plane,
+  and seeds give other scenes than before.
+- Writer: renamed or replaced scene options (JavaScript names; Python and the
+  ABI follow):
+
+  | Before               | After                                     |
+  | -------------------- | ----------------------------------------- |
+  | `modulePx`           | `moduleSize`, also in the ground truth    |
+  | `color: true`        | `channels: 4`                             |
+  | label `"none"`       | label `"transparent"`                     |
+  | `occlude: 2`         | `occluders: [{ kind, at, size }]`         |
+  | `shine`              | `specular: { strength, position, width }` |
+  | `glare: 0.5`         | `glare: { strength, x, y, radius }`       |
+  | `halftone` in pixels | `halftone` as a period in modules         |
+
+- Writer: `damage` is the damaged share of the symbol area (flipped cells only
+  with `damageKind: "cells"`) and `gradient` keeps the mean brightness.
+- Writer: every option has one range, and a value outside it is an
+  `invalid_option` error instead of being clamped or ignored. This includes a
+  module size that is not above 0 and a non-finite rotation. Images are limited
+  to 16384 pixels a side.
+- Writer in Rust: `render::gray`, `render::rgba` and `svg::to_svg` return a
+  `Result`, and `RenderOptions::module_size` and `bar_height` are `Option<f32>`.
+  `rotation` is `rotate`; the `Code` fields `center`, `module_px`, `curvature`,
+  `mirrored`, `inverted`, `occlusions` and `shine` are `at`, `module_size`,
+  `curve`, `mirror`, `invert`, `occluders` and `specular`; `Scene::color` is
+  `channels`; code colors are RGBA. Build codes with `Code::new(symbol, x, y)`.
+
 ### Added
 
-- Writer: exact output size with `width` and `height` (pixels, after
-  rotation) and `snap` for whole pixels per module; see
+- Writer: exact output size with `width` and `height` (pixels, after rotation)
+  and `snap` for whole pixels per module; see
   [exact output size](docs/GENERATING_BARCODES.md#exact-output-size). One side
-  keeps the aspect ratio; both make a linear code fill the image (module size
-  from the width, bars take the remaining height) and centre anything else on
-  padding. Together with `moduleSize`/`barHeight`, or with a module size under
-  1 px, they are an error.
-- Structured content: all kinds and their field names are now stable. New
-  fields: street, building number, postal code and town of structured
-  `SwissQRBill` addresses; `HIBC` `expiryFormat`, `manufactureDate` and
-  `supplemental`.
+  keeps the aspect ratio; both make a linear code fill the image and center
+  anything else on padding.
+- Writer: physical module size with `moduleMm` and `dpi` (the SVG gets its size
+  in millimeters; PNG files carry no resolution metadata) and `padding` in
+  pixels around the image.
 - Writer: optional human-readable text (`human_readable` / `humanReadable`) in a
   built-in font, the same in PNG, SVG and scenes, with the GS1 layout for EAN,
   UPC and add-ons (also on the linear part of a GS1 Composite), extended guard
   bars on EAN/UPC symbols (`guard_bars` / `guardBars`, on unless set to false)
-  and Code 39 `asterisks`. Symbols report the printed line as
-  `printed` beside the scanned `text`, and so does scene ground truth.
+  and Code 39 `asterisks`. Symbols report the printed line as `printed` beside
+  the scanned `text`, and so does scene ground truth.
+- Writer scenes: transparent backgrounds and `RRGGBBAA` colors, crumpled paper,
+  codes on displays, drawn bottles, codes partly off the canvas (random scenes),
+  kinds of damage and occluders, paper grain, ragged edges, faded ink, a movable
+  shadow and gradient, chromatic aberration, warmth and tint, a seed per code,
+  and a `flatten` helper for transparent renders.
+- Writer scene ground truth: `outline` (the symbol edge following curve, warp
+  and crumple), `covered` (share under occluders) and `visible`.
+- Structured content: all kinds and their field names are now stable. New
+  fields: street, building number, postal code and town of structured
+  `SwissQRBill` addresses; `HIBC` `expiryFormat`, `manufactureDate` and
+  `supplemental`.
 - Datalogic 2 of 5 (`Datalogic25`, opt-in), read and written.
 - `DotCode` reading (opt-in; the writer already drew it): turned and inverted
   symbols, 5 to 200 dot columns and rows. Mirrored symbols are not read, and
   small, blurred or merged dots are missed more often than other 2D codes,
   most of all in Low, which searches with fewer thresholds.
-- Writer scenes: a `transparent` background (`Background::Transparent`) gives
-  an image with a real alpha channel in which only codes and decoys are opaque.
-- Writer scenes: crumpled paper (`crumple`), codes on displays (`screen`), drawn
-  bottles (`bottle`), codes partly off the canvas (`off_canvas`), damage and
-  occluder kinds (`damage_kind`, `occluder_kind`), `chromatic` aberration,
-  `white_balance`, a `visible` ground-truth field and a `flatten` helper for
-  transparent renders (camelCase names in JavaScript).
-- Writer scenes: paper grain (`grain`), ragged ink edges (`rough_edges`) and
-  faded ink (`fade`); occluder size and place (`occluder_size`, `occluder_at`);
-  ground truth `outline` (the symbol edge following curve, warp and crumple)
-  and `covered` (share under occluders, also on linear codes that still have a
-  clean scan line).
 
 ### Changed
 
@@ -141,27 +109,13 @@
   wrong text. Such symbols have other codewords than before.
 - Writer scenes: a `curve`d label now looks like one on a bottle. The middle
   column keeps its shape, the top and bottom edges curve towards each other at
-  the sides, and the sides are shaded without `shine`. The same input gives
-  other pixels than before, and 2D and postal codes on strong curves read
-  somewhat less often (Han Xin most, from about 55 degrees).
-- Writer scenes: `random` no longer rotates codes in the image plane; set
-  `rotate` for that. Seeds give other scenes than before.
-- Writer scenes: `halftone` is now a period in modules (was pixels), `damage`
-  the damaged share of the symbol area (flipped cells only for kind `cells`)
-  and `occlude` is renamed to `occluders`. `jpeg_quality` subsamples chroma on
-  color images and `salt_pepper` moves one channel with a little spread.
-  Halftone also screens pure black and white, which it used to leave solid.
-- Writer scenes: every option has one range and a value outside it is an error
-  instead of being clamped or ignored (for example `damage` above 1, negative
-  `blur`, `curve` above 80, `bottle` on a flat label). `jpeg_quality` is 0
-  (off) or 1-100, and 100 now compresses. `decoys` is 0-255 and documented as
-  an upper bound.
-- Writer scenes in Rust: the `Code` fields are named like their builders
-  (`rotate`, `curve`, `mirror`, `invert`, `occluders`), the options `random`
-  draws are `Option`s and `Effects::random` returns a `Result`.
-- Writer ABI 4: rebuild the writer library or WASM with the bindings.
-- Python writer: `WrittenImage.pixel_image()` composites transparent pixels
-  over white.
+  the sides, and the sides are shaded (`sideShade`). The same input gives other
+  pixels than before, and 2D and postal codes on strong curves read somewhat
+  less often (Han Xin most, from about 55 degrees).
+- Writer: `image` and `svg` now agree on the size for fractional module sizes,
+  and the SVG of a rotated code is centered like the image.
+- Python writer: `WrittenImage.pixel_image()` composites transparent pixels over
+  white.
 
 ### Fixed
 
@@ -172,8 +126,8 @@
   some layouts, and `DL` or `ID` inside a value could cut it.
 - Structured content: `HIBC` supplemental data and secondary data with a `/`
   link character were read wrongly.
-- Writer scenes: `random` no longer overrides a value you set to its default,
-  such as `contrast` 1 or `damage` 0.
+- Writer: random scenes no longer override a value you set to its default, such
+  as `contrast` 1 or `damage` 0.
 - Writer: a `DotCode` macro message that implies its trailer no longer encodes
   the trailer a second time.
 - EAN-13, UPC-A and EAN-8 symbols with a left digit clearly printed in the

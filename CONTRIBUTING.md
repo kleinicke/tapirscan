@@ -39,12 +39,15 @@ format commitments, or distribution changes before building a large patch.
 The binding guides and [API design](docs/API_DESIGN.md) describe the public API.
 See [upgrading from earlier versions](docs/API_MIGRATION.md) when moving between releases.
 
-Versions 1.3.0, 1.4.0 and 1.6.0 are explicit early-library exceptions to this
+Versions 1.3.0, 1.4.0, 1.6.0 and 1.7.0 are explicit early-library exceptions to
+this
 policy. Version 1.4.0 retains its minor version despite Rust source changes and the
 native ABI 7 rebuild requirement. Version 1.5.0 makes the Rust result structs
 `#[non_exhaustive]`, which breaks struct literals and full destructuring, and adds
 a component to the Java `Barcode` record, which breaks record patterns. Version
-1.6.0 changes the default formats to `common` and requires a native ABI 8 rebuild.
+1.6.0 changes the default formats to `common` and requires a native ABI 8 rebuild. Version
+1.7.0 replaces the writer's scene API and ABI and renames some structured
+content fields.
 The [migration guide](docs/API_MIGRATION.md) lists the affected calls and types.
 The compatibility rules below apply to subsequent releases.
 

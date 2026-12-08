@@ -1,5 +1,18 @@
 # API migration
 
+## Upgrading from 1.6.0
+
+The scanner's native ABI is unchanged. Two things can need changes:
+
+- Structured content: code that reads fields of `Leitcode`, `DPD`, `Mailmark2D`,
+  `EPCPayment` or `UPNQR` content uses the new names, and the `UPNQR` `amount`
+  is now a decimal number with a `currency`.
+- Writer: rebuild the writer library or WASM (writer ABI 8) and update scene
+  code. `scene()` needs `at` on every code and takes no random keys; call
+  `randomScene()` / `random_scene()` first for those.
+
+The [release notes](../CHANGELOG.md#170) list every renamed field and option.
+
 ## Upgrading from 1.5.0
 
 Format masks are 64-bit. Native ABI 8 replaces ABI 7: rebuild C, C++, Java,

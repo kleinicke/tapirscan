@@ -4,6 +4,13 @@ The Dart package has the version of the Tapirscan release it binds. The
 [release notes](https://github.com/kleinicke/tapirscan/blob/main/CHANGELOG.md)
 describe the scanner and every binding.
 
+## 1.7.0
+
+- Breaking: some structured content fields of formerly experimental kinds are
+  renamed; the release notes list them.
+- Reads `DotCode` and Datalogic 2 of 5 (both opt-in), and `MicroPDF417` is no
+  longer experimental.
+
 ## 1.6.0
 
 - Breaking: scanners with default options read the `common` formats instead of
