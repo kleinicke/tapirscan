@@ -11,6 +11,9 @@ options may still change between minor releases.
 
 - JavaScript: `tapirscan/write` ([README](../bindings/javascript/README.md#generating-barcodes))
 - Python: `tapirscan.write` ([README](../bindings/python/README.md#generating-barcodes))
+- Both bindings also draw styled QR Codes (shapes, eye color, logo) and have a
+  `verify` self-check, see
+  [Styled QR codes](../docs/GENERATING_BARCODES.md#styled-qr-codes).
 - All options, application variants, scenes and migration notes:
   [Generating barcodes](../docs/GENERATING_BARCODES.md)
 
@@ -68,6 +71,82 @@ module size down to whole pixels. See
 font, with retail digits in their places and longer EAN/UPC guard bars
 (`guard_bars`); scene codes take the same through `Code::human_readable`. See
 [printed text and guard bars](../docs/GENERATING_BARCODES.md#printed-text-and-guard-bars).
+
+## Styled QR Codes
+
+`RenderOptions::style` changes how a QR Code is drawn, never which modules are
+dark: `module_shape` (`Square`, `Rounded`, `Dots`), `eye_shape` (`Square`,
+`Rounded`, `Circle`, for the finder and alignment patterns), `eye_color` and a
+centred `logo`. It works for the raster output, the SVG (paths and arcs, the
+logo as an embedded PNG) and with `rotate`, `width`/`height`, padding and
+fractional module sizes; a transparent `background` stays transparent.
+
+```rust
+use tapirscan_write::{EyeShape, Format, Logo, ModuleShape, Options, RenderOptions, encode_str, render};
+
+let mut options = Options::default();
+options.logo = true; // error correction defaults to H, an explicit `ecc` wins
+options.version = Some(20);
+let symbol = encode_str(Format::QrCode, "https://example.com", &options)?;
+
+let mut drawing = RenderOptions::default();
+drawing.style.module_shape = ModuleShape::Rounded;
+drawing.style.eye_shape = EyeShape::Circle;
+drawing.style.eye_color = Some([200, 60, 10, 255]);
+let mut logo = Logo::new(2, 2, vec![20, 120, 190, 255].repeat(4)); // RGBA pixels
+logo.size = 0.15; // of the symbol's side
+drawing.style.logo = Some(logo);
+let image = render::rgba(&symbol, &drawing)?;
+# Ok::<(), tapirscan_write::Error>(())
+```
+
+Guard rails return `Error::InvalidOption`: styles are for QR Code only (Micro
+QR, rMQR and every other format reject them); a styled code needs a contrast of
+at least 3:1 for the foreground and the eye color against the background (the
+background is composited over white, an ink with alpha over the background) and an
+eye color on the foreground's side of it; and a logo must not touch a function
+pattern ("logo needs a larger symbol"), have more than 4096 * 4096 pixels, cover more than half of the share the
+error-correction level recovers (3.5 % of the modules at L, 7.5 % M, 12.5 % Q,
+15 % H) or damage more than half the error capacity of any Reed-Solomon block.
+`EyeShape::Square` is the only shape every reader handles: `Rounded` and
+`Circle` are read by Tapirscan, zxing-cpp and zbar but not by OpenCV's
+detectors, so use them only when you know the readers (measured by hand with
+zxing-cpp 3.2.1, OpenCV 5.1.0 and zbar 0.23.95, not by the tests). A default
+`Style` draws the plain code, byte for byte. Scenes
+(`augment`) do not take styles. `cargo run -p tapirscan-write --example
+qr_style -- OUTDIR` writes a gallery with a `manifest.json`.
+
+## QR payloads
+
+`payload::build(kind, &fields)` writes the text of common QR payloads: kinds
+`url`, `wifi`, `vcard`, `mecard`, `mailto`, `matmsg`, `tel`, `sms`, `geo`,
+`event`, `epc` (Girocode), `swiss_qr` (Swiss QR bill) and `upn_qr`. Fields are
+snake_case names with string values; a repeated name is a repeated field.
+Invalid input is an `Error::InvalidData` (or `InvalidOption` for an unknown
+field or a flag that is not a boolean), never a silently changed payload. A key
+given twice is an error unless the field repeats (`to`, `cc`, `bcc`, `number`,
+`alternative_scheme`, `phone`, `email`, `url` and their `_type`). Line breaks are
+normalised to LF; see the notes and limits in
+[QR payloads](../docs/GENERATING_BARCODES.md#strict-input-no-silent-changes).
+
+```rust
+use tapirscan_write::payload::{self, Fields};
+
+let mut fields = Fields::new();
+fields.push("ssid", "Cafe");
+fields.push("password", "correct horse");
+let text = payload::build("wifi", &fields)?;
+assert_eq!(text, "WIFI:T:WPA;S:Cafe;P:correct horse;;");
+# Ok::<(), tapirscan_write::Error>(())
+```
+
+Encode the text with `Options::variant` set to `Variant::EpcQr` (level M, at
+most 331 bytes) or `Variant::SwissQr` (level M, at most version 25) for the
+payment kinds, and set `Style::swiss_cross` to draw the Swiss cross on a
+`SwissQr` code (set `Options::swiss_cross` too, so the encoder picks the smallest
+version that carries the cross: 10 for a short bill; 12, 14 and 16 do not
+fit). See
+[QR payloads](../docs/GENERATING_BARCODES.md#qr-payloads).
 
 ## Scenes: several codes, ground truth (feature `augment`)
 

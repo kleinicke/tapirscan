@@ -304,6 +304,8 @@ models them as a `variant` of the base format instead of extra formats:
 | `SSCC18`      | Code 128                                                       | GS1-128 `(00)` with check digit (alias `NVE18`)     |
 | `EAN14`       | Code 128                                                       | GS1-128 `(01)` with check digit                     |
 | `UPNQR`       | QR                                                             | version 15, level M, ECI 4, ISO 8859-2 byte mode    |
+| `SwissQR`     | QR                                                             | text starts `SPC`, level M, at most version 25      |
+| `EPCQR`       | QR                                                             | text starts `BCD`, level M, at most 331 bytes       |
 | `Mailmark2D`  | Data Matrix                                                    | Royal Mail 2D layout, 24×24, 32×32 or 16×48         |
 | `Truncated`   | DataBar                                                        | 13 modules high                                     |
 | `Stacked`     | DataBar                                                        | two rows, 13 modules high                           |
@@ -325,6 +327,360 @@ formats). The encoded symbol keeps the base `format` and reports the `variant`.
 Variant names are case-insensitive. Bit-for-bit, the linear variants and UPNQR
 match Zint 2.16; HIBC 2D, VIN, UPU S10 and DPD may choose other valid
 encodations or bar ratios and are checked by reading them back.
+
+### Styled QR codes
+
+QR Code only (Micro QR, rMQR and every other format reject these options with
+`invalid_option`). They work for `image` and `svg`, with `rotate`, `width` and
+`height`, padding and fractional module sizes. Default values give the plain
+code, byte for byte.
+
+| Option (JS / Python)           | Values                                                      | Effect                                                                                                    |
+| ------------------------------ | ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `moduleShape` / `module_shape` | `"square"` (default), `"rounded"`, `"dots"`                 | shape of the data modules                                                                                 |
+| `eyeShape` / `eye_shape`       | `"square"` (default), `"rounded"`, `"circle"`               | shape of the finder and alignment patterns; `"square"` is the only shape every reader handles (see below) |
+| `eyeColor` / `eye_color`       | hex `RRGGBB` or `RRGGBBAA`, default the foreground          | color of the finder patterns                                                                              |
+| `logo`                         | `{ image, size?, margin?, round? }` / `Logo(...)` or a dict | a picture in the middle; the modules under it are left out                                                |
+
+```js
+const logo = { image: { width: 64, height: 64, data: rgba }, size: 0.18, round: true };
+const doc = writer.svg("QRCode", "https://example.com/menu", {
+  moduleShape: "dots", // or "rounded"
+  eyeShape: "square", // "rounded" and "circle" are not read by OpenCV-based readers
+  eyeColor: "#aa2200",
+  foreground: "#1a1a1a",
+  version: 10,
+  logo,
+});
+```
+
+```python
+from tapirscan.write import Logo, image, svg
+
+logo = Logo(64, 64, rgba, size=0.18, round=True)  # or {"width": 64, "height": 64, "data": rgba, ...}
+doc = svg(
+    "QRCode",
+    "https://example.com/menu",
+    module_shape="dots",  # or "rounded"
+    eye_shape="square",  # "rounded" and "circle" are not read by OpenCV-based readers
+    eye_color="#aa2200",
+    foreground="#1a1a1a",
+    version=10,
+    logo=logo,
+)
+```
+
+`rgba` is straight (not premultiplied) RGBA, `width * height * 4` bytes, for
+example `ImageData.data` in a browser or `Image.convert("RGBA").tobytes()` in
+Pillow (Python `Logo.from_image` takes a `WrittenImage` with `channels=4`).
+Invalid values, a logo that is not RGBA of the stated size and unknown keys are
+`invalid_option`.
+
+**Logo rules.**
+
+- Error correction: a logo makes the encoder choose level H, unless you pass
+  `ecc` (a lower level may then be rejected because the logo covers too much).
+- The modules under the logo and its `margin` are left out; the code relies on
+  its error correction for them. The logo is drawn into that hole with its aspect
+  ratio kept; `round` clips it to an ellipse.
+- Guard rails keep the code decodable: the logo must not touch a finder,
+  separator, timing, format or version module or the alignment pattern next to
+  the bottom-right corner (scanners use it to correct perspective), must not cover more
+  than the allowed share of the error correction, and must not damage more than
+  half of the error capacity of any Reed-Solomon block. Small versions have no
+  room: a short URL at version 3 is rejected with "logo needs a larger symbol".
+  Force a larger symbol with `version` (the example above uses 10) or encode more
+  data. Rust has the exact check; see the table below for the numbers.
+- The guard rails exist because a logo that fits in the picture can still push a
+  scanner past what the error correction recovers, and a scanner gives no hint
+  why it fails. The checks are conservative on purpose.
+
+**Contrast rule.** For any style other than the default, the foreground and the
+eye color need a WCAG contrast ratio of at least 3:1 against the background
+(the background is composited over white, then each ink over the background
+where it has alpha), and the eye color must be on the
+foreground's side of the background (dark on light, or light on dark), otherwise
+the writer returns `invalid_option` rather than a code a phone cannot read.
+Plain codes are not checked. A `background` with alpha (`#ffffff00`) stays
+transparent in `image` and `svg`; the scanner ignores alpha, so flatten before
+reading (`verify` does).
+
+**`verify`: a self-check.** `verify` draws the code the way a small, slightly
+off-axis or soft camera image would look and reads it back with the Tapirscan
+scanner:
+
+```js
+const result = await writer.verify("QRCode", "https://example.com/menu", {
+  moduleShape: "rounded",
+  eyeShape: "rounded",
+  logo,
+  version: 10,
+});
+// { ok, passed, tried, failures: [{ moduleSize, rotate, blur, reason }],
+//   contrast: { foreground, eye }, warnings: [...] }
+if (!result.ok) console.warn(result.failures);
+```
+
+```python
+from tapirscan.write import verify
+
+result = verify("QRCode", "https://example.com/menu", module_shape="rounded", logo=logo, version=10)
+if not result.ok:
+    print(result.failures)  # [{"module_size": 2.5, "rotate": 15.0, "blur": True, "reason": "not decoded"}]
+```
+
+It takes the same symbol and style options as `image`, except those that set the
+scale (`moduleSize`, `moduleMm`, `dpi`, `width`, `height`, `snap`, `rotate`),
+which are an error. It makes 12 tries (see the table), each read with the scanner
+restricted to the format; `ok` means all 12 decoded to the encoded text. The
+scanner is loaded when you call `verify`, never when you import the writer (in
+JavaScript a `scanner` option takes scanner options such as `mode` and
+`loadWasm`; in Python the keyword is `scanner_mode`). `contrast` holds the WCAG
+ratios of foreground and of eye color against the background. `warnings` lists
+what a pass does not prove; with `"rounded"` or `"circle"` eyes it says that
+verify only tests the Tapirscan scanner and OpenCV-based readers will not read
+those eyes.
+
+`verify` is a self-check of the artwork against one scanner, not a replacement
+for testing the printed or displayed code on the phones, cameras and print
+process it is meant for.
+
+**What stays scannable.**
+
+- Keep the foreground dark and the background light, or both clearly apart: a
+  contrast of 7:1 or more is comfortable, 3:1 is the writer's minimum, not a goal.
+  Inverted (light on dark) codes are read by fewer phone apps than the scanner.
+- Prefer `"rounded"` to `"dots"` for small prints; dots leave more white between
+  modules and want at least about 4 pixels per module. At 2.5 to 3 pixels per
+  module with blur, some scanners read dotted codes clearly worse than plain ones.
+  Check at the smallest size you will use.
+- Keep a quiet zone (the default is 4 modules) and an opaque, plain area around
+  the code; a transparent background is checked over white.
+- Prefer a small logo (0.2 or less) and the highest `version` the data needs plus
+  a step or two rather than a large logo.
+- `"square"` is the only eye shape every reader handles. OpenCV's detectors read
+  every module shape with square eyes but almost never read `"rounded"` or
+  `"circle"` eyes; Tapirscan, zxing-cpp and zbar read all three. Use rounded or
+  circle eyes only when you know which readers scan the code. Of the two,
+  `"circle"` is weaker: zbar is less reliable when the code is tilted, and
+  zxing-cpp on large symbols with small modules. A colored `eyeColor` is fine
+  with enough contrast. Verify on the apps you care about.
+- The logo limits were measured with zxing-cpp, zbar and OpenCV on synthetic
+  codes at 3 and 6 pixels per module with a 0.6 pixel blur: the caps leave about
+  twice the margin before the first reader fails. These reader claims come from
+  manual measurements with OpenCV 5.1.0 (opencv-python-headless 5.1.0.95),
+  zxing-cpp 3.2.1 and zbar 0.23.95 (through pyzbar 0.1.9), not from the test
+  suite, which reads codes back with the Tapirscan reader only; other versions
+  may differ.
+
+**Tunable numbers.** The values the writer and `verify` use, in one place:
+
+| Name                       | Value                                                                              | Where                                                                                                             | Meaning                                                                         |
+| -------------------------- | ---------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| Dot diameter               | 0.9 module                                                                         | `DOT_DIAMETER`, `writer/src/style.rs`                                                                             | diameter of a `"dots"` module                                                   |
+| Rounded corner radius      | 0.5 module                                                                         | `ROUND_RADIUS`, `writer/src/style.rs`                                                                             | corner radius of a `"rounded"` module or eye                                    |
+| Minimum contrast           | 3:1                                                                                | `MIN_CONTRAST`, `writer/src/style.rs`                                                                             | foreground and eye color against the background                                 |
+| Default logo size          | 0.2 of the symbol side                                                             | `DEFAULT_LOGO_SIZE`, `writer/src/style.rs`                                                                        | longer side of the logo, above 0 and at most 1                                  |
+| Default logo margin        | 1 module                                                                           | `DEFAULT_LOGO_MARGIN`, `writer/src/style.rs`                                                                      | clear modules around the logo, 0 to 16                                          |
+| Logo area cap              | half of what the level recovers: L 3.5 %, M 7.5 %, Q 12.5 %, H 15 % of the modules | `LOGO_AREA_SHARE`, `ECC_FRACTION`, `writer/src/style.rs`                                                          | most of the symbol a logo may cover                                             |
+| Logo block cap             | half of a block's error capacity                                                   | `LOGO_BLOCK_SHARE`, `writer/src/style.rs`                                                                         | most damage to any Reed-Solomon block                                           |
+| Alignment pattern coverage | only the bottom-right one is protected                                             | logo checks in `writer/src/style.rs`                                                                              | a logo may hide inner alignment patterns (measured as safe), not the corner one |
+| Largest logo image         | 8192 px per side and 4096 * 4096 pixels                                            | `MAX_LOGO_SIDE`, `MAX_LOGO_PIXELS`, `writer/src/style.rs`                                                         | larger images are `invalid_option`                                              |
+| Verify module sizes        | 2.5, 3, 4 px                                                                       | `VERIFY_SIZES` in `bindings/javascript/src/write.ts`, `_VERIFY_SIZES` in `bindings/python/src/tapirscan/write.py` | pixels per module of the renders                                                |
+| Verify rotations           | 0 and 15 degrees                                                                   | `VERIFY_ROTATIONS`, `_VERIFY_ROTATIONS` in the same files                                                         | upright and tilted                                                              |
+| Verify blur                | none and a 3x3 box                                                                 | `boxBlur`, `_gray` in the same files                                                                              | with the other two rows, 12 tries in all                                        |
+| Verify scanner             | `medium`                                                                           | `verify` in the same files                                                                                        | `scanner` (JS) or `scanner_mode` (Python) overrides it                          |
+
+**Rust.** The same options are `RenderOptions::style` (`ModuleShape`,
+`EyeShape`, `eye_color`, `Logo`) and `Options::logo`; see
+[writer/README.md](../writer/README.md#styled-qr-codes). `RenderOptions` is not
+`Copy` because the style can own the logo pixels: pass it by reference or clone it.
+
+## QR payloads
+
+QR Codes carry plain text, and phones act on text that follows a format: a Wi-Fi
+login, a contact card, a payment. The payload builders write those formats, so
+you do not hand-write them. Each takes named fields, validates them, escapes the
+characters the format reserves and returns the text to pass as the data of a
+`QRCode`. Anything the format cannot carry (a short WPA password, a latitude
+of 95, an IBAN with a wrong check digit, a field that is too long) is rejected
+with `invalid_data`, a field or a value of the wrong type with `invalid_option`,
+and a payload over a format's size limit with `data_too_long`. Nothing is
+silently shortened or corrected.
+
+| Builder (JS / Python)  | Writes                               | Notes                                                                                                              |
+| ---------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
+| `url`                  | a URI, unchanged                     | must have a scheme (`example.com` is rejected)                                                                     |
+| `wifi`                 | `WIFI:T:WPA;S:name;P:pass;H:true;;`  | `ssid`, `password`, `security` (`WPA`, `WEP`, `SAE`, `nopass`), `hidden`; WPA 8 to 63 bytes of UTF-8, SAE 1 to 128 |
+| `vcard`                | vCard 3.0, CRLF lines                | name parts, `phones` and `emails` with optional types, `address`, `birthday`                                       |
+| `mecard`               | `MECARD:` (NTT DoCoMo)               | the same contact fields without types                                                                              |
+| `mailto`               | `mailto:` (RFC 6068)                 | `to`, `cc`, `bcc`, `subject`, `body`; line breaks in the body become `%0D%0A`                                      |
+| `matmsg`               | `MATMSG:`                            | `to`, `subject`, `body`                                                                                            |
+| `tel`                  | `tel:`                               | digits and `+-.()/*#`, no spaces; `#` is written `%23`                                                             |
+| `sms`                  | `SMSTO:` or RFC 5724 `sms:`          | `number`, `message`, `format`                                                                                      |
+| `geo`                  | `geo:` (RFC 5870)                    | `latitude`, `longitude`, `altitude`; `query` adds `?q=`, a Google/Apple extension, not RFC 5870                    |
+| `event`                | `VEVENT` in a `VCALENDAR` (RFC 5545) | all-day, UTC or floating times; `end` or `duration`                                                                |
+| `epc`                  | EPC069-12 Girocode                   | use with variant `EPCQR`                                                                                           |
+| `swissQr` / `swiss_qr` | Swiss QR bill, SPC 0200              | use with variant `SwissQR`                                                                                         |
+| `upnQr` / `upn_qr`     | Slovenian UPN QR                     | use with variant `UPNQR`                                                                                           |
+
+```js
+const writer = await createWriter();
+const wifi = writer.payload.wifi({ ssid: "Cafe", password: "correct horse", hidden: true });
+const svg = writer.svg("QRCode", wifi);
+```
+
+```python
+from tapirscan.write import payload, svg
+
+doc = svg("QRCode", payload.wifi(ssid="Cafe", password="correct horse", hidden=True))
+```
+
+In Rust the same logic is `tapirscan_write::payload::build(kind, &fields)`
+(`Fields` is a list of snake_case names and values; no extra dependencies). The C ABI
+(version 10) has the request `op=payload` with `kind=` and `field.<name>=<hex of
+UTF-8>`; a repeated key is a repeated field.
+
+### Strict input, no silent changes
+
+- **Single values and lists.** A field given twice is an error, except the fields
+  that repeat (`to`, `cc`, `bcc`, `number`, `alternative_scheme`, and the phone,
+  email and URL lists of the contact builders). A list where one value is
+  expected, or a bare string where a list is expected (`phones: "+4412"`), is
+  `invalid_option`; a string is never read letter by letter.
+- **Text.** A lone UTF-16 surrogate is `invalid_data` in both bindings (it is not
+  text and would otherwise become U+FFFD). `UPNQR` text must be in ISO 8859-2 and
+  Swiss QR-bill text in the Swiss Latin set; anything else is `invalid_data`.
+- **Line breaks.** CRLF and a lone CR are turned into LF (`%0D%0A` in `mailto`,
+  `\n` in vCard and event text), so a stray CR cannot start a new line of the
+  format.
+- **Wi-Fi.** An SSID that consists only of hex digits is written in double quotes
+  (`S:"CAFE"`), as is a password that does so unless it is a raw key (64 hex digits
+  for WPA and SAE; 10 or 26 for WEP); readers otherwise take the value for hex
+  bytes. A WPA password is 8 to 63 bytes of UTF-8 (non-ASCII letters count by their
+  UTF-8 bytes) or 64 hex digits; a SAE password is 1 to 128 bytes of UTF-8; WEP
+  keys are 5 or 13 ASCII characters or 10 or 26 hex digits. The quoting of
+  all-hex values follows the ZXing convention; it is not verified on real Android
+  or iOS devices.
+- **Times.** Event times are fixed-width: `HH:MM` or `HH:MM:SS` (colons optional
+  in the compact form), so `12:345Z` is rejected.
+- **Amounts.** Integer and decimal amounts are both accepted. A JavaScript
+  `number` and a Python `float` are written as plain decimal text with the same
+  digits as the shortest round-trip form, without an exponent (`1e-7` is
+  `0.0000001`), `-0` as `0`, and a float without trailing zeros (`5.0` is `5`),
+  so both bindings write the same text for the same number; pass a string or a
+  `Decimal` for exact digits (`"2.50"` keeps its zero). The
+  payment builders then check the digits themselves (`epc` always writes two
+  decimals). A `Fraction` or a non-finite number is `invalid_option`.
+- **Unknown keywords.** Python reports an unknown keyword argument as its own
+  `TypeError`; JavaScript reports an unknown option as `WriteError`
+  (`invalid_option`).
+
+Known limits, kept on purpose or not done yet:
+
+- vCard and VEVENT lines are not folded at 75 octets (RFC 6350 / 5545); long
+  notes make long lines, which most readers accept.
+- An event has no `UID` or `DTSTAMP` unless you give `uid` / `timestamp`. RFC 5545
+  requires both, and a strict importer may refuse the event without them.
+- `url`, `tel` and the contact URLs are checked loosely (a scheme, no spaces; a
+  phone alphabet) and not against the full RFCs. A scheme with a dot or a short
+  number after the colon (`example.com:8080`, `localhost:3000/x`) is rejected as a
+  host and port; write `https://`.
+- `geo` `query` is a vendor extension; phones that follow RFC 5870 strictly
+  ignore it.
+
+### Payments
+
+**EPC (Girocode).** `epc` writes the version 002 layout: service tag `BCD`, `SCT`,
+UTF-8, the beneficiary, the IBAN (spaces are removed, the mod 97 check is
+verified), an optional BIC (version 002 allows leaving it out), the amount
+(`EUR`, 0.01 to 999999999.99), a four-letter purpose code, either a structured
+reference or an unstructured text of up to 140 characters, and information for
+the beneficiary. A `reference` that starts with `RF` must be a valid ISO 11649
+reference (check digits verified, written without spaces, at most 25 characters);
+any other reference is taken as free structured text of up to 35 characters and
+is not checked further.
+The whole payload is at most 331 bytes. Use `variant: "EPCQR"`: it fixes error
+correction level M and rejects text that does not start with `BCD` or is over 331
+bytes. The largest legal payload fits in version 12 (the limit is 13).
+
+**Swiss QR bill.** `swissQr` writes the SPC 0200 layout. The IBAN must be a Swiss
+or Liechtenstein one; a QR-IBAN needs a `QRR` reference (27 digits, mod 10
+recursive check digit verified), a normal IBAN takes `SCOR` (ISO 11649) or `NON`.
+`currency` is `CHF` or `EUR` and always required; a QR-IBAN and the QR reference
+are for `CHF` only (guidelines 2.10), so `EUR` with a QR-IBAN is `invalid_data`.
+The amount is 0.01 to 999999999.99 and is written with two decimals and without
+leading zeros (`007.5` is rejected, `7.5` becomes `7.50`). `0.00` is only meant
+for the "DO NOT USE FOR PAYMENT" notice (guidelines 4.4, with that text in the
+additional information), which the builder does not check. A reference starting
+with lower-case `rf` is rejected ("RF in upper case"). Addresses are structured
+(type `S`) or combined (type `K`, with `line1` and `line2`); the debtor is all or
+nothing. Texts are limited to the character set of guidelines 4.1.1 (U+0020 to
+U+007E, U+00A0 to U+00FF, U+0100 to U+017F, U+0218 to U+021B and the euro sign
+U+20AC; for example Cyrillic, CJK and a typographic apostrophe are rejected),
+may not start or end with a space, and are limited to the field lengths of the
+specification and, in all, to 997 UTF-8 bytes (non-ASCII letters count two or
+more; a longer bill is `invalid_data`). Guidelines version 2.4 (24 February
+2026, chapter 4.2.2) removed the combined address (type `K`); the builder still
+writes it so that old bills can be reproduced, but a bank may reject it, so use
+structured addresses for new ones. Use
+`variant: "SwissQR"`: level M, text starting `SPC`, up to version 25. The
+specimen bill of the style guide is version 13.
+
+The Swiss cross is a render option, `swissCross: true` (JS) or
+`swiss_cross=True` (Python), valid only with variant `SwissQR` and not together
+with a logo. It draws a black square with a white cross, 7/46 of the code's side
+(7 mm of a 46 mm code), in `image` and `svg`. The modules it touches and a
+one-module margin around it (our choice, not checked against the specification)
+are left empty. An alignment pattern that is partly under the cross keeps its
+remaining modules as ordinary modules, and one fully under it is not drawn, so
+nothing shows through. The code must stay within the error correction budget,
+which not every version does: the encoder picks the smallest version from the
+natural one up that carries the cross, which is 10 for a short bill (versions
+12, 14 and 16 do not fit and are skipped). The tests read the code back with the Tapirscan reader. The writer does not check physical size: the
+bill requires modules of at least 0.4 mm, which a 46 mm code meets up to
+version 24 (0.407 mm); version 25, the limit of the bill, is 0.393 mm. Print
+only after measuring. Readers: Tapirscan, zxing-cpp and OpenCV (square eyes) read
+bills with the cross; zbar does not read a code with the specified cross, though
+it reads the same code with the cross area left empty. The other readers' results
+come from manual measurements with zxing-cpp 3.2.1, OpenCV 5.1.0 and zbar 0.23.95
+(pyzbar 0.1.9), not from the tests.
+
+**UPN QR.** `upnQr` writes the 19-line UPN order with its control sum (three
+digits and a line feed; the sum counts the characters of the 19 lines including
+the line feed after each), dates as `DD.MM.YYYY`, the amount as eleven digits
+and the references with their model. Layout, field rules and control sum follow
+the ZBS technical standard for UPN QR. A reference is the model and the number
+together without spaces (`SI121234-5-67890`, at most 26 characters), so
+`SI12 1234-5-67890` is rejected; names, addresses and the purpose may not start
+or end with a space. Every text field must be in ISO 8859-2, the character set
+of the code (the variant sets the ECI). Use `variant: "UPNQR"`. No byte-exact
+specimen of a complete payload was available, so the tests pin a hand-made
+example written from the field table (control sum 144), not a ZBS specimen. Test
+a UPN code with the target banking app.
+
+```js
+const bill = writer.payload.swissQr({
+  iban: "CH4431999123000889012",
+  currency: "CHF",
+  amount: "2500.25",
+  reference: "21 00000 00003 13947 14300 09017",
+  creditor: {
+    name: "Robert Schneider AG",
+    street: "Rue du Lac",
+    buildingNumber: "1268",
+    postalCode: "2501",
+    town: "Biel",
+    country: "CH",
+  },
+});
+const doc = writer.svg("QRCode", bill, { variant: "SwissQR", swissCross: true });
+```
+
+Tests check the specimen EPC payload, the Swiss reference check digits, ISO
+11649 `RF18 5390 0754 7034` and published IBAN examples against known answers, read every builder's output
+back with Tapirscan's own reader and compare its parsed fields, and decode a
+sample of the codes with zxing-cpp.
 
 ## Test scenes with ground truth
 

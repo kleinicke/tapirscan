@@ -62,4 +62,4 @@ export type WriteErrorCode =
   /** A bug in the writer. */
   | "internal";
 /** ABI version of the writer library this module drives. */
-export const WRITE_ABI_VERSION = 8;
+export const WRITE_ABI_VERSION = 10;

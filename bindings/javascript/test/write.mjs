@@ -783,3 +783,572 @@ test("physical size, padding and RGBA colors match the Python binding", async ()
     },
   );
 });
+
+const LONG_URL = "https://example.com/tapirscan/styled/qr/codes?with=a-long-payload";
+const logoImage = (side = 16) => ({
+  width: side,
+  height: side,
+  data: new Uint8Array(side * side * 4).map((_, i) => [20, 120, 190, 255][i % 4]),
+});
+
+test("styled QR Codes: shapes, eye color and logo in SVG and pixels", async () => {
+  const writer = await createWriter();
+  const plain = writer.svg("QRCode", "styled");
+  assert.doesNotMatch(plain, / A|<image/);
+  const rounded = writer.svg("QRCode", "styled", { moduleShape: "rounded" });
+  assert.match(rounded, /A0\.5 0\.5/, "rounded corners are arcs");
+  const dots = writer.svg("QRCode", "styled", { moduleShape: "dots" });
+  assert.match(dots, /A0\.45 0\.45/, "dots are circles of 0.9 modules");
+  const eyes = writer.svg("QRCode", "styled", { eyeShape: "circle", eyeColor: "#aa0000" });
+  assert.match(eyes, /aa0000/);
+  assert.match(eyes, /A3\.5 3\.5|A3\.5,3\.5/, "circular finder patterns");
+  assert.notEqual(writer.svg("QRCode", "styled", { eyeShape: "rounded" }), plain);
+  for (const moduleShape of ["square", "rounded", "dots"])
+    for (const eyeShape of ["square", "rounded", "circle"]) {
+      const image = writer.image("QRCode", "styled", { moduleShape, eyeShape, channels: 4 });
+      const unstyled = writer.image("QRCode", "styled", { channels: 4 });
+      assert.deepEqual([image.width, image.height], [unstyled.width, unstyled.height]);
+      assert.equal(image.data.length, image.width * image.height * 4);
+    }
+  // The default style is the plain code, byte for byte.
+  assert.equal(
+    writer.svg("QRCode", "styled", { moduleShape: "square", eyeShape: "square" }),
+    plain,
+  );
+
+  const logo = { image: logoImage(), size: 0.15 };
+  const withLogo = writer.svg("QRCode", LONG_URL, { version: 20, logo });
+  assert.match(withLogo, /<image /);
+  // The logo makes the encoder default to level H; an explicit ecc wins.
+  const gray = writer.image("QRCode", LONG_URL, { version: 20, logo, channels: 4 });
+  assert.deepEqual(
+    gray,
+    writer.image("QRCode", LONG_URL, { version: 20, logo, ecc: 3, channels: 4 }),
+  );
+  assert.throws(
+    () => writer.image("QRCode", LONG_URL, { version: 20, logo, ecc: 0 }),
+    { code: "invalid_option", message: /logo/ },
+    "level L cannot carry a logo",
+  );
+  const explicit = writer.encode("QRCode", LONG_URL, { version: 20, ecc: 3 });
+  assert.equal(explicit.gridWidth, 97);
+  assert.equal(writer.encode("QRCode", LONG_URL, { version: 20 }).gridWidth, 97);
+  const round = writer.svg("QRCode", LONG_URL, {
+    version: 20,
+    logo: { ...logo, round: true, margin: 2 },
+  });
+  assert.match(round, /<image /);
+  // A logo changes pixels in the middle only: the corner finder patterns are untouched.
+  const plainPixels = writer.image("QRCode", LONG_URL, { version: 20, ecc: 3, channels: 4 });
+  assert.deepEqual([gray.width, gray.height], [plainPixels.width, plainPixels.height]);
+  assert.notDeepEqual(gray.data, plainPixels.data);
+  // Gray output works too.
+  assert.equal(
+    writer.image("QRCode", LONG_URL, { version: 20, logo }).data.length,
+    gray.width * gray.height,
+  );
+});
+
+test("style options are validated like the other options", async () => {
+  const writer = await createWriter();
+  const bad = { code: "invalid_option" };
+  assert.throws(() => writer.svg("QRCode", "x", { moduleShape: "hexagon" }), bad);
+  assert.throws(() => writer.svg("QRCode", "x", { eyeShape: "star" }), bad);
+  assert.throws(() => writer.svg("QRCode", "x", { moduleShape: 3 }), bad);
+  assert.throws(() => writer.svg("QRCode", "x", { eyeColor: "red" }), bad);
+  assert.throws(() => writer.svg("QRCode", "x", { eyeColor: "#aaaaaa" }), bad, "contrast 3:1");
+  assert.throws(
+    () =>
+      writer.svg("QRCode", "x", {
+        moduleShape: "dots",
+        foreground: "#777777",
+        background: "#808080",
+      }),
+    bad,
+  );
+  assert.throws(() => writer.svg("QRCode", "x", { logo: {} }), bad);
+  assert.throws(() => writer.svg("QRCode", "x", { logo: null }), bad);
+  assert.throws(() => writer.svg("QRCode", "x", { logo: { image: logoImage(), speed: 1 } }), bad);
+  assert.throws(
+    () =>
+      writer.svg("QRCode", "x", { logo: { image: { ...logoImage(), data: new Uint8Array(5) } } }),
+    bad,
+  );
+  assert.throws(
+    () => writer.svg("QRCode", "x", { logo: { image: { ...logoImage(), width: 0 } } }),
+    bad,
+  );
+  assert.throws(
+    () => writer.svg("QRCode", "x", { logo: { image: { ...logoImage(), channels: 1 } } }),
+    bad,
+  );
+  assert.throws(
+    () => writer.svg("QRCode", "x", { logo: { image: logoImage(), round: "yes" } }),
+    bad,
+  );
+  assert.throws(() => writer.svg("QRCode", "x", { logo: { image: logoImage(), size: 2 } }), bad);
+  assert.throws(() => writer.svg("QRCode", "x", { logo: { image: logoImage() } }), {
+    code: "invalid_option",
+    message: /larger symbol/,
+  });
+  for (const style of [{ moduleShape: "dots" }, { eyeShape: "circle" }, { eyeColor: "#cc0000" }]) {
+    for (const format of ["EAN13", "DataMatrix", "MicroQRCode", "RMQRCode"]) {
+      assert.throws(
+        () => writer.svg(format, format === "EAN13" ? "400638133393" : "1", style),
+        bad,
+        format,
+      );
+    }
+    assert.throws(
+      () => writer.encode("QRCode", "x", style),
+      { message: /unknown option/ },
+      "render only",
+    );
+  }
+  assert.throws(() => writer.svg("DataMatrix", "x", { logo: { image: logoImage() } }), bad);
+  // A transparent logo-sized image is still a logo.
+  assert.throws(
+    () =>
+      writer.scene({
+        width: 100,
+        height: 100,
+        codes: [{ format: "QRCode", data: "x", at: [50, 50], moduleShape: "dots" }],
+      }),
+    bad,
+    "scenes do not take styles",
+  );
+});
+
+test("a background with alpha is transparent in pixels and SVG", async () => {
+  const writer = await createWriter();
+  for (const background of ["#00000000", "ffffff00", "#ffffff80"]) {
+    const image = writer.image("QRCode", "alpha", { background, channels: 4 });
+    const alpha = Number.parseInt(background.slice(-2), 16);
+    assert.equal(image.data[3], alpha, `${background} corner alpha`);
+    assert.match(writer.svg("QRCode", "alpha", { background }), /fill-opacity="0\.(000|502)"/);
+  }
+  // Styled codes keep the transparent background (a light one; black-on-black is rejected).
+  const styled = writer.image("QRCode", "alpha", {
+    moduleShape: "dots",
+    background: "#ffffff00",
+    channels: 4,
+  });
+  assert.equal(styled.data[3], 0);
+  assert.ok(
+    styled.data.some((_, i) => i % 4 === 3 && styled.data[i] === 255),
+    "dark modules are opaque",
+  );
+  // Readers ignore alpha: flatten onto white before scanning.
+  const scanner = await Scanner.create({ mode: "medium", loadWasm, formats: ["QRCode"] });
+  try {
+    assert.deepEqual(scanner.scan(flatten(styled)).values, ["alpha"]);
+  } finally {
+    scanner.dispose?.();
+  }
+});
+
+test("verify reads a styled code back and reports contrast", async () => {
+  const writer = await createWriter();
+  const result = await writer.verify("QRCode", LONG_URL, {
+    moduleShape: "rounded",
+    eyeShape: "circle",
+    eyeColor: "#aa0000",
+    version: 20,
+    logo: { image: logoImage(), size: 0.15 },
+  });
+  assert.equal(result.tried, 12);
+  assert.equal(result.ok, true, JSON.stringify(result.failures));
+  assert.deepEqual([result.passed, result.failures], [12, []]);
+  assert.equal(result.contrast.foreground, 21);
+  assert.ok(result.contrast.eye > 5 && result.contrast.eye < 8, String(result.contrast.eye));
+  assert.equal(result.warnings.length, 1);
+  assert.match(result.warnings[0], /OpenCV/);
+  const plain = await writer.verify("QRCode", "plain", { scanner: { mode: "high" } });
+  assert.deepEqual([plain.ok, plain.tried, plain.warnings], [true, 12, []]);
+  // Ink with alpha is composited over the background, which is over white:
+  // 50% black on white is 7f7f7f (4:1), the same number the writer checks.
+  const half = await writer.verify("QRCode", "a", { foreground: "#00000080" });
+  assert.equal(half.contrast.foreground, 4);
+  assert.equal(
+    (await writer.verify("QRCode", "a", { foreground: "#767676" })).contrast.foreground,
+    4.54,
+  );
+  const ean = await writer.verify("EAN13", "400638133393", { moduleSize: undefined });
+  assert.equal(ean.tried, 12);
+  // A transparent background is checked over white.
+  assert.equal((await writer.verify("QRCode", "t", { background: "#ffffff00" })).ok, true);
+
+  // Nothing to read: ink equal to the paper.
+  const blank = await writer.verify("QRCode", "x", {
+    foreground: "#808080",
+    background: "#808080",
+  });
+  assert.equal(blank.ok, false);
+  assert.equal(blank.passed, 0);
+  assert.equal(blank.contrast.foreground, 1);
+  assert.deepEqual(Object.keys(blank.failures[0]).sort(), [
+    "blur",
+    "moduleSize",
+    "reason",
+    "rotate",
+  ]);
+  assert.equal(blank.failures[0].reason, "not decoded");
+  assert.deepEqual([...new Set(blank.failures.map((f) => f.moduleSize))], [2.5, 3, 4]);
+
+  // A styled code with a foreground too close to the background never gets drawn.
+  const bad = { code: "invalid_option" };
+  await assert.rejects(
+    writer.verify("QRCode", "x", {
+      moduleShape: "dots",
+      foreground: "#777777",
+      background: "#808080",
+    }),
+    bad,
+  );
+  await assert.rejects(writer.verify("EAN13", "400638133393", { moduleShape: "dots" }), bad);
+  for (const key of ["moduleSize", "rotate", "width", "snap"])
+    await assert.rejects(writer.verify("QRCode", "x", { [key]: 3 }), bad, key);
+  await assert.rejects(writer.verify("QRCode", "x", { eyeShpae: "circle" }), bad);
+});
+
+test("payload builders write the formats and the codes read back", async () => {
+  const writer = await createWriter();
+  const p = writer.payload;
+  const bs = String.fromCharCode(92);
+  assert.equal(p.url("https://example.com/a?b=1"), "https://example.com/a?b=1");
+  assert.equal(
+    p.wifi({ ssid: "My;Net", password: "pass-word1", hidden: true }),
+    `WIFI:T:WPA;S:My${bs};Net;P:pass-word1;H:true;;`,
+  );
+  assert.equal(p.wifi({ ssid: "Open" }), "WIFI:T:nopass;S:Open;;");
+  assert.equal(p.tel("+41 44 668 18 00".replaceAll(" ", "")), "tel:+41446681800");
+  assert.equal(p.sms({ number: "+4915112345", message: "Hi" }), "smsto:+4915112345:Hi");
+  assert.equal(
+    p.geo({ latitude: 47.3769, longitude: 8.5417, query: "Zürich HB" }),
+    "geo:47.3769,8.5417?q=Z%C3%BCrich%20HB",
+  );
+  assert.equal(
+    p.mailto({ to: ["a@example.org", "b@example.org"], subject: "Hi & bye", body: "x\ny" }),
+    "mailto:a@example.org,b@example.org?subject=Hi%20%26%20bye&body=x%0D%0Ay",
+  );
+  assert.equal(
+    p.matmsg({ to: "a@example.org", subject: "S", body: "B" }),
+    "MATMSG:TO:a@example.org;SUB:S;BODY:B;;",
+  );
+  const card = p.vcard({
+    firstName: "Ada",
+    lastName: "Lovelace",
+    phones: [{ value: "+441234567", type: ["WORK", "CELL"] }, "+449876543"],
+    emails: ["ada@example.org"],
+    address: { street: "1 Mill Lane", city: "London", type: "HOME" },
+  });
+  assert.match(card, /^BEGIN:VCARD\r\nVERSION:3.0\r\n/);
+  assert.match(card, /TEL;TYPE=WORK,CELL:\+441234567\r\n/);
+  assert.match(card, /\r\nEND:VCARD$/);
+  assert.match(
+    p.mecard({ firstName: "Ada", lastName: "Lovelace", phones: ["+441234567"] }),
+    /^MECARD:N:Lovelace,Ada;TEL:\+441234567;;$/,
+  );
+  const ev = p.event({
+    summary: "Launch",
+    start: "2026-12-24T18:00:00Z",
+    end: "2026-12-24T20:00:00Z",
+  });
+  assert.match(
+    ev,
+    /^BEGIN:VCALENDAR\r\n.*DTSTART:20261224T180000Z\r\nDTEND:20261224T200000Z\r\n.*END:VCALENDAR$/s,
+  );
+
+  // Known answers: the EPC example and the SIX Swiss QR bill example.
+  const epc = p.epc({
+    name: "Red Cross of Belgium",
+    iban: "BE72 0003 2476 8571".replace("BE72 0003 2476 8571", "BE68 5390 0754 7034"),
+    bic: "BPOTBEB1",
+    amount: 123.45,
+    purpose: "CHAR",
+    text: "Urgency fund",
+  });
+  assert.equal(
+    epc,
+    "BCD\n002\n1\nSCT\nBPOTBEB1\nRed Cross of Belgium\nBE68539007547034\nEUR123.45\nCHAR\n\nUrgency fund",
+  );
+  const bill = p.swissQr({
+    iban: "CH4431999123000889012",
+    creditor: {
+      name: "Robert Schneider AG",
+      street: "Rue du Lac",
+      buildingNumber: "1268",
+      postalCode: "2501",
+      town: "Biel",
+      country: "CH",
+    },
+    amount: "2500.25",
+    currency: "CHF",
+    reference: "21 00000 00003 13947 14300 09017",
+    message: "Instruction of 03.04.2019",
+    debtor: {
+      name: "Pia-Maria Rutschmann-Schnyder",
+      line1: "Grosse Marktgasse 28",
+      line2: "9400 Rorschach",
+      country: "CH",
+    },
+  });
+  assert.match(bill, /^SPC\n0200\n1\nCH4431999123000889012\nS\n/);
+  assert.match(
+    bill,
+    /\nK\nPia-Maria Rutschmann-Schnyder\nGrosse Marktgasse 28\n9400 Rorschach\n\n\nCH\n/,
+  );
+  assert.match(bill, /\nQRR\n210000000003139471430009017\n/);
+  const upn = p.upnQr({
+    payerName: "Janez Novak",
+    amount: "123.45",
+    iban: "SI56 1910 0000 0123 438",
+    reference: "SI121234-5-67890",
+    creditorName: "Podjetje d.o.o.",
+    creditorTown: "2000 Maribor",
+  });
+  assert.equal(upn.split("\n")[0], "UPNQR");
+
+  // Draw and read back with the scanner: the payment variants and the cross.
+  const scanner = await Scanner.create({ mode: "medium", loadWasm, formats: ["QRCode"] });
+  try {
+    for (const [data, options] of [
+      [card, {}],
+      [ev, {}],
+      [epc, { variant: "EPCQR" }],
+      [bill, { variant: "SwissQR" }],
+      [bill, { variant: "SwissQR", swissCross: true }],
+      [upn, { variant: "UPNQR" }],
+    ]) {
+      const image = writer.image("QRCode", data, { ...options, moduleSize: 5 });
+      assert.deepEqual(scanner.scan(image).values, [data], JSON.stringify(options));
+    }
+  } finally {
+    scanner.dispose?.();
+  }
+  const withCross = writer.svg("QRCode", bill, { variant: "SwissQR", swissCross: true });
+  assert.notEqual(withCross, writer.svg("QRCode", bill, { variant: "SwissQR" }));
+  assert.equal(writer.encode("QRCode", bill, { variant: "SwissQR" }).variant, "SwissQR");
+});
+
+test("payload builders reject what the formats cannot carry", async () => {
+  const writer = await createWriter();
+  const p = writer.payload;
+  const bad = (code) => (error) => error.name === "WriteError" && error.code === code;
+  assert.throws(
+    () => p.wifi({ ssid: "x", password: "short", security: "WPA" }),
+    bad("invalid_data"),
+  );
+  assert.throws(() => p.wifi({ ssid: "x", security: "WPA3" }), bad("invalid_option"));
+  assert.throws(() => p.wifi({ ssid: "x", colour: "red" }), bad("invalid_option"));
+  assert.throws(() => p.wifi({}), bad("invalid_data"));
+  assert.throws(() => p.wifi({ ssid: 5 }), bad("invalid_option"));
+  assert.throws(() => p.geo({ latitude: 95, longitude: 1 }), bad("invalid_data"));
+  assert.throws(() => p.tel("call me"), bad("invalid_data"));
+  assert.throws(() => p.mailto({ to: "not an address" }), bad("invalid_data"));
+  assert.throws(() => p.url("example.com"), bad("invalid_data"));
+  assert.throws(
+    () => p.epc({ name: "A", iban: "BE68539007547035", amount: 1 }),
+    (e) => e.code === "invalid_data" && /IBAN|checksum|check/i.test(e.message),
+  );
+  assert.throws(
+    () => p.event({ summary: "x", start: "2026-12-24", end: "2026-12-23" }),
+    bad("invalid_data"),
+  );
+  assert.throws(
+    () => p.vcard({ firstName: "A", address: { street: "x", colour: "y" } }),
+    bad("invalid_option"),
+  );
+  assert.throws(() => p.mecard({ middleName: "B", firstName: "A" }), bad("invalid_option"));
+  assert.throws(
+    () => p.swissQr({ iban: "CH4431999123000889012", currency: "CHF" }),
+    bad("invalid_data"),
+  );
+  assert.throws(() => p.upnQr({ iban: "SI56191000000123438" }), bad("invalid_data"));
+  // References are model and number together, without spaces.
+  assert.throws(
+    () =>
+      p.upnQr({
+        iban: "SI56191000000123438",
+        reference: "SI12 1234-5-67890",
+        creditorName: "X",
+        creditorTown: "Y",
+      }),
+    (e) => e.code === "invalid_data" && /without spaces/.test(e.message),
+  );
+  assert.throws(
+    () => p.upnQr({ iban: "SI56191000000123438", creditorName: " X", creditorTown: "Y" }),
+    (e) => e.code === "invalid_data" && /space/.test(e.message),
+  );
+  // QR-IBAN and EUR, a leading zero in the amount, host:port as a URL.
+  const party = {
+    name: "N",
+    street: "S",
+    buildingNumber: "1",
+    postalCode: "2501",
+    town: "Biel",
+    country: "CH",
+  };
+  assert.throws(
+    () =>
+      p.swissQr({
+        iban: "CH4431999123000889012",
+        currency: "EUR",
+        creditor: party,
+        reference: "210000000003139471430009017",
+      }),
+    (e) => e.code === "invalid_data" && /CHF/.test(e.message),
+  );
+  assert.throws(
+    () =>
+      p.swissQr({
+        iban: "CH9300762011623852957",
+        currency: "CHF",
+        creditor: party,
+        amount: "007.5",
+      }),
+    (e) => e.code === "invalid_data" && /leading zeros/.test(e.message),
+  );
+  assert.throws(() => p.url("localhost:3000/x"), bad("invalid_data"));
+  assert.throws(() => p.url("example.com:8080"), bad("invalid_data"));
+  assert.equal(p.tel("*31#123"), "tel:*31%23123");
+  // Wi-Fi: UTF-8 bytes for WPA, 1 to 128 bytes for SAE.
+  assert.equal(p.wifi({ ssid: "x", password: "pässwörd" }), "WIFI:T:WPA;S:x;P:pässwörd;;");
+  assert.equal(p.wifi({ ssid: "x", password: "z", security: "SAE" }), "WIFI:T:SAE;S:x;P:z;;");
+  assert.throws(() => p.wifi({ ssid: "x", password: "z", security: "WPA" }), bad("invalid_data"));
+  assert.throws(
+    () => p.wifi({ ssid: "x", password: "a".repeat(129), security: "SAE" }),
+    bad("invalid_data"),
+  );
+  // The variants check the text, not only the options.
+  assert.throws(
+    () => writer.encode("QRCode", "hello", { variant: "SwissQR" }),
+    bad("invalid_data"),
+  );
+  assert.throws(
+    () => writer.encode("QRCode", "BCD\nx", { variant: "EPCQR", ecc: 2 }),
+    bad("invalid_option"),
+  );
+  assert.throws(() => writer.svg("QRCode", "hello", { swissCross: true }), bad("invalid_option"));
+  assert.throws(() => writer.svg("QRCode", "hello", { swissCross: "yes" }), bad("invalid_option"));
+});
+
+test("payload builders reject bad shapes and text they would alter", async () => {
+  const writer = await createWriter();
+  const p = writer.payload;
+  const bad = (code) => (error) => error.name === "WriteError" && error.code === code;
+  // A bare string where a list is expected would be read letter by letter.
+  assert.throws(() => p.mecard({ firstName: "A", phones: "+441234567" }), bad("invalid_option"));
+  assert.throws(() => p.mecard({ firstName: "A", emails: "a@example.org" }), bad("invalid_option"));
+  assert.throws(
+    () => p.mecard({ firstName: "A", urls: "https://example.org" }),
+    bad("invalid_option"),
+  );
+  assert.throws(() => p.vcard({ firstName: "A", phones: "+441234567" }), bad("invalid_option"));
+  assert.throws(() => p.vcard({ firstName: "A", emails: "a@example.org" }), bad("invalid_option"));
+  assert.throws(
+    () => p.vcard({ firstName: "A", urls: "https://example.org" }),
+    bad("invalid_option"),
+  );
+  // A list where one value is expected is no better.
+  assert.throws(() => p.wifi({ ssid: ["a", "b"] }), bad("invalid_option"));
+  // Options that are not objects.
+  for (const nothing of [null, undefined, 5, "x", []]) {
+    assert.throws(() => p.wifi(nothing), bad("invalid_option"), String(nothing));
+    assert.throws(() => p.vcard(nothing), bad("invalid_option"), String(nothing));
+    assert.throws(() => p.mecard(nothing), bad("invalid_option"), String(nothing));
+    assert.throws(() => p.swissQr(nothing), bad("invalid_option"), String(nothing));
+  }
+  // A lone surrogate is not text: no silent U+FFFD.
+  assert.throws(() => p.wifi({ ssid: "a\ud800b" }), bad("invalid_data"));
+  assert.throws(() => p.wifi({ ssid: "a\udc00" }), bad("invalid_data"));
+  assert.equal(p.wifi({ ssid: "a\ud83d\ude00b" }), "WIFI:T:nopass;S:a\u{1f600}b;;");
+  // The builder enforces the character sets and the single-valued fields.
+  assert.throws(
+    () =>
+      p.upnQr({
+        payerName: "Janez \u4e2d",
+        amount: "1.00",
+        iban: "SI56191000000123438",
+        creditorName: "X",
+        creditorTown: "Y",
+      }),
+    bad("invalid_data"),
+  );
+  assert.throws(() => p.event({ summary: "x", start: "2026-12-24T12:345Z" }), bad("invalid_data"));
+  // A lone CR cannot start a new line.
+  assert.equal(
+    p.matmsg({ to: "a@example.org", subject: "S", body: "x\ry" }),
+    "MATMSG:TO:a@example.org;SUB:S;BODY:x\ny;;",
+  );
+  // An all-hex SSID is quoted so that readers do not take it for hex.
+  assert.equal(p.wifi({ ssid: "CAFE" }), 'WIFI:T:nopass;S:"CAFE";;');
+});
+
+// Shared with scripts/test_python_write.py: the same number gives the same text.
+const NUMBER_TEXT = [
+  [0, "0"],
+  [-0, "0"],
+  [1, "1"],
+  [-1.5, "-1.5"],
+  [47.37, "47.37"],
+  [1e-7, "0.0000001"],
+  [-1e-7, "-0.0000001"],
+  [1.5e-10, "0.00000000015"],
+  [123456.789e-12, "0.000000123456789"],
+  [1e21, "1000000000000000000000"],
+  [1.5e22, "15000000000000000000000"],
+  [1.2345e25, "12345000000000000000000000"],
+];
+
+test("numbers are written as plain decimal text, the same as in Python", async () => {
+  const writer = await createWriter();
+  const p = writer.payload;
+  for (const [n, text] of NUMBER_TEXT.slice(0, 9))
+    assert.equal(p.geo({ latitude: n, longitude: 0 }), `geo:${text},0`, String(n));
+  for (const [n, text] of NUMBER_TEXT.slice(9))
+    assert.equal(p.geo({ latitude: 0, longitude: 0, altitude: n }), `geo:0,0,${text}`, String(n));
+  for (const n of [Infinity, -Infinity, NaN])
+    assert.throws(
+      () => p.geo({ latitude: n, longitude: 0 }),
+      (e) => e.code === "invalid_option",
+    );
+});
+
+test("payload builders: typed entries, types and K addresses behave like Python", async () => {
+  const writer = await createWriter();
+  const p = writer.payload;
+  const bad = (code) => (error) => error.name === "WriteError" && error.code === code;
+  // A typed entry needs a value.
+  assert.throws(() => p.vcard({ phones: [{ type: "WORK" }] }), bad("invalid_option"));
+  assert.throws(() => p.vcard({ phones: [{ value: undefined }] }), bad("invalid_option"));
+  assert.throws(() => p.vcard({ phones: [{ value: "1", extra: "x" }] }), bad("invalid_option"));
+  // TYPE items must be strings, in a list entry and in the address.
+  assert.throws(() => p.vcard({ phones: [{ value: "1", type: [1] }] }), bad("invalid_option"));
+  assert.throws(() => p.vcard({ phones: [{ value: "1", type: 5 }] }), bad("invalid_option"));
+  assert.throws(() => p.vcard({ address: { street: "x", type: [1] } }), bad("invalid_option"));
+  // undefined means absent: a party with line1 undefined is an S address.
+  const party = {
+    name: "N",
+    street: "S",
+    buildingNumber: "1",
+    postalCode: "2501",
+    town: "Biel",
+    country: "CH",
+  };
+  const bill = p.swissQr({
+    iban: "CH9300762011623852957",
+    currency: "CHF",
+    creditor: { ...party, line1: undefined, line2: undefined },
+  });
+  assert.match(bill, /\nS\nN\nS\n1\n2501\nBiel\nCH\n/);
+});
+
+test("importing the writer does not load the scanner", async () => {
+  const source = await readFile(new URL("../dist/write.js", import.meta.url), "utf8");
+  assert.doesNotMatch(
+    source,
+    /^\s*(import|export)\b[^;]*from\s+["'](?:tapirscan|\.\/index\.js)["']/m,
+  );
+  assert.match(source, /import\("tapirscan"\)/);
+});

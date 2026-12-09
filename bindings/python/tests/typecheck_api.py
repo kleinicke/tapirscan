@@ -2,7 +2,18 @@
 
 import tapirscan as barcode
 from tapirscan import Barcode, ImageInput, InspectionResult, PixelImage, ScanResult
-from tapirscan.write import Code, CodeTruth, RandomCode, RandomScene, random_scene
+from tapirscan.write import (
+    Code,
+    CodeTruth,
+    Logo,
+    RandomCode,
+    RandomScene,
+    VerifyResult,
+    WrittenImage,
+    random_scene,
+    svg,
+    verify,
+)
 from typing_extensions import assert_type
 
 
@@ -77,3 +88,40 @@ def scene_consumer(truth: CodeTruth) -> None:
     Code("QRCode", "x", occlude=1)  # type: ignore[call-arg]  # ty: ignore[unknown-argument]
     assert_type(truth.outline, tuple[tuple[float, float], ...])
     assert_type(truth.covered, float)
+
+
+def style_consumer() -> None:
+    """Styled QR options and verify."""
+    logo = Logo(2, 2, bytes(16), size=0.2, round=True)
+    assert_type(
+        svg("QRCode", "x", module_shape="dots", eye_shape="circle", logo=logo), str
+    )
+    svg(
+        "QRCode",
+        "x",
+        eye_color="cc0000",
+        logo={"width": 2, "height": 2, "data": bytes(16)},
+    )
+    assert_type(verify("QRCode", "x", module_shape="rounded", logo=logo), VerifyResult)
+    assert_type(verify("QRCode", "x").failures[0]["module_size"], float)
+    assert_type(Logo.from_image(WrittenImage(1, 1, 4, bytes(4))), Logo)
+    svg("QRCode", "x", module_shape="hexagon")  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
+    verify("QRCode", "x", module_size=3)  # type: ignore[call-arg]
+
+
+def payload_consumer() -> None:
+    """Payload builders return text; wrong fields and types are static errors."""
+    from tapirscan.write import payload  # noqa: PLC0415
+
+    assert_type(payload.wifi(ssid="Cafe", password="correct horse"), str)  # noqa: S106
+    assert_type(
+        payload.swiss_qr(
+            iban="CH4431999123000889012",
+            currency="CHF",
+            creditor={"name": "A", "country": "CH"},
+        ),
+        str,
+    )
+    assert_type(svg("QRCode", "x", variant="SwissQR", swiss_cross=True), str)
+    payload.wifi(ssid="x", security="WPA3")  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
+    payload.geo(latitude=1)  # type: ignore[call-arg]  # ty: ignore[missing-argument]

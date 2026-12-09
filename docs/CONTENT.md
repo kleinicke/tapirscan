@@ -65,6 +65,7 @@ with that check are an `Identcode`. Text alone never yields these three.
 | UPU S10                    | `Code128`               | `UPUS10`                                    |
 | DPD                        | `Code128`               | `DPD`                                       |
 | UPN QR                     | `QRCode`                | `UPNQR`                                     |
+| Swiss QR bill, Girocode    | `QRCode`                | `SwissQR`, `EPCQR`                          |
 | Mailmark 2D                | `DataMatrix`            | `Mailmark2D`                                |
 | DataBar Truncated, Stacked | `DataBar`               | `GS1`                                       |
 

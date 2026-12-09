@@ -1,5 +1,66 @@
 # Release notes
 
+## Unreleased
+
+### Added
+
+- Writer: styled QR Codes in `tapirscan/write` (JavaScript) and `tapirscan.write`
+  (Python): `moduleShape` / `module_shape` (`square`, `rounded`, `dots`),
+  `eyeShape` / `eye_shape` (`square`, `rounded`, `circle`), `eyeColor` /
+  `eye_color` and a centred `logo` (raw RGBA, at most 4096 * 4096 pixels; it
+  makes error correction level H unless `ecc` is given), for `image` and `svg`.
+  Only square eyes are read by every reader: OpenCV's detectors do not read
+  `rounded` or `circle` eyes (Tapirscan, zxing-cpp and zbar do). A color with
+  alpha is composited over the background, which is composited over white, for
+  the 3:1 contrast check. Styles with too little
+  contrast, a logo that hides finder, timing or format modules or too much of the error
+  correction, and styles on other formats are `invalid_option`. See
+  [Styled QR codes](docs/GENERATING_BARCODES.md#styled-qr-codes).
+- Writer: `verify` in both bindings renders a code at 2.5, 3 and 4 px per module,
+  upright and rotated 15 degrees, with and without a mild blur, and reads each
+  render back with the Tapirscan scanner (loaded only when `verify` is called).
+  It is a self-check, not a replacement for testing on target phones.
+
+- Writer: QR payload builders, `writer.payload.wifi({ ssid, password, security,
+hidden })` in JavaScript and `payload.wifi(...)` in Python, and likewise
+  `url`, `vcard`, `mecard`, `mailto`, `matmsg`, `tel`, `sms`, `geo`, `event`,
+  `epc` (Girocode), `swiss_qr` / `swissQr` and `upn_qr` / `upnQr`. They return the
+  text to encode as a QR Code, reject invalid input with `invalid_data` or
+  `invalid_option` and escape each format. The variants `SwissQR` and `EPCQR`
+  fix error correction level M and the size limits; `swiss_cross` /
+  `swissCross` draws the Swiss cross on a `SwissQR` code in `image` and `svg`;
+  the encoder picks the smallest version that carries it (10 for a short bill;
+  12, 14 and 16 are skipped). Rust: `Options::swiss_cross`. Pixels sent to the
+  writer ABI without `logo_width` and `logo_height` are an `invalid_option`.
+  The pure Rust logic is `tapirscan_write::payload`. See
+  [QR payloads](docs/GENERATING_BARCODES.md#qr-payloads).
+  The builders are strict and never alter input: a key given twice, a list where
+  one value is expected (or a bare string where a list is expected), text
+  outside ISO 8859-2 (`UPNQR`) or the Swiss Latin set, a lone surrogate, a Swiss
+  bill over 997 UTF-8 bytes and event times such as `12:345Z` are errors; line
+  breaks are normalised to LF; all-hex Wi-Fi SSIDs and passwords are quoted; an
+  EPC `RF` reference must be a valid ISO 11649 reference; `geo` `query` is a
+  documented vendor extension. Limits: vCard and VEVENT lines are not folded at
+  75 octets, events have no `UID` / `DTSTAMP` unless given (strict importers may
+  require them), `url` and `tel` are checked loosely, the Swiss K address is
+  still written although guidelines v2.4 removed it, and no byte-exact UPN QR
+  specimen was available (layout and control sum follow the ZBS standard).
+  Specification rules: the Swiss character set is that of guidelines 4.1.1, a
+  QR-IBAN or QRR needs `CHF`, amounts have no leading zeros (`0.00` is only for
+  the "DO NOT USE FOR PAYMENT" notice), a UPN reference has no spaces and UPN
+  text no leading or trailing spaces, a WPA password is 8 to 63 UTF-8 bytes (or
+  64 hex) and SAE 1 to 128, `tel` writes `#` as `%23`, and `host:port` is not a
+  URL. JavaScript and Python write numbers as the same plain decimal text. The
+  Wi-Fi quoting of numeric values follows ZXing and is not verified on devices.
+
+### Changed
+
+- Writer ABI version 10 (was 8): new request keys `module_shape`, `eye_shape`,
+  `eye_color`, `logo_*` and `swiss_cross`, and the operation `payload`; logo
+  pixels travel in the request's pixel buffer.
+- Rust: `RenderOptions` is no longer `Copy` (its style can own the logo pixels);
+  pass it by reference or clone it.
+
 ## 1.7.0
 
 The scanner API only changes in some structured content fields. The writer has a

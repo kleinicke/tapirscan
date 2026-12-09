@@ -14,6 +14,8 @@
 )]
 
 use crate::hrt::{self, Art};
+use crate::style::{self, Style};
+use crate::style_draw::{self, Colors};
 use crate::symbol::{BitMatrix, QuietZone, Symbol, SymbolKind};
 use crate::{Error, Result};
 
@@ -137,7 +139,7 @@ impl Padding {
 /// linear symbol in a tall narrow image has to be rotated by 90 degrees.
 ///
 /// [`Error::InvalidOption`]: crate::Error::InvalidOption
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct RenderOptions {
     /// Pixels per module (the narrowest bar, or one matrix cell); `None` is 4.
@@ -194,6 +196,10 @@ pub struct RenderOptions {
     /// zone; the corners use `background`. Multiples of 90 are exact pixel
     /// rotations.
     pub rotate: f32,
+    /// Look of a QR Code: module and eye shapes, eye color and logo. The
+    /// default draws the plain code; any other value is an error for every
+    /// other format and is checked as described at [`Style`].
+    pub style: Style,
 }
 
 impl Default for RenderOptions {
@@ -214,6 +220,7 @@ impl Default for RenderOptions {
             foreground: [0, 0, 0, 255],
             background: [255, 255, 255, 255],
             rotate: 0.0,
+            style: Style::default(),
         }
     }
 }
@@ -386,6 +393,7 @@ pub(crate) struct Layout {
 /// Image size, module size and drawing for `options`.
 pub(crate) fn layout(symbol: &Symbol, options: &RenderOptions) -> Result<Layout> {
     options.validate()?;
+    style::plan(symbol, options)?;
     let rotation = options.rotate.rem_euclid(360.0);
     let nearest = (rotation / 90.0).round();
     let quarters = ((rotation - nearest * 90.0).abs() < 1e-3).then_some(nearest as u8 % 4);
@@ -549,7 +557,7 @@ fn solve(
                 symbol,
                 &RenderOptions {
                     bar_height: Some(bars),
-                    ..*options
+                    ..options.clone()
                 },
             );
         }
@@ -565,12 +573,35 @@ fn solve(
 
 /// Dark coverage (0 = light, 1 = dark) of every pixel, row-major.
 ///
+/// For a styled code this is the plain black-on-white ink of the shaped
+/// modules and eyes: `foreground`, `background`, `eye_color` and the `logo` are
+/// ignored (the logo's area stays as the code draws it, not covered by the
+/// picture), so the result shows the code a reader has to decode.
+///
 /// # Errors
 ///
 /// [`Error::InvalidOption`] for options that are not finite, positive or in
 /// range (see [`RenderOptions`]), and for images above 16384 pixels a side.
 pub fn coverage(symbol: &Symbol, options: &RenderOptions) -> Result<(usize, usize, Vec<f32>)> {
     let l = layout(symbol, options)?;
+    if let Some(plan) = style::plan(symbol, options)? {
+        // The ink of a styled code, eyes included, without the logo.
+        let (black, white) = ([0, 0, 0, 255], [255; 4]);
+        let colors = Colors {
+            fg: black,
+            eye: black,
+            bg: white,
+        };
+        let image = style_draw::raster(&plan, &l, &colors, false);
+        let cov = image
+            .data
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|p| 1.0 - f32::from(p[0]) / 255.0)
+            .collect();
+        return Ok((image.width, image.height, cov));
+    }
     let (w, h, cov) = match l.quarters {
         Some(0) => upright(symbol, &l),
         Some(q) => {
@@ -745,6 +776,30 @@ fn upright(symbol: &Symbol, l: &Layout) -> (usize, usize, Vec<f32>) {
 ///
 /// [`Error::InvalidOption`] as for [`coverage`].
 pub fn gray(symbol: &Symbol, options: &RenderOptions) -> Result<Image> {
+    if let Some(plan) = style::plan(symbol, options)? {
+        // Like the plain gray image: the luma of the colors, alpha ignored.
+        let opaque = |c: [u8; 4]| [c[0], c[1], c[2], 255];
+        let colors = Colors {
+            fg: opaque(options.foreground),
+            eye: opaque(plan.eye),
+            bg: opaque(options.background),
+        };
+        let l = layout(symbol, options)?;
+        let image = style_draw::raster(&plan, &l, &colors, true);
+        let data = image
+            .data
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|p| blend(0.0, luma([p[0], p[1], p[2], 255]), 1.0))
+            .collect();
+        return Ok(Image {
+            width: image.width,
+            height: image.height,
+            channels: 1,
+            data,
+        });
+    }
     let (width, height, cov) = coverage(symbol, options)?;
     let (fg, bg) = (luma(options.foreground), luma(options.background));
     let data = cov.iter().map(|&c| blend(bg, fg, c)).collect();
@@ -762,6 +817,15 @@ pub fn gray(symbol: &Symbol, options: &RenderOptions) -> Result<Image> {
 ///
 /// [`Error::InvalidOption`] as for [`coverage`].
 pub fn rgba(symbol: &Symbol, options: &RenderOptions) -> Result<Image> {
+    if let Some(plan) = style::plan(symbol, options)? {
+        let l = layout(symbol, options)?;
+        let colors = Colors {
+            fg: options.foreground,
+            eye: plan.eye,
+            bg: options.background,
+        };
+        return Ok(style_draw::raster(&plan, &l, &colors, true));
+    }
     let (width, height, cov) = coverage(symbol, options)?;
     let (fg, bg) = (options.foreground, options.background);
     let mut data = Vec::with_capacity(cov.len() * 4);
@@ -1019,7 +1083,7 @@ mod tests {
                 &bars(),
                 &RenderOptions {
                     rotate: deg,
-                    ..opts
+                    ..opts.clone()
                 },
             )
         };
@@ -1055,7 +1119,7 @@ mod tests {
             &sym,
             &RenderOptions {
                 rotate: 0.0,
-                ..opts
+                ..opts.clone()
             },
         )
         .expect("renders");
@@ -1285,7 +1349,13 @@ mod tests {
         let o = exact(Some(100), Some(1000));
         let m = message(gray(&ean(), &o));
         assert!(m.contains("smaller than 1 pixel"), "{m}");
-        let turned = gray_of(&ean(), &RenderOptions { rotate: 90.0, ..o });
+        let turned = gray_of(
+            &ean(),
+            &RenderOptions {
+                rotate: 90.0,
+                ..o.clone()
+            },
+        );
         assert_eq!((turned.width, turned.height), (100, 1000));
     }
 

@@ -538,6 +538,52 @@ The scanner ignores alpha: `pixel_image()` composites it over white, and
 `printed` line in a built-in font and lengthens EAN/UPC guard bars
 (`guard_bars`); `asterisks=True` adds them around Code 39 text.
 
+QR Codes can be styled: `module_shape` (`"square"`, `"rounded"`, `"dots"`),
+`eye_shape` (`"square"`, `"rounded"`, `"circle"`), `eye_color` and `logo` (a
+`Logo(width, height, rgba, size=..., margin=..., round=...)` or a dict; it makes
+error correction level H unless you pass `ecc`). `verify("QRCode", data,
+**options)` draws the code at small sizes, tilted and blurred, reads each render
+with the scanner (loaded only then) and returns `VerifyResult(ok, passed, tried,
+failures, contrast, warnings)`; rounded or circle eyes add a warning because
+OpenCV-based readers do not read them. It is a self-check, not a replacement for testing on target
+phones; see
+[Styled QR codes](https://github.com/kleinicke/tapirscan/blob/main/docs/GENERATING_BARCODES.md#styled-qr-codes).
+
+`payload` builds the text of the common QR payloads, so you do not write the
+formats by hand. Each function validates its fields, escapes them for the format
+and returns the string to pass as the data of a `"QRCode"`; a value the format
+cannot carry raises `WriteError` (`"invalid_data"`, or `"invalid_option"` for a
+value of the wrong type) instead of being changed:
+
+```python
+from tapirscan.write import payload, svg
+
+wifi = payload.wifi(ssid="Cafe", password="correct horse", security="WPA")
+svg("QRCode", wifi)
+
+bill = payload.swiss_qr(
+    iban="CH4431999123000889012",
+    currency="CHF",
+    amount="2500.25",
+    reference="21 00000 00003 13947 14300 09017",
+    creditor={"name": "Robert Schneider AG", "street": "Rue du Lac",
+              "building_number": "1268", "postal_code": "2501", "town": "Biel",
+              "country": "CH"},
+)
+svg("QRCode", bill, variant="SwissQR", swiss_cross=True)
+```
+
+The builders are `url`, `wifi`, `vcard`, `mecard`, `mailto`, `matmsg`, `tel`,
+`sms`, `geo`, `event`, `epc` (Girocode), `swiss_qr` and `upn_qr`. The variants
+`"EPCQR"`, `"SwissQR"` and `"UPNQR"` fix error correction level M and check the
+size limit and the start of the text; `swiss_cross=True` is an option of `svg` and
+`image` that adds the Swiss cross (7/46 of the code's side) to a `"SwissQR"` code.
+A bare string where a list is expected (`phones="+4412"`), a list where one value
+is expected and a lone surrogate are `WriteError`s. An unknown keyword argument is
+Python's own `TypeError` (JavaScript raises `WriteError` with `"invalid_option"`
+for an unknown option). See
+[QR payloads](https://github.com/kleinicke/tapirscan/blob/main/docs/GENERATING_BARCODES.md#qr-payloads).
+
 `sample.image` is a `WrittenImage` (`width`, `height`, `channels`, `data`). A
 rejected payload or option raises `WriteError` (a `ValueError`) with the
 encoder's message and a `.code` shared with JavaScript: `"invalid_data"`,

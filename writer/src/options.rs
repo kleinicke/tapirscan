@@ -77,6 +77,8 @@ impl StructuredAppend {
 /// | `multibyte` | QR, Micro QR, rMQR, Han Xin |
 /// | `composite`, `composite_type` | EAN/UPC, every `DataBar`, Code 128 with `gs1` |
 /// | `bearer` | ITF |
+/// | `logo` | QR |
+/// | `swiss_cross` | QR with [`Variant::SwissQr`] |
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 #[allow(clippy::struct_excessive_bools)] // independent format switches, not a state machine
@@ -153,6 +155,19 @@ pub struct Options {
     /// ITF bearer bars: width of the box drawn around the symbol, in modules
     /// (0 = none). Default 5 for [`Variant::Itf14`], else none.
     pub bearer: Option<u8>,
+    /// QR Code: the symbol will carry a logo ([`crate::style::Logo`]), so
+    /// `ecc` defaults to level H (3) instead of M. The renderer checks that
+    /// the logo leaves the code readable; this flag only picks the default
+    /// level, so an explicit `ecc` wins.
+    pub logo: bool,
+    /// QR Code with [`Variant::SwissQr`]: the symbol will carry the Swiss
+    /// cross ([`crate::Style::swiss_cross`]). The cross has a fixed size (7 of
+    /// 46 mm), so a small bill's QR Code is too small to carry it within the
+    /// error-correction guard rails; with this flag the encoder uses the
+    /// smallest version of at least the natural one that can (a larger
+    /// version only adds white modules around the data; 25 is the limit of
+    /// the QR-bill specification). The renderer still checks the budget.
+    pub swiss_cross: bool,
 }
 
 /// An [`Options`] field, for the applicability check.
@@ -179,6 +194,8 @@ pub(crate) enum Field {
     Composite,
     CompositeType,
     Bearer,
+    Logo,
+    SwissCross,
 }
 
 impl Field {
@@ -206,6 +223,8 @@ impl Field {
             Self::Composite => "composite",
             Self::CompositeType => "composite_type",
             Self::Bearer => "bearer",
+            Self::Logo => "logo",
+            Self::SwissCross => "swiss_cross",
         }
     }
 }
@@ -235,6 +254,8 @@ impl Options {
             (Field::Composite, self.composite.is_some()),
             (Field::CompositeType, self.composite_type.is_some()),
             (Field::Bearer, self.bearer.is_some()),
+            (Field::Logo, self.logo),
+            (Field::SwissCross, self.swiss_cross),
         ]
         .into_iter()
         .filter_map(|(field, set)| set.then_some(field))
@@ -256,8 +277,8 @@ impl Options {
 fn accepted(format: Format) -> &'static [Field] {
     use Field::{
         AddOn, Bearer, CheckDigits, Columns, Compact, Composite, CompositeType, Dmre, Ecc, Eci,
-        Gs1, Layers, Mask, Mode, Multibyte, Primary, ReaderInit, Rows, Shape, StructuredAppend,
-        Version,
+        Gs1, Layers, Logo, Mask, Mode, Multibyte, Primary, ReaderInit, Rows, Shape,
+        StructuredAppend, SwissCross, Version,
     };
     match format {
         Format::Ean13 | Format::Ean8 | Format::Upca | Format::Upce => {
@@ -274,7 +295,17 @@ fn accepted(format: Format) -> &'static [Field] {
         Format::Itf => &[CheckDigits, Bearer],
         Format::DataBar | Format::DataBarLimited => &[Composite, CompositeType],
         Format::DataBarExpanded => &[Columns, Composite, CompositeType],
-        Format::QrCode => &[Ecc, Version, Mask, Eci, Gs1, Multibyte, StructuredAppend],
+        Format::QrCode => &[
+            Ecc,
+            Version,
+            Mask,
+            Eci,
+            Gs1,
+            Multibyte,
+            StructuredAppend,
+            Logo,
+            SwissCross,
+        ],
         Format::MicroQrCode => &[Ecc, Version, Mask, Multibyte],
         Format::RmQrCode => &[Ecc, Rows, Columns, Eci, Gs1, Multibyte],
         Format::DataMatrix => &[
@@ -317,7 +348,7 @@ fn accepted(format: Format) -> &'static [Field] {
 /// The fields `variant` sets itself, which the caller must leave unset.
 fn fixed_by(variant: Variant) -> &'static [Field] {
     use Field::{
-        CheckDigits, Columns, Compact, Composite, CompositeType, Dmre, Ecc, Eci, Gs1, Layers,
+        CheckDigits, Columns, Compact, Composite, CompositeType, Dmre, Ecc, Eci, Gs1, Layers, Logo,
         Multibyte, ReaderInit, Rows, StructuredAppend, Version,
     };
     match variant {
@@ -325,7 +356,10 @@ fn fixed_by(variant: Variant) -> &'static [Field] {
         Variant::Hibc => &[CheckDigits, Gs1],
         Variant::Logmars => &[],
         Variant::UpuS10 | Variant::Dpd | Variant::Sscc18 | Variant::Ean14 => &[Gs1],
-        Variant::UpnQr => &[Ecc, Version, Eci, Gs1, Multibyte, StructuredAppend],
+        Variant::UpnQr => &[Ecc, Version, Eci, Gs1, Multibyte, StructuredAppend, Logo],
+        Variant::SwissQr | Variant::EpcQr => {
+            &[Ecc, Version, Eci, Gs1, Multibyte, StructuredAppend, Logo]
+        }
         Variant::Mailmark2D => &[Eci, Gs1, Dmre, ReaderInit, StructuredAppend],
         Variant::Truncated => &[Composite, CompositeType],
         Variant::Stacked | Variant::StackedOmni => &[Columns, Rows],
@@ -350,15 +384,26 @@ pub(crate) fn check(format: Format, o: &Options) -> Result<()> {
         if let Some(variant) = o.variant
             && fixed.contains(&field)
         {
-            return Err(Error::InvalidOption(format!(
-                "{variant} sets `{name}` itself"
-            )));
+            return Err(Error::InvalidOption(if field == Field::Logo {
+                // `logo` only picks the default `ecc`, which the variant fixes.
+                format!(
+                    "`logo` cannot be combined with {variant} (it fixes its own symbol \
+                     parameters, error correction level included)"
+                )
+            } else {
+                format!("{variant} sets `{name}` itself")
+            }));
         }
         if !accepted(format).contains(&field) {
             return Err(Error::InvalidOption(format!(
                 "{format} does not take `{name}`"
             )));
         }
+    }
+    if o.swiss_cross && o.variant != Some(Variant::SwissQr) {
+        return Err(Error::InvalidOption(
+            "`swiss_cross` is for codes made with variant SwissQR".into(),
+        ));
     }
     if o.gs1_strict && !o.gs1 {
         return Err(Error::InvalidOption("`gs1_strict` needs `gs1`".into()));
@@ -476,10 +521,12 @@ mod tests {
             composite_type: Some(1),
             variant: None,
             bearer: Some(1),
+            logo: true,
+            swiss_cross: true,
         };
         for field in all.set_fields() {
             assert!(used.contains(&field), "{} is unused", field.name());
         }
-        assert_eq!(all.set_fields().count(), 21);
+        assert_eq!(all.set_fields().count(), 23);
     }
 }

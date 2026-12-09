@@ -240,7 +240,44 @@ pub struct Symbol {
     pub variant: Option<crate::Variant>,
 }
 
+/// What a renderer needs to know about a QR Code symbol (not Micro QR or
+/// rMQR); see [`Symbol::qr_info`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct QrInfo {
+    /// Version 1-40; the symbol is `17 + 4 * version` modules square.
+    pub version: u8,
+    /// Error-correction level: 0-3 = L, M, Q, H, as [`crate::Options::ecc`].
+    pub ecc: u8,
+    /// `true` for every function module: finder patterns with their
+    /// separators, alignment patterns, timing patterns, format and version
+    /// information and the dark module. The rest carries codewords.
+    pub function: BitMatrix,
+    /// Centres (column, row) of the alignment patterns.
+    pub alignment: Vec<(usize, usize)>,
+}
+
+impl QrInfo {
+    /// Top-left module (column, row) of the three 7 by 7 finder patterns.
+    #[must_use]
+    pub fn finders(&self) -> [(usize, usize); 3] {
+        let far = self.function.width - 7;
+        [(0, 0), (far, 0), (0, far)]
+    }
+}
+
 impl Symbol {
+    /// Version, error-correction level and function modules of a QR Code
+    /// symbol, read from its matrix; `None` for every other format (Micro QR
+    /// and rMQR included).
+    #[must_use]
+    pub fn qr_info(&self) -> Option<QrInfo> {
+        match (&self.kind, self.format) {
+            (SymbolKind::Matrix(m), Format::QrCode) => crate::qr::info(m),
+            _ => None,
+        }
+    }
+
     pub(crate) fn new(format: Format, kind: SymbolKind, text: String) -> Self {
         let (left, right, top, bottom) = format.quiet_zone();
         let mut quiet_zone = QuietZone {

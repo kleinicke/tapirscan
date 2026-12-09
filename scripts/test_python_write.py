@@ -10,6 +10,7 @@ import sys
 import threading
 import unittest
 from collections.abc import Callable
+from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
 from typing import Any, Literal, cast
@@ -26,6 +27,7 @@ from tapirscan.write import (
     Code,
     CodeTruth,
     ImageBackground,
+    Logo,
     RandomCode,
     Scene,
     SceneEffects,
@@ -34,9 +36,11 @@ from tapirscan.write import (
     WrittenImage,
     encode,
     image,
+    payload,
     random_scene,
     scene,
     svg,
+    verify,
 )
 
 HAS_READER = (
@@ -674,6 +678,529 @@ class WriteTest(unittest.TestCase):
             for name, value in parity_cases().items()
         }
         self.assertEqual(digests, PARITY_DIGESTS)
+
+
+LONG_URL = "https://example.com/tapirscan/styled/qr/codes?with=a-long-payload"
+
+
+def logo_pixels(side: int = 16) -> Logo:
+    """Build a solid blue RGBA square."""
+    return Logo(side, side, bytes([20, 120, 190, 255]) * side * side, size=0.15)
+
+
+class StyledQrTest(unittest.TestCase):
+    """Styled QR Codes and verify through the native writer."""
+
+    def test_shapes_and_logo(self) -> None:
+        """Shapes change the SVG; a logo is an image element and implies ecc H."""
+        plain = svg("QRCode", "styled")
+        self.assertNotIn("<image", plain)
+        self.assertIn("A0.5 0.5", svg("QRCode", "styled", module_shape="rounded"))
+        self.assertIn("A0.45 0.45", svg("QRCode", "styled", module_shape="dots"))
+        eyes = svg("QRCode", "styled", eye_shape="circle", eye_color="#aa0000")
+        self.assertIn("aa0000", eyes)
+        self.assertIn("A3.5 3.5", eyes)
+        self.assertNotEqual(svg("QRCode", "styled", eye_shape="rounded"), plain)
+        square = svg("QRCode", "styled", module_shape="square", eye_shape="square")
+        self.assertEqual(square, plain)
+        for shape in ("square", "rounded", "dots"):
+            for eye in ("square", "rounded", "circle"):
+                img = image("QRCode", "styled", module_shape=shape, eye_shape=eye)
+                base = image("QRCode", "styled")
+                self.assertEqual((img.width, img.height), (base.width, base.height))
+                self.assertEqual(len(img.data), img.width * img.height)
+        logo = logo_pixels()
+        self.assertIn("<image ", svg("QRCode", LONG_URL, version=20, logo=logo))
+        same = {"width": 16, "height": 16, "data": logo.data, "size": 0.15}
+        a = image("QRCode", LONG_URL, version=20, logo=logo, channels=4)
+        b = image("QRCode", LONG_URL, version=20, logo=same, ecc=3, channels=4)
+        self.assertEqual(a, b)
+        with self.assertRaisesRegex(WriteError, "logo"):
+            image("QRCode", LONG_URL, version=20, logo=logo, ecc=0)
+        rgba = Logo.from_image(
+            image("QRCode", "x", channels=4), size=0.15, round=True, margin=2
+        )
+        self.assertIn("<image ", svg("QRCode", LONG_URL, version=20, logo=rgba))
+
+    def test_invalid_options(self) -> None:
+        """Bad values and styles on other formats are invalid_option."""
+        good = logo_pixels()
+        cases: list[dict[str, Any]] = [
+            {"module_shape": "hexagon"},
+            {"module_shape": 3},
+            {"eye_shape": "star"},
+            {"eye_color": "red"},
+            {"eye_color": "#aaaaaa"},
+            {"module_shape": "dots", "foreground": "777777", "background": "808080"},
+            {"logo": {}},
+            {"logo": "logo.png"},
+            {"logo": {**good.__dict__, "speed": 1}},
+            {"logo": Logo(16, 16, b"\x00" * 5)},
+            {"logo": Logo(0, 16, b"")},
+            {"logo": Logo(16, 16, good.data, round=1)},  # type: ignore[arg-type]
+            {"logo": Logo(16, 16, good.data, size=2.0)},
+            {"logo": good},  # too big for a version 1 code
+        ]
+        for case in cases:
+            with self.subTest(case=case), self.assertRaises(WriteError) as caught:
+                svg("QRCode", "x", **case)
+            self.assertEqual(caught.exception.code, "invalid_option")
+        for style in (
+            {"module_shape": "dots"},
+            {"eye_shape": "circle"},
+            {"eye_color": "cc0000"},
+            {"logo": good},
+        ):
+            for fmt, data in (("EAN13", "400638133393"), ("DataMatrix", "1")):
+                with self.subTest(style=style, fmt=fmt):
+                    with self.assertRaises(WriteError) as caught:
+                        svg(fmt, data, **style)  # type: ignore[arg-type]
+                    self.assertEqual(caught.exception.code, "invalid_option")
+        with self.assertRaisesRegex(WriteError, "unknown option"):
+            encode("QRCode", "x", module_shape="dots")  # type: ignore[call-arg]
+
+    def test_transparent_background(self) -> None:
+        """An alpha background stays transparent in pixels and SVG."""
+        for background, alpha in (("ffffff00", 0), ("#ffffff80", 0x80)):
+            img = image("QRCode", "alpha", background=background, channels=4)
+            self.assertEqual(img.data[3], alpha)
+            self.assertRegex(
+                svg("QRCode", "alpha", background=background), "fill-opacity"
+            )
+        styled = image(
+            "QRCode", "alpha", module_shape="dots", background="ffffff00", channels=4
+        )
+        self.assertEqual(styled.data[3], 0)
+        self.assertIn(255, styled.data[3::4])
+        with self.assertRaisesRegex(WriteError, "contrast"):
+            image("QRCode", "alpha", module_shape="dots", background="000000")
+        # A transparent background is checked over white, whatever its color.
+        image("QRCode", "alpha", module_shape="dots", background="00000000")
+        if HAS_READER:
+            self.assertEqual(read(styled, ["QRCode"]), ["alpha"])
+
+    @unittest.skipUnless(HAS_READER, "scanner library not built")
+    def test_verify(self) -> None:
+        """Verify reads a styled code back, and fails on an unreadable one."""
+        result = verify(
+            "QRCode",
+            LONG_URL,
+            module_shape="rounded",
+            eye_shape="circle",
+            eye_color="#aa0000",
+            version=20,
+            logo=logo_pixels(),
+        )
+        self.assertTrue(result.ok, result.failures)
+        self.assertEqual((result.passed, result.tried, result.failures), (12, 12, []))
+        self.assertEqual(result.contrast.foreground, 21)
+        self.assertAlmostEqual(result.contrast.eye, 6.5, delta=1.5)
+        self.assertEqual(len(result.warnings), 1)
+        self.assertIn("OpenCV", result.warnings[0])
+        plain = verify("QRCode", "plain", scanner_mode="high")
+        self.assertTrue(plain.ok)
+        self.assertEqual(plain.warnings, [])
+        # Ink with alpha is composited over the background, which is over white.
+        half = verify("QRCode", "a", foreground="#00000080")
+        self.assertEqual(half.contrast.foreground, 4.0)
+        self.assertEqual(
+            verify("QRCode", "a", foreground="#767676").contrast.foreground, 4.54
+        )
+        self.assertTrue(verify("QRCode", "t", background="#ffffff00").ok)
+        blank = verify("QRCode", "x", foreground="808080", background="808080")
+        self.assertFalse(blank.ok)
+        self.assertEqual((blank.passed, blank.contrast.foreground), (0, 1))
+        self.assertEqual(blank.failures[0]["reason"], "not decoded")
+        self.assertEqual({f["module_size"] for f in blank.failures}, {2.5, 3, 4})
+        for style in (
+            {"module_shape": "dots", "foreground": "777777", "background": "808080"},
+            {"module_size": 3},
+            {"rotate": 15},
+            {"width": 200},
+        ):
+            with self.subTest(style=style), self.assertRaises(WriteError) as caught:
+                verify("QRCode", "x", **style)  # type: ignore[arg-type]
+            self.assertEqual(caught.exception.code, "invalid_option")
+        with self.assertRaisesRegex(WriteError, "unknown option"):
+            verify("QRCode", "x", eye_shpae="circle")  # type: ignore[call-arg]
+        with self.assertRaises(WriteError):
+            verify("EAN13", "400638133393", module_shape="dots")  # type: ignore[call-arg]
+
+    def test_payload_builders(self) -> None:
+        """Builders write the formats; payment variants and the cross read back."""
+        self.assertEqual(
+            payload.wifi(ssid="Cafe;1", password="correct horse", hidden=True),  # noqa: S106
+            "WIFI:T:WPA;S:Cafe\\;1;P:correct horse;H:true;;",
+        )
+        self.assertEqual(payload.wifi(ssid="Open"), "WIFI:T:nopass;S:Open;;")
+        self.assertEqual(
+            payload.url("https://example.com/a?b=1"), "https://example.com/a?b=1"
+        )
+        self.assertEqual(payload.tel("+41446681800"), "tel:+41446681800")
+        self.assertTrue(
+            payload.geo(latitude=47.37, longitude=8.54).startswith("geo:47.37,8.54")
+        )
+        card = payload.vcard(
+            first_name="Ada",
+            last_name="Lovelace",
+            phones=[{"value": "+441234", "type": ["WORK", "CELL"]}, "+4455"],
+            emails=["ada@example.com"],
+            address={"city": "London", "country": "UK", "type": "HOME"},
+        )
+        self.assertTrue(card.startswith("BEGIN:VCARD\r\nVERSION:3.0\r\n"))
+        self.assertIn("TEL;TYPE=WORK,CELL:+441234", card)
+        self.assertIn("ADR;TYPE=HOME:", card)
+        self.assertIn("MECARD:", payload.mecard(last_name="Ada", phones=["+4455"]))
+        self.assertTrue(
+            payload.mailto(
+                to=["a@example.com", "b@example.com"], body="x\ny"
+            ).startswith("mailto:")
+        )
+        self.assertTrue(payload.matmsg(to="a@example.com").startswith("MATMSG:"))
+        self.assertTrue(
+            payload.sms(number="+4455", message="hi").upper().startswith("SMSTO:")
+        )
+        ev = payload.event(
+            summary="Party", start="2026-12-24T18:00:00Z", duration="PT2H"
+        )
+        self.assertIn("BEGIN:VEVENT", ev)
+        epc = payload.epc(
+            name="Red Cross of Belgium",
+            iban="BE68 5390 0754 7034",
+            bic="BPOTBEB1",
+            amount="123.45",
+            purpose="CHAR",
+            text="Urgency fund",
+        )
+        self.assertEqual(
+            epc,
+            "BCD\n002\n1\nSCT\nBPOTBEB1\nRed Cross of Belgium\n"
+            "BE68539007547034\nEUR123.45\nCHAR\n\nUrgency fund",
+        )
+        bill = payload.swiss_qr(
+            iban="CH4431999123000889012",
+            currency="CHF",
+            amount=2500.25,
+            reference="21 00000 00003 13947 14300 09017",
+            message="Instruction of 03.04.2019",
+            creditor={
+                "name": "Robert Schneider AG",
+                "street": "Rue du Lac",
+                "building_number": "1268",
+                "postal_code": "2501",
+                "town": "Biel",
+                "country": "CH",
+            },
+            debtor={
+                "name": "Pia-Maria Rutschmann-Schnyder",
+                "line1": "Grosse Marktgasse 28",
+                "line2": "9400 Rorschach",
+                "country": "CH",
+            },
+        )
+        self.assertTrue(bill.startswith("SPC\n0200\n1\nCH4431999123000889012\nS\n"))
+        self.assertIn("\nQRR\n210000000003139471430009017\n", bill)
+        upn = payload.upn_qr(
+            payer_name="Janez Novak",
+            amount="123.45",
+            iban="SI56 1910 0000 0123 438",
+            reference="SI121234-5-67890",
+            creditor_name="Podjetje d.o.o.",
+            creditor_town="2000 Maribor",
+        )
+        self.assertEqual(upn.split("\n")[0], "UPNQR")
+        self.assertNotEqual(
+            svg("QRCode", bill, variant="SwissQR", swiss_cross=True),
+            svg("QRCode", bill, variant="SwissQR"),
+        )
+        if HAS_READER:
+            for data, options in (
+                (card, {}),
+                (epc, {"variant": "EPCQR"}),
+                (bill, {"variant": "SwissQR", "swiss_cross": True}),
+                (upn, {"variant": "UPNQR"}),
+            ):
+                img = image("QRCode", data, module_size=5, **options)  # type: ignore[arg-type]
+                self.assertEqual(read(img, ["QRCode"]), [data], options)
+
+    def test_payload_rejects_what_formats_cannot_carry(self) -> None:
+        """Invalid input raises the shared error codes instead of being repaired."""
+
+        def code(call: Callable[[], object]) -> str:
+            with self.assertRaises(WriteError) as caught:
+                call()
+            return caught.exception.code
+
+        self.assertEqual(
+            code(lambda: payload.wifi(ssid="x", password="short")),  # noqa: S106
+            "invalid_data",
+        )
+        self.assertEqual(
+            code(lambda: payload.wifi(ssid="x", security="WPA3")), "invalid_option"
+        )  # type: ignore[arg-type]
+        self.assertEqual(code(lambda: payload.wifi(ssid=5)), "invalid_option")  # type: ignore[arg-type]
+        with self.assertRaises(TypeError):  # unknown keywords are Python's own error
+            payload.wifi(ssid="x", colour="red")  # type: ignore[call-arg]
+        self.assertEqual(
+            code(lambda: payload.geo(latitude=95, longitude=1)), "invalid_data"
+        )
+        self.assertEqual(code(lambda: payload.tel("call me")), "invalid_data")
+        self.assertEqual(code(lambda: payload.url("example.com")), "invalid_data")
+        self.assertEqual(
+            code(lambda: payload.epc(name="A", iban="BE68539007547035", amount=1)),
+            "invalid_data",
+        )
+        self.assertEqual(
+            code(lambda: payload.vcard(address={"street": "x", "colour": "y"})),  # type: ignore[typeddict-unknown-key]
+            "invalid_option",
+        )
+        self.assertEqual(
+            code(
+                lambda: payload.swiss_qr(
+                    iban="CH4431999123000889012", currency="CHF", creditor={}
+                )
+            ),
+            "invalid_data",
+        )
+        self.assertEqual(
+            code(lambda: svg("QRCode", "hello", variant="SwissQR")), "invalid_data"
+        )
+        self.assertEqual(
+            code(lambda: svg("QRCode", "hello", swiss_cross=True)), "invalid_option"
+        )
+        self.assertEqual(
+            code(lambda: svg("QRCode", "hello", swiss_cross="yes")),  # type: ignore[arg-type]
+            "invalid_option",
+        )
+
+    def test_payload_rejects_shapes_and_text_it_would_alter(self) -> None:
+        """A bare string is no list, a lone surrogate is no text, odd numbers fail."""
+
+        def code(call: Callable[[], object]) -> str:
+            with self.assertRaises(WriteError) as caught:
+                call()
+            return caught.exception.code
+
+        # A bare string where a list is expected would be read letter by letter.
+        for call in (
+            lambda: payload.mecard(first_name="A", phones="+441234567"),  # type: ignore[arg-type]
+            lambda: payload.mecard(first_name="A", emails="a@example.org"),  # type: ignore[arg-type]
+            lambda: payload.mecard(first_name="A", urls="https://example.org"),  # type: ignore[arg-type]
+            lambda: payload.vcard(first_name="A", phones="+441234567"),  # type: ignore[arg-type]
+            lambda: payload.vcard(first_name="A", emails="a@example.org"),  # type: ignore[arg-type]
+            lambda: payload.vcard(first_name="A", urls="https://example.org"),  # type: ignore[arg-type]
+            lambda: payload.mailto(to={"a@example.org"}),  # type: ignore[arg-type]
+            lambda: payload.wifi(ssid=["a", "b"]),  # type: ignore[arg-type]
+            lambda: payload.vcard(first_name="A", address="1 Mill Lane"),  # type: ignore[arg-type]
+        ):
+            self.assertEqual(code(call), "invalid_option")
+        # A lone surrogate raises the shared error, not UnicodeEncodeError.
+        self.assertEqual(code(lambda: payload.wifi(ssid="a\ud800b")), "invalid_data")
+        self.assertEqual(
+            payload.wifi(ssid="a\U0001f600b"), "WIFI:T:nopass;S:a\U0001f600b;;"
+        )
+        # Numbers: Fraction and odd Decimals are errors of the shared kind, never
+        # decimal.InvalidOperation; exponents are written out.
+        self.assertEqual(
+            code(lambda: payload.geo(latitude=Fraction(1, 3), longitude=1)),  # type: ignore[arg-type]
+            "invalid_option",
+        )
+        self.assertEqual(
+            code(lambda: payload.geo(latitude=Decimal("sNaN"), longitude=1)),
+            "invalid_option",
+        )
+        self.assertEqual(
+            code(lambda: payload.geo(latitude=float("nan"), longitude=1)),
+            "invalid_option",
+        )
+        self.assertEqual(
+            payload.geo(latitude=Decimal("1E+1"), longitude=Fraction(2, 1)),
+            "geo:10,2",
+        )
+        # The builder checks the character set and times itself.
+        self.assertEqual(
+            code(
+                lambda: payload.upn_qr(
+                    iban="SI56191000000123438",
+                    creditor_name="Janez \u4e2d",
+                    creditor_town="Maribor",
+                )
+            ),
+            "invalid_data",
+        )
+        self.assertEqual(
+            code(lambda: payload.event(summary="x", start="2026-12-24T12:345Z")),
+            "invalid_data",
+        )
+        self.assertEqual(
+            payload.matmsg(to="a@example.org", subject="S", body="x\ry"),
+            "MATMSG:TO:a@example.org;SUB:S;BODY:x\ny;;",
+        )
+        self.assertEqual(payload.wifi(ssid="CAFE"), 'WIFI:T:nopass;S:"CAFE";;')
+
+    def test_numbers_are_plain_decimal_like_javascript(self) -> None:
+        """Same inputs and text as NUMBER_TEXT in the JavaScript write test."""
+        small = [
+            (0, "0"),
+            (-0.0, "0"),
+            (1, "1"),
+            (1.0, "1"),
+            (-1.5, "-1.5"),
+            (47.37, "47.37"),
+            (1e-7, "0.0000001"),
+            (-1e-7, "-0.0000001"),
+            (1.5e-10, "0.00000000015"),
+            (123456.789e-12, "0.000000123456789"),
+        ]
+        large = [
+            (1e21, "1000000000000000000000"),
+            (1.5e22, "15000000000000000000000"),
+            (1.2345e25, "12345000000000000000000000"),
+        ]
+        for n, text in small:
+            self.assertEqual(payload.geo(latitude=n, longitude=0), f"geo:{text},0", n)
+        for n, text in large:
+            self.assertEqual(
+                payload.geo(latitude=0, longitude=0, altitude=n), f"geo:0,0,{text}", n
+            )
+        # A Decimal keeps its digits (amounts keep trailing zeros); -0 loses its sign.
+        self.assertEqual(
+            payload.geo(latitude=Decimal("1.50"), longitude=Decimal("-0.0")),
+            "geo:1.50,0.0",
+        )
+
+        def code(call: Callable[[], object]) -> str:
+            with self.assertRaises(WriteError) as caught:
+                call()
+            return caught.exception.code
+
+        for n in (float("inf"), float("-inf"), float("nan")):
+            self.assertEqual(
+                code(lambda n=n: payload.geo(latitude=n, longitude=0)), "invalid_option"
+            )
+
+    def test_typed_entries_types_and_k_addresses_like_javascript(self) -> None:
+        """Mirror of the JavaScript test of the same shape rules."""
+
+        def code(call: Callable[[], object]) -> str:
+            with self.assertRaises(WriteError) as caught:
+                call()
+            return caught.exception.code
+
+        for call in (
+            lambda: payload.vcard(phones=[{"type": "WORK"}]),  # type: ignore[list-item]
+            lambda: payload.vcard(phones=[{"value": None}]),  # type: ignore[typeddict-item]
+            lambda: payload.vcard(phones=[{"value": "1", "extra": "x"}]),  # type: ignore[typeddict-unknown-key]
+            lambda: payload.vcard(phones=[{"value": "1", "type": [1]}]),  # type: ignore[list-item]
+            lambda: payload.vcard(phones=[{"value": "1", "type": 5}]),  # type: ignore[typeddict-item]
+            lambda: payload.vcard(address={"street": "x", "type": [1]}),  # type: ignore[list-item]
+        ):
+            self.assertEqual(code(call), "invalid_option")
+        party: payload.SwissParty = {
+            "name": "N",
+            "street": "S",
+            "building_number": "1",
+            "postal_code": "2501",
+            "town": "Biel",
+            "country": "CH",
+        }
+        # None means absent: line1=None leaves an S address.
+        bill = payload.swiss_qr(
+            iban="CH9300762011623852957",
+            currency="CHF",
+            creditor={**party, "line1": None, "line2": None},  # type: ignore[typeddict-item]
+        )
+        self.assertIn("\nS\nN\nS\n1\n2501\nBiel\nCH\n", bill)
+
+    def test_payload_builders_follow_the_specifications(self) -> None:
+        """Findings of the specification review: each rule rejects and accepts."""
+
+        def code(call: Callable[[], object]) -> str:
+            with self.assertRaises(WriteError) as caught:
+                call()
+            return caught.exception.code
+
+        upn = {
+            "iban": "SI56191000000123438",
+            "creditor_name": "X",
+            "creditor_town": "Y",
+        }
+        self.assertEqual(
+            code(lambda: payload.upn_qr(**upn, reference="SI12 1234-5-67890")),
+            "invalid_data",
+        )
+        self.assertEqual(
+            code(lambda: payload.upn_qr(**{**upn, "creditor_name": " X"})),
+            "invalid_data",
+        )
+        party: payload.SwissParty = {
+            "name": "N",
+            "street": "S",
+            "building_number": "1",
+            "postal_code": "2501",
+            "town": "Biel",
+            "country": "CH",
+        }
+        self.assertEqual(
+            code(
+                lambda: payload.swiss_qr(
+                    iban="CH4431999123000889012",
+                    currency="EUR",
+                    creditor=party,
+                    reference="210000000003139471430009017",
+                )
+            ),
+            "invalid_data",
+        )
+        self.assertEqual(
+            code(
+                lambda: payload.swiss_qr(
+                    iban="CH9300762011623852957",
+                    currency="CHF",
+                    creditor=party,
+                    amount="007.5",
+                )
+            ),
+            "invalid_data",
+        )
+        self.assertEqual(code(lambda: payload.url("localhost:3000/x")), "invalid_data")
+        self.assertEqual(code(lambda: payload.url("example.com:8080")), "invalid_data")
+        self.assertEqual(payload.tel("*31#123"), "tel:*31%23123")
+        self.assertEqual(
+            payload.wifi(ssid="x", password="p\u00e4ssw\u00f6rd"),  # noqa: S106
+            "WIFI:T:WPA;S:x;P:p\u00e4ssw\u00f6rd;;",
+        )
+        self.assertEqual(
+            payload.wifi(ssid="x", password="z", security="SAE"),  # noqa: S106
+            "WIFI:T:SAE;S:x;P:z;;",
+        )
+        self.assertEqual(
+            code(lambda: payload.wifi(ssid="x", password="z", security="WPA")),  # noqa: S106
+            "invalid_data",
+        )
+
+    def test_writer_works_without_scanner_library(self) -> None:
+        """Writing never loads the scanner: a directory with only the writer works."""
+        import shutil  # noqa: PLC0415
+        import subprocess  # noqa: PLC0415
+        import tempfile  # noqa: PLC0415
+
+        lib_dir = Path(os.environ["TAPIRSCAN_LIBRARY_DIR"])
+        with tempfile.TemporaryDirectory() as tmp:
+            for lib in lib_dir.glob("*tapirscan_write*"):
+                shutil.copy(lib, tmp)
+            code = (
+                "import sys; sys.path.insert(0, sys.argv[1])\n"
+                "from tapirscan.write import image, svg\n"
+                "svg('QRCode', 'x', module_shape='dots'); image('QRCode', 'x')\n"
+            )
+            done = subprocess.run(
+                [sys.executable, "-c", code, str(ROOT / "bindings/python/src")],
+                check=False,
+                capture_output=True,
+                env={**os.environ, "TAPIRSCAN_LIBRARY_DIR": tmp},
+            )
+        self.assertEqual(done.returncode, 0, done.stderr.decode())
 
 
 if __name__ == "__main__":

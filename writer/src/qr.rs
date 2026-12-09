@@ -9,7 +9,7 @@
 use crate::bits::Bits;
 use crate::gf::Gf;
 use crate::qr_tables::{BLOCKS, ECC as ECC_PER_BLOCK};
-use crate::symbol::{BitMatrix, SymbolKind};
+use crate::symbol::{BitMatrix, QrInfo, SymbolKind};
 use crate::{Encoded, Error, Format, Options, Result, gs1};
 
 #[path = "qr_micro.rs"]
@@ -465,7 +465,8 @@ pub(crate) fn upnqr(data: &[u8], o: &Options) -> Result<BitMatrix> {
 }
 
 fn qr(data: &[u8], o: &Options, byte_only: bool) -> Result<BitMatrix> {
-    let ecc = usize::from(o.ecc.unwrap_or(1));
+    // A logo needs the most error correction, unless the caller chose a level.
+    let ecc = usize::from(o.ecc.unwrap_or(if o.logo { 3 } else { 1 }));
     if ecc > 3 {
         return Err(Error::InvalidOption("QR ecc must be 0-3".into()));
     }
@@ -557,7 +558,9 @@ fn draw_format(g: &mut Grid, ecc: usize, mask: u8) {
     g.set(8, n - 8, true);
 }
 
-fn qr_matrix(version: usize, ecc: usize, codewords: &[u8], mask: Option<u8>) -> BitMatrix {
+/// The grid with every function pattern drawn (format information for mask 0)
+/// and no codewords.
+fn base_grid(version: usize, ecc: usize) -> Grid {
     let n = 17 + 4 * version;
     let mut g = Grid::new(n, n);
     for i in 0..n {
@@ -578,16 +581,10 @@ fn qr_matrix(version: usize, ecc: usize, codewords: &[u8], mask: Option<u8>) -> 
             }
         }
     }
-    let pos = alignment_positions(version);
-    for (i, &cx) in pos.iter().enumerate() {
-        for (j, &cy) in pos.iter().enumerate() {
-            if (i == 0 && (j == 0 || j + 1 == pos.len())) || (j == 0 && i + 1 == pos.len()) {
-                continue;
-            }
-            for y in cy - 2..=cy + 2 {
-                for x in cx - 2..=cx + 2 {
-                    g.set(x, y, x.abs_diff(cx).max(y.abs_diff(cy)) != 1);
-                }
+    for (cx, cy) in alignment_centres(version) {
+        for y in cy - 2..=cy + 2 {
+            for x in cx - 2..=cx + 2 {
+                g.set(x, y, x.abs_diff(cx).max(y.abs_diff(cy)) != 1);
             }
         }
     }
@@ -601,6 +598,28 @@ fn qr_matrix(version: usize, ecc: usize, codewords: &[u8], mask: Option<u8>) -> 
             g.set(b, a, dark);
         }
     }
+    g
+}
+
+/// Centres (column, row) of the alignment patterns of `version`: the grid of
+/// positions without the three that would overlap a finder pattern.
+fn alignment_centres(version: usize) -> Vec<(usize, usize)> {
+    let pos = alignment_positions(version);
+    let mut out = Vec::new();
+    for (i, &cx) in pos.iter().enumerate() {
+        for (j, &cy) in pos.iter().enumerate() {
+            if (i == 0 && (j == 0 || j + 1 == pos.len())) || (j == 0 && i + 1 == pos.len()) {
+                continue;
+            }
+            out.push((cx, cy));
+        }
+    }
+    out
+}
+
+fn qr_matrix(version: usize, ecc: usize, codewords: &[u8], mask: Option<u8>) -> BitMatrix {
+    let n = 17 + 4 * version;
+    let mut g = base_grid(version, ecc);
     g.place(&codeword_bits(codewords), n - 1, true);
     let candidates = mask.map_or(0..8, |m| m..m + 1);
     let single = candidates.len() == 1;
@@ -615,6 +634,111 @@ fn qr_matrix(version: usize, ecc: usize, codewords: &[u8], mask: Option<u8>) -> 
         }
     }
     best.map_or_else(|| g.into_matrix(), |(_, t)| t.into_matrix())
+}
+
+/// Version, error-correction level and function-module map of a finished QR
+/// Code matrix; `None` if `m` is not one (wrong size or unreadable format
+/// information).
+pub(crate) fn info(m: &BitMatrix) -> Option<QrInfo> {
+    let n = m.width;
+    if m.height != n || n < 21 || !(n - 17).is_multiple_of(4) || n > 177 {
+        return None;
+    }
+    let version = (n - 17) / 4;
+    // The first copy of the format information, as `draw_format` writes it.
+    let at = |i: usize| match i {
+        0..=5 => m.get(8, i),
+        6 => m.get(8, 7),
+        7 => m.get(8, 8),
+        8 => m.get(7, 8),
+        _ => m.get(14 - i, 8),
+    };
+    let read = (0..15).fold(0u32, |v, i| v | u32::from(at(i)) << i);
+    let ecc = (0..4usize).find(|&e| (0..8).any(|k| qr_format_bits(e, k) == read))?;
+    Some(geometry(version, ecc))
+}
+
+/// The [`QrInfo`] of `version` (1-40) at level `ecc` (0-3), without a matrix.
+pub(crate) fn geometry(version: usize, ecc: usize) -> QrInfo {
+    let g = base_grid(version, ecc);
+    QrInfo {
+        version: u8::try_from(version).expect("QR version is 1-40"),
+        ecc: u8::try_from(ecc).expect("QR level is 0-3"),
+        function: BitMatrix {
+            width: g.w,
+            height: g.w,
+            modules: g.f,
+        },
+        alignment: alignment_centres(version),
+    }
+}
+
+/// Which codeword each module carries and which Reed-Solomon block that
+/// codeword belongs to.
+pub(crate) struct Placement {
+    /// Per module (row-major): the interleaved codeword index, `None` for
+    /// function modules and the remainder bits.
+    pub(crate) codeword: Vec<Option<usize>>,
+    /// Per interleaved codeword: its block.
+    pub(crate) block: Vec<usize>,
+    /// Blocks of the symbol.
+    pub(crate) blocks: usize,
+    /// Error-correction codewords per block.
+    pub(crate) ec_per_block: usize,
+}
+
+/// Codeword placement of `version` at level `ecc` (0-3), following
+/// `Grid::place` and `interleave`.
+pub(crate) fn placement(version: usize, ecc: usize) -> Placement {
+    let g = base_grid(version, ecc);
+    let n = g.w;
+    let blocks = BLOCKS[ecc][version];
+    let ec_per_block = ECC_PER_BLOCK[ecc][version];
+    let data = data_codewords(version, ecc);
+    let total = data + ec_per_block * blocks;
+    let mut codeword = vec![None; n * n];
+    let mut k = 0usize;
+    let (mut right, mut up) = (n - 1, true);
+    while right >= 1 {
+        if right == 6 {
+            right = 5;
+        }
+        for row in 0..n {
+            let y = if up { n - 1 - row } else { row };
+            for x in [right, right - 1] {
+                if !g.f[y * n + x] {
+                    if k / 8 < total {
+                        codeword[y * n + x] = Some(k / 8);
+                    }
+                    k += 1;
+                }
+            }
+        }
+        up = !up;
+        right = right.saturating_sub(2);
+    }
+    // Interleaving order: data columns across the blocks, then the check
+    // columns.
+    let short = data / blocks;
+    let first_long = blocks - data % blocks;
+    let mut block = Vec::with_capacity(total);
+    for col in 0..=short {
+        block.extend((0..blocks).filter(|&b| col < short + usize::from(b >= first_long)));
+    }
+    for _ in 0..ec_per_block {
+        block.extend(0..blocks);
+    }
+    Placement {
+        codeword,
+        block,
+        blocks,
+        ec_per_block,
+    }
+}
+
+/// Number of codewords (data and check) of `version` at level `ecc`.
+pub(crate) fn codeword_count(version: usize, ecc: usize) -> usize {
+    data_codewords(version, ecc) + ECC_PER_BLOCK[ecc][version] * BLOCKS[ecc][version]
 }
 
 /// Penalty score of the standard (rules N1 to N4).
@@ -722,6 +846,49 @@ mod tests {
             .plan(&sjis_units(b"abc0123456789012345ABC", false), false)
             .unwrap();
         assert_eq!(segs.iter().map(|s| s.mode).collect::<Vec<_>>(), [2, 0, 1]);
+    }
+
+    #[test]
+    fn info_reads_back_version_and_level() {
+        for (version, ecc) in [(1u8, 0u8), (5, 1), (7, 2), (40, 3)] {
+            let o = Options {
+                ecc: Some(ecc),
+                version: Some(version),
+                ..Options::default()
+            };
+            let m = qr(b"info", &o, false).unwrap();
+            let info = info(&m).unwrap();
+            assert_eq!((info.version, info.ecc), (version, ecc));
+            assert_eq!(info.function.width, m.width);
+            // The finder, the timing pattern and the dark module are function modules.
+            assert!(info.function.get(0, 0) && info.function.get(6, 6));
+            assert!(info.function.get(8, m.width - 8));
+        }
+        assert!(info(&BitMatrix::new(20, 20)).is_none());
+        assert!(info(&BitMatrix::new(21, 21)).is_none());
+    }
+
+    #[test]
+    fn placement_covers_every_codeword_module() {
+        for version in [1usize, 2, 7, 14, 40] {
+            for ecc in 0..4 {
+                let p = placement(version, ecc);
+                let total = codeword_count(version, ecc);
+                assert_eq!(p.block.len(), total);
+                let mut per_codeword = vec![0usize; total];
+                for c in p.codeword.iter().flatten() {
+                    per_codeword[*c] += 1;
+                }
+                assert!(per_codeword.iter().all(|&n| n == 8), "v{version} ecc{ecc}");
+                let free = base_grid(version, ecc).f.iter().filter(|&&f| !f).count();
+                assert!((total * 8..total * 8 + 8).contains(&free));
+                let per_block = (0..p.blocks)
+                    .map(|b| p.block.iter().filter(|&&x| x == b).count())
+                    .collect::<Vec<_>>();
+                assert_eq!(per_block.iter().sum::<usize>(), total);
+                assert!(per_block.iter().all(|&n| n >= p.ec_per_block));
+            }
+        }
     }
 
     #[test]

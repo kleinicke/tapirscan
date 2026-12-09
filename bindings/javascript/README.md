@@ -10,8 +10,9 @@ every decoded barcode with its `text`, `format` and source-image `polygon` / `re
 - **`tapirscan/camera`** (preview) scans a live camera with one of those scanners.
 - **`tapirscan`** (the core) for Node and decoded pixels, scanning synchronously
   on the calling thread.
-- **`tapirscan/write`** generates barcodes in every readable format, and test
-  scenes with several distorted codes plus their ground truth
+- **`tapirscan/write`** generates barcodes in every readable format, styled QR
+  Codes (module and eye shapes, eye color, logo) with a `verify` self-check, and
+  test scenes with several distorted codes plus their ground truth
   ([Generating barcodes](#generating-barcodes)).
 
 [Try the live demo](https://tapirscan.dev) · [Browser apps](#browser-apps-react-and-svelte) · [Core API](#core-api) · [WASM loading](#wasm-loading) · [All options](#all-options) · [Results](#results)
@@ -967,12 +968,60 @@ const grid = writer.encode("DataMatrix", "Tapirscan", { shape: "rectangular" });
 are `moduleSize`, `moduleMm` with `dpi` (physical size), `padding` (pixels), `width`, `height` and `snap` (an exact image size), `quietZone`, `barHeight`, `rotate`, `foreground`,
 `background` (hex colors), `humanReadable` (draw the symbol's `printed` line),
 `guardBars` (longer EAN/UPC guard bars; on unless `false`) and `asterisks`
-(Code 39). `writeFormats` lists the format names, and
+(Code 39). QR Codes also take `moduleShape` (`"square"`, `"rounded"`, `"dots"`),
+`eyeShape` (`"square"`, `"rounded"`, `"circle"`), `eyeColor` and a `logo`
+(`{ image: { width, height, data }, size?, margin?, round? }`, raw RGBA; it makes
+error correction level H), and `await writer.verify(format, data, options?)`
+decodes small, tilted and softened renders with the scanner, loaded only then,
+and returns `{ ok, passed, tried, failures, contrast, warnings }` (a code with
+rounded or circle eyes carries a warning: OpenCV-based readers do not read them).
+It is a self-check, not
+a replacement for testing on target phones; see
+[Styled QR codes](https://github.com/kleinicke/tapirscan/blob/main/docs/GENERATING_BARCODES.md#styled-qr-codes).
+`writeFormats` lists the format names, and
 `WriteFormat` is their union type. A rejected payload or option throws a
 `WriteError` with the encoder's message and a `code` shared with Python:
 `"invalid_data"`, `"data_too_long"`, `"invalid_option"`, `"unsupported"` or
 `"internal"`. Unknown option names, numbers given as strings and flags that are
 not booleans are `"invalid_option"` too.
+
+`writer.payload` builds the text of the common QR payloads, so you do not write
+the formats by hand. Each builder validates its fields, escapes them for the
+format and returns the string to pass as the data of a `QRCode`; a value the
+format cannot carry throws a `WriteError` (`"invalid_data"`, or
+`"invalid_option"` for an unknown field) instead of being changed:
+
+```ts
+const wifi = writer.payload.wifi({ ssid: "Cafe", password: "correct horse", security: "WPA" });
+const svg = writer.svg("QRCode", wifi);
+
+const bill = writer.payload.swissQr({
+  iban: "CH4431999123000889012",
+  currency: "CHF",
+  amount: "2500.25",
+  reference: "21 00000 00003 13947 14300 09017",
+  creditor: {
+    name: "Robert Schneider AG",
+    street: "Rue du Lac",
+    buildingNumber: "1268",
+    postalCode: "2501",
+    town: "Biel",
+    country: "CH",
+  },
+});
+const code = writer.svg("QRCode", bill, { variant: "SwissQR", swissCross: true });
+```
+
+The builders are `url`, `wifi`, `vcard`, `mecard`, `mailto`, `matmsg`, `tel`,
+`sms`, `geo`, `event`, `epc` (Girocode), `swissQr` and `upnQr`. The variants
+`"EPCQR"`, `"SwissQR"` and `"UPNQR"` fix error correction level M and check the
+size limit and the start of the text; `swissCross: true` adds the Swiss cross
+(7/46 of the code's side) to a `"SwissQR"` code. A bare string where a list is
+expected (`phones: "+4412"`), an array where one value is expected, options that
+are not an object and a lone surrogate are `WriteError`s. An unknown option is
+`WriteError` (`"invalid_option"`); Python raises its own `TypeError` for an
+unknown keyword. See
+[QR payloads](https://github.com/kleinicke/tapirscan/blob/main/docs/GENERATING_BARCODES.md#qr-payloads).
 
 `scene` places several codes, also of different formats, on one canvas with
 seeded distortions, and returns ground truth for each:

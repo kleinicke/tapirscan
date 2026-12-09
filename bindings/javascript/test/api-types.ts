@@ -274,3 +274,58 @@ export function sceneConsumer(truth: SceneTruth) {
   const covered: number = truth.covered;
   return { code, old, floating, drawn, spec, exact, outline, covered };
 }
+
+import type { RenderOptions, Writer } from "tapirscan/write";
+export async function styleConsumer(writer: Writer): Promise<unknown> {
+  const options: RenderOptions = {
+    moduleShape: "dots",
+    eyeShape: "circle",
+    eyeColor: "#cc0000",
+    logo: { image: { width: 2, height: 2, data: new Uint8Array(16) }, size: 0.2, round: true },
+  };
+  writer.svg("QRCode", "x", options);
+  // @ts-expect-error Unknown shape.
+  const bad: RenderOptions = { moduleShape: "hexagon" };
+  // @ts-expect-error verify chooses the scale itself.
+  await writer.verify("QRCode", "x", { moduleSize: 3 });
+  const result = await writer.verify("QRCode", "x", options);
+  const first: { moduleSize: number; rotate: number; blur: boolean; reason: string } | undefined =
+    result.failures[0];
+  return {
+    bad,
+    first,
+    eye: result.contrast.eye,
+    ok: result.ok,
+    passed: result.passed,
+    tried: result.tried,
+  };
+  return result;
+}
+
+import type { PayloadBuilders, SwissQrPayload, WifiPayload } from "tapirscan/write";
+export function payloadConsumer(writer: Writer): string[] {
+  const p: PayloadBuilders = writer.payload;
+  const wifi: WifiPayload = { ssid: "Cafe", password: "correct horse", hidden: true };
+  // @ts-expect-error Unknown security type.
+  const bad: WifiPayload = { ssid: "x", security: "WPA3" };
+  // @ts-expect-error The creditor is mandatory.
+  const noCreditor: SwissQrPayload = { iban: "CH4431999123000889012", currency: "CHF" };
+  writer.svg("QRCode", p.wifi(wifi));
+  writer.svg(
+    "QRCode",
+    p.swissQr({
+      iban: "CH4431999123000889012",
+      currency: "CHF",
+      creditor: {
+        name: "A",
+        street: "B",
+        buildingNumber: "1",
+        postalCode: "2501",
+        town: "Biel",
+        country: "CH",
+      },
+    }),
+    { variant: "SwissQR", swissCross: true },
+  );
+  return [bad.ssid, noCreditor.iban, p.tel("+41446681800")];
+}

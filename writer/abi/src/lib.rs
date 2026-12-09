@@ -19,8 +19,8 @@ use std::fmt::Write as _;
 use std::str::FromStr;
 
 use tapirscan_write::{
-    BitMatrix, Format, Options, Padding, QuietZone, RenderOptions, Shape, StructuredAppend, Symbol,
-    SymbolKind, Variant, encode, render, svg,
+    BitMatrix, EyeShape, Format, Logo, ModuleShape, Options, Padding, QuietZone, RenderOptions,
+    Shape, StructuredAppend, Symbol, SymbolKind, Variant, encode, render, svg,
 };
 
 mod registry;
@@ -296,6 +296,15 @@ const RENDER_KEYS: &[&str] = &[
     "asterisks",
     "foreground",
     "background",
+    "module_shape",
+    "eye_shape",
+    "eye_color",
+    "logo_width",
+    "logo_height",
+    "logo_size",
+    "logo_margin",
+    "logo_round",
+    "swiss_cross",
 ];
 
 /// Run a request. Lines are `key=value`; blank lines are ignored. The `op` key
@@ -308,13 +317,27 @@ const RENDER_KEYS: &[&str] = &[
 ///   `left,right,top,bottom`, `bar_height`, `human_readable`, `guard_bars`,
 ///   `asterisks` (the fields of [`RenderOptions`], which checks and explains
 ///   them; flags are `true` or `false`), `rotate` (clockwise degrees),
-///   `foreground` and `background` (hex RGB or RGBA). The result
+///   `foreground` and `background` (hex RGB or RGBA); for QR Code only the
+///   style keys `module_shape` (`square`, `rounded`, `dots`), `eye_shape`
+///   (`square`, `rounded`, `circle`), `eye_color` (hex RGB or RGBA), and a
+///   logo: `logo_width` and `logo_height` with the straight RGBA pixels as
+///   the request's pixel buffer, `logo_size`, `logo_margin` and `logo_round`
+///   (a logo makes the encoder default to error correction level H), at most
+///   4096 * 4096 pixels. Pixels without logo keys are an `invalid_option` error. The result
 ///   names the symbol's `text` and `printed` line, and as `quiet_zone` the
 ///   margins around the symbol as drawn, which text and extended guard bars
 ///   widen. `encode` returns the module grid, one byte per module: bars at
 ///   their nominal height, without text.
 /// - `png`: `width`, `height` and `channels` (1 or 4) describe the pixel
 ///   bytes passed alongside the request; returns them as a PNG file.
+/// - `payload`: build the text of a QR payload (Wi-Fi, contact, email, EPC,
+///   Swiss QR bill and so on). `kind` names it (see
+///   `tapirscan_write::payload::KINDS`); each `field.<name>` key is one
+///   field, its value hex-encoded UTF-8 (repeat the key for a repeated
+///   field). The data buffer is the text to pass as `data` of an `encode`
+///   request; invalid fields are `invalid_data` or `invalid_option` errors.
+///   `swiss_cross=1` adds the Swiss cross to codes made with variant `SwissQR`
+///   and makes the encoder choose the smallest QR version that carries it.
 /// - `scene` (with the `augment` feature): an exact scene. Scene keys
 ///   (`width`, `height`, `seed`, `channels` 1 or 4, the effects), then one
 ///   block per code, each starting with a line `code`. The keys are named
@@ -396,14 +419,39 @@ pub fn run(request: &[u8], pixels: &[u8]) -> Res<Out> {
                 image.to_png(),
             ))
         }
+        "payload" => payload(&head),
         op @ ("encode" | "gray" | "rgba" | "svg") => {
             head.check(&[SYMBOL_KEYS, RENDER_KEYS])?;
             let symbol = symbol(&head)?;
-            let options = render_options(&head)?;
+            let options = render_options(&head, pixels)?;
             output(op, &symbol, &options)
         }
         other => Err(format!("unknown op: {other}").into()),
     }
+}
+
+/// `op=payload`: `kind` names the payload and each `field.<name>` key carries
+/// one field value as hex-encoded UTF-8 (repeat a key for a repeated field).
+/// The result data is the payload text to encode as the code's data.
+fn payload(k: &Keys) -> Res<Out> {
+    let kind = k.get("kind").ok_or("payload needs `kind`")?;
+    let mut fields = tapirscan_write::payload::Fields::new();
+    for (key, value) in &k.0 {
+        match *key {
+            "op" | "kind" => {}
+            _ => {
+                let name = key
+                    .strip_prefix("field.")
+                    .ok_or_else(|| format!("unknown key: {key}"))?;
+                let bytes = hex(value).map_err(|_| format!("`{key}` must be hex-encoded UTF-8"))?;
+                let text =
+                    String::from_utf8(bytes).map_err(|_| format!("`{key}` is not UTF-8 text"))?;
+                fields.push(name, text);
+            }
+        }
+    }
+    let text = tapirscan_write::payload::build(kind, &fields)?;
+    Ok((format!("{{\"kind\":{}}}", json(kind)), text.into_bytes()))
 }
 
 fn symbol(k: &Keys) -> Res<Symbol> {
@@ -452,6 +500,8 @@ fn symbol(k: &Keys) -> Res<Symbol> {
         .map(|v| Variant::from_name(v).ok_or_else(|| format!("unknown variant: {v}")))
         .transpose()?;
     options.bearer = k.num("bearer")?;
+    options.logo = k.get("logo_width").is_some();
+    options.swiss_cross = k.flag("swiss_cross")?;
     Ok(encode(format, &data, &options)?)
 }
 
@@ -526,7 +576,59 @@ fn guard_bars(k: &Keys) -> Res<Option<bool>> {
         .transpose()
 }
 
-fn render_options(k: &Keys) -> Res<RenderOptions> {
+fn module_shape(k: &Keys) -> Res<ModuleShape> {
+    match k.get("module_shape") {
+        None | Some("square") => Ok(ModuleShape::Square),
+        Some("rounded") => Ok(ModuleShape::Rounded),
+        Some("dots") => Ok(ModuleShape::Dots),
+        Some(v) => Err(format!("bad module_shape: {v}").into()),
+    }
+}
+
+fn eye_shape(k: &Keys) -> Res<EyeShape> {
+    match k.get("eye_shape") {
+        None | Some("square") => Ok(EyeShape::Square),
+        Some("rounded") => Ok(EyeShape::Rounded),
+        Some("circle") => Ok(EyeShape::Circle),
+        Some(v) => Err(format!("bad eye_shape: {v}").into()),
+    }
+}
+
+/// The logo: `logo_width` and `logo_height` describe the RGBA pixels passed
+/// with the request.
+fn logo(k: &Keys, pixels: &[u8]) -> Res<Option<Logo>> {
+    let width = k.num::<u32>("logo_width")?;
+    let height = k.num::<u32>("logo_height")?;
+    let (width, height) = match (width, height) {
+        (Some(w), Some(h)) => (w, h),
+        (None, None) => {
+            for key in ["logo_size", "logo_margin", "logo_round"] {
+                if k.get(key).is_some() {
+                    return Err(format!("`{key}` needs a logo").into());
+                }
+            }
+            if !pixels.is_empty() {
+                return Err(
+                    "pixels were passed without a logo: add `logo_width` and `logo_height`".into(),
+                );
+            }
+            return Ok(None);
+        }
+        _ => return Err("a logo needs `logo_width` and `logo_height`".into()),
+    };
+    // The renderer checks the size and the length of the pixels.
+    let mut logo = Logo::new(width, height, pixels.to_vec());
+    if let Some(size) = k.num("logo_size")? {
+        logo.size = size;
+    }
+    if let Some(margin) = k.num("logo_margin")? {
+        logo.margin = margin;
+    }
+    logo.round = k.flag("logo_round")?;
+    Ok(Some(logo))
+}
+
+fn render_options(k: &Keys, pixels: &[u8]) -> Res<RenderOptions> {
     let mut o = RenderOptions::default();
     o.quiet_zone = quiet_zone(k)?;
     o.human_readable = k.flag("human_readable")?;
@@ -550,6 +652,11 @@ fn render_options(k: &Keys) -> Res<RenderOptions> {
     if let Some(c) = k.get("background") {
         o.background = color(c)?;
     }
+    o.style.module_shape = module_shape(k)?;
+    o.style.eye_shape = eye_shape(k)?;
+    o.style.eye_color = k.get("eye_color").map(color).transpose()?;
+    o.style.logo = logo(k, pixels)?;
+    o.style.swiss_cross = k.flag("swiss_cross")?;
     Ok(o)
 }
 
@@ -1682,5 +1789,107 @@ mod tests {
             let error = run(req.as_bytes(), &[]).unwrap_err();
             assert_eq!(error.code, "invalid_option", "{bad}: {}", error.message);
         }
+    }
+
+    fn hexed(text: &str) -> String {
+        use std::fmt::Write;
+        text.bytes().fold(String::new(), |mut out, b| {
+            let _ = write!(out, "{b:02x}");
+            out
+        })
+    }
+
+    #[test]
+    fn payload_builds_text_from_hex_fields() {
+        let request = format!(
+            "op=payload\nkind=wifi\nfield.ssid={}\nfield.password={}\nfield.security={}",
+            hexed("M\u{e4};Net"),
+            hexed("pass-wort"),
+            hexed("WPA")
+        );
+        let (meta, data) = run(request.as_bytes(), &[]).expect("builds");
+        assert_eq!(meta, "{\"kind\":\"wifi\"}");
+        assert_eq!(
+            String::from_utf8(data).unwrap(),
+            r"WIFI:T:WPA;S:Mä\;Net;P:pass-wort;;"
+        );
+    }
+
+    #[test]
+    fn payload_errors_keep_their_codes() {
+        let code = |req: &str| run(req.as_bytes(), &[]).unwrap_err().code;
+        assert_eq!(code("op=payload"), "invalid_option");
+        assert_eq!(code("op=payload\nkind=nope"), "invalid_option");
+        assert_eq!(code("op=payload\nkind=wifi\nssid=00"), "invalid_option");
+        assert_eq!(
+            code("op=payload\nkind=wifi\nfield.ssid=zz"),
+            "invalid_option"
+        );
+        assert_eq!(
+            code("op=payload\nkind=wifi\nfield.ssid=ff"),
+            "invalid_option"
+        );
+        assert_eq!(
+            code(&format!(
+                "op=payload\nkind=geo\nfield.latitude={}\nfield.longitude={}",
+                hexed("95"),
+                hexed("1")
+            )),
+            "invalid_data"
+        );
+    }
+
+    #[test]
+    fn swiss_variant_and_cross_render() {
+        let bill = format!(
+            "op=svg\nformat=QRCode\nvariant=SwissQR\nswiss_cross=1\ndata={}",
+            hexed("hello")
+        );
+        let error = run(bill.as_bytes(), &[]).unwrap_err();
+        assert_eq!(error.code, "invalid_data", "{}", error.message);
+        let plain = "op=svg\nformat=QRCode\nswiss_cross=1\ndata=68656c6c6f";
+        let error = run(plain.as_bytes(), &[]).unwrap_err();
+        assert!(error.message.contains("SwissQR"), "{}", error.message);
+    }
+
+    #[test]
+    fn logo_pixels_need_logo_keys_and_a_sane_size() {
+        let req = "op=svg\nformat=QRCode\ndata=68656c6c6f";
+        let error = run(req.as_bytes(), &[255; 16]).unwrap_err();
+        assert_eq!(error.code, "invalid_option", "{}", error.message);
+        assert!(
+            error.message.contains("without a logo"),
+            "{}",
+            error.message
+        );
+        // Pixels that do not match the stated size.
+        let req = "op=svg\nformat=QRCode\ndata=68656c6c6f\nlogo_width=2\nlogo_height=2";
+        let error = run(req.as_bytes(), &[255; 12]).unwrap_err();
+        assert_eq!(error.code, "invalid_option", "{}", error.message);
+        // Too many pixels.
+        let req = "op=svg\nformat=QRCode\ndata=68656c6c6f\nlogo_width=5000\nlogo_height=5000";
+        let error = run(req.as_bytes(), &[]).unwrap_err();
+        assert_eq!(error.code, "invalid_option", "{}", error.message);
+    }
+
+    #[test]
+    fn swiss_cross_picks_a_version_that_carries_it() {
+        let bill = "SPC\n0200\n1\nCH4431999123000889012\nS\nMax Muster\nMusterstrasse\n1\n8000\nZuerich\nCH\n\n\n\n\n\n\n\n100.00\nCHF\n\n\n\n\n\n\n\nNON\n\n\nEPD";
+        let req = |cross: &str| {
+            format!(
+                "op=encode\nformat=QRCode\nvariant=SwissQR\n{cross}data={}",
+                hexed(bill)
+            )
+        };
+        let plain = run(req("").as_bytes(), &[]).unwrap();
+        let crossed = run(req("swiss_cross=1\n").as_bytes(), &[]).unwrap();
+        // Version 10 is 57 modules wide; a minimal bill alone is smaller.
+        assert!(crossed.0.contains("\"modules_wide\":57"), "{}", crossed.0);
+        assert!(!plain.0.contains("\"modules_wide\":57"), "{}", plain.0);
+        // Drawing it works, without the option the cross is too large.
+        let svg = req("swiss_cross=1\n").replace("op=encode", "op=svg");
+        assert!(run(svg.as_bytes(), &[]).is_ok());
+        let svg = req("").replace("op=encode", "op=svg");
+        assert!(run(svg.as_bytes(), &[]).is_ok(), "no cross, no check");
     }
 }

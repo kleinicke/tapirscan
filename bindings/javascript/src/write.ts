@@ -4,10 +4,14 @@
 // A separate, import-free WASM module (wasm/write.wasm); loading it never loads
 // the reader. Requests cross the boundary as `key=value` lines (see
 // writer/abi/src/lib.rs) and results come back as JSON plus a byte buffer.
+// Only verify() loads the scanner, on demand; importing this module never does.
 
+import type { ScannerOptions } from "./index.js"; // types only: the scanner loads in verify()
+import { payloadBuilders, type PayloadBuilders } from "./write-payload.js";
 import { WRITE_ABI_VERSION, type WriteErrorCode, type WriteFormat } from "./write-registry.js";
 
 export { writeFormats, type WriteErrorCode, type WriteFormat } from "./write-registry.js";
+export type * from "./write-payload.js";
 
 /**
  * Every failure of the writer: a rejected payload or option, from the encoder
@@ -31,7 +35,9 @@ const invalid = (message: string) => new WriteError("invalid_option", message);
  * alias of `"SSCC18"`). The symbol keeps the base format: ITF14, Leitcode and
  * Identcode over ITF; LOGMARS and VIN over Code39; UPUS10, DPD, SSCC18 and
  * EAN14 over Code128; HIBC over Code39, Code128, DataMatrix, QRCode, PDF417,
- * MicroPDF417 and Aztec; UPNQR over QRCode; Mailmark2D over DataMatrix;
+ * MicroPDF417 and Aztec; UPNQR, SwissQR and EPCQR over QRCode (payment
+ * payloads from {@link Writer.payload}; they fix error correction level M and
+ * check the size limit and the text's start); Mailmark2D over DataMatrix;
  * Truncated, Stacked and StackedOmni over DataBar; Rune over Aztec.
  */
 export type WriteVariant =
@@ -46,6 +52,8 @@ export type WriteVariant =
   | "SSCC18"
   | "EAN14"
   | "UPNQR"
+  | "SwissQR"
+  | "EPCQR"
   | "Mailmark2D"
   | "Truncated"
   | "Stacked"
@@ -122,6 +130,36 @@ export interface SymbolOptions {
   bearer?: number;
 }
 
+/** Shape of the data modules of a QR Code. */
+export type ModuleShape = "square" | "rounded" | "dots";
+
+/** Shape of the finder and alignment patterns of a QR Code. */
+export type EyeShape = "square" | "rounded" | "circle";
+
+/** Straight (non-premultiplied) RGBA pixels, `width * height * 4` bytes: browser `ImageData` fits. */
+export interface LogoPixels {
+  width: number;
+  height: number;
+  data: Uint8Array | Uint8ClampedArray;
+}
+
+/**
+ * A logo in the middle of a QR Code. It makes the encoder default to error
+ * correction level H (an explicit `ecc` wins); the renderer rejects a logo
+ * that would touch a function pattern or use too much of the error
+ * correction as `invalid_option`.
+ */
+export interface QrLogo {
+  /** RGBA pixels; transparent parts show the code. */
+  image: LogoPixels;
+  /** Longer side as a share of the symbol's side, above 0 up to 1. Default 0.2. */
+  size?: number;
+  /** Modules left empty around the logo, 0-16. Default 1. */
+  margin?: number;
+  /** Clip the logo to an ellipse and clear the modules that touch it, instead of a rectangle. */
+  round?: boolean;
+}
+
 /**
  * Colors are hex `RRGGBB` or `RRGGBBAA`, with or without `#`. Gray images use
  * the luma of the color and ignore alpha.
@@ -178,7 +216,34 @@ export interface RenderOptions {
   /** Clockwise rotation in degrees; the canvas grows to fit and the corners use `background`. */
   rotate?: number;
   foreground?: string;
+  /** With an alpha below `ff` (for example `"#00000000"`) the image and the SVG are transparent there. */
   background?: string;
+  /**
+   * QR Code only (every other format, Micro QR and rMQR included, rejects the
+   * style options as `invalid_option`): shape of the data modules. Default
+   * `"square"`. Which modules are dark never changes.
+   */
+  moduleShape?: ModuleShape;
+  /**
+   * QR Code only: shape of the finder and alignment patterns. Default
+   * `"square"`, the only shape every reader handles. `"rounded"` and
+   * `"circle"` are read by Tapirscan, zxing-cpp and zbar but not by OpenCV's
+   * detectors: use them only when you know the readers.
+   */
+  eyeShape?: EyeShape;
+  /**
+   * QR Code only: color of the finder and alignment patterns, like `foreground`.
+   * Default the foreground. Needs a contrast of 3:1 against the background (a transparent color is
+   * composited over the background, which is composited over white).
+   */
+  eyeColor?: string;
+  /** QR Code only: a logo in the middle; see {@link QrLogo}. */
+  logo?: QrLogo;
+  /**
+   * QR Code of variant `"SwissQR"` only: the Swiss cross, 7 mm on a 46 mm code
+   * (7/46 of its side), with the modules around it kept clear. Not with a logo.
+   */
+  swissCross?: boolean;
 }
 
 /** Module grid of an encoded symbol, without the quiet zone. */
@@ -596,6 +661,15 @@ export interface Scene {
 }
 
 export interface Writer {
+  /**
+   * Builders of QR payload text (Wi-Fi, contact, email, EPC, Swiss QR bill and
+   * so on) to pass as the data of a `QRCode`.
+   *
+   * @example
+   * const text = writer.payload.wifi({ ssid: "Cafe", password: "correct horse", security: "WPA" });
+   * const svg = writer.svg("QRCode", text);
+   */
+  readonly payload: PayloadBuilders;
   /** Encode to a module grid. */
   encode(format: WriteFormat, data: Payload, options?: SymbolOptions): EncodedSymbol;
   /** Encode and draw (gray unless `channels: 4`). */
@@ -617,6 +691,58 @@ export interface Writer {
   randomScene(spec: RandomSceneSpec): SceneOptions;
   /** Lossless PNG file of an image from `image()` or `scene()`. */
   png(image: WriterImage): Uint8Array;
+  /**
+   * Self-check: draw the code at module sizes 2.5, 3 and 4 px, upright and
+   * turned 15 degrees, each also with a mild 3x3 box blur, and read the 12
+   * images back with the Tapirscan scanner (restricted to the format, loaded
+   * on demand). A try passes when the decoded text equals the encoded text.
+   * Not a replacement for testing on the phones that will scan the code.
+   * Options are those of {@link Writer.svg}, except the ones that fix the size
+   * or angle (`moduleSize`, `moduleMm`, `dpi`, `width`, `height`, `snap`,
+   * `rotate`), plus `scanner` for the scanner (mode, WASM location).
+   */
+  verify(format: WriteFormat, data: Payload, options?: VerifyOptions): Promise<VerifyResult>;
+}
+
+/** Options of {@link Writer.verify}. */
+export type VerifyOptions = SymbolOptions &
+  Omit<
+    RenderOptions,
+    "moduleSize" | "moduleMm" | "dpi" | "width" | "height" | "snap" | "rotate"
+  > & {
+    /** Scanner settings; `formats` is always the code's format. Default mode `"medium"`. */
+    scanner?: Omit<ScannerOptions, "formats">;
+  };
+
+/** One try of {@link Writer.verify} that did not read back as the encoded text. */
+export interface VerifyFailure {
+  moduleSize: number;
+  /** Degrees. */
+  rotate: number;
+  blur: boolean;
+  /** `"not decoded"`, or the text that was read instead. */
+  reason: string;
+}
+
+/** Result of {@link Writer.verify}. */
+export interface VerifyResult {
+  /** Every try passed. */
+  ok: boolean;
+  passed: number;
+  tried: number;
+  failures: VerifyFailure[];
+  /**
+   * WCAG contrast ratios (1 to 21) against the background, which is composited
+   * over white where it is transparent: of the foreground, and of the eye
+   * color (the foreground if none is set). The styled QR Code needs 3 or more.
+   */
+  contrast: { foreground: number; eye: number };
+  /**
+   * Things a pass does not prove. verify() only tries the Tapirscan scanner,
+   * so a code with rounded or circle eyes carries a warning: OpenCV-based
+   * readers do not read those.
+   */
+  warnings: string[];
 }
 
 export interface WriterOptions {
@@ -697,7 +823,11 @@ async function readWasm(url: URL): Promise<ArrayBuffer> {
 }
 
 class WasmWriter implements Writer {
-  constructor(private readonly wasm: Exports) {}
+  readonly payload: PayloadBuilders;
+
+  constructor(private readonly wasm: Exports) {
+    this.payload = payloadBuilders((lines) => decoder.decode(this.run(lines).bytes));
+  }
 
   encode(format: WriteFormat, data: Payload, options: SymbolOptions = {}): EncodedSymbol {
     known(options, "option", SYMBOL);
@@ -727,15 +857,98 @@ class WasmWriter implements Writer {
     const channels: unknown = options.channels ?? 1;
     if (channels !== 1 && channels !== 4) throw invalid("channels must be 1 or 4");
     const op = channels === 4 ? "rgba" : "gray";
-    const lines = [`op=${op}`, ...symbolLines(format, data, options), ...renderLines(options)];
-    const { meta, bytes } = this.run(lines);
+    const style = styleLines(options);
+    const lines = [
+      `op=${op}`,
+      ...symbolLines(format, data, options),
+      ...renderLines(options),
+      ...style.lines,
+    ];
+    const { meta, bytes } = this.run(lines, style.pixels);
     return image(meta, bytes);
   }
 
   svg(format: WriteFormat, data: Payload, options: SymbolOptions & RenderOptions = {}): string {
     known(options, "option", SYMBOL, RENDER);
-    const lines = ["op=svg", ...symbolLines(format, data, options), ...renderLines(options)];
-    return decoder.decode(this.run(lines).bytes);
+    const style = styleLines(options);
+    const lines = [
+      "op=svg",
+      ...symbolLines(format, data, options),
+      ...renderLines(options),
+      ...style.lines,
+    ];
+    return decoder.decode(this.run(lines, style.pixels).bytes);
+  }
+
+  async verify(
+    format: WriteFormat,
+    data: Payload,
+    options: VerifyOptions = {},
+  ): Promise<VerifyResult> {
+    known(options, "option", SYMBOL, RENDER, { scanner: true });
+    for (const key of FIXED_BY_VERIFY)
+      if ((options as Record<string, unknown>)[key] !== undefined)
+        throw invalid(`\`${key}\` is set by verify`);
+    const { scanner: scannerOptions, ...drawing } = options;
+    const expected = this.encode(format, data, symbolOnly(drawing)).text;
+    const tries = VERIFY_SIZES.flatMap((moduleSize) =>
+      VERIFY_ROTATIONS.flatMap((rotate) =>
+        [false, true].map((blur) => ({ moduleSize, rotate, blur })),
+      ),
+    );
+    // Draw everything first: a rejected option throws before the scanner loads.
+    const images = tries.map((t) => {
+      const img = flatten(
+        this.image(format, data, {
+          ...drawing,
+          moduleSize: t.moduleSize,
+          rotate: t.rotate,
+          channels: 4,
+        }),
+      );
+      return t.blur ? boxBlur(img) : img;
+    });
+    const contrast = {
+      foreground: contrastRatio(drawing.foreground ?? "000000", drawing.background ?? "ffffff"),
+      eye: contrastRatio(
+        drawing.eyeColor ?? drawing.foreground ?? "000000",
+        drawing.background ?? "ffffff",
+      ),
+    };
+    const { Scanner } = await import("tapirscan");
+    const scanner = await Scanner.create({
+      mode: "medium",
+      ...scannerOptions,
+      // Lint resolves `tapirscan` without the tsconfig path and sees the wider type.
+      // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
+      formats: [format as Exclude<WriteFormat, "DXFilmEdge">],
+    });
+    const failures: VerifyFailure[] = [];
+    try {
+      tries.forEach((t, i) => {
+        const found = scanner.scan(images[i]).barcodes.map((b) => b.text);
+        if (!found.includes(expected))
+          failures.push({
+            ...t,
+            reason: found.length === 0 ? "not decoded" : `read ${JSON.stringify(found[0])}`,
+          });
+      });
+    } finally {
+      scanner.dispose();
+    }
+    return {
+      ok: failures.length === 0,
+      passed: tries.length - failures.length,
+      tried: tries.length,
+      failures,
+      contrast,
+      warnings:
+        format === "QRCode" && drawing.eyeShape !== undefined && drawing.eyeShape !== "square"
+          ? [
+              "verify only tests the Tapirscan scanner; OpenCV-based readers will not read rounded or circle eyes",
+            ]
+          : [],
+    };
   }
 
   scene(options: SceneOptions): Scene {
@@ -1057,6 +1270,11 @@ const RENDER: Keys<RenderOptions> = {
   rotate: true,
   foreground: true,
   background: true,
+  moduleShape: true,
+  eyeShape: true,
+  eyeColor: true,
+  logo: true,
+  swissCross: true,
 };
 
 const CODE: Keys<Omit<SceneCode, keyof SymbolOptions>> = {
@@ -1256,6 +1474,110 @@ function renderLines(o: RenderOptions): string[] {
   if (o.foreground !== undefined) lines.push(`foreground=${color(o.foreground)}`);
   if (o.background !== undefined) lines.push(`background=${color(o.background)}`);
   return lines;
+}
+
+const MODULE_SHAPES: readonly ModuleShape[] = ["square", "rounded", "dots"];
+const EYE_SHAPES: readonly EyeShape[] = ["square", "rounded", "circle"];
+const LOGO: Keys<QrLogo> = { image: true, size: true, margin: true, round: true };
+
+function oneOf(value: string, name: string, allowed: readonly string[]): string {
+  if (typeof value !== "string" || !allowed.includes(value))
+    throw invalid(`\`${name}\` must be ${allowed.map((a) => `"${a}"`).join(", ")}: ${value}`);
+  return value;
+}
+
+/** The style options of a QR Code; a logo's pixels travel beside the request. */
+function styleLines(o: RenderOptions): { lines: string[]; pixels: Uint8Array | undefined } {
+  const lines: string[] = [];
+  if (o.moduleShape !== undefined)
+    lines.push(`module_shape=${oneOf(o.moduleShape, "moduleShape", MODULE_SHAPES)}`);
+  if (o.eyeShape !== undefined)
+    lines.push(`eye_shape=${oneOf(o.eyeShape, "eyeShape", EYE_SHAPES)}`);
+  if (o.eyeColor !== undefined) lines.push(`eye_color=${color(o.eyeColor)}`);
+  if (flag(o.swissCross, "swissCross")) lines.push("swiss_cross=1");
+  const logo = o.logo;
+  if (logo === undefined) return { lines, pixels: undefined };
+  // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- plain JS callers may pass anything
+  if (typeof logo !== "object" || logo === null) throw invalid("`logo` must be an object");
+  known(logo, "logo option", LOGO);
+  const img = logo.image as LogoPixels | undefined;
+  // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- plain JS callers may pass anything
+  if (typeof img !== "object" || img === null) throw invalid("`logo` needs an `image`");
+  const { width, height, data } = img;
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1)
+    throw invalid("logo image width and height must be whole numbers above 0");
+  if (
+    !ArrayBuffer.isView(data) ||
+    data.BYTES_PER_ELEMENT !== 1 ||
+    data.byteLength !== width * height * 4
+  )
+    throw invalid("logo image data must be width * height * 4 bytes of RGBA");
+  if ("channels" in img && img.channels !== 4) throw invalid("logo image must be RGBA");
+  lines.push(`logo_width=${num(width)}`, `logo_height=${num(height)}`);
+  if (logo.size !== undefined) lines.push(`logo_size=${num(logo.size)}`);
+  if (logo.margin !== undefined) lines.push(`logo_margin=${num(logo.margin)}`);
+  if (flag(logo.round, "logo.round")) lines.push("logo_round=1");
+  return { lines, pixels: new Uint8Array(data.buffer, data.byteOffset, data.byteLength) };
+}
+
+const VERIFY_SIZES = [2.5, 3, 4];
+const VERIFY_ROTATIONS = [0, 15];
+const FIXED_BY_VERIFY = ["moduleSize", "moduleMm", "dpi", "width", "height", "snap", "rotate"];
+
+/** The encoder options of a mixed option object. */
+function symbolOnly(o: object): SymbolOptions {
+  return Object.fromEntries(Object.entries(o).filter(([key]) => Object.hasOwn(SYMBOL, key)));
+}
+
+/** A mild blur: the mean of each pixel's 3x3 neighbourhood (edges repeat), per channel but alpha. */
+function boxBlur(img: WriterImage): WriterImage {
+  const { width, height, channels } = img;
+  const out = new Uint8Array(img.data.length);
+  const colorChannels = channels === 4 ? 3 : channels;
+  for (let y = 0; y < height; y++)
+    for (let x = 0; x < width; x++)
+      for (let k = 0; k < channels; k++) {
+        const at = (y * width + x) * channels + k;
+        if (k >= colorChannels) {
+          out[at] = img.data[at];
+          continue;
+        }
+        let sum = 0;
+        for (let dy = -1; dy <= 1; dy++)
+          for (let dx = -1; dx <= 1; dx++) {
+            const sy = Math.min(height - 1, Math.max(0, y + dy));
+            const sx = Math.min(width - 1, Math.max(0, x + dx));
+            sum += img.data[(sy * width + sx) * channels + k];
+          }
+        out[at] = Math.round(sum / 9);
+      }
+  return { width, height, channels, data: out };
+}
+
+/** RGB of a color over `base`, as 0-255 numbers (alpha composited). */
+function rgbOver(value: string, base: number[]): number[] {
+  const hexColor = color(value);
+  const [r, g, b, a = 255] = [0, 2, 4, 6]
+    .slice(0, hexColor.length / 2)
+    .map((i) => Number.parseInt(hexColor.slice(i, i + 2), 16));
+  return [r, g, b].map((v, i) => (v * a + base[i] * (255 - a)) / 255);
+}
+
+/**
+ * WCAG contrast ratio of ink `a` on paper `b`, to two decimals. Like the
+ * writer, the paper is composited over white and the ink over the paper.
+ */
+function contrastRatio(a: string, b: string): number {
+  const luminance = (rgb: number[]) => {
+    const [r, g, bl] = rgb.map((v) => {
+      const c = v / 255;
+      return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * bl;
+  };
+  const page = rgbOver(b, [255, 255, 255]);
+  const [la, lb] = [luminance(rgbOver(a, page)), luminance(page)];
+  return Math.round(((Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05)) * 100) / 100;
 }
 
 function printLines(o: Pick<RenderOptions, "humanReadable" | "guardBars" | "asterisks">): string[] {

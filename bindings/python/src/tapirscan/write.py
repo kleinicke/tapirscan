@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Any, Literal, TypedDict, cast
 
 from typing_extensions import NotRequired, Unpack
 
+from . import _write_payload as payload
 from ._write_registry import (
     WRITE_ABI_VERSION,
     WRITE_FORMATS,
@@ -56,14 +57,18 @@ def _invalid(message: str) -> WriteError:
 
 
 Payload = str | bytes | bytearray | memoryview
+ModuleShape = Literal["square", "rounded", "dots"]
+"""Data module shape of a QR Code; ``"square"`` is the plain code."""
+EyeShape = Literal["square", "rounded", "circle"]
+"""Finder pattern (eye) shape of a QR Code."""
 QuietZone = int | tuple[int, int, int, int]
 Padding = int | tuple[int, int, int, int]
 # Application variant of a base format (case-insensitive; "NVE18" = "SSCC18").
 # The symbol keeps the base format: ITF14, Leitcode, Identcode over ITF; LOGMARS,
 # VIN over Code39; UPUS10, DPD, SSCC18, EAN14 over Code128; HIBC over Code39,
-# Code128, DataMatrix, QRCode, PDF417, MicroPDF417, Aztec; UPNQR over QRCode;
-# Mailmark2D over DataMatrix; Truncated, Stacked, StackedOmni over DataBar; Rune
-# over Aztec.
+# Code128, DataMatrix, QRCode, PDF417, MicroPDF417, Aztec; UPNQR, SwissQR, EPCQR
+# over QRCode; Mailmark2D over DataMatrix; Truncated, Stacked, StackedOmni over
+# DataBar; Rune over Aztec.
 Variant = Literal[
     "ITF14",
     "Leitcode",
@@ -76,6 +81,8 @@ Variant = Literal[
     "SSCC18",
     "EAN14",
     "UPNQR",
+    "SwissQR",
+    "EPCQR",
     "Mailmark2D",
     "Truncated",
     "Stacked",
@@ -189,6 +196,50 @@ class RenderOptions(SymbolOptions, total=False):
     """Clockwise degrees; the canvas grows to fit, corners use ``background``."""
     foreground: str
     background: str
+    module_shape: ModuleShape
+    """QR Code only: shape of the data modules (default ``"square"``). A style
+    other than the default needs a foreground/background contrast of at least
+    3:1."""
+    eye_shape: EyeShape
+    """QR Code only: shape of the finder patterns (default ``"square"``).
+    ``"square"`` is the only shape every reader handles. ``"rounded"`` and
+    ``"circle"`` are read by Tapirscan, zxing-cpp and zbar but not by OpenCV's
+    detectors: use them only when you know the readers."""
+    swiss_cross: bool
+    """Variant ``"SwissQR"`` only: draw the Swiss cross (7/46 of the code's side) in
+    the middle; not with a ``logo``."""
+    eye_color: str
+    """QR Code only: hex color of the finder patterns (default ``foreground``);
+    at least 3:1 against ``background``."""
+    logo: Logo | Mapping[str, Any]
+    """QR Code only: a picture in the middle, as `Logo` or a dict with the same
+    keys. Makes the error correction level H unless ``ecc`` is given."""
+
+
+@dataclass(frozen=True)
+class Logo:
+    """A picture drawn over the middle of a QR Code, as raw RGBA pixels.
+
+    ``size`` is the share of the symbol's width it covers (default 0.2) and
+    ``margin`` the clear space around it in modules (default 1); ``round``
+    cuts it to a circle. The writer rejects a logo that would hide function
+    patterns or too much of the error correction.
+    """
+
+    width: int
+    height: int
+    data: bytes | bytearray | memoryview = field(repr=False)
+    size: float | None = None
+    margin: float | None = None
+    round: bool = False
+
+    @classmethod
+    def from_image(cls, img: WrittenImage, **options: Any) -> Logo:  # noqa: ANN401
+        """Use an RGBA `WrittenImage` (``channels=4``) as the logo."""
+        if img.channels != 4:  # noqa: PLR2004
+            msg = "a logo needs an RGBA image (channels=4)"
+            raise _invalid(msg)
+        return cls(img.width, img.height, img.data, **options)
 
 
 @dataclass(frozen=True)
@@ -721,15 +772,201 @@ def image(
         msg = f"channels must be 1 or 4, got {channels!r}"
         raise _invalid(msg)
     op = "op=gray" if channels == 1 else "op=rgba"
-    meta, out = _run([op, *_symbol(format, data, options), *_render(options)])
+    style, pixels = _style(options)
+    meta, out = _run(
+        [op, *_symbol(format, data, options), *_render(options), *style], pixels
+    )
     return _image(meta, out)
 
 
 def svg(format: WriteFormat, data: Payload, **options: Unpack[RenderOptions]) -> str:  # noqa: A002
     """Encode to an SVG document; ``module_size`` is a module's size in user units."""
     _known(options, RenderOptions.__optional_keys__)
-    _, out = _run(["op=svg", *_symbol(format, data, options), *_render(options)])
+    style, pixels = _style(options)
+    _, out = _run(
+        ["op=svg", *_symbol(format, data, options), *_render(options), *style], pixels
+    )
     return out.decode()
+
+
+class VerifyOptions(SymbolOptions, total=False):
+    """Encoder and drawing options for `verify`.
+
+    The ones that set the scale (``module_size``, ``module_mm``, ``dpi``,
+    ``width``, ``height``, ``snap`` and ``rotate``) are chosen by `verify`.
+    """
+
+    padding: Padding
+    quiet_zone: QuietZone
+    bar_height: float
+    human_readable: bool
+    guard_bars: bool | None
+    asterisks: bool
+    foreground: str
+    background: str
+    module_shape: ModuleShape
+    eye_shape: EyeShape
+    eye_color: str
+    logo: Logo | Mapping[str, Any]
+
+
+class VerifyFailure(TypedDict):
+    """One render the scanner did not read back as the encoded text."""
+
+    module_size: float
+    rotate: float
+    blur: bool
+    reason: str
+    """``"not decoded"``, or ``read '<text>'`` when it read something else."""
+
+
+@dataclass(frozen=True)
+class VerifyContrast:
+    """WCAG contrast ratios (1 to 21), transparent colors taken over white."""
+
+    foreground: float
+    eye: float
+
+
+@dataclass(frozen=True)
+class VerifyResult:
+    """What `verify` found: ``ok`` when every try decoded to the encoded text."""
+
+    ok: bool
+    passed: int
+    tried: int
+    failures: list[VerifyFailure]
+    contrast: VerifyContrast
+    warnings: list[str]
+    """Things a pass does not prove, e.g. rounded or circle eyes that OpenCV-based
+    readers do not read (``verify`` only tries the Tapirscan scanner)."""
+
+
+_VERIFY_SIZES = (2.5, 3.0, 4.0)
+_VERIFY_ROTATIONS = (0.0, 15.0)
+_FIXED_BY_VERIFY = (
+    "module_size",
+    "module_mm",
+    "dpi",
+    "width",
+    "height",
+    "snap",
+    "rotate",
+)
+
+
+def verify(
+    format: WriteFormat,  # noqa: A002
+    data: Payload,
+    *,
+    scanner_mode: Literal["low", "medium", "high", "very-high"] = "medium",
+    **options: Unpack[VerifyOptions],
+) -> VerifyResult:
+    """Self-check: draw the code small, tilted and softened, and read it back.
+
+    Renders at module sizes 2.5, 3 and 4 px, upright and rotated 15 degrees,
+    each with and without a mild 3x3 box blur (12 tries), and decodes each with
+    the Tapirscan scanner restricted to ``format``. The scanner is loaded here,
+    never when this module is imported. This is a check of the artwork, not a
+    replacement for testing the printed or displayed code on the phones and
+    scanners it is meant for.
+
+    Raises `WriteError` for options the writer rejects, as `image` does (a styled
+    code with too little contrast never gets drawn).
+    """
+    _known(options, VerifyOptions.__optional_keys__)
+    for key in _FIXED_BY_VERIFY:
+        if key in options:
+            msg = f"`{key}` is set by verify"
+            raise _invalid(msg)
+    symbol = {k: v for k, v in options.items() if k in SymbolOptions.__optional_keys__}
+    expected = encode(format, data, **cast("SymbolOptions", symbol)).text
+    tries = [
+        (size, rotate, blur)
+        for size in _VERIFY_SIZES
+        for rotate in _VERIFY_ROTATIONS
+        for blur in (False, True)
+    ]
+    # Draw everything first: a rejected option raises before the scanner loads.
+    drawn = []
+    for size, rotate, blur in tries:
+        scaled = {**options, "module_size": size, "rotate": rotate}
+        img = image(format, data, channels=4, **cast("RenderOptions", scaled)).flatten()
+        drawn.append(_gray(img, blur=blur))
+    from . import Scanner  # noqa: PLC0415
+
+    scanner = Scanner(mode=scanner_mode, formats=[cast("Any", format)])
+    failures: list[VerifyFailure] = []
+    for (size, rotate, blur), pixels in zip(tries, drawn, strict=True):
+        texts = [b.text for b in scanner.scan(pixels).barcodes]
+        if expected in texts:
+            continue
+        reason = f"read {texts[0]!r}" if texts else "not decoded"
+        failures.append(
+            {"module_size": size, "rotate": rotate, "blur": blur, "reason": reason}
+        )
+    page = _over(options.get("background", "ffffff"), (255.0, 255.0, 255.0))
+    bg = _luminance(page)
+    fg = _luminance(_over(options.get("foreground", "000000"), page))
+    eye = _luminance(
+        _over(options.get("eye_color", options.get("foreground", "000000")), page)
+    )
+    warnings = []
+    if format == "QRCode" and options.get("eye_shape", "square") != "square":
+        warnings.append(
+            "verify only tests the Tapirscan scanner; "
+            "OpenCV-based readers will not read rounded or circle eyes"
+        )
+    return VerifyResult(
+        ok=not failures,
+        passed=len(tries) - len(failures),
+        tried=len(tries),
+        failures=failures,
+        contrast=VerifyContrast(_ratio(fg, bg), _ratio(eye, bg)),
+        warnings=warnings,
+    )
+
+
+def _gray(img: WrittenImage, *, blur: bool) -> PixelImage:
+    """Opaque RGBA to gray pixels, optionally blurred by a 3x3 box (edges repeat)."""
+    from .inputs import PixelImage  # noqa: PLC0415
+
+    w, h, d = img.width, img.height, img.data
+    luma = [
+        (299 * d[i] + 587 * d[i + 1] + 114 * d[i + 2] + 500) // 1000
+        for i in range(0, len(d), 4)
+    ]
+    if blur:
+        out = []
+        for y in range(h):
+            rows = [luma[min(max(y + dy, 0), h - 1) * w :][:w] for dy in (-1, 0, 1)]
+            sums = [a + b + c for a, b, c in zip(*rows, strict=True)]
+            for x in range(w):
+                total = sums[max(x - 1, 0)] + sums[x] + sums[min(x + 1, w - 1)]
+                out.append((total + 4) // 9)
+        luma = out
+    return PixelImage(bytes(luma), width=w, height=h, channels=1)
+
+
+def _over(color: object, base: tuple[float, ...]) -> tuple[float, ...]:
+    """Composite a hex color over ``base`` (RGB 0-255)."""
+    raw = bytes.fromhex(_color(color).ljust(8, "f"))
+    a = raw[3] / 255
+    return tuple(v * a + b * (1 - a) for v, b in zip(raw[:3], base, strict=True))
+
+
+def _luminance(rgb: tuple[float, ...]) -> float:
+    """WCAG relative luminance of an opaque RGB (0-255)."""
+    lin = []
+    for v in rgb:
+        u = v / 255
+        lin.append(u / 12.92 if u <= 0.03928 else ((u + 0.055) / 1.055) ** 2.4)  # noqa: PLR2004
+    return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+
+
+def _ratio(a: float, b: float) -> float:
+    hi, lo = max(a, b), min(a, b)
+    return round((hi + 0.05) / (lo + 0.05), 2)
 
 
 def scene(  # noqa: PLR0913
@@ -1125,6 +1362,69 @@ def _render(o: RenderOptions) -> list[str]:
     return lines
 
 
+_MODULE_SHAPES = ("square", "rounded", "dots")
+_EYE_SHAPES = ("square", "rounded", "circle")
+_LOGO_KEYS = frozenset({"width", "height", "data", "size", "margin", "round"})
+
+
+def _choice(value: object, name: str, allowed: tuple[str, ...]) -> str:
+    if value not in allowed:
+        msg = f"`{name}` must be one of {', '.join(allowed)}: {value!r}"
+        raise _invalid(msg)
+    return str(value)
+
+
+def _style(o: RenderOptions) -> tuple[list[str], bytes]:
+    """QR style lines and the logo pixels that travel beside the request."""
+    lines = []
+    if (shape := o.get("module_shape")) is not None:
+        lines.append("module_shape=" + _choice(shape, "module_shape", _MODULE_SHAPES))
+    if (eye := o.get("eye_shape")) is not None:
+        lines.append("eye_shape=" + _choice(eye, "eye_shape", _EYE_SHAPES))
+    if (eye_color := o.get("eye_color")) is not None:
+        lines.append(f"eye_color={_color(eye_color)}")
+    if _flag(o.get("swiss_cross"), "swiss_cross"):
+        lines.append("swiss_cross=1")
+    if (logo := o.get("logo")) is None:
+        return lines, b""
+    more, raw = _logo(logo)
+    return lines + more, raw
+
+
+def _logo(logo: object) -> tuple[list[str], bytes]:
+    """Logo request lines and its RGBA bytes."""
+    if isinstance(logo, Logo):
+        fields_ = {f: getattr(logo, f) for f in _LOGO_KEYS}
+    elif isinstance(logo, Mapping):
+        _known(logo, _LOGO_KEYS, "logo option")
+        fields_ = dict(logo)
+    else:
+        msg = f"logo must be a Logo or a dict, got {type(logo).__name__}"
+        raise _invalid(msg)
+    width, height = fields_.get("width"), fields_.get("height")
+    pixels = fields_.get("data")
+    if not isinstance(pixels, (bytes, bytearray, memoryview)):
+        msg = "logo needs `data`: RGBA bytes"
+        raise _invalid(msg)
+    raw = bytes(pixels)
+    for name, v in (("width", width), ("height", height)):
+        if isinstance(v, bool) or not isinstance(v, Integral) or v < 1:
+            msg = f"logo `{name}` must be a whole number above 0, got {v!r}"
+            raise _invalid(msg)
+    if len(raw) != int(cast("int", width)) * int(cast("int", height)) * 4:
+        msg = f"logo `data` must be width * height * 4 RGBA bytes, got {len(raw)}"
+        raise _invalid(msg)
+    lines = [f"logo_width={_num(width)}", f"logo_height={_num(height)}"]
+    lines += [
+        f"logo_{k}={_num(v)}"
+        for k in ("size", "margin")
+        if (v := fields_.get(k)) is not None
+    ]
+    if _flag(fields_.get("round"), "logo round"):
+        lines.append("logo_round=1")
+    return lines, raw
+
+
 def _print(human_readable: object, guard_bars: object, asterisks: object) -> list[str]:
     lines = []
     if _flag(human_readable, "human_readable"):
@@ -1440,9 +1740,12 @@ __all__ = [
     "DamageKind",
     "Draw",
     "EncodedSymbol",
+    "EyeShape",
     "Glare",
     "GradientBackground",
     "ImageBackground",
+    "Logo",
+    "ModuleShape",
     "Occluder",
     "OccluderKind",
     "RandomCode",
@@ -1458,6 +1761,10 @@ __all__ = [
     "TextureBackground",
     "TransparentBackground",
     "Variant",
+    "VerifyContrast",
+    "VerifyFailure",
+    "VerifyOptions",
+    "VerifyResult",
     "WriteError",
     "WriteErrorCode",
     "WriteFormat",
@@ -1465,7 +1772,9 @@ __all__ = [
     "encode",
     "image",
     "library_path",
+    "payload",
     "random_scene",
     "scene",
     "svg",
+    "verify",
 ]

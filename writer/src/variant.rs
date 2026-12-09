@@ -48,6 +48,14 @@ pub enum Variant {
     /// Slovenian UPN payment QR: version 15, level M, ECI 4 (ISO 8859-2),
     /// byte mode only.
     UpnQr,
+    /// Swiss QR-bill code: UTF-8 text starting `SPC`, level M, at most
+    /// version 25 and 997 characters. Build the text with
+    /// [`payload`](crate::payload); [`Style::swiss_cross`](crate::Style)
+    /// adds the cross.
+    SwissQr,
+    /// EPC069-12 Girocode: UTF-8 text starting `BCD`, level M, at most
+    /// version 13 and 331 bytes. Build the text with [`payload`](crate::payload).
+    EpcQr,
     /// Royal Mail Mailmark 2D (Data Matrix 24×24, 32×32 or 16×48).
     Mailmark2D,
     /// `DataBar` truncated: omnidirectional `DataBar` at 13 modules high.
@@ -75,6 +83,8 @@ impl Variant {
         Self::Sscc18,
         Self::Ean14,
         Self::UpnQr,
+        Self::SwissQr,
+        Self::EpcQr,
         Self::Mailmark2D,
         Self::Truncated,
         Self::Stacked,
@@ -97,6 +107,8 @@ impl Variant {
             Self::Sscc18 => "SSCC18",
             Self::Ean14 => "EAN14",
             Self::UpnQr => "UPNQR",
+            Self::SwissQr => "SwissQR",
+            Self::EpcQr => "EPCQR",
             Self::Mailmark2D => "Mailmark2D",
             Self::Truncated => "Truncated",
             Self::Stacked => "Stacked",
@@ -138,7 +150,7 @@ impl Variant {
                 Format::MicroPdf417,
                 Format::Aztec,
             ],
-            Self::UpnQr => &[Format::QrCode],
+            Self::UpnQr | Self::SwissQr | Self::EpcQr => &[Format::QrCode],
             Self::Mailmark2D => &[Format::DataMatrix],
             Self::Truncated | Self::Stacked | Self::StackedOmni => &[Format::DataBar],
             Self::Rune => &[Format::Aztec],
@@ -311,6 +323,19 @@ const LATIN2: [u16; 96] = [
     0x00F4, 0x0151, 0x00F6, 0x00F7, 0x0159, 0x016F, 0x00FA, 0x0171, 0x00FC, 0x00FD, 0x0163, 0x02D9,
 ];
 
+/// The ISO 8859-2 byte of `c`, if it has one.
+pub(crate) fn latin2_byte(c: char) -> Option<u8> {
+    let u = u32::from(c);
+    if u < 0xA0 {
+        u8::try_from(u).ok()
+    } else {
+        LATIN2
+            .iter()
+            .position(|&l| u32::from(l) == u)
+            .and_then(|p| u8::try_from(p + 0xA0).ok())
+    }
+}
+
 /// UTF-8 text as ISO 8859-2 bytes; bytes that are not UTF-8 are taken as
 /// ISO 8859-2 already. Returns the bytes and the text a reader shows.
 fn latin2(data: &[u8]) -> Result<(Vec<u8>, String)> {
@@ -326,16 +351,7 @@ fn latin2(data: &[u8]) -> Result<(Vec<u8>, String)> {
     };
     let mut out = Vec::with_capacity(text.len());
     for c in text.chars() {
-        let u = u32::from(c);
-        let b = if u < 0xA0 {
-            u8::try_from(u).ok()
-        } else {
-            LATIN2
-                .iter()
-                .position(|&l| u32::from(l) == u)
-                .and_then(|p| u8::try_from(p + 0xA0).ok())
-        };
-        let Some(b) = b else {
+        let Some(b) = latin2_byte(c) else {
             return invalid(format!("UPNQR: {c} is not in ISO 8859-2"));
         };
         out.push(b);
@@ -500,7 +516,9 @@ fn payload(variant: Variant, data: &[u8], options: &Options, o: &mut Options) ->
             o.gs1 = true;
             format!("({}{}){body}", char::from(ai[0]), char::from(ai[1])).into_bytes()
         }
-        Variant::UpnQr => unreachable!("UPNQR is encoded directly"),
+        Variant::UpnQr | Variant::SwissQr | Variant::EpcQr => {
+            unreachable!("the QR payment variants are encoded directly")
+        }
         Variant::Mailmark2D => {
             let (s, (rows, columns)) = mailmark_2d(data, options)?;
             (o.rows, o.columns) = (Some(rows), Some(columns));
@@ -532,6 +550,42 @@ pub(crate) fn encode(
         o.eci = Some(4);
         let matrix = crate::qr::upnqr(&bytes, &o)?;
         Symbol::new(format, SymbolKind::Matrix(matrix), text)
+    } else if let Some((prefix, max_version)) = match variant {
+        Variant::SwissQr => Some(("SPC\n0200\n1\n", 25)),
+        Variant::EpcQr => Some(("BCD\n", 13)),
+        _ => None,
+    } {
+        let text = std::str::from_utf8(data)
+            .map_err(|_| Error::InvalidData(format!("{variant}: the text is not UTF-8")))?;
+        if !text.starts_with(prefix) {
+            return invalid(format!(
+                "{variant}: the text must start with {:?}; build it with `payload`",
+                prefix.replace('\n', "\\n")
+            ));
+        }
+        o.ecc = Some(1);
+        let mut symbol = crate::encode_plain(format, data, &o)?;
+        let version = symbol.qr_info().map_or(0, |q| usize::from(q.version));
+        if version > max_version {
+            return Err(Error::DataTooLong);
+        }
+        if options.swiss_cross && variant == Variant::SwissQr {
+            // (`options::check` allows the flag for SwissQR only.)
+            // The cross has a fixed size, so it only fits some versions (not
+            // every larger one: the Reed-Solomon blocks differ): take the
+            // smallest from the natural one up that passes the budget.
+            // `version <= max_version` was checked above and the cross fits
+            // version 25 (a unit test in `style` keeps that true), so the
+            // search always ends.
+            let fit = (version..=max_version)
+                .find(|&v| crate::style::cross_fits(v))
+                .expect("the Swiss cross fits the largest QR-bill version");
+            if fit != version {
+                o.version = Some(u8::try_from(fit).map_err(|_| Error::DataTooLong)?);
+                symbol = crate::encode_plain(format, data, &o)?;
+            }
+        }
+        symbol
     } else {
         let payload = payload(variant, data, options, &mut o)?;
         crate::encode_plain(format, &payload, &o)?

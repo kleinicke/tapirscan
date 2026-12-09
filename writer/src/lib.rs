@@ -31,6 +31,8 @@ mod gf;
 mod gs1;
 mod hrt;
 mod options;
+mod style;
+mod style_draw;
 mod symbol;
 
 // Tables the writer shares with the reader.
@@ -49,6 +51,7 @@ mod qr_tables;
 #[path = "../../multiformat/src/rmqr_tables.rs"]
 mod rmqr_tables;
 
+pub mod payload;
 pub mod png;
 pub mod render;
 pub mod svg;
@@ -84,8 +87,9 @@ pub mod augment;
 pub use format_registry::Format;
 pub use options::{Options, Shape, StructuredAppend};
 pub use render::{Image, Padding, RenderOptions};
+pub use style::{EyeShape, Logo, ModuleShape, Style};
 pub use symbol::{
-    BitMatrix, DOT_FILL, FourState, FourStateBar, Linear, QuietZone, Symbol, SymbolKind,
+    BitMatrix, DOT_FILL, FourState, FourStateBar, Linear, QrInfo, QuietZone, Symbol, SymbolKind,
 };
 pub use variant::Variant;
 

@@ -5,6 +5,7 @@ use std::fmt::Write as _;
 
 use crate::Result;
 use crate::render::{Layout, MM_PER_INCH, RenderOptions, layout};
+use crate::style_draw;
 use crate::symbol::{
     BULLSEYE, BULLSEYE_RADII, BitMatrix, DOT_FILL, HEX_FILL, HEX_HEIGHT, HEX_ROW, Symbol,
     SymbolKind,
@@ -22,17 +23,26 @@ use crate::symbol::{
 /// rejects.
 pub fn to_svg(symbol: &Symbol, options: &RenderOptions) -> Result<String> {
     let l = layout(symbol, options)?;
+    let styled = crate::style::plan(symbol, options)?;
     let (s, art) = (l.s, &l.art);
     let qz = art.margin;
-    let mut out = header(&l, options);
+    let has_logo = styled.as_ref().is_some_and(|p| p.logo.is_some());
+    let mut out = header(&l, options, styled.is_none(), has_logo);
+    // A styled code prints its scale and offsets to 6 decimals, trimmed, so
+    // they stay consistent with the viewBox even for an irrational scale (its
+    // path data is rounded to 3); the plain code keeps its exact output.
+    let num = number(styled.is_some());
     let _ = write!(
         out,
-        r#"<g {} transform="translate({} {}) scale({s})">"#,
+        r#"<g {} transform="translate({} {}) scale({})">"#,
         paint("fill", options.foreground),
-        l.offset.0 + f32::from(qz.left) * s,
-        l.offset.1 + f32::from(qz.top) * s
+        num(l.offset.0 + f32::from(qz.left) * s),
+        num(l.offset.1 + f32::from(qz.top) * s),
+        num(s)
     );
-    if let Some(m) = &art.bars {
+    if let Some(plan) = &styled {
+        style_draw::svg_layers(plan, &mut out);
+    } else if let Some(m) = &art.bars {
         out.push_str("<path d=\"");
         runs(&mut out, m, |r| art.row_edge(r));
         out.push_str("\"/>");
@@ -134,8 +144,9 @@ fn runs(out: &mut String, m: &BitMatrix, edge: impl Fn(usize) -> f32) {
 
 /// The `<svg>` element and background; for padding and for a rotation also the
 /// opening of the groups that move the drawing inside the padding and turn
-/// its canvas about its centre.
-fn header(l: &Layout, options: &RenderOptions) -> String {
+/// its canvas about its centre. With `xlink` the root declares the `xlink`
+/// namespace, for the `xlink:href` a logo image carries beside `href`.
+fn header(l: &Layout, options: &RenderOptions, crisp: bool, xlink: bool) -> String {
     let (w, h) = l.image;
     let (full_w, full_h) = l.full();
     let mut out = String::new();
@@ -149,10 +160,15 @@ fn header(l: &Layout, options: &RenderOptions) -> String {
     };
     let _ = write!(
         out,
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{}" height="{}" viewBox="0 0 {full_w} {full_h}"{}>"#,
+        r#"<svg xmlns="http://www.w3.org/2000/svg"{} width="{}" height="{}" viewBox="0 0 {full_w} {full_h}"{}>"#,
+        if xlink {
+            r#" xmlns:xlink="http://www.w3.org/1999/xlink""#
+        } else {
+            ""
+        },
         size(full_w),
         size(full_h),
-        if l.turn == 0.0 {
+        if l.turn == 0.0 && crisp {
             r#" shape-rendering="crispEdges""#
         } else {
             ""
@@ -171,23 +187,45 @@ fn header(l: &Layout, options: &RenderOptions) -> String {
         );
     }
     if l.turn != 0.0 {
+        let num = number(!crisp);
         let _ = write!(
             out,
             r#"<g transform="translate({} {}) rotate({}) translate({} {})">"#,
-            to_f32(w) / 2.0,
-            to_f32(h) / 2.0,
-            l.turn,
-            -l.pivot.0 / 2.0,
-            -l.pivot.1 / 2.0
+            num(to_f32(w) / 2.0),
+            num(to_f32(h) / 2.0),
+            num(l.turn),
+            num(-l.pivot.0 / 2.0),
+            num(-l.pivot.1 / 2.0)
         );
     }
     out
 }
 
+/// Formats a transform number: with `round` to at most 6 decimals, trimmed,
+/// else as `f32` prints it.
+fn number(round: bool) -> impl Fn(f32) -> String {
+    move |v| {
+        if round {
+            trim(&format!("{v:.6}"))
+        } else {
+            v.to_string()
+        }
+    }
+}
+
 /// `pixels` at `dpi` in millimetres, to 3 decimals without trailing zeros.
 fn millimetres(pixels: usize, dpi: f32) -> String {
-    let text = format!("{:.3}", to_f32(pixels) * MM_PER_INCH / dpi);
-    text.trim_end_matches('0').trim_end_matches('.').to_owned()
+    trim(&format!("{:.3}", to_f32(pixels) * MM_PER_INCH / dpi))
+}
+
+/// A fixed-point number without trailing zeros (and no "-0").
+fn trim(text: &str) -> String {
+    let text = text.trim_end_matches('0').trim_end_matches('.');
+    if text == "-0" || text.is_empty() {
+        "0".into()
+    } else {
+        text.to_owned()
+    }
 }
 
 // Symbol sizes stay far below 2^24, so the conversion is exact.
@@ -198,7 +236,7 @@ fn to_f32(v: usize) -> f32 {
 
 /// A `fill` or `stroke` attribute of the color, with `-opacity` for a
 /// partly transparent one (SVG 1.1 has no `rgba()` notation).
-fn paint(property: &str, c: [u8; 4]) -> String {
+pub(crate) fn paint(property: &str, c: [u8; 4]) -> String {
     let mut out = format!("{property}=\"#{:02x}{:02x}{:02x}\"", c[0], c[1], c[2]);
     if c[3] != 255 {
         let _ = write!(
