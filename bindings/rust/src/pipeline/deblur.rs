@@ -1,7 +1,7 @@
 //! Deconvolved crop rescans for blurred EAN-13 symbols (Medium and above).
 //!
 //! Motion during the exposure doubles the bars (ghosting) and defocus smears them. Both leave the
-//! symbol well localized but defeat every decoder pass. When a frame reads nothing, the strongest
+//! symbol well localized but defeat every decoder pass. The strongest
 //! unread segment-voting boxes are resampled upright, deblurred along the scan axis under three
 //! kernel hypotheses and rescanned for EAN-13/UPC-A only: short formats would decode the ghost
 //! patterns that deblurring leaves inside the bars.
@@ -203,31 +203,37 @@ fn defocus(crop: &Upright, sigma: f64) -> Vec<f64> {
         })
         .collect();
     let total: f64 = kernel.iter().sum();
-    let blur = |rows: &[f64]| -> Vec<f64> {
-        let mut out = vec![0.; rows.len()];
-        for (row, target) in rows.chunks(crop.width).zip(out.chunks_mut(crop.width)) {
-            for (i, value) in target.iter_mut().enumerate() {
-                *value = kernel
+    let mut estimate = crop.rows.clone();
+    let mut padded = vec![0.; crop.width + 2 * radius];
+    for (row, original) in estimate
+        .chunks_mut(crop.width)
+        .zip(crop.rows.chunks(crop.width))
+    {
+        for _ in 0..DEFOCUS_ITERATIONS {
+            // Replicate the boundary once per row. Every dot product then visits its
+            // taps in the original order, including repeated end pixels on narrow crops.
+            padded[..radius].fill(row[0]);
+            padded[radius..radius + row.len()].copy_from_slice(row);
+            padded[radius + row.len()..].fill(row[row.len() - 1]);
+            for ((value, source), window) in row
+                .iter_mut()
+                .zip(original)
+                .zip(padded.windows(kernel.len()))
+            {
+                let blurred = kernel
                     .iter()
-                    .enumerate()
-                    .map(|(k, w)| w * row[(i + k).saturating_sub(radius).min(row.len() - 1)])
+                    .zip(window)
+                    .map(|(w, pixel)| w * pixel)
                     .sum::<f64>()
                     / total;
+                *value += source - blurred;
             }
-        }
-        out
-    };
-    let mut estimate = crop.rows.clone();
-    for _ in 0..DEFOCUS_ITERATIONS {
-        let blurred = blur(&estimate);
-        for ((e, b), g) in estimate.iter_mut().zip(&blurred).zip(&crop.rows) {
-            *e += g - b;
         }
     }
     estimate
 }
 
-/// Rescan the strongest unread boxes of a frame that read nothing after deblurring them.
+/// Rescan the strongest eligible unread box after deblurring it.
 pub(super) fn recover_deblurred_crops(
     scanner: &mut Scanner,
     image: Image<'_>,
@@ -237,12 +243,12 @@ pub(super) fn recover_deblurred_crops(
 ) -> std::result::Result<(), Error> {
     let mut boxes: Vec<_> = proposals.iter().filter(|p| p.score >= MIN_SCORE).collect();
     boxes.sort_by(|a, b| b.score.total_cmp(&a.score));
-    for proposal in boxes.into_iter().take(BOXES) {
-        if scan.frame.barcodes.iter().any(|b| {
+    boxes.retain(|proposal| {
+        !scan.frame.barcodes.iter().any(|b| {
             crate::geometry::overlap_quads(&b.detection.polygon, &proposal.polygon).0 > 0.3
-        }) {
-            continue;
-        }
+        })
+    });
+    for proposal in boxes.into_iter().take(BOXES) {
         let Some(mut crop) = Upright::new(proposal.polygon) else {
             continue;
         };
@@ -258,13 +264,15 @@ pub(super) fn recover_deblurred_crops(
         // recovering again (the whole crop doubled the cost on frames without retail codes).
         let local = proposal.polygon.map(|p| crop.local(p));
         let lag = GHOST_MODULES * crop.module;
-        let variants = [
-            deghost(&crop, lag, false),
-            deghost(&crop, lag, true),
-            defocus(&crop, DEFOCUS_MODULES * crop.module),
-        ];
-        'variants: for rows in &variants {
-            let pixels = pixels(rows);
+        // Each transform is expensive. Build the next only when its predecessor failed.
+        let ghosts = [false, true]
+            .into_iter()
+            .map(|backward| deghost(&crop, lag, backward));
+        let variants = ghosts.chain(std::iter::once_with(|| {
+            defocus(&crop, DEFOCUS_MODULES * crop.module)
+        }));
+        'variants: for rows in variants {
+            let pixels = pixels(&rows);
             let variant = Image {
                 data: &pixels,
                 width: crop.width,
@@ -293,11 +301,13 @@ pub(super) fn recover_deblurred_crops(
                 read.detection.polygon = read.detection.polygon.map(|p| crop.source(p));
                 if crate::geometry::overlap_quads(&read.detection.polygon, &proposal.polygon).0
                     < 0.3
-                    || scan
-                        .frame
-                        .barcodes
-                        .iter()
-                        .any(|b| b.detection.digits == read.detection.digits)
+                    || scan.frame.barcodes.iter().any(|b| {
+                        b.detection.digits == read.detection.digits
+                            && crate::geometry::recovery_regions_can_coincide(
+                                &b.detection.polygon,
+                                &read.detection.polygon,
+                            )
+                    })
                     || source_contradiction(
                         image,
                         read.detection.polygon,

@@ -20,6 +20,10 @@ const VARIANT_MASK: u64 =
 /// Code 32 base-32 alphabet: digits and consonants (no A, E, I, O).
 const CODE32_ALPHABET: &[u8; 32] = b"0123456789BCDFGHJKLMNPQRSTUVWXYZ";
 
+pub(crate) const fn selected(bits: u64) -> bool {
+    bits & VARIANT_MASK != 0
+}
+
 /// Format bits for the engine: opt-in formats are read by the Code 39 reader.
 pub(crate) const fn engine_bits(bits: u64) -> u64 {
     let base = bits & !VARIANT_MASK;

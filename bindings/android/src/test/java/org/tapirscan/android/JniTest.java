@@ -94,6 +94,18 @@ public final class JniTest {
         int[] size = new int[1];
         byte[] pixels = ean13(size);
         int width = size[0];
+        byte[] pair = new byte[3 * pixels.length];
+        java.util.Arrays.fill(pair, (byte) 255);
+        System.arraycopy(pixels, 0, pair, 0, pixels.length);
+        System.arraycopy(pixels, 0, pair, 2 * pixels.length, pixels.length);
+        try (Scanner scanner = new Scanner(ScannerOptions.defaults().withFormats(only(Format.EAN13)))) {
+            ScanOptions first = ScanOptions.defaults().withStopAfterFirst(true);
+            check(scanner.scan(pair, width, 3 * HEIGHT, 1, 0, first).barcodes().size() == 1, "first on array");
+            ByteBuffer direct = ByteBuffer.allocateDirect(pair.length);
+            direct.put(pair).flip();
+            check(scanner.scan(direct, width, 3 * HEIGHT, 1, 0, first).barcodes().size() == 1, "first on direct buffer");
+            check(scanner.scan(pair, width, 3 * HEIGHT, 1, 0).barcodes().size() == 2, "default remains multiple");
+        }
         ScannerOptions low = ScannerOptions.defaults().withMode(Mode.LOW)
                 .withFormats(only(Format.EAN13, Format.QR_CODE));
         try (Scanner scanner = new Scanner(low)) {

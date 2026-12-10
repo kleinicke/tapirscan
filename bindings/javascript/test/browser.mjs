@@ -362,6 +362,26 @@ test("images above the working size decode in bands with the same result", async
   assert.ok(outcome.fullFrame, "full-frame search window does not span the source image");
 });
 
+test("browser worker and one-shot entry forward the first-hit option", async () => {
+  const values = await page.evaluate(async () => {
+    const { image, tapirscan } = globalThis.fixture;
+    const data = new Uint8Array(image.data.length * 3).fill(255);
+    data.set(image.data);
+    data.set(image.data, image.data.length * 2);
+    const pair = { ...image, height: image.height * 3, data };
+    const scanner = new tapirscan.Scanner({ formats: "retail" });
+    try {
+      const first = await scanner.inspect(pair, { stopAfterFirst: true });
+      const full = await scanner.scan(pair);
+      const once = await tapirscan.scan(pair, { formats: "retail", stopAfterFirst: true });
+      return [first.barcodes.length, full.barcodes.length, once.barcodes.length];
+    } finally {
+      scanner.dispose();
+    }
+  });
+  assert.deepEqual(values, [1, 2, 1]);
+});
+
 test("one-shot scan and inspect accept the per-call transfer option", async () => {
   const outcome = await page.evaluate(async () => {
     const { image, text, tapirscan } = globalThis.fixture;

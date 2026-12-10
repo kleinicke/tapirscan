@@ -359,7 +359,7 @@ export class BrowserScanner {
     this.#calls++;
     // Capture the options and the frame before any await, so later changes by the
     // caller (a reused options object or buffer, the next video frame) cannot leak in.
-    // Plain copies (scan options hold at most a format selection); invalid values
+    // Copy the format list along with the scalar options; invalid values
     // pass through unchanged for the core to reject.
     const input: unknown = options;
     const plain = input !== null && typeof input === "object" && !Array.isArray(input);
@@ -446,25 +446,26 @@ export class BrowserScanner {
 }
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 
-/** Options of the one-shot helpers: the scanner options plus the per-call `transfer`. */
-export type OneShotOptions = ScannerOptions & Pick<ScanOptions, "transfer">;
+/** Scanner configuration and per-call controls for the one-shot helpers. */
+export type OneShotOptions = ScannerOptions & Pick<ScanOptions, "transfer" | "stopAfterFirst">;
 /** `OneShotOptions` of a single-mode entry. */
-export type SingleModeOneShotOptions = SingleModeOptions & Pick<ScanOptions, "transfer">;
+export type SingleModeOneShotOptions = SingleModeOptions &
+  Pick<ScanOptions, "transfer" | "stopAfterFirst">;
 
 /** An entry's one-shot `scan` and `inspect`: a temporary scanner per call. */
 export function oneShot<O extends SingleModeOptions>(Scanner: new (options: O) => BrowserScanner) {
   async function run<R>(
-    { transfer, ...options }: O & Pick<ScanOptions, "transfer">,
+    { transfer, stopAfterFirst, ...options }: O & Pick<ScanOptions, "transfer" | "stopAfterFirst">,
     call: (scanner: BrowserScanner, options: ScanOptions) => Promise<R>,
   ): Promise<R> {
     const scanner = new Scanner(options as unknown as O);
     try {
-      return await call(scanner, transfer === undefined ? {} : { transfer });
+      return await call(scanner, { transfer, stopAfterFirst });
     } finally {
       scanner.dispose();
     }
   }
-  type Options = O & Pick<ScanOptions, "transfer">;
+  type Options = O & Pick<ScanOptions, "transfer" | "stopAfterFirst">;
   return {
     scan: (source: ImageSource, options = {} as Options): Promise<ScanResult> =>
       run(options, (scanner, call) => scanner.scan(source, call)),

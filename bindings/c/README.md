@@ -110,7 +110,7 @@ Presets: `TAPIRSCAN_FORMATS_RETAIL`, `_COMMON_1D`, `_COMMON`, `_LINEAR`,
 | --------------- | ------- | ------------------------------------------------------------ |
 | `formats`       | `0`     | Readers for this call, replacing the scanner's; 0 keeps them |
 
-`NULL` scan options equal `TAPIRSCAN_SCAN_OPTIONS_INIT`.
+`NULL` scan options equal `TAPIRSCAN_SCAN_OPTIONS_INIT`. Set `scan.stop_after_first = 1` to return at most one accepted barcode for this call.
 
 ## Structure sizes
 

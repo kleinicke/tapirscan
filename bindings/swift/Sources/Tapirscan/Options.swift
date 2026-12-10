@@ -60,7 +60,10 @@ public struct ScanOptions: Equatable, Sendable {
     /// Readers for this call; `nil` uses the scanner's formats. An empty set is an error.
     public var formats: Formats?
 
-    public init(formats: Formats? = nil) {
+    public var stopAfterFirst: Bool
+
+    public init(formats: Formats? = nil, stopAfterFirst: Bool = false) {
+        self.stopAfterFirst = stopAfterFirst
         self.formats = formats
     }
 

@@ -4,6 +4,8 @@ use super::fast_linear::SourceProfile;
 use super::{Error, Image, ImageView, Proposal, Quad, Result, ScanOptions, Scanner};
 use barcode_research_core::{frame::Barcode, multi_scan::Policy, shear, stripes};
 
+#[cfg(feature = "medium")]
+pub(crate) mod color_crop;
 #[cfg(not(feature = "low"))]
 mod deblur;
 #[cfg(not(feature = "low"))]
@@ -18,6 +20,8 @@ use restoration::{recover_late_wide_crop, recover_scaled_crop};
 use source_evidence::independently_confirmed_ean_reads;
 pub(crate) use source_evidence::recovered_ean_source_agreement;
 pub(crate) use source_evidence::source_contradiction;
+#[cfg(feature = "medium")]
+pub(crate) use source_evidence::strong_invalid_rival;
 
 struct Localization {
     proposals: Vec<Proposal>,
@@ -202,6 +206,34 @@ fn scan_prepared_impl(
     let mut scan = scanner.regions.scan(im, &candidates, policy)?;
     #[cfg(not(feature = "low"))]
     let mut retail = finish_retail(&mut scan, &mut scanner.regions, im);
+    #[cfg(not(feature = "low"))]
+    if options.stop_after_first
+        && allow_restoration
+        && scan.frame.barcodes.iter().any(|b| {
+            let detection = &b.detection;
+            let requested = context.selected & barcode_multiformat::formats::EAN13 != 0
+                || (context.selected & barcode_multiformat::formats::UPCA != 0
+                    && detection.digits[0] == 0);
+            requested
+                && detection.support >= crate::read::FIRST_LINEAR_SUPPORT
+                && !super::texture::texture_read(image, &detection.polygon)
+        })
+    {
+        drop_short_ghosts(&scan, &mut retail);
+        merge_cross_list_duplicates(&scan, &mut retail);
+        finish_primary(&mut scan, image, consolidate, options.multiple);
+        return Ok(Result {
+            proposals: localization.proposals,
+            further_proposals: localization.sheet,
+            localization_omitted: localization.omitted,
+            localization_work_limited: localization.work_limited,
+            search_window: window_scanned.then_some(localization.search_window),
+            scan,
+            options,
+            recovery: None,
+            retail,
+        });
+    }
     // A sheet of symbols read through many of its first boxes: scan its further boxes.
     #[cfg(not(feature = "low"))]
     if allow_restoration && scan.frame.barcodes.len() + retail.len() >= crate::SHEET_READS {
@@ -389,7 +421,7 @@ fn scan_prepared_impl(
     }
     // Blurred but well localized symbols: deblurred upright crops of the strongest boxes.
     #[cfg(feature = "medium")]
-    let unread = context.primary_selected() && scan.frame.barcodes.is_empty() && retail.is_empty();
+    let unread = context.primary_selected() && retail.is_empty();
     #[cfg(any(feature = "high", feature = "very-high"))]
     let unread = scan.frame.barcodes.is_empty();
     #[cfg(not(feature = "low"))]
@@ -419,6 +451,16 @@ fn scan_prepared_impl(
             &localization.proposals,
             &mut scan,
         )?;
+    }
+    #[cfg(feature = "medium")]
+    if allow_restoration
+        && context.primary_selected()
+        && image.channels >= 3
+        && context.selected & !barcode_multiformat::formats::RETAIL_MASK == 0
+        && scan.frame.barcodes.is_empty()
+        && retail.is_empty()
+    {
+        color_crop::recover(scanner, image, &localization.proposals, context, &mut scan)?;
     }
     #[cfg(feature = "low")]
     let _ = allow_restoration;

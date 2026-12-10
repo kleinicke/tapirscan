@@ -51,6 +51,7 @@ tapirscan::Scanner scanner(options);
 
 tapirscan::ScanOptions scan;
 scan.formats = tapirscan::Formats(tapirscan::Format::QrCode); // this call only
+scan.stop_after_first = true; // return at most one accepted QR code
 const auto result = scanner.scan(tapirscan::Image::rgba(pixels, width, height), scan);
 if (const auto* best = result.best()) std::cout << best->text << '\n';
 ```

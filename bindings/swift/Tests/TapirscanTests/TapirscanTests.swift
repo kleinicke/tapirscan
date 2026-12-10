@@ -107,6 +107,16 @@ final class TapirscanTests: XCTestCase {
         ) { XCTAssertEqual(($0 as? TapirscanError)?.code, .invalidInput) }
     }
 
+    func testStopAfterFirstIsPerImage() throws {
+        let (pixels, width, height) = ean13(text)
+        let pair = pixels + Array(repeating: UInt8(255), count: pixels.count) + pixels
+        let scanner = try BarcodeScanner(options: ScannerOptions(formats: .ean13))
+        let first = try scanner.inspect(pair, width: width, height: 3 * height, channels: 1,
+                                        options: ScanOptions(stopAfterFirst: true))
+        XCTAssertEqual(first.values, [text])
+        XCTAssertEqual(try scanner.scan(pair, width: width, height: 3 * height, channels: 1).barcodes.count, 2)
+    }
+
     func testReportsCodabarStartAndStopCharacters() throws {
         let (pixels, width, height) = codabar()
         let scanner = try BarcodeScanner(options: ScannerOptions(formats: .codabar))
@@ -331,7 +341,7 @@ final class TapirscanTests: XCTestCase {
         XCTAssertEqual(MemoryLayout<tapirscan_scanner_options>.size, 24)
         XCTAssertEqual(MemoryLayout<tapirscan_image>.size, 48)
         XCTAssertEqual(MemoryLayout<tapirscan_image>.offset(of: \.data), 40)
-        XCTAssertEqual(MemoryLayout<tapirscan_scan_options>.size, 16)
+        XCTAssertEqual(MemoryLayout<tapirscan_scan_options>.size, 24)
         XCTAssertEqual(MemoryLayout<tapirscan_summary>.size, 48)
         XCTAssertEqual(MemoryLayout<tapirscan_barcode>.size, 160)
         XCTAssertEqual(MemoryLayout<tapirscan_barcode>.offset(of: \.composite_linear_length), 152)

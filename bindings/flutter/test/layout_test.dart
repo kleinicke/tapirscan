@@ -8,7 +8,7 @@ void main() {
     expect(sizeOf<tapirscan_scanner_options>(), 24);
     // The trailing data pointer makes the image 44 bytes on 32-bit x86.
     expect(sizeOf<tapirscan_image>(), anyOf(48, 44));
-    expect(sizeOf<tapirscan_scan_options>(), 16);
+    expect(sizeOf<tapirscan_scan_options>(), 24);
     expect(sizeOf<tapirscan_summary>(), 48);
     expect(sizeOf<tapirscan_barcode>(), 160);
     expect(sizeOf<tapirscan_region>(), 80);

@@ -50,7 +50,24 @@ pub(crate) struct ReaderPayload {
     pub error: Option<f64>,
 }
 
+/// A short run of agreeing rows can still be a fragment of a stronger neighboring read.
+/// Defer the early return until a checked long linear symbol has three supporting rows.
+pub(crate) const FIRST_LINEAR_SUPPORT: usize = 3;
+
+pub(crate) fn matrix_first(format: &str) -> bool {
+    matches!(
+        format,
+        "QRCode" | "MicroQRCode" | "DataMatrix" | "Aztec" | "MaxiCode" | "PDF417" | "MicroPDF417"
+    )
+}
+
 impl Read {
+    pub(crate) fn can_stop_early(&self) -> bool {
+        matrix_first(&self.format)
+            || (matches!(self.format.as_str(), "EAN13" | "UPCA" | "Code128")
+                && self.support >= FIRST_LINEAR_SUPPORT as u64)
+    }
+
     pub fn primary(
         digits: [u8; 13],
         polygon: Quad,

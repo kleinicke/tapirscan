@@ -148,6 +148,31 @@ void main() {
     expect(barcode.rect.width, greaterThan(300));
   });
 
+  test(
+    'one accepted symbol per call on the worker or calling isolate',
+    () async {
+      final image = syntheticEan();
+      final data = Uint8List(image.bytes.length * 3)
+        ..fillRange(0, image.bytes.length * 3, 255);
+      data.setAll(0, image.bytes);
+      data.setAll(image.bytes.length * 2, image.bytes);
+      final pair = PixelImage(
+        data,
+        width: image.width,
+        height: 3 * image.height,
+      );
+      expect(
+        scanner.scanSync(pair, stopAfterFirst: true).barcodes,
+        hasLength(1),
+      );
+      expect(
+        (await scanner.scan(pair, stopAfterFirst: true)).barcodes,
+        hasLength(1),
+      );
+      expect(scanner.scanSync(pair).barcodes, hasLength(2));
+    },
+  );
+
   test('decodes a photographed label from RGB in every mode', () {
     for (final mode in [Mode.low, Mode.medium, Mode.high]) {
       final each = Scanner(ScannerOptions(mode: mode));

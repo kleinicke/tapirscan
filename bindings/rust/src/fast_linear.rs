@@ -214,6 +214,7 @@ pub(crate) fn scan(
     let sheet_count = sheet.len();
     let mut sheet_scanned = false;
     proposals.extend(sheet);
+    let mut accepted_first = false;
     let mut reads = Vec::new();
     let mut refined_reads = Vec::new();
     let mut unread = Vec::new();
@@ -338,6 +339,14 @@ pub(crate) fn scan(
         }
         let before = reads.len() + refined_reads.len();
         candidate.append_confirmed(refined_lines > 0, &mut reads, &mut refined_reads);
+        if options.stop_after_first
+            && reads.iter().any(|read| {
+                read.can_stop_early() && !crate::texture::texture_read(image, &read.polygon)
+            })
+        {
+            accepted_first = true;
+            break;
+        }
         if options.include_regions
             && proposal.score > 0.
             && reads.len() + refined_reads.len() == before
@@ -346,10 +355,13 @@ pub(crate) fn scan(
         }
     }
     reads.extend(refined_reads);
+    if accepted_first {
+        reads.retain(Read::can_stop_early);
+    }
     // Border discovery is scheduled by the stripe detector's raster of this frame. Public
     // Low (tier 0) localizes by segment voting and never fills that raster, so it would
     // find no border evidence.
-    let (border_reads, border_lines) = if matches!(TIER, 0 | 8 | 16) {
+    let (border_reads, border_lines) = if matches!(TIER, 0 | 8 | 16) || accepted_first {
         (Vec::new(), 0)
     } else {
         border_discovery(
@@ -362,7 +374,7 @@ pub(crate) fn scan(
     };
     reads.extend(border_reads);
     lines += border_lines;
-    if mask & !COMMON_LINEAR_MASK != 0 {
+    if !accepted_first && mask & !COMMON_LINEAR_MASK != 0 {
         let (additional, regions) = crate::formats::fast_additional(scanner, image, options, mask)?;
         reads.extend(additional);
         unread.extend(regions);

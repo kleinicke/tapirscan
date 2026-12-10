@@ -188,7 +188,7 @@ fn localized_only_selections_leave_shared_grayscale_untouched() {
         let mut gray = vec![23, 41, 79];
         for mask in [CODE39, CODABAR, EAN13 | ITF] {
             let (scans, coverage) =
-                scan_additional(image, mask, mask & EAN13 != 0, &mut gray).unwrap();
+                scan_additional(image, mask, mask & EAN13 != 0, false, &mut gray).unwrap();
             assert!(scans.is_empty());
             assert_eq!(coverage, [] as [crate::Quad; 0]);
             assert_eq!(gray, [23, 41, 79]);

@@ -534,6 +534,13 @@ struct Later<T> {
     added: u64,
 }
 
+#[repr(C)]
+struct LegacyScanOptions {
+    struct_size: u32,
+    reserved: u32,
+    formats: u64,
+}
+
 #[test]
 fn struct_sizes_bound_what_is_read_and_written() {
     let (pixels, width, height) = ean13("4006381333931");
@@ -558,6 +565,26 @@ fn struct_sizes_bound_what_is_read_and_written() {
             };
             assert_eq!(scan(scanner, &small, std::ptr::null()), (ARG, 0));
         }
+        let legacy = LegacyScanOptions {
+            struct_size: 16,
+            reserved: 0,
+            formats: 0,
+        };
+        let (status, legacy_result) = scan(scanner, &image, (&raw const legacy).cast());
+        assert_eq!((status, info(legacy_result).barcode_count), (0, 1));
+        assert_eq!(tapirscan_result_destroy(legacy_result), 0);
+        for size in [15, 17, 23] {
+            let partial = ScanOptionsC {
+                struct_size: size,
+                ..ScanOptionsC::default()
+            };
+            assert_eq!(scan(scanner, &image, &raw const partial), (ARG, 0));
+        }
+        let invalid = ScanOptionsC {
+            stop_after_first: 2,
+            ..ScanOptionsC::default()
+        };
+        assert_eq!(scan(scanner, &image, &raw const invalid), (ARG, 0));
         let options = ScanOptionsC {
             reserved: 1,
             ..ScanOptionsC::default()

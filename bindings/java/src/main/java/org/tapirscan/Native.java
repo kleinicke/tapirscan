@@ -45,7 +45,7 @@ final class Native {
             JAVA_INT.withName("structSize"), JAVA_INT.withName("mode"), JAVA_LONG.withName("formats"),
             JAVA_INT.withName("addonPolicy"), JAVA_INT.withName("parallel"));
     static final MemoryLayout SCAN_OPTIONS = MemoryLayout.structLayout(
-            JAVA_INT.withName("structSize"), JAVA_INT.withName("reserved"), JAVA_LONG.withName("formats"));
+            JAVA_INT.withName("structSize"), JAVA_INT.withName("reserved"), JAVA_LONG.withName("formats"), JAVA_LONG.withName("stopAfterFirst"));
     static final MemoryLayout ERROR = MemoryLayout.sequenceLayout(512, JAVA_BYTE);
     static final MemoryLayout CONTENT_SUMMARY = MemoryLayout.structLayout(
             JAVA_INT.withName("structSize"), JAVA_INT.withName("kind"), JAVA_LONG.withName("fieldCount"));

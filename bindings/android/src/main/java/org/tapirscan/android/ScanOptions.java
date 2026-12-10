@@ -8,8 +8,15 @@ import java.util.Set;
 public final class ScanOptions {
     private final Optional<Set<Format>> formats;
 
+    private final boolean stopAfterFirst;
+
     /** @param formats readers for this call; empty uses the scanner's formats */
     public ScanOptions(Optional<Set<Format>> formats) {
+        this(formats, false);
+    }
+
+    public ScanOptions(Optional<Set<Format>> formats, boolean stopAfterFirst) {
+        this.stopAfterFirst = stopAfterFirst;
         this.formats = formats.map(ScannerOptions::copy);
     }
 
@@ -23,21 +30,30 @@ public final class ScanOptions {
     }
 
     public ScanOptions withFormats(Set<Format> value) {
-        return new ScanOptions(Optional.of(value));
+        return new ScanOptions(Optional.of(value), stopAfterFirst);
+    }
+
+    public boolean stopAfterFirst() {
+        return stopAfterFirst;
+    }
+
+    public ScanOptions withStopAfterFirst(boolean enabled) {
+        return new ScanOptions(formats, enabled);
     }
 
     @Override
     public boolean equals(Object other) {
-        return other instanceof ScanOptions && formats.equals(((ScanOptions) other).formats);
+        return other instanceof ScanOptions && stopAfterFirst == ((ScanOptions) other).stopAfterFirst
+                && formats.equals(((ScanOptions) other).formats);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(formats);
+        return Objects.hash(formats, stopAfterFirst);
     }
 
     @Override
     public String toString() {
-        return "ScanOptions[formats=" + formats + "]";
+        return "ScanOptions[formats=" + formats + ", stopAfterFirst=" + stopAfterFirst + "]";
     }
 }

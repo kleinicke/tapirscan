@@ -444,15 +444,20 @@ final class tapirscan_scan_options extends ffi.Struct {
   @ffi.Uint64()
   external int formats;
 
+  @ffi.Uint64()
+  external int stop_after_first;
+
   static ffi.Pointer<tapirscan_scan_options> $allocate(
     ffi.Allocator $allocator, {
     required int struct_size,
     required int reserved,
     required int formats,
+    required int stop_after_first,
   }) => $allocator<tapirscan_scan_options>()
     ..ref.struct_size = struct_size
     ..ref.reserved = reserved
-    ..ref.formats = formats;
+    ..ref.formats = formats
+    ..ref.stop_after_first = stop_after_first;
 }
 
 final class tapirscan_scanner_options extends ffi.Struct {

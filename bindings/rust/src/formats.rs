@@ -10,7 +10,7 @@
 //! | Pass                                                         | L | M | H | V |
 //! |--------------------------------------------------------------|---|---|---|---|
 //! | Low fast path for linear selections (`cfg`)                  | x |   |   |   |
-//! | EAN-13 alone: the primary scanner only                       | x | x | x | x |
+//! | EAN-13 alone: primary scanner before empty-frame recovery    | x | x | x | x |
 //! | **`scan_additional`**, the whole-image readers               |   |   |   |   |
 //! | linear sweep of every selected linear format                 | x |   |   |   |
 //! | linear sweep of `SWEPT`, plus a Code 128/39/ITF group        |   | x | x | x |
@@ -39,7 +39,11 @@
 //! | EAN-13/UPC-A source bands (`cfg`)                            |   |   | x | x |
 //! | short retail crops (`cfg`)                                   |   | x |   |   |
 //! | UPC-E separated raw rows: retry 2 uncovered proposals         |   | x | x | x |
+//! | empty Medium retail or mixed selection: one small color patch|   | x |   |   |
 //! | deduplication and ranking                                    | x | x | x | x |
+//! | empty retail selection: localized color-plane retry           |   |   | x | x |
+//! | Very High also scans and verifies the whole projected plane  |   |   |   | x |
+//! | support-two long retail results: original-strip rival check  |   | x |   |   |
 use crate::format_registry::{ALL_FORMATS_MASK, ENGINE_OPT_IN_MASK, LINEAR_MASK};
 use crate::read::{Read, Region};
 use crate::{Error, Image, MODE, ScanOptions, Scanner, geometry::overlap_quads};
@@ -76,7 +80,11 @@ mod matrix_texture;
 mod policy;
 #[cfg(not(feature = "low"))]
 pub(crate) use policy::CropCopy;
+#[cfg(any(feature = "high", feature = "very-high"))]
+mod color;
 mod composite;
+#[cfg(not(feature = "low"))]
+mod retail_evidence;
 mod supplements;
 use policy::{POLICY, PreservedSweep};
 
@@ -148,16 +156,17 @@ impl Scanner {
         crate::matrix_frontend::with_parallel(options.parallel, || {
             let paired = mask & GS1_COMPOSITE != 0;
             if addons == EanAddOnPolicy::Ignore && !paired {
-                return self.scan_formats_inner(image, options, mask);
+                return self.scan_requested(image, options, mask);
             }
             // Supplements concern retail reads only: every format reads exactly as
             // without them, then the supplement stage attaches or requires them.
             // Composites read their linear part too and join the two halves first.
             let all = ScanOptions {
                 multiple: true,
+                stop_after_first: false,
                 ..options
             };
-            let mut scan = self.scan_formats_inner(image, all, composite::scan_mask(mask))?;
+            let mut scan = self.scan_requested(image, all, composite::scan_mask(mask))?;
             if paired {
                 composite::locate(image, &mut scan, &mut self.additional_gray)?;
             }
@@ -165,6 +174,39 @@ impl Scanner {
             supplements::apply(image, options, addons, &mut scan, &mut self.additional_gray)?;
             Ok(scan)
         })
+    }
+
+    /// Complete the ordinary and alternate-contrast readers before supplement policy
+    /// decides whether an accepted retail symbol needs an adjacent add-on.
+    fn scan_requested(
+        &mut self,
+        image: Image<'_>,
+        options: ScanOptions,
+        mask: u64,
+    ) -> Result<EngineScan, Error> {
+        let scan = self.scan_formats_inner(image, options, mask)?;
+        #[cfg(any(feature = "high", feature = "very-high"))]
+        let scan = color::recover(self, image, options, mask, scan)?;
+        #[cfg(feature = "medium")]
+        let scan = {
+            let mut scan = scan;
+            retail_evidence::retain_verified(&mut scan, options.include_regions, |read| {
+                if read.support != 2 {
+                    return Ok(true);
+                }
+                let Some(digits) = retail_evidence::long_digits(read) else {
+                    return Ok(true);
+                };
+                Ok(!crate::pipeline::strong_invalid_rival(
+                    image,
+                    read.polygon,
+                    digits,
+                    &mut self.fast_profiles,
+                )?)
+            })?;
+            scan
+        };
+        Ok(scan)
     }
 
     fn scan_formats_inner(
@@ -194,36 +236,41 @@ impl Scanner {
             image,
             additional_mask,
             mask & RETAIL_MASK != 0,
+            options.stop_after_first,
             &mut self.additional_gray,
         )?;
-        let primary = if shared_retail || mask & PRIMARY_RETAIL != 0 {
+        let matrix_hit = options.stop_after_first && has_verified_matrix(&extras);
+        let primary = if !matrix_hit && (shared_retail || mask & PRIMARY_RETAIL != 0) {
             Some(self.scan_primary(image, full_options, &coverage, shared_retail, mask)?)
         } else {
             None
         };
-        let mut reads = primary.as_ref().map_or_else(Vec::new, primary_reads);
-        retain_requested_primary(&mut reads, mask);
-        extend_primary_retail(&mut reads, primary.as_ref(), mask);
+        let (mut reads, mut unread) = requested_primary(primary.as_ref(), mask);
         // Before `recover_linear_regions`, which reuses the gray buffer for its crops.
         #[cfg(not(feature = "low"))]
-        let extras = if reads.is_empty()
-            && (POLICY.data_matrix_averaged_unread_only
-                || POLICY.micro_qr_unread_effort != 0
-                || POLICY.data_bar_unread_sweep)
-        {
+        let extras = if !matrix_hit && reads.is_empty() && retries_unread_frame() {
             unread_frame_copies(image, additional_mask, &self.additional_gray, extras)
         } else {
             extras
         };
-        let mut unread = primary
+        let mut unfinished = primary
             .as_ref()
-            .map_or_else(Vec::new, |primary| unread_regions(primary, &reads));
-        let localization_limited = primary
-            .as_ref()
-            .is_some_and(|p| p.localization_work_limited);
-        let mut unfinished = primary.as_ref().is_some_and(crate::Result::unfinished);
+            .is_some_and(|p| p.unfinished() || p.localization_work_limited);
         let had_extras = !extras.is_empty();
         unfinished |= merge_extras(extras, options.include_regions, &mut reads, &mut unread);
+        if options.stop_after_first
+            && reads.iter().any(Read::can_stop_early)
+            && let Some(first) = first_result(
+                image,
+                &reads,
+                &unread,
+                primary.as_ref(),
+                options,
+                start.elapsed().as_secs_f64() * 1000.,
+            )?
+        {
+            return Ok(first);
+        }
         #[cfg(not(feature = "low"))]
         let mut deferred_reads = Vec::new();
         #[cfg(not(feature = "low"))]
@@ -253,33 +300,67 @@ impl Scanner {
         if options.include_regions {
             unread.extend(deferred_reads);
         }
-        reads = crate::linear_duplicates::merge_output(reads, image);
-        rank_reads(&mut reads);
-        unfinished |= localization_limited;
-        let raw = format_diagnostics(
-            primary.as_ref(),
-            &reads,
-            &unread,
-            options,
-            start.elapsed().as_secs_f64() * 1000.0,
-        )?;
-        if !options.multiple && reads.len() > 1 {
-            let remaining = reads.split_off(1);
-            if options.include_regions {
-                unread.extend(remaining.into_iter().map(|read| Region {
-                    format: read.format,
-                    text: read.text,
-                    polygon: read.polygon,
-                    support: read.support,
-                    localization_score: None,
-                }));
-            }
+        #[cfg(feature = "medium")]
+        let mut primary = primary;
+        #[cfg(feature = "medium")]
+        if reads.is_empty()
+            && let Some(recovered) =
+                self.recover_mixed_retail(image, options, mask, primary.as_mut())?
+        {
+            reads = recovered;
+            unread = retain_unresolved(unread, &reads);
         }
-        typed_result(image, reads, unread, unfinished, raw)
+        reads = crate::linear_duplicates::merge_output(reads, image);
+        ranked_result(
+            image,
+            reads,
+            unread,
+            unfinished,
+            primary.as_ref(),
+            options,
+            start.elapsed().as_secs_f64() * 1000.,
+        )
     }
 }
 
 impl Scanner {
+    /// Reuse source localization only after every requested reader returned empty.
+    #[cfg(feature = "medium")]
+    fn recover_mixed_retail(
+        &mut self,
+        image: Image<'_>,
+        options: ScanOptions,
+        mask: u64,
+        primary: Option<&mut crate::Result>,
+    ) -> Result<Option<Vec<Read>>, Error> {
+        let Some(result) = primary else {
+            return Ok(None);
+        };
+        if image.channels < 3
+            || mask & PRIMARY_RETAIL == 0
+            || mask & !RETAIL_MASK == 0
+            || !result.barcodes().is_empty()
+        {
+            return Ok(None);
+        }
+        crate::pipeline::color_crop::recover(
+            self,
+            image,
+            &result.proposals,
+            crate::pipeline::ScanContext {
+                options,
+                consolidate: false,
+                shared_retail: false,
+                shared_linear: false,
+                selected: mask & PRIMARY_RETAIL,
+            },
+            &mut result.scan,
+        )?;
+        let mut reads = primary_reads(result);
+        retain_requested_primary(&mut reads, mask);
+        Ok(Some(reads))
+    }
+
     /// Primary retail scan within a format selection. Medium notes whether other linear
     /// formats share it, which bounds its retail crop recovery.
     fn scan_primary(
@@ -309,6 +390,31 @@ impl Scanner {
     }
 }
 
+#[cfg(not(feature = "low"))]
+fn retries_unread_frame() -> bool {
+    POLICY.data_matrix_averaged_unread_only
+        || POLICY.micro_qr_unread_effort != 0
+        || POLICY.data_bar_unread_sweep
+}
+
+fn has_verified_matrix(scans: &[barcode_multiformat::Scan]) -> bool {
+    scans
+        .iter()
+        .flat_map(|scan| &scan.barcodes)
+        .any(|read| crate::read::matrix_first(&read.format))
+}
+
+fn requested_primary(primary: Option<&crate::Result>, mask: u64) -> (Vec<Read>, Vec<Region>) {
+    let Some(result) = primary else {
+        return (Vec::new(), Vec::new());
+    };
+    let mut reads = primary_reads(result);
+    retain_requested_primary(&mut reads, mask);
+    extend_primary_retail(&mut reads, result, mask);
+    let unread = unread_regions(result, &reads);
+    (reads, unread)
+}
+
 fn primary_result(image: Image<'_>, result: &crate::Result) -> Result<EngineScan, Error> {
     let reads = primary_reads(result);
     let unread = unread_regions(result, &reads);
@@ -318,6 +424,55 @@ fn primary_result(image: Image<'_>, result: &crate::Result) -> Result<EngineScan
         .then(|| crate::result::value(result, MODE, 0.0))
         .transpose()?;
     typed_result(image, reads, unread, result.unfinished(), raw)
+}
+
+/// Keep the same duplicate, texture and fragment validation as the completed scan.
+fn first_result(
+    image: Image<'_>,
+    reads: &[Read],
+    unread: &[Region],
+    primary: Option<&crate::Result>,
+    options: ScanOptions,
+    elapsed_ms: f64,
+) -> Result<Option<EngineScan>, Error> {
+    let mut candidates = crate::linear_duplicates::merge_output(reads.to_vec(), image);
+    candidates.retain(Read::can_stop_early);
+    let result = ranked_result(
+        image,
+        candidates,
+        unread.to_vec(),
+        true,
+        primary,
+        options,
+        elapsed_ms,
+    )?;
+    Ok((!result.barcodes.is_empty()).then_some(result))
+}
+
+fn ranked_result(
+    image: Image<'_>,
+    mut reads: Vec<Read>,
+    mut unread: Vec<Region>,
+    unfinished: bool,
+    primary: Option<&crate::Result>,
+    options: ScanOptions,
+    elapsed_ms: f64,
+) -> Result<EngineScan, Error> {
+    rank_reads(&mut reads);
+    let raw = format_diagnostics(primary, &reads, &unread, options, elapsed_ms)?;
+    if !options.multiple && reads.len() > 1 {
+        let remaining = reads.split_off(1);
+        if options.include_regions {
+            unread.extend(remaining.into_iter().map(|read| Region {
+                format: read.format,
+                text: read.text,
+                polygon: read.polygon,
+                support: read.support,
+                localization_score: None,
+            }));
+        }
+    }
+    typed_result(image, reads, unread, unfinished, raw)
 }
 
 fn format_diagnostics(
@@ -993,6 +1148,7 @@ pub(crate) fn fast_additional(
         image,
         mask,
         mask & RETAIL_MASK != 0,
+        options.stop_after_first,
         &mut scanner.additional_gray,
     )?;
     let mut reads = Vec::new();
@@ -1026,6 +1182,7 @@ fn scan_additional(
     image: Image<'_>,
     mask: u64,
     retail: bool,
+    stop_after_first: bool,
     gray: &mut Vec<u8>,
 ) -> Result<(Vec<barcode_multiformat::Scan>, Vec<crate::Quad>), Error> {
     let enabled = mask & !PRIMARY_RETAIL;
@@ -1165,7 +1322,25 @@ fn scan_additional(
         }
         scan
     };
-    let first_scans = crate::matrix_frontend::concurrent(&groups, &first_scan);
+    let first_scans = if stop_after_first {
+        let mut completed = Vec::with_capacity(groups.len());
+        for &(selected, level) in &groups {
+            let scan = first_scan(selected, level);
+            if selected & LINEAR_MASK == 0
+                && scan
+                    .barcodes
+                    .iter()
+                    .any(|b| crate::read::matrix_first(&b.format))
+            {
+                // A decoded matrix symbol needs no linear texture or fragment checks.
+                return Ok((vec![scan], coverage));
+            }
+            completed.push(scan);
+        }
+        completed
+    } else {
+        crate::matrix_frontend::concurrent(&groups, &first_scan)
+    };
     for (&(selected, level), scan) in groups.iter().zip(first_scans) {
         if selected & LINEAR_MASK != 0 && POLICY.sweep_coverage && mask & PRIMARY_RETAIL != 0 {
             coverage.extend(
@@ -1833,20 +2008,18 @@ fn retain_requested_primary(reads: &mut Vec<Read>, mask: u64) {
     });
 }
 
-fn extend_primary_retail(reads: &mut Vec<Read>, primary: Option<&crate::Result>, mask: u64) {
-    if let Some(primary) = primary {
-        reads.extend(
-            primary
-                .retail
-                .iter()
-                .filter(|read| match read.format.as_str() {
-                    "EAN8" => mask & EAN8 != 0,
-                    "UPCE" => mask & UPCE != 0,
-                    _ => false,
-                })
-                .cloned(),
-        );
-    }
+fn extend_primary_retail(reads: &mut Vec<Read>, primary: &crate::Result, mask: u64) {
+    reads.extend(
+        primary
+            .retail
+            .iter()
+            .filter(|read| match read.format.as_str() {
+                "EAN8" => mask & EAN8 != 0,
+                "UPCE" => mask & UPCE != 0,
+                _ => false,
+            })
+            .cloned(),
+    );
 }
 
 /// The reader flag for a region's format name, or 0 when that format gets no crop retry.

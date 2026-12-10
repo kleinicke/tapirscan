@@ -102,17 +102,17 @@ public final class Scanner implements AutoCloseable {
         long formats = formats(scan);
         if (pixels.isDirect()) {
             return nativeScanDirect(open, pixels, pixels.position(), pixels.remaining(), width,
-                    height, channels, stride, formats, inspect);
+                    height, channels, stride, formats, scan.stopAfterFirst(), inspect);
         }
         byte[] copy = new byte[pixels.remaining()];
         pixels.duplicate().get(copy);
-        return nativeScanArray(open, copy, width, height, channels, stride, formats, inspect);
+        return nativeScanArray(open, copy, width, height, channels, stride, formats, scan.stopAfterFirst(), inspect);
     }
 
     private Object[] run(byte[] pixels, int width, int height, int channels, int stride,
             ScanOptions scan, boolean inspect) {
         Objects.requireNonNull(pixels, "pixels");
-        return nativeScanArray(open(), pixels, width, height, channels, stride, formats(scan), inspect);
+        return nativeScanArray(open(), pixels, width, height, channels, stride, formats(scan), scan.stopAfterFirst(), inspect);
     }
 
     private long open() {
@@ -157,8 +157,8 @@ public final class Scanner implements AutoCloseable {
      */
     private static native Object[] nativeScanDirect(long handle, ByteBuffer pixels, int offset,
             int length, int width, int height, int channels, int stride, long formats,
-            boolean inspect);
+            boolean stopAfterFirst, boolean inspect);
 
     private static native Object[] nativeScanArray(long handle, byte[] pixels, int width,
-            int height, int channels, int stride, long formats, boolean inspect);
+            int height, int channels, int stride, long formats, boolean stopAfterFirst, boolean inspect);
 }

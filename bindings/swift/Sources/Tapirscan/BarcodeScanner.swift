@@ -161,7 +161,7 @@ public final class BarcodeScanner: @unchecked Sendable {
         _ source: PixelSource
     ) throws -> Output {
         var native = tapirscan_scan_options(
-            struct_size: structSize(tapirscan_scan_options.self), reserved: 0, formats: try options.mask())
+            struct_size: structSize(tapirscan_scan_options.self), reserved: 0, formats: try options.mask(), stop_after_first: options.stopAfterFirst ? 1 : 0)
         lock.lock()
         let result: tapirscan_result
         do {

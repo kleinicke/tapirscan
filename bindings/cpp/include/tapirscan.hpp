@@ -23,7 +23,7 @@ static_assert(sizeof(tapirscan_image) == 44 || sizeof(tapirscan_image) == 48, "t
 static_assert(offsetof(tapirscan_image, data) == 40, "tapirscan_image layout");
 static_assert(sizeof(tapirscan_scanner_options) == 24, "tapirscan_scanner_options layout");
 static_assert(offsetof(tapirscan_scanner_options, formats) == 8, "tapirscan_scanner_options layout");
-static_assert(sizeof(tapirscan_scan_options) == 16, "tapirscan_scan_options layout");
+static_assert(sizeof(tapirscan_scan_options) == 24, "tapirscan_scan_options layout");
 static_assert(sizeof(tapirscan_summary) == 48, "tapirscan_summary layout");
 static_assert(offsetof(tapirscan_summary, elapsed_ms) == 40, "tapirscan_summary layout");
 static_assert(sizeof(tapirscan_barcode) == 160, "tapirscan_barcode layout");
@@ -170,6 +170,7 @@ struct Image {
 struct ScanOptions {
     /// Readers for this call; empty uses the scanner's formats.
     std::optional<Formats> formats;
+    bool stop_after_first = false;
 };
 
 /// Source-image pixels, origin top-left, x rightward and y downward.
@@ -477,7 +478,7 @@ private:
         const tapirscan_image native_image{sizeof(tapirscan_image), image.channels, image.length,
                                            image.width, image.height, image.stride, image.data};
         const tapirscan_scan_options native{sizeof(tapirscan_scan_options), 0,
-                                            options.formats ? options.formats->bits() : 0u};
+                                            options.formats ? options.formats->bits() : 0u, options.stop_after_first ? 1u : 0u};
         tapirscan_result result = 0;
         tapirscan_error error{};
         auto status = (inspect ? tapirscan_inspect : tapirscan_scan)(handle_, &native_image, &native, &result, &error);

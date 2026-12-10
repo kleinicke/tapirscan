@@ -96,7 +96,7 @@ once and reuse it. Results stay valid after `dispose`.
 `matrix`, `all`) are generated from `config/formats.json`; see the
 [format matrix](https://github.com/kleinicke/tapirscan/blob/main/docs/FORMATS.md#format-matrix). New formats may be added
 in minor releases. `scan(image, formats: {...})` replaces the formats for one
-call; an empty set throws `ArgumentError`.
+call; an empty set throws `ArgumentError`. Use `scanner.scan(image, stopAfterFirst: true)` for one accepted item. `scanSync` accepts the same option.
 
 `PixelImage` takes gray (1 channel), RGB (3) or RGBA (4, alpha ignored) bytes
 and an optional row `stride`; the last row may be shorter than the stride. Each

@@ -454,6 +454,10 @@ test("supplement policy is opt-in, validated at creation and fixed for scans", a
       assert.equal(scanner.eanAddOnPolicy, policy);
       assert.deepEqual(loaded, [wasmFile("low")]);
       assert.deepEqual(scanner.inspect(image).values, policy === "require" ? [] : [text]);
+      assert.deepEqual(
+        scanner.scan(image, { stopAfterFirst: true }).values,
+        policy === "require" ? [] : [text],
+      );
       assert.throws(() => {
         scanner.eanAddOnPolicy = "read";
       }, TypeError);
@@ -998,6 +1002,44 @@ test("DotCode (format bit 38) is opt-in and read by name", async () => {
       } finally {
         scanner.dispose();
       }
+    }
+  }
+});
+
+test("one-shot first-hit options require an object", async () => {
+  for (const invalid of [false, 0, [], null]) {
+    await assert.rejects(scan(fixture().image, invalid), TypeError);
+  }
+});
+
+test("first accepted is a per-call choice across all modes", async () => {
+  const { image, text } = fixture();
+  const data = new Uint8Array(image.data.length * 3).fill(255);
+  data.set(image.data);
+  data.set(image.data, image.data.length * 2);
+  const pair = { ...image, height: image.height * 3, data };
+  const blank = { ...image, data: new Uint8Array(image.data.length).fill(255) };
+  for (const effort of [
+    ...["low", "medium", "high", "very-high"].map((mode) => ({ mode })),
+    ...[2, 4, 8, 16].map((experimentalTurbo) => ({ experimentalTurbo })),
+  ]) {
+    const scanner = await Scanner.create({ ...effort, formats: "retail", loadWasm });
+    try {
+      const first = { stopAfterFirst: true };
+      const all = scanner.scan(pair);
+      assert.ok(all.barcodes.length > 0);
+      if (effort.mode === "medium") assert.equal(all.barcodes.length, 2);
+      const single = scanner.scan(pair, first);
+      assert.deepEqual(single.values, [text]);
+      assert.deepEqual(scanner.inspect(pair, first).barcodes, single.barcodes);
+      assert.deepEqual(scanner.scan(blank, first).values, []);
+      assert.deepEqual(scanner.scan(pair, { ...first, formats: "QRCode" }).values, []);
+      assert.deepEqual(scanner.scan(pair, { stopAfterFirst: false }).barcodes, all.barcodes);
+      for (const invalid of [0, "true", null]) {
+        assert.throws(() => scanner.scan(pair, { stopAfterFirst: invalid }), TypeError);
+      }
+    } finally {
+      scanner.dispose();
     }
   }
 });
