@@ -24,16 +24,15 @@ fn verify(
     scanner: &mut Scanner,
     image: Image<'_>,
     trial: &mut EngineScan,
-    plane: Plane,
     include_regions: bool,
 ) -> Result<(), Error> {
     super::retail_evidence::retain_verified(trial, include_regions, |read| {
-        // A darkest-plane-only read near one source pixel per narrow module can fit
-        // another valid string, even when both digit halves agree with luminance.
+        // Undersampled projections can fit a different valid string even when
+        // both digit halves agree with the original luminance.
         let q = read.polygon;
         let width =
             crate::geometry::distance(q[0], q[1]).min(crate::geometry::distance(q[3], q[2]));
-        if plane == Plane::Darkest && width < 2. * 95. {
+        if width < 2. * 95. {
             return Ok(false);
         }
         source_agrees(scanner, image, read)
@@ -109,7 +108,6 @@ fn scan_plane(
     scanner: &mut Scanner,
     image: Image<'_>,
     gray: Image<'_>,
-    plane: Plane,
     mask: u64,
     options: ScanOptions,
 ) -> Result<Option<EngineScan>, Error> {
@@ -128,19 +126,11 @@ fn scan_plane(
         stop_after_first: false,
         ..options
     };
-    #[cfg(feature = "very-high")]
-    {
-        let mut full = scanner.scan_formats_inner(gray, options, mask)?;
-        verify(scanner, image, &mut full, plane, options.include_regions)?;
-        if !full.barcodes.is_empty() {
-            return Ok(Some(full));
-        }
-    }
     let Some(mut window) = window_scan(scanner, image, gray, proposal.polygon, mask, options)?
     else {
         return Ok(None);
     };
-    verify(scanner, image, &mut window, plane, options.include_regions)?;
+    verify(scanner, image, &mut window, options.include_regions)?;
     Ok((!window.barcodes.is_empty()).then_some(window))
 }
 
@@ -175,8 +165,7 @@ pub(super) fn recover(
             channels: 1,
             stride: image.width,
         };
-        let Some(mut trial) =
-            scan_plane(scanner, image, gray, plane, mask & (EAN13 | UPCA), options)?
+        let Some(mut trial) = scan_plane(scanner, image, gray, mask & (EAN13 | UPCA), options)?
         else {
             continue;
         };
