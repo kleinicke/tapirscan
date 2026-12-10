@@ -4,6 +4,11 @@ The Dart package has the version of the Tapirscan release it binds. The
 [release notes](https://github.com/kleinicke/tapirscan/blob/main/CHANGELOG.md)
 describe the scanner and every binding.
 
+## 1.7.1
+
+- Reads non-ASCII text without an ECI correctly in more cases: UTF-8 in 2D
+  codes and Western European text in QR Codes.
+
 ## 1.7.0
 
 - Breaking: some structured content fields of formerly experimental kinds are

@@ -1,5 +1,19 @@
 # API migration
 
+## Upgrading from 1.7.0
+
+The scanner's native ABI is unchanged.
+
+- Writer: rebuild a self-built writer library or WASM (writer ABI 11). Rust's
+  `RenderOptions` is no longer `Copy`; pass it by reference or clone it.
+- Non-ASCII text is written as UTF-8 with an ECI, so those symbols differ from
+  before.
+- Python: format fields are `BarcodeFormat` members. They still equal their
+  names.
+- Binary data without an ECI: use `payload_bytes`, not `text`, to get the bytes.
+
+The [release notes](../CHANGELOG.md#171) have the details.
+
 ## Upgrading from 1.6.0
 
 The scanner's native ABI is unchanged. Two things can need changes:

@@ -1,6 +1,10 @@
 # Release notes
 
-## Unreleased
+## 1.7.1
+
+Styled QR codes, QR payload builders, a Python format enum and fixes for
+non-ASCII text. Writer users and a few others need changes:
+[upgrading from 1.7.0](docs/API_MIGRATION.md#upgrading-from-170).
 
 ### Added
 
