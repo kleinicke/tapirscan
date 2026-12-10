@@ -319,7 +319,7 @@ pub extern "C" fn tapirscan_input_len(handle: u32) -> u32 {
     })
 }
 
-/// Scan flags: bit 1 requests the inspection report; other bits are rejected. A zero format mask
+/// Scan flags: bit 1 requests the inspection report, bit 2 stops after the first accepted result; other bits are rejected. A zero format mask
 /// (low and high halves) uses the scanner's configured selection; a nonzero mask overrides it for
 /// this call.
 #[unsafe(no_mangle)]
@@ -329,7 +329,7 @@ pub extern "C" fn tapirscan_scan(
     formats_low: u32,
     formats_high: u32,
 ) -> i32 {
-    if flags & !2 != 0 {
+    if flags & !6 != 0 {
         return ARG;
     }
     let mask = format_mask(formats_low, formats_high);
@@ -350,7 +350,7 @@ pub extern "C" fn tapirscan_scan(
             let inspect = flags & 2 != 0;
             let result = session
                 .scanner
-                .inspect_rows(rows, ScanOptions { formats }, inspect)
+                .inspect_rows(rows, ScanOptions { formats, stop_after_first: flags & 4 != 0 }, inspect)
                 .map(|report| {
                     if inspect {
                         wire_result(&report)
@@ -370,7 +370,7 @@ pub extern "C" fn tapirscan_scan(
             _ => return ARG,
         }
         .with_stride(spec.stride);
-        let options = ScanOptions { formats };
+        let options = ScanOptions { formats, stop_after_first: flags & 4 != 0 };
         let result = if flags & 2 != 0 {
             session.scanner.inspect_with_options(image, options).map(|report| wire_result(&report))
         } else {

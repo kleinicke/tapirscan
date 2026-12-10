@@ -109,6 +109,23 @@ class Images(unittest.TestCase):
             self.assertGreater(reads.barcodes[0].rect.width, 0)
             self.assertEqual(len(reads.barcodes[0].polygon), 4)
 
+    def test_stop_after_first_is_per_call(self) -> None:
+        """The native option applies once, including through the one-shot helper."""
+        pair = np.concatenate((GRAY, np.full_like(GRAY, 255), GRAY), axis=0)
+        with barcode.Scanner(formats="retail", library_dir=LIBS) as scanner:
+            self.assertEqual(
+                scanner.inspect(pair, stop_after_first=True).values, [TEXT]
+            )
+            self.assertEqual(scanner.scan(pair).values, [TEXT, TEXT])
+            for value in (1, "true", None):
+                with self.assertRaisesRegex(TypeError, "must be a bool"):
+                    scanner.scan(
+                        pair, stop_after_first=typing.cast("typing.Any", value)
+                    )
+        self.assertEqual(
+            barcode.scan(pair, library_dir=LIBS, stop_after_first=True).values, [TEXT]
+        )
+
     def test_scanner_parallel_is_strict(self) -> None:
         """Scanner(parallel=...) accepts only bool or None."""
         for parallel in (True, False, None):

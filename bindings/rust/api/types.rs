@@ -171,6 +171,8 @@ impl Default for ScannerOptions {
 pub struct ScanOptions {
     /// Per-call reader override; `None` (default) uses the scanner configuration.
     pub formats: Option<Formats>,
+    /// Return one accepted barcode and skip remaining search when possible.
+    pub stop_after_first: bool,
 }
 /// Four source-image points, with x rightward and y downward from the top left.
 pub type Quad = [[f64; 2]; 4];

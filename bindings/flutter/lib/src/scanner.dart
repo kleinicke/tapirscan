@@ -146,20 +146,30 @@ final class Scanner {
   /// call. No detection is an empty result. Scans on one scanner run one at a
   /// time. Scans that start after [dispose] throw [StateError]; a pending scan
   /// either completes or throws [StateError].
-  Future<ScanResult> scan(PixelImage image, {Set<Format>? formats}) async {
+  Future<ScanResult> scan(
+    PixelImage image, {
+    Set<Format>? formats,
+    bool stopAfterFirst = false,
+  }) async {
     final handle = _live;
     final mask = formats == null ? 0 : _mask(formats);
     _scanning.add(this);
     try {
-      return await Isolate.run(() => _scan(handle, image, mask));
+      return await Isolate.run(
+        () => _scan(handle, image, mask, stopAfterFirst),
+      );
     } finally {
       _scanning.remove(this);
     }
   }
 
   /// Like [scan], on the calling isolate. Blocks it for the scan's duration.
-  ScanResult scanSync(PixelImage image, {Set<Format>? formats}) =>
-      _scan(_live, image, formats == null ? 0 : _mask(formats));
+  ScanResult scanSync(
+    PixelImage image, {
+    Set<Format>? formats,
+    bool stopAfterFirst = false,
+  }) =>
+      _scan(_live, image, formats == null ? 0 : _mask(formats), stopAfterFirst);
 
   /// Release the native scanner. Later calls throw [StateError].
   void dispose() {
@@ -205,7 +215,12 @@ void _check(int status, Pointer<tapirscan_error>? error) {
   );
 }
 
-ScanResult _scan(int scanner, PixelImage image, int formats) => using((arena) {
+ScanResult _scan(
+  int scanner,
+  PixelImage image,
+  int formats,
+  bool stopAfterFirst,
+) => using((arena) {
   final length = image.bytes.length;
   final pixels = arena<Uint8>(length == 0 ? 1 : length);
   pixels.asTypedList(length).setAll(0, image.bytes);
@@ -222,6 +237,7 @@ ScanResult _scan(int scanner, PixelImage image, int formats) => using((arena) {
   options.ref
     ..struct_size = sizeOf<tapirscan_scan_options>()
     ..reserved = 0
+    ..stop_after_first = stopAfterFirst ? 1 : 0
     ..formats = formats;
   final out = arena<Uint64>();
   final error = arena<tapirscan_error>();

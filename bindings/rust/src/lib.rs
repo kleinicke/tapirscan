@@ -66,6 +66,8 @@ pub struct ScanOptions {
     pub finish_candidates: bool,
     /// False returns at most the highest-support decoded read after the full scan.
     pub multiple: bool,
+    /// Permit early termination at an accepted stage boundary.
+    pub stop_after_first: bool,
     /// Include localization proposals, search windows and per-candidate evidence.
     pub include_regions: bool,
     pub retain_diagnostics: bool,
@@ -78,6 +80,7 @@ impl Default for ScanOptions {
         Self {
             finish_candidates: false,
             multiple: true,
+            stop_after_first: false,
             include_regions: false,
             retain_diagnostics: false,
             parallel: true,
@@ -221,6 +224,7 @@ mod tests {
                 image(),
                 ScanOptions {
                     finish_candidates: false,
+                    stop_after_first: false,
                     multiple: false,
                     include_regions: true,
                     retain_diagnostics: true,

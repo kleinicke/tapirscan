@@ -130,6 +130,7 @@ class _ScanOptions(c.Structure):
         ("struct_size", c.c_uint32),
         ("reserved", c.c_uint32),
         ("formats", c.c_uint64),
+        ("stop_after_first", c.c_uint64),
     ]
 
 
@@ -368,6 +369,7 @@ class Scanner:
         image: ImageInput,
         *,
         formats: FormatSelection | None = None,
+        stop_after_first: bool = False,
         layout: Layout = "auto",
         value_range: ValueRange = "auto",
         color_order: ColorOrder = "RGB",
@@ -377,6 +379,7 @@ class Scanner:
             image,
             inspect=False,
             formats=formats,
+            stop_after_first=stop_after_first,
             layout=layout,
             value_range=value_range,
             color_order=color_order,
@@ -387,6 +390,7 @@ class Scanner:
         image: ImageInput,
         *,
         formats: FormatSelection | None = None,
+        stop_after_first: bool = False,
         layout: Layout = "auto",
         value_range: ValueRange = "auto",
         color_order: ColorOrder = "RGB",
@@ -396,6 +400,7 @@ class Scanner:
             image,
             inspect=True,
             formats=formats,
+            stop_after_first=stop_after_first,
             layout=layout,
             value_range=value_range,
             color_order=color_order,
@@ -408,10 +413,14 @@ class Scanner:
         *,
         inspect: bool,
         formats: FormatSelection | None,
+        stop_after_first: bool,
         layout: Layout,
         value_range: ValueRange,
         color_order: ColorOrder,
     ) -> ScanResult:
+        if not isinstance(stop_after_first, bool):
+            msg = "stop_after_first must be a bool"
+            raise TypeError(msg)
         mask = format_mask(self.formats if formats is None else formats)
         # Fail before converting the image, and again once the native call is locked.
         with self._lock:
@@ -421,7 +430,7 @@ class Scanner:
         data, width, height, channels, stride, immutable = _snapshot(
             image, layout, value_range, color_order
         )
-        options = _ScanOptions(c.sizeof(_ScanOptions), 0, mask)
+        options = _ScanOptions(c.sizeof(_ScanOptions), 0, mask, int(stop_after_first))
         with self._lock:
             if not self._handle.value:
                 msg = "Scanner is closed"
@@ -588,6 +597,7 @@ def scan(
     parallel: bool | None = None,
     library_dir: str | os.PathLike[str] | None = None,
     formats: FormatSelection | None = None,
+    stop_after_first: bool = False,
     layout: Layout = "auto",
     value_range: ValueRange = "auto",
     color_order: ColorOrder = "RGB",
@@ -602,6 +612,7 @@ def scan(
     ) as scanner:
         return scanner.scan(
             image,
+            stop_after_first=stop_after_first,
             layout=layout,
             value_range=value_range,
             color_order=color_order,
@@ -616,6 +627,7 @@ def inspect(
     parallel: bool | None = None,
     library_dir: str | os.PathLike[str] | None = None,
     formats: FormatSelection | None = None,
+    stop_after_first: bool = False,
     layout: Layout = "auto",
     value_range: ValueRange = "auto",
     color_order: ColorOrder = "RGB",
@@ -630,6 +642,7 @@ def inspect(
     ) as scanner:
         return scanner.inspect(
             image,
+            stop_after_first=stop_after_first,
             layout=layout,
             value_range=value_range,
             color_order=color_order,
@@ -651,6 +664,7 @@ def scan_many(
     parallel: bool = False,
     library_dir: str | os.PathLike[str] | None = None,
     formats: FormatSelection | None = None,
+    stop_after_first: bool = False,
     layout: Layout = "auto",
     value_range: ValueRange = "auto",
     color_order: ColorOrder = "RGB",
@@ -693,7 +707,11 @@ def scan_many(
             with created_lock:
                 created.append(scanner)
         return scanner.scan(
-            image, layout=layout, value_range=value_range, color_order=color_order
+            image,
+            stop_after_first=stop_after_first,
+            layout=layout,
+            value_range=value_range,
+            color_order=color_order,
         )
 
     try:

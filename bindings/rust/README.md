@@ -71,6 +71,7 @@ fn main() -> Result<(), tapirscan::Error> {
         Image::gray(&pixels, 320, 240),
         ScanOptions {
             formats: Some(Format::QrCode.into()),
+            stop_after_first: true, // return at most one requested QR code
             ..ScanOptions::default()
         },
     )?;

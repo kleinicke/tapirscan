@@ -38,6 +38,8 @@ export interface Image {
 }
 export type Mode = "low" | "medium" | "high" | "very-high";
 export interface ScanOptions {
+  /** Stop once a selected reader accepts a barcode. Defaults to scanning all. */
+  stopAfterFirst?: boolean;
   /** Formats for this call only; defaults to the scanner's formats. */
   formats?: FormatSelection;
 }
@@ -313,7 +315,7 @@ export class Scanner {
         }
       };
       const start = performance.now();
-      const raw = this.host.scanRows(image, timedRead, inspect ? 2 : 0, scanMask(options));
+      const raw = this.host.scanRows(image, timedRead, ...scanArguments(options, inspect));
       return inspect
         ? publicResult(
             wireResult(raw),
@@ -332,9 +334,7 @@ export class Scanner {
   }
 
   static async create(options: ScannerOptions = {}): Promise<Scanner> {
-    const input: unknown = options;
-    if (input === null || typeof input !== "object" || Array.isArray(input))
-      throw new TypeError("Invalid scanner options");
+    validateOptionsObject(options, "scanner");
     for (const key of Object.keys(options))
       if (
         ![
@@ -406,13 +406,13 @@ export class Scanner {
 
   /** Decode barcodes with positions. Use inspect() for diagnostic evidence. */
   scan(inputImage: PixelImage, options: ScanOptions = {}): ScanResult {
-    return scanResult(this.host.scan(pixels(inputImage), 0, scanMask(options)));
+    return scanResult(this.host.scan(pixels(inputImage), ...scanArguments(options, false)));
   }
 
   /** Inspect barcodes, unread regions, timing and engine diagnostics. */
   inspect(inputImage: PixelImage, options: ScanOptions = {}): InspectionResult {
     const start = performance.now();
-    const raw = wireResult(this.host.scan(pixels(inputImage), 2, scanMask(options)));
+    const raw = wireResult(this.host.scan(pixels(inputImage), ...scanArguments(options, true)));
     return publicResult(raw, performance.now() - start, this.experimentalTurbo);
   }
 
@@ -422,14 +422,24 @@ export class Scanner {
   }
 }
 
-/** Validate per-call options; zero keeps the scanner's formats. */
-function scanMask(options: ScanOptions): number {
-  const input: unknown = options;
+function validateOptionsObject(input: unknown, kind: "scan" | "scanner"): void {
   if (input === null || typeof input !== "object" || Array.isArray(input))
-    throw new TypeError("Invalid scan options");
+    throw new TypeError(`Invalid ${kind} options`);
+}
+
+/** Validate once for direct, worker, and row-streamed scans. Zero keeps the configured formats. */
+function scanArguments(options: ScanOptions, inspect: boolean): [flags: number, formats: number] {
+  validateOptionsObject(options, "scan");
   for (const key of Object.keys(options))
-    if (key !== "formats") throw new TypeError(`Unknown scan option: ${key}`);
-  return options.formats === undefined ? 0 : maskFor(resolveFormats(options.formats));
+    if (key !== "formats" && key !== "stopAfterFirst")
+      throw new TypeError(`Unknown scan option: ${key}`);
+  const first = options.stopAfterFirst;
+  if (first !== undefined && typeof first !== "boolean")
+    throw new TypeError("stopAfterFirst must be a boolean");
+  return [
+    (inspect ? 2 : 0) | (first ? 4 : 0),
+    options.formats === undefined ? 0 : maskFor(resolveFormats(options.formats)),
+  ];
 }
 
 function scanResult(raw: unknown): ScanResult {
@@ -456,10 +466,15 @@ function bestOf(barcodes: readonly Barcode[]): Barcode | undefined {
 }
 
 /** Scan one image with automatic cleanup. Reuse Scanner for a stream of images. */
-export async function scan(image: PixelImage, options: ScannerOptions = {}): Promise<ScanResult> {
-  const scanner = await Scanner.create(options);
+export async function scan(
+  image: PixelImage,
+  options: ScannerOptions & ScanOptions = {},
+): Promise<ScanResult> {
+  validateOptionsObject(options, "scanner");
+  const { stopAfterFirst, ...configuration } = options;
+  const scanner = await Scanner.create(configuration);
   try {
-    return scanner.scan(image);
+    return scanner.scan(image, { stopAfterFirst });
   } finally {
     scanner.dispose();
   }
@@ -468,11 +483,13 @@ export async function scan(image: PixelImage, options: ScannerOptions = {}): Pro
 /** Inspect one image with automatic cleanup. */
 export async function inspect(
   image: PixelImage,
-  options: ScannerOptions = {},
+  options: ScannerOptions & ScanOptions = {},
 ): Promise<InspectionResult> {
-  const scanner = await Scanner.create(options);
+  validateOptionsObject(options, "scanner");
+  const { stopAfterFirst, ...configuration } = options;
+  const scanner = await Scanner.create(configuration);
   try {
-    return scanner.inspect(image);
+    return scanner.inspect(image, { stopAfterFirst });
   } finally {
     scanner.dispose();
   }

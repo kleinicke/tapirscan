@@ -292,8 +292,19 @@ impl Scanner {
         diagnostics: bool,
     ) -> Result<InspectionResult, Error> {
         let formats = options.formats.unwrap_or(self.options.formats);
-        let mut result = self.scan_frame(start, source, size, formats, diagnostics)?;
-        self.scan_sheet_tiles(start, source, formats, &mut result)?;
+        let mut result = self.scan_frame(
+            start,
+            source,
+            size,
+            formats,
+            diagnostics,
+            options.stop_after_first,
+        )?;
+        if options.stop_after_first {
+            result.barcodes.truncate(1);
+        } else {
+            self.scan_sheet_tiles(start, source, formats, &mut result)?;
+        }
         if let Some(reduced) = reduced {
             result.restore_geometry(reduced.scale(size), [source.width, source.height]);
         }
@@ -309,6 +320,7 @@ impl Scanner {
         size: [usize; 2],
         formats: Formats,
         diagnostics: bool,
+        stop_after_first: bool,
     ) -> Result<InspectionResult, Error> {
         let addons = self.options.ean_add_on_policy;
         // Each arm calls the exact selected host/core pair.
@@ -324,6 +336,9 @@ impl Scanner {
                 };
                 let settings = selected::ScanOptions {
                     multiple: true,
+                    // Derived Code 39 variants may discard a decoded base symbol.
+                    stop_after_first: stop_after_first
+                        && !code39_variants::selected(formats.bits()),
                     include_regions: diagnostics,
                     retain_diagnostics: diagnostics,
                     finish_candidates: false,
@@ -396,7 +411,8 @@ impl Scanner {
                 channels: source.channels,
                 stride: source.stride,
             };
-            let tile_result = self.scan_frame(start, tile, [width, height], formats, false)?;
+            let tile_result =
+                self.scan_frame(start, tile, [width, height], formats, false, false)?;
             let offset = [pixel(x), pixel(y)];
             for mut barcode in tile_result.barcodes {
                 for point in &mut barcode.polygon {

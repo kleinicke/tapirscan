@@ -786,6 +786,7 @@ custom loaders manage their own caching. Each scanner owns its own WASM instance
 | ------------------- | ---------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | `mode`              | Creation¹        | `"medium"`             | `"low"`, `"medium"`, `"high"`, `"very-high"`.                                                                                              |
 | `formats`           | Creation / scan  | `"common"`             | An identifier, `"retail"`, `"common1D"`, `"common"`, `"1D"`, `"2D"`, `"all"`, or a nonempty array. Per-call formats override the defaults. |
+| `stopAfterFirst`    | Scan / inspect   | `false`                | End the search once a selected reader accepts one barcode.                                                                                 |
 | `eanAddOnPolicy`    | Creation         | `"ignore"`             | `"ignore"`, `"read"`, `"require"`; see [supplements](#eanupc-supplements).                                                                 |
 | `wasmBaseUrl`       | Creation         | Module-relative assets | Directory URL for the packaged WASM files.                                                                                                 |
 | `loadWasm`          | Creation         | Module-relative loader | `(url: URL) => Promise<ArrayBuffer>`.                                                                                                      |
@@ -826,6 +827,19 @@ released only by `dispose()`. On phones, where browsers close memory-hungry tabs
 large photos with a separate scanner and dispose it afterwards; keep one long-lived
 scanner for camera frames. Coordinates start at the top left, x rightward and y
 downward. If you resize or rotate before scanning, map coordinates back yourself.
+
+## Scanning one item
+
+```ts
+const result = await scanner.scan(image, { formats: "retail", stopAfterFirst: true });
+const item = result.barcodes[0];
+```
+
+All modes and Turbo presets accept this option. An empty image returns an empty list.
+On a shelf with several symbols, the chosen item depends on search order. Use the
+default multi-barcode search when every item matters. Required supplements and
+composite pairs still have to pass validation. Empty frames can take the full
+search time.
 
 ## Results
 

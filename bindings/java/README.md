@@ -128,6 +128,8 @@ not convert it to gray for scanning.
 
 ## Fast scanning
 
+For a single item, pass `ScanOptions.defaults().withStopAfterFirst(true)` to `scan` or `inspect`. Each call can return zero or one barcode.
+
 Create one `Scanner` per thread and reuse it; `Tapirscan.scan` creates a scanner
 per call. Select only the formats you need, since each enabled 2D format searches
 the whole image. Medium suits camera frames too: `Mode.LOW` is faster per frame

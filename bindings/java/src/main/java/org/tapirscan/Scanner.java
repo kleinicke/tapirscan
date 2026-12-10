@@ -104,6 +104,7 @@ public final class Scanner implements AutoCloseable {
             input.set(JAVA_INT, offset(Native.IMAGE, "channels"), image.channels());
             input.set(JAVA_LONG, offset(Native.IMAGE, "stride"), image.stride());
             MemorySegment settings = Native.sized(arena.allocate(Native.SCAN_OPTIONS));
+            settings.set(JAVA_LONG, offset(Native.SCAN_OPTIONS, "stopAfterFirst"), scan.stopAfterFirst() ? 1 : 0);
             settings.set(JAVA_LONG, offset(Native.SCAN_OPTIONS, "formats"), scan.formats().map(Format::mask).orElse(0L));
             MemorySegment out = arena.allocate(JAVA_LONG);
             MemorySegment error = arena.allocate(Native.ERROR);

@@ -199,6 +199,7 @@ fn errors_do_not_poison_scanner_and_results_own_data() {
                 image,
                 ScanOptions {
                     formats: Some(Format::QrCode.into()),
+                    ..ScanOptions::default()
                 }
             )
             .unwrap()
@@ -245,6 +246,7 @@ fn formats_and_supplement_policy_are_independent_of_effort() {
             image,
             ScanOptions {
                 formats: Some(Format::QrCode.into()),
+                ..ScanOptions::default()
             },
         )
         .unwrap();
@@ -1381,6 +1383,7 @@ fn reused_scanners_match_fresh_scanners() {
                 for (index, (image, selection)) in frames.iter().enumerate() {
                     let scan = ScanOptions {
                         formats: *selection,
+                        ..ScanOptions::default()
                     };
                     let a = reused.inspect_with_options(*image, scan).unwrap();
                     let b = Scanner::new(options)
@@ -1468,6 +1471,46 @@ fn supplement_policies_leave_other_formats_unchanged() {
                 assert_eq!(required, others, "{mode:?} {formats:?} require");
             }
         }
+    }
+}
+
+#[test]
+fn first_hit_respects_required_supplements_and_other_requested_formats() {
+    let (pixels, width, height) = retail_and_code39_frame();
+    let image = Image::gray(&pixels, width, height);
+    for mode in compiled_modes() {
+        let mut scanner = Scanner::new(ScannerOptions {
+            mode,
+            formats: Format::Ean13 | Format::Code39,
+            ean_add_on_policy: EanAddOnPolicy::Require,
+            ..ScannerOptions::default()
+        });
+        let first = ScanOptions {
+            stop_after_first: true,
+            ..ScanOptions::default()
+        };
+        let expected = scanner.scan(image).unwrap().barcodes;
+        assert_eq!(expected.len(), 1, "{mode:?}");
+        assert_eq!(expected[0].format, Format::Code39);
+        assert_eq!(
+            scanner.scan_with_options(image, first).unwrap().barcodes,
+            expected
+        );
+        assert_eq!(
+            scanner.inspect_with_options(image, first).unwrap().barcodes,
+            expected
+        );
+        let retail_only = ScanOptions {
+            formats: Some(Formats::RETAIL),
+            ..first
+        };
+        assert_eq!(
+            scanner
+                .scan_with_options(image, retail_only)
+                .unwrap()
+                .barcodes,
+            Vec::new()
+        );
     }
 }
 

@@ -46,7 +46,7 @@ already scan on several threads; `nil` uses the
 `Formats` is an option set of the `Format` cases with the presets `retail`,
 `common1D`, `common`, `linear`, `matrix` and `all`; all of them are generated from
 `config/formats.json`. A per-call `ScanOptions(formats:)` overrides the scanner's
-formats for that call only.
+formats for that call only. Pass `ScanOptions(stopAfterFirst: true)` to return at most one accepted barcode.
 
 For example, `ScannerOptions(formats: .common)` selects the common group.
 See the [format and keyword-group matrix](../../docs/FORMATS.md#format-matrix)

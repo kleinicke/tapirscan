@@ -68,7 +68,7 @@ for apps that already scan on several threads; unset, the
 [process default](../../docs/PERFORMANCE.md#threads-and-servers) applies. `Format` is generated from `config/formats.json` with the presets
 `RETAIL`, `COMMON_1D`, `COMMON`, `LINEAR`, `MATRIX` and `ALL`. A per-call
 `ScanOptions.defaults().withFormats(...)` overrides the scanner's formats for that
-call only.
+call only. Use `ScanOptions.defaults().withStopAfterFirst(true)` when the camera needs one accepted item.
 
 For example, `ScannerOptions.defaults().withFormats(Format.COMMON)` selects the common group.
 See the [format and keyword-group matrix](../../docs/FORMATS.md#format-matrix)

@@ -72,7 +72,7 @@ export interface CameraScannerOptions {
    * Without `onError`, the error goes to the global error handler (`reportError`).
    */
   onError?(error: Error): void;
-  /** Options for every frame, such as a smaller `formats` selection. */
+  /** Options for every frame, such as `stopAfterFirst` or a smaller `formats` selection. */
   scanOptions?: ScanOptions;
   /**
    * Extra video constraints. A `width` or `height` replaces the default 1280×720

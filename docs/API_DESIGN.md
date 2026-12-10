@@ -85,6 +85,13 @@ selection overrides the scanner's formats for that call only and never changes
 the configuration, in every binding. Input validation and errors follow each
 language's conventions.
 
+The per-call `stopAfterFirst` option (`stop_after_first` in Rust, C, C++, and
+Python) defaults to false. With it enabled, `scan` and `inspect` return zero or
+one accepted barcode. The selected formats and supplement policy still apply.
+The engine may finish a reader group before it stops. On a frame with several
+symbols the selected item depends on search order. Inspection describes the work
+the engine performed, which can include evidence for other candidates.
+
 ## Blocking and async
 
 A scan is CPU work bounded by the effort mode. It is synchronous where the

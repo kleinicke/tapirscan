@@ -128,6 +128,7 @@ const fn struct_size_of<T>() -> u32 {
 /// a valid value.
 unsafe trait Extensible: Copy {
     const NAME: &'static str;
+    const LEGACY_SIZE: Option<usize> = None;
 }
 
 /// Read a sized input struct; null selects the defaults.
@@ -139,6 +140,18 @@ unsafe fn read_input<T: Extensible>(input: *const T) -> Result<Option<T>, Failur
     }
     let size = unsafe { input.cast::<u32>().read() } as usize;
     let known = size_of::<T>();
+    if Some(size) == T::LEGACY_SIZE {
+        // Only the prefix is accessible to callers compiled with the older header.
+        let mut current = std::mem::MaybeUninit::<T>::zeroed();
+        unsafe {
+            std::ptr::copy_nonoverlapping(
+                input.cast::<u8>(),
+                current.as_mut_ptr().cast::<u8>(),
+                size,
+            );
+            return Ok(Some(current.assume_init()));
+        }
+    }
     if !(known..=STRUCT_SIZE_LIMIT).contains(&size) {
         return Err(invalid(&format!(
             "{}.struct_size must be sizeof({0}), at least {known}",
@@ -206,6 +219,7 @@ pub struct ScanOptionsC {
     pub struct_size: u32,
     pub reserved: u32,
     pub formats: u64,
+    pub stop_after_first: u64,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -273,11 +287,12 @@ pub struct ContentLengthsC {
 /// Implement [`Extensible`], and `Default` as zero with `struct_size` set,
 /// which is what `T x = {sizeof x}` gives in C.
 macro_rules! extensible {
-    ($($type:ident = $name:literal),* $(,)?) => {$(
+    ($($type:ident = $name:literal $(; legacy = $legacy:literal)?),* $(,)?) => {$(
         // SAFETY: repr(C), starts with `struct_size: u32`, and holds only
         // integers, floats and raw pointers, for which all-zero bytes are valid.
         unsafe impl Extensible for $type {
             const NAME: &'static str = $name;
+            $(const LEGACY_SIZE: Option<usize> = Some($legacy);)?
         }
         impl Default for $type {
             fn default() -> Self {
@@ -292,7 +307,7 @@ macro_rules! extensible {
 extensible! {
     ScannerOptionsC = "tapirscan_scanner_options",
     ImageC = "tapirscan_image",
-    ScanOptionsC = "tapirscan_scan_options",
+    ScanOptionsC = "tapirscan_scan_options"; legacy = 16,
     ResultInfoC = "tapirscan_summary",
     BarcodeC = "tapirscan_barcode",
     RegionC = "tapirscan_region",
@@ -304,7 +319,7 @@ extensible! {
 // image, which holds a pointer, differs between targets.
 const _: () = {
     assert!(size_of::<ScannerOptionsC>() == 24);
-    assert!(size_of::<ScanOptionsC>() == 16);
+    assert!(size_of::<ScanOptionsC>() == 24);
     assert!(size_of::<ResultInfoC>() == 48);
     assert!(size_of::<BarcodeC>() == 160);
     assert!(size_of::<RegionC>() == 80);
@@ -564,8 +579,8 @@ unsafe fn scan(
         let image =
             unsafe { read_input(image) }?.ok_or_else(|| invalid("image pointer is null"))?;
         let options = unsafe { read_input(options) }?;
-        if options.is_some_and(|o| o.reserved != 0) {
-            return Err(invalid("tapirscan_scan_options.reserved must be 0"));
+        if options.is_some_and(|o| o.reserved != 0 || o.stop_after_first > 1) {
+            return Err(invalid("invalid reserved field or stop_after_first option"));
         }
         let formats = match options.map_or(0, |o| o.formats) {
             0 => None,
@@ -574,7 +589,10 @@ unsafe fn scan(
         let pixels = unsafe { borrow_image(&image) }?;
         let scanner = registry()?.scanners.get(&scanner).cloned().ok_or(HANDLE)?;
         let mut scanner = scanner.lock().map_err(|_| PANIC)?;
-        let options = ScanOptions { formats };
+        let options = ScanOptions {
+            formats,
+            stop_after_first: options.is_some_and(|o| o.stop_after_first == 1),
+        };
         let (barcodes, report) = if inspect {
             let mut report = scanner
                 .inspect_with_options(pixels, options)

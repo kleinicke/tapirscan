@@ -208,7 +208,7 @@ cleanup:
    NULL with a pending exception on failure. */
 static jobjectArray scan(JNIEnv *env, jlong handle, const uint8_t *data, uint64_t length,
                          jint width, jint height, jint channels, jint stride, jlong formats,
-                         jboolean inspect) {
+                         jboolean first, jboolean inspect) {
     if (width < 0 || height < 0 || channels < 0 || stride < 0) {
         throw_error(env, TAPIRSCAN_INVALID_ARGUMENT, "dimensions must not be negative");
         return NULL;
@@ -221,6 +221,7 @@ static jobjectArray scan(JNIEnv *env, jlong handle, const uint8_t *data, uint64_
                              .stride = (uint64_t)stride,
                              .data = data};
     tapirscan_scan_options options = TAPIRSCAN_SCAN_OPTIONS_INIT;
+    options.stop_after_first = first ? 1 : 0;
     options.formats = (uint64_t)formats;
     tapirscan_result result = 0;
     tapirscan_error error = {{0}};
@@ -245,7 +246,7 @@ cleanup:
 
 JNIEXPORT jobjectArray JNICALL Java_org_tapirscan_android_Scanner_nativeScanDirect(
     JNIEnv *env, jclass type, jlong handle, jobject buffer, jint offset, jint length, jint width,
-    jint height, jint channels, jint stride, jlong formats, jboolean inspect) {
+    jint height, jint channels, jint stride, jlong formats, jboolean first, jboolean inspect) {
     (void)type;
     uint8_t *base = (*env)->GetDirectBufferAddress(env, buffer);
     if (!base || offset < 0 || length < 0) {
@@ -253,18 +254,18 @@ JNIEXPORT jobjectArray JNICALL Java_org_tapirscan_android_Scanner_nativeScanDire
         return NULL;
     }
     return scan(env, handle, base + offset, (uint64_t)length, width, height, channels, stride,
-                formats, inspect);
+                formats, first, inspect);
 }
 
 JNIEXPORT jobjectArray JNICALL Java_org_tapirscan_android_Scanner_nativeScanArray(
     JNIEnv *env, jclass type, jlong handle, jbyteArray pixels, jint width, jint height,
-    jint channels, jint stride, jlong formats, jboolean inspect) {
+    jint channels, jint stride, jlong formats, jboolean first, jboolean inspect) {
     (void)type;
     jsize length = (*env)->GetArrayLength(env, pixels);
     jbyte *data = (*env)->GetByteArrayElements(env, pixels, NULL);
     if (!data) return NULL;
     jobjectArray out = scan(env, handle, (const uint8_t *)data, (uint64_t)length, width, height,
-                            channels, stride, formats, inspect);
+                            channels, stride, formats, first, inspect);
     (*env)->ReleaseByteArrayElements(env, pixels, data, JNI_ABORT);
     return out;
 }

@@ -13,7 +13,7 @@ int main(void) {
     assert(sizeof(tapirscan_image) == 48);
 #endif
     assert(sizeof(tapirscan_scanner_options) == 24);
-    assert(sizeof(tapirscan_scan_options) == 16);
+    assert(sizeof(tapirscan_scan_options) == 24);
     assert(sizeof(tapirscan_summary) == 48);
     assert(sizeof(tapirscan_barcode) == 160);
     assert(sizeof(tapirscan_region) == 80);

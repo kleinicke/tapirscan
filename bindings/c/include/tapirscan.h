@@ -18,7 +18,7 @@ extern "C" {
    Extending the ABI: every struct except tapirscan_point and tapirscan_error
    starts with uint32_t struct_size, which the caller sets to sizeof the
    struct it was compiled with, as in `tapirscan_barcode b = {.struct_size = sizeof b};`.
-   Each struct must be at least its size in this header (ABI 8).
+   Inputs may use the original ABI 8 layout or its documented extensions.
    - Inputs (scanner options, image, scan options) may be at most 4096 bytes.
      Bytes past the layout the library knows must be zero, so a setting it
      does not know fails with INVALID_ARGUMENT instead of being ignored.
@@ -110,8 +110,9 @@ typedef struct tapirscan_scan_options {
     uint32_t struct_size;
     uint32_t reserved;
     uint64_t formats; /* 0 or a nonempty TAPIRSCAN_FORMAT_* mask */
+    uint64_t stop_after_first; /* 1 stops after one accepted barcode; default 0 */
 } tapirscan_scan_options;
-#define TAPIRSCAN_SCAN_OPTIONS_INIT {sizeof(tapirscan_scan_options), 0, 0}
+#define TAPIRSCAN_SCAN_OPTIONS_INIT {sizeof(tapirscan_scan_options), 0, 0, 0}
 
 /* Source-image pixels, origin top-left, x rightward and y downward. */
 typedef struct tapirscan_point { double x, y; } tapirscan_point;

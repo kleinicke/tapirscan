@@ -7,6 +7,23 @@ pub(crate) fn distance(a: [f64; 2], b: [f64; 2]) -> f64 {
     (a[0] - b[0]).hypot(a[1] - b[1])
 }
 
+/// Conservative same-region test for repeated retail digits in recovery. A
+/// circle around each mapped polygon admits uncertain strips on the same print.
+#[cfg(not(feature = "low"))]
+pub(crate) fn recovery_regions_can_coincide(a: &crate::Quad, b: &crate::Quad) -> bool {
+    fn circle(q: &crate::Quad) -> ([f64; 2], f64) {
+        let center = [
+            q.iter().map(|p| p[0]).sum::<f64>() * 0.25,
+            q.iter().map(|p| p[1]).sum::<f64>() * 0.25,
+        ];
+        let radius = q.iter().map(|p| distance(*p, center)).fold(0., f64::max);
+        (center, radius)
+    }
+    let (a, ar) = circle(a);
+    let (b, br) = circle(b);
+    distance(a, b) <= ar + br
+}
+
 fn signed_area(points: &[[f64; 2]]) -> f64 {
     if points.is_empty() {
         return 0.0;

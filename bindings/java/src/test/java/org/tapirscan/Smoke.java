@@ -61,6 +61,11 @@ public final class Smoke {
             result = scanner.inspect(image, options);
             ScanResult compact = scanner.scan(image, options);
             List<Barcode> barcodes = compact.barcodes();
+            if (compact.barcodes().size() > 1) {
+                ScanOptions first = options.withStopAfterFirst(true);
+                if (scanner.scan(image, first).barcodes().size() != 1) throw new AssertionError("Expected one barcode");
+                if (!scanner.scan(image, options).equals(compact)) throw new AssertionError("First-hit option persisted");
+            }
             if (!compact.values().equals(result.values())) throw new AssertionError("Values differ");
             if (!barcodes.equals(result.barcodes())) throw new AssertionError("Scan/inspect differ");
             if (!compact.best().equals(result.best())) throw new AssertionError("best differs");
