@@ -681,7 +681,7 @@ fn parse_payload_mode(code: &[usize], initial_mode: usize) -> Option<DecodedPayl
     let mut out = Vec::new();
     let mut mode = 0;
     let mut shift = None;
-    let mut eci = 3;
+    let mut eci = None;
     let mut segment_start = 0;
     let mut text = String::new();
     let mut compaction = initial_mode;
@@ -772,15 +772,19 @@ fn parse_payload_mode(code: &[usize], initial_mode: usize) -> Option<DecodedPayl
             925..=927 => {
                 // Unknown character sets matter only when bytes follow them.
                 if out.len() > segment_start {
-                    text.push_str(&crate::encoding::decode(&out[segment_start..], Some(eci))?);
+                    text.push_str(&crate::encoding::decode_segment(
+                        &out[segment_start..],
+                        eci,
+                    )?);
                 }
                 segment_start = out.len();
                 let first = *code.get(at)?;
-                (eci, at) = match c {
+                let (number, next) = match c {
                     927 => (first, at + 1),
                     926 => (900 + first * 900 + *code.get(at + 1)?, at + 2),
                     _ => (810_900 + first, at + 1),
                 };
+                (eci, at) = (Some(number), next);
             }
             928 => {
                 let (next, sequence) = macro_block(code, at, length)?;
@@ -796,7 +800,10 @@ fn parse_payload_mode(code: &[usize], initial_mode: usize) -> Option<DecodedPayl
         return None;
     }
     if out.len() > segment_start {
-        text.push_str(&crate::encoding::decode(&out[segment_start..], Some(eci))?);
+        text.push_str(&crate::encoding::decode_segment(
+            &out[segment_start..],
+            eci,
+        )?);
     }
     Some(DecodedPayload {
         bytes: out,

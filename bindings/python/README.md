@@ -145,6 +145,11 @@ and UPCE; `"common1D"` adds Code128, Code39 and ITF; `"common"` adds QRCode and
 DataMatrix; `"2D"` and `"all"` are also available. See
 [format and keyword-group matrix](https://github.com/kleinicke/tapirscan/blob/main/docs/FORMATS.md#format-matrix).
 
+Single formats can be given by name or as `tapirscan.BarcodeFormat` members,
+which editors complete: `formats=[tapirscan.BarcodeFormat.QR_CODE]`. Results
+carry the same members in `barcode.format`, and the writer accepts them too. Each
+member equals its name, so `barcode.format == "QRCode"` works as well.
+
 ### PyTorch tensors
 
 ```sh
@@ -410,8 +415,8 @@ codewords; Aztec Rune gives its value as decimal ASCII. Encoding `text` as UTF-8
 does not reconstruct these bytes.
 
 Exported types include `ScanResult`, `InspectionResult`, `Barcode`, `Format`,
-`FormatSelection`, `Mode`, `Layout`, `ValueRange`, `ColorOrder`, `ImageInput` and
-`PixelImage`. The package includes `py.typed`.
+`BarcodeFormat`, `FormatSelection`, `Mode`, `Layout`, `ValueRange`, `ColorOrder`,
+`ImageInput` and `PixelImage`. The package includes `py.typed`.
 
 ## Structured content
 
@@ -570,9 +575,14 @@ bill = payload.swiss_qr(
     currency="CHF",
     amount="2500.25",
     reference="21 00000 00003 13947 14300 09017",
-    creditor={"name": "Robert Schneider AG", "street": "Rue du Lac",
-              "building_number": "1268", "postal_code": "2501", "town": "Biel",
-              "country": "CH"},
+    creditor={
+        "name": "Robert Schneider AG",
+        "street": "Rue du Lac",
+        "building_number": "1268",
+        "postal_code": "2501",
+        "town": "Biel",
+        "country": "CH",
+    },
 )
 svg("QRCode", bill, variant="SwissQR", swiss_cross=True)
 ```

@@ -385,9 +385,9 @@ impl Message<'_> {
 
     fn flush_text(&mut self) -> Option<()> {
         if self.segment < self.bytes.len() {
-            self.text.push_str(&crate::encoding::decode(
+            self.text.push_str(&crate::encoding::decode_segment(
                 &self.bytes[self.segment..],
-                Some(self.eci),
+                self.declared_eci.then_some(self.eci),
             )?);
             self.segment = self.bytes.len();
         }

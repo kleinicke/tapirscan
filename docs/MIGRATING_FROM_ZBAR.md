@@ -34,11 +34,16 @@ import tapirscan
 from PIL import Image
 
 with Image.open("label.png") as image:
-    result = tapirscan.scan(image, formats=["EAN13", "QRCode"])
+    result = tapirscan.scan(
+        image,
+        formats=[tapirscan.BarcodeFormat.EAN13, tapirscan.BarcodeFormat.QR_CODE],
+    )
 
 for barcode in result.barcodes:
     print(barcode.format, barcode.text, barcode.rect)
 ```
+
+The names also work as strings: `formats=["EAN13", "QRCode"]`.
 
 NumPy arrays work in both (Tapirscan: uint8 HW, HWC or CHW; convert OpenCV
 frames with `cv2.cvtColor(frame, cv2.COLOR_BGR2RGBA)` or pass
@@ -165,7 +170,16 @@ JavaScript: `eanAddOnPolicy: "read"` on the scanner, then `barcode.eanAddOn`.
 
 ## Data type
 
-pyzbar returns `bytes`, Tapirscan `str`.
+pyzbar returns `bytes`; ZBar's own Python binding (`import zbar`) and Tapirscan
+return `str`. Code which needs the bytes as encoded should use `payload_bytes`.
+
+A barcode does not have to say which character set it uses (ECI). When it does,
+Tapirscan follows it. When it does not, valid UTF-8 is read as UTF-8, and other
+bytes as Windows-1252 (a superset of the printable ISO 8859-1), or byte for byte
+as ISO 8859-1 if they contain binary control bytes. QR Code and rMQR also
+recognize Shift JIS, Han Xin reads GB 18030, and Code 128 is always
+ISO 8859-1. This is a guess: other character sets, such as GBK or Windows-1251
+in a QR Code, need `payload_bytes` and your own decoding.
 
 | Library   | Non-ASCII and binary content                                                                                                                       |
 | --------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |

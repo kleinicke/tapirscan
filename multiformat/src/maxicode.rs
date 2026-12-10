@@ -131,7 +131,7 @@ fn parse(data: &[u16]) -> Option<Payload> {
     let mut bytes = Vec::new();
     let mut text = String::new();
     let mut pending = Vec::new();
-    let mut eci = 3usize;
+    let mut eci = None;
     let mut state = 0usize;
     let mut shift: Option<(usize, usize)> = None;
     let mut index = 0;
@@ -173,7 +173,7 @@ fn parse(data: &[u16]) -> Option<Payload> {
         }
         match code {
             27 => {
-                text.push_str(&crate::encoding::decode(&pending, Some(eci))?);
+                text.push_str(&crate::encoding::decode_segment(&pending, eci)?);
                 pending.clear();
                 let first = *data.get(index)? as usize;
                 index += 1;
@@ -195,7 +195,7 @@ fn parse(data: &[u16]) -> Option<Payload> {
                 if value > 999_999 {
                     return None;
                 }
-                eci = value;
+                eci = Some(value);
             }
             31 => {
                 let mut number = 0u32;
@@ -247,7 +247,7 @@ fn parse(data: &[u16]) -> Option<Payload> {
     if shift.is_some() {
         return None;
     }
-    text.push_str(&crate::encoding::decode(&pending, Some(eci))?);
+    text.push_str(&crate::encoding::decode_segment(&pending, eci)?);
     Some(Payload {
         bytes,
         text,

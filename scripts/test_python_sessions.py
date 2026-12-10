@@ -13,7 +13,7 @@ sys.path.insert(
         str(Path(__file__).resolve().parents[1] / "bindings/python/src"),
     ),
 )
-from tapirscan import Barcode, ScanSession
+from tapirscan import Barcode, BarcodeFormat, ScanSession
 
 
 class SessionTests(unittest.TestCase):
@@ -65,7 +65,7 @@ class SessionTests(unittest.TestCase):
 
     def test_scan_results(self) -> None:
         """Check that a scan result and its identity count as one barcode."""
-        barcode = Barcode(text="4006381333931", polygon=(), format="EAN13")
+        barcode = Barcode(text="4006381333931", polygon=(), format=BarcodeFormat.EAN13)
         s = ScanSession(mode="list")
         self.assertTrue(s.accept(barcode))
         self.assertFalse(s.accept("EAN13", "4006381333931"))

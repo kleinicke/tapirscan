@@ -34,10 +34,20 @@ def consumer(image: ImageInput, scanner: barcode.Scanner) -> None:
     result.as_dict()
     raw = PixelImage(bytes(30), width=5, height=6)
     assert_type(scanner.inspect(raw, formats="1D"), InspectionResult)
+    qr = barcode.BarcodeFormat.QR_CODE
+    scanner.scan(raw, formats=qr)
+    scanner.scan(raw, formats=[qr, barcode.BarcodeFormat.EAN13])
+    scanner.scan(raw, formats=[qr, "EAN13"])
+    scanner.scan(raw, formats=(qr, "EAN13"))
+    chosen = [barcode.BarcodeFormat.EAN13]
+    scanner.scan(raw, formats=chosen)
+    barcode.Scanner(formats=chosen)
     for read in result.barcodes:
         assert_type(read.text, str)
         assert_type(read.support, int)
-        assert_type(read.format, barcode.Format)
+        assert_type(read.format, barcode.BarcodeFormat)
+        _ = read.format == barcode.BarcodeFormat.QR_CODE
+        _ = read.format == "QRCode"
         assert_type(read.gs1, bool | None)
         assert_type(read.structured_append, barcode.StructuredAppend | None)
         assert_type(read.content, barcode.Content | None)
@@ -92,6 +102,9 @@ def scene_consumer(truth: CodeTruth) -> None:
 
 def style_consumer() -> None:
     """Styled QR options and verify."""
+    svg(barcode.BarcodeFormat.QR_CODE, "x")
+    verify(barcode.BarcodeFormat.QR_CODE, "x")
+    Code(barcode.BarcodeFormat.EAN13, "x")
     logo = Logo(2, 2, bytes(16), size=0.2, round=True)
     assert_type(
         svg("QRCode", "x", module_shape="dots", eye_shape="circle", logo=logo), str

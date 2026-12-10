@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal, cast, overload
+from typing import Literal, overload
 
-from .formats import FORMAT_BITS, Format
+from .formats import FORMAT_BITS, BarcodeFormat, Format
 from .results import Barcode
 
 _MAX_QUANTITY = 9_007_199_254_740_991
@@ -15,7 +15,7 @@ _MAX_QUANTITY = 9_007_199_254_740_991
 class ScanEntry:
     """Accepted units of a format/text pair, not a physical-object count."""
 
-    format: Format
+    format: BarcodeFormat
     text: str
     quantity: int
 
@@ -34,8 +34,8 @@ class ScanSession:
             raise ValueError(message)
         self._mode = mode
         self._finished = False
-        self._entries: dict[tuple[Format, str], ScanEntry] = {}
-        self._history: list[tuple[Format, str]] = []
+        self._entries: dict[tuple[BarcodeFormat, str], ScanEntry] = {}
+        self._history: list[tuple[BarcodeFormat, str]] = []
 
     @property
     def mode(self) -> Literal["single", "list"]:
@@ -62,12 +62,17 @@ class ScanSession:
 
     @overload
     def accept(
-        self, barcode_format: Format, text: str, /, *, repeat: bool = False
+        self,
+        barcode_format: Format | BarcodeFormat,
+        text: str,
+        /,
+        *,
+        repeat: bool = False,
     ) -> bool: ...
 
     def accept(
         self,
-        barcode: Barcode | Format,
+        barcode: Barcode | Format | BarcodeFormat,
         text: str | None = None,
         /,
         *,
@@ -92,7 +97,7 @@ class ScanSession:
         if not isinstance(text, str) or not isinstance(repeat, bool):
             message = "text must be a string and repeat must be a boolean"
             raise TypeError(message)
-        known = cast("Format", barcode_format)
+        known = BarcodeFormat(barcode_format)
         key = (known, text)
         previous = self._entries.get(key)
         if previous is not None and not repeat:

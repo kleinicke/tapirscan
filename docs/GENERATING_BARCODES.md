@@ -206,8 +206,8 @@ these formats) and zbar 0.23.95 (QR and Code 128):
 | Code 128                         | all       | all                          | not read | wrong: it ignores the FNC4 |
 
 zxing-cpp misreads most MicroPDF417 symbols that hold an ECI before byte data.
-If zxing-cpp has to read your MicroPDF417 codes, pass bytes (but Tapirscan then
-reads them as ISO 8859-1).
+If zxing-cpp has to read your MicroPDF417 codes, pass bytes (Tapirscan reads
+valid UTF-8 as UTF-8 without the ECI).
 
 ### Symbol options
 
