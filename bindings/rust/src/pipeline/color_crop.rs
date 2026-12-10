@@ -75,6 +75,14 @@ pub(crate) fn recover(
                 .detection
                 .polygon
                 .map(|p| [p[0] + origin[0], p[1] + origin[1]]);
+            let q = read.detection.polygon;
+            let bar_width =
+                crate::geometry::distance(q[0], q[1]).min(crate::geometry::distance(q[3], q[2]));
+            // A three-row color rescue near one source pixel per narrow module can
+            // fit a different valid number. Require another supporting row there.
+            if bar_width < 2. * 95. && read.detection.support < 4 {
+                continue;
+            }
             if crate::geometry::overlap_quads(&read.detection.polygon, &proposal.polygon).0 < 0.3
                 || source_contradiction(
                     image,
