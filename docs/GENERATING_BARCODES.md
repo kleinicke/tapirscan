@@ -393,7 +393,8 @@ const doc = writer.svg("QRCode", "https://example.com/menu", {
 ```python
 from tapirscan.write import Logo, image, svg
 
-logo = Logo(64, 64, rgba, size=0.18, round=True)  # or {"width": 64, "height": 64, "data": rgba, ...}
+# or {"width": 64, "height": 64, "data": rgba, ...}
+logo = Logo(64, 64, rgba, size=0.18, round=True)
 doc = svg(
     "QRCode",
     "https://example.com/menu",
@@ -460,9 +461,12 @@ if (!result.ok) console.warn(result.failures);
 ```python
 from tapirscan.write import verify
 
-result = verify("QRCode", "https://example.com/menu", module_shape="rounded", logo=logo, version=10)
+result = verify(
+    "QRCode", "https://example.com/menu", module_shape="rounded", logo=logo, version=10
+)
 if not result.ok:
-    print(result.failures)  # [{"module_size": 2.5, "rotate": 15.0, "blur": True, "reason": "not decoded"}]
+    # [{"module_size": 2.5, "rotate": 15.0, "blur": True, "reason": "not decoded"}]
+    print(result.failures)
 ```
 
 It takes the same symbol and style options as `image`, except those that set the

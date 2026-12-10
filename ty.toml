@@ -5,3 +5,12 @@ extra-paths = ["bindings/python/src", "scripts"]
 include = ["bindings/python/src", "bindings/python/tests", "scripts"]
 [rules]
 all = "error"
+
+# The writer tests pass invalid and unpacked options on purpose.
+[[overrides]]
+include = ["scripts/test_python_write.py"]
+[overrides.rules]
+invalid-argument-type = "ignore"
+invalid-key = "ignore"
+missing-typed-dict-key = "ignore"
+unknown-argument = "ignore"

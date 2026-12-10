@@ -175,7 +175,7 @@ def _nested(
 
 
 def _types(name: str, kinds: object) -> str:
-    """vCard TYPE parameters: text or a list of text, joined by commas."""
+    """Join vCard TYPE parameters, given as text or a list of text, by commas."""
     items = kinds if isinstance(kinds, (list, tuple)) else [kinds]
     for item in cast("Sequence[object]", items):
         if not isinstance(item, str):

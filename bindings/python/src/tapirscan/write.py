@@ -962,7 +962,7 @@ def _over(color: object, base: tuple[float, ...]) -> tuple[float, ...]:
 
 def _luminance(rgb: tuple[float, ...]) -> float:
     """WCAG relative luminance of an opaque RGB (0-255)."""
-    lin = []
+    lin: list[float] = []
     for v in rgb:
         u = v / 255
         lin.append(u / 12.92 if u <= 0.03928 else ((u + 0.055) / 1.055) ** 2.4)  # noqa: PLR2004
