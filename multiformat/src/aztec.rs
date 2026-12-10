@@ -308,9 +308,10 @@ fn parse(bits: &[bool]) -> Option<Payload> {
     let mut latch = 0;
     let mut bytes = Vec::new();
     let mut gs1 = false;
-    let mut eci_encoding = 3;
+    let mut eci_encoding = None;
     let mut segment_start = 0;
-    let mut text = String::new();
+    // Start and ECI of each finished segment, decoded once the header is known.
+    let mut segments = Vec::new();
     while reader.remaining() > 0 {
         if table == 5 {
             let Some(mut count) = reader.take(5) else {
@@ -377,9 +378,9 @@ fn parse(bits: &[bool]) -> Option<Payload> {
                             }
                             eci = eci * 10 + digit - 2;
                         }
-                        text.push_str(&crate::encoding::decode(&bytes[segment_start..], Some(eci_encoding))?);
+                        segments.push((segment_start, eci_encoding));
                         segment_start = bytes.len();
-                        eci_encoding = eci;
+                        eci_encoding = Some(eci);
                     } else {
                         return None;
                     }
@@ -419,15 +420,13 @@ fn parse(bits: &[bool]) -> Option<Payload> {
     if bytes.is_empty() {
         return None;
     }
-    text.push_str(&crate::encoding::decode(
-        &bytes[segment_start..],
-        Some(eci_encoding),
-    )?);
+    segments.push((segment_start, eci_encoding));
+    let mut header = 0;
     let structured_append = if sequence_header {
         let mut at = 0;
         let id = if bytes.first() == Some(&b' ') {
             let end = bytes[1..].iter().position(|&b| b == b' ')? + 1;
-            let id = crate::encoding::decode(&bytes[1..end], Some(3))?;
+            let id = crate::encoding::decode_segment(&bytes[1..end], None)?;
             at = end + 1;
             Some(id)
         } else {
@@ -438,10 +437,7 @@ fn parse(bits: &[bool]) -> Option<Payload> {
         if !index.is_ascii_uppercase() || !(b'B'..=b'Z').contains(&count) || index > count {
             return None;
         }
-        at += 2;
-        let header = crate::encoding::decode(&bytes[..at], Some(3))?;
-        text = text.strip_prefix(&header)?.to_owned();
-        bytes.drain(..at);
+        header = at + 2;
         Some(crate::StructuredAppend {
             index: (index - b'A' + 1) as usize,
             count: (count - b'A' + 1) as usize,
@@ -451,6 +447,13 @@ fn parse(bits: &[bool]) -> Option<Payload> {
     } else {
         None
     };
+    let mut text = String::new();
+    for (i, &(start, eci)) in segments.iter().enumerate() {
+        let end = segments.get(i + 1).map_or(bytes.len(), |next| next.0);
+        let segment = &bytes[start.max(header)..end.max(header)];
+        text.push_str(&crate::encoding::decode_segment(segment, eci)?);
+    }
+    bytes.drain(..header);
     Some(Payload {
         structured_append,
         reader_initialization: false,
@@ -512,6 +515,20 @@ mod tests {
             })
         );
         assert!(parse(&bits(&[(29, 5), (29, 5), (27, 5), (3, 5), (2, 5)])).is_none());
+    }
+    #[test]
+    fn structured_append_survives_mixed_encodings() {
+        // A UTF-8 id, and a payload that makes the whole segment invalid UTF-8.
+        let data = b" \xc3\xa9 DGZ\xfcrich";
+        let mut values = vec![(29, 5), (29, 5), (31, 5), (data.len(), 5)];
+        values.extend(data.iter().map(|&b| (b as usize, 8)));
+        let read = parse(&bits(&values)).unwrap();
+        assert_eq!(read.text, "Z\u{fc}rich");
+        assert_eq!(read.bytes, b"Z\xfcrich");
+        assert_eq!(
+            read.structured_append.unwrap().id.as_deref(),
+            Some("\u{e9}")
+        );
     }
 }
 

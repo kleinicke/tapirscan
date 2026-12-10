@@ -39,6 +39,7 @@ from ._write_registry import (
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
+    from .formats import BarcodeFormat
     from .inputs import PixelImage
 
 
@@ -427,7 +428,7 @@ class Code:
     whose open options are drawn from a seed, see `RandomCode` and `random_scene`.
     """
 
-    format: WriteFormat
+    format: WriteFormat | BarcodeFormat
     data: Payload
     at: tuple[float, float] | None = None
     """Centre of the label in pixels; `scene` needs it, `random_scene` places a
@@ -736,7 +737,7 @@ _BACKGROUNDS: dict[str, frozenset[str]] = {
 
 
 def encode(
-    format: WriteFormat,  # noqa: A002
+    format: WriteFormat | BarcodeFormat,  # noqa: A002
     data: Payload,
     **options: Unpack[SymbolOptions],
 ) -> EncodedSymbol:
@@ -760,7 +761,7 @@ def encode(
 
 
 def image(
-    format: WriteFormat,  # noqa: A002
+    format: WriteFormat | BarcodeFormat,  # noqa: A002
     data: Payload,
     *,
     channels: Literal[1, 4] = 1,
@@ -779,7 +780,11 @@ def image(
     return _image(meta, out)
 
 
-def svg(format: WriteFormat, data: Payload, **options: Unpack[RenderOptions]) -> str:  # noqa: A002
+def svg(
+    format: WriteFormat | BarcodeFormat,  # noqa: A002
+    data: Payload,
+    **options: Unpack[RenderOptions],
+) -> str:
     """Encode to an SVG document; ``module_size`` is a module's size in user units."""
     _known(options, RenderOptions.__optional_keys__)
     style, pixels = _style(options)
@@ -856,7 +861,7 @@ _FIXED_BY_VERIFY = (
 
 
 def verify(
-    format: WriteFormat,  # noqa: A002
+    format: WriteFormat | BarcodeFormat,  # noqa: A002
     data: Payload,
     *,
     scanner_mode: Literal["low", "medium", "high", "very-high"] = "medium",

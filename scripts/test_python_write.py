@@ -140,6 +140,25 @@ class WriteTest(unittest.TestCase):
         self.assertEqual((bare.kind, encode("ITF", "12").variant), ("linear", None))
         self.assertEqual(encode("DotCode", "dots").kind, "dots")
 
+    @unittest.skipUnless(HAS_READER, "needs the native reader")
+    def test_format_enum(self) -> None:
+        """Enum members select the same formats as their names."""
+        qr = tapirscan.BarcodeFormat.QR_CODE
+        self.assertEqual(str(qr), "QRCode")
+        self.assertEqual(f"{qr}", "QRCode")
+        self.assertEqual(
+            {m.value for m in tapirscan.BarcodeFormat}, set(tapirscan.FORMAT_BITS)
+        )
+        img = image("QRCode", "enum").pixel_image()
+        selections: list[tapirscan.FormatSelection] = [qr, [qr], (qr, "QRCode")]
+        for formats in selections:
+            with tapirscan.Scanner(formats=formats) as scanner:
+                (found,) = scanner.scan(img).barcodes
+            self.assertEqual(found.format, qr)
+            self.assertIs(found.format, qr)
+            self.assertEqual(found.as_dict()["format"], "QRCode")
+        self.assertEqual(encode(qr, "enum").modules, encode("QRCode", "enum").modules)
+
     def test_non_ascii_text(self) -> None:
         """Text gets ECI 26 (Code 128: Latin-1); bytes are written as given."""
         for fmt in ("QRCode", "DataMatrix", "PDF417", "Aztec"):

@@ -13,7 +13,7 @@ from typing_extensions import override
 from .content import Content  # noqa: TC001
 
 # Imported at runtime so typing.get_type_hints() and Pydantic can resolve fields.
-from .formats import Format  # noqa: TC001
+from .formats import BarcodeFormat
 
 SCHEMA_VERSION = 2
 
@@ -63,7 +63,7 @@ class Composite:
     characters long; the 2D component's element string follows.
     """
 
-    linear_format: Format
+    linear_format: BarcodeFormat
     linear_length: int
 
 
@@ -73,7 +73,7 @@ class Barcode:
 
     text: str
     polygon: tuple[Point, ...]
-    format: Format
+    format: BarcodeFormat
     support: int = 0
     gs1: bool | None = None
     reader_initialization: bool | None = None
@@ -97,7 +97,7 @@ class Barcode:
         content = self.content
         return {
             "text": self.text,
-            "format": self.format,
+            "format": str(self.format),
             "polygon": [[p.x, p.y] for p in self.polygon],
             "rect": dict(self.rect._asdict()),
             "support": self.support,
@@ -117,7 +117,7 @@ class Barcode:
             "codabar_start_stop": self.codabar_start_stop,
             "composite": (
                 {
-                    "linear_format": self.composite.linear_format,
+                    "linear_format": str(self.composite.linear_format),
                     "linear_length": self.composite.linear_length,
                 }
                 if self.composite
@@ -300,7 +300,7 @@ def _barcode(value: dict[str, Any]) -> Barcode:
     return Barcode(
         value["text"],
         _polygon(value["polygon"]),
-        value.get("format", "EAN13"),
+        BarcodeFormat(value.get("format", "EAN13")),
         value.get("support", 0),
         value.get("gs1"),
         value.get("readerInitialization"),
@@ -308,7 +308,9 @@ def _barcode(value: dict[str, Any]) -> Barcode:
         value.get("eanAddOn"),
         bytes(value["bytes"]) if "bytes" in value else None,
         codabar_start_stop=value.get("codabarStartStop"),
-        composite=Composite(composite["linearFormat"], composite["linearLength"])
+        composite=Composite(
+            BarcodeFormat(composite["linearFormat"]), composite["linearLength"]
+        )
         if composite is not None
         else None,
     )

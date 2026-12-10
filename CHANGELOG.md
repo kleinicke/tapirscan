@@ -4,6 +4,9 @@
 
 ### Added
 
+- Python: `tapirscan.BarcodeFormat`, an enum of the format names, accepted
+  wherever a format is named, including by the writer
+  ([#2](https://github.com/kleinicke/tapirscan/issues/2)).
 - Writer: styled QR Codes in `tapirscan/write` (JavaScript) and `tapirscan.write`
   (Python): `moduleShape` / `module_shape` (`square`, `rounded`, `dots`),
   `eyeShape` / `eye_shape` (`square`, `rounded`, `circle`), `eyeColor` /
@@ -58,9 +61,21 @@ hidden })` in JavaScript and `payload.wifi(...)` in Python, and likewise
 - Writer: non-ASCII text came back garbled (`cafÃ©`) from Data Matrix, PDF417,
   MicroPDF417, Aztec, MaxiCode, DotCode and Code 128, because the UTF-8 bytes
   were written without saying so.
+- Reading text without an ECI: Western European text in QR Codes could come back
+  as Japanese (`Straße` as `Straﾟe`). UTF-8 in Data Matrix, PDF417, MicroPDF417,
+  Aztec, MaxiCode and DotCode came back garbled (`StraÃŸe`). Windows-1252
+  punctuation such as `’` and `€` is now read.
 
 ### Changed
 
+- Python: `barcode.format`, `composite.linear_format` and `ScanEntry.format` are
+  `BarcodeFormat` members. They still equal their names; `repr` differs.
+- Reading Japanese text without an ECI needs two kanji or kana in a row, or three
+  half-width kana. Shorter pieces, such as the `円` in `100円`, are now read as
+  Windows-1252. `payload_bytes` has the bytes.
+- Reading binary data without an ECI from Data Matrix, PDF417, MicroPDF417,
+  Aztec, MaxiCode, DotCode and Micro QR: `text` is no longer always one character
+  per byte, so use `payload_bytes` to get the bytes.
 - Writer: non-ASCII text is now written as ECI 26 (UTF-8) in QR, rMQR, Data
   Matrix, PDF417, MicroPDF417, Aztec, MaxiCode, Han Xin and DotCode, unless
   `eci`, `multibyte`, `gs1` or a `variant` says otherwise. Code 128 writes it as

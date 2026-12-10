@@ -641,7 +641,7 @@ fn parse(data: &[u8]) -> Option<Payload> {
     let mut structured_append = None;
     let mut text = String::new();
     let mut segment_start = 0;
-    let mut encoding = 3;
+    let mut encoding = None;
     let mut out = Vec::new();
     let mut at = 0;
     let mut upper = false;
@@ -675,12 +675,12 @@ fn parse(data: &[u8]) -> Option<Payload> {
                     at += 2;
                     (first - 192) * 64516 + (b - 1) * 254 + c + 16382
                 };
-                text.push_str(&crate::encoding::decode(
+                text.push_str(&crate::encoding::decode_segment(
                     &out[segment_start..],
-                    Some(encoding),
+                    encoding,
                 )?);
                 segment_start = out.len();
-                encoding = eci;
+                encoding = Some(eci);
             }
             232 => {
                 if out.is_empty() {
@@ -842,9 +842,9 @@ fn parse(data: &[u8]) -> Option<Payload> {
     if trailer {
         out.extend([30, 4]);
     }
-    text.push_str(&crate::encoding::decode(
+    text.push_str(&crate::encoding::decode_segment(
         &out[segment_start..],
-        Some(encoding),
+        encoding,
     )?);
     Some(Payload {
         structured_append,

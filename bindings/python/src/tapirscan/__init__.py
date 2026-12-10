@@ -24,6 +24,7 @@ from .content import CONTENT_SIGNATURES, Content, ContentField, parse_content
 from .content import _parse as _parse_content
 from .formats import (
     FORMAT_BITS,
+    BarcodeFormat,
     Format,
     FormatSelection,
     common_formats,
@@ -57,6 +58,7 @@ from .session import ScanEntry, ScanSession
 
 __all__ = [
     "Barcode",
+    "BarcodeFormat",
     "ColorOrder",
     "Composite",
     "Content",
@@ -179,8 +181,8 @@ class _Region(c.Structure):
 
 
 _ABSENT = 2**64 - 1
-_FORMAT_NAMES: dict[int, Format] = {
-    bit: cast("Format", name) for name, bit in FORMAT_BITS.items()
+_FORMAT_NAMES: dict[int, BarcodeFormat] = {
+    bit: BarcodeFormat(name) for name, bit in FORMAT_BITS.items()
 }
 _TEXT, _PAYLOAD_BYTES, _EAN_ADD_ON, _STRUCTURED_APPEND_ID, _CODABAR_START_STOP = range(
     5
@@ -493,7 +495,7 @@ class Scanner:
             self._lib,
             self._lib.tapirscan_result_undecoded(result, index, c.byref(region)),
         )
-        name = _FORMAT_NAMES.get(region.format, "Unknown")
+        name = str(_FORMAT_NAMES.get(region.format, "Unknown"))
         return UndecodedRegion(_points(region.polygon), name)
 
     def _barcode(self, result: int, index: int) -> Barcode:

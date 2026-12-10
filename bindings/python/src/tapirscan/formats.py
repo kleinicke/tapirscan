@@ -1,9 +1,11 @@
 """Format names, presets and validation of format selections."""
 
+from collections.abc import Sequence
 from typing import Literal, TypeAlias, cast
 
 from ._format_registry import (
     FORMAT_BITS,
+    BarcodeFormat,
     Format,
     common_formats,
     common_linear_formats,
@@ -14,6 +16,7 @@ from ._format_registry import (
 
 __all__ = [
     "FORMAT_BITS",
+    "BarcodeFormat",
     "Format",
     "FormatSelection",
     "common_formats",
@@ -27,8 +30,8 @@ __all__ = [
 
 FormatSelection: TypeAlias = (
     Format
-    | tuple[Format, ...]
-    | list[Format]
+    | BarcodeFormat
+    | Sequence[Format | BarcodeFormat]
     | Literal["retail", "common1D", "common", "1D", "2D", "all"]
 )
 
@@ -37,6 +40,8 @@ def resolve_formats(formats: FormatSelection | None) -> tuple[Format, ...]:
     """Expand public presets and validate a nonempty explicit format selection."""
     if formats is None:
         return common_formats
+    if isinstance(formats, BarcodeFormat):
+        return (formats.value,)
     if isinstance(formats, str):
         if formats in FORMAT_BITS:
             return (cast("Format", formats),)
@@ -52,14 +57,15 @@ def resolve_formats(formats: FormatSelection | None) -> tuple[Format, ...]:
             msg = f"Unknown format preset: {formats}"
             raise ValueError(msg)
         return presets[formats]
-    if not isinstance(formats, (tuple, list)) or not formats:
+    if not isinstance(formats, Sequence) or not formats:
         msg = "Choose at least one barcode format"
         raise ValueError(msg)
     for name in formats:
         if not isinstance(name, str) or name not in FORMAT_BITS:
             msg = f"Unsupported barcode format: {name}"
             raise ValueError(msg)
-    return tuple(dict.fromkeys(formats))
+    names = (n.value if isinstance(n, BarcodeFormat) else n for n in formats)
+    return cast("tuple[Format, ...]", tuple(dict.fromkeys(names)))
 
 
 def format_mask(formats: FormatSelection | None) -> int:

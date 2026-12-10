@@ -169,15 +169,14 @@ fn parse(data: &[u8], version: usize, data_bits: usize) -> Option<(Vec<u8>, Stri
                 }
             }
         }
-        // Micro QR has no ECI. Byte data is ISO-8859-1 by default; UTF-8 text is
-        // kept. Unlike QR byte data, Shift JIS is not tried: Micro QR has a kanji
-        // mode for it, and the guess turns ISO-8859-1 letters into kana.
+        // Micro QR has no ECI. Shift JIS is not guessed for byte data: it has a
+        // kanji mode for it.
         let eci = match mode {
-            2 if std::str::from_utf8(&segment).is_ok() => Some(26),
-            0..=2 => Some(3),
+            0 | 1 => Some(3),
+            2 => None,
             _ => Some(20),
         };
-        text.push_str(&crate::encoding::decode(&segment, eci)?);
+        text.push_str(&crate::encoding::decode_segment(&segment, eci)?);
         bytes.extend(segment);
     }
     if bytes.is_empty() {
