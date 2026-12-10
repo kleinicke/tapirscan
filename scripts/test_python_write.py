@@ -140,6 +140,27 @@ class WriteTest(unittest.TestCase):
         self.assertEqual((bare.kind, encode("ITF", "12").variant), ("linear", None))
         self.assertEqual(encode("DotCode", "dots").kind, "dots")
 
+    def test_non_ascii_text(self) -> None:
+        """Text gets ECI 26 (Code 128: Latin-1); bytes are written as given."""
+        for fmt in ("QRCode", "DataMatrix", "PDF417", "Aztec"):
+            text = encode(fmt, "café")
+            marked = encode(fmt, "café".encode(), eci=26)
+            self.assertEqual(text.modules, marked.modules, fmt)
+            self.assertNotEqual(text.modules, encode(fmt, "café".encode()).modules, fmt)
+            ascii_text = encode(fmt, "cafe")
+            self.assertEqual(ascii_text.modules, encode(fmt, b"cafe").modules, fmt)
+        latin = encode("Code128", "café")
+        self.assertEqual(latin.modules, encode("Code128", b"caf\xe9").modules)
+        self.assertEqual(latin.text, "café")
+        with self.assertRaisesRegex(WriteError, "ISO 8859-1") as caught:
+            encode("Code128", "5 €")
+        self.assertEqual(caught.exception.code, "invalid_data")
+        if HAS_READER:
+            for fmt in ("QRCode", "DataMatrix", "PDF417", "Aztec"):
+                drawn = image(fmt, "Zoë €5 日本")
+                self.assertEqual(read(drawn, [fmt]), ["Zoë €5 日本"], fmt)
+            self.assertEqual(read(image("Code128", "café ñ"), ["Code128"]), ["café ñ"])
+
     def test_render(self) -> None:
         """Images and SVG come in the requested size and channels."""
         gray = image("Code128", "ABC", module_size=2.5, quiet_zone=4)

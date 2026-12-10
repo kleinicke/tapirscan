@@ -221,10 +221,48 @@ pub(crate) fn encode_plain(format: Format, data: &[u8], options: &Options) -> Re
 
 /// Encode a UTF-8 string; see [`encode`].
 ///
+/// Non-ASCII text is written with its character set declared, so that readers
+/// do not have to guess it. Formats whose standard has ECIs (see
+/// [`Options::eci`]) start with ECI 26 (UTF-8) unless `eci` is set,
+/// `multibyte` or `gs1` is on, or a `variant` or `composite` is chosen. Code
+/// 128 has no ECI: the text is written as ISO 8859-1 through the standard FNC4
+/// extension, and a character outside Latin-1 is an error. ASCII text is encoded
+/// as [`encode`] does; pass bytes to [`encode`] to control the bytes yourself.
+///
 /// # Errors
 ///
-/// As [`encode`].
+/// As [`encode`]; also [`Error::InvalidData`] for a character Code 128 cannot
+/// carry.
 pub fn encode_str(format: Format, text: &str, options: &Options) -> Result<Symbol> {
+    let plain =
+        text.is_ascii() || options.variant.is_some() || options.composite.is_some() || options.gs1;
+    if plain {
+        return encode(format, text.as_bytes(), options);
+    }
+    if format == Format::Code128 {
+        let latin1 = text
+            .chars()
+            .map(|c| {
+                u8::try_from(u32::from(c)).map_err(|_| {
+                    Error::InvalidData(format!(
+                        "Code 128 carries ISO 8859-1 only; {c:?} (U+{:04X}) cannot be written",
+                        u32::from(c)
+                    ))
+                })
+            })
+            .collect::<Result<Vec<u8>>>()?;
+        let mut symbol = encode(format, &latin1, options)?;
+        text.clone_into(&mut symbol.text);
+        symbol.printed = hrt::printed(format, text);
+        return Ok(symbol);
+    }
+    if options::takes_eci(format) && options.eci.is_none() && !options.multibyte {
+        let utf8 = Options {
+            eci: Some(26),
+            ..options.clone()
+        };
+        return encode(format, text.as_bytes(), &utf8);
+    }
     encode(format, text.as_bytes(), options)
 }
 
@@ -244,5 +282,113 @@ pub(crate) fn digits(data: &[u8], what: &str) -> Result<Vec<u8>> {
         Ok(data.iter().map(|d| d - b'0').collect())
     } else {
         Err(Error::InvalidData(format!("{what} accepts digits only")))
+    }
+}
+
+#[cfg(test)]
+mod text_tests {
+    use super::*;
+
+    const ECI: [Format; 9] = [
+        Format::QrCode,
+        Format::RmQrCode,
+        Format::DataMatrix,
+        Format::Pdf417,
+        Format::MicroPdf417,
+        Format::Aztec,
+        Format::MaxiCode,
+        Format::HanXin,
+        Format::DotCode,
+    ];
+
+    fn with_eci(eci: u32) -> Options {
+        Options {
+            eci: Some(eci),
+            ..Options::default()
+        }
+    }
+
+    #[test]
+    fn non_ascii_text_gets_eci_26_and_nothing_else_changes() {
+        let plain = Options::default();
+        for f in ECI {
+            let text = "café";
+            let bytes = text.as_bytes();
+            assert_eq!(
+                encode_str(f, text, &plain),
+                encode(f, bytes, &with_eci(26)),
+                "{f:?}"
+            );
+            // Bytes and ASCII text are written as given.
+            assert_ne!(
+                encode(f, bytes, &plain),
+                encode(f, bytes, &with_eci(26)),
+                "{f:?}"
+            );
+            assert_eq!(
+                encode_str(f, "CAFE 1", &plain),
+                encode(f, b"CAFE 1", &plain),
+                "{f:?}"
+            );
+            // An explicit ECI wins.
+            assert_eq!(
+                encode_str(f, text, &with_eci(3)),
+                encode(f, bytes, &with_eci(3)),
+                "{f:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn multibyte_and_variants_keep_their_character_set() {
+        let multibyte = Options {
+            multibyte: true,
+            ..Options::default()
+        };
+        for f in [Format::QrCode, Format::RmQrCode, Format::HanXin] {
+            let text = "日本";
+            assert_eq!(
+                encode_str(f, text, &multibyte),
+                encode(f, text.as_bytes(), &multibyte),
+                "{f:?}"
+            );
+        }
+        let epc = Options {
+            variant: Some(Variant::EpcQr),
+            ..Options::default()
+        };
+        let text = "BCD\n002\n1\nSCT\n\nMüller\nDE89370400440532013000";
+        assert_eq!(
+            encode_str(Format::QrCode, text, &epc),
+            encode(Format::QrCode, text.as_bytes(), &epc)
+        );
+    }
+
+    #[test]
+    fn code128_text_is_latin1() {
+        let o = Options::default();
+        let text = encode_str(Format::Code128, "café", &o).unwrap();
+        let bytes = encode(Format::Code128, b"caf\xe9", &o).unwrap();
+        assert_eq!(text.kind, bytes.kind);
+        assert_eq!(text.text, "café");
+        assert_eq!(text.printed, "café");
+        let error = encode_str(Format::Code128, "5 €", &o).unwrap_err();
+        assert!(
+            matches!(&error, Error::InvalidData(m) if m.contains("U+20AC")),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn formats_without_eci_are_unchanged() {
+        let o = Options::default();
+        assert_eq!(
+            encode_str(Format::MicroQrCode, "é", &o),
+            encode(Format::MicroQrCode, "é".as_bytes(), &o)
+        );
+        assert_eq!(
+            encode_str(Format::Code39, "é", &o),
+            encode(Format::Code39, "é".as_bytes(), &o)
+        );
     }
 }

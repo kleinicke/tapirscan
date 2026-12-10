@@ -20,7 +20,7 @@ use std::str::FromStr;
 
 use tapirscan_write::{
     BitMatrix, EyeShape, Format, Logo, ModuleShape, Options, Padding, QuietZone, RenderOptions,
-    Shape, StructuredAppend, Symbol, SymbolKind, Variant, encode, render, svg,
+    Shape, StructuredAppend, Symbol, SymbolKind, Variant, encode, encode_str, render, svg,
 };
 
 mod registry;
@@ -255,6 +255,7 @@ impl<'a> Keys<'a> {
 const SYMBOL_KEYS: &[&str] = &[
     "format",
     "data",
+    "text",
     "ecc",
     "version",
     "layers",
@@ -311,7 +312,9 @@ const RENDER_KEYS: &[&str] = &[
 /// (default `encode`) selects the operation:
 ///
 /// - `encode`, `gray`, `rgba`, `svg`: one symbol from the symbol keys
-///   (`format`, `data` as hex, and the [`Options`] fields), drawn with
+///   (`format`, `data` as hex, `text=1` when the data is UTF-8 text, which
+///   adds ECI 26 or Latin-1 as `encode_str` documents, and the [`Options`]
+///   fields), drawn with
 ///   `module_size`, `module_mm` with `dpi`, `width`, `height`, `snap`,
 ///   `padding` (pixels) and `quiet_zone` (modules), each `n` or
 ///   `left,right,top,bottom`, `bar_height`, `human_readable`, `guard_bars`,
@@ -502,6 +505,10 @@ fn symbol(k: &Keys) -> Res<Symbol> {
     options.bearer = k.num("bearer")?;
     options.logo = k.get("logo_width").is_some();
     options.swiss_cross = k.flag("swiss_cross")?;
+    if k.flag("text")? {
+        let text = std::str::from_utf8(&data).map_err(|_| "`text` data is not UTF-8")?;
+        return Ok(encode_str(format, text, &options)?);
+    }
     Ok(encode(format, &data, &options)?)
 }
 

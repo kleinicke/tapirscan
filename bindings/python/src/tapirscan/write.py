@@ -1287,6 +1287,8 @@ def _symbol(format: str, data: Payload, o: SymbolOptions) -> list[str]:  # noqa:
         msg = f"data must be str or bytes, got {type(data).__name__}"
         raise _invalid(msg)
     lines = [f"format={_text(format)}", f"data={raw.hex()}"]
+    if isinstance(data, str):  # text, not bytes: ECI 26 (Code 128: Latin-1) as needed
+        lines.append("text=1")
     numbers = {
         "ecc": o.get("ecc"),
         "version": o.get("version"),

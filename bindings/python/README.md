@@ -492,6 +492,10 @@ rows = grid.grid()  # one bytes object per row, 1 = dark
 img = image("QRCode", "https://example.com", module_mm=0.5, dpi=254, padding=10)
 ```
 
+A `str` with non-ASCII characters is written with ECI 26 (UTF-8), in Code 128
+as ISO 8859-1; `bytes` are written as given. See
+[non-ASCII text](https://github.com/kleinicke/tapirscan/blob/main/docs/GENERATING_BARCODES.md#non-ascii-text).
+
 `scene` places several codes, also of different formats, on one canvas with
 seeded distortions and returns ground truth for each:
 

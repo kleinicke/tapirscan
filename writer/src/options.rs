@@ -273,6 +273,11 @@ impl Options {
     }
 }
 
+/// Whether `format` can carry an ECI (and takes the `eci` option).
+pub(crate) fn takes_eci(format: Format) -> bool {
+    accepted(format).contains(&Field::Eci)
+}
+
 /// The fields `format` uses.
 fn accepted(format: Format) -> &'static [Field] {
     use Field::{

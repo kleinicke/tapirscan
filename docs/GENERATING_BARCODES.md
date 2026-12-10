@@ -169,9 +169,45 @@ with the `jpegQuality` effect.
 
 Format names are the scanner's (`EAN13`, `QRCode`, `DataBarExpanded`,
 `MicroPDF417`, `HanXin`, …; see [Formats](FORMATS.md)). Payloads are text
-(UTF-8) or bytes.
+(UTF-8) or bytes; see [non-ASCII text](#non-ascii-text).
 
 The writer also draws one format the scanner does not read: `DXFilmEdge`.
+
+### Non-ASCII text
+
+Bytes are always written exactly as given. So is ASCII text. For other text the
+writer marks or converts the characters so that readers return the same string:
+
+| Format                                                                        | Non-ASCII text is written as                                      |
+| ----------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| QR, rMQR, Data Matrix, PDF417, MicroPDF417, Aztec, MaxiCode, Han Xin, DotCode | ECI 26 followed by UTF-8                                          |
+| Code 128                                                                      | ISO 8859-1 (FNC4); a character outside it is `invalid_data`       |
+| Micro QR                                                                      | UTF-8; the standard has no ECI, so the reader has to recognise it |
+
+No ECI is added when you set `eci` yourself, with `multibyte` (Shift JIS or
+GB 18030), with `gs1`, or with a `variant`, which fixes its own character set.
+The ECI takes a little room, so text that only just fitted a symbol size needs
+the next one. To leave it out, pass UTF-8 bytes instead of text
+(`new TextEncoder().encode(text)`, `text.encode()`, `encode` in Rust; `encode_str`
+is the text form). Many readers then guess UTF-8, but a reader that follows the
+standards reads ISO 8859-1.
+
+Measured with `café`, `ñ`, `€`, `日本語` and `Zoë €5 日本` (Code 128: `café` and
+`ñ` only) on clean renders, with zxing-cpp 3.2.1, OpenCV 5.1.0 (QR only among
+these formats) and zbar 0.23.95 (QR and Code 128):
+
+| Format                           | Tapirscan | zxing-cpp                    | OpenCV   | zbar                       |
+| -------------------------------- | --------- | ---------------------------- | -------- | -------------------------- |
+| QR                               | all       | all                          | all      | all (without ECI: 1 of 5)  |
+| rMQR, Data Matrix, PDF417, Aztec | all       | all                          | not read | not read                   |
+| MaxiCode                         | all       | all (without ECI: none)      | not read | not read                   |
+| MicroPDF417                      | all       | 1 of 5 (without ECI: 4 of 5) | not read | not read                   |
+| Han Xin, DotCode                 | all       | not read                     | not read | not read                   |
+| Code 128                         | all       | all                          | not read | wrong: it ignores the FNC4 |
+
+zxing-cpp misreads most MicroPDF417 symbols that hold an ECI before byte data.
+If zxing-cpp has to read your MicroPDF417 codes, pass bytes (but Tapirscan then
+reads them as ISO 8859-1).
 
 ### Symbol options
 
@@ -1103,8 +1139,8 @@ through the bindings.
 
 Differences to keep in mind:
 
-- Text payloads are written as UTF-8 bytes and no ECI is added for you; set
-  `eci` (26 for UTF-8) or pass bytes in the encoding you need.
+- Non-ASCII text gets ECI 26 (UTF-8), or ISO 8859-1 in Code 128; pass bytes to
+  write an encoding of your own. See [non-ASCII text](#non-ascii-text).
 - Formats with a mandatory check digit (EAN/UPC, Code 32, PZN, MSI, DataBar)
   get it computed; optional ones (Code 39, ITF, 2 of 5, Codabar) need
   `checkDigits: 1`. Code 11 adds two unless `checkDigits` says otherwise.

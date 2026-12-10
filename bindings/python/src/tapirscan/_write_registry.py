@@ -107,4 +107,4 @@ WriteErrorCode: TypeAlias = Literal[
     # A bug in the writer.
     "internal",
 ]
-WRITE_ABI_VERSION = 10
+WRITE_ABI_VERSION = 11

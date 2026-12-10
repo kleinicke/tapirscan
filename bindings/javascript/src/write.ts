@@ -1413,6 +1413,8 @@ const camelNames = (message: string) =>
 
 function symbolLines(format: WriteFormat, data: Payload, o: SymbolOptions): string[] {
   const lines = [`format=${text(format)}`, `data=${hex(data)}`];
+  // Text, not bytes: the writer adds ECI 26 (or Latin-1 for Code 128) as needed.
+  if (typeof data === "string") lines.push("text=1");
   for (const key of [
     "ecc",
     "version",

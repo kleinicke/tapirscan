@@ -63,6 +63,47 @@ test("encodes, draws and reads back", async () => {
   }
 });
 
+test("non-ASCII text gets ECI 26, Code 128 Latin-1, and bytes stay as given", async () => {
+  const writer = await createWriter();
+  const utf8 = new TextEncoder();
+  const formats = ["QRCode", "DataMatrix", "PDF417", "Aztec"];
+  for (const format of formats) {
+    const text = writer.encode(format, "café").modules;
+    assert.deepEqual(text, writer.encode(format, utf8.encode("café"), { eci: 26 }).modules);
+    assert.notDeepEqual(text, writer.encode(format, utf8.encode("café")).modules);
+    assert.deepEqual(
+      writer.encode(format, "cafe").modules,
+      writer.encode(format, utf8.encode("cafe")).modules,
+    );
+  }
+  const latin = writer.encode("Code128", "café");
+  assert.equal(latin.text, "café");
+  assert.deepEqual(
+    latin.modules,
+    writer.encode("Code128", new Uint8Array([99, 97, 102, 0xe9])).modules,
+  );
+  assert.throws(
+    () => writer.encode("Code128", "5 €"),
+    (e) => e.code === "invalid_data" && /ISO 8859-1/.test(e.message),
+  );
+
+  const scanner = await Scanner.create({
+    mode: "medium",
+    loadWasm,
+    formats: [...formats, "Code128"],
+  });
+  try {
+    for (const format of formats) {
+      const image = writer.image(format, "Zoë €5 日本", { moduleSize: 4 });
+      assert.deepEqual(scanner.scan(image).values, ["Zoë €5 日本"], format);
+    }
+    const image = writer.image("Code128", "café ñ", { moduleSize: 3 });
+    assert.deepEqual(scanner.scan(image).values, ["café ñ"]);
+  } finally {
+    scanner.dispose?.();
+  }
+});
+
 test("rejects bad input with the encoder's message", async () => {
   const writer = await createWriter();
   assert.throws(() => writer.encode("Nope", "x"), /unknown format/);

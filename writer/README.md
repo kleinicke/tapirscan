@@ -100,6 +100,10 @@ let image = render::rgba(&symbol, &drawing)?;
 # Ok::<(), tapirscan_write::Error>(())
 ```
 
+`encode_str` writes non-ASCII text with ECI 26 (UTF-8), in Code 128 as
+ISO 8859-1; `encode` writes bytes as given. See
+[non-ASCII text](../docs/GENERATING_BARCODES.md#non-ascii-text).
+
 Guard rails return `Error::InvalidOption`: styles are for QR Code only (Micro
 QR, rMQR and every other format reject them); a styled code needs a contrast of
 at least 3:1 for the foreground and the eye color against the background (the

@@ -53,11 +53,25 @@ hidden })` in JavaScript and `payload.wifi(...)` in Python, and likewise
   URL. JavaScript and Python write numbers as the same plain decimal text. The
   Wi-Fi quoting of numeric values follows ZXing and is not verified on devices.
 
+### Fixed
+
+- Writer: non-ASCII text came back garbled (`cafÃ©`) from Data Matrix, PDF417,
+  MicroPDF417, Aztec, MaxiCode, DotCode and Code 128, because the UTF-8 bytes
+  were written without saying so.
+
 ### Changed
 
-- Writer ABI version 10 (was 8): new request keys `module_shape`, `eye_shape`,
-  `eye_color`, `logo_*` and `swiss_cross`, and the operation `payload`; logo
-  pixels travel in the request's pixel buffer.
+- Writer: non-ASCII text is now written as ECI 26 (UTF-8) in QR, rMQR, Data
+  Matrix, PDF417, MicroPDF417, Aztec, MaxiCode, Han Xin and DotCode, unless
+  `eci`, `multibyte`, `gs1` or a `variant` says otherwise. Code 128 writes it as
+  ISO 8859-1 and rejects other characters with `invalid_data`. This applies to
+  JavaScript and Python strings and Rust's `encode_str`; bytes and ASCII text
+  give the same symbols as before. zxing-cpp misreads most MicroPDF417 symbols
+  with this ECI. See
+  [non-ASCII text](docs/GENERATING_BARCODES.md#non-ascii-text).
+- Writer ABI version 11 (was 8): new request keys `text`, `module_shape`,
+  `eye_shape`, `eye_color`, `logo_*` and `swiss_cross`, and the operation
+  `payload`; logo pixels travel in the request's pixel buffer.
 - Rust: `RenderOptions` is no longer `Copy` (its style can own the logo pixels);
   pass it by reference or clone it.
 

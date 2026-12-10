@@ -962,6 +962,10 @@ const grid = writer.encode("DataMatrix", "Tapirscan", { shape: "rectangular" });
 // grid.modules: one byte per module, 1 = dark
 ```
 
+A string with non-ASCII characters is written with ECI 26 (UTF-8), in Code 128
+as ISO 8859-1; a `Uint8Array` is written as given. See
+[non-ASCII text](https://github.com/kleinicke/tapirscan/blob/main/docs/GENERATING_BARCODES.md#non-ascii-text).
+
 `moduleSize` may be fractional. Symbol options include `ecc`, `version`, `mask`,
 `columns`, `eci`, `gs1`, `shape`, `dmre`, `compact`, `mode`, `checkDigits`,
 `addOn`, `readerInit`, `structuredAppend` and `primary` (MaxiCode). Render options
