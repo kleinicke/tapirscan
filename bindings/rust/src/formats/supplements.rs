@@ -275,6 +275,27 @@ mod supplement_area_tests {
     use super::supplement_area;
 
     #[test]
+    fn retained_supplement_diagnostics_follow_the_physical_copy() {
+        let first = serde_json::json!({
+            "format": "EAN13", "text": "4006381333931", "support": 3,
+            "rank": 1, "polygon": [[10, 10], [105, 10], [105, 35], [10, 35]]
+        });
+        let mut second = first.clone();
+        second["rank"] = serde_json::json!(2);
+        second["polygon"] = serde_json::json!([[10, 50], [105, 50], [105, 75], [10, 75]]);
+        let mut retained: scanner_types::Barcode =
+            serde_json::from_value(second.clone()).expect("valid second copy");
+        retained.ean_add_on = Some("05".to_owned());
+        let mut raw = serde_json::json!({"scan": {"barcodes": [first, second]}});
+        super::update_diagnostics(&mut raw, &[retained], crate::ScanOptions::default(), 0.);
+        let reads = raw["scan"]["barcodes"].as_array().expect("barcode list");
+        assert_eq!(reads.len(), 1);
+        assert_eq!(reads[0]["polygon"], second["polygon"]);
+        assert_eq!(reads[0]["eanAddOn"], "05");
+        assert_eq!(reads[0]["rank"], 1);
+    }
+
+    #[test]
     fn covers_the_symbol_and_a_supplement_beyond_either_end() {
         // An EAN-13 of 2 px modules (190 px), its outline from the start guard.
         let polygon = [[400., 300.], [590., 300.], [590., 400.], [400., 400.]];
