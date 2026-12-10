@@ -4,6 +4,8 @@
 
 The scanner's native ABI is unchanged.
 
+- Rust: `ScanOptions` has a new `stop_after_first` field. A struct literal needs
+  `..ScanOptions::default()`.
 - Writer: rebuild a self-built writer library or WASM (writer ABI 11). Rust's
   `RenderOptions` is no longer `Copy`; pass it by reference or clone it.
 - Non-ASCII text is written as UTF-8 with an ECI, so those symbols differ from
@@ -12,7 +14,7 @@ The scanner's native ABI is unchanged.
   names.
 - Binary data without an ECI: use `payload_bytes`, not `text`, to get the bytes.
 
-The [release notes](../CHANGELOG.md#171) have the details.
+The [release notes](../CHANGELOG.md#180) have the details.
 
 ## Upgrading from 1.6.0
 

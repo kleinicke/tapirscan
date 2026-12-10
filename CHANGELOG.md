@@ -1,13 +1,19 @@
 # Release notes
 
-## 1.7.1
+## 1.8.0
 
-Styled QR codes, QR payload builders, a Python format enum and fixes for
-non-ASCII text. Writer users and a few others need changes:
+A first-hit scan option, styled QR codes, QR payload builders, a Python format
+enum and fixes for non-ASCII text. Writer users and a few others need changes:
 [upgrading from 1.7.0](docs/API_MIGRATION.md#upgrading-from-170).
 
 ### Added
 
+- A per-call `stopAfterFirst` (`stop_after_first`) scan option in every binding,
+  off by default: `scan` and `inspect` return at most one barcode. The search
+  ends early for 2D codes and for well supported EAN-13, UPC-A and Code 128
+  reads; other formats are scanned as before and cut to one result.
+- Retail barcodes in color images: additional retries recover some more reads.
+  In Medium, disputed reads are checked against the original pixels.
 - Python: `tapirscan.BarcodeFormat`, an enum of the format names, accepted
   wherever a format is named, including by the writer
   ([#2](https://github.com/kleinicke/tapirscan/issues/2)).

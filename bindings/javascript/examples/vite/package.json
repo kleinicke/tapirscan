@@ -8,7 +8,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "tapirscan": "^1.7.1"
+    "tapirscan": "^1.8.0"
   },
   "devDependencies": {
     "vite": "^6.3.5"
