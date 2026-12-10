@@ -238,10 +238,12 @@ fn update_diagnostics(
         let mut kept = Vec::new();
         let mut used = vec![false; barcodes.len()];
         for read in reads.drain(..) {
+            let polygon = <crate::Quad as serde::Deserialize>::deserialize(&read["polygon"]).ok();
             let found = barcodes.iter().enumerate().position(|(i, b)| {
                 !used[i]
                     && read["format"].as_str() == Some(b.format.as_str())
                     && read["text"].as_str() == Some(b.text.as_str())
+                    && polygon.as_ref() == Some(&b.polygon)
             });
             if let Some(i) = found {
                 used[i] = true;
