@@ -645,7 +645,9 @@ class WriteTest(unittest.TestCase):
         ).barcodes
         self.assertEqual(barcode.format, "GS1Composite")
         self.assertEqual(barcode.text, "0103312345678903991234-abcd")
-        self.assertEqual(barcode.composite, tapirscan.Composite("EAN13", 16))
+        self.assertEqual(
+            barcode.composite, tapirscan.Composite(tapirscan.BarcodeFormat.EAN13, 16)
+        )
         self.assertEqual(
             barcode.as_dict()["composite"],
             {"linear_format": "EAN13", "linear_length": 16},

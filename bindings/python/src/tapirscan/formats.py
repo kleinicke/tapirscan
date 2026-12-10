@@ -64,8 +64,9 @@ def resolve_formats(formats: FormatSelection | None) -> tuple[Format, ...]:
         if not isinstance(name, str) or name not in FORMAT_BITS:
             msg = f"Unsupported barcode format: {name}"
             raise ValueError(msg)
-    names = (n.value if isinstance(n, BarcodeFormat) else n for n in formats)
-    return cast("tuple[Format, ...]", tuple(dict.fromkeys(names)))
+    # str() turns enum members into their names.
+    names = tuple(dict.fromkeys(str(n) for n in formats))
+    return cast("tuple[Format, ...]", names)
 
 
 def format_mask(formats: FormatSelection | None) -> int:

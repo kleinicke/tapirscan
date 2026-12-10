@@ -29,7 +29,7 @@ sys.path.insert(
     0, os.environ.get("BARCODE_PYTHON_PACKAGE", str(ROOT / "bindings/python/src"))
 )
 import tapirscan as barcode
-from tapirscan import Barcode, PixelImage, Scanner, StructuredAppend
+from tapirscan import Barcode, BarcodeFormat, PixelImage, Scanner, StructuredAppend
 from tapirscan._content_registry import CONTENT_KINDS
 from tapirscan._images import image_bytes
 from tapirscan._library import bind, check, library_path, load
@@ -319,7 +319,7 @@ class Images(unittest.TestCase):
         )
         self.assertIsNone(wifi.get("hidden"))
         polygon = (barcode.Point(0.0, 0.0),) * 4
-        gs1 = Barcode("0109506000134352", polygon, "Code128", gs1=True)
+        gs1 = Barcode("0109506000134352", polygon, BarcodeFormat.CODE128, gs1=True)
         content = barcode.parse_content(gs1, library_dir=LIBS)
         if content is None:
             self.fail("GS1 element string not recognized")
@@ -329,7 +329,7 @@ class Images(unittest.TestCase):
         self.assertIsNone(barcode.parse_content(gs1, gs1=False, library_dir=LIBS))
         self.assertIsNone(barcode.parse_content("plain text", library_dir=LIBS))
         # The format settles digits that are ambiguous alone.
-        leitcode = Barcode("21348075012255", polygon, "ITF")
+        leitcode = Barcode("21348075012255", polygon, BarcodeFormat.ITF)
         self.assertIsNone(barcode.parse_content(leitcode.text, library_dir=LIBS))
         parsed = barcode.parse_content(leitcode, library_dir=LIBS)
         if parsed is None:
@@ -353,7 +353,7 @@ class Images(unittest.TestCase):
         wifi = Barcode(
             text,
             polygon,
-            "QRCode",
+            BarcodeFormat.QR_CODE,
             content=barcode.parse_content(text, library_dir=LIBS),
         )
         exported = wifi.as_dict()
@@ -369,7 +369,7 @@ class Images(unittest.TestCase):
             },
         )
         self.assertEqual(json.loads(json.dumps(exported)), exported)
-        plain = Barcode("plain text", polygon, "QRCode")
+        plain = Barcode("plain text", polygon, BarcodeFormat.QR_CODE)
         self.assertIsNone(plain.as_dict()["content"])
 
     def test_scanned_barcodes_carry_content(self) -> None:
@@ -380,7 +380,7 @@ class Images(unittest.TestCase):
         gs1 = Barcode(
             "0109506000134352",
             read.polygon,
-            "Code128",
+            BarcodeFormat.CODE128,
             gs1=True,
             content=barcode.parse_content(
                 "0109506000134352", gs1=True, library_dir=LIBS
