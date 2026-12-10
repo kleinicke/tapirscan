@@ -12,6 +12,8 @@ mod linear_duplicates;
 mod pipeline;
 mod read;
 mod result;
+#[cfg(not(feature = "low"))]
+mod retail_projection;
 #[cfg(feature = "medium")]
 mod short_crop;
 mod texture;

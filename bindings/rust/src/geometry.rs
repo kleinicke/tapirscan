@@ -7,6 +7,35 @@ pub(crate) fn distance(a: [f64; 2], b: [f64; 2]) -> f64 {
     (a[0] - b[0]).hypot(a[1] - b[1])
 }
 
+/// Bound the projected retail retry in source coordinates. Return x, y, width and height.
+#[cfg(not(feature = "low"))]
+pub(crate) fn padded_retail_crop(
+    q: crate::Quad,
+    frame: [usize; 2],
+    margin: f64,
+    max_pixels: usize,
+) -> Option<[usize; 4]> {
+    use barcode_research_core::numeric::f64_usize;
+    let mut lo = [f64::INFINITY; 2];
+    let mut hi = [f64::NEG_INFINITY; 2];
+    for point in q {
+        for axis in 0..2 {
+            if !point[axis].is_finite() {
+                return None;
+            }
+            lo[axis] = lo[axis].min(point[axis]);
+            hi[axis] = hi[axis].max(point[axis]);
+        }
+    }
+    let pad = (margin * (hi[0] - lo[0]).max(hi[1] - lo[1])).ceil();
+    let [x, y] = [0, 1].map(|i| f64_usize(lo[i].floor() - pad).min(frame[i]));
+    let [right, bottom] = [0, 1].map(|i| f64_usize(hi[i].ceil() + pad).min(frame[i]));
+    let width = right.saturating_sub(x);
+    let height = bottom.saturating_sub(y);
+    (width >= 16 && height >= 16 && width.checked_mul(height)? <= max_pixels)
+        .then_some([x, y, width, height])
+}
+
 /// Conservative same-region test for repeated retail digits in recovery. A
 /// circle around each mapped polygon admits uncertain strips on the same print.
 #[cfg(not(feature = "low"))]
@@ -117,4 +146,20 @@ pub(crate) fn overlap_quads(first_quad: &crate::Quad, second_quad: &crate::Quad)
         intersection / first_area.min(second_area),
         intersection / first_area,
     )
+}
+
+#[cfg(all(test, not(feature = "low")))]
+mod retail_crop_tests {
+    use super::padded_retail_crop;
+
+    #[test]
+    fn clips_in_source_space_before_enforcing_the_pixel_budget() {
+        let q = [[2., 2.], [102., 2.], [102., 22.], [2., 22.]];
+        assert_eq!(
+            padded_retail_crop(q, [110, 30], 0.12, 3300),
+            Some([0, 0, 110, 30])
+        );
+        assert_eq!(padded_retail_crop(q, [110, 30], 0.12, 3299), None);
+        assert_eq!(padded_retail_crop(q, [110, 12], 0.12, 3300), None);
+    }
 }

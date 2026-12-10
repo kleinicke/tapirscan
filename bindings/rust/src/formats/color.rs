@@ -1,43 +1,14 @@
 //! Alternate contrast for empty retail frames in the higher effort modes.
 use super::{EAN13, Error, Image, RETAIL_MASK, ScanOptions, Scanner, UPCA};
-use scanner_types::{Barcode, EngineScan, Format, UndecodedRegion};
-
-/// Project each source pixel onto its brightest or darkest channel. Constant-gray RGB
-/// already went through the ordinary reader. Alpha and row padding carry no contrast.
-fn plane(source: Image<'_>, brightest: bool, out: &mut Vec<u8>) -> bool {
-    out.clear();
-    out.reserve(source.width * source.height);
-    let mut chromatic = false;
-    for row in source.data.chunks(source.stride).take(source.height) {
-        for pixel in row[..source.width * source.channels].chunks_exact(source.channels) {
-            let (r, g, b) = (pixel[0], pixel[1], pixel[2]);
-            chromatic |= r != g || r != b;
-            out.push(if brightest {
-                r.max(g).max(b)
-            } else {
-                r.min(g).min(b)
-            });
-        }
-    }
-    chromatic
-}
+use crate::retail_projection::Plane;
+use scanner_types::{Barcode, EngineScan};
 
 /// A checksum alone cannot arbitrate a conflicting color decode. Compare the projected
 /// payload's bars with the independent original luminance and look for a coherent rival.
 fn source_agrees(scanner: &mut Scanner, image: Image<'_>, read: &Barcode) -> Result<bool, Error> {
-    let length = match read.format {
-        Format::Ean13 => 13,
-        Format::Upca => 12,
-        _ => return Ok(false),
-    };
-    let bytes = read.text.as_bytes();
-    if bytes.len() != length || !bytes.iter().all(u8::is_ascii_digit) {
+    let Some(digits) = super::retail_evidence::long_digits(read) else {
         return Ok(false);
-    }
-    let mut digits = [0; 13];
-    for (out, &b) in digits[13 - length..].iter_mut().zip(bytes) {
-        *out = b - b'0';
-    }
+    };
     Ok(
         crate::pipeline::recovered_ean_source_agreement(image, read.polygon, &digits)
             && !crate::pipeline::source_contradiction(
@@ -49,33 +20,128 @@ fn source_agrees(scanner: &mut Scanner, image: Image<'_>, read: &Barcode) -> Res
     )
 }
 
-/// Keep the same physical candidate in the typed result and the inspected reader evidence.
-fn verify(scanner: &mut Scanner, image: Image<'_>, trial: &mut EngineScan) -> Result<(), Error> {
-    let mut accepted = Vec::new();
-    let mut keep_raw = Vec::new();
-    for read in trial.barcodes.drain(..) {
-        let keep = source_agrees(scanner, image, &read)?;
-        if trial.diagnostics.is_some() {
-            keep_raw.push(keep);
+fn verify(
+    scanner: &mut Scanner,
+    image: Image<'_>,
+    trial: &mut EngineScan,
+    plane: Plane,
+    include_regions: bool,
+) -> Result<(), Error> {
+    super::retail_evidence::retain_verified(trial, include_regions, |read| {
+        // A darkest-plane-only read near one source pixel per narrow module can fit
+        // another valid string, even when both digit halves agree with luminance.
+        let q = read.polygon;
+        let width =
+            crate::geometry::distance(q[0], q[1]).min(crate::geometry::distance(q[3], q[2]));
+        if plane == Plane::Darkest && width < 2. * 95. {
+            return Ok(false);
         }
-        if keep {
-            accepted.push(read);
-        } else if trial.diagnostics.is_some() {
-            trial.undecoded.push(UndecodedRegion {
-                format: Some(read.format),
-                polygon: read.polygon,
-            });
-        }
+        source_agrees(scanner, image, read)
+    })
+}
+
+/// Keep the entire barcode and some neighboring quiet area when rescanning the
+/// strongest projected proposal. Coordinates stay in the source pixel grid.
+fn projected_window(gray: Image<'_>, q: crate::Quad) -> Option<(Image<'_>, [f64; 2])> {
+    use barcode_research_core::numeric::usize_f64;
+    let [x, y, width, height] =
+        crate::geometry::padded_retail_crop(q, [gray.width, gray.height], 0.18, 1_250_000)?;
+    Some((
+        Image {
+            data: &gray.data[y * gray.stride + x..],
+            width,
+            height,
+            ..gray
+        },
+        [usize_f64(x), usize_f64(y)],
+    ))
+}
+
+/// Keep the original frame as the coordinate system for localized results and unread regions.
+fn window_scan(
+    scanner: &mut Scanner,
+    image: Image<'_>,
+    gray: Image<'_>,
+    q: crate::Quad,
+    mask: u64,
+    options: ScanOptions,
+) -> Result<Option<EngineScan>, Error> {
+    let Some((crop, origin)) = projected_window(gray, q) else {
+        return Ok(None);
+    };
+    let start = crate::timer::Timer::start();
+    let result = scanner.scan_primary(crop, options, &[], false, mask)?;
+    let mut reads = super::primary_reads(&result);
+    super::retain_requested_primary(&mut reads, mask);
+    if reads.is_empty() {
+        return Ok(None);
     }
-    trial.barcodes = accepted;
-    if let Some(raw) = &mut trial.diagnostics
-        && let Some(reads) = raw["scan"]["barcodes"].as_array_mut()
+    let source = |p: [f64; 2]| [p[0] + origin[0], p[1] + origin[1]];
+    let mut pending = if options.include_regions {
+        super::unread_regions(&result, &reads)
+    } else {
+        Vec::new()
+    };
+    for region in &mut pending {
+        region.polygon = region.polygon.map(source);
+    }
+    for read in &mut reads {
+        read.polygon = read.polygon.map(source);
+        read.candidate_indices = None;
+    }
+    let reads = crate::linear_duplicates::merge_output(reads, image);
+    let mut scan = super::ranked_result(
+        image,
+        reads,
+        pending,
+        true,
+        None,
+        options,
+        start.elapsed().as_secs_f64() * 1000.,
+    )?;
+    if let Some(raw) = &mut scan.diagnostics {
+        raw["projectedWindow"] = serde_json::json!({"proposal": {"polygon": q}});
+    }
+    Ok(Some(scan))
+}
+
+fn scan_plane(
+    scanner: &mut Scanner,
+    image: Image<'_>,
+    gray: Image<'_>,
+    plane: Plane,
+    mask: u64,
+    options: ScanOptions,
+) -> Result<Option<EngineScan>, Error> {
+    let localized = crate::pipeline::segment_voting::localize(gray);
+    let Some(proposal) = localized
+        .proposals
+        .iter()
+        .rev()
+        .filter(|p| p.score >= 0.9)
+        .max_by(|a, b| a.score.total_cmp(&b.score))
+    else {
+        return Ok(None);
+    };
+    // Finish the plane's search before verification can reject a proposed read.
+    let options = ScanOptions {
+        stop_after_first: false,
+        ..options
+    };
+    #[cfg(feature = "very-high")]
     {
-        // typed_result emits these raw reads in exactly the typed result's order.
-        let mut decisions = keep_raw.into_iter();
-        reads.retain(|_| decisions.next() == Some(true));
+        let mut full = scanner.scan_formats_inner(gray, options, mask)?;
+        verify(scanner, image, &mut full, plane, options.include_regions)?;
+        if !full.barcodes.is_empty() {
+            return Ok(Some(full));
+        }
     }
-    Ok(())
+    let Some(mut window) = window_scan(scanner, image, gray, proposal.polygon, mask, options)?
+    else {
+        return Ok(None);
+    };
+    verify(scanner, image, &mut window, plane, options.include_regions)?;
+    Ok((!window.barcodes.is_empty()).then_some(window))
 }
 
 pub(super) fn recover(
@@ -92,13 +158,14 @@ pub(super) fn recover(
     {
         return Ok(base);
     }
+    let start = crate::timer::Timer::start();
     let mut pixels = Vec::new();
-    for &brightest in if cfg!(feature = "very-high") {
-        &[true, false][..]
+    for &plane in if cfg!(feature = "very-high") {
+        &[Plane::Brightest, Plane::Darkest][..]
     } else {
-        &[true][..]
+        &[Plane::Brightest][..]
     } {
-        if !plane(image, brightest, &mut pixels) {
+        if !plane.project(image, &mut pixels) {
             break;
         }
         let gray = Image {
@@ -108,19 +175,11 @@ pub(super) fn recover(
             channels: 1,
             stride: image.width,
         };
-        // Complete the projection's scan before source verification can reject any read.
-        let mut trial = scanner.scan_formats_inner(
-            gray,
-            ScanOptions {
-                stop_after_first: false,
-                ..options
-            },
-            mask,
-        )?;
-        verify(scanner, image, &mut trial)?;
-        if trial.barcodes.is_empty() {
+        let Some(mut trial) =
+            scan_plane(scanner, image, gray, plane, mask & (EAN13 | UPCA), options)?
+        else {
             continue;
-        }
+        };
         if options.include_regions {
             for region in base.undecoded.drain(..) {
                 if !trial
@@ -136,44 +195,26 @@ pub(super) fn recover(
             }
         }
         if let Some(raw) = &mut trial.diagnostics {
-            let name = if brightest { "brightest" } else { "darkest" };
+            let name = match plane {
+                Plane::Brightest => "brightest",
+                Plane::Darkest => "darkest",
+            };
+            if let Some(primary) = base.diagnostics.as_ref() {
+                if raw.get("projectedWindow").is_some() {
+                    for key in ["localization", "localizationLimited", "searchWindows"] {
+                        if let Some(value) = primary.get(key) {
+                            raw[key] = value.clone();
+                        }
+                    }
+                }
+                if let Some(elapsed) = primary["elapsedMs"].as_f64() {
+                    raw["elapsedMs"] =
+                        serde_json::json!(elapsed + start.elapsed().as_secs_f64() * 1000.);
+                }
+            }
             raw["colorRecovery"] = serde_json::json!({"plane": name, "primary": base.diagnostics});
         }
         return Ok(trial);
     }
     Ok(base)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn projections_read_rgb_and_ignore_alpha_and_padding() {
-        let bytes = [90, 12, 72, 0, 9, 9, 9, 3, 10, 50, 255];
-        let image = Image {
-            data: &bytes,
-            width: 1,
-            height: 2,
-            channels: 4,
-            stride: 7,
-        };
-        let mut pixels = Vec::new();
-        assert!(plane(image, true, &mut pixels));
-        assert_eq!(pixels, [90, 50]);
-        assert!(plane(image, false, &mut pixels));
-        assert_eq!(pixels, [12, 3]);
-        assert!(!plane(
-            Image {
-                data: &[30, 30, 30],
-                width: 1,
-                height: 1,
-                channels: 3,
-                stride: 3
-            },
-            true,
-            &mut pixels
-        ));
-        assert_eq!(pixels, [30]);
-    }
 }

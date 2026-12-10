@@ -1,13 +1,17 @@
-//! One localized contrast retry after Medium has exhausted its normal retail readers.
+//! Alternate contrast within one local window after Medium exhausts its ordinary readers.
 use super::{
     Error, Image, Proposal, ScanContext, Scanner, TextureSource, scan_prepared_impl,
     source_contradiction,
 };
-use barcode_research_core::numeric::{f64_usize, usize_f64};
+use crate::retail_projection::Plane;
+use barcode_research_core::numeric::usize_f64;
 
-/// The frame decoder already supplied an angle. Read its strongest box on the
-/// brightest-channel projection, whose bars can survive a colored background.
-pub(super) fn recover(
+const MAX_PATCH_PIXELS: usize = 384_000;
+const SECOND_PLANE_PIXELS: usize = MAX_PATCH_PIXELS / 4;
+
+/// Relocalize the strongest box on its brightest-channel projection. A still-unread
+/// small patch has enough budget for a darkest-channel attempt as well.
+pub(crate) fn recover(
     scanner: &mut Scanner,
     image: Image<'_>,
     proposals: &[Proposal],
@@ -22,76 +26,68 @@ pub(super) fn recover(
     else {
         return Ok(());
     };
-    let bounds = |axis: usize| {
-        let coords = proposal.polygon.map(|p| p[axis]);
-        (
-            coords.into_iter().fold(f64::INFINITY, f64::min),
-            coords.into_iter().fold(f64::NEG_INFINITY, f64::max),
-        )
+    let Some([x, y, width, height]) = crate::geometry::padded_retail_crop(
+        proposal.polygon,
+        [image.width, image.height],
+        0.12,
+        MAX_PATCH_PIXELS,
+    ) else {
+        return Ok(());
     };
-    let (xmin, xmax) = bounds(0);
-    let (ymin, ymax) = bounds(1);
-    let pad = (0.12 * (xmax - xmin).max(ymax - ymin)).ceil();
-    let x = f64_usize(xmin.floor() - pad).min(image.width);
-    let y = f64_usize(ymin.floor() - pad).min(image.height);
-    let width = f64_usize(xmax.ceil() + pad)
-        .min(image.width)
-        .saturating_sub(x);
-    let height = f64_usize(ymax.ceil() + pad)
-        .min(image.height)
-        .saturating_sub(y);
-    if width < 16 || height < 16 || width * height > 384_000 {
-        return Ok(());
-    }
-    let mut gray = Vec::with_capacity(width * height);
-    let mut chromatic = false;
-    for row in y..y + height {
-        let start = row * image.stride + x * image.channels;
-        for rgb in image.data[start..start + width * image.channels].chunks_exact(image.channels) {
-            chromatic |= rgb[0] != rgb[1] || rgb[1] != rgb[2];
-            gray.push(rgb[0].max(rgb[1]).max(rgb[2]));
-        }
-    }
-    if !chromatic {
-        return Ok(());
-    }
-    let crop = Image {
-        data: &gray,
+    let origin = [usize_f64(x), usize_f64(y)];
+    let patch = Image {
+        data: &image.data[y * image.stride + x * image.channels..],
         width,
         height,
-        channels: 1,
-        stride: width,
+        ..image
     };
-    // A changed channel can move the apparent edges. Localize once within the bounded
-    // patch. A crop source disables recursive frame-level restoration.
-    let origin = [usize_f64(x), usize_f64(y)];
-    let extra = scan_prepared_impl(
-        scanner,
-        crop,
-        context.for_crop(false),
-        &[],
-        TextureSource::crop(image, origin, 1.),
-    )?;
-    for mut read in extra.scan.frame.barcodes {
-        if read.detection.support < 3 {
-            continue;
-        }
-        read.detection.polygon = read
-            .detection
-            .polygon
-            .map(|p| [p[0] + usize_f64(x), p[1] + usize_f64(y)]);
-        if crate::geometry::overlap_quads(&read.detection.polygon, &proposal.polygon).0 < 0.3
-            || source_contradiction(
-                image,
-                read.detection.polygon,
-                read.detection.digits,
-                &mut scanner.fast_profiles,
-            )?
+    let mut gray = Vec::new();
+    for plane in [Plane::Brightest, Plane::Darkest] {
+        if plane == Plane::Darkest
+            && (!scan.frame.barcodes.is_empty() || width * height > SECOND_PLANE_PIXELS)
         {
-            continue;
+            break;
         }
-        read.candidate_indices.clear();
-        scan.frame.barcodes.push(read);
+        if !plane.project(patch, &mut gray) {
+            return Ok(());
+        }
+        let crop = Image {
+            data: &gray,
+            width,
+            height,
+            channels: 1,
+            stride: width,
+        };
+        // A changed channel can move the apparent edges. Localize once within the bounded
+        // patch. A crop source disables recursive frame-level restoration.
+        let extra = scan_prepared_impl(
+            scanner,
+            crop,
+            context.for_crop(false),
+            &[],
+            TextureSource::crop(image, origin, 1.),
+        )?;
+        for mut read in extra.scan.frame.barcodes {
+            if read.detection.support < 3 {
+                continue;
+            }
+            read.detection.polygon = read
+                .detection
+                .polygon
+                .map(|p| [p[0] + origin[0], p[1] + origin[1]]);
+            if crate::geometry::overlap_quads(&read.detection.polygon, &proposal.polygon).0 < 0.3
+                || source_contradiction(
+                    image,
+                    read.detection.polygon,
+                    read.detection.digits,
+                    &mut scanner.fast_profiles,
+                )?
+            {
+                continue;
+            }
+            read.candidate_indices.clear();
+            scan.frame.barcodes.push(read);
+        }
     }
     Ok(())
 }

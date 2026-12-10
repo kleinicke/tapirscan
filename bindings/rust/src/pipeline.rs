@@ -5,7 +5,7 @@ use super::{Error, Image, ImageView, Proposal, Quad, Result, ScanOptions, Scanne
 use barcode_research_core::{frame::Barcode, multi_scan::Policy, shear, stripes};
 
 #[cfg(feature = "medium")]
-mod color_crop;
+pub(crate) mod color_crop;
 #[cfg(not(feature = "low"))]
 mod deblur;
 #[cfg(not(feature = "low"))]
@@ -20,6 +20,8 @@ use restoration::{recover_late_wide_crop, recover_scaled_crop};
 use source_evidence::independently_confirmed_ean_reads;
 pub(crate) use source_evidence::recovered_ean_source_agreement;
 pub(crate) use source_evidence::source_contradiction;
+#[cfg(feature = "medium")]
+pub(crate) use source_evidence::strong_invalid_rival;
 
 struct Localization {
     proposals: Vec<Proposal>,

@@ -203,25 +203,31 @@ fn defocus(crop: &Upright, sigma: f64) -> Vec<f64> {
         })
         .collect();
     let total: f64 = kernel.iter().sum();
-    let blur = |rows: &[f64]| -> Vec<f64> {
-        let mut out = vec![0.; rows.len()];
-        for (row, target) in rows.chunks(crop.width).zip(out.chunks_mut(crop.width)) {
-            for (i, value) in target.iter_mut().enumerate() {
-                *value = kernel
+    let mut estimate = crop.rows.clone();
+    let mut padded = vec![0.; crop.width + 2 * radius];
+    for (row, original) in estimate
+        .chunks_mut(crop.width)
+        .zip(crop.rows.chunks(crop.width))
+    {
+        for _ in 0..DEFOCUS_ITERATIONS {
+            // Replicate the boundary once per row. Every dot product then visits its
+            // taps in the original order, including repeated end pixels on narrow crops.
+            padded[..radius].fill(row[0]);
+            padded[radius..radius + row.len()].copy_from_slice(row);
+            padded[radius + row.len()..].fill(row[row.len() - 1]);
+            for ((value, source), window) in row
+                .iter_mut()
+                .zip(original)
+                .zip(padded.windows(kernel.len()))
+            {
+                let blurred = kernel
                     .iter()
-                    .enumerate()
-                    .map(|(k, w)| w * row[(i + k).saturating_sub(radius).min(row.len() - 1)])
+                    .zip(window)
+                    .map(|(w, pixel)| w * pixel)
                     .sum::<f64>()
                     / total;
+                *value += source - blurred;
             }
-        }
-        out
-    };
-    let mut estimate = crop.rows.clone();
-    for _ in 0..DEFOCUS_ITERATIONS {
-        let blurred = blur(&estimate);
-        for ((e, b), g) in estimate.iter_mut().zip(&blurred).zip(&crop.rows) {
-            *e += g - b;
         }
     }
     estimate
