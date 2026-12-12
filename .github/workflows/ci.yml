@@ -133,6 +133,8 @@ jobs:
           python3 scripts/test_python_images.py
           python3 scripts/test_python_sessions.py
           python3 scripts/test_python_write.py
+          python3 -m pip install mcp pillow
+          python3 scripts/test_python_mcp.py
       - name: Install quality tools
         run: |
           npm install --global pnpm@10.15.1

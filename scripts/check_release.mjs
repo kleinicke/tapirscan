@@ -7,6 +7,7 @@ const toml = read("bindings/python/pyproject.toml");
 const section = (name) => toml.split(`[${name}]`)[1]?.split(/^\[/m)[0] ?? "";
 const field = (text, name) => text.match(new RegExp(`^${name}\\s*=\\s*"([^"]+)"`, "m"))?.[1];
 const project = section("project");
+const mcp = JSON.parse(read("server.json"));
 const lock = JSON.parse(read("bindings/javascript/package-lock.json"));
 const versions = [
   ["Python", field(project, "version")],
@@ -40,6 +41,18 @@ const issues = [
     version === npm.version,
     `${name} version ${version} differs from npm ${npm.version}`,
   ]),
+  ...[
+    ["server.json version", mcp.version],
+    ["server.json package version", mcp.packages[0].version],
+    ["server.json uvx pin", mcp.packages[0].runtimeArguments[0].value.split("==")[1]],
+  ].map(([name, version]) => [
+    version === npm.version,
+    `${name} ${version} differs from npm ${npm.version}; update server.json`,
+  ]),
+  [
+    read("bindings/python/README.md").includes(`mcp-name: ${mcp.name}`),
+    "bindings/python/README.md needs the mcp-name line of server.json for the MCP registry",
+  ],
   [existsSync(new URL("LICENSE", root)), "Choose the project license and add LICENSE"],
   [
     npm.license && field(project, "license"),

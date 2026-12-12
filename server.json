@@ -1,0 +1,39 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.kleinicke/tapirscan-barcode-mcp",
+  "title": "Tapirscan Barcode Scanner and Generator",
+  "description": "Scan and read barcodes and QR codes in images (40+ formats), and generate them as SVG or PNG, including distorted test images.",
+  "version": "1.8.0",
+  "repository": {
+    "url": "https://github.com/kleinicke/tapirscan",
+    "source": "github",
+    "subfolder": "bindings/python"
+  },
+  "websiteUrl": "https://tapirscan.dev",
+  "icons": [
+    {
+      "src": "https://raw.githubusercontent.com/kleinicke/tapirscan/main/docs/assets/tapirscan-icon.png",
+      "mimeType": "image/png"
+    }
+  ],
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "tapirscan",
+      "version": "1.8.0",
+      "runtimeHint": "uvx",
+      "runtimeArguments": [{ "type": "named", "name": "--from", "value": "tapirscan[mcp]==1.8.0" }],
+      "packageArguments": [
+        { "type": "positional", "value": "tapirscan-barcode-mcp" },
+        {
+          "type": "named",
+          "name": "--root",
+          "description": "Absolute directory the server may read images from and write files to. Without it only base64 input works.",
+          "format": "filepath",
+          "isRequired": false
+        }
+      ],
+      "transport": { "type": "stdio" }
+    }
+  ]
+}

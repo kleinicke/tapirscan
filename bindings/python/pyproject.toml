@@ -7,9 +7,10 @@ version = "1.8.0"
 license = "MIT OR Apache-2.0"
 license-files = ["LICENSE"]
 authors = [{name = "Florian Nick"}]
-description = "Orientation-aware barcode scanning with a Rust core and four effort modes"
+description = "Barcode and QR code scanner and generator with a Rust core: EAN, UPC, Code 128, QR, Data Matrix, PDF417, Aztec and 40+ more formats, plus an MCP server"
 readme = "README.md"
 requires-python = ">=3.10"
+keywords = ["barcode", "qr-code", "scanner", "barcode-scanner", "qr-scanner", "datamatrix", "pdf417", "mcp"]
 dependencies = ["typing_extensions>=4.4"]
 [project.urls]
 Homepage = "https://github.com/kleinicke/tapirscan"
@@ -22,7 +23,10 @@ Demo = "https://tapirscan.dev"
 pillow = ["Pillow>=9"]
 numpy = ["numpy>=1.23"]
 torch = ["torch>=2"]
+mcp = ["mcp>=1.2,<2", "Pillow>=9"]
 dev = ["ruff==0.16.7", "mypy==2.3.1", "ty==0.0.80", "typing_extensions>=4.2"]
+[project.scripts]
+tapirscan-barcode-mcp = "tapirscan.mcp_server:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 [tool.setuptools.package-data]

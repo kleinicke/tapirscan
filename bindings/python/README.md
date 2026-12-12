@@ -1,5 +1,7 @@
 # Tapirscan for Python
 
+<!-- mcp-name: io.github.kleinicke/tapirscan-barcode-mcp -->
+
 `scan(image)` returns every decoded barcode: `result.values` gives the decoded
 strings and `result.barcodes` pairs each one with its `format` and source-image
 `polygon` / `rect`. Both are empty when nothing is decoded.
@@ -605,6 +607,63 @@ encoder's message and a `.code` shared with JavaScript: `"invalid_data"`,
 `"data_too_long"`, `"invalid_option"`, `"unsupported"` or `"internal"`. Types are
 checked, not converted: `encode("QRCode", 5)` and `decoys=1.9` are errors. See
 [Generating barcodes](https://github.com/kleinicke/tapirscan/blob/main/docs/GENERATING_BARCODES.md) for every option.
+
+## MCP server for AI assistants
+
+Tapirscan ships an MCP server (`tapirscan-barcode-mcp`) that lets AI assistants
+scan, read and generate barcodes and QR codes, including realistic distorted
+test images. It runs locally; no API key and no upload.
+
+### Install
+
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and add
+this to your MCP client. Replace the folder with the one the assistant may read
+images from and write files to:
+
+```json
+{
+  "mcpServers": {
+    "barcode": {
+      "command": "uvx",
+      "args": [
+        "--from",
+        "tapirscan[mcp]",
+        "tapirscan-barcode-mcp",
+        "--root",
+        "/absolute/path/to/images"
+      ]
+    }
+  }
+}
+```
+
+Claude Code: `claude mcp add barcode -- uvx --from "tapirscan[mcp]" tapirscan-barcode-mcp --root ~/images`
+
+Without `--root` the server accepts images only as base64 and writes no files.
+Paths outside the allowed folders are refused. Python 3.10+ is required.
+
+### Tools
+
+| Tool                   | What it does                                                                                                                                                                                                                                                       |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `scan_barcode_image`   | Decode every barcode and QR code in an image (`path` or `image_base64`). Returns text, format and position of each. Options: `formats` (`common`, `retail`, `1D`, `2D`, `all`, or names such as `QRCode,EAN13`) and `mode` (`low`, `medium`, `high`, `very-high`). |
+| `generate_barcode`     | Create a code as PNG (returned inline) or SVG. Takes `format`, `data`, `options` (error correction, module size, colors, human-readable text, size) and `save_to`. `check_readable` scans the result back at small sizes, slight rotation and blur.                |
+| `render_barcode_scene` | Draw codes into a synthetic photo with tilt, curvature, damage, blur, noise, glare and JPEG artefacts (presets `clean`, `mild`, `phone_photo`, `bad_print`). Returns the exact position of every code for testing readers.                                         |
+| `list_barcode_formats` | Formats that can be generated and scanned, and the scan keywords.                                                                                                                                                                                                  |
+
+### Example requests
+
+- "Read the barcodes in `shelf.jpg` and list the product numbers."
+- "Make a QR code for https://example.com as SVG with a dark blue foreground."
+- "Create an EAN-13 for 4006381333931 with the digits printed, 400 px wide."
+- "Render a tilted, blurry photo with a Data Matrix and a Code 128, then scan it."
+
+### Notes
+
+Reading uses Tapirscan's Medium mode by default; use `high` or `very-high` for
+small, blurry or damaged codes. Opt-in formats (postal codes, Han Xin,
+MicroPDF417, Telepen and others) must be named in `formats`. A successful scan
+shows what Tapirscan reads, not what every phone or handheld scanner reads.
 
 ## License
 

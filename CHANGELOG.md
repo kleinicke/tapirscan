@@ -1,5 +1,13 @@
 # Release notes
 
+## Unreleased
+
+### Added
+
+- Python: an MCP server for AI assistants, `tapirscan-barcode-mcp`, installed with
+  `tapirscan[mcp]`. It scans images, generates SVG and PNG barcodes, and renders
+  distorted test scenes. See the Python README.
+
 ## 1.8.0
 
 A first-hit scan option, styled QR codes, QR payload builders, a Python format

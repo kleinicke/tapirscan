@@ -70,6 +70,22 @@ On macOS, set `MACOSX_DEPLOYMENT_TARGET=11.0` for **both** native compilation an
 wheel creation when advertising that baseline. Confirm the binary deployment
 versions; never lower the wheel tag below a contained library's requirements.
 
+## MCP registry
+
+`server.json` lists the Python package's MCP server (`tapirscan[mcp]`) in the
+[official MCP registry](https://registry.modelcontextprotocol.io). Raise its three
+version fields with the package version; `check_release.mjs` rejects a mismatch.
+After the PyPI release is live (the registry reads the README on PyPI for the
+`mcp-name` line), publish from the repository root:
+
+```sh
+mcp-publisher login github
+mcp-publisher publish
+```
+
+Glama reads `glama.json`; submit the repository once at glama.ai. For
+claudemarketplaces.com use its Submit link once.
+
 ## Platform artifacts
 
 The manual **Build Python release wheels** workflow prepares:
