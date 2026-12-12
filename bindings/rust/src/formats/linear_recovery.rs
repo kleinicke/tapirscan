@@ -1,16 +1,16 @@
 //! Ordered, bounded recovery of linear symbols inside localized source regions.
 use super::{
-    NON_RETAIL_LINEAR, PRIMARY_RETAIL, SHORT_RETAIL, SWEPT, contains_point, gray_image,
-    is_label_sheet_sized, is_large_frame, is_linear_read,
+    NON_RETAIL_LINEAR, PRIMARY_RETAIL, SHORT_RETAIL, SWEPT, contains_point, first_result,
+    gray_image, is_label_sheet_sized, is_large_frame, is_linear_read,
     policy::{POLICY, PreservedSweep},
-    scan_reader,
+    scan_reader, swept_without_retail,
 };
 use crate::format_registry::{ENGINE_OPT_IN_MASK, LINEAR_MASK};
 use crate::read::{Read, Region};
 use crate::{Error, Image, ScanOptions, Scanner, geometry::overlap_quads};
 use barcode_multiformat::formats::{
-    CODE39, CODE93, CODE128, COMMON_LINEAR_MASK, DATA_BAR, DATA_BAR_EXPANDED, ITF, RETAIL_MASK,
-    UPCE,
+    CODABAR, CODE39, CODE93, CODE128, COMMON_LINEAR_MASK, DATA_BAR, DATA_BAR_EXPANDED, EAN8, ITF,
+    RETAIL_MASK, UPCE,
 };
 
 /// EAN-13/UPC-A reads that mark a large frame as a batch frame (shelf, carton).
@@ -194,6 +194,22 @@ fn sweep_box(
         .collect())
 }
 
+/// Whether a first-hit scan already has a read that survives the final checks.
+fn stops_here(
+    image: Image<'_>,
+    reads: &[Read],
+    found: &[Read],
+    primary: Option<&crate::Result>,
+    options: ScanOptions,
+) -> Result<bool, Error> {
+    if !options.stop_after_first || !reads.iter().chain(found).any(Read::can_stop_early) {
+        return Ok(false);
+    }
+    let all: Vec<_> = reads.iter().chain(found).cloned().collect();
+    let start = crate::timer::Timer::start();
+    Ok(first_result(image, &all, &[], primary, options, &start)?.is_some())
+}
+
 /// Outlines that do not overlap an earlier one of them: the physical symbols of reads,
 /// where several boxes of one symbol can each read it.
 fn separate_outlines<'a>(outlines: impl IntoIterator<Item = &'a crate::Quad>) -> usize {
@@ -209,7 +225,58 @@ fn separate_outlines<'a>(outlines: impl IntoIterator<Item = &'a crate::Quad>) ->
     kept.len()
 }
 
+/// Linear formats for which one localized pass can end a first-hit scan.
+const FIRST_PASS_LINEAR: u64 = PRIMARY_RETAIL
+    | EAN8
+    | CODE128
+    | CODE93
+    | CODE39
+    | ITF
+    | CODABAR
+    | DATA_BAR
+    | DATA_BAR_EXPANDED;
+
 impl Scanner {
+    /// The matrix readers take most of the time of a mixed selection. Before them, a
+    /// first-hit scan decodes the voted boxes for these linear formats.
+    pub(super) fn first_linear(
+        &mut self,
+        image: Image<'_>,
+        options: ScanOptions,
+        mask: u64,
+    ) -> Result<Option<scanner_types::EngineScan>, Error> {
+        if !options.stop_after_first || mask & FIRST_PASS_LINEAR == 0 || mask & !LINEAR_MASK == 0 {
+            return Ok(None);
+        }
+        let start = crate::timer::Timer::start();
+        let proposals = crate::pipeline::segment_voting::localize(image).proposals;
+        let mut profiles = std::mem::take(&mut self.fast_profiles);
+        let found = profiles.with_source_cache(
+            crate::ImageView::new(
+                image.data,
+                image.width,
+                image.height,
+                image.channels,
+                image.stride,
+            )?,
+            POLICY.source_profile_cache,
+            |sampler| {
+                crate::fast_linear::recover_proposals(
+                    image,
+                    &proposals,
+                    mask & FIRST_PASS_LINEAR,
+                    sampler,
+                )
+            },
+        );
+        self.fast_profiles = profiles;
+        let (reads, mut regions) = found?;
+        if !options.include_regions {
+            regions.clear();
+        }
+        first_result(image, &reads, &regions, None, options, &start)
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "Keep ordered bounded source recovery passes together."
@@ -286,6 +353,13 @@ impl Scanner {
                     sampler,
                     &mut hinted,
                 )?;
+                if stops_here(image, reads, &found, primary, options)? {
+                    reads.append(&mut found);
+                    if options.include_regions {
+                        unread.extend(pending);
+                    }
+                    return Ok(deferred_reads);
+                }
                 // A sheet of symbols read through many of its first boxes: decode the further
                 // segment-voting boxes that no read covers. Boxes of one symbol can each read
                 // it, so only reads apart from each other count.
@@ -402,6 +476,13 @@ impl Scanner {
                         found.extend(extra);
                         pending.extend(regions);
                     }
+                    if stops_here(image, reads, &found, primary, options)? {
+                        reads.append(&mut found);
+                        if options.include_regions {
+                            unread.extend(pending);
+                        }
+                        return Ok(deferred_reads);
+                    }
                 }
                 // Low confirms thin or rotated symbols whose rows decoded too rarely here: its
                 // fast path spends four times the samples on dense confirmation rows. The first
@@ -444,7 +525,7 @@ impl Scanner {
                     let preserved = if POLICY.preserved_sweep == PreservedSweep::Off {
                         0
                     } else {
-                        ITF | CODE128
+                        swept_without_retail(large)
                     };
                     for polygon in hinted.iter().take(UNREAD_BOX_SWEEPS) {
                         found.extend(sweep_box(
@@ -587,12 +668,16 @@ impl Scanner {
                 }
                 // Polarity probe only for frames without an established owner. Multiple
                 // inverse claims remain deferred rather than risking glare-split duplicates.
-                if reads.is_empty() && mask & RETAIL_MASK != 0 {
+                // Retail goes first, so a Code 128 next to it cannot make its claim ambiguous.
+                for invertible in [mask & RETAIL_MASK, mask & (CODE128 | CODE93)] {
+                    if !reads.is_empty() || invertible == 0 {
+                        continue;
+                    }
                     let selected: Vec<_> = proposals.iter().take(4).copied().collect();
                     let (extra, regions) = crate::fast_linear::recover_proposals_as(
                         image,
                         &selected,
-                        mask & RETAIL_MASK,
+                        invertible,
                         sampler,
                         crate::fast_linear::SourceProfile::Inverted,
                     )?;

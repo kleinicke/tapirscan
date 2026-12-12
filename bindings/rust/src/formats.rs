@@ -224,6 +224,10 @@ impl Scanner {
         if mask == EAN13 {
             return primary_result(image, &self.scan_with_options(image, options)?);
         }
+        #[cfg(not(feature = "low"))]
+        if let Some(first) = self.first_linear(image, options, mask)? {
+            return Ok(first);
+        }
         let start = crate::timer::Timer::start();
         // Rank only after all selected readers have finished.
         let full_options = ScanOptions {
@@ -258,16 +262,8 @@ impl Scanner {
             .is_some_and(|p| p.unfinished() || p.localization_work_limited);
         let had_extras = !extras.is_empty();
         unfinished |= merge_extras(extras, options.include_regions, &mut reads, &mut unread);
-        if options.stop_after_first
-            && reads.iter().any(Read::can_stop_early)
-            && let Some(first) = first_result(
-                image,
-                &reads,
-                &unread,
-                primary.as_ref(),
-                options,
-                start.elapsed().as_secs_f64() * 1000.,
-            )?
+        if let Some(first) =
+            first_result(image, &reads, &unread, primary.as_ref(), options, &start)?
         {
             return Ok(first);
         }
@@ -289,6 +285,11 @@ impl Scanner {
                 &mut unread,
             )?;
             unfinished = true;
+            if let Some(first) =
+                first_result(image, &reads, &unread, primary.as_ref(), options, &start)?
+            {
+                return Ok(first);
+            }
         }
         if had_extras {
             reads = distinct(reads);
@@ -390,6 +391,12 @@ impl Scanner {
     }
 }
 
+/// The formats swept over the whole image when no retail format is selected. Code 39 joins
+/// on large frames, where localized boxes miss small labels.
+fn swept_without_retail(large: bool) -> u64 {
+    ITF | CODE128 | if large { CODE39 } else { 0 }
+}
+
 #[cfg(not(feature = "low"))]
 fn retries_unread_frame() -> bool {
     POLICY.data_matrix_averaged_unread_only
@@ -426,25 +433,30 @@ fn primary_result(image: Image<'_>, result: &crate::Result) -> Result<EngineScan
     typed_result(image, reads, unread, result.unfinished(), raw)
 }
 
-/// Keep the same duplicate, texture and fragment validation as the completed scan.
+/// The result of a first-hit scan, once a read can end it. It passes the same duplicate,
+/// texture and fragment validation as the completed scan.
 fn first_result(
     image: Image<'_>,
     reads: &[Read],
     unread: &[Region],
     primary: Option<&crate::Result>,
     options: ScanOptions,
-    elapsed_ms: f64,
+    start: &crate::timer::Timer,
 ) -> Result<Option<EngineScan>, Error> {
+    if !options.stop_after_first || !reads.iter().any(Read::can_stop_early) {
+        return Ok(None);
+    }
     let mut candidates = crate::linear_duplicates::merge_output(reads.to_vec(), image);
     candidates.retain(Read::can_stop_early);
+    let unread = retain_unresolved(unread.to_vec(), &candidates);
     let result = ranked_result(
         image,
         candidates,
-        unread.to_vec(),
+        unread,
         true,
         primary,
         options,
-        elapsed_ms,
+        start.elapsed().as_secs_f64() * 1000.,
     )?;
     Ok((!result.barcodes.is_empty()).then_some(result))
 }
@@ -1203,18 +1215,16 @@ fn scan_additional(
     // Medium sweeps Code 128 and Code 39 at Low's effort, High and Very High at the next: retail
     // boxes come from a 768-pixel localization raster, on which the many small fields of large
     // label photos vanish. With retail selected, Medium sweeps only frames above twice that
-    // raster. Without retail, the group is ITF and Code 128: localized recovery reads Code 39
-    // there, and sweeping it added no read on the 340 Code 39 variations. With retail
-    // selected, localized recovery reads ITF at a fraction of the cost.
+    // raster, High and Very High every frame; ITF is left to localized recovery, which reads it
+    // at a fraction of the cost. `swept_without_retail` lists the sweep without retail.
+    let large = is_large_frame(image.width, image.height);
     let preserved = if POLICY.preserved_sweep == PreservedSweep::Off {
         0
     } else {
         enabled
             & if !retail {
-                ITF | CODE128
-            } else if is_large_frame(image.width, image.height)
-                || POLICY.preserved_sweep == PreservedSweep::AnySize
-            {
+                swept_without_retail(large)
+            } else if large || POLICY.preserved_sweep == PreservedSweep::AnySize {
                 CODE128 | CODE39
             } else {
                 0
@@ -1222,13 +1232,12 @@ fn scan_additional(
     };
     // The denser sweep's scanlines lie between Medium's, which can cross a symbol they
     // miss; from High up the group also runs at Medium's effort where Medium runs it.
-    let coarse_preserved = if POLICY.preserved_sweep == PreservedSweep::AnySize
-        && (!retail || is_large_frame(image.width, image.height))
-    {
-        preserved
-    } else {
-        0
-    };
+    let coarse_preserved =
+        if POLICY.preserved_sweep == PreservedSweep::AnySize && (!retail || large) {
+            preserved
+        } else {
+            0
+        };
     // Localized recovery runs separately on the original image. When no
     // whole-image reader is selected, its grayscale copy would be unused.
     if linear | preserved | matrix == 0 {
@@ -1322,25 +1331,51 @@ fn scan_additional(
         }
         scan
     };
-    let first_scans = if stop_after_first {
-        let mut completed = Vec::with_capacity(groups.len());
-        for &(selected, level) in &groups {
-            let scan = first_scan(selected, level);
-            if selected & LINEAR_MASK == 0
-                && scan
-                    .barcodes
-                    .iter()
-                    .any(|b| crate::read::matrix_first(&b.format))
-            {
+    // One thread skips the remaining groups after a matrix read; concurrent groups have
+    // all started by then.
+    let matrix_read =
+        |scan: &barcode_multiformat::Scan| has_verified_matrix(std::slice::from_ref(scan));
+    let mut first_scans = if stop_after_first && !crate::matrix_frontend::runs_concurrently() {
+        // Only a matrix read ends this loop, so the 2D groups run before the linear
+        // ones, which lead the list, and QR Code, the most common, runs first.
+        let linear_groups = groups.partition_point(|&(selected, _)| selected & LINEAR_MASK != 0);
+        debug_assert!(
+            groups[linear_groups..]
+                .iter()
+                .all(|&(selected, _)| selected & LINEAR_MASK == 0),
+            "linear groups lead the list"
+        );
+        let mut order: Vec<usize> = (linear_groups..groups.len())
+            .chain(0..linear_groups)
+            .collect();
+        if let Some(qr) = order.iter().position(|&i| groups[i].0 == QR_CODE) {
+            order[..=qr].rotate_right(1);
+        }
+        let mut completed: Vec<Option<barcode_multiformat::Scan>> =
+            groups.iter().map(|_| None).collect();
+        for index in order {
+            let (selected, level) = groups[index];
+            let scan = crate::matrix_frontend::stopping_on_read(|| first_scan(selected, level));
+            if matrix_read(&scan) {
                 // A decoded matrix symbol needs no linear texture or fragment checks.
                 return Ok((vec![scan], coverage));
             }
-            completed.push(scan);
+            completed[index] = Some(scan);
         }
-        completed
+        completed.into_iter().flatten().collect()
     } else {
         crate::matrix_frontend::concurrent(&groups, &first_scan)
     };
+    if stop_after_first {
+        // The sequential loop above tries QR Code first, so prefer it here too.
+        let is_qr = |i: &usize| groups[*i].0 == QR_CODE;
+        let hits: Vec<usize> = (0..first_scans.len())
+            .filter(|&i| matrix_read(&first_scans[i]))
+            .collect();
+        if let Some(&index) = hits.iter().find(|i| is_qr(i)).or(hits.first()) {
+            return Ok((vec![first_scans.swap_remove(index)], coverage));
+        }
+    }
     for (&(selected, level), scan) in groups.iter().zip(first_scans) {
         if selected & LINEAR_MASK != 0 && POLICY.sweep_coverage && mask & PRIMARY_RETAIL != 0 {
             coverage.extend(

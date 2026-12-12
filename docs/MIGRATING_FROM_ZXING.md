@@ -285,13 +285,13 @@ const first = await new Promise((resolve, reject) => {
 
 `@zxing/library` hints:
 
-| `DecodeHintType`                           | Tapirscan                                                        |
-| ------------------------------------------ | ---------------------------------------------------------------- |
-| `POSSIBLE_FORMATS`                         | `formats`                                                        |
-| `TRY_HARDER`                               | The mode: `tapirscan/browser/medium` or `/high`                  |
-| `ALSO_INVERTED`                            | None; inverted QR Code, Data Matrix and Aztec symbols are read   |
-| `ASSUME_GS1`, `ASSUME_CODE_39_CHECK_DIGIT` | None; `barcode.gs1` reports GS1, check characters stay in `text` |
-| `CHARACTER_SET`, `PURE_BARCODE`            | None; `payloadBytes` gives 2D bytes for your own decoding        |
+| `DecodeHintType`                           | Tapirscan                                                                                                                                                   |
+| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POSSIBLE_FORMATS`                         | `formats`                                                                                                                                                   |
+| `TRY_HARDER`                               | The mode: `tapirscan/browser/medium` or `/high`                                                                                                             |
+| `ALSO_INVERTED`                            | None; inverted QR Code, Data Matrix and Aztec symbols are read, and from `medium` up retail codes, Code 128 and Code 93 in images with nothing else to read |
+| `ASSUME_GS1`, `ASSUME_CODE_39_CHECK_DIGIT` | None; `barcode.gs1` reports GS1, check characters stay in `text`                                                                                            |
+| `CHARACTER_SET`, `PURE_BARCODE`            | None; `payloadBytes` gives 2D bytes for your own decoding                                                                                                   |
 
 **Drawing and regions.** ZXing-JS result points become `polygon`; to draw it over
 the video, see [drawing results](../bindings/javascript/README.md#drawing-results-over-the-video).

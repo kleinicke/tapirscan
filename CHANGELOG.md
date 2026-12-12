@@ -8,6 +8,33 @@
   `tapirscan[mcp]`. It scans images, generates SVG and PNG barcodes, and renders
   distorted test scenes. See the Python README.
 
+### Changed
+
+- From Medium up, inverted (light on dark) Code 128 and Code 93 barcodes are
+  retried in images where nothing else was read, as retail barcodes already were.
+- From Medium up, large images get the whole-image Code 39 sweep even when no
+  retail format is selected, which finds more small Code 39 labels.
+- Code 39, Code 93, DataBar, DataBar Expanded and rMQR can now end a first-hit
+  scan early. From Medium up it also returns sooner when linear and 2D formats
+  are selected together. An image with both a 2D code (such as QR Code or Data
+  Matrix) and a linear barcode may now return the linear one.
+- First-hit scans run the 2D readers before the linear sweeps, and QR Code before
+  the other 2D readers, so QR codes are returned much sooner (about half the time
+  in Medium and High in the browser build). Other 2D codes can take a few percent
+  longer. An image with several 2D codes may now return its QR code.
+  A first-hit scan that ends on a 2D read returns only that read, not any linear
+  barcode found in the same image.
+- DotCode can now end a first-hit scan early, which makes DotCode images up to a
+  quarter faster in High.
+- ITF and Codabar are now tried in the first localized pass of a first-hit scan and can
+  end it once six rows agree, which makes their images about 40 % faster in Medium and
+  High.
+- In a first-hit scan, the group of 2D readers (Data Matrix, Aztec, PDF417 and others)
+  stops at the first reader that reads when the groups run one after another, as in the
+  WebAssembly build. Data Matrix images are about a quarter faster in Medium.
+- EAN-8 is now tried in the first localized pass of a first-hit scan and can end it, which
+  makes EAN-8 images up to four times faster in Medium when 2D formats are also selected.
+
 ## 1.8.0
 
 A first-hit scan option, styled QR codes, QR payload builders, a Python format

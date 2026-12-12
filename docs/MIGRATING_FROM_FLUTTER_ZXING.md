@@ -59,13 +59,13 @@ and DataBar text differ. Check stored values for those formats; for Codabar,
 
 ## Options
 
-| flutter_zxing `DecodeParams`                  | Tapirscan                                                                                                                                                       |
-| --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `tryHarder`, `tryRotate`, `tryInverted`       | `mode`: `low`, `medium` (default), `high`, `veryHigh`; rotation is always handled; inverted (light-on-dark) symbols are read for QR Code, Data Matrix and Aztec |
-| `maxSize` (768), `tryDownscale`               | none: images up to 256 megapixels and 65,535 pixels per side; above 32 megapixels a reduced copy is scanned; pass a smaller image for speed                     |
-| `cropLeft`/`cropTop`/`cropWidth`/`cropHeight` | a view with a stride, see [camera frames](#camera-frames)                                                                                                       |
-| `maxNumberOfSymbols`, `isMultiScan`           | none: every scan returns all barcodes                                                                                                                           |
-| `imageFormat`                                 | `PixelImage` `channels` (1, 3, 4) or `PixelImage.bgra`                                                                                                          |
+| flutter_zxing `DecodeParams`                  | Tapirscan                                                                                                                                                                                                                                                        |
+| --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tryHarder`, `tryRotate`, `tryInverted`       | `mode`: `low`, `medium` (default), `high`, `veryHigh`; rotation is always handled; inverted (light-on-dark) symbols are read for QR Code, Data Matrix and Aztec, and from `medium` up for retail codes, Code 128 and Code 93 in images with nothing else to read |
+| `maxSize` (768), `tryDownscale`               | none: images up to 256 megapixels and 65,535 pixels per side; above 32 megapixels a reduced copy is scanned; pass a smaller image for speed                                                                                                                      |
+| `cropLeft`/`cropTop`/`cropWidth`/`cropHeight` | a view with a stride, see [camera frames](#camera-frames)                                                                                                                                                                                                        |
+| `maxNumberOfSymbols`, `isMultiScan`           | none: every scan returns all barcodes                                                                                                                                                                                                                            |
+| `imageFormat`                                 | `PixelImage` `channels` (1, 3, 4) or `PixelImage.bgra`                                                                                                                                                                                                           |
 
 ## Image files
 

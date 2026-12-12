@@ -126,6 +126,20 @@ fn parallel_readers(
 
 thread_local! {
     static PARALLEL: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    static STOP_ON_READ: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Run `body` so that readers in one group that run one after another stop at the
+/// first reader that finds a read. Only a first-hit scan wants this.
+pub(crate) fn stopping_on_read<T>(body: impl FnOnce() -> T) -> T {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            STOP_ON_READ.with(|cell| cell.set(self.0));
+        }
+    }
+    let _restore = Restore(STOP_ON_READ.with(|cell| cell.replace(true)));
+    body()
 }
 
 /// Run `body` with threading allowed or not for scans started on this thread.
@@ -150,6 +164,11 @@ fn parallel_enabled() -> bool {
     PARALLEL.with(std::cell::Cell::get)
         && *MULTI_CORE
             .get_or_init(|| std::thread::available_parallelism().is_ok_and(|cores| cores.get() > 1))
+}
+
+/// Whether [`concurrent`] runs reader groups on threads of their own.
+pub(crate) fn runs_concurrently() -> bool {
+    cfg!(not(target_family = "wasm")) && parallel_enabled()
 }
 
 /// Run `scan` for each format group, concurrently on multi-core hosts. Groups are
@@ -256,6 +275,9 @@ fn scan_with(
             );
             matrix_results.append(&mut reads);
             matrix_unfinished |= limited;
+            if !matrix_results.is_empty() && STOP_ON_READ.with(std::cell::Cell::get) {
+                break;
+            }
         }
         regions
     };

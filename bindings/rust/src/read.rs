@@ -54,18 +54,33 @@ pub(crate) struct ReaderPayload {
 /// Defer the early return until a checked long linear symbol has three supporting rows.
 pub(crate) const FIRST_LINEAR_SUPPORT: usize = 3;
 
+/// Code 39 has no required checksum, so ending a scan on it takes more agreeing rows.
+const FIRST_CODE39_SUPPORT: u64 = 6;
+
 pub(crate) fn matrix_first(format: &str) -> bool {
     matches!(
         format,
-        "QRCode" | "MicroQRCode" | "DataMatrix" | "Aztec" | "MaxiCode" | "PDF417" | "MicroPDF417"
+        "QRCode"
+            | "MicroQRCode"
+            | "RMQRCode"
+            | "DataMatrix"
+            | "Aztec"
+            | "MaxiCode"
+            | "PDF417"
+            | "MicroPDF417"
+            | "DotCode"
     )
 }
 
 impl Read {
     pub(crate) fn can_stop_early(&self) -> bool {
         matrix_first(&self.format)
-            || (matches!(self.format.as_str(), "EAN13" | "UPCA" | "Code128")
-                && self.support >= FIRST_LINEAR_SUPPORT as u64)
+            || (matches!(
+                self.format.as_str(),
+                "EAN13" | "UPCA" | "EAN8" | "Code128" | "Code93" | "DataBar" | "DataBarExpanded"
+            ) && self.support >= FIRST_LINEAR_SUPPORT as u64)
+            || (matches!(self.format.as_str(), "Code39" | "ITF" | "Codabar")
+                && self.support >= FIRST_CODE39_SUPPORT)
     }
 
     pub fn primary(
@@ -224,7 +239,17 @@ fn validate_polygon(polygon: Quad) -> Result<(), Error> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Read, Region};
+    use super::{FIRST_CODE39_SUPPORT, Read, Region};
+
+    #[test]
+    fn code39_needs_more_rows_than_checked_formats_to_end_a_scan() {
+        let mut read = Read::primary([0; 13], [[0.0; 2]; 4], 0, 0, Vec::new());
+        read.format = "Code39".into();
+        read.support = FIRST_CODE39_SUPPORT - 1;
+        assert!(!read.can_stop_early());
+        read.support = FIRST_CODE39_SUPPORT;
+        assert!(read.can_stop_early());
+    }
 
     #[test]
     fn malformed_geometry_retains_the_legacy_error_contract() {

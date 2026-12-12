@@ -592,7 +592,7 @@ fn barcode_serialization_carries_content_in_payload_order() {
 const CODE32_BITS: &str = "1001011011010101001101101011011010010101011010110010101101011001010110100101101010110010110100101101101";
 const PZN_BITS: &str = "1001011011010100101011011010100110110101011001010110110100110101011011001010101011001010110110100101101010100101101101011001101010100101101101";
 
-fn code39_image(bits: &str) -> (Vec<u8>, usize, usize) {
+fn bars_image(bits: &str) -> (Vec<u8>, usize, usize) {
     let (width, height) = (bits.len() * 3 + 120, 90);
     let mut pixels = vec![255; width * height];
     for y in 15..75 {
@@ -606,7 +606,7 @@ fn code39_image(bits: &str) -> (Vec<u8>, usize, usize) {
 }
 
 fn reads(formats: Formats, bits: &str) -> Vec<(Format, String, Option<Vec<u8>>)> {
-    let (pixels, width, height) = code39_image(bits);
+    let (pixels, width, height) = bars_image(bits);
     let mut scanner = Scanner::new(ScannerOptions {
         formats,
         ..ScannerOptions::default()
@@ -617,6 +617,143 @@ fn reads(formats: Formats, bits: &str) -> Vec<(Format, String, Option<Vec<u8>>)>
         .into_iter()
         .map(|b| (b.format, b.text, b.payload_bytes))
         .collect()
+}
+
+/// Code 128 modules for "AB" in code set B: start, two characters, check symbol and
+/// stop, written as bar and space widths.
+fn code128_bits() -> String {
+    "2112141113231311234111312331112"
+        .bytes()
+        .enumerate()
+        .map(|(i, width)| {
+            let bar = if i % 2 == 0 { "1" } else { "0" };
+            bar.repeat(usize::from(width - b'0'))
+        })
+        .collect()
+}
+
+#[test]
+fn first_hit_reads_a_linear_symbol_with_2d_formats_selected() {
+    let (pixels, width, height) = bars_image(&code128_bits());
+    for mode in compiled_modes() {
+        for parallel in [false, true] {
+            let mut scanner = Scanner::new(ScannerOptions {
+                mode,
+                formats: Format::Code128 | Format::QrCode,
+                parallel,
+                ..ScannerOptions::default()
+            });
+            let first = ScanOptions {
+                stop_after_first: true,
+                ..ScanOptions::default()
+            };
+            let image = Image::gray(&pixels, width, height);
+            let result = scanner.scan_with_options(image, first).unwrap();
+            let texts: Vec<_> = result.barcodes.iter().map(|b| b.text.as_str()).collect();
+            assert_eq!(texts, ["AB"], "{mode:?} parallel={parallel}");
+        }
+    }
+}
+
+fn itf_bits(digits: &str) -> String {
+    const WIDTHS: [&str; 10] = [
+        "nnwwn", "wnnnw", "nwnnw", "wwnnn", "nnwnw", "wnwnn", "nwwnn", "nnnww", "wnnwn", "nwnwn",
+    ];
+    let widths = |c: char| WIDTHS[c.to_digit(10).unwrap() as usize].as_bytes();
+    let run = |width: u8, module: &str| module.repeat(if width == b'w' { 3 } else { 1 });
+    let mut bits = "1010".to_string();
+    let digits: Vec<char> = digits.chars().collect();
+    for pair in digits.chunks(2) {
+        for (&bar, &space) in widths(pair[0]).iter().zip(widths(pair[1])) {
+            bits += &run(bar, "1");
+            bits += &run(space, "0");
+        }
+    }
+    bits + "11101"
+}
+
+#[test]
+fn first_hit_reads_itf_with_2d_formats_selected() {
+    let (pixels, width, height) = bars_image(&itf_bits("12345678"));
+    for mode in compiled_modes() {
+        let mut scanner = Scanner::new(ScannerOptions {
+            mode,
+            formats: Format::Itf | Format::QrCode,
+            ..ScannerOptions::default()
+        });
+        let first = ScanOptions {
+            stop_after_first: true,
+            ..ScanOptions::default()
+        };
+        let image = Image::gray(&pixels, width, height);
+        let result = scanner.scan_with_options(image, first).unwrap();
+        let texts: Vec<_> = result.barcodes.iter().map(|b| b.text.as_str()).collect();
+        assert_eq!(texts, ["12345678"], "{mode:?}");
+    }
+}
+
+#[test]
+fn first_hit_reads_code39_and_converts_pharmacy_numbers() {
+    let (pixels, width, height) = bars_image(PZN_BITS);
+    for mode in compiled_modes() {
+        for (formats, text) in [
+            (Format::Code39 | Format::QrCode, "-02532876"),
+            (Format::Pzn | Format::QrCode, "02532876"),
+        ] {
+            let mut scanner = Scanner::new(ScannerOptions {
+                mode,
+                formats,
+                ..ScannerOptions::default()
+            });
+            let first = ScanOptions {
+                stop_after_first: true,
+                ..ScanOptions::default()
+            };
+            let image = Image::gray(&pixels, width, height);
+            let result = scanner.scan_with_options(image, first).unwrap();
+            let texts: Vec<_> = result.barcodes.iter().map(|b| b.text.as_str()).collect();
+            assert_eq!(texts, [text], "{mode:?}");
+        }
+    }
+}
+
+#[test]
+fn inverted_code128_is_read_from_medium_up() {
+    let (mut pixels, width, height) = bars_image(&code128_bits());
+    for pixel in &mut pixels {
+        *pixel = 255 - *pixel;
+    }
+    for mode in compiled_modes().into_iter().filter(|&m| m != Mode::Low) {
+        let mut scanner = Scanner::new(ScannerOptions {
+            mode,
+            formats: Format::Code128.into(),
+            ..ScannerOptions::default()
+        });
+        let result = scanner.scan(Image::gray(&pixels, width, height)).unwrap();
+        let texts: Vec<_> = result.barcodes.iter().map(|b| b.text.as_str()).collect();
+        assert_eq!(texts, ["AB"], "{mode:?}");
+    }
+}
+
+#[test]
+fn inverted_retail_is_still_read_next_to_an_inverted_code128() {
+    let (mut pixels, width, height) = retail_above(&code128_bits());
+    for pixel in &mut pixels {
+        *pixel = 255 - *pixel;
+    }
+    for mode in compiled_modes().into_iter().filter(|&m| m != Mode::Low) {
+        let mut scanner = Scanner::new(ScannerOptions {
+            mode,
+            formats: Format::Ean13 | Format::Code128,
+            ..ScannerOptions::default()
+        });
+        let result = scanner.scan(Image::gray(&pixels, width, height)).unwrap();
+        assert!(
+            result.barcodes.iter().any(|b| b.format == Format::Ean13),
+            "{mode:?}: {:?}",
+            result.barcodes
+        );
+    }
 }
 
 #[test]
@@ -643,7 +780,7 @@ fn opt_in_pharmacy_formats_convert_code39_reads() {
     assert_eq!(reads(Formats::ALL, CODE32_BITS)[0].0, Format::Code39);
     assert_eq!(reads(Format::Code32.into(), PZN_BITS), Vec::new());
     // It is reported as an unread region of the selected format, never as Code 39.
-    let (pixels, width, height) = code39_image(PZN_BITS);
+    let (pixels, width, height) = bars_image(PZN_BITS);
     let mut scanner = Scanner::new(ScannerOptions {
         formats: Format::Code32.into(),
         ..ScannerOptions::default()
@@ -708,7 +845,7 @@ fn msi_bits(text: &str) -> String {
 
 #[test]
 fn msi_plessey_is_read_in_every_mode_and_only_when_selected() {
-    let (pixels, width, height) = code39_image(&msi_bits("80523442"));
+    let (pixels, width, height) = bars_image(&msi_bits("80523442"));
     for mode in compiled_modes() {
         let scan = |formats: Formats| {
             let mut scanner = Scanner::new(ScannerOptions {
@@ -769,7 +906,7 @@ fn industrial25_and_pharmacode_are_read_only_when_selected() {
         (industrial25_bits("4711"), Format::Industrial25, "4711"),
         (pharmacode_bits(1234), Format::Pharmacode, "1234"),
     ] {
-        let (pixels, width, height) = code39_image(&bits);
+        let (pixels, width, height) = bars_image(&bits);
         for mode in compiled_modes() {
             let scan = |formats: Formats| {
                 let mut scanner = Scanner::new(ScannerOptions {
@@ -798,7 +935,7 @@ fn industrial25_and_pharmacode_are_read_only_when_selected() {
     // A Pharmacode read follows the image's left-to-right order: mirrored bars
     // give the mirrored value.
     let mirrored: String = pharmacode_bits(1234).chars().rev().collect();
-    let (pixels, width, height) = code39_image(&mirrored);
+    let (pixels, width, height) = bars_image(&mirrored);
     let mut scanner = Scanner::new(ScannerOptions {
         formats: Format::Pharmacode.into(),
         ..ScannerOptions::default()
@@ -847,7 +984,7 @@ fn two_of_five_bits(text: &str, format: Format) -> String {
 #[test]
 fn iata_matrix_and_datalogic_25_are_read_only_when_selected() {
     for format in [Format::Iata25, Format::Matrix25, Format::Datalogic25] {
-        let (pixels, width, height) = code39_image(&two_of_five_bits("4711", format));
+        let (pixels, width, height) = bars_image(&two_of_five_bits("4711", format));
         for mode in compiled_modes() {
             let scan = |formats: Formats| {
                 let mut scanner = Scanner::new(ScannerOptions {
@@ -904,7 +1041,7 @@ fn databar_limited_and_micro_qr_are_read_with_their_presets() {
         .enumerate()
         .map(|(i, &w)| (if i % 2 == 0 { "1" } else { "0" }).repeat(usize::from(w)))
         .collect();
-    let linear = code39_image(&bits);
+    let linear = bars_image(&bits);
     // The symbol upright, turned a quarter and mirrored.
     let (scale, margin) = (8, 4);
     let side = (11 + 2 * margin) * scale;
@@ -1353,7 +1490,7 @@ fn without_timing(value: &serde_json::Value) -> serde_json::Value {
 #[test]
 fn reused_scanners_match_fresh_scanners() {
     let (pair, pair_width, pair_height) = fixture(true);
-    let (code39, code39_width, code39_height) = code39_image(PZN_BITS);
+    let (code39, code39_width, code39_height) = bars_image(PZN_BITS);
     let tiny = sheared_fixture(2, 360, 200);
     let small = sheared_fixture(5, 500, 400);
     let blank = vec![255; 500 * 400];
@@ -1410,19 +1547,24 @@ fn reused_scanners_match_fresh_scanners() {
 
 /// EAN-13 above a Code 39 symbol in one frame.
 fn retail_and_code39_frame() -> (Vec<u8>, usize, usize) {
+    retail_above(CODE32_BITS)
+}
+
+/// An EAN-13 above a second linear symbol with the given modules.
+fn retail_above(bits: &str) -> (Vec<u8>, usize, usize) {
     let (retail, retail_width, retail_height) = fixture(false);
-    let (code39, code39_width, code39_height) = code39_image(CODE32_BITS);
-    let width = retail_width.max(code39_width);
-    let height = retail_height + code39_height + 20;
+    let (other, other_width, other_height) = bars_image(bits);
+    let width = retail_width.max(other_width);
+    let height = retail_height + other_height + 20;
     let mut pixels = vec![255; width * height];
     for y in 0..retail_height {
         pixels[y * width..y * width + retail_width]
             .copy_from_slice(&retail[y * retail_width..(y + 1) * retail_width]);
     }
-    for y in 0..code39_height {
+    for y in 0..other_height {
         let row = (retail_height + 20 + y) * width;
-        pixels[row..row + code39_width]
-            .copy_from_slice(&code39[y * code39_width..(y + 1) * code39_width]);
+        pixels[row..row + other_width]
+            .copy_from_slice(&other[y * other_width..(y + 1) * other_width]);
     }
     (pixels, width, height)
 }
@@ -1433,7 +1575,7 @@ fn supplement_policies_leave_other_formats_unchanged() {
     // retail results without one), but every other result stays exactly the same.
     let frames = [
         fixture(true),
-        code39_image(CODE32_BITS),
+        bars_image(CODE32_BITS),
         retail_and_code39_frame(),
     ];
     let retail = |format: Format| {
@@ -1517,8 +1659,8 @@ fn first_hit_respects_required_supplements_and_other_requested_formats() {
 #[test]
 fn compact_scans_preserve_inspected_barcodes() {
     let pair = fixture(true);
-    let code32 = code39_image(CODE32_BITS);
-    let pzn = code39_image(PZN_BITS);
+    let code32 = bars_image(CODE32_BITS);
+    let pzn = bars_image(PZN_BITS);
     let frames = [
         (&pair, Formats::RETAIL),
         (&pair, Formats::ALL),
