@@ -8,6 +8,7 @@ Needs ``pip install griffe==2.4.1``; ``--check`` fails if the file is out of dat
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from pathlib import Path
 
@@ -224,7 +225,8 @@ def render() -> str:
         lines += module_section(package, path, summary)
     while lines[-1] == "":
         lines.pop()
-    return "\n".join(lines) + "\n"
+    # Docstrings use reST ``literals``; Markdown needs single backticks.
+    return re.sub(r"``([^`\n]+)``", r"`\1`", "\n".join(lines) + "\n")
 
 
 def main() -> int:
