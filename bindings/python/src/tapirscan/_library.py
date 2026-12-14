@@ -22,7 +22,10 @@ class ScannerError(RuntimeError):
     def __init__(self, status: int, message: str) -> None:
         """Keep the native status and name its error code."""
         self.status = status
+        """Native status code."""
         self.code = _ERROR_CODES.get(status, "engine")
+        """Error code shared with JavaScript: `"invalid_input"`, `"disposed"` or
+        `"engine"`."""
         super().__init__(f"{message} (status {status})")
 
 

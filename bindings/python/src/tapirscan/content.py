@@ -23,7 +23,9 @@ class ContentField(NamedTuple):
     """One named value; names repeat where the payload repeats them."""
 
     name: str
+    """Field name; names repeat where the payload repeats them."""
     value: str
+    """Field value."""
 
 
 @dataclass(frozen=True)
@@ -31,7 +33,9 @@ class Content:
     """Structured content of decoded text, with fields in payload order."""
 
     kind: ContentKind
+    """Kind of structured content, such as `"GS1"`."""
     fields: tuple[ContentField, ...]
+    """Fields in payload order."""
 
     def get(self, name: str) -> str | None:
         """Return the first value of a field, or None."""

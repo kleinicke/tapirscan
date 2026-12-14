@@ -6,7 +6,7 @@
 strings and `result.barcodes` pairs each one with its `format` and source-image
 `polygon` / `rect`. Both are empty when nothing is decoded.
 
-[Try the live demo](https://tapirscan.dev) · [Quick start](#quick-start) · [Functions](#functions) · [All options](#all-options) · [Results](#results)
+[Try the live demo](https://tapirscan.dev) · [Quick start](#quick-start) · [Functions](#functions) · [All options](#all-options) · [Results](#results) · [API reference](https://tapirscan.dev/docs/python/api/)
 
 ```python
 import tapirscan

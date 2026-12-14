@@ -50,6 +50,7 @@ class WriteError(ValueError):
         """Keep the stable `code` beside the message."""
         super().__init__(message)
         self.code: WriteErrorCode = code
+        """Stable error code shared with JavaScript."""
 
 
 def _invalid(message: str) -> WriteError:
@@ -123,28 +124,57 @@ class SymbolOptions(TypedDict, total=False):
     """
 
     ecc: int
+    """Error correction: QR 0-3 (L-H), Micro QR 0-2, rMQR 1 (M) or 3 (H), PDF417 0-8,
+    Aztec minimum check-word percentage, Han Xin 1-4."""
     version: int
+    """QR 1-40, Micro QR 1-4, Han Xin 1-84."""
     layers: int
+    """Aztec: 1-4 layers compact, 1-32 full."""
     rows: int
+    """PDF417 3-90 and MicroPDF417 4-44 codewords; Data Matrix and rMQR in modules."""
     columns: int
+    """PDF417 1-30 and MicroPDF417 1-4 codewords; Data Matrix and rMQR in modules;
+    DotCode width in dots; DataBar Expanded segments per row."""
     mask: int
+    """QR 0-7, Micro QR 0-3, Han Xin 0-3, DotCode 0-7."""
     eci: int
+    """ECI value; QR, rMQR, Data Matrix, PDF417, MicroPDF417, Aztec, MaxiCode,
+    Han Xin and DotCode."""
     gs1: bool
+    """Encode as GS1: Code 128, QR, rMQR, Data Matrix, Aztec, DotCode."""
     gs1_strict: bool
+    """With `gs1`: also check application identifier lengths, dates and check digits."""
     shape: Literal["auto", "square", "rectangular"]
+    """Data Matrix: `"auto"`, `"square"` or `"rectangular"`."""
     dmre: bool
+    """Data Matrix: allow the rectangular DMRE sizes."""
     compact: bool
+    """Aztec: compact form (1-4 layers) instead of full range."""
     mode: int
+    """MaxiCode mode, 2-6."""
     check_digits: int
+    """Check digits: 0 or 1 for Code 39, ITF, Codabar and the 2 of 5 formats;
+    0-2 for Code 11 (default 2)."""
     add_on: str
+    """EAN/UPC supplement; EAN-13, UPC-A, EAN-8, UPC-E."""
     reader_init: bool
+    """Reader-initialization flag; Code 128, Data Matrix, PDF417, Aztec, MaxiCode,
+    DotCode."""
     structured_append: tuple[int, int, int]
+    """Multipart position `(index from 1, count, file id)`; the id is the QR parity
+    0-255 or the Data Matrix/PDF417/Aztec file id, 0 for MaxiCode and DotCode."""
     primary: str
+    """MaxiCode primary message."""
     multibyte: bool
+    """Read the payload as Shift JIS (QR, Micro QR, rMQR) or GB 18030 (Han Xin)."""
     composite: str
+    """GS1 Composite 2D component; EAN/UPC, every DataBar and GS1-128."""
     composite_type: int
+    """GS1-128 Composite type: 1 = CC-A, 2 = CC-B, 3 = CC-C."""
     variant: Variant
+    """Application variant of the base format."""
     bearer: int
+    """ITF bearer box width in modules (ITF-14: 5)."""
 
 
 class RenderOptions(SymbolOptions, total=False):
@@ -183,6 +213,7 @@ class RenderOptions(SymbolOptions, total=False):
     and after ``rotate``, so left is the left of the image. ``width`` and
     ``height`` include it."""
     quiet_zone: QuietZone
+    """Quiet zone in modules, one whole number or `(left, right, top, bottom)`."""
     bar_height: float
     """Bar height in modules for linear codes."""
     human_readable: bool
@@ -196,7 +227,9 @@ class RenderOptions(SymbolOptions, total=False):
     rotate: float
     """Clockwise degrees; the canvas grows to fit, corners use ``background``."""
     foreground: str
+    """Color of the dark modules, `RRGGBB` or `RRGGBBAA` (default `000000`)."""
     background: str
+    """Color of the light areas, `RRGGBB` or `RRGGBBAA` (default `ffffff`)."""
     module_shape: ModuleShape
     """QR Code only: shape of the data modules (default ``"square"``). A style
     other than the default needs a foreground/background contrast of at least
@@ -228,11 +261,17 @@ class Logo:
     """
 
     width: int
+    """Width of the picture in pixels."""
     height: int
+    """Height of the picture in pixels."""
     data: bytes | bytearray | memoryview = field(repr=False)
+    """Raw RGBA pixels, row by row."""
     size: float | None = None
+    """Share of the symbol's width the logo covers; None means 0.2."""
     margin: float | None = None
+    """Clear space around the logo in modules; None means 1."""
     round: bool = False
+    """Cut the logo to a circle."""
 
     @classmethod
     def from_image(cls, img: WrittenImage, **options: Any) -> Logo:  # noqa: ANN401
@@ -254,16 +293,28 @@ class EncodedSymbol:
     """
 
     format: WriteFormat
+    """Format of the symbol."""
     text: str
+    """Text a reader returns."""
     printed: str
+    """Human-readable text drawn with `human_readable`; empty for symbols without a
+    printed line."""
     kind: Literal["matrix", "linear", "four_state", "hexagonal", "dots"]
+    """Symbol family."""
     grid_width: int
+    """Width of the module grid in modules."""
     grid_height: int
+    """Height of the module grid in modules."""
     modules_wide: float
+    """Symbol width in modules; fractional for MaxiCode hexagons."""
     modules_high: float
+    """Symbol height in modules; fractional for MaxiCode hexagons."""
     quiet_zone: tuple[int, int, int, int]
+    """Quiet zone the format needs, in modules on four sides, without printed text."""
     modules: bytes = field(repr=False)
+    """One byte per module, row by row; 1 is dark."""
     variant: Variant | None = None
+    """Application variant that was set, or None."""
 
     def grid(self) -> list[bytes]:
         """Split the grid into rows of ``grid_width`` bytes; 1 is dark."""
@@ -281,9 +332,13 @@ class WrittenImage:
     """
 
     width: int
+    """Width in pixels."""
     height: int
+    """Height in pixels."""
     channels: Literal[1, 4]
+    """1 (gray) or 4 (RGBA)."""
     data: bytes = field(repr=False)
+    """Pixel bytes, row by row."""
 
     def png(self) -> bytes:
         """Lossless PNG file bytes."""
@@ -361,6 +416,7 @@ class Occluder(TypedDict):
     """One thing in front of a code, placed exactly."""
 
     kind: OccluderKind
+    """What covers the code."""
     at: tuple[float, float]
     """In shares of the symbol ((0, 0) its top left, (1, 1) its bottom right),
     each -5 to 5: sticker, tape and dirt are centred there, a finger reaches in
@@ -429,7 +485,9 @@ class Code:
     """
 
     format: WriteFormat | BarcodeFormat
+    """Format to write."""
     data: Payload
+    """Text (encoded as UTF-8) or bytes to encode."""
     at: tuple[float, float] | None = None
     """Centre of the label in pixels; `scene` needs it, `random_scene` places a
     code without."""
@@ -454,7 +512,9 @@ class Code:
     crumple: float | None = None
     """0-5: crumpled paper, height scale of sharp folds in modules (typically 0.5-3)."""
     mirror: bool = False
+    """Draw the code mirrored."""
     invert: bool = False
+    """Draw the code light on dark."""
     foreground: str | None = None
     """Ink color, ``RRGGBB`` or ``RRGGBBAA`` (alpha makes the ink translucent)."""
     background: str | None = None
@@ -464,6 +524,7 @@ class Code:
     print_growth: float | None = None
     """-1 to 1: print gain (positive) or loss in modules."""
     quiet_zone: QuietZone | None = None
+    """Quiet zone in modules, one whole number or `(left, right, top, bottom)`."""
     bar_height: int | None = None
     """Bar height in modules for linear codes, 1-65535."""
     human_readable: bool = False
@@ -505,6 +566,7 @@ class Code:
     """Opaque bottle color ``RRGGBB``, or a `Bottle` with its proportions, drawn
     around the label; needs a ``curve`` of at least 1."""
     options: SymbolOptions = field(default_factory=SymbolOptions)
+    """Encoder options (`SymbolOptions`)."""
 
 
 Draw = float | Literal["auto"] | tuple[float, float]
@@ -517,8 +579,11 @@ class RandomSpecular(TypedDict, total=False):
     """A glossy stripe whose fields are `Draw` values (``"auto"`` when omitted)."""
 
     strength: Draw
+    """Strength of the stripe; see `Specular.strength`."""
     position: Draw
+    """Position of the stripe; see `Specular.position`."""
     width: Draw
+    """Width of the stripe; see `Specular.width`."""
 
 
 @dataclass
@@ -586,20 +651,38 @@ class CodeTruth:
     """
 
     format: WriteFormat
+    """Format of the code."""
     text: str
+    """Text a scanner should return."""
     printed: str
+    """Printed line, empty without `human_readable`."""
     corners: tuple[tuple[float, float], ...]
+    """Symbol corners in output pixels: top-left, top-right, bottom-right,
+    bottom-left."""
     outline: tuple[tuple[float, float], ...]
+    """64 points in pixels, clockwise from the top-left corner, following curve,
+    warp and crumple."""
     covered: float
+    """Share (0-1) of the symbol under occluders that are at least half opaque."""
     module_size: float
+    """Smallest module size in pixels after distortion."""
     element_px: float
+    """Smallest bar or cell in pixels after print growth and downsampling."""
     mirrored: bool
+    """Whether the code was drawn mirrored."""
     inverted: bool
+    """Whether the code was drawn light on dark."""
     margin: float
+    """Readability margin of the weakest intact module: 1 clean, 0 on the threshold,
+    negative wrong, -1 when nothing is visible."""
     margin_p5: float
+    """5th percentile of the readability margin."""
     errors: float
+    """Share of module centres on the wrong side, damage and occlusion included."""
     contrast: float
+    """Mean light minus mean dark level, in 8-bit levels."""
     visible: float
+    """Share (0-1) of module centres on the canvas and facing the camera."""
 
 
 @dataclass(frozen=True)
@@ -609,6 +692,7 @@ class Scene:
     image: WrittenImage
     """RGBA with a real alpha channel on a transparent background; see `flatten`."""
     codes: tuple[CodeTruth, ...]
+    """Ground truth of each code in the scene."""
     decoys: tuple[tuple[tuple[float, float], ...], ...] = ()
     """Corners of each decoy patch: places where a reader should find nothing."""
 
@@ -673,7 +757,9 @@ class SolidBackground(TypedDict):
     """One color, ``RRGGBB`` or ``RRGGBBAA``."""
 
     type: Literal["solid"]
+    """Discriminator; always "solid"."""
     color: str
+    """Color, `RRGGBB` or `RRGGBBAA`."""
 
 
 # "from" is a keyword, so this one uses the functional syntax.
@@ -690,26 +776,32 @@ class TextureBackground(TypedDict, total=False):
     """A color modulated by smooth noise; `amount` 0-1 is the depth."""
 
     type: Literal["texture"]
+    """Discriminator; always "texture"."""
     color: str
+    """Base color, `RRGGBB` or `RRGGBBAA`."""
     amount: float
+    """0-1: depth of the noise modulation."""
 
 
 class ClutterBackground(TypedDict):
     """Random shapes and lines over a texture."""
 
     type: Literal["clutter"]
+    """Discriminator; always "clutter"."""
 
 
 class TransparentBackground(TypedDict):
     """No background: an RGBA image with a real alpha channel, also for gray scenes."""
 
     type: Literal["transparent"]
+    """Discriminator; always "transparent"."""
 
 
 class ImageBackground(TypedDict):
     """A caller-supplied image, scaled to cover the scene."""
 
     type: Literal["image"]
+    """Discriminator; always "image"."""
     image: Any
     """A `WrittenImage`, a ``uint8`` NumPy array (H x W, H x W x 3 or 4) or a
     Pillow image, scaled to cover."""
@@ -802,25 +894,41 @@ class VerifyOptions(SymbolOptions, total=False):
     """
 
     padding: Padding
+    """Pixels of background colour around the image, one whole number or
+    `(left, right, top, bottom)`."""
     quiet_zone: QuietZone
+    """Quiet zone in modules, one whole number or `(left, right, top, bottom)`."""
     bar_height: float
+    """Bar height in modules for linear codes."""
     human_readable: bool
+    """Draw the human-readable text."""
     guard_bars: bool | None
+    """Longer guard bars on EAN and UPC codes; unset means on."""
     asterisks: bool
+    """Print Code 39 (and Code 32) text between its start and stop asterisks."""
     foreground: str
+    """Color of the dark modules, `RRGGBB` or `RRGGBBAA` (default `000000`)."""
     background: str
+    """Color of the light areas, `RRGGBB` or `RRGGBBAA` (default `ffffff`)."""
     module_shape: ModuleShape
+    """QR Code only: shape of the data modules."""
     eye_shape: EyeShape
+    """QR Code only: shape of the finder patterns."""
     eye_color: str
+    """QR Code only: hex color of the finder patterns (default `foreground`)."""
     logo: Logo | Mapping[str, Any]
+    """QR Code only: a picture in the middle, as `Logo` or a dict with the same keys."""
 
 
 class VerifyFailure(TypedDict):
     """One render the scanner did not read back as the encoded text."""
 
     module_size: float
+    """Module size in pixels of the failed render."""
     rotate: float
+    """Rotation in degrees of the failed render."""
     blur: bool
+    """Whether the failed render was blurred."""
     reason: str
     """``"not decoded"``, or ``read '<text>'`` when it read something else."""
 
@@ -830,7 +938,9 @@ class VerifyContrast:
     """WCAG contrast ratios (1 to 21), transparent colors taken over white."""
 
     foreground: float
+    """Contrast ratio of the foreground against the background."""
     eye: float
+    """Contrast ratio of the finder-pattern color against the background."""
 
 
 @dataclass(frozen=True)
@@ -838,10 +948,15 @@ class VerifyResult:
     """What `verify` found: ``ok`` when every try decoded to the encoded text."""
 
     ok: bool
+    """True when every try decoded to the encoded text."""
     passed: int
+    """Number of renders that decoded to the encoded text."""
     tried: int
+    """Number of renders tried."""
     failures: list[VerifyFailure]
+    """The renders that did not decode to the encoded text."""
     contrast: VerifyContrast
+    """Contrast ratios of the foreground and the finder patterns."""
     warnings: list[str]
     """Things a pass does not prove, e.g. rounded or circle eyes that OpenCV-based
     readers do not read (``verify`` only tries the Tapirscan scanner)."""
@@ -1045,15 +1160,21 @@ class RandomScene:
     """
 
     width: int
+    """Canvas width in pixels."""
     height: int
+    """Canvas height in pixels."""
     seed: int
+    """Seed the scene was drawn from."""
     channels: Literal[1, 4]
+    """1 (gray) or 4 (RGBA)."""
     codes: tuple[Code, ...]
     """Every code with all its drawn options as exact values."""
     effects: SceneEffects
     """The whole-image effects, the ones you gave and the drawn ones."""
     background: SceneBackground | None = None
+    """Scene background; None draws a plain white canvas."""
     decoys: int = 0
+    """Number of decoy patches, places where a reader should find nothing."""
 
     def render(self) -> Scene:
         """Draw the scene exactly as stored."""

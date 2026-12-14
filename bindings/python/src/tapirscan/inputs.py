@@ -23,10 +23,15 @@ class PixelImage:
     """
 
     data: RawPixels
+    """Decoded pixel bytes, not an encoded JPEG or PNG file."""
     width: int = field(kw_only=True)
+    """Width in pixels, at least 3."""
     height: int = field(kw_only=True)
+    """Height in pixels, at least 3."""
     channels: int = field(default=1, kw_only=True)
+    """1 (gray), 3 (RGB) or 4 (RGBA); alpha is ignored."""
     stride: int | None = field(default=None, kw_only=True)
+    """Bytes between row starts; None means `width * channels`."""
 
 
 ImageInput: TypeAlias = "PixelImage | np.ndarray[Any, Any] | Image | Tensor"

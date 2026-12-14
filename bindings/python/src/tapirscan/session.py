@@ -16,8 +16,11 @@ class ScanEntry:
     """Accepted units of a format/text pair, not a physical-object count."""
 
     format: BarcodeFormat
+    """Format of the accepted barcode."""
     text: str
+    """Decoded text of the accepted barcode."""
     quantity: int
+    """Number of accepted units."""
 
 
 class ScanSession:

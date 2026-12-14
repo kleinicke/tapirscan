@@ -37,31 +37,47 @@ class Typed(TypedDict):
     """A vCard phone number or email address with TYPE parameters."""
 
     value: str
+    """The phone number or email address."""
     type: NotRequired[str | Sequence[str]]
+    """TYPE parameter or parameters."""
 
 
 class PostalAddress(TypedDict, total=False):
     """A contact's postal address; vCard also takes ``type``."""
 
     street: str
+    """Street."""
     city: str
+    """City."""
     region: str
+    """Region."""
     postal_code: str
+    """Postal code."""
     country: str
+    """Country."""
     type: AddressType | Sequence[AddressType]
+    """vCard TYPE parameter or parameters."""
 
 
 class SwissParty(TypedDict, total=False):
     """A Swiss QR bill party: structured fields or combined ``line1``, ``line2``."""
 
     name: str
+    """Name of the party."""
     street: str
+    """Street."""
     building_number: str
+    """Building number."""
     postal_code: str
+    """Postal code."""
     town: str
+    """Town."""
     line1: str
+    """Combined address line 1, instead of the structured fields."""
     line2: str
+    """Combined address line 2, instead of the structured fields."""
     country: str
+    """Country."""
 
 
 _ADDRESS_KEYS = ("street", "city", "region", "postal_code", "country")

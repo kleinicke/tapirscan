@@ -7,6 +7,9 @@
 - Python: an MCP server for AI assistants, `tapirscan-barcode-mcp`, installed with
   `tapirscan[mcp]`. It scans images, generates SVG and PNG barcodes, and renders
   distorted test scenes. See the Python README.
+- Python: an API reference, `bindings/python/API.md`, with every public function,
+  class and field, generated from the docstrings by `scripts/python_api_reference.py`.
+  CI checks that it is current.
 
 ### Changed
 

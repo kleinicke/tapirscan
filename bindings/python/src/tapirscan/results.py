@@ -33,16 +33,22 @@ class Point(NamedTuple):
     """A source-image coordinate in pixels."""
 
     x: float
+    """Horizontal coordinate in pixels, counted from the left edge."""
     y: float
+    """Vertical coordinate in pixels, counted from the top edge."""
 
 
 class Rect(NamedTuple):
     """An integer rectangle enclosing a barcode polygon."""
 
     left: int
+    """Left edge in pixels."""
     top: int
+    """Top edge in pixels."""
     width: int
+    """Width in pixels."""
     height: int
+    """Height in pixels."""
 
 
 @dataclass(frozen=True)
@@ -50,9 +56,13 @@ class StructuredAppend:
     """One symbol in a multipart payload; index is one-based, no auto assembly."""
 
     index: int
+    """Position of this symbol in the sequence, counted from one."""
     count: int
+    """Number of symbols in the sequence."""
     id: str | None = None
+    """Identifier of the sequence, or None if not supplied."""
     parity: int | None = None
+    """Parity of the sequence, or None if not supplied."""
 
 
 @dataclass(frozen=True)
@@ -64,7 +74,9 @@ class Composite:
     """
 
     linear_format: BarcodeFormat
+    """Format of the linear symbol."""
     linear_length: int
+    """Characters of `Barcode.text` that belong to the linear symbol."""
 
 
 @dataclass(frozen=True)
@@ -72,21 +84,32 @@ class Barcode:
     """An immutable decoded barcode value and its source geometry."""
 
     text: str
+    """Decoded text."""
     polygon: tuple[Point, ...]
+    """Four `Point` corners in source-image coordinates."""
     format: BarcodeFormat
+    """Format identifier of the symbol."""
     support: int = 0
+    """Reader-specific ranking evidence used by `ScanResult.best`; not a probability."""
     gs1: bool | None = None
+    """GS1 indicator, or None if the reader does not supply it."""
     reader_initialization: bool | None = None
+    """Reader-initialization flag of Data Matrix, PDF417, Aztec, MaxiCode and
+    Code 128; None for other formats."""
     structured_append: StructuredAppend | None = None
+    """Position in a multipart payload, or None."""
     ean_add_on: str | None = None
+    """EAN/UPC supplement; set when `ean_add_on_policy` is `"read"` or `"require"`."""
     payload_bytes: bytes | None = None
-    # Structured content of `text`, parsed while scanning; None for plain text.
+    """Decoded payload bytes before character-set interpretation, or None if
+    not available."""
     content: Content | None = None
-    # Codabar start and stop characters (A to D) in reading order, such as "AB";
-    # `text` omits them. None for other formats.
+    """Structured content of `text`, parsed while scanning; None for plain text."""
     codabar_start_stop: str | None = None
-    # The linear part of a GS1 Composite read; None for other reads.
+    """Codabar start and stop characters (A to D) in reading order, such as "AB";
+    `text` omits them. None for other formats."""
     composite: Composite | None = None
+    """The linear part of a GS1 Composite read; None for other reads."""
 
     def as_dict(self) -> dict[str, JSONValue]:
         """Return JSON-compatible public fields, with payload bytes as integers.
@@ -186,7 +209,9 @@ class UndecodedRegion:
     """Source geometry with no accepted decode; format is a reader hint."""
 
     polygon: tuple[Point, ...]
+    """Region corners in source-image coordinates."""
     format: str
+    """Reader format hint; `"Unknown"` when unavailable."""
 
 
 @dataclass(frozen=True)
@@ -194,9 +219,12 @@ class Regions:
     """Requested localization proposals and attempted-region evidence."""
 
     proposals: tuple[Proposal, ...] | None
+    """Localization proposals; None when the reader does not expose them."""
     search_windows: tuple[SearchWindow, ...] | None
+    """Attempted search areas; None when the reader does not expose them."""
     candidates: tuple[Candidate, ...]
-    omitted: int | None  # None when the reader does not count omitted proposals
+    omitted: int | None
+    """Number of omitted proposals; None when the reader does not count them."""
     work_limited: bool
     undecoded: tuple[UndecodedRegion, ...] = ()
 
@@ -205,7 +233,9 @@ class ImageSize(NamedTuple):
     """Dimensions of the supplied scan image, in pixels."""
 
     width: int
+    """Image width in pixels."""
     height: int
+    """Image height in pixels."""
 
 
 @dataclass(frozen=True)
@@ -222,7 +252,9 @@ class Diagnostics:
     """Explicitly requested search evidence and native diagnostic JSON."""
 
     regions: Regions | None
+    """Localization and attempted-region evidence, or None when the report has none."""
     barcodes: tuple[BarcodeEvidence, ...]
+    """Evidence for each decoded barcode, in result order."""
     _json: bytes = field(repr=False, compare=False)
 
     def to_raw_dict(self) -> dict[str, JSONValue]:
@@ -235,6 +267,7 @@ class ScanResult:
     """Decoded values and their locations; no diagnostic collection."""
 
     barcodes: tuple[Barcode, ...]
+    """Decoded barcodes."""
 
     @property
     def best(self) -> Barcode | None:
@@ -265,10 +298,15 @@ class InspectionResult(ScanResult):
     """Inspection report with decoded barcodes and optional engine evidence."""
 
     mode: Mode
+    """Effort mode used."""
     elapsed_ms: float
+    """Native scan time in milliseconds, excluding image conversion."""
     undecoded: tuple[UndecodedRegion, ...]
+    """Localized regions without an accepted decode."""
     image: ImageSize
+    """Dimensions of the supplied pixels."""
     diagnostics: Diagnostics
+    """Engine evidence; its fields may change between releases."""
 
     @override
     def as_dict(self) -> dict[str, JSONValue]:
