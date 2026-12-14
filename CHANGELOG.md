@@ -35,6 +35,12 @@
 - EAN-8 is now tried in the first localized pass of a first-hit scan and can end it, which
   makes EAN-8 images up to four times faster in Medium when 2D formats are also selected.
 
+### Fixed
+
+- JavaScript: the core scanner now loads when a bundler inlines it into a `blob:`
+  worker. Relative `wasmBaseUrl` values resolve against the page origin there,
+  and `loadWasm` alone is enough. Before, both failed with "Invalid URL".
+
 ## 1.8.0
 
 A first-hit scan option, styled QR codes, QR payload builders, a Python format

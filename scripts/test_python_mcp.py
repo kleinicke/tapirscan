@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The Tapirscan barcode MCP server: tools, file roots and a stdio round trip.
 
-Needs ``pip install mcp pillow`` and the native libraries (``build/native``).
+Needs ``pip install "mcp>=1.2,<2" pillow`` and the native libraries (``build/native``).
 """
 
 import asyncio

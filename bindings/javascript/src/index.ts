@@ -156,7 +156,7 @@ export interface ScannerOptions {
   /** Optional EAN/UPC supplement policy, fixed at creation. */
   eanAddOnPolicy?: EanAddOnPolicy;
   formats?: FormatSelection;
-  /** Directory containing the packaged WASMs; relative to the page in browsers. */
+  /** Directory containing the packaged WASMs; relative to the page or worker in browsers. */
   wasmBaseUrl?: string | URL;
   /** Advanced loader, receiving URLs resolved against wasmBaseUrl. */
   loadWasm?: (url: URL) => Promise<ArrayBuffer>;
@@ -208,10 +208,19 @@ function pixels(image: PixelImage): PreparedImage {
 // The package's wasm/ directory. Bundlers (Turbopack, webpack, Vite) resolve
 // `new URL("literal", import.meta.url)` as a file and fail on a directory; browser
 // bundles load WASM through tapirscan/browser's static per-file URLs instead.
-function packagedWasm(): URL {
+// A module inlined into a blob: or data: worker cannot tell where the package is.
+function packagedWasm(): URL | undefined {
   const url = new URL(import.meta.url);
+  if (url.protocol === "blob:" || url.protocol === "data:") return undefined;
   url.pathname = url.pathname.replace(/[^/]*\/[^/]*$/, "wasm/");
   return url;
+}
+
+// Relative URLs resolve against the page or worker in browsers and the module in
+// Node. A blob: URL cannot be a base, so a blob: worker resolves against its origin.
+function relativeBase(): string {
+  if (typeof location === "undefined") return import.meta.url;
+  return location.protocol === "blob:" ? `${location.origin}/` : location.href;
 }
 
 // Bound retained WASM bytes across stable modes, experimental presets and custom URLs.
@@ -381,13 +390,21 @@ export class Scanner {
         "unsupported",
         "Tapirscan needs WebAssembly SIMD, which this runtime lacks",
       );
-    const base =
-      options.wasmBaseUrl === undefined
-        ? packagedWasm()
-        : new URL(
-            options.wasmBaseUrl,
-            typeof location === "undefined" ? import.meta.url : location.href,
-          );
+    let base: URL | undefined;
+    try {
+      base =
+        options.wasmBaseUrl === undefined
+          ? (packagedWasm() ?? (options.loadWasm && new URL(relativeBase())))
+          : new URL(options.wasmBaseUrl, relativeBase());
+    } catch {
+      base = undefined;
+    }
+    if (base === undefined)
+      throw new TypeError(
+        options.wasmBaseUrl === undefined
+          ? "Tapirscan cannot locate its WASM files from a blob: or data: URL; set an absolute wasmBaseUrl or loadWasm"
+          : "wasmBaseUrl cannot be resolved here; use an absolute URL",
+      );
     if (!base.pathname.endsWith("/")) base.pathname += "/";
     const selected = modes[mode];
     const bytes = await (options.loadWasm ?? loadDefault)(

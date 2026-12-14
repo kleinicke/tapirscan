@@ -775,7 +775,9 @@ const scanner = await Scanner.create({ wasmBaseUrl: "/tapirscan/" });
 
 `wasmBaseUrl` accepts a string or URL, with or without a trailing slash. Relative
 URLs resolve against the page or worker in browsers and the package module in
-Node. For authenticated requests or custom storage, use
+Node; in a `blob:` worker they resolve against the page origin. If a bundler
+inlines tapirscan into a `blob:` or `data:` worker, the default location is
+unknown: set `wasmBaseUrl` or `loadWasm`. For authenticated requests or custom storage, use
 `loadWasm: async (url) => arrayBuffer`; it receives URLs resolved against
 `wasmBaseUrl`. The default loader caches loaded assets within a module instance;
 custom loaders manage their own caching. Each scanner owns its own WASM instance.

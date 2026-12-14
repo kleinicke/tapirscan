@@ -639,6 +639,35 @@ test("an idle scanner warms up once loaded; one with a scan waiting does not", a
   });
 });
 
+test("the core scanner loads when inlined into a blob: worker", async () => {
+  const outcome = await page.evaluate(async () => {
+    // A bundler that inlines a worker runs the core from a blob: URL, which
+    // cannot be a base for relative URLs.
+    const core = await (await fetch("/dist/index.js")).text();
+    const inlined = core.replaceAll('from "./', `from "${location.origin}/dist/`);
+    const source = `${inlined}
+      const bytes = await (await fetch("${location.origin}/wasm/medium.wasm")).arrayBuffer();
+      const reads = [];
+      for (const options of [{ loadWasm: async () => bytes }, { wasmBaseUrl: "/wasm/" }]) {
+        const scanner = await Scanner.create(options);
+        reads.push(scanner.mode);
+        scanner.dispose();
+      }
+      postMessage(reads);`;
+    const url = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
+    const worker = new Worker(url, { type: "module" });
+    try {
+      return await new Promise((resolve) => {
+        worker.onmessage = (event) => resolve(event.data);
+        worker.onerror = (event) => resolve(event.message ?? "worker error");
+      });
+    } finally {
+      worker.terminate();
+    }
+  });
+  assert.deepEqual(outcome, ["medium", "medium"]);
+});
+
 test("a custom worker that imports the worker module asynchronously still loads", async () => {
   const outcome = await page.evaluate(async () => {
     const { canvas } = globalThis.fixture;
