@@ -4,6 +4,11 @@ The Dart package has the version of the Tapirscan release it binds. The
 [release notes](https://github.com/kleinicke/tapirscan/blob/main/CHANGELOG.md)
 describe the scanner and every binding.
 
+## 1.8.1
+
+- First-hit scans (`stopAfterFirst: true`) return sooner, most of all for QR
+  codes and in Medium and High.
+
 ## 1.8.0
 
 - `scan` and `scanSync` accept `stopAfterFirst: true` to return at most one

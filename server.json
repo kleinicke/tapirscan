@@ -3,7 +3,7 @@
   "name": "io.github.kleinicke/tapirscan-barcode-mcp",
   "title": "Tapirscan Barcode Scanner and Generator",
   "description": "Scan and read barcodes and QR codes in images (40+ formats), and generate them as SVG or PNG, including distorted test images.",
-  "version": "1.8.0",
+  "version": "1.8.1",
   "repository": {
     "url": "https://github.com/kleinicke/tapirscan",
     "source": "github",
@@ -20,9 +20,9 @@
     {
       "registryType": "pypi",
       "identifier": "tapirscan",
-      "version": "1.8.0",
+      "version": "1.8.1",
       "runtimeHint": "uvx",
-      "runtimeArguments": [{ "type": "named", "name": "--from", "value": "tapirscan[mcp]==1.8.0" }],
+      "runtimeArguments": [{ "type": "named", "name": "--from", "value": "tapirscan[mcp]==1.8.1" }],
       "packageArguments": [
         { "type": "positional", "value": "tapirscan-barcode-mcp" },
         {

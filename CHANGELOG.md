@@ -1,6 +1,10 @@
 # Release notes
 
-## Unreleased
+## 1.8.1
+
+Faster first-hit scans, an MCP server for AI assistants, a Python API reference
+and a fix for bundlers that inline the JavaScript core into a `blob:` worker.
+No API changes.
 
 ### Added
 
