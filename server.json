@@ -2,7 +2,7 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.kleinicke/tapirscan-barcode-mcp",
   "title": "Tapirscan Barcode Scanner and Generator",
-  "description": "Scan and read barcodes and QR codes in images (40+ formats), and generate them as SVG or PNG, including distorted test images.",
+  "description": "Read barcodes and QR codes from images (40+ formats), and generate them as SVG or PNG.",
   "version": "1.8.1",
   "repository": {
     "url": "https://github.com/kleinicke/tapirscan",

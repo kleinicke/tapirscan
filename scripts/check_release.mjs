@@ -50,6 +50,10 @@ const issues = [
     `${name} ${version} differs from npm ${npm.version}; update server.json`,
   ]),
   [
+    mcp.description.length <= 100,
+    "server.json description is over the MCP registry limit of 100 characters",
+  ],
+  [
     read("bindings/python/README.md").includes(`mcp-name: ${mcp.name}`),
     "bindings/python/README.md needs the mcp-name line of server.json for the MCP registry",
   ],
