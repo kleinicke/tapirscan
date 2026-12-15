@@ -136,7 +136,11 @@ def _save(files: Files, save_to: str | None, data: bytes | str) -> str | None:
     return str(file)
 
 
-def build_server(roots: list[Path] | None = None) -> Any:  # noqa: ANN401
+# The tools are closures over the allowed roots, so their bodies count towards this
+# function's size.
+def build_server(  # noqa: C901, PLR0915
+    roots: list[Path] | None = None,
+) -> Any:  # noqa: ANN401
     """Create the MCP server; file access is limited to ``roots``."""
     try:
         fastmcp = importlib.import_module("mcp.server.fastmcp")
@@ -176,7 +180,8 @@ def build_server(roots: list[Path] | None = None) -> Any:  # noqa: ANN401
             "barcodes": [_barcode_json(b) for b in result.barcodes],
         }
 
-    def generate_barcode(
+    # MCP derives each tool's schema from its parameters, so they stay separate.
+    def generate_barcode(  # noqa: PLR0913, PLR0917
         format: str,  # noqa: A002
         data: str,
         output: Literal["svg", "png"] = "png",
@@ -225,7 +230,7 @@ def build_server(roots: list[Path] | None = None) -> Any:  # noqa: ANN401
         )
         return [json.dumps(meta), png_content(data=png, format="png")]
 
-    def render_barcode_scene(
+    def render_barcode_scene(  # noqa: PLR0913, PLR0917
         codes: list[dict[str, Any]],
         width: int = 800,
         height: int = 600,

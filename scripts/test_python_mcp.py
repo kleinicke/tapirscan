@@ -13,28 +13,36 @@ import unittest
 from pathlib import Path
 from typing import Any
 
+from typing_extensions import override
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(
     0, os.environ.get("BARCODE_PYTHON_PACKAGE", str(ROOT / "bindings/python/src"))
 )
 os.environ.setdefault("TAPIRSCAN_LIBRARY_DIR", str(ROOT / "build/native"))
 
-from tapirscan.mcp_server import build_server
+from tapirscan.mcp_server import build_server  # noqa: E402
 
 
-def call(server: Any, name: str, args: dict[str, Any]) -> Any:
+def call(server: Any, name: str, args: dict[str, Any]) -> Any:  # noqa: ANN401
+    """Call a tool and return its content blocks."""
     return asyncio.run(server.call_tool(name, args))
 
 
 def meta(blocks: list[Any]) -> dict[str, Any]:
+    """Parse the JSON metadata block of a tool result."""
     return json.loads(blocks[0].text)
 
 
-def scan(server: Any, **args: Any) -> list[dict[str, Any]]:
+def scan(server: Any, **args: Any) -> list[dict[str, Any]]:  # noqa: ANN401
+    """Scan with the server and return the decoded barcodes."""
     return call(server, "scan_barcode_image", args)[1]["barcodes"]
 
 
 class McpServerTest(unittest.TestCase):
+    """The tools called in process, with a temporary file root."""
+
+    @override
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -42,6 +50,7 @@ class McpServerTest(unittest.TestCase):
         self.server = build_server([self.root])
 
     def test_tools_listed(self) -> None:
+        """The server lists its four tools."""
         names = {t.name for t in asyncio.run(self.server.list_tools())}
         self.assertEqual(
             names,
@@ -54,6 +63,7 @@ class McpServerTest(unittest.TestCase):
         )
 
     def test_generate_then_scan(self) -> None:
+        """A generated barcode saved under the root scans back."""
         blocks = call(
             self.server,
             "generate_barcode",
@@ -70,6 +80,7 @@ class McpServerTest(unittest.TestCase):
         self.assertEqual([b["text"] for b in found], ["hello"])
 
     def test_base64_without_roots(self) -> None:
+        """Images pass as base64 when no file root is set."""
         bare = build_server()
         blocks = call(
             bare, "generate_barcode", {"format": "EAN13", "data": "400638133393"}
@@ -78,6 +89,7 @@ class McpServerTest(unittest.TestCase):
         self.assertEqual(found[0]["text"], "4006381333931")
 
     def test_svg_output(self) -> None:
+        """SVG output is returned as text."""
         blocks = call(
             self.server,
             "generate_barcode",
@@ -86,6 +98,7 @@ class McpServerTest(unittest.TestCase):
         self.assertTrue(blocks[1].text.startswith("<svg"))
 
     def test_scene_ground_truth_is_readable(self) -> None:
+        """A rendered scene's ground-truth codes scan back."""
         codes = [
             {"format": "QRCode", "data": "one", "rotate": 10},
             {"format": "Code128", "data": "TWO"},
@@ -100,6 +113,7 @@ class McpServerTest(unittest.TestCase):
         self.assertEqual({b["text"] for b in found}, {"one", "TWO"})
 
     def test_paths_outside_root_rejected(self) -> None:
+        """Paths outside the allowed root are refused."""
         for path in ("../escape.png", "/etc/passwd"):
             with (
                 self.subTest(path=path),
@@ -108,6 +122,7 @@ class McpServerTest(unittest.TestCase):
                 call(self.server, "scan_barcode_image", {"path": path})
 
     def test_file_access_off_without_root(self) -> None:
+        """File access is off unless a root is given."""
         bare = build_server()
         with self.assertRaisesRegex(Exception, "--root"):
             call(bare, "scan_barcode_image", {"path": "x.png"})
@@ -119,14 +134,19 @@ class McpServerTest(unittest.TestCase):
             )
 
     def test_needs_exactly_one_input(self) -> None:
+        """A scan needs exactly one image input."""
         with self.assertRaisesRegex(Exception, "exactly one"):
             call(self.server, "scan_barcode_image", {})
 
 
 class StdioTest(unittest.TestCase):
+    """The server started as a subprocess and called over stdio."""
+
     def test_round_trip_over_stdio(self) -> None:
-        from mcp import ClientSession, StdioServerParameters
-        from mcp.client.stdio import stdio_client
+        """A barcode generated over stdio scans back."""
+        # Imported here so the in-process tests run without the MCP client.
+        from mcp import ClientSession, StdioServerParameters  # noqa: PLC0415
+        from mcp.client.stdio import stdio_client  # noqa: PLC0415
 
         async def run(root: str) -> str:
             params = StdioServerParameters(
@@ -146,8 +166,8 @@ class StdioTest(unittest.TestCase):
                 result = await session.call_tool(
                     "scan_barcode_image", {"path": "dm.png"}
                 )
-                assert result.structuredContent is not None
-                return str(result.structuredContent["barcodes"][0]["text"])
+                content = result.structuredContent or {}
+                return str(content["barcodes"][0]["text"])
 
         with tempfile.TemporaryDirectory() as root:
             self.assertEqual(asyncio.run(run(root)), "stdio ok")

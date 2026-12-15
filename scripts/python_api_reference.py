@@ -27,7 +27,7 @@ WIDTH = 88
 
 def target(obj: griffe.Object | griffe.Alias) -> griffe.Object:
     """Resolve a re-exported name to its definition."""
-    return obj.final_target if obj.is_alias else obj
+    return obj.final_target if isinstance(obj, griffe.Alias) else obj
 
 
 def docstring(obj: griffe.Object) -> list[str]:
@@ -171,7 +171,7 @@ def is_exception(cls: griffe.Class) -> bool:
     return any("Error" in str(base) or "Exception" in str(base) for base in cls.bases)
 
 
-def module_section(package: griffe.Module, path: str, summary: str) -> list[str]:
+def module_section(package: griffe.Object, path: str, summary: str) -> list[str]:
     """Render a module's exports, grouped by kind and sorted by name."""
     module = target(
         package[path.removeprefix("tapirscan.")] if path != "tapirscan" else package
@@ -197,11 +197,13 @@ def module_section(package: griffe.Module, path: str, summary: str) -> list[str]
         elif isinstance(obj, griffe.Class):
             group = "Exceptions" if is_exception(obj) else "Classes"
             text = class_section(qualified, obj)
-        else:
+        elif isinstance(obj, griffe.Attribute):
             group, text = "Types and constants", alias_section(qualified, obj)
+        else:
+            continue
         groups[group].append(name)
         body[group] += text
-    lines = [f"## {path}", "", summary, ""]
+    lines: list[str] = [f"## {path}", "", summary, ""]
     for group, names in groups.items():
         if names:
             lines += [f"**{group}:** " + ", ".join(f"`{name}`" for name in names), ""]
@@ -212,7 +214,9 @@ def module_section(package: griffe.Module, path: str, summary: str) -> list[str]
 
 def render() -> str:
     """Render the whole reference as Markdown."""
-    package = griffe.load("tapirscan", search_paths=[SOURCE], allow_inspection=False)
+    package = target(
+        griffe.load("tapirscan", search_paths=[SOURCE], allow_inspection=False)
+    )
     lines = [
         "# Python API reference",
         "",

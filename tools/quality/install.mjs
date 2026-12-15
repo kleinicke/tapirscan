@@ -20,6 +20,8 @@ run(path.join(root, ".quality-tools/python/bin/python"), [
   "ruff==0.16.7",
   "ty==0.0.80",
   "mypy==2.3.1",
+  // Type-checks scripts/python_api_reference.py.
+  "griffe==2.4.1",
 ]);
 run("rustup", [
   "toolchain",
