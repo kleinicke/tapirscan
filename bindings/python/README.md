@@ -485,8 +485,7 @@ rebuild instructions.
 ## Generating barcodes
 
 `tapirscan.write` encodes every format the scanner reads with a separate native
-library that platform wheels bundle next to the scanner. Its API is a preview:
-names and options may still change between minor releases.
+library that platform wheels bundle next to the scanner.
 
 ```python
 from tapirscan.write import Code, RandomCode, encode, image, random_scene, scene, svg

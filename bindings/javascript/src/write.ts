@@ -1,5 +1,4 @@
-// tapirscan/write: barcode generation and synthetic test images (preview API:
-// names and options may still change between minor releases).
+// tapirscan/write: barcode generation and synthetic test images.
 //
 // A separate, import-free WASM module (wasm/write.wasm); loading it never loads
 // the reader. Requests cross the boundary as `key=value` lines (see

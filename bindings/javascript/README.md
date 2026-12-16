@@ -964,8 +964,7 @@ reusable scanners in `finally`.
 ## Generating barcodes
 
 `tapirscan/write` encodes all formats the scanner reads, using its own small WASM
-module (`wasm/write.wasm`, loaded on first use; the scanners never load it). Its
-API is a preview: names and options may still change between minor releases.
+module (`wasm/write.wasm`, loaded on first use; the scanners never load it).
 
 ```js
 import { createWriter } from "tapirscan/write";

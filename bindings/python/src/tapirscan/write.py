@@ -1,9 +1,9 @@
-"""Barcode generation and synthetic test images (preview API).
+"""Barcode generation and synthetic test images.
 
 The writer is a separate native library (``libtapirscan_write``) next to the
-scanner's; importing this module never loads the scanner. Names and options
-may still change between minor releases. Every rejected payload or option
-raises `WriteError`, whose ``code`` is one of `WriteErrorCode`.
+scanner's; importing this module never loads the scanner. Every
+rejected payload or option raises `WriteError`, whose ``code`` is one of
+`WriteErrorCode`.
 
 >>> from tapirscan.write import svg, image, scene, Code
 >>> svg("QRCode", "https://example.com")  # doctest: +SKIP

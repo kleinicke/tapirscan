@@ -6,8 +6,7 @@ more codes on a synthetic photo with ground truth for each. Pure Rust, no
 dependencies, no `unsafe`.
 
 The writer is separate from the reader: building or using it never changes the
-reader's WASM, native library or packages. Its API is a preview: names and
-options may still change between minor releases.
+reader's WASM, native library or packages.
 
 - JavaScript: `tapirscan/write` ([README](../bindings/javascript/README.md#generating-barcodes))
 - Python: `tapirscan.write` ([README](../bindings/python/README.md#generating-barcodes))

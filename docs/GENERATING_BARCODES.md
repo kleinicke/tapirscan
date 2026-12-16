@@ -10,9 +10,6 @@ The writer is a separate library (`writer/` in the repository). The scanner's
 WASM and native library do not contain it; the npm package and the wheels ship
 it as a separate file, loaded only when you import it.
 
-The writer API is a preview: names and options may still change between minor
-releases. The formats it draws and the test scenes are part of it to stay.
-
 | Language   | Import                                | Library                          |
 | ---------- | ------------------------------------- | -------------------------------- |
 | JavaScript | `tapirscan/write`                     | `wasm/write.wasm`, loaded lazily |

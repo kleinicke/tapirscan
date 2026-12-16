@@ -1,5 +1,9 @@
 # Release notes
 
+## Unreleased
+
+- The writer API (`tapirscan/write`, `tapirscan.write`) is no longer a preview.
+
 ## 1.8.1
 
 Faster first-hit scans, an MCP server for AI assistants, a Python API reference
