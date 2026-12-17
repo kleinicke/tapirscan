@@ -168,6 +168,11 @@ pub(super) struct ModePolicy {
     pub fair_data_matrix_copies: &'static [CropCopy],
     /// Fair Data Matrix regions cropped per frame.
     pub fair_data_matrix_crops: usize,
+    /// Frames whose long side exceeds this read the Data Matrix and QR reader groups in
+    /// their first pass on a 2x2-averaged half-size copy; 0 never does. Component
+    /// labelling and finder search scale with the pixel count, while symbols of such
+    /// photos keep their modules at half size.
+    pub halved_matrix_side: usize,
     /// The area-averaged Data Matrix copies of an unread frame, in order; empty in modes
     /// without them.
     pub data_matrix_averaged_copies: &'static [AveragedCopy],
@@ -230,6 +235,7 @@ impl ModePolicy {
         qr_reduced_region_retries: 0,
         fair_data_matrix_copies: &[],
         fair_data_matrix_crops: 0,
+        halved_matrix_side: 0,
         data_matrix_averaged_copies: &[],
         data_matrix_averaged_needs_candidate: false,
         data_matrix_averaged_unread_only: false,
@@ -273,6 +279,7 @@ impl ModePolicy {
             AveragedCopy::lean_photo(1008),
         ],
         data_matrix_averaged_unread_only: true,
+        halved_matrix_side: 2 * super::LARGE_FRAME_SIDE,
         ..Self::LOW
     };
 

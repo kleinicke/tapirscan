@@ -51,12 +51,12 @@ use barcode_multiformat::binarization::Images as Thresholds;
 #[cfg(any(feature = "low", feature = "medium"))]
 use barcode_multiformat::formats::COMMON_LINEAR_MASK;
 use barcode_multiformat::formats::{
-    AZTEC, CODE39, CODE128, DATA_BAR, DATA_BAR_EXPANDED, EAN8, EAN13, GS1_COMPOSITE, ITF,
-    MATRIX_MASK, MAXI_CODE, MICRO_QR_CODE, QR_CODE, RETAIL_MASK, TELEPEN, UPCA, UPCE,
+    AZTEC, CODE39, CODE128, DATA_BAR, DATA_BAR_EXPANDED, DATA_MATRIX, EAN8, EAN13, GS1_COMPOSITE,
+    ITF, MATRIX_MASK, MAXI_CODE, MICRO_QR_CODE, QR_CODE, RETAIL_MASK, TELEPEN, UPCA, UPCE,
 };
 #[cfg(not(feature = "low"))]
 use barcode_multiformat::formats::{
-    CODABAR, CODE93, DATA_BAR_LIMITED, DATA_MATRIX, MICRO_PDF417, RMQR_CODE, TELEPEN_NUMERIC,
+    CODABAR, CODE93, DATA_BAR_LIMITED, MICRO_PDF417, RMQR_CODE, TELEPEN_NUMERIC,
 };
 use barcode_multiformat::linear::AddOn;
 use barcode_multiformat::{DetectorMode, MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE};
@@ -941,6 +941,58 @@ fn scaled_matrix_retry(
     )
 }
 
+/// A half-size copy of `pixels`, each pixel the rounded mean of a 2x2 block; an odd
+/// last row or column is dropped.
+fn halved_frame(pixels: &[u8], width: usize, height: usize) -> (usize, usize, Vec<u8>) {
+    let (out_width, out_height) = (width / 2, height / 2);
+    let mut smaller = vec![0_u8; out_width * out_height];
+    for (y, target) in smaller.chunks_exact_mut(out_width.max(1)).enumerate() {
+        let top = &pixels[2 * y * width..][..2 * out_width];
+        let bottom = &pixels[(2 * y + 1) * width..][..2 * out_width];
+        for ((pixel, a), b) in target
+            .iter_mut()
+            .zip(top.as_chunks::<2>().0)
+            .zip(bottom.as_chunks::<2>().0)
+        {
+            let sum = u16::from(a[0]) + u16::from(a[1]) + u16::from(b[0]) + u16::from(b[1]);
+            // At most (4 * 255 + 2) / 4 = 255.
+            *pixel = u8::try_from((sum + 2) / 4).unwrap_or(u8::MAX);
+        }
+    }
+    (out_width, out_height, smaller)
+}
+
+/// Whether the centre of `inner` lies inside the convex quadrilateral `outer`.
+fn centre_inside(inner: &[[f32; 2]; 4], outer: &[[f32; 2]; 4]) -> bool {
+    let centre = inner
+        .iter()
+        .fold([0., 0.], |sum, p| [sum[0] + p[0] / 4., sum[1] + p[1] / 4.]);
+    contains_point(centre.map(f64::from), &outer.map(|p| p.map(f64::from)))
+}
+
+/// Map the polygons of a scan of a `[out_width, out_height]` copy to `[width, height]`.
+fn scale_polygons(
+    scan: &mut barcode_multiformat::Scan,
+    [out_width, out_height]: [usize; 2],
+    [width, height]: [usize; 2],
+) {
+    let scale_x = barcode_multiformat::numeric::usize_f32(width)
+        / barcode_multiformat::numeric::usize_f32(out_width);
+    let scale_y = barcode_multiformat::numeric::usize_f32(height)
+        / barcode_multiformat::numeric::usize_f32(out_height);
+    for polygon in scan
+        .barcodes
+        .iter_mut()
+        .map(|value| &mut value.polygon)
+        .chain(scan.regions.iter_mut().map(|value| &mut value.polygon))
+    {
+        for point in polygon {
+            point[0] *= scale_x;
+            point[1] *= scale_y;
+        }
+    }
+}
+
 /// Scan a reduced copy and map its polygons back to source coordinates.
 fn scaled_scan(
     smaller: &[u8],
@@ -963,21 +1015,7 @@ fn scaled_scan(
             scan.regions.extend(foreground.regions);
         }
     }
-    let scale_x = barcode_multiformat::numeric::usize_f32(width)
-        / barcode_multiformat::numeric::usize_f32(out_width);
-    let scale_y = barcode_multiformat::numeric::usize_f32(height)
-        / barcode_multiformat::numeric::usize_f32(out_height);
-    for polygon in scan
-        .barcodes
-        .iter_mut()
-        .map(|value| &mut value.polygon)
-        .chain(scan.regions.iter_mut().map(|value| &mut value.polygon))
-    {
-        for point in polygon {
-            point[0] *= scale_x;
-            point[1] *= scale_y;
-        }
-    }
+    scale_polygons(&mut scan, [out_width, out_height], [width, height]);
     scan.unfinished = true;
     scan
 }
@@ -1066,21 +1104,7 @@ fn averaged_matrix_retry(
 ) -> barcode_multiformat::Scan {
     let (out_width, out_height, smaller) = averaged_pixels(pixels, width, height, target_long);
     let mut scan = scan_reader_with_mode(&smaller, out_width, out_height, mask, 2, mode);
-    let scale_x = barcode_multiformat::numeric::usize_f32(width)
-        / barcode_multiformat::numeric::usize_f32(out_width);
-    let scale_y = barcode_multiformat::numeric::usize_f32(height)
-        / barcode_multiformat::numeric::usize_f32(out_height);
-    for polygon in scan
-        .barcodes
-        .iter_mut()
-        .map(|value| &mut value.polygon)
-        .chain(scan.regions.iter_mut().map(|value| &mut value.polygon))
-    {
-        for point in polygon {
-            point[0] *= scale_x;
-            point[1] *= scale_y;
-        }
-    }
+    scale_polygons(&mut scan, [out_width, out_height], [width, height]);
     scan
 }
 
@@ -1303,17 +1327,12 @@ fn scan_additional(
     // starts its own. Thresholds are deterministic, so every group reads the same.
     let thresholds =
         std::sync::Mutex::new(Some(Thresholds::new(pixels, image.width, image.height)));
-    let first_scan = |selected: u64, level: usize| {
-        #[cfg(any(feature = "low", feature = "medium"))]
-        if let Some(sparse) = sparse.as_ref().filter(|_| {
-            selected & LINEAR_MASK == 0
-                || (crate::LOW_FAST_PATH && selected & !COMMON_LINEAR_MASK != 0)
-        }) {
-            return sparse.scan(selected, level);
-        }
-        if selected & LINEAR_MASK != 0 {
-            return scan_reader(pixels, image.width, image.height, selected, level);
-        }
+    // The halved copy and its thresholds are made once and passed on like the full ones.
+    let halved_pixels = std::sync::OnceLock::new();
+    let halved_thresholds = std::sync::Mutex::new(None);
+    let matrix_read =
+        |scan: &barcode_multiformat::Scan| has_verified_matrix(std::slice::from_ref(scan));
+    let full_scan = |selected: u64, level: usize| {
         let taken = thresholds.lock().ok().and_then(|mut shared| shared.take());
         let mut binary_images =
             taken.unwrap_or_else(|| Thresholds::new(pixels, image.width, image.height));
@@ -1331,10 +1350,69 @@ fn scan_additional(
         }
         scan
     };
+    let first_scan = |selected: u64, level: usize| {
+        #[cfg(any(feature = "low", feature = "medium"))]
+        if let Some(sparse) = sparse.as_ref().filter(|_| {
+            selected & LINEAR_MASK == 0
+                || (crate::LOW_FAST_PATH && selected & !COMMON_LINEAR_MASK != 0)
+        }) {
+            return sparse.scan(selected, level);
+        }
+        if selected & LINEAR_MASK != 0 {
+            return scan_reader(pixels, image.width, image.height, selected, level);
+        }
+        if (selected == DATA_MATRIX || selected == QR_CODE)
+            && POLICY.halved_matrix_side != 0
+            && image.width.max(image.height) > POLICY.halved_matrix_side
+            && image.width.min(image.height) >= 6
+        {
+            let (width, height, smaller) =
+                halved_pixels.get_or_init(|| halved_frame(pixels, image.width, image.height));
+            let taken = halved_thresholds
+                .lock()
+                .ok()
+                .and_then(|mut shared| shared.take());
+            let mut binary_images =
+                taken.unwrap_or_else(|| Thresholds::new(smaller, *width, *height));
+            let mut scan = scan_reader_with(
+                smaller,
+                [*width, *height],
+                selected,
+                AddOn::Ignore,
+                level,
+                COMPILED_MODE,
+                &mut binary_images,
+            );
+            if let Ok(mut shared) = halved_thresholds.lock() {
+                *shared = Some(binary_images);
+            }
+            scale_polygons(&mut scan, [*width, *height], [2 * width, 2 * height]);
+            // A located but unread region may hold a symbol too fine for the copy: the
+            // frame is read again at full size, keeping the copy's other reads.
+            let unread_region = scan.regions.iter().any(|region| {
+                !scan
+                    .barcodes
+                    .iter()
+                    .any(|read| centre_inside(&region.polygon, &read.polygon))
+            });
+            if !unread_region || (stop_after_first && matrix_read(&scan)) {
+                return scan;
+            }
+            let mut full = full_scan(selected, level);
+            for read in scan.barcodes {
+                if !full.barcodes.iter().any(|other| {
+                    centre_inside(&read.polygon, &other.polygon)
+                        || centre_inside(&other.polygon, &read.polygon)
+                }) {
+                    full.barcodes.push(read);
+                }
+            }
+            return full;
+        }
+        full_scan(selected, level)
+    };
     // One thread skips the remaining groups after a matrix read; concurrent groups have
     // all started by then.
-    let matrix_read =
-        |scan: &barcode_multiformat::Scan| has_verified_matrix(std::slice::from_ref(scan));
     let mut first_scans = if stop_after_first && !crate::matrix_frontend::runs_concurrently() {
         // Only a matrix read ends this loop, so the 2D groups run before the linear
         // ones, which lead the list, and QR Code, the most common, runs first.
@@ -2970,5 +3048,20 @@ mod averaged_coordinate_tests {
             super::averaged_pixels(&pixels, width, height, 1008),
             reference(&pixels, width, height, 1008)
         );
+    }
+}
+#[cfg(test)]
+mod halved_frame_tests {
+    use super::halved_frame;
+
+    #[test]
+    fn averages_blocks_and_drops_odd_edges() {
+        // 5 x 3: the last column and row fall outside the 2 x 1 halved copy.
+        let pixels = [
+            0, 255, 10, 20, 99, //
+            255, 0, 30, 41, 99, //
+            99, 99, 99, 99, 99,
+        ];
+        assert_eq!(halved_frame(&pixels, 5, 3), (2, 1, vec![128, 25]));
     }
 }
