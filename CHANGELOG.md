@@ -34,6 +34,11 @@
   when ink spread widens them. Such a code used to be found or missed depending
   on a few pixels of framing; 6 more PDF417 reads across the 2D and all-format
   test sets, same speed.
+- More flat or small PDF417 codes are found in large photos: a guard pattern
+  seen on only two sampled rows gets extra rows until it can be fitted, and the
+  search for a symbol's top and bottom stops at a dark background instead of
+  running on along it. 12 more PDF417 reads in the 2D and large-photo test
+  sets; frames without PDF417 cost no extra time.
 
 ## 1.8.1
 

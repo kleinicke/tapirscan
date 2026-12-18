@@ -241,8 +241,11 @@ fn extend_fit(
         let mut y = from;
         while (y - from).abs() < limit {
             y += sign * crate::numeric::usize_f32(step);
+            // The quiet zone beside the guard must stay light, or the walk
+            // runs on along a dark surface the symbol sits on.
+            let quiet = center(y, -1.5).is_some_and(|v| v > threshold);
             match center(y, bar) {
-                Some(v) if v <= threshold => {
+                Some(v) if v <= threshold && quiet => {
                     edge = y;
                     light_run = 0;
                 }
@@ -511,7 +514,14 @@ pub fn proposals(gray: &[u8], w: usize, h: usize) -> (Vec<(Quad, usize)>, bool) 
                 continue;
             }
         }
-        for y in (0..height).step_by(step) {
+        // A guard strip that has matched twice but has too few points to fit
+        // gets rows at a third of the step until it does, so flat symbols
+        // spanning only a few sampled rows still localize.
+        let fine = (step / 3).max(1);
+        let (mut next_y, mut dense_until) = (0, 0);
+        while let Some(y) = (next_y < height).then_some(next_y) {
+            next_y = if y < dense_until { y + fine } else { y + step };
+            let mut matched = false;
             sample(y, &mut row);
             if row.iter().all(|&value| value == row[0]) {
                 continue;
@@ -589,9 +599,15 @@ pub fn proposals(gray: &[u8], w: usize, h: usize) -> (Vec<(Quad, usize)>, bool) 
                                     let g = &strips[index];
                                     let p = g.points.last().unwrap();
                                     let dy = crate::numeric::usize_f32(y) - p[1];
+                                    // The module allowance for edge jitter shrinks on the finer
+                                    // rows, so a strip cannot creep along unrelated edges.
                                     dy > 0.
                                         && dy <= crate::numeric::usize_f32(step) * 3.
-                                        && (p[0] - edge_x).abs() <= dy * 1.5 + module * 2.
+                                        && (p[0] - edge_x).abs()
+                                            <= dy * 1.5
+                                                + module
+                                                    * (1. + dy / crate::numeric::usize_f32(step))
+                                                        .min(2.)
                                 })
                                 .min_by(|&a, &b| {
                                     let a = &strips[a];
@@ -604,6 +620,7 @@ pub fn proposals(gray: &[u8], w: usize, h: usize) -> (Vec<(Quad, usize)>, bool) 
                                 let g = &mut strips[index];
                                 g.points.push([edge_x, crate::numeric::usize_f32(y)]);
                                 g.module = (g.module * 3. + module) / 4.;
+                                matched |= g.points.len() < 4;
                             } else if strips.len() < 1024 {
                                 active.push(strips.len());
                                 strips.push(Strip {
@@ -620,6 +637,10 @@ pub fn proposals(gray: &[u8], w: usize, h: usize) -> (Vec<(Quad, usize)>, bool) 
                 }
             }
             std::mem::swap(&mut row, &mut previous_row);
+            if matched && fine < step {
+                dense_until = y + step;
+                next_y = y + fine;
+            }
         }
         for (strips, patient) in strips_by_mode
             .iter()
