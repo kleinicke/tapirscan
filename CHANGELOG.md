@@ -14,6 +14,11 @@
   on unread frames larger than full HD: with every format selected, 15–25 %
   less scan time on large photos without a read (6 % on 2D label photos), same
   reads.
+- Medium, High and Very High read more DataBar Limited codes in large photos:
+  the whole-image sweep now covers DataBar Limited, whose short symbols vanish
+  on the reduced raster that locates the other linear formats. 6 more of 231
+  generated DataBar Limited codes in Medium, about 1 % more scan time with every
+  format selected.
 
 ## 1.8.1
 

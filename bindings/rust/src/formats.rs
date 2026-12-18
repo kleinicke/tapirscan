@@ -13,7 +13,7 @@
 //! | EAN-13 alone: primary scanner before empty-frame recovery    | x | x | x | x |
 //! | **`scan_additional`**, the whole-image readers               |   |   |   |   |
 //! | linear sweep of every selected linear format                 | x |   |   |   |
-//! | linear sweep of `SWEPT`, plus a Code 128/39/ITF group        |   | x | x | x |
+//! | sweep of `SWEPT` and Limited, plus a Code 128/39/ITF group   |   | x | x | x |
 //! | 2D reader groups; QR and MaxiCode apart from the other 2D    | x | x | x | x |
 //! | QR and MaxiCode reduced copies above Full HD (`cfg` per mode)| x | x | x | x |
 //! | enlarged QR thumbnails                                       | x | x | x | x |
@@ -1227,12 +1227,14 @@ fn scan_additional(
     }
     // Localized linear recovery reads the other linear formats inside segment-voting boxes. The
     // whole-image sweep stays for DataBar (stacked rows) and, outside Medium's shared retail
-    // scan, EAN-8 and UPC-E; for the rest it only added wrong reads and time. Low keeps
-    // the full sweep.
+    // scan, EAN-8 and UPC-E; for the rest it only added wrong reads and time. DataBar
+    // Limited is swept too: a symbol only ten modules tall shrinks to a few pixels on the
+    // 768-pixel localization raster of a large photo, and so does its box. Low keeps the
+    // full sweep.
     let swept = if POLICY.sweep_all_linear {
         LINEAR_MASK
     } else {
-        SWEPT
+        SWEPT | barcode_multiformat::formats::DATA_BAR_LIMITED
     };
     let linear = enabled & LINEAR_MASK & swept;
     let matrix = enabled & !LINEAR_MASK;
