@@ -338,14 +338,22 @@ pub fn decode(runs: &[f32], s: usize) -> Option<Read> {
     if s + 45 > runs.len() {
         return None;
     }
+    // The guard and end runs are checked before the costlier finder matches.
+    let module = runs[s + 9..s + 14].iter().sum::<f32>() / 15.;
+    if (runs[s] - module).abs() > module
+        || (runs[s + 43] - module).abs() > module
+        || (runs[s + 44] - module).abs() > module
+    {
+        return None;
+    }
+    pitches(&runs[s + 1..], &runs[s + 14..], &runs[s + 9..])?;
+    pitches(&runs[s + 35..], &runs[s + 22..], &runs[s + 30..])?;
     let (left_finder, le) = finder(&runs[s + 9..], false)?;
     let (right_finder, re) = finder(&runs[s + 30..], true)?;
     let mut inside_left = runs[s + 14..s + 22].to_vec();
     inside_left.reverse();
     let mut outside_right = runs[s + 35..s + 43].to_vec();
     outside_right.reverse();
-    pitches(&runs[s + 1..], &runs[s + 14..], &runs[s + 9..])?;
-    pitches(&runs[s + 35..], &runs[s + 22..], &runs[s + 30..])?;
     let outside_left = character(&runs[s + 1..], false)?;
     let b = character(&inside_left, true)?;
     let c = character(&outside_right, false)?;
@@ -369,13 +377,6 @@ pub fn decode(runs: &[f32], s: usize) -> Option<Read> {
         checksum += 1;
     }
     if checksum != left_finder * 9 + right_finder {
-        return None;
-    }
-    let module = runs[s + 9..s + 14].iter().sum::<f32>() / 15.;
-    if (runs[s] - module).abs() > module
-        || (runs[s + 43] - module).abs() > module
-        || (runs[s + 44] - module).abs() > module
-    {
         return None;
     }
     let value = (chars[0].0 as u64 * 1597 + chars[1].0 as u64) * 4_537_077
@@ -637,9 +638,7 @@ fn halves(r: &[f32], first_black: bool) -> Vec<Half> {
                 continue;
             }
             let at = s + if side == 0 { 9 } else { 10 };
-            let Some((f, fe)) = finder(&r[at..], side == 1) else {
-                continue;
-            };
+            // The guard bars are checked before the costlier finder match.
             let module = r[at..at + 5].iter().sum::<f32>() / 15.;
             let guard = |v: f32| (v - module).abs() <= module * 0.65;
             if !guard(r[s]) || !guard(r[end - 1]) || (side == 1 && !guard(r[s + 1])) {
@@ -651,6 +650,9 @@ fn halves(r: &[f32], first_black: bool) -> Vec<Half> {
                 (s + 15, s + 2)
             };
             let Some((outer, inner)) = pitches(&r[outer..], &r[inner..], &r[at..]) else {
+                continue;
+            };
+            let Some((f, fe)) = finder(&r[at..], side == 1) else {
                 continue;
             };
             let (outside, inside) = if side == 0 {
