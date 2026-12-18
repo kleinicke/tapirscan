@@ -77,12 +77,20 @@ fn guard_at(runs: &[f32], s: usize) -> bool {
 }
 /// Guard pattern error after undoing print gain: ink spread widens the bars
 /// and narrows the spaces by the same amount, so the sums of neighbouring runs
-/// stay put. The best of a few gain steps counts.
+/// stay put. Blur under a dark threshold does the opposite, thinning narrow bars.
+/// The best of a few gain steps counts, in the direction the narrow runs lean.
 fn gain_error(runs: &[f32], pattern: &[u8]) -> f32 {
     let modules = f32::from(pattern.iter().sum::<u8>());
     let module = runs[..pattern.len()].iter().sum::<f32>() / modules;
+    let lean: f32 = (1..pattern.len() - 1)
+        .map(|i| {
+            let excess = runs[i] - f32::from(pattern[i]) * module;
+            if i % 2 == 0 { excess } else { -excess }
+        })
+        .sum();
+    let direction = if lean < 0. { -1. } else { 1. };
     let mut best = f32::INFINITY;
-    for gain in [0.25f32, 0.5] {
+    for gain in [0.25f32, 0.5].map(|gain| gain * direction) {
         let mut adjusted = [0f32; 9];
         for (i, value) in adjusted.iter_mut().enumerate().take(pattern.len()) {
             let shift = gain * module * if i % 2 == 0 { 1. } else { -1. };
@@ -846,6 +854,18 @@ mod guard_tests {
         }
         assert!(accepted > 1000);
         assert!(!possible_guard(&[2., 2., 2., 2.]));
+    }
+
+    #[test]
+    fn guards_with_thinned_bars_match() {
+        // A blurred start guard of 10-pixel modules, cut below mid-gray (measured on a
+        // photo): the narrow bars lose 3 pixels to their spaces.
+        let start = [83., 12., 7., 14., 7., 14., 7., 35.];
+        assert!(pattern_error(&start, &[8, 1, 1, 1, 1, 1, 1, 3]) > GUARD_ERROR);
+        assert!(guard_at(&start, 0));
+        // Print gain the other way still matches.
+        let gained = [83., 7., 13., 7., 13., 7., 13., 27.];
+        assert!(guard_at(&gained, 0));
     }
 }
 

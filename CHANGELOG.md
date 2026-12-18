@@ -29,6 +29,11 @@
   the finder, timing, corner pattern and both format copies, and samples it in
   gray with a threshold that follows the timing modules along the symbol.
   40 instead of 36 of 60 rMQR codes in 12-megapixel photos, same speed.
+- PDF417 codes with large, blurred modules are found in photos: the start and
+  stop patterns are also accepted when blur thins their narrow bars, not only
+  when ink spread widens them. Such a code used to be found or missed depending
+  on a few pixels of framing; 6 more PDF417 reads across the 2D and all-format
+  test sets, same speed.
 
 ## 1.8.1
 
