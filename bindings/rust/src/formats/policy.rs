@@ -168,10 +168,11 @@ pub(super) struct ModePolicy {
     pub fair_data_matrix_copies: &'static [CropCopy],
     /// Fair Data Matrix regions cropped per frame.
     pub fair_data_matrix_crops: usize,
-    /// Frames whose long side exceeds this read the Data Matrix and QR reader groups in
-    /// their first pass on a 2x2-averaged half-size copy; 0 never does. Component
-    /// labelling and finder search scale with the pixel count, while symbols of such
-    /// photos keep their modules at half size.
+    /// Frames whose long side exceeds this read the Data Matrix reader group in its first
+    /// pass on a 2x2-averaged half-size copy; 0 never does. Component labelling scales
+    /// with the pixel count, while symbols of such photos keep their modules at half
+    /// size. QR codes stay at full size: the copy loses those with modules under about
+    /// three pixels.
     pub halved_matrix_side: usize,
     /// The area-averaged Data Matrix copies of an unread frame, in order; empty in modes
     /// without them.

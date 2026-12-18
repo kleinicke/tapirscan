@@ -1327,9 +1327,6 @@ fn scan_additional(
     // starts its own. Thresholds are deterministic, so every group reads the same.
     let thresholds =
         std::sync::Mutex::new(Some(Thresholds::new(pixels, image.width, image.height)));
-    // The halved copy and its thresholds are made once and passed on like the full ones.
-    let halved_pixels = std::sync::OnceLock::new();
-    let halved_thresholds = std::sync::Mutex::new(None);
     let matrix_read =
         |scan: &barcode_multiformat::Scan| has_verified_matrix(std::slice::from_ref(scan));
     let full_scan = |selected: u64, level: usize| {
@@ -1361,32 +1358,22 @@ fn scan_additional(
         if selected & LINEAR_MASK != 0 {
             return scan_reader(pixels, image.width, image.height, selected, level);
         }
-        if (selected == DATA_MATRIX || selected == QR_CODE)
+        if selected == DATA_MATRIX
             && POLICY.halved_matrix_side != 0
             && image.width.max(image.height) > POLICY.halved_matrix_side
             && image.width.min(image.height) >= 6
         {
-            let (width, height, smaller) =
-                halved_pixels.get_or_init(|| halved_frame(pixels, image.width, image.height));
-            let taken = halved_thresholds
-                .lock()
-                .ok()
-                .and_then(|mut shared| shared.take());
-            let mut binary_images =
-                taken.unwrap_or_else(|| Thresholds::new(smaller, *width, *height));
+            let (width, height, smaller) = halved_frame(pixels, image.width, image.height);
             let mut scan = scan_reader_with(
-                smaller,
-                [*width, *height],
+                &smaller,
+                [width, height],
                 selected,
                 AddOn::Ignore,
                 level,
                 COMPILED_MODE,
-                &mut binary_images,
+                &mut Thresholds::new(&smaller, width, height),
             );
-            if let Ok(mut shared) = halved_thresholds.lock() {
-                *shared = Some(binary_images);
-            }
-            scale_polygons(&mut scan, [*width, *height], [2 * width, 2 * height]);
+            scale_polygons(&mut scan, [width, height], [2 * width, 2 * height]);
             // A located but unread region may hold a symbol too fine for the copy: the
             // frame is read again at full size, keeping the copy's other reads.
             let unread_region = scan.regions.iter().any(|region| {

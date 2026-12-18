@@ -3,10 +3,10 @@
 ## Unreleased
 
 - The writer API (`tapirscan/write`, `tapirscan.write`) is no longer a preview.
-- Medium reads Data Matrix and QR codes in large photos (long side over 3,072
-  pixels) faster, about 17 % less scan time on 12-megapixel retail photos: the
-  first whole-image pass runs on a half-size copy and returns to full size only
-  where a located code stays unread.
+- Medium reads Data Matrix codes in large photos (long side over 3,072 pixels)
+  faster, about 8–10 % less scan time on 12-megapixel photos with the common
+  formats: the first whole-image Data Matrix pass runs on a half-size copy and
+  returns to full size only where a located code stays unread.
 - DataBar and DataBar Expanded scans check the guard bars and character widths
   before the finder patterns: 6–8 % faster in photos when DataBar is selected
   alone, same reads.
