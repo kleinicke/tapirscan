@@ -19,6 +19,11 @@
   on the reduced raster that locates the other linear formats. 6 more of 231
   generated DataBar Limited codes in Medium, about 1 % more scan time with every
   format selected.
+- All modes read wide rMQR codes (77 to 139 modules) that are turned by a few
+  degrees: candidate grids are now judged on the timing pattern next to the
+  finder, before refinement fits the far end. 146 instead of 78 of 154
+  generated wide rMQR codes, and 36 instead of 23 of 60 rMQR codes in
+  12-megapixel photos, at the same speed.
 
 ## 1.8.1
 

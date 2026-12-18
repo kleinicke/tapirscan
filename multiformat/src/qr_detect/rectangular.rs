@@ -50,12 +50,25 @@ fn header(image: &[bool], size: [usize; 2], t: &Transform) -> Option<usize> {
     }
     (best.1 <= 1).then_some(best.0)
 }
-fn score(image: &[bool], size: [usize; 2], t: &Transform, version: usize) -> usize {
+/// Timing columns, from the finder's side, before which a candidate frame is judged: a
+/// frame taken from the finder alone drifts by several modules over the far columns
+/// of a wide symbol until `refine` fits it, so only the timing next to the finder can
+/// reject it.
+const CANDIDATE_COLUMNS: usize = 16;
+
+/// Timing modules sampled wrong under `t`, on columns from 12 up to `end`.
+fn score_until(
+    image: &[bool],
+    size: [usize; 2],
+    t: &Transform,
+    version: usize,
+    end: usize,
+) -> usize {
     let (w, h) = (tables::WIDTH[version], tables::HEIGHT[version]);
     let mut errors = 0;
     // Alignment columns are always dark where they meet a horizontal timing track.
     let group = tables::WIDTH[..5].iter().position(|&v| v == w);
-    for x in 12..w - 8 {
+    for x in 12..(w - 8).min(end) {
         let alignment = group.is_some_and(|g| tables::TABLE_D1[g * 4..g * 4 + 4].contains(&x));
         let expected = x % 2 == 0 || alignment;
         for y in [0, h - 1] {
@@ -63,6 +76,9 @@ fn score(image: &[bool], size: [usize; 2], t: &Transform, version: usize) -> usi
         }
     }
     errors
+}
+fn score(image: &[bool], size: [usize; 2], t: &Transform, version: usize) -> usize {
+    score_until(image, size, t, version, usize::MAX)
 }
 fn alignment_score(image: &[bool], size: [usize; 2], t: &Transform, version: usize) -> usize {
     let mut errors = score(image, size, t, version);
@@ -160,8 +176,9 @@ pub fn detect(
                                 let t = transform(frame, scale, angle);
                                 if let Some(info) = header(image, size, &t) {
                                     let version = info % 32;
-                                    let error = score(image, size, &t, version);
-                                    if error * 3 <= 2 * (tables::WIDTH[version] - 20) {
+                                    let end = (tables::WIDTH[version] - 8).min(CANDIDATE_COLUMNS);
+                                    let error = score_until(image, size, &t, version, end);
+                                    if error * 3 <= 2 * (end - 12) {
                                         candidates.push((error, version, t));
                                     }
                                 }
