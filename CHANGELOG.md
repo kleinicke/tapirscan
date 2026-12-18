@@ -10,9 +10,10 @@
 - DataBar and DataBar Expanded scans check the guard bars and character widths
   before the finder patterns: 6–8 % faster in photos when DataBar is selected
   alone, same reads.
-- Medium no longer repeats the denser DataBar sweep on unread frames larger
-  than full HD: with every format selected, 10–20 % less scan time on large
-  photos without a read (5 % on 2D label photos), same reads.
+- Medium no longer repeats the denser DataBar sweep or the second Micro QR scan
+  on unread frames larger than full HD: with every format selected, 15–25 %
+  less scan time on large photos without a read (6 % on 2D label photos), same
+  reads.
 
 ## 1.8.1
 

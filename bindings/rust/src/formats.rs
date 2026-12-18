@@ -1702,9 +1702,10 @@ fn merge_extras(
 #[cfg(not(feature = "low"))]
 const UNREAD_DATA_BAR_SWEEP_EFFORT: usize = 1;
 
-/// Adds what `scan_additional` left to a frame without a retail read: the denser `DataBar`
-/// sweep of a frame up to full HD that its readers read nothing on, the second Micro QR
-/// scan when that sweep read nothing either, then the averaged Data Matrix copies.
+/// Adds what `scan_additional` left to a frame without a retail read: on frames up to
+/// full HD that its readers read nothing on, the denser `DataBar` sweep and then, when
+/// that read nothing either, the second Micro QR scan; then the averaged Data Matrix
+/// copies.
 /// `mask` is the one it was given and `gray` the copy it made of a frame that is not
 /// already one contiguous gray plane.
 #[cfg(not(feature = "low"))]
@@ -1716,6 +1717,7 @@ fn unread_frame_copies(
 ) -> Vec<barcode_multiformat::Scan> {
     let matrix = mask & !PRIMARY_RETAIL & !LINEAR_MASK;
     let micro_qr = POLICY.micro_qr_unread_effort != 0
+        && !exceeds_full_hd(image.width, image.height)
         && matrix & MICRO_QR_CODE != 0
         && scans.iter().all(|scan| scan.barcodes.is_empty());
     let data_matrix = POLICY.data_matrix_averaged_unread_only && matrix & DATA_MATRIX != 0;

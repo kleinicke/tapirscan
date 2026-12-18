@@ -125,12 +125,12 @@ pub(super) struct ModePolicy {
     // 2D reader groups and their recoveries (`scan_additional`).
     /// Effort of reader groups that contain QR.
     pub qr_effort: usize,
-    /// Effort of a second Micro QR scan on frames where no reader read anything, after
-    /// the retail scan; zero for none. High and Very High scan Micro QR that hard in
-    /// their reader groups.
+    /// Effort of a second Micro QR scan on frames up to full HD where no reader read
+    /// anything, after the retail scan; zero for none. On larger frames it read nothing
+    /// more. High and Very High scan Micro QR that hard in their reader groups.
     pub micro_qr_unread_effort: usize,
     /// Frames up to full HD where no reader read anything get a denser sweep for `DataBar`
-    /// and `DataBar` Expanded, after the retail scan; on larger frames it cost a third of
+    /// and `DataBar` Expanded, after the retail scan; on larger frames it cost a sixth of
     /// a barcode-free photo's scan with every format selected and read nothing more.
     /// High and Very High sweep every frame denser still.
     pub data_bar_unread_sweep: bool,
