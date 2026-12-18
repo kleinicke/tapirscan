@@ -24,6 +24,11 @@
   finder, before refinement fits the far end. 146 instead of 78 of 154
   generated wide rMQR codes, and 36 instead of 23 of 60 rMQR codes in
   12-megapixel photos, at the same speed.
+- Wide rMQR codes seen at an angle, and those under uneven light, read more
+  often: when the affine grid does not decode, rMQR fits a perspective grid to
+  the finder, timing, corner pattern and both format copies, and samples it in
+  gray with a threshold that follows the timing modules along the symbol.
+  40 instead of 36 of 60 rMQR codes in 12-megapixel photos, same speed.
 
 ## 1.8.1
 

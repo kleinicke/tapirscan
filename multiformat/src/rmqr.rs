@@ -2,7 +2,12 @@
 //! This module does not locate symbols in images or guess a sampling transform.
 use crate::{qr, reed_solomon, rmqr_tables as table};
 
-fn format_position(bit: usize, width: usize, height: usize, right: bool) -> (usize, usize) {
+pub(crate) fn format_position(
+    bit: usize,
+    width: usize,
+    height: usize,
+    right: bool,
+) -> (usize, usize) {
     if right {
         if bit < 15 {
             (width - 8 + bit / 5, height - 6 + bit % 5)
