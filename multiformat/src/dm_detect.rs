@@ -1217,72 +1217,131 @@ fn clock_track_is_flat(
             let bit = image[row.cast_unsigned() * width + column.cast_unsigned()];
             transitions += usize::from(step > 0 && bit != previous);
             previous = bit;
-        }
-        // The two outer runs are cut by the ends of the quad.
-        if transitions >= 5 {
-            return false;
+            // The two outer runs are cut by the ends of the quad. A later sample
+            // outside the frame would also end the check with `false`.
+            if transitions >= 5 {
+                return false;
+            }
         }
     }
     true
 }
-fn l_border_edges(image: &[bool], w: usize, h: usize, quad: [Point; 4]) -> [usize; 4] {
+/// Direction from the middle of each side of `quad` toward its center, with its length;
+/// `None` when a side lies within a pixel of the center, which leaves no L to measure.
+fn l_border_insets(quad: [Point; 4]) -> Option<[([f32; 2], f32); 4]> {
     let center = quad
         .iter()
         .fold([0., 0.], |s, p| [s[0] + p[0] * 0.25, s[1] + p[1] * 0.25]);
-    let mut solid = [0; 4];
-    for edge in 0..4 {
-        let edge_start = quad[edge];
-        let edge_end = quad[(edge + 1) % 4];
+    let mut insets = [([0.; 2], 0.); 4];
+    for (edge, inset) in insets.iter_mut().enumerate() {
+        let (edge_start, edge_end) = (quad[edge], quad[(edge + 1) % 4]);
         let inward = [
             center[0] - f32::midpoint(edge_start[0], edge_end[0]),
             center[1] - f32::midpoint(edge_start[1], edge_end[1]),
         ];
         let length = inward[0].hypot(inward[1]);
         if length < 1. {
-            return [0; 4];
+            return None;
         }
-        for offset in [0.25, 0.75, 1.5, length / 32., length / 12.] {
-            let mut black = 0;
-            for i in 0..24 {
-                let fraction = (crate::numeric::usize_f32(i)
-                    + 0.2
-                    + (crate::numeric::usize_f32(i) * 0.381_966).fract() * 0.6)
-                    / 24.;
-                let x = crate::numeric::f32_isize(
-                    (edge_start[0]
-                        + fraction * (edge_end[0] - edge_start[0])
-                        + inward[0] * offset / length)
-                        .floor(),
-                );
-                let y = crate::numeric::f32_isize(
-                    (edge_start[1]
-                        + fraction * (edge_end[1] - edge_start[1])
-                        + inward[1] * offset / length)
-                        .floor(),
-                );
-                if x >= 0
-                    && y >= 0
-                    && x < (w).cast_signed()
-                    && y < (h).cast_signed()
-                    && image[(y).cast_unsigned() * w + (x).cast_unsigned()]
-                {
-                    black += 1;
-                }
-                // Consumers only distinguish <15, 15..17 and >=18 samples.
-                // Stop when this offset cannot improve that classification,
-                // or when it has already reached the highest class.
-                let needed = if solid[edge] >= 15 { 18 } else { 15 };
-                if black >= 18 || black + (23 - i) < needed {
-                    break;
-                }
+        *inset = (inward, length);
+    }
+    Some(insets)
+}
+
+/// Positions along a side that [`l_border_edge`] samples, jittered so that no
+/// clock-track frequency is locked to.
+fn l_border_fractions() -> [f32; 24] {
+    std::array::from_fn(|i| {
+        let i = crate::numeric::usize_f32(i);
+        (i + 0.2 + (i * 0.381_966).fract() * 0.6) / 24.
+    })
+}
+
+/// Most solid samples (of 24 per offset) found just inside one side of `quad`.
+/// Consumers only distinguish <15, 15..17 and >=18 samples, and with `only_solid` only
+/// >=18 from the rest, so the count stops growing when it cannot change that class.
+fn l_border_edge(
+    image: &[bool],
+    (w, h): (usize, usize),
+    quad: [Point; 4],
+    edge: usize,
+    (inward, length): ([f32; 2], f32),
+    fractions: &[f32; 24],
+    only_solid: bool,
+) -> usize {
+    let (edge_start, edge_end) = (quad[edge], quad[(edge + 1) % 4]);
+    let along = [edge_end[0] - edge_start[0], edge_end[1] - edge_start[1]];
+    let mut solid = 0;
+    for offset in [0.25, 0.75, 1.5, length / 32., length / 12.] {
+        let shift = [inward[0] * offset / length, inward[1] * offset / length];
+        let mut black = 0;
+        for (i, &fraction) in fractions.iter().enumerate() {
+            let x =
+                crate::numeric::f32_isize((edge_start[0] + fraction * along[0] + shift[0]).floor());
+            let y =
+                crate::numeric::f32_isize((edge_start[1] + fraction * along[1] + shift[1]).floor());
+            if x >= 0
+                && y >= 0
+                && x < (w).cast_signed()
+                && y < (h).cast_signed()
+                && image[(y).cast_unsigned() * w + (x).cast_unsigned()]
+            {
+                black += 1;
             }
-            solid[edge] = solid[edge].max(black);
-            if black >= 18 {
+            // Stop when this offset cannot improve that classification,
+            // or when it has already reached the highest class.
+            let needed = if only_solid || solid >= 15 { 18 } else { 15 };
+            if black >= 18 || black + (23 - i) < needed {
                 break;
             }
         }
+        solid = solid.max(black);
+        if black >= 18 {
+            break;
+        }
     }
     solid
+}
+
+fn l_border_edges(image: &[bool], w: usize, h: usize, quad: [Point; 4]) -> [usize; 4] {
+    let Some(insets) = l_border_insets(quad) else {
+        return [0; 4];
+    };
+    let fractions = l_border_fractions();
+    std::array::from_fn(|edge| {
+        l_border_edge(image, (w, h), quad, edge, insets[edge], &fractions, false)
+    })
+}
+
+/// The edge counts of [`l_border_edges`] when two adjacent sides are mostly solid (at
+/// least 18 of 24 samples), else `None`. Every such pair holds one of the sides 0 and 2,
+/// so a quad with neither is rejected after those two; and when side 0 is not solid, side 2
+/// is measured only for whether it is.
+fn l_border_admitted(image: &[bool], w: usize, h: usize, quad: [Point; 4]) -> Option<[usize; 4]> {
+    let insets = l_border_insets(quad)?;
+    let fractions = l_border_fractions();
+    let measure = |edge: usize, only_solid: bool| {
+        l_border_edge(
+            image,
+            (w, h),
+            quad,
+            edge,
+            insets[edge],
+            &fractions,
+            only_solid,
+        )
+    };
+    let mut solid = [0; 4];
+    solid[0] = measure(0, false);
+    solid[2] = measure(2, solid[0] < 18);
+    if solid[0] < 18 && solid[2] < 18 {
+        return None;
+    }
+    solid[1] = measure(1, false);
+    solid[3] = measure(3, false);
+    (0..4)
+        .any(|i| solid[i] >= 18 && solid[(i + 1) % 4] >= 18)
+        .then_some(solid)
 }
 // Closed-form rectangle-to-quadrilateral mapping. Every size hypothesis has
 // this rectangular source, so a general eight-equation elimination is wasteful.
@@ -1813,10 +1872,9 @@ fn detect_with_retries(
             full |= limited;
             let skip = std::mem::replace(&mut tried[mode], proposals.len());
             for original in proposals.into_iter().skip(skip) {
-                let solid = l_border_edges(image, w, h, original);
-                if !(0..4).any(|i| solid[i] >= 18 && solid[(i + 1) % 4] >= 18) {
+                let Some(solid) = l_border_admitted(image, w, h, original) else {
                     continue;
-                }
+                };
                 let center = original
                     .iter()
                     .fold([0., 0.], |s, p| [s[0] + p[0] / 4., s[1] + p[1] / 4.]);

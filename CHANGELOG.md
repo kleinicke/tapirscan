@@ -47,6 +47,10 @@
   one box again instead of being tried as separate partial symbols. 18 more
   EAN/UPC reads in the retail and rotation test sets, no new wrong values, same
   speed.
+- Frames without a Data Matrix code spend less time looking for one: a
+  candidate's finder pattern is rejected after checking two of its sides when
+  neither can belong to the L. About 1 % faster on photos without codes, same
+  reads.
 
 ## 1.8.1
 
