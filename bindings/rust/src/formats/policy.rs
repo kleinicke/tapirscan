@@ -129,8 +129,10 @@ pub(super) struct ModePolicy {
     /// the retail scan; zero for none. High and Very High scan Micro QR that hard in
     /// their reader groups.
     pub micro_qr_unread_effort: usize,
-    /// Frames where no reader read anything get a denser sweep for `DataBar` and `DataBar`
-    /// Expanded, after the retail scan. High and Very High sweep every frame denser still.
+    /// Frames up to full HD where no reader read anything get a denser sweep for `DataBar`
+    /// and `DataBar` Expanded, after the retail scan; on larger frames it cost a third of
+    /// a barcode-free photo's scan with every format selected and read nothing more.
+    /// High and Very High sweep every frame denser still.
     pub data_bar_unread_sweep: bool,
     /// Unresolved QR regions are resampled on their projected module grid.
     pub qr_grid_projection: bool,

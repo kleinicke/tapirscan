@@ -1703,8 +1703,8 @@ fn merge_extras(
 const UNREAD_DATA_BAR_SWEEP_EFFORT: usize = 1;
 
 /// Adds what `scan_additional` left to a frame without a retail read: the denser `DataBar`
-/// sweep of a frame its readers read nothing on, the second Micro QR scan when that
-/// sweep read nothing either, then the averaged Data Matrix copies.
+/// sweep of a frame up to full HD that its readers read nothing on, the second Micro QR
+/// scan when that sweep read nothing either, then the averaged Data Matrix copies.
 /// `mask` is the one it was given and `gray` the copy it made of a frame that is not
 /// already one contiguous gray plane.
 #[cfg(not(feature = "low"))]
@@ -1719,12 +1719,14 @@ fn unread_frame_copies(
         && matrix & MICRO_QR_CODE != 0
         && scans.iter().all(|scan| scan.barcodes.is_empty());
     let data_matrix = POLICY.data_matrix_averaged_unread_only && matrix & DATA_MATRIX != 0;
-    let data_bar =
-        if POLICY.data_bar_unread_sweep && scans.iter().all(|scan| scan.barcodes.is_empty()) {
-            mask & (DATA_BAR | DATA_BAR_EXPANDED)
-        } else {
-            0
-        };
+    let data_bar = if POLICY.data_bar_unread_sweep
+        && !exceeds_full_hd(image.width, image.height)
+        && scans.iter().all(|scan| scan.barcodes.is_empty())
+    {
+        mask & (DATA_BAR | DATA_BAR_EXPANDED)
+    } else {
+        0
+    };
     if !micro_qr && !data_matrix && data_bar == 0 {
         return scans;
     }
