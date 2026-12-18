@@ -510,11 +510,16 @@ pub fn checksum(d: &[u8]) -> bool {
             == 0
 }
 fn quiet(r: &[f32], start: usize, end: usize, module: f32, min: f32) -> bool {
+    quiet_sides(r, start, end, [module, module], min)
+}
+/// `quiet` with the leading and trailing quiet zones measured in their own module
+/// widths.
+fn quiet_sides(r: &[f32], start: usize, end: usize, module: [f32; 2], min: f32) -> bool {
     start > 0
-        && r[start - 1] >= module * if start == 1 { min.min(0.5) } else { min }
+        && r[start - 1] >= module[0] * if start == 1 { min.min(0.5) } else { min }
         && (end == r.len()
             || r.get(end).is_some_and(|&x| {
-                x >= module
+                x >= module[1]
                     * if end + 1 == r.len() {
                         min.min(0.5)
                     } else {
@@ -1329,11 +1334,16 @@ fn itf(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
     while at + 3 <= r.len() && out.len() < 80 {
         // A bias-corrected start is weaker evidence: require ITF-6 or longer.
         let shortest = if corrected { 6 } else { 4 };
-        if out.len() >= shortest && stop(at) && quiet(r, s, at + 3, module, 7.) {
+        // A curved or tilted label foreshortens one end more than the other: measure
+        // the trailing quiet zone in the stop pattern's narrow width where that is smaller.
+        let end_module = module.min(f32::midpoint(r[at + 1], r[at + 2]));
+        if out.len() >= shortest && stop(at) && quiet_sides(r, s, at + 3, [module, end_module], 7.)
+        {
             let error = err / crate::numeric::usize_f32(out.len());
             // A quiet zone cut by the edge of the runs is weaker evidence: then no
             // element may leave the model.
-            let cut = !full_quiet_zones(r, s, at + 3, module, 7.);
+            let cut =
+                !(r[s - 1] >= module * 7. && r.get(at + 3).is_some_and(|&q| q >= end_module * 7.));
             if !itf_consistent(r, s, &out, cut) || code39_fits_better(r, s, at + 3, error) {
                 return None;
             }
@@ -1368,7 +1378,9 @@ fn itf(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
 /// ITF has no per-character structure: any ten runs with two wide bars and two wide
 /// spaces form a digit pair, so fragments of other symbols can parse as ITF. A real
 /// symbol prints every element from one narrow/wide model: fit narrow and wide bar and
-/// space widths to the data characters. A local print defect (a stain, a stamp over
+/// space widths to the data characters, each digit pair first scaled to the mean pair
+/// width so that a label foreshortened towards one end (curved or tilted) keeps one
+/// model. A local print defect (a stain, a stamp over
 /// the bars) may move a few elements, at most one per three digit pairs, by more than
 /// a narrow module from their class; the others must lie on average within a quarter
 /// module. A misparsed Code 39 symbol puts narrow elements into wide classes across
@@ -1377,16 +1389,21 @@ fn itf_consistent(r: &[f32], s: usize, digits: &[u8], cut: bool) -> bool {
     // Per class: bar narrow, bar wide, space narrow, space wide.
     let mut sums = [0f32; 4];
     let mut counts = [0u8; 4];
+    let pairs = digits.len() / 2;
+    let widths: Vec<f32> = (0..pairs)
+        .map(|pair| r[s + 4 + pair * 10..][..10].iter().sum())
+        .collect();
+    let scale = smooth_scale(&widths);
     let classify = |pair: usize, i: usize| -> [(f32, usize); 2] {
         let at = s + 4 + pair * 10 + 2 * i;
         let bars = ITF_DIGITS[usize::from(digits[2 * pair])];
         let spaces = ITF_DIGITS[usize::from(digits[2 * pair + 1])];
+        let k = scale[pair];
         [
-            (r[at], usize::from(bars & (16 >> i) != 0)),
-            (r[at + 1], 2 + usize::from(spaces & (16 >> i) != 0)),
+            (r[at] * k, usize::from(bars & (16 >> i) != 0)),
+            (r[at + 1] * k, 2 + usize::from(spaces & (16 >> i) != 0)),
         ]
     };
-    let pairs = digits.len() / 2;
     for pair in 0..pairs {
         for i in 0..5 {
             for (width, class) in classify(pair, i) {
@@ -1416,6 +1433,56 @@ fn itf_consistent(r: &[f32], s: usize, digits: &[u8], cut: bool) -> bool {
     }
     outliers <= if cut { 0 } else { 1.max(pairs / 3) }
         && total <= narrow * 0.25 * crate::numeric::usize_f32(pairs * 10 - outliers)
+}
+/// Factors that bring each digit pair to the mean pair width along a quadratic fit of
+/// the pair widths over the symbol: the smooth change of scale across a curved or
+/// tilted label, which leaves pair-to-pair width errors in place. Fewer than five
+/// pairs keep one scale.
+fn smooth_scale(widths: &[f32]) -> Vec<f32> {
+    let count = widths.len();
+    if count < 5 {
+        return vec![1.; count];
+    }
+    let basis = |i: usize| {
+        let x = crate::numeric::usize_f64(i);
+        [1., x, x * x]
+    };
+    // Least squares on the pair index: normal equations of 1, x and x², solved by
+    // Cramer's rule.
+    let mut normal = [[0f64; 3]; 3];
+    let mut rhs = [0f64; 3];
+    for (i, &width) in widths.iter().enumerate() {
+        let terms = basis(i);
+        for row in 0..3 {
+            for col in 0..3 {
+                normal[row][col] += terms[row] * terms[col];
+            }
+            rhs[row] += terms[row] * f64::from(width);
+        }
+    }
+    let det = |m: &[[f64; 3]; 3]| {
+        m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
+            - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+            + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0])
+    };
+    let whole = det(&normal);
+    let coef: [f64; 3] = std::array::from_fn(|k| {
+        let mut replaced = normal;
+        for row in 0..3 {
+            replaced[row][k] = rhs[row];
+        }
+        det(&replaced) / whole
+    });
+    let fit: Vec<f64> = (0..count)
+        .map(|i| basis(i).iter().zip(coef).map(|(t, c)| t * c).sum())
+        .collect();
+    if fit.iter().any(|&f| f <= 0.) {
+        return vec![1.; count];
+    }
+    let mean = fit.iter().sum::<f64>() / crate::numeric::usize_f64(count);
+    fit.iter()
+        .map(|&f| crate::numeric::f64_f32(mean / f))
+        .collect()
 }
 /// On overlap prefer the format with more structure. Code 39 characters are nine
 /// elements, three of them wide, from a fixed table, separated by a narrow gap; they
@@ -2586,6 +2653,28 @@ mod itf_tests {
             stained[narrow_bar] += (ratio - 1.) * module * 0.5;
             assert_eq!(decode(&stained, false, ITF).len(), 1, "{text}");
         }
+    }
+
+    #[test]
+    fn reads_itf_foreshortened_towards_one_end() {
+        // A label turned away from the camera: the scale falls from 1 to 0.4 along the
+        // symbol, so wide elements at the far end are as wide as narrow ones at the
+        // start, and the far quiet zone is under seven start modules.
+        let text = "12345678901231";
+        let runs = itf_runs(text, 3., 2.5, 0.);
+        let total: f32 = runs.iter().sum();
+        let mut at = 0.;
+        let shrunk: Vec<f32> = runs
+            .iter()
+            .map(|&run| {
+                let scale = 1. - 0.6 * (at + run / 2.) / total;
+                at += run;
+                run * scale
+            })
+            .collect();
+        let reads = decode(&shrunk, false, ITF);
+        assert_eq!(reads.len(), 1);
+        assert_eq!(reads[0].text, text);
     }
 
     /// Runs of a Code 39 symbol cut by a crop at random places, starting with the

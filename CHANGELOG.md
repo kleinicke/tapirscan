@@ -51,6 +51,12 @@
   candidate's finder pattern is rejected after checking two of its sides when
   neither can belong to the L. About 1 % faster on photos without codes, same
   reads.
+- ITF codes on curved labels and labels seen at an angle read more often: the
+  quiet zone after the stop pattern is measured in that end's own module width,
+  and the narrow/wide check follows the smooth change of scale along the
+  symbol. 30 instead of 19 of 34 generated ITF-14 codes on bottles and curved
+  labels, 3 more ITF reads in the all-format and mixed-linear sets, no new
+  wrong values in 10,500 retail photos, same speed.
 
 ## 1.8.1
 
