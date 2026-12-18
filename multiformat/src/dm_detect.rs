@@ -645,6 +645,15 @@ fn component_hull(
     sorted_hull(boundary)
 }
 
+/// Background texture in large photos binarizes into long thin lines whose pixel
+/// counts outrank a small symbol; such sparse components rank after compact ones.
+fn component_is_sparse(component: &Component) -> bool {
+    let width = component.x1 - component.x0 + 1;
+    let height = component.y1 - component.y0 + 1;
+    crate::numeric::usize_f32(component.count)
+        < SPARSE_FILL * crate::numeric::usize_f32(width * height)
+}
+
 fn component_is_eligible(component: &Component) -> bool {
     let width = component.x1 - component.x0 + 1;
     let height = component.y1 - component.y0 + 1;
@@ -661,6 +670,8 @@ const BASE_PROPOSALS: usize = 100;
 const DENSE_BASE_PROPOSALS: usize = 400;
 /// Reads that mark a frame as a sheet of symbols whose candidate list may grow.
 const DENSE_READS: usize = 8;
+/// Share of its bounding box below which a component ranks after all fuller ones.
+const SPARSE_FILL: f32 = 0.03;
 fn proposals_from_components(
     components: Components,
     h: usize,
@@ -669,10 +680,11 @@ fn proposals_from_components(
     let mut row_min = vec![usize::MAX; h];
     let mut row_max = vec![0; h];
     let mut touched_rows = Vec::new();
-    // The final proposal order is descending component size, then origin
-    // (unique per component). The hull test below only drops components, so
-    // building hulls and quadrilaterals lazily in that order, until the
-    // proposal budget is filled, gives the same proposals.
+    // The final proposal order is compact before sparse components, then
+    // descending component size, then origin (unique per component). The
+    // hull test below only drops components, so building hulls and
+    // quadrilaterals lazily in that order, until the proposal budget is
+    // filled, gives the same proposals.
     let Components { list, runs } = components;
     let components = Components {
         list: Vec::new(),
@@ -680,8 +692,12 @@ fn proposals_from_components(
     };
     let mut eligible_components: Vec<Component> =
         list.into_iter().filter(component_is_eligible).collect();
-    eligible_components
-        .sort_unstable_by(|a, b| b.count.cmp(&a.count).then(a.origin.cmp(&b.origin)));
+    eligible_components.sort_unstable_by(|a, b| {
+        component_is_sparse(a)
+            .cmp(&component_is_sparse(b))
+            .then(b.count.cmp(&a.count))
+            .then(a.origin.cmp(&b.origin))
+    });
     let mut proposals = Vec::new();
     let mut base_count = 0;
     let mut limited = false;

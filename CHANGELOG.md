@@ -39,6 +39,9 @@
   search for a symbol's top and bottom stops at a dark background instead of
   running on along it. 12 more PDF417 reads in the 2D and large-photo test
   sets; frames without PDF417 cost no extra time.
+- Small, dense Data Matrix codes in large photos with textured backgrounds
+  are found: thin texture lines no longer take the candidate slots ahead of
+  the symbol. 5 more Data Matrix reads in 12-megapixel photos, same speed.
 
 ## 1.8.1
 
