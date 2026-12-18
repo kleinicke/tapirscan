@@ -276,7 +276,8 @@ fn segments(g: &[f32], w: usize, h: usize) -> Vec<Segment> {
 }
 
 /// Parallelogram of a cluster: scan axis from the principal axis of the member centres (unless
-/// a narrow cluster spreads mostly along its bars), bar direction from the length-weighted
+/// a narrow cluster spreads mostly along its bars, more than 45 degrees off the bar normal; a
+/// symbol sheared by a curved label stays within that), bar direction from the length-weighted
 /// mean segment angle. Returns `None` when the two axes are nearly parallel.
 fn parallelogram(
     segs: &[Segment],
@@ -302,7 +303,7 @@ fn parallelogram(
     if d[0] * across[0] + d[1] * across[1] < 0. {
         d = [-d[0], -d[1]];
     }
-    if d[0] * across[0] + d[1] * across[1] < 30_f64.to_radians().cos() {
+    if d[0] * across[0] + d[1] * across[1] < 45_f64.to_radians().cos() {
         d = across;
     }
     let (c2, s2) = members.iter().fold((0., 0.), |(c, s_), &m| {
@@ -677,9 +678,9 @@ fn quad_area(q: &Quad) -> f64 {
 }
 
 /// Collinear fragments of one symbol (blur, damage, glare or an image border can split its
-/// bars into several clusters) also get their union box: scan axes within 10 degrees, offset
-/// across the bars below half a box height, and along the scan axis less than 30% of the longer
-/// box apart. The fragments stay as proposals, so two separate adjacent symbols keep their boxes.
+/// bars into several clusters) also get their union box: scan axes within 15 degrees (curved
+/// labels shear the fragments), offset across the bars below half a box height, and along the
+/// scan axis less than 30% of the longer box apart. The fragments stay as proposals, so two separate adjacent symbols keep their boxes.
 fn fragment_unions(out: &[(Proposal, usize)]) -> Vec<(Proposal, usize)> {
     const CONSIDERED: usize = 12;
     const UNIONS: usize = 4;
@@ -706,7 +707,7 @@ fn fragment_unions(out: &[(Proposal, usize)]) -> Vec<(Proposal, usize)> {
             let (a, b) = (out[i].0.polygon, out[j].0.polygon);
             let (u, n, wa, ha) = frame(&a);
             let (ub, _, wb, hb) = frame(&b);
-            if (u[0] * ub[1] - u[1] * ub[0]).abs() > 10_f64.to_radians().sin() {
+            if (u[0] * ub[1] - u[1] * ub[0]).abs() > 15_f64.to_radians().sin() {
                 continue;
             }
             let along = |p: [f64; 2]| (p[0] - a[0][0]) * u[0] + (p[1] - a[0][1]) * u[1];

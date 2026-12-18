@@ -42,6 +42,11 @@
 - Small, dense Data Matrix codes in large photos with textured backgrounds
   are found: thin texture lines no longer take the candidate slots ahead of
   the symbol. 5 more Data Matrix reads in 12-megapixel photos, same speed.
+- Linear codes on curved labels (jars, cans, bottles) are found more often:
+  when the label shears the bars, the fragments of one symbol are joined into
+  one box again instead of being tried as separate partial symbols. 18 more
+  EAN/UPC reads in the retail and rotation test sets, no new wrong values, same
+  speed.
 
 ## 1.8.1
 
