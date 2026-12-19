@@ -96,6 +96,11 @@
   narrow bars under two pixels wide: small blurred Code 39 symbols now read, 10
   more of the all-format photos, with no new wrong values in about 20,000
   development frames.
+- KIX symbols on labels with narrow margins read: the label edge beyond the last
+  bar no longer counts as a further bar (which made the reader treat the row as a
+  part of a longer one). Symbols cut off by the image border are still not read.
+  Generated bench set KIX 32 -> 37/60, no change on about 18,000 development
+  frames.
 
 ## 1.8.1
 

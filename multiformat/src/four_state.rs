@@ -649,6 +649,9 @@ struct Ink<'a> {
 }
 
 impl Ink<'_> {
+    fn inside(&self, p: [f64; 2]) -> bool {
+        p[0] >= 0. && p[1] >= 0. && p[0] < usize_f64(self.width) && p[1] < usize_f64(self.height)
+    }
     /// Whether `p` is ink. Points outside the image count as ink: a row that
     /// reaches the border may continue beyond it.
     fn at(&self, p: [f64; 2]) -> bool {
@@ -735,10 +738,24 @@ fn classify_along(
         let lines = [-0.2, 0., 0.2].map(|across| {
             (0..=12).any(|step| {
                 let along = end + sign * pitch * (0.75 + 0.125 * f64::from(step));
-                ink.at([
-                    mean[0] + row[0] * along + up[0] * across * pitch,
-                    mean[1] + row[1] * along + up[1] * across * pitch,
-                ])
+                let point = |shift: f64, across: f64| {
+                    [
+                        mean[0] + row[0] * (along + shift) + up[0] * across,
+                        mean[1] + row[1] * (along + shift) + up[1] * across,
+                    ]
+                };
+                let next = point(0., across * pitch);
+                if !ink.at(next) {
+                    return false;
+                }
+                // Ink that also lies far beyond both bar ends is a line such as a
+                // label edge, not a further bar. The image border always continues.
+                let beyond = |across: f64| {
+                    [-0.25, 0., 0.25]
+                        .iter()
+                        .any(|&shift| ink.at(point(shift * pitch, across)))
+                };
+                !(ink.inside(next) && beyond(1.3 * top) && beyond(-1.3 * bottom))
             })
         });
         lines.iter().filter(|&&hit| hit).count() >= 2

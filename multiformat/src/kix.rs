@@ -174,4 +174,29 @@ mod tests {
         let (gray, width, height) = render(&bars[..32], 3., 0., 0);
         assert_eq!(scan(&gray, width, height, 2), ["1231FZ13"]);
     }
+
+    #[test]
+    fn reads_labels_with_narrow_margins() {
+        // A label three modules wider than the symbol on every side, on a dark
+        // background: its edges run far past the bar ends and are no further bars.
+        let bars = zint_bars([
+            "0A 0A 0A 0A 28 A0 0A 0A A0 28 88",
+            "AA AA AA AA AA AA AA AA AA AA AA",
+            "22 28 82 22 82 A0 22 82 82 A0 88",
+        ]);
+        let (mut gray, width, height) = render(&bars, 3., 0., 0);
+        let (left, right) = (
+            width / 2 - 3 * bars.len() - 9,
+            width / 2 + 3 * bars.len() + 6,
+        );
+        let (top, bottom) = (height / 2 - 24, height / 2 + 24);
+        for (y, row) in gray.chunks_mut(width).enumerate() {
+            for (x, value) in row.iter_mut().enumerate() {
+                if !(left..right).contains(&x) || !(top..bottom).contains(&y) {
+                    *value = 40;
+                }
+            }
+        }
+        assert_eq!(scan(&gray, width, height, 1), ["1231FZ13XHS"]);
+    }
 }
