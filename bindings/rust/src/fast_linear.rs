@@ -86,6 +86,9 @@ const SHARPENED_CONTRAST: f32 = 6.;
 /// without a linear read. Its restored profiles may also read Code 39: narrow elements
 /// blurred to a few gray levels separate only at this strength.
 pub(crate) const STRONG_CONTRAST: f32 = 9.;
+/// Offset in pixels of the two side lines averaged into every row of
+/// `SourceProfile::StrongBand`.
+const STRONG_BAND: f64 = 3.;
 const SAMPLE_LIMIT: usize = match TIER {
     2 => 3072,
     4 | 8 | 16 => 2048,
@@ -855,6 +858,11 @@ pub(crate) enum SourceProfile {
     WideEan,
     #[cfg(not(feature = "low"))]
     BandEan(f64),
+    /// The strong contrast hypothesis on rows averaged along the bars, which keeps the few
+    /// gray levels that heavy blur leaves of the narrow elements above the pixel noise
+    /// that the restoration amplifies.
+    #[cfg(not(feature = "low"))]
+    StrongBand,
     /// Wide high-pass hypothesis for blurred or ghosted photographs.
     Highpass(f32),
     /// Strong contrast restoration of a heavily blurred print, read only by the
@@ -882,9 +890,22 @@ impl SourceProfile {
             None
         }
     }
+    fn strong_band(self) -> bool {
+        #[cfg(not(feature = "low"))]
+        {
+            matches!(self, Self::StrongBand)
+        }
+        #[cfg(feature = "low")]
+        {
+            let _ = self;
+            false
+        }
+    }
     fn contrast(self) -> f32 {
         match self {
             Self::Gray(strength) => strength,
+            #[cfg(not(feature = "low"))]
+            Self::StrongBand => STRONG_CONTRAST,
             // Discovery uses the wider 1.5 kernel; continuity uses the existing
             // narrow 2.25 kernel and its stricter source-line confirmation.
             #[cfg(not(feature = "low"))]
@@ -902,6 +923,8 @@ impl SourceProfile {
     fn restored_code39(self) -> u64 {
         match self {
             Self::Gray(strength) if strength >= STRONG_CONTRAST => linear::CODE39,
+            #[cfg(not(feature = "low"))]
+            Self::StrongBand => linear::CODE39,
             _ => 0,
         }
     }
@@ -920,7 +943,7 @@ impl SourceProfile {
             #[cfg(not(feature = "low"))]
             Self::Inverted => true,
             #[cfg(not(feature = "low"))]
-            Self::WideEan | Self::BandEan(_) => false,
+            Self::WideEan | Self::BandEan(_) | Self::StrongBand => false,
             Self::Highpass(_) => false,
             #[cfg(feature = "low")]
             Self::Sharpened(_) => false,
@@ -957,7 +980,7 @@ impl SourceProfile {
         match self {
             Self::Gray(_) => false,
             #[cfg(not(feature = "low"))]
-            Self::Color(_) | Self::Inverted => false,
+            Self::Color(_) | Self::Inverted | Self::StrongBand => false,
             #[cfg(not(feature = "low"))]
             Self::WideEan | Self::BandEan(_) => true,
             Self::Highpass(_) => false,
@@ -1467,6 +1490,8 @@ fn sample_candidate_profile(
         }
     } else if let Some(offset) = SourceProfile::band(candidate.profile) {
         sampler.sample_band_limited(im, a, b, 2., 1536, offset);
+    } else if candidate.profile.strong_band() {
+        sampler.sample_band_limited(im, a, b, DENSITY, SAMPLE_LIMIT, STRONG_BAND);
     } else if dense {
         sampler.sample_dense(im, a, b);
     } else {

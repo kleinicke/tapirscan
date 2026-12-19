@@ -131,6 +131,12 @@
   blur merge. Synthetic format sheets PDF417 37 -> 43 of 60 (with curved labels 63
   -> 70 of 108); 4 more labelled reads (plus 3 of a binary payload) on the
   development sets, no lost or false reads, time within 0.3%.
+- Code 128, Code 39, ITF, Code 93 and MSI: frames that the strong contrast retry
+  still leaves without a linear read try its two boxes once more on rows averaged
+  along the bars, which keeps heavily blurred narrow elements above the pixel
+  noise. These reads need three agreeing rows, and ITF from them eight digits. 20
+  more labelled reads on the development sets (Code 39 +10, ITF +5, Code 128 +5),
+  none lost, no false reads, time within 1%.
 
 ## 1.8.1
 

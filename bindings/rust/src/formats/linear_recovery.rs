@@ -227,6 +227,9 @@ fn separate_outlines<'a>(outlines: impl IntoIterator<Item = &'a crate::Quad>) ->
 
 /// Boxes tried by the strong contrast hypothesis (`fast_linear::STRONG_CONTRAST`).
 const STRONG_CONTRAST_BOXES: usize = 2;
+/// Fewest rows and ITF digits of a read kept from `SourceProfile::StrongBand`.
+const STRONG_BAND_SUPPORT: u64 = 3;
+const STRONG_ITF_DIGITS: usize = 8;
 
 /// Linear formats for which one localized pass can end a first-hit scan.
 const FIRST_PASS_LINEAR: u64 = PRIMARY_RETAIL
@@ -753,6 +756,27 @@ impl Scanner {
                             crate::fast_linear::STRONG_CONTRAST,
                         ),
                     )?;
+                    reads.extend(crate::linear_duplicates::merge(extra, image));
+                }
+                // Rows averaged along the bars read some boxes that restoration of single
+                // rows leaves too noisy. Neighbouring averaged rows share pixels, so a read
+                // needs more of them; short ITF has no check digit to guard it.
+                if recovery_mask != 0 && !reads.iter().any(is_linear_read) {
+                    let strongest = &proposals[..proposals.len().min(STRONG_CONTRAST_BOXES)];
+                    let (extra, _) = crate::fast_linear::recover_proposals_as(
+                        image,
+                        strongest,
+                        recovery_mask,
+                        sampler,
+                        crate::fast_linear::SourceProfile::StrongBand,
+                    )?;
+                    let extra = extra
+                        .into_iter()
+                        .filter(|read| {
+                            read.support >= STRONG_BAND_SUPPORT
+                                && (read.format != "ITF" || read.text.len() >= STRONG_ITF_DIGITS)
+                        })
+                        .collect();
                     reads.extend(crate::linear_duplicates::merge(extra, image));
                 }
                 #[cfg(any(feature = "high", feature = "very-high"))]
