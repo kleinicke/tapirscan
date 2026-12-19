@@ -88,6 +88,10 @@
   rest does not, the reader tries perspective-corrected grids. Generated symbols
   tilted by 25 to 55 degrees now read, and 5 more of the all-format photos; frames
   with unreadable MaxiCode symbols take a few milliseconds longer.
+- Medium reads Code 39 from the strong contrast restoration that frames without
+  any linear read already try, so heavily blurred Code 39 symbols (narrow elements
+  defocused past about 0.6 module) decode; other checkless formats stay limited to
+  original profiles.
 
 ## 1.8.1
 

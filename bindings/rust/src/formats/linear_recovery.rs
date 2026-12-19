@@ -225,9 +225,7 @@ fn separate_outlines<'a>(outlines: impl IntoIterator<Item = &'a crate::Quad>) ->
     kept.len()
 }
 
-/// Contrast restoration, and boxes it is tried in, of the last Code 128/39/93 and ITF
-/// hypothesis on frames without a linear read.
-const STRONG_CONTRAST: f32 = 9.;
+/// Boxes tried by the strong contrast hypothesis (`fast_linear::STRONG_CONTRAST`).
 const STRONG_CONTRAST_BOXES: usize = 2;
 
 /// Linear formats for which one localized pass can end a first-hit scan.
@@ -749,7 +747,9 @@ impl Scanner {
                         strongest,
                         recovery_mask,
                         sampler,
-                        crate::fast_linear::SourceProfile::Gray(STRONG_CONTRAST),
+                        crate::fast_linear::SourceProfile::Gray(
+                            crate::fast_linear::STRONG_CONTRAST,
+                        ),
                     )?;
                     reads.extend(crate::linear_duplicates::merge(extra, image));
                 }

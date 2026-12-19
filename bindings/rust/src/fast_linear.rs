@@ -82,6 +82,10 @@ const SPECK_MISSES: usize = 6;
 /// ordinary 2.25 restoration does not separate them for the whole-profile threshold.
 #[cfg(feature = "low")]
 const SHARPENED_CONTRAST: f32 = 6.;
+/// Contrast restoration of Medium's last Code 128/39/93 and ITF hypothesis on frames
+/// without a linear read. Its restored profiles may also read Code 39: narrow elements
+/// blurred to a few gray levels separate only at this strength.
+pub(crate) const STRONG_CONTRAST: f32 = 9.;
 const SAMPLE_LIMIT: usize = match TIER {
     2 => 3072,
     4 | 8 | 16 => 2048,
@@ -894,6 +898,13 @@ impl SourceProfile {
             _ => 0.,
         }
     }
+    /// Code 39 bits kept for restored profiles of the strong contrast hypothesis.
+    fn restored_code39(self) -> u64 {
+        match self {
+            Self::Gray(strength) if strength >= STRONG_CONTRAST => linear::CODE39,
+            _ => 0,
+        }
+    }
     fn color(self) -> u8 {
         match self {
             #[cfg(not(feature = "low"))]
@@ -1272,10 +1283,11 @@ fn sample_line_density(
     for method in 0..methods {
         candidate.restored = method >= THRESHOLDS;
         // Code39 has no mandatory checksum. Restored narrow bars can turn H
-        // into B consistently across rows, so only original profiles may add it;
-        // the same holds for the checkless opt-in bar codes.
+        // into B consistently across rows, so only original profiles may add it,
+        // except under the strong hypothesis of frames without any linear read;
+        // the checkless opt-in bar codes stay original-only.
         let active_mask = if candidate.restored {
-            candidate.mask & !UNCHECKED_BARS
+            candidate.mask & !(UNCHECKED_BARS & !candidate.profile.restored_code39())
         } else {
             candidate.mask
         };
