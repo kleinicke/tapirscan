@@ -92,7 +92,7 @@ fn either(row: &Row, decode: fn(&[Bar]) -> Option<String>) -> Option<(String, Ro
     decode(&rotated.bars).map(|text| (text, rotated))
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum Pass {
     /// A cached threshold image.
     Mode(usize),
@@ -131,7 +131,9 @@ pub fn detect(
     // windows about a module across separate blurred bars. Next to the paper at
     // the bar ends the window mean rises and blurred gaps fall below it, joining
     // neighbours; a margin below the mean keeps the gaps open there. High and
-    // Very High (`mode` 2 and 3) try a further window size.
+    // Very High (`mode` 2 and 3) try a further window size. The margin pass runs only
+    // where an earlier pass found bar rows: on frames without any it cost a quarter of
+    // the postal scan time and read nothing.
     let passes: &[Pass] = match (effort, mode) {
         (0, _) => &[Pass::Mode(1)],
         (_, 0 | 1) => &[Pass::Mode(1), Pass::Mode(0), FINE, WIDE],
@@ -146,7 +148,11 @@ pub fn detect(
             WIDE,
         ],
     };
+    let mut any_rows = false;
     for &pass in passes {
+        if pass == WIDE && !any_rows {
+            break;
+        }
         let (rows, stopped) = match pass {
             Pass::Mode(0) if binary_images.is_duplicate(1) => continue,
             Pass::Mode(mode) => four_state::rows(binary_images.get(mode), width, height, two_state),
@@ -163,6 +169,7 @@ pub fn detect(
             }
         };
         limited |= stopped;
+        any_rows |= !rows.is_empty();
         for row in rows {
             let read = selected
                 .iter()
