@@ -1546,6 +1546,10 @@ fn codabar_one(r: &[f32]) -> Option<(usize, f32)> {
     }
     best
 }
+/// Quiet zone required on both sides of a Codabar symbol, in narrow modules (from the
+/// narrowest element of its start character). Labels often print less than the
+/// specified 10; wide elements inside a symbol are at most 3.
+const CODABAR_QUIET_MODULES: f32 = 3.5;
 fn codabar(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
     let one = codabar_one;
     let (first, mut err) = one(&r[s..])?;
@@ -1553,7 +1557,7 @@ fn codabar(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
         return None;
     }
     let module = r[s..s + 7].iter().copied().fold(f32::INFINITY, f32::min);
-    if s == 0 || (s != 1 && r[s - 1] < module * 5.) {
+    if s == 0 || (s != 1 && r[s - 1] < module * CODABAR_QUIET_MODULES) {
         return None;
     }
     let mut at = s + 8;
@@ -1584,7 +1588,7 @@ fn codabar(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
             let (sums, means, deviation) = two_width_model(elements, &(1.4..=4.1), 0.75)?;
             let global_error = deviation / sums.iter().sum::<f32>();
             let module = f32::midpoint(means[0], means[2]);
-            if global_error > 0.19 || !quiet(r, s, at + 7, module, 5.) {
+            if global_error > 0.19 || !quiet(r, s, at + 7, module, CODABAR_QUIET_MODULES) {
                 return None;
             }
             // As for Code 39: a one- or two-character symbol needs full quiet zones.
