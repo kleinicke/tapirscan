@@ -121,6 +121,11 @@
   gently warped paper read more often. Synthetic curved 2D set Data Matrix 24 ->
   29 of 118; 6 more labelled Data Matrix reads on the development sets, no lost
   reads, time unchanged.
+- Micro QR: an orientation of a finder under three pixels a module that does not
+  decode from the threshold image is tuned in gray to the separation of its
+  finder, separator and timing modules, then sampled against the level they give.
+  Synthetic format sheets Micro QR 29 -> 34 of 60, curved labels 26 -> 29 of 42; 4
+  more labelled reads in large frames, no lost or new false reads, time within 1%.
 
 ## 1.8.1
 

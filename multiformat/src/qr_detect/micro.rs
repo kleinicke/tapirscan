@@ -14,6 +14,8 @@ const ATTEMPTS: usize = 64;
 /// timing modules of eight orientations at every turn and scale correction, so
 /// this bounds a pass over texture with hundreds of finder-like squares.
 const SCORED_QUADS: usize = 256;
+/// Finder modules, in pixels, below which an undecoded orientation is refined in gray.
+const GRAY_MODULE: f32 = 3.;
 /// Grid decodes per finder, best-ranked orientations first.
 const FINDER_CANDIDATES: usize = 4;
 /// Module-size corrections of the finder estimate.
@@ -203,14 +205,39 @@ fn candidate(image: &[bool], w: usize, h: usize, grid: [f32; 8]) -> Option<Candi
     })
 }
 
+/// The read of a symbol of side `n` sampled on the grid `t`.
+fn detection(read: crate::qr::Payload, n: usize, t: &[f32; 8], support: usize) -> Detection {
+    let nf = crate::numeric::usize_f32(n);
+    Detection {
+        assembled_rows: false,
+        bytes: Some(read.bytes),
+        structured_append: None,
+        reader_initialization: false,
+        linked: false,
+        addon: None,
+        format: "MicroQRCode".into(),
+        text: read.text,
+        polygon: [[0., 0.], [nf, 0.], [nf, nf], [0., nf]].map(|[x, y]| map(t, x, y)),
+        support,
+        error: crate::numeric::usize_f32(read.corrected),
+        codabar_start_stop: None,
+        gs1: false,
+    }
+}
+
 pub(super) fn inside(polygon: &[[f32; 2]; 4], x: f32, y: f32) -> bool {
     let side = |a: [f32; 2], b: [f32; 2]| (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]);
     let sides: [f32; 4] = std::array::from_fn(|i| side(polygon[i], polygon[(i + 1) % 4]));
     sides.iter().all(|&s| s >= 0.) || sides.iter().all(|&s| s <= 0.)
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The finder search shares its threshold and gray frames, work budget and undecoded regions."
+)]
 fn decode_finder(
     image: &[bool],
+    gray: &[u8],
     w: usize,
     h: usize,
     finder: &Finder,
@@ -279,23 +306,15 @@ fn decode_finder(
                     continue;
                 };
                 if let Some(read) = micro_qr::decode_matrix(&grid, n, c.symbol, c.mask) {
-                    let nf = crate::numeric::usize_f32(n);
-                    return Some(Detection {
-                        assembled_rows: false,
-                        bytes: Some(read.bytes),
-                        structured_append: None,
-                        reader_initialization: false,
-                        linked: false,
-                        addon: None,
-                        format: "MicroQRCode".into(),
-                        text: read.text,
-                        polygon: [[0., 0.], [nf, 0.], [nf, nf], [0., nf]]
-                            .map(|[x, y]| map(t, x, y)),
-                        support: finder.support,
-                        error: crate::numeric::usize_f32(read.corrected),
-                        codabar_start_stop: None,
-                        gs1: false,
-                    });
+                    return Some(detection(read, n, t, finder.support));
+                }
+            }
+            if finder.module < GRAY_MODULE && budget.attempts < ATTEMPTS {
+                budget.attempts += 1;
+                if let Some((read, t)) =
+                    super::micro_gray::decode(gray, (w, h), &c.transform, c.symbol, c.mask)
+                {
+                    return Some(detection(read, n, &t, finder.support));
                 }
             }
         }
@@ -324,6 +343,7 @@ fn decode_finder(
 )]
 pub(super) fn recover(
     image: &[bool],
+    gray: &[u8],
     w: usize,
     h: usize,
     finders: &[Finder],
@@ -343,7 +363,8 @@ pub(super) fn recover(
         {
             continue;
         }
-        if let Some(read) = decode_finder(image, w, h, finder, budget, &mut limited, regions) {
+        if let Some(read) = decode_finder(image, gray, w, h, finder, budget, &mut limited, regions)
+        {
             results.push(read);
             used.push(finder.clone());
         }
@@ -387,6 +408,7 @@ mod tests {
         let mut results = Vec::new();
         let limited = recover(
             &bits,
+            &vec![0; w * h],
             w,
             h,
             &finders,

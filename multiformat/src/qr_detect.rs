@@ -5,6 +5,7 @@ mod curved;
 mod finder_index;
 mod grid;
 mod micro;
+mod micro_gray;
 pub mod rectangular;
 use crate::{Detection, qr};
 mod partial;
@@ -2105,6 +2106,7 @@ pub fn detect_symbols(
         if symbols.micro {
             micro_limited |= micro::recover(
                 image,
+                gray,
                 w,
                 h,
                 &finders,
