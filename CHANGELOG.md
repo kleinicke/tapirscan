@@ -110,6 +110,11 @@
   Code 39, Code 93 and ITF now include MSI. Generated bench set MSI 43 -> 50/80
   (18 of the 80 carry no check digit and stay unread by design), no change on
   about 20,000 development frames.
+- MaxiCode: the finder now fits the bullseye as an ellipse along 32 rays, so
+  symbols tilted in two directions (an ellipse leaning off the image axes) are
+  sampled on the right grid; the previous axis-aligned shape is tried after it.
+  Synthetic camera MaxiCode 41 -> 62 of 120, stress sheets 493 -> 642 of 700, no
+  new false reads.
 
 ## 1.8.1
 

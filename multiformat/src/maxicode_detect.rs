@@ -433,6 +433,90 @@ fn score(bits: &[bool], w: usize, h: usize, t: &[f32; 6], template: &[(f32, f32,
     }
     errors
 }
+/// The bullseye's shape as the symmetric matrix `[a, b, d]` mapping the unit circle onto it,
+/// scaled to the center's mean pitch: fitted to the first five ring edges along 32 directions,
+/// so a tilt that leans the ellipse off the image axes is followed.
+fn ellipse(bits: &[bool], w: usize, h: usize, c: &Center) -> Option<[f32; 3]> {
+    let reach = 7. * c.sx.max(c.sy);
+    // Normal equations of the conic fit x'Mx = 1 with M = [m0 m1; m1 m2].
+    let mut normal = [0f64; 9];
+    let mut rhs = [0f64; 3];
+    let mut used = 0;
+    for k in 0..32u8 {
+        let (sin, cos) = (f32::from(k) * std::f32::consts::PI / 16.).sin_cos();
+        let mut state = pixel(bits, w, h, c.x, c.y)?;
+        if state {
+            return None;
+        }
+        let (mut edges, mut sum, mut radius) = (0, 0., 0.25);
+        while edges < 5 && radius < reach {
+            let now = pixel(bits, w, h, c.x + radius * cos, c.y + radius * sin)?;
+            if now != state {
+                state = now;
+                edges += 1;
+                sum += radius;
+            }
+            radius += 0.25;
+        }
+        if edges < 5 {
+            continue;
+        }
+        let (px, py) = (f64::from(sum * cos), f64::from(sum * sin));
+        let row = [px * px, 2. * px * py, py * py];
+        for (i, &ri) in row.iter().enumerate() {
+            for (j, &rj) in row.iter().enumerate() {
+                normal[i * 3 + j] += ri * rj;
+            }
+            rhs[i] += ri;
+        }
+        used += 1;
+    }
+    if used < 20 {
+        return None;
+    }
+    let conic = solve3(normal, rhs)?;
+    // Eigen-decomposition of the conic [m0 m1; m1 m2]; the shape is its inverse square root.
+    let (tr, det) = (
+        conic[0] + conic[2],
+        conic[0] * conic[2] - conic[1] * conic[1],
+    );
+    if det <= 0. || tr <= 0. {
+        return None;
+    }
+    let disc = (tr * tr / 4. - det).max(0.).sqrt();
+    let (l1, l2) = (tr / 2. + disc, tr / 2. - disc);
+    let angle = 0.5 * (2. * conic[1]).atan2(conic[0] - conic[2]);
+    let (sin, cos) = angle.sin_cos();
+    let (r1, r2) = (1. / l1.sqrt(), 1. / l2.sqrt());
+    let norm = f64::from(c.sx * c.sy).sqrt() / (r1 * r2).sqrt();
+    let (r1, r2) = (r1 * norm, r2 * norm);
+    let shape = [
+        r1 * cos * cos + r2 * sin * sin,
+        (r1 - r2) * cos * sin,
+        r1 * sin * sin + r2 * cos * cos,
+    ];
+    Some(shape.map(crate::numeric::f64_f32))
+}
+/// Cramer's rule for the 3 x 3 system `a x = b`.
+fn solve3(a: [f64; 9], b: [f64; 3]) -> Option<[f64; 3]> {
+    let det = |m: &[f64; 9]| {
+        m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6])
+            + m[2] * (m[3] * m[7] - m[4] * m[6])
+    };
+    let d = det(&a);
+    if d.abs() < 1e-12 {
+        return None;
+    }
+    let mut out = [0.; 3];
+    for (k, o) in out.iter_mut().enumerate() {
+        let mut m = a;
+        for (i, &bi) in b.iter().enumerate() {
+            m[i * 3 + k] = bi;
+        }
+        *o = det(&m) / d;
+    }
+    Some(out)
+}
 pub fn detect(
     w: usize,
     h: usize,
@@ -461,67 +545,76 @@ pub fn detect(
             }) {
                 continue;
             }
-            let mut candidates = Vec::new();
-            for angle in 0..360 {
-                let a = crate::numeric::f64_f32(f64::from(angle)).to_radians();
-                let (sin, cos) = a.sin_cos();
-                for scale in [0.94, 0.97, 1., 1.03, 1.06] {
-                    let t = [
-                        c.sx * cos * scale,
-                        -c.sx * sin * scale,
-                        c.x,
-                        c.sy * sin * scale,
-                        c.sy * cos * scale,
-                        c.y,
-                    ];
-                    let error = score(bits, w, h, &t, &template);
-                    if error <= 5 {
-                        candidates.push((error, t));
+            let fitted = ellipse(bits, w, h, &c);
+            let axes = [c.sx, 0., c.sy];
+            // Shape times rotation gives any affine map of the circular finder. The fit
+            // follows tilted symbols; on small ones its noisy ring edges can be a little
+            // off, so the axis-aligned shape is tried after it.
+            let shapes = fitted.map_or(vec![axes], |fitted| vec![fitted, axes]);
+            'shapes: for [sa, sb, sd] in shapes {
+                let mut candidates = Vec::new();
+                for angle in 0..360 {
+                    let a = crate::numeric::f64_f32(f64::from(angle)).to_radians();
+                    let (sin, cos) = a.sin_cos();
+                    for scale in [0.94, 0.97, 1., 1.03, 1.06] {
+                        let t = [
+                            (sa * cos + sb * sin) * scale,
+                            (sb * cos - sa * sin) * scale,
+                            c.x,
+                            (sb * cos + sd * sin) * scale,
+                            (sd * cos - sb * sin) * scale,
+                            c.y,
+                        ];
+                        let error = score(bits, w, h, &t, &template);
+                        if error <= 5 {
+                            candidates.push((error, t));
+                        }
                     }
                 }
-            }
-            candidates.sort_by_key(|c| c.0);
-            limited |= candidates.len() > 32;
-            for (error, t) in candidates.into_iter().take(32) {
-                let polygon = [
-                    [-14.5, -14.433_757],
-                    [15.5, -14.433_757],
-                    [15.5, 14.433_757],
-                    [-14.5, 14.433_757],
-                ]
-                .map(|[x, y]| point(&t, x, y));
-                if error <= 2 {
-                    regions.add(
-                        "MaxiCode",
-                        polygon,
-                        1. - crate::numeric::usize_f32(error)
-                            / crate::numeric::usize_f32(template.len()),
-                        c.support,
-                    );
-                }
-                let affine = sample(bits, w, h, &t, [0., 0.]);
-                let mut read = maxicode::decode_matrix(&affine);
-                if read.is_none() && error <= 2 && maxicode::primary_corrects(&affine) {
-                    read = perspective_grid()
-                        .find_map(|tilt| maxicode::decode_matrix(&sample(bits, w, h, &t, tilt)));
-                }
-                if let Some(read) = read {
-                    results.push(Detection {
-                        assembled_rows: false,
-                        bytes: Some(read.bytes),
-                        structured_append: read.structured_append,
-                        reader_initialization: read.reader_initialization,
-                        linked: false,
-                        addon: None,
-                        codabar_start_stop: None,
-                        format: "MaxiCode".into(),
-                        text: read.text,
-                        polygon,
-                        support: c.support,
-                        error: crate::numeric::usize_f32(read.corrected),
-                        gs1: false,
-                    });
-                    break;
+                candidates.sort_by_key(|c| c.0);
+                limited |= candidates.len() > 32;
+                for (error, t) in candidates.into_iter().take(32) {
+                    let polygon = [
+                        [-14.5, -14.433_757],
+                        [15.5, -14.433_757],
+                        [15.5, 14.433_757],
+                        [-14.5, 14.433_757],
+                    ]
+                    .map(|[x, y]| point(&t, x, y));
+                    if error <= 2 {
+                        regions.add(
+                            "MaxiCode",
+                            polygon,
+                            1. - crate::numeric::usize_f32(error)
+                                / crate::numeric::usize_f32(template.len()),
+                            c.support,
+                        );
+                    }
+                    let affine = sample(bits, w, h, &t, [0., 0.]);
+                    let mut read = maxicode::decode_matrix(&affine);
+                    if read.is_none() && error <= 2 && maxicode::primary_corrects(&affine) {
+                        read = perspective_grid().find_map(|tilt| {
+                            maxicode::decode_matrix(&sample(bits, w, h, &t, tilt))
+                        });
+                    }
+                    if let Some(read) = read {
+                        results.push(Detection {
+                            assembled_rows: false,
+                            bytes: Some(read.bytes),
+                            structured_append: read.structured_append,
+                            reader_initialization: read.reader_initialization,
+                            linked: false,
+                            addon: None,
+                            codabar_start_stop: None,
+                            format: "MaxiCode".into(),
+                            text: read.text,
+                            polygon,
+                            support: c.support,
+                            error: crate::numeric::usize_f32(read.corrected),
+                            gs1: false,
+                        });
+                        break 'shapes;
+                    }
                 }
             }
         }
@@ -547,6 +640,31 @@ mod bounded_work_tests {
                 let band = crate::numeric::f32_usize((dx.hypot(dy) + 2.5) / 5.);
                 bits[y * w + x] = band <= 5 && band % 2 == 1;
             }
+        }
+    }
+    #[test]
+    fn ellipse_follows_a_bullseye_leaning_off_the_axes() {
+        // Bands of 5 pixels, as in `draw_bullseye`, under the shape [1.3 0.4; 0.4 0.9].
+        let [xx, xy, yy] = [1.3f32, 0.4, 0.9];
+        let det = xx * yy - xy * xy;
+        let bits = pattern(200, 200, |x, y| {
+            let dx = crate::numeric::usize_f32(x) - 100.;
+            let dy = crate::numeric::usize_f32(y) - 100.;
+            let (u, v) = ((yy * dx - xy * dy) / det, (xx * dy - xy * dx) / det);
+            let band = crate::numeric::f32_usize((u.hypot(v) + 2.5) / 5.);
+            band <= 5 && band % 2 == 1
+        });
+        let pitch = 5. * det.sqrt();
+        let center = Center {
+            x: 100.,
+            y: 100.,
+            sx: pitch,
+            sy: pitch,
+            support: 1,
+        };
+        let shape = ellipse(&bits, 200, 200, &center).expect("fitted");
+        for (got, want) in shape.iter().zip([xx, xy, yy].map(|v| v * 5.)) {
+            assert!((got - want).abs() < 0.15, "{shape:?}");
         }
     }
     #[test]
