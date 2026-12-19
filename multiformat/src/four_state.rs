@@ -601,16 +601,38 @@ fn classify_as(
 
 /// Cuts between short and tall bar ends for a two-state row: one side splits
 /// in two heights and the other is level, so every bar reaches it.
+///
+/// The level side may vary by a quarter of the step between short and tall
+/// ends, so that perspective, which scales the bars along the row, still passes;
+/// four-state rows step about as much on both sides.
 fn two_state_cuts(tops: &[f64], bottoms: &[f64], pitch: f64) -> Option<(f64, f64)> {
-    let level = |values: &[f64]| {
-        let (low, high) = values
+    let range = |values: &[f64]| {
+        values
             .iter()
-            .fold((f64::MAX, f64::MIN), |(l, h), &v| (l.min(v), h.max(v)));
-        high - low < 0.35 * pitch
+            .fold((f64::MAX, f64::MIN), |(l, h), &v| (l.min(v), h.max(v)))
+    };
+    let step = |values: &[f64], cut: f64| {
+        let below = values
+            .iter()
+            .copied()
+            .filter(|&v| v < cut)
+            .fold(f64::MIN, f64::max);
+        let above = values
+            .iter()
+            .copied()
+            .filter(|&v| v > cut)
+            .fold(f64::MAX, f64::min);
+        above - below
+    };
+    let level = |values: &[f64], step: f64| {
+        let (low, high) = range(values);
+        high - low < (0.35 * pitch).max(0.25 * step)
     };
     match (split(tops, pitch), split(bottoms, pitch)) {
-        (Some(top), None) if level(bottoms) => Some((top, f64::NEG_INFINITY)),
-        (None, Some(bottom)) if level(tops) => Some((f64::NEG_INFINITY, bottom)),
+        (Some(top), None) if level(bottoms, step(tops, top)) => Some((top, f64::NEG_INFINITY)),
+        (None, Some(bottom)) if level(tops, step(bottoms, bottom)) => {
+            Some((f64::NEG_INFINITY, bottom))
+        }
         _ => None,
     }
 }
@@ -973,6 +995,18 @@ mod tests {
     fn equal_bars_have_no_states() {
         let (bits, width, height) = draw(&[Bar::Full; 20]);
         assert!(rows(&bits, width, height, false).0.is_empty());
+    }
+
+    #[test]
+    fn two_state_level_side_follows_perspective() {
+        // Tall and short tops 20 apart; bottoms drift by 2.7 over the row (pitch 7),
+        // as under slight perspective.
+        let tops: Vec<f64> = (0..40).map(|i| if i % 3 == 0 { 27. } else { 6. }).collect();
+        let bottoms: Vec<f64> = (0..40).map(|i| 13. + 2.7 * f64::from(i) / 39.).collect();
+        assert!(two_state_cuts(&tops, &bottoms, 7.).is_some());
+        // Ends that step on both sides are no two-state row.
+        let stepped: Vec<f64> = (0..40).map(|i| if i % 2 == 0 { 9. } else { 15. }).collect();
+        assert!(two_state_cuts(&tops, &stepped, 7.).is_none());
     }
 
     #[test]

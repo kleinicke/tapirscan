@@ -57,6 +57,11 @@
   symbol. 30 instead of 19 of 34 generated ITF-14 codes on bottles and curved
   labels, 3 more ITF reads in the all-format and mixed-linear sets, no new
   wrong values in 10,500 retail photos, same speed.
+- POSTNET and PLANET codes seen at a slight angle read more often: the bar ends
+  that should line up may now drift by a quarter of the tall/short height step
+  along the row, as perspective makes them do. 117 instead of 92 of 173
+  generated POSTNET codes and 62 instead of 60 of 110 PLANET codes, no reads in
+  18,000 photos and generated frames without postal codes, same speed.
 
 ## 1.8.1
 
