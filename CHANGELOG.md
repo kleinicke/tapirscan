@@ -75,6 +75,9 @@
 - MSI Plessey labels with narrow quiet zones read: 3 instead of 8 modules on each
   side are enough. 43 instead of 39 of 80 generated codes; no new values in
   18,000 photos scanned for all unchecked formats.
+- ITF labels with narrow quiet zones read: 4 instead of 7 modules on each side are
+  enough. 48 instead of 46 of 60 generated codes and one more in 5,315 photos; no
+  new values in 18,000 photos.
 
 ## 1.8.1
 

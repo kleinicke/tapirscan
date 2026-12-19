@@ -1304,6 +1304,9 @@ fn code39_with_gain(
     *limited |= at + 9 <= runs.len() && out.len() >= 128;
     None
 }
+/// Quiet zone required on both sides of an ITF symbol, in narrow modules. Labels
+/// often print less than the specified 10; wide elements inside a symbol are at most 3.
+const ITF_QUIET_MODULES: f32 = 4.;
 fn itf(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
     // Ink spread widens every bar and narrows every space (or the reverse). Digits are
     // unaffected (each holds only bars or only spaces), so only the guards need the
@@ -1321,7 +1324,7 @@ fn itf(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
         0.
     };
     let module = r[s..s + 4].iter().sum::<f32>() / 4.;
-    if s == 0 || (s != 1 && r[s - 1] < module * 7.) {
+    if s == 0 || (s != 1 && r[s - 1] < module * ITF_QUIET_MODULES) {
         return None;
     }
     let stop = |at: usize| {
@@ -1337,7 +1340,9 @@ fn itf(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
         // A curved or tilted label foreshortens one end more than the other: measure
         // the trailing quiet zone in the stop pattern's narrow width where that is smaller.
         let end_module = module.min(f32::midpoint(r[at + 1], r[at + 2]));
-        if out.len() >= shortest && stop(at) && quiet_sides(r, s, at + 3, [module, end_module], 7.)
+        if out.len() >= shortest
+            && stop(at)
+            && quiet_sides(r, s, at + 3, [module, end_module], ITF_QUIET_MODULES)
         {
             let error = err / crate::numeric::usize_f32(out.len());
             // A quiet zone cut by the edge of the runs is weaker evidence: then no
