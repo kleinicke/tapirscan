@@ -659,14 +659,14 @@ pub(super) fn read(gray: &[u8], w: usize, h: usize) -> Vec<Detection> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::{Edge, MIN_LINES, phi, read};
     use crate::{pdf417_tables::CODES, reed_prime};
 
     const ROWS: usize = 9;
     const COLUMNS: usize = 4;
     const LEVEL: usize = 1;
-    const TEXT: &str = "TAPIRSCAN GRID TESTS";
+    pub(in crate::pdf417) const TEXT: &str = "TAPIRSCAN GRID TESTS";
 
     /// Data codewords of `TEXT` in text compaction, padded, followed by the check codewords.
     fn codewords() -> Vec<usize> {
@@ -750,7 +750,7 @@ mod tests {
     }
 
     /// Blurred rendering at `module` pixels per module and eight lines per row.
-    fn render(full: bool, module: f32, blur: f32) -> (Vec<u8>, usize, usize) {
+    pub(in crate::pdf417) fn render(full: bool, module: f32, blur: f32) -> (Vec<u8>, usize, usize) {
         let quiet = 10. * module;
         let rows = rows(full);
         let modules: usize = rows[0].iter().sum();

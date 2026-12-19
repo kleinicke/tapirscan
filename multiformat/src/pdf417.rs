@@ -1129,12 +1129,45 @@ fn touches_border(polygon: &[[f32; 2]; 4], w: usize, h: usize) -> bool {
     })
 }
 /// Whole-image rows plus guard-guided rectification at arbitrary in-plane angles, with the
-/// retry limits of a scanner `mode` (0 Low, 1 Medium, 2 High, 3 Very High).
+/// retry limits of a scanner `mode` (0 Low, 1 Medium, 2 High, 3 Very High). A frame
+/// that localizes a symbol but reads none is read again after sharpening.
+pub fn detect(
+    gray: &[u8],
+    w: usize,
+    h: usize,
+    regions: &mut crate::regions::Regions,
+    mode: usize,
+) -> (Vec<Detection>, bool) {
+    let localized = |regions: &crate::regions::Regions| {
+        regions
+            .candidates
+            .iter()
+            .filter(|region| region.format == "PDF417")
+            .count()
+    };
+    let before = localized(regions);
+    let (results, limited) = detect_plain(gray, w, h, regions, mode);
+    // Blur that the rows or guards still localize but that merges the narrow runs of
+    // every codeword: read the frame again after sharpening. Its regions stay those of
+    // the plain pass.
+    if results.is_empty()
+        && localized(regions) > before
+        && w * h <= crate::qr_detect::SHARPEN_MAX_PIXELS
+    {
+        let sharp = crate::qr_enhance::sharpen(gray, w, h);
+        let (sharp_results, sharp_limited) =
+            detect_plain(&sharp, w, h, &mut crate::regions::Regions::default(), mode);
+        return (sharp_results, limited || sharp_limited);
+    }
+    (results, limited)
+}
+
+/// One read of `gray`: whole-image rows, then the guard proposals.
 #[expect(
     clippy::too_many_lines,
     reason = "Whole-image rows, dense retry and the per-proposal rereads share the result list and work-limit flags."
 )]
-pub fn detect(
+fn detect_plain(
     gray: &[u8],
     w: usize,
     h: usize,
@@ -1512,6 +1545,21 @@ mod tests {
             payload(&[9, 927, 7, 913, 0xb0, 927, 3, 913, 0xa3]),
             Some("А£".as_bytes().to_vec())
         );
+    }
+
+    #[test]
+    fn a_blurred_symbol_that_localizes_reads_after_sharpening() {
+        let (pixels, width, height) = grid::tests::render(true, 3., 2.);
+        let mut regions = crate::regions::Regions::default();
+        assert!(
+            detect_plain(&pixels, width, height, &mut regions, 1)
+                .0
+                .is_empty()
+        );
+        let mut regions = crate::regions::Regions::default();
+        let (reads, _) = detect(&pixels, width, height, &mut regions, 1);
+        assert_eq!(reads.len(), 1);
+        assert_eq!(reads[0].text, grid::tests::TEXT);
     }
 }
 
