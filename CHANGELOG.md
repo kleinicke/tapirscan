@@ -92,6 +92,10 @@
   any linear read already try, so heavily blurred Code 39 symbols (narrow elements
   defocused past about 0.6 module) decode; other checkless formats stay limited to
   original profiles.
+- Medium no longer discards Code 39 reads from restored scan lines of symbols with
+  narrow bars under two pixels wide: small blurred Code 39 symbols now read, 9
+  more of the all-format photos, with no new wrong values in about 20,000
+  development frames.
 
 ## 1.8.1
 
