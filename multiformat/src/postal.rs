@@ -5,6 +5,7 @@ use crate::formats::{
     AUSTRALIA_POST, INTELLIGENT_MAIL, JAPAN_POST, KIX, MAILMARK, PLANET, POSTNET, RM4SCC,
 };
 use crate::four_state::{self, Bar, Row};
+use crate::numeric::{f32_usize, usize_f32};
 use crate::{
     Detection, australia_post, binarization, intelligent_mail, japan_post, kix, mailmark, postnet,
     regions, rm4scc,
@@ -110,6 +111,11 @@ const WIDE: Pass = Pass::Fine {
     radius: 3,
     margin: 4,
 };
+/// The two-module window of High and Very High and of enlarged crops.
+const FINE_2: Pass = Pass::Fine {
+    radius: 2,
+    margin: 0,
+};
 
 /// The postal formats of `mask` read in a threshold image. Rows that carry a
 /// selected format's frame but fail to decode become undecoded regions.
@@ -137,18 +143,10 @@ pub fn detect(
     let passes: &[Pass] = match (effort, mode) {
         (0, _) => &[Pass::Mode(1)],
         (_, 0 | 1) => &[Pass::Mode(1), Pass::Mode(0), FINE, WIDE],
-        _ => &[
-            Pass::Mode(1),
-            Pass::Mode(0),
-            FINE,
-            Pass::Fine {
-                radius: 2,
-                margin: 0,
-            },
-            WIDE,
-        ],
+        _ => &[Pass::Mode(1), Pass::Mode(0), FINE, FINE_2, WIDE],
     };
     let mut any_rows = false;
+    let mut seen = Vec::new();
     for &pass in passes {
         if pass == WIDE && !any_rows {
             break;
@@ -170,51 +168,169 @@ pub fn detect(
         };
         limited |= stopped;
         any_rows |= !rows.is_empty();
-        for row in rows {
-            let read = selected
-                .iter()
-                .filter(|f| (f.bit & TWO_STATE != 0) == row.two_state)
-                .find_map(|f| (f.read)(&row).map(|(text, row)| (f.name, text, row)));
-            let Some((format, text, row)) = read else {
-                if let Some(f) = selected.iter().find(|f| {
-                    (f.bit & TWO_STATE != 0) == row.two_state
-                        && f.framed
-                            .is_some_and(|framed| framed(&row.bars) || framed(&row.rotated().bars))
-                }) {
-                    regions.add(f.name, row.polygon, 0.5, row.bars.len());
+        seen.extend(rows.iter().map(|r| (r.polygon, r.bars.len())));
+        consume(rows, &selected, regions, &mut reads, None);
+    }
+    // Bars a module or two across merge in every threshold image. Rows found but
+    // not read get a second look at twice the size.
+    if reads.is_empty() && effort > 0 {
+        let mut ignored = regions::Regions::default();
+        for crop in crops(&seen, [width, height]) {
+            let [x0, y0, x1, y1] = crop;
+            let (w, h) = ((x1 - x0) * ENLARGE, (y1 - y0) * ENLARGE);
+            let large = crate::resample::bilinear_enlarge(image, width, crop, ENLARGE);
+            let mut images = binarization::Images::new(&large, w, h);
+            let to_image = ([usize_f32(x0), usize_f32(y0)], usize_f32(ENLARGE));
+            for pass in [Pass::Mode(1), FINE, FINE_2] {
+                let (rows, _) = match pass {
+                    Pass::Mode(mode) => four_state::rows(images.get(mode), w, h, two_state),
+                    Pass::Fine { radius, margin } => {
+                        let bits = four_state::fine_threshold(
+                            &large,
+                            images.get(1),
+                            [w, h],
+                            radius,
+                            margin,
+                        );
+                        four_state::rows(&bits, w, h, two_state)
+                    }
+                };
+                let before = reads.len();
+                consume(rows, &selected, &mut ignored, &mut reads, Some(to_image));
+                if reads.len() > before {
+                    break;
                 }
-                continue;
-            };
-            // A part of a longer symbol can frame and check by chance; keep the
-            // read with more bars where two overlap.
-            let support = row.bars.len();
-            if let Some(at) = reads
-                .iter()
-                .position(|r| regions::overlap(&r.polygon, &row.polygon) > 0.5)
-            {
-                if reads[at].support >= support {
-                    continue;
-                }
-                reads.remove(at);
             }
-            reads.push(Detection {
-                assembled_rows: false,
-                bytes: Some(text.clone().into_bytes()),
-                structured_append: None,
-                reader_initialization: false,
-                linked: false,
-                addon: None,
-                codabar_start_stop: None,
-                format: format.into(),
-                text,
-                polygon: row.polygon,
-                support,
-                error: 0.,
-                gs1: false,
-            });
         }
     }
     (reads, limited)
+}
+
+/// The factor of the second look at undecoded rows.
+const ENLARGE: usize = 2;
+
+/// Image rectangles around the rows `seen` (polygon and bar count), most bars
+/// first. Each extends along its row by the bars a longest symbol could still
+/// have, or half its length; overlapping ones merge. Each may cover a fifth of
+/// the image and all two fifths, so that textures with many short rows stay cheap.
+fn crops(seen: &[([[f32; 2]; 4], usize)], [width, height]: [usize; 2]) -> Vec<[usize; 4]> {
+    let mut order: Vec<&([[f32; 2]; 4], usize)> = seen.iter().collect();
+    order.sort_by_key(|&&(_, bars)| std::cmp::Reverse(bars));
+    let mut out: Vec<[usize; 4]> = Vec::new();
+    for &&(p, bars) in &order {
+        let n = usize_f32(bars);
+        let extend = usize_f32(70usize.saturating_sub(bars)).max(n / 2. + 2.) / n;
+        let along = [(p[1][0] - p[0][0]) * extend, (p[1][1] - p[0][1]) * extend];
+        let across = [p[3][0] - p[0][0], p[3][1] - p[0][1]];
+        let corners = [
+            [
+                p[0][0] - along[0] - across[0],
+                p[0][1] - along[1] - across[1],
+            ],
+            [
+                p[1][0] + along[0] - across[0],
+                p[1][1] + along[1] - across[1],
+            ],
+            [
+                p[2][0] + along[0] + across[0],
+                p[2][1] + along[1] + across[1],
+            ],
+            [
+                p[3][0] - along[0] + across[0],
+                p[3][1] - along[1] + across[1],
+            ],
+        ];
+        let low = |i: usize| f32_usize(corners.iter().map(|q| q[i]).fold(f32::MAX, f32::min));
+        let high = |i: usize, size: usize| {
+            (f32_usize(corners.iter().map(|q| q[i]).fold(f32::MIN, f32::max)) + 1).min(size)
+        };
+        let r = [low(0), low(1), high(0, width), high(1, height)];
+        if r[2] < r[0] + 8 || r[3] < r[1] + 8 {
+            continue;
+        }
+        if let Some(o) = out
+            .iter_mut()
+            .find(|o| o[0] < r[2] && r[0] < o[2] && o[1] < r[3] && r[1] < o[3])
+        {
+            *o = [
+                o[0].min(r[0]),
+                o[1].min(r[1]),
+                o[2].max(r[2]),
+                o[3].max(r[3]),
+            ];
+        } else {
+            out.push(r);
+        }
+    }
+    let mut budget = 2 * width * height / 5;
+    out.retain(|r| {
+        let area = (r[2] - r[0]) * (r[3] - r[1]);
+        let keep = 5 * area <= width * height && area <= budget;
+        if keep {
+            budget -= area;
+        }
+        keep
+    });
+    out
+}
+
+/// Reads of `rows` into `reads`, and regions for framed rows that fail. `map`
+/// takes rows of an enlarged crop to image coordinates: its origin and factor.
+fn consume(
+    rows: Vec<Row>,
+    selected: &[&Format],
+    regions: &mut regions::Regions,
+    reads: &mut Vec<Detection>,
+    map: Option<([f32; 2], f32)>,
+) {
+    for mut row in rows {
+        if let Some((offset, scale)) = map {
+            for q in &mut row.polygon {
+                *q = [offset[0] + q[0] / scale, offset[1] + q[1] / scale];
+            }
+        }
+        let read = selected
+            .iter()
+            .filter(|f| (f.bit & TWO_STATE != 0) == row.two_state)
+            .find_map(|f| (f.read)(&row).map(|(text, row)| (f.name, text, row)));
+        let Some((format, text, row)) = read else {
+            if let Some(f) = selected.iter().find(|f| {
+                (f.bit & TWO_STATE != 0) == row.two_state
+                    && f.framed
+                        .is_some_and(|framed| framed(&row.bars) || framed(&row.rotated().bars))
+            }) {
+                regions.add(f.name, row.polygon, 0.5, row.bars.len());
+            }
+            continue;
+        };
+        // A part of a longer symbol can frame and check by chance; keep the
+        // read with more bars where two overlap.
+        let support = row.bars.len();
+        if let Some(at) = reads
+            .iter()
+            .position(|r| regions::overlap(&r.polygon, &row.polygon) > 0.5)
+        {
+            if reads[at].support >= support {
+                continue;
+            }
+            reads.remove(at);
+        }
+        reads.push(Detection {
+            assembled_rows: false,
+            bytes: Some(text.clone().into_bytes()),
+            structured_append: None,
+            reader_initialization: false,
+            linked: false,
+            addon: None,
+            codabar_start_stop: None,
+            format: format.into(),
+            text,
+            polygon: row.polygon,
+            support,
+            error: 0.,
+            gs1: false,
+        });
+    }
 }
 
 #[cfg(test)]
@@ -269,5 +385,33 @@ mod tests {
             assert_eq!(scan(&gray, width, height, 1, MASK), [text]);
             assert_eq!(scan(&gray, width, height, 1, MASK & !bit), [""; 0]);
         }
+    }
+
+    #[test]
+    fn crops_extend_rows_and_stay_within_budget() {
+        // A 20-bar row with a pitch of 4 pixels, 10 pixels tall.
+        let row = |x: f32, y: f32| [[x, y], [x + 80., y], [x + 80., y + 10.], [x, y + 10.]];
+        // Extended by 50 pitches on each side and by its height across.
+        assert_eq!(
+            crops(&[(row(300., 100.), 20)], [1000, 500]),
+            [[100, 90, 581, 121]]
+        );
+        // Overlapping rows merge; one that would cover more than a fifth of the
+        // image is left out.
+        assert_eq!(
+            crops(&[(row(300., 100.), 20), (row(320., 105.), 20)], [1000, 500]),
+            [[100, 90, 601, 126]]
+        );
+        let diagonal = [[100., 50.], [160., 110.], [153., 117.], [93., 57.]];
+        assert_eq!(crops(&[(diagonal, 20)], [400, 300]), [] as [[usize; 4]; 0]);
+        // Many short rows of a texture: at most two fifths of the image in all.
+        let texture: Vec<_> = (0u8..40)
+            .map(|i| (row(f32::from(i % 8) * 120., f32::from(i / 8) * 90.), 10))
+            .collect();
+        let area: usize = crops(&texture, [1000, 500])
+            .iter()
+            .map(|r| (r[2] - r[0]) * (r[3] - r[1]))
+            .sum();
+        assert!(area <= 2 * 1000 * 500 / 5, "{area}");
     }
 }

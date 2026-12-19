@@ -101,6 +101,11 @@
   part of a longer one). Symbols cut off by the image border are still not read.
   Generated bench set KIX 32 -> 37/60, no change on about 18,000 development
   frames.
+- Postal codes with modules of one to two pixels read more often: where bar rows
+  were found but none decoded, the area around them is read again at twice the
+  size (at most two fifths of the image). Generated bench set RM4SCC +1, KIX +2,
+  Intelligent Mail +4, POSTNET +1 of 60 each, no change on about 20,000
+  development frames.
 
 ## 1.8.1
 
