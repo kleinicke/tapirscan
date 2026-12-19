@@ -81,6 +81,9 @@
 - Codabar labels with narrow quiet zones read: 3.5 instead of 5 modules on each
   side are enough. 44 instead of 37 of 60 generated codes; no new values in
   18,000 photos.
+- Code 39 labels with narrow quiet zones read: 3.5 instead of 5 modules on each
+  side are enough. 9 more values in 5,315 all-format photos; no new values in
+  18,000 photos without Code 39.
 
 ## 1.8.1
 

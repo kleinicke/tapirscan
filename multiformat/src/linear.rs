@@ -1230,6 +1230,10 @@ fn code39(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
     }
     code39_with_gain(r, s, gain, limited)
 }
+/// Quiet zone required on both sides of a Code 39 symbol, in narrow modules (from the
+/// narrowest element of its start character). Labels often print less than the
+/// specified 10; wide elements inside a symbol are at most 3.
+const C39_QUIET_MODULES: f32 = 3.5;
 fn code39_with_gain(
     runs: &[f32],
     start_index: usize,
@@ -1241,7 +1245,7 @@ fn code39_with_gain(
     };
     let start = adjusted(start_index);
     let module = start.iter().copied().fold(f32::INFINITY, f32::min);
-    if start_index > 1 && runs[start_index - 1] < module * 5. {
+    if start_index > 1 && runs[start_index - 1] < module * C39_QUIET_MODULES {
         return None;
     }
     let (p, mut err, mut dense) = code39_bits(&start)?;
@@ -1261,12 +1265,14 @@ fn code39_with_gain(
             // An image boundary can crop a quiet zone, but never a guard bar.
             // Interior symbols still require quiet space on both sides.
             let end = at + 9;
-            let left = start_index == 0
-                || runs[start_index - 1] >= module * if start_index == 1 { 0.5 } else { 5. };
+            let quiet = |run: f32, at_edge: bool| {
+                run >= module * if at_edge { 0.5 } else { C39_QUIET_MODULES }
+            };
+            let left = start_index == 0 || quiet(runs[start_index - 1], start_index == 1);
             let right = end == runs.len()
                 || runs
                     .get(end)
-                    .is_some_and(|&v| v >= module * if end + 1 == runs.len() { 0.5 } else { 5. });
+                    .is_some_and(|&v| quiet(v, end + 1 == runs.len()));
             if out.is_empty() || !left || !right {
                 return None;
             }
