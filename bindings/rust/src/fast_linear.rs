@@ -82,7 +82,7 @@ const SPECK_MISSES: usize = 6;
 /// ordinary 2.25 restoration does not separate them for the whole-profile threshold.
 #[cfg(feature = "low")]
 const SHARPENED_CONTRAST: f32 = 6.;
-/// Contrast restoration of Medium's last Code 128/39/93 and ITF hypothesis on frames
+/// Contrast restoration of Medium's last Code 128/39/93, ITF and MSI hypothesis on frames
 /// without a linear read. Its restored profiles may also read Code 39: narrow elements
 /// blurred to a few gray levels separate only at this strength.
 pub(crate) const STRONG_CONTRAST: f32 = 9.;

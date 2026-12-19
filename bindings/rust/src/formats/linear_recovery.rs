@@ -10,7 +10,7 @@ use crate::read::{Read, Region};
 use crate::{Error, Image, ScanOptions, Scanner, geometry::overlap_quads};
 use barcode_multiformat::formats::{
     CODABAR, CODE39, CODE93, CODE128, COMMON_LINEAR_MASK, DATA_BAR, DATA_BAR_EXPANDED, EAN8, ITF,
-    RETAIL_MASK, UPCE,
+    MSI_PLESSEY, RETAIL_MASK, UPCE,
 };
 
 /// EAN-13/UPC-A reads that mark a large frame as a batch frame (shelf, carton).
@@ -695,7 +695,9 @@ impl Scanner {
                 // Reuse the existing source proposals and gray-profile sampler. A
                 // decoded region only suppresses a retry when it contains every corner
                 // of that proposal; one read never ends scanning of the whole image.
-                let recovery_mask = mask & (CODE128 | CODE39 | ITF | CODE93);
+                // MSI's narrow elements blur like Code 39's; its mod-10 check and
+                // two-width model guard the restored profiles.
+                let recovery_mask = mask & (CODE128 | CODE39 | ITF | CODE93 | MSI_PLESSEY);
                 if recovery_mask != 0 {
                     let unresolved: Vec<_> = proposals
                         .iter()
