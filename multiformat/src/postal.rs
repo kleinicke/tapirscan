@@ -96,9 +96,20 @@ fn either(row: &Row, decode: fn(&[Bar]) -> Option<String>) -> Option<(String, Ro
 enum Pass {
     /// A cached threshold image.
     Mode(usize),
-    /// The local threshold restricted to pixels darker than this radius's mean.
-    Fine(usize),
+    /// The local threshold restricted to pixels at least `margin` gray levels
+    /// darker than the mean of the `(2 * radius + 1)`-square around them.
+    Fine { radius: usize, margin: u32 },
 }
+
+/// The one-module window, and the wider one with a margin for blurred bar ends.
+const FINE: Pass = Pass::Fine {
+    radius: 1,
+    margin: 0,
+};
+const WIDE: Pass = Pass::Fine {
+    radius: 3,
+    margin: 4,
+};
 
 /// The postal formats of `mask` read in a threshold image. Rows that carry a
 /// selected format's frame but fail to decode become undecoded regions.
@@ -117,25 +128,36 @@ pub fn detect(
     let mut limited = false;
     // The local threshold separates thin bars and the global one recovers large
     // symbols whose bars are wider than the local window. When neither reads,
-    // windows about a module across separate blurred bars; High and Very High
-    // (`mode` 2 and 3) try a second window size.
+    // windows about a module across separate blurred bars. Next to the paper at
+    // the bar ends the window mean rises and blurred gaps fall below it, joining
+    // neighbours; a margin below the mean keeps the gaps open there. High and
+    // Very High (`mode` 2 and 3) try a further window size.
     let passes: &[Pass] = match (effort, mode) {
         (0, _) => &[Pass::Mode(1)],
-        (_, 0 | 1) => &[Pass::Mode(1), Pass::Mode(0), Pass::Fine(1)],
-        _ => &[Pass::Mode(1), Pass::Mode(0), Pass::Fine(1), Pass::Fine(2)],
+        (_, 0 | 1) => &[Pass::Mode(1), Pass::Mode(0), FINE, WIDE],
+        _ => &[
+            Pass::Mode(1),
+            Pass::Mode(0),
+            FINE,
+            Pass::Fine {
+                radius: 2,
+                margin: 0,
+            },
+            WIDE,
+        ],
     };
     for &pass in passes {
         let (rows, stopped) = match pass {
             Pass::Mode(0) if binary_images.is_duplicate(1) => continue,
             Pass::Mode(mode) => four_state::rows(binary_images.get(mode), width, height, two_state),
-            Pass::Fine(_) if !reads.is_empty() => break,
-            Pass::Fine(radius) => {
+            Pass::Fine { .. } if !reads.is_empty() => break,
+            Pass::Fine { radius, margin } => {
                 let bits = four_state::fine_threshold(
                     &image[..width * height],
                     binary_images.get(1),
-                    width,
-                    height,
+                    [width, height],
                     radius,
+                    margin,
                 );
                 four_state::rows(&bits, width, height, two_state)
             }

@@ -757,16 +757,17 @@ fn classify_along(
     })
 }
 
-/// `coarse` restricted to pixels darker than the mean of the
-/// `(2 * radius + 1)`-square around them. Blur fills the gaps between bars in a
-/// coarse local threshold; a window about one module across keeps them apart.
+/// `coarse` restricted to pixels at least `margin` gray levels darker than the
+/// mean of the `(2 * radius + 1)`-square around them. Blur fills the gaps
+/// between bars in a coarse local threshold; a window about one module across
+/// keeps them apart.
 #[must_use]
 pub fn fine_threshold(
     gray: &[u8],
     coarse: &[bool],
-    width: usize,
-    height: usize,
+    [width, height]: [usize; 2],
     radius: usize,
+    margin: u32,
 ) -> Vec<bool> {
     // Integral image with a zero first row and column. Its entries wrap on bright
     // frames above 16 megapixels; window sums are differences, which stay exact.
@@ -800,7 +801,7 @@ pub fn fine_threshold(
                 .wrapping_sub(top[x1])
                 .wrapping_sub(bottom[x0]);
             let area = u32::try_from((x1 - x0) * (y1 - y0)).unwrap_or(u32::MAX);
-            ink[x] && u32::from(line[x]) * area < sum
+            ink[x] && (u32::from(line[x]) + margin) * area < sum
         };
         for x in (0..inner.start).chain(inner.end..width) {
             out[x] = edge(x);
@@ -827,7 +828,7 @@ pub fn fine_threshold(
                 .wrapping_add(left_top[i])
                 .wrapping_sub(right_top[i])
                 .wrapping_sub(left_bottom[i]);
-            *out = ink[i] & (u32::from(line[i]) * area < sum);
+            *out = ink[i] & ((u32::from(line[i]) + margin) * area < sum);
         }
     }
     out

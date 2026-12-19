@@ -62,6 +62,12 @@
   along the row, as perspective makes them do. 117 instead of 92 of 173
   generated POSTNET codes and 62 instead of 60 of 110 PLANET codes, no reads in
   18,000 photos and generated frames without postal codes, same speed.
+- Blurred postal codes read more often: when nothing reads, a last threshold
+  pass with a wider window keeps the gaps between blurred bars open at their
+  ends. 124 instead of 117 of 173 generated POSTNET codes, 65 instead of 62 of
+  110 PLANET codes and one more RM4SCC and Mailmark code each; no reads in
+  18,000 frames without postal codes, under 1 ms more on unread frames when
+  postal formats are selected.
 
 ## 1.8.1
 
