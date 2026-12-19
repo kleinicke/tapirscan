@@ -115,6 +115,12 @@
   sampled on the right grid; the previous axis-aligned shape is tried after it.
   Synthetic camera MaxiCode 41 -> 62 of 120, stress sheets 493 -> 642 of 700, no
   new false reads.
+- Data Matrix: a candidate the plane grid cannot read is sampled once more on a
+  grid bent to its measured outline (the edges of the L and of the clock tracks,
+  and the module boundaries along the clock tracks), so codes on curved labels and
+  gently warped paper read more often. Synthetic curved 2D set Data Matrix 24 ->
+  29 of 118; 6 more labelled Data Matrix reads on the development sets, no lost
+  reads, time unchanged.
 
 ## 1.8.1
 

@@ -140,6 +140,210 @@ impl Frame<'_> {
     }
 }
 
+/// Position (in `0..=1`) of the first crossing of `cut` from light to dark (or dark to
+/// light when `to_light`) along the grid segment `from`..`to`.
+fn crossing(
+    frame: &Frame<'_>,
+    transform: &[f32; 8],
+    from: Point,
+    to: Point,
+    cut: f32,
+    to_light: bool,
+) -> Option<f32> {
+    const STEPS: u8 = 24;
+    let at = |k: u8| {
+        let f = f32::from(k) / f32::from(STEPS);
+        let p = [
+            from[0] + (to[0] - from[0]) * f,
+            from[1] + (to[1] - from[1]) * f,
+        ];
+        frame.sample(transform, p).map(|v| (f, v))
+    };
+    let (mut f0, mut v0) = at(0)?;
+    for k in 1..=STEPS {
+        let (f1, v1) = at(k)?;
+        let crossed = if to_light {
+            v0 < cut && v1 >= cut
+        } else {
+            v0 >= cut && v1 < cut
+        };
+        if crossed {
+            return Some(f0 + (f1 - f0) * (v0 - cut) / (v0 - v1));
+        }
+        (f0, v0) = (f1, v1);
+    }
+    None
+}
+
+/// Measured offsets (in modules) along one side of the grid, linearly interpolated between
+/// the measured positions and constant beyond the ends.
+struct Profile(Vec<(f32, f32)>);
+
+impl Profile {
+    /// The profile, or `None` when fewer than a third of `expected` positions were measured.
+    fn of(points: Vec<(f32, f32)>, expected: usize) -> Option<Self> {
+        (!points.is_empty() && points.len() * 3 >= expected).then_some(Self(points))
+    }
+
+    fn at(&self, position: f32) -> f32 {
+        let points = &self.0;
+        let next = points.partition_point(|p| p.0 < position);
+        if next == 0 {
+            return points[0].1;
+        }
+        if next == points.len() {
+            return points[next - 1].1;
+        }
+        let (before, after) = (points[next - 1], points[next]);
+        before.1 + (after.1 - before.1) * (position - before.0) / (after.0 - before.0).max(1e-6)
+    }
+}
+
+/// How far each side of a grid lies from where a plane grid puts it, in modules: across
+/// each side, and along the two clock tracks.
+struct Outline {
+    top: Profile,
+    bottom: Profile,
+    left: Profile,
+    right: Profile,
+    along_top: Profile,
+    along_right: Profile,
+}
+
+/// Reach (in modules) of the searches for an edge or a module boundary.
+const EDGE_REACH: f32 = 0.7;
+const BOUNDARY_REACH: f32 = 0.6;
+
+impl Outline {
+    /// The outer edges of the L and of the dark clock modules give each side's offset
+    /// across it; the clock tracks, read on their own center lines, the module boundaries
+    /// along them.
+    fn measure(
+        frame: &Frame<'_>,
+        transform: &[f32; 8],
+        (cols, rows): (usize, usize),
+        cut: f32,
+    ) -> Option<Self> {
+        let (width, height) = (usize_f32(cols), usize_f32(rows));
+        let edge = |from: Point, to: Point| {
+            crossing(frame, transform, from, to, cut, false).map(|f| EDGE_REACH * (2. * f - 1.))
+        };
+        let (mut top, mut bottom) = (Vec::new(), Vec::new());
+        for column in 0..cols {
+            let at = usize_f32(column) + 0.5;
+            if column % 2 == 0
+                && let Some(offset) = edge([at, -EDGE_REACH], [at, EDGE_REACH])
+            {
+                top.push((at, offset));
+            }
+            if let Some(offset) = edge([at, height + EDGE_REACH], [at, height - EDGE_REACH]) {
+                bottom.push((at, -offset));
+            }
+        }
+        let (mut left, mut right) = (Vec::new(), Vec::new());
+        for row in 0..rows {
+            let at = usize_f32(row) + 0.5;
+            if let Some(offset) = edge([-EDGE_REACH, at], [EDGE_REACH, at]) {
+                left.push((at, offset));
+            }
+            if row % 2 == 1
+                && let Some(offset) = edge([width + EDGE_REACH, at], [width - EDGE_REACH, at])
+            {
+                right.push((at, -offset));
+            }
+        }
+        let (top, bottom) = (Profile::of(top, cols / 2)?, Profile::of(bottom, cols)?);
+        let (left, right) = (Profile::of(left, rows)?, Profile::of(right, rows / 2)?);
+        let boundary = |from: Point, to: Point, to_light: bool| {
+            crossing(frame, transform, from, to, cut, to_light)
+                .map(|f| BOUNDARY_REACH * (2. * f - 1.))
+        };
+        // Top track modules are dark in even columns, right track modules in odd rows.
+        let mut along_top = vec![(0., left.at(0.5))];
+        for column in 1..cols {
+            let (at, line) = (usize_f32(column), 0.5 + top.at(usize_f32(column)));
+            if let Some(offset) = boundary(
+                [at - BOUNDARY_REACH, line],
+                [at + BOUNDARY_REACH, line],
+                column % 2 == 1,
+            ) {
+                along_top.push((at, offset));
+            }
+        }
+        along_top.push((width, right.at(0.5)));
+        let mut along_right = vec![(0., top.at(width - 0.5))];
+        for row in 1..rows {
+            let (at, line) = (usize_f32(row), width - 0.5 + right.at(usize_f32(row)));
+            if let Some(offset) = boundary(
+                [line, at - BOUNDARY_REACH],
+                [line, at + BOUNDARY_REACH],
+                row % 2 == 0,
+            ) {
+                along_right.push((at, offset));
+            }
+        }
+        along_right.push((height, bottom.at(width - 0.5)));
+        Some(Self {
+            along_top: Profile::of(along_top, cols / 2)?,
+            along_right: Profile::of(along_right, rows / 2)?,
+            top,
+            bottom,
+            left,
+            right,
+        })
+    }
+
+    /// Offset of the grid position `at` in a grid of `size` modules: a Coons patch of the
+    /// four sides' offsets.
+    fn offset(&self, at: Point, (width, height): (f32, f32)) -> Point {
+        let (across, down) = (at[0] / width, at[1] / height);
+        let top = |u: f32| [self.along_top.at(u), self.top.at(u)];
+        let bottom = |u: f32| [self.along_top.at(u), self.bottom.at(u)];
+        let left = |v: f32| [self.left.at(v), self.along_right.at(v)];
+        let right = |v: f32| [self.right.at(v), self.along_right.at(v)];
+        let sides = [top(at[0]), bottom(at[0]), left(at[1]), right(at[1])];
+        let corners = [top(0.), top(width), bottom(0.), bottom(width)];
+        [0, 1].map(|axis| {
+            (1. - down) * sides[0][axis]
+                + down * sides[1][axis]
+                + (1. - across) * sides[2][axis]
+                + across * sides[3][axis]
+                - (1. - across) * (1. - down) * corners[0][axis]
+                - across * (1. - down) * corners[1][axis]
+                - (1. - across) * down * corners[2][axis]
+                - across * down * corners[3][axis]
+        })
+    }
+}
+
+/// Modules sampled on a grid bent to the symbol's measured outline. Follows curved labels
+/// and gentle paper warp that a plane grid misses by half a module.
+fn warped_matrix(
+    frame: &Frame<'_>,
+    transform: &[f32; 8],
+    (cols, rows): (usize, usize),
+    cut: f32,
+) -> Option<Vec<bool>> {
+    let outline = Outline::measure(frame, transform, (cols, rows), cut)?;
+    let extent = (usize_f32(cols), usize_f32(rows));
+    let mut matrix = Vec::with_capacity(cols * rows);
+    for row in 0..rows {
+        for column in 0..cols {
+            let at = [usize_f32(column) + 0.5, usize_f32(row) + 0.5];
+            let offset = outline.offset(at, extent);
+            let mut sum = 0.;
+            for shift in OFFSETS {
+                sum += frame.sample(
+                    transform,
+                    [at[0] + offset[0] + shift[0], at[1] + offset[1] + shift[1]],
+                )?;
+            }
+            matrix.push(sum / 5. < cut);
+        }
+    }
+    Some(matrix)
+}
+
 /// Refine the grid of `q` for `size`, classify the modules from gray values and decode;
 /// `regions` lets symbols of several data regions refine each region on its own.
 pub(crate) fn recover(
@@ -171,6 +375,11 @@ pub(crate) fn recover(
         }
     }
     if let Some(read) = datamatrix::decode_matrix(&matrix, size.w, size.h) {
+        return Some((read, q));
+    }
+    if let Some(warped) = warped_matrix(&frame, &transform, (size.w, size.h), cut)
+        && let Some(read) = datamatrix::decode_matrix(&warped, size.w, size.h)
+    {
         return Some((read, q));
     }
     // Large symbols tile data regions that each carry their own L and clock tracks;
@@ -430,20 +639,23 @@ pub(crate) mod tests {
 
     /// `BIG` with a quiet zone, `module` pixels per module and the columns bowed by
     /// `bow` modules around the middle row, as on a curved surface.
-    fn bowed_symbol(module: usize, bow: f32) -> (Vec<u8>, usize) {
-        let size = (44 + 6) * module;
+    /// `rows` with a three-module quiet zone, `module` pixels per module, its columns
+    /// shifted by up to `bow` modules around the middle row.
+    fn bowed_symbol(rows: &[&str], module: usize, bow: f32) -> (Vec<u8>, usize) {
+        let n = rows.len();
+        let size = (n + 6) * module;
         let mut plane = vec![230_f32; size * size];
         let quiet = usize_f32(3 * module);
         for y in 0..size {
             for x in 0..size {
-                let v = (usize_f32(y) - quiet) / usize_f32(44 * module);
+                let v = (usize_f32(y) - quiet) / usize_f32(n * module);
                 let shift = bow * (std::f32::consts::PI * v).sin() * usize_f32(module);
                 let (mx, my) = (
                     (usize_f32(x) - quiet - shift) / usize_f32(module),
                     (usize_f32(y) - quiet) / usize_f32(module),
                 );
-                if (0. ..44.).contains(&mx) && (0. ..44.).contains(&my) {
-                    let dark = BIG[crate::numeric::f32_usize(my)].as_bytes()
+                if (0. ..usize_f32(n)).contains(&mx) && (0. ..usize_f32(n)).contains(&my) {
+                    let dark = rows[crate::numeric::f32_usize(my)].as_bytes()
                         [crate::numeric::f32_usize(mx)]
                         == b'1';
                     plane[y * size + x] = if dark { 40. } else { 220. };
@@ -473,7 +685,7 @@ pub(crate) mod tests {
     #[test]
     fn regions_of_a_curved_symbol_refine_on_their_own_borders() {
         let module = 8;
-        let (gray, side) = bowed_symbol(module, 1.2);
+        let (gray, side) = bowed_symbol(&BIG, module, 1.2);
         let (lo, hi) = (usize_f32(3 * module), usize_f32(47 * module));
         let quad = [[lo, lo], [hi, lo], [hi, hi], [lo, hi]];
         let big = *datamatrix::SIZES
@@ -485,5 +697,15 @@ pub(crate) mod tests {
             .map(|i| u8::try_from((i * 37 + 11) % 256).unwrap() | 0x80)
             .collect();
         assert_eq!(read.bytes, expected);
+    }
+
+    #[test]
+    fn a_bowed_single_region_symbol_reads_on_its_measured_outline() {
+        let module = 8;
+        let (gray, side) = bowed_symbol(&ROWS, module, 0.8);
+        let (lo, hi) = (usize_f32(3 * module), usize_f32(19 * module));
+        let quad = [[lo, lo], [hi, lo], [hi, hi], [lo, hi]];
+        let (read, _) = recover(&gray, (side, side), quad, size_16(), false, true).unwrap();
+        assert_eq!(read.text, "TAPIRSCAN-DM-42");
     }
 }
