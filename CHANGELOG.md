@@ -84,6 +84,10 @@
 - Code 39 labels with narrow quiet zones read: 3.5 instead of 5 modules on each
   side are enough. 9 more values in 5,315 all-format photos; no new values in
   18,000 photos without Code 39.
+- Tilted MaxiCode symbols read: when the message around the finder reads but the
+  rest does not, the reader tries perspective-corrected grids. Generated symbols
+  tilted by 25 to 55 degrees now read, and 5 more of the all-format photos; frames
+  with unreadable MaxiCode symbols take a few milliseconds longer.
 
 ## 1.8.1
 

@@ -387,6 +387,41 @@ fn template() -> Vec<(f32, f32, bool)> {
         })
         .collect()
 }
+/// Projective terms tried, nearest first, in steps of `PERSPECTIVE_STEP` up to
+/// `PERSPECTIVE_STEPS` to each side, when a symbol's primary message reads but its
+/// secondary does not: the finder fixes the grid's affine part at the center, but a
+/// tilt of 25 degrees already moves the corners about three modules.
+const PERSPECTIVE_STEP: f32 = 0.003;
+const PERSPECTIVE_STEPS: i16 = 4;
+fn perspective_grid() -> impl Iterator<Item = [f32; 2]> {
+    let range = -PERSPECTIVE_STEPS..=PERSPECTIVE_STEPS;
+    (1..=2 * PERSPECTIVE_STEPS).flat_map(move |ring| {
+        let range = range.clone();
+        range.clone().flat_map(move |a| {
+            range
+                .clone()
+                .filter(move |b| a.abs() + b.abs() == ring)
+                .map(move |b| {
+                    [
+                        f32::from(a) * PERSPECTIVE_STEP,
+                        f32::from(b) * PERSPECTIVE_STEP,
+                    ]
+                })
+        })
+    })
+}
+/// The 30 x 33 module matrix under the affine finder transform, with projective terms
+/// `tilt` around the symbol center.
+fn sample(bits: &[bool], w: usize, h: usize, transform: &[f32; 6], tilt: [f32; 2]) -> Vec<bool> {
+    (0..990)
+        .map(|i| {
+            let [x, y] = cell(i / 30, i % 30);
+            let depth = 1. + tilt[0] * x + tilt[1] * y;
+            let [px, py] = point(transform, x / depth, y / depth);
+            pixel(bits, w, h, px, py).unwrap_or(false)
+        })
+        .collect()
+}
 fn score(bits: &[bool], w: usize, h: usize, t: &[f32; 6], template: &[(f32, f32, bool)]) -> usize {
     let mut errors = 0;
     for &(x, y, expected) in template {
@@ -464,13 +499,13 @@ pub fn detect(
                         c.support,
                     );
                 }
-                let mut matrix = Vec::with_capacity(990);
-                for i in 0..990 {
-                    let [x, y] = cell(i / 30, i % 30);
-                    let [px, py] = point(&t, x, y);
-                    matrix.push(pixel(bits, w, h, px, py).unwrap_or(false));
+                let affine = sample(bits, w, h, &t, [0., 0.]);
+                let mut read = maxicode::decode_matrix(&affine);
+                if read.is_none() && error <= 2 && maxicode::primary_corrects(&affine) {
+                    read = perspective_grid()
+                        .find_map(|tilt| maxicode::decode_matrix(&sample(bits, w, h, &t, tilt)));
                 }
-                if let Some(read) = maxicode::decode_matrix(&matrix) {
+                if let Some(read) = read {
                     results.push(Detection {
                         assembled_rows: false,
                         bytes: Some(read.bytes),
