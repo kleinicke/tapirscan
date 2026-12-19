@@ -68,6 +68,10 @@
   codes, 65 instead of 62 of 110 PLANET codes and one more RM4SCC code; no new
   reads in 18,000 frames without postal codes, which a postal-only scan reads
   about 7 % slower.
+- Blurred Code 128, Code 93 and ITF read more often: frames without a linear
+  read try a much stronger contrast restoration in their two strongest boxes.
+  8 more of 300 generated codes and 3 more in 5,315 all-format photos; no new
+  values in 18,000 photos, under 1 ms more on frames without a read.
 
 ## 1.8.1
 

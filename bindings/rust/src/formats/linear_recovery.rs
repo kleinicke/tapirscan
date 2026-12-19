@@ -225,6 +225,11 @@ fn separate_outlines<'a>(outlines: impl IntoIterator<Item = &'a crate::Quad>) ->
     kept.len()
 }
 
+/// Contrast restoration, and boxes it is tried in, of the last Code 128/39/93 and ITF
+/// hypothesis on frames without a linear read.
+const STRONG_CONTRAST: f32 = 9.;
+const STRONG_CONTRAST_BOXES: usize = 2;
+
 /// Linear formats for which one localized pass can end a first-hit scan.
 const FIRST_PASS_LINEAR: u64 = PRIMARY_RETAIL
     | EAN8
@@ -733,6 +738,20 @@ impl Scanner {
                     if options.include_regions {
                         pending.extend(regions);
                     }
+                }
+                // Heavy blur leaves the narrow elements of these formats a few gray levels
+                // deep, below what that restoration separates. Frames still without a linear
+                // read restore the two strongest boxes much more strongly.
+                if recovery_mask != 0 && !reads.iter().any(is_linear_read) {
+                    let strongest = &proposals[..proposals.len().min(STRONG_CONTRAST_BOXES)];
+                    let (extra, _) = crate::fast_linear::recover_proposals_as(
+                        image,
+                        strongest,
+                        recovery_mask,
+                        sampler,
+                        crate::fast_linear::SourceProfile::Gray(STRONG_CONTRAST),
+                    )?;
+                    reads.extend(crate::linear_duplicates::merge(extra, image));
                 }
                 #[cfg(any(feature = "high", feature = "very-high"))]
                 if mask & PRIMARY_RETAIL != 0 {
