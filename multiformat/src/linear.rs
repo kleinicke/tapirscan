@@ -1660,8 +1660,9 @@ fn msi_check(data: &[u8]) -> u8 {
         .sum();
     ((10 - sum % 10) % 10).to_le_bytes()[0]
 }
-/// Quiet zone required on both sides of an MSI Plessey symbol, in modules.
-const MSI_QUIET_MODULES: f32 = 8.;
+/// Quiet zone required on both sides of an MSI Plessey symbol, in modules. Labels
+/// often print less than the specified 12; the widest element inside a symbol is 2.
+const MSI_QUIET_MODULES: f32 = 3.;
 /// Accepted wide/narrow ratio of the bar and space class means: nominally 2, with
 /// allowance for print gain and blur.
 const MSI_WIDE_NARROW_RATIO: std::ops::RangeInclusive<f32> = 1.4..=3.5;

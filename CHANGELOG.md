@@ -72,6 +72,9 @@
   read try a much stronger contrast restoration in their two strongest boxes.
   8 more of 300 generated codes and 3 more in 5,315 all-format photos; no new
   values in 18,000 photos, under 1 ms more on frames without a read.
+- MSI Plessey labels with narrow quiet zones read: 3 instead of 8 modules on each
+  side are enough. 43 instead of 39 of 80 generated codes; no new values in
+  18,000 photos scanned for all unchecked formats.
 
 ## 1.8.1
 
