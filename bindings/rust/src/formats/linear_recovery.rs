@@ -781,11 +781,22 @@ impl Scanner {
                     reads.extend(crate::linear_duplicates::merge(extra, image));
                 }
                 // Bars and spaces about one pixel wide blur below any threshold; read
-                // Code 128 there from the gray levels of the strongest boxes.
-                if mask & CODE128 != 0 && !reads.iter().any(is_linear_read) {
+                // Code 128 and Code 93 there from the gray levels of the strongest boxes.
+                let gray: Vec<_> = [
+                    (
+                        CODE128,
+                        barcode_multiformat::gray_linear::Symbology::Code128,
+                    ),
+                    (CODE93, barcode_multiformat::gray_linear::Symbology::Code93),
+                ]
+                .into_iter()
+                .filter(|&(bit, _)| mask & bit != 0)
+                .map(|(_, symbology)| symbology)
+                .collect();
+                if !gray.is_empty() && !reads.iter().any(is_linear_read) {
                     let strongest = &proposals[..proposals.len().min(STRONG_CONTRAST_BOXES)];
                     let extra =
-                        crate::fast_linear::recover_code128_gray(image, strongest, sampler)?;
+                        crate::fast_linear::recover_gray_linear(image, strongest, &gray, sampler)?;
                     reads.extend(crate::linear_duplicates::merge(extra, image));
                 }
                 #[cfg(any(feature = "high", feature = "very-high"))]

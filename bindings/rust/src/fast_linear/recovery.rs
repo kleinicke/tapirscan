@@ -19,13 +19,14 @@ pub(crate) fn recover_proposals(
 ) -> Result<(Vec<Read>, Vec<Region>), Error> {
     recover_proposals_as(image, proposals, mask, sampler, SourceProfile::Gray(0.))
 }
-/// Read Code 128 from the gray levels of rows averaged over the middle half of the
-/// bars of each box (see [`barcode_multiformat::code128_gray`]): symbols whose bars
-/// and spaces are about one pixel wide, which thresholded runs miss.
+/// Read `symbologies` from the gray levels of rows averaged over the middle half of
+/// the bars of each box (see [`barcode_multiformat::gray_linear`]): symbols whose
+/// bars and spaces are about one pixel wide, which thresholded runs miss.
 #[cfg(not(feature = "low"))]
-pub(crate) fn recover_code128_gray(
+pub(crate) fn recover_gray_linear(
     image: Image<'_>,
     proposals: &[crate::Proposal],
+    symbologies: &[barcode_multiformat::gray_linear::Symbology],
     sampler: &mut barcode_research_core::fast_profile::Sampler,
 ) -> Result<Vec<Read>, Error> {
     const ROWS: usize = 9;
@@ -61,11 +62,14 @@ pub(crate) fn recover_code128_gray(
         let end = lerp(q[1], q[2], 0.5);
         let length = (end[0] - middle[0]).hypot(end[1] - middle[1]) * (1. + 2. * PAD);
         let at = |u: f64| barcode_multiformat::numeric::f64_f32((u + PAD) / (1. + 2. * PAD) * last);
-        let found = barcode_multiformat::code128_gray::read(
-            &sum,
-            [at(0.), at(1.)],
-            barcode_multiformat::numeric::f64_f32(length / last),
-        );
+        let found = symbologies.iter().find_map(|&symbology| {
+            barcode_multiformat::gray_linear::read(
+                symbology,
+                &sum,
+                [at(0.), at(1.)],
+                barcode_multiformat::numeric::f64_f32(length / last),
+            )
+        });
         let Some(found) = found else {
             continue;
         };

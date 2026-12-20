@@ -129,7 +129,74 @@ const CODA_START_STOP: [&str; 16] = [
 ];
 const C93_ALPHABET: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-. $/+%";
 
-fn c93_pattern(bits: u16) -> [u8; 6] {
+/// Whether the last two Code 93 values are the C and K check characters of the
+/// values before them (start excluded).
+pub(crate) fn code93_checks(values: &[usize]) -> bool {
+    let mut values = values.to_vec();
+    for cap in [15, 20] {
+        let Some(check) = values.pop() else {
+            return false;
+        };
+        let sum = values
+            .iter()
+            .rev()
+            .enumerate()
+            .map(|(i, &v)| v * (i % cap + 1))
+            .sum::<usize>();
+        if sum % 47 != check {
+            return false;
+        }
+    }
+    true
+}
+
+/// Text of Code 93 data values, the full ASCII shifts resolved.
+pub(crate) fn code93_text(values: &[usize]) -> Option<String> {
+    let mut out = String::new();
+    let mut i = 0;
+    while i < values.len() {
+        let v = values[i];
+        if v < 43 {
+            out.push(C93_ALPHABET[v] as char);
+        } else {
+            let n: usize = *values.get(i + 1)?;
+            if !(10..36).contains(&n) {
+                return None;
+            }
+            let letter = b'A' + (n - 10).to_le_bytes()[0];
+            let decoded = match v {
+                43 => letter - 64,
+                44 => match letter {
+                    b'A'..=b'E' => letter - 38,
+                    b'F'..=b'J' => letter - 11,
+                    b'K'..=b'O' => letter + 16,
+                    b'P'..=b'T' => letter + 43,
+                    b'U' => 0,
+                    b'V' => b'@',
+                    b'W' => b'`',
+                    _ => 127,
+                },
+                45 => {
+                    if letter <= b'O' {
+                        letter - 32
+                    } else if letter == b'Z' {
+                        b':'
+                    } else {
+                        return None;
+                    }
+                }
+                46 => letter + 32,
+                _ => return None,
+            };
+            out.push(decoded as char);
+            i += 1;
+        }
+        i += 1;
+    }
+    Some(out)
+}
+
+pub(crate) fn c93_pattern(bits: u16) -> [u8; 6] {
     let mut out = [0; 6];
     let mut at = 0;
     let mut old = 1;
@@ -235,10 +302,6 @@ const C93_EDGE_MARGIN: f32 = 0.02;
 /// Quiet zone required on both sides of a Code 93 symbol, in modules: less than the
 /// specified ten, which the two check characters make safe.
 const C93_QUIET_MODULES: f32 = 3.;
-#[expect(
-    clippy::too_many_lines,
-    reason = "The symbol parser keeps start/stop, parity, checksum and work-limit transitions together for the same run cursor."
-)]
 fn code93(
     runs: &[f32],
     start_index: usize,
@@ -290,21 +353,8 @@ fn code93(
             {
                 return None;
             }
-            let mut valid = true;
-            for cap in [15, 20] {
-                let check = values.pop()?;
-                if values
-                    .iter()
-                    .rev()
-                    .enumerate()
-                    .map(|(i, &v)| v * (i % cap + 1))
-                    .sum::<usize>()
-                    % 47
-                    != check
-                {
-                    valid = false;
-                }
-            }
+            let valid = code93_checks(&values);
+            values.truncate(values.len().saturating_sub(2));
             if !valid {
                 return (retain_failed && weak == 0).then_some(Read {
                     decoded: false,
@@ -320,47 +370,7 @@ fn code93(
                     linked: false,
                 });
             }
-            let mut out = String::new();
-            let mut i = 0;
-            while i < values.len() {
-                let v = values[i];
-                if v < 43 {
-                    out.push(C93_ALPHABET[v] as char);
-                } else {
-                    let n: usize = *values.get(i + 1)?;
-                    if !(10..36).contains(&n) {
-                        return None;
-                    }
-                    let letter = b'A' + (n - 10).to_le_bytes()[0];
-                    let decoded = match v {
-                        43 => letter - 64,
-                        44 => match letter {
-                            b'A'..=b'E' => letter - 38,
-                            b'F'..=b'J' => letter - 11,
-                            b'K'..=b'O' => letter + 16,
-                            b'P'..=b'T' => letter + 43,
-                            b'U' => 0,
-                            b'V' => b'@',
-                            b'W' => b'`',
-                            _ => 127,
-                        },
-                        45 => {
-                            if letter <= b'O' {
-                                letter - 32
-                            } else if letter == b'Z' {
-                                b':'
-                            } else {
-                                return None;
-                            }
-                        }
-                        46 => letter + 32,
-                        _ => return None,
-                    };
-                    out.push(decoded as char);
-                    i += 1;
-                }
-                i += 1;
-            }
+            let out = code93_text(&values)?;
             return Some(Read {
                 decoded: true,
                 addon: None,

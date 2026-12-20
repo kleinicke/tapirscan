@@ -15,7 +15,7 @@ use barcode_research_core::numeric::usize_f64;
 mod recovery;
 #[cfg(not(feature = "low"))]
 pub(crate) use recovery::{
-    append_recovered, recover_code128_gray, recover_proposals, recover_proposals_as,
+    append_recovered, recover_gray_linear, recover_proposals, recover_proposals_as,
     recover_proposals_hinted, recover_proposals_patient, recover_sheet, recover_uncovered_upce,
 };
 

@@ -155,13 +155,15 @@
   On generated camera images RM4SCC reads went from 38 to 47 of 60, KIX from 39 to
   49 and Intelligent Mail from 40 to 44; scans with postal formats requested take
   up to 2% longer.
-- Code 128 and GS1-128 symbols whose bars and spaces are about a pixel wide are
-  read from the gray levels of their strongest boxes when the threshold readers
-  find nothing (Medium effort and up). Generated camera images with modules of
-  0.85 to 1.5 pixels went from 70 to 99 of 120 Code 128 reads, the synthetic
-  format sheets from 103 to 110 of 120, and the full-frame format set gained 139
-  labeled values with none lost. Scans with Code 128 requested take about 2%
-  longer, up to 6% on small frames.
+- Code 128, GS1-128 and Code 93 symbols whose bars and spaces are about a pixel
+  wide are read from the gray levels of their strongest boxes when the threshold
+  readers find nothing (Medium effort and up). Generated camera images with
+  modules of 0.85 to 1.5 pixels went from 70 to 99 of 120 Code 128 reads and from
+  20 to 38 of 60 Code 93 reads, the synthetic format sheets from 103 to 110 of 120
+  Code 128 and from 49 to 53 of 60 Code 93 reads, and the full-frame format set
+  gained 131 labeled values with none lost or misread. Scans of the default
+  formats take about 1% longer, scans of Code 93 alone up to 0.9 ms longer per
+  frame without a symbol.
 
 ## 1.8.1
 
