@@ -19,6 +19,88 @@ pub(crate) fn recover_proposals(
 ) -> Result<(Vec<Read>, Vec<Region>), Error> {
     recover_proposals_as(image, proposals, mask, sampler, SourceProfile::Gray(0.))
 }
+/// Read Code 128 from the gray levels of rows averaged over the middle half of the
+/// bars of each box (see [`barcode_multiformat::code128_gray`]): symbols whose bars
+/// and spaces are about one pixel wide, which thresholded runs miss.
+#[cfg(not(feature = "low"))]
+pub(crate) fn recover_code128_gray(
+    image: Image<'_>,
+    proposals: &[crate::Proposal],
+    sampler: &mut barcode_research_core::fast_profile::Sampler,
+) -> Result<Vec<Read>, Error> {
+    const ROWS: usize = 9;
+    const PAD: f64 = 0.15;
+    let im = ImageView::new(
+        image.data,
+        image.width,
+        image.height,
+        image.channels,
+        image.stride,
+    )?;
+    let mut reads = Vec::new();
+    for proposal in proposals {
+        let q = proposal.polygon;
+        let mut sum: Vec<f32> = Vec::new();
+        for row in 0..ROWS {
+            let v = 0.25 + 0.5 * usize_f64(row) / usize_f64(ROWS - 1);
+            sampler.sample_limited(im, point(q, -PAD, v), point(q, 1. + PAD, v), 2., 4096);
+            if sum.is_empty() {
+                sum = sampler.values().to_vec();
+            } else {
+                sum.iter_mut()
+                    .zip(sampler.values())
+                    .for_each(|(s, v)| *s += v);
+            }
+        }
+        let scale = 1. / barcode_multiformat::numeric::usize_f32(ROWS);
+        for s in &mut sum {
+            *s *= scale;
+        }
+        let last = usize_f64(sum.len() - 1);
+        let middle = lerp(q[0], q[3], 0.5);
+        let end = lerp(q[1], q[2], 0.5);
+        let length = (end[0] - middle[0]).hypot(end[1] - middle[1]) * (1. + 2. * PAD);
+        let at = |u: f64| barcode_multiformat::numeric::f64_f32((u + PAD) / (1. + 2. * PAD) * last);
+        let found = barcode_multiformat::code128_gray::read(
+            &sum,
+            [at(0.), at(1.)],
+            barcode_multiformat::numeric::f64_f32(length / last),
+        );
+        let Some(found) = found else {
+            continue;
+        };
+        let u = |x: f32| f64::from(x) / last * (1. + 2. * PAD) - PAD;
+        let (left, right) = (u(found.ends[0]), u(found.ends[1]));
+        let read = found.read;
+        reads.push(Read {
+            assembled_rows: false,
+            text: read.text,
+            format: read.format.into(),
+            polygon: [
+                point(q, left, 0.),
+                point(q, right, 0.),
+                point(q, right, 1.),
+                point(q, left, 1.),
+            ],
+            support: 1,
+            axis: Some(0),
+            candidate_indices: None,
+            payload_bytes: None,
+            addon: None,
+            codabar_start_stop: None,
+            gs1: Some(read.gs1),
+            reader_initialization: read.reader_initialization.then_some(true),
+            linked: read.linked,
+            structured_append: None,
+            payload: crate::read::ReaderPayload {
+                error: Some(f64::from(read.error)),
+            },
+            rank: None,
+            sources: Vec::new(),
+        });
+    }
+    Ok(reads)
+}
 /// Probe unresolved bands before spending the full confirmation budget.
 /// Probe observations never become outputs; the established pass starts fresh.
 #[cfg(not(feature = "low"))]

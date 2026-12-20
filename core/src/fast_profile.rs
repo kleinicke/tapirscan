@@ -436,6 +436,11 @@ impl Sampler {
         }
     }
     /// No threshold method can create transitions below eight gray levels.
+    /// Gray levels of the last sampled line.
+    #[must_use]
+    pub fn values(&self) -> &[f32] {
+        &self.values
+    }
     /// Stop as soon as contrast is proven; most useful profiles exit early.
     #[must_use]
     pub fn has_contrast(&self) -> bool {

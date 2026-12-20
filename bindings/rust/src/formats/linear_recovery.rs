@@ -780,6 +780,14 @@ impl Scanner {
                         .collect();
                     reads.extend(crate::linear_duplicates::merge(extra, image));
                 }
+                // Bars and spaces about one pixel wide blur below any threshold; read
+                // Code 128 there from the gray levels of the strongest boxes.
+                if mask & CODE128 != 0 && !reads.iter().any(is_linear_read) {
+                    let strongest = &proposals[..proposals.len().min(STRONG_CONTRAST_BOXES)];
+                    let extra =
+                        crate::fast_linear::recover_code128_gray(image, strongest, sampler)?;
+                    reads.extend(crate::linear_duplicates::merge(extra, image));
+                }
                 #[cfg(any(feature = "high", feature = "very-high"))]
                 if mask & PRIMARY_RETAIL != 0 {
                     let bands = crate::detail::source_bands(image, reads);

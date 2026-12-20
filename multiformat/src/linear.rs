@@ -986,6 +986,29 @@ fn code128(r: &[f32], s: usize, retain_failed: bool, limited: &mut bool) -> Opti
     *limited |= at + 7 <= r.len() && values.len() >= 256;
     None
 }
+/// A read of Code 128 values from the start character up to the check character,
+/// which the caller has verified.
+pub(crate) fn code128_read(values: &[usize], error: f32) -> Option<Read> {
+    let C128Text {
+        text,
+        gs1,
+        reader_initialization,
+        linked,
+    } = c128_text(values)?;
+    Some(Read {
+        decoded: true,
+        addon: None,
+        codabar_start_stop: None,
+        format: "Code128",
+        text,
+        start: 0,
+        end: 0,
+        error,
+        gs1,
+        reader_initialization,
+        linked,
+    })
+}
 /// What the values of a Code 128 symbol say.
 #[derive(Debug, Default, PartialEq)]
 struct C128Text {

@@ -15,8 +15,8 @@ use barcode_research_core::numeric::usize_f64;
 mod recovery;
 #[cfg(not(feature = "low"))]
 pub(crate) use recovery::{
-    append_recovered, recover_proposals, recover_proposals_as, recover_proposals_hinted,
-    recover_proposals_patient, recover_sheet, recover_uncovered_upce,
+    append_recovered, recover_code128_gray, recover_proposals, recover_proposals_as,
+    recover_proposals_hinted, recover_proposals_patient, recover_sheet, recover_uncovered_upce,
 };
 
 // Internal build selector for the public experimental Turbo presets. Zero is

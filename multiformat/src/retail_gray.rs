@@ -11,7 +11,7 @@ struct Template {
 
 // Integrate the normal density with Simpson's rule when constructing the small
 // cached template bank. No decoder, learned weights or external tables are used.
-fn normal_cdf(x: f32) -> f32 {
+pub(crate) fn normal_cdf(x: f32) -> f32 {
     if x.abs() >= 6. {
         return if x < 0. { 0. } else { 1. };
     }

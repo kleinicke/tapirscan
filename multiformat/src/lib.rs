@@ -5,6 +5,7 @@ pub mod aztec_detect;
 pub mod binarization;
 mod bit_reader;
 pub mod code11;
+pub mod code128_gray;
 pub mod comb;
 pub mod component_geometry;
 pub mod composite;
