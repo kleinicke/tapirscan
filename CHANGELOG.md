@@ -164,6 +164,15 @@
   gained 131 labeled values with none lost or misread. Scans of the default
   formats take about 1% longer, scans of Code 93 alone up to 0.9 ms longer per
   frame without a symbol.
+- Code 39 symbols whose bars and spaces are about a pixel wide (wide elements
+  twice the narrow ones) are read the same way. Without a check character such a
+  read needs a closer fit, three light modules beyond both ends, and the same
+  pattern in the upper and lower rows of the box. Generated camera images with
+  modules of 0.85 to 1.5 pixels went from 26 to 43 of 60 reads, the synthetic
+  format sheets from 43 to 55 of 60, and the full-frame format set gained 4
+  labeled values with none lost or misread. Generated Code 93 symbols, whose ends
+  are now also found at a lower darkness, went from 38 to 45 of 60 (sheets 53 to
+  52). Scans of the default formats take up to 1% longer.
 
 ## 1.8.1
 

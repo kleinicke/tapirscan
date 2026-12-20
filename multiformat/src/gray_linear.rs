@@ -28,6 +28,9 @@ const MAX_SPACE: f32 = 4.5;
 const REFINED_LENGTHS: usize = 3;
 const MAX_COST: f32 = 0.12;
 const MIN_MARGIN: f32 = 0.02;
+/// The same limits for symbologies without a check character.
+const UNCHECKED_MAX_COST: f32 = 0.1;
+const UNCHECKED_MIN_MARGIN: f32 = 0.1;
 /// Values per character the refinement chooses among, and its rounds of picking them.
 const SHORTLIST: usize = 4;
 const ROUNDS: usize = 4;
@@ -50,6 +53,15 @@ pub struct Found {
 pub enum Symbology {
     Code128,
     Code93,
+    Code39,
+}
+
+impl Symbology {
+    /// Whether symbols carry a check character, which every read must pass.
+    #[must_use]
+    pub fn has_check(self) -> bool {
+        self != Self::Code39
+    }
 }
 
 /// A symbology: `N` samples per character and `S` per stop pattern.
@@ -65,6 +77,12 @@ struct Spec<const N: usize, const S: usize> {
     /// Bar and space widths of each value, and of the stop pattern.
     pattern: fn(usize) -> Vec<u8>,
     stop: &'static [u8],
+    /// Darkness, from the light to the dark level, at which candidate ends are
+    /// taken: lower for symbols that start and end with a narrow bar.
+    edge: f32,
+    /// Light modules required beyond both ends, for symbologies without a check
+    /// character; zero otherwise.
+    quiet: f32,
     /// The read of values from the start up to the last check character, if they
     /// pass the checks.
     accept: fn(&[usize], f32) -> Option<Read>,
@@ -85,6 +103,8 @@ static CODE128: Spec<22, 26> = Spec {
     extra: 2,
     pattern: |v| crate::linear_tables::C128[v].map(|d| d - b'0').to_vec(),
     stop: &[2, 3, 3, 1, 1, 1, 2],
+    edge: 0.5,
+    quiet: 0.,
     accept: |values, error| {
         let (check, values) = values.split_last()?;
         let sum = values[0]
@@ -103,6 +123,51 @@ static CODE128: Spec<22, 26> = Spec {
     banks: OnceLock::new(),
 };
 
+/// Code 39 with wide elements twice the narrow ones and a one-module gap.
+static CODE39: Spec<26, 24> = Spec {
+    width: 13,
+    stop_modules: 12,
+    starts: 43..44,
+    values: 0..43,
+    extra: 1,
+    pattern: c39_pattern,
+    stop: &[1, 2, 1, 1, 2, 1, 2, 1, 1],
+    edge: 0.4,
+    quiet: 3.,
+    accept: |values, error| {
+        let text: String = values[1..]
+            .iter()
+            .map(|&v| char::from(crate::linear::C39_ALPHABET[v]))
+            .collect();
+        (text.len() >= MIN_UNCHECKED).then_some(Read {
+            decoded: true,
+            addon: None,
+            codabar_start_stop: None,
+            format: "Code39",
+            text,
+            start: 0,
+            end: 0,
+            error,
+            gs1: false,
+            reader_initialization: false,
+            linked: false,
+        })
+    },
+    banks: OnceLock::new(),
+};
+
+/// Fewest characters of a symbol without check characters.
+const MIN_UNCHECKED: usize = 4;
+
+fn c39_pattern(v: usize) -> Vec<u8> {
+    let mask = crate::linear_tables::C39[v];
+    (0..9)
+        .rev()
+        .map(|i| if (mask >> i) & 1 == 1 { 2 } else { 1 })
+        .chain([1])
+        .collect()
+}
+
 static CODE93: Spec<18, 20> = Spec {
     width: 9,
     stop_modules: 10,
@@ -111,6 +176,8 @@ static CODE93: Spec<18, 20> = Spec {
     extra: 3,
     pattern: |v| crate::linear::c93_pattern(crate::linear_tables::C93[v]).to_vec(),
     stop: &[1, 1, 1, 1, 4, 1, 1],
+    edge: 0.4,
+    quiet: 0.,
     accept: |values, error| {
         let data = &values[1..];
         if !crate::linear::code93_checks(data) {
@@ -322,9 +389,10 @@ fn characters<const N: usize, const S: usize>(
     (best, total / usize_f32(count + 1), margin)
 }
 
-/// Candidate symbol ends: the first dark edges met from just outside each end of the
-/// located box (`inner`, in samples) inwards. Boxes often take in some margin.
-fn ends(dark: &[f32], inner: [f32; 2]) -> (Vec<f32>, Vec<f32>, [f32; 2]) {
+/// Candidate symbol ends: the first dark edges (at darkness `edge`) met from just
+/// outside each end of the located box (`inner`, in samples) inwards. Boxes often
+/// take in some margin.
+fn ends(dark: &[f32], inner: [f32; 2], edge: f32) -> (Vec<f32>, Vec<f32>, [f32; 2]) {
     let last = dark.len() - 1;
     let a = crate::numeric::f32_usize(inner[0].max(0.));
     let b = crate::numeric::f32_usize(inner[1]).min(last);
@@ -337,7 +405,7 @@ fn ends(dark: &[f32], inner: [f32; 2]) -> (Vec<f32>, Vec<f32>, [f32; 2]) {
     inside.sort_unstable_by(f32::total_cmp);
     let quantile = |q: f32| inside[crate::numeric::f32_usize(q * usize_f32(inside.len() - 1))];
     let levels = [quantile(0.05), quantile(0.95)];
-    let middle = f32::midpoint(levels[0], levels[1]);
+    let middle = edge.mul_add(levels[1] - levels[0], levels[0]);
     let margin = END_MARGIN * (inner[1] - inner[0]);
     let from = crate::numeric::f32_usize((inner[0] - margin).max(1.));
     let to = crate::numeric::f32_usize(inner[1] + margin).min(last - 1);
@@ -359,6 +427,27 @@ fn ends(dark: &[f32], inner: [f32; 2]) -> (Vec<f32>, Vec<f32>, [f32; 2]) {
         .map(|i| cross(i + 1, i))
         .collect();
     (lefts, rights, levels)
+}
+
+/// Whether nothing reaches darkness `edge` from 1.5 to `modules` modules beyond
+/// either end of `geometry`, within `dark`.
+fn quiet_zones(dark: &[f32], geometry: Geometry, edge: f32, modules: f32) -> bool {
+    let near = 1.5;
+    let spans = [
+        (geometry.at(-modules), geometry.at(-near)),
+        (
+            geometry.at(geometry.modules + near),
+            geometry.at(geometry.modules + modules),
+        ),
+    ];
+    spans.into_iter().all(|(from, to)| {
+        let from = crate::numeric::f32_usize(from.max(0.).ceil());
+        let to = crate::numeric::f32_usize(to.max(0.)).min(dark.len().saturating_sub(1));
+        dark.get(from..=to)
+            .unwrap_or_default()
+            .iter()
+            .all(|&v| v <= edge)
+    })
 }
 
 /// The widest run in samples between `from` and `to` no darker than `light`.
@@ -583,6 +672,7 @@ pub fn read(
     match symbology {
         Symbology::Code128 => read_with(&CODE128, profile, inner, px_per_sample),
         Symbology::Code93 => read_with(&CODE93, profile, inner, px_per_sample),
+        Symbology::Code39 => read_with(&CODE39, profile, inner, px_per_sample),
     }
 }
 
@@ -605,8 +695,10 @@ fn read_with<const N: usize, const S: usize>(
     ];
     let pitches = Pitches::new(px_per_sample);
     let mut candidates = Vec::new();
+    let mut edges = [0.; 2];
     for (direction, (dark, inner)) in directions.iter().enumerate() {
-        let (lefts, rights, [light, full]) = ends(dark, *inner);
+        let (lefts, rights, [light, full]) = ends(dark, *inner, spec.edge);
+        edges[direction] = spec.edge.mul_add(full - light, light);
         // Blur grays narrow spaces but keeps none wider than four modules light:
         // a wider light run between the innermost candidate ends means wider
         // modules or no symbol.
@@ -642,10 +734,21 @@ fn read_with<const N: usize, const S: usize>(
             let dark = &directions[direction].0;
             (refine(spec, dark, ends, (data, sigma, tau)), direction)
         })
-        .filter(|(fit, _)| fit.cost < MAX_COST && fit.margin >= MIN_MARGIN)
+        .filter(|(fit, _)| {
+            let [max_cost, min_margin] = if spec.quiet > 0. {
+                [UNCHECKED_MAX_COST, UNCHECKED_MIN_MARGIN]
+            } else {
+                [MAX_COST, MIN_MARGIN]
+            };
+            fit.cost < max_cost && fit.margin >= min_margin
+        })
         .collect();
     fits.sort_by(|a, b| a.0.cost.total_cmp(&b.0.cost));
     let (fit, read, direction) = fits.into_iter().find_map(|(fit, direction)| {
+        let dark = &directions[direction].0;
+        if spec.quiet > 0. && !quiet_zones(dark, fit.geometry, edges[direction], spec.quiet) {
+            return None;
+        }
         let read = (spec.accept)(&fit.values, fit.cost)?;
         Some((fit, read, direction))
     })?;
@@ -665,7 +768,7 @@ mod tests {
     const C93_ALPHABET: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-. $/+%";
 
     /// Bar and space widths of `text` (Code 128 Code Set B, or Code 93), the
-    /// first check character offset by `wrong`.
+    /// first check character (Code 39: first character) offset by `wrong`.
     fn widths(symbology: Symbology, text: &str, wrong: usize) -> Vec<u8> {
         let mut out = Vec::new();
         match symbology {
@@ -703,6 +806,19 @@ mod tests {
                     out.extend(crate::linear::c93_pattern(C93[v]));
                 }
                 out.extend([1, 1, 1, 1, 4, 1, 1]);
+            }
+            Symbology::Code39 => {
+                let alphabet = crate::linear::C39_ALPHABET;
+                let mut values = vec![43];
+                values.extend(
+                    text.bytes()
+                        .map(|c| alphabet.iter().position(|&a| a == c).unwrap()),
+                );
+                values[1] = (values[1] + wrong) % 43;
+                for v in values {
+                    out.extend(super::c39_pattern(v));
+                }
+                out.extend(&super::c39_pattern(43)[..9]);
             }
         }
         out
@@ -744,6 +860,8 @@ mod tests {
             (Symbology::Code128, "x7", 1.4),
             (Symbology::Code93, "TAPIR-93", 1.15),
             (Symbology::Code93, "CODE 93 1PX", 1.0),
+            (Symbology::Code39, "TAPIR-39", 1.15),
+            (Symbology::Code39, "CODE 39 1PX", 1.0),
         ] {
             let (mut gray, ends) = profile(&widths(symbology, text, 0), pitch);
             let found = super::read(symbology, &gray, ends, 1.).expect(text);
@@ -767,9 +885,17 @@ mod tests {
             assert!(super::read(symbology, &gray, ends, 1.).is_none());
             assert!(super::read(symbology, &vec![200.; gray.len()], ends, 1.).is_none());
         }
-        let (gray, ends) = profile(&widths(Symbology::Code93, "TAPIR", 0), 1.15);
-        assert!(super::read(Symbology::Code128, &gray, ends, 1.).is_none());
-        let (gray, ends) = profile(&widths(Symbology::Code128, "TAPIR", 0), 1.15);
-        assert!(super::read(Symbology::Code93, &gray, ends, 1.).is_none());
+        let all = [Symbology::Code128, Symbology::Code93, Symbology::Code39];
+        for written in all {
+            let (gray, ends) = profile(&widths(written, "TAPIR", 0), 1.15);
+            for read in all.into_iter().filter(|&s| s != written) {
+                assert!(
+                    super::read(read, &gray, ends, 1.).is_none(),
+                    "{written:?} as {read:?}"
+                );
+            }
+        }
+        let (gray, ends) = profile(&widths(Symbology::Code39, "TAP", 0), 1.15);
+        assert!(super::read(Symbology::Code39, &gray, ends, 1.).is_none());
     }
 }

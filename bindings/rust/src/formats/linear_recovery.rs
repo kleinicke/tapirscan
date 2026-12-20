@@ -781,13 +781,14 @@ impl Scanner {
                     reads.extend(crate::linear_duplicates::merge(extra, image));
                 }
                 // Bars and spaces about one pixel wide blur below any threshold; read
-                // Code 128 and Code 93 there from the gray levels of the strongest boxes.
+                // Code 128, Code 93 and Code 39 there from the gray levels of the strongest boxes.
                 let gray: Vec<_> = [
                     (
                         CODE128,
                         barcode_multiformat::gray_linear::Symbology::Code128,
                     ),
                     (CODE93, barcode_multiformat::gray_linear::Symbology::Code93),
+                    (CODE39, barcode_multiformat::gray_linear::Symbology::Code39),
                 ]
                 .into_iter()
                 .filter(|&(bit, _)| mask & bit != 0)

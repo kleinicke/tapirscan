@@ -41,35 +41,52 @@ pub(crate) fn recover_gray_linear(
     let mut reads = Vec::new();
     for proposal in proposals {
         let q = proposal.polygon;
-        let mut sum: Vec<f32> = Vec::new();
+        // Rows above the middle one, the middle one and those below, summed apart.
+        let mut halves: [Vec<f32>; 3] = Default::default();
         for row in 0..ROWS {
             let v = 0.25 + 0.5 * usize_f64(row) / usize_f64(ROWS - 1);
             sampler.sample_limited(im, point(q, -PAD, v), point(q, 1. + PAD, v), 2., 4096);
-            if sum.is_empty() {
-                sum = sampler.values().to_vec();
+            let half = &mut halves[match row.cmp(&(ROWS / 2)) {
+                std::cmp::Ordering::Less => 0,
+                std::cmp::Ordering::Equal => 1,
+                std::cmp::Ordering::Greater => 2,
+            }];
+            if half.is_empty() {
+                *half = sampler.values().to_vec();
             } else {
-                sum.iter_mut()
+                half.iter_mut()
                     .zip(sampler.values())
                     .for_each(|(s, v)| *s += v);
             }
         }
+        let [upper, middle, lower] = &halves;
         let scale = 1. / barcode_multiformat::numeric::usize_f32(ROWS);
-        for s in &mut sum {
-            *s *= scale;
-        }
+        let sum: Vec<f32> = upper
+            .iter()
+            .zip(middle)
+            .zip(lower)
+            .map(|((a, b), c)| (a + b + c) * scale)
+            .collect();
         let last = usize_f64(sum.len() - 1);
         let middle = lerp(q[0], q[3], 0.5);
         let end = lerp(q[1], q[2], 0.5);
         let length = (end[0] - middle[0]).hypot(end[1] - middle[1]) * (1. + 2. * PAD);
         let at = |u: f64| barcode_multiformat::numeric::f64_f32((u + PAD) / (1. + 2. * PAD) * last);
-        let found = symbologies.iter().find_map(|&symbology| {
-            barcode_multiformat::gray_linear::read(
-                symbology,
-                &sum,
-                [at(0.), at(1.)],
-                barcode_multiformat::numeric::f64_f32(length / last),
-            )
-        });
+        // Bars run across the box: without a check character, require the upper
+        // and lower rows to agree, as they do not in other textures.
+        let inner = [at(0.), at(1.)];
+        let agrees = agreement(upper, lower, inner) >= MIN_AGREEMENT;
+        let found = symbologies
+            .iter()
+            .filter(|symbology| agrees || symbology.has_check())
+            .find_map(|&symbology| {
+                barcode_multiformat::gray_linear::read(
+                    symbology,
+                    &sum,
+                    inner,
+                    barcode_multiformat::numeric::f64_f32(length / last),
+                )
+            });
         let Some(found) = found else {
             continue;
         };
@@ -104,6 +121,33 @@ pub(crate) fn recover_gray_linear(
         });
     }
     Ok(reads)
+}
+/// Correlation of the upper and lower rows of a box that unchecked gray reads need.
+#[cfg(not(feature = "low"))]
+const MIN_AGREEMENT: f32 = 0.9;
+
+/// Pearson correlation of `upper` and `lower` over the samples from `inner[0]` to `inner[1]`.
+#[cfg(not(feature = "low"))]
+fn agreement(upper: &[f32], lower: &[f32], inner: [f32; 2]) -> f32 {
+    let to = barcode_multiformat::numeric::f32_usize(inner[1]).min(upper.len().min(lower.len()));
+    let from = barcode_multiformat::numeric::f32_usize(inner[0].max(0.)).min(to);
+    let (upper, lower) = (&upper[from..to], &lower[from..to]);
+    let count = barcode_multiformat::numeric::usize_f32(upper.len().max(1));
+    let mean = |v: &[f32]| v.iter().sum::<f32>() / count;
+    let (mean_upper, mean_lower) = (mean(upper), mean(lower));
+    let (mut cross, mut upper_energy, mut lower_energy) = (0., 0., 0.);
+    for (u, l) in upper.iter().zip(lower) {
+        let (u, l) = (u - mean_upper, l - mean_lower);
+        cross += u * l;
+        upper_energy += u * u;
+        lower_energy += l * l;
+    }
+    let energy = upper_energy * lower_energy;
+    if energy > 0. {
+        cross / energy.sqrt()
+    } else {
+        0.
+    }
 }
 /// Probe unresolved bands before spending the full confirmation budget.
 /// Probe observations never become outputs; the established pass starts fresh.

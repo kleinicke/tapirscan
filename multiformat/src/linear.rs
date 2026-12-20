@@ -117,7 +117,7 @@ pub(crate) fn supplement_parity(digits: &[u8]) -> Option<u8> {
         _ => None,
     }
 }
-const C39_ALPHABET: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-. $/+%*";
+pub(crate) const C39_ALPHABET: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-. $/+%*";
 /// Smallest module width, in pixels, that the run-length matchers accept.
 pub(crate) const MIN_MODULE: f32 = 0.65;
 pub(crate) const ITF_DIGITS: [u8; 10] = [6, 17, 9, 24, 5, 20, 12, 3, 18, 10];

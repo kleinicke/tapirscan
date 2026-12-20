@@ -488,16 +488,18 @@ ITF-14, Leitcode and Identcode are ITF symbols, not formats of their own; their
 meaning comes from the content parser (see
 [variants of a symbology](CONTENT.md#variants-of-a-symbology)).
 
-### Code 128 and Code 93
+### Code 128, Code 93 and Code 39
 
-At Medium effort and up, Code 128 and Code 93 whose bars and spaces are about a
-pixel wide are also read from gray levels when no linear read comes from the
-thresholded runs: rows averaged along the bars of the strongest boxes are matched
-character by character against blurred patterns, with the symbol length, a
-perspective change of the module width and the blur fitted to the start and stop
-patterns. Every character must match its pattern closely and clearly better than
-any other, and the best patterns must pass the check characters on their own, so
-such a read is never repaired.
+At Medium effort and up, Code 128, Code 93 and Code 39 (wide elements twice the
+narrow ones) whose bars and spaces are about a pixel wide are also read from gray
+levels when no linear read comes from the thresholded runs: rows averaged along
+the bars of the strongest boxes are matched character by character against blurred
+patterns, with the symbol length, a perspective change of the module width and the
+blur fitted to the start and stop patterns. Every character must match its pattern
+closely and clearly better than any other, and the best patterns must pass the
+check characters on their own, so such a read is never repaired. Code 39 has no
+check character: its reads need a closer fit, three light modules beyond both
+ends, and the same pattern in the upper and lower rows of the box.
 
 ## Effort levels
 
