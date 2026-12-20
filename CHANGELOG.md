@@ -190,6 +190,12 @@
   with nothing lost or misread on the other sets and no new reads on 6135 images
   without Codabar. Scans of the default formats take no longer; scans of Codabar
   alone take up to 1 ms per frame longer.
+- Gray-level linear reads no longer stop at a stop-like pattern inside the symbol:
+  a read whose ends take in the best one's, with more characters, wins. On
+  generated ITF sheets a truncated 12-digit read of a 14-digit symbol became the
+  right value (43 to 44 of 60); default formats and ITF, Code 39 or Codabar alone
+  read the same elsewhere and are no slower, with no new reads on about 6,100
+  images without them.
 
 ## 1.8.1
 

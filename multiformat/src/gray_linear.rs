@@ -505,6 +505,10 @@ fn observe<const N: usize>(dark: &[f32], geometry: Geometry, first: usize) -> Ob
     }))
 }
 
+/// A length between two ends: (end cost, modules, blur, tau), the direction and the
+/// ends in samples of that direction's profile.
+type Candidate = ((f32, usize, usize, f32), usize, [f32; 2]);
+
 /// A character: its first module and its shortlisted values.
 type Choice = (usize, [usize; SHORTLIST]);
 
@@ -999,25 +1003,16 @@ pub fn read(
     }
 }
 
-fn read_with<const N: usize, const S: usize, const L: usize>(
+/// Candidate lengths between the candidate ends in both directions, best first, and
+/// the darkness of each direction's ends; none if a light run is too wide for a
+/// symbol.
+fn candidates<const N: usize, const S: usize, const L: usize>(
     spec: &'static Spec<N, S, L>,
-    profile: &[f32],
-    inner: [f32; 2],
+    directions: &[(Vec<f32>, [f32; 2]); 2],
     px_per_sample: f32,
-) -> Option<Found> {
-    let last = usize_f32(profile.len().checked_sub(1)?);
-    // Boxes may take in some margin, but not this much.
-    if 0.8 * (inner[1] - inner[0]) * px_per_sample > usize_f32(spec.longest()) * PITCH[1] {
-        return None;
-    }
-    let forward: Vec<f32> = profile.iter().map(|v| 255. - v).collect();
-    let backward: Vec<f32> = forward.iter().rev().copied().collect();
-    let directions = [
-        (forward, inner),
-        (backward, [last - inner[1], last - inner[0]]),
-    ];
+) -> Option<(Vec<Candidate>, [f32; 2])> {
     let pitches = Pitches::new(px_per_sample);
-    let mut candidates = Vec::new();
+    let mut candidates: Vec<Candidate> = Vec::new();
     let mut edges = [0.; 2];
     for (direction, (dark, inner)) in directions.iter().enumerate() {
         let (lefts, rights, [light, full]) = ends(dark, *inner, spec.edge);
@@ -1050,43 +1045,93 @@ fn read_with<const N: usize, const S: usize, const L: usize>(
         }
     }
     candidates.sort_by(|a, b| a.0.0.total_cmp(&b.0.0));
+    Some((candidates, edges))
+}
+
+fn read_with<const N: usize, const S: usize, const L: usize>(
+    spec: &'static Spec<N, S, L>,
+    profile: &[f32],
+    inner: [f32; 2],
+    px_per_sample: f32,
+) -> Option<Found> {
+    let last = usize_f32(profile.len().checked_sub(1)?);
+    // Boxes may take in some margin, but not this much.
+    if 0.8 * (inner[1] - inner[0]) * px_per_sample > usize_f32(spec.longest()) * PITCH[1] {
+        return None;
+    }
+    let forward: Vec<f32> = profile.iter().map(|v| 255. - v).collect();
+    let backward: Vec<f32> = forward.iter().rev().copied().collect();
+    let directions = [
+        (forward, inner),
+        (backward, [last - inner[1], last - inner[0]]),
+    ];
+    let (candidates, edges) = candidates(spec, &directions, px_per_sample)?;
+    let [max_cost, min_margin] = if spec.quiet > 0. {
+        [UNCHECKED_MAX_COST, UNCHECKED_MIN_MARGIN]
+    } else {
+        [MAX_COST, MIN_MARGIN]
+    };
+    let forward_ends = |direction: usize, ends: [f32; 2]| {
+        if direction == 1 {
+            [last - ends[1], last - ends[0]]
+        } else {
+            ends
+        }
+    };
+    let gated = || {
+        candidates
+            .iter()
+            .take_while(|candidate| candidate.0.0 < spec.max_end_cost)
+    };
     let mut settled = Vec::new();
-    let mut fits: Vec<_> = candidates
-        .iter()
-        .take_while(|candidate| candidate.0.0 < spec.max_end_cost)
-        .take(REFINED_LENGTHS)
-        .filter_map(|&((_, total, sigma, tau), direction, ends)| {
-            let dark = &directions[direction].0;
-            let (total, tau) = settle(spec, dark, ends, (total, sigma, tau));
-            let key = (direction, total, tau.to_bits(), ends.map(f32::to_bits));
-            (!settled.contains(&key)).then(|| {
-                settled.push(key);
-                (refine(spec, dark, ends, (total, sigma, tau)), direction)
-            })
-        })
-        .filter(|(fit, _)| {
-            let [max_cost, min_margin] = if spec.quiet > 0. {
-                [UNCHECKED_MAX_COST, UNCHECKED_MIN_MARGIN]
-            } else {
-                [MAX_COST, MIN_MARGIN]
-            };
-            fit.cost < max_cost && fit.margin >= min_margin
-        })
-        .collect();
-    fits.sort_by(|a, b| a.0.cost.total_cmp(&b.0.cost));
-    let (fit, read, direction) = fits.into_iter().find_map(|(fit, direction)| {
+    // A candidate's read, its mean residual, modules and characters.
+    let mut read_at = |&((_, total, sigma, tau), direction, ends): &Candidate| {
         let dark = &directions[direction].0;
+        let (total, tau) = settle(spec, dark, ends, (total, sigma, tau));
+        let key = (direction, total, tau.to_bits(), ends.map(f32::to_bits));
+        if settled.contains(&key) {
+            return None;
+        }
+        settled.push(key);
+        let fit = refine(spec, dark, ends, (total, sigma, tau));
+        if fit.cost >= max_cost || fit.margin < min_margin {
+            return None;
+        }
         if spec.quiet > 0. && !quiet_zones(dark, fit.geometry, edges[direction], spec.quiet) {
             return None;
         }
         let read = (spec.accept)(&fit.values, fit.stop, fit.cost)?;
-        Some((fit, read, direction))
-    })?;
-    let mut ends = [fit.geometry.at(0.), fit.geometry.at(fit.geometry.modules)];
-    if direction == 1 {
-        ends = [last - ends[1], last - ends[0]];
+        let ends = forward_ends(
+            direction,
+            [fit.geometry.at(0.), fit.geometry.at(fit.geometry.modules)],
+        );
+        Some((Found { read, ends }, fit.cost, total, fit.values.len()))
+    };
+    let mut reads: Vec<_> = gated()
+        .take(REFINED_LENGTHS)
+        .filter_map(&mut read_at)
+        .collect();
+    reads.sort_by(|a, b| a.1.total_cmp(&b.1));
+    // A stop-like pattern inside a symbol may fit better than the true stop, and the
+    // whole symbol may not be among the lengths refined: of the best read and those
+    // whose ends take in its own with more characters, the best of the latter wins.
+    let (best, _, modules, count) = reads.first()?;
+    let (ends, count) = (best.ends, *count);
+    let pitch = (ends[1] - ends[0]) / usize_f32(*modules);
+    let takes_in = |outer: [f32; 2]| outer[0] <= ends[0] + pitch && outer[1] >= ends[1] - pitch;
+    let wider = gated()
+        .skip(REFINED_LENGTHS)
+        .find(|&&((_, total, _, _), direction, outer)| {
+            total > *modules && takes_in(forward_ends(direction, outer))
+        });
+    if let Some(read) = wider.and_then(&mut read_at) {
+        reads.push(read);
     }
-    Some(Found { read, ends })
+    let index = reads
+        .iter()
+        .position(|(found, _, _, longer)| *longer > count && takes_in(found.ends))
+        .unwrap_or(0);
+    Some(reads.swap_remove(index).0)
 }
 
 #[cfg(test)]
@@ -1273,5 +1318,15 @@ mod tests {
             let (gray, ends) = profile(&widths(symbology, text, 0), 1.15);
             assert!(super::read(symbology, &gray, ends, 1.).is_none());
         }
+    }
+
+    #[test]
+    fn stop_patterns_inside_a_symbol_give_way_to_the_whole_symbol() {
+        // The last pair starts with a wide bar, two narrow elements and a wide space,
+        // like the stop and a quiet zone; the six pairs before it fit slightly better.
+        let text = "12291190272282";
+        let (gray, ends) = profile(&widths(Symbology::Itf, text, 0), 1.);
+        let found = super::read(Symbology::Itf, &gray, ends, 1.).expect("read");
+        assert_eq!(found.read.text, text);
     }
 }
