@@ -550,6 +550,29 @@ pub(crate) fn full_quiet_zones(
         && r[start - 1] >= module * modules
         && r.get(end).is_some_and(|&q| q >= module * modules)
 }
+/// Quiet zones of `modules` on both sides, or of `short` modules on a side where a
+/// dark run of at least `modules` lies right beyond: a label trimmed close to the
+/// symbol on a dark ground.
+pub(crate) fn label_quiet_zones(
+    r: &[f32],
+    start: usize,
+    end: usize,
+    module: f32,
+    [short, modules]: [f32; 2],
+) -> bool {
+    let side = |quiet: Option<&f32>, beyond: Option<&f32>| {
+        quiet.is_some_and(|&q| {
+            q >= module * modules
+                || (q >= module * short && beyond.is_some_and(|&b| b >= module * modules))
+        })
+    };
+    start > 0
+        && side(
+            r.get(start - 1),
+            start.checked_sub(2).and_then(|i| r.get(i)),
+        )
+        && side(r.get(end), r.get(end + 1))
+}
 fn ean_guards(r: &[f32], s: usize, end: usize, count: usize) -> bool {
     let center_ok = count == 6
         || error_adjusted(&r[s + 3 + (count / 2) * 4..], &[1, 1, 1, 1, 1]).partial_cmp(&0.25)

@@ -11,9 +11,10 @@
 //!   the IATA start and stop (those of Interleaved 2 of 5).
 //!
 //! As for Industrial 2 of 5, the whole symbol must fit one physical model and show
-//! quiet zones of at least seven narrow modules on both sides.
+//! quiet zones of at least seven narrow modules on both sides, or of three where a
+//! dark run of seven lies right beyond (a label trimmed close on a dark ground).
 
-use crate::linear::{ITF_DIGITS, MIN_MODULE, Read, full_quiet_zones, wide_bits};
+use crate::linear::{ITF_DIGITS, MIN_MODULE, Read, label_quiet_zones, wide_bits};
 
 /// Element classes of the physical model.
 #[derive(Clone, Copy, PartialEq)]
@@ -74,7 +75,7 @@ fn finish(
     if long.is_some_and(|l| l < wide * 1.05 || l > narrow * 6.) {
         return None;
     }
-    if !full_quiet_zones(r, s, end, narrow, 7.) {
+    if !label_quiet_zones(r, s, end, narrow, [3., 7.]) {
         return None;
     }
     // Every element within 0.4 of the wide-narrow difference of its class.
@@ -127,7 +128,7 @@ pub(crate) fn iata(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
         // The stop (wide bar, narrow space, narrow bar) is followed by the right
         // quiet zone; inside the symbol the run after it is a narrow space.
         if !digits.is_empty()
-            && r.get(at + 3).is_some_and(|&q| q >= unit * 5.)
+            && r.get(at + 3).is_some_and(|&q| q >= unit * 2.5)
             && r[at] > unit * 1.5
         {
             let mut elements: Vec<(f32, Class)> =
@@ -227,7 +228,7 @@ pub(crate) fn datalogic(r: &[f32], s: usize, limited: &mut bool) -> Option<Read>
     while digits.len() < 64 {
         // The stop (wide bar, narrow space, narrow bar) is followed by the quiet zone.
         if digits.len() >= DATALOGIC_DIGITS
-            && r.get(at + 3).is_some_and(|&q| q >= unit * 5.)
+            && r.get(at + 3).is_some_and(|&q| q >= unit * 2.5)
             && r[at] > unit * 1.5
         {
             let mut elements: Vec<(f32, Class)> =
@@ -365,6 +366,24 @@ mod tests {
                 cut[0] = 3.;
                 assert!(decode(&cut, false, mask).is_empty(), "{format} cut {text}");
             }
+        }
+    }
+
+    #[test]
+    fn reads_labels_trimmed_close_on_a_dark_ground() {
+        for (mask, format) in [(IATA25, "IATA25"), (DATALOGIC25, "Datalogic25")] {
+            let symbol = runs("47110", mask, 2., 0.2);
+            let inner = &symbol[1..symbol.len() - 1];
+            // Three light modules, then the dark ground beyond the label.
+            let mut label = vec![30., 20., 6.];
+            label.extend_from_slice(inner);
+            label.extend([6., 20., 30.]);
+            let reads = decode(&label, false, mask);
+            assert_eq!(reads.len(), 1, "{format}");
+            assert_eq!(reads[0].text, "47110");
+            // A bar beyond three light modules may be part of the symbol.
+            label[1] = 6.;
+            assert!(decode(&label, false, mask).is_empty(), "{format}");
         }
     }
 

@@ -215,6 +215,10 @@
   339 to 348 of 400 and 69 to 70 of 80, no wrong values; no new reads on about
   6,500 images without MSI; default formats unchanged, MSI alone 0.2 ms per frame
   slower.
+- IATA, Matrix and Datalogic 2 of 5 read labels trimmed close to the symbol on a
+  dark ground: three light modules suffice where a dark run of seven lies right
+  beyond. Generated IATA sheet: 36 to 38 of 60, no wrong values; no new reads on
+  about 6,500 images without them or on photos; time unchanged.
 
 ## 1.8.1
 

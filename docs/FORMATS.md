@@ -265,8 +265,10 @@ own start and stop, and no mandatory check digit (digits are returned as printed
   short guards are also those of ITF, but no complete symbol of one of the three
   also fits another. A `Datalogic25` read needs at least two digits.
 
-A read needs quiet zones of at least seven narrow modules on both sides and one
-narrow and one wide element width across the symbol (after removing ink spread).
+A read needs quiet zones of at least seven narrow modules on both sides (or of
+three, with IATA and Datalogic 2 of 5 stops, where a dark run of seven modules lies
+right beyond: a label trimmed close to the symbol on a dark ground) and one narrow
+and one wide element width across the symbol (after removing ink spread).
 All three are opt-in, and a complete symbol is never reported as another 2 of 5
 variant.
 
