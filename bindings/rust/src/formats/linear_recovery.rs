@@ -698,9 +698,10 @@ impl Scanner {
                 // Reuse the existing source proposals and gray-profile sampler. A
                 // decoded region only suppresses a retry when it contains every corner
                 // of that proposal; one read never ends scanning of the whole image.
-                // MSI's narrow elements blur like Code 39's; its mod-10 check and
-                // two-width model guard the restored profiles.
-                let recovery_mask = mask & (CODE128 | CODE39 | ITF | CODE93 | MSI_PLESSEY);
+                // MSI's and Codabar's narrow elements blur like Code 39's; their two-width
+                // models guard the restored profiles.
+                let recovery_mask =
+                    mask & (CODE128 | CODE39 | ITF | CODE93 | MSI_PLESSEY | CODABAR);
                 if recovery_mask != 0 {
                     let unresolved: Vec<_> = proposals
                         .iter()

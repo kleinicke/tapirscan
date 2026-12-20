@@ -143,6 +143,9 @@
   MSI sheets: 52 -> 64 of 80 and 241 -> 325 of 400 (stress set, 30% without check
   digit), no wrong values; no MSI reads on 20,000 development frames with MSI
   requested.
+- Codabar joins the contrast-restored linear retries of Code 128, Code 39, ITF,
+  Code 93 and MSI. Synthetic format sheets Codabar 44 -> 48 of 60, no wrong
+  values; development sets unchanged, time +0.4%.
 
 ## 1.8.1
 
