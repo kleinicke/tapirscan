@@ -465,7 +465,9 @@ to 131069:
   spaces wider than the narrow bars (nominally 1 mm and 0.5 mm), unlike text
   strokes and Industrial 2 of 5;
 - quiet zones of at least five space widths on both sides, shown in full by the
-  image (a symbol cut by the edge is not read);
+  image (a symbol cut by the edge is not read); symbols of twelve bars or more
+  may have three and a half, unless a bar and less than five space widths of
+  light follow, as where blur takes out bars inside a symbol;
 - a bar sequence that is a complete Industrial 2 of 5 symbol is left to that format.
 
 The value depends on the reading direction, which the symbol does not show, so

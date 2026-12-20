@@ -196,6 +196,11 @@
   right value (43 to 44 of 60); default formats and ITF, Code 39 or Codabar alone
   read the same elsewhere and are no slower, with no new reads on about 6,100
   images without them.
+- Pharmacode symbols of twelve bars or more read with quiet zones of three and a
+  half space widths (seven modules) instead of five, unless a bar follows closely,
+  as where blur takes out bars inside a symbol. Generated sheets: 29 to 36 of 60
+  read with the expected value, no wrong values; no new reads on about 6,500
+  images and real photos without Pharmacode; default formats unchanged.
 
 ## 1.8.1
 
