@@ -226,6 +226,10 @@
   sheets +2, no wrong values; 22 more labelled values on the all-format set at
   default formats; no new reads on about 6,000 to 6,500 images without each
   symbology; about 1% slower at default formats.
+- One-pixel Codabar read from gray levels needs two and a half light modules
+  beyond each end instead of three, for labels trimmed close to the symbol:
+  generated one-pixel sheet 35 to 37 of 60, no wrong values, no new reads on about
+  6,100 images without Codabar, time unchanged.
 
 ## 1.8.1
 

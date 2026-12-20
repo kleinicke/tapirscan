@@ -330,7 +330,7 @@ static CODABAR: Spec<20, 24, 20> = Spec {
         &[1, 1, 1, 2, 2, 2, 1],
     ],
     edge: 0.4,
-    quiet: 3.,
+    quiet: 2.5,
     max_end_cost: 0.4,
     accept: |values, stop, error| {
         let text: String = values[1..]
