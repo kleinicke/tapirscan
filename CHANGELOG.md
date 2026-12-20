@@ -235,6 +235,13 @@
   both. Generated sheets: one-pixel ITF 45 to 47 of 60, bench 55 to 57, no wrong
   values; no new reads on about 6,100 images without ITF or on the photo sets at
   default, ITF-only or all linear formats; time unchanged.
+- The last linear readers of a frame without a read (strong contrast, averaged
+  rows and gray levels) try the strongest boxes at least nine tenths inside the
+  image, so the long stripes of a textured ground such as corrugated board no
+  longer take the place of a small label. Generated one-pixel sheets: Codabar 37
+  to 39 of 60, Code 128 51 to 53, Code 93 51 to 52, ITF 47 to 49, MSI stress 349
+  to 350, no wrong values; one more labelled read and one false ITF read fewer on
+  the photo sets; time unchanged.
 
 ## 1.8.1
 

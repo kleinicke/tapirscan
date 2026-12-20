@@ -227,6 +227,73 @@ fn separate_outlines<'a>(outlines: impl IntoIterator<Item = &'a crate::Quad>) ->
 
 /// Boxes tried by the strong contrast hypothesis (`fast_linear::STRONG_CONTRAST`).
 const STRONG_CONTRAST_BOXES: usize = 2;
+
+/// The strongest boxes for the readers of a single box that need a whole symbol: those
+/// at least nine tenths inside the image. The long stripes of a textured ground (wood,
+/// corrugated board) form boxes reaching far beyond the image that would otherwise
+/// take the place of a small label.
+fn strongest_boxes(image: Image<'_>, proposals: &[crate::Proposal]) -> Vec<crate::Proposal> {
+    proposals
+        .iter()
+        .filter(|proposal| inside_fraction(&proposal.polygon, image.width, image.height) >= 0.9)
+        .take(STRONG_CONTRAST_BOXES)
+        .copied()
+        .collect()
+}
+
+/// The fraction of quadrilateral `quad`'s area inside a `width` x `height` image.
+fn inside_fraction(quad: &[[f64; 2]; 4], width: usize, height: usize) -> f64 {
+    let area = |polygon: &[[f64; 2]]| {
+        (0..polygon.len())
+            .map(|k| {
+                let (from, to) = (polygon[k], polygon[(k + 1) % polygon.len()]);
+                from[0] * to[1] - to[0] * from[1]
+            })
+            .sum::<f64>()
+            .abs()
+            / 2.
+    };
+    let whole = area(quad);
+    if whole <= 0. {
+        return 0.;
+    }
+    let (right, bottom) = (
+        barcode_multiformat::numeric::usize_f64(width),
+        barcode_multiformat::numeric::usize_f64(height),
+    );
+    // Clip against each image edge in turn: (axis, bound, whether inside lies below).
+    let mut polygon = quad.to_vec();
+    for (axis, bound, below) in [
+        (0, 0., false),
+        (0, right, true),
+        (1, 0., false),
+        (1, bottom, true),
+    ] {
+        let inside = |point: [f64; 2]| {
+            if below {
+                point[axis] <= bound
+            } else {
+                point[axis] >= bound
+            }
+        };
+        let mut clipped = Vec::with_capacity(polygon.len() + 2);
+        for k in 0..polygon.len() {
+            let (from, to) = (polygon[k], polygon[(k + 1) % polygon.len()]);
+            if inside(from) {
+                clipped.push(from);
+            }
+            if inside(from) != inside(to) {
+                let share = (bound - from[axis]) / (to[axis] - from[axis]);
+                clipped.push([
+                    from[0] + share * (to[0] - from[0]),
+                    from[1] + share * (to[1] - from[1]),
+                ]);
+            }
+        }
+        polygon = clipped;
+    }
+    area(&polygon) / whole
+}
 /// Fewest rows and ITF digits of a read kept from `SourceProfile::StrongBand`.
 const STRONG_BAND_SUPPORT: u64 = 3;
 const STRONG_ITF_DIGITS: usize = 8;
@@ -747,7 +814,7 @@ impl Scanner {
                 // deep, below what that restoration separates. Frames still without a linear
                 // read restore the two strongest boxes much more strongly.
                 if recovery_mask != 0 && !reads.iter().any(is_linear_read) {
-                    let strongest = &proposals[..proposals.len().min(STRONG_CONTRAST_BOXES)];
+                    let strongest = &strongest_boxes(image, proposals);
                     let (extra, _) = crate::fast_linear::recover_proposals_as(
                         image,
                         strongest,
@@ -763,7 +830,7 @@ impl Scanner {
                 // rows leaves too noisy. Neighbouring averaged rows share pixels, so a read
                 // needs more of them; short ITF has no check digit to guard it.
                 if recovery_mask != 0 && !reads.iter().any(is_linear_read) {
-                    let strongest = &proposals[..proposals.len().min(STRONG_CONTRAST_BOXES)];
+                    let strongest = &strongest_boxes(image, proposals);
                     let (extra, _) = crate::fast_linear::recover_proposals_as(
                         image,
                         strongest,
@@ -805,7 +872,7 @@ impl Scanner {
                 .map(|(_, symbology)| symbology)
                 .collect();
                 if !gray.is_empty() && !reads.iter().any(is_linear_read) {
-                    let strongest = &proposals[..proposals.len().min(STRONG_CONTRAST_BOXES)];
+                    let strongest = &strongest_boxes(image, proposals);
                     let extra =
                         crate::fast_linear::recover_gray_linear(image, strongest, &gray, sampler)?;
                     reads.extend(crate::linear_duplicates::merge(extra, image));
@@ -917,5 +984,24 @@ mod central_band_tests {
             central_band(&across),
             [[6., 0.], [14., 0.], [14., 100.], [6., 100.]],
         );
+    }
+}
+
+#[cfg(test)]
+mod inside_fraction_tests {
+    use super::inside_fraction;
+
+    #[test]
+    fn measures_the_part_of_a_box_inside_the_image() {
+        let inside = [[10., 10.], [50., 10.], [50., 30.], [10., 30.]];
+        assert!((inside_fraction(&inside, 100, 100) - 1.).abs() < 1e-9);
+        // Half of the box lies left of the image.
+        let half = [[-20., 10.], [20., 10.], [20., 30.], [-20., 30.]];
+        assert!((inside_fraction(&half, 100, 100) - 0.5).abs() < 1e-9);
+        // A diamond around the image corner (0, 0) has a quarter of its area inside.
+        let diamond = [[0., -10.], [10., 0.], [0., 10.], [-10., 0.]];
+        assert!((inside_fraction(&diamond, 100, 100) - 0.25).abs() < 1e-9);
+        let outside = [[200., 10.], [240., 10.], [240., 30.], [200., 30.]];
+        assert!(inside_fraction(&outside, 100, 100).abs() < 1e-9);
     }
 }
