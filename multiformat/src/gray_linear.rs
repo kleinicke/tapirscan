@@ -363,7 +363,9 @@ fn codabar_pattern(v: usize) -> Vec<u8> {
         .collect()
 }
 
-static CODE93: Spec<18, 20, 18> = Spec {
+/// Code 93; its stop, ending in a one-module bar, is matched with two light modules
+/// beyond it.
+static CODE93: Spec<18, 24, 18> = Spec {
     width: 9,
     narrowest: 9,
     start_modules: 9,

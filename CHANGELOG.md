@@ -206,6 +206,9 @@
   modules beyond it. Generated MSI sheets: 325 to 339 of 400 and 64 to 69 of 80,
   no wrong values; no new reads on about 6,500 images without MSI; default formats
   unchanged, MSI alone up to 0.3 ms per frame slower.
+- The gray Code 93 reader matches the stop, which ends in a one-module bar, with
+  two light modules beyond it: one more of 50 generated one-pixel symbols is read,
+  with no new values on about 6,100 images without Code 93 and no change in time.
 
 ## 1.8.1
 
