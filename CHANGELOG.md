@@ -242,6 +242,14 @@
   to 39 of 60, Code 128 51 to 53, Code 93 51 to 52, ITF 47 to 49, MSI stress 349
   to 350, no wrong values; one more labelled read and one false ITF read fewer on
   the photo sets; time unchanged.
+- Code 39 symbols whose wide elements are three times the narrow ones and ITF
+  symbols whose wide elements are twice the narrow ones, both common outside the
+  ratios the gray-level reader was built for, are now read at Medium and up when
+  their bars are about a pixel wide. The other ratio is tried only where the first
+  one's start and stop patterns fit. Rendered test symbols of 0.9 and 1.05 pixel
+  modules: Code 39 at 3:1 8 to 31 and 19 to 32 of 40, ITF at 2:1 1 to 25 and 21 to
+  35 of 40; 34 more labelled reads on the all-format photos, none lost, no new
+  false values, time unchanged.
 
 ## 1.8.1
 

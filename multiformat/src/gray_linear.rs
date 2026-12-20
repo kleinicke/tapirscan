@@ -192,14 +192,56 @@ static CODE39: Spec<26, 24, 26> = Spec {
     banks: OnceLock::new(),
 };
 
+/// Code 39 with wide elements three times the narrow ones, as many printers make them:
+/// templates of the narrower ratio no longer fit symbols of one-pixel modules.
+static CODE39_WIDE: Spec<32, 30, 32> = Spec {
+    width: 16,
+    narrowest: 16,
+    start_modules: 16,
+    stop_modules: 15,
+    starts: 43..44,
+    values: 0..43,
+    extra: 1,
+    pattern: |v| c39_pattern_with(v, 3),
+    stops: &[&[1, 3, 1, 1, 3, 1, 3, 1, 1]],
+    edge: 0.4,
+    quiet: 3.,
+    max_end_cost: 0.55,
+    accept: |values, _, error| {
+        let text: String = values[1..]
+            .iter()
+            .map(|&v| char::from(crate::linear::C39_ALPHABET[v]))
+            .collect();
+        (text.len() >= MIN_UNCHECKED).then_some(Read {
+            decoded: true,
+            addon: None,
+            codabar_start_stop: None,
+            format: "Code39",
+            text,
+            start: 0,
+            end: 0,
+            error,
+            gs1: false,
+            reader_initialization: false,
+            linked: false,
+        })
+    },
+    banks: OnceLock::new(),
+};
+
 /// Fewest characters of a symbol without check characters.
 const MIN_UNCHECKED: usize = 4;
 
 fn c39_pattern(v: usize) -> Vec<u8> {
+    c39_pattern_with(v, 2)
+}
+
+/// Bar and space widths of Code 39 value `v` with wide elements `wide` modules wide.
+fn c39_pattern_with(v: usize, wide: u8) -> Vec<u8> {
     let mask = crate::linear_tables::C39[v];
     (0..9)
         .rev()
-        .map(|i| if (mask >> i) & 1 == 1 { 2 } else { 1 })
+        .map(|i| if (mask >> i) & 1 == 1 { wide } else { 1 })
         .chain([1])
         .collect()
 }
@@ -243,20 +285,63 @@ static ITF: Spec<36, 10, 44> = Spec {
     banks: OnceLock::new(),
 };
 
+/// Interleaved 2 of 5 with wide elements twice the narrow ones, which the standard
+/// allows too.
+static ITF_NARROW: Spec<28, 8, 36> = Spec {
+    width: 14,
+    narrowest: 14,
+    start_modules: 18,
+    stop_modules: 4,
+    starts: 100..200,
+    values: 0..100,
+    extra: 1,
+    pattern: |v| itf_pattern_with(v, 2),
+    stops: &[&[2, 1, 1]],
+    edge: 0.4,
+    quiet: 3.,
+    max_end_cost: 0.5,
+    accept: |values, _, error| {
+        let text: String = std::iter::once(values[0] - 100)
+            .chain(values[1..].iter().copied())
+            .flat_map(|v| [v / 10, v % 10])
+            .map(|d| char::from(b"0123456789"[d]))
+            .collect();
+        (values.len() >= MIN_ITF_PAIRS).then_some(Read {
+            decoded: true,
+            addon: None,
+            codabar_start_stop: None,
+            format: "ITF",
+            text,
+            start: 0,
+            end: 0,
+            error,
+            gs1: false,
+            reader_initialization: false,
+            linked: false,
+        })
+    },
+    banks: OnceLock::new(),
+};
+
 /// Fewest digit pairs of an ITF symbol.
 const MIN_ITF_PAIRS: usize = 3;
 
 /// A digit pair, or from 100 on the start pattern and the pair `v - 100`.
 fn itf_pattern(v: usize) -> Vec<u8> {
+    itf_pattern_with(v, 3)
+}
+
+/// [`itf_pattern`] with wide elements `wide` modules wide.
+fn itf_pattern_with(v: usize, wide: u8) -> Vec<u8> {
     if v >= 100 {
         let mut out = vec![1; 4];
-        out.extend(itf_pattern(v - 100));
+        out.extend(itf_pattern_with(v - 100, wide));
         return out;
     }
     let digits = crate::linear::ITF_DIGITS;
     let (bars, spaces) = (digits[v / 10], digits[v % 10]);
     (0..5)
-        .flat_map(|i| [bars, spaces].map(|d| if d & (16 >> i) != 0 { 3 } else { 1 }))
+        .flat_map(|i| [bars, spaces].map(|d| if d & (16 >> i) != 0 { wide } else { 1 }))
         .collect()
 }
 
@@ -1050,12 +1135,12 @@ pub fn read(
     px_per_sample: f32,
 ) -> Option<Found> {
     match symbology {
-        Symbology::Code128 => read_with(&CODE128, profile, inner, px_per_sample),
-        Symbology::Code93 => read_with(&CODE93, profile, inner, px_per_sample),
-        Symbology::Code39 => read_with(&CODE39, profile, inner, px_per_sample),
-        Symbology::Itf => read_with(&ITF, profile, inner, px_per_sample),
-        Symbology::Codabar => read_with(&CODABAR, profile, inner, px_per_sample),
-        Symbology::Msi => read_with(&MSI, profile, inner, px_per_sample),
+        Symbology::Code128 => read_with(&CODE128, profile, inner, px_per_sample, &mut false),
+        Symbology::Code93 => read_with(&CODE93, profile, inner, px_per_sample, &mut false),
+        Symbology::Code39 => read_either(&CODE39, &CODE39_WIDE, profile, inner, px_per_sample),
+        Symbology::Itf => read_either(&ITF, &ITF_NARROW, profile, inner, px_per_sample),
+        Symbology::Codabar => read_with(&CODABAR, profile, inner, px_per_sample, &mut false),
+        Symbology::Msi => read_with(&MSI, profile, inner, px_per_sample, &mut false),
     }
 }
 
@@ -1104,11 +1189,40 @@ fn candidates<const N: usize, const S: usize, const L: usize>(
     Some((candidates, edges))
 }
 
+/// Read a symbol of `first`'s symbology from `profile`, or with `second`, the same
+/// symbology at the other common ratio of wide to narrow elements. `second` is tried
+/// only where the start and stop patterns of `first` fit, which keeps its cost off
+/// boxes of other textures.
+fn read_either<
+    const N: usize,
+    const S: usize,
+    const L: usize,
+    const N2: usize,
+    const S2: usize,
+    const L2: usize,
+>(
+    first: &'static Spec<N, S, L>,
+    second: &'static Spec<N2, S2, L2>,
+    profile: &[f32],
+    inner: [f32; 2],
+    px_per_sample: f32,
+) -> Option<Found> {
+    let mut ends_fit = false;
+    let found = read_with(first, profile, inner, px_per_sample, &mut ends_fit);
+    if found.is_some() || !ends_fit {
+        return found;
+    }
+    read_with(second, profile, inner, px_per_sample, &mut ends_fit)
+}
+
+/// Read a symbol of `spec` from `profile`; `ends_fit` tells whether any candidate
+/// start and stop patterns fit within `spec.max_end_cost`.
 fn read_with<const N: usize, const S: usize, const L: usize>(
     spec: &'static Spec<N, S, L>,
     profile: &[f32],
     inner: [f32; 2],
     px_per_sample: f32,
+    ends_fit: &mut bool,
 ) -> Option<Found> {
     let last = usize_f32(profile.len().checked_sub(1)?);
     // Boxes may take in some margin, but not this much.
@@ -1122,6 +1236,9 @@ fn read_with<const N: usize, const S: usize, const L: usize>(
         (backward, [last - inner[1], last - inner[0]]),
     ];
     let (candidates, edges) = candidates(spec, &directions, px_per_sample)?;
+    *ends_fit = candidates
+        .first()
+        .is_some_and(|candidate| candidate.0.0 < spec.max_end_cost);
     let [max_cost, min_margin] = if spec.quiet > 0. {
         [UNCHECKED_MAX_COST, UNCHECKED_MIN_MARGIN]
     } else {
@@ -1345,6 +1462,26 @@ mod tests {
             let last = usize_f32(gray.len() - 1);
             let found = super::read(symbology, &gray, [last - ends[1], last - ends[0]], 1.);
             assert_eq!(found.expect(text).read.text, text);
+        }
+    }
+
+    #[test]
+    fn code_39_at_three_to_one_and_itf_at_two_to_one_read() {
+        for (symbology, text, from, to) in [
+            (Symbology::Code39, "TAPIR-39", 2, 3),
+            (Symbology::Code39, "CODE 39 1PX", 2, 3),
+            (Symbology::Itf, "12345678", 3, 2),
+            (Symbology::Itf, "00987654321098", 3, 2),
+        ] {
+            let widths: Vec<u8> = widths(symbology, text, 0)
+                .into_iter()
+                .map(|w| if w == from { to } else { w })
+                .collect();
+            for pitch in [1., 1.15] {
+                let (gray, ends) = profile(&widths, pitch);
+                let found = super::read(symbology, &gray, ends, 1.).expect(text);
+                assert_eq!(found.read.text, text);
+            }
         }
     }
 
