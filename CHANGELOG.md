@@ -173,6 +173,15 @@
   labeled values with none lost or misread. Generated Code 93 symbols, whose ends
   are now also found at a lower darkness, went from 38 to 45 of 60 (sheets 53 to
   52). Scans of the default formats take up to 1% longer.
+- ITF symbols whose bars and spaces are about a pixel wide (wide elements three
+  times the narrow ones) are read from gray levels too, under the same rules as
+  Code 39, with at least three digit pairs. Generated camera images with modules
+  of 0.85 to 1.5 pixels went from 22 to 43 of 60 reads and the synthetic format
+  sheets from 48 to 55 of 60; the full-frame format set gained 8 labeled values
+  with the default formats and 10 with ITF alone, with none lost or misread.
+  Lengths whose start and stop patterns fit poorly are no longer refined, which
+  makes scans of Code 93 or Code 39 alone up to 14% faster; scans of the default
+  formats take up to 2% longer, of ITF alone up to 0.5 ms per frame.
 
 ## 1.8.1
 
