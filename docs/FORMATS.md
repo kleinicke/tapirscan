@@ -227,7 +227,10 @@ yourself where your labels carry one. Instead of a check, the symbol needs:
 - consistent bar widths across the symbol;
 - three agreeing scan rows.
 
-`MSIPlessey` is opt-in.
+Symbols with modules about a pixel wide are read from gray levels (see
+[Code 128, Code 93, Code 39, ITF, Codabar and MSI
+Plessey](#code-128-code-93-code-39-itf-codabar-and-msi-plessey)). `MSIPlessey` is
+opt-in.
 
 ### Industrial 2 of 5
 
@@ -490,21 +493,22 @@ ITF-14, Leitcode and Identcode are ITF symbols, not formats of their own; their
 meaning comes from the content parser (see
 [variants of a symbology](CONTENT.md#variants-of-a-symbology)).
 
-### Code 128, Code 93, Code 39, ITF and Codabar
+### Code 128, Code 93, Code 39, ITF, Codabar and MSI Plessey
 
 At Medium effort and up, Code 128, Code 93, Code 39 and Codabar (wide elements
-twice the narrow ones) and ITF (three times) whose bars and spaces are about a
-pixel wide are also read from gray
-levels when no linear read comes from the thresholded runs: rows averaged along
-the bars of the strongest boxes are matched character by character against blurred
-patterns, with the symbol length, a perspective change of the module width and the
-blur fitted to the start and stop patterns. Every character must match its pattern
-closely and clearly better than any other, and the best patterns must pass the
-check characters on their own, so such a read is never repaired. Codabar
-characters of ten and eleven modules take the widths that fill the symbol best.
-Code 39, ITF and Codabar have no check character: their reads need a closer fit, three light modules
-beyond both ends, and the same pattern in the upper and lower rows of the box; an
-ITF read needs at least three digit pairs and a Codabar read four characters.
+twice the narrow ones), ITF (three times) and MSI Plessey whose bars and spaces
+are about a pixel wide are also read from gray levels when no linear read comes
+from the thresholded runs: rows averaged along the bars of the strongest boxes
+are matched character by character against blurred patterns, with the symbol
+length, a perspective change of the module width and the blur fitted to the
+start and stop patterns. Every character must match its pattern closely and
+clearly better than any other, and the best patterns must pass the check
+characters on their own, so such a read is never repaired. Codabar characters of
+ten and eleven modules take the widths that fill the symbol best. Code 39, ITF,
+Codabar and MSI Plessey have no check character: their reads need a closer fit,
+three light modules beyond both ends, and the same pattern in the upper and
+lower rows of the box; an ITF read needs at least three digit pairs, and Codabar
+and MSI Plessey reads four characters.
 
 ## Effort levels
 

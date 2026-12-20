@@ -1,4 +1,4 @@
-//! Code 128, Code 93, Code 39, ITF and Codabar read from gray levels, for symbols
+//! Code 128, Code 93, Code 39, ITF, Codabar and MSI read from gray levels, for symbols
 //! whose bars and spaces are about one pixel wide: blur and resampling then hide the
 //! narrow elements from a threshold.
 //!
@@ -66,13 +66,14 @@ pub enum Symbology {
     Code39,
     Itf,
     Codabar,
+    Msi,
 }
 
 impl Symbology {
     /// Whether symbols carry a check character, which every read must pass.
     #[must_use]
     pub fn has_check(self) -> bool {
-        !matches!(self, Self::Code39 | Self::Itf | Self::Codabar)
+        !matches!(self, Self::Code39 | Self::Itf | Self::Codabar | Self::Msi)
     }
 }
 
@@ -256,6 +257,58 @@ fn itf_pattern(v: usize) -> Vec<u8> {
     let (bars, spaces) = (digits[v / 10], digits[v % 10]);
     (0..5)
         .flat_map(|i| [bars, spaces].map(|d| if d & (16 >> i) != 0 { 3 } else { 1 }))
+        .collect()
+}
+
+/// MSI Plessey: four bits per digit, each a bar and a space of three modules (2:1 for
+/// 1, 1:2 for 0), after a start bit 1 and before a stop of a 0 and a narrow bar. A
+/// check digit, if any, is returned with the data. The stop is matched with two light
+/// modules beyond it, which place its short pattern ending in a narrow bar.
+static MSI: Spec<24, 12, 30> = Spec {
+    width: 12,
+    narrowest: 12,
+    start_modules: 15,
+    stop_modules: 4,
+    starts: 10..20,
+    values: 0..10,
+    extra: 1,
+    pattern: msi_pattern,
+    stops: &[&[1, 2, 1]],
+    edge: 0.3,
+    quiet: 3.,
+    max_end_cost: 0.5,
+    accept: |values, _, error| {
+        let text: String = std::iter::once(values[0] - 10)
+            .chain(values[1..].iter().copied())
+            .map(|d| char::from(b"0123456789"[d]))
+            .collect();
+        (text.len() >= MIN_UNCHECKED).then_some(Read {
+            decoded: true,
+            addon: None,
+            codabar_start_stop: None,
+            format: "MSIPlessey",
+            text,
+            start: 0,
+            end: 0,
+            error,
+            gs1: false,
+            reader_initialization: false,
+            linked: false,
+        })
+    },
+    banks: OnceLock::new(),
+};
+
+/// A digit, or from 10 on the start bit and the digit `v - 10`.
+fn msi_pattern(v: usize) -> Vec<u8> {
+    if v >= 10 {
+        let mut out = vec![2, 1];
+        out.extend(msi_pattern(v - 10));
+        return out;
+    }
+    (0..4)
+        .rev()
+        .flat_map(|bit| if v & (1 << bit) != 0 { [2, 1] } else { [1, 2] })
         .collect()
 }
 
@@ -1000,6 +1053,7 @@ pub fn read(
         Symbology::Code39 => read_with(&CODE39, profile, inner, px_per_sample),
         Symbology::Itf => read_with(&ITF, profile, inner, px_per_sample),
         Symbology::Codabar => read_with(&CODABAR, profile, inner, px_per_sample),
+        Symbology::Msi => read_with(&MSI, profile, inner, px_per_sample),
     }
 }
 
@@ -1208,6 +1262,14 @@ mod tests {
                 }
                 out.extend(&super::codabar_pattern(17)[..7]);
             }
+            Symbology::Msi => {
+                let mut values: Vec<usize> = text.bytes().map(|d| usize::from(d - b'0')).collect();
+                values[0] = 10 + (values[0] + wrong) % 10;
+                for v in values {
+                    out.extend(super::msi_pattern(v));
+                }
+                out.extend([1, 2, 1]);
+            }
             Symbology::Itf => {
                 let mut values: Vec<usize> = text
                     .as_bytes()
@@ -1266,6 +1328,8 @@ mod tests {
             (Symbology::Itf, "00987654321098", 1.0),
             (Symbology::Codabar, "31117013206375", 1.15),
             (Symbology::Codabar, "40156:$/.+-9", 1.0),
+            (Symbology::Msi, "8075213", 1.15),
+            (Symbology::Msi, "0115203479866", 1.0),
         ] {
             let (mut gray, ends) = profile(&widths(symbology, text, 0), pitch);
             let found = super::read(symbology, &gray, ends, 1.).expect(text);
@@ -1295,11 +1359,13 @@ mod tests {
             Symbology::Code39,
             Symbology::Itf,
             Symbology::Codabar,
+            Symbology::Msi,
         ];
         for written in all {
             let text = match written {
                 Symbology::Itf => "13572468",
                 Symbology::Codabar => "123-456",
+                Symbology::Msi => "4071529",
                 _ => "TAPIR",
             };
             let (gray, ends) = profile(&widths(written, text, 0), 1.15);
@@ -1314,6 +1380,7 @@ mod tests {
             (Symbology::Code39, "TAP"),
             (Symbology::Itf, "1234"),
             (Symbology::Codabar, "123"),
+            (Symbology::Msi, "123"),
         ] {
             let (gray, ends) = profile(&widths(symbology, text, 0), 1.15);
             assert!(super::read(symbology, &gray, ends, 1.).is_none());

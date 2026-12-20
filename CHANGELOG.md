@@ -201,6 +201,11 @@
   as where blur takes out bars inside a symbol. Generated sheets: 29 to 36 of 60
   read with the expected value, no wrong values; no new reads on about 6,500
   images and real photos without Pharmacode; default formats unchanged.
+- MSI Plessey symbols with modules about a pixel wide are read from gray levels,
+  like Code 39, ITF and Codabar, with the stop matched together with two light
+  modules beyond it. Generated MSI sheets: 325 to 339 of 400 and 64 to 69 of 80,
+  no wrong values; no new reads on about 6,500 images without MSI; default formats
+  unchanged, MSI alone up to 0.3 ms per frame slower.
 
 ## 1.8.1
 
