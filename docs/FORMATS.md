@@ -491,6 +491,10 @@ the model exactly. Runs of another symbol, such as a cut Code 39 symbol whose
 nine-element characters fill an ITF digit pair, are not read as ITF; where the
 same bars form better-fitting Code 39 characters or a Code 39 read, Code 39 wins.
 
+Quiet zones need four modules, or two and a half on a label trimmed close on a
+dark ground, where a dark run wider than any ITF bar lies right beyond both of
+them: a shadow over part of a symbol leaves such a run on one side only.
+
 ITF-14, Leitcode and Identcode are ITF symbols, not formats of their own; their
 meaning comes from the content parser (see
 [variants of a symbology](CONTENT.md#variants-of-a-symbology)).

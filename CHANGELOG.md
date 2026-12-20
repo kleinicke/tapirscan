@@ -230,6 +230,11 @@
   beyond each end instead of three, for labels trimmed close to the symbol:
   generated one-pixel sheet 35 to 37 of 60, no wrong values, no new reads on about
   6,100 images without Codabar, time unchanged.
+- ITF reads labels trimmed close on a dark ground: two and a half light modules on
+  each side are a quiet zone where a dark run wider than any ITF bar lies beyond
+  both. Generated sheets: one-pixel ITF 45 to 47 of 60, bench 55 to 57, no wrong
+  values; no new reads on about 6,100 images without ITF or on the photo sets at
+  default, ITF-only or all linear formats; time unchanged.
 
 ## 1.8.1
 
