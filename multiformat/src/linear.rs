@@ -121,10 +121,10 @@ pub(crate) const C39_ALPHABET: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-. 
 /// Smallest module width, in pixels, that the run-length matchers accept.
 pub(crate) const MIN_MODULE: f32 = 0.65;
 pub(crate) const ITF_DIGITS: [u8; 10] = [6, 17, 9, 24, 5, 20, 12, 3, 18, 10];
-const CODA_ALPHABET: &[u8] = b"0123456789-$:/.+ABCD";
+pub(crate) const CODA_ALPHABET: &[u8] = b"0123456789-$:/.+ABCD";
 /// Codabar start and stop characters in reading order, indexed by
 /// `(start - 16) * 4 + stop - 16`.
-const CODA_START_STOP: [&str; 16] = [
+pub(crate) const CODA_START_STOP: [&str; 16] = [
     "AA", "AB", "AC", "AD", "BA", "BB", "BC", "BD", "CA", "CB", "CC", "CD", "DA", "DB", "DC", "DD",
 ];
 const C93_ALPHABET: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-. $/+%";

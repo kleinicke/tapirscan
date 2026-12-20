@@ -108,7 +108,7 @@ pub(crate) fn recover_gray_linear(
             candidate_indices: None,
             payload_bytes: None,
             addon: None,
-            codabar_start_stop: None,
+            codabar_start_stop: read.codabar_start_stop,
             gs1: Some(read.gs1),
             reader_initialization: read.reader_initialization.then_some(true),
             linked: read.linked,

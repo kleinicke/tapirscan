@@ -1,11 +1,12 @@
-//! Code 128, Code 93, Code 39 and ITF read from gray levels, for symbols whose bars
-//! and spaces are about one pixel wide: blur and resampling then hide the narrow
-//! elements from a threshold.
+//! Code 128, Code 93, Code 39, ITF and Codabar read from gray levels, for symbols
+//! whose bars and spaces are about one pixel wide: blur and resampling then hide the
+//! narrow elements from a threshold.
 //!
 //! Every character of these starts with a bar and ends with a space, so each one is
 //! matched alone against all patterns blurred by a Gaussian. The symbol length and a
 //! perspective change of the pitch are fitted to the start and stop patterns at the
-//! two ends, then refined over all characters. A read needs the best pattern of every
+//! two ends, then refined over all characters; characters of variable width take the
+//! widths that fill the length best. A read needs the best pattern of every
 //! character to pass the check characters on their own, or without them a closer fit
 //! and light quiet zones.
 use crate::linear::Read;
@@ -31,6 +32,10 @@ const MAX_SPACE: f32 = 4.5;
 /// Lengths refined over all characters, the largest mean residual of a read, and
 /// the smallest lead of every character's best pattern over its runner-up.
 const REFINED_LENGTHS: usize = 3;
+/// Modules more or fewer, and the perspectives, that a candidate length of
+/// characters of variable width is compared with.
+const NEARBY_MODULES: usize = 4;
+const NEARBY_TAUS: [f32; 5] = [-1., -0.5, 0., 0.5, 1.];
 const MAX_COST: f32 = 0.12;
 const MIN_MARGIN: f32 = 0.02;
 /// The same limits for symbologies without a check character.
@@ -60,20 +65,24 @@ pub enum Symbology {
     Code93,
     Code39,
     Itf,
+    Codabar,
 }
 
 impl Symbology {
     /// Whether symbols carry a check character, which every read must pass.
     #[must_use]
     pub fn has_check(self) -> bool {
-        !matches!(self, Self::Code39 | Self::Itf)
+        !matches!(self, Self::Code39 | Self::Itf | Self::Codabar)
     }
 }
 
 /// A symbology: `N` samples per character, `S` per stop and `L` per start pattern.
 struct Spec<const N: usize, const S: usize, const L: usize> {
-    /// Modules per character and of the start and stop patterns.
+    /// Modules per character, the widest and the narrowest, and of the start and stop
+    /// patterns. Characters of variable width are matched over `N` samples of the
+    /// narrowest, which keeps the blur of a wide bar of the next character out.
     width: usize,
+    narrowest: usize,
     start_modules: usize,
     stop_modules: usize,
     /// Values of the start pattern and of the characters.
@@ -81,9 +90,9 @@ struct Spec<const N: usize, const S: usize, const L: usize> {
     values: std::ops::Range<usize>,
     /// Values besides the data: the start and the check characters.
     extra: usize,
-    /// Bar and space widths of each value, and of the stop pattern.
+    /// Bar and space widths of each value, and of the stop patterns.
     pattern: fn(usize) -> Vec<u8>,
-    stop: &'static [u8],
+    stops: &'static [&'static [u8]],
     /// Darkness, from the light to the dark level, at which candidate ends are
     /// taken: lower for symbols that start and end with a narrow bar.
     edge: f32,
@@ -93,31 +102,42 @@ struct Spec<const N: usize, const S: usize, const L: usize> {
     /// Largest residual sum of the start and stop patterns of a length worth
     /// refining: true symbols of most symbologies fit their ends well.
     max_end_cost: f32,
-    /// The read of values from the start up to the last check character, if they
-    /// pass the checks.
-    accept: fn(&[usize], f32) -> Option<Read>,
+    /// The read of values from the start up to the last check character and of the
+    /// stop pattern's index, if they pass the checks.
+    accept: fn(&[usize], usize, f32) -> Option<Read>,
     banks: OnceLock<Vec<Bank<N, S, L>>>,
 }
 
 impl<const N: usize, const S: usize, const L: usize> Spec<N, S, L> {
-    fn modules(&self, data: usize) -> f32 {
-        usize_f32(self.start_modules + self.width * (data + self.extra - 1) + self.stop_modules)
+    /// Module counts of symbols with one to `MAX_DATA` data characters.
+    fn totals(&self) -> impl Iterator<Item = usize> {
+        let ends = self.start_modules + self.stop_modules;
+        let step = if self.narrowest == self.width {
+            self.width
+        } else {
+            1
+        };
+        (ends + self.narrowest * self.extra..=self.longest()).step_by(step)
+    }
+    fn longest(&self) -> usize {
+        self.start_modules + self.width * (MAX_DATA + self.extra - 1) + self.stop_modules
     }
 }
 
 static CODE128: Spec<22, 26, 22> = Spec {
     width: 11,
+    narrowest: 11,
     start_modules: 11,
     stop_modules: 13,
     starts: 103..106,
     values: 0..103,
     extra: 2,
     pattern: |v| crate::linear_tables::C128[v].map(|d| d - b'0').to_vec(),
-    stop: &[2, 3, 3, 1, 1, 1, 2],
+    stops: &[&[2, 3, 3, 1, 1, 1, 2]],
     edge: 0.5,
     quiet: 0.,
     max_end_cost: f32::INFINITY,
-    accept: |values, error| {
+    accept: |values, _, error| {
         let (check, values) = values.split_last()?;
         let sum = values[0]
             + values
@@ -138,17 +158,18 @@ static CODE128: Spec<22, 26, 22> = Spec {
 /// Code 39 with wide elements twice the narrow ones and a one-module gap.
 static CODE39: Spec<26, 24, 26> = Spec {
     width: 13,
+    narrowest: 13,
     start_modules: 13,
     stop_modules: 12,
     starts: 43..44,
     values: 0..43,
     extra: 1,
     pattern: c39_pattern,
-    stop: &[1, 2, 1, 1, 2, 1, 2, 1, 1],
+    stops: &[&[1, 2, 1, 1, 2, 1, 2, 1, 1]],
     edge: 0.4,
     quiet: 3.,
     max_end_cost: 0.55,
-    accept: |values, error| {
+    accept: |values, _, error| {
         let text: String = values[1..]
             .iter()
             .map(|&v| char::from(crate::linear::C39_ALPHABET[v]))
@@ -187,17 +208,18 @@ fn c39_pattern(v: usize) -> Vec<u8> {
 /// pattern, four narrow elements that blur to an even gray, takes in the first pair.
 static ITF: Spec<36, 10, 44> = Spec {
     width: 18,
+    narrowest: 18,
     start_modules: 22,
     stop_modules: 5,
     starts: 100..200,
     values: 0..100,
     extra: 1,
     pattern: itf_pattern,
-    stop: &[3, 1, 1],
+    stops: &[&[3, 1, 1]],
     edge: 0.4,
     quiet: 3.,
     max_end_cost: 0.5,
-    accept: |values, error| {
+    accept: |values, _, error| {
         let text: String = std::iter::once(values[0] - 100)
             .chain(values[1..].iter().copied())
             .flat_map(|v| [v / 10, v % 10])
@@ -237,19 +259,71 @@ fn itf_pattern(v: usize) -> Vec<u8> {
         .collect()
 }
 
+/// Codabar with wide elements twice the narrow ones and a one-module gap: digits
+/// and `-$` take ten modules, `:/.+` and the start and stop characters `A-D` eleven.
+static CODABAR: Spec<20, 24, 20> = Spec {
+    width: 11,
+    narrowest: 10,
+    start_modules: 11,
+    stop_modules: 10,
+    starts: 16..20,
+    values: 0..16,
+    extra: 1,
+    pattern: codabar_pattern,
+    stops: &[
+        &[1, 1, 2, 2, 1, 2, 1],
+        &[1, 2, 1, 2, 1, 1, 2],
+        &[1, 1, 1, 2, 1, 2, 2],
+        &[1, 1, 1, 2, 2, 2, 1],
+    ],
+    edge: 0.4,
+    quiet: 3.,
+    max_end_cost: 0.4,
+    accept: |values, stop, error| {
+        let text: String = values[1..]
+            .iter()
+            .map(|&v| char::from(crate::linear::CODA_ALPHABET[v]))
+            .collect();
+        (text.len() >= MIN_UNCHECKED).then_some(Read {
+            decoded: true,
+            addon: None,
+            codabar_start_stop: Some(crate::linear::CODA_START_STOP[(values[0] - 16) * 4 + stop]),
+            format: "Codabar",
+            text,
+            start: 0,
+            end: 0,
+            error,
+            gs1: false,
+            reader_initialization: false,
+            linked: false,
+        })
+    },
+    banks: OnceLock::new(),
+};
+
+fn codabar_pattern(v: usize) -> Vec<u8> {
+    let mask = crate::linear_tables::CODA[v];
+    (0..7)
+        .rev()
+        .map(|i| if (mask >> i) & 1 == 1 { 2 } else { 1 })
+        .chain([1])
+        .collect()
+}
+
 static CODE93: Spec<18, 20, 18> = Spec {
     width: 9,
+    narrowest: 9,
     start_modules: 9,
     stop_modules: 10,
     starts: 47..48,
     values: 0..47,
     extra: 3,
     pattern: |v| crate::linear::c93_pattern(crate::linear_tables::C93[v]).to_vec(),
-    stop: &[1, 1, 1, 1, 4, 1, 1],
+    stops: &[&[1, 1, 1, 1, 4, 1, 1]],
     edge: 0.4,
     quiet: 0.,
     max_end_cost: 0.4,
-    accept: |values, error| {
+    accept: |values, _, error| {
         let data = &values[1..];
         if !crate::linear::code93_checks(data) {
             return None;
@@ -278,8 +352,10 @@ struct Bank<const N: usize, const S: usize, const L: usize> {
     /// Start patterns, from the first start value on.
     starts: Vec<[f32; L]>,
     start_norms: Vec<f32>,
-    stop: [f32; S],
-    stop_norm: f32,
+    stops: Vec<[f32; S]>,
+    stop_norms: Vec<f32>,
+    /// Modules of each value.
+    widths: Vec<usize>,
 }
 
 fn modules(pattern: &[u8]) -> Vec<f32> {
@@ -341,14 +417,22 @@ fn banks<const N: usize, const S: usize, const L: usize>(
                     .clone()
                     .map(|v| blurred::<L>(&modules(&(spec.pattern)(v)), 1., &edge))
                     .unzip();
-                let (stop, stop_norm) = blurred::<S>(&modules(spec.stop), 0., &edge);
+                let (stops, stop_norms) = spec
+                    .stops
+                    .iter()
+                    .map(|stop| blurred::<S>(&modules(stop), 0., &edge))
+                    .unzip();
+                let widths = (0..spec.values.end)
+                    .map(|v| (spec.pattern)(v).iter().map(|&w| usize::from(w)).sum())
+                    .collect();
                 Bank {
                     chars,
                     norms,
                     starts,
                     start_norms,
-                    stop,
-                    stop_norm,
+                    stops,
+                    stop_norms,
+                    widths,
                 }
             })
             .collect()
@@ -421,64 +505,138 @@ fn observe<const N: usize>(dark: &[f32], geometry: Geometry, first: usize) -> Ob
     }))
 }
 
-/// The `SHORTLIST` best values of every character, the mean residual of the best,
-/// stop included, and the smallest lead of a best data character over the next.
-/// With `choices`, each character takes the best of its choices and only the mean
-/// is meaningful.
+/// A character: its first module and its shortlisted values.
+type Choice = (usize, [usize; SHORTLIST]);
+
+/// The `SHORTLIST` best values of every character of a symbol of `modules`, the
+/// mean residual of the best, stop included, the smallest lead of a best data
+/// character over the next, and the best stop pattern. Characters follow the
+/// widths of their best values up to the stop and must end where it starts. With
+/// `choices`, each character takes the best of its choices and only the mean is
+/// meaningful.
 fn characters<const N: usize, const S: usize, const L: usize>(
     spec: &'static Spec<N, S, L>,
     dark: &[f32],
     geometry: Geometry,
     bank: &Bank<N, S, L>,
-    data: usize,
-    choices: Option<&[[usize; SHORTLIST]]>,
-) -> (Vec<[usize; SHORTLIST]>, f32, f32) {
-    let count = data + spec.extra;
-    let mut margin = f32::INFINITY;
-    let stop = observe::<S>(
-        dark,
-        geometry,
-        spec.start_modules + spec.width * (count - 1),
-    );
-    let mut total = stop.residual(&bank.stop, bank.stop_norm);
-    let mut best = Vec::with_capacity(count);
+    modules: usize,
+    choices: Option<&[Choice]>,
+) -> (Vec<Choice>, f32, f32, usize) {
+    let end = modules - spec.stop_modules;
+    let stop = observe::<S>(dark, geometry, end);
+    let (stop_index, mut total) = bank
+        .stops
+        .iter()
+        .zip(&bank.stop_norms)
+        .map(|(pattern, &norm)| stop.residual(pattern, norm))
+        .enumerate()
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .unwrap_or((0, f32::INFINITY));
     let start = observe::<L>(dark, geometry, 0);
-    for c in 0..count {
-        let observed = (c > 0)
-            .then(|| observe::<N>(dark, geometry, spec.start_modules + spec.width * (c - 1)));
-        let cost = |v: usize| {
-            if let Some(observed) = &observed {
-                observed.residual(&bank.chars[v], bank.norms[v])
-            } else {
-                let k = v - spec.starts.start;
-                start.residual(&bank.starts[k], bank.start_norms[k])
-            }
-        };
-        if let Some(choices) = choices {
-            total += choices[c]
-                .iter()
-                .map(|&v| cost(v))
-                .fold(f32::INFINITY, f32::min);
-            continue;
+    // A character at module 0 is the start.
+    let observed = |at: usize| (at > 0).then(|| observe::<N>(dark, geometry, at));
+    let cost = |observed: Option<&Observed<N>>, v: usize| {
+        if let Some(observed) = observed {
+            observed.residual(&bank.chars[v], bank.norms[v])
+        } else {
+            let k = v - spec.starts.start;
+            start.residual(&bank.starts[k], bank.start_norms[k])
         }
+    };
+    if let Some(choices) = choices {
+        for &(at, list) in choices {
+            let observed = observed(at);
+            total += list
+                .iter()
+                .map(|&v| cost(observed.as_ref(), v))
+                .fold(f32::INFINITY, f32::min);
+        }
+        let mean = total / usize_f32(choices.len() + 1);
+        return (Vec::new(), mean, 0., stop_index);
+    }
+    // Each character's first module, and for variable widths the width of the
+    // character there.
+    let layout: Vec<(usize, Option<usize>)> = if spec.narrowest == spec.width {
+        std::iter::once(0)
+            .chain((spec.start_modules..end).step_by(spec.width))
+            .map(|at| (at, None))
+            .collect()
+    } else {
+        let Some(path) = widths_path(spec, dark, geometry, bank, end) else {
+            return (Vec::new(), f32::INFINITY, 0., stop_index);
+        };
+        std::iter::once((0, None))
+            .chain(path.into_iter().map(|(at, width)| (at, Some(width))))
+            .collect()
+    };
+    let mut margin = f32::INFINITY;
+    let mut best = Vec::with_capacity(layout.len());
+    for &(at, width) in &layout {
+        let observed = observed(at);
+        let values = if at == 0 {
+            spec.starts.clone()
+        } else {
+            spec.values.clone()
+        };
         let list = shortlist(
-            if c == 0 {
-                spec.starts.clone()
-            } else {
-                spec.values.clone()
-            },
-            cost,
+            values.filter(|&v| width.is_none_or(|w| bank.widths[v] == w)),
+            |v| cost(observed.as_ref(), v),
         );
         // A start may have fewer values than the shortlist; it repeats the best.
         let first = list[0].0;
-        best.push(list.map(|(v, c)| if c.is_finite() { v } else { first }));
+        best.push((at, list.map(|(v, c)| if c.is_finite() { v } else { first })));
         total += list[0].1;
         // Starts that carry data, more than the shortlist holds, count as data.
-        if c > 0 || spec.starts.len() > SHORTLIST {
+        if at > 0 || spec.starts.len() > SHORTLIST {
             margin = margin.min(list[1].1 - list[0].1);
         }
     }
-    (best, total / usize_f32(count + 1), margin)
+    let mean = total / usize_f32(best.len() + 1);
+    (best, mean, margin, stop_index)
+}
+
+/// The data characters of least total residual that fill the modules from the
+/// start to `end` with characters of variable width: their first modules and
+/// widths.
+fn widths_path<const N: usize, const S: usize, const L: usize>(
+    spec: &'static Spec<N, S, L>,
+    dark: &[f32],
+    geometry: Geometry,
+    bank: &Bank<N, S, L>,
+    end: usize,
+) -> Option<Vec<(usize, usize)>> {
+    let span = end.checked_sub(spec.start_modules)?;
+    // Least cost of filling the first `m` modules, and its last character.
+    let mut least = vec![(f32::INFINITY, 0, 0); span + 1];
+    least[0].0 = 0.;
+    for m in 0..span {
+        let before = least[m].0;
+        if !before.is_finite() {
+            continue;
+        }
+        let observed = observe::<N>(dark, geometry, spec.start_modules + m);
+        for v in spec.values.clone() {
+            let next = m + bank.widths[v];
+            if next <= span {
+                let cost = before + observed.residual(&bank.chars[v], bank.norms[v]);
+                if cost < least[next].0 {
+                    least[next] = (cost, m, bank.widths[v]);
+                }
+            }
+        }
+    }
+    let mut path = Vec::new();
+    let mut m = span;
+    while m > 0 {
+        let (cost, from, width) = least[m];
+        if !cost.is_finite() || path.len() >= MAX_DATA {
+            return None;
+        }
+        path.push((spec.start_modules + from, width));
+        m = from;
+    }
+    path.reverse();
+    Some(path)
 }
 
 /// Candidate symbol ends: the first dark edges (at darkness `edge`) met from just
@@ -560,6 +718,7 @@ struct Fit {
     margin: f32,
     cost: f32,
     values: Vec<usize>,
+    stop: usize,
     geometry: Geometry,
 }
 
@@ -595,6 +754,33 @@ fn descend(mut state: State, mut cost: f32, objective: impl Fn(State) -> f32) ->
     (state, cost)
 }
 
+/// The length and perspective to refine a candidate at. The end patterns barely
+/// tell lengths of characters of variable width a few modules apart, nor their
+/// perspective, and descent cannot move characters that absorbed the difference:
+/// characters of variable width take the nearby length and perspective whose
+/// characters fit best.
+fn settle<const N: usize, const S: usize, const L: usize>(
+    spec: &'static Spec<N, S, L>,
+    dark: &[f32],
+    ends: [f32; 2],
+    (total, sigma, tau): (usize, usize, f32),
+) -> (usize, f32) {
+    if spec.narrowest == spec.width {
+        return (total, tau);
+    }
+    let bank = &banks(spec)[sigma];
+    let lengths = (total.saturating_sub(NEARBY_MODULES)..=total + NEARBY_MODULES)
+        .filter(|&t| t > spec.start_modules + spec.stop_modules && t <= spec.longest());
+    lengths
+        .flat_map(|t| NEARBY_TAUS.iter().map(move |&tau| (t, tau)))
+        .map(|(t, tau)| {
+            let geometry = Geometry::new(ends[0], ends[1], usize_f32(t), tau);
+            (characters(spec, dark, geometry, bank, t, None).1, (t, tau))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map_or((total, tau), |(_, best)| best)
+}
+
 /// Refine blur, perspective and both ends of one length: coordinate descent with
 /// each character limited to its shortlist, then the shortlists picked again, until
 /// the best values settle.
@@ -602,9 +788,9 @@ fn refine<const N: usize, const S: usize, const L: usize>(
     spec: &'static Spec<N, S, L>,
     dark: &[f32],
     ends: [f32; 2],
-    (data, sigma, tau): (usize, usize, f32),
+    (total, sigma, tau): (usize, usize, f32),
 ) -> Fit {
-    let modules = spec.modules(data);
+    let modules = usize_f32(total);
     let pitch = (ends[1] - ends[0]) / modules;
     let geometry = |(_, tau, left, right): State| {
         Geometry::new(
@@ -614,25 +800,28 @@ fn refine<const N: usize, const S: usize, const L: usize>(
             tau,
         )
     };
-    let fit = |state: State, choices: Option<&[[usize; SHORTLIST]]>| {
+    let fit = |state: State, choices: Option<&[Choice]>| {
         characters(
             spec,
             dark,
             geometry(state),
             &banks(spec)[state.0],
-            data,
+            total,
             choices,
         )
     };
     let mut state: State = (sigma, tau, 0., 0.);
-    let (mut lists, mut cost, mut margin) = fit(state, None);
+    let (mut lists, mut cost, mut margin, mut stop) = fit(state, None);
     for _ in 0..ROUNDS {
         let held = |m: State| fit(m, Some(&lists)).1;
         state = descend(state, held(state), held).0;
-        let (next, next_cost, next_margin) = fit(state, None);
-        cost = next_cost;
-        margin = next_margin;
-        let settled = next.iter().zip(&lists).all(|(a, b)| a[0] == b[0]);
+        let next;
+        (next, cost, margin, stop) = fit(state, None);
+        let settled = next.len() == lists.len()
+            && next
+                .iter()
+                .zip(&lists)
+                .all(|(a, b)| (a.0, a.1[0]) == (b.0, b.1[0]));
         lists = next;
         if settled {
             break;
@@ -641,7 +830,8 @@ fn refine<const N: usize, const S: usize, const L: usize>(
     Fit {
         margin,
         cost,
-        values: lists.iter().map(|list| list[0]).collect(),
+        values: lists.iter().map(|list| list.1[0]).collect(),
+        stop,
         geometry: geometry(state),
     }
 }
@@ -696,7 +886,12 @@ fn end_table<const N: usize, const S: usize, const L: usize>(
                     interpolate(dark, end - pitch * module)
                 }));
                 std::array::from_fn(|sigma| {
-                    observed.residual(&banks[sigma].stop, banks[sigma].stop_norm)
+                    let bank = &banks[sigma];
+                    bank.stops
+                        .iter()
+                        .zip(&bank.stop_norms)
+                        .map(|(stop, &norm)| observed.residual(stop, norm))
+                        .fold(f32::INFINITY, f32::min)
                 })
             })
             .collect();
@@ -748,7 +943,7 @@ fn shortlist(
     list
 }
 
-/// Candidate lengths between two ends: (end cost, data characters, blur, tau). The
+/// Candidate lengths between two ends: (end cost, modules, blur, tau). The
 /// pitch at each end of a perspective geometry selects the tabulated end residuals.
 fn lengths<const N: usize, const S: usize, const L: usize>(
     spec: &'static Spec<N, S, L>,
@@ -758,9 +953,9 @@ fn lengths<const N: usize, const S: usize, const L: usize>(
 ) -> Vec<(f32, usize, usize, f32)> {
     let mut out = Vec::new();
     let width = ends[1] - ends[0];
-    for data in 1..=MAX_DATA {
-        let modules = spec.modules(data);
-        let mut best = (f32::INFINITY, data, 0, 0.);
+    for total in spec.totals() {
+        let modules = usize_f32(total);
+        let mut best = (f32::INFINITY, total, 0, 0.);
         for step in 0..17 {
             let tau = usize_f32(step).mul_add(0.5, -MAX_TAU);
             let bend = Geometry::new(ends[0], ends[1], modules, tau).bend;
@@ -775,7 +970,7 @@ fn lengths<const N: usize, const S: usize, const L: usize>(
             for (sigma, (start, stop)) in ends.enumerate() {
                 let cost = start + stop;
                 if cost < best.0 {
-                    best = (cost, data, sigma, tau);
+                    best = (cost, total, sigma, tau);
                 }
             }
         }
@@ -800,6 +995,7 @@ pub fn read(
         Symbology::Code93 => read_with(&CODE93, profile, inner, px_per_sample),
         Symbology::Code39 => read_with(&CODE39, profile, inner, px_per_sample),
         Symbology::Itf => read_with(&ITF, profile, inner, px_per_sample),
+        Symbology::Codabar => read_with(&CODABAR, profile, inner, px_per_sample),
     }
 }
 
@@ -811,7 +1007,7 @@ fn read_with<const N: usize, const S: usize, const L: usize>(
 ) -> Option<Found> {
     let last = usize_f32(profile.len().checked_sub(1)?);
     // Boxes may take in some margin, but not this much.
-    if 0.8 * (inner[1] - inner[0]) * px_per_sample > spec.modules(MAX_DATA) * PITCH[1] {
+    if 0.8 * (inner[1] - inner[0]) * px_per_sample > usize_f32(spec.longest()) * PITCH[1] {
         return None;
     }
     let forward: Vec<f32> = profile.iter().map(|v| 255. - v).collect();
@@ -854,13 +1050,19 @@ fn read_with<const N: usize, const S: usize, const L: usize>(
         }
     }
     candidates.sort_by(|a, b| a.0.0.total_cmp(&b.0.0));
+    let mut settled = Vec::new();
     let mut fits: Vec<_> = candidates
         .iter()
         .take_while(|candidate| candidate.0.0 < spec.max_end_cost)
         .take(REFINED_LENGTHS)
-        .map(|&((_, data, sigma, tau), direction, ends)| {
+        .filter_map(|&((_, total, sigma, tau), direction, ends)| {
             let dark = &directions[direction].0;
-            (refine(spec, dark, ends, (data, sigma, tau)), direction)
+            let (total, tau) = settle(spec, dark, ends, (total, sigma, tau));
+            let key = (direction, total, tau.to_bits(), ends.map(f32::to_bits));
+            (!settled.contains(&key)).then(|| {
+                settled.push(key);
+                (refine(spec, dark, ends, (total, sigma, tau)), direction)
+            })
         })
         .filter(|(fit, _)| {
             let [max_cost, min_margin] = if spec.quiet > 0. {
@@ -877,7 +1079,7 @@ fn read_with<const N: usize, const S: usize, const L: usize>(
         if spec.quiet > 0. && !quiet_zones(dark, fit.geometry, edges[direction], spec.quiet) {
             return None;
         }
-        let read = (spec.accept)(&fit.values, fit.cost)?;
+        let read = (spec.accept)(&fit.values, fit.stop, fit.cost)?;
         Some((fit, read, direction))
     })?;
     let mut ends = [fit.geometry.at(0.), fit.geometry.at(fit.geometry.modules)];
@@ -948,6 +1150,19 @@ mod tests {
                 }
                 out.extend(&super::c39_pattern(43)[..9]);
             }
+            Symbology::Codabar => {
+                let alphabet = b"0123456789-$:/.+";
+                let mut values = vec![16];
+                values.extend(
+                    text.bytes()
+                        .map(|c| alphabet.iter().position(|&a| a == c).unwrap()),
+                );
+                values[1] = (values[1] + wrong) % 16;
+                for v in values {
+                    out.extend(super::codabar_pattern(v));
+                }
+                out.extend(&super::codabar_pattern(17)[..7]);
+            }
             Symbology::Itf => {
                 let mut values: Vec<usize> = text
                     .as_bytes()
@@ -1004,6 +1219,8 @@ mod tests {
             (Symbology::Code39, "CODE 39 1PX", 1.0),
             (Symbology::Itf, "12345678", 1.15),
             (Symbology::Itf, "00987654321098", 1.0),
+            (Symbology::Codabar, "31117013206375", 1.15),
+            (Symbology::Codabar, "40156:$/.+-9", 1.0),
         ] {
             let (mut gray, ends) = profile(&widths(symbology, text, 0), pitch);
             let found = super::read(symbology, &gray, ends, 1.).expect(text);
@@ -1032,12 +1249,13 @@ mod tests {
             Symbology::Code93,
             Symbology::Code39,
             Symbology::Itf,
+            Symbology::Codabar,
         ];
         for written in all {
-            let text = if written == Symbology::Itf {
-                "13572468"
-            } else {
-                "TAPIR"
+            let text = match written {
+                Symbology::Itf => "13572468",
+                Symbology::Codabar => "123-456",
+                _ => "TAPIR",
             };
             let (gray, ends) = profile(&widths(written, text, 0), 1.15);
             for read in all.into_iter().filter(|&s| s != written) {
@@ -1047,7 +1265,11 @@ mod tests {
                 );
             }
         }
-        for (symbology, text) in [(Symbology::Code39, "TAP"), (Symbology::Itf, "1234")] {
+        for (symbology, text) in [
+            (Symbology::Code39, "TAP"),
+            (Symbology::Itf, "1234"),
+            (Symbology::Codabar, "123"),
+        ] {
             let (gray, ends) = profile(&widths(symbology, text, 0), 1.15);
             assert!(super::read(symbology, &gray, ends, 1.).is_none());
         }

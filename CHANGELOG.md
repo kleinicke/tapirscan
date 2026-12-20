@@ -182,6 +182,14 @@
   Lengths whose start and stop patterns fit poorly are no longer refined, which
   makes scans of Code 93 or Code 39 alone up to 14% faster; scans of the default
   formats take up to 2% longer, of ITF alone up to 0.5 ms per frame.
+- Codabar symbols whose bars and spaces are about a pixel wide are read from gray
+  levels too, under the same rules as Code 39. Their characters take ten or eleven
+  modules, so the widths that fill the symbol best are searched with the length
+  and perspective. Generated camera images with modules of 0.85 to 1.5 pixels went
+  from 22 to 35 of 60 reads and the synthetic format sheets from 48 to 54 of 60,
+  with nothing lost or misread on the other sets and no new reads on 6135 images
+  without Codabar. Scans of the default formats take no longer; scans of Codabar
+  alone take up to 1 ms per frame longer.
 
 ## 1.8.1
 
