@@ -209,6 +209,12 @@
 - The gray Code 93 reader matches the stop, which ends in a one-module bar, with
   two light modules beyond it: one more of 50 generated one-pixel symbols is read,
   with no new values on about 6,100 images without Code 93 and no change in time.
+- MSI Plessey reads with the documented three light modules before the start: the
+  general start test asked for twice the first bar, four modules for MSI's wide
+  start bar, and missed labels trimmed close to the symbol. Generated MSI sheets:
+  339 to 348 of 400 and 69 to 70 of 80, no wrong values; no new reads on about
+  6,500 images without MSI; default formats unchanged, MSI alone 0.2 ms per frame
+  slower.
 
 ## 1.8.1
 

@@ -1923,6 +1923,9 @@ fn decode_impl(
         }
         if quiet && found.is_none() {
             found = unchecked_opt_in(r, s, mask, limited);
+        } else if s > 0 && found.is_none() && mask & MSI_PLESSEY != 0 {
+            // MSI starts with a two-module bar and checks its own quiet zone.
+            found = msi(r, s, limited);
         }
         if let Some(read) = found {
             s = read.end;
@@ -2474,11 +2477,14 @@ mod tests {
         for (text, mask) in [("125", MSI_PLESSEY), ("1234566", 511)] {
             assert!(decode(&msi_runs(text, 2., 0.), false, mask).is_empty());
         }
-        // Without its quiet zone the start pair is not a symbol boundary.
+        // Without three light modules before it the start pair is not a symbol
+        // boundary; with them it is, though its wide bar is two modules.
         let mut crowded = vec![20., 2.];
         crowded.extend(msi_runs("1234566", 2., 0.));
-        crowded[2] = 6.;
+        crowded[2] = 5.;
         assert!(decode(&crowded, false, MSI_PLESSEY).is_empty());
+        crowded[2] = 6.;
+        assert_eq!(decode(&crowded, false, MSI_PLESSEY)[0].text, "1234566");
     }
     #[test]
     fn msi_plessey_rejects_other_symbologies_and_noise() {
