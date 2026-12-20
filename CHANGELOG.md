@@ -146,6 +146,10 @@
 - Codabar joins the contrast-restored linear retries of Code 128, Code 39, ITF,
   Code 93 and MSI. Synthetic format sheets Codabar 44 -> 48 of 60, no wrong
   values; development sets unchanged, time +0.4%.
+- POSTNET and PLANET symbols whose bars merge, a module of about a pixel or
+  blurred, are read from the gray levels of the joined bars. On generated camera
+  images POSTNET reads went from 43 to 55 of 60; scans with postal formats
+  requested take about 2% longer.
 
 ## 1.8.1
 

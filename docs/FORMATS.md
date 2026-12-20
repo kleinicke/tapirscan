@@ -367,6 +367,10 @@ makes the digit sum a multiple of ten.
 - The short bars sit on the baseline, which gives the reading direction: a
   symbol reads one way only.
 - The text is the digits and the check digit.
+- Bars about a pixel wide, or blurred, merge into one dark shape. When no
+  postal symbol reads otherwise, such a shape is read from its gray levels: in
+  each digit the bars darkest above the short bars count as tall, and they must
+  stand clearly above every short bar before the check digit is tested.
 
 ### Code 11
 

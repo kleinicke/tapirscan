@@ -75,6 +75,17 @@ impl Row {
     }
 }
 
+/// A long component that no row took, along its long axis: the bars of a
+/// two-state symbol a module or so wide merge into one under blur.
+#[derive(Clone, Copy, Debug)]
+pub struct Comb {
+    pub centre: [f64; 2],
+    /// Unit long axis.
+    pub axis: [f64; 2],
+    pub length: f64,
+    pub width: f64,
+}
+
 /// Fewest bars a row may have; RM4SCC's shortest symbol (one character and the
 /// check character) has ten.
 pub const MIN_BARS: usize = 10;
@@ -127,6 +138,8 @@ struct Blob {
     axis: [f64; 2],
     length: f64,
     width: f64,
+    /// Larger side of the bounding box in pixels.
+    extent: usize,
 }
 
 impl Blob {
@@ -152,6 +165,7 @@ impl Blob {
             axis: [angle.cos(), angle.sin()],
             length,
             width,
+            extent: 0,
         })
     }
     /// Half the extent along unit direction `d`, for a solid rectangle.
@@ -227,12 +241,12 @@ fn blobs(bits: &[bool], width: usize, height: usize, max_extent: usize) -> (Vec<
     let mut offsets: Vec<usize> = Vec::new();
     let emit = |node: &Node, out: &mut Vec<Blob>| {
         let [x0, y0, x1, y1] = node.bounds;
+        let extent = (x1 - x0).max(y1 - y0);
         if node.moments.n >= 3.
-            && x1 - x0 <= max_extent
-            && y1 - y0 <= max_extent
+            && extent <= max_extent
             && let Some(blob) = Blob::from_moments(&node.moments)
         {
-            out.push(blob);
+            out.push(Blob { extent, ..blob });
         }
     };
     for y in 0..=height {
@@ -856,15 +870,58 @@ pub fn fine_threshold(
 /// cap stopped the search early.
 #[must_use]
 pub fn rows(bits: &[bool], width: usize, height: usize, two_state: bool) -> (Vec<Row>, bool) {
+    let (rows, _, limited) = rows_and_combs(bits, width, height, two_state);
+    (rows, limited)
+}
+
+/// [`rows`], and with `two_state` the [`Comb`]s: components inside the frame
+/// that no row took, 40 pixels long or more, four times as long as wide and
+/// four pixels wide or more, up to half the frame size.
+#[must_use]
+pub fn rows_and_combs(
+    bits: &[bool],
+    width: usize,
+    height: usize,
+    two_state: bool,
+) -> (Vec<Row>, Vec<Comb>, bool) {
     let max_extent = width.max(height) / 4 + 8;
-    let (blobs, mut limited) = blobs(bits, width, height, max_extent);
+    let long_extent = if two_state {
+        width.max(height) / 2 + 8
+    } else {
+        max_extent
+    };
+    let (found, mut limited) = blobs(bits, width, height, long_extent);
+    let (blobs, long): (Vec<Blob>, Vec<Blob>) =
+        found.into_iter().partition(|b| b.extent <= max_extent);
+    let comb = |b: &Blob| {
+        let reach = |k: usize| b.axis[k].abs() * b.length / 2. + b.axis[1 - k].abs() * b.width / 2.;
+        let inside = |k: usize, size: usize| {
+            b.c[k] > reach(k) + 1. && b.c[k] + reach(k) + 1. < usize_f64(size)
+        };
+        (b.length >= 40.
+            && b.length >= 4. * b.width
+            && b.width >= 4.
+            && inside(0, width)
+            && inside(1, height))
+        .then_some(Comb {
+            centre: b.c,
+            axis: b.axis,
+            length: b.length,
+            width: b.width,
+        })
+    };
+    let mut combs: Vec<Comb> = long.iter().filter_map(comb).collect();
     if blobs.len() < MIN_BARS {
-        return (Vec::new(), limited);
+        if two_state {
+            combs.extend(blobs.iter().filter_map(comb));
+        }
+        return (Vec::new(), combs, limited);
     }
     let mut widths: Vec<f64> = blobs.iter().map(|b| b.width).collect();
     let cell = (4. * median(&mut widths)).clamp(4., 64.);
     let grid = Grid::new(&blobs, width, height, cell);
     let mut visited = vec![false; blobs.len()];
+    let mut in_row = vec![false; blobs.len()];
     let mut rows = Vec::new();
     let ink = Ink {
         bits,
@@ -881,6 +938,9 @@ pub fn rows(bits: &[bool], width: usize, height: usize, two_state: bool) -> (Vec
             visited[i] = true;
         }
         if let Some(row) = classify(&blobs, &members, u, &ink, two_state) {
+            for &i in &members {
+                in_row[i] = true;
+            }
             rows.push(row);
             if rows.len() >= MAX_ROWS {
                 limited = true;
@@ -888,7 +948,14 @@ pub fn rows(bits: &[bool], width: usize, height: usize, two_state: bool) -> (Vec
             }
         }
     }
-    (rows, limited)
+    if two_state {
+        combs.extend(
+            (0..blobs.len())
+                .filter(|&i| !in_row[i])
+                .filter_map(|i| comb(&blobs[i])),
+        );
+    }
+    (rows, combs, limited)
 }
 
 /// Symbol rendering shared by the postal decoders' tests.

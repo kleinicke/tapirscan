@@ -147,13 +147,19 @@ pub fn detect(
     };
     let mut any_rows = false;
     let mut seen = Vec::new();
+    let mut combs: Vec<four_state::Comb> = Vec::new();
     for &pass in passes {
         if pass == WIDE && !any_rows {
             break;
         }
         let (rows, stopped) = match pass {
             Pass::Mode(0) if binary_images.is_duplicate(1) => continue,
-            Pass::Mode(mode) => four_state::rows(binary_images.get(mode), width, height, two_state),
+            Pass::Mode(mode) => {
+                let (rows, found, stopped) =
+                    four_state::rows_and_combs(binary_images.get(mode), width, height, two_state);
+                combs.extend(found);
+                (rows, stopped)
+            }
             Pass::Fine { .. } if !reads.is_empty() => break,
             Pass::Fine { radius, margin } => {
                 let bits = four_state::fine_threshold(
@@ -170,6 +176,23 @@ pub fn detect(
         any_rows |= !rows.is_empty();
         seen.extend(rows.iter().map(|r| (r.polygon, r.bars.len())));
         consume(rows, &selected, regions, &mut reads, None);
+    }
+    // Two-state bars a module across or blurred merge into one long component;
+    // their tops still show in the gray levels.
+    if reads.is_empty() && effort > 0 && two_state {
+        let mut tried: Vec<[f64; 2]> = Vec::new();
+        for comb in &combs {
+            if tried
+                .iter()
+                .any(|c| (c[0] - comb.centre[0]).hypot(c[1] - comb.centre[1]) < comb.width / 2.)
+            {
+                continue;
+            }
+            tried.push(comb.centre);
+            if let Some(row) = postnet::comb_row(image, [width, height], comb, mask) {
+                consume(vec![row], &selected, regions, &mut reads, None);
+            }
+        }
     }
     // Bars a module or two across merge in every threshold image. Rows found but
     // not read get a second look at twice the size.
