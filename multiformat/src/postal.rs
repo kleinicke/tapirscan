@@ -7,8 +7,8 @@ use crate::formats::{
 use crate::four_state::{self, Bar, Row};
 use crate::numeric::{f32_usize, usize_f32};
 use crate::{
-    Detection, australia_post, binarization, intelligent_mail, japan_post, kix, mailmark, postnet,
-    regions, rm4scc,
+    Detection, australia_post, binarization, comb, intelligent_mail, japan_post, kix, mailmark,
+    postnet, regions, rm4scc,
 };
 
 /// Every postal format read by this module.
@@ -155,8 +155,13 @@ pub fn detect(
         let (rows, stopped) = match pass {
             Pass::Mode(0) if binary_images.is_duplicate(1) => continue,
             Pass::Mode(mode) => {
-                let (rows, found, stopped) =
-                    four_state::rows_and_combs(binary_images.get(mode), width, height, two_state);
+                let (rows, found, stopped) = four_state::rows_and_combs(
+                    binary_images.get(mode),
+                    width,
+                    height,
+                    two_state,
+                    effort > 0,
+                );
                 combs.extend(found);
                 (rows, stopped)
             }
@@ -177,19 +182,26 @@ pub fn detect(
         seen.extend(rows.iter().map(|r| (r.polygon, r.bars.len())));
         consume(rows, &selected, regions, &mut reads, None);
     }
-    // Two-state bars a module across or blurred merge into one long component;
-    // their tops still show in the gray levels.
-    if reads.is_empty() && effort > 0 && two_state {
+    // Bars a module across or blurred merge into one long component; the bands
+    // that only some bars cross still show them in the gray levels.
+    if reads.is_empty() && !combs.is_empty() {
+        let lengths = four_state_lengths(mask);
+        let mut readable = |row: &Row| {
+            selected
+                .iter()
+                .any(|f| f.bit & FOUR_STATE != 0 && (f.read)(row).is_some())
+        };
         let mut tried: Vec<[f64; 2]> = Vec::new();
-        for comb in &combs {
+        for c in &combs {
             if tried
                 .iter()
-                .any(|c| (c[0] - comb.centre[0]).hypot(c[1] - comb.centre[1]) < comb.width / 2.)
+                .any(|t| (t[0] - c.centre[0]).hypot(t[1] - c.centre[1]) < c.width / 2.)
             {
                 continue;
             }
-            tried.push(comb.centre);
-            if let Some(row) = postnet::comb_row(image, [width, height], comb, mask) {
+            tried.push(c.centre);
+            let row = comb::row(image, [width, height], c, mask, &lengths, &mut readable);
+            if let Some(row) = row {
                 consume(vec![row], &selected, regions, &mut reads, None);
             }
         }
@@ -295,6 +307,31 @@ fn crops(seen: &[([[f32; 2]; 4], usize)], [width, height]: [usize; 2]) -> Vec<[u
         keep
     });
     out
+}
+
+/// Bar counts of the four-state formats in `mask`, for [`comb::four_state`].
+fn four_state_lengths(mask: u64) -> Vec<comb::Length> {
+    let mut lengths: Vec<comb::Length> = Vec::new();
+    if mask & RM4SCC != 0 {
+        // A start bar, the data and check characters, and a stop bar.
+        lengths.extend((2..=21).map(|characters| (4 * characters + 2, Some(1))));
+    }
+    if mask & KIX != 0 {
+        lengths.extend((7..=18).map(|characters| (4 * characters, Some(0))));
+    }
+    for (bit, counts) in [
+        (AUSTRALIA_POST, &[37, 52, 67][..]),
+        (JAPAN_POST, &[67]),
+        (INTELLIGENT_MAIL, &[65]),
+        (MAILMARK, &[66, 78]),
+    ] {
+        if mask & bit != 0 {
+            lengths.extend(counts.iter().map(|&bars| (bars, None)));
+        }
+    }
+    lengths.sort_unstable();
+    lengths.dedup();
+    lengths
 }
 
 /// Reads of `rows` into `reads`, and regions for framed rows that fail. `map`

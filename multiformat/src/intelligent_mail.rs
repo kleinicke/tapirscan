@@ -156,7 +156,7 @@ pub fn framed(bars: &[Bar]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::four_state::testing::{render, zint_bars};
+    use crate::four_state::testing::{render, render_on_paper, zint_bars};
 
     const TRACKER: &str = "AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA 8";
 
@@ -248,6 +248,25 @@ mod tests {
                     crate::formats::INTELLIGENT_MAIL
                 ),
                 [text]
+            );
+        }
+    }
+
+    #[test]
+    fn reads_merged_bars_from_gray_levels() {
+        let (dump, text) = symbols()[0];
+        let bars = zint_bars(dump);
+        for (module, degrees, blur) in [
+            (1.0, 10.0, 1),
+            (1.25, 0.0, 2),
+            (1.5, 5.0, 2),
+            (1.25, 15.0, 1),
+        ] {
+            let (gray, width, height) = render_on_paper(&bars, module, degrees, blur);
+            assert_eq!(
+                crate::postal::scan(&gray, width, height, 1, crate::formats::INTELLIGENT_MAIL),
+                [text],
+                "module {module} angle {degrees} blur {blur}"
             );
         }
     }

@@ -77,7 +77,7 @@ pub fn read(row: &Row) -> Option<(String, Row)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::four_state::testing::{render, zint_bars};
+    use crate::four_state::testing::{render, render_on_paper, zint_bars};
 
     fn scan(gray: &[u8], width: usize, height: usize, effort: usize) -> Vec<String> {
         crate::postal::scan(gray, width, height, effort, crate::formats::KIX)
@@ -142,6 +142,28 @@ mod tests {
         for (module, degrees, blur, effort) in [(3., 0., 0, 0), (3., 200., 0, 0), (3., 0., 2, 2)] {
             let (gray, width, height) = render(&bars, module, degrees, blur);
             assert_eq!(scan(&gray, width, height, effort), ["1231FZ13XHS"]);
+        }
+    }
+
+    #[test]
+    fn reads_merged_bars_from_gray_levels() {
+        let bars = zint_bars([
+            "0A 0A 0A 0A 28 A0 0A 0A A0 28 88",
+            "AA AA AA AA AA AA AA AA AA AA AA",
+            "22 28 82 22 82 A0 22 82 82 A0 88",
+        ]);
+        for (module, degrees, blur) in [
+            (1.0, 10.0, 1),
+            (1.25, 0.0, 2),
+            (1.5, 5.0, 2),
+            (1.25, 15.0, 1),
+        ] {
+            let (gray, width, height) = render_on_paper(&bars, module, degrees, blur);
+            assert_eq!(
+                scan(&gray, width, height, 1),
+                ["1231FZ13XHS"],
+                "module {module} angle {degrees} blur {blur}"
+            );
         }
     }
 

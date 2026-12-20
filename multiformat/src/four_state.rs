@@ -76,7 +76,7 @@ impl Row {
 }
 
 /// A long component that no row took, along its long axis: the bars of a
-/// two-state symbol a module or so wide merge into one under blur.
+/// postal symbol a module or so wide merge into one under blur.
 #[derive(Clone, Copy, Debug)]
 pub struct Comb {
     pub centre: [f64; 2],
@@ -870,22 +870,23 @@ pub fn fine_threshold(
 /// cap stopped the search early.
 #[must_use]
 pub fn rows(bits: &[bool], width: usize, height: usize, two_state: bool) -> (Vec<Row>, bool) {
-    let (rows, _, limited) = rows_and_combs(bits, width, height, two_state);
+    let (rows, _, limited) = rows_and_combs(bits, width, height, two_state, false);
     (rows, limited)
 }
 
-/// [`rows`], and with `two_state` the [`Comb`]s: components inside the frame
-/// that no row took, 40 pixels long or more, four times as long as wide and
-/// four pixels wide or more, up to half the frame size.
+/// [`rows`], and with `combs` the [`Comb`]s: components inside the frame that
+/// no row took, 40 pixels long or more, four times as long as wide and four
+/// pixels wide or more, up to half the frame size.
 #[must_use]
 pub fn rows_and_combs(
     bits: &[bool],
     width: usize,
     height: usize,
     two_state: bool,
+    combs: bool,
 ) -> (Vec<Row>, Vec<Comb>, bool) {
     let max_extent = width.max(height) / 4 + 8;
-    let long_extent = if two_state {
+    let long_extent = if combs {
         width.max(height) / 2 + 8
     } else {
         max_extent
@@ -910,9 +911,10 @@ pub fn rows_and_combs(
             width: b.width,
         })
     };
+    let wanted = combs;
     let mut combs: Vec<Comb> = long.iter().filter_map(comb).collect();
     if blobs.len() < MIN_BARS {
-        if two_state {
+        if wanted {
             combs.extend(blobs.iter().filter_map(comb));
         }
         return (Vec::new(), combs, limited);
@@ -948,7 +950,7 @@ pub fn rows_and_combs(
             }
         }
     }
-    if two_state {
+    if wanted {
         combs.extend(
             (0..blobs.len())
                 .filter(|&i| !in_row[i])
@@ -1037,6 +1039,24 @@ pub mod testing {
             }
         }
         (gray, size, size)
+    }
+
+    /// [`render`] in the middle of twice the area of paper, as on a mail piece.
+    #[must_use]
+    pub fn render_on_paper(
+        bars: &[Bar],
+        module: f32,
+        degrees: f32,
+        blur: usize,
+    ) -> (Vec<u8>, usize, usize) {
+        let (symbol, side, _) = render(bars, module, degrees, blur);
+        let frame = 2 * side;
+        let mut gray = vec![230; frame * frame];
+        for y in 0..side {
+            gray[(y + side / 2) * frame + side / 2..][..side]
+                .copy_from_slice(&symbol[y * side..][..side]);
+        }
+        (gray, frame, frame)
     }
 }
 

@@ -150,6 +150,11 @@
   blurred, are read from the gray levels of the joined bars. On generated camera
   images POSTNET reads went from 43 to 55 of 60; scans with postal formats
   requested take about 2% longer.
+- RM4SCC, KIX, Intelligent Mail and the other four-state postal codes are also
+  read from the gray levels of merged bars, a module of about a pixel or blurred.
+  On generated camera images RM4SCC reads went from 38 to 47 of 60, KIX from 39 to
+  49 and Intelligent Mail from 40 to 44; scans with postal formats requested take
+  up to 2% longer.
 
 ## 1.8.1
 

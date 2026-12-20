@@ -280,6 +280,12 @@ full bar. They share one reader:
   any of them adds one bar-row search over the whole image; further postal formats add only their decoders on the
   rows found. Other selections never run it.
 - POSTNET and PLANET use only two bar heights. The row search yields such two-state rows only when one of them is selected.
+- Bars about a pixel wide, or blurred, merge into one dark shape in which no
+  single bar stands out. When no postal symbol reads otherwise, such shapes are
+  read from their gray levels: the bands that only some bars cross (above and
+  below the tracker, or above the short bars of POSTNET and PLANET) darken at
+  each bar that crosses them. Every length of the selected formats is tried,
+  and the bars must stand clearly apart before a decoder sees them.
 
 #### RM4SCC
 
@@ -367,10 +373,8 @@ makes the digit sum a multiple of ten.
 - The short bars sit on the baseline, which gives the reading direction: a
   symbol reads one way only.
 - The text is the digits and the check digit.
-- Bars about a pixel wide, or blurred, merge into one dark shape. When no
-  postal symbol reads otherwise, such a shape is read from its gray levels: in
-  each digit the bars darkest above the short bars count as tall, and they must
-  stand clearly above every short bar before the check digit is tested.
+- Merged bars are read from gray levels as described for the four-state codes:
+  in each digit the bars darkest above the short bars count as tall.
 
 ### Code 11
 

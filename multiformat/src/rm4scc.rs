@@ -73,7 +73,7 @@ pub fn decode(bars: &[Bar]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::four_state::testing::{render, zint_bars};
+    use crate::four_state::testing::{render, render_on_paper, zint_bars};
 
     fn encode(text: &str) -> Vec<Bar> {
         const PATTERNS: [u8; 6] = [0b0011, 0b0101, 0b0110, 0b1001, 0b1010, 0b1100];
@@ -117,6 +117,24 @@ mod tests {
                 scan(&gray, width, height, effort),
                 ["SN34RD1A"],
                 "module {module} angle {degrees} blur {blur} effort {effort}"
+            );
+        }
+    }
+
+    #[test]
+    fn reads_merged_bars_from_gray_levels() {
+        let bars = encode("SN34RD1A");
+        for (module, degrees, blur) in [
+            (1.0, 10.0, 1),
+            (1.25, 0.0, 2),
+            (1.5, 5.0, 2),
+            (1.25, 15.0, 1),
+        ] {
+            let (gray, width, height) = render_on_paper(&bars, module, degrees, blur);
+            assert_eq!(
+                scan(&gray, width, height, 1),
+                ["SN34RD1A"],
+                "module {module} angle {degrees} blur {blur}"
             );
         }
     }
