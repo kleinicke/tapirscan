@@ -1662,19 +1662,6 @@ fn two_width_model<I: Iterator<Item = (f32, usize)>>(
     Some((sums, means, total))
 }
 
-/// Mod-10 (Luhn) check digit over MSI data digits, rightmost digit doubled.
-fn msi_check(data: &[u8]) -> u8 {
-    let sum: u32 = data
-        .iter()
-        .rev()
-        .enumerate()
-        .map(|(i, &d)| {
-            let v = u32::from(d) * if i % 2 == 0 { 2 } else { 1 };
-            v / 10 + v % 10
-        })
-        .sum();
-    ((10 - sum % 10) % 10).to_le_bytes()[0]
-}
 /// Quiet zone required on both sides of an MSI Plessey symbol, in modules. Labels
 /// often print less than the specified 12; the widest element inside a symbol is 2.
 const MSI_QUIET_MODULES: f32 = 3.;
@@ -1689,8 +1676,9 @@ const MSI_MEAN_DEVIATION: f32 = 0.17;
 /// MSI Plessey: each bit is one bar/space pair of three modules, a wide bar
 /// (2:1) for 1 and a narrow bar (1:2) for 0. A 1 starts the symbol; four bits
 /// per digit follow, most significant first; a 0 pair and a narrow bar stop it.
-/// The symbology has no per-character redundancy, so the reader requires a
-/// mod-10 check digit, wide quiet zones and one narrow/wide model for all pairs.
+/// The symbology has no per-character redundancy, and many labels print no check
+/// digit, so the reader requires quiet zones on both sides and one narrow/wide model
+/// for all pairs instead; a check digit, if any, is returned with the data.
 fn msi(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
     let pair = |at: usize| -> Option<bool> {
         let (bar, space) = (*r.get(at)?, *r.get(at + 1)?);
@@ -1711,8 +1699,7 @@ fn msi(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
     }
     let module = (r[s] + r[s + 1]) / 3.;
     // Unlike checked symbologies, a symbol cut by the image or crop edge is not
-    // accepted: any '1' pair inside a symbol looks like a start, and the check
-    // digit alone would pass one in ten such fragments.
+    // accepted: any '1' pair inside a symbol looks like a start.
     // The caller only tries starts after a quiet-zone run (`s > 0`).
     let quiet = *r.get(s.checked_sub(1)?)?;
     if quiet < module * MSI_QUIET_MODULES {
@@ -1755,10 +1742,6 @@ fn msi(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
     None
 }
 fn msi_finish(r: &[f32], s: usize, end: usize, digits: &[u8]) -> Option<Read> {
-    let (data, check) = digits.split_at(digits.len() - 1);
-    if msi_check(data) != check[0] {
-        return None;
-    }
     // One physical model: narrow and wide bars and spaces each cluster, as in
     // Codabar, so pairs from unrelated bars cannot combine into a symbol.
     let mut bits = vec![true];
@@ -2428,11 +2411,11 @@ mod tests {
         runs
     }
     #[test]
-    fn msi_plessey_reads_mod10_symbols() {
-        assert_eq!(msi_check(&[1, 2, 3, 4, 5, 6]), 6);
-        assert_eq!(msi_check(&[1, 2, 3, 4, 5, 6, 7]), 4);
+    fn msi_plessey_reads_symbols_with_and_without_a_check_digit() {
         for (text, module, bleed) in [
             ("1234566", 2., 0.),
+            ("1234567", 2., 0.),
+            ("2837", 3., 0.3),
             ("12345674", 3., 0.6),
             ("00000", 1.5, -0.3),
             ("9876543210987658", 2.5, 0.4),
@@ -2454,12 +2437,8 @@ mod tests {
         let reads = decode(&cnk, false, MSI_PLESSEY);
         assert_eq!(reads.len(), 1);
         assert_eq!(reads[0].text, "01047455");
-        // A wrong check digit, a too-short symbol and an unselected format read nothing.
-        for (text, mask) in [
-            ("1234567", MSI_PLESSEY),
-            ("125", MSI_PLESSEY),
-            ("1234566", 511),
-        ] {
+        // A too-short symbol and an unselected format read nothing.
+        for (text, mask) in [("125", MSI_PLESSEY), ("1234566", 511)] {
             assert!(decode(&msi_runs(text, 2., 0.), false, mask).is_empty());
         }
         // Without its quiet zone the start pair is not a symbol boundary.

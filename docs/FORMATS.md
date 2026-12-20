@@ -36,7 +36,7 @@ is included in that keyword group; — means it is not included, not unsupported
 | `MaxiCode`        | —        | —          | —        | —     | ✓     | ✓     | Modes 2–6                                                                      |
 | `Code32`          | —        | —          | —        | —     | —     | —     | Opt-in: Italian pharmacy number                                                |
 | `PZN`             | —        | —          | —        | —     | —     | —     | Opt-in: German PZN8/PZN7                                                       |
-| `MSIPlessey`      | —        | —          | —        | —     | —     | —     | Opt-in: mod-10 check digit required                                            |
+| `MSIPlessey`      | —        | —          | —        | —     | —     | —     | Opt-in: check digit optional, returned with the data                           |
 | `Industrial25`    | —        | —          | —        | —     | —     | —     | Opt-in: Industrial (Standard) 2 of 5                                           |
 | `Pharmacode`      | —        | —          | —        | —     | —     | —     | Opt-in: Laetus one-track Pharmacode                                            |
 | `DataBarLimited`  | —        | —          | —        | ✓     | —     | ✓     |                                                                                |
@@ -116,7 +116,7 @@ The supported public identifiers and native bits are:
 | MaxiCode        |         131072 | Modes 2–6; affine finder localization                             |
 | Code32          |         262144 | Opt-in Code 39 variant: Italian pharmacy code, 9-digit number     |
 | PZN             |         524288 | Opt-in Code 39 variant: German PZN8/PZN7, number without `-`      |
-| MSIPlessey      |        1048576 | Opt-in; mod-10 check digit required, returned with the data       |
+| MSIPlessey      |        1048576 | Opt-in; check digit optional, returned with the data              |
 | Industrial25    |        2097152 | Opt-in Industrial (Standard) 2 of 5; digits as printed            |
 | Pharmacode      |        4194304 | Opt-in Laetus one-track Pharmacode; values 32 to 131069           |
 | DataBarLimited  |        8388608 | GTIN-14 with indicator 0 or 1, returned as `01` + 14 digits       |
@@ -216,15 +216,16 @@ such as `A+B` would otherwise change meaning.
 
 ### MSI Plessey
 
-MSI Plessey has no per-character check, so it is read only when it ends in a
-mod-10 (Luhn) check digit, which is returned with the data: `1234566` for
-`123456`. Mod-1010 symbols read the same way; symbols with only a mod-11 check
-or none are not read. The symbol also needs:
+MSI Plessey has no per-character check, and many labels print no check digit
+either, so every digit is returned and none is verified: a symbol with a mod-10
+(Luhn) check digit for `123456` reads as `1234566`. Verify the check digit
+yourself where your labels carry one. Instead of a check, the symbol needs:
 
-- quiet zones of at least eight modules on both sides, so a symbol cut by the
+- quiet zones of at least three modules on both sides, so a symbol cut by the
   image edge is not read;
-- at least four digits, including the check digit;
-- consistent bar widths across the symbol.
+- at least four digits;
+- consistent bar widths across the symbol;
+- three agreeing scan rows.
 
 `MSIPlessey` is opt-in.
 
