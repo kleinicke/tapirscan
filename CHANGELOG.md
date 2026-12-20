@@ -140,7 +140,7 @@
 - MSI Plessey is read without a check digit: every digit is returned (a mod-10
   check digit, if printed, as before) and none is verified. Quiet zones, one
   narrow/wide model for all bars and three agreeing rows still guard it. Synthetic
-  MSI sheets: 52 -> 65 of 80 and 241 -> 325 of 400 (stress set, 30% without check
+  MSI sheets: 52 -> 64 of 80 and 241 -> 325 of 400 (stress set, 30% without check
   digit), no wrong values; no MSI reads on 20,000 development frames with MSI
   requested.
 
