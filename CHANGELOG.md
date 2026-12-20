@@ -219,6 +219,13 @@
   dark ground: three light modules suffice where a dark run of seven lies right
   beyond. Generated IATA sheet: 36 to 38 of 60, no wrong values; no new reads on
   about 6,500 images without them or on photos; time unchanged.
+- The gray reader of one-pixel Code 128, Code 93, Code 39, ITF, Codabar and MSI
+  also tries each box lengthened over the edges that continue beyond it, since
+  such symbols are often located only in part. Generated one-pixel sheets: Code
+  128 47 to 51 of 60, Code 93 47 to 51, Code 39 43 to 44, ITF 44 to 45, bench
+  sheets +2, no wrong values; 22 more labelled values on the all-format set at
+  default formats; no new reads on about 6,000 to 6,500 images without each
+  symbology; about 1% slower at default formats.
 
 ## 1.8.1
 

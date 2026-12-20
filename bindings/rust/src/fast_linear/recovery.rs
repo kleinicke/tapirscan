@@ -29,8 +29,6 @@ pub(crate) fn recover_gray_linear(
     symbologies: &[barcode_multiformat::gray_linear::Symbology],
     sampler: &mut barcode_research_core::fast_profile::Sampler,
 ) -> Result<Vec<Read>, Error> {
-    const ROWS: usize = 9;
-    const PAD: f64 = 0.15;
     let im = ImageView::new(
         image.data,
         image.width,
@@ -41,86 +39,161 @@ pub(crate) fn recover_gray_linear(
     let mut reads = Vec::new();
     for proposal in proposals {
         let q = proposal.polygon;
-        // Rows above the middle one, the middle one and those below, summed apart.
-        let mut halves: [Vec<f32>; 3] = Default::default();
-        for row in 0..ROWS {
-            let v = 0.25 + 0.5 * usize_f64(row) / usize_f64(ROWS - 1);
-            sampler.sample_limited(im, point(q, -PAD, v), point(q, 1. + PAD, v), 2., 4096);
-            let half = &mut halves[match row.cmp(&(ROWS / 2)) {
-                std::cmp::Ordering::Less => 0,
-                std::cmp::Ordering::Equal => 1,
-                std::cmp::Ordering::Greater => 2,
-            }];
-            if half.is_empty() {
-                *half = sampler.values().to_vec();
-            } else {
-                half.iter_mut()
-                    .zip(sampler.values())
-                    .for_each(|(s, v)| *s += v);
-            }
-        }
-        let [upper, middle, lower] = &halves;
-        let scale = 1. / barcode_multiformat::numeric::usize_f32(ROWS);
-        let sum: Vec<f32> = upper
-            .iter()
-            .zip(middle)
-            .zip(lower)
-            .map(|((a, b), c)| (a + b + c) * scale)
-            .collect();
-        let last = usize_f64(sum.len() - 1);
-        let middle = lerp(q[0], q[3], 0.5);
-        let end = lerp(q[1], q[2], 0.5);
-        let length = (end[0] - middle[0]).hypot(end[1] - middle[1]) * (1. + 2. * PAD);
-        let at = |u: f64| barcode_multiformat::numeric::f64_f32((u + PAD) / (1. + 2. * PAD) * last);
-        // Bars run across the box: without a check character, require the upper
-        // and lower rows to agree, as they do not in other textures.
-        let inner = [at(0.), at(1.)];
-        let agrees = agreement(upper, lower, inner) >= MIN_AGREEMENT;
-        let found = symbologies
-            .iter()
-            .filter(|symbology| agrees || symbology.has_check())
-            .find_map(|&symbology| {
-                barcode_multiformat::gray_linear::read(
-                    symbology,
-                    &sum,
-                    inner,
-                    barcode_multiformat::numeric::f64_f32(length / last),
-                )
-            });
-        let Some(found) = found else {
-            continue;
-        };
-        let u = |x: f32| f64::from(x) / last * (1. + 2. * PAD) - PAD;
-        let (left, right) = (u(found.ends[0]), u(found.ends[1]));
-        let read = found.read;
-        reads.push(Read {
-            assembled_rows: false,
-            text: read.text,
-            format: read.format.into(),
-            polygon: [
-                point(q, left, 0.),
-                point(q, right, 0.),
-                point(q, right, 1.),
-                point(q, left, 1.),
-            ],
-            support: 1,
-            axis: Some(0),
-            candidate_indices: None,
-            payload_bytes: None,
-            addon: None,
-            codabar_start_stop: read.codabar_start_stop,
-            gs1: Some(read.gs1),
-            reader_initialization: read.reader_initialization.then_some(true),
-            linked: read.linked,
-            structured_append: None,
-            payload: crate::read::ReaderPayload {
-                error: Some(f64::from(read.error)),
-            },
-            rank: None,
-            sources: Vec::new(),
+        let read = read_gray_box(im, q, symbologies, sampler).or_else(|| {
+            let longer = lengthened(im, q, sampler)?;
+            read_gray_box(im, longer, symbologies, sampler)
         });
+        reads.extend(read);
     }
     Ok(reads)
+}
+
+/// The gray read of `symbologies` in box `q` (see [`recover_gray_linear`]).
+#[cfg(not(feature = "low"))]
+fn read_gray_box(
+    im: ImageView<'_>,
+    q: Quad,
+    symbologies: &[barcode_multiformat::gray_linear::Symbology],
+    sampler: &mut barcode_research_core::fast_profile::Sampler,
+) -> Option<Read> {
+    const ROWS: usize = 9;
+    const PAD: f64 = 0.15;
+    // Rows above the middle one, the middle one and those below, summed apart.
+    let mut halves: [Vec<f32>; 3] = Default::default();
+    for row in 0..ROWS {
+        let v = 0.25 + 0.5 * usize_f64(row) / usize_f64(ROWS - 1);
+        sampler.sample_limited(im, point(q, -PAD, v), point(q, 1. + PAD, v), 2., 4096);
+        let half = &mut halves[match row.cmp(&(ROWS / 2)) {
+            std::cmp::Ordering::Less => 0,
+            std::cmp::Ordering::Equal => 1,
+            std::cmp::Ordering::Greater => 2,
+        }];
+        if half.is_empty() {
+            *half = sampler.values().to_vec();
+        } else {
+            half.iter_mut()
+                .zip(sampler.values())
+                .for_each(|(s, v)| *s += v);
+        }
+    }
+    let [upper, middle, lower] = &halves;
+    let scale = 1. / barcode_multiformat::numeric::usize_f32(ROWS);
+    let sum: Vec<f32> = upper
+        .iter()
+        .zip(middle)
+        .zip(lower)
+        .map(|((a, b), c)| (a + b + c) * scale)
+        .collect();
+    let last = usize_f64(sum.len() - 1);
+    let middle = lerp(q[0], q[3], 0.5);
+    let end = lerp(q[1], q[2], 0.5);
+    let length = (end[0] - middle[0]).hypot(end[1] - middle[1]) * (1. + 2. * PAD);
+    let at = |u: f64| barcode_multiformat::numeric::f64_f32((u + PAD) / (1. + 2. * PAD) * last);
+    // Bars run across the box: without a check character, require the upper
+    // and lower rows to agree, as they do not in other textures.
+    let inner = [at(0.), at(1.)];
+    let agrees = agreement(upper, lower, inner) >= MIN_AGREEMENT;
+    let found = symbologies
+        .iter()
+        .filter(|symbology| agrees || symbology.has_check())
+        .find_map(|&symbology| {
+            barcode_multiformat::gray_linear::read(
+                symbology,
+                &sum,
+                inner,
+                barcode_multiformat::numeric::f64_f32(length / last),
+            )
+        });
+    let found = found?;
+    let u = |x: f32| f64::from(x) / last * (1. + 2. * PAD) - PAD;
+    let (left, right) = (u(found.ends[0]), u(found.ends[1]));
+    let read = found.read;
+    Some(Read {
+        assembled_rows: false,
+        text: read.text,
+        format: read.format.into(),
+        polygon: [
+            point(q, left, 0.),
+            point(q, right, 0.),
+            point(q, right, 1.),
+            point(q, left, 1.),
+        ],
+        support: 1,
+        axis: Some(0),
+        candidate_indices: None,
+        payload_bytes: None,
+        addon: None,
+        codabar_start_stop: read.codabar_start_stop,
+        gs1: Some(read.gs1),
+        reader_initialization: read.reader_initialization.then_some(true),
+        linked: read.linked,
+        structured_append: None,
+        payload: crate::read::ReaderPayload {
+            error: Some(f64::from(read.error)),
+        },
+        rank: None,
+        sources: Vec::new(),
+    })
+}
+
+/// Box `q` lengthened along its scan axis over the edges that continue beyond its ends
+/// in its middle row, up to a light or flat gap of ten pixels: a symbol about a pixel
+/// per module is often located only in part. `None` if it barely grows.
+#[cfg(not(feature = "low"))]
+fn lengthened(
+    im: ImageView<'_>,
+    q: Quad,
+    sampler: &mut barcode_research_core::fast_profile::Sampler,
+) -> Option<Quad> {
+    // Box lengths searched beyond each end, samples per pixel and the gap that ends a
+    // symbol, in samples.
+    const REACH: f64 = 1.5;
+    const DENSITY: f64 = 2.;
+    const GAP: usize = 20;
+    sampler.sample_limited(
+        im,
+        point(q, -REACH, 0.5),
+        point(q, 1. + REACH, 0.5),
+        DENSITY,
+        4096,
+    );
+    let values = sampler.values();
+    let steps: Vec<f32> = values.windows(2).map(|w| (w[1] - w[0]).abs()).collect();
+    let last = usize_f64(steps.len());
+    let at = |u: f64| {
+        barcode_multiformat::numeric::f64_usize(((u + REACH) / (1. + 2. * REACH) * last).round())
+    };
+    let (first, end) = (at(0.), at(1.).min(steps.len()));
+    if end <= first + GAP {
+        return None;
+    }
+    let inside = steps[first..end].iter().sum::<f32>()
+        / barcode_multiformat::numeric::usize_f32(end - first);
+    let active = |&step: &f32| step >= inside * 0.3;
+    // The last active step before a gap of `GAP` steps, walking out from the box.
+    let reach = |walk: &mut dyn Iterator<Item = (usize, &f32)>, from: usize| {
+        let mut edge = from;
+        for (i, step) in walk {
+            if active(step) {
+                edge = i;
+            } else if i.abs_diff(edge) > GAP {
+                break;
+            }
+        }
+        edge
+    };
+    let right = reach(&mut steps.iter().enumerate().skip(end), end);
+    let left = reach(&mut steps.iter().enumerate().take(first).rev(), first);
+    let u = |i: usize| usize_f64(i) / last * (1. + 2. * REACH) - REACH;
+    let (lo, hi) = (u(left), u(right + 1));
+    (hi - lo > 1.1).then(|| {
+        [
+            point(q, lo, 0.),
+            point(q, hi, 0.),
+            point(q, hi, 1.),
+            point(q, lo, 1.),
+        ]
+    })
 }
 /// Correlation of the upper and lower rows of a box that unchecked gray reads need.
 #[cfg(not(feature = "low"))]

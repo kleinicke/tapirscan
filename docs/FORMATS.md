@@ -501,7 +501,8 @@ At Medium effort and up, Code 128, Code 93, Code 39 and Codabar (wide elements
 twice the narrow ones), ITF (three times) and MSI Plessey whose bars and spaces
 are about a pixel wide are also read from gray levels when no linear read comes
 from the thresholded runs: rows averaged along the bars of the strongest boxes
-are matched character by character against blurred patterns, with the symbol
+(also lengthened over edges that continue beyond them, as such symbols are often
+located only in part) are matched character by character against blurred patterns, with the symbol
 length, a perspective change of the module width and the blur fitted to the
 start and stop patterns. Every character must match its pattern closely and
 clearly better than any other, and the best patterns must pass the check
