@@ -281,7 +281,9 @@ full bar. They share one reader:
 
 - The reader classifies bars by height relative to the tracker band. It finds
   rows of evenly spaced bars at any angle and on mildly sheared symbols, and
-  every row is tried in both directions, so upside-down symbols read too.
+  every row is tried in both directions, so upside-down symbols read too. A bar
+  may be as small as two pixels, as the trackers of small symbols come out one
+  pixel wide and two tall.
 - All of them, and `Mailmark`, `POSTNET` and `PLANET`, are opt-in. Selecting
   any of them adds one bar-row search over the whole image; further postal formats add only their decoders on the
   rows found. Other selections never run it.

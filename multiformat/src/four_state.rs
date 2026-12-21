@@ -242,7 +242,7 @@ fn blobs(bits: &[bool], width: usize, height: usize, max_extent: usize) -> (Vec<
     let emit = |node: &Node, out: &mut Vec<Blob>| {
         let [x0, y0, x1, y1] = node.bounds;
         let extent = (x1 - x0).max(y1 - y0);
-        if node.moments.n >= 3.
+        if node.moments.n >= 2.
             && extent <= max_extent
             && let Some(blob) = Blob::from_moments(&node.moments)
         {

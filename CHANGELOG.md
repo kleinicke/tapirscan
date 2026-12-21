@@ -299,6 +299,11 @@
   symbols 464 -> 494 of 1,240, small linear symbols 207 -> 217 of 360 and MSI
   Plessey stress frames 361 -> 372 of 400; none lost, no new false values; about
   2–3 % more time.
+- Small four-state postal symbols whose trackers come out one pixel wide and two
+  tall are read: such bars were dropped as specks. Six more RM4SCC, KIX and
+  Intelligent Mail reads on the synthetic format sheets (774 -> 780 of 920, each
+  scanned for its own format); no new reads on 21,856 development frames scanned
+  for every postal format; about 1–3 % more time when postal formats are scanned.
 
 ## 1.8.1
 
