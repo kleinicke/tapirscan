@@ -11,6 +11,7 @@
 //! |--------------------------------------------------------------|---|---|---|---|
 //! | Low fast path for linear selections (`cfg`)                  | x |   |   |   |
 //! | EAN-13 alone: primary scanner before empty-frame recovery    | x | x | x | x |
+//! | EAN-13 alone, nothing read: polarity probe                   |   | x | x | x |
 //! | **`scan_additional`**, the whole-image readers               |   |   |   |   |
 //! | linear sweep of every selected linear format                 | x |   |   |   |
 //! | sweep of `SWEPT` and Limited, plus a Code 128/39/ITF group   |   | x | x | x |
@@ -34,7 +35,7 @@
 //! | large frames: window localization                            |   |   |   | x |
 //! | large batch frames: half-scale retail boxes                  |   | x |   |   |
 //! | short retail contrast hypothesis (H+: repeats withheld)      |   | x | x | x |
-//! | retail polarity probe                                        |   | x | x | x |
+//! | polarity probe: retail, Code 128/93, Code 39/ITF/Codabar/MSI |   | x | x | x |
 //! | Code 128/39/ITF/93 contrast retries (8, 8, 16 proposals)     |   | x | x | x |
 //! | EAN-13/UPC-A source bands (`cfg`)                            |   |   | x | x |
 //! | short retail crops (`cfg`)                                   |   | x |   |   |
@@ -209,6 +210,17 @@ impl Scanner {
         Ok(scan)
     }
 
+    /// EAN-13 alone: the primary scan, then the polarity probe of a frame it left unread.
+    fn scan_ean13(&mut self, image: Image<'_>, options: ScanOptions) -> Result<EngineScan, Error> {
+        let result = self.scan_with_options(image, options)?;
+        #[cfg(not(feature = "low"))]
+        if result.barcodes().is_empty() {
+            let inverted = self.inverted_retail(image, &result.proposals)?;
+            return primary_result(image, &result, inverted);
+        }
+        primary_result(image, &result, Vec::new())
+    }
+
     fn scan_formats_inner(
         &mut self,
         image: Image<'_>,
@@ -222,7 +234,7 @@ impl Scanner {
         }
 
         if mask == EAN13 {
-            return primary_result(image, &self.scan_with_options(image, options)?);
+            return self.scan_ean13(image, options);
         }
         #[cfg(not(feature = "low"))]
         if let Some(first) = self.first_linear(image, options, mask)? {
@@ -422,8 +434,14 @@ fn requested_primary(primary: Option<&crate::Result>, mask: u64) -> (Vec<Read>, 
     (reads, unread)
 }
 
-fn primary_result(image: Image<'_>, result: &crate::Result) -> Result<EngineScan, Error> {
-    let reads = primary_reads(result);
+/// The primary scan's reads and `extra` reads beside them.
+fn primary_result(
+    image: Image<'_>,
+    result: &crate::Result,
+    extra: Vec<Read>,
+) -> Result<EngineScan, Error> {
+    let mut reads = primary_reads(result);
+    reads.extend(extra);
     let unread = unread_regions(result, &reads);
     let raw = result
         .options

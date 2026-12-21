@@ -304,6 +304,16 @@
   Intelligent Mail reads on the synthetic format sheets (774 -> 780 of 920, each
   scanned for its own format); no new reads on 21,856 development frames scanned
   for every postal format; about 1–3 % more time when postal formats are scanned.
+- Inverted (light on dark) Code 39, ITF, Codabar and MSI Plessey symbols are read
+  from Medium up in images with nothing else to read, as Code 128, Code 93 and the
+  retail codes already were; they are probed after those, as they carry no
+  mandatory check character. EAN-13 scanned alone also gets the retail probe, which
+  its scan skipped. Inverted copies of the all-formats frames 1,116 -> 1,302 of
+  7,620 symbols and of the synthetic camera frames of linear symbols 181 -> 326 of
+  1,240 (both scanned for the default formats); EAN-13 alone on inverted frames
+  0 -> 113 of the same camera set. On the development sets 4 more reads (inverted
+  symbols on the atlas sheets) and none lost; up to about 1 % more time on frames
+  without inverted symbols, and 1–2 % for EAN-13 alone.
 
 ## 1.8.1
 

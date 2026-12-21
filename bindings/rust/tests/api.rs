@@ -718,20 +718,28 @@ fn first_hit_reads_code39_and_converts_pharmacy_numbers() {
 }
 
 #[test]
-fn inverted_code128_is_read_from_medium_up() {
-    let (mut pixels, width, height) = bars_image(&code128_bits());
-    for pixel in &mut pixels {
-        *pixel = 255 - *pixel;
-    }
-    for mode in compiled_modes().into_iter().filter(|&m| m != Mode::Low) {
-        let mut scanner = Scanner::new(ScannerOptions {
-            mode,
-            formats: Format::Code128.into(),
-            ..ScannerOptions::default()
-        });
-        let result = scanner.scan(Image::gray(&pixels, width, height)).unwrap();
-        let texts: Vec<_> = result.barcodes.iter().map(|b| b.text.as_str()).collect();
-        assert_eq!(texts, ["AB"], "{mode:?}");
+fn inverted_linear_symbols_are_read_from_medium_up() {
+    let (retail, retail_width, retail_height) = fixture(false);
+    let frames = [
+        (Format::Ean13, (retail, retail_width, retail_height), TEXT),
+        (Format::Code128, bars_image(&code128_bits()), "AB"),
+        (Format::Code39, bars_image(PZN_BITS), "-02532876"),
+        (Format::Itf, bars_image(&itf_bits("12345678")), "12345678"),
+    ];
+    for (format, (mut pixels, width, height), text) in frames {
+        for pixel in &mut pixels {
+            *pixel = 255 - *pixel;
+        }
+        for mode in compiled_modes().into_iter().filter(|&m| m != Mode::Low) {
+            let mut scanner = Scanner::new(ScannerOptions {
+                mode,
+                formats: format.into(),
+                ..ScannerOptions::default()
+            });
+            let result = scanner.scan(Image::gray(&pixels, width, height)).unwrap();
+            let texts: Vec<_> = result.barcodes.iter().map(|b| b.text.as_str()).collect();
+            assert_eq!(texts, [text], "{format:?} {mode:?}");
+        }
     }
 }
 

@@ -9,8 +9,8 @@ use crate::format_registry::{ENGINE_OPT_IN_MASK, LINEAR_MASK};
 use crate::read::{Read, Region};
 use crate::{Error, Image, ScanOptions, Scanner, geometry::overlap_quads};
 use barcode_multiformat::formats::{
-    CODABAR, CODE39, CODE93, CODE128, COMMON_LINEAR_MASK, DATA_BAR, DATA_BAR_EXPANDED, EAN8, ITF,
-    MSI_PLESSEY, RETAIL_MASK, UPCE,
+    CODABAR, CODE39, CODE93, CODE128, COMMON_LINEAR_MASK, DATA_BAR, DATA_BAR_EXPANDED, EAN8, EAN13,
+    ITF, MSI_PLESSEY, RETAIL_MASK, UPCE,
 };
 
 /// EAN-13/UPC-A reads that mark a large frame as a batch frame (shelf, carton).
@@ -309,7 +309,53 @@ const FIRST_PASS_LINEAR: u64 = PRIMARY_RETAIL
     | DATA_BAR
     | DATA_BAR_EXPANDED;
 
+/// The single read of the first proposals as light bars on a dark ground: none when they
+/// give several, which glare splitting one symbol can produce.
+fn polarity_probe(
+    image: Image<'_>,
+    proposals: &[crate::Proposal],
+    invertible: u64,
+    sampler: &mut barcode_research_core::fast_profile::Sampler,
+) -> Result<(Vec<Read>, Vec<Region>), Error> {
+    let selected: Vec<_> = proposals.iter().take(4).copied().collect();
+    let (extra, regions) = crate::fast_linear::recover_proposals_as(
+        image,
+        &selected,
+        invertible,
+        sampler,
+        crate::fast_linear::SourceProfile::Inverted,
+    )?;
+    let mut extra = crate::linear_duplicates::merge(extra, image);
+    if extra.len() != 1 || extra[0].support < 4 {
+        extra.clear();
+    }
+    Ok((extra, regions))
+}
+
 impl Scanner {
+    /// The polarity probe of [`Self::recover_linear_regions`] for an EAN-13 selection,
+    /// which the primary scan reads alone.
+    pub(super) fn inverted_retail(
+        &mut self,
+        image: Image<'_>,
+        proposals: &[crate::Proposal],
+    ) -> Result<Vec<Read>, Error> {
+        let mut profiles = std::mem::take(&mut self.fast_profiles);
+        let found = profiles.with_source_cache(
+            crate::ImageView::new(
+                image.data,
+                image.width,
+                image.height,
+                image.channels,
+                image.stride,
+            )?,
+            POLICY.source_profile_cache,
+            |sampler| polarity_probe(image, proposals, EAN13, sampler),
+        );
+        self.fast_profiles = profiles;
+        Ok(found?.0)
+    }
+
     /// The matrix readers take most of the time of a mixed selection. Before them, a
     /// first-hit scan decodes the voted boxes for these linear formats.
     pub(super) fn first_linear(
@@ -741,23 +787,18 @@ impl Scanner {
                 }
                 // Polarity probe only for frames without an established owner. Multiple
                 // inverse claims remain deferred rather than risking glare-split duplicates.
-                // Retail goes first, so a Code 128 next to it cannot make its claim ambiguous.
-                for invertible in [mask & RETAIL_MASK, mask & (CODE128 | CODE93)] {
+                // Retail goes first, so a Code 128 next to it cannot make its claim ambiguous;
+                // the formats without a mandatory check character go last.
+                for invertible in [
+                    mask & RETAIL_MASK,
+                    mask & (CODE128 | CODE93),
+                    mask & (CODE39 | ITF | CODABAR | MSI_PLESSEY),
+                ] {
                     if !reads.is_empty() || invertible == 0 {
                         continue;
                     }
-                    let selected: Vec<_> = proposals.iter().take(4).copied().collect();
-                    let (extra, regions) = crate::fast_linear::recover_proposals_as(
-                        image,
-                        &selected,
-                        invertible,
-                        sampler,
-                        crate::fast_linear::SourceProfile::Inverted,
-                    )?;
-                    let extra = crate::linear_duplicates::merge(extra, image);
-                    if extra.len() == 1 && extra[0].support >= 4 {
-                        reads.extend(extra);
-                    }
+                    let (extra, regions) = polarity_probe(image, proposals, invertible, sampler)?;
+                    reads.extend(extra);
                     if options.include_regions {
                         pending.extend(regions);
                     }
