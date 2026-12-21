@@ -360,6 +360,11 @@
   sheets of small symbols 13043 -> 14006 of 21572 (every linear family);
   development photos 6735 -> 6747; no lost reads, at up to 1.5 % more time on
   the other development sets.
+- The sheet tile pass no longer reports a symbol twice when a tile edge cut it
+  into a shorter valid read (ITF digit pairs, a one-character Code 128): a
+  tile read that contains the value of an overlapping read of the same format
+  replaces it. Synthetic sheets: 10 such fragments fewer, every labelled read
+  kept.
 
 ## 1.8.1
 

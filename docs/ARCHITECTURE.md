@@ -28,7 +28,9 @@ the [library execution map](LIBRARY_MAP.md).
 5. **Scan sheets in tiles.** When a frame above 1536 pixels already read at least
    six distinct values (Medium, High and Very High), it is likely a sheet of small
    symbols: overlapping 1024-pixel tiles are scanned again with the selected
-   non-retail linear formats, and new reads are added.
+   non-retail linear formats, and new reads are added. A tile read that contains
+   the value of an overlapping read of the same format replaces it: a tile edge
+   can cut a symbol into a shorter valid read (ITF has no check digit).
 6. **Reconcile and return.** Decoded values have source-coordinate polygons and
    support scores. Optional evidence retains undecoded regions, work limits,
    primary candidates, and recovery frames with explicit crop transforms.

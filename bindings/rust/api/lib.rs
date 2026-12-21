@@ -384,8 +384,8 @@ impl Scanner {
     /// symbols, most of which the 768-pixel localization raster loses. Scan overlapping
     /// tiles with the selected non-retail linear formats (retail tiles would repeat the
     /// costly retail recovery; retail batch frames have their own pass) and add each read
-    /// that no read of the same value already overlaps. Low never takes this pass; the
-    /// tiles' undecoded regions are not reported.
+    /// that no read already [`covers`], in place of the reads it covers. Low never takes
+    /// this pass; the tiles' undecoded regions are not reported.
     fn scan_sheet_tiles(
         &mut self,
         start: &timer::Timer,
@@ -419,11 +419,14 @@ impl Scanner {
                     point[0] += offset[0];
                     point[1] += offset[1];
                 }
-                if !result.barcodes.iter().chain(&extra).any(|known| {
-                    known.format == barcode.format
-                        && known.text == barcode.text
-                        && boxes_overlap(&known.polygon, &barcode.polygon)
-                }) {
+                if !result
+                    .barcodes
+                    .iter()
+                    .chain(&extra)
+                    .any(|known| covers(known, &barcode))
+                {
+                    result.barcodes.retain(|cut| !covers(&barcode, cut));
+                    extra.retain(|cut| !covers(&barcode, cut));
                     extra.push(barcode);
                 }
             }
@@ -478,6 +481,15 @@ fn sheet_tiles(width: usize, height: usize) -> Vec<[usize; 4]> {
     tiles
 }
 
+/// Whether `read` repeats `known` or is a cut of it: same format, overlapping, and a value
+/// that `known`'s contains (a tile edge can cut a symbol into a shorter valid read; ITF
+/// has no check against losing a digit pair).
+fn covers(known: &Barcode, read: &Barcode) -> bool {
+    known.format == read.format
+        && known.text.contains(read.text.as_str())
+        && boxes_overlap(&known.polygon, &read.polygon)
+}
+
 /// A pixel coordinate as `f64`; image sides are at most 65,535 pixels.
 fn pixel(value: usize) -> f64 {
     f64::from(u32::try_from(value).unwrap_or(u32::MAX))
@@ -505,4 +517,27 @@ fn boxes_overlap(a: &Quad, b: &Quad) -> bool {
     };
     let (a, b) = (bounds(a), bounds(b));
     a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn barcode(text: &str, x: f64) -> Barcode {
+        serde_json::from_value(serde_json::json!({
+            "text": text, "format": "ITF", "support": 1,
+            "polygon": [[x, 0.], [x + 170., 0.], [x + 170., 40.], [x, 40.]]
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_tile_read_cut_from_a_known_symbol_is_covered() {
+        let known = barcode("03510191", 500.);
+        assert!(covers(&known, &barcode("03510191", 505.)));
+        assert!(covers(&known, &barcode("510191", 540.)));
+        // Another value, or the same digits farther away, is a symbol of its own.
+        assert!(!covers(&known, &barcode("03510192", 505.)));
+        assert!(!covers(&known, &barcode("510191", 900.)));
+    }
 }
