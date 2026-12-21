@@ -250,6 +250,15 @@
   modules: Code 39 at 3:1 8 to 31 and 19 to 32 of 40, ITF at 2:1 1 to 25 and 21 to
   35 of 40; 34 more labelled reads on the all-format photos, none lost, no new
   false values, time unchanged.
+- Blurred Codabar, ITF and Code 39 symbols of one-pixel modules in a box with some
+  background around them read more often at Medium and up. The background sets
+  the light level, so the ends found under heavy blur lie outside the outer bars,
+  and the length search placed the start and stop patterns there and picked the
+  wrong module count; it now also tries them a little inside the outermost ends.
+  Rendered test symbols of 0.9, 1.05 and 1.3 pixel modules, of 40: Codabar 14 to
+  34, 25 to 39 and 33 to 40, ITF at 2:1 25 to 29 and 35 to 40, Code 39 34 to 35;
+  three more labelled reads on the all-format photos, none lost, no new false
+  values, time up 0.6 % (1 % with only the formats without a check character).
 
 ## 1.8.1
 

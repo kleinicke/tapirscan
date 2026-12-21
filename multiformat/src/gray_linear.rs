@@ -50,6 +50,16 @@ const MAX_SHIFT: f32 = 0.75;
 /// Dark edges tried as each symbol end, from this fraction of the box outside it.
 const END_CANDIDATES: usize = 3;
 const END_MARGIN: f32 = 0.05;
+/// Modules inside the outermost ends of a symbol where the length search also places
+/// the first edge of its start and stop patterns, at the blurs from `INSET_SIGMA` on:
+/// with light background in the box, the light level is the background's, and heavy
+/// blur spreads an outer bar's darkness so far that the threshold crossing found as
+/// the end lies outside the bar.
+const END_INSET: f32 = 0.6;
+const INSET_SIGMA: usize = 2;
+/// End residuals at each blur of the length search, with the pattern's first edge at
+/// the end found, and the lesser of that and the residual with it inset.
+type EndCosts = [[f32; LENGTH_SIGMAS]; 2];
 
 /// A read and the ends of its symbol, in samples of the profile.
 #[derive(Debug)]
@@ -1010,40 +1020,56 @@ impl Pitches {
     }
 }
 
-/// Residual of the start (`stop` false, from `end` on) or the stop pattern (up to
-/// `end`) at each pitch, for the blurs of the length search.
+/// Residuals of the start (`stop` false, from `end` on) or the stop pattern (up to
+/// `end`) at each pitch, for the blurs of the length search; with the pattern's first
+/// edge also inset by [`END_INSET`] at the `outermost` ends.
 fn end_table<const N: usize, const S: usize, const L: usize>(
     spec: &'static Spec<N, S, L>,
     dark: &[f32],
     end: f32,
     stop: bool,
     pitches: &Pitches,
-) -> Vec<[f32; LENGTH_SIGMAS]> {
+    outermost: bool,
+) -> Vec<EndCosts> {
     let banks = banks(spec);
     if stop {
+        let observe = |pitch: f32, inset: f32| {
+            Observed::<S>::new(std::array::from_fn(|j| {
+                let module =
+                    usize_f32(spec.stop_modules) + inset - (usize_f32(j) + 0.5) / usize_f32(SUB);
+                interpolate(dark, end - pitch * module)
+            }))
+        };
+        let cost = |observed: &Observed<S>, sigma: usize| {
+            let bank = &banks[sigma];
+            bank.stops
+                .iter()
+                .zip(&bank.stop_norms)
+                .map(|(stop, &norm)| observed.residual(stop, norm))
+                .fold(f32::INFINITY, f32::min)
+        };
         return (0..pitches.count)
             .map(|index| {
                 let pitch = pitches.pitch(index);
-                let observed = Observed::<S>::new(std::array::from_fn(|j| {
-                    let module =
-                        usize_f32(spec.stop_modules) - (usize_f32(j) + 0.5) / usize_f32(SUB);
-                    interpolate(dark, end - pitch * module)
-                }));
-                std::array::from_fn(|sigma| {
-                    let bank = &banks[sigma];
-                    bank.stops
-                        .iter()
-                        .zip(&bank.stop_norms)
-                        .map(|(stop, &norm)| observed.residual(stop, norm))
-                        .fold(f32::INFINITY, f32::min)
-                })
+                let observed = observe(pitch, 0.);
+                let mut costs = [std::array::from_fn(|sigma| cost(&observed, sigma)); 2];
+                if outermost {
+                    let observed = observe(pitch, END_INSET);
+                    for (sigma, least) in costs[1].iter_mut().enumerate().skip(INSET_SIGMA) {
+                        *least = least.min(cost(&observed, sigma));
+                    }
+                }
+                costs
             })
             .collect();
     }
-    let observe = |index: usize| {
+    let observe = |index: usize, inset: f32| {
         let pitch = pitches.pitch(index);
         Observed::<L>::new(std::array::from_fn(|j| {
-            interpolate(dark, end + pitch * (usize_f32(j) + 0.5) / usize_f32(SUB))
+            interpolate(
+                dark,
+                end + pitch * (inset + (usize_f32(j) + 0.5) / usize_f32(SUB)),
+            )
         }))
     };
     let cost = |observed: &Observed<L>, sigma: usize, k: usize| {
@@ -1056,15 +1082,23 @@ fn end_table<const N: usize, const S: usize, const L: usize>(
     (0..pitches.count)
         .map(|index| {
             if count > SHORTLIST && index % START_GROUP == 0 {
-                let middle = observe((index + START_GROUP / 2).min(pitches.count - 1));
+                let middle = observe((index + START_GROUP / 2).min(pitches.count - 1), 0.);
                 list = shortlist(0..count, |k| cost(&middle, START_SIGMA, k)).map(|e| e.0);
             }
-            let observed = observe(index);
-            std::array::from_fn(|sigma| {
+            let best = |observed: &Observed<L>, sigma: usize| {
                 list.iter()
-                    .map(|&k| cost(&observed, sigma, k))
+                    .map(|&k| cost(observed, sigma, k))
                     .fold(f32::INFINITY, f32::min)
-            })
+            };
+            let observed = observe(index, 0.);
+            let mut costs = [std::array::from_fn(|sigma| best(&observed, sigma)); 2];
+            if outermost {
+                let observed = observe(index, END_INSET);
+                for (sigma, least) in costs[1].iter_mut().enumerate().skip(INSET_SIGMA) {
+                    *least = least.min(best(&observed, sigma));
+                }
+            }
+            costs
         })
         .collect()
 }
@@ -1092,14 +1126,17 @@ fn shortlist(
 fn lengths<const N: usize, const S: usize, const L: usize>(
     spec: &'static Spec<N, S, L>,
     ends: [f32; 2],
-    tables: [&[[f32; LENGTH_SIGMAS]]; 2],
+    tables: [&[EndCosts]; 2],
     pitches: &Pitches,
 ) -> Vec<(f32, usize, usize, f32)> {
     let mut out = Vec::new();
     let width = ends[1] - ends[0];
     for total in spec.totals() {
         let modules = usize_f32(total);
+        // The blur and perspective of least cost at the ends as found, which the
+        // refinement starts from, and the least cost with the ends inset, which ranks.
         let mut best = (f32::INFINITY, total, 0, 0.);
+        let mut ranked = f32::INFINITY;
         for step in 0..17 {
             let tau = usize_f32(step).mul_add(0.5, -MAX_TAU);
             let bend = Geometry::new(ends[0], ends[1], modules, tau).bend;
@@ -1110,16 +1147,17 @@ fn lengths<const N: usize, const S: usize, const L: usize>(
             ) else {
                 continue;
             };
-            let ends = tables[0][left].iter().zip(&tables[1][right]);
-            for (sigma, (start, stop)) in ends.enumerate() {
-                let cost = start + stop;
+            let [start, stop] = [&tables[0][left], &tables[1][right]];
+            for sigma in 0..LENGTH_SIGMAS {
+                let cost = start[0][sigma] + stop[0][sigma];
                 if cost < best.0 {
                     best = (cost, total, sigma, tau);
                 }
+                ranked = ranked.min(start[1][sigma] + stop[1][sigma]);
             }
         }
         if best.0.is_finite() {
-            out.push(best);
+            out.push((ranked, best.1, best.2, best.3));
         }
     }
     out
@@ -1172,9 +1210,19 @@ fn candidates<const N: usize, const S: usize, const L: usize>(
         {
             return None;
         }
-        let table = |&end: &f32, stop| end_table(spec, dark, end, stop, &pitches);
-        let starts: Vec<_> = lefts.iter().map(|end| table(end, false)).collect();
-        let stops: Vec<_> = rights.iter().map(|end| table(end, true)).collect();
+        // The outermost ends border what the box takes in beyond the symbol.
+        let table =
+            |(at, &end): (usize, &f32), stop| end_table(spec, dark, end, stop, &pitches, at == 0);
+        let starts: Vec<_> = lefts
+            .iter()
+            .enumerate()
+            .map(|end| table(end, false))
+            .collect();
+        let stops: Vec<_> = rights
+            .iter()
+            .enumerate()
+            .map(|end| table(end, true))
+            .collect();
         for (&left, start) in lefts.iter().zip(&starts) {
             for (&right, stop) in rights.iter().zip(&stops) {
                 if right > left + 20. {
@@ -1408,13 +1456,18 @@ mod tests {
     /// Gray levels of a symbol with modules `pitch` pixels wide, blurred, with a
     /// little ripple; and the sample positions of its ends.
     fn profile(widths: &[u8], pitch: f32) -> (Vec<f32>, [f32; 2]) {
+        blurred_profile(widths, pitch, 0.8)
+    }
+
+    /// Gray levels of bars and spaces `widths` modules of `pitch` samples wide, blurred
+    /// by `sigma` samples, and box ends just outside the symbol.
+    fn blurred_profile(widths: &[u8], pitch: f32, sigma: f32) -> (Vec<f32>, [f32; 2]) {
         let quiet = 12. * pitch;
         let mut edges = vec![quiet];
         for &w in widths {
             edges.push(edges[edges.len() - 1] + f32::from(w) * pitch);
         }
         let length = crate::numeric::f32_usize((edges[edges.len() - 1] + quiet).ceil());
-        let sigma = 0.8;
         let gray = (0..length)
             .map(|i| {
                 let x = usize_f32(i) + 0.5;
@@ -1462,6 +1515,25 @@ mod tests {
             let last = usize_f32(gray.len() - 1);
             let found = super::read(symbology, &gray, [last - ends[1], last - ends[0]], 1.);
             assert_eq!(found.expect(text).read.text, text);
+        }
+    }
+
+    #[test]
+    fn blurred_codabar_in_a_box_with_margins_reads() {
+        // Paper inside the box sets the light level, so the ends found lie outside
+        // the blurred outer bars.
+        let pitch = 2.6;
+        for text in ["52601815", "11471049", "98682828"] {
+            let (gray, ends) = blurred_profile(&widths(Symbology::Codabar, text, 0), pitch, pitch);
+            let margin = 8. * pitch;
+            let found = super::read(
+                Symbology::Codabar,
+                &gray,
+                [ends[0] - margin, ends[1] + margin],
+                0.5,
+            )
+            .expect(text);
+            assert_eq!(found.read.text, text);
         }
     }
 
