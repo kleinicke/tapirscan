@@ -267,6 +267,14 @@
   each: Code 39 at 3:1 from 44 to 4 wrong values (40 more right), ITF at 2:1 from
   21 to 2 (19 more right); same reads on the photo sets, about 4 % more time when
   Code 39 is scanned alone and 1–3 % for ITF alone.
+- Micro QR symbols blurred by about half a module, at any module size, are read.
+  Blur thins the finder's ring, so a finder whose thresholded outline comes out
+  smaller than its runs say is read in gray: the blur that best explains the
+  finder's levels is taken off the other modules before the format and data are
+  read. Synthetic camera frames with defocus of 0.4 modules and more 5 -> 19 of
+  57, milder ones 226 -> 233 of 243, format sheets 34 -> 38 of 60; 11 more
+  labelled reads on the development sets, no lost or new false reads; about 3 %
+  more time when Micro QR is scanned alone, within 0.3 % with all formats.
 
 ## 1.8.1
 

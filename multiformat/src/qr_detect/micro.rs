@@ -25,6 +25,9 @@ const SCALES: [f32; 5] = [1., 0.94, 1.06, 0.88, 1.12];
 const TURNS: [f32; 5] = [0., -0.07, 0.07, -0.14, 0.14];
 /// Sampling offsets, in modules, of the grids tried per orientation.
 const OFFSETS: [f32; 3] = [0., -0.2, 0.2];
+/// Ratios of a finder's thresholded quad to its runs at which an undecoded finder is
+/// read as blurred.
+const BLURRED_SHRINKAGE: std::ops::Range<f32> = 0.6..0.98;
 
 /// Work of the Micro QR search in one detection pass, shared by its threshold
 /// modes; the foreground modes renew the scoring allowance.
@@ -246,6 +249,7 @@ fn decode_finder(
     regions: &mut crate::regions::Regions,
 ) -> Option<Detection> {
     let mut quads = vec![(finder.quad?, 3.)];
+    let mut widest = quads[0];
     let mut region: Option<(f32, [[f32; 2]; 4])> = None;
     let mut tried_outer = false;
     while let Some((quad, span)) = quads.pop() {
@@ -323,7 +327,26 @@ fn decode_finder(
             tried_outer = true;
             if let Some(outer) = single::outer_quad(image, w, h, finder) {
                 quads.push((outer, 7.));
+                widest = (outer, 7.);
             }
+        }
+    }
+    // Under blur of half a module the format and timing modules no longer separate on
+    // the binary image. Blur also thins the finder's ring, so its thresholded quad
+    // comes out smaller than its runs say: only a finder shrunk so is read in gray,
+    // at the module of its runs.
+    let (quad, span) = widest;
+    let frame = single::frame(quad, 0, false, span);
+    let quad_module = frame[0].hypot(frame[1]).midpoint(frame[2].hypot(frame[3]));
+    let shrinkage = quad_module / finder.module;
+    let t = transform(&frame, shrinkage.recip(), 0.);
+    if BLURRED_SHRINKAGE.contains(&shrinkage)
+        && budget.attempts < ATTEMPTS
+        && super::micro_gray::symbol_beside(gray, (w, h), &t)
+    {
+        budget.attempts += 1;
+        if let Some((read, t, n)) = super::micro_gray::decode_blurred(gray, (w, h), &t) {
+            return Some(detection(read, n, &t, finder.support));
         }
     }
     // Undecoded coverage: the best-localized orientation that failed to decode.
