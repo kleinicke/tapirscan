@@ -171,7 +171,9 @@ pub fn read(
             aztec_detect::Policy::for_mode(mode.scanner()),
             mode.scanner(),
         ),
-        Reader::MaxiCode => maxicode_detect::detect(width, height, regions, binary_images),
+        Reader::MaxiCode => {
+            maxicode_detect::detect(width, height, regions, binary_images, mode.scanner())
+        }
         Reader::Pdf417(stacked) => {
             let (mut reads, limited) =
                 pdf417::detect(image, width, height, regions, mode.scanner());

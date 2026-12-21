@@ -134,7 +134,28 @@ fn row_step(w: usize, h: usize) -> usize {
 /// every run.
 const CHECKS_PER_COLUMN: usize = 16;
 fn centers(bits: &[bool], w: usize, h: usize) -> Vec<Center> {
-    centers_with_rows(bits, w, h, None).0
+    centers_with_rows(bits, w, h, None, None).0
+}
+/// The center and pitches of the bullseye whose row window has its hole at `[x, y]`,
+/// if its vertical and horizontal cross sections and oblique rays show the rings.
+fn crossed(
+    bits: &[bool],
+    w: usize,
+    h: usize,
+    [x, y]: [usize; 2],
+    pitch: f32,
+) -> Option<(f32, f32, f32, f32)> {
+    // A row through the hole spans at least 0.9 of the bullseye diameter, so the
+    // vertical pitch of an accepted (at most 2:1 elliptic) bullseye stays below 3 row
+    // pitches, and its hole below 3 of its own pitches.
+    let (cy, sy, hy) = cross(bits, w, h, x, y, true, walk_limit(pitch * 3.))?;
+    // Accepted horizontal pitches are at most twice the vertical one.
+    let row = crate::numeric::f32_usize(cy.floor());
+    let (cx, sx, hx) = cross(bits, w, h, x, row, false, walk_limit(sy * 2.))?;
+    // Require the three rings also along oblique rays: linear stripes fail here.
+    ((0.5..=2.).contains(&(sx / sy))
+        && oblique_errors(bits, w, h, [cx, cy], [sx, sy], hx + hy) <= 20)
+        .then_some((cx, cy, sx, sy))
 }
 /// Returns the centers by support and whether the check budget cut any row short.
 fn centers_with_rows(
@@ -142,6 +163,7 @@ fn centers_with_rows(
     w: usize,
     h: usize,
     row_cache: Option<&crate::binarization::RowOffsets>,
+    mut near: Option<&mut CenterIndex>,
 ) -> (Vec<Center>, bool) {
     let mut index = CenterIndex::new(w, h);
     let step = row_step(w, h);
@@ -222,32 +244,12 @@ fn centers_with_rows(
         available -= if short { allowed } else { windows.len() } * charge;
         for &(i, pitch) in &windows {
             let x = offsets[i + 5] + crate::numeric::f32_usize(runs[i + 5]) / 2;
-            // A row through the hole spans at least 0.9 of the bullseye diameter, so
-            // the vertical pitch of an accepted (at most 2:1 elliptic) bullseye stays
-            // below 3 row pitches, and its hole below 3 of its own pitches.
-            let Some((cy, sy, hy)) = cross(bits, w, h, x, y, true, walk_limit(pitch * 3.)) else {
-                continue;
-            };
-            // Accepted horizontal pitches are at most twice the vertical one.
-            let Some((cx, sx, hx)) = cross(
-                bits,
-                w,
-                h,
-                x,
-                crate::numeric::f32_usize(cy.floor()),
-                false,
-                walk_limit(sy * 2.),
-            ) else {
-                continue;
-            };
-            if !(0.5..=2.).contains(&(sx / sy)) {
-                continue;
+            if let Some((cx, cy, sx, sy)) = crossed(bits, w, h, [x, y], pitch) {
+                index.insert(cx, cy, sx, sy);
+            } else if let Some(near) = near.as_deref_mut().filter(|_| pitch < SMALL_PITCH) {
+                let [px, py] = [x, y].map(crate::numeric::usize_f32);
+                near.insert(px, py, pitch * 4., pitch * 4.);
             }
-            // Require the three rings also along oblique rays: linear stripes fail here.
-            if oblique_errors(bits, w, h, [cx, cy], [sx, sy], hx + hy) > 20 {
-                continue;
-            }
-            index.insert(cx, cy, sx, sy);
         }
     }
     let mut out = index.centers;
@@ -757,11 +759,101 @@ fn solve3(a: [f64; 9], b: [f64; 3]) -> Option<[f64; 3]> {
     }
     Some(out)
 }
+/// `MaxiCode` symbols in the frame. From Medium up (scanner `mode` 1 and above), small
+/// bullseyes that fail the cross checks are retried on enlarged crops.
 pub fn detect(
     w: usize,
     h: usize,
     regions: &mut crate::regions::Regions,
     images: &mut crate::binarization::Images<'_>,
+    mode: usize,
+) -> (Vec<Detection>, bool) {
+    let mut near = (mode > 0).then(|| CenterIndex::new(w, h));
+    let (mut results, limited) = detect_with(w, h, regions, images, near.as_mut());
+    if let Some(near) = near {
+        for window in enlarged_windows(near.centers, &results, w, h) {
+            results.extend(enlarged_reads(images.gray(), w, window));
+        }
+    }
+    (results, limited)
+}
+/// Ring pitch in pixels below which a bullseye window that fails the cross checks is
+/// retried on an enlarged crop: there the binarized rings are one or two pixels wide.
+const SMALL_PITCH: f32 = 3.;
+/// Factor by which the crops around small bullseyes are enlarged.
+const ENLARGE: usize = 2;
+/// Most crops a frame retries enlarged.
+const ENLARGED_WINDOWS: usize = 2;
+/// Row windows that must fail the cross checks around one point before it is retried.
+const ENLARGED_SUPPORT: usize = 8;
+/// Crops around the strongest clusters of small bullseye windows that failed the cross
+/// checks, away from `results`: each reaches the 15 modules (about 19 ring pitches)
+/// that the symbol spans around its bullseye, with a margin.
+fn enlarged_windows(
+    mut near: Vec<Center>,
+    results: &[Detection],
+    w: usize,
+    h: usize,
+) -> Vec<[usize; 4]> {
+    near.sort_by_key(|c| std::cmp::Reverse(c.support));
+    let mut windows: Vec<[usize; 4]> = Vec::new();
+    for c in near
+        .into_iter()
+        .take_while(|c| c.support >= ENLARGED_SUPPORT)
+    {
+        let reach = c.sx / 4. * 24.;
+        let covered = |[x, y]: [f32; 2]| (x - c.x).abs() < reach && (y - c.y).abs() < reach;
+        if windows.len() == ENLARGED_WINDOWS
+            || windows.iter().any(|window| {
+                covered(
+                    [window[0] + window[2], window[1] + window[3]]
+                        .map(|v| crate::numeric::usize_f32(v) / 2.),
+                )
+            })
+            || results.iter().any(|d| {
+                covered(
+                    d.polygon
+                        .iter()
+                        .fold([0., 0.], |a, p| [a[0] + p[0] / 4., a[1] + p[1] / 4.]),
+                )
+            })
+        {
+            continue;
+        }
+        let low = |v: f32| crate::numeric::f32_usize((v - reach).max(0.));
+        let high = |v: f32, limit: usize| crate::numeric::f32_usize(v + reach).min(limit);
+        let window = [low(c.x), low(c.y), high(c.x, w), high(c.y, h)];
+        if window[2] > window[0] + 8 && window[3] > window[1] + 8 {
+            windows.push(window);
+        }
+    }
+    windows
+}
+/// Reads of the crop `window` of the frame, detected enlarged [`ENLARGE`] times and
+/// mapped back to frame coordinates.
+fn enlarged_reads(gray: &[u8], w: usize, window: [usize; 4]) -> Vec<Detection> {
+    let [width, height] = [window[2] - window[0], window[3] - window[1]].map(|v| v * ENLARGE);
+    let large = crate::resample::bilinear_enlarge(gray, w, window, ENLARGE);
+    let mut regions = crate::regions::Regions::default();
+    let mut images = crate::binarization::Images::new(&large, width, height);
+    let (mut reads, _) = detect_with(width, height, &mut regions, &mut images, None);
+    let scale = crate::numeric::usize_f32(ENLARGE);
+    let origin = [window[0], window[1]].map(crate::numeric::usize_f32);
+    for read in &mut reads {
+        for point in &mut read.polygon {
+            *point = [origin[0] + point[0] / scale, origin[1] + point[1] / scale];
+        }
+    }
+    reads
+}
+/// [`detect`] without the enlarged retries; records the small bullseye windows that
+/// failed the cross checks in `near`.
+fn detect_with(
+    w: usize,
+    h: usize,
+    regions: &mut crate::regions::Regions,
+    images: &mut crate::binarization::Images<'_>,
+    mut near: Option<&mut CenterIndex>,
 ) -> (Vec<Detection>, bool) {
     let mut results: Vec<Detection> = Vec::new();
     let mut limited = false;
@@ -774,7 +866,7 @@ pub fn detect(
         }
         let step = row_step(w, h);
         let (bits, row_cache) = images.get_with_runs(mode, step);
-        let (centers, cut) = centers_with_rows(bits, w, h, Some(row_cache));
+        let (centers, cut) = centers_with_rows(bits, w, h, Some(row_cache), near.as_deref_mut());
         limited |= cut;
         limited |= centers.len() > 32;
         for c in centers.into_iter().take(32) {
@@ -934,7 +1026,7 @@ mod bounded_work_tests {
             ("tiled bullseyes", rings),
         ] {
             crate::take_finder_work();
-            let _ = centers_with_rows(&bits, w, h, None);
+            let _ = centers_with_rows(&bits, w, h, None, None);
             let work = crate::take_finder_work();
             // Hole walks that follow a column read about 20 million pixels on the
             // stripes; checking every run of the checkerboard about 9 million.
@@ -946,7 +1038,7 @@ mod bounded_work_tests {
         let (w, h) = (640, 360);
         let mut bits = pattern(w, h, |x, y| y < 120 && (x / 2 + y / 2) % 2 == 0);
         draw_bullseye(&mut bits, w, [500, 300]);
-        let (centers, limited) = centers_with_rows(&bits, w, h, None);
+        let (centers, limited) = centers_with_rows(&bits, w, h, None, None);
         assert!(limited, "the checkerboard band exhausts the initial checks");
         let found = centers
             .iter()
@@ -974,7 +1066,7 @@ mod bounded_work_tests {
                 let quiet = |x: usize, y: usize| x.abs_diff(500) <= 40 && y.abs_diff(200) <= 40;
                 let mut bits = pattern(w, h, |x, y| covered(x, y) && !quiet(x, y) && texture(x, y));
                 draw_bullseye(&mut bits, w, [500, 200]);
-                let (centers, limited) = centers_with_rows(&bits, w, h, None);
+                let (centers, limited) = centers_with_rows(&bits, w, h, None, None);
                 assert!(limited, "{name}, {place}: the texture exhausts the checks");
                 assert!(
                     centers

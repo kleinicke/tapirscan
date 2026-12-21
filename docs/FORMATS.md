@@ -582,7 +582,8 @@ These are internal reader effort levels, not comparable work or confidence score
   cannot finish by matching blurred codeword templates; High and Very High also
   re-read them for the column count their row indicators give.
 - **MaxiCode:** Medium and above retry large unread frames (over 1920 pixels)
-  on reduced copies.
+  on reduced copies, and read small bullseyes that fail the ring checks again on
+  copies of their surroundings enlarged twice.
 - **DataBar:** High and Very High sweep every frame densely for DataBar and
   DataBar Expanded; Medium sweeps frames where nothing was read once more, at
   half as many angles.

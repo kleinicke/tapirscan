@@ -323,6 +323,13 @@
   frames of single symbols 62 -> 80 of 120; on the development sets 295 more
   labelled reads (most of them MaxiCode on the atlas sheets and the all-formats
   frames) and none lost, at about the same time.
+- MaxiCode symbols of under about two pixels per module are read from Medium up:
+  the two likeliest small bullseyes that fail the ring checks, each backed by
+  several candidate centers, are read again on a copy of their surroundings
+  enlarged twice. Written symbols of 1.6–1.9 pixels per module 11 -> 22 of 24, UPS
+  label photos reduced to 500 pixels 9 -> 29; on the development sets 8 more
+  labelled reads (large frames and all-formats frames) and none lost; up to about
+  1 % more time when MaxiCode is scanned.
 
 ## 1.8.1
 

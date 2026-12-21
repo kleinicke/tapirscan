@@ -115,6 +115,44 @@ fn blurred_tilted_symbols() {
     assert!(read >= 22, "{read}/{total}");
 }
 
+/// Symbols of under two pixels per module: their bullseye rings binarize one or two
+/// pixels wide, too ragged for the cross checks at the frame's scale.
+#[test]
+fn small_symbols() {
+    let total = 24u16;
+    let mut read = 0;
+    for seed in 0..total {
+        let mut rng = Rng::new(u64::from(seed) + 300);
+        let data = rng.string(UPPER, 20);
+        let symbol = encode(Format::MaxiCode, &data, &Options::default()).expect("encode");
+        let module = 1.6 + 0.1 * f32::from(seed % 4);
+        let sample = Scene::new(200, 200)
+            .seed(u64::from(seed))
+            .effects({
+                let mut effects = Effects::default();
+                effects.blur = 0.4;
+                effects.noise = 2.;
+                effects.jpeg_quality = 85;
+                effects
+            })
+            .add(
+                Code::new(symbol, 100., 100.)
+                    .module_size(module)
+                    .rotate(f32::from(seed) * 37.),
+            )
+            .render()
+            .expect("render");
+        let found = read_formats_in(
+            &sample.image,
+            tapirscan::Format::MaxiCode.into(),
+            tapirscan::Mode::Medium,
+        );
+        read += usize::from(found.iter().any(|b| b.text.as_bytes() == data));
+    }
+    // 22 of 24 when written; 11 without the enlarged crops.
+    assert!(read >= 20, "{read}/{total}");
+}
+
 /// Large symbols drawn with their data rows 7 % closer than the hexagonal tiling around
 /// a round bullseye, as some rasterizing encoders draw them. The bullseye then misplaces
 /// the outer rows by a module, and at ten or more pixels per module the flat module
