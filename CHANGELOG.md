@@ -275,6 +275,15 @@
   57, milder ones 226 -> 233 of 243, format sheets 34 -> 38 of 60; 11 more
   labelled reads on the development sets, no lost or new false reads; about 3 %
   more time when Micro QR is scanned alone, within 0.3 % with all formats.
+- Short MSI Plessey and ITF symbols are read: MSI Plessey of one to three digits
+  and ITF of a single digit pair, with quiet zones of seven modules on both sides
+  (ten for one MSI digit). A one-pair ITF read must also show one wide-narrow
+  difference for its bars and spaces and the same narrow width in its start, pair
+  and stop, which keeps out runs of a blurred Pharmacode or of an EAN-13
+  foreshortened on a curved label. On a new synthetic set of short symbols, MSI of
+  one to three digits 0 -> 31 of 40 and two-digit ITF 0 -> 16 of 21; no lost or new
+  false reads on the development sets or on 7,835 frames scanned for MSI, ITF,
+  Codabar and Code 39; time unchanged.
 
 ## 1.8.1
 

@@ -223,7 +223,8 @@ yourself where your labels carry one. Instead of a check, the symbol needs:
 
 - quiet zones of at least three modules on both sides, so a symbol cut by the
   image edge is not read;
-- at least four digits;
+- at least four digits, or quiet zones of seven modules for two or three digits
+  and ten for one;
 - consistent bar widths across the symbol;
 - three agreeing scan rows.
 
@@ -494,6 +495,12 @@ same bars form better-fitting Code 39 characters or a Code 39 read, Code 39 wins
 Quiet zones need four modules, or two and a half on a label trimmed close on a
 dark ground, where a dark run wider than any ITF bar lies right beyond both of
 them: a shadow over part of a symbol leaves such a run on one side only.
+
+A symbol of a single digit pair needs quiet zones of seven modules. Its wide bars
+must exceed the narrow ones by as much as the wide spaces do the narrow spaces,
+since print gain and blur shift both alike, and its start, pair and stop must
+share one narrow width: runs of a blurred Pharmacode, or of a symbol foreshortened
+along a curved label, also parse as one pair.
 
 ITF-14, Leitcode and Identcode are ITF symbols, not formats of their own; their
 meaning comes from the content parser (see

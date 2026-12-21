@@ -1258,6 +1258,11 @@ const C39_DENSE_SPLIT: f32 = 0.2;
 const SHORT_UNCHECKED_CHARACTERS: usize = 2;
 /// The quiet zone both specifications require (ten narrow modules).
 const SHORT_QUIET_MODULES: f32 = 10.;
+/// Quiet zone on both sides of a one-pair ITF and a two- or three-digit MSI Plessey
+/// symbol. Labels often print less than ten modules, and these symbols have their
+/// own checks of the element widths besides: on synthetic frames fragments of other
+/// symbols read as such short symbols only with less than seven modules.
+const FEW_DIGITS_QUIET_MODULES: f32 = 7.;
 fn code39(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
     if r.len() < s + 9 {
         return None;
@@ -1410,12 +1415,19 @@ fn itf(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
     let mut out = Vec::new();
     let mut err = 0.;
     while at + 3 <= r.len() && out.len() < 80 {
-        // A bias-corrected start is weaker evidence: require ITF-6 or longer.
-        let shortest = if corrected { 6 } else { 4 };
+        // A bias-corrected start is weaker evidence: require ITF-6 or longer. A single
+        // digit pair needs wider quiet zones.
+        let long_enough = if corrected {
+            out.len() >= 6
+        } else {
+            out.len() >= 4
+                || (out.len() == 2
+                    && full_quiet_zones(r, s, at + 3, module, FEW_DIGITS_QUIET_MODULES))
+        };
         // A curved or tilted label foreshortens one end more than the other: measure
         // the trailing quiet zone in the stop pattern's narrow width where that is smaller.
         let end_module = module.min(f32::midpoint(r[at + 1], r[at + 2]));
-        if out.len() >= shortest && stop(at) && itf_quiet(r, s, at + 3, [module, end_module]) {
+        if long_enough && stop(at) && itf_quiet(r, s, at + 3, [module, end_module]) {
             let error = err / crate::numeric::usize_f32(out.len());
             // A quiet zone cut by the edge of the runs is weaker evidence: then no
             // element may leave the model.
@@ -1452,6 +1464,12 @@ fn itf(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
     *limited |= at + 3 <= r.len() && out.len() >= 80;
     None
 }
+/// Largest ratio of the bars' to the spaces' wide-narrow difference, or the inverse, in
+/// a one-pair ITF symbol; real symbols stay within 1.2.
+const ITF_PAIR_DIFFERENCE_RATIO: f32 = 1.5;
+/// Largest ratio between the narrow widths of the start, the digit pair and the stop
+/// of a one-pair ITF symbol; real symbols, on curved labels too, stay within 1.3.
+const ITF_PAIR_SCALE_RATIO: f32 = 1.4;
 /// ITF has no per-character structure: any ten runs with two wide bars and two wide
 /// spaces form a digit pair, so fragments of other symbols can parse as ITF. A real
 /// symbol prints every element from one narrow/wide model: fit narrow and wide bar and
@@ -1493,6 +1511,22 @@ fn itf_consistent(r: &[f32], s: usize, digits: &[u8], cut: bool) -> bool {
     let narrow = f32::midpoint(mean[0], mean[2]);
     if narrow <= 0. {
         return false;
+    }
+    // A single pair has few elements per class. Print gain and blur shift bars and
+    // spaces by the same amount, so both colors keep one wide-narrow difference; and
+    // the start, the pair and the stop span too little of a curved label for their
+    // narrow widths to differ much.
+    if pairs == 1 {
+        let (bars, spaces) = (mean[1] - mean[0], mean[3] - mean[2]);
+        let start = r[s..s + 4].iter().sum::<f32>() / 4.;
+        let stop = f32::midpoint(r[s + 15], r[s + 16]);
+        let low = start.min(narrow).min(stop);
+        let high = start.max(narrow).max(stop);
+        if bars.max(spaces) > ITF_PAIR_DIFFERENCE_RATIO * bars.min(spaces)
+            || high > ITF_PAIR_SCALE_RATIO * low
+        {
+            return false;
+        }
     }
     let mut total = 0f32;
     let mut outliers = 0;
@@ -1739,6 +1773,10 @@ const MSI_ELEMENT_DEVIATION: f32 = 0.7;
 /// Largest mean deviation per unit of symbol width: Codabar allows 0.19, a code
 /// without per-character redundancy less.
 const MSI_MEAN_DEVIATION: f32 = 0.17;
+/// MSI Plessey symbols with fewer digits need [`FEW_DIGITS_QUIET_MODULES`] of quiet
+/// zone on both sides, and of [`SHORT_QUIET_MODULES`] with one digit: a few pairs
+/// between two wide spaces of another symbol also parse.
+const MSI_SHORT_DIGITS: usize = 4;
 /// MSI Plessey: each bit is one bar/space pair of three modules, a wide bar
 /// (2:1) for 1 and a narrow bar (1:2) for 0. A 1 starts the symbol; four bits
 /// per digit follow, most significant first; a 0 pair and a narrow bar stop it.
@@ -1778,7 +1816,15 @@ fn msi(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
         let stop_quiet = r
             .get(at + 3)
             .is_some_and(|&quiet| quiet >= module * MSI_QUIET_MODULES);
-        if digits.len() >= 4 && stop_quiet && pair(at) == Some(false) {
+        let quiet_enough = || match digits.len() {
+            0 => false,
+            1 => full_quiet_zones(r, s, at + 3, module, SHORT_QUIET_MODULES),
+            n if n < MSI_SHORT_DIGITS => {
+                full_quiet_zones(r, s, at + 3, module, FEW_DIGITS_QUIET_MODULES)
+            }
+            _ => true,
+        };
+        if stop_quiet && pair(at) == Some(false) && quiet_enough() {
             let bar = r[at + 2];
             let narrow = r[at];
             if (bar - narrow).abs() > narrow.max(module) * 0.6 {
@@ -1901,6 +1947,9 @@ fn decode_impl(
     } else if mask & PHARMACODE != 0 {
         // The shortest Pharmacode: its bars and the spaces between them.
         crate::pharmacode::MIN_BARS * 2 - 1
+    } else if mask & MSI_PLESSEY != 0 {
+        // A one-digit MSI Plessey symbol: start, four bits, stop and the quiet zone.
+        14
     } else {
         16
     };
@@ -2506,10 +2555,21 @@ mod tests {
         let reads = decode(&cnk, false, MSI_PLESSEY);
         assert_eq!(reads.len(), 1);
         assert_eq!(reads[0].text, "01047455");
-        // A too-short symbol and an unselected format read nothing.
-        for (text, mask) in [("125", MSI_PLESSEY), ("1234566", 511)] {
-            assert!(decode(&msi_runs(text, 2., 0.), false, mask).is_empty());
+        // A symbol of two or three digits needs seven modules of quiet zone on both
+        // sides, of one digit ten; an unselected format reads nothing.
+        for (text, quiet, reads) in [
+            ("7", 20., true),
+            ("7", 16., false),
+            ("125", 16., true),
+            ("125", 12., false),
+        ] {
+            let mut runs = msi_runs(text, 2., 0.);
+            let last = runs.len() - 1;
+            (runs[0], runs[last]) = (quiet, quiet);
+            let read = decode(&runs, false, MSI_PLESSEY);
+            assert_eq!(read.first().map(|r| r.text.as_str()), reads.then_some(text));
         }
+        assert!(decode(&msi_runs("1234566", 2., 0.), false, 511).is_empty());
         // Without three light modules before it the start pair is not a symbol
         // boundary; with them it is, though its wide bar is two modules.
         let mut crowded = vec![20., 2.];
@@ -2720,6 +2780,44 @@ mod itf_tests {
             stained[narrow_bar] += (ratio - 1.) * module * 0.5;
             assert_eq!(decode(&stained, false, ITF).len(), 1, "{text}");
         }
+    }
+
+    #[test]
+    fn reads_one_pair_itf_with_wide_quiet_zones_only() {
+        let mut runs = itf_runs("47", 2., 2.5, 0.3);
+        let last = runs.len() - 1;
+        (runs[0], runs[last]) = (14., 14.);
+        assert_eq!(decode(&runs, false, ITF)[0].text, "47");
+        (runs[0], runs[last]) = (12., 12.);
+        assert!(decode(&runs, false, ITF).is_empty());
+        // Wide spaces barely wider than narrow ones while the bars keep a wide-narrow
+        // ratio of 2.5: two colors of different models, as in a blurred Pharmacode.
+        let mut runs = itf_runs("47", 2., 2.5, 0.3);
+        let spaces = ITF_DIGITS[7];
+        for i in 0..5 {
+            if spaces & (16 >> i) != 0 {
+                runs[6 + 2 * i] = 3.;
+            }
+        }
+        assert!(decode(&runs, false, ITF).is_empty());
+        // Elements twice as wide at the stop as at the start: runs of a symbol
+        // foreshortened along a curved label, not a pair of their own.
+        let runs = itf_runs("47", 2., 2.5, 0.);
+        let total: f32 = runs[1..runs.len() - 1].iter().sum();
+        let mut at = 0.;
+        let stretched: Vec<f32> = runs
+            .iter()
+            .enumerate()
+            .map(|(i, &run)| {
+                if i == 0 || i == runs.len() - 1 {
+                    return run * 2.;
+                }
+                let scale = 1. + (at + run / 2.) / total;
+                at += run;
+                run * scale
+            })
+            .collect();
+        assert!(decode(&stretched, false, ITF).is_empty());
     }
 
     #[test]
