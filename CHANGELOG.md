@@ -284,6 +284,21 @@
   one to three digits 0 -> 31 of 40 and two-digit ITF 0 -> 16 of 21; no lost or new
   false reads on the development sets or on 7,835 frames scanned for MSI, ITF,
   Codabar and Code 39; time unchanged.
+- Code 128, Code 93, Code 39, ITF, Codabar and MSI Plessey symbols under glare,
+  shading or heavy blur are read more often at Medium and up. When a box's own
+  light and dark levels give no gray read and vary along it, its rows are read
+  against levels taken in blocks of five wide modules; a box gives a second read
+  from the mean of every three samples for modules wider than about two and a half
+  pixels (blur or motion over several pixels), if its middle level is crossed
+  often enough for a symbol and not too often; a box whose edges continue as far as
+  was looked is lengthened once more; Code 93 symbols of up to 80 symbol
+  characters and Code 128 control characters are read. ITF reads of only three
+  digit pairs need lighter quiet zones, as such a read also fits inside a blurred
+  EAN or UPC symbol. 79 more labelled reads on the development sets (Code 128 24,
+  Code 39 22, ITF 19, MSI Plessey 14), among them synthetic camera frames of linear
+  symbols 464 -> 494 of 1,240, small linear symbols 207 -> 217 of 360 and MSI
+  Plessey stress frames 361 -> 372 of 400; none lost, no new false values; about
+  2–3 % more time.
 
 ## 1.8.1
 

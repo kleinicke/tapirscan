@@ -23,12 +23,36 @@ const LENGTH_SIGMAS: usize = 4;
 const START_SIGMA: usize = 1;
 /// Neighbouring pitches that share that shortlist.
 const START_GROUP: usize = 4;
-/// Longest data in characters, and the module widths in pixels this reader tries:
-/// wider modules leave the threshold readers enough to work with.
+/// Longest data in characters of most symbologies, and the module widths in pixels
+/// this reader tries: wider modules leave the threshold readers enough to work with.
 const MAX_DATA: usize = 40;
 const PITCH: [f32; 2] = [0.6, 2.5];
+/// Ratio of neighbouring pitches in the search grid.
+const PITCH_RATIO: f32 = 1.015;
+/// Samples that [`read_wide`] averages into one, and the ratio of neighbouring
+/// pitches it searches: coarse samples place the ends less precisely anyway.
+const WIDE: usize = 3;
+const WIDE_PITCH_RATIO: f32 = 1.03;
 /// Widest space in modules, with some room for noise.
 const MAX_SPACE: f32 = 4.5;
+/// Blocks, in modules of the widest pitch, whose light and dark levels a profile is
+/// read against, since glare and shading shift both along a symbol, and the least
+/// share of the box's contrast between those levels.
+const LEVEL_MODULES: f32 = 5.;
+const LEVEL_FLOOR: f32 = 0.3;
+/// Least variation of those levels along a box, in shares of its contrast, for which
+/// the local levels are tried: under less, the local read would repeat the plain one.
+const LEVEL_SPREAD: f32 = 0.15;
+/// Least mean distance between the crossings of a profile's middle level, in
+/// multiples of the widest pitch, for [`read_wide`]: blur that hides the narrow
+/// elements of wide modules leaves few crossings, sharp wide modules are read from
+/// thresholded runs, and most other textures cross more often. A crossing is
+/// counted once the profile passes the middle by [`CROSSING_BAND`] of the contrast.
+const WIDE_SPACING: f32 = 3.;
+const CROSSING_BAND: f32 = 0.1;
+/// Fewest such crossings within the box for [`read_wide`]: fewer bars cannot make up
+/// the start, a character and the stop.
+const WIDE_CROSSINGS: f32 = 8.;
 /// Lengths refined over all characters, the largest mean residual of a read, and
 /// the smallest lead of every character's best pattern over its runner-up.
 const REFINED_LENGTHS: usize = 3;
@@ -110,6 +134,13 @@ struct Spec<const N: usize, const S: usize, const L: usize> {
     /// Light modules required beyond both ends, for symbologies without a check
     /// character; zero otherwise.
     quiet: f32,
+    /// Darkness, from the light to the dark level, that the quiet zones stay below.
+    quiet_edge: f32,
+    /// Symbols of up to this many values, and the lower darkness their quiet zones
+    /// stay below: the shortest symbols are the likeliest to be read inside others.
+    short_quiet: (usize, f32),
+    /// Longest data, in symbol characters.
+    max_data: usize,
     /// Largest residual sum of the start and stop patterns of a length worth
     /// refining: true symbols of most symbologies fit their ends well.
     max_end_cost: f32,
@@ -120,7 +151,7 @@ struct Spec<const N: usize, const S: usize, const L: usize> {
 }
 
 impl<const N: usize, const S: usize, const L: usize> Spec<N, S, L> {
-    /// Module counts of symbols with one to `MAX_DATA` data characters.
+    /// Module counts of symbols with one to `max_data` data characters.
     fn totals(&self) -> impl Iterator<Item = usize> {
         let ends = self.start_modules + self.stop_modules;
         let step = if self.narrowest == self.width {
@@ -131,7 +162,7 @@ impl<const N: usize, const S: usize, const L: usize> Spec<N, S, L> {
         (ends + self.narrowest * self.extra..=self.longest()).step_by(step)
     }
     fn longest(&self) -> usize {
-        self.start_modules + self.width * (MAX_DATA + self.extra - 1) + self.stop_modules
+        self.start_modules + self.width * (self.max_data + self.extra - 1) + self.stop_modules
     }
 }
 
@@ -147,6 +178,9 @@ static CODE128: Spec<22, 26, 22> = Spec {
     stops: &[&[2, 3, 3, 1, 1, 1, 2]],
     edge: 0.5,
     quiet: 0.,
+    quiet_edge: 0.,
+    short_quiet: (0, 0.),
+    max_data: MAX_DATA,
     max_end_cost: f32::INFINITY,
     accept: |values, _, error| {
         let (check, values) = values.split_last()?;
@@ -160,8 +194,7 @@ static CODE128: Spec<22, 26, 22> = Spec {
         if sum % 103 != *check {
             return None;
         }
-        let read = crate::linear::code128_read(values, error)?;
-        (!read.text.chars().any(|c| c.is_control() && c != '\x1d')).then_some(read)
+        crate::linear::code128_read(values, error)
     },
     banks: OnceLock::new(),
 };
@@ -179,6 +212,9 @@ static CODE39: Spec<26, 24, 26> = Spec {
     stops: &[&[1, 2, 1, 1, 2, 1, 2, 1, 1]],
     edge: 0.4,
     quiet: 3.,
+    quiet_edge: 0.4,
+    short_quiet: (0, 0.),
+    max_data: MAX_DATA,
     max_end_cost: 0.55,
     accept: |values, _, error| {
         let text: String = values[1..]
@@ -216,6 +252,9 @@ static CODE39_WIDE: Spec<32, 30, 32> = Spec {
     stops: &[&[1, 3, 1, 1, 3, 1, 3, 1, 1]],
     edge: 0.4,
     quiet: 3.,
+    quiet_edge: 0.4,
+    short_quiet: (0, 0.),
+    max_data: MAX_DATA,
     max_end_cost: 0.55,
     accept: |values, _, error| {
         let text: String = values[1..]
@@ -271,6 +310,9 @@ static ITF: Spec<36, 10, 44> = Spec {
     stops: &[&[3, 1, 1]],
     edge: 0.4,
     quiet: 3.,
+    quiet_edge: 0.4,
+    short_quiet: (MIN_ITF_PAIRS, SHORT_ITF_QUIET_EDGE),
+    max_data: MAX_DATA,
     max_end_cost: 0.5,
     accept: |values, _, error| {
         let text: String = std::iter::once(values[0] - 100)
@@ -309,6 +351,9 @@ static ITF_NARROW: Spec<28, 8, 36> = Spec {
     stops: &[&[2, 1, 1]],
     edge: 0.4,
     quiet: 3.,
+    quiet_edge: 0.4,
+    short_quiet: (MIN_ITF_PAIRS, SHORT_ITF_QUIET_EDGE),
+    max_data: MAX_DATA,
     max_end_cost: 0.5,
     accept: |values, _, error| {
         let text: String = std::iter::once(values[0] - 100)
@@ -335,6 +380,10 @@ static ITF_NARROW: Spec<28, 8, 36> = Spec {
 
 /// Fewest digit pairs of an ITF symbol.
 const MIN_ITF_PAIRS: usize = 3;
+/// Darkness, from the light to the dark level, that the quiet zones of an ITF symbol
+/// of [`MIN_ITF_PAIRS`] stay below: such a read also fits inside a blurred EAN or
+/// UPC symbol, between spaces wider than three of its modules.
+const SHORT_ITF_QUIET_EDGE: f32 = 0.25;
 
 /// A digit pair, or from 100 on the start pattern and the pair `v - 100`.
 fn itf_pattern(v: usize) -> Vec<u8> {
@@ -371,6 +420,10 @@ static MSI: Spec<24, 12, 30> = Spec {
     stops: &[&[1, 2, 1]],
     edge: 0.3,
     quiet: 3.,
+    // Blurred, runs of narrow bars and wide spaces look like a light gray quiet zone.
+    quiet_edge: 0.18,
+    short_quiet: (0, 0.),
+    max_data: MAX_DATA,
     max_end_cost: 0.5,
     accept: |values, _, error| {
         let text: String = std::iter::once(values[0] - 10)
@@ -426,6 +479,9 @@ static CODABAR: Spec<20, 24, 20> = Spec {
     ],
     edge: 0.4,
     quiet: 2.5,
+    quiet_edge: 0.4,
+    short_quiet: (0, 0.),
+    max_data: MAX_DATA,
     max_end_cost: 0.4,
     accept: |values, stop, error| {
         let text: String = values[1..]
@@ -472,6 +528,10 @@ static CODE93: Spec<18, 24, 18> = Spec {
     stops: &[&[1, 1, 1, 1, 4, 1, 1]],
     edge: 0.4,
     quiet: 0.,
+    quiet_edge: 0.,
+    short_quiet: (0, 0.),
+    // Full ASCII takes two symbol characters for most characters.
+    max_data: 2 * MAX_DATA,
     max_end_cost: 0.4,
     accept: |values, _, error| {
         let data = &values[1..];
@@ -597,19 +657,32 @@ struct Observed<const N: usize> {
 
 impl<const N: usize> Observed<N> {
     fn new(mut values: [f32; N]) -> Self {
-        let mean = values.iter().sum::<f32>() / usize_f32(N);
+        let mean = dot(&values, &[1.; N]) / usize_f32(N);
         for v in &mut values {
             *v -= mean;
         }
-        let energy = values.iter().map(|v| v * v).sum::<f32>().max(1e-6);
+        let energy = dot(&values, &values).max(1e-6);
         Self { values, energy }
     }
     /// Relative residual after the best non-negative gain of a centred `template`.
     fn residual(&self, template: &[f32; N], norm: f32) -> f32 {
-        let dot: f32 = self.values.iter().zip(template).map(|(o, t)| o * t).sum();
+        let dot = dot(&self.values, template);
         let explained = if dot > 0. { dot * dot / norm } else { 0. };
         (self.energy - explained) / self.energy
     }
+}
+
+/// Sum of the products of `a` and `b`, added in eight lanes, which vectorizes.
+fn dot(a: &[f32], b: &[f32]) -> f32 {
+    let mut lanes = [0.; 8];
+    let ((a_chunks, a_tail), (b_chunks, b_tail)) = (a.as_chunks::<8>(), b.as_chunks::<8>());
+    for (x, y) in a_chunks.iter().zip(b_chunks) {
+        for (lane, (x, y)) in lanes.iter_mut().zip(x.iter().zip(y)) {
+            *lane += x * y;
+        }
+    }
+    let tail: f32 = a_tail.iter().zip(b_tail).map(|(x, y)| x * y).sum();
+    lanes.iter().sum::<f32>() + tail
 }
 
 /// Module positions along the profile: a 1D projective map through both ends whose
@@ -783,7 +856,7 @@ fn widths_path<const N: usize, const S: usize, const L: usize>(
     let mut m = span;
     while m > 0 {
         let (cost, from, width) = least[m];
-        if !cost.is_finite() || path.len() >= MAX_DATA {
+        if !cost.is_finite() || path.len() >= spec.max_data {
             return None;
         }
         path.push((spec.start_modules + from, width));
@@ -993,6 +1066,13 @@ fn refine<const N: usize, const S: usize, const L: usize>(
 /// Blur index, tau and the shifts of both ends in modules.
 type State = (usize, f32, f32, f32);
 
+/// Pixels per profile sample and the ratio of neighbouring pitches searched.
+#[derive(Clone, Copy)]
+struct Sampling {
+    px_per_sample: f32,
+    pitch_ratio: f32,
+}
+
 /// Pitches (samples per module) of the end tables: a geometric grid.
 struct Pitches {
     first: f32,
@@ -1001,9 +1081,9 @@ struct Pitches {
 }
 
 impl Pitches {
-    fn new(px_per_sample: f32) -> Self {
-        let ratio = 1.015_f32;
-        let first = PITCH[0] / px_per_sample;
+    fn new(sampling: Sampling) -> Self {
+        let ratio = sampling.pitch_ratio;
+        let first = PITCH[0] / sampling.px_per_sample;
         let count = crate::numeric::f32_usize((PITCH[1] / PITCH[0]).ln() / ratio.ln()) + 1;
         Self {
             first,
@@ -1014,8 +1094,13 @@ impl Pitches {
     fn pitch(&self, index: usize) -> f32 {
         self.first * self.ratio.powi(crate::numeric::usize_i32(index))
     }
-    fn index(&self, pitch: f32) -> Option<usize> {
-        let index = ((pitch / self.first).ln() / self.ratio.ln()).round();
+    /// Grid steps between two pitches `factor` apart.
+    fn steps(&self, factor: f32) -> f32 {
+        factor.ln() / self.ratio.ln()
+    }
+    /// The pitch nearest a fractional index, if on the grid.
+    fn nearest(&self, place: f32) -> Option<usize> {
+        let index = place.round();
         (index >= 0. && index < usize_f32(self.count)).then(|| crate::numeric::f32_usize(index))
     }
 }
@@ -1137,14 +1222,15 @@ fn lengths<const N: usize, const S: usize, const L: usize>(
         // refinement starts from, and the least cost with the ends inset, which ranks.
         let mut best = (f32::INFINITY, total, 0, 0.);
         let mut ranked = f32::INFINITY;
+        let mean = pitches.steps(width / modules / pitches.first);
         for step in 0..17 {
             let tau = usize_f32(step).mul_add(0.5, -MAX_TAU);
             let bend = Geometry::new(ends[0], ends[1], modules, tau).bend;
-            let mean = width / modules;
-            let (Some(left), Some(right)) = (
-                pitches.index(mean * (1. + bend)),
-                pitches.index(mean / (1. + bend)),
-            ) else {
+            // The end pitches are the mean pitch times and over 1 + `bend`.
+            let shift = pitches.steps(1. + bend);
+            let (Some(left), Some(right)) =
+                (pitches.nearest(mean + shift), pitches.nearest(mean - shift))
+            else {
                 continue;
             };
             let [start, stop] = [&tables[0][left], &tables[1][right]];
@@ -1164,7 +1250,9 @@ fn lengths<const N: usize, const S: usize, const L: usize>(
 }
 
 /// Read a symbol of `symbology` from `profile` (gray levels, light high) sampled
-/// along its axis; `inner` holds the sample positions of the located box ends.
+/// along its axis; `inner` holds the sample positions of the located box ends. The
+/// profile is read against the box's light and dark levels, then, if that fails,
+/// against local ones (see [`darkness`]).
 #[must_use]
 pub fn read(
     symbology: Symbology,
@@ -1172,30 +1260,96 @@ pub fn read(
     inner: [f32; 2],
     px_per_sample: f32,
 ) -> Option<Found> {
+    let sampling = Sampling {
+        px_per_sample,
+        pitch_ratio: PITCH_RATIO,
+    };
+    read_sampled(symbology, profile, inner, sampling)
+}
+
+/// [`read`] on the pitch grid of `sampling`.
+fn read_sampled(
+    symbology: Symbology,
+    profile: &[f32],
+    inner: [f32; 2],
+    sampling: Sampling,
+) -> Option<Found> {
+    let plain: Vec<f32> = profile.iter().map(|v| 255. - v).collect();
+    read_dark(symbology, &plain, inner, sampling).or_else(|| {
+        let local = darkness(profile, inner, sampling.px_per_sample)?;
+        read_dark(symbology, &local, inner, sampling)
+    })
+}
+
+/// [`read`] from darkness `dark`.
+fn read_dark(
+    symbology: Symbology,
+    dark: &[f32],
+    inner: [f32; 2],
+    sampling: Sampling,
+) -> Option<Found> {
     match symbology {
-        Symbology::Code128 => read_one(&CODE128, profile, inner, px_per_sample),
-        Symbology::Code93 => read_one(&CODE93, profile, inner, px_per_sample),
-        Symbology::Code39 => read_either(&CODE39, &CODE39_WIDE, profile, inner, px_per_sample),
-        Symbology::Itf => read_either(&ITF, &ITF_NARROW, profile, inner, px_per_sample),
-        Symbology::Codabar => read_one(&CODABAR, profile, inner, px_per_sample),
-        Symbology::Msi => read_one(&MSI, profile, inner, px_per_sample),
+        Symbology::Code128 => read_one(&CODE128, dark, inner, sampling),
+        Symbology::Code93 => read_one(&CODE93, dark, inner, sampling),
+        Symbology::Code39 => read_either(&CODE39, &CODE39_WIDE, dark, inner, sampling),
+        Symbology::Itf => read_either(&ITF, &ITF_NARROW, dark, inner, sampling),
+        Symbology::Codabar => read_one(&CODABAR, dark, inner, sampling),
+        Symbology::Msi => read_one(&MSI, dark, inner, sampling),
     }
 }
 
+/// [`read`] with modules up to [`WIDE`] times the widest pitch: blur or motion wider
+/// than a few pixels leaves wide modules to this reader too. The profile is read at
+/// one in [`WIDE`] samples as if its modules were that much narrower, if its middle
+/// level is crossed rarely enough, but often enough for a symbol (see
+/// [`WIDE_SPACING`] and [`WIDE_CROSSINGS`]).
+#[must_use]
+pub fn read_wide(
+    symbology: Symbology,
+    profile: &[f32],
+    inner: [f32; 2],
+    px_per_sample: f32,
+) -> Option<Found> {
+    let spacing = crossing_spacing(profile, inner) * px_per_sample;
+    if spacing < WIDE_SPACING * PITCH[1]
+        || (inner[1] - inner[0]) * px_per_sample < WIDE_CROSSINGS * spacing
+    {
+        return None;
+    }
+    let scale = usize_f32(WIDE);
+    let shift = (scale - 1.) / 2.;
+    let coarse: Vec<f32> = profile
+        .chunks(WIDE)
+        .map(|chunk| chunk.iter().sum::<f32>() / usize_f32(chunk.len()))
+        .collect();
+    let sampling = Sampling {
+        px_per_sample,
+        pitch_ratio: WIDE_PITCH_RATIO,
+    };
+    let mut found = read_sampled(
+        symbology,
+        &coarse,
+        inner.map(|end| (end - shift) / scale),
+        sampling,
+    )?;
+    found.ends = found.ends.map(|end| end.mul_add(scale, shift));
+    Some(found)
+}
+
 /// Candidate lengths between the candidate ends in both directions, best first, and
-/// the darkness of each direction's ends; none if a light run is too wide for a
+/// each direction's light and dark levels; none if a light run is too wide for a
 /// symbol.
 fn candidates<const N: usize, const S: usize, const L: usize>(
     spec: &'static Spec<N, S, L>,
     directions: &[(Vec<f32>, [f32; 2]); 2],
-    px_per_sample: f32,
-) -> Option<(Vec<Candidate>, [f32; 2])> {
-    let pitches = Pitches::new(px_per_sample);
+    sampling: Sampling,
+) -> Option<(Vec<Candidate>, [[f32; 2]; 2])> {
+    let pitches = Pitches::new(sampling);
     let mut candidates: Vec<Candidate> = Vec::new();
-    let mut edges = [0.; 2];
+    let mut levels = [[0.; 2]; 2];
     for (direction, (dark, inner)) in directions.iter().enumerate() {
         let (lefts, rights, [light, full]) = ends(dark, *inner, spec.edge);
-        edges[direction] = spec.edge.mul_add(full - light, light);
+        levels[direction] = [light, full];
         // Blur grays narrow spaces but keeps none wider than four modules light:
         // a wider light run between the innermost candidate ends means wider
         // modules or no symbol.
@@ -1205,26 +1359,36 @@ fn candidates<const N: usize, const S: usize, const L: usize>(
                 left,
                 right,
                 light + 0.25 * (full - light),
-            )) * px_per_sample
+            )) * sampling.px_per_sample
                 > MAX_SPACE * PITCH[1]
         {
             return None;
         }
-        // The outermost ends border what the box takes in beyond the symbol.
-        let table =
-            |(at, &end): (usize, &f32), stop| end_table(spec, dark, end, stop, &pitches, at == 0);
-        let starts: Vec<_> = lefts
-            .iter()
-            .enumerate()
-            .map(|end| table(end, false))
-            .collect();
-        let stops: Vec<_> = rights
-            .iter()
-            .enumerate()
-            .map(|end| table(end, true))
-            .collect();
-        for (&left, start) in lefts.iter().zip(&starts) {
-            for (&right, stop) in rights.iter().zip(&stops) {
+        // The outermost ends border what the box takes in beyond the symbol. A
+        // length's end cost is at least its start's and its stop's, so ends whose
+        // pattern fits nowhere within `max_end_cost` are dropped, and without a stop
+        // the starts are not tabulated.
+        let tables = |ends: &[f32], stop| -> Vec<(f32, Vec<EndCosts>)> {
+            ends.iter()
+                .enumerate()
+                .map(|(at, &end)| (end, end_table(spec, dark, end, stop, &pitches, at == 0)))
+                .filter(|(_, table)| {
+                    table
+                        .iter()
+                        .flat_map(|costs| costs[1])
+                        .any(|cost| cost < spec.max_end_cost)
+                })
+                .collect()
+        };
+        let stops = tables(&rights, true);
+        if stops.is_empty() {
+            continue;
+        }
+        let starts = tables(&lefts, false);
+        for (left, start) in &starts {
+            let left = *left;
+            for (right, stop) in &stops {
+                let right = *right;
                 if right > left + 20. {
                     for length in lengths(spec, [left, right], [start, stop], &pitches) {
                         candidates.push((length, direction, [left, right]));
@@ -1234,7 +1398,7 @@ fn candidates<const N: usize, const S: usize, const L: usize>(
         }
     }
     candidates.sort_by(|a, b| a.0.0.total_cmp(&b.0.0));
-    Some((candidates, edges))
+    Some((candidates, levels))
 }
 
 /// Read a symbol of `first`'s symbology from `profile`, or with `second`, the same
@@ -1253,20 +1417,14 @@ fn read_either<
 >(
     first: &'static Spec<N, S, L>,
     second: &'static Spec<N2, S2, L2>,
-    profile: &[f32],
+    dark: &[f32],
     inner: [f32; 2],
-    px_per_sample: f32,
+    sampling: Sampling,
 ) -> Option<Found> {
     let mut ends_fit = false;
-    let mut reads = read_with(first, profile, inner, px_per_sample, &mut ends_fit);
+    let mut reads = read_with(first, dark, inner, sampling, &mut ends_fit);
     if ends_fit && reads.iter().all(|read| read.1 >= CLOSE_FIT) {
-        reads.extend(read_with(
-            second,
-            profile,
-            inner,
-            px_per_sample,
-            &mut ends_fit,
-        ));
+        reads.extend(read_with(second, dark, inner, sampling, &mut ends_fit));
     }
     choose(reads)
 }
@@ -1274,18 +1432,122 @@ fn read_either<
 /// A read whose templates fit this closely leaves no room for another ratio's.
 const CLOSE_FIT: f32 = 0.025;
 
-/// Read a symbol of `spec` from `profile`.
+/// Read a symbol of `spec` from darkness `dark`.
 fn read_one<const N: usize, const S: usize, const L: usize>(
     spec: &'static Spec<N, S, L>,
-    profile: &[f32],
+    dark: &[f32],
     inner: [f32; 2],
-    px_per_sample: f32,
+    sampling: Sampling,
 ) -> Option<Found> {
-    choose(read_with(spec, profile, inner, px_per_sample, &mut false))
+    choose(read_with(spec, dark, inner, sampling, &mut false))
 }
 
 /// A read, its mean residual, modules and characters.
 type Scored = (Found, f32, usize, usize);
+
+/// Darkness of `profile` below its local light level, scaled to the contrast within
+/// `inner`. The light level is the brightest of each block of [`LEVEL_MODULES`] and
+/// its neighbours, interpolated between block centres, but no darker than the paper
+/// at the ends of `inner`, interpolated between them: blur keeps the spaces of a
+/// symbol darker than paper, and a plain background beyond a label stays dark. The
+/// dark level is the darkest of the blocks, at least [`LEVEL_FLOOR`] of the contrast
+/// below the light level, so light quiet zones stay light.
+fn darkness(profile: &[f32], inner: [f32; 2], px_per_sample: f32) -> Option<Vec<f32>> {
+    let last = profile.len() - 1;
+    let window =
+        crate::numeric::f32_usize((LEVEL_MODULES * PITCH[1] / px_per_sample).round()).max(4);
+    let start = crate::numeric::f32_usize(inner[0].max(0.)).min(last);
+    let end = crate::numeric::f32_usize(inner[1].max(0.)).clamp(start, last);
+    let mut inside = profile[start..=end].to_vec();
+    inside.sort_unstable_by(f32::total_cmp);
+    let quantile =
+        |share: f32| inside[crate::numeric::f32_usize(share * usize_f32(inside.len() - 1))];
+    let contrast = (quantile(0.95) - quantile(0.05)).max(1.);
+    let brightest = |values: &[f32]| values.iter().copied().fold(f32::MIN, f32::max);
+    let paper = |at: usize| {
+        brightest(&profile[at.saturating_sub(window / 2)..=(at + window / 2).min(last)])
+    };
+    let paper = [paper(start), paper(end)];
+    let extremes: Vec<[f32; 2]> = profile
+        .chunks(window)
+        .map(|chunk| {
+            [
+                chunk.iter().copied().fold(f32::MAX, f32::min),
+                brightest(chunk),
+            ]
+        })
+        .collect();
+    let blocks = extremes.len();
+    let levels: Vec<[f32; 2]> = (0..blocks)
+        .map(|block| {
+            extremes[block.saturating_sub(1)..=(block + 1).min(blocks - 1)]
+                .iter()
+                .fold([f32::MAX, f32::MIN], |[dark, light], extreme| {
+                    [dark.min(extreme[0]), light.max(extreme[1])]
+                })
+        })
+        .collect();
+    let width = usize_f32(window);
+    let length = usize_f32((end - start).max(1));
+    let level = |index: usize| {
+        let position = ((usize_f32(index) + 0.5) / width - 0.5).max(0.);
+        let block = crate::numeric::f32_usize(position).min(blocks - 1);
+        let [dark0, light0] = levels[block];
+        let [dark1, light1] = levels[(block + 1).min(blocks - 1)];
+        let between = (position - usize_f32(block)).min(1.);
+        let along = ((usize_f32(index) - usize_f32(start)) / length).clamp(0., 1.);
+        let light = (light1 - light0)
+            .mul_add(between, light0)
+            .max((paper[1] - paper[0]).mul_add(along, paper[0]));
+        [light, (dark1 - dark0).mul_add(between, dark0)]
+    };
+    let local: Vec<[f32; 2]> = (0..profile.len()).map(level).collect();
+    let range = |side: usize| {
+        let (low, high) = local[start..=end]
+            .iter()
+            .fold((f32::MAX, f32::MIN), |(low, high), level| {
+                (low.min(level[side]), high.max(level[side]))
+            });
+        high - low
+    };
+    (range(0).max(range(1)) >= LEVEL_SPREAD * contrast).then(|| {
+        profile
+            .iter()
+            .zip(&local)
+            .map(|(&value, &[light, dark])| {
+                (light - value) / (light - dark).max(LEVEL_FLOOR * contrast) * contrast
+            })
+            .collect()
+    })
+}
+
+/// Mean distance in samples between the crossings of `profile`'s middle level within
+/// `inner`, counted with a band of [`CROSSING_BAND`] of the contrast.
+fn crossing_spacing(profile: &[f32], inner: [f32; 2]) -> f32 {
+    let last = profile.len() - 1;
+    let start = crate::numeric::f32_usize(inner[0].max(0.)).min(last);
+    let end = crate::numeric::f32_usize(inner[1].max(0.)).clamp(start, last);
+    let mut inside = profile[start..=end].to_vec();
+    inside.sort_unstable_by(f32::total_cmp);
+    let quantile =
+        |share: f32| inside[crate::numeric::f32_usize(share * usize_f32(inside.len() - 1))];
+    let (low, high) = (quantile(0.05), quantile(0.95));
+    let (middle, band) = (f32::midpoint(low, high), CROSSING_BAND * (high - low));
+    let mut light = profile[start] > middle;
+    let mut crossings = 0;
+    for &value in &profile[start..=end] {
+        let crossed = if light {
+            value < middle - band
+        } else {
+            value > middle + band
+        };
+        if crossed {
+            light = !light;
+            crossings += 1;
+        }
+    }
+    usize_f32(end - start) / usize_f32(crossings.max(1))
+}
 
 /// Of the best read and those whose ends take in its own with more characters, the
 /// best of the latter: a stop-like pattern inside a symbol may fit better than the
@@ -1307,29 +1569,28 @@ fn takes_in(outer: [f32; 2], inner: [f32; 2], pitch: f32) -> bool {
     outer[0] <= inner[0] + pitch && outer[1] >= inner[1] - pitch
 }
 
-/// Reads of a symbol of `spec` from `profile`, for [`choose`]; `ends_fit` tells
+/// Reads of a symbol of `spec` from darkness `dark`, for [`choose`]; `ends_fit` tells
 /// whether any candidate start and stop patterns fit within `spec.max_end_cost`.
 fn read_with<const N: usize, const S: usize, const L: usize>(
     spec: &'static Spec<N, S, L>,
-    profile: &[f32],
+    dark: &[f32],
     inner: [f32; 2],
-    px_per_sample: f32,
+    sampling: Sampling,
     ends_fit: &mut bool,
 ) -> Vec<Scored> {
-    let Some(last) = profile.len().checked_sub(1).map(usize_f32) else {
+    let Some(last) = dark.len().checked_sub(1).map(usize_f32) else {
         return Vec::new();
     };
     // Boxes may take in some margin, but not this much.
-    if 0.8 * (inner[1] - inner[0]) * px_per_sample > usize_f32(spec.longest()) * PITCH[1] {
+    if 0.8 * (inner[1] - inner[0]) * sampling.px_per_sample > usize_f32(spec.longest()) * PITCH[1] {
         return Vec::new();
     }
-    let forward: Vec<f32> = profile.iter().map(|v| 255. - v).collect();
-    let backward: Vec<f32> = forward.iter().rev().copied().collect();
+    let backward: Vec<f32> = dark.iter().rev().copied().collect();
     let directions = [
-        (forward, inner),
+        (dark.to_vec(), inner),
         (backward, [last - inner[1], last - inner[0]]),
     ];
-    let Some((candidates, edges)) = candidates(spec, &directions, px_per_sample) else {
+    let Some((candidates, levels)) = candidates(spec, &directions, sampling) else {
         return Vec::new();
     };
     *ends_fit = candidates
@@ -1365,8 +1626,22 @@ fn read_with<const N: usize, const S: usize, const L: usize>(
         if fit.cost >= max_cost || fit.margin < min_margin {
             return None;
         }
-        if spec.quiet > 0. && !quiet_zones(dark, fit.geometry, edges[direction], spec.quiet) {
-            return None;
+        if spec.quiet > 0. {
+            let (short, short_edge) = spec.short_quiet;
+            let share = if fit.values.len() <= short {
+                short_edge
+            } else {
+                spec.quiet_edge
+            };
+            let [light, full] = levels[direction];
+            if !quiet_zones(
+                dark,
+                fit.geometry,
+                share.mul_add(full - light, light),
+                spec.quiet,
+            ) {
+                return None;
+            }
         }
         let read = (spec.accept)(&fit.values, fit.stop, fit.cost)?;
         let ends = forward_ends(
@@ -1410,8 +1685,13 @@ mod tests {
         let mut out = Vec::new();
         match symbology {
             Symbology::Code128 => {
-                let values: Vec<usize> = std::iter::once(104)
-                    .chain(text.bytes().map(|c| usize::from(c - 32)))
+                // Code set A for control characters, B otherwise.
+                let set_a = text.bytes().any(|c| c < 32);
+                let values: Vec<usize> = std::iter::once(if set_a { 103 } else { 104 })
+                    .chain(
+                        text.bytes()
+                            .map(|c| usize::from(if c < 32 { c + 64 } else { c - 32 })),
+                    )
                     .collect();
                 let sum = values[0]
                     + values
@@ -1660,6 +1940,30 @@ mod tests {
     }
 
     #[test]
+    fn the_shortest_itf_symbols_need_lighter_quiet_zones() {
+        // A gray band in both quiet zones, as blurred bars beyond the spaces around
+        // an ITF-like stretch of an EAN symbol leave, stops reads of three pairs only.
+        let pitch = 1.2;
+        for (text, band, reads) in [
+            ("123456", 0., true),
+            ("123456", 0.32, false),
+            ("12345678", 0.32, true),
+        ] {
+            let (mut gray, ends) = profile(&widths(Symbology::Itf, text, 0), pitch);
+            let symbol = [ends[0] + 3., ends[1] - 3.];
+            for (i, value) in gray.iter_mut().enumerate() {
+                let x = usize_f32(i) + 0.5;
+                let beyond = (symbol[0] - x).max(x - symbol[1]) / pitch;
+                if (1.5..=3.).contains(&beyond) {
+                    *value -= band * 170.;
+                }
+            }
+            let found = super::read(Symbology::Itf, &gray, ends, 1.);
+            assert_eq!(found.is_some(), reads, "{text} {band}");
+        }
+    }
+
+    #[test]
     fn stop_patterns_inside_a_symbol_give_way_to_the_whole_symbol() {
         // The last pair starts with a wide bar, two narrow elements and a wide space,
         // like the stop and a quiet zone; the six pairs before it fit slightly better.
@@ -1667,5 +1971,109 @@ mod tests {
         let (gray, ends) = profile(&widths(Symbology::Itf, text, 0), 1.);
         let found = super::read(Symbology::Itf, &gray, ends, 1.).expect("read");
         assert_eq!(found.read.text, text);
+    }
+
+    #[test]
+    fn symbols_under_glare_or_shading_read() {
+        // Glare lightens the bars near one end above the paper elsewhere, and shading
+        // darkens the spaces near the other end below the bars elsewhere.
+        let pitch = 2.4;
+        for (symbology, text) in [
+            (Symbology::Code128, "Tapir-128"),
+            (Symbology::Code39, "TAPIR-39"),
+            (Symbology::Itf, "12345678"),
+            (Symbology::Codabar, "31117013206375"),
+        ] {
+            let (gray, ends) = blurred_profile(&widths(symbology, text, 0), pitch, 0.6 * pitch);
+            let last = usize_f32(gray.len() - 1);
+            let lit = |light: &dyn Fn(f32, f32) -> f32| -> Vec<f32> {
+                gray.iter()
+                    .enumerate()
+                    .map(|(i, &v)| light(v, usize_f32(i) / last).min(255.))
+                    .collect()
+            };
+            let glare = lit(&|v, x| v + 100. * (-((x - 0.8) / 0.18).powi(2)).exp());
+            let shade = lit(&|v, x| v * (1. - 0.6 * x));
+            for gray in [glare, shade] {
+                let found = super::read(symbology, &gray, ends, 0.5).expect(text);
+                assert_eq!(found.read.text, text);
+            }
+        }
+    }
+
+    #[test]
+    fn code_128_with_control_characters_reads() {
+        let text = "\x04TAPIR\t128\x1f";
+        let (gray, ends) = profile(&widths(Symbology::Code128, text, 0), 1.2);
+        let found = super::read(Symbology::Code128, &gray, ends, 1.).expect("read");
+        assert_eq!(found.read.text, text);
+    }
+
+    #[test]
+    fn code_93_of_more_than_forty_characters_reads() {
+        // Full ASCII text of 30 characters may take 60 symbol characters.
+        let text = "TAPIRSCAN-93 0123456789 READS LONG CODE 93 SYMBOLS/$+%.";
+        let (gray, ends) = blurred_profile(&widths(Symbology::Code93, text, 0), 1.5, 0.5);
+        let found = super::read(Symbology::Code93, &gray, ends, 1.).expect("read");
+        assert_eq!(found.read.text, text);
+    }
+
+    #[test]
+    fn wide_modules_read_wide() {
+        // Modules of 3.75 pixels, blurred by most of a module to a whole one; with less
+        // blur the bars stay apart for the thresholded runs.
+        let pitch = 1.5 * super::PITCH[1] / 0.5;
+        let (gray, ends) = blurred_profile(
+            &widths(Symbology::Code39, "TAPIR-39", 0),
+            pitch,
+            0.6 * pitch,
+        );
+        assert!(super::read_wide(Symbology::Code39, &gray, ends, 0.5).is_none());
+        for (symbology, text, blur) in [
+            (Symbology::Code39, "TAPIR-39", 0.8),
+            (Symbology::Code128, "Tapir-128", 1.),
+            (Symbology::Itf, "12345678", 1.),
+            (Symbology::Codabar, "123-456", 1.),
+        ] {
+            let (gray, ends) = blurred_profile(&widths(symbology, text, 0), pitch, blur * pitch);
+            assert!(super::read(symbology, &gray, ends, 0.5).is_none());
+            let found = super::read_wide(symbology, &gray, ends, 0.5).expect(text);
+            assert_eq!(found.read.text, text);
+            // The box ends lie three samples outside the symbol.
+            assert!(
+                (found.ends[0] - ends[0] - 3.).abs() < pitch,
+                "{:?}",
+                found.ends
+            );
+            assert!(
+                (ends[1] - 3. - found.ends[1]).abs() < pitch,
+                "{:?}",
+                found.ends
+            );
+        }
+    }
+
+    #[test]
+    fn plain_backgrounds_keep_their_darkness_and_quiet_zones_stay_light() {
+        // A dark background, a light quiet zone and bars that the blur keeps from
+        // the paper's level: levels that barely vary leave the plain read alone, a
+        // glare that rises along the box does not.
+        let bars: Vec<f32> = (0..60)
+            .map(|i| if i % 4 < 2 { 60. } else { 170. })
+            .collect();
+        let flat: Vec<f32> = [vec![50.; 40], vec![220.; 30], bars, vec![220.; 30]].concat();
+        assert!(super::darkness(&flat, [35., 125.], 0.5).is_none());
+        let gray: Vec<f32> = (0..)
+            .zip(&flat)
+            .map(|(i, value)| value + 0.4 * usize_f32(i))
+            .collect();
+        let dark = super::darkness(&gray, [35., 125.], 0.5).expect("varying levels");
+        let mean = |range: std::ops::Range<usize>| {
+            dark[range.clone()].iter().sum::<f32>() / usize_f32(range.len())
+        };
+        let (background, quiet, spaces) = (mean(0..30), mean(45..65), mean(100..102));
+        assert!(background > 0.8 * mean(73..75), "{background}");
+        assert!(quiet.abs() < 0.1 * background, "{quiet}");
+        assert!(spaces > 0.2 * background, "{spaces}");
     }
 }

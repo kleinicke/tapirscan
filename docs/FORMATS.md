@@ -512,23 +512,34 @@ At Medium effort and up, Code 128, Code 93, Code 39 (wide elements two or three
 times the narrow ones), Codabar (twice), ITF (three or two times) and MSI Plessey
 whose bars and spaces are about a pixel wide are also read from gray levels when
 no linear read comes from the thresholded runs: rows averaged along the bars of
-the strongest boxes (also lengthened over edges that continue beyond them, as such
-symbols are often located only in part) are matched character by character against
-blurred patterns, with the symbol length, a perspective change of the module width
-and the blur fitted to the start and stop patterns (under heavy blur, also a
-little inside the outermost ends found, which a light background around the symbol
-pushes outside its outer bars). Every character must match its pattern closely and
-clearly better than any other, and the best patterns must pass the check
-characters on their own, so such a read is never repaired. The patterns of one
-ratio may still pass on a Code 39 or ITF symbol of the other, with a wrong
-character or from a start-like pattern inside it, so unless the first read fits
-very closely both ratios are tried and the better read wins. Codabar characters of
-ten and eleven modules take the widths that fill the symbol best. Code 39, ITF,
-Codabar and MSI Plessey have no check character: their reads need a closer fit,
-three light modules beyond both ends (two and a half for Codabar, whose start and
-stop characters cannot occur inside a symbol), and the same pattern in the upper
-and lower rows of the box; an ITF read needs at least three digit pairs, and
-Codabar and MSI Plessey reads four characters.
+the strongest boxes (also lengthened over edges that continue beyond them, and
+once more if they continue as far as was looked, as such symbols are often located
+only in part) are matched character by character against blurred patterns, with
+the symbol length, a perspective change of the module width and the blur fitted to
+the start and stop patterns (under heavy blur, also a little inside the outermost
+ends found, which a light background around the symbol pushes outside its outer
+bars). The rows are read against the box's light and dark levels and, if that
+fails and those levels vary along the box by at least 15% of its contrast, against
+levels taken in blocks of five wide modules, so glare or shading across a symbol
+does not hide its bars; a light level stays at least as light as the paper at the
+symbol's ends. If the box as located gives no read, its rows are read again from
+the mean of every three samples, for modules wider than about two and a half
+pixels (blur or motion over several pixels), where their middle level is crossed
+at least eight times and on average no more often than every 7.5 pixels. Code 93
+symbols may hold up to 80 symbol characters (most full ASCII characters take two),
+the others up to 40. Every character must match its pattern closely and clearly
+better than any other, and the best patterns must pass the check characters on
+their own, so such a read is never repaired. The patterns of one ratio may still
+pass on a Code 39 or ITF symbol of the other, with a wrong character or from a
+start-like pattern inside it, so unless the first read fits very closely both
+ratios are tried and the better read wins. Codabar characters of ten and eleven
+modules take the widths that fill the symbol best. Code 39, ITF, Codabar and MSI
+Plessey have no check character: their reads need a closer fit, three light
+modules beyond both ends (two and a half for Codabar, whose start and stop
+characters cannot occur inside a symbol), and the same pattern in the upper and
+lower rows of the box; an ITF read needs at least three digit pairs, with quiet
+zones lighter still for only three (such a read also fits inside a blurred EAN or
+UPC symbol), and Codabar and MSI Plessey reads four characters.
 
 ## Effort levels
 

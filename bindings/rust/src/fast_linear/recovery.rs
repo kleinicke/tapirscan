@@ -21,7 +21,8 @@ pub(crate) fn recover_proposals(
 }
 /// Read `symbologies` from the gray levels of rows averaged over the middle half of
 /// the bars of each box (see [`barcode_multiformat::gray_linear`]): symbols whose
-/// bars and spaces are about one pixel wide, which thresholded runs miss.
+/// bars and spaces are about one pixel wide, or blurred over several pixels, which
+/// thresholded runs miss.
 #[cfg(not(feature = "low"))]
 pub(crate) fn recover_gray_linear(
     image: Image<'_>,
@@ -39,21 +40,36 @@ pub(crate) fn recover_gray_linear(
     let mut reads = Vec::new();
     for proposal in proposals {
         let q = proposal.polygon;
-        let read = read_gray_box(im, q, symbologies, sampler).or_else(|| {
-            let longer = lengthened(im, q, sampler)?;
-            read_gray_box(im, longer, symbologies, sampler)
-        });
+        // Lengthening serves symbols of pixel-scale modules located in part, so wide
+        // modules are read in the box as located only.
+        let mut read = read_gray_box(im, q, symbologies, true, sampler);
+        let mut current = q;
+        for _ in 0..LENGTHENINGS {
+            if read.is_some() {
+                break;
+            }
+            let Some((longer, open)) = lengthened(im, current, sampler) else {
+                break;
+            };
+            read = read_gray_box(im, longer, symbologies, false, sampler);
+            if !open {
+                break;
+            }
+            current = longer;
+        }
         reads.extend(read);
     }
     Ok(reads)
 }
 
-/// The gray read of `symbologies` in box `q` (see [`recover_gray_linear`]).
+/// The gray read of `symbologies` in box `q` (see [`recover_gray_linear`]), with
+/// modules wider than the pixel-scale ones if `wide`.
 #[cfg(not(feature = "low"))]
 fn read_gray_box(
     im: ImageView<'_>,
     q: Quad,
     symbologies: &[barcode_multiformat::gray_linear::Symbology],
+    wide: bool,
     sampler: &mut barcode_research_core::fast_profile::Sampler,
 ) -> Option<Read> {
     const ROWS: usize = 9;
@@ -93,18 +109,24 @@ fn read_gray_box(
     // and lower rows to agree, as they do not in other textures.
     let inner = [at(0.), at(1.)];
     let agrees = agreement(upper, lower, inner) >= MIN_AGREEMENT;
-    let found = symbologies
-        .iter()
-        .filter(|symbology| agrees || symbology.has_check())
+    let px_per_sample = barcode_multiformat::numeric::f64_f32(length / last);
+    let symbologies = || {
+        symbologies
+            .iter()
+            .filter(|symbology| agrees || symbology.has_check())
+    };
+    let found = symbologies()
         .find_map(|&symbology| {
-            barcode_multiformat::gray_linear::read(
-                symbology,
-                &sum,
-                inner,
-                barcode_multiformat::numeric::f64_f32(length / last),
-            )
-        });
-    let found = found?;
+            barcode_multiformat::gray_linear::read(symbology, &sum, inner, px_per_sample)
+        })
+        .or_else(|| {
+            if !wide {
+                return None;
+            }
+            symbologies().find_map(|&symbology| {
+                barcode_multiformat::gray_linear::read_wide(symbology, &sum, inner, px_per_sample)
+            })
+        })?;
     let u = |x: f32| f64::from(x) / last * (1. + 2. * PAD) - PAD;
     let (left, right) = (u(found.ends[0]), u(found.ends[1]));
     let read = found.read;
@@ -136,15 +158,20 @@ fn read_gray_box(
     })
 }
 
+/// Lengthenings of a box whose edges continue as far as the last one looked.
+#[cfg(not(feature = "low"))]
+const LENGTHENINGS: usize = 2;
+
 /// Box `q` lengthened along its scan axis over the edges that continue beyond its ends
 /// in its middle row, up to a light or flat gap of ten pixels: a symbol about a pixel
-/// per module is often located only in part. `None` if it barely grows.
+/// per module is often located only in part. Also whether the edges continue to the
+/// end of the reach. `None` if it barely grows.
 #[cfg(not(feature = "low"))]
 fn lengthened(
     im: ImageView<'_>,
     q: Quad,
     sampler: &mut barcode_research_core::fast_profile::Sampler,
-) -> Option<Quad> {
+) -> Option<(Quad, bool)> {
     // Box lengths searched beyond each end, samples per pixel and the gap that ends a
     // symbol, in samples.
     const REACH: f64 = 1.5;
@@ -186,13 +213,17 @@ fn lengthened(
     let left = reach(&mut steps.iter().enumerate().take(first).rev(), first);
     let u = |i: usize| usize_f64(i) / last * (1. + 2. * REACH) - REACH;
     let (lo, hi) = (u(left), u(right + 1));
+    let open = left == 0 || right + 1 >= steps.len();
     (hi - lo > 1.1).then(|| {
-        [
-            point(q, lo, 0.),
-            point(q, hi, 0.),
-            point(q, hi, 1.),
-            point(q, lo, 1.),
-        ]
+        (
+            [
+                point(q, lo, 0.),
+                point(q, hi, 0.),
+                point(q, hi, 1.),
+                point(q, lo, 1.),
+            ],
+            open,
+        )
     })
 }
 /// Correlation of the upper and lower rows of a box that unchecked gray reads need.
