@@ -225,6 +225,8 @@ fn scan_prepared_impl(
         return Ok(Result {
             proposals: localization.proposals,
             further_proposals: localization.sheet,
+            #[cfg(feature = "medium")]
+            fine_proposals: None,
             localization_omitted: localization.omitted,
             localization_work_limited: localization.work_limited,
             search_window: window_scanned.then_some(localization.search_window),
@@ -311,6 +313,39 @@ fn scan_prepared_impl(
             &mut scan,
             &mut scanner.fast_profiles,
         )?;
+    }
+    // Small reads in a large frame: scan the boxes of a finer vote. Before detail recovery,
+    // their candidates would take its seeds from symbols of the first boxes.
+    #[cfg(feature = "medium")]
+    let fine_proposals = if allow_restoration {
+        let reads: Vec<Quad> = scan
+            .frame
+            .barcodes
+            .iter()
+            .map(|b| b.detection.polygon)
+            .chain(retail.iter().map(|r| r.polygon))
+            .collect();
+        segment_voting::fine_boxes(image, &reads, &localization.proposals, &localization.sheet)
+    } else {
+        None
+    };
+    #[cfg(feature = "medium")]
+    if let Some(boxes) = &fine_proposals {
+        let boxes: Vec<Quad> = boxes
+            .iter()
+            .map(|p| p.polygon)
+            .filter(|q| !source.texture(q))
+            .collect();
+        for batch in boxes.chunks(SHEET_BATCH) {
+            retail.extend(scan_extra_boxes(
+                scanner,
+                im,
+                batch,
+                policy,
+                shared_retail,
+                &mut scan,
+            )?);
+        }
     }
     #[cfg(feature = "medium")]
     if window_evidence && scan.frame.barcodes.is_empty() && retail.is_empty() {
@@ -473,6 +508,8 @@ fn scan_prepared_impl(
         proposals: localization.proposals,
         #[cfg(not(feature = "low"))]
         further_proposals: localization.sheet,
+        #[cfg(feature = "medium")]
+        fine_proposals,
         localization_omitted: localization.omitted,
         localization_work_limited: localization.work_limited,
         search_window: window_scanned.then_some(localization.search_window),

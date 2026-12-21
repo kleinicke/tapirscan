@@ -563,8 +563,11 @@ These are internal reader effort levels, not comparable work or confidence score
 
 - **Linear formats:** on frames whose long side exceeds 1536 pixels, High also
   localizes non-retail linear formats on a half-scale raster and Very High on
-  overlapping 1536-pixel windows. Low and Medium localize on a 768-pixel raster
-  only; for small codes in large photos, crop around them.
+  overlapping 1536-pixel windows. Low and Medium localize on a 768-pixel raster;
+  where Medium reads a symbol shorter than 80 pixels on it in a frame of more
+  than 1024 pixels, it localizes again on a 1152-pixel raster and scans the new
+  boxes for retail and the other linear formats (ITF of at least 8 digits there).
+  For other small codes in large photos, crop around them.
 - **QR Code:** every mode retries tiny unread images (up to 300 pixels) on an
   enlarged copy. Medium adds gray resampling for grids that fail to decode, a
   block-threshold pass where a QR candidate stayed unread, and retries of large

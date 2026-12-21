@@ -55,6 +55,19 @@ const SHEET_PROPOSALS: usize = 64;
 /// parallel strokes are mostly text, while even an 8-digit symbol has about 40 bar edges.
 const SMALL_BOX: f64 = 0.03;
 const SMALL_MEMBERS: usize = 10;
+/// A frame of more than [`FINE_MIN_SIDE`] pixels with a read symbol shorter than
+/// [`FINE_READ_LENGTH`] pixels on the working raster is voted again on a raster of
+/// [`FINE_WORK`] pixels: the working raster merges or blurs away more symbols of that size.
+/// A fine box that covers this share of a working-raster box, and is covered by it as much,
+/// repeats it.
+#[cfg(feature = "medium")]
+const FINE_MIN_SIDE: f64 = 1024.;
+#[cfg(feature = "medium")]
+const FINE_READ_LENGTH: f64 = 80.;
+#[cfg(feature = "medium")]
+const FINE_WORK: f64 = 1152.;
+#[cfg(feature = "medium")]
+const FINE_REPEAT: f64 = 0.5;
 
 pub(crate) struct Localized {
     pub proposals: Vec<Proposal>,
@@ -774,7 +787,50 @@ fn fragment_unions(out: &[(Proposal, usize)]) -> Vec<(Proposal, usize)> {
 }
 
 pub(crate) fn localize(image: Image<'_>) -> Localized {
-    let (g, w, h, s) = gray(image, WORK);
+    localize_at(image, WORK)
+}
+
+/// The boxes of a second vote over a frame with small reads (see [`FINE_WORK`]), or `None`
+/// where the frame is not voted again. Boxes that repeat one of `proposals` or `further`, the
+/// first vote's, or that cross one of `reads` are left out.
+#[cfg(feature = "medium")]
+pub(crate) fn fine_boxes(
+    image: Image<'_>,
+    reads: &[Quad],
+    proposals: &[Proposal],
+    further: &[Proposal],
+) -> Option<Vec<Proposal>> {
+    use crate::geometry::{distance, overlap_quads};
+    let long = image.width.max(image.height) as f64;
+    let length = |q: &Quad| distance(q[0], q[1]).max(distance(q[1], q[2]));
+    if long <= FINE_MIN_SIDE
+        || !reads
+            .iter()
+            .any(|q| length(q) * WORK / long < FINE_READ_LENGTH)
+    {
+        return None;
+    }
+    let fine = localize_at(image, FINE_WORK.min(long));
+    let repeats = |p: &Quad, q: &Quad| {
+        overlap_quads(p, q).1 >= FINE_REPEAT && overlap_quads(q, p).1 >= FINE_REPEAT
+    };
+    Some(
+        fine.proposals
+            .into_iter()
+            .chain(fine.more)
+            .filter(|p| !reads.iter().any(|q| overlap_quads(q, &p.polygon).0 > 0.))
+            .filter(|p| {
+                !proposals
+                    .iter()
+                    .chain(further)
+                    .any(|q| repeats(&p.polygon, &q.polygon))
+            })
+            .collect(),
+    )
+}
+
+fn localize_at(image: Image<'_>, work: f64) -> Localized {
+    let (g, w, h, s) = gray(image, work);
     let segs = segments(&g, w, h);
     if segs.is_empty() {
         return Localized {
@@ -862,6 +918,57 @@ mod tests {
             !out.iter()
                 .any(|(p, _)| more.iter().any(|m| m.polygon == p.polygon))
         );
+    }
+
+    #[cfg(feature = "medium")]
+    #[test]
+    fn small_reads_in_a_large_frame_vote_again_for_boxes_not_yet_known() {
+        let (width, height) = (1600, 1200);
+        let mut data = vec![255u8; width * height];
+        let origins = [(200, 200), (900, 300), (500, 800)];
+        for &(x0, y0) in &origins {
+            let mut x = x0;
+            for k in 0..30 {
+                let bar = 3 + k % 3;
+                for y in y0..y0 + 100 {
+                    data[y * width + x..y * width + x + bar].fill(0);
+                }
+                x += bar + 3 + (k * 7) % 3;
+            }
+        }
+        let frame = image(&data, width, height);
+        let rect = |x: f64, y: f64, w: f64| [[x, y], [x + w, y], [x + w, y + 40.], [x, y + 40.]];
+        // A read 100 pixels long is 48 pixels on the working raster; one of 400 is not small.
+        let small = rect(1300., 1000., 100.);
+        assert!(fine_boxes(frame, &[], &[], &[]).is_none());
+        assert!(fine_boxes(frame, &[rect(1100., 1000., 400.)], &[], &[]).is_none());
+        let boxes = fine_boxes(frame, &[small], &[], &[]).expect("voted again");
+        let centre = |q: &Quad| {
+            [
+                q.iter().map(|p| p[0]).sum::<f64>() / 4.,
+                q.iter().map(|p| p[1]).sum::<f64>() / 4.,
+            ]
+        };
+        let at_pattern = |q: &Quad, (x0, y0): (usize, usize)| {
+            let [x, y] = centre(q);
+            (x - x0 as f64 - 130.).abs() < 60. && (y - y0 as f64 - 50.).abs() < 30.
+        };
+        for &origin in &origins {
+            assert!(
+                boxes.iter().any(|p| at_pattern(&p.polygon, origin)),
+                "{boxes:?}"
+            );
+        }
+        // Boxes crossing a read, or repeating a known box, are left out.
+        let read = rect(250., 220., 150.);
+        let fewer = fine_boxes(frame, &[small, read], &[], &[]).expect("voted again");
+        assert!(!fewer.iter().any(|p| at_pattern(&p.polygon, origins[0])));
+        assert!(fewer.iter().any(|p| at_pattern(&p.polygon, origins[1])));
+        let known = fine_boxes(frame, &[small], &[], &boxes).expect("voted again");
+        assert!(known.is_empty(), "{known:?}");
+        // A frame the working raster already samples at about this scale is not voted again.
+        let narrow = image(&data[..width * 1000], 1000, 1000);
+        assert!(fine_boxes(narrow, &[small], &[], &[]).is_none());
     }
 
     #[test]

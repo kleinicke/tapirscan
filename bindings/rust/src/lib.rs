@@ -95,6 +95,10 @@ pub struct Result {
     /// decodes on a sheet of symbols.
     #[cfg(not(feature = "low"))]
     further_proposals: Vec<Proposal>,
+    /// Boxes of the finer vote over a frame with small reads, when it ran; linear recovery
+    /// decodes them too.
+    #[cfg(feature = "medium")]
+    fine_proposals: Option<Vec<Proposal>>,
     localization_omitted: usize,
     localization_work_limited: bool,
     /// Full-frame search window, when it was scanned.

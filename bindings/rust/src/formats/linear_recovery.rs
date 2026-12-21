@@ -294,7 +294,8 @@ fn inside_fraction(quad: &[[f64; 2]; 4], width: usize, height: usize) -> f64 {
     }
     area(&polygon) / whole
 }
-/// Fewest rows and ITF digits of a read kept from `SourceProfile::StrongBand`.
+/// Fewest rows and ITF digits of a read kept from `SourceProfile::StrongBand`; the ITF digits
+/// also bound reads in the boxes of a finer vote.
 const STRONG_BAND_SUPPORT: u64 = 3;
 const STRONG_ITF_DIGITS: usize = 8;
 
@@ -972,6 +973,73 @@ impl Scanner {
                             if !reads
                                 .iter()
                                 .any(|old| overlap_quads(&read.polygon, &old.polygon).0 > 0.)
+                            {
+                                reads.push(read);
+                            }
+                        }
+                    }
+                }
+                // Small reads in a large frame: decode the boxes of a finer vote, the primary
+                // scan's when it voted again, with the first boxes' readers and then the gray
+                // readers. Retail symbols there are the primary scan's. Such boxes include
+                // unread 2D rows, in which short ITF, without a check digit, can read.
+                #[cfg(feature = "medium")]
+                {
+                    let voted;
+                    let fine =
+                        if let Some(boxes) = primary.and_then(|p| p.fine_proposals.as_deref()) {
+                            boxes
+                        } else {
+                            let linear: Vec<_> = reads
+                                .iter()
+                                .filter(|r| is_linear_read(r))
+                                .map(|r| r.polygon)
+                                .collect();
+                            voted = crate::pipeline::segment_voting::fine_boxes(
+                                image, &linear, proposals, further,
+                            )
+                            .unwrap_or_default();
+                            &voted
+                        };
+                    let unread_by = |found: &[Read], p: &&crate::Proposal| {
+                        !found
+                            .iter()
+                            .any(|r| overlap_quads(&r.polygon, &p.polygon).0 > 0.)
+                    };
+                    let boxes: Vec<_> = fine
+                        .iter()
+                        .filter(|p| unread_by(reads, p))
+                        .copied()
+                        .collect();
+                    let fine_mask = oriented_mask & !UPCE;
+                    if !boxes.is_empty() && fine_mask != 0 {
+                        let (mut extra, _) = crate::fast_linear::recover_proposals_hinted(
+                            image,
+                            &boxes,
+                            fine_mask,
+                            sampler,
+                            &mut Vec::new(),
+                        )?;
+                        let rest: Vec<_> = boxes
+                            .iter()
+                            .filter(|p| unread_by(&extra, p))
+                            .copied()
+                            .collect();
+                        let fine_gray: Vec<_> = gray
+                            .iter()
+                            .copied()
+                            .filter(|&s| s != barcode_multiformat::gray_linear::Symbology::Msi)
+                            .collect();
+                        if !rest.is_empty() && !fine_gray.is_empty() {
+                            extra.extend(crate::fast_linear::recover_gray_linear(
+                                image, &rest, &fine_gray, sampler,
+                            )?);
+                        }
+                        for read in extra {
+                            if (read.format != "ITF" || read.text.len() >= STRONG_ITF_DIGITS)
+                                && !reads
+                                    .iter()
+                                    .any(|old| overlap_quads(&read.polygon, &old.polygon).0 > 0.)
                             {
                                 reads.push(read);
                             }

@@ -352,6 +352,14 @@
   copy, which has fewer specks. Synthetic display frames of POSTNET, RM4SCC, KIX
   and Intelligent Mail 285 -> 288 of 320; no new reads on the development sets
   scanned for every postal format, at 1–3 % more time there.
+- Small symbols in large frames are read more often in Medium: where a symbol
+  read in a frame of more than 1024 pixels is shorter than 80 pixels on the
+  768-pixel localization raster, segment voting runs again on a 1152-pixel
+  raster. Its new boxes are scanned for retail symbols after detail recovery and
+  decoded for the other linear formats (ITF of at least 8 digits). Synthetic
+  sheets of small symbols 13043 -> 14006 of 21572 (every linear family);
+  development photos 6735 -> 6747; no lost reads, at up to 1.5 % more time on
+  the other development sets.
 
 ## 1.8.1
 
