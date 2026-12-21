@@ -89,7 +89,13 @@ fn cross(
         widths[ring * 2 + 1] = crate::numeric::usize_f32(right - previous);
     }
     // The outer ring can touch a data hexagon on one side. Its opposite
-    // cross-section still measures the ring width without that attachment.
+    // cross-section still measures the ring width without that attachment. Under
+    // blur it can touch data on both sides; there the inner dark rings give its width.
+    let inner = (widths[0] + widths[1] + widths[4] + widths[5]) / 4.;
+    if widths[8].min(widths[9]) > inner * 1.5 {
+        widths[8] = inner;
+        widths[9] = inner;
+    }
     let outer = widths[8].min(widths[9]);
     if widths[8].max(widths[9]) > outer * 1.5 {
         widths[8] = outer;
@@ -184,6 +190,11 @@ fn centers_with_rows(
         crate::finder_budget::for_each_start(plan, &starts, first_dark, end, |i| {
             let mut widths = [0f32; 11];
             widths.copy_from_slice(&runs[i..i + 11]);
+            let inner = (widths[2] + widths[4] + widths[6] + widths[8]) / 4.;
+            if widths[0].min(widths[10]) > inner * 1.5 {
+                widths[0] = inner;
+                widths[10] = inner;
+            }
             let outer = widths[0].min(widths[10]);
             if widths[0].max(widths[10]) > outer * 1.5 {
                 widths[0] = outer;
@@ -233,7 +244,7 @@ fn centers_with_rows(
                 continue;
             }
             // Require the three rings also along oblique rays: linear stripes fail here.
-            if oblique_errors(bits, w, h, [cx, cy], [sx, sy], hx + hy) > 16 {
+            if oblique_errors(bits, w, h, [cx, cy], [sx, sy], hx + hy) > 20 {
                 continue;
             }
             index.insert(cx, cy, sx, sy);
@@ -274,7 +285,7 @@ fn oblique_errors(
             ) != Some(ring % 2 == 1)
             {
                 errors += 1;
-                if errors > 16 {
+                if errors > 20 {
                     return errors;
                 }
             }
@@ -433,6 +444,235 @@ fn score(bits: &[bool], w: usize, h: usize, t: &[f32; 6], template: &[(f32, f32,
     }
     errors
 }
+/// First step sizes of the corrections [`refine`] tries: a shift in modules, the four
+/// linear terms and the two projective terms.
+const REFINE_STEPS: [f32; 8] = [0.25, 0.25, 0.01, 0.01, 0.01, 0.01, 0.001, 0.001];
+/// The levels of [`refine`]: the radius in modules of the data modules it samples, and
+/// the divisor of [`REFINE_STEPS`]. Near the bullseye a small error of scale or rotation
+/// moves the samples least, so the shift settles there before the outer modules join;
+/// fitted to all modules at once, a center off by a third of a module can lock onto
+/// the wrong row.
+const REFINE_LEVELS: [(f32, f32); 5] = [
+    (8., 1.),
+    (8., 2.),
+    (f32::INFINITY, 2.),
+    (f32::INFINITY, 4.),
+    (f32::INFINITY, 8.),
+];
+/// Spread evaluations a refinement may spend.
+const REFINE_EVALUATIONS: usize = 400;
+/// The refinement starts of a frame: bullseye center and linear part of the finder
+/// transform.
+#[derive(Default)]
+struct Refinements(Vec<([f32; 2], [f32; 4])>);
+impl Refinements {
+    /// Whether `finder` is a new start for the bullseye `c`, then recorded: up to four
+    /// per bullseye, as refinements from starts a degree or a scale step apart end at
+    /// the same optimum.
+    fn admit(&mut self, c: &Center, finder: &[f32; 6]) -> bool {
+        let linear = [finder[0], finder[1], finder[3], finder[4]];
+        let near: Vec<&[f32; 4]> = self
+            .0
+            .iter()
+            .filter(|(center, _)| (center[0] - c.x).hypot(center[1] - c.y) < c.sx * 4.)
+            .map(|(_, other)| other)
+            .collect();
+        if near.len() >= 4
+            || near
+                .iter()
+                .any(|other| other.iter().zip(linear).all(|(a, b)| (a - b).abs() < 0.1))
+        {
+            return false;
+        }
+        self.0.push(([c.x, c.y], linear));
+        true
+    }
+}
+/// The affine finder transform `finder` after the module-space correction
+/// `[dx, dy, xx, xy, yx, yy, gx, gy]`, which maps `(x, y)` to
+/// `((1 + xx) x + xy y + dx, yx x + (1 + yy) y + dy)` over `gx x + gy y + 1`, as one
+/// projective transform.
+fn corrected(finder: &[f32; 6], correction: &[f32; 8]) -> [f32; 8] {
+    let [dx, dy, xx, xy, yx, yy, gx, gy] = *correction;
+    let row = |u: f32, v: f32, z: f32| {
+        [
+            u * (1. + xx) + v * yx + z * gx,
+            u * xy + v * (1. + yy) + z * gy,
+            u * dx + v * dy + z,
+        ]
+    };
+    let [m0, m1, m2] = row(finder[0], finder[1], finder[2]);
+    let [m3, m4, m5] = row(finder[3], finder[4], finder[5]);
+    [m0, m1, m2, m3, m4, m5, gx, gy]
+}
+/// Variance of the gray samples at the data module centers within `radius` modules
+/// under `map`, or `None` off the frame. Samples that hit module centers rather than
+/// their edges spread most.
+fn spread(gray: &[u8], w: usize, h: usize, map: &[f32; 8], radius: f32) -> Option<f64> {
+    let (mut count, mut sum, mut squares) = (0f64, 0f64, 0f64);
+    for (i, _) in GRID
+        .iter()
+        .enumerate()
+        .filter(|&(_, &position)| position != 0)
+    {
+        let [u, v] = cell(i / 30, i % 30);
+        if u.hypot(v) > radius {
+            continue;
+        }
+        let value = f64::from(crate::gray_sample::bilinear(gray, w, h, map, u, v)?);
+        count += 1.;
+        sum += value;
+        squares += value * value;
+    }
+    Some(squares / count - (sum / count).powi(2))
+}
+/// The finder transform `t` corrected to the module centers of a blurred symbol, whose
+/// thresholded ring edges place the affine fit off by a fraction of a module: steps
+/// of the corrections that raise [`spread`], from coarse to fine.
+fn refine(gray: &[u8], w: usize, h: usize, finder: &[f32; 6]) -> Option<[f32; 8]> {
+    let mut correction = [0f32; 8];
+    let mut evaluations = 0;
+    for (radius, divisor) in REFINE_LEVELS {
+        let steps = REFINE_STEPS.map(|step| step / divisor);
+        let mut best = spread(gray, w, h, &corrected(finder, &correction), radius)?;
+        let mut improved = true;
+        while improved && evaluations < REFINE_EVALUATIONS {
+            improved = false;
+            for (k, step) in steps.iter().enumerate() {
+                for sign in [1f32, -1.] {
+                    let mut trial = correction;
+                    trial[k] += sign * step;
+                    evaluations += 1;
+                    if let Some(value) = spread(gray, w, h, &corrected(finder, &trial), radius)
+                        .filter(|&value| value > best)
+                    {
+                        (best, correction, improved) = (value, trial, true);
+                    }
+                }
+            }
+        }
+    }
+    Some(corrected(finder, &correction))
+}
+/// The symbol read from gray samples under the refinement of `finder`. Symbols of six
+/// pixels per module or more are refined on a copy of their region averaged down to
+/// three to six pixels per module first: there the sharp module edges leave the spread
+/// flat around the module centers, with nothing for the steps to climb.
+fn gray_read(gray: &[u8], w: usize, h: usize, finder: &[f32; 6]) -> Option<crate::qr::Payload> {
+    let read = |gray: &[u8], w: usize, h: usize, finder: &[f32; 6]| {
+        refine(gray, w, h, finder)
+            .and_then(|map| gray_matrix(gray, w, h, &map))
+            .and_then(|matrix| maxicode::decode_matrix(&matrix))
+    };
+    let factor = crate::numeric::f32_usize(finder[0].hypot(finder[3]) / 3.);
+    if factor >= 2 {
+        let (patch, width, height, origin) = averaged_region(gray, w, h, finder, factor)?;
+        let scale = crate::numeric::usize_f32(factor);
+        let local = [
+            finder[0] / scale,
+            finder[1] / scale,
+            (finder[2] - origin[0]) / scale,
+            finder[3] / scale,
+            finder[4] / scale,
+            (finder[5] - origin[1]) / scale,
+        ];
+        if let Some(payload) = read(&patch, width, height, &local) {
+            return Some(payload);
+        }
+    }
+    read(gray, w, h, finder)
+}
+/// The region of the symbol under `finder` with a margin of two modules, as means of
+/// `factor` by `factor` pixel blocks: the blocks, their columns and rows, and the
+/// frame position of the first block's corner.
+fn averaged_region(
+    gray: &[u8],
+    w: usize,
+    h: usize,
+    finder: &[f32; 6],
+    factor: usize,
+) -> Option<(Vec<u8>, usize, usize, [f32; 2])> {
+    let corners =
+        [[-17., -16.], [17., -16.], [17., 16.], [-17., 16.]].map(|[x, y]| point(finder, x, y));
+    let bound = |axis: usize, limit: usize| {
+        let low = corners
+            .iter()
+            .map(|c| c[axis])
+            .fold(f32::INFINITY, f32::min);
+        let high = corners
+            .iter()
+            .map(|c| c[axis])
+            .fold(f32::NEG_INFINITY, f32::max);
+        let low = crate::numeric::f32_usize(low.max(0.)).min(limit);
+        let high = crate::numeric::f32_usize(high.max(0.).ceil()).min(limit);
+        (low, high.saturating_sub(low) / factor)
+    };
+    let ((left, width), (top, height)) = (bound(0, w), bound(1, h));
+    if width < 2 || height < 2 {
+        return None;
+    }
+    let area = u32::try_from(factor * factor).ok()?;
+    let mut patch = Vec::with_capacity(width * height);
+    for row in 0..height {
+        for column in 0..width {
+            let (x, y) = (left + column * factor, top + row * factor);
+            let sum: u32 = (y..y + factor)
+                .flat_map(|y| &gray[y * w + x..y * w + x + factor])
+                .map(|&v| u32::from(v))
+                .sum();
+            patch.push(u8::try_from((sum + area / 2) / area).ok()?);
+        }
+    }
+    let origin = [
+        crate::numeric::usize_f32(left),
+        crate::numeric::usize_f32(top),
+    ];
+    Some((patch, width, height, origin))
+}
+/// The module matrix under the projective `map` from gray samples: a module is dark
+/// below the mean of a symbol-wide cut and its six neighbors' mean, as blur pulls a
+/// lone module toward its neighbors.
+fn gray_matrix(gray: &[u8], w: usize, h: usize, map: &[f32; 8]) -> Option<Vec<bool>> {
+    let samples = (0..990)
+        .map(|i| {
+            let [u, v] = cell(i / 30, i % 30);
+            crate::gray_sample::bilinear(gray, w, h, map, u, v)
+        })
+        .collect::<Option<Vec<f32>>>()?;
+    let mut sorted = samples.clone();
+    sorted.sort_by(f32::total_cmp);
+    let cut = f32::midpoint(sorted[99], sorted[890]);
+    let value = |row: usize, col: Option<usize>| {
+        col.filter(|&col| row < 33 && col < 30)
+            .map(|col| samples[row * 30 + col])
+    };
+    Some(
+        (0..990usize)
+            .map(|i| {
+                let (row, col) = (i / 30, i % 30);
+                // Rows alternate their half-module offset: the neighbors in the adjacent
+                // rows sit at columns (col - 1, col) below an even row, (col, col + 1)
+                // below an odd one.
+                let (left, right) = if row % 2 == 0 {
+                    (col.checked_sub(1), Some(col))
+                } else {
+                    (Some(col), Some(col + 1))
+                };
+                let mut neighbors = vec![value(row, col.checked_sub(1)), value(row, Some(col + 1))];
+                for adjacent in [row.checked_sub(1), Some(row + 1)].into_iter().flatten() {
+                    neighbors.push(value(adjacent, left));
+                    neighbors.push(value(adjacent, right));
+                }
+                let (sum, count) = neighbors
+                    .into_iter()
+                    .flatten()
+                    .fold((0f32, 0f32), |(sum, count), v| (sum + v, count + 1.));
+                let local = if count > 0. { sum / count } else { cut };
+                samples[i] < f32::midpoint(cut, local)
+            })
+            .collect(),
+    )
+}
 /// The bullseye's shape as the symmetric matrix `[a, b, d]` mapping the unit circle onto it,
 /// scaled to the center's mean pitch: fitted to the first five ring edges along 32 directions,
 /// so a tilt that leans the ellipse off the image axes is followed.
@@ -526,6 +766,8 @@ pub fn detect(
     let mut results: Vec<Detection> = Vec::new();
     let mut limited = false;
     let template = template();
+    let gray = images.gray();
+    let mut refined = Refinements::default();
     for mode in 0..4 {
         if images.is_duplicate(mode) {
             continue;
@@ -596,6 +838,9 @@ pub fn detect(
                         read = perspective_grid().find_map(|tilt| {
                             maxicode::decode_matrix(&sample(bits, w, h, &t, tilt))
                         });
+                    }
+                    if read.is_none() && error <= 2 && refined.admit(&c, &t) {
+                        read = gray_read(gray, w, h, &t);
                     }
                     if let Some(read) = read {
                         results.push(Detection {

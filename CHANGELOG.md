@@ -314,6 +314,15 @@
   0 -> 113 of the same camera set. On the development sets 4 more reads (inverted
   symbols on the atlas sheets) and none lost; up to about 1 % more time on frames
   without inverted symbols, and 1–2 % for EAN-13 alone.
+- Blurred, tilted and large MaxiCode symbols are read more often. Where the
+  thresholded rings place the finder off by a fraction of a module, the module grid
+  is refined on gray samples (shift, scale, shear and perspective, near the
+  bullseye first) until the samples hit module centers; symbols of six pixels per
+  module or more are refined on a copy of their region averaged down first. Ring
+  widths under blur and tilted bullseyes are also tolerated more. Synthetic camera
+  frames of single symbols 62 -> 80 of 120; on the development sets 295 more
+  labelled reads (most of them MaxiCode on the atlas sheets and the all-formats
+  frames) and none lost, at about the same time.
 
 ## 1.8.1
 

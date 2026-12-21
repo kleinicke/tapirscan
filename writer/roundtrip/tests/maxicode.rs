@@ -1,5 +1,8 @@
+use tapirscan_write::augment::{Code, Effects, Scene};
 use tapirscan_write::{Error, Format, Options, StructuredAppend, encode};
-use tapirscan_write_roundtrip::{DIGITS, Rng, read, zint_for, zint_output, zint_path};
+use tapirscan_write_roundtrip::{
+    DIGITS, Rng, read, read_formats_in, zint_for, zint_output, zint_path,
+};
 
 const UPPER: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 const LOWER: &[u8] = b"abcdefghijklmnopqrstuvwxyz";
@@ -70,6 +73,94 @@ fn modes_4_5_6() {
         }
     }
     assert!(done > 60, "{done}");
+}
+
+/// Gaussian blur of 0.4 modules on symbols tilted 35 and 25 degrees, read in Medium:
+/// blur leaves the thresholded rings a fraction of a module off the module centers
+/// and joins the outer ring to the data around it.
+#[test]
+fn blurred_tilted_symbols() {
+    let total = 24u16;
+    let mut read = 0;
+    for seed in 0..total {
+        let mut rng = Rng::new(u64::from(seed) + 100);
+        let data = rng.string(UPPER, 20);
+        let symbol = encode(Format::MaxiCode, &data, &Options::default()).expect("encode");
+        let module = 3.5 + 0.5 * f32::from(seed % 3);
+        let sample = Scene::new(400, 400)
+            .seed(u64::from(seed))
+            .effects({
+                let mut effects = Effects::default();
+                effects.blur = module * 0.4;
+                effects.noise = 2.;
+                effects.jpeg_quality = 80;
+                effects
+            })
+            .add(
+                Code::new(symbol, 200., 200.)
+                    .module_size(module)
+                    .rotate(f32::from(seed) * 37.)
+                    .tilt(35., -25.),
+            )
+            .render()
+            .expect("render");
+        let found = read_formats_in(
+            &sample.image,
+            tapirscan::Format::MaxiCode.into(),
+            tapirscan::Mode::Medium,
+        );
+        read += usize::from(found.iter().any(|b| b.text.as_bytes() == data));
+    }
+    // 24 of 24 when written; about half before the gray refinement.
+    assert!(read >= 22, "{read}/{total}");
+}
+
+/// Large symbols drawn with their data rows 7 % closer than the hexagonal tiling around
+/// a round bullseye, as some rasterizing encoders draw them. The bullseye then misplaces
+/// the outer rows by a module, and at ten or more pixels per module the flat module
+/// interiors give the gray refinement no slope to climb toward them.
+#[test]
+fn large_modules_on_a_compressed_row_pitch() {
+    let total = 12u16;
+    let mut read = 0;
+    for seed in 0..total {
+        let mut rng = Rng::new(u64::from(seed) + 200);
+        let data = rng.string(UPPER, 20);
+        let symbol = encode(Format::MaxiCode, &data, &Options::default()).expect("encode");
+        let module = 10. + f32::from(seed % 4) * 2.;
+        let (sin, cos) = (f32::from(seed) * 0.65).sin_cos();
+        // The bullseye center in modules from the symbol's top-left corner.
+        let (cx, cy) = (14.5, 16. * 0.866_025_4 + 0.577_350_3);
+        let side = 720u16;
+        let image = tapirscan_write::Image {
+            width: side.into(),
+            height: side.into(),
+            channels: 1,
+            data: (0..side)
+                .flat_map(|row| (0..side).map(move |column| (column, row)))
+                .map(|(column, row)| {
+                    // Pixel center relative to the frame center, in modules, rotated.
+                    let x = (f32::from(column) + 0.5 - 360.) / module;
+                    let y = (f32::from(row) + 0.5 - 360.) / module;
+                    let (u, v) = (x * cos - y * sin, x * sin + y * cos);
+                    let stretch = if u.hypot(v) < 4.6 { 1. } else { 1. / 0.93 };
+                    if symbol.dark_at(cx + u, cy + v * stretch) {
+                        30
+                    } else {
+                        225
+                    }
+                })
+                .collect(),
+        };
+        let found = read_formats_in(
+            &image,
+            tapirscan::Format::MaxiCode.into(),
+            tapirscan::Mode::Medium,
+        );
+        read += usize::from(found.iter().any(|b| b.text.as_bytes() == data));
+    }
+    // 12 of 12 when written; 3 without the averaged copy.
+    assert!(read >= 11, "{read}/{total}");
 }
 
 #[test]
