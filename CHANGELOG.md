@@ -259,6 +259,14 @@
   34, 25 to 39 and 33 to 40, ITF at 2:1 25 to 29 and 35 to 40, Code 39 34 to 35;
   three more labelled reads on the all-format photos, none lost, no new false
   values, time up 0.6 % (1 % with only the formats without a check character).
+- Blurred Code 39 symbols whose wide elements are three times the narrow ones, and
+  ITF symbols with two times, no longer read with a wrong or missing character at
+  Medium and up. The patterns of the usual ratio could pass on them and were kept
+  without trying the other ratio; now the reads of both ratios compete unless the
+  first fits very closely. Of 2,000 rendered blurred symbols of one-pixel modules
+  each: Code 39 at 3:1 from 44 to 4 wrong values (40 more right), ITF at 2:1 from
+  21 to 2 (19 more right); same reads on the photo sets, about 4 % more time when
+  Code 39 is scanned alone and 1–3 % for ITF alone.
 
 ## 1.8.1
 

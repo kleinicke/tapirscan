@@ -512,7 +512,10 @@ and the blur fitted to the start and stop patterns (under heavy blur, also a
 little inside the outermost ends found, which a light background around the symbol
 pushes outside its outer bars). Every character must match its pattern closely and
 clearly better than any other, and the best patterns must pass the check
-characters on their own, so such a read is never repaired. Codabar characters of
+characters on their own, so such a read is never repaired. The patterns of one
+ratio may still pass on a Code 39 or ITF symbol of the other, with a wrong
+character or from a start-like pattern inside it, so unless the first read fits
+very closely both ratios are tried and the better read wins. Codabar characters of
 ten and eleven modules take the widths that fill the symbol best. Code 39, ITF,
 Codabar and MSI Plessey have no check character: their reads need a closer fit,
 three light modules beyond both ends (two and a half for Codabar, whose start and

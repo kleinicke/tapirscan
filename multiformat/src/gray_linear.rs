@@ -1173,12 +1173,12 @@ pub fn read(
     px_per_sample: f32,
 ) -> Option<Found> {
     match symbology {
-        Symbology::Code128 => read_with(&CODE128, profile, inner, px_per_sample, &mut false),
-        Symbology::Code93 => read_with(&CODE93, profile, inner, px_per_sample, &mut false),
+        Symbology::Code128 => read_one(&CODE128, profile, inner, px_per_sample),
+        Symbology::Code93 => read_one(&CODE93, profile, inner, px_per_sample),
         Symbology::Code39 => read_either(&CODE39, &CODE39_WIDE, profile, inner, px_per_sample),
         Symbology::Itf => read_either(&ITF, &ITF_NARROW, profile, inner, px_per_sample),
-        Symbology::Codabar => read_with(&CODABAR, profile, inner, px_per_sample, &mut false),
-        Symbology::Msi => read_with(&MSI, profile, inner, px_per_sample, &mut false),
+        Symbology::Codabar => read_one(&CODABAR, profile, inner, px_per_sample),
+        Symbology::Msi => read_one(&MSI, profile, inner, px_per_sample),
     }
 }
 
@@ -1238,9 +1238,11 @@ fn candidates<const N: usize, const S: usize, const L: usize>(
 }
 
 /// Read a symbol of `first`'s symbology from `profile`, or with `second`, the same
-/// symbology at the other common ratio of wide to narrow elements. `second` is tried
+/// symbology at the other common ratio of wide to narrow elements. Templates of one
+/// ratio may pass on a symbol of the other, with a wrong character or only from a
+/// start-like pattern inside it, so the reads of both compete. `second` is tried
 /// only where the start and stop patterns of `first` fit, which keeps its cost off
-/// boxes of other textures.
+/// boxes of other textures, and no read of `first` fits within [`CLOSE_FIT`].
 fn read_either<
     const N: usize,
     const S: usize,
@@ -1256,26 +1258,70 @@ fn read_either<
     px_per_sample: f32,
 ) -> Option<Found> {
     let mut ends_fit = false;
-    let found = read_with(first, profile, inner, px_per_sample, &mut ends_fit);
-    if found.is_some() || !ends_fit {
-        return found;
+    let mut reads = read_with(first, profile, inner, px_per_sample, &mut ends_fit);
+    if ends_fit && reads.iter().all(|read| read.1 >= CLOSE_FIT) {
+        reads.extend(read_with(
+            second,
+            profile,
+            inner,
+            px_per_sample,
+            &mut ends_fit,
+        ));
     }
-    read_with(second, profile, inner, px_per_sample, &mut ends_fit)
+    choose(reads)
 }
 
-/// Read a symbol of `spec` from `profile`; `ends_fit` tells whether any candidate
-/// start and stop patterns fit within `spec.max_end_cost`.
+/// A read whose templates fit this closely leaves no room for another ratio's.
+const CLOSE_FIT: f32 = 0.025;
+
+/// Read a symbol of `spec` from `profile`.
+fn read_one<const N: usize, const S: usize, const L: usize>(
+    spec: &'static Spec<N, S, L>,
+    profile: &[f32],
+    inner: [f32; 2],
+    px_per_sample: f32,
+) -> Option<Found> {
+    choose(read_with(spec, profile, inner, px_per_sample, &mut false))
+}
+
+/// A read, its mean residual, modules and characters.
+type Scored = (Found, f32, usize, usize);
+
+/// Of the best read and those whose ends take in its own with more characters, the
+/// best of the latter: a stop-like pattern inside a symbol may fit better than the
+/// true stop.
+fn choose(mut reads: Vec<Scored>) -> Option<Found> {
+    reads.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let (best, _, modules, count) = reads.first()?;
+    let (ends, count) = (best.ends, *count);
+    let pitch = (ends[1] - ends[0]) / usize_f32(*modules);
+    let index = reads
+        .iter()
+        .position(|(found, _, _, longer)| *longer > count && takes_in(found.ends, ends, pitch))
+        .unwrap_or(0);
+    Some(reads.swap_remove(index).0)
+}
+
+/// Whether ends `outer` take in ends `inner` to within `pitch`.
+fn takes_in(outer: [f32; 2], inner: [f32; 2], pitch: f32) -> bool {
+    outer[0] <= inner[0] + pitch && outer[1] >= inner[1] - pitch
+}
+
+/// Reads of a symbol of `spec` from `profile`, for [`choose`]; `ends_fit` tells
+/// whether any candidate start and stop patterns fit within `spec.max_end_cost`.
 fn read_with<const N: usize, const S: usize, const L: usize>(
     spec: &'static Spec<N, S, L>,
     profile: &[f32],
     inner: [f32; 2],
     px_per_sample: f32,
     ends_fit: &mut bool,
-) -> Option<Found> {
-    let last = usize_f32(profile.len().checked_sub(1)?);
+) -> Vec<Scored> {
+    let Some(last) = profile.len().checked_sub(1).map(usize_f32) else {
+        return Vec::new();
+    };
     // Boxes may take in some margin, but not this much.
     if 0.8 * (inner[1] - inner[0]) * px_per_sample > usize_f32(spec.longest()) * PITCH[1] {
-        return None;
+        return Vec::new();
     }
     let forward: Vec<f32> = profile.iter().map(|v| 255. - v).collect();
     let backward: Vec<f32> = forward.iter().rev().copied().collect();
@@ -1283,7 +1329,9 @@ fn read_with<const N: usize, const S: usize, const L: usize>(
         (forward, inner),
         (backward, [last - inner[1], last - inner[0]]),
     ];
-    let (candidates, edges) = candidates(spec, &directions, px_per_sample)?;
+    let Some((candidates, edges)) = candidates(spec, &directions, px_per_sample) else {
+        return Vec::new();
+    };
     *ends_fit = candidates
         .first()
         .is_some_and(|candidate| candidate.0.0 < spec.max_end_cost);
@@ -1305,7 +1353,6 @@ fn read_with<const N: usize, const S: usize, const L: usize>(
             .take_while(|candidate| candidate.0.0 < spec.max_end_cost)
     };
     let mut settled = Vec::new();
-    // A candidate's read, its mean residual, modules and characters.
     let mut read_at = |&((_, total, sigma, tau), direction, ends): &Candidate| {
         let dark = &directions[direction].0;
         let (total, tau) = settle(spec, dark, ends, (total, sigma, tau));
@@ -1328,31 +1375,25 @@ fn read_with<const N: usize, const S: usize, const L: usize>(
         );
         Some((Found { read, ends }, fit.cost, total, fit.values.len()))
     };
-    let mut reads: Vec<_> = gated()
+    let mut reads: Vec<Scored> = gated()
         .take(REFINED_LENGTHS)
         .filter_map(&mut read_at)
         .collect();
-    reads.sort_by(|a, b| a.1.total_cmp(&b.1));
-    // A stop-like pattern inside a symbol may fit better than the true stop, and the
-    // whole symbol may not be among the lengths refined: of the best read and those
-    // whose ends take in its own with more characters, the best of the latter wins.
-    let (best, _, modules, count) = reads.first()?;
-    let (ends, count) = (best.ends, *count);
-    let pitch = (ends[1] - ends[0]) / usize_f32(*modules);
-    let takes_in = |outer: [f32; 2]| outer[0] <= ends[0] + pitch && outer[1] >= ends[1] - pitch;
-    let wider = gated()
-        .skip(REFINED_LENGTHS)
-        .find(|&&((_, total, _, _), direction, outer)| {
-            total > *modules && takes_in(forward_ends(direction, outer))
-        });
-    if let Some(read) = wider.and_then(&mut read_at) {
-        reads.push(read);
+    // The whole symbol may not be among the lengths refined: the next length whose
+    // ends take in the best read's is refined too.
+    let best = reads.iter().min_by(|a, b| a.1.total_cmp(&b.1));
+    if let Some(&(Found { ends, .. }, _, modules, _)) = best {
+        let pitch = (ends[1] - ends[0]) / usize_f32(modules);
+        let wider = gated()
+            .skip(REFINED_LENGTHS)
+            .find(|&&((_, total, _, _), direction, outer)| {
+                total > modules && takes_in(forward_ends(direction, outer), ends, pitch)
+            });
+        if let Some(read) = wider.and_then(&mut read_at) {
+            reads.push(read);
+        }
     }
-    let index = reads
-        .iter()
-        .position(|(found, _, _, longer)| *longer > count && takes_in(found.ends))
-        .unwrap_or(0);
-    Some(reads.swap_remove(index).0)
+    reads
 }
 
 #[cfg(test)]
@@ -1554,6 +1595,26 @@ mod tests {
                 let found = super::read(symbology, &gray, ends, 1.).expect(text);
                 assert_eq!(found.read.text, text);
             }
+        }
+    }
+
+    #[test]
+    fn blurred_symbols_of_the_other_ratio_read_whole_and_right() {
+        // The templates of the usual ratio pass on these with a wrong or a missing
+        // character.
+        for (symbology, text, from, to, pitch, sigma) in [
+            (Symbology::Code39, "QERVIRA", 2, 3, 1.05, 0.8),
+            (Symbology::Code39, "HASQEB94HC", 2, 3, 1.05, 0.8),
+            (Symbology::Itf, "91996985", 3, 2, 0.9, 0.7),
+            (Symbology::Itf, "561318591823", 3, 2, 1.2, 0.9),
+        ] {
+            let widths: Vec<u8> = widths(symbology, text, 0)
+                .into_iter()
+                .map(|w| if w == from { to } else { w })
+                .collect();
+            let (gray, ends) = blurred_profile(&widths, pitch, sigma);
+            let found = super::read(symbology, &gray, ends, 1.).expect(text);
+            assert_eq!(found.read.text, text);
         }
     }
 
