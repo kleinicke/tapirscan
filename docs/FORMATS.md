@@ -288,6 +288,9 @@ full bar. They share one reader:
   any of them adds one bar-row search over the whole image; further postal formats add only their decoders on the
   rows found. Other selections never run it.
 - POSTNET and PLANET use only two bar heights. The row search yields such two-state rows only when one of them is selected.
+- Where texture fills the row search's work limit before it reaches the lower
+  half of a frame of at least 1200 pixels on each side and nothing reads, the
+  search runs once more on a half-size copy, which has fewer specks.
 - Bars about a pixel wide, or blurred, merge into one dark shape in which no
   single bar stands out. When no postal symbol reads otherwise, such shapes are
   read from their gray levels: the bands that only some bars cross (above and
@@ -496,7 +499,9 @@ same bars form better-fitting Code 39 characters or a Code 39 read, Code 39 wins
 
 Quiet zones need four modules, or two and a half on a label trimmed close on a
 dark ground, where a dark run wider than any ITF bar lies right beyond both of
-them: a shadow over part of a symbol leaves such a run on one side only.
+them: a shadow over part of a symbol leaves such a run on one side only. Code 39
+and Codabar, whose quiet zones otherwise need three and a half modules, take
+the same trimmed labels.
 
 A symbol of a single digit pair needs quiet zones of seven modules. Its wide bars
 must exceed the narrow ones by as much as the wide spaces do the narrow spaces,
@@ -536,7 +541,9 @@ pass on a Code 39 or ITF symbol of the other, with a wrong character or from a
 start-like pattern inside it, so unless the first read fits very closely both
 ratios are tried and the better read wins. Codabar characters of ten and eleven
 modules take the widths that fill the symbol best. Code 39, ITF, Codabar and MSI
-Plessey have no check character: their reads need a closer fit, three light
+Plessey have no check character: their reads need a closer fit (a Code 39 read
+whose every character leads every other pattern by a wide margin may fit as
+loosely as twice the limit), three light
 modules beyond both ends (two and a half for Codabar, whose start and stop
 characters cannot occur inside a symbol), and the same pattern in the upper and
 lower rows of the box; an ITF read needs at least three digit pairs, with quiet

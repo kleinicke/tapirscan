@@ -40,8 +40,13 @@ const PAD: f64 = 0.08;
 const FULL: f64 = 25.;
 /// Clusters with at least this many segments keep alternative boxes.
 const ALTERNATIVE_SEGMENTS: usize = 10;
-/// Split clusters merge when less than this many box heights apart across the bars.
+/// Split clusters merge when less than this many box heights apart across the bars. A
+/// box within another's length stays apart if it is lower than this share of the other
+/// and has the segments to be kept on its own: a symbol on stripes or similar texture
+/// would vanish into the texture's larger box. Lower parts that lengthen a box, as an
+/// occluded stretch of a symbol, and specks inside it still join.
 const MERGE_GAP: f64 = 0.3;
+const MERGE_HEIGHT: f64 = 0.5;
 const MAX_PROPOSALS: usize = 24;
 /// Boxes kept beyond [`MAX_PROPOSALS`] for a sheet of symbols, scanned only once the first
 /// boxes read many of them.
@@ -645,7 +650,12 @@ fn merge_split(
                 .collect();
             let b0 = proj.iter().copied().fold(f64::INFINITY, f64::min);
             let b1 = proj.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-            if dv.abs() > 0.3 * hp || (b0 - wa).max(-b1) > MERGE_GAP * ha {
+            let hq = (q[3][0] - q[0][0]).hypot(q[3][1] - q[0][1]);
+            let inside = b0 >= 0. && b1 <= wa;
+            if dv.abs() > 0.3 * hp
+                || (b0 - wa).max(-b1) > MERGE_GAP * ha
+                || (inside && n >= SMALL_MEMBERS && hq < MERGE_HEIGHT * ha)
+            {
                 continue;
             }
             let (lo, hi) = (b0.min(0.), b1.max(wa));
@@ -852,5 +862,40 @@ mod tests {
             !out.iter()
                 .any(|(p, _)| more.iter().any(|m| m.polygon == p.polygon))
         );
+    }
+
+    #[test]
+    fn parts_of_one_height_merge_but_symbols_keep_their_box_inside_texture() {
+        let rect = |x0: f64, y0: f64, x1: f64, y1: f64, n: usize| {
+            (
+                Proposal {
+                    polygon: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]],
+                    score: 1.,
+                },
+                n,
+            )
+        };
+        let halves = merge_split(
+            vec![rect(0., 0., 100., 50., 30), rect(110., 0., 200., 50., 25)],
+            &mut [],
+        );
+        assert_eq!(halves.len(), 1);
+        assert_eq!(halves[0].0.polygon[1], [200., 0.]);
+        // A frame of stripes votes for one large box around the symbol's smaller one.
+        let symbol = rect(400., 200., 800., 330., 60);
+        let kept = merge_split(vec![rect(0., 0., 1280., 720., 300), symbol], &mut []);
+        assert_eq!(kept.len(), 2);
+        assert!(kept.iter().any(|(p, _)| p.polygon == symbol.0.polygon));
+        // Specks too few to stand alone, and a lower stretch that lengthens a box, join.
+        let specks = merge_split(
+            vec![rect(0., 0., 100., 50., 30), rect(40., 20., 50., 32., 6)],
+            &mut [],
+        );
+        assert_eq!((specks.len(), specks[0].1), (1, 36));
+        let stretch = merge_split(
+            vec![rect(0., 0., 100., 50., 30), rect(95., 20., 150., 32., 17)],
+            &mut [],
+        );
+        assert_eq!((stretch.len(), stretch[0].0.polygon[1]), (1, [150., 0.]));
     }
 }

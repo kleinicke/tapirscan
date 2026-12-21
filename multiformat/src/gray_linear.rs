@@ -65,6 +65,8 @@ const MIN_MARGIN: f32 = 0.02;
 /// The same limits for symbologies without a check character.
 const UNCHECKED_MAX_COST: f32 = 0.1;
 const UNCHECKED_MIN_MARGIN: f32 = 0.1;
+/// The lead of every character that admits a read up to a spec's `strong_cost`.
+const STRONG_MARGIN: f32 = 0.2;
 /// Values per character the refinement chooses among, and its rounds of picking them.
 const SHORTLIST: usize = 4;
 const ROUNDS: usize = 4;
@@ -144,6 +146,10 @@ struct Spec<const N: usize, const S: usize, const L: usize> {
     /// Largest residual sum of the start and stop patterns of a length worth
     /// refining: true symbols of most symbologies fit their ends well.
     max_end_cost: f32,
+    /// Largest mean residual of a read without a check character whose every
+    /// character leads its runner-up by [`STRONG_MARGIN`]: zero where blurred
+    /// characters of other values can lead that far.
+    strong_cost: f32,
     /// The read of values from the start up to the last check character and of the
     /// stop pattern's index, if they pass the checks.
     accept: fn(&[usize], usize, f32) -> Option<Read>,
@@ -182,6 +188,7 @@ static CODE128: Spec<22, 26, 22> = Spec {
     short_quiet: (0, 0.),
     max_data: MAX_DATA,
     max_end_cost: f32::INFINITY,
+    strong_cost: 0.,
     accept: |values, _, error| {
         let (check, values) = values.split_last()?;
         let sum = values[0]
@@ -216,6 +223,7 @@ static CODE39: Spec<26, 24, 26> = Spec {
     short_quiet: (0, 0.),
     max_data: MAX_DATA,
     max_end_cost: 0.55,
+    strong_cost: 0.2,
     accept: |values, _, error| {
         let text: String = values[1..]
             .iter()
@@ -256,6 +264,7 @@ static CODE39_WIDE: Spec<32, 30, 32> = Spec {
     short_quiet: (0, 0.),
     max_data: MAX_DATA,
     max_end_cost: 0.55,
+    strong_cost: 0.2,
     accept: |values, _, error| {
         let text: String = values[1..]
             .iter()
@@ -314,6 +323,7 @@ static ITF: Spec<36, 10, 44> = Spec {
     short_quiet: (MIN_ITF_PAIRS, SHORT_ITF_QUIET_EDGE),
     max_data: MAX_DATA,
     max_end_cost: 0.5,
+    strong_cost: 0.,
     accept: |values, _, error| {
         let text: String = std::iter::once(values[0] - 100)
             .chain(values[1..].iter().copied())
@@ -355,6 +365,7 @@ static ITF_NARROW: Spec<28, 8, 36> = Spec {
     short_quiet: (MIN_ITF_PAIRS, SHORT_ITF_QUIET_EDGE),
     max_data: MAX_DATA,
     max_end_cost: 0.5,
+    strong_cost: 0.,
     accept: |values, _, error| {
         let text: String = std::iter::once(values[0] - 100)
             .chain(values[1..].iter().copied())
@@ -425,6 +436,7 @@ static MSI: Spec<24, 12, 30> = Spec {
     short_quiet: (0, 0.),
     max_data: MAX_DATA,
     max_end_cost: 0.5,
+    strong_cost: 0.,
     accept: |values, _, error| {
         let text: String = std::iter::once(values[0] - 10)
             .chain(values[1..].iter().copied())
@@ -483,6 +495,7 @@ static CODABAR: Spec<20, 24, 20> = Spec {
     short_quiet: (0, 0.),
     max_data: MAX_DATA,
     max_end_cost: 0.4,
+    strong_cost: 0.,
     accept: |values, stop, error| {
         let text: String = values[1..]
             .iter()
@@ -533,6 +546,7 @@ static CODE93: Spec<18, 24, 18> = Spec {
     // Full ASCII takes two symbol characters for most characters.
     max_data: 2 * MAX_DATA,
     max_end_cost: 0.4,
+    strong_cost: 0.,
     accept: |values, _, error| {
         let data = &values[1..];
         if !crate::linear::code93_checks(data) {
@@ -1623,7 +1637,8 @@ fn read_with<const N: usize, const S: usize, const L: usize>(
         }
         settled.push(key);
         let fit = refine(spec, dark, ends, (total, sigma, tau));
-        if fit.cost >= max_cost || fit.margin < min_margin {
+        let strong = fit.cost < spec.strong_cost && fit.margin >= STRONG_MARGIN;
+        if (fit.cost >= max_cost || fit.margin < min_margin) && !strong {
             return None;
         }
         if spec.quiet > 0. {

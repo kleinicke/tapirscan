@@ -132,6 +132,7 @@ pub fn detect(
     let two_state = mask & TWO_STATE != 0;
     let mut reads: Vec<Detection> = Vec::new();
     let mut limited = false;
+    let mut early_stop = false;
     // The local threshold separates thin bars and the global one recovers large
     // symbols whose bars are wider than the local window. When neither reads,
     // windows about a module across separate blurred bars. Next to the paper at
@@ -163,7 +164,8 @@ pub fn detect(
                     effort > 0,
                 );
                 combs.extend(found);
-                (rows, stopped)
+                early_stop |= stopped.is_some_and(|y| 2 * y < height);
+                (rows, stopped.is_some())
             }
             Pass::Fine { .. } if !reads.is_empty() => break,
             Pass::Fine { radius, margin } => {
@@ -206,43 +208,77 @@ pub fn detect(
             }
         }
     }
+    if reads.is_empty() && early_stop && effort > 0 {
+        let rows = reduced_rows(image, [width, height], two_state);
+        consume(rows, &selected, regions, &mut reads, Some(([0., 0.], 0.5)));
+    }
     // Bars a module or two across merge in every threshold image. Rows found but
     // not read get a second look at twice the size.
     if reads.is_empty() && effort > 0 {
-        let mut ignored = regions::Regions::default();
-        for crop in crops(&seen, [width, height]) {
-            let [x0, y0, x1, y1] = crop;
-            let (w, h) = ((x1 - x0) * ENLARGE, (y1 - y0) * ENLARGE);
-            let large = crate::resample::bilinear_enlarge(image, width, crop, ENLARGE);
-            let mut images = binarization::Images::new(&large, w, h);
-            let to_image = ([usize_f32(x0), usize_f32(y0)], usize_f32(ENLARGE));
-            for pass in [Pass::Mode(1), FINE, FINE_2] {
-                let (rows, _) = match pass {
-                    Pass::Mode(mode) => four_state::rows(images.get(mode), w, h, two_state),
-                    Pass::Fine { radius, margin } => {
-                        let bits = four_state::fine_threshold(
-                            &large,
-                            images.get(1),
-                            [w, h],
-                            radius,
-                            margin,
-                        );
-                        four_state::rows(&bits, w, h, two_state)
-                    }
-                };
-                let before = reads.len();
-                consume(rows, &selected, &mut ignored, &mut reads, Some(to_image));
-                if reads.len() > before {
-                    break;
-                }
-            }
-        }
+        read_enlarged(
+            image,
+            [width, height],
+            two_state,
+            &seen,
+            &selected,
+            &mut reads,
+        );
     }
     (reads, limited)
 }
 
 /// The factor of the second look at undecoded rows.
 const ENLARGE: usize = 2;
+/// Shortest side of a frame's half-size copy.
+const REDUCED_MIN_SIDE: usize = 600;
+
+/// Reads rows found but not read again on copies of their surroundings enlarged
+/// [`ENLARGE`] times.
+fn read_enlarged(
+    image: &[u8],
+    [width, height]: [usize; 2],
+    two_state: bool,
+    seen: &[([[f32; 2]; 4], usize)],
+    selected: &[&Format],
+    reads: &mut Vec<Detection>,
+) {
+    let mut ignored = regions::Regions::default();
+    for crop in crops(seen, [width, height]) {
+        let [x0, y0, x1, y1] = crop;
+        let (w, h) = ((x1 - x0) * ENLARGE, (y1 - y0) * ENLARGE);
+        let large = crate::resample::bilinear_enlarge(image, width, crop, ENLARGE);
+        let mut images = binarization::Images::new(&large, w, h);
+        let to_image = ([usize_f32(x0), usize_f32(y0)], usize_f32(ENLARGE));
+        for pass in [Pass::Mode(1), FINE, FINE_2] {
+            let (rows, _) = match pass {
+                Pass::Mode(mode) => four_state::rows(images.get(mode), w, h, two_state),
+                Pass::Fine { radius, margin } => {
+                    let bits =
+                        four_state::fine_threshold(&large, images.get(1), [w, h], radius, margin);
+                    four_state::rows(&bits, w, h, two_state)
+                }
+            };
+            let before = reads.len();
+            consume(rows, selected, &mut ignored, reads, Some(to_image));
+            if reads.len() > before {
+                break;
+            }
+        }
+    }
+}
+
+/// The rows of a half-size area average of a frame whose texture filled the component
+/// budget before the scan reached its lower half: the copy has fewer specks. Frames
+/// whose copy would be under [`REDUCED_MIN_SIDE`] on a side give none.
+fn reduced_rows(image: &[u8], [width, height]: [usize; 2], two_state: bool) -> Vec<Row> {
+    if width.min(height) < 2 * REDUCED_MIN_SIDE {
+        return Vec::new();
+    }
+    let (w, h) = (width / 2, height / 2);
+    let small = crate::resample::sampled_average(image, width, [0, 0, 2 * w, 2 * h], (w, h));
+    let mut images = binarization::Images::new(&small, w, h);
+    four_state::rows(images.get(1), w, h, two_state).0
+}
 
 /// Image rectangles around the rows `seen` (polygon and bar count), most bars
 /// first. Each extends along its row by the bars a longest symbol could still

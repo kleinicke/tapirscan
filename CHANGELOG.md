@@ -330,6 +330,28 @@
   label photos reduced to 500 pixels 9 -> 29; on the development sets 8 more
   labelled reads (large frames and all-formats frames) and none lost; up to about
   1 % more time when MaxiCode is scanned.
+- Code 39 and Codabar symbols on labels trimmed close to the symbol on a dark
+  ground are read with two and a half modules of quiet zone, as ITF already was,
+  when a dark run wider than any of their bars lies right beyond both ends. Code 39
+  read from gray levels may also fit more loosely where every character clearly
+  leads every other pattern. Synthetic display frames (symbols over a share of the
+  frame width, some on tight labels) Code 39 58 -> 63 and Codabar 52 -> 55 of 80;
+  on the development sets 7 more labelled Code 39 reads (all-formats frames) and
+  none lost, at the same time.
+- Symbols on stripes or similar texture keep a box of their own from Medium up: a
+  box within the length of one at least twice as tall, with enough bar segments
+  of its own, no longer merges into it, while lower parts that lengthen a box (an
+  occluded stretch of a symbol) and specks inside it still join. The same display
+  frames 518 -> 528 of 640 over eight linear formats (EAN-13 and UPC-A 5, MSI
+  Plessey 2, Code 93, Codabar and ITF 1 each); on the development sets 2 more
+  labelled reads (EAN-13 on the real mixed frames, Code 39 on the synthetic format
+  sheets) and none lost, at about the same time.
+- Postal symbols in large frames full of texture are read more often: where the
+  bar-row search stops at its work limit in the upper half of a frame of at least
+  1200 pixels on each side and nothing reads, it runs once more on a half-size
+  copy, which has fewer specks. Synthetic display frames of POSTNET, RM4SCC, KIX
+  and Intelligent Mail 285 -> 288 of 320; no new reads on the development sets
+  scanned for every postal format, at 1–3 % more time there.
 
 ## 1.8.1
 

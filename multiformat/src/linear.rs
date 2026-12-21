@@ -537,6 +537,29 @@ fn quiet_sides(r: &[f32], start: usize, end: usize, module: [f32; 2], min: f32) 
                     }
             }))
 }
+/// Light modules a label trimmed close to the symbol keeps on each side, and the width of
+/// the dark ground right beyond them, wider than any bar of a two-width symbology.
+const LABEL_QUIET: [f32; 2] = [2.5, 7.];
+/// Whether the symbol in runs `start..end` sits on a label trimmed close on a dark
+/// ground: [`LABEL_QUIET`] light modules on both sides with a dark run right beyond
+/// both. A shadow over part of a symbol leaves such a run on one side only.
+fn trimmed_label(r: &[f32], start: usize, end: usize, module: [f32; 2]) -> bool {
+    let side = |quiet: Option<&f32>, beyond: Option<&f32>, module: f32| {
+        quiet.is_some_and(|&q| q >= module * LABEL_QUIET[0])
+            && beyond.is_some_and(|&b| b >= module * LABEL_QUIET[1])
+    };
+    start > 1
+        && side(r.get(start - 1), r.get(start - 2), module[0])
+        && side(r.get(end), r.get(end + 1), module[1])
+}
+/// Whether the leading quiet zone before runs from `start` is `min` modules wide, or
+/// starts a trimmed label (see [`trimmed_label`]).
+fn leading_quiet(r: &[f32], start: usize, module: f32, min: f32) -> bool {
+    r[start - 1] >= module * min
+        || (start > 1
+            && r[start - 1] >= module * LABEL_QUIET[0]
+            && r[start - 2] >= module * LABEL_QUIET[1])
+}
 /// Whether both quiet zones of the symbol in runs `start..end` lie inside the runs,
 /// not cut by the image or crop edge, and are at least `modules` modules wide.
 pub(crate) fn full_quiet_zones(
@@ -1306,7 +1329,7 @@ fn code39_with_gain(
     };
     let start = adjusted(start_index);
     let module = start.iter().copied().fold(f32::INFINITY, f32::min);
-    if start_index > 1 && runs[start_index - 1] < module * C39_QUIET_MODULES {
+    if start_index > 1 && !leading_quiet(runs, start_index, module, C39_QUIET_MODULES) {
         return None;
     }
     let (p, mut err, mut dense) = code39_bits(&start)?;
@@ -1334,7 +1357,9 @@ fn code39_with_gain(
                 || runs
                     .get(end)
                     .is_some_and(|&v| quiet(v, end + 1 == runs.len()));
-            if out.is_empty() || !left || !right {
+            if out.is_empty()
+                || !(left && right || trimmed_label(runs, start_index, end, [module; 2]))
+            {
                 return None;
             }
             // One or two characters between guards is also what a misread inside a
@@ -1375,17 +1400,9 @@ fn code39_with_gain(
 /// often print less than the specified 10; wide elements inside a symbol are at most 3.
 const ITF_QUIET_MODULES: f32 = 4.;
 /// Whether ITF symbol `start..end` has quiet zones of `ITF_QUIET_MODULES` (half a
-/// module where the runs end), or sits on a label trimmed close on a dark ground: two
-/// and a half light modules on both sides with dark runs wider than any ITF bar right
-/// beyond both. A shadow over part of a symbol leaves such a run on one side only.
+/// module where the runs end), or sits on a label trimmed close on a dark ground.
 fn itf_quiet(r: &[f32], start: usize, end: usize, module: [f32; 2]) -> bool {
-    let label = |quiet: Option<&f32>, beyond: Option<&f32>, module: f32| {
-        quiet.is_some_and(|&q| q >= module * 2.5) && beyond.is_some_and(|&b| b >= module * 7.)
-    };
-    quiet_sides(r, start, end, module, ITF_QUIET_MODULES)
-        || (start > 1
-            && label(r.get(start - 1), r.get(start - 2), module[0])
-            && label(r.get(end), r.get(end + 1), module[1]))
+    quiet_sides(r, start, end, module, ITF_QUIET_MODULES) || trimmed_label(r, start, end, module)
 }
 fn itf(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
     // Ink spread widens every bar and narrows every space (or the reverse). Digits are
@@ -1663,7 +1680,7 @@ fn codabar(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
         return None;
     }
     let module = r[s..s + 7].iter().copied().fold(f32::INFINITY, f32::min);
-    if s == 0 || (s != 1 && r[s - 1] < module * CODABAR_QUIET_MODULES) {
+    if s == 0 || (s != 1 && !leading_quiet(r, s, module, CODABAR_QUIET_MODULES)) {
         return None;
     }
     let mut at = s + 8;
@@ -1694,7 +1711,10 @@ fn codabar(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
             let (sums, means, deviation) = two_width_model(elements, &(1.4..=4.1), 0.75)?;
             let global_error = deviation / sums.iter().sum::<f32>();
             let module = f32::midpoint(means[0], means[2]);
-            if global_error > 0.19 || !quiet(r, s, at + 7, module, CODABAR_QUIET_MODULES) {
+            if global_error > 0.19
+                || !(quiet(r, s, at + 7, module, CODABAR_QUIET_MODULES)
+                    || trimmed_label(r, s, at + 7, [module; 2]))
+            {
                 return None;
             }
             // As for Code 39: a one- or two-character symbol needs full quiet zones.

@@ -228,8 +228,13 @@ fn merge_unique(old: &[u32], new: &mut [u32], out: &mut Vec<u32>) {
 }
 
 /// Four-connected components of `bits`, streamed row by row so that memory
-/// follows the image width. Returns `true` when the blob cap stopped the pass.
-fn blobs(bits: &[bool], width: usize, height: usize, max_extent: usize) -> (Vec<Blob>, bool) {
+/// follows the image width, and the row at which the blob cap stopped the pass.
+fn blobs(
+    bits: &[bool],
+    width: usize,
+    height: usize,
+    max_extent: usize,
+) -> (Vec<Blob>, Option<usize>) {
     let mut out = Vec::new();
     let mut nodes: Vec<Node> = Vec::new();
     let mut free: Vec<u32> = Vec::new();
@@ -320,14 +325,14 @@ fn blobs(bits: &[bool], width: usize, height: usize, max_extent: usize) -> (Vec<
                 emit(node, &mut out);
                 free.push(id);
                 if out.len() >= MAX_BLOBS {
-                    return (out, true);
+                    return (out, Some(y));
                 }
             }
         }
         std::mem::swap(&mut pending, &mut next_pending);
         std::mem::swap(&mut previous, &mut current);
     }
-    (out, false)
+    (out, None)
 }
 
 /// Uniform grid over blob centroids.
@@ -870,13 +875,14 @@ pub fn fine_threshold(
 /// cap stopped the search early.
 #[must_use]
 pub fn rows(bits: &[bool], width: usize, height: usize, two_state: bool) -> (Vec<Row>, bool) {
-    let (rows, _, limited) = rows_and_combs(bits, width, height, two_state, false);
-    (rows, limited)
+    let (rows, _, stopped) = rows_and_combs(bits, width, height, two_state, false);
+    (rows, stopped.is_some())
 }
 
 /// [`rows`], and with `combs` the [`Comb`]s: components inside the frame that
 /// no row took, 40 pixels long or more, four times as long as wide and four
-/// pixels wide or more, up to half the frame size.
+/// pixels wide or more, up to half the frame size. A work cap that stopped the
+/// search gives the frame row the component scan had reached.
 #[must_use]
 pub fn rows_and_combs(
     bits: &[bool],
@@ -884,14 +890,14 @@ pub fn rows_and_combs(
     height: usize,
     two_state: bool,
     combs: bool,
-) -> (Vec<Row>, Vec<Comb>, bool) {
+) -> (Vec<Row>, Vec<Comb>, Option<usize>) {
     let max_extent = width.max(height) / 4 + 8;
     let long_extent = if combs {
         width.max(height) / 2 + 8
     } else {
         max_extent
     };
-    let (found, mut limited) = blobs(bits, width, height, long_extent);
+    let (found, mut stopped) = blobs(bits, width, height, long_extent);
     let (blobs, long): (Vec<Blob>, Vec<Blob>) =
         found.into_iter().partition(|b| b.extent <= max_extent);
     let comb = |b: &Blob| {
@@ -917,7 +923,7 @@ pub fn rows_and_combs(
         if wanted {
             combs.extend(blobs.iter().filter_map(comb));
         }
-        return (Vec::new(), combs, limited);
+        return (Vec::new(), combs, stopped);
     }
     let mut widths: Vec<f64> = blobs.iter().map(|b| b.width).collect();
     let cell = (4. * median(&mut widths)).clamp(4., 64.);
@@ -945,7 +951,7 @@ pub fn rows_and_combs(
             }
             rows.push(row);
             if rows.len() >= MAX_ROWS {
-                limited = true;
+                stopped.get_or_insert(height);
                 break;
             }
         }
@@ -957,7 +963,7 @@ pub fn rows_and_combs(
                 .filter_map(|i| comb(&blobs[i])),
         );
     }
-    (rows, combs, limited)
+    (rows, combs, stopped)
 }
 
 /// Symbol rendering shared by the postal decoders' tests.
@@ -1124,11 +1130,11 @@ mod tests {
                 bits[y * width + x] = true;
             }
         }
-        let (apart, limited) = blobs(&bits, width, height, 100);
-        assert_eq!((apart.len(), limited), (2, false));
+        let (apart, stopped) = blobs(&bits, width, height, 100);
+        assert_eq!((apart.len(), stopped), (2, None));
         bits[(height - 1) * width + 3] = true;
-        let (joined, limited) = blobs(&bits, width, height, 100);
-        assert_eq!((joined.len(), limited), (1, false));
+        let (joined, stopped) = blobs(&bits, width, height, 100);
+        assert_eq!((joined.len(), stopped), (1, None));
         // One component of both columns, centred between them.
         assert!((joined[0].c[0] - apart[0].c[0].midpoint(apart[1].c[0])).abs() < 1e-9);
     }
