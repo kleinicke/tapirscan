@@ -137,6 +137,10 @@ const BORDER_REREADS: usize = 2;
 const SMALL_AREA: f32 = 30_000.;
 /// Cells a symbol that runs to the image border may lose before its row is still read.
 const MAX_CLIPPED: usize = 2;
+/// Most lines of an upright crop that are read as rows, about.
+const MOST_SCANLINES: usize = 500;
+/// Most pixels of a module in the crop of a proposal.
+const CROP_MODULE: f32 = 4.;
 /// Marks a codeword value chosen by nearest-pattern search rather than exact match.
 const GUESS: usize = 1024;
 /// Closest codeword of a known cluster for eight run widths that no codeword
@@ -769,7 +773,7 @@ fn parse_payload_mode(code: &[usize], initial_mode: usize) -> Option<DecodedPayl
         component,
     })
 }
-fn group_metadata(rows: &[Row], strict: bool) -> Option<(usize, usize, usize)> {
+fn group_metadata(rows: &[Row]) -> Option<(usize, usize, usize)> {
     let mut votes: BTreeMap<(usize, usize, usize), usize> = BTreeMap::new();
     for r in rows {
         for (side, indicator) in [r.left, r.right].into_iter().enumerate() {
@@ -787,10 +791,7 @@ fn group_metadata(rows: &[Row], strict: bool) -> Option<(usize, usize, usize)> {
     }
     let best = |kind| {
         let matching: Vec<_> = votes.iter().filter(|((k, _, _), _)| *k == kind).collect();
-        let &((_, value, _), &support) = matching.iter().max_by_key(|(_, n)| *n)?;
-        if strict && (support < 2 || support * 2 <= matching.iter().map(|(_, n)| **n).sum()) {
-            return None;
-        }
+        let &((_, value, _), _) = matching.iter().max_by_key(|(_, n)| *n)?;
         Some(*value)
     };
     let upper = best(0)?;
@@ -807,20 +808,8 @@ fn group_metadata(rows: &[Row], strict: bool) -> Option<(usize, usize, usize)> {
     }
     Some((count, cols, ecc))
 }
-fn compact_region_valid(rows: &[Row]) -> bool {
-    let Some((count, columns, _)) = group_metadata(rows, true) else {
-        return false;
-    };
-    rows.iter()
-        .filter(|r| {
-            r.values.len() == columns && r.left.is_some_and(|v| v / 30 * 3 + r.cluster < count)
-        })
-        .count()
-        * 2
-        > rows.len()
-}
 fn decode_group(rows: &[Row]) -> Option<(DecodedPayload, usize)> {
-    let meta = group_metadata(rows, false);
+    let meta = group_metadata(rows);
     let (count, cols, ecc) = meta?;
     let mut guessed = false;
     let mut cells = vec![BTreeMap::<usize, usize>::new(); count * cols];
@@ -915,153 +904,94 @@ fn decode_group(rows: &[Row]) -> Option<(DecodedPayload, usize)> {
     let pp = parse_payload(&code);
     Some((pp?, corrected))
 }
-#[expect(
-    clippy::too_many_lines,
-    reason = "Row caching, bidirectional decoding and spatial grouping share traversal state; exact-output pilots preserve that order."
-)]
-fn detect_axes(
-    gray: &[u8],
-    w: usize,
-    h: usize,
-    regions: &mut crate::regions::Regions,
-    target_scanlines: usize,
-    columns: Option<usize>,
-) -> (Vec<Detection>, bool) {
+/// Reads the rows of an upright crop, from both ends, with `columns` data columns if known.
+fn read_rows(gray: &[u8], width: usize, height: usize, columns: Option<usize>) -> Vec<Detection> {
     let mut results: Vec<Detection> = Vec::new();
-    // Thresholds depend only on the sampled row bytes and mode. Keep the last
-    // row from each axis pass: repeated rows are common for flat backgrounds
-    // and this avoids recomputing global/local thresholds without changing
-    // traversal, threshold mode order, or any downstream grouping state.
-    for vertical in [false, true] {
-        let (width, height) = if vertical { (h, w) } else { (w, h) };
-        for threshold in 0..2 {
-            let mut groups: Vec<Vec<Row>> = Vec::new();
-            let mut row = Vec::with_capacity(width);
-            let mut previous_row = Vec::new();
-            let mut previous_bits = Vec::new();
-            let mut run_offsets = Vec::new();
-            let mut refined_runs = Vec::new();
-            for y in (0..height).step_by((height / target_scanlines).max(1)) {
-                row.clear();
-                if vertical {
-                    row.extend(gray[y..].iter().step_by(w).take(width));
-                } else {
-                    row.extend_from_slice(&gray[y * w..y * w + width]);
-                }
-                // A constant scanline cannot contain a start guard. Avoid
-                // thresholding and run extraction for both directions.
-                if row.iter().all(|&value| value == row[0]) {
-                    continue;
-                }
-                let same_row = previous_row == row;
-                if same_row {
-                    // The two-direction loop leaves the working bitmap
-                    // reversed. Restore it before reusing it next time.
-                    previous_bits.reverse();
-                } else {
-                    crate::threshold_into(&row, threshold, &mut previous_bits);
-                }
-                let bits = &mut previous_bits;
-                for reversed in [false, true] {
-                    if reversed {
-                        bits.reverse();
-                    }
-                    for mut r in read_row_reuse(
-                        bits,
-                        &row,
-                        reversed,
-                        crate::numeric::usize_f32(y),
-                        columns,
-                        &mut run_offsets,
-                        &mut refined_runs,
-                    ) {
-                        if reversed {
-                            let x0 = crate::numeric::usize_f32(width) - r.x1;
-                            r.x1 = crate::numeric::usize_f32(width) - r.x0;
-                            r.x0 = x0;
-                        }
-                        let span = r.x1 - r.x0;
-                        if let Some(g) = groups.iter_mut().find(|g| {
-                            let p = &g[g.len() - 1];
-                            p.values.len() == r.values.len()
-                                && (p.x0 - r.x0).abs() < span * 0.15
-                                && (p.x1 - r.x1).abs() < span * 0.15
-                                && r.y - p.y < span * 0.2
-                        }) {
-                            g.push(r);
-                        } else {
-                            groups.push(vec![r]);
-                        }
-                    }
-                }
-                std::mem::swap(&mut row, &mut previous_row);
+    for threshold in 0..2 {
+        let mut groups: Vec<Vec<Row>> = Vec::new();
+        let mut previous: &[u8] = &[];
+        let mut bits = Vec::new();
+        let mut run_offsets = Vec::new();
+        let mut refined_runs = Vec::new();
+        for y in (0..height).step_by((height / MOST_SCANLINES).max(1)) {
+            let row = &gray[y * width..][..width];
+            // A constant line cannot contain a start guard.
+            if row.iter().all(|&value| value == row[0]) {
+                continue;
             }
-            for group in groups {
-                if group.len() < 3 {
-                    continue;
+            if previous == row {
+                // The loop over both directions leaves the bits reversed.
+                bits.reverse();
+            } else {
+                crate::threshold_into(row, threshold, &mut bits);
+                previous = row;
+            }
+            for reversed in [false, true] {
+                if reversed {
+                    bits.reverse();
                 }
-                let x0 = group.iter().map(|r| r.x0).fold(f32::INFINITY, f32::min);
-                let x1 = group.iter().map(|r| r.x1).fold(f32::NEG_INFINITY, f32::max);
-                let y0 = group.iter().map(|r| r.y).fold(f32::INFINITY, f32::min);
-                let y1 = group.iter().map(|r| r.y).fold(f32::NEG_INFINITY, f32::max);
-                let polygon = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
-                    .map(|p| if vertical { [p[1], p[0]] } else { p });
-                if group.iter().any(|r| r.right.is_some()) || compact_region_valid(&group) {
-                    regions.add("PDF417", polygon, 1., group.len());
-                }
-                if let Some((read, corrected)) = decode_group(&group)
-                    .and_then(|(read, corrected)| Some((read.reported("PDF417")?, corrected)))
-                {
-                    let x0 = group.iter().map(|r| r.x0).fold(f32::INFINITY, f32::min);
-                    let x1 = group.iter().map(|r| r.x1).fold(f32::NEG_INFINITY, f32::max);
-                    let y0 = group.iter().map(|r| r.y).fold(f32::INFINITY, f32::min);
-                    let y1 = group.iter().map(|r| r.y).fold(f32::NEG_INFINITY, f32::max);
-                    let polygon = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
-                        .map(|p| if vertical { [p[1], p[0]] } else { p });
-                    if !results.iter().any(|r| {
-                        r.text == read.text
-                            && (r.polygon[0][0] - polygon[0][0])
-                                .hypot(r.polygon[0][1] - polygon[0][1])
-                                < (x1 - x0) * 0.3
+                for mut r in read_row_reuse(
+                    &bits,
+                    row,
+                    reversed,
+                    crate::numeric::usize_f32(y),
+                    columns,
+                    &mut run_offsets,
+                    &mut refined_runs,
+                ) {
+                    if reversed {
+                        let x0 = crate::numeric::usize_f32(width) - r.x1;
+                        r.x1 = crate::numeric::usize_f32(width) - r.x0;
+                        r.x0 = x0;
+                    }
+                    let span = r.x1 - r.x0;
+                    if let Some(g) = groups.iter_mut().find(|g| {
+                        let p = &g[g.len() - 1];
+                        p.values.len() == r.values.len()
+                            && (p.x0 - r.x0).abs() < span * 0.15
+                            && (p.x1 - r.x1).abs() < span * 0.15
+                            && r.y - p.y < span * 0.2
                     }) {
-                        results.push(Detection {
-                            assembled_rows: false,
-                            bytes: Some(read.bytes),
-                            structured_append: read.structured_append,
-                            reader_initialization: read.reader_initialization,
-                            linked: false,
-                            addon: None,
-                            codabar_start_stop: None,
-                            format: read.format.into(),
-                            text: read.text,
-                            polygon,
-                            support: group.len(),
-                            error: crate::numeric::usize_f32(corrected),
-                            gs1: read.gs1,
-                        });
+                        g.push(r);
+                    } else {
+                        groups.push(vec![r]);
                     }
                 }
             }
         }
+        for group in groups.iter().filter(|group| group.len() >= 3) {
+            let Some((read, corrected)) = decode_group(group)
+                .and_then(|(read, corrected)| Some((read.reported("PDF417")?, corrected)))
+            else {
+                continue;
+            };
+            let x0 = group.iter().map(|r| r.x0).fold(f32::INFINITY, f32::min);
+            let x1 = group.iter().map(|r| r.x1).fold(f32::NEG_INFINITY, f32::max);
+            let (y0, y1) = (group[0].y, group[group.len() - 1].y);
+            if results.iter().any(|r| {
+                let [x, y] = r.polygon[0];
+                r.text == read.text && (x - x0).hypot(y - y0) < (x1 - x0) * 0.3
+            }) {
+                continue;
+            }
+            results.push(Detection {
+                assembled_rows: false,
+                bytes: Some(read.bytes),
+                structured_append: read.structured_append,
+                reader_initialization: read.reader_initialization,
+                linked: false,
+                addon: None,
+                codabar_start_stop: None,
+                format: read.format.into(),
+                text: read.text,
+                polygon: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]],
+                support: group.len(),
+                error: crate::numeric::usize_f32(corrected),
+                gs1: read.gs1,
+            });
+        }
     }
-    (results, false)
-}
-
-// Coverage uses the candidate's area, so one decoded small symbol cannot
-// suppress a retry of an aggregate band containing several other symbols.
-fn covered_fraction(candidate: &[[f32; 2]; 4], decoded: &[[f32; 2]; 4]) -> f32 {
-    let area = |quad: &[[f32; 2]; 4]| {
-        (0..4)
-            .map(|i| quad[i][0] * quad[(i + 1) % 4][1] - quad[i][1] * quad[(i + 1) % 4][0])
-            .sum::<f32>()
-            .abs()
-            * 0.5
-    };
-    let candidate_area = area(candidate);
-    if !candidate_area.is_finite() || candidate_area <= 0. {
-        return 0.;
-    }
-    crate::regions::overlap(candidate, decoded) * candidate_area.min(area(decoded)) / candidate_area
+    results
 }
 
 /// Column count voted by the left row indicators of an already rectified crop.
@@ -1092,9 +1022,9 @@ fn touches_border(polygon: &[[f32; 2]; 4], w: usize, h: usize) -> bool {
             || p[1] > crate::numeric::usize_f32(h) - margin
     })
 }
-/// Whole-image rows plus guard-guided rectification at arbitrary in-plane angles, with the
-/// retry limits of a scanner `mode` (0 Low, 1 Medium). A frame
-/// that localizes a symbol but reads none is read again after sharpening.
+/// Reads symbols at any angle in upright crops laid out along their guards, with the retry
+/// limits of a scanner `mode` (0 Low, 1 Medium). A frame that localizes a symbol but reads
+/// none is read again after sharpening.
 pub fn detect(
     gray: &[u8],
     w: usize,
@@ -1111,7 +1041,7 @@ pub fn detect(
     };
     let before = localized(regions);
     let (results, limited) = detect_plain(gray, w, h, regions, mode);
-    // Blur that the rows or guards still localize but that merges the narrow runs of
+    // Blur in which the guards are still found but that merges the narrow runs of
     // every codeword: read the frame again after sharpening. Its regions stay those of
     // the plain pass.
     if results.is_empty()
@@ -1139,12 +1069,10 @@ fn read_proposal(
     gray: &[u8],
     (w, h): (usize, usize),
     polygon: [[f32; 2]; 4],
-    scale: u8,
+    scale: f32,
     rereads: &mut Rereads,
-) -> (Vec<Detection>, bool) {
-    let Some(crop) = crate::pdf_localize::rectify(gray, w, h, polygon, scale) else {
-        return (Vec::new(), true);
-    };
+) -> Option<Vec<Detection>> {
+    let crop = crate::pdf_localize::rectify(gray, w, h, polygon, scale)?;
     let level = drift::measure(&crop.0, crop.1, crop.2).and_then(|drift| {
         // The right edge of the crop moves with the rows.
         let [left_top, top, bottom, left_bottom] = polygon;
@@ -1154,12 +1082,8 @@ fn read_proposal(
         crate::pdf_localize::rectify(gray, w, h, level, scale)
     });
     let allowed = *rereads;
-    let mut limited = false;
     for (pixels, width, height, t) in level.into_iter().chain([crop]) {
-        let mut regions = crate::regions::Regions::default();
-        let mut detect = |columns| detect_axes(&pixels, width, height, &mut regions, 500, columns);
-        let (mut found, capped) = detect(None);
-        limited |= capped;
+        let mut found = read_rows(&pixels, width, height, None);
         // A symbol cut by the image border has no end bar or stop pattern for
         // the strict reader.
         if found.is_empty()
@@ -1170,26 +1094,23 @@ fn read_proposal(
             rereads.border = allowed.border - 1;
             // The guards localized a symbol the strict row reader could not
             // finish: read each row for the column count its indicators give.
-            let (reread, capped) = detect(Some(columns));
-            limited |= capped;
-            found = reread;
+            found = read_rows(&pixels, width, height, Some(columns));
         }
         if found.is_empty() && allowed.grid > 0 {
             rereads.grid = allowed.grid - 1;
             found = grid::read(&pixels, width, height);
         }
-        limited |= regions.limited;
         if !found.is_empty() {
             for read in &mut found {
                 read.polygon = read.polygon.map(|p| crate::qr_detect::map(&t, p[0], p[1]));
             }
-            return (found, limited);
+            return Some(found);
         }
     }
-    (Vec::new(), limited)
+    Some(Vec::new())
 }
 
-/// One read of `gray`: whole-image rows, then the guard proposals.
+/// One read of the symbols that their guards localize in `gray`.
 fn detect_plain(
     gray: &[u8],
     w: usize,
@@ -1197,48 +1118,20 @@ fn detect_plain(
     regions: &mut crate::regions::Regions,
     mode: usize,
 ) -> (Vec<Detection>, bool) {
-    let mut coarse_regions = crate::regions::Regions::default();
-    let (mut results, mut limited) = detect_axes(gray, w, h, &mut coarse_regions, 96, None);
-    // A localized band without a covering payload may contain dense rows or
-    // multiple symbols. Retry the full frame at dense density, even if another
-    // barcode has already decoded elsewhere. Sparse search is an effort
-    // policy, not proof that an absent format is impossible.
-    let dense_retry = coarse_regions.limited
-        || coarse_regions.candidates.iter().any(|region| {
-            !results
-                .iter()
-                .any(|read| covered_fraction(&region.polygon, &read.polygon) >= 0.85)
-        });
-    for region in coarse_regions.candidates {
-        regions.add(
-            "PDF417",
-            region.polygon,
-            region.localization_score,
-            region.support,
-        );
-    }
-    limited |= coarse_regions.limited;
-    if dense_retry {
-        let (dense_results, dense_limited) = detect_axes(gray, w, h, regions, 500, None);
-        limited |= dense_limited;
-        for read in dense_results {
-            if !results.iter().any(|existing| {
-                existing.text == read.text
-                    && crate::regions::overlap(&existing.polygon, &read.polygon) > 0.65
-            }) {
-                results.push(read);
-            }
-        }
-    }
-    let (proposals, capped) = crate::pdf_localize::proposals(gray, w, h);
-    limited |= capped;
+    let mut results: Vec<Detection> = Vec::new();
+    let (proposals, mut limited) = crate::pdf_localize::proposals(gray, w, h);
     let mut rereads = Rereads {
         grid: if mode == 0 { 0 } else { GRID_REREADS },
         border: BORDER_REREADS,
     };
-    for (polygon, support) in proposals {
-        // A row-scan read of a sheet can span its neighbours too: only a read of
-        // about the proposal's size covers it.
+    for crate::pdf_localize::Proposal {
+        quad: polygon,
+        support,
+        module,
+    } in proposals
+    {
+        // The crop of a larger proposal can span several symbols of a sheet: only a read
+        // of about the proposal's size covers it.
         let area = crate::regions::area(&polygon).abs();
         if results.iter().any(|d| {
             crate::regions::overlap(&d.polygon, &polygon) > 0.7
@@ -1247,12 +1140,18 @@ fn detect_plain(
             continue;
         }
         regions.add("PDF417", polygon, 1., support);
-        let scales: &[u8] = if area < SMALL_AREA { &[1, 2] } else { &[1] };
+        // Wide modules read as well from fewer pixels.
+        let scale = (CROP_MODULE / module).min(1.);
+        let scales: &[f32] = if area < SMALL_AREA {
+            &[1., 2.]
+        } else {
+            &[scale]
+        };
         let mut found = Vec::new();
         for &scale in scales {
-            let (reads, capped) = read_proposal(gray, (w, h), polygon, scale, &mut rereads);
-            limited |= capped;
-            found = reads;
+            let reads = read_proposal(gray, (w, h), polygon, scale, &mut rereads);
+            limited |= reads.is_none();
+            found = reads.unwrap_or_default();
             if !found.is_empty() {
                 break;
             }
@@ -1262,8 +1161,8 @@ fn detect_plain(
                 d.text == read.text && crate::regions::overlap(&d.polygon, &read.polygon) > 0.65
             });
             match same {
-                // A row-scan read of a sheet can outline its neighbours too; the crop's
-                // read of the same symbol gives its own outline.
+                // A read from a crop of several symbols of a sheet can outline its neighbours
+                // too; a smaller crop gives the symbol its own outline.
                 Some(d) => {
                     if crate::regions::area(&read.polygon).abs()
                         < crate::regions::area(&d.polygon).abs() * 0.5
@@ -1272,29 +1171,6 @@ fn detect_plain(
                     }
                 }
                 None => results.push(read),
-            }
-        }
-    }
-    // The rectified proposal pass can add a new full-frame PDF region after
-    // the coarse decision. Give that region one dense whole-image attempt,
-    // unless the same bounded dense pass already ran above. Keep the test
-    // PDF-only because `regions` is shared with every matrix reader.
-    if !dense_retry
-        && regions.candidates.iter().any(|region| {
-            region.format == "PDF417"
-                && !results
-                    .iter()
-                    .any(|read| covered_fraction(&region.polygon, &read.polygon) >= 0.85)
-        })
-    {
-        let (dense_results, dense_limited) = detect_axes(gray, w, h, regions, 500, None);
-        limited |= dense_limited;
-        for read in dense_results {
-            if !results.iter().any(|existing| {
-                existing.text == read.text
-                    && crate::regions::overlap(&existing.polygon, &read.polygon) > 0.65
-            }) {
-                results.push(read);
             }
         }
     }
@@ -1500,15 +1376,6 @@ mod tests {
     }
 
     #[test]
-    fn one_small_decode_does_not_cover_a_multisymbol_retry_band() {
-        let band = [[0., 0.], [100., 0.], [100., 500.], [0., 500.]];
-        let single = [[0., 0.], [100., 0.], [100., 100.], [0., 100.]];
-        assert!(covered_fraction(&band, &single) < 0.21);
-        assert!(covered_fraction(&single, &band) > 0.99);
-        assert!(covered_fraction(&band, &band) > 0.99);
-    }
-
-    #[test]
     #[expect(
         clippy::cast_sign_loss,
         clippy::cast_possible_wrap,
@@ -1627,7 +1494,7 @@ mod tests {
         let [right, bottom] = [w, h].map(usize_f32);
         let polygon = [[0., 0.], [right, 0.], [right, bottom], [0., bottom]];
         let mut rereads = Rereads { grid: 1, border: 0 };
-        let (reads, _) = read_proposal(&sloping, size, polygon, 1, &mut rereads);
+        let reads = read_proposal(&sloping, size, polygon, 1., &mut rereads).unwrap();
         assert_eq!(reads.len(), 1);
         assert_eq!(reads[0].text, grid::tests::TEXT);
     }
@@ -1644,7 +1511,7 @@ mod tests {
         let [right, bottom] = [w, h].map(usize_f32);
         let polygon = [[0., 0.], [right, 0.], [right, bottom], [0., bottom]];
         let mut rereads = Rereads { grid: 2, border: 0 };
-        let (reads, _) = read_proposal(&pixels, (w, h), polygon, 1, &mut rereads);
+        let reads = read_proposal(&pixels, (w, h), polygon, 1., &mut rereads).unwrap();
         assert_eq!(reads.len(), 1);
         assert_eq!(reads[0].text, grid::tests::TEXT);
         assert_eq!(rereads.grid, 1);
@@ -1686,7 +1553,8 @@ mod tests {
         let (boxes, _) = crate::pdf_localize::proposals(&pixels, width, height);
         let tallest = boxes
             .iter()
-            .map(|(q, _)| q[3][1].min(q[2][1]) - q[0][1].max(q[1][1]))
+            .map(|p| p.quad)
+            .map(|q| q[3][1].min(q[2][1]) - q[0][1].max(q[1][1]))
             .fold(0., f32::max);
         assert!(tallest > 66., "{tallest}");
     }

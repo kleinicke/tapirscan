@@ -344,7 +344,7 @@ impl Blob {
     #[must_use]
     pub fn crop(&self, gray: &[u8], w: usize, h: usize) -> Option<Crop> {
         let [n, m] = sides(&self.quad);
-        let scale = if n.max(m) > TINY { 2 } else { 3 };
+        let scale = if n.max(m) > TINY { 2. } else { 3. };
         let (inner, n, m, to_image) = crate::pdf_localize::rectify(gray, w, h, self.quad, scale)?;
         let mut sorted = inner.clone();
         let paper = *sorted.select_nth_unstable(inner.len() * 95 / 100).1;

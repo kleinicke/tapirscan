@@ -242,28 +242,29 @@ fn extend_fit(
             y,
         );
         let (px, py) = (px.round(), py.round());
-        (px >= 0.
+        // Paper surrounds the image, as in the crops.
+        let inside = px >= 0.
             && py >= 0.
             && px < crate::numeric::usize_f32(width)
-            && py < crate::numeric::usize_f32(height))
-        .then(|| {
+            && py < crate::numeric::usize_f32(height);
+        if inside {
             f32::from(gray[crate::numeric::f32_usize(py) * width + crate::numeric::f32_usize(px)])
-        })
+        } else {
+            255.
+        }
     };
     let bar = if fit.start { 4. } else { 14.5 };
-    let (mut dark, mut light, mut count) = (0., 0., 0.);
+    let (mut dark, mut light) = (0., 0.);
     let (top, bottom) = (fit.top, fit.bottom);
     let samples = 8;
     for i in 0..=samples {
         let y = top
             + (bottom - top) * crate::numeric::usize_f32(i) / crate::numeric::usize_f32(samples);
-        if let (Some(on), Some(off)) = (center(y, bar), center(y, -1.5)) {
-            dark += on;
-            light += off;
-            count += 1.;
-        }
+        dark += center(y, bar);
+        light += center(y, -1.5);
     }
-    if count < 3. || (light - dark) / count < 40. {
+    let count = crate::numeric::usize_f32(samples + 1);
+    if (light - dark) / count < 40. {
         return;
     }
     let threshold = (light + dark) / (2. * count);
@@ -277,19 +278,18 @@ fn extend_fit(
             y += sign * crate::numeric::usize_f32(step);
             // The quiet zone beside the guard must stay light, or the walk
             // runs on along a dark surface the symbol sits on.
-            let quiet = center(y, -1.5).is_some_and(|v| v > threshold);
+            let quiet = center(y, -1.5) > threshold;
             match center(y, bar) {
-                Some(v) if v <= threshold && quiet => {
+                v if v <= threshold && quiet => {
                     edge = y;
                     light_run = 0;
                     covered = 0;
                 }
                 // A dark patch over the quiet zone too, such as a pen stroke, is
                 // crossed, but only light beyond it moves the edge.
-                Some(v)
-                    if v <= threshold
-                        && crate::numeric::usize_f32((covered + 1) * step)
-                            <= fit.module * COVERED_MODULES =>
+                v if v <= threshold
+                    && crate::numeric::usize_f32((covered + 1) * step)
+                        <= fit.module * COVERED_MODULES =>
                 {
                     covered += 1;
                 }
@@ -312,6 +312,16 @@ fn extend_fit(
     fit.top = walk(top, -1.).min(top);
     fit.bottom = walk(bottom, 1.).max(bottom);
 }
+/// Where a symbol may lie: a quad laid out along its rows, the support of its guards and
+/// the width of their modules in pixels.
+pub struct Proposal {
+    pub quad: Quad,
+    pub support: usize,
+    pub module: f32,
+}
+
+/// The places where start and stop guards, or a start guard alone, show a symbol in one of
+/// four directions, and whether there were more than fit the limits.
 ///
 /// # Panics
 ///
@@ -320,12 +330,12 @@ fn extend_fit(
     clippy::too_many_lines,
     reason = "PDF417 proposal construction preserves ordered row grouping, merging and truncation evidence within one bounded pass."
 )]
-pub fn proposals(gray: &[u8], w: usize, h: usize) -> (Vec<(Quad, usize)>, bool) {
+pub fn proposals(gray: &[u8], w: usize, h: usize) -> (Vec<Proposal>, bool) {
     // Index 1 holds the proposals of the patient guard walk. They follow every
     // plain proposal, so a taller crop never decodes before the symbol it
     // might otherwise swallow.
-    let mut out: [Vec<(Quad, usize)>; 2] = [Vec::new(), Vec::new()];
-    let mut compact_out: [Vec<(Quad, usize)>; 2] = [Vec::new(), Vec::new()];
+    let mut out: [Vec<Proposal>; 2] = [Vec::new(), Vec::new()];
+    let mut compact_out: [Vec<Proposal>; 2] = [Vec::new(), Vec::new()];
     let mut limited = false;
     let mut compact_attempts = [0usize; 2];
     for degrees in [0f32, 90., 45., -45.] {
@@ -688,14 +698,18 @@ pub fn proposals(gray: &[u8], w: usize, h: usize) -> (Vec<(Quad, usize)>, bool) 
                         edge_point(l, lb + crate::numeric::usize_f32(step), -1.),
                     ];
                     paired = true;
-                    if out.iter().flatten().any(|(p, _)| {
-                        crate::regions::overlap(p, &quad) > 0.7
-                            && (!patient || same_extent(p, &quad))
+                    if out.iter().flatten().any(|p| {
+                        crate::regions::overlap(&p.quad, &quad) > 0.7
+                            && (!patient || same_extent(&p.quad, &quad))
                     }) {
                         continue;
                     }
                     if out[which].len() < 96 {
-                        out[which].push((quad, a.support.min(b.support)));
+                        out[which].push(Proposal {
+                            quad,
+                            support: a.support.min(b.support),
+                            module,
+                        });
                     } else {
                         limited = true;
                     }
@@ -718,7 +732,8 @@ pub fn proposals(gray: &[u8], w: usize, h: usize) -> (Vec<(Quad, usize)>, bool) 
                         // Preserve overlapping crops with different fitted
                         // axes until row metadata and correction are tested.
                         let axis = [q[1][0] - q[0][0], q[1][1] - q[0][1]];
-                        if compact_out.iter().flatten().any(|(p, _)| {
+                        if compact_out.iter().flatten().any(|p| {
+                            let p = &p.quad;
                             let other = [p[1][0] - p[0][0], p[1][1] - p[0][1]];
                             let sine = (axis[0] * other[1] - axis[1] * other[0]).abs()
                                 / (axis[0].hypot(axis[1]) * other[0].hypot(other[1]));
@@ -732,7 +747,11 @@ pub fn proposals(gray: &[u8], w: usize, h: usize) -> (Vec<(Quad, usize)>, bool) 
                             continue;
                         }
                         if compact_out[which].len() < 96 {
-                            compact_out[which].push((q, a.support));
+                            compact_out[which].push(Proposal {
+                                quad: q,
+                                support: a.support,
+                                module: a.module,
+                            });
                         } else {
                             limited = true;
                         }
@@ -806,11 +825,11 @@ pub fn rectify(
     w: usize,
     h: usize,
     q: Quad,
-    scale: u8,
+    scale: f32,
 ) -> Option<(Vec<u8>, usize, usize, [f32; 8])> {
     let distance = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).hypot(a[1] - b[1]);
-    let width = crate::numeric::f32_usize((distance(q[0], q[1]) * f32::from(scale)).ceil());
-    let height = crate::numeric::f32_usize((distance(q[0], q[3]) * f32::from(scale)).ceil());
+    let width = crate::numeric::f32_usize((distance(q[0], q[1]) * scale).ceil());
+    let height = crate::numeric::f32_usize((distance(q[0], q[3]) * scale).ceil());
     if width < 30 || height < 8 || width.checked_mul(height)? > 8 * 1024 * 1024 {
         return None;
     }
@@ -841,7 +860,7 @@ pub fn rectify(
             {
                 continue;
             }
-            pixels[y * width + x] = if scale > 1 {
+            pixels[y * width + x] = if scale > 1. {
                 cubic(gray, w, h, [xx, yy])
             } else {
                 linear(gray, w, h, [xx, yy])
