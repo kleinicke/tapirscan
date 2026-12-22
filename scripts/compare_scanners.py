@@ -480,7 +480,6 @@ def artifacts(config: dict[str, Any], label: str) -> dict[str, object]:
         entries = [
             {"mode": entry["mode"], "file": name}
             for name, entry in json.loads(manifest.read_text())["files"].items()
-            if "preset" not in entry
         ]
         root = Path(config[label + "Assets"])
         files = [

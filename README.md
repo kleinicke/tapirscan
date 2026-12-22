@@ -247,10 +247,6 @@ format adds a search of the whole image), reuse one scanner, keep `medium` unles
 frames rather than 12-megapixel stills). See [fast end-to-end scanning](docs/PERFORMANCE.md) for measured costs and the fastest
 input path in browsers, Node, Python, Java, C, C++, Rust and mobile apps.
 
-JavaScript also offers **experimental Turbo presets** for faster 1D scanning:
-`experimentalTurbo: 2 | 4 | 8 | 16`. They trade difficult-image recovery for less
-work. See [usage and stability](bindings/javascript/README.md#experimental-turbo-presets).
-
 ## Results
 
 Every binding returns all decoded instances, including separate labels with the
@@ -290,7 +286,7 @@ and refined the evaluation process.
 ## Project status
 
 Tapirscan supports the linear and 2D formats listed in [format coverage](docs/FORMATS.md).
-Turbo presets, the JavaScript camera controller (`tapirscan/camera`) and the
+The JavaScript camera controller (`tapirscan/camera`) and the
 Swift, Android and Dart previews may change in minor releases. Release artifacts are published only for
 platforms whose release workflows pass. See the
 [compatibility policy](CONTRIBUTING.md#api-stability) for API stability.

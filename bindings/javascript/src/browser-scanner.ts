@@ -11,7 +11,6 @@ import { takeOver } from "./handover.js";
 import { pixelLayout } from "./layout.js";
 import type {
   EanAddOnPolicy,
-  ExperimentalTurbo,
   FormatSelection,
   Mode,
   PixelImage,
@@ -46,8 +45,6 @@ export interface ScannerOptions {
   formats?: FormatSelection;
   /** EAN/UPC supplement policy; defaults to "ignore". */
   eanAddOnPolicy?: EanAddOnPolicy;
-  /** @experimental Faster 1D preset instead of a mode; may change in minor releases. */
-  experimentalTurbo?: ExperimentalTurbo;
   /** Serve the packaged WASM files from another directory, such as a CDN. */
   wasmBaseUrl?: string | URL;
   /**
@@ -59,7 +56,7 @@ export interface ScannerOptions {
 }
 
 const singleModeOptions = ["formats", "eanAddOnPolicy", "wasmBaseUrl", "worker"];
-const scannerOptions = ["mode", "experimentalTurbo", ...singleModeOptions];
+const scannerOptions = ["mode", ...singleModeOptions];
 interface Pending {
   resolve(value: unknown): void;
   reject(reason: Error): void;
@@ -154,7 +151,7 @@ function videoFrame(source: ImageBitmapSource): VideoFrame | undefined {
 }
 
 /** Options of a single-mode entry such as tapirscan/browser/medium. */
-export type SingleModeOptions = Omit<ScannerOptions, "mode" | "experimentalTurbo">;
+export type SingleModeOptions = Omit<ScannerOptions, "mode">;
 
 /** Every entry's `Scanner`, documented on tapirscan/browser's `Scanner`. */
 export class BrowserScanner {
@@ -195,9 +192,9 @@ export class BrowserScanner {
     if (input === null || typeof input !== "object" || Array.isArray(input))
       throw new TypeError("Invalid scanner options");
     for (const key of Object.keys(options)) {
-      if (fixedMode !== undefined && (key === "mode" || key === "experimentalTurbo"))
+      if (fixedMode !== undefined && key === "mode")
         throw new TypeError(
-          `tapirscan/browser/${fixedMode} has no ${key} option; use "tapirscan/browser"`,
+          `tapirscan/browser/${fixedMode} has no mode option; use "tapirscan/browser"`,
         );
       if (!scannerOptions.includes(key))
         throw new TypeError(

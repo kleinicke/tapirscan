@@ -240,7 +240,7 @@ test("construction survives a location getter that throws, as in Deno", async ()
   }
 });
 
-test("single-mode entries reject mode and Turbo options", async () => {
+test("single-mode entries reject the mode option", async () => {
   // The entry's worker fetches only medium.wasm.
   const wasm = [];
   const record = (request) => {
@@ -260,27 +260,17 @@ test("single-mode entries reject mode and Turbo options", async () => {
     const scanner = new medium.Scanner();
     await scanner.ready;
     scanner.dispose();
-    return {
-      mode: attempt({ mode: "medium" }),
-      turbo: attempt({ experimentalTurbo: 8 }),
-    };
+    return attempt({ mode: "medium" });
   });
   page.off("request", record);
-  assert.equal(
-    outcome.mode,
-    'tapirscan/browser/medium has no mode option; use "tapirscan/browser"',
-  );
-  assert.match(outcome.turbo, /has no experimentalTurbo option/);
+  assert.equal(outcome, 'tapirscan/browser/medium has no mode option; use "tapirscan/browser"');
   assert.deepEqual(wasm, ["medium.wasm"]);
 });
 
 test("the worker's static WASM URLs match the packaged assets", async () => {
   const worker = await readFile(new URL("dist/browser-worker.js", root), "utf8");
   const packageJson = JSON.parse(await readFile(new URL("package.json", root), "utf8"));
-  const names = ["low", "medium", "high", "very-high", 2, 4, 8, 16].map((name) =>
-    typeof name === "number" ? `experimental-turbo${name}` : name,
-  );
-  for (const mode of names) {
+  for (const mode of ["low", "medium", "high", "very-high"]) {
     const file = packageJson.exports[`./wasm/${mode}.wasm`].replace("./wasm/", "");
     assert.ok(worker.includes(`new URL("../wasm/${file}", import.meta.url)`), mode);
   }
@@ -505,14 +495,14 @@ test("a custom worker runs a single-mode entry's worker module", async () => {
         return new Worker("/dist/browser-worker-medium.js", { type: "module" });
       },
     });
-    // Without wasmBaseUrl, the worker module must bundle the selected preset.
+    // Without wasmBaseUrl, the worker module must bundle the selected mode.
     const { Scanner: AnyMode } = globalThis.fixture.tapirscan;
-    const turbo = new AnyMode({
-      experimentalTurbo: 8,
+    const high = new AnyMode({
+      mode: "high",
       worker: () => new Worker("/dist/browser-worker-medium.js", { type: "module" }),
     });
-    const missing = await turbo.ready.catch((error) => error.message);
-    turbo.dispose();
+    const missing = await high.ready.catch((error) => error.message);
+    high.dispose();
     try {
       const report = await scanner.inspect(canvas);
       return { invalid, spawned, values: report.values, mode: report.mode, missing };
@@ -526,7 +516,7 @@ test("a custom worker runs a single-mode entry's worker module", async () => {
     spawned: 1,
     values: [text],
     mode: "medium",
-    missing: "This tapirscan/browser entry does not bundle the Turbo 8 preset",
+    missing: "This tapirscan/browser entry does not bundle the high mode",
   });
 });
 
@@ -808,21 +798,6 @@ test("pages without module workers are unsupported", async () => {
     }
   });
   assert.deepEqual(outcome, { classic: false, missing: "unsupported", module: true });
-});
-
-test("Turbo presets work in the browser entry", async () => {
-  const outcome = await page.evaluate(async () => {
-    const { canvas, tapirscan } = globalThis.fixture;
-    const scanner = new tapirscan.Scanner({ experimentalTurbo: 2 });
-    try {
-      const report = await scanner.inspect(canvas);
-      return { values: report.values, preset: report.experimentalTurbo, hasMode: "mode" in report };
-    } finally {
-      scanner.dispose();
-    }
-  });
-  const text = await page.evaluate(() => globalThis.fixture.text);
-  assert.deepEqual(outcome, { values: [text], preset: 2, hasMode: false });
 });
 
 test("scans capture their options and reach the worker in call order", async () => {

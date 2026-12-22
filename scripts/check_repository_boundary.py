@@ -26,7 +26,7 @@ def violations(root: Path) -> list[str]:
 
 
 def main() -> None:
-    """Fail with exact paths; Turbo variants and production diagnostics are allowed."""
+    """Fail with exact paths."""
     if found := violations(ROOT):
         raise SystemExit("Research-only files in release tree: " + ", ".join(found))
     print("Production/research boundary verified")

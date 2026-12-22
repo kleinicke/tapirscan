@@ -1,5 +1,5 @@
 // tapirscan/browser: the core API, run in a bundled worker, for browser image sources.
-// Its worker bundles every mode and Turbo preset; tapirscan/browser/<mode> bundles one.
+// Its worker bundles every mode; tapirscan/browser/<mode> bundles one.
 import { BrowserScanner, oneShot, type ScannerOptions } from "./browser-scanner.js";
 
 export * from "./browser-types.js";

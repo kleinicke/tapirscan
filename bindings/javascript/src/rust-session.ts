@@ -31,7 +31,6 @@ interface RustExports extends WebAssembly.Exports {
   memory: WebAssembly.Memory;
   tapirscan_abi_version: () => number;
   tapirscan_mode: () => number;
-  tapirscan_experimental_turbo: () => number;
   tapirscan_create: (
     mode: number,
     formatsLow: number,
@@ -100,7 +99,6 @@ interface Settings {
   mode: number;
   formats: number;
   addOnPolicy: number;
-  experimentalTurbo: number;
 }
 
 /** An error thrown by a RowReader, carried past the engine failure handling. */
@@ -112,7 +110,7 @@ class ReaderFailure extends Error {
 
 /** Check the instance's ABI and open a scanner session in it. */
 function open(instance: WebAssembly.Instance, settings: Settings): [RustExports, number] {
-  const { mode, formats, addOnPolicy, experimentalTurbo } = settings;
+  const { mode, formats, addOnPolicy } = settings;
   const exports = instance.exports as RustExports;
   if (!(exports.memory instanceof WebAssembly.Memory))
     throw new ScannerError("abi_shape", "Missing WASM memory");
@@ -123,13 +121,6 @@ function open(instance: WebAssembly.Instance, settings: Settings): [RustExports,
     throw new ScannerError("abi_version", "Unsupported scanner ABI");
   if (exports.tapirscan_mode() !== mode)
     throw new ScannerError("abi_mode", "Scanner WASM mode does not match the requested mode");
-  const tier = exports.tapirscan_experimental_turbo;
-  const actualTurbo = typeof tier === "function" ? tier() : 0;
-  if (actualTurbo !== experimentalTurbo)
-    throw new ScannerError(
-      "abi_turbo",
-      "Scanner WASM does not match the requested experimentalTurbo preset",
-    );
   const handle = exports.tapirscan_create(mode, ...splitMask(formats), addOnPolicy);
   if (!handle) throw new ScannerError("capacity", "Could not create scanner session");
   return [exports, handle];
@@ -151,7 +142,6 @@ export class RustScannerSession {
     mode: number,
     formats: number,
     addOnPolicy: number,
-    experimentalTurbo = 0,
   ): Promise<RustScannerSession> {
     let pending = compiled.get(bytes);
     if (!pending) {
@@ -161,7 +151,7 @@ export class RustScannerSession {
       pending.catch(() => compiled.delete(bytes));
     }
     const module = await pending;
-    const settings = { mode, formats, addOnPolicy, experimentalTurbo };
+    const settings = { mode, formats, addOnPolicy };
     const [exports, handle] = open(await WebAssembly.instantiate(module, {}), settings);
     return new RustScannerSession(module, settings, exports, handle);
   }

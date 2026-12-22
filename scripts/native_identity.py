@@ -26,7 +26,6 @@ SOURCE_FILES = (
     "tools/package-source/Cargo.lock",
     "scripts/build.py",
     "scripts/build_native.py",
-    "scripts/build_turbo.py",
     "scripts/prepare_rust.py",
     "scripts/native_identity.py",
     "config/formats.json",
@@ -144,17 +143,15 @@ def record(
     root: Path,
     library: Path,
     identity: dict[str, object],
-    preset: str | None,
     build: dict[str, object],
 ) -> None:
-    """Bind the copied artifact to unchanged source inputs and its recipe."""
+    """Bind the copied artifact to unchanged source inputs."""
     if source_identity(root) != identity:
         message = "Native inputs changed during build; rebuild before packaging"
         raise ValueError(message)
     manifest = {
         "schema": 1,
         "identity": identity,
-        "preset": preset,
         "library": {"name": library.name, "sha256": sha256(library)},
         "build": build,
     }
@@ -180,8 +177,8 @@ def verify(root: Path, library: Path) -> str:
 def _verify_manifest(root: Path, library: Path) -> str:
     """Validate manifest fields before adding caller-facing rebuild guidance."""
     manifest = json.loads((library.parent / MANIFEST).read_text(encoding="utf-8"))
-    if manifest["schema"] != 1 or manifest["preset"] is not None:
-        message = "Unsupported manifest or Turbo preset build"
+    if manifest["schema"] != 1:
+        message = "Unsupported manifest"
         raise ValueError(message)
     if manifest["identity"] != source_identity(root):
         message = "Native source identity differs from this checkout"

@@ -19,23 +19,6 @@ pub(crate) use recovery::{
     recover_proposals_hinted, recover_proposals_patient, recover_sheet, recover_uncovered_upce,
 };
 
-// Internal build selector for the public experimental Turbo presets. Zero is
-// ordinary Low. Cargo tracks this input; artifact manifests must record it.
-#[cfg(feature = "low")]
-const TIER: usize = match option_env!("TAPIRSCAN_TURBO_TIER") {
-    Some(value) => match value.as_bytes() {
-        [b'2'] => 2,
-        [b'4'] => 4,
-        [b'8'] => 8,
-        [b'1', b'6'] => 16,
-        [b'0'] => 0,
-        _ => panic!("unsupported Turbo preset"),
-    },
-    None => 0,
-};
-#[cfg(not(feature = "low"))]
-const TIER: usize = 0;
-
 #[cfg(feature = "low")]
 pub(crate) fn enabled(options: ScanOptions, mask: u64) -> bool {
     crate::LOW_FAST_PATH
@@ -43,28 +26,10 @@ pub(crate) fn enabled(options: ScanOptions, mask: u64) -> bool {
         && !options.finish_candidates
 }
 
-// Scan-row positions, as fractions of the frame height, per Turbo tier.
-const ROWS: &[f64] = match TIER {
-    16 => &[0.3, 0.5, 0.7],
-    4 => &[0.08, 0.29, 0.5, 0.71, 0.92],
-    8 => &[0.2, 0.35, 0.5, 0.65, 0.8],
-    _ => &[
-        0.08, 0.15, 0.22, 0.29, 0.36, 0.43, 0.5, 0.57, 0.64, 0.71, 0.78, 0.85, 0.92,
-    ],
-};
-#[cfg(feature = "low")]
-const AXIS_ROWS: &[f64] = if TIER == 16 {
-    &[0.4, 0.5, 0.6]
-} else {
-    &[0.35, 0.5, 0.65]
-};
-#[cfg(feature = "low")]
-const WORKING_DIMENSION: f64 = match TIER {
-    16 => 128.,
-    4 => 384.,
-    8 => 320.,
-    _ => 768.,
-};
+// Scan-row positions, as fractions of the box height.
+const ROWS: &[f64] = &[
+    0.08, 0.15, 0.22, 0.29, 0.36, 0.43, 0.5, 0.57, 0.64, 0.71, 0.78, 0.85, 0.92,
+];
 // Preserve small source modules; normalized caps bound work on large symbols.
 const DENSITY: f64 = 1.5;
 /// Running-box half-widths, in profile samples, of the high-pass local mean:
@@ -89,16 +54,8 @@ pub(crate) const STRONG_CONTRAST: f32 = 9.;
 /// Offset in pixels of the two side lines averaged into every row of
 /// `SourceProfile::StrongBand`.
 const STRONG_BAND: f64 = 3.;
-const SAMPLE_LIMIT: usize = match TIER {
-    2 => 3072,
-    4 | 8 | 16 => 2048,
-    _ => 4096,
-};
-const ROW_GAP: f64 = match TIER {
-    4 | 16 => 0.211,
-    8 => 0.151,
-    _ => 0.141,
-};
+const SAMPLE_LIMIT: usize = 4096;
+const ROW_GAP: f64 = 0.141;
 
 /// Source samples one pass over a list of proposals may spend: on continuity rows,
 /// on refinement rows near decoder evidence, and on dense confirmation rows.
@@ -188,34 +145,11 @@ pub(crate) fn scan(
         image.channels,
         image.stride,
     )?;
-    // Public Low localizes by bar-segment voting (one box per symbol, low-resolution safe);
-    // the retained Turbo tiers keep their sparse stripe detectors.
-    let mut sheet = Vec::new();
-    let localized = if TIER == 0 {
-        let voted = crate::pipeline::segment_voting::localize(image);
-        sheet = voted.more;
-        barcode_research_core::stripes::Result {
-            proposals: voted.proposals,
-            omitted: 0,
-            limited: false,
-            trace: [0; 13],
-        }
-    } else if matches!(TIER, 2 | 4 | 8) {
-        scanner
-            .localizer
-            .detect_sparse_with_recovery(im, WORKING_DIMENSION)?
-    } else {
-        scanner.localizer.detect_sparse(im, WORKING_DIMENSION)?
-    };
-    let mut proposals = localized.proposals;
-    let additional = if TIER != 0 && proposals.len() > 24 {
-        proposals.split_off(24)
-    } else {
-        Vec::new()
-    };
+    // Localize by bar-segment voting: one box per symbol, low-resolution safe.
+    let voted = crate::pipeline::segment_voting::localize(image);
+    let (mut proposals, sheet) = (voted.proposals, voted.more);
     let local_count = proposals.len();
     proposals.extend(full_frame_proposals(image));
-    proposals.extend(additional);
     // A sheet of symbols that read through its first boxes continues with the boxes
     // segment voting kept beyond its limit, with budgets for them.
     let sheet_count = sheet.len();
@@ -231,16 +165,11 @@ pub(crate) fn scan(
     let mut refinement_lines = 0;
     let mut dense_budget = FAST_PATH_BUDGETS.dense;
     let mut dense_lines = 0;
-    let mut rescue_axes = false;
-    let mut recovery_seed = None;
     for (index, proposal) in proposals
         .iter()
         .take(local_count + 2 + sheet_count)
         .enumerate()
     {
-        if index == local_count {
-            rescue_axes = reads.is_empty() && refined_reads.is_empty();
-        }
         if index == local_count + 2 {
             if reads.len() + refined_reads.len() < crate::SHEET_READS {
                 break;
@@ -251,12 +180,9 @@ pub(crate) fn scan(
             refinement_budget += share(FAST_PATH_BUDGETS.refinement);
             dense_budget += share(FAST_PATH_BUDGETS.dense);
         }
-        if matches!(TIER, 8 | 16) && proposal.score == 0. && !rescue_axes {
-            continue;
-        }
         let q = proposal.polygon;
         let mut candidate = Candidate {
-            localized: proposal.score > 0. || matches!(TIER, 8 | 16),
+            localized: proposal.score > 0.,
             ..Candidate::new(
                 image,
                 im,
@@ -266,84 +192,19 @@ pub(crate) fn scan(
                 continuity_budget,
             )
         };
-        // A bounded normalized axis retry recovers large clean symbols when sparse
-        // localization clips their start/stop bars. Both axes run after an empty local pass.
-        let rows = if matches!(TIER, 8 | 16) && proposal.score == 0. {
-            AXIS_ROWS
-        } else {
-            ROWS
-        };
-        for (row, &v) in rows.iter().enumerate() {
+        for (row, &v) in ROWS.iter().enumerate() {
             sample_line(&mut candidate, &mut scanner.fast_profiles, row, v);
             lines += 1;
         }
         continuity_budget = candidate.remaining;
-        let refined_lines = {
-            if matches!(TIER, 8 | 16) && proposal.score == 0. {
-                // Keep initial observations for every requested format. The new
-                // confirmation work excludes unchecksummed Code39 fragments.
-                candidate.mask &= linear::EAN13
-                    | linear::EAN8
-                    | linear::UPCA
-                    | linear::UPCE
-                    | linear::CODE128
-                    | linear::ITF;
-            }
-            candidate.refine(
-                &mut scanner.fast_profiles,
-                &mut refinement_budget,
-                &mut refinement_lines,
-                &mut dense_budget,
-                &mut dense_lines,
-            )
-        };
+        let refined_lines = candidate.refine(
+            &mut scanner.fast_profiles,
+            &mut refinement_budget,
+            &mut refinement_lines,
+            &mut dense_budget,
+            &mut dense_lines,
+        );
         lines += refined_lines;
-        if TIER != 0
-            && recovery_seed.is_none()
-            && proposal.score > 0.
-            && !candidate.observations.is_empty()
-        {
-            let top = point(q, 0.5, 0.);
-            let bottom = point(q, 0.5, 1.);
-            let height = (bottom[0] - top[0]).hypot(bottom[1] - top[1]);
-            for o in &candidate.observations {
-                let delta = 0.018_f64.max(0.6 * o.min_span / height);
-                if o.read.support == 1
-                    && o.original_rows != 0
-                    && delta <= 0.07
-                    && o.anchor >= delta
-                    && o.anchor + delta <= 1.
-                    && matches!(o.read.format.as_str(), "EAN13" | "UPCA" | "EAN8" | "UPCE")
-                {
-                    recovery_seed = Some(RecoverySeed {
-                        quad: q,
-                        anchor: o.anchor,
-                        delta,
-                        text: o.read.text.clone(),
-                        format: o.read.format.clone(),
-                        left: o.left,
-                        right: o.right,
-                    });
-                    break;
-                }
-            }
-        }
-        if matches!(TIER, 8 | 16) && proposal.score == 0. && refined_lines > 0 {
-            candidate.observations.retain(|o| {
-                // Ineligible observations cannot become outputs, so they need no
-                // independent source-template comparison.
-                let required = if o.dense { 4 } else { 3 };
-                if o.read.support < required {
-                    return false;
-                }
-                retail_recovery_agrees(
-                    image,
-                    quad(q, o.left, o.right, o.first, o.last),
-                    &o.read,
-                    &mut scanner.fast_profiles,
-                )
-            });
-        }
         let before = reads.len() + refined_reads.len();
         candidate.append_confirmed(refined_lines > 0, &mut reads, &mut refined_reads);
         if options.stop_after_first
@@ -365,75 +226,12 @@ pub(crate) fn scan(
     if accepted_first {
         reads.retain(Read::can_stop_early);
     }
-    // Border discovery is scheduled by the stripe detector's raster of this frame. Public
-    // Low (tier 0) localizes by segment voting and never fills that raster, so it would
-    // find no border evidence.
-    let (border_reads, border_lines) = if matches!(TIER, 0 | 8 | 16) || accepted_first {
-        (Vec::new(), 0)
-    } else {
-        border_discovery(
-            scanner,
-            image,
-            im,
-            &proposals[local_count..local_count + 2],
-            mask,
-        )
-    };
-    reads.extend(border_reads);
-    lines += border_lines;
     if !accepted_first && mask & !COMMON_LINEAR_MASK != 0 {
         let (additional, regions) = crate::formats::fast_additional(scanner, image, options, mask)?;
         reads.extend(additional);
         unread.extend(regions);
     }
-    if reads.is_empty() && matches!(TIER, 2 | 4 | 8) {
-        for proposal in proposals.iter().skip(local_count + 2).take(1) {
-            let mut candidate = Candidate::new(
-                image,
-                im,
-                proposal.polygon,
-                SourceProfile::Gray(0.),
-                mask & crate::format_registry::LINEAR_MASK,
-                continuity_budget,
-            );
-            for (row, &v) in ROWS.iter().enumerate() {
-                sample_line(&mut candidate, &mut scanner.fast_profiles, row, v);
-                lines += 1;
-            }
-            let refined = if TIER == 2 {
-                0
-            } else {
-                candidate.refine(
-                    &mut scanner.fast_profiles,
-                    &mut refinement_budget,
-                    &mut refinement_lines,
-                    &mut dense_budget,
-                    &mut dense_lines,
-                )
-            };
-            lines += refined;
-            if TIER == 2 {
-                // A busy-frame merged proposal needs broad original-row evidence;
-                // close retries alone can split a glared label into two reads.
-                candidate
-                    .observations
-                    .retain(|o| o.original_rows.count_ones() >= 4);
-            }
-            let before = reads.len();
-            let mut recovered = Vec::new();
-            candidate.append_confirmed(refined > 0, &mut reads, &mut recovered);
-            reads.extend(recovered);
-            reads.retain(|read| {
-                retail_recovery_agrees(image, read.polygon, read, &mut scanner.fast_profiles)
-            });
-            if options.include_regions && reads.len() == before {
-                unread.push(Region::unknown(proposal.polygon));
-            }
-        }
-    }
-    // Turbo2 runs the same contrast and high-pass hypotheses on its strongest proposal
-    // only, without deghosting, to keep empty frames cheap.
-    if matches!(TIER, 0 | 2) && reads.is_empty() && mask & RETAIL_MASK != 0 {
+    if reads.is_empty() && mask & RETAIL_MASK != 0 {
         let mut recovered = Vec::new();
         let mut unused = Vec::new();
         let mut remaining = 32_768;
@@ -443,7 +241,7 @@ pub(crate) fn scan(
         let mut evidence = [false; 2];
         for (index, proposal, &profile) in proposals
             .iter()
-            .take(local_count.min(if TIER == 0 { 2 } else { 1 }))
+            .take(local_count.min(2))
             .enumerate()
             .flat_map(|(i, p)| profiles.iter().map(move |s| (i, p, s)))
         {
@@ -467,7 +265,7 @@ pub(crate) fn scan(
         // Camera shake: undo a ghost on either side of the strongest box (EAN-13 only). Blur
         // hides the source evidence, so five supporting rows may replace source agreement.
         let mut ghosted = Vec::new();
-        if TIER == 0 && recovered.is_empty() && mask & linear::EAN13 != 0 {
+        if recovered.is_empty() && mask & linear::EAN13 != 0 {
             for backward in [false, true] {
                 if let Some(proposal) = proposals.first().filter(|_| local_count > 0) {
                     let mut candidate = Candidate::new(
@@ -496,7 +294,7 @@ pub(crate) fn scan(
         // hypothesis read nothing, where the weaker ones decoded some retail value on a
         // row. It has its own row-connection budget: the earlier hypotheses can spend
         // theirs connecting partial rows of the same box.
-        if TIER == 0 && recovered.is_empty() && ghosted.is_empty() {
+        if recovered.is_empty() && ghosted.is_empty() {
             let mut remaining = 32_768;
             for (proposal, _) in proposals.iter().zip(evidence).filter(|(_, seen)| *seen) {
                 let mut candidate = Candidate::new(
@@ -552,85 +350,14 @@ pub(crate) fn scan(
             reads.extend(recovered);
         }
     }
-    if reads.is_empty()
-        && TIER != 0
-        && let Some(seed) = recovery_seed
-    {
-        let mut candidate = Candidate::new(
-            image,
-            im,
-            seed.quad,
-            SourceProfile::Gray(1.5),
-            mask & RETAIL_MASK,
-            32768,
-        );
-        for (row, v) in [
-            seed.anchor - seed.delta,
-            seed.anchor,
-            seed.anchor + seed.delta,
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            sample_line(&mut candidate, &mut scanner.fast_profiles, row, v);
-            lines += 1;
-        }
-        candidate.observations.retain(|o| {
-            o.read.text == seed.text
-                && o.read.format == seed.format
-                && (o.left - seed.left).abs() < 0.06
-                && (o.right - seed.right).abs() < 0.06
-                && o.read.support >= 3
-        });
-        let mut recovered = Vec::new();
-        candidate.append_confirmed(false, &mut recovered, &mut Vec::new());
-        for read in recovered {
-            if retail_recovery_agrees(image, read.polygon, &read, &mut scanner.fast_profiles) {
-                reads.push(read);
-            }
-        }
-    }
     let reads = finalize_reads(reads, &mut unread, image, mask, options.multiple);
     let raw = options.retain_diagnostics.then(|| {
         let mut local_proposals = proposals[..local_count].to_vec();
         let unscanned = if sheet_scanned { 0 } else { sheet_count };
         local_proposals.extend_from_slice(&proposals[local_count + 2..proposals.len() - unscanned]);
-        diagnostics(
-            image,
-            options,
-            &local_proposals,
-            localized.limited,
-            lines,
-            &unread,
-        )
+        diagnostics(image, options, &local_proposals, lines, &unread)
     });
     crate::formats::typed_result(image, reads, unread, true, raw)
-}
-
-// Additional retail recovery must agree with source pixels independently of
-// its decoding thresholds. An inconclusive check rejects only this optional read.
-#[cfg(feature = "low")]
-fn retail_recovery_agrees(
-    image: Image<'_>,
-    polygon: Quad,
-    read: &Read,
-    sampler: &mut barcode_research_core::fast_profile::Sampler,
-) -> bool {
-    if !matches!(read.format.as_str(), "EAN13" | "UPCA") {
-        return true;
-    }
-    let text = if read.format == "UPCA" {
-        format!("0{}", read.text)
-    } else {
-        read.text.clone()
-    };
-    let bytes = text.as_bytes();
-    if bytes.len() != 13 || !bytes.iter().all(u8::is_ascii_digit) {
-        return false;
-    }
-    let digits = std::array::from_fn(|i| bytes[i] - b'0');
-    crate::pipeline::recovered_ean_source_agreement(image, polygon, &digits)
-        && !crate::pipeline::source_contradiction(image, polygon, digits, sampler).unwrap_or(true)
 }
 
 #[cfg(feature = "low")]
@@ -647,7 +374,6 @@ fn finalize_reads(
     if mask & !COMMON_LINEAR_MASK != 0 {
         remove_decoded_regions(unread, &reads);
     }
-    snap_integer_coordinates(&mut reads);
     reads.sort_by_key(|r| std::cmp::Reverse(r.support));
     if !multiple {
         reads.truncate(1);
@@ -725,14 +451,13 @@ fn diagnostics(
     image: Image<'_>,
     options: ScanOptions,
     proposals: &[crate::Proposal],
-    limited: bool,
     lines: usize,
     unread: &[Region],
 ) -> serde_json::Value {
     let mut raw = serde_json::json!({
-        "schemaVersion": 2, "mode": "low", "policy": "low-fast", "tier": TIER,
+        "schemaVersion": 2, "mode": "low", "policy": "low-fast",
         "multiple": options.multiple, "elapsedMs": 0.,
-        "localizationLimited": limited, "lines": lines,
+        "localizationLimited": false, "lines": lines,
         "scan": {"barcodes": [], "unfinished": true}
     });
     if options.include_regions {
@@ -740,7 +465,7 @@ fn diagnostics(
             "proposals": proposals.iter().map(|p| serde_json::json!({
                 "polygon": p.polygon, "score": p.score, "text": ""
             })).collect::<Vec<_>>(),
-            "omitted": null, "workLimited": limited
+            "omitted": null, "workLimited": false
         });
         raw["searchWindows"] = serde_json::json!([{
             "kind": "full_frame_search", "candidateIndex": proposals.len(),
@@ -756,95 +481,12 @@ fn diagnostics(
 }
 
 #[cfg(feature = "low")]
-fn snap_integer_coordinates(reads: &mut [Read]) {
-    // Floating-point trig differs at a few ulps across native and WASM.
-    // Snap only coordinates indistinguishable from an integer before rectangle rounding.
-    if TIER != 0 {
-        for read in reads {
-            for coordinate in read.polygon.iter_mut().flatten() {
-                if (*coordinate - coordinate.round()).abs() < 1e-9 {
-                    *coordinate = coordinate.round();
-                }
-            }
-        }
-    }
-}
-
-#[cfg(feature = "low")]
 fn remove_decoded_regions(unread: &mut Vec<Region>, reads: &[Read]) {
     unread.retain(|region| {
         !reads
             .iter()
             .any(|read| crate::geometry::overlap_quads(&region.polygon, &read.polygon).1 >= 0.65)
     });
-}
-
-#[cfg(feature = "low")]
-/// Sparse original rows miss symbols confined to the outer eight percent.
-/// Probe both borders of both full-frame axes without another localization pass; the
-/// sparse stripe search of this frame (Turbo 2 and 4) tells which borders show stripes.
-/// New reads need separated source-row evidence and never outrank ordinary reads.
-fn border_discovery(
-    scanner: &mut Scanner,
-    image: Image<'_>,
-    im: ImageView<'_>,
-    proposals: &[crate::Proposal],
-    mask: u64,
-) -> (Vec<Read>, usize) {
-    let mut reads = Vec::new();
-    let mut budget = 131_072;
-    let mut lines = 0;
-    let evidence = scanner.localizer.border_stripe_evidence();
-    for (axis, proposal) in proposals.iter().enumerate() {
-        let q = proposal.polygon;
-        let a = point(q, 0.5, 0.);
-        let b = point(q, 0.5, 1.);
-        let height = (b[0] - a[0]).hypot(b[1] - a[1]);
-        let scale = (height / 256.).min(1.);
-        for far in [false, true] {
-            if !evidence[axis * 2 + usize::from(far)] {
-                continue;
-            }
-            let mut candidate = Candidate {
-                localized: false,
-                ..Candidate::new(
-                    image,
-                    im,
-                    q,
-                    SourceProfile::Gray(0.),
-                    mask & crate::format_registry::LINEAR_MASK,
-                    budget,
-                )
-            };
-            for (row, offset) in [2., 6., 14., 30.].into_iter().enumerate() {
-                let fraction = offset * scale / height;
-                sample_line(
-                    &mut candidate,
-                    &mut scanner.fast_profiles,
-                    row,
-                    if far { 1. - fraction } else { fraction },
-                );
-                lines += 1;
-            }
-            budget = candidate.remaining;
-            for mut observation in candidate.observations {
-                let span = (observation.last - observation.first) * height;
-                if observation.read.support < 3 || span < observation.min_span {
-                    continue;
-                }
-                observation.read.polygon = quad(
-                    q,
-                    observation.left,
-                    observation.right,
-                    observation.first,
-                    observation.last,
-                );
-                observation.read.support = required_support(&observation.read.format);
-                reads.push(observation.read);
-            }
-        }
-    }
-    (reads, lines)
 }
 
 #[derive(Clone, Copy)]
@@ -991,18 +633,6 @@ impl SourceProfile {
     }
 }
 
-/// A retail value that one box read on too few rows: where to sample it again.
-#[cfg(feature = "low")]
-struct RecoverySeed {
-    quad: Quad,
-    anchor: f64,
-    delta: f64,
-    text: String,
-    format: String,
-    left: f64,
-    right: f64,
-}
-
 struct Candidate<'a> {
     image: Image<'a>,
     im: ImageView<'a>,
@@ -1131,15 +761,7 @@ impl<'a> Candidate<'a> {
         self.remaining = *budget;
         for (anchor, delta) in anchors {
             for offset in [-delta, delta] {
-                if *used
-                    >= if TIER == 16 {
-                        4
-                    } else if TIER == 8 {
-                        8
-                    } else {
-                        32
-                    }
-                {
+                if *used >= 32 {
                     break;
                 }
                 retry_rows.push((13 + *used, anchor + offset));
@@ -1149,8 +771,7 @@ impl<'a> Candidate<'a> {
         }
         *budget = self.remaining;
         let dense_before = *dense_used;
-        if TIER < 4
-            && !retry_rows.is_empty()
+        if !retry_rows.is_empty()
             && !self
                 .observations
                 .iter()
@@ -1376,7 +997,6 @@ fn despeckle(
     sampler: &mut barcode_research_core::fast_profile::Sampler,
 ) -> bool {
     if !cfg!(feature = "low")
-        || TIER != 0
         || !candidate.localized
         || candidate.restored
         || (candidate.observations.is_empty() && candidate.speck_misses >= SPECK_MISSES)
@@ -1420,7 +1040,7 @@ fn decode_runs(
             linear::decode(&sampler.runs, first, directed_mask(active_mask, from, to));
         supplement_ean(&sampler.runs, first, active_mask, &mut decoded);
         #[cfg(any(feature = "low", feature = "medium"))]
-        if TIER == 0 && candidate.profile.contrast() > 0. && decoded.is_empty() {
+        if candidate.profile.contrast() > 0. && decoded.is_empty() {
             supplement_ean8_visual(
                 &sampler.runs,
                 first,
@@ -1495,21 +1115,6 @@ fn sample_candidate_profile(
     } else if dense {
         sampler.sample_dense(im, a, b);
     } else {
-        let limit = if candidate.localized {
-            match TIER {
-                2 => 1024,
-                4 => 768,
-                16 => 512,
-                8 => match option_env!("TAPIRSCAN_TURBO_PROFILE_CAP") {
-                    Some(value) if value.as_bytes() == b"576" => 576,
-                    Some(value) if value.as_bytes() == b"640" => 640,
-                    _ => 512,
-                },
-                _ => SAMPLE_LIMIT,
-            }
-        } else {
-            SAMPLE_LIMIT
-        };
         sampler.sample_limited(
             im,
             a,
@@ -1527,14 +1132,14 @@ fn sample_candidate_profile(
             },
             if !cfg!(feature = "low") && candidate.profile.wide() && candidate.mask == linear::EAN13
             {
-                limit.min(1536)
+                SAMPLE_LIMIT.min(1536)
             } else if !cfg!(feature = "low")
                 && candidate.profile.contrast() > 0.
                 && candidate.mask == linear::EAN13
             {
-                limit.min(768)
+                SAMPLE_LIMIT.min(768)
             } else {
-                limit
+                SAMPLE_LIMIT
             },
         );
     }
@@ -1554,7 +1159,7 @@ fn source_quiet(
     image: ImageView<'_>,
     endpoints: [[f64; 2]; 2],
 ) -> bool {
-    if read.format != "ITF" || read.text.len() > if TIER == 16 { 6 } else { 4 } {
+    if read.format != "ITF" || read.text.len() > 4 {
         return true;
     }
     let module = runs[read.start..read.start + 4].iter().sum::<f32>() / 4.;

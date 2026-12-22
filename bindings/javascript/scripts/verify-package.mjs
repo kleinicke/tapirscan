@@ -21,7 +21,6 @@ const files = [
   "scripts/build.py",
   "scripts/prepare_rust.py",
   "scripts/build_wasm.py",
-  "scripts/build_turbo.py",
   "scripts/wasm_rustc.py",
   "config/formats.json",
   "config/modes.json",
@@ -46,12 +45,6 @@ export async function sourceDigest() {
 }
 
 const expectedModes = ["low", "medium", "high", "very-high"];
-const presets = [2, 4, 8, 16];
-const expectedFiles = [
-  ...expectedModes.map((mode) => ({ name: mode, mode })),
-  ...presets.map((preset) => ({ name: `experimental-turbo${preset}`, mode: "low", preset })),
-];
-
 export async function verifyPackage() {
   const manifest = JSON.parse(await readFile(new URL("wasm/build.json", pkg), "utf8"));
   if (manifest.schema !== 2) throw Error("Unsupported WASM build manifest");
@@ -60,18 +53,15 @@ export async function verifyPackage() {
 
   const packageMetadata = JSON.parse(await readFile(new URL("package.json", pkg), "utf8"));
   const listed = Object.keys(manifest.files).sort();
-  if (
-    JSON.stringify(listed) !==
-    JSON.stringify(expectedFiles.map(({ name }) => `${name}.wasm`).sort())
-  )
-    throw Error("WASM build manifest must list the four modes and Turbo presets 2, 4, 8 and 16");
+  if (JSON.stringify(listed) !== JSON.stringify(expectedModes.map((mode) => `${mode}.wasm`).sort()))
+    throw Error("WASM build manifest must list exactly the modes");
   // The barcode writer (tapirscan/write) ships its own module, checked below.
   const packedWasm = packageMetadata.files.filter(
     (file) => file.endsWith(".wasm") && file !== "wasm/write.wasm",
   );
   if (
-    packedWasm.length !== expectedFiles.length ||
-    expectedFiles.some(({ name }) => !packedWasm.includes(`wasm/${name}.wasm`)) ||
+    packedWasm.length !== expectedModes.length ||
+    expectedModes.some((mode) => !packedWasm.includes(`wasm/${mode}.wasm`)) ||
     !packageMetadata.files.includes("wasm/build.json")
   )
     throw Error("Package file list must include exactly the public WASM files and build.json");
@@ -79,25 +69,22 @@ export async function verifyPackage() {
   const source = await readFile(new URL("src/index.ts", pkg), "utf8");
   const compiled = await readFile(new URL("dist/index.js", pkg), "utf8");
   const worker = await readFile(new URL("dist/browser-worker.js", pkg), "utf8");
-  for (const { name, mode, preset } of expectedFiles) {
-    const file = `${name}.wasm`;
+  for (const mode of expectedModes) {
+    const file = `${mode}.wasm`;
     const record = manifest.files[file];
     if (!source.includes(file) || !compiled.includes(file))
-      throw Error(`Missing ${name} selection`);
+      throw Error(`Missing ${mode} selection`);
     // tapirscan/browser needs literal URLs so bundlers emit the assets.
     if (!worker.includes(`new URL("../wasm/${file}", import.meta.url)`))
-      throw Error(`Missing ${name} URL in the browser worker`);
+      throw Error(`Missing ${mode} URL in the browser worker`);
     if (packageMetadata.exports[`./wasm/${file}`] !== `./wasm/${file}`)
-      throw Error(`Missing WASM export: ${name}`);
+      throw Error(`Missing WASM export: ${mode}`);
     const binary = await readFile(new URL(`wasm/${file}`, pkg));
     if (binary.byteLength !== record.bytes || sha256(binary) !== record.sha256)
-      throw Error(`WASM does not match build.json: ${name}`);
+      throw Error(`WASM does not match build.json: ${mode}`);
     const { instance } = await WebAssembly.instantiate(binary, {});
-    if (
-      instance.exports.tapirscan_experimental_turbo() !== (preset ?? 0) ||
-      instance.exports.tapirscan_mode() !== expectedModes.indexOf(mode)
-    )
-      throw Error(`WASM compiled selection does not match its name: ${name}`);
+    if (instance.exports.tapirscan_mode() !== expectedModes.indexOf(mode))
+      throw Error(`WASM compiled mode does not match its name: ${mode}`);
   }
   // Each single-mode entry starts its own worker, which names only its own WASM,
   // so bundlers emit only that file.
@@ -142,7 +129,7 @@ export async function verifyPackage() {
   ])
     await readFile(new URL(file, pkg));
   console.log(
-    "Package inputs verified: WASM built from the current source in four stable modes and four experimental Turbo presets, plus notices",
+    "Package inputs verified: WASM built from the current source in every mode, plus notices",
   );
 }
 

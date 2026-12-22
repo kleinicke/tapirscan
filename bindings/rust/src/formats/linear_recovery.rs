@@ -579,7 +579,7 @@ impl Scanner {
                         image.channels,
                         image.stride,
                     )?;
-                    let stripes = self.localizer.detect_sparse(im, 768.)?.proposals;
+                    let stripes = self.localizer.detect_sparse(im)?.proposals;
                     let full = if POLICY.full_stripe_fallback {
                         self.localizer.detect(im)?.proposals
                     } else {

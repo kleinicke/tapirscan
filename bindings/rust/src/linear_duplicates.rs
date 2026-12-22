@@ -18,21 +18,6 @@ fn midpoint(a: [f64; 2], b: [f64; 2]) -> [f64; 2] {
 fn line(q: Quad) -> [[f64; 2]; 2] {
     [midpoint(q[0], q[3]), midpoint(q[1], q[2])]
 }
-// Only finite, nonnegative image luminance enters these hot extrema loops.
-#[inline]
-fn include_intensity(value: f64, lo: &mut f64, hi: &mut f64) {
-    if cfg!(feature = "low") && option_env!("TAPIRSCAN_TURBO_FINITE_EXTREMA").is_some() {
-        if value < *lo {
-            *lo = value;
-        }
-        if value > *hi {
-            *hi = value;
-        }
-    } else {
-        *lo = lo.min(value);
-        *hi = hi.max(value);
-    }
-}
 struct Profile {
     bits: u64,
     dark: u64,
@@ -64,7 +49,7 @@ impl Evidence<'_> {
             }
             let offset = y as usize * self.image.stride + x as usize * self.image.channels;
             *value = self.image.fixed_luminance(offset);
-            include_intensity(*value, &mut lo, &mut hi);
+            (lo, hi) = (lo.min(*value), hi.max(*value));
         }
         if hi - lo < 24. {
             return None;
@@ -122,7 +107,8 @@ impl Evidence<'_> {
             let y = (left[1] + (right[1] - left[1]) * f + 0.5).floor() as usize;
             let offset = y * self.image.stride + x * self.image.channels;
             let value = self.image.fixed_luminance(offset);
-            include_intensity(value, &mut lo, &mut hi);
+            lo = lo.min(value);
+            hi = hi.max(value);
             if hi - lo >= 24. {
                 return true;
             }
@@ -166,7 +152,8 @@ impl Evidence<'_> {
                 left[0] + (right[0] - left[0]) * f,
                 left[1] + (right[1] - left[1]) * f,
             ])?;
-            include_intensity(*v, &mut lo, &mut hi);
+            lo = lo.min(*v);
+            hi = hi.max(*v);
         }
         if hi - lo < 24. {
             return None;
@@ -917,15 +904,13 @@ fn consolidate_owned<T>(extended: Vec<Read<T>>, image: Image<'_>) -> Vec<Read<T>
 
 /// Suppress reads owned by grown symbol areas; `geometry` also replaces kept outlines with them.
 fn complete_footprints<T>(reads: Vec<Read<T>>, image: Image<'_>, geometry: bool) -> Vec<Read<T>> {
-    trace_footprints(reads, image, true, geometry, None, geometry)
+    trace_footprints(reads, image, true, geometry)
 }
 
 fn trace_footprints<T>(
     mut reads: Vec<Read<T>>,
     image: Image<'_>,
     suppress_conflicts: bool,
-    display_recovery: bool,
-    minimum_aspect: Option<f64>,
     geometry: bool,
 ) -> Vec<Read<T>> {
     // Each grown area samples about 25-200 thousand budget units (4 per sample).
@@ -942,19 +927,6 @@ fn trace_footprints<T>(
     order.sort_by_key(|&i| std::cmp::Reverse(reads[i].support));
     for i in order {
         if !reads[i].supported() || reads[i].assembled_rows {
-            continue;
-        }
-        if minimum_aspect.is_some_and(|limit| {
-            if reads[i].support > 3 {
-                return true;
-            }
-            let q = reads[i].polygon;
-            let width = distance(q[0], q[1]) + distance(q[3], q[2]);
-            let height = distance(q[0], q[3]) + distance(q[1], q[2]);
-            height >= limit * width
-        }) {
-            // Display-only shortcut; strict ownership always passes no aspect filter.
-            measured[i] = true;
             continue;
         }
         for (j, owner) in &owners {
@@ -1015,7 +987,7 @@ fn trace_footprints<T>(
     }
     // Display recovery follows strict ownership and never suppresses a read.
     for (index, read) in reads.iter_mut().enumerate() {
-        if display_recovery
+        if geometry
             && keep[index]
             && !measured[index]
             && read.supported()
@@ -1133,22 +1105,7 @@ pub(crate) fn merge_fast(
         .any(|(i, a)| reads[..i].iter().any(|b| a.same_symbol(b)));
     // Extend every accepted outline, but retain the original conflict policy.
     // A display footprint must not suppress another distinct valid payload.
-    let selective = option_env!("TAPIRSCAN_TURBO_SELECTIVE_OUTLINES").is_some();
-    let reads = if ambiguous || selective || option_env!("TAPIRSCAN_TURBO_BAND_OUTLINES").is_none()
-    {
-        trace_footprints(
-            reads,
-            image,
-            ambiguous,
-            option_env!("TAPIRSCAN_TURBO_NO_DISPLAY_OUTLINES").is_none(),
-            (selective && !ambiguous).then_some(0.08),
-            true,
-        )
-    } else {
-        // No ownership suppression occurs in the unambiguous footprint pass.
-        // Retain the confirmed source band instead of spending time on display extents.
-        reads
-    };
+    let reads = trace_footprints(reads, image, ambiguous, true);
     let reads = if ambiguous {
         consolidate(reads, image)
     } else {

@@ -8,7 +8,6 @@ export type {
   DiagnosticBarcode,
   Diagnostics,
   EanAddOnPolicy,
-  ExperimentalTurbo,
   Format,
   FormatSelection,
   Image,

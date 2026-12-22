@@ -4,21 +4,16 @@ use crate::{
     sampling::ImageView,
 };
 
-// Image-derived profiles are finite nonnegative values. Medium uses direct
-// comparisons; Turbo builds opt into them with TAPIRSCAN_TURBO_FINITE_EXTREMA.
+// Image-derived profiles are finite nonnegative values, which Medium compares directly.
 fn minimum(a: f32, b: f32) -> f32 {
-    if cfg!(feature = "mode-medium")
-        || (cfg!(feature = "mode-low") && option_env!("TAPIRSCAN_TURBO_FINITE_EXTREMA").is_some())
-    {
+    if cfg!(feature = "mode-medium") {
         if a < b { a } else { b }
     } else {
         a.min(b)
     }
 }
 fn maximum(a: f32, b: f32) -> f32 {
-    if cfg!(feature = "mode-medium")
-        || (cfg!(feature = "mode-low") && option_env!("TAPIRSCAN_TURBO_FINITE_EXTREMA").is_some())
-    {
+    if cfg!(feature = "mode-medium") {
         if a > b { a } else { b }
     } else {
         a.max(b)
@@ -264,10 +259,6 @@ impl Sampler {
                     || y > usize_f64(image.height - 1)
                 {
                     255.
-                } else if cfg!(feature = "mode-low")
-                    && option_env!("TAPIRSCAN_TURBO_DIRECT_SAMPLE").is_some()
-                {
-                    image.bilinear(x, y)
                 } else {
                     cursor.sample(x, y)
                 },

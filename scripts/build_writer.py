@@ -19,7 +19,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from build import ROOT, clean_env, rust_toolchain
+from build import ROOT, rust_toolchain
 
 ABI = ROOT / "writer/abi"
 WASM_TARGET = "wasm32-unknown-unknown"
@@ -37,7 +37,7 @@ def caller_flags() -> list[str]:
 
 def environment(target_dir: Path, extra: list[str] | None = None) -> dict[str, str]:
     """Pinned toolchain, no stray flags, paths remapped for reproducible output."""
-    env = clean_env()
+    env = dict(os.environ)
     env.pop("RUSTFLAGS", None)
     cargo_home = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo"))
     env.update(

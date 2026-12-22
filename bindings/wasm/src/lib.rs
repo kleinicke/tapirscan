@@ -102,21 +102,6 @@ pub extern "C" fn tapirscan_mode() -> u32 {
     MODE_ID
 }
 
-/// Experimental Turbo preset compiled into this asset; zero for stable modes.
-#[unsafe(no_mangle)]
-pub extern "C" fn tapirscan_experimental_turbo() -> u32 {
-    if MODE_ID != 0 {
-        return 0;
-    }
-    match option_env!("TAPIRSCAN_TURBO_TIER") {
-        Some("2") => 2,
-        Some("4") => 4,
-        Some("8") => 8,
-        Some("16") => 16,
-        _ => 0,
-    }
-}
-
 /// Join the low and high halves of a 64-bit format mask; JavaScript passes plain numbers.
 fn format_mask(low: u32, high: u32) -> u64 {
     u64::from(high) << 32 | u64::from(low)

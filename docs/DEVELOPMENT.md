@@ -31,14 +31,12 @@ node tools/quality/all.mjs            # all static checks
 `build_native.py` and `build_wasm.py` build the prepared public Rust package. The
 native library contains all four modes and ordinary Rust packages include them by
 default; each WASM file contains one. `build_wasm.py` writes `low.wasm`,
-`medium.wasm`, `high.wasm`, `very-high.wasm` and `experimental-turbo{2,4,8,16}.wasm`
+`medium.wasm`, `high.wasm` and `very-high.wasm`
 to `bindings/javascript/wasm/`. `config/modes.json` lists the modes (their order
-defines engine IDs) and Turbo presets; per-mode budgets live in
-`bindings/rust/src/effort.rs` and Turbo recipes in `scripts/build_turbo.py`. The
+defines engine IDs); per-mode budgets live in `bindings/rust/src/effort.rs`. The
 `wasm/build.json` manifest
 records a digest of the WASM source inputs (compiled sources, build tools and
-`config/modes.json`), the file hashes and each preset's compile-time settings. A
-rebuild from unchanged source reproduces the same hashes, and `npm pack` refuses
+`config/modes.json`) and the file hashes. A rebuild from unchanged source reproduces the same hashes, and `npm pack` refuses
 WASM files whose digest differs from the source tree.
 
 `core/src` is directly editable production source. `python3 scripts/build.py MODE`
@@ -94,7 +92,7 @@ the library from `build/native`, or from `TAPIRSCAN_NATIVE_DIR`. That directory
 must also hold the `native-build.json` that `scripts/build_native.py` writes
 beside the library. The wheel build compares it with the checkout: native source
 files, package version, ABI, toolchain channel and library hash. It rejects a
-missing or mismatched file and Turbo preset builds. The check does not load the
+missing or mismatched file. The check does not load the
 library or need a compiler, so another checkout of identical sources can supply
 the build.
 

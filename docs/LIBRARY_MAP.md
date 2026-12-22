@@ -18,7 +18,7 @@ or budget checks must also pass.
 | Build assembly         | Compile the same maintained source into private mode instances            | [prepare_rust.py](../scripts/prepare_rust.py), [modes.json](../config/modes.json)              |
 
 Native consumers share the Rust API through one library containing all four
-standard modes. JavaScript loads one WASM module per mode or Turbo preset.
+standard modes. JavaScript loads one WASM module per mode.
 Generated per-mode namespaces are compilation artifacts, not independently
 maintained copies of the algorithms.
 
@@ -75,8 +75,7 @@ Low's `fast_linear::enabled` requires all of:
 The EAN add-on policy does not change routing: `Read` and `Require` run the
 same readers as `Ignore`, then read supplements beside the EAN/UPC results;
 `Require` drops EAN/UPC results without a supplement. QR-only Low does
-not enter the linear fast path. Turbo presets use the Low compiled mode with
-different build settings; the same routing conditions still matter.
+not enter the linear fast path.
 
 ## Linear and retail execution by mode
 
@@ -206,29 +205,6 @@ Detector policy is separate from group effort:
   also receives the compiled mode for mode-dependent enlarged retries.
 - Data Matrix and PDF417 receive the compiled mode even when their group effort
   stays at 1. Equal group effort therefore does not imply equal execution.
-
-## Turbo presets
-
-Sources: [fast_linear.rs](../bindings/rust/src/fast_linear.rs),
-[build_turbo.py](../scripts/build_turbo.py). These are public experimental
-presets, not additional standard effort modes. This table describes their
-eligible linear fast path, not every possible format/add-on selection.
-
-| Setting                        | Turbo2                       | Turbo4             | Turbo8                              | Turbo16                       |
-| ------------------------------ | ---------------------------- | ------------------ | ----------------------------------- | ----------------------------- |
-| Localization                   | Sparse stripes with recovery | Same               | Same                                | Sparse stripes                |
-| Working dimension setting      | 768                          | 384                | 320                                 | 128                           |
-| Main profile rows              | 13                           | 5                  | 5                                   | 3                             |
-| General sample limit           | 3072                         | 2048               | 2048                                | 2048                          |
-| Ordinary localized-profile cap | 1024                         | 768                | 576                                 | 512                           |
-| Full-frame axis proposals      | Scheduled                    | Scheduled          | Rescue when local pass unread       | Rescue when local pass unread |
-| Border discovery               | Yes                          | Yes                | No                                  | No                            |
-| Extra build setting            | Selective outlines           | Selective outlines | Selective outlines; profile cap 576 | Direct sampling               |
-
-All four recipes enable band outlines, tile cache and finite-extrema settings,
-and disable the ordinary display-outline path. Turbo8/16 have distinct axis-row
-and confirmation rules; substituting a different row count alone does not
-reproduce a preset.
 
 ## Complexity worth preserving
 

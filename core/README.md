@@ -45,7 +45,7 @@ public scanner, see [the architecture overview](../docs/ARCHITECTURE.md).
 
 - The facade's `pipeline/segment_voting.rs` proposes linear regions in Medium,
   High and Very High, and in Low's fast path. Low's core
-  path and the experimental Turbo presets use stripe localization.
+  path uses stripe localization.
   `stripes::Detector` also supplies additional candidates and recovery work in
   selected paths: `stripes/raster.rs` (sampling, contrast conditioning, gradients),
   `groups.rs`, `proposals.rs` and `refinement.rs` (source-pixel refinement).
@@ -86,7 +86,7 @@ Low uses module-axis discovery, bounded retries and sparse stripe work. Medium
 adds evidence-dependent retry caps and shared short-retail work. High adds
 native-soft decoding and more retries, and runs Medium's retail profile and crop
 recoveries on frames it leaves unread. Very High adds stronger identity/conflict
-checks and additional source/grid refinement. The Turbo presets are separate build settings. Mode
+checks and additional source/grid refinement. Mode
 differences use `mode-*` conditions; passive timing and tracing are optional
 compile-time features, not configuration options.
 

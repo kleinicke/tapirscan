@@ -68,10 +68,6 @@
     "./wasm/medium.wasm": "./wasm/medium.wasm",
     "./wasm/high.wasm": "./wasm/high.wasm",
     "./wasm/very-high.wasm": "./wasm/very-high.wasm",
-    "./wasm/experimental-turbo2.wasm": "./wasm/experimental-turbo2.wasm",
-    "./wasm/experimental-turbo4.wasm": "./wasm/experimental-turbo4.wasm",
-    "./wasm/experimental-turbo8.wasm": "./wasm/experimental-turbo8.wasm",
-    "./wasm/experimental-turbo16.wasm": "./wasm/experimental-turbo16.wasm",
     "./wasm/write.wasm": "./wasm/write.wasm"
   },
   "files": [
@@ -82,16 +78,12 @@
     "wasm/medium.wasm",
     "wasm/high.wasm",
     "wasm/very-high.wasm",
-    "wasm/experimental-turbo2.wasm",
-    "wasm/experimental-turbo4.wasm",
-    "wasm/experimental-turbo8.wasm",
-    "wasm/experimental-turbo16.wasm",
     "wasm/write.wasm",
     "wasm/build.json"
   ],
   "scripts": {
     "build": "node scripts/clean-dist.mjs && tsc -p tsconfig.json",
-    "test": "node --test test/scanner.mjs test/shared-retail.mjs test/loading.mjs test/turbo.mjs test/packaging.mjs test/session.mjs test/camera-controls.mjs test/write.mjs && tsc --noEmit --strict --skipLibCheck --target ES2022 --module NodeNext test/api-types.ts",
+    "test": "node --test test/scanner.mjs test/shared-retail.mjs test/loading.mjs test/packaging.mjs test/session.mjs test/camera-controls.mjs test/write.mjs && tsc --noEmit --strict --skipLibCheck --target ES2022 --module NodeNext test/api-types.ts",
     "test:browser": "node --test --test-timeout=120000 test/browser.mjs test/camera.mjs test/workflows.mjs",
     "prepack": "npm run build && node scripts/verify-package.mjs"
   },

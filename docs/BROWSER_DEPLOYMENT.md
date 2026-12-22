@@ -15,7 +15,7 @@ size, import a single-mode entry:
 | `tapirscan/browser/medium`    | `medium.wasm`    | 2.5 MB (1.0 MB) |
 | `tapirscan/browser/high`      | `high.wasm`      | 2.7 MB (1.0 MB) |
 | `tapirscan/browser/very-high` | `very-high.wasm` | 2.7 MB (1.0 MB) |
-| `tapirscan/browser`           | all modes, Turbo | 18 MB (7 MB)    |
+| `tapirscan/browser`           | all modes        | 9.9 MB (3.8 MB) |
 
 Vite bundles the worker and WASM itself; its development server needs
 `optimizeDeps: { exclude: ["tapirscan"] }`
@@ -109,9 +109,8 @@ dialog component.
 ```
 
 Each entry has a worker module: `tapirscan/browser/low/worker`, `/medium/worker`,
-`/high/worker`, `/very-high/worker`, and `tapirscan/browser/worker` for every mode
-and Turbo preset. With `wasmBaseUrl`, the worker loads the scanner's mode or
-preset from that directory, so copy the WASM files you select; without it, the
+`/high/worker`, `/very-high/worker`, and `tapirscan/browser/worker` for every mode.
+With `wasmBaseUrl`, the worker loads the scanner's mode from that directory, so copy the WASM files you select; without it, the
 worker module must bundle them. Without `worker`, a production build reports
 that its worker failed to start.
 

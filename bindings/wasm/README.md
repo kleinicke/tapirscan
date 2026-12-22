@@ -13,7 +13,6 @@ its status numbers differ from the C `tapirscan_status` values.
 | --------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
 | `tapirscan_abi_version()`                                             | Adapter ABI version (4)                                                                       |
 | `tapirscan_mode()`                                                    | Compiled effort: 0 Low, 1 Medium, 2 High, 3 Very high                                         |
-| `tapirscan_experimental_turbo()`                                      | Turbo preset (2, 4, 8 or 16) compiled into a Low module, else 0                               |
 | `tapirscan_create(mode, formats_low, formats_high, addon)`            | Returns a scanner handle, or 0 for invalid options or a `mode` that differs from the module's |
 | `tapirscan_destroy(handle)`                                           | Releases the scanner                                                                          |
 | `tapirscan_prepare(handle, width, height, channels, stride)`          | Describes the image and allocates its input buffer                                            |
@@ -51,6 +50,3 @@ unavailable metadata is omitted. A barcode with structured text also has
 An inspection also contains `bestIndex`,
 `undecoded`, `image`, `mode`, `elapsedMs` and the engine diagnostics under
 `debug`.
-
-The `tapirscan_experimental_turbo` export reports the turbo preset compiled into
-a module; see [experimental turbo](https://github.com/kleinicke/tapirscan/blob/main/docs/EXPERIMENTAL_TURBO.md).

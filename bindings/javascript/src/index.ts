@@ -138,21 +138,16 @@ export interface ScanResult {
 }
 export interface InspectionResult extends ScanResult {
   readonly image: { readonly width: number; readonly height: number };
-  /** Effort mode used; absent for Turbo presets, which report `experimentalTurbo`. */
-  readonly mode?: Mode;
-  /** @experimental Selected Turbo preset, when requested. */
-  readonly experimentalTurbo?: ExperimentalTurbo;
+  /** Effort mode used. */
+  readonly mode: Mode;
   /** Whole synchronous WASM call time measured by the JavaScript host. */
   readonly elapsedMs: number;
   readonly undecoded: readonly UndecodedRegion[];
   readonly diagnostics: Diagnostics;
 }
 export type EanAddOnPolicy = "ignore" | "read" | "require";
-export type ExperimentalTurbo = 2 | 4 | 8 | 16;
 export interface ScannerOptions {
   mode?: Mode;
-  /** @experimental Targets faster 1D scanning, not 2D speedups. May change in minor releases. */
-  experimentalTurbo?: ExperimentalTurbo;
   /** Optional EAN/UPC supplement policy, fixed at creation. */
   eanAddOnPolicy?: EanAddOnPolicy;
   formats?: FormatSelection;
@@ -186,12 +181,6 @@ const modes: Record<Mode, { id: number; file: string }> = {
   high: { id: 2, file: "high.wasm" },
   "very-high": { id: 3, file: "very-high.wasm" },
 };
-const turboFiles: Record<ExperimentalTurbo, string> = {
-  2: "experimental-turbo2.wasm",
-  4: "experimental-turbo4.wasm",
-  8: "experimental-turbo8.wasm",
-  16: "experimental-turbo16.wasm",
-};
 const addOnPolicies: Record<EanAddOnPolicy, number> = { ignore: 0, read: 1, require: 2 };
 
 function pixels(image: PixelImage): PreparedImage {
@@ -223,7 +212,7 @@ function relativeBase(): string {
   return location.protocol === "blob:" ? `${location.origin}/` : location.href;
 }
 
-// Bound retained WASM bytes across stable modes, experimental presets and custom URLs.
+// Bound retained WASM bytes across modes and custom URLs.
 const wasmLoads = new Map<string, Promise<ArrayBuffer>>();
 function loadDefault(url: URL): Promise<ArrayBuffer> {
   const key = url.href;
@@ -270,11 +259,7 @@ function wireResult(value: unknown): WireResult {
     throw new ScannerError("invalid_output", "Scanner returned an invalid result");
   return value as WireResult;
 }
-function publicResult(
-  raw: WireResult,
-  elapsedMs: number,
-  experimentalTurbo?: ExperimentalTurbo,
-): InspectionResult {
+function publicResult(raw: WireResult, elapsedMs: number): InspectionResult {
   if (!raw.debug) throw new ScannerError("invalid_output", "Scanner omitted requested diagnostics");
   const barcodes = raw.barcodes;
   const undecoded = raw.undecoded.map(({ format, polygon }) => ({
@@ -291,7 +276,7 @@ function publicResult(
     values: barcodes.map((b) => b.text),
     best: bestOf(barcodes),
     image: raw.image,
-    ...(experimentalTurbo === undefined ? { mode: raw.mode } : { experimentalTurbo }),
+    mode: raw.mode,
     elapsedMs,
     undecoded,
     diagnostics: { ...raw.debug, regions },
@@ -302,12 +287,10 @@ function publicResult(
 export class Scanner {
   private constructor(
     private readonly host: RustScannerSession,
-    /** Effort mode, fixed at creation; undefined for Turbo presets. */
-    readonly mode: Mode | undefined,
+    /** Effort mode, fixed at creation. */
+    readonly mode: Mode,
     private readonly configuredFormats: readonly Format[],
     private readonly addOnPolicy: EanAddOnPolicy,
-    /** @experimental Selected Turbo preset, fixed at creation. */
-    readonly experimentalTurbo?: ExperimentalTurbo,
   ) {
     Object.freeze(configuredFormats);
     // The browser worker streams large decoded images through this internal path.
@@ -326,11 +309,7 @@ export class Scanner {
       const start = performance.now();
       const raw = this.host.scanRows(image, timedRead, ...scanArguments(options, inspect));
       return inspect
-        ? publicResult(
-            wireResult(raw),
-            Math.max(0, performance.now() - start - reading),
-            this.experimentalTurbo,
-          )
+        ? publicResult(wireResult(raw), Math.max(0, performance.now() - start - reading))
         : scanResult(raw);
     });
   }
@@ -345,33 +324,15 @@ export class Scanner {
   static async create(options: ScannerOptions = {}): Promise<Scanner> {
     validateOptionsObject(options, "scanner");
     for (const key of Object.keys(options))
-      if (
-        ![
-          "mode",
-          "experimentalTurbo",
-          "formats",
-          "wasmBaseUrl",
-          "loadWasm",
-          "eanAddOnPolicy",
-        ].includes(key)
-      )
+      if (!["mode", "formats", "wasmBaseUrl", "loadWasm", "eanAddOnPolicy"].includes(key))
         throw new TypeError(`Unknown scanner option: ${key}`);
-    const turbo = options.experimentalTurbo;
-    if (turbo !== undefined) {
-      if (typeof turbo !== "number" || !hasKey(turboFiles, turbo))
-        throw new TypeError("experimentalTurbo must be 2, 4, 8 or 16");
-      if (options.mode !== undefined)
-        throw new TypeError("Choose mode or experimentalTurbo, not both");
-      if (options.eanAddOnPolicy !== undefined && options.eanAddOnPolicy !== "ignore")
-        throw new TypeError('experimentalTurbo requires eanAddOnPolicy: "ignore"');
-    }
     // Only undefined or a supported string: null or objects that stringify to a mode are errors.
     if (
       options.mode !== undefined &&
       (typeof options.mode !== "string" || !hasKey(modes, options.mode))
     )
       throw new TypeError("Unknown scanner mode");
-    const mode = turbo === undefined ? (options.mode ?? "medium") : "low";
+    const mode = options.mode ?? "medium";
     const formats = resolveFormats(options.formats);
     const addOnPolicy = options.eanAddOnPolicy === undefined ? "ignore" : options.eanAddOnPolicy;
     if (typeof addOnPolicy !== "string" || !hasKey(addOnPolicies, addOnPolicy))
@@ -407,18 +368,14 @@ export class Scanner {
       );
     if (!base.pathname.endsWith("/")) base.pathname += "/";
     const selected = modes[mode];
-    const bytes = await (options.loadWasm ?? loadDefault)(
-      new URL(turbo === undefined ? selected.file : turboFiles[turbo], base),
-    );
+    const bytes = await (options.loadWasm ?? loadDefault)(new URL(selected.file, base));
     const host = await RustScannerSession.create(
       bytes,
       selected.id,
       maskFor(formats),
       addOnPolicies[addOnPolicy],
-      turbo,
     );
-    // Turbo presets run in the Low engine slot but have no effort mode of their own.
-    return new Scanner(host, turbo === undefined ? mode : undefined, formats, addOnPolicy, turbo);
+    return new Scanner(host, mode, formats, addOnPolicy);
   }
 
   /** Decode barcodes with positions. Use inspect() for diagnostic evidence. */
@@ -430,7 +387,7 @@ export class Scanner {
   inspect(inputImage: PixelImage, options: ScanOptions = {}): InspectionResult {
     const start = performance.now();
     const raw = wireResult(this.host.scan(pixels(inputImage), ...scanArguments(options, true)));
-    return publicResult(raw, performance.now() - start, this.experimentalTurbo);
+    return publicResult(raw, performance.now() - start);
   }
 
   /** Release the WASM session. Repeated disposal is safe; scanning afterward fails. */

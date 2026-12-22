@@ -3,7 +3,6 @@
 import {
   Scanner,
   type EanAddOnPolicy,
-  type ExperimentalTurbo,
   type FormatSelection,
   type Mode,
   type PixelImage,
@@ -17,7 +16,6 @@ export interface WorkerScannerOptions {
   mode?: Mode;
   formats?: FormatSelection;
   eanAddOnPolicy?: EanAddOnPolicy;
-  experimentalTurbo?: ExperimentalTurbo;
   /** Absolute URL of a directory serving the packaged WASM files. */
   wasmBaseUrl?: string;
 }
@@ -32,11 +30,8 @@ export type WorkerResponse =
   | { id: number; value: unknown }
   | { id: number; error: { name: string; message: string; code?: string } };
 
-/** WASM files a worker bundles, by mode and Turbo preset. */
-export interface WasmAssets {
-  modes: Partial<Record<Mode, URL>>;
-  turbo?: Partial<Record<ExperimentalTurbo, URL>>;
-}
+/** WASM files a worker bundles, by mode. */
+export type WasmAssets = Partial<Record<Mode, URL>>;
 
 // Typed locally: the DOM and WebWorker libraries cannot share one compilation.
 const scope = globalThis as unknown as {
@@ -187,21 +182,17 @@ function warmUpImage(): PixelImage {
 async function handle(request: WorkerRequest, assets: WasmAssets): Promise<unknown> {
   if (request.type === "create") {
     const { wasmBaseUrl, ...options } = request.options;
-    const { experimentalTurbo: turbo, mode = "medium" } = options;
+    const { mode = "medium" } = options;
     // The core validates options before loading; a custom base URL uses its loader.
-    // Invalid modes or presets fail validation, so the lookup below is never used for them.
-    const asset = turbo === undefined ? assets.modes[mode] : assets.turbo?.[turbo];
+    // Invalid modes fail validation, so the lookup below is never used for them.
+    const asset = assets[mode];
     scanner = await Scanner.create(
       wasmBaseUrl === undefined
         ? {
             ...options,
             loadWasm: () => {
               if (!asset)
-                throw new Error(
-                  turbo === undefined
-                    ? `This tapirscan/browser entry does not bundle the ${mode} mode`
-                    : `This tapirscan/browser entry does not bundle the Turbo ${String(turbo)} preset`,
-                );
+                throw new Error(`This tapirscan/browser entry does not bundle the ${mode} mode`);
               return load(asset);
             },
           }

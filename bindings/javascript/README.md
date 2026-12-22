@@ -5,7 +5,7 @@ every decoded barcode with its `text`, `format` and source-image `polygon` / `re
 
 - **`tapirscan/browser/medium`** (or `/low`, `/high`, `/very-high`) for web apps:
   scan files, `<img>`, `<video>`, canvases or bitmaps in a bundled worker, with
-  no WASM setup. `tapirscan/browser` offers every mode and Turbo preset.
+  no WASM setup. `tapirscan/browser` offers every mode.
 - **`tapirscan/session`** (preview) handles accepted items, duplicate suppression, explicit extra units and undo.
 - **`tapirscan/camera`** (preview) scans a live camera with one of those scanners.
 - **`tapirscan`** (the core) for Node and decoded pixels, scanning synchronously
@@ -112,8 +112,7 @@ scanner.dispose(); // stops the worker
 
 **Entries:** `tapirscan/browser/low`, `/medium`, `/high` and `/very-high` fix
 the mode and put one WASM file into the build. `tapirscan/browser` takes a
-`mode` or Turbo preset at run time and downloads only that one, but bundlers
-emit all eight files. Sizes:
+`mode` at run time and downloads only that one, but bundlers emit every file. Sizes:
 [bundle one mode](https://github.com/kleinicke/tapirscan/blob/main/docs/BROWSER_DEPLOYMENT.md#bundle-one-mode).
 
 ### Scan one or build a list
@@ -555,9 +554,8 @@ phones were not measured and are slower.
 - **Keep Medium for camera frames.** Low is 1.3-5 times faster per frame, but
   reads far fewer blurred and small codes. In two phone videos of an EAN-13,
   Medium read 27 of 144 frames and Low 6, so from a random start Medium reached
-  its first read in about 0.2 s and Low in about 1 s. Try Low or a
-  [Turbo preset](#experimental-turbo-presets) when codes are large and sharp and
-  your own frames read equally well.
+  its first read in about 0.2 s and Low in about 1 s. Try Low when
+  codes are large and sharp and your own frames read equally well.
 - **Pass the `<video>`, not a canvas copy.** `scan(video)` hands the current
   frame to the worker as a `VideoFrame` in about 2 ms (rotated or mirrored
   frames take a bitmap copy); drawing the video into a
@@ -674,40 +672,6 @@ Create another scanner to change effort or the supplement policy. Per-call
 formats such as `scanner.scan(image, { formats: "QRCode" })` apply only to that
 call; `scanner.formats` exposes the defaults. Results stay valid after disposal.
 
-## Experimental Turbo presets
-
-For faster **1D barcode scanning**, opt into a Turbo preset instead of a mode.
-The core and `tapirscan/browser` accept it; in the browser it suits camera loops:
-
-```js
-import { Scanner } from "tapirscan/browser";
-
-const scanner = new Scanner({ experimentalTurbo: 2, formats: "retail" });
-const result = await scanner.scan(video);
-```
-
-Accepted values are **2, 4, 8 and 16**. Each number is the targeted speedup over
-Low; the actual speedup varies with images and devices and is not guaranteed.
-Higher presets do less work and can miss more barcodes, including clean symbols
-placed close together. Start with 2 and check detection on your own inputs.
-The presets speed up EAN-13, UPC-A, EAN-8, UPC-E, Code 128, Code 39 and ITF.
-Other formats stay readable when selected, but do not get faster, and mixed-format
-scans still pay for the enabled 2D readers. See
-[Turbo behavior and limitations](https://github.com/kleinicke/tapirscan/blob/main/docs/EXPERIMENTAL_TURBO.md).
-
-`experimentalTurbo` and `mode` are mutually exclusive, and Turbo requires
-`eanAddOnPolicy: "ignore"`. A Turbo scanner has no effort mode: `inspect` results
-report `experimentalTurbo` and omit `mode`. The core scanner also exposes
-`scanner.experimentalTurbo` and leaves `scanner.mode` `undefined`; the browser
-`Scanner` has no configuration properties.
-
-**Stability:** this option, its presets and their asset imports may change or be
-removed in a minor release. Pin the exact package version if you rely on them.
-
-`tapirscan/browser` loads the preset's WASM by itself. With the core in Vite or
-SvelteKit, load the matching asset as in [WASM loading](#vite-and-sveltekit):
-`tapirscan/wasm/experimental-turbo2.wasm`, `-turbo4`, `-turbo8` or `-turbo16`.
-
 ## WASM loading
 
 In Node, the default loader reads assets from the installed package. Decode your
@@ -784,17 +748,16 @@ custom loaders manage their own caching. Each scanner owns its own WASM instance
 
 ## All options
 
-| Option              | Where            | Default                | Meaning                                                                                                                                    |
-| ------------------- | ---------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `mode`              | Creation¹        | `"medium"`             | `"low"`, `"medium"`, `"high"`, `"very-high"`.                                                                                              |
-| `formats`           | Creation / scan  | `"common"`             | An identifier, `"retail"`, `"common1D"`, `"common"`, `"1D"`, `"2D"`, `"all"`, or a nonempty array. Per-call formats override the defaults. |
-| `stopAfterFirst`    | Scan / inspect   | `false`                | End the search once a selected reader accepts one barcode.                                                                                 |
-| `eanAddOnPolicy`    | Creation         | `"ignore"`             | `"ignore"`, `"read"`, `"require"`; see [supplements](#eanupc-supplements).                                                                 |
-| `wasmBaseUrl`       | Creation         | Module-relative assets | Directory URL for the packaged WASM files.                                                                                                 |
-| `loadWasm`          | Creation         | Module-relative loader | `(url: URL) => Promise<ArrayBuffer>`.                                                                                                      |
-| `experimentalTurbo` | Creation¹        | Unset                  | **Experimental:** `2`, `4`, `8` or `16`. Mutually exclusive with `mode`.                                                                   |
-| `worker`            | Browser creation | The entry's worker     | `() => Worker` running an entry's worker module, such as `tapirscan/browser/medium/worker`.                                                |
-| `transfer`          | Browser scan     | `false`                | `true` hands a decoded-pixel buffer to the worker instead of copying it; the buffer is detached.                                           |
+| Option           | Where            | Default                | Meaning                                                                                                                                    |
+| ---------------- | ---------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `mode`           | Creation¹        | `"medium"`             | `"low"`, `"medium"`, `"high"`, `"very-high"`.                                                                                              |
+| `formats`        | Creation / scan  | `"common"`             | An identifier, `"retail"`, `"common1D"`, `"common"`, `"1D"`, `"2D"`, `"all"`, or a nonempty array. Per-call formats override the defaults. |
+| `stopAfterFirst` | Scan / inspect   | `false`                | End the search once a selected reader accepts one barcode.                                                                                 |
+| `eanAddOnPolicy` | Creation         | `"ignore"`             | `"ignore"`, `"read"`, `"require"`; see [supplements](#eanupc-supplements).                                                                 |
+| `wasmBaseUrl`    | Creation         | Module-relative assets | Directory URL for the packaged WASM files.                                                                                                 |
+| `loadWasm`       | Creation         | Module-relative loader | `(url: URL) => Promise<ArrayBuffer>`.                                                                                                      |
+| `worker`         | Browser creation | The entry's worker     | `() => Worker` running an entry's worker module, such as `tapirscan/browser/medium/worker`.                                                |
+| `transfer`       | Browser scan     | `false`                | `true` hands a decoded-pixel buffer to the worker instead of copying it; the buffer is detached.                                           |
 
 ¹ Core and `tapirscan/browser` only; single-mode entries reject it.
 
@@ -837,7 +800,7 @@ const result = await scanner.scan(image, { formats: "retail", stopAfterFirst: tr
 const item = result.barcodes[0];
 ```
 
-All modes and Turbo presets accept this option. An empty image returns an empty list.
+All modes accept this option. An empty image returns an empty list.
 On a shelf with several symbols, the chosen item depends on search order. Use the
 default multi-barcode search when every item matters. Required supplements and
 composite pairs still have to pass validation. Empty frames can take the full
@@ -854,7 +817,7 @@ same fields plus the ones marked _inspect_.
 | `result.barcodes`              | `readonly Barcode[]`                                           | Decoded barcodes with format and geometry.                                  |
 | `result.best`                  | `Barcode \| undefined`                                         | Highest-support barcode, first on ties.                                     |
 | `result.image`                 | `{ width, height }`                                            | _inspect_: dimensions of the supplied pixels.                               |
-| `result.mode`                  | `Mode \| undefined`                                            | _inspect_: effort mode used; absent for Turbo presets.                      |
+| `result.mode`                  | `Mode`                                                         | _inspect_: effort mode used.                                                |
 | `result.elapsedMs`             | `number`                                                       | _inspect_: scan time, excluding image loading and scanner creation.         |
 | `result.undecoded`             | `readonly UndecodedRegion[]`                                   | _inspect_: [regions without a decode](#undecoded-regions).                  |
 | `result.diagnostics`           | `Diagnostics`                                                  | _inspect_: [engine evidence](#diagnostics).                                 |
@@ -947,16 +910,16 @@ the crop, not identifiers for tracking between frames.
 Invalid options throw `TypeError`. Engine and validation failures throw the
 exported `ScannerError` with `.message` and a `.code`:
 
-| Code                                                        | Meaning                                                                                          |
-| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `"invalid_input"`                                           | The engine rejected the image or options.                                                        |
-| `"disposed"`                                                | The scanner was disposed.                                                                        |
-| `"engine"`                                                  | Internal scanner failure.                                                                        |
-| `"capacity"`                                                | Too many live scanners in this WASM instance.                                                    |
-| `"unsupported"`                                             | No WebAssembly SIMD (or, in browsers, module workers, `OffscreenCanvas` or `createImageBitmap`). |
-| `"abi_shape"`, `"abi_version"`, `"abi_mode"`, `"abi_turbo"` | The loaded WASM file does not match this package or mode.                                        |
-| `"invalid_output"`                                          | The engine returned unreadable output.                                                           |
-| `"core_<n>"`                                                | An unexpected engine status `n`.                                                                 |
+| Code                                         | Meaning                                                                                          |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `"invalid_input"`                            | The engine rejected the image or options.                                                        |
+| `"disposed"`                                 | The scanner was disposed.                                                                        |
+| `"engine"`                                   | Internal scanner failure.                                                                        |
+| `"capacity"`                                 | Too many live scanners in this WASM instance.                                                    |
+| `"unsupported"`                              | No WebAssembly SIMD (or, in browsers, module workers, `OffscreenCanvas` or `createImageBitmap`). |
+| `"abi_shape"`, `"abi_version"`, `"abi_mode"` | The loaded WASM file does not match this package or mode.                                        |
+| `"invalid_output"`                           | The engine returned unreadable output.                                                           |
+| `"core_<n>"`                                 | An unexpected engine status `n`.                                                                 |
 
 Loader and fetch errors reject `Scanner.create` and the one-shot helpers. Dispose
 reusable scanners in `finally`.

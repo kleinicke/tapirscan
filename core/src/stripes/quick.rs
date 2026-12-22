@@ -1,4 +1,4 @@
-//! Sparse original-pixel orientation hypotheses for experimental Turbo presets.
+//! Sparse original-pixel orientation hypotheses, for frames segment voting read nothing in.
 //! This is localization only: source profiles still validate every payload.
 use super::{Error, ImageView, Proposal, Result, Tile, bounds, groups, raster::Raster};
 use crate::numeric::{f64_usize, usize_f64};
@@ -16,15 +16,11 @@ fn gray(im: ImageView<'_>, x: usize, y: usize) -> f64 {
     }
 }
 
-fn prepare(
-    raster: &mut Raster,
-    im: ImageView<'_>,
-    dimension: f64,
-) -> std::result::Result<(), Error> {
+fn prepare(raster: &mut Raster, im: ImageView<'_>) -> std::result::Result<(), Error> {
     if im.width < 3 || im.height < 3 {
         return Err(Error::Dimensions);
     }
-    raster.scale = (dimension / usize_f64(im.width.max(im.height))).min(1.);
+    raster.scale = (768. / usize_f64(im.width.max(im.height))).min(1.);
     raster.width = f64_usize((usize_f64(im.width) * raster.scale).round()).max(3);
     raster.height = f64_usize((usize_f64(im.height) * raster.scale).round()).max(3);
     let tw = raster.width.div_ceil(8);
@@ -50,7 +46,7 @@ fn prepare(
         })
         .collect();
     // Four staggered source neighborhoods per working tile. Source-scale
-    // gradients avoid erasing top_left small barcode through coarse nearest resizing.
+    // gradients avoid erasing a small barcode through coarse nearest resizing.
     for (ty, row) in rows.iter().enumerate() {
         for (tx, column) in columns.iter().enumerate() {
             let tile = &mut raster.tiles[ty * tw + tx];
@@ -81,16 +77,10 @@ fn prepare(
     Ok(())
 }
 
-pub(super) fn detect(
-    raster: &mut Raster,
-    im: ImageView<'_>,
-    dimension: f64,
-    recovery: bool,
-) -> std::result::Result<Result, Error> {
-    prepare(raster, im, dimension)?;
+pub(super) fn detect(raster: &mut Raster, im: ImageView<'_>) -> std::result::Result<Result, Error> {
+    prepare(raster, im)?;
     let tw = raster.width.div_ceil(8);
     let groups = groups::collect_compact(raster);
-    let mut proposals = Vec::new();
     let proposal = |queue: &[usize]| {
         let axis = super::angle(queue, &raster.tiles);
         let b = bounds(queue, axis, tw);
@@ -114,31 +104,14 @@ pub(super) fn detect(
             score: 0.75,
         })
     };
-    for queue in groups.items.iter().take(groups.base_count.min(64)) {
-        if let Some(p) = proposal(queue) {
-            proposals.push(p);
-        }
-    }
+    let mut proposals: Vec<Proposal> = groups
+        .items
+        .iter()
+        .take(groups.base_count.min(64))
+        .filter_map(|queue| proposal(queue))
+        .collect();
     let omitted = proposals.len().saturating_sub(24);
     proposals.truncate(24);
-    if recovery && proposals.len() == 24 {
-        let initial = proposals.len();
-        for queue in groups
-            .items
-            .iter()
-            .skip(groups.originals)
-            .take(groups.merged_count)
-        {
-            if let Some(p) = proposal(queue)
-                && !proposals.iter().any(|old| old.polygon == p.polygon)
-            {
-                proposals.push(p);
-            }
-            if proposals.len() > initial {
-                break;
-            }
-        }
-    }
     Ok(Result {
         proposals,
         omitted,

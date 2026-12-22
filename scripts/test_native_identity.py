@@ -81,13 +81,12 @@ class NativeIdentityTests(unittest.TestCase):
             command.run()
         self.assertFalse(copied.exists())
 
-    def record(self, preset: str | None = None) -> None:
+    def record(self) -> None:
         """Write a manifest for the current fixture inputs."""
         identity.record(
             self.root,
             self.library,
             identity.source_identity(self.root),
-            preset,
             identity.build_metadata(BUILD_ENV),
         )
 
@@ -105,8 +104,8 @@ class NativeIdentityTests(unittest.TestCase):
         self.library.write_bytes(b"changed artifact")
         self.reject()
 
-    def test_missing_manifest_library_and_turbo_presets(self) -> None:
-        """Reject incomplete artifacts, malformed manifests and Turbo preset builds."""
+    def test_missing_manifest_and_library(self) -> None:
+        """Reject incomplete artifacts and malformed manifests."""
         manifest = self.library.parent / identity.MANIFEST
         original = manifest.read_bytes()
         manifest.unlink()
@@ -118,10 +117,6 @@ class NativeIdentityTests(unittest.TestCase):
         self.library.unlink()
         self.reject()
         self.library.write_bytes(original_library)
-        for preset in ("turbo2", "turbo4", "turbo8", "turbo16"):
-            with self.subTest(preset=preset):
-                self.record(preset)
-                self.reject()
 
     def test_inventory_addition_deletion_and_content_change(self) -> None:
         """Require a rebuild after source files are added, removed or modified."""

@@ -1019,16 +1019,13 @@ test("first accepted is a per-call choice across all modes", async () => {
   data.set(image.data, image.data.length * 2);
   const pair = { ...image, height: image.height * 3, data };
   const blank = { ...image, data: new Uint8Array(image.data.length).fill(255) };
-  for (const effort of [
-    ...["low", "medium", "high", "very-high"].map((mode) => ({ mode })),
-    ...[2, 4, 8, 16].map((experimentalTurbo) => ({ experimentalTurbo })),
-  ]) {
-    const scanner = await Scanner.create({ ...effort, formats: "retail", loadWasm });
+  for (const mode of ["low", "medium", "high", "very-high"]) {
+    const scanner = await Scanner.create({ mode, formats: "retail", loadWasm });
     try {
       const first = { stopAfterFirst: true };
       const all = scanner.scan(pair);
       assert.ok(all.barcodes.length > 0);
-      if (effort.mode === "medium") assert.equal(all.barcodes.length, 2);
+      if (mode === "medium") assert.equal(all.barcodes.length, 2);
       const single = scanner.scan(pair, first);
       assert.deepEqual(single.values, [text]);
       assert.deepEqual(scanner.inspect(pair, first).barcodes, single.barcodes);

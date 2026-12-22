@@ -11,12 +11,10 @@ import sys
 from pathlib import Path
 from typing import cast
 
-from build_turbo import TIERS as TURBO_TIERS
-from build_turbo import environment as turbo_environment
 from native_identity import build_metadata, cargo_artifact, record, source_identity
 from prepare_rust import prepared_package, sync_tree, write_changed
 
-from build import ROOT, clean_env
+from build import ROOT
 
 TARGET = ROOT / "build/native-target"
 # Rust examples used by the cross-language parity tests.
@@ -50,23 +48,13 @@ def rustflags(target: str | None = None) -> list[str]:
     return [*fixed, *caller]
 
 
-def cargo_env(
-    target_dir: Path, target: str | None = None, turbo: str | None = None
-) -> dict[str, str]:
+def cargo_env(target_dir: Path, target: str | None = None) -> dict[str, str]:
     """Return the environment for cargo builds of a Rust target into `target_dir`.
 
     `target` None builds for the host; see `rustflags` for which compiler flags
-    each kind of build receives. Turbo compile-time switches are removed from
-    the caller's environment; `turbo` names a preset of scripts/build_turbo.py
-    whose recipe is applied instead.
+    each kind of build receives.
     """
-    env = clean_env()
-    if turbo is not None:
-        env.update(
-            (key, value)
-            for key, value in turbo_environment(turbo).items()
-            if key.startswith("TAPIRSCAN_")
-        )
+    env = dict(os.environ)
     env.pop("RUSTFLAGS", None)
     env.pop("CARGO_ENCODED_RUSTFLAGS", None)
     if flags := rustflags(target):
@@ -140,7 +128,6 @@ def prepare_native_crate(public_crate: Path) -> Path:
 def build(
     public_crate: Path,
     destination: Path,
-    turbo: str | None = None,
     *,
     identity: dict[str, object] | None = None,
 ) -> None:
@@ -148,7 +135,7 @@ def build(
     if identity is None:
         identity = source_identity(ROOT)
     native = prepare_native_crate(public_crate)
-    env = cargo_env(TARGET, turbo=turbo)
+    env = cargo_env(TARGET)
     env["RUSTUP_TOOLCHAIN"] = cast("str", identity["toolchain"])
     common = ["--offline", "--manifest-path", str(native / "Cargo.toml")]
     subprocess.run(["cargo", "test", *common], cwd=ROOT, env=env, check=True)
@@ -189,7 +176,7 @@ def build(
         shutil.copy2(
             artifact.with_name("tapirscan.dll.lib"), destination / "tapirscan.dll.lib"
         )
-    record(ROOT, destination / name, identity, turbo, build_metadata(env))
+    record(ROOT, destination / name, identity, build_metadata(env))
     print(f"Built {destination / name}", flush=True)
 
 
@@ -199,15 +186,10 @@ if __name__ == "__main__":
         "--output",
         type=Path,
         default=ROOT / "build/native",
-        help="Output directory (build_turbo.py uses a separate one)",
-    )
-    parser.add_argument(
-        "--turbo",
-        choices=TURBO_TIERS,
-        help="Turbo preset recipe; used by build_turbo.py",
+        help="Output directory",
     )
     args = parser.parse_args()
     public = ROOT / "build/crates/tapirscan"
     identity = source_identity(ROOT)
     with prepared_package(public, refresh=True):
-        build(public, args.output, args.turbo, identity=identity)
+        build(public, args.output, identity=identity)

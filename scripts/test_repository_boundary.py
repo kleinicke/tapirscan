@@ -1,4 +1,4 @@
-"""Exercise research rejection while protecting intentional Turbo development."""
+"""Exercise research rejection."""
 
 import tempfile
 import unittest
@@ -10,12 +10,12 @@ from check_repository_boundary import violations
 class Boundary(unittest.TestCase):
     """Test actual filesystem additions, independent of the Git index."""
 
-    def test_turbo_and_selected_recovery_are_allowed(self) -> None:
-        """Experimental naming must not remove supported Turbo or recovery code."""
+    def test_production_files_are_allowed(self) -> None:
+        """Maintained documents and recovery code pass."""
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             for name in (
-                "docs/EXPERIMENTAL_TURBO.md",
+                "docs/DEVELOPMENT.md",
                 "core/src/subpixel.rs",
                 "core/src/candidate_scanner.rs",
                 "core/src/lowres.rs",

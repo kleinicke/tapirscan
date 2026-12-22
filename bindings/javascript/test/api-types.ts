@@ -83,10 +83,6 @@ export async function consumer(data: Uint8Array, imageData: ImageData) {
   }
 }
 
-// Experimental values stay numeric; runtime validation rejects mode + preset.
-void Scanner.create({ experimentalTurbo: 4 });
-// @ts-expect-error Turbo accepts only the four named presets.
-void Scanner.create({ experimentalTurbo: 3 });
 export interface ApplicationOptions extends ScannerOptions {
   label: string;
 }
@@ -132,16 +128,12 @@ export async function cameraConsumer(video: HTMLVideoElement, image: Image) {
   const scanner = new MediumScanner({ formats: ["EAN13", "QRCode"] });
   // @ts-expect-error A single-mode entry has no mode option.
   new MediumScanner({ mode: "medium" });
-  // @ts-expect-error Turbo presets need tapirscan/browser.
-  new MediumScanner({ experimentalTurbo: 8 });
   await scanMedium(image, { transfer: true });
   // Each entry's option types list only the options it accepts.
   const options: MediumOptions = { formats: "1D" };
   // @ts-expect-error A single-mode entry has no mode option.
   const withMode: MediumOptions = { mode: "high" };
   const oneShot: MediumOneShotOptions = { ...options, transfer: true };
-  // @ts-expect-error Turbo presets need tapirscan/browser.
-  const withTurbo: MediumOneShotOptions = { experimentalTurbo: 8 };
   await scanMedium(image, oneShot);
   new MediumScanner(options);
   const values: string[][] = [];
@@ -172,19 +164,7 @@ export async function cameraConsumer(video: HTMLVideoElement, image: Image) {
   const track: MediaStreamTrack | undefined = camera.track;
   camera.stop();
   scanner.dispose();
-  return [
-    started,
-    torch,
-    focus,
-    zoomed,
-    zoom,
-    track,
-    camera.running,
-    values,
-    detected,
-    withMode,
-    withTurbo,
-  ];
+  return [started, torch, focus, zoomed, zoom, track, camera.running, values, detected, withMode];
 }
 
 // tapirscan/support and a worker started by the application.

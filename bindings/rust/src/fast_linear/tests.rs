@@ -15,10 +15,9 @@ fn public_low_selection_preserves_explicit_recovery_requests() {
 }
 
 /// Independent ZXing-writer module patterns, reproduced without an encoder dependency.
-/// Small UPC-E modules can alias into another checksum-valid payload; a large EAN-8
-/// exposes a clipped sparse proposal and needs the bounded axis retry.
+/// Small UPC-E modules can alias into another checksum-valid payload.
 #[test]
-fn source_density_and_axis_retry_preserve_clean_retail_values() {
+fn source_density_preserves_clean_retail_values() {
     let upce = b"101001110100100110111001001101101011110011001010101";
     let ean8 = b"1010001011010111101111010110111010101001110111001010001001011100101";
     for (bits, scale, padding, expected) in [
@@ -64,14 +63,14 @@ fn source_density_and_axis_retry_preserve_clean_retail_values() {
                     .map(|read| read.text.as_str())
                     .collect::<Vec<_>>(),
                 [expected],
-                "tier={TIER}, scale={scale}, padding={padding}, rotated={rotated}"
+                "scale={scale}, padding={padding}, rotated={rotated}"
             );
         }
     }
 }
 
 #[test]
-fn axis_confirmation_preserves_two_nearby_equal_ean8_symbols() {
+fn two_nearby_equal_ean8_symbols_stay_apart() {
     let bits = b"1010001011010111101111010110111010101001110111001010001001011100101";
     let (width, height) = (340, 220);
     let mut pixels = vec![255; width * height];
@@ -93,7 +92,7 @@ fn axis_confirmation_preserves_two_nearby_equal_ean8_symbols() {
     };
     for mask in [4, 15, 127] {
         let result = scan(&mut Scanner::default(), image, ScanOptions::default(), mask).unwrap();
-        assert_eq!(result.barcodes.len(), 2, "tier={TIER}, mask={mask}");
+        assert_eq!(result.barcodes.len(), 2, "mask={mask}");
         assert!(
             result
                 .barcodes
@@ -108,62 +107,6 @@ fn axis_confirmation_preserves_two_nearby_equal_ean8_symbols() {
         centers.sort_by(f64::total_cmp);
         assert!((20.0..100.0).contains(&centers[0]));
         assert!((120.0..200.0).contains(&centers[1]));
-    }
-}
-
-#[test]
-fn short_clean_bars_keep_three_rows_and_do_not_invent_itf() {
-    if TIER != 16 {
-        return;
-    }
-    let itf = b"101011101000101011100011101110100010100011101000111000101010001010111000111011101";
-    let code39 = b"1001011011010101101011001011011010010101101010010110101101010011011010110010101011001010110101001101011010100110110101011001011010100101101101";
-    for (bits, scale, padding, expected) in [
-        (&itf[..], 1, 60, "12345678"),
-        (&code39[..], 1, 60, "SCALE2409"),
-        (&code39[..], 4, 60, "SCALE2409"),
-    ] {
-        for rotated in [false, true] {
-            let width = bits.len() * scale + 2 * padding;
-            let height = 50 * scale + 2 * padding;
-            let (output_width, output_height) = if rotated {
-                (height, width)
-            } else {
-                (width, height)
-            };
-            let mut pixels = vec![255; width * height];
-            for y in padding..height - padding {
-                for x in padding..width - padding {
-                    let at = if rotated {
-                        x * output_width + height - 1 - y
-                    } else {
-                        y * width + x
-                    };
-                    pixels[at] = if bits[(x - padding) / scale] == b'1' {
-                        0
-                    } else {
-                        255
-                    };
-                }
-            }
-            let image = Image {
-                data: &pixels,
-                width: output_width,
-                height: output_height,
-                channels: 1,
-                stride: output_width,
-            };
-            let result = scan(&mut Scanner::default(), image, ScanOptions::default(), 127).unwrap();
-            assert_eq!(
-                result
-                    .barcodes
-                    .iter()
-                    .map(|read| read.text.as_str())
-                    .collect::<Vec<_>>(),
-                [expected],
-                "tier={TIER}, scale={scale}, padding={padding}, rotated={rotated}"
-            );
-        }
     }
 }
 
@@ -295,7 +238,7 @@ fn observation_join_respects_single_pixel_separator() {
 }
 
 /// A small-module EAN-13 (two pixels per module) blurred by 0.7 modules leaves no
-/// decodable ordinary row. Public Low and Turbo2 recover it on the strongest proposal
+/// decodable ordinary row. Low recovers it on the strongest proposals
 /// with the contrast and high-pass hypotheses after an empty scan.
 #[test]
 // Blurred pixel values stay within 68..=188, so truncating them to u8 is exact enough.
@@ -342,9 +285,7 @@ fn empty_scan_recovery_reads_blurred_small_ean13() {
         .iter()
         .map(|read| read.text.as_str())
         .collect();
-    if matches!(TIER, 0 | 2) {
-        assert_eq!(texts, ["4002575076905"], "tier={TIER}");
-    }
+    assert_eq!(texts, ["4002575076905"]);
 }
 
 /// A UPC-E or EAN-8 read centred inside an EAN-13 read is a fragment of that symbol;

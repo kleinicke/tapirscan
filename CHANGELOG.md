@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Removed: the experimental Turbo presets** (`experimentalTurbo: 2 | 4 | 8 | 16`
+  in JavaScript, `wasm/experimental-turbo*.wasm`, the `abi_turbo` error code and
+  the WASM export `tapirscan_experimental_turbo`). Use `mode: "low"`. The npm
+  package is 11 MB smaller unpacked; `inspect` results always have a `mode`.
 - The writer API (`tapirscan/write`, `tapirscan.write`) is no longer a preview.
 - Medium reads Data Matrix codes in large photos (long side over 3,072 pixels)
   faster, about 8–10 % less scan time on 12-megapixel photos with the common

@@ -67,8 +67,7 @@ every component do not stay compatible.
 Decoder improvements can change reads, geometry, ordering and runtime on a given
 image. Those outputs are not bit-for-bit compatibility promises. Supported format variants and limitations are documented in [format coverage](docs/FORMATS.md).
 Experimental APIs may change or be removed in minor releases: the JavaScript
-`experimentalTurbo` option, the JavaScript camera controller
-(`tapirscan/camera`), the scan-session helpers (JavaScript, Python, C++, Rust,
+camera controller (`tapirscan/camera`), the scan-session helpers (JavaScript, Python, C++, Rust,
 Java, Android, Swift and Dart), the barcode writer, and the Swift, Android and
 Dart bindings. The camera controller, the writer and these bindings are
 previews.
@@ -93,8 +92,7 @@ and cross-language parity tests.
   the baseline: identical inputs, formats, modes and budgets, native/WASM parity
   and separately measured timing ([benchmark protocol](docs/BENCHMARKS.md),
   [comparison command](docs/COMPARING_SCANNERS.md)).
-- Normal builds must not depend on an experiment checkout. Keep the four
-  Turbo presets building and tested.
+- Normal builds must not depend on an experiment checkout.
 - Size the Chrome timing to the step: quick (about 100 images per set, one
   repeat, changed modes) while iterating; merge (about 300 images per set, one
   repeat, changed modes) before integrating; full only for package releases.

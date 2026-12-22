@@ -19,8 +19,6 @@ through `zxing-wasm`. Preserve actual package names, API identifiers and URLs.
 them like any other source. In isolated experiment worktrees, edit them
 directly. To select a mode, use one `mode-*` feature or `scripts/build.py MODE`.
 Read [the core guide](core/README.md) for stage boundaries and mode differences.
-The four Turbo presets (2/4/8/16) are public experimental API; keep all four
-building and tested.
 
 Builds compile current production source; the package version and git commit are
 the release identity. `scripts/verify_sources.py` checks the repository boundary
@@ -59,7 +57,6 @@ requirements belong in this file or the linked documentation.
 
 Keep display geometry separate from physical ownership: bounded barcode-profile
 agreement may widen a displayed outline but never changes ownership decisions.
-The demo's Turbo readers use the current build's `experimental-turbo*.wasm`.
 
 ## Related repositories
 

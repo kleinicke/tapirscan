@@ -11,10 +11,9 @@ import sys
 from pathlib import Path
 from typing import TypedDict
 
-from build_turbo import environment as turbo_environment
 from prepare_rust import prepared_package, sync_tree, write_changed
 
-from build import MODES, ROOT, TURBO_PRESETS, is_private, rust_toolchain, wasm_flags
+from build import MODES, ROOT, rust_toolchain, wasm_flags
 
 MANIFEST = ROOT / "bindings/javascript/wasm/build.json"
 PACKAGE = ROOT / "build/crates/tapirscan"
@@ -51,7 +50,6 @@ def source_files() -> dict[str, str]:
             "scripts/build.py",
             "scripts/prepare_rust.py",
             "scripts/build_wasm.py",
-            "scripts/build_turbo.py",
             "scripts/wasm_rustc.py",
             "config/formats.json",
             # Mode order determines the adapters' mode IDs.
@@ -101,8 +99,6 @@ def arguments() -> argparse.Namespace:
         help="Build the selected modes under build/wasm-development without a manifest",
     )
     args = parser.parse_args()
-    if not args.development and any(is_private(key) for key in os.environ):
-        parser.error("private policy overrides require --development")
     if set(args.modes) - set(MODES):
         parser.error("modes must be low, medium, high or very-high")
     return args
@@ -119,14 +115,13 @@ class Variant(TypedDict):
 
 def build_variant(
     mode: str,
-    identity: str,
     destination: Path,
     env: dict[str, str],
     expected_hash: str | None = None,
 ) -> Variant:
-    """Compile one isolated stable mode or experimental preset."""
-    env["CARGO_TARGET_DIR"] = str(ROOT / "build/wasm-target" / identity)
-    out = ROOT / "build/wasm" / identity
+    """Compile one mode in its own target directory."""
+    env["CARGO_TARGET_DIR"] = str(ROOT / "build/wasm-target" / mode)
+    out = ROOT / "build/wasm" / mode
     sync_tree(ROOT / "bindings/wasm/src", out / "src")
     template = (ROOT / "bindings/wasm/Cargo.toml.in").read_text()
     write_changed(
@@ -189,7 +184,7 @@ def main() -> None:
             assets = ROOT / "build/wasm-development/assets"
             assets.mkdir(parents=True, exist_ok=True)
             for mode in args.modes or MODES:
-                build_variant(mode, mode, assets / f"{mode}.wasm", env.copy())
+                build_variant(mode, assets / f"{mode}.wasm", env.copy())
         else:
             assets = MANIFEST.parent
             assets.mkdir(parents=True, exist_ok=True)
@@ -201,30 +196,16 @@ def main() -> None:
                 else {}
             )
             files = dict(known)
-            targets = [(mode, mode, None) for mode in args.modes or MODES]
-            if not args.modes:
-                targets += [("low", f"turbo{p}", p) for p in TURBO_PRESETS]
-            for mode, identity, preset in targets:
-                name = mode if preset is None else f"experimental-turbo{preset}"
-                variant_env = env.copy()
-                entry: dict[str, object] = {"mode": mode}
-                if preset is not None:
-                    policy = {
-                        key: value
-                        for key, value in turbo_environment(str(preset)).items()
-                        if key.startswith("TAPIRSCAN_")
-                    }
-                    variant_env.update(policy)
-                    entry = {"mode": mode, "preset": preset, "environment": policy}
+            for mode in args.modes or MODES:
+                name = f"{mode}.wasm"
                 result = build_variant(
                     mode,
-                    identity,
-                    assets / f"{name}.wasm",
-                    variant_env,
-                    known.get(f"{name}.wasm", {}).get("sha256"),
+                    assets / name,
+                    env.copy(),
+                    known.get(name, {}).get("sha256"),
                 )
-                files[f"{name}.wasm"] = {
-                    **entry,
+                files[name] = {
+                    "mode": mode,
                     "sha256": result["sha256"],
                     "bytes": result["bytes"],
                 }

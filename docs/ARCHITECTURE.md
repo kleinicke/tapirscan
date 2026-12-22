@@ -11,8 +11,7 @@ the [library execution map](LIBRARY_MAP.md).
 
 1. **Find candidate regions.** Bar-segment voting groups parallel edges into
    barcode-like areas in Medium, High, Very High and Low's fast path. Low
-   outside that path and the experimental Turbo presets use stripe detection, which also adds candidates
-   in selected recovery paths. Selected proposals receive
+   outside that path uses stripe detection, which also adds candidates in selected recovery paths. Selected proposals receive
    geometric refinement.
 2. **Sample original pixels.** Oriented profiles follow each candidate's geometry.
    Medium adds a full-frame search only when its candidates read nothing but show

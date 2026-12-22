@@ -14,13 +14,7 @@ import { contentType, launchChrome, serve } from "./harness.mjs";
 const [tarball] = process.argv.slice(2).map((path) => resolve(path));
 assert.ok(tarball, "Supply the npm tarball");
 const app = await realpath(await mkdtemp(join(tmpdir(), "tapirscan-vite-")));
-const modes = [
-  "low",
-  "medium",
-  "high",
-  "very-high",
-  ...[2, 4, 8, 16].map((n) => `experimental-turbo${n}`),
-];
+const modes = ["low", "medium", "high", "very-high"];
 try {
   await cp(new URL("../examples/vite/", import.meta.url), app, { recursive: true });
   const npm = (...args) => execFileSync("npm", args, { cwd: app, stdio: "inherit" });
