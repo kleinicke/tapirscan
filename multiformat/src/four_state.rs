@@ -75,20 +75,11 @@ impl Row {
     }
 }
 
-/// A long component that no row took, along its long axis: the bars of a
-/// postal symbol a module or so wide merge into one under blur.
-#[derive(Clone, Copy, Debug)]
-pub struct Comb {
-    pub centre: [f64; 2],
-    /// Unit long axis.
-    pub axis: [f64; 2],
-    pub length: f64,
-    pub width: f64,
-}
-
 /// Fewest bars a row may have; RM4SCC's shortest symbol (one character and the
 /// check character) has ten.
 pub const MIN_BARS: usize = 10;
+/// Least share of its moment extents that a bar fills.
+const SOLID: f64 = 0.6;
 /// Components a frame may yield before the reader stops early.
 const MAX_BLOBS: usize = 1 << 16;
 /// Rows a frame may yield before the reader stops early.
@@ -138,12 +129,10 @@ struct Blob {
     axis: [f64; 2],
     length: f64,
     width: f64,
-    /// Larger side of the bounding box in pixels.
-    extent: usize,
 }
 
 impl Blob {
-    fn from_moments(m: &Moments) -> Option<Self> {
+    fn from_moments(m: &Moments, least_fill: f64) -> Option<Self> {
         let (mx, my) = (m.sx / m.n, m.sy / m.n);
         // A solid one-pixel column has variance 1/12 across it.
         let xx = m.sxx / m.n - mx * mx + 1. / 12.;
@@ -155,7 +144,7 @@ impl Blob {
         let (length, width) = ((12. * major).sqrt(), (12. * minor).sqrt());
         // Bars are solid rectangles: their area matches their moment extents.
         let fill = m.n / (length * width);
-        if !(0.6..=1.5).contains(&fill) {
+        if !(least_fill..=1.5).contains(&fill) {
             return None;
         }
         let angle = 0.5 * (2. * xy).atan2(xx - yy);
@@ -165,7 +154,6 @@ impl Blob {
             axis: [angle.cos(), angle.sin()],
             length,
             width,
-            extent: 0,
         })
     }
     /// Half the extent along unit direction `d`, for a solid rectangle.
@@ -234,7 +222,10 @@ fn blobs(
     width: usize,
     height: usize,
     max_extent: usize,
+    least_fill: f64,
+    diagonal: bool,
 ) -> (Vec<Blob>, Option<usize>) {
+    let reach = usize::from(diagonal);
     let mut out = Vec::new();
     let mut nodes: Vec<Node> = Vec::new();
     let mut free: Vec<u32> = Vec::new();
@@ -249,9 +240,9 @@ fn blobs(
         let extent = (x1 - x0).max(y1 - y0);
         if node.moments.n >= 2.
             && extent <= max_extent
-            && let Some(blob) = Blob::from_moments(&node.moments)
+            && let Some(blob) = Blob::from_moments(&node.moments, least_fill)
         {
-            out.push(Blob { extent, ..blob });
+            out.push(blob);
         }
     };
     for y in 0..=height {
@@ -265,12 +256,12 @@ fn blobs(
             let first = usize::from(!row.first().is_some_and(|&ink| ink));
             let mut j = 0;
             for &[start, x] in offsets[first..].as_chunks::<2>().0 {
-                while j < previous.len() && previous[j].1 <= start {
+                while j < previous.len() && previous[j].1 + reach <= start {
                     j += 1;
                 }
                 let mut label: Option<u32> = None;
                 let mut k = j;
-                while k < previous.len() && previous[k].0 < x {
+                while k < previous.len() && previous[k].0 < x + reach {
                     let root = find(&mut nodes, previous[k].2);
                     match label {
                         None => label = Some(root),
@@ -793,143 +784,25 @@ fn classify_along(
     })
 }
 
-/// `coarse` restricted to pixels at least `margin` gray levels darker than the
-/// mean of the `(2 * radius + 1)`-square around them. Blur fills the gaps
-/// between bars in a coarse local threshold; a window about one module across
-/// keeps them apart.
+/// Rows of evenly spaced bars in a threshold image (`true` is ink), with two-state rows
+/// when `two_state` is set. A work cap that stopped the search gives the row of the image
+/// that the component scan had reached.
 #[must_use]
-pub fn fine_threshold(
-    gray: &[u8],
-    coarse: &[bool],
-    [width, height]: [usize; 2],
-    radius: usize,
-    margin: u32,
-) -> Vec<bool> {
-    // Integral image with a zero first row and column. Its entries wrap on bright
-    // frames above 16 megapixels; window sums are differences, which stay exact.
-    let stride = width + 1;
-    let mut sums = vec![0u32; stride * (height + 1)];
-    for (y, line) in gray.chunks_exact(width.max(1)).take(height).enumerate() {
-        let (above, below) = sums[y * stride..].split_at_mut(stride);
-        let mut row = 0u32;
-        for ((&value, &up), sum) in line.iter().zip(&above[1..]).zip(&mut below[1..stride]) {
-            row += u32::from(value);
-            *sum = up.wrapping_add(row);
-        }
-    }
-    let mut out = vec![false; width * height];
-    let side = 2 * radius + 1;
-    let full = u32::try_from(side * side).unwrap_or(u32::MAX);
-    for y in 0..height {
-        let (y0, y1) = (y.saturating_sub(radius), (y + radius + 1).min(height));
-        let (top, bottom) = (
-            &sums[y0 * stride..][..stride],
-            &sums[y1 * stride..][..stride],
-        );
-        let line = &gray[y * width..][..width];
-        let ink = &coarse[y * width..][..width];
-        let out = &mut out[y * width..][..width];
-        let inner = radius.min(width)..width.saturating_sub(radius).max(radius.min(width));
-        let edge = |x: usize| {
-            let (x0, x1) = (x.saturating_sub(radius), (x + radius + 1).min(width));
-            let sum = bottom[x1]
-                .wrapping_add(top[x0])
-                .wrapping_sub(top[x1])
-                .wrapping_sub(bottom[x0]);
-            let area = u32::try_from((x1 - x0) * (y1 - y0)).unwrap_or(u32::MAX);
-            ink[x] && (u32::from(line[x]) + margin) * area < sum
-        };
-        for x in (0..inner.start).chain(inner.end..width) {
-            out[x] = edge(x);
-        }
-        if inner.is_empty() {
-            continue;
-        }
-        // Away from the left and right borders the window has a fixed width, so
-        // the row is four parallel slices and one comparison per pixel.
-        let area = if y1 - y0 == side {
-            full
-        } else {
-            u32::try_from(side * (y1 - y0)).unwrap_or(u32::MAX)
-        };
-        let count = inner.len();
-        let left_top = &top[inner.start - radius..][..count];
-        let right_top = &top[inner.start + radius + 1..][..count];
-        let left_bottom = &bottom[inner.start - radius..][..count];
-        let right_bottom = &bottom[inner.start + radius + 1..][..count];
-        let line = &line[inner.clone()];
-        let ink = &ink[inner.clone()];
-        for (i, out) in out[inner].iter_mut().enumerate() {
-            let sum = right_bottom[i]
-                .wrapping_add(left_top[i])
-                .wrapping_sub(right_top[i])
-                .wrapping_sub(left_bottom[i]);
-            *out = ink[i] & ((u32::from(line[i]) + margin) * area < sum);
-        }
-    }
-    out
-}
-
-/// Rows of evenly spaced bars in a threshold image (`true` is ink), with
-/// two-state rows when `two_state` is set. Returns the rows and whether a work
-/// cap stopped the search early.
-#[must_use]
-pub fn rows(bits: &[bool], width: usize, height: usize, two_state: bool) -> (Vec<Row>, bool) {
-    let (rows, _, stopped) = rows_and_combs(bits, width, height, two_state, false);
-    (rows, stopped.is_some())
-}
-
-/// [`rows`], and with `combs` the [`Comb`]s: components inside the frame that
-/// no row took, 40 pixels long or more, four times as long as wide and four
-/// pixels wide or more, up to half the frame size. A work cap that stopped the
-/// search gives the frame row the component scan had reached.
-#[must_use]
-pub fn rows_and_combs(
+pub fn rows(
     bits: &[bool],
     width: usize,
     height: usize,
     two_state: bool,
-    combs: bool,
-) -> (Vec<Row>, Vec<Comb>, Option<usize>) {
+) -> (Vec<Row>, Option<usize>) {
     let max_extent = width.max(height) / 4 + 8;
-    let long_extent = if combs {
-        width.max(height) / 2 + 8
-    } else {
-        max_extent
-    };
-    let (found, mut stopped) = blobs(bits, width, height, long_extent);
-    let (blobs, long): (Vec<Blob>, Vec<Blob>) =
-        found.into_iter().partition(|b| b.extent <= max_extent);
-    let comb = |b: &Blob| {
-        let reach = |k: usize| b.axis[k].abs() * b.length / 2. + b.axis[1 - k].abs() * b.width / 2.;
-        let inside = |k: usize, size: usize| {
-            b.c[k] > reach(k) + 1. && b.c[k] + reach(k) + 1. < usize_f64(size)
-        };
-        (b.length >= 40.
-            && b.length >= 4. * b.width
-            && b.width >= 4.
-            && inside(0, width)
-            && inside(1, height))
-        .then_some(Comb {
-            centre: b.c,
-            axis: b.axis,
-            length: b.length,
-            width: b.width,
-        })
-    };
-    let wanted = combs;
-    let mut combs: Vec<Comb> = long.iter().filter_map(comb).collect();
+    let (blobs, mut stopped) = blobs(bits, width, height, max_extent, SOLID, false);
     if blobs.len() < MIN_BARS {
-        if wanted {
-            combs.extend(blobs.iter().filter_map(comb));
-        }
-        return (Vec::new(), combs, stopped);
+        return (Vec::new(), stopped);
     }
     let mut widths: Vec<f64> = blobs.iter().map(|b| b.width).collect();
     let cell = (4. * median(&mut widths)).clamp(4., 64.);
     let grid = Grid::new(&blobs, width, height, cell);
     let mut visited = vec![false; blobs.len()];
-    let mut in_row = vec![false; blobs.len()];
     let mut rows = Vec::new();
     let ink = Ink {
         bits,
@@ -946,9 +819,6 @@ pub fn rows_and_combs(
             visited[i] = true;
         }
         if let Some(row) = classify(&blobs, &members, u, &ink, two_state) {
-            for &i in &members {
-                in_row[i] = true;
-            }
             rows.push(row);
             if rows.len() >= MAX_ROWS {
                 stopped.get_or_insert(height);
@@ -956,14 +826,33 @@ pub fn rows_and_combs(
             }
         }
     }
-    if wanted {
-        combs.extend(
-            (0..blobs.len())
-                .filter(|&i| !in_row[i])
-                .filter_map(|i| comb(&blobs[i])),
-        );
-    }
-    (rows, combs, stopped)
+    (rows, stopped)
+}
+
+/// A long component of a threshold image.
+#[derive(Clone, Copy, Debug)]
+pub struct Piece {
+    pub centre: [f64; 2],
+    /// Unit long axis.
+    pub axis: [f64; 2],
+    pub length: f64,
+    pub width: f64,
+}
+
+/// The components of `bits` twenty pixels long or more and at least four times as long as wide.
+#[must_use]
+pub fn long_pieces(bits: &[bool], width: usize, height: usize) -> Vec<Piece> {
+    let (found, _) = blobs(bits, width, height, usize::MAX, 0., true);
+    let long = found
+        .into_iter()
+        .filter(|b| b.length >= 20. && b.length >= 4. * b.width);
+    long.map(|b| Piece {
+        centre: b.c,
+        axis: b.axis,
+        length: b.length,
+        width: b.width,
+    })
+    .collect()
 }
 
 /// Symbol rendering shared by the postal decoders' tests.
@@ -1092,7 +981,7 @@ mod tests {
         let bars = [A, T, F, D, A, F, T, D, A, T, D, F, F];
         let (bits, width, height) = draw(&bars[..]);
         let (rows, limited) = rows(&bits, width, height, false);
-        assert!(!limited);
+        assert!(limited.is_none());
         assert_eq!(rows.len(), 1);
         let row = &rows[0];
         assert!(
@@ -1130,10 +1019,10 @@ mod tests {
                 bits[y * width + x] = true;
             }
         }
-        let (apart, stopped) = blobs(&bits, width, height, 100);
+        let (apart, stopped) = blobs(&bits, width, height, 100, SOLID, false);
         assert_eq!((apart.len(), stopped), (2, None));
         bits[(height - 1) * width + 3] = true;
-        let (joined, stopped) = blobs(&bits, width, height, 100);
+        let (joined, stopped) = blobs(&bits, width, height, 100, SOLID, false);
         assert_eq!((joined.len(), stopped), (1, None));
         // One component of both columns, centred between them.
         assert!((joined[0].c[0] - apart[0].c[0].midpoint(apart[1].c[0])).abs() < 1e-9);

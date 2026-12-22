@@ -198,6 +198,34 @@ mod tests {
     }
 
     #[test]
+    fn rejects_parts_of_merged_rows() {
+        // "1231FZ13" alone is an address.
+        let bars = zint_bars([
+            "0A 0A 0A 0A 28 A0 0A 0A A0 28 88",
+            "AA AA AA AA AA AA AA AA AA AA AA",
+            "22 28 82 22 82 A0 22 82 82 A0 88",
+        ]);
+        let (gray, width, height) = render_on_paper(&bars, 1.5, 0., 1);
+        let cut = width / 2 - 3 * bars.len() / 2 + 3 * 32 - 1;
+        // The image ends after the eighth character.
+        let cropped = |width: usize| -> Vec<u8> {
+            let rows = gray.chunks(gray.len() / height);
+            rows.flat_map(|row| &row[..width]).copied().collect()
+        };
+        assert_eq!(scan(&cropped(cut), cut, height, 1), [] as [String; 0]);
+        // Glare fades the rest.
+        let mut faint = gray.clone();
+        for row in faint.chunks_mut(width) {
+            for light in &mut row[cut..] {
+                *light = 230 - (230 - *light) / 6;
+            }
+        }
+        assert_eq!(scan(&faint, width, height, 1), [] as [String; 0]);
+        let (gray, width, height) = render_on_paper(&bars[..32], 1.5, 0., 1);
+        assert_eq!(scan(&gray, width, height, 1), ["1231FZ13"]);
+    }
+
+    #[test]
     fn reads_labels_with_narrow_margins() {
         // A label three modules wider than the symbol on every side, on a dark
         // background: its edges run far past the bar ends and are no further bars.

@@ -58,6 +58,13 @@
   Datalogic 2 of 5 symbols, from the gray levels of boxes that stayed unread. On photos
   that were not used for tuning, Medium reads 157 instead of 116 of 175 such codes, for
   about 1 ms more per photo.
+- Medium and High read more small and blurred POSTNET, PLANET, KIX, RM4SCC,
+  Intelligent Mail, Mailmark, Australia Post and Japan Post symbols, whose bars are a
+  pixel or two apart: the whole symbol is drawn with its perspective, blur and light and
+  compared with the gray levels of its band. This replaces five retries that looked at
+  single bars. On photos that were not used for tuning, Medium reads 243 instead of 220
+  of 260 such codes without wrong reads. Scans for postal formats take 4 to 8 ms longer
+  per photo; the default formats do not include them.
 - The writer API (`tapirscan/write`, `tapirscan.write`) is no longer a preview.
 - Medium reads Data Matrix codes in large photos (long side over 3,072 pixels)
   faster, about 8–10 % less scan time on 12-megapixel photos with the common
