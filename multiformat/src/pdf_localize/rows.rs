@@ -1,8 +1,10 @@
 //! Outlines of symbols whose start guard was found without a stop guard: Compact
 //! PDF417, which has none, and symbols whose stop guard blur or print gain hides.
-use super::{Fit, Quad, START_MODULES, fit_line};
+use super::{Fit, Quad, START_MODULES, blurred, fit_line};
 use crate::numeric::{f32_isize, f32_usize, usize_f32};
 
+/// Lines across the guard whose gray levels are averaged.
+const PROFILE_LINES: usize = 24;
 /// Light modules after which the rows have ended; a stop guard holds three.
 const END_MODULES: f32 = 4.;
 /// Lines followed at once to the end of the rows, and how many of them must be dark.
@@ -74,6 +76,23 @@ impl<'a, F: Fn(f32, f32) -> [f32; 2]> GuardRows<'a, F> {
         let x = usize::try_from(f32_isize(x.round())).ok()?;
         let y = usize::try_from(f32_isize(y.round())).ok()?;
         (x < w && y < h).then(|| self.gray[y * w + x])
+    }
+
+    /// The share of the contrast that a blurred start guard and a codeword after it leave
+    /// unexplained in the gray levels between the guard's ends, averaged along it.
+    pub(super) fn unexplained(&self) -> f32 {
+        let lines = usize_f32(PROFILE_LINES);
+        blurred::unexplained::<{ blurred::CODEWORD_END }>(|along| {
+            let along = along * self.fit.module;
+            let sum: f32 = (0..PROFILE_LINES)
+                .map(|line| {
+                    let part = (usize_f32(line) + 0.5) / lines;
+                    let across = self.top + (self.bottom - self.top) * part;
+                    f32::from(self.pixel(along, across).unwrap_or(u8::MAX))
+                })
+                .sum();
+            sum / lines
+        })
     }
 
     /// Whether the symbol is dark at a place, from the gray levels of the guard's wide
@@ -151,8 +170,8 @@ impl<'a, F: Fn(f32, f32) -> [f32; 2]> GuardRows<'a, F> {
         }
     }
 
-    /// The outline from the guard to where the rows end.
-    pub(super) fn printed(&self) -> Option<Quad> {
+    /// The outline from the guard to `beyond` modules after the rows end.
+    pub(super) fn printed(&self, beyond: f32) -> Option<Quad> {
         let module = self.fit.module;
         let dark = self.darkness()?;
         let edges = self.edges(&dark);
@@ -174,7 +193,7 @@ impl<'a, F: Fn(f32, f32) -> [f32; 2]> GuardRows<'a, F> {
         }
         // The row reader wants two light modules beside a guard, whatever blur and
         // print gain take from them.
-        let (left, right) = (-4. * module, end + 4. * module);
+        let (left, right) = (-4. * module, end + beyond * module);
         let margin = 2. * module;
         (end >= module * LEAST_MODULES).then(|| {
             [

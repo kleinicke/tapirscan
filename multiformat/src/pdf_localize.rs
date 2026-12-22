@@ -2,6 +2,7 @@
 //! Fit the repeated start/stop guards across rows, then rectify their bar axes.
 use crate::linear::pattern_error;
 
+pub(crate) mod blurred;
 mod rows;
 
 type Quad = [[f32; 2]; 4];
@@ -53,10 +54,17 @@ const GUARD_ERROR: f32 = 0.12;
 const SMALL_GUARD_MODULE: f32 = 2.5;
 const SMALL_GUARD_ERROR: f32 = 0.2;
 
+/// Largest share of the contrast around a blurred start guard that the guard's bars and
+/// the mean codeword may leave unexplained: hardly any other print stays below, and more
+/// finds few further symbols.
+const BLURRED_UNEXPLAINED: f32 = 0.3;
+
 /// An angle first probes every `GUARD_PROBE_STRIDE`-th sampled row. Without a guard
 /// match beside a match of a nearby earlier probe row, it skips its full row walk: a
 /// guard that can fit a strip (four rows) appears on at least two probe rows.
 const GUARD_PROBE_STRIDE: usize = 2;
+/// Probe rows on which a blurred start guard must match.
+const BLURRED_PROBES: usize = 4;
 
 /// Whether the runs starting at `s` match a start or stop guard, exactly, after print
 /// gain or loosely for small modules: the acceptance of the full row walk.
@@ -77,6 +85,25 @@ fn guard_at(runs: &[f32], s: usize) -> bool {
             || gain_error(&runs[s..], pattern) <= GUARD_ERROR
             || (small && error <= SMALL_GUARD_ERROR)
     })
+}
+/// The outer edge and module width of a start guard whose narrow bars blur into one gray
+/// band, if its wide bar is the run `s` of a row, counted from the row's end if `reversed`.
+fn blurred_start(
+    row: &[u8],
+    offsets: &[usize],
+    s: usize,
+    reversed: bool,
+    unclear: f32,
+) -> Option<(f32, f32)> {
+    let at = |i: usize| {
+        let i = if reversed {
+            row.len().checked_sub(i + 1)?
+        } else {
+            i
+        };
+        row.get(i).copied()
+    };
+    blurred::start(&at, offsets, s, unclear)
 }
 /// Guard pattern error after undoing print gain: ink spread widens the bars
 /// and narrows the spaces by the same amount, so the sums of neighbouring runs
@@ -345,8 +372,9 @@ pub fn proposals(gray: &[u8], w: usize, h: usize) -> (Vec<(Quad, usize)>, bool) 
         // mode. Slots 2 and 3 hold guards that match only after undoing print
         // gain; they never mix with exact ones, so gain tolerance cannot
         // disturb a symbol that localizes without it.
-        let mut strips_by_mode: [Vec<Strip>; 4] = std::array::from_fn(|_| Vec::new());
-        let mut active_by_mode: [Vec<usize>; 4] = std::array::from_fn(|_| Vec::new());
+        // Slots 4 and 5 hold start guards whose narrow bars blur into one gray band.
+        let mut strips_by_mode: [Vec<Strip>; 6] = std::array::from_fn(|_| Vec::new());
+        let mut active_by_mode: [Vec<usize>; 6] = std::array::from_fn(|_| Vec::new());
         // `threshold` is a pure function of one sampled row and mode. Cache
         // the preceding row's two bitmaps so identical adjacent samples do
         // not repeat preprocessing; all row, mode, reverse, and association
@@ -392,8 +420,9 @@ pub fn proposals(gray: &[u8], w: usize, h: usize) -> (Vec<(Quad, usize)>, bool) 
         {
             let mut bits = Vec::new();
             let (mut runs, mut offsets) = (Vec::new(), Vec::new());
-            // Guard matches of the previous probe rows: (row, edge, module, reversed).
-            let mut recent: Vec<(usize, f32, f32, bool)> = Vec::new();
+            // Guard matches of the previous probe rows: (row, edge, module, reversed), and
+            // how many more matches a guard there needs.
+            let mut recent: Vec<(usize, f32, f32, bool, usize)> = Vec::new();
             let probe_step = step * GUARD_PROBE_STRIDE;
             let found = (0..height).step_by(probe_step).any(|y| {
                 sample(y, &mut row);
@@ -410,34 +439,48 @@ pub fn proposals(gray: &[u8], w: usize, h: usize) -> (Vec<(Quad, usize)>, bool) 
                             crate::reverse_runs(&mut runs, &mut offsets, width);
                         }
                         let first_black = bits[if reversed { width - 1 } else { 0 }];
-                        for s in
-                            (usize::from(!first_black)..runs.len().saturating_sub(8)).step_by(2)
-                        {
-                            if possible_guard(&runs[s..]) && guard_at(&runs, s) {
-                                // A loose module estimate: only ratios and a tolerance use it.
-                                let module = runs[s..s + 8].iter().sum::<f32>() / 15.;
-                                let edge = crate::numeric::usize_f32(if reversed {
-                                    width - offsets[s]
+                        for s in (usize::from(!first_black)..runs.len()).step_by(2) {
+                            let (left, module, more) =
+                                if possible_guard(&runs[s..]) && guard_at(&runs, s) {
+                                    // A loose module estimate: only ratios and a tolerance use it.
+                                    let module = runs[s..s + 8].iter().sum::<f32>() / 15.;
+                                    (crate::numeric::usize_f32(offsets[s]), module, 1)
+                                } else if let Some((left, module)) =
+                                    blurred_start(&row, &offsets, s, reversed, blurred::CLEAR)
+                                {
+                                    (left, module, BLURRED_PROBES - 1)
                                 } else {
-                                    offsets[s]
-                                });
-                                matches.push((y, edge, module, reversed));
+                                    continue;
+                                };
+                            let edge = if reversed {
+                                crate::numeric::usize_f32(width) - left
+                            } else {
+                                left
+                            };
+                            // A guard is a vertical structure: a match only counts beside
+                            // one of a nearby earlier row at about the same place and
+                            // module size.
+                            let before = recent
+                                .iter()
+                                .filter(|&&(row_y, e, m, r, _)| {
+                                    r == reversed
+                                        && (m / module - 1.).abs() < 0.3
+                                        && (e - edge).abs()
+                                            <= crate::numeric::usize_f32(y - row_y) * 1.5
+                                                + module * 4.
+                                })
+                                .map(|m| m.4 - 1)
+                                .min();
+                            let more = before.map_or(more, |before| before.min(more));
+                            if more == 0 {
+                                return true;
                             }
+                            matches.push((y, edge, module, reversed, more));
                         }
                     }
                 }
-                // A guard is a vertical structure: a match only counts beside a match of
-                // a nearby earlier row at about the same place and module size.
-                let paired = matches.iter().any(|&(_, edge, module, reversed)| {
-                    recent.iter().any(|&(row_y, e, m, r)| {
-                        r == reversed
-                            && (m / module - 1.).abs() < 0.3
-                            && (e - edge).abs()
-                                <= crate::numeric::usize_f32(y - row_y) * 1.5 + module * 4.
-                    })
-                });
                 recent.extend(matches);
-                paired
+                false
             });
             if !found {
                 continue;
@@ -459,7 +502,7 @@ pub fn proposals(gray: &[u8], w: usize, h: usize) -> (Vec<(Quad, usize)>, bool) 
             for mode in 0..2 {
                 // A completed strip can never match a later row again. Keep
                 // it for fitting, but omit it from future association searches.
-                for slot in [mode, mode + 2] {
+                for slot in [mode, mode + 2, mode + 4] {
                     let strips = &strips_by_mode[slot];
                     active_by_mode[slot].retain(|&index| {
                         crate::numeric::usize_f32(y) - strips[index].points.last().unwrap()[1]
@@ -477,17 +520,16 @@ pub fn proposals(gray: &[u8], w: usize, h: usize) -> (Vec<(Quad, usize)>, bool) 
                         crate::reverse_runs(runs, offsets, width);
                     }
                     let first_black = bits[if reversed { width - 1 } else { 0 }];
-                    for s in (usize::from(!first_black)..runs.len().saturating_sub(8)).step_by(2) {
-                        if !possible_guard(&runs[s..]) {
-                            continue;
-                        }
+                    for s in (usize::from(!first_black)..runs.len()).step_by(2) {
+                        // The slot, kind, module width and outer edge of the guards here.
+                        let mut guards = [None, None];
                         for start in [true, false] {
                             let pattern: &[u8] = if start {
                                 &[8, 1, 1, 1, 1, 1, 1, 3]
                             } else {
                                 &[7, 1, 1, 3, 1, 1, 1, 2, 1]
                             };
-                            if s + pattern.len() > runs.len() {
+                            if !possible_guard(&runs[s..]) || s + pattern.len() > runs.len() {
                                 continue;
                             }
                             // A guard of small modules rounds its narrow runs to one or two
@@ -506,15 +548,23 @@ pub fn proposals(gray: &[u8], w: usize, h: usize) -> (Vec<(Quad, usize)>, bool) 
                             } else {
                                 continue;
                             };
-                            let strips = &mut strips_by_mode[slot];
-                            let active = &mut active_by_mode[slot];
                             let module = runs[s..s + pattern.len()].iter().sum::<f32>() / modules;
                             let edge = offsets[if start { s } else { s + 9 }];
-                            let edge_x = crate::numeric::usize_f32(if reversed {
-                                width - edge
+                            guards[usize::from(!start)] =
+                                Some((slot, start, module, crate::numeric::usize_f32(edge)));
+                        }
+                        if guards == [None, None] {
+                            guards[0] = blurred_start(&row, offsets, s, reversed, blurred::NOISY)
+                                .map(|(edge, module)| (mode + 4, true, module, edge));
+                        }
+                        for (slot, start, module, edge) in guards.into_iter().flatten() {
+                            let strips = &mut strips_by_mode[slot];
+                            let active = &mut active_by_mode[slot];
+                            let edge_x = if reversed {
+                                crate::numeric::usize_f32(width) - edge
                             } else {
                                 edge
-                            });
+                            };
                             let group = active
                                 .iter()
                                 .copied()
@@ -571,10 +621,8 @@ pub fn proposals(gray: &[u8], w: usize, h: usize) -> (Vec<(Quad, usize)>, bool) 
                 next_y = y + fine;
             }
         }
-        for (strips, patient) in strips_by_mode
-            .iter()
-            .flat_map(|strips| [(strips, false), (strips, true)])
-        {
+        for (slot, patient) in (0..6).flat_map(|slot| [(slot, false), (slot, true)]) {
+            let strips = &strips_by_mode[slot];
             let which = usize::from(patient);
             let mut fitted: Vec<_> = strips.iter().filter_map(Strip::fit).collect();
             for fit in &mut fitted {
@@ -653,15 +701,18 @@ pub fn proposals(gray: &[u8], w: usize, h: usize) -> (Vec<(Quad, usize)>, bool) 
                     }
                 }
                 if !paired {
+                    let rows = rows::GuardRows::new(gray, (w, h), a, original);
+                    if slot >= 4 && rows.unexplained() > BLURRED_UNEXPLAINED {
+                        continue;
+                    }
                     if compact_attempts[which] >= 64 {
                         limited = true;
                         continue;
                     }
                     compact_attempts[which] += 1;
-                    let rows = rows::GuardRows::new(gray, (w, h), a, original);
                     let (counted, printed) = match rows.counted(crate::numeric::usize_f32(step)) {
                         Some(quads) => (Some(quads), None),
-                        None => (None, rows.printed()),
+                        None => (None, rows.printed(if slot < 4 { 4. } else { 12. })),
                     };
                     for q in counted.into_iter().flatten().chain(printed) {
                         // Preserve overlapping crops with different fitted

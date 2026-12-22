@@ -7,16 +7,26 @@
 //! against the pixels it covers, row by row, and the matches vote like the cells
 //! of the run reader.
 use super::{GUESS, Row, accepted_start, decode_group};
-use crate::{Detection, numeric, pdf417_tables::CODES};
+use crate::{
+    Detection,
+    blur::{dot, interpolate, phi},
+    numeric,
+    pdf_localize::blurred,
+    pdf417_tables::CODES,
+};
 use std::{cell::OnceCell, collections::BTreeMap};
 
-/// Edge blur of a modelled bar, in modules.
-const BLUR: f32 = 0.3;
+/// Lines whose start guards give its place and blur.
+const GUARD_LINES: usize = 16;
+/// Least standard deviation of the gray levels of a codeword.
+const LEAST_DEVIATION: f32 = 12.;
 /// Lines of a crop that must show the same start guard, and the same end.
 const MIN_LINES: usize = 4;
 /// Lines of each row that vote, and the lines of it read to find them.
 const BEST_LINES: usize = 2;
 const CANDIDATE_LINES: usize = 3;
+/// Neighbouring lines whose cells are found together.
+const GROUP_LINES: usize = 12;
 /// Widest column count tried (the format allows 30).
 const MAX_CELLS: usize = 34;
 
@@ -58,6 +68,12 @@ fn scanline(pixels: Vec<u8>) -> Scanline {
             // Print gain widens the first bar of the guard by the amount it
             // moves the bar's left edge outwards.
             (left + (widths[s] - 8. * module) / 2., module)
+        })
+        .or_else(|| {
+            let at = |i: usize| pixels.get(i).copied();
+            (first..offsets.len() - 1)
+                .step_by(2)
+                .find_map(|s| blurred::start(&at, &offsets, s, blurred::NOISY))
         });
     Scanline {
         pixels,
@@ -71,17 +87,6 @@ fn median(values: &mut [f32]) -> f32 {
     values[values.len() / 2]
 }
 
-/// Gaussian CDF (Abramowitz and Stegun 7.1.26 for the error function).
-fn phi(x: f32) -> f32 {
-    let z = x.abs() * std::f32::consts::FRAC_1_SQRT_2;
-    let t = 1. / (1. + 0.327_591_1 * z);
-    let poly = t
-        * (0.254_829_6
-            + t * (-0.284_496_74 + t * (1.421_413_7 + t * (-1.453_152_1 + t * 1.061_405_4))));
-    let erf = 1. - poly * (-z * z).exp();
-    f32::midpoint(1., erf.copysign(x))
-}
-
 /// Dark coverage of every codeword, as blurred bars seen through one pixel window.
 struct Templates {
     /// Window start relative to the whole pixel of the codeword's origin.
@@ -90,31 +95,19 @@ struct Templates {
     stride: usize,
     /// Samples of the window, padded to a multiple of eight.
     samples: usize,
-    /// Cluster, value, sample.
+    /// Cluster, value, sample: each codeword around its mean and of length one.
     cover: Vec<f32>,
-    norm: Vec<f32>,
-}
-
-/// Dot product in eight independent sums, which vectorize.
-fn dot(a: &[f32], b: &[f32]) -> f32 {
-    let mut sums = [0f32; 8];
-    for (a, b) in a.as_chunks::<8>().0.iter().zip(b.as_chunks::<8>().0) {
-        for ((sum, x), y) in sums.iter_mut().zip(a).zip(b) {
-            *sum += x * y;
-        }
-    }
-    sums.iter().sum()
 }
 
 impl Templates {
     /// Templates for an origin `fraction` pixels right of a pixel edge.
-    fn new(fraction: f32, module: f32) -> Self {
+    fn new(fraction: f32, module: f32, blur: f32) -> Self {
         let first = numeric::f32_isize((fraction - module).floor());
         let stride = if module >= 3. { 2 } else { 1 };
         let pixels = numeric::f32_usize((module * 19.).ceil()) + 2;
         let used = pixels.div_ceil(stride);
         let samples = used.div_ceil(8) * 8;
-        let sigma = module * BLUR;
+        let sigma = module * blur;
         // Module `i` of the window spans `fraction + (i - 1) * module` for one
         // module: a white neighbour, the 17 modules of the codeword, a black one.
         let at = |x: usize, boundary: usize| {
@@ -127,7 +120,6 @@ impl Templates {
             .map(|x| std::array::from_fn(|boundary| at(x, boundary)))
             .collect();
         let mut cover = vec![0.; 3 * 929 * samples];
-        let mut norm = vec![0.; 3 * 929];
         for (cluster, row) in CODES.iter().enumerate() {
             for (value, &pattern) in row.iter().enumerate() {
                 let out = &mut cover[(cluster * 929 + value) * samples..][..samples];
@@ -148,7 +140,14 @@ impl Templates {
                 for (o, p) in out.iter_mut().zip(&table) {
                     *o += p[18] - p[19];
                 }
-                norm[cluster * 929 + value] = dot(out, out);
+                let mean = out.iter().sum::<f32>() / numeric::usize_f32(used);
+                for value in &mut out[..used] {
+                    *value -= mean;
+                }
+                let length = dot(out, out).sqrt();
+                for value in out {
+                    *value /= length;
+                }
             }
         }
         Self {
@@ -156,12 +155,11 @@ impl Templates {
             stride,
             samples,
             cover,
-            norm,
         }
     }
 
-    /// Mean squared error of the best codeword of `clusters` for the pixels of a
-    /// line from `start` on, with the codeword's cluster and value.
+    /// The share of the contrast that the best codeword of `clusters` leaves unexplained
+    /// in the pixels of a line from `start` on, with the codeword's cluster and value.
     fn best(
         &self,
         line: &[u8],
@@ -190,30 +188,23 @@ impl Templates {
         if used < 8 {
             return None;
         }
-        let mut sorted = values[..used].to_vec();
-        sorted.sort_by(f32::total_cmp);
-        let take = (used / 8).max(1);
-        let low = sorted[..take].iter().sum::<f32>() / numeric::usize_f32(take);
-        let high = sorted[used - take..].iter().sum::<f32>() / numeric::usize_f32(take);
-        if high - low < 40. {
+        let mean = values[..used].iter().sum::<f32>() / numeric::usize_f32(used);
+        values[..used].iter_mut().for_each(|v| *v = mean - *v);
+        let energy = dot(&values, &values);
+        if energy < numeric::usize_f32(used) * LEAST_DEVIATION * LEAST_DEVIATION {
             return None;
         }
-        for value in &mut values[..used] {
-            *value = ((high - *value) / (high - low)).clamp(-0.1, 1.1);
-        }
-        let energy = dot(&values, &values);
-        let mut best = (f32::INFINITY, 0, 0);
+        let mut best = (0., 0, 0);
         for cluster in clusters {
             for value in 0..929 {
                 let index = cluster * 929 + value;
-                let template = &self.cover[index * self.samples..][..self.samples];
-                let error = energy - 2. * dot(template, &values) + self.norm[index];
-                if error < best.0 {
-                    best = (error, cluster, value);
+                let along = dot(&self.cover[index * self.samples..][..self.samples], &values);
+                if along > best.0 {
+                    best = (along, cluster, value);
                 }
             }
         }
-        Some((best.0 / numeric::usize_f32(used), best.1, best.2))
+        Some((1. - best.0 * best.0 / energy, best.1, best.2))
     }
 }
 
@@ -272,91 +263,90 @@ impl Layout {
 /// Templates for the four quarter-pixel fractions of a cell origin, built on first use.
 struct Bank {
     module: f32,
+    blur: f32,
     sets: [OnceCell<Templates>; 4],
 }
 
 impl Bank {
-    fn new(module: f32) -> Self {
+    fn new(module: f32, blur: f32) -> Self {
         Self {
             module,
+            blur,
             sets: Default::default(),
         }
     }
 
     fn get(&self, quarter: usize) -> &Templates {
-        self.sets[quarter]
-            .get_or_init(|| Templates::new(numeric::usize_f32(quarter) / 4., self.module))
+        self.sets[quarter].get_or_init(|| {
+            Templates::new(numeric::usize_f32(quarter) / 4., self.module, self.blur)
+        })
     }
 }
 
-/// Best codeword of `clusters` for a cell whose origin is `origin`, over the
-/// sub-pixel offsets in `offsets` (quarter pixels).
+/// Best codeword of `clusters` for a cell whose origin is `origin`.
 fn match_cell(
     bank: &Bank,
     line: &[u8],
     origin: f32,
-    offsets: &[isize],
     clusters: std::ops::Range<usize>,
-) -> Option<(f32, usize, usize, isize)> {
-    let quarter = numeric::f32_isize((origin * 4.).round());
-    offsets
-        .iter()
-        .filter_map(|&offset| {
-            let at = quarter + offset;
-            let set = bank.get(usize::try_from(at.rem_euclid(4)).unwrap_or(0));
-            let (error, cluster, value) =
-                set.best(line, at.div_euclid(4) + set.first, clusters.clone())?;
-            Some((error, cluster, value, offset))
-        })
-        .min_by(|a, b| a.0.total_cmp(&b.0))
+) -> Option<(f32, usize, usize)> {
+    let at = numeric::f32_isize((origin * 4.).round());
+    let set = bank.get(usize::try_from(at.rem_euclid(4)).unwrap_or(0));
+    set.best(line, at.div_euclid(4) + set.first, clusters)
 }
 
-/// Read every cell of a line of known cluster, each at its best of the
-/// sub-pixel `offsets`: the codewords and the mean error.
-fn read_line(
-    bank: &Bank,
+/// Read every cell of neighbouring lines, given by row and cluster: the codewords and the
+/// mean error of each line. A cell is found where the one before it was, moved by the one
+/// of `offsets` (quarter pixels) that suits the lines best together, so a grid that drifts
+/// from the straight-edge model is followed even where single cells are misread.
+fn read_group(
+    crop: &Crop,
     layout: &Layout,
-    y: usize,
-    line: &[u8],
-    cluster: usize,
+    group: &[(usize, usize)],
     offsets: &[isize],
-) -> Option<(Vec<usize>, f32)> {
+) -> Vec<(Vec<Option<usize>>, f32)> {
     let cells = layout.columns + 1 + usize::from(layout.full);
-    let mut values = Vec::with_capacity(cells);
-    let mut total = 0.;
-    // Each cell is found where the one before it was, so a grid that drifts
-    // from the straight-edge model is followed.
-    let mut shift = 0.;
+    let mut read = vec![(Vec::with_capacity(cells), 0.); group.len()];
+    let mut shift = 0;
     for cell in 0..cells {
-        let (error, _, value, offset) = match_cell(
-            bank,
-            line,
-            layout.origin(y, cell) + shift,
-            offsets,
-            cluster..cluster + 1,
-        )?;
-        shift += numeric::isize_f32(offset) / 4.;
-        values.push(value);
-        total += error;
+        let at = |offset: isize| {
+            let moved = numeric::isize_f32(shift + offset) / 4.;
+            let cells: Vec<(f32, Option<usize>)> = group
+                .iter()
+                .map(|&(y, cluster)| {
+                    let origin = layout.origin(y, cell) + moved;
+                    let line = &crop.lines[y].pixels;
+                    match_cell(&crop.bank, line, origin, cluster..cluster + 1)
+                        .map_or((1., None), |(error, _, value)| (error, Some(value)))
+                })
+                .collect();
+            (cells.iter().map(|c| c.0).sum::<f32>(), offset, cells)
+        };
+        let best = offsets.iter().map(|&offset| at(offset));
+        let Some((_, offset, cells)) = best.min_by(|a, b| a.0.total_cmp(&b.0)) else {
+            break;
+        };
+        shift += offset;
+        for ((values, total), (error, value)) in read.iter_mut().zip(cells) {
+            values.push(value);
+            *total += error;
+        }
     }
-    Some((values, total / numeric::usize_f32(cells)))
+    for (_, error) in &mut read {
+        *error /= numeric::usize_f32(cells);
+    }
+    read
 }
 
-fn read_lines(crop: &Crop, layout: &Layout) -> Vec<Row> {
-    let Crop {
-        lines,
-        bank,
-        module,
-        ..
-    } = crop;
-    let step = numeric::f32_isize((module * 0.6).round()).clamp(1, 3);
+/// The lines, with their cluster, most like their neighbours in every row that the left
+/// indicators of the lines tell.
+fn lines_of_rows(crop: &Crop, layout: &Layout) -> Vec<Vec<(usize, usize)>> {
+    let Crop { lines, bank, .. } = crop;
     // The left indicator tells each line's cluster.
     let first: Vec<Option<(f32, usize, usize)>> = lines
         .iter()
         .enumerate()
-        .map(|(y, line)| {
-            match_cell(bank, &line.pixels, layout.origin(y, 0), &[0], 0..3).map(|m| (m.0, m.1, m.2))
-        })
+        .map(|(y, line)| match_cell(bank, &line.pixels, layout.origin(y, 0), 0..3))
         .collect();
     // Row indicators repeat per cluster: cluster 2 carries the column count and
     // the others one value each for the whole symbol. A line that disagrees lies
@@ -406,25 +396,38 @@ fn read_lines(crop: &Crop, layout: &Layout) -> Vec<Row> {
     if by_row.values().map(Vec::len).sum::<usize>() * 2 < matched {
         return Vec::new();
     }
-    for row in by_row.values_mut() {
-        row.sort_by(|a, b| a.0.total_cmp(&b.0));
-    }
-    let offsets = [-step, 0, step];
+    by_row
+        .into_values()
+        .map(|mut row| {
+            row.sort_by(|a, b| a.0.total_cmp(&b.0));
+            row.truncate(CANDIDATE_LINES);
+            row.into_iter()
+                .map(|(_, y, cluster)| (y, cluster))
+                .collect()
+        })
+        .collect()
+}
+
+fn read_lines(crop: &Crop, layout: &Layout) -> Vec<Row> {
+    let step = numeric::f32_isize((crop.module * 0.6).round()).clamp(1, 3);
+    let offsets = [-2 * step, -step, 0, step, 2 * step];
+    let rows = lines_of_rows(crop, layout);
+    let lines = rows.concat();
+    let read = lines
+        .chunks(GROUP_LINES)
+        .flat_map(|group| read_group(crop, layout, group, &offsets));
+    let mut read = lines.iter().zip(read);
     // Lines that straddle two rows fit worse than the lines at a row's centre:
-    // only the best few lines of each row are read in full.
-    let mut chosen: Vec<(f32, usize, usize, Vec<usize>)> = Vec::new();
-    for row in by_row.values() {
-        let mut read: Vec<_> = row
-            .iter()
-            .take(CANDIDATE_LINES)
-            .filter_map(|&(_, y, cluster)| {
-                let (values, error) =
-                    read_line(bank, layout, y, &lines[y].pixels, cluster, &offsets)?;
-                Some((error, y, cluster, values))
-            })
+    // only the best few lines of each row vote.
+    let mut chosen: Vec<(f32, usize, usize, Vec<Option<usize>>)> = Vec::new();
+    for row in &rows {
+        let mut lines: Vec<_> = read
+            .by_ref()
+            .take(row.len())
+            .map(|(&(y, cluster), (values, error))| (error, y, cluster, values))
             .collect();
-        read.sort_by(|a, b| a.0.total_cmp(&b.0));
-        chosen.extend(read.into_iter().take(BEST_LINES));
+        lines.sort_by(|a, b| a.0.total_cmp(&b.0));
+        chosen.extend(lines.into_iter().take(BEST_LINES));
     }
     chosen.sort_by_key(|c| c.1);
     chosen
@@ -432,12 +435,12 @@ fn read_lines(crop: &Crop, layout: &Layout) -> Vec<Row> {
         .map(|(_, y, cluster, values)| {
             let cells = values.len();
             Row {
-                left: Some(values[0]),
-                right: layout.full.then(|| values[cells - 1]),
+                left: values[0],
+                right: values[cells - 1].filter(|_| layout.full),
                 cluster,
                 values: values[1..=layout.columns]
                     .iter()
-                    .map(|&v| Some(v + GUESS))
+                    .map(|value| value.map(|v| v + GUESS))
                     .collect(),
                 x0: layout.left.at(y),
                 x1: layout.right.at(y),
@@ -465,8 +468,7 @@ impl Crop {
         let mut votes = [0usize; 30];
         for &y in &self.aligned {
             let origin = self.left.at(y) + self.module * 17.;
-            if let Some((_, 2, value, _)) =
-                match_cell(&self.bank, &self.lines[y].pixels, origin, &[0], 0..3)
+            if let Some((_, 2, value)) = match_cell(&self.bank, &self.lines[y].pixels, origin, 0..3)
             {
                 votes[value % 30] += 1;
             }
@@ -506,11 +508,31 @@ impl Crop {
             .filter(|s| (s.1 - left.at(s.0)).abs() < module && alike(s.2))
             .map(|s| s.0)
             .collect();
-        (aligned.len() >= MIN_LINES).then_some(Self {
+        if aligned.len() < MIN_LINES {
+            return None;
+        }
+        // The mean of some lines tells the guard's edge, module width and blur best.
+        let guards = aligned.iter().step_by(aligned.len().div_ceil(GUARD_LINES));
+        let guards: Vec<(f32, Vec<f32>)> = guards
+            .map(|&y| {
+                (
+                    left.at(y),
+                    lines[y].pixels.iter().map(|&v| f32::from(v)).collect(),
+                )
+            })
+            .collect();
+        let [shift, scale, blur] = blurred::fit(|along| {
+            let levels = guards.iter();
+            let levels = levels.map(|(left, line)| interpolate(line, left + along * module - 0.5));
+            levels.sum()
+        });
+        let left = Edge(left.0 + shift * module, left.1);
+        let module = module * scale;
+        Some(Self {
             lines,
             left,
             module,
-            bank: Bank::new(module),
+            bank: Bank::new(module, blur),
             aligned,
         })
     }
@@ -600,16 +622,24 @@ impl Crop {
 /// Decode a crop whose rows run left to right (`mirrored` flips them).
 fn read_oriented(gray: &[u8], w: usize, h: usize, mirrored: bool) -> Option<Detection> {
     let crop = Crop::new(gray, w, h, mirrored)?;
-    let (span, right) = crop.span(w)?;
+    let counted = crop.indicator_columns();
+    // Blur can draw the end of the rows at a place that the indicators contradict.
+    let (span, right) = crop
+        .span(w)
+        .filter(|&(span, _)| counted.is_none_or(|c| c + 4 == span || c + 2 == span))
+        .or_else(|| {
+            let end = |span: usize| {
+                let length = crop.module * (17. * numeric::usize_f32(span) + 1.);
+                Edge(crop.left.0 + length, crop.left.1)
+            };
+            let full = end(counted? + 4);
+            let span = counted? + if crop.is_full(full) { 4 } else { 2 };
+            Some((span, end(span)))
+        })?;
     // The indicators settle whether the last cell is a right indicator before a
     // stop pattern (full) or a data column (compact); blur can hide the stop
     // pattern's wide bar from the darkness test.
-    let full = match crop.indicator_columns() {
-        Some(c) if c + 4 == span => true,
-        Some(c) if c + 2 == span => false,
-        Some(_) => return None,
-        None => crop.is_full(right),
-    };
+    let full = counted.map_or_else(|| crop.is_full(right), |c| c + 4 == span);
     let columns = span
         .checked_sub(if full { 4 } else { 2 })
         .filter(|&c| c > 0)?;
@@ -660,7 +690,8 @@ pub(super) fn read(gray: &[u8], w: usize, h: usize) -> Vec<Detection> {
 
 #[cfg(test)]
 pub(super) mod tests {
-    use super::{Edge, MIN_LINES, phi, read};
+    use super::{Edge, GUESS, MIN_LINES, Row, read};
+    use crate::blur::phi;
     use crate::{pdf417_tables::CODES, reed_prime};
 
     const ROWS: usize = 9;
@@ -704,20 +735,41 @@ pub(super) mod tests {
         code
     }
 
+    /// The left and right row indicators of a row.
+    fn indicators(row: usize) -> (usize, usize) {
+        let base = row / 3 * 30;
+        let upper = (ROWS - 1) / 3;
+        let lower = LEVEL * 3 + (ROWS - 1) % 3;
+        match row % 3 {
+            0 => (base + upper, base + COLUMNS - 1),
+            1 => (base + lower, base + upper),
+            _ => (base + COLUMNS - 1, base + lower),
+        }
+    }
+
+    /// The rows as template matching reads them.
+    pub(in crate::pdf417) fn guessed_rows() -> Vec<Row> {
+        let code = codewords();
+        let rows = code.chunks(COLUMNS).enumerate();
+        rows.map(|(row, values)| Row {
+            left: Some(indicators(row).0),
+            right: Some(indicators(row).1),
+            cluster: row % 3,
+            values: values.iter().map(|v| Some(v + GUESS)).collect(),
+            x0: 0.,
+            x1: 100.,
+            y: crate::numeric::usize_f32(row),
+        })
+        .collect()
+    }
+
     /// Dark and light run widths, in modules, of every row.
     fn rows(full: bool) -> Vec<Vec<usize>> {
         let code = codewords();
         (0..ROWS)
             .map(|row| {
                 let cluster = row % 3;
-                let base = row / 3 * 30;
-                let upper = (ROWS - 1) / 3;
-                let lower = LEVEL * 3 + (ROWS - 1) % 3;
-                let (left, right) = match cluster {
-                    0 => (base + upper, base + COLUMNS - 1),
-                    1 => (base + lower, base + upper),
-                    _ => (base + COLUMNS - 1, base + lower),
-                };
+                let (left, right) = indicators(row);
                 let mut values = vec![left];
                 values.extend_from_slice(&code[row * COLUMNS..(row + 1) * COLUMNS]);
                 if full {
@@ -806,6 +858,38 @@ pub(super) mod tests {
         let (mut pixels, width, height) = render(false, 3.8, 1.7);
         for line in pixels.chunks_mut(width) {
             line.reverse();
+        }
+        let reads = read(&pixels, width, height);
+        assert_eq!(reads.len(), 1);
+        assert_eq!(reads[0].text, TEXT);
+    }
+
+    #[test]
+    fn cells_are_followed_through_a_bend_between_the_straight_ends_of_the_rows() {
+        let (pixels, width, height) = render(true, 3., 1.8);
+        let turn = std::f32::consts::PI / crate::numeric::usize_f32(width);
+        let bent: Vec<u8> = (0..width * height)
+            .map(|i| {
+                let x = crate::numeric::usize_f32(i % width);
+                let from = crate::numeric::f32_usize((x + 0.5 + 3. * (x * turn).sin()).max(0.));
+                pixels[i / width * width + from.min(width - 1)]
+            })
+            .collect();
+        let reads = read(&bent, width, height);
+        assert_eq!(reads.len(), 1);
+        assert_eq!(reads[0].text, TEXT);
+    }
+
+    #[test]
+    fn cells_under_glare_are_missing_not_wrong() {
+        // Four check codewords repair two missing cells, but guesses with two wrong ones
+        // could be an accident.
+        let (mut pixels, width, height) = render(true, 3., 1.);
+        for (row, cell) in [(3, 1), (6, 2)] {
+            let left = 30 + 3 * 17 * (cell + 1);
+            for line in pixels.chunks_mut(width).skip(8 + row * 8).take(8) {
+                line[left - 3..left + 54].fill(255);
+            }
         }
         let reads = read(&pixels, width, height);
         assert_eq!(reads.len(), 1);

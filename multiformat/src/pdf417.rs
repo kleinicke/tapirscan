@@ -2,6 +2,7 @@
 use crate::{Detection, pdf417_tables::CODES, reed_prime};
 use std::{collections::BTreeMap, sync::OnceLock};
 
+mod drift;
 mod grid;
 
 // PDF417 codewords are 17-bit patterns with a fixed one at the MSB and zero
@@ -119,11 +120,10 @@ pub(crate) fn symbol(r: &[f32]) -> Option<(usize, usize)> {
     }
     Some((value, cluster))
 }
-/// Closest codeword of a known cluster for eight run widths that no codeword
-/// matches exactly (print gain, blur). The Reed-Solomon stage then treats a
-/// wrong guess as an error instead of every such cell as an erasure.
-/// Check codewords a group with guessed cells must leave unused (at most).
-const SPARE: usize = 8;
+/// Natural logarithm of the highest chance that the correction of a group with guessed
+/// cells is an accident, if the length in front is guessed too. In a damaged symbol it is
+/// mostly intact and says nothing: the chance is then up to 929 times as high, 1e-5.
+const MOST_CHANCE: f32 = -18.;
 /// Check codewords a decode with erasures must leave unused: spending every
 /// check codeword on erasures leaves nothing to confirm the result.
 const MIN_SPARE: usize = 2;
@@ -139,6 +139,9 @@ const SMALL_AREA: f32 = 30_000.;
 const MAX_CLIPPED: usize = 2;
 /// Marks a codeword value chosen by nearest-pattern search rather than exact match.
 const GUESS: usize = 1024;
+/// Closest codeword of a known cluster for eight run widths that no codeword
+/// matches exactly (print gain, blur). The Reed-Solomon stage then treats a
+/// wrong guess as an error instead of every such cell as an erasure.
 fn nearest_symbol(r: &[f32], cluster: usize) -> Option<usize> {
     if r.len() < 8 {
         return None;
@@ -822,7 +825,10 @@ fn decode_group(rows: &[Row]) -> Option<(DecodedPayload, usize)> {
     let mut guessed = false;
     let mut cells = vec![BTreeMap::<usize, usize>::new(); count * cols];
     for r in rows {
-        let index = r.left.or(r.right)? / 30 * 3 + r.cluster;
+        let Some(indicator) = r.left.or(r.right) else {
+            continue;
+        };
+        let index = indicator / 30 * 3 + r.cluster;
         if index >= count
             || r.values.len() != cols
             || r.left.zip(r.right).is_some_and(|(l, r)| l / 30 != r / 30)
@@ -850,21 +856,26 @@ fn decode_group(rows: &[Row]) -> Option<(DecodedPayload, usize)> {
             }
         })
         .collect();
-    // Guessed cells make a wrong decode likelier, so a guessed group must
-    // leave spare check codewords unused: that many extra zero syndromes make
-    // a chance match of garbage negligible.
-    let spare = if guessed {
-        SPARE
-    } else if erasures.is_empty() {
-        0
-    } else {
-        MIN_SPARE
-    }
-    .min(ecc);
-    let consumed = |locations: usize, erased: usize| 2 * locations - erased;
+    // Garbage can be corrected too: with one more codeword to choose per error, but
+    // against one equation per check codeword, and one for the length in front.
+    let length = cells.len();
+    let trusted = |corrected: usize, erased: usize| {
+        let errors = corrected.saturating_sub(erased);
+        if guessed {
+            let places: f32 = (0..errors)
+                .map(|i| {
+                    (crate::numeric::usize_f32(length - i) / crate::numeric::usize_f32(i + 1)).ln()
+                })
+                .sum();
+            let free = crate::numeric::usize_f32((ecc + 1).saturating_sub(errors + erased));
+            places - free * 929_f32.ln() <= MOST_CHANCE
+        } else {
+            erased == 0 || 2 * errors + erased + MIN_SPARE.min(ecc) <= ecc
+        }
+    };
     let mut attempt = code.clone();
-    let mut corrected = reed_prime::correct(&mut attempt, ecc, &erasures)
-        .filter(|&n| consumed(n, erasures.len()) + spare <= ecc);
+    let mut corrected =
+        reed_prime::correct(&mut attempt, ecc, &erasures).filter(|&n| trusted(n, erasures.len()));
     if corrected.is_some() {
         code = attempt;
     } else if guessed {
@@ -877,9 +888,9 @@ fn decode_group(rows: &[Row]) -> Option<(DecodedPayload, usize)> {
             votes[0] - votes.get(1).copied().unwrap_or(0)
         };
         order.sort_by_key(|&i| margin(i));
-        let room = ecc.saturating_sub(spare + erasures.len());
+        let room = ecc.saturating_sub(erasures.len());
         for extra in (1..=12).map(|i| (room * i / 12).max(1)) {
-            if erasures.len() + extra + spare > ecc {
+            if erasures.len() + extra > ecc {
                 break;
             }
             let mut all = erasures.clone();
@@ -888,8 +899,8 @@ fn decode_group(rows: &[Row]) -> Option<(DecodedPayload, usize)> {
             for &i in &all {
                 attempt[i] = 0;
             }
-            if let Some(count) = reed_prime::correct(&mut attempt, ecc, &all)
-                .filter(|&n| consumed(n, all.len()) + spare <= ecc)
+            if let Some(count) =
+                reed_prime::correct(&mut attempt, ecc, &all).filter(|&n| trusted(n, all.len()))
             {
                 code = attempt;
                 corrected = Some(count);
@@ -1116,12 +1127,14 @@ pub fn detect(
 }
 
 /// Localized proposals that may still be read in more costly ways.
+#[derive(Clone, Copy)]
 struct Rereads {
     grid: usize,
     border: usize,
 }
 
-/// Read a localized proposal from an upright crop at `scale` times its size.
+/// Read a localized proposal from an upright crop at `scale` times its size: laid out along
+/// its rows, if they slope, or as it was localized.
 fn read_proposal(
     gray: &[u8],
     (w, h): (usize, usize),
@@ -1129,35 +1142,51 @@ fn read_proposal(
     scale: u8,
     rereads: &mut Rereads,
 ) -> (Vec<Detection>, bool) {
-    let Some((pixels, width, height, t)) = crate::pdf_localize::rectify(gray, w, h, polygon, scale)
-    else {
+    let Some(crop) = crate::pdf_localize::rectify(gray, w, h, polygon, scale) else {
         return (Vec::new(), true);
     };
-    let mut regions = crate::regions::Regions::default();
-    let mut detect = |columns| detect_axes(&pixels, width, height, &mut regions, 500, columns);
-    let (mut found, mut limited) = detect(None);
-    // A symbol cut by the image border has no end bar or stop pattern for
-    // the strict reader.
-    if found.is_empty()
-        && rereads.border > 0
-        && touches_border(&polygon, w, h)
-        && let Some(columns) = crop_columns(&pixels, width, height)
-    {
-        rereads.border -= 1;
-        // The guards localized a symbol the strict row reader could not
-        // finish: read each row for the column count its indicators give.
-        let (reread, capped) = detect(Some(columns));
+    let level = drift::measure(&crop.0, crop.1, crop.2).and_then(|drift| {
+        // The right edge of the crop moves with the rows.
+        let [left_top, top, bottom, left_bottom] = polygon;
+        let share = drift / crate::numeric::usize_f32(crop.2);
+        let moved = |corner: [f32; 2]| [0, 1].map(|i| corner[i] + (bottom[i] - top[i]) * share);
+        let level = [left_top, moved(top), moved(bottom), left_bottom];
+        crate::pdf_localize::rectify(gray, w, h, level, scale)
+    });
+    let allowed = *rereads;
+    let mut limited = false;
+    for (pixels, width, height, t) in level.into_iter().chain([crop]) {
+        let mut regions = crate::regions::Regions::default();
+        let mut detect = |columns| detect_axes(&pixels, width, height, &mut regions, 500, columns);
+        let (mut found, capped) = detect(None);
         limited |= capped;
-        found = reread;
+        // A symbol cut by the image border has no end bar or stop pattern for
+        // the strict reader.
+        if found.is_empty()
+            && allowed.border > 0
+            && touches_border(&polygon, w, h)
+            && let Some(columns) = crop_columns(&pixels, width, height)
+        {
+            rereads.border = allowed.border - 1;
+            // The guards localized a symbol the strict row reader could not
+            // finish: read each row for the column count its indicators give.
+            let (reread, capped) = detect(Some(columns));
+            limited |= capped;
+            found = reread;
+        }
+        if found.is_empty() && allowed.grid > 0 {
+            rereads.grid = allowed.grid - 1;
+            found = grid::read(&pixels, width, height);
+        }
+        limited |= regions.limited;
+        if !found.is_empty() {
+            for read in &mut found {
+                read.polygon = read.polygon.map(|p| crate::qr_detect::map(&t, p[0], p[1]));
+            }
+            return (found, limited);
+        }
     }
-    if found.is_empty() && rereads.grid > 0 {
-        rereads.grid -= 1;
-        found = grid::read(&pixels, width, height);
-    }
-    for read in &mut found {
-        read.polygon = read.polygon.map(|p| crate::qr_detect::map(&t, p[0], p[1]));
-    }
-    (found, limited || regions.limited)
+    (Vec::new(), limited)
 }
 
 /// One read of `gray`: whole-image rows, then the guard proposals.
@@ -1560,17 +1589,91 @@ mod tests {
 
     #[test]
     fn a_blurred_symbol_that_localizes_reads_after_sharpening() {
+        // Low matches no codewords against gray levels.
         let (pixels, width, height) = grid::tests::render(true, 3., 2.);
         let mut regions = crate::regions::Regions::default();
         assert!(
-            detect_plain(&pixels, width, height, &mut regions, 1)
+            detect_plain(&pixels, width, height, &mut regions, 0)
                 .0
                 .is_empty()
         );
         let mut regions = crate::regions::Regions::default();
-        let (reads, _) = detect(&pixels, width, height, &mut regions, 1);
+        let (reads, _) = detect(&pixels, width, height, &mut regions, 0);
         assert_eq!(reads.len(), 1);
         assert_eq!(reads[0].text, grid::tests::TEXT);
+    }
+
+    #[test]
+    fn a_symbol_without_visible_narrow_bars_is_located_by_its_guard_and_reads() {
+        let (pixels, width, height) = grid::tests::render(true, 4., 3.);
+        let mut regions = crate::regions::Regions::default();
+        let (reads, _) = detect_plain(&pixels, width, height, &mut regions, 1);
+        assert_eq!(reads.len(), 1);
+        assert_eq!(reads[0].text, grid::tests::TEXT);
+    }
+
+    #[test]
+    fn a_crop_whose_rows_slope_is_laid_out_along_them() {
+        // The rows sink by almost three of their heights over the symbol.
+        let (pixels, w, h) = grid::tests::render(true, 3., 1.);
+        let mut sloping = vec![255; w * (h + 24)];
+        for (i, value) in sloping.iter_mut().enumerate() {
+            let (x, y) = (i % w, i / w);
+            if let Some(y) = y.checked_sub(x * 24 / w).filter(|&y| y < h) {
+                *value = pixels[y * w + x];
+            }
+        }
+        let size = (w, h + 24);
+        let [right, bottom] = [w, h].map(usize_f32);
+        let polygon = [[0., 0.], [right, 0.], [right, bottom], [0., bottom]];
+        let mut rereads = Rereads { grid: 1, border: 0 };
+        let (reads, _) = read_proposal(&sloping, size, polygon, 1, &mut rereads);
+        assert_eq!(reads.len(), 1);
+        assert_eq!(reads[0].text, grid::tests::TEXT);
+    }
+
+    #[test]
+    fn a_crop_laid_out_along_other_print_reads_as_it_was_localized() {
+        // Stripes below the symbol slope, and its own rows do not.
+        let (mut pixels, w, h) = grid::tests::render(true, 3., 1.);
+        let below = (0..w * 2 * h).map(|i| (i / w + i % w * 24 / w) / 6 % 2 == 0);
+        pixels.extend(below.map(|dark| if dark { 0 } else { 255 }));
+        let h = 3 * h;
+        let drift = drift::measure(&pixels, w, h).unwrap();
+        assert!((drift + 24.).abs() < 3., "{drift}");
+        let [right, bottom] = [w, h].map(usize_f32);
+        let polygon = [[0., 0.], [right, 0.], [right, bottom], [0., bottom]];
+        let mut rereads = Rereads { grid: 2, border: 0 };
+        let (reads, _) = read_proposal(&pixels, (w, h), polygon, 1, &mut rereads);
+        assert_eq!(reads.len(), 1);
+        assert_eq!(reads[0].text, grid::tests::TEXT);
+        assert_eq!(rereads.grid, 1);
+    }
+
+    #[test]
+    fn a_row_without_indicators_does_not_hinder_the_others() {
+        let mut rows = grid::tests::guessed_rows();
+        (rows[4].left, rows[4].right) = (None, None);
+        rows.extend(grid::tests::guessed_rows());
+        let (payload, _) = decode_group(&rows).unwrap();
+        assert_eq!(payload.text, grid::tests::TEXT);
+    }
+
+    #[test]
+    fn guessed_cells_are_corrected_only_where_chance_cannot_explain_it() {
+        // Four check codewords and one for the length.
+        for (wrong, read) in [(0, true), (1, true), (2, false)] {
+            let mut rows = grid::tests::guessed_rows();
+            for row in rows.iter_mut().take(wrong) {
+                row.values[1] = row.values[1].map(|v| GUESS + (v + 1) % 929);
+            }
+            let text = decode_group(&rows).map(|(payload, _)| payload.text);
+            assert_eq!(
+                text.as_deref(),
+                read.then_some(grid::tests::TEXT),
+                "{wrong}"
+            );
+        }
     }
 
     #[test]
