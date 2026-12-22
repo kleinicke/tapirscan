@@ -389,6 +389,12 @@
 - Scans for PDF417 alone take 10 % less time: the slow re-read of blurred codes
   is skipped when the row indicators contradict the measured width or each
   other, which never led to a read.
+- Code 128 and Code 93 symbols so blurred that each bar runs into the next
+  character read more often from Medium up: the characters are chosen again so
+  that the whole symbol, drawn and blurred, fits the photo. 35 more labelled reads
+  on about 6,200 development images, most of them small labels in photos (711 to
+  732 of 1,739), none lost and nothing new on images without a barcode; 0-4 % more
+  time with every format selected.
 
 ## 1.8.1
 

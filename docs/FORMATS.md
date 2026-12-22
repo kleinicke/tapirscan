@@ -540,7 +540,11 @@ at least eight times and on average no more often than every 7.5 pixels. Code 93
 symbols may hold up to 80 symbol characters (most full ASCII characters take two),
 the others up to 40. Every character must match its pattern closely and clearly
 better than any other, and the best patterns must pass the check characters on
-their own, so such a read is never repaired. The patterns of one ratio may still
+their own. Where a Code 128 or Code 93 symbol does not get that far, because each
+bar blurs into the next character, its characters are chosen again so that the
+whole symbol, drawn and blurred, fits the row best: at most one character in four
+may change, the whole must fit closely, five light modules beyond both ends
+included, and the check characters must pass. The patterns of one ratio may still
 pass on a Code 39 or ITF symbol of the other, with a wrong character or from a
 start-like pattern inside it, so unless the first read fits very closely both
 ratios are tried and the better read wins. Codabar characters of ten and eleven

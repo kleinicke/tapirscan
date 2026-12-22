@@ -150,6 +150,10 @@ struct Spec<const N: usize, const S: usize, const L: usize> {
     /// character leads its runner-up by [`STRONG_MARGIN`]: zero where blurred
     /// characters of other values can lead that far.
     strong_cost: f32,
+    /// Largest relative residual of the whole symbol after [`rescore`] picked its
+    /// characters again; zero for symbologies without check characters, which would
+    /// not catch a wrong pick.
+    whole_residual: f32,
     /// The read of values from the start up to the last check character and of the
     /// stop pattern's index, if they pass the checks.
     accept: fn(&[usize], usize, f32) -> Option<Read>,
@@ -189,6 +193,7 @@ static CODE128: Spec<22, 26, 22> = Spec {
     max_data: MAX_DATA,
     max_end_cost: f32::INFINITY,
     strong_cost: 0.,
+    whole_residual: 0.14,
     accept: |values, _, error| {
         let (check, values) = values.split_last()?;
         let sum = values[0]
@@ -224,6 +229,7 @@ static CODE39: Spec<26, 24, 26> = Spec {
     max_data: MAX_DATA,
     max_end_cost: 0.55,
     strong_cost: 0.2,
+    whole_residual: 0.,
     accept: |values, _, error| {
         let text: String = values[1..]
             .iter()
@@ -265,6 +271,7 @@ static CODE39_WIDE: Spec<32, 30, 32> = Spec {
     max_data: MAX_DATA,
     max_end_cost: 0.55,
     strong_cost: 0.2,
+    whole_residual: 0.,
     accept: |values, _, error| {
         let text: String = values[1..]
             .iter()
@@ -324,6 +331,7 @@ static ITF: Spec<36, 10, 44> = Spec {
     max_data: MAX_DATA,
     max_end_cost: 0.5,
     strong_cost: 0.,
+    whole_residual: 0.,
     accept: |values, _, error| {
         let text: String = std::iter::once(values[0] - 100)
             .chain(values[1..].iter().copied())
@@ -366,6 +374,7 @@ static ITF_NARROW: Spec<28, 8, 36> = Spec {
     max_data: MAX_DATA,
     max_end_cost: 0.5,
     strong_cost: 0.,
+    whole_residual: 0.,
     accept: |values, _, error| {
         let text: String = std::iter::once(values[0] - 100)
             .chain(values[1..].iter().copied())
@@ -437,6 +446,7 @@ static MSI: Spec<24, 12, 30> = Spec {
     max_data: MAX_DATA,
     max_end_cost: 0.5,
     strong_cost: 0.,
+    whole_residual: 0.,
     accept: |values, _, error| {
         let text: String = std::iter::once(values[0] - 10)
             .chain(values[1..].iter().copied())
@@ -496,6 +506,7 @@ static CODABAR: Spec<20, 24, 20> = Spec {
     max_data: MAX_DATA,
     max_end_cost: 0.4,
     strong_cost: 0.,
+    whole_residual: 0.,
     accept: |values, stop, error| {
         let text: String = values[1..]
             .iter()
@@ -547,6 +558,7 @@ static CODE93: Spec<18, 24, 18> = Spec {
     max_data: 2 * MAX_DATA,
     max_end_cost: 0.4,
     strong_cost: 0.,
+    whole_residual: 0.16,
     accept: |values, _, error| {
         let data = &values[1..];
         if !crate::linear::code93_checks(data) {
@@ -961,6 +973,9 @@ struct Fit {
     values: Vec<usize>,
     stop: usize,
     geometry: Geometry,
+    /// Every character's shortlist, and the blur's index in [`SIGMAS`].
+    lists: Vec<Choice>,
+    sigma: usize,
 }
 
 /// The moves of coordinate descent from `state` within the search bounds.
@@ -1074,7 +1089,143 @@ fn refine<const N: usize, const S: usize, const L: usize>(
         values: lists.iter().map(|list| list.1[0]).collect(),
         stop,
         geometry: geometry(state),
+        lists,
+        sigma: state.0,
     }
+}
+
+/// The standard normal distribution function, interpolated in a table.
+fn phi(z: f32) -> f32 {
+    static TABLE: OnceLock<Vec<f32>> = OnceLock::new();
+    let table = TABLE.get_or_init(|| {
+        (0..=640_usize)
+            .map(|i| crate::retail_gray::normal_cdf(usize_f32(i) / 64. - 5.))
+            .collect()
+    });
+    if z <= -5. {
+        return 0.;
+    }
+    if z >= 5. {
+        return 1.;
+    }
+    let at = (z + 5.) * 64.;
+    let i = crate::numeric::f32_usize(at).min(639);
+    let t = at - usize_f32(i);
+    table[i] * (1. - t) + table[i + 1] * t
+}
+
+/// One minus the squared correlation of `dark`, [`RESCORE_QUIET`] modules beyond both
+/// ends included, with `bars` (from and to, in modules) blurred by `sigma` modules:
+/// the relative residual after the best gain and offset.
+fn whole_residual(dark: &[f32], geometry: Geometry, bars: &[[f32; 2]], sigma: f32) -> f32 {
+    let from = crate::numeric::f32_usize(geometry.at(-RESCORE_QUIET).max(0.).ceil());
+    let to = crate::numeric::f32_usize(geometry.at(geometry.modules + RESCORE_QUIET).max(0.));
+    let (span, bend, reach) = (geometry.right - geometry.left, geometry.bend, 5. * sigma);
+    let mut first = 0;
+    let mut count = 0.;
+    // Sums of the drawn and the seen darkness, their squares and their product.
+    let mut sums = [0_f32; 5];
+    for (i, &seen) in dark.iter().enumerate().take(to + 1).skip(from) {
+        let u = (usize_f32(i) - geometry.left) / span;
+        let at = geometry.modules * u / (1. + bend - u * bend);
+        while first < bars.len() && bars[first][1] < at - reach {
+            first += 1;
+        }
+        let drawn: f32 = bars[first..]
+            .iter()
+            .take_while(|bar| bar[0] <= at + reach)
+            .map(|bar| phi((bar[1] - at) / sigma) - phi((bar[0] - at) / sigma))
+            .sum();
+        count += 1.;
+        for (sum, term) in
+            sums.iter_mut()
+                .zip([drawn, seen, drawn * drawn, seen * seen, drawn * seen])
+        {
+            *sum += term;
+        }
+    }
+    let [drawn, seen, drawn2, seen2, product] = sums;
+    let covariance = product - drawn * seen / count;
+    let variances = (drawn2 - drawn * drawn / count) * (seen2 - seen * seen / count);
+    if covariance <= 0. || variances <= 0. {
+        return 1.;
+    }
+    1. - covariance * covariance / variances
+}
+
+/// Largest mean residual of a candidate whose characters [`rescore`] picks again, and
+/// the characters it may change, one in this many: a symbol whose characters mostly
+/// change was not read in the first place, but found among the shortlists.
+const RESCORE_MAX_COST: f32 = 0.2;
+const RESCORE_CHANGED: usize = 4;
+/// Light modules beyond both ends that count in the whole fit: a stretch inside a
+/// longer symbol has bars there.
+const RESCORE_QUIET: f32 = 5.;
+
+/// The shortlisted values of a symbol with check characters that, rendered whole and
+/// blurred, fit `dark` best, if they fit within `spec.whole_residual`: coordinate
+/// descent over the characters' shortlists and the blur. Characters matched one at a
+/// time miss the blur their neighbours spread into them, which picks a wrong value
+/// where modules are about a pixel wide.
+fn rescore<const N: usize, const S: usize, const L: usize>(
+    spec: &'static Spec<N, S, L>,
+    dark: &[f32],
+    fit: &Fit,
+) -> Option<Vec<usize>> {
+    let stop = spec.stops.get(fit.stop)?;
+    let score = |values: &[usize], sigma: f32| {
+        let mut bars = Vec::new();
+        let mut at = 0.;
+        for (i, width) in values
+            .iter()
+            .flat_map(|&v| (spec.pattern)(v))
+            .chain(stop.iter().copied())
+            .enumerate()
+        {
+            let width = f32::from(width);
+            if i % 2 == 0 {
+                bars.push([at, at + width]);
+            }
+            at += width;
+        }
+        whole_residual(dark, fit.geometry, &bars, sigma)
+    };
+    let mut values = fit.values.clone();
+    let mut sigma = SIGMAS[fit.sigma];
+    let mut best = score(&values, sigma);
+    for _ in 0..ROUNDS {
+        let mut improved = false;
+        for s in (2..=15_usize).map(|k| usize_f32(k) / 10.) {
+            let residual = score(&values, s);
+            if residual < best {
+                (best, sigma) = (residual, s);
+                improved = true;
+            }
+        }
+        for (i, (_, list)) in fit.lists.iter().enumerate() {
+            for &v in list {
+                if v == values[i] {
+                    continue;
+                }
+                let old = std::mem::replace(&mut values[i], v);
+                let residual = score(&values, sigma);
+                if residual < best {
+                    best = residual;
+                    improved = true;
+                } else {
+                    values[i] = old;
+                }
+            }
+        }
+        let changed = values.iter().zip(&fit.values).filter(|(a, b)| a != b);
+        if changed.count() * RESCORE_CHANGED > values.len() {
+            return None;
+        }
+        if !improved {
+            break;
+        }
+    }
+    (best < spec.whole_residual).then_some(values)
 }
 
 /// Blur index, tau and the shifts of both ends in modules.
@@ -1638,7 +1789,9 @@ fn read_with<const N: usize, const S: usize, const L: usize>(
         settled.push(key);
         let fit = refine(spec, dark, ends, (total, sigma, tau));
         let strong = fit.cost < spec.strong_cost && fit.margin >= STRONG_MARGIN;
-        if (fit.cost >= max_cost || fit.margin < min_margin) && !strong {
+        let clear = fit.cost < max_cost && fit.margin >= min_margin || strong;
+        let rescored = spec.whole_residual > 0. && fit.cost < RESCORE_MAX_COST;
+        if !clear && !rescored {
             return None;
         }
         if spec.quiet > 0. {
@@ -1658,7 +1811,11 @@ fn read_with<const N: usize, const S: usize, const L: usize>(
                 return None;
             }
         }
-        let read = (spec.accept)(&fit.values, fit.stop, fit.cost)?;
+        let accept = |values: &[usize]| (spec.accept)(values, fit.stop, fit.cost);
+        let read = clear
+            .then(|| accept(&fit.values))
+            .flatten()
+            .or_else(|| accept(&rescored.then(|| rescore(spec, dark, &fit)).flatten()?))?;
         let ends = forward_ends(
             direction,
             [fit.geometry.at(0.), fit.geometry.at(fit.geometry.modules)],
@@ -1851,6 +2008,25 @@ mod tests {
             let last = usize_f32(gray.len() - 1);
             let found = super::read(symbology, &gray, [last - ends[1], last - ends[0]], 1.);
             assert_eq!(found.expect(text).read.text, text);
+        }
+    }
+
+    #[test]
+    fn characters_blurred_into_their_neighbours_read_as_a_whole() {
+        for (symbology, text, pitch) in [
+            (Symbology::Code128, "small 1px code", 1.),
+            (Symbology::Code93, "TAPIR-93", 1.2),
+            (Symbology::Code93, "PALLET 0042", 2.2),
+        ] {
+            let (gray, ends) = blurred_profile(&widths(symbology, text, 0), pitch, pitch * 1.2);
+            let found = super::read(symbology, &gray, ends, 1.).expect(text);
+            assert_eq!(found.read.text, text);
+        }
+        // With a wrong check character, an inner stretch must not read instead.
+        for blur in [1.1, 1.2] {
+            let bars = widths(Symbology::Code128, "Tapir-128", 40);
+            let (gray, ends) = blurred_profile(&bars, 1., blur);
+            assert!(super::read(Symbology::Code128, &gray, ends, 1.).is_none());
         }
     }
 
