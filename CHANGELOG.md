@@ -372,6 +372,16 @@
   Generated postal symbols 201 -> 204 of 240 and 288 -> 299 of 320 at display
   width, no wrong reads; no new values on the development sets, 1-6 % more
   time when postal formats are selected.
+- Sheets of small labels in very large photos are read in Medium: where nothing
+  at all was read in a frame of more than 3000 pixels, segment voting runs again
+  on a 1536-pixel raster and its new boxes are decoded for the linear formats
+  other than retail (the gray-level readers past the first eight boxes only once
+  one of them reads). Development photos 2819 -> 3011 labelled reads (Code 128
+  label sheets) and 145 -> 415 outlined symbols, none lost; 5 % more time on the
+  development photos and 2.5 % on large generated frames, about the same
+  elsewhere. A read without a check character (Codabar, Code 39, ITF, MSI
+  Plessey, 2 of 5, Pharmacode, Code 11) that lies on the bars of a Code 128 or
+  Code 93 read is dropped as a misread of that symbol.
 
 ## 1.8.1
 

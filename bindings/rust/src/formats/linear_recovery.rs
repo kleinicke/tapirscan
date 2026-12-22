@@ -298,6 +298,10 @@ fn inside_fraction(quad: &[[f64; 2]; 4], width: usize, height: usize) -> f64 {
 /// also bound reads in the boxes of a finer vote.
 const STRONG_BAND_SUPPORT: u64 = 3;
 const STRONG_ITF_DIGITS: usize = 8;
+/// Boxes of a finer vote over a frame where nothing was read that the gray readers try
+/// before the rest; a sheet of small symbols reads in its first boxes.
+#[cfg(feature = "medium")]
+const EMPTY_GRAY_PROBE: usize = 8;
 
 /// Linear formats for which one localized pass can end a first-hit scan.
 const FIRST_PASS_LINEAR: u64 = PRIMARY_RETAIL
@@ -982,7 +986,9 @@ impl Scanner {
                 // Small reads in a large frame: decode the boxes of a finer vote, the primary
                 // scan's when it voted again, with the first boxes' readers and then the gray
                 // readers. Retail symbols there are the primary scan's. Such boxes include
-                // unread 2D rows, in which short ITF, without a check digit, can read.
+                // unread 2D rows, in which short ITF, without a check digit, can read. A very
+                // large frame in which nothing at all was read votes again too, after a
+                // primary scan only: the cheaper scans without retail found nothing there.
                 #[cfg(feature = "medium")]
                 {
                     let voted;
@@ -995,9 +1001,15 @@ impl Scanner {
                                 .filter(|r| is_linear_read(r))
                                 .map(|r| r.polygon)
                                 .collect();
-                            voted = crate::pipeline::segment_voting::fine_boxes(
-                                image, &linear, proposals, further,
-                            )
+                            voted = if reads.is_empty() && primary.is_some() {
+                                crate::pipeline::segment_voting::empty_frame_boxes(
+                                    image, proposals, further,
+                                )
+                            } else {
+                                crate::pipeline::segment_voting::fine_boxes(
+                                    image, &linear, proposals, further,
+                                )
+                            }
                             .unwrap_or_default();
                             &voted
                         };
@@ -1031,9 +1043,25 @@ impl Scanner {
                             .filter(|&s| s != barcode_multiformat::gray_linear::Symbology::Msi)
                             .collect();
                         if !rest.is_empty() && !fine_gray.is_empty() {
-                            extra.extend(crate::fast_linear::recover_gray_linear(
-                                image, &rest, &fine_gray, sampler,
-                            )?);
+                            // Where nothing was read, the boxes are mostly texture: the
+                            // costly gray readers go past the first ones only once those
+                            // read a symbol.
+                            let probe = if reads.is_empty() && extra.is_empty() {
+                                EMPTY_GRAY_PROBE.min(rest.len())
+                            } else {
+                                rest.len()
+                            };
+                            let (head, tail) = rest.split_at(probe);
+                            let first = crate::fast_linear::recover_gray_linear(
+                                image, head, &fine_gray, sampler,
+                            )?;
+                            let go_on = !first.is_empty() && !tail.is_empty();
+                            extra.extend(first);
+                            if go_on {
+                                extra.extend(crate::fast_linear::recover_gray_linear(
+                                    image, tail, &fine_gray, sampler,
+                                )?);
+                            }
                         }
                         for read in extra {
                             if (read.format != "ITF" || read.text.len() >= STRONG_ITF_DIGITS)

@@ -305,6 +305,7 @@ impl Scanner {
         } else {
             self.scan_sheet_tiles(start, source, formats, &mut result)?;
         }
+        drop_misreads_of_checked(&mut result.barcodes);
         if let Some(reduced) = reduced {
             result.restore_geometry(reduced.scale(size), [source.width, source.height]);
         }
@@ -490,6 +491,91 @@ fn covers(known: &Barcode, read: &Barcode) -> bool {
         && boxes_overlap(&known.polygon, &read.polygon)
 }
 
+/// Formats without a check character, whose readers can pass a misread of a symbol of
+/// another format.
+const UNCHECKED: [Format; 10] = [
+    Format::Codabar,
+    Format::Code39,
+    Format::Itf,
+    Format::MsiPlessey,
+    Format::Industrial25,
+    Format::Iata25,
+    Format::Matrix25,
+    Format::Datalogic25,
+    Format::Pharmacode,
+    Format::Code11,
+];
+
+/// Drop the reads of [`UNCHECKED`] formats that lie on a Code 128 or Code 93 read: the
+/// check characters of those leave no room for another symbol on the same bars, so such
+/// a read misreads theirs. Reads of different scans (the frame and its tiles, or
+/// several engine passes) meet only here.
+fn drop_misreads_of_checked(barcodes: &mut Vec<Barcode>) {
+    let checked: Vec<Quad> = barcodes
+        .iter()
+        .filter(|b| matches!(b.format, Format::Code128 | Format::Code93))
+        .map(|b| b.polygon)
+        .collect();
+    if checked.is_empty() {
+        return;
+    }
+    barcodes.retain(|b| {
+        !UNCHECKED.contains(&b.format)
+            || !checked
+                .iter()
+                .any(|quad| inside_share(&b.polygon, quad) >= 0.65)
+    });
+}
+
+/// The share of the area of convex quad `inner` inside convex quad `outer`.
+fn inside_share(inner: &Quad, outer: &Quad) -> f64 {
+    let area = |points: &[[f64; 2]]| {
+        let count = points.len();
+        (0..count)
+            .map(|i| {
+                let (from, to) = (points[i], points[(i + 1) % count]);
+                from[0] * to[1] - to[0] * from[1]
+            })
+            .sum::<f64>()
+            / 2.
+    };
+    let whole = area(inner).abs();
+    let winding = area(outer).signum();
+    if whole < 1e-6 || winding == 0. {
+        return 0.;
+    }
+    // Clip `inner` by each edge of `outer` in turn.
+    let mut points = inner.to_vec();
+    for i in 0..4 {
+        let (from, to) = (outer[i], outer[(i + 1) % 4]);
+        let side = |point: [f64; 2]| {
+            winding
+                * ((to[0] - from[0]) * (point[1] - from[1])
+                    - (to[1] - from[1]) * (point[0] - from[0]))
+        };
+        let mut clipped = Vec::with_capacity(points.len() + 1);
+        for j in 0..points.len() {
+            let (here, next) = (points[j], points[(j + 1) % points.len()]);
+            let (here_side, next_side) = (side(here), side(next));
+            if here_side >= 0. {
+                clipped.push(here);
+            }
+            if (here_side >= 0.) != (next_side >= 0.) {
+                let share = here_side / (here_side - next_side);
+                clipped.push([
+                    here[0] + (next[0] - here[0]) * share,
+                    here[1] + (next[1] - here[1]) * share,
+                ]);
+            }
+        }
+        points = clipped;
+        if points.len() < 3 {
+            return 0.;
+        }
+    }
+    area(&points).abs() / whole
+}
+
 /// A pixel coordinate as `f64`; image sides are at most 65,535 pixels.
 fn pixel(value: usize) -> f64 {
     f64::from(u32::try_from(value).unwrap_or(u32::MAX))
@@ -529,6 +615,25 @@ mod tests {
             "polygon": [[x, 0.], [x + 170., 0.], [x + 170., 40.], [x, 40.]]
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn an_unchecked_read_on_the_bars_of_a_code_128_read_is_dropped() {
+        let read = |format: &str, x: f64| -> Barcode {
+            serde_json::from_value(serde_json::json!({
+                "text": "21", "format": format, "support": 1,
+                "polygon": [[x, 0.], [x + 160., 1.], [x + 160., 40.], [x, 41.]]
+            }))
+            .unwrap()
+        };
+        let mut reads = vec![read("Code128", 0.), read("Codabar", 2.), read("ITF", 300.)];
+        drop_misreads_of_checked(&mut reads);
+        let formats: Vec<Format> = reads.iter().map(|b| b.format).collect();
+        assert_eq!(formats, [Format::Code128, Format::Itf]);
+        // A format with a check digit of its own stays.
+        let mut reads = vec![read("Code128", 0.), read("EAN8", 2.)];
+        drop_misreads_of_checked(&mut reads);
+        assert_eq!(reads.len(), 2);
     }
 
     #[test]

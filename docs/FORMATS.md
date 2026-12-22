@@ -554,6 +554,10 @@ lower rows of the box; an ITF read needs at least three digit pairs, with quiet
 zones lighter still for only three (such a read also fits inside a blurred EAN or
 UPC symbol), and Codabar and MSI Plessey reads four characters.
 
+A read of a format without a check character (Codabar, Code 39, ITF, MSI Plessey,
+the 2 of 5 variants, Pharmacode, Code 11) that lies on the bars of a Code 128 or
+Code 93 read is dropped: it misreads their symbol.
+
 ## Effort levels
 
 Effort levels select the following bounded searches:
@@ -571,6 +575,10 @@ These are internal reader effort levels, not comparable work or confidence score
   where Medium reads a symbol shorter than 80 pixels on it in a frame of more
   than 1024 pixels, it localizes again on a 1152-pixel raster and scans the new
   boxes for retail and the other linear formats (ITF of at least 8 digits there).
+  Where nothing at all reads in a frame of more than 3000 pixels, it localizes
+  again on a 1536-pixel raster and decodes the new boxes for the linear formats
+  other than retail; the gray-level readers there go past the first eight boxes
+  only once one of them reads.
   For other small codes in large photos, crop around them.
 - **QR Code:** every mode retries tiny unread images (up to 300 pixels) on an
   enlarged copy. Medium adds gray resampling for grids that fail to decode, a
