@@ -303,14 +303,13 @@ impl Collector {
                 pixels_left: 32_768,
             };
             let mut work = Work::default();
-            let found = crate::candidate_scanner::assemble_many_budget_options(
+            let found = crate::candidate_scanner::assemble_many_budget(
                 im,
                 m.0,
                 obs,
                 &mut work,
                 true,
                 &mut budget,
-                false,
             );
             if work.association_truncated == 0 {
                 reads.extend(found);
@@ -331,14 +330,13 @@ impl Collector {
                 done.push(false);
                 continue;
             };
-            let found = crate::candidate_scanner::assemble_many_budget_options(
+            let found = crate::candidate_scanner::assemble_many_budget(
                 im,
                 m.0,
                 obs,
                 &mut work,
                 true,
                 &mut budget,
-                false,
             );
             done.push(!found.is_empty());
             for d in found {

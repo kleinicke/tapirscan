@@ -490,10 +490,18 @@ fn direction_agrees(image: &[u8], width: usize, height: usize, group: &Group) ->
 pub enum DetectorMode {
     /// A scanner mode: 0 Low, 1 and above Medium.
     Scanner(usize),
+    #[allow(
+        dead_code,
+        reason = "Only the Medium engine of the assembled library uses it."
+    )]
     /// The facade's crops of fair-border Data Matrix regions. A fair region comes from
     /// the dark-on-light thresholds (light-on-dark candidates record clean borders only),
     /// so its crop searches those with Medium's limits. For a Data Matrix-only mask.
     FairDataMatrixCrop,
+    #[allow(
+        dead_code,
+        reason = "Only the Medium engine of the assembled library uses it."
+    )]
     /// Medium's area-averaged copy of a frame without a read. The copy is small and
     /// mostly texture: it searches the dark-on-light thresholds, retries its eight
     /// best-ranked candidates with more grayscale attempts and reads no crops of its
@@ -519,49 +527,28 @@ impl DetectorMode {
 /// Effort 0 uses axial scanlines; 1 adds diagonal and adaptive-threshold retries.
 /// `effort` also serves as the mode of [`scan_for_mode`]. Invalid dimensions or a short image buffer return an empty
 /// scan. Results include qualified unread regions.
-#[must_use]
-pub fn scan(image: &[u8], width: usize, height: usize, mask: u64, effort: usize) -> Scan {
-    scan_observed(image, width, height, mask, effort, |_, _| {})
+#[cfg(test)]
+fn scan(image: &[u8], width: usize, height: usize, mask: u64, effort: usize) -> Scan {
+    scan_for_mode(
+        image,
+        width,
+        height,
+        mask,
+        effort,
+        DetectorMode::Scanner(effort),
+    )
 }
 
 /// [`scan`] for a [`DetectorMode`], whose QR policy and retry limits for Data Matrix
 /// differ although its `effort` does not.
-#[must_use]
-pub fn scan_for_mode(
+#[cfg(test)]
+fn scan_for_mode(
     image: &[u8],
     width: usize,
     height: usize,
     mask: u64,
     effort: usize,
     mode: DetectorMode,
-) -> Scan {
-    scan_observed_for_mode(image, width, height, mask, effort, mode, |_, _| {})
-}
-
-/// Native diagnostic hook called after each enabled stage. The normal scanner
-/// uses a no-op callback; no clocks or profiling allocations enter that path.
-/// `limited` includes previously raised shared work-limit signals, not a timeout.
-pub fn scan_observed(
-    image: &[u8],
-    width: usize,
-    height: usize,
-    mask: u64,
-    effort: usize,
-    observe: impl FnMut(&'static str, bool),
-) -> Scan {
-    let mode = DetectorMode::Scanner(effort);
-    scan_observed_for_mode(image, width, height, mask, effort, mode, observe)
-}
-
-/// [`scan_observed`] for a scanner `mode`.
-pub fn scan_observed_for_mode(
-    image: &[u8],
-    width: usize,
-    height: usize,
-    mask: u64,
-    effort: usize,
-    mode: DetectorMode,
-    observe: impl FnMut(&'static str, bool),
 ) -> Scan {
     let mut binary_images = binarization::Images::new(image, width, height);
     let request = Request {
@@ -570,7 +557,7 @@ pub fn scan_observed_for_mode(
         effort,
         mode,
     };
-    scan_with_images(image, width, height, request, &mut binary_images, observe)
+    scan_with_images(image, width, height, request, &mut binary_images)
 }
 
 /// What [`scan_with_images`] looks for in a frame, and how hard.
@@ -582,8 +569,8 @@ pub struct Request {
     pub mode: DetectorMode,
 }
 
-/// [`scan_observed_for_mode`] with an EAN/UPC add-on policy and a threshold cache of
-/// the same `image` that other readers of the frame share. Thresholds are
+/// Scan a row-major grayscale image as `request` asks, with a threshold cache of the
+/// same `image` that other readers of the frame share. Thresholds are
 /// deterministic, so the scan equals one with a fresh cache.
 #[expect(
     clippy::too_many_lines,
@@ -595,7 +582,6 @@ pub fn scan_with_images(
     height: usize,
     request: Request,
     binary_images: &mut binarization::Images<'_>,
-    mut observe: impl FnMut(&'static str, bool),
 ) -> Scan {
     let Request {
         mask,
@@ -629,7 +615,6 @@ pub fn scan_with_images(
         );
         matrix_results.append(&mut reads);
         matrix_unfinished |= limited;
-        observe(reader.name(), matrix_unfinished || regions.limited);
     }
     if mask & formats::ENGINE_LINEAR_MASK == 0 {
         linear_geometry::distinct(&mut matrix_results);
@@ -1160,11 +1145,9 @@ pub fn scan_with_images(
     results.append(&mut expanded);
     matrix_unfinished |= limited;
     results.append(&mut matrix_results);
-    observe("Linear", matrix_unfinished || regions.limited);
     linear_geometry::distinct(&mut results);
     suppress_itf_fragments(&mut results);
     let (regions, limited) = regions.finish(&results);
-    observe("Finalize", matrix_unfinished || limited);
     Scan {
         barcodes: results,
         regions,
@@ -1613,6 +1596,10 @@ mod itf_fragment_tests {
 /// # Panics
 /// Internal run boundaries must remain consistent with their cumulative edges.
 #[must_use]
+#[allow(
+    dead_code,
+    reason = "Only the Medium engine of the assembled library uses it."
+)]
 pub fn recovery_gray(row: &[u8], limit: usize) -> (Vec<(String, f64, f64, f32)>, usize) {
     if !(64..=4096).contains(&row.len()) || limit == 0 {
         return (Vec::new(), 0);

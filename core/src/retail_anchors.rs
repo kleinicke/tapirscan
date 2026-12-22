@@ -67,7 +67,7 @@ impl Collector {
                 if !(0.0..=1.0).contains(&f) {
                     continue;
                 }
-                let Ok(Some(p)) = sampler.diagnostic_profile(im, q, axis, f, true) else {
+                let Ok(Some(p)) = sampler.source_profile(im, q, axis, f) else {
                     continue;
                 };
                 if spent + p.len() > 16_384 || self.recovery_samples + p.len() > 65_536 {
@@ -92,14 +92,13 @@ impl Collector {
             let Ok(m) = crate::scan::transform(q) else {
                 continue;
             };
-            found.extend(crate::candidate_scanner::assemble_many_budget_options(
+            found.extend(crate::candidate_scanner::assemble_many_budget(
                 im,
                 m.0,
                 &self.groups[i].1,
                 work,
                 true,
                 budget,
-                false,
             ));
         }
         found

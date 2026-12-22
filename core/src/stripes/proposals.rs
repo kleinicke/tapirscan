@@ -1,5 +1,5 @@
 //! Project grouped edges into ordered parent and band proposals.
-use super::{Edge, GroupDiagnostic, ImageView, Proposal, bounds, edge_weight, tensor_magnitude};
+use super::{Edge, ImageView, Proposal, edge_weight, tensor_magnitude};
 use super::{groups::Groups, raster::Raster, refinement::refine_band_angle};
 #[derive(Default)]
 pub(super) struct Fitted {
@@ -11,12 +11,7 @@ pub(super) struct Fitted {
     pub band_refined: usize,
     pub band_unexamined: usize,
 }
-pub(super) fn fit(
-    im: ImageView<'_>,
-    raster: &Raster,
-    groups: &Groups,
-    mut observe: impl FnMut(GroupDiagnostic),
-) -> Fitted {
+pub(super) fn fit(im: ImageView<'_>, raster: &Raster, groups: &Groups) -> Fitted {
     let mut fitted = Fitted::default();
     let mut bands = Vec::new();
     for (index, queue) in groups.items.iter().take(128).enumerate() {
@@ -25,7 +20,6 @@ pub(super) fn fit(
             raster,
             (index, groups.base_count),
             queue,
-            &mut observe,
             &mut fitted,
             &mut bands,
         );
@@ -39,12 +33,10 @@ fn fit_group(
     raster: &Raster,
     (group_index, base_count): (usize, usize),
     queue: &[usize],
-    observe: &mut impl FnMut(GroupDiagnostic),
     fitted: &mut Fitted,
     bands: &mut Vec<Proposal>,
 ) {
     let (working_width, working_height) = (raster.width, raster.height);
-    let tw = working_width.div_ceil(8);
     let tiles = &raster.tiles;
     let (mut xx, mut xy, mut yy) = (0., 0., 0.);
     for &k in queue {
@@ -60,32 +52,12 @@ fn fit_group(
         1.
     };
     if crate::numeric::usize_f64(edges.len()) * weight < 80. {
-        let b = bounds(queue, angle, tw);
-        observe(GroupDiagnostic {
-            index: group_index,
-            tiles: queue.len(),
-            edges: edges.len(),
-            angle,
-            initial_angle: angle,
-            bounds: [b.u0, b.u1, b.v0, b.v1],
-            reason: "few_edges",
-        });
         return;
     }
-    let initial = angle;
     angle = projection_angle(&edges, angle, working_width, working_height);
     let (cos_angle, sin_angle) = (angle.cos(), angle.sin());
     let [mut u0, mut u1, mut v0, mut v1] = projected_bounds(&edges, cos_angle, sin_angle);
     let (across, along) = (u1 - u0, v1 - v0);
-    observe(GroupDiagnostic {
-        index: group_index,
-        tiles: queue.len(),
-        edges: edges.len(),
-        angle,
-        initial_angle: initial,
-        bounds: [u0, u1, v0, v1],
-        reason: parent_reason(across, along),
-    });
     let valid_parent = across >= 45. && along >= 7. && (0.65..=30.).contains(&(across / along));
     let rescue_tall =
         group_index < base_count && across >= 45. && along >= 24. && across / along < 0.65;
@@ -455,18 +427,4 @@ fn band_density(edges: &[Edge], sin_angle: f64, cos_angle: f64, v0: f64, along: 
         .collect();
 
     smooth
-}
-
-fn parent_reason(across: f64, along: f64) -> &'static str {
-    if across < 45. {
-        "narrow"
-    } else if along < 7. {
-        "short"
-    } else if across / along < 0.65 {
-        "tall"
-    } else if across / along > 30. {
-        "flat"
-    } else {
-        "accepted_parent"
-    }
 }

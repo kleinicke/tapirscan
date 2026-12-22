@@ -1,7 +1,7 @@
 //! Source-pixel refinement and final bounded proposal assembly.
 use super::{Edge, ImageView, Proposal, Result, distance};
 #[cfg(test)]
-use super::{detect, detect_with_observer, edge_weight};
+use super::{detect, edge_weight};
 use super::{groups::Groups, proposals::Fitted};
 pub(super) fn finish(im: ImageView<'_>, scale: f64, groups: Groups, fitted: Fitted) -> Result {
     let Groups {
@@ -802,12 +802,16 @@ mod tall_band_tests {
         #[cfg(not(feature = "mode-low"))]
         let im = ImageView::new(&d, w, h, 1, w).unwrap();
 
-        let mut tall = false;
-        let r = detect_with_observer(im, |g| {
-            tall |= g.reason == "tall" && g.edges > 1000;
-        })
-        .unwrap();
-        assert!(tall, "must exercise rejected connected parent");
+        let mut raster = super::super::raster::Raster::default();
+        raster.prepare(im, 768.).unwrap();
+        let groups = super::super::groups::collect(&raster);
+        assert!(
+            !super::super::proposals::fit(im, &raster, &groups)
+                .rescued_bands
+                .is_empty(),
+            "the rejected tall parent is not rescued"
+        );
+        let r = detect(im).unwrap();
         #[cfg(feature = "mode-low")]
         {
             assert!(
@@ -833,15 +837,6 @@ mod tall_band_tests {
                 }),
                 "dense band missing"
             );
-        }
-
-        let plain = detect(im).unwrap();
-        assert_eq!(plain.trace, r.trace);
-        assert_eq!(plain.omitted, r.omitted);
-        assert_eq!(plain.proposals.len(), r.proposals.len());
-        for (a, b) in plain.proposals.iter().zip(&r.proposals) {
-            assert_eq!(a.polygon, b.polygon);
-            assert_eq!(a.score, b.score);
         }
     }
     #[test]

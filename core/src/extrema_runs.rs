@@ -1,5 +1,7 @@
 //! Bounded observed-prominence topology, no payload-guided edges or repairs.
-use super::{Error, Reads, decode_positions};
+#[cfg(test)]
+use super::Error;
+use super::{Reads, decode_positions};
 const PROMINENCE: f32 = 0.04;
 const MAX_EXAMINED: usize = 8192;
 #[derive(Default)]
@@ -28,6 +30,7 @@ impl ExtremaScratch {
         r
     }
 }
+#[cfg(test)]
 pub(crate) fn decode_extrema(
     p: &[f32],
     max: usize,

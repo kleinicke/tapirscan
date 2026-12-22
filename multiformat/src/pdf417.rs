@@ -238,26 +238,6 @@ pub(crate) fn left_indicator(gray: &[u8], mode: usize) -> Option<(usize, usize, 
         r[start..start + 16].iter().sum::<f32>() / 34.,
     ))
 }
-#[cfg(not(target_arch = "wasm32"))]
-#[must_use]
-pub fn diagnostic_rows(gray: &[u8], w: usize, h: usize) -> serde_json::Value {
-    let mut rows = Vec::new();
-    for y in 0..h {
-        let line = &gray[y * w..(y + 1) * w];
-        let bits = crate::threshold(line, 0);
-        for r in read_row(&bits, line, false, crate::numeric::usize_f32(y)) {
-            rows.push(serde_json::json!({"y":y,"left":r.left,"right":r.right,
-                "cluster":r.cluster,"values":r.values,"x0":r.x0,"x1":r.x1}));
-        }
-    }
-    serde_json::json!(rows)
-}
-#[cfg(not(target_arch = "wasm32"))]
-fn read_row(bits: &[bool], gray: &[u8], reversed: bool, y: f32) -> Vec<Row> {
-    let mut offsets = Vec::new();
-    let mut refined = Vec::new();
-    read_row_reuse(bits, gray, reversed, y, None, &mut offsets, &mut refined)
-}
 /// A symbol cut by the image border loses its last cells, right indicator and
 /// stop pattern: with the column count known, a row that shows all but a few of
 /// its cells is kept, the missing cells as erasures.
@@ -517,8 +497,8 @@ fn text_value(
     }
     Some(())
 }
-#[must_use]
-pub fn payload(code: &[usize]) -> Option<Vec<u8>> {
+#[cfg(test)]
+fn payload(code: &[usize]) -> Option<Vec<u8>> {
     Some(parse_payload(code)?.text.into_bytes())
 }
 /// `MicroPDF417` omits the length descriptor and begins in byte compaction.

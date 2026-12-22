@@ -15,9 +15,3 @@ barcode-multiformat={path="../multiformat"}
 default = ["mode-medium"]
 "mode-low" = []
 "mode-medium" = []
-"native-timing" = []
-"diagnostic-retry-trace" = []
-"diagnostic-tile-events" = []
-
-[dev-dependencies]
-serde_json = "=1.0.150"

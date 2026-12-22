@@ -110,7 +110,7 @@ const MAX_FINDERS: usize = 512;
 /// per 50 pixels; checkerboards and stripes pass the row ratio test at nearly every
 /// run.
 const PIXELS_PER_CHECK: usize = 16;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 fn finders(image: &[bool], w: usize, h: usize) -> (Vec<Finder>, bool) {
     finders_with_rows(image, w, h, None)
 }
@@ -564,17 +564,6 @@ fn component_affine(tl: &Finder, tr: &Finder, bl: &Finder, n: f32) -> Option<[f3
         0.,
         0.,
     ])
-}
-/// Native diagnostic only; exposes the actual production finder proposals.
-#[cfg(not(target_arch = "wasm32"))]
-#[must_use]
-pub fn diagnostic_finders(image: &[bool], w: usize, h: usize) -> serde_json::Value {
-    serde_json::Value::Array(
-        finders(image, w, h).0
-            .iter()
-            .map(|f| serde_json::json!({"x":f.x,"y":f.y,"module":f.module,"support":f.support,"quad":f.quad}))
-            .collect(),
-    )
 }
 fn central_quad(bits: &[bool], w: usize, h: usize, finder: &Finder) -> Option<[[f32; 2]; 4]> {
     let x = crate::numeric::f32_isize(finder.x.floor());

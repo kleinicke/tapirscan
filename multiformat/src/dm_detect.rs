@@ -786,11 +786,6 @@ fn proposals_from_components(
     (proposals.into_iter().map(|p| p.1).collect(), limited)
 }
 
-fn candidates(image: &[bool], w: usize, h: usize) -> (Vec<[Point; 4]>, bool) {
-    let components = fast_components(image, w, h);
-    proposals_from_components(components, h, BASE_PROPOSALS)
-}
-
 /// The candidates of `image` and of its inverse.
 fn candidate_pair(
     image: &[bool],
@@ -1152,21 +1147,6 @@ mod grid_sampling_tests {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-#[must_use]
-pub fn diagnostic_candidates(image: &[bool], w: usize, h: usize) -> serde_json::Value {
-    let (proposals, limited) = candidates(image, w, h);
-    serde_json::json!({"limited":limited,"proposals":proposals.into_iter().map(|q|
-        serde_json::json!({"quad":q,"lBorder":possible_l_border(image,w,h,q)})
-    ).collect::<Vec<_>>()})
-}
-// Before enumerating symbol sizes, require two adjacent mostly solid sides.
-// Jittered samples avoid phase-locking to a particular clock-track frequency.
-#[cfg(not(target_arch = "wasm32"))]
-fn possible_l_border(image: &[bool], w: usize, h: usize, q: [Point; 4]) -> bool {
-    let solid = l_border_edges(image, w, h, q);
-    (0..4).any(|i| solid[i] >= 18 && solid[(i + 1) % 4] >= 18)
-}
 /// Whether the binary image just inside one open side of a candidate is a flat line.
 /// A clock track alternates along its whole length, so it shows at least five
 /// transitions at one of several depths; solid blocks, rules and blank areas do not.
@@ -1303,6 +1283,7 @@ fn l_border_edge(
     solid
 }
 
+#[cfg(test)]
 fn l_border_edges(image: &[bool], w: usize, h: usize, quad: [Point; 4]) -> [usize; 4] {
     let Some(insets) = l_border_insets(quad) else {
         return [0; 4];

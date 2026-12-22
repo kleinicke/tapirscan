@@ -2487,7 +2487,6 @@ fn scan_reader_with(
                 mode,
             },
             binary_images,
-            |_, _| {},
         )
     }
 }

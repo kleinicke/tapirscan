@@ -1,5 +1,18 @@
 use super::*;
 
+/// The decoder's interpolated-edge hypothesis alone.
+fn decode_fractional(p: &[f32], max_symbols: usize) -> Reads {
+    let mut scratch = LocalRuns::default();
+    split_runs(p, &mut scratch);
+    decode_positions(&scratch.fractional, max_symbols, false)
+}
+
+fn decode_fractional_guard_bias(p: &[f32], max_symbols: usize) -> Reads {
+    let mut scratch = LocalRuns::default();
+    split_runs(p, &mut scratch);
+    decode_positions(&scratch.fractional, max_symbols, true)
+}
+
 #[test]
 fn fused_local_runs_preserve_all_evidence_and_scratch_ownership() {
     let a = digits([5, 9, 0, 1, 2, 3, 4, 1, 2, 3, 4, 5]);
@@ -23,7 +36,7 @@ fn fused_local_runs_preserve_all_evidence_and_scratch_ownership() {
         for max in [1, 64] {
             for guard in [false, true] {
                 let expected = crate::transition::merge_reads(
-                    decode_fractional(&p, max).unwrap(),
+                    decode_fractional(&p, max),
                     decode_many(&p, max).unwrap(),
                     max,
                 );
@@ -40,7 +53,7 @@ fn fused_local_runs_preserve_all_evidence_and_scratch_ownership() {
                 let expected = if guard {
                     crate::transition::merge_reads(
                         expected,
-                        decode_fractional_guard_bias(&p, max).unwrap(),
+                        decode_fractional_guard_bias(&p, max),
                         max,
                     )
                 } else {
@@ -95,7 +108,7 @@ fn fractional_guard_observes_blurred_bars_and_rejects_bad_checksum() {
                         }
                         i = j;
                     }
-                    let r = decode_fractional_guard_bias(&profile, 64).unwrap();
+                    let r = decode_fractional_guard_bias(&profile, 64);
                     if invalid {
                         assert!(r.symbols.is_empty());
                     } else {
@@ -109,52 +122,6 @@ fn fractional_guard_observes_blurred_bars_and_rejects_bad_checksum() {
         }
     }
     assert!(successes >= 12, "{successes}");
-}
-#[test]
-fn relative_edges_preserve_clean_instances_reverse_and_negatives() {
-    let a = digits([5, 9, 0, 1, 2, 3, 4, 1, 2, 3, 4, 5]);
-    let b = digits([4, 0, 0, 6, 3, 8, 1, 3, 3, 3, 9, 3]);
-    for codes in [vec![a], vec![a, a], vec![a, b, a]] {
-        let p = signal(&codes);
-        let r = decode_relative_edges(&p, 64, true).unwrap();
-        assert_eq!(
-            r.symbols.iter().map(|s| s.digits).collect::<Vec<_>>(),
-            codes
-        );
-        let mut rev = p;
-        rev.reverse();
-        let r = decode_relative_edges(&rev, 64, true).unwrap();
-        assert_eq!(
-            r.symbols.iter().map(|s| s.digits).collect::<Vec<_>>(),
-            codes.into_iter().rev().collect::<Vec<_>>()
-        );
-    }
-    let mut bad = a;
-    bad[12] = (bad[12] + 1) % 10;
-    assert!(
-        decode_relative_edges(&signal(&[bad]), 64, true)
-            .unwrap()
-            .symbols
-            .is_empty()
-    );
-    for p in [
-        vec![0.; 512],
-        vec![1.; 512],
-        (0..512)
-            .map(|i| crate::numeric::f64_f32(f64::from(i % 2)))
-            .collect(),
-        (0..512)
-            .map(|i| crate::numeric::f64_f32(f64::from(i)) / 511.)
-            .collect(),
-    ] {
-        assert!(
-            decode_relative_edges(&p, 64, true)
-                .unwrap()
-                .symbols
-                .is_empty()
-        );
-    }
-    assert!(decode_relative_edges(&[f32::NAN; 512], 64, true).is_err());
 }
 
 #[test]
@@ -280,7 +247,7 @@ fn fractional_preserves_binary_geometry_caps_and_input_gates() {
         for _ in 0..2 {
             p.reverse();
             let raw = decode_many(&p, 64).unwrap();
-            let f = decode_fractional(&p, 64).unwrap();
+            let f = decode_fractional(&p, 64);
             assert_eq!(raw.symbols.len(), f.symbols.len());
             for (a, b) in raw.symbols.iter().zip(&f.symbols) {
                 assert_eq!(
@@ -289,14 +256,16 @@ fn fractional_preserves_binary_geometry_caps_and_input_gates() {
                 );
             }
             assert_eq!(raw.windows_examined, f.windows_examined);
-            assert_eq!(decode_fractional(&p, 1).unwrap().truncated, codes.len() > 1);
+            assert_eq!(decode_fractional(&p, 1).truncated, codes.len() > 1);
         }
     }
+    let mut scratch = LocalRuns::default();
     for p in [vec![], vec![0.; 4097], vec![f32::NAN; 512], vec![1.1; 512]] {
-        assert!(decode_fractional(&p, 64).is_err());
+        assert!(decode_local_variants(&p, 64, true, &mut scratch).is_err());
     }
-    assert!(decode_fractional(&[0.; 512], 0).is_err());
-    assert!(decode_fractional(&[0.; 512], 65).is_err());
+    for max in [0, 65] {
+        assert!(decode_local_variants(&[0.; 512], max, true, &mut scratch).is_err());
+    }
     for p in [
         vec![0.; 512],
         vec![1.; 512],
@@ -304,7 +273,7 @@ fn fractional_preserves_binary_geometry_caps_and_input_gates() {
             .map(|i| crate::numeric::f64_f32(f64::from(i % 2)))
             .collect(),
     ] {
-        assert!(decode_fractional(&p, 64).unwrap().symbols.is_empty());
+        assert!(decode_fractional(&p, 64).symbols.is_empty());
     }
 }
 #[test]
@@ -314,10 +283,10 @@ fn fractional_crossings_are_bounded_and_reflection_symmetric() {
     let blur: Vec<f32> = (0..p.len())
         .map(|i| 0.2 * p[i.saturating_sub(1)] + 0.6 * p[i] + 0.2 * p[(i + 1).min(p.len() - 1)])
         .collect();
-    let forward = decode_fractional(&blur, 64).unwrap();
+    let forward = decode_fractional(&blur, 64);
     let mut reverse = blur.clone();
     reverse.reverse();
-    let reverse = decode_fractional(&reverse, 64).unwrap();
+    let reverse = decode_fractional(&reverse, 64);
     assert_eq!(forward.symbols.len(), 1);
     assert_eq!(reverse.symbols.len(), 1);
     let (f, r) = (&forward.symbols[0], &reverse.symbols[0]);

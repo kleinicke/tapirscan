@@ -6,8 +6,8 @@ use super::plan::{
     scaled_plan_density, supported_scale_width, supported_scale_width_checked, unresolved_plan,
 };
 use super::{
-    Candidate, CandidateScanner, Error, ImageView, Policy, Quad, Segment, Timer, Work,
-    candidate_scanner, scan,
+    Candidate, CandidateScanner, Error, ImageView, Policy, Quad, Segment, Work, candidate_scanner,
+    scan,
 };
 use super::{ReuseBudget, reuse_plan, verified_claims};
 
@@ -68,7 +68,6 @@ impl CandidateScanner {
         im: ImageView<'_>,
         candidates: &[Quad],
         policy: Policy,
-        scaled: bool,
     ) -> Result<Vec<Candidate>, Error> {
         if candidates.len() > 64
             || policy.max_retry_paths_per_candidate > 4096
@@ -82,14 +81,14 @@ impl CandidateScanner {
 
         let mut run = Execution::new(policy);
         let mut outputs = self.initial_pass(im, candidates, &mut run.association);
-        self.discover(im, &mut outputs, &mut run, scaled);
+        self.discover(im, &mut outputs, &mut run);
         #[cfg(feature = "mode-low")]
         for c in &mut outputs {
             c.work.structural_discovery_complete = true;
         }
         let verified = claims(im, &mut outputs, &mut run.reuse);
-        let refresh = select_effort(im, &mut outputs, &mut run, scaled, &self.retail);
-        let plans = prepare_retries(&mut outputs, &mut run, scaled, &verified);
+        let refresh = select_effort(im, &mut outputs, &mut run, &self.retail);
+        let plans = prepare_retries(&mut outputs, &mut run, &verified);
         self.execute_retries(im, &mut outputs, &mut run, &plans, refresh);
         let verified = claims(im, &mut outputs, &mut run.reuse);
         let confirmation = prepare_confirmation(&mut outputs, &mut run, &plans, &verified);
@@ -136,35 +135,9 @@ impl CandidateScanner {
         candidates: &[Quad],
         budget: &mut candidate_scanner::AssociationBudget,
     ) -> Vec<Candidate> {
-        #[cfg(feature = "mode-low")]
-        let outputs = self.scan_with_budget_axes(
-            im,
-            candidates,
-            candidate_scanner::MULTI_FIXED.with_three_rows(),
-            budget,
-            true,
-        );
-        #[cfg(not(feature = "mode-low"))]
-        let outputs = self.scan_with_budget(
-            im,
-            candidates,
-            candidate_scanner::MULTI_FIXED.with_three_rows(),
-            budget,
-        );
-
-        outputs
+        self.scan_with_budget(im, candidates, budget, cfg!(feature = "mode-low"))
     }
-    fn discover(
-        &mut self,
-        im: ImageView<'_>,
-        outputs: &mut [Candidate],
-        run: &mut Execution,
-        scaled: bool,
-    ) {
-        // Fixed-pass coverage accounting also belongs to unscaled scans.
-        if !scaled {
-            return;
-        }
+    fn discover(&mut self, im: ImageView<'_>, outputs: &mut [Candidate], run: &mut Execution) {
         // Round-robin discovery completes before selecting effort.
         for step in 0..10 {
             for candidate in outputs.iter_mut() {
@@ -286,14 +259,13 @@ impl CandidateScanner {
                         pixels_left: 131_072,
                     };
                     let mut work = Work::default();
-                    let reads = candidate_scanner::assemble_many_budget_options(
+                    let reads = candidate_scanner::assemble_many_budget(
                         im,
                         *transform,
                         &candidate.observations,
                         &mut work,
                         true,
                         &mut probe,
-                        false,
                     );
                     let checks_used = 2_000 - probe.checks_left;
                     let pixels_used = 131_072 - probe.pixels_left;
@@ -364,17 +336,16 @@ fn select_effort(
     im: ImageView<'_>,
     outputs: &mut [Candidate],
     run: &mut Execution,
-    scaled: bool,
     retail: &crate::retail_pipeline::Collector,
 ) -> bool {
     let policy = run.policy;
     let budget = &mut run.association;
     #[cfg(feature = "mode-low")]
-    let (discovery_reads, _) = (probe_discovery(im, outputs, policy, budget, scaled), retail);
+    let (discovery_reads, _) = (probe_discovery(im, outputs, policy, budget), retail);
     #[cfg(not(feature = "mode-low"))]
-    let mut discovery_reads = probe_discovery(im, outputs, policy, budget, scaled);
+    let mut discovery_reads = probe_discovery(im, outputs, policy, budget);
     #[cfg(not(feature = "mode-low"))]
-    add_short_reads(im, outputs, &mut discovery_reads, retail, scaled);
+    add_short_reads(im, outputs, &mut discovery_reads, retail);
     let strong = outputs
         .iter()
         .any(|c| c.detections.iter().any(|d| d.support >= 2))
@@ -456,7 +427,6 @@ fn add_short_reads(
     outputs: &[Candidate],
     discovery_reads: &mut Vec<candidate_scanner::Detection>,
     retail: &crate::retail_pipeline::Collector,
-    scaled: bool,
 ) {
     let initial = || {
         outputs
@@ -464,7 +434,7 @@ fn add_short_reads(
             .flat_map(|c| c.detections.iter())
             .chain(discovery_reads.iter())
     };
-    if !scaled || initial().any(|d| d.support >= 4) {
+    if initial().any(|d| d.support >= 4) {
         return;
     }
     let short = retail.probe(im);
@@ -475,7 +445,6 @@ fn add_short_reads(
 fn prepare_retries(
     outputs: &mut [Candidate],
     run: &mut Execution,
-    scaled: bool,
     claims: &[Quad],
 ) -> Vec<PreparedPlan> {
     let policy = run.policy;
@@ -487,15 +456,10 @@ fn prepare_retries(
             max_retry_paths_per_candidate: c.work.selected_retry_limit,
             ..policy
         };
-        let start = Timer::now();
         let p = match scan::transform(c.coverage) {
             Ok(m) => {
                 if let Ok(p) = (|| -> Result<Vec<Segment>, Error> {
-                    let width = if scaled {
-                        supported_scale_width(m.0, c)
-                    } else {
-                        None
-                    };
+                    let width = supported_scale_width(m.0, c);
                     c.work.scale_hint_used = usize::from(width.is_some());
                     let reserve = confirmation_reserve(policy.max_retry_paths_per_candidate);
                     #[cfg(feature = "mode-low")]
@@ -518,12 +482,10 @@ fn prepare_retries(
 
                     // A visual width may guide tile size and retain its existing work allowance,
                     // but one physical row must not reduce independent-row coverage.
-                    let dense = scaled
-                        && width.is_some()
-                        && supported_scale_width_checked(m.0, c, true).is_none();
-                    let mut p =
-                        scaled_plan_density(m.0, remaining, &mut c.work, width, scaled, dense)?;
-                    if scaled && width.is_some_and(|w| w > 288.) {
+                    let dense =
+                        width.is_some() && supported_scale_width_checked(m.0, c, true).is_none();
+                    let mut p = scaled_plan_density(m.0, remaining, &mut c.work, width, dense)?;
+                    if width.is_some_and(|w| w > 288.) {
                         let mut fine = unresolved_plan(
                             m.0,
                             &c.detections,
@@ -542,7 +504,7 @@ fn prepare_retries(
 
                     let p = reuse_plan(m.0, p, claims, reuse_budget, &mut c.work);
                     #[cfg(feature = "mode-low")]
-                    let p = defer_structurally_weak_retries(c, scaled, p);
+                    let p = defer_structurally_weak_retries(c, p);
                     #[cfg(not(feature = "mode-low"))]
                     let p = if policy.candidate_retry_mask & (1_u64 << c.index) == 0
                         && c.work.accepted_paths == 0
@@ -562,7 +524,6 @@ fn prepare_retries(
             Err(_) => None,
         };
         plans.push(p);
-        c.ms += start.ms();
     }
     plans
 }
@@ -663,21 +624,18 @@ fn assemble(
     run: &mut Execution,
     plans: &[PreparedPlan],
 ) {
-    let policy = run.policy;
     let budget = &mut run.association;
     for (c, p) in outputs.iter_mut().zip(plans) {
         if let Some((m, _)) = p
             && c.work.retry_paths > 0
         {
-            let start = Timer::now();
-            let refined = candidate_scanner::assemble_many_budget_options(
+            let refined = candidate_scanner::assemble_many_budget(
                 im,
                 *m,
                 &c.observations,
                 &mut c.work,
                 true,
                 budget,
-                policy.allow_single_row,
             );
             if c.work.association_truncated > 0 && !c.detections.is_empty() {
                 c.work.retained_initial_detections = c.detections.len();
@@ -686,7 +644,6 @@ fn assemble(
             }
             // Frame reconciliation withholds every exhausted candidate,
             // including these raw partial detections when initial was empty.
-            c.ms += start.ms();
         }
     }
 }
@@ -713,7 +670,6 @@ fn probe_discovery(
     outputs: &mut [Candidate],
     policy: Policy,
     budget: &mut candidate_scanner::AssociationBudget,
-    scaled: bool,
 ) -> Vec<candidate_scanner::Detection> {
     // Decide effort only after every candidate has received fixed and
     // native discovery. Never return early on a successful read. Retain
@@ -725,7 +681,7 @@ fn probe_discovery(
     let mut discovery_reads = Vec::new();
     let mut probe_checks = budget.checks_left.min(policy.max_association_checks / 10);
     let mut probe_pixels = budget.pixels_left.min(policy.max_association_pixels / 10);
-    if scaled && budget.checks_left >= 10_000 && budget.pixels_left >= 10_000 {
+    if budget.checks_left >= 10_000 && budget.pixels_left >= 10_000 {
         for c in outputs.iter_mut() {
             if c.observations.len() < 2 || probe_checks == 0 || probe_pixels == 0 {
                 continue;
@@ -744,14 +700,13 @@ fn probe_discovery(
                 pixels_left: pixels,
             };
             let mut work = Work::default();
-            let reads = candidate_scanner::assemble_many_budget_options(
+            let reads = candidate_scanner::assemble_many_budget(
                 im,
                 m.0,
                 &c.observations,
                 &mut work,
                 true,
                 &mut small,
-                false,
             );
             let used_checks = checks - small.checks_left;
             let used_pixels = pixels - small.pixels_left;

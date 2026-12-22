@@ -125,17 +125,6 @@ fn bounds(ids: &[usize], angle: f64, tw: usize) -> Bounds {
     }
     result
 }
-/// Diagnostic geometry uses the localizer's working raster, not source pixels.
-#[derive(Debug)]
-pub struct GroupDiagnostic {
-    pub index: usize,
-    pub tiles: usize,
-    pub edges: usize,
-    pub angle: f64,
-    pub initial_angle: f64,
-    pub bounds: [f64; 4],
-    pub reason: &'static str,
-}
 
 mod groups;
 mod proposals;
@@ -149,17 +138,17 @@ pub struct Detector {
     raster: raster::Raster,
 }
 impl Detector {
-    /// Whether the latest working raster contains a coherent stripe tile.
-    /// This reuses localization evidence without another source-image pass.
-    #[must_use]
-    pub fn has_stripe_evidence(&self) -> bool {
-        self.raster.tiles.iter().any(|tile| tile.active)
-    }
     /// Detect the primary grid while retaining scratch storage for the next frame.
     /// # Errors
     /// Rejects unsupported image dimensions.
     pub fn detect(&mut self, im: ImageView<'_>) -> std::result::Result<Result, Error> {
-        self.detect_grid(im, 768., |_| {})
+        self.detect_at(im, 768.)
+    }
+    /// Sparse source-gradient hypotheses.
+    /// # Errors
+    /// Rejects unsupported image dimensions.
+    pub fn detect_sparse(&mut self, im: ImageView<'_>) -> std::result::Result<Result, Error> {
+        quick::detect(&mut self.raster, im)
     }
     /// Detect on a working raster of `working_dimension` pixels on the long side.
     /// # Errors
@@ -169,50 +158,17 @@ impl Detector {
         im: ImageView<'_>,
         working_dimension: f64,
     ) -> std::result::Result<Result, Error> {
-        self.detect_grid(im, working_dimension, |_| {})
-    }
-    /// Observe primary stripe groups while reusing the detector raster.
-    /// The observer does not modify primary proposal decisions.
-    /// # Errors
-    /// Rejects unsupported image dimensions.
-    pub fn detect_with_observer(
-        &mut self,
-        im: ImageView<'_>,
-        observe: impl FnMut(GroupDiagnostic),
-    ) -> std::result::Result<Result, Error> {
-        self.detect_grid(im, 768., observe)
-    }
-    /// Sparse source-gradient hypotheses.
-    /// # Errors
-    /// Rejects unsupported image dimensions.
-    pub fn detect_sparse(&mut self, im: ImageView<'_>) -> std::result::Result<Result, Error> {
-        quick::detect(&mut self.raster, im)
-    }
-    fn detect_grid(
-        &mut self,
-        im: ImageView<'_>,
-        working_dimension: f64,
-        observe: impl FnMut(GroupDiagnostic),
-    ) -> std::result::Result<Result, Error> {
         self.raster.prepare(im, working_dimension)?;
         let groups = groups::collect(&self.raster);
-        let fitted = proposals::fit(im, &self.raster, &groups, observe);
+        let fitted = proposals::fit(im, &self.raster, &groups);
         Ok(refinement::finish(im, self.raster.scale, groups, fitted))
     }
 }
 /// # Errors
 /// Rejects unsupported image dimensions.
+#[cfg(test)]
 pub fn detect(im: ImageView<'_>) -> std::result::Result<Result, Error> {
     Detector::default().detect(im)
-}
-/// Read-only group trace; the observer never influences scanner decisions.
-/// # Errors
-/// Rejects unsupported image dimensions.
-pub fn detect_with_observer(
-    im: ImageView<'_>,
-    observe: impl FnMut(GroupDiagnostic),
-) -> std::result::Result<Result, Error> {
-    Detector::default().detect_grid(im, 768., observe)
 }
 
 #[cfg(test)]
@@ -285,26 +241,5 @@ mod reuse_tests {
                 detector.raster.tiles.as_ptr()
             )
         );
-    }
-    #[test]
-    fn stripe_evidence_resets_between_structured_and_empty_frames() {
-        let mut detector = Detector::default();
-        let mut pixels = vec![255; 128 * 128];
-        for y in 20..108 {
-            for x in 20..108 {
-                if x / 3 % 2 == 0 {
-                    pixels[y * 128 + x] = 0;
-                }
-            }
-        }
-        detector
-            .detect(ImageView::new(&pixels, 128, 128, 1, 128).unwrap())
-            .unwrap();
-        assert!(detector.has_stripe_evidence());
-        pixels.fill(255);
-        detector
-            .detect(ImageView::new(&pixels, 128, 128, 1, 128).unwrap())
-            .unwrap();
-        assert!(!detector.has_stripe_evidence());
     }
 }

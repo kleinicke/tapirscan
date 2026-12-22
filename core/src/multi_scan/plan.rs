@@ -18,18 +18,13 @@ pub(super) fn spread_order(n: usize) -> Vec<usize> {
 }
 
 #[cfg(test)]
-pub(super) fn plan(m: [f64; 9], policy: Policy, work: &mut Work) -> Result<Vec<Segment>, Error> {
-    scaled_plan(m, policy, work, None, false)
-}
-
 pub(super) fn scaled_plan(
     m: [f64; 9],
     policy: Policy,
     work: &mut Work,
     symbol_width: Option<f64>,
-    scaled: bool,
 ) -> Result<Vec<Segment>, Error> {
-    scaled_plan_density(m, policy, work, symbol_width, scaled, false)
+    scaled_plan_density(m, policy, work, symbol_width, false)
 }
 
 #[expect(
@@ -41,24 +36,16 @@ pub(super) fn scaled_plan_density(
     policy: Policy,
     work: &mut Work,
     symbol_width: Option<f64>,
-    scaled: bool,
     dense: bool,
 ) -> Result<Vec<Segment>, Error> {
-    let original = scaled_plan_allowance(m, policy, work, symbol_width, scaled, dense, 128)?;
+    let original = scaled_plan_allowance(m, policy, work, symbol_width, dense, 128)?;
 
-    if scaled && symbol_width.is_none() && policy.max_retry_paths_per_candidate > 128 {
+    if symbol_width.is_none() && policy.max_retry_paths_per_candidate > 128 {
         // Keep the complete 128-path exploratory prefix in its row/tile order and
         // append only work it did not schedule.
         // Both plans count the same full set as pending; never count it twice.
-        let supplemental = scaled_plan_allowance(
-            m,
-            policy,
-            &mut Work::default(),
-            symbol_width,
-            scaled,
-            dense,
-            256,
-        )?;
+        let supplemental =
+            scaled_plan_allowance(m, policy, &mut Work::default(), symbol_width, dense, 256)?;
         let mut paths = original;
         for s in supplemental {
             if paths.len() >= policy.max_retry_paths_per_candidate.min(256) {
@@ -88,7 +75,6 @@ pub(super) fn scaled_plan_allowance(
     policy: Policy,
     work: &mut Work,
     symbol_width: Option<f64>,
-    scaled: bool,
     dense: bool,
     allowance: usize,
 ) -> Result<Vec<Segment>, Error> {
@@ -98,7 +84,7 @@ pub(super) fn scaled_plan_allowance(
     let window_pixels = symbol_width.map_or(512., |w| (w * 1.3).max(512.));
     // Unresolved regions have a declared bounded exploratory allowance; expose
     // the remainder rather than silently treating them as complete coverage.
-    let limit = if scaled && symbol_width.is_none() {
+    let limit = if symbol_width.is_none() {
         policy.max_retry_paths_per_candidate.min(allowance)
     } else {
         policy.max_retry_paths_per_candidate
@@ -115,7 +101,7 @@ pub(super) fn scaled_plan_allowance(
         );
         // Unread proposals need sub-row coverage even when their source height is small.
         // Preserve all existing candidate-first work and global/per-candidate caps.
-        let minimum_rows = if dense || (scaled && symbol_width.is_none()) {
+        let minimum_rows = if dense || symbol_width.is_none() {
             21.
         } else {
             5.
@@ -139,18 +125,12 @@ pub(super) fn scaled_plan_allowance(
             .saturating_add(rows.saturating_mul(1 + tiles));
         (*dimensions_entry) = (length, width, rows, tiles);
     }
-    let orders: [Vec<usize>; 2] = std::array::from_fn(|axis| {
-        if scaled {
-            spread_order(dimensions[axis].2)
-        } else {
-            (0..dimensions[axis].2).collect()
-        }
-    });
+    let orders: [Vec<usize>; 2] = std::array::from_fn(|axis| spread_order(dimensions[axis].2));
     let mut paths = Vec::new();
     // Unknown-scale prefixes alternate whole rows and spatially spread tiles.
     // Known-scale plans schedule every row of one tile before the next tile.
     let tile_orders: [Vec<usize>; 2] = std::array::from_fn(|axis| spread_order(dimensions[axis].3));
-    let unknown = scaled && symbol_width.is_none();
+    let unknown = symbol_width.is_none();
     let schedule: Box<dyn Iterator<Item = (usize, usize, usize)>> =
         if unknown {
             Box::new((0..128).flat_map(|row| {

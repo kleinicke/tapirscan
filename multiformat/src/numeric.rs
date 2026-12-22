@@ -157,6 +157,10 @@ pub const fn isize_f64(value: isize) -> f64 {
 
 /// Truncate an f64 toward zero and saturate to u8; NaN maps to zero.
 #[inline]
+#[allow(
+    dead_code,
+    reason = "Tests of the crates built on this one convert with it."
+)]
 #[must_use]
 #[expect(
     clippy::cast_possible_truncation,
@@ -175,18 +179,6 @@ pub const fn usize_i32(value: usize) -> i32 {
     i32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
 }
 
-/// Truncate an f64 toward zero and saturate to u32; NaN maps to zero.
-#[inline]
-#[must_use]
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "Sampling uses Rust float-to-integer saturation and truncation; negatives, infinities and NaN retain their established conversion behavior."
-)]
-pub const fn f64_u32(value: f64) -> u32 {
-    value as u32
-}
-
 /// Truncate an f64 toward zero and saturate to usize; NaN maps to zero.
 #[inline]
 #[must_use]
@@ -201,6 +193,10 @@ pub const fn f64_usize(value: f64) -> usize {
 
 /// Truncate an f64 toward zero and saturate to i32; NaN maps to zero.
 #[inline]
+#[allow(
+    dead_code,
+    reason = "Tests of the crates built on this one convert with it."
+)]
 #[must_use]
 #[expect(
     clippy::cast_possible_truncation,
@@ -212,6 +208,10 @@ pub const fn f64_i32(value: f64) -> i32 {
 
 /// Round a u64 coordinate or count to the nearest f32.
 #[inline]
+#[allow(
+    dead_code,
+    reason = "Tests of the crates built on this one convert with it."
+)]
 #[must_use]
 #[expect(
     clippy::cast_precision_loss,

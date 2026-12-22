@@ -20,11 +20,13 @@ fn detect(
 }
 
 /// Scan QR at effort 0.
+#[cfg(test)]
 #[must_use]
 pub fn scan(image: &[u8], width: usize, height: usize) -> Scan {
     scan_impl(image, width, height, false, 0)
 }
 /// Scan QR; `effort` 1 adds the retries of unread frames.
+#[cfg(test)]
 #[must_use]
 pub fn scan_with_effort(image: &[u8], width: usize, height: usize, effort: usize) -> Scan {
     scan_impl(image, width, height, false, effort)

@@ -1,5 +1,5 @@
 //! Matrix reader orchestration with shared baseline thresholds and bounded Aztec recovery.
-//! Reader order and non-Aztec policies mirror `barcode_multiformat::scan_observed_for_mode`.
+//! Reader order and non-Aztec policies mirror `barcode_multiformat::scan_with_images`.
 use barcode_multiformat::matrix_readers::{self, Reader};
 use barcode_multiformat::{Detection, Scan, binarization, regions};
 /// Stack for reader threads, sized like a typical main-thread stack.

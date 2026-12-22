@@ -1471,28 +1471,6 @@ pub fn detect(
     (search.reads, search.limited)
 }
 
-/// Native diagnostic only; exposes the first pass's bullseye proposals on threshold
-/// `mode`, including those of the rows beside centers on the global threshold.
-#[cfg(not(target_arch = "wasm32"))]
-#[must_use]
-pub fn diagnostic_centers(bits: &[bool], w: usize, h: usize, mode: usize) -> serde_json::Value {
-    serde_json::Value::Array(
-        centers_from_runs(
-            w,
-            h,
-            &|i| bits[i],
-            |y, out| crate::transition_offsets_into(&bits[y * w..(y + 1) * w], out),
-            false,
-            mode == 0,
-        )
-        .0
-        .iter()
-        .filter(|c| is_bullseye(&|i| bits[i], w, h, c))
-        .map(|c| serde_json::json!({"x":c.x,"y":c.y,"module":c.module,"support":c.support}))
-        .collect(),
-    )
-}
-
 #[cfg(test)]
 mod lazy_threshold_tests {
     use super::*;

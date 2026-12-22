@@ -53,6 +53,7 @@ fn module_sample(p: &[f32], left: f32, right: f32, i: usize, reverse: bool) -> f
 /// EAN guard/digit max cost 0.1 and per-digit ambiguity gap 0.02 stay unchanged.
 /// # Errors
 /// Returns `Length` unless the profile has 512 samples, or `Value` for non-finite samples or values outside [0, 1].
+#[cfg(test)]
 pub fn decode(p: &[f32]) -> Result<Option<Read>, Error> {
     decode_checked(p, true)
 }
@@ -73,9 +74,11 @@ pub fn decode_with_blur_trace(p: &[f32]) -> (Result<Option<Read>, Error>, BlurTr
     let result = decode_impl(p, true, true, &mut trace);
     (result, trace)
 }
+#[cfg(test)]
 fn decode_checked(p: &[f32], precheck: bool) -> Result<Option<Read>, Error> {
     decode_checked_with_prune(p, precheck, true)
 }
+#[cfg(test)]
 fn decode_checked_with_prune(
     p: &[f32],
     precheck: bool,

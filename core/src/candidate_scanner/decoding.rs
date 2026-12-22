@@ -1,22 +1,6 @@
 //! Interpret sampled profiles and collect accepted observations.
-use super::{CandidateScanner, Observation, Timer, Work, profile, run_ean};
+use super::{CandidateScanner, Observation, Work, profile, run_ean};
 
-#[cfg(all(feature = "diagnostic-retry-trace", not(target_arch = "wasm32")))]
-fn trace_reads(stage: &str, r: &crate::multi_profile::Reads) {
-    eprintln!(
-        "{{\"stage\":\"{}\",\"ambiguous\":{},\"truncated\":{}}}",
-        stage, r.ambiguous_intervals, r.truncated
-    );
-    for s in &r.symbols {
-        eprintln!(
-            "{{\"stage\":\"{}\",\"digits\":{:?},\"left\":{},\"right\":{},\"cost\":{},\"gap\":{}}}",
-            stage, s.digits, s.left, s.right, s.cost, s.gap
-        );
-    }
-    for (left, right) in &r.rejected_intervals {
-        eprintln!("{{\"stage\":\"{stage}\",\"rejectedLeft\":{left},\"rejectedRight\":{right}}}");
-    }
-}
 impl CandidateScanner {
     #[cfg(not(feature = "mode-low"))]
     fn cached_profile_decode(
@@ -52,78 +36,6 @@ impl CandidateScanner {
         cache.result = result.0;
         cache.trace.clone_from(&result.1);
         result
-    }
-    pub(super) fn run_decode(
-        &mut self,
-        work: &mut Work,
-    ) -> Option<(crate::run_profile::Read, bool)> {
-        let p = &self.signal;
-        let n = p.len();
-        self.runs.clear();
-        let (mut start, mut black) = (0, p[0] >= 0.5);
-        #[expect(
-            clippy::needless_range_loop,
-            reason = "The inclusive final index is a synthetic run terminator beyond the samples; a slice iterator would omit the final run."
-        )]
-        for i in 1..=n {
-            let next = i < n && p[i] >= 0.5;
-            if i == n || next != black {
-                self.runs.push((start, i, black));
-                start = i;
-                black = next;
-            }
-        }
-        let mut accepted: Option<(crate::run_profile::Read, bool)> = None;
-        for i in 0..self.runs.len().saturating_sub(60) {
-            let r = &self.runs[i..i + 61];
-            if !r[1].2 {
-                continue;
-            }
-            work.windows += 1;
-            let (left, right) = (r[1].0, r[59].1);
-            let module = crate::numeric::usize_f64(right - left) / 95.;
-            if module < 0.8
-                || crate::numeric::usize_f64(r[0].1 - r[0].0) < 7. * module
-                || crate::numeric::usize_f64(r[60].1 - r[60].0) < 7. * module
-            {
-                continue;
-            }
-            work.quiet_pass += 1;
-            let mut widths = [0.; 59];
-            for j in 0..59 {
-                widths[j] = crate::numeric::usize_f32(r[j + 1].1 - r[j + 1].0);
-            }
-            if [0, 1, 2, 27, 28, 29, 30, 31, 56, 57, 58]
-                .iter()
-                .all(|&j| (widths[j] / crate::numeric::f64_f32(module) - 1.).abs() <= 0.65)
-            {
-                work.guard_pass += 1;
-            }
-            for reversed in [false, true] {
-                if reversed {
-                    widths.reverse();
-                }
-                work.decoder_calls += 1;
-                let Some(e) = run_ean::decode_evidence(&widths) else {
-                    continue;
-                };
-                let r = crate::run_profile::Read {
-                    digits: e.digits,
-                    left: crate::numeric::usize_f64(left) - 0.5,
-                    right: crate::numeric::usize_f64(right) - 0.5,
-                    cost: e.cost,
-                    gap: e.gap,
-                };
-                if accepted.is_some_and(|(a, _)| a.digits != r.digits) {
-                    work.conflicts += 1;
-                    return None;
-                }
-                if accepted.is_none_or(|(a, _)| r.cost < a.cost) {
-                    accepted = Some((r, reversed));
-                }
-            }
-        }
-        accepted
     }
 
     pub(super) fn profile_decode(&mut self, work: &mut Work) -> Option<crate::run_profile::Read> {
@@ -255,7 +167,11 @@ impl CandidateScanner {
 
     #[expect(
         clippy::too_many_arguments,
-        reason = "Coordinates, reversal and decoder switches are independent dimensions forwarded to the evidence collector."
+        reason = "The collector receives independent path geometry and decoder switches with shared work state."
+    )]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "This evidence pass keeps ordered hypotheses, contradiction vetoes and work accounting together within one scan transaction."
     )]
     pub(crate) fn collect_policy(
         &mut self,
@@ -268,55 +184,8 @@ impl CandidateScanner {
         cleanup: bool,
         guard_bias: bool,
     ) {
-        let timer = Timer::now();
-        self.collect_policy_inner(
-            axis,
-            fraction,
-            lo,
-            hi,
-            work,
-            observations,
-            cleanup,
-            guard_bias,
-        );
-        #[cfg(all(feature = "native-timing", not(target_arch = "wasm32")))]
-        {
-            work.interpretation_ms += timer.ms();
-        }
-        let _ = timer;
-    }
-
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "The collector receives independent path geometry and decoder switches with shared work state."
-    )]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "This evidence pass keeps ordered hypotheses, contradiction vetoes and work accounting together within one scan transaction."
-    )]
-    pub(super) fn collect_policy_inner(
-        &mut self,
-        axis: usize,
-        fraction: f64,
-        lo: f64,
-        hi: f64,
-        work: &mut Work,
-        observations: &mut Vec<Observation>,
-        cleanup: bool,
-        guard_bias: bool,
-    ) {
         let (start, mut run_visual, mut visual_capped, mut soft_reads) =
             (observations.len(), Vec::new(), false, Vec::new());
-        #[cfg(all(feature = "diagnostic-retry-trace", not(target_arch = "wasm32")))]
-        eprintln!(
-            "{{\"collect\":true,\"axis\":{},\"fraction\":{},\"lo\":{},\"hi\":{},\"samples\":{},\"signal\":{:?}}}",
-            axis,
-            fraction,
-            lo,
-            hi,
-            self.signal.len(),
-            self.signal
-        );
         crate::multi_profile::sample_runs(&self.signal, 64, &mut self.runs)
             .expect("validated sampled profile");
         #[cfg(feature = "mode-low")]
@@ -332,8 +201,6 @@ impl CandidateScanner {
             let short = crate::multi_profile::decode_short_quiet(&self.runs, 64, guard_bias);
 
             crate::invalid_visual::collect(&mut run_visual, &mut visual_capped, &short);
-            #[cfg(all(feature = "diagnostic-retry-trace", not(target_arch = "wasm32")))]
-            trace_reads("short", &short);
             short_accepted = !short.symbols.is_empty();
             work.bias_model_pass += short.bias_model_pass;
             work.bias_guard_pass += short.bias_guard_pass;
@@ -378,13 +245,9 @@ impl CandidateScanner {
             self.retail
                 .peaks(&self.signal, &raw, axis, fraction, lo, hi);
         }
-        #[cfg(all(feature = "diagnostic-retry-trace", not(target_arch = "wasm32")))]
-        trace_reads("raw", &raw);
         let mut reads = if cleanup {
             let (clean, cw) =
                 crate::transition::decode_clustered_reusing(&self.signal, 64, &raw, &self.runs);
-            #[cfg(all(feature = "diagnostic-retry-trace", not(target_arch = "wasm32")))]
-            trace_reads("cleanup", &clean);
             work.cleanup_paths += 1;
             work.cleanup_examined += cw.examined;
             work.cleanup_removed_runs += cw.removed_runs;
@@ -396,8 +259,6 @@ impl CandidateScanner {
         if guard_bias {
             work.bias_paths += 1;
             let bias = crate::multi_profile::decode_guard_runs(&self.runs, 64);
-            #[cfg(all(feature = "diagnostic-retry-trace", not(target_arch = "wasm32")))]
-            trace_reads("guard", &bias);
             reads = crate::transition::merge_reads(reads, bias, 64);
         }
 
@@ -409,8 +270,6 @@ impl CandidateScanner {
                 &mut self.local_scratch,
             )
             .expect("validated sampled profile");
-            #[cfg(all(feature = "diagnostic-retry-trace", not(target_arch = "wasm32")))]
-            trace_reads("local", &local);
 
             {
                 let short =
@@ -576,9 +435,6 @@ impl CandidateScanner {
                 reads.symbols.retain(|r| r.right <= left || r.left >= right);
             }
         }
-
-        #[cfg(all(feature = "diagnostic-retry-trace", not(target_arch = "wasm32")))]
-        trace_reads("merged", &reads);
 
         for (left, right) in reads.rejected_intervals {
             let n = crate::numeric::usize_f64(self.signal.len());

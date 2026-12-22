@@ -2,7 +2,6 @@
 //! observations, even when they contain equal text. No image-wide early exit.
 #![forbid(unsafe_code)]
 use crate::{SHORT_RETAIL, profile::Error, run_profile::Read};
-use barcode_multiformat::formats::{EAN13, RETAIL_MASK};
 #[derive(Clone, Debug)]
 pub struct Reads {
     pub(crate) run_visual: Vec<crate::invalid_visual::RunVisual>,
@@ -72,132 +71,6 @@ pub(crate) fn sample_runs_validated(p: &[f32], runs: &mut Vec<(usize, usize, boo
 pub(crate) fn decode_guard_runs(runs: &[(usize, usize, bool)], max_symbols: usize) -> Reads {
     decode_positions(runs, max_symbols, true)
 }
-/// Experimental linear threshold-crossing positions on the identical signal.
-/// No transitions are added/removed; structural and visual gates are unchanged.
-/// This is a diagnostic alternative, not enabled by the region scanner.
-/// # Errors
-/// Returns `Length` for unsupported profile size or symbol limit, or `Value` for non-finite samples or values outside [0, 1].
-pub fn decode_fractional(p: &[f32], max_symbols: usize) -> Result<Reads, Error> {
-    decode_fractional_mode(p, max_symbols, false)
-}
-/// Observed guard correction using fractional edges, without digit-guided fitting.
-/// # Errors
-/// Returns `Length` for unsupported profile size or symbol limit, or `Value` for non-finite samples or values outside [0, 1].
-pub fn decode_fractional_guard_bias(p: &[f32], max_symbols: usize) -> Result<Reads, Error> {
-    decode_fractional_mode(p, max_symbols, true)
-}
-fn decode_fractional_mode(p: &[f32], max_symbols: usize, guard_bias: bool) -> Result<Reads, Error> {
-    if !(64..=4096).contains(&p.len()) || !(1..=64).contains(&max_symbols) {
-        return Err(Error::Length);
-    }
-    if p.iter().any(|x| !x.is_finite() || !(0.0..=1.0).contains(x)) {
-        return Err(Error::Value);
-    }
-    let mut runs = Vec::with_capacity(p.len());
-    let (mut start, mut black) = (0., p[0] >= 0.5);
-    for i in 1..=p.len() {
-        let next = i < p.len() && p[i] >= 0.5;
-        if i == p.len() || next != black {
-            // Sample k covers [k, k + 1), so crossings carry a half-sample offset
-            // and the last run ends at the profile length, the convention of the
-            // integer runs from `sample_runs_validated`. Output endpoints subtract it.
-            let end = if i == p.len() {
-                crate::numeric::usize_f64(i)
-            } else {
-                crate::numeric::usize_f64(i) - 0.5
-                    + (0.5 - f64::from(p[i - 1])) / (f64::from(p[i]) - f64::from(p[i - 1]))
-            };
-            runs.push((start, end, black));
-            start = end;
-            black = next;
-        }
-    }
-    Ok(decode_positions(&runs, max_symbols, guard_bias))
-}
-/// Adjacent-extrema midpoint crossings on an unchanged threshold-run topology.
-/// Weak local contrast cannot invent an edge. Every new coordinate remains
-/// between the adjacent observed extrema; digit/checksum results never fit it.
-/// # Errors
-/// Returns `Length` for unsupported profile size or symbol limit, or `Value` for non-finite samples or values outside [0, 1].
-pub fn decode_relative_edges(
-    profile: &[f32],
-    max_symbols: usize,
-    guard_bias: bool,
-) -> Result<Reads, Error> {
-    if !(64..=4096).contains(&profile.len()) || !(1..=64).contains(&max_symbols) {
-        return Err(Error::Length);
-    }
-    if profile
-        .iter()
-        .any(|x| !x.is_finite() || !(0.0..=1.0).contains(x))
-    {
-        return Err(Error::Value);
-    }
-    let mut starts = vec![0];
-    for i in 1..profile.len() {
-        if (profile[i] >= 0.5) != (profile[i - 1] >= 0.5) {
-            starts.push(i);
-        }
-    }
-    starts.push(profile.len());
-    let mut edges = vec![0.];
-    for k in 1..starts.len() - 1 {
-        let (a, b, c) = (starts[k - 1], starts[k], starts[k + 1]);
-        let dark = profile[b] >= 0.5;
-        // Choose nearest extrema on ties, keeping the edge's own flanks local.
-        let left = (a..b)
-            .rev()
-            .max_by(|&i, &j| {
-                let order = profile[i].total_cmp(&profile[j]);
-                (if dark { order.reverse() } else { order }).then_with(|| i.cmp(&j))
-            })
-            .unwrap_or(a);
-        let right = (b..c)
-            .max_by(|&i, &j| {
-                let order = profile[i].total_cmp(&profile[j]);
-                (if dark { order } else { order.reverse() }).then_with(|| j.cmp(&i))
-            })
-            .unwrap_or(a);
-        let threshold = f64::midpoint(f64::from(profile[left]), f64::from(profile[right]));
-        let original = crate::numeric::usize_f64(b) - 0.5
-            + (0.5 - f64::from(profile[b - 1]))
-                / (f64::from(profile[b]) - f64::from(profile[b - 1]));
-        let mut edge = original;
-        let mut distance = f64::INFINITY;
-        if (profile[left] - profile[right]).abs() >= 0.25 {
-            for i in left + 1..=right {
-                let (v, next_value) = (f64::from(profile[i - 1]), f64::from(profile[i]));
-                if (dark && v < threshold && next_value >= threshold)
-                    || (!dark && v >= threshold && next_value < threshold)
-                {
-                    let crossing =
-                        crate::numeric::usize_f64(i) - 0.5 + (threshold - v) / (next_value - v);
-                    let crossing_distance = (crossing - original).abs();
-                    if crossing_distance < distance {
-                        distance = crossing_distance;
-                        edge = crossing;
-                    }
-                }
-            }
-        }
-        edges.push(edge);
-    }
-    edges.push(crate::numeric::usize_f64(profile.len()));
-    let runs: Vec<_> = (0..starts.len() - 1)
-        .map(|i| (edges[i], edges[i + 1], profile[starts[i]] >= 0.5))
-        .collect();
-    // A non-monotone model has no physical interpretation. Return no reads, so
-    // the caller keeps the threshold-run evidence instead of crossed boundaries.
-    if runs.iter().any(|r| r.1 <= r.0) {
-        return Ok(decode_positions::<f64>(&[], max_symbols, false));
-    }
-    let raw = decode_positions(&runs, max_symbols, false);
-    Ok(if guard_bias {
-        crate::transition::merge_reads(raw, decode_positions(&runs, max_symbols, true), max_symbols)
-    } else {
-        raw
-    })
-}
 
 /// Scratch storage for the three local-signal hypotheses. Threshold decisions
 /// are identical across these arms; only edge coordinates/guard correction vary.
@@ -209,6 +82,7 @@ pub(crate) struct LocalRuns {
     integer: Vec<(usize, usize, bool)>,
     fractional: Vec<(f64, f64, bool)>,
 }
+#[cfg(test)]
 pub(crate) fn decode_local_variants(
     p: &[f32],
     max_symbols: usize,
@@ -223,17 +97,10 @@ pub(crate) fn decode_local_variants(
     }
     decode_local_variants_validated(p, max_symbols, guard_bias, scratch)
 }
-/// Private caller has already validated profile length and values.
-#[expect(
-    clippy::unnecessary_wraps,
-    reason = "The validated decoder shares the fallible interface used by profile decoding callers."
-)]
-pub(crate) fn decode_local_variants_validated(
-    p: &[f32],
-    max_symbols: usize,
-    guard_bias: bool,
-    scratch: &mut LocalRuns,
-) -> Result<Reads, Error> {
+/// The runs of a validated profile with integer and with interpolated edges. Sample k
+/// covers [k, k + 1), so crossings carry a half-sample offset and the last run ends at
+/// the profile length, the convention of `sample_runs_validated`.
+fn split_runs(p: &[f32], scratch: &mut LocalRuns) {
     scratch.integer.clear();
     scratch.fractional.clear();
     let (mut start, mut edge, mut black) = (0, 0., p[0] >= 0.5);
@@ -253,6 +120,19 @@ pub(crate) fn decode_local_variants_validated(
             black = next;
         }
     }
+}
+/// Private caller has already validated profile length and values.
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "The validated decoder shares the fallible interface used by profile decoding callers."
+)]
+pub(crate) fn decode_local_variants_validated(
+    p: &[f32],
+    max_symbols: usize,
+    guard_bias: bool,
+    scratch: &mut LocalRuns,
+) -> Result<Reads, Error> {
+    split_runs(p, scratch);
 
     scratch.reused_calls.set(0);
     scratch.identical_models = exact_same_runs(&scratch.integer, &scratch.fractional);
@@ -674,43 +554,11 @@ mod redundant_exact_tests;
 #[path = "extrema_runs.rs"]
 mod extrema_runs;
 
-pub(crate) use extrema_runs::{ExtremaScratch, decode_extrema, decode_extrema_validated};
+#[cfg(test)]
+pub(crate) use extrema_runs::decode_extrema;
+pub(crate) use extrema_runs::{ExtremaScratch, decode_extrema_validated};
 #[cfg(test)]
 mod folded_boundary_tests;
-/// EAN-13 decisions and evidence are exactly those of the local-profile stage.
-/// Short layouts consume the same extracted runs, with a separate output cap.
-#[derive(Default)]
-pub struct RetailScratch {
-    primary: LocalRuns,
-    starts: Vec<usize>,
-}
-pub struct RetailReads {
-    pub ean13: Reads,
-    pub short: retail_short::ShortReads,
-}
-/// # Errors
-/// Rejects invalid profile geometry or unsupported family masks.
-pub fn decode_retail_profile(
-    p: &[f32],
-    max_symbols: usize,
-    mask: u64,
-    guard_bias: bool,
-    scratch: &mut RetailScratch,
-) -> Result<RetailReads, Error> {
-    // This first adapter always keeps EAN13 enabled. UPC-A is an output alias.
-    if mask & EAN13 == 0 || mask & !RETAIL_MASK != 0 {
-        return Err(Error::Value);
-    }
-    let ean13 = decode_local_variants(p, max_symbols, guard_bias, &mut scratch.primary)?;
-    let short = short_from_existing(
-        &scratch.primary,
-        mask,
-        max_symbols,
-        &ean13,
-        &mut scratch.starts,
-    );
-    Ok(RetailReads { ean13, short })
-}
 pub(crate) fn short_from_existing(
     runs: &LocalRuns,
     mask: u64,

@@ -2465,7 +2465,6 @@ mod tests {
                     mode: crate::DetectorMode::Scanner(1),
                 },
                 &mut images,
-                |_, _| {},
             );
             assert!(result.barcodes.is_empty(), "{format}");
             assert_eq!(result.regions.len(), 2, "{format}");

@@ -19,8 +19,6 @@ const MIN_MODEL_GAP: f32 = 0.0002;
 pub struct BlurredResult {
     pub read: Result,
     pub sigma: f32,
-    pub model_gap: f32,
-    pub parity_gap: f32,
 }
 #[derive(Clone, Copy)]
 struct Visual {
@@ -244,8 +242,6 @@ fn select_models(models: &[Option<Visual>; 3]) -> Option<BlurredResult> {
     Some(BlurredResult {
         read: best.read,
         sigma: BLUR_SIGMAS[best.model],
-        model_gap: second - best.score,
-        parity_gap: best.parity_gap,
     })
 }
 

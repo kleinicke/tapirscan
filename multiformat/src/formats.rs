@@ -34,8 +34,10 @@ pub const DATA_BAR_EXPANDED: u64 = 16_384;
 /// `MaxiCode`.
 pub const MAXI_CODE: u64 = 131_072;
 /// Italian pharmacy code: a Code 39 symbol reported as its 9-digit number (opt-in).
+#[allow(dead_code, reason = "Hosts translate this format before scanning.")]
 pub const CODE32: u64 = 262_144;
 /// German pharmacy number: a Code 39 symbol reported as its 8- or 7-digit number (opt-in).
+#[allow(dead_code, reason = "Hosts translate this format before scanning.")]
 pub const PZN: u64 = 524_288;
 /// MSI Plessey with a mod-10 check digit (opt-in).
 pub const MSI_PLESSEY: u64 = 1_048_576;
@@ -48,6 +50,7 @@ pub const DATA_BAR_LIMITED: u64 = 8_388_608;
 /// Micro QR Code, versions M1 to M4.
 pub const MICRO_QR_CODE: u64 = 16_777_216;
 /// Extended (full-ASCII) Code 39: a Code 39 symbol with shift pairs expanded (opt-in).
+#[allow(dead_code, reason = "Hosts translate this format before scanning.")]
 pub const CODE39EXTENDED: u64 = 33_554_432;
 /// IATA 2 of 5, bars-only, digits as printed (opt-in).
 pub const IATA25: u64 = 67_108_864;

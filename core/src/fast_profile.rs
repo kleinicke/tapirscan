@@ -788,11 +788,6 @@ mod tests {
 }
 
 #[cfg(test)]
-mod chromatic_profile_tests {
-    use super::*;
-}
-
-#[cfg(test)]
 mod scoped_source_cache_tests {
     use super::*;
 

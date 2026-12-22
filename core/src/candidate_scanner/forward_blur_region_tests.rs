@@ -1,4 +1,5 @@
 use super::*;
+use crate::ean;
 fn physical_row(d: &[u8; 13]) -> [u8; 512] {
     let bits = ean::encode(d);
     std::array::from_fn(|i| {

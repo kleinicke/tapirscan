@@ -1,93 +1,23 @@
 //! Experimental scale-relative removal of isolated threshold excursions.
 //! Works on run topology, preserving sample coordinates and original intensities.
 #![forbid(unsafe_code)]
-use crate::{
-    multi_profile::{self, Reads},
-    profile::Error,
-};
+use crate::multi_profile::{self, Reads};
+#[cfg(test)]
+use crate::profile::Error;
 #[derive(Debug, Default)]
 pub struct CleanupWork {
     pub input_runs: usize,
     pub output_runs: usize,
     pub examined: usize,
-    pub neighborhood_values: usize,
     pub removed_runs: usize,
     pub removed_pixels: usize,
-    pub truncated: bool,
-}
-/// Single pass over at most4096 runs, each using at most33 local widths. A short
-/// pulse is removable only below20% of the local lower-quartile run scale and
-/// with both neighboring runs at least3times wider. The lower quartile avoids
-/// treating ordinary1module elements between4module elements as noise. This is
-/// a topology hypothesis, not digit/checksum repair; strict decoder gates remain.
-/// # Errors
-/// Returns `Length` for unsupported profile size or symbol limit, or `Value` for invalid normalized samples.
-pub fn decode_cleaned(p: &[f32], max_symbols: usize) -> Result<(Reads, CleanupWork), Error> {
-    if !(64..=4096).contains(&p.len()) || !(1..=64).contains(&max_symbols) {
-        return Err(Error::Length);
-    }
-    if p.iter().any(|v| !v.is_finite() || !(0.0..=1.0).contains(v)) {
-        return Err(Error::Value);
-    }
-    let mut runs = vec![];
-    let (mut start, mut dark) = (0, p[0] >= 0.5);
-    for i in 1..=p.len() {
-        let next = i < p.len() && p[i] >= 0.5;
-        if i == p.len() || next != dark {
-            runs.push((start, i, dark));
-            start = i;
-            dark = next;
-        }
-    }
-    let mut work = CleanupWork {
-        input_runs: runs.len(),
-        ..CleanupWork::default()
-    };
-    let mut out = Vec::with_capacity(runs.len());
-    let mut i = 0;
-    while i < runs.len() {
-        if i + 2 < runs.len() {
-            let pulse = i + 1;
-            let w = runs[pulse].1 - runs[pulse].0;
-            work.examined += 1;
-            if runs[i].1 - runs[i].0 >= 3 * w && runs[i + 2].1 - runs[i + 2].0 >= 3 * w {
-                let lo = pulse.saturating_sub(16);
-                let hi = (pulse + 17).min(runs.len());
-                let mut widths: Vec<_> = runs[lo..hi].iter().map(|r| r.1 - r.0).collect();
-                work.neighborhood_values += widths.len();
-                widths.sort_unstable();
-                let scale = widths[widths.len() / 4];
-                if w * 5 < scale {
-                    out.push((runs[i].0, runs[i + 2].1, runs[i].2));
-                    i += 3;
-                    work.removed_runs += 2;
-                    work.removed_pixels += w;
-                    continue;
-                }
-            }
-        }
-        out.push(runs[i]);
-        i += 1;
-    }
-    // Adjacent output runs can share polarity after two non-overlapping repairs.
-    let mut merged: Vec<(usize, usize, bool)> = Vec::with_capacity(out.len());
-    for r in out {
-        if let Some(last) = merged.last_mut()
-            && last.2 == r.2
-        {
-            last.1 = r.1;
-            continue;
-        }
-        merged.push(r);
-    }
-    work.output_runs = merged.len();
-    Ok((multi_profile::decode_runs(&merged, max_symbols), work))
 }
 /// Consolidate a cluster of sub-module runs near one edge. For opposite
 /// flanks, preserve the original normalized dark mass when choosing the edge;
 /// for equal flanks, remove only a bounded excursion. No iterative smoothing.
 /// # Errors
 /// Returns `Length` for unsupported profile size or symbol limit, or `Value` for invalid normalized samples.
+#[cfg(test)]
 pub fn decode_clustered(p: &[f32], max_symbols: usize) -> Result<(Reads, CleanupWork), Error> {
     let mut runs = vec![];
     multi_profile::sample_runs(p, max_symbols, &mut runs)?;
@@ -125,7 +55,6 @@ fn decode_clustered_runs(
         let lo = i.saturating_sub(15);
         let hi = (i + 18).min(runs.len());
         let mut widths: Vec<_> = runs[lo..hi].iter().map(|r| r.1 - r.0).collect();
-        work.neighborhood_values += widths.len();
         widths.sort_unstable();
         let scale = widths[widths.len() / 4];
         let mut j = i + 1;
@@ -325,30 +254,6 @@ mod tests {
         assert_eq!(reused.ambiguous_intervals, 1);
     }
     #[test]
-    fn isolated_excursions_recover_without_changing_clean_symbols() {
-        for module in [1, 3, 8, 16] {
-            let p = signal(module);
-            let (r, w) = decode_cleaned(&p, 64).unwrap();
-            assert_eq!(r.symbols.len(), 1);
-            assert_eq!(w.removed_runs, 0);
-            if module >= 8 {
-                let mut noisy = p.clone();
-                let k = 12 * module + module / 2;
-                noisy[k] = 1. - noisy[k];
-                assert!(
-                    multi_profile::decode_many(&noisy, 64)
-                        .unwrap()
-                        .symbols
-                        .is_empty()
-                );
-                let (r, w) = decode_cleaned(&noisy, 64).unwrap();
-                assert_eq!(r.symbols.len(), 1);
-                assert_eq!(r.symbols[0].digits, [5, 9, 0, 1, 2, 3, 4, 1, 2, 3, 4, 5, 7]);
-                assert_eq!(w.removed_pixels, 1);
-            }
-        }
-    }
-    #[test]
     fn clustered_edge_chatter_preserves_clean_and_low_resolution() {
         for module in [1, 3, 12] {
             let p = signal(module);
@@ -374,29 +279,6 @@ mod tests {
         let (r, w) = decode_clustered(&p, 64).unwrap();
         assert_eq!(r.symbols.len(), 1);
         assert!(w.removed_runs >= 2);
-    }
-    #[test]
-    fn preserves_separate_instances_and_rejects_invalid_inputs() {
-        let mut p = signal(3);
-        p.extend(signal(16));
-        let (r, _) = decode_cleaned(&p, 64).unwrap();
-        assert_eq!(r.symbols.len(), 2);
-        assert!(r.symbols[0].right < r.symbols[1].left);
-        for p in [vec![], vec![0.; 4097], vec![f32::NAN; 64]] {
-            assert!(decode_cleaned(&p, 64).is_err());
-        }
-        for p in [
-            vec![0.; 4096],
-            vec![1.; 4096],
-            (0..4096)
-                .map(|i| crate::numeric::f64_f32(f64::from(i % 2)))
-                .collect(),
-        ] {
-            let (r, w) = decode_cleaned(&p, 64).unwrap();
-            assert!(r.symbols.is_empty());
-            assert!(w.examined <= 4096);
-            assert!(w.neighborhood_values <= 4096 * 33);
-        }
     }
     #[test]
     fn combined_hypotheses_preserve_barriers_and_distinct_equal_reads() {

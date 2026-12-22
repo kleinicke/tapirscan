@@ -39,7 +39,7 @@ fn short_quiet_requires_four_distinct_source_supported_rows_and_keeps_vetoes() {
     let im = ImageView::new(&pixels, width, h, 1, width).unwrap();
     let quad = [[60., 20.], [440., 20.], [440., 140.], [60., 140.]];
     let m = scan::transform(quad).unwrap();
-    let c = CandidateScanner::default().scan(im, &[quad], MULTI_FIXED);
+    let c = CandidateScanner::default().scan_rows(im, &[quad], &FIVE_ROWS);
     let mut obs: Vec<_> = c[0]
         .observations
         .iter()
@@ -86,11 +86,7 @@ fn short_quiet_keeps_separate_equal_and_different_symbols() {
         }
         let im = ImageView::new(&pixels, w, height, 1, w).unwrap();
         let quad = [[60., 10.], [440., 10.], [440., 310.], [60., 310.]];
-        let c = CandidateScanner::default().scan(
-            im,
-            &[quad],
-            Config::new("short_dense", false, true, DecoderMode::Many).unwrap(),
-        );
+        let c = CandidateScanner::default().scan_rows(im, &[quad], &dense_rows());
         assert!(
             c[0].observations
                 .iter()
@@ -109,10 +105,10 @@ fn broad_region_associates_parallel_equal_tracks() {
     let (p, _) = fixture(0);
     let im = ImageView::new(&p, 1000, 240, 1, 1000).unwrap();
     let q = [[[0., 10.], [1000., 10.], [1000., 230.], [0., 230.]]];
-    let out = CandidateScanner::default().scan(im, &q, MULTI_FIXED);
-    assert_eq!(out[0].observations.len(), 10);
+    let out = CandidateScanner::default().scan(im, &q);
+    assert_eq!(out[0].observations.len(), 6);
     assert_eq!(out[0].detections.len(), 2);
-    assert!(out[0].detections.iter().all(|d| d.support == 5));
+    assert!(out[0].detections.iter().all(|d| d.support == 3));
     assert!(out[0].detections[0].polygon[1][0] < out[0].detections[1].polygon[0][0]);
 }
 #[test]
@@ -149,22 +145,6 @@ fn canonical_rows_deduplicate_and_veto_conflicts_without_merging_nearby_rows() {
 
     assert!(assemble_many(im, m.0, &[a, conflict, c], &mut Work::default(), false).is_empty());
     assert_ne!(canonical_row(0.3), canonical_row(0.3 + 1e-8));
-}
-#[test]
-fn invalid_boundary_diagnostics_return_none() {
-    for p in [vec![], vec![0.], vec![f32::NAN; 512], vec![1.1; 512]] {
-        assert!(profile_at_run_boundary(&p, 0., 95.).is_none());
-    }
-    for (a, b) in [
-        (f64::NAN, 95.),
-        (0., f64::INFINITY),
-        (5., 5.),
-        (5., 4.),
-        (-1., 95.),
-        (0., 512.),
-    ] {
-        assert!(profile_at_run_boundary(&[0.; 512], a, b).is_none());
-    }
 }
 #[test]
 fn one_fraction_cannot_supply_its_own_consensus() {
@@ -207,108 +187,6 @@ fn incompatible_intervening_read_ends_a_track() {
     let out = assemble_many(im, m.0, &obs, &mut Work::default(), true);
     assert_eq!(out.len(), 3);
     assert!(out.iter().all(|d| d.support == 2));
-}
-#[test]
-fn permissive_single_row_is_opt_in_and_keeps_ambiguity_veto() {
-    let (p, qs) = fixture(0);
-    let im = ImageView::new(&p, 1000, 240, 1, 1000).unwrap();
-    let m = scan::transform(qs[0]).unwrap().0;
-    let o = Observation {
-        short_quiet: false,
-        ambiguous: false,
-        digits: [5, 9, 0, 1, 2, 3, 4, 1, 2, 3, 4, 5, 7],
-        axis: 0,
-        fraction: 0.5,
-        left: 0.,
-        right: 1.,
-        cost: 0.,
-        gap: 1.,
-    };
-
-    let run = |obs: &[Observation], allow| {
-        assemble_many_budget_options(
-            im,
-            m,
-            obs,
-            &mut Work::default(),
-            true,
-            &mut AssociationBudget::default(),
-            allow,
-        )
-    };
-    assert!(run(&[o], false).is_empty());
-    let ds = run(&[o], true);
-    assert_eq!(ds.len(), 1);
-    assert_eq!(ds[0].support, 1);
-    assert!((distance(ds[0].polygon[0], ds[0].polygon[3]) - 1.).abs() < 1e-8);
-    assert!(
-        run(
-            &[Observation {
-                ambiguous: true,
-                ..o
-            }],
-            true
-        )
-        .is_empty()
-    );
-
-    assert!(
-        run(
-            &[Observation {
-                short_quiet: true,
-                ..o
-            }],
-            true
-        )
-        .is_empty()
-    );
-
-    for fraction in [0.5005, 0.505] {
-        assert!(
-            run(
-                &[
-                    o,
-                    Observation {
-                        fraction,
-                        ambiguous: true,
-                        ..o
-                    }
-                ],
-                true
-            )
-            .is_empty()
-        );
-
-        assert!(
-            run(
-                &[
-                    o,
-                    Observation {
-                        fraction,
-                        digits: [4; 13],
-                        ..o
-                    }
-                ],
-                true
-            )
-            .is_empty()
-        );
-    }
-    assert!(
-        run(
-            &[
-                o,
-                Observation {
-                    digits: [4, 0, 0, 6, 3, 8, 1, 3, 3, 3, 9, 3, 1],
-                    ..o
-                }
-            ],
-            true
-        )
-        .is_empty()
-    );
-
-    assert_eq!(run(&[o, o, o], true)[0].support, 1);
 }
 #[test]
 fn ambiguous_row_is_a_spatial_barrier() {
@@ -390,44 +268,6 @@ fn aggregate_link_and_pixel_limits_are_reported() {
     assert_eq!(work.association_truncated, 1);
     assert_eq!(work.continuity_samples, 0);
 }
-#[test]
-fn integer_run_decoder_matches_original_at512() {
-    let mut ex = CandidateScanner::default();
-    for reverse in [false, true] {
-        for shift in 40..44 {
-            let mut p = vec![0f32; 512];
-            for i in 0..380 {
-                p[shift + i] = f32::from(BITS.as_bytes()[i / 4] - b'0');
-            }
-            if reverse {
-                p.reverse();
-            }
-            ex.signal = p.clone();
-            let old = crate::run_profile::decode(&p).unwrap();
-            let new = ex.run_decode(&mut Work::default()).map(|r| r.0);
-            assert_eq!(
-                old.map(|r| (r.digits, r.left, r.right)),
-                new.map(|r| (r.digits, r.left, r.right))
-            );
-        }
-    }
-}
-#[test]
-fn public_configuration_rejects_incompatible_native_profiles() {
-    for mode in [DecoderMode::Profile, DecoderMode::Combined] {
-        assert!(matches!(
-            Config::new("invalid", true, false, mode),
-            Err(Error::Parameters)
-        ));
-    }
-    let (p, qs) = fixture(0);
-    let im = ImageView::new(&p, 1000, 240, 1, 1000).unwrap();
-    for mode in [DecoderMode::Runs, DecoderMode::Many] {
-        let c = Config::new("valid", true, false, mode).unwrap();
-        let out = CandidateScanner::default().scan(im, &qs, c);
-        assert!(!out.is_empty());
-    }
-}
 
 #[test]
 fn interior_normalization_ignores_padding_and_preserves_quiet_values() {
@@ -495,23 +335,22 @@ fn blank_noise_invalid_and_checksum_are_not_reads() {
             };
         }
         let im = ImageView::new(&p, 420, 240, 1, 420).unwrap();
-        for config in CONFIGS {
-            let out = ex.scan(im, &q, config);
-            assert_eq!(out.len(), 1);
-            assert!(out[0].detections.is_empty());
-            assert_eq!(out[0].work.paths, if config.dense { 42 } else { 10 });
-        }
-        let r = ex.scan(im, &[[[0.; 2]; 4]], CONFIGS[0]);
+        let out = ex.scan(im, &q);
+        assert_eq!(out.len(), 1);
+        assert!(out[0].detections.is_empty());
+        assert_eq!(out[0].work.paths, 6);
+        let r = ex.scan(im, &[[[0.; 2]; 4]]);
         assert!(r[0].error);
     }
+    let (mut work, mut observations) = (Work::default(), Vec::new());
     let mut bad = BITS.as_bytes().to_vec();
     bad[85..92].copy_from_slice(b"1001000");
     ex.signal = vec![0.; 512];
     for i in 0..380 {
         ex.signal[50 + i] = f32::from(bad[i / 4] - b'0');
     }
-    assert!(ex.run_decode(&mut Work::default()).is_none());
-    assert!(ex.profile_decode(&mut Work::default()).is_none());
+    ex.collect_many(0, 0.5, -0.15, 1.15, &mut work, &mut observations);
+    assert!(observations.iter().all(|o| o.ambiguous));
 }
 #[test]
 fn equal_text_instances_and_known_white_gaps_survive() {
@@ -519,35 +358,28 @@ fn equal_text_instances_and_known_white_gaps_survive() {
     for gap in [0, 1, 2, 3, 10] {
         let (p, qs) = fixture(gap);
         let im = ImageView::new(&p, 1000, 240, 1, 1000).unwrap();
-        for config in CONFIGS {
-            let results = ex.scan(im, &qs, config);
-            assert_eq!(results.len(), 2);
-            assert_eq!(results[0].coverage, qs[0]);
-            assert_eq!(results[1].coverage, qs[1]);
-            for r in results {
-                if gap == 0 {
-                    assert_eq!(r.detections.len(), 1, "{}", config.name);
-                } else {
-                    assert!(
-                        r.detections.len() >= 2,
-                        "gap {gap} {} {:?}",
-                        config.name,
-                        r.detections
-                    );
-                }
-                for d in r.detections {
-                    assert_eq!(d.digits, [5, 9, 0, 1, 2, 3, 4, 1, 2, 3, 4, 5, 7]);
-                    let min = d.polygon.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min);
-                    let max = d
-                        .polygon
-                        .iter()
-                        .map(|p| p[1])
-                        .fold(f64::NEG_INFINITY, f64::max);
-                    assert!(
-                        gap == 0 || max < 110. || min >= 110. + crate::numeric::usize_f64(gap) - 1.,
-                        "merged gap {gap} {min} {max}"
-                    );
-                }
+        let results = ex.scan_rows(im, &qs, &FIVE_ROWS);
+        assert_eq!(results.len(), 2);
+        assert_eq!(results[0].coverage, qs[0]);
+        assert_eq!(results[1].coverage, qs[1]);
+        for r in results {
+            if gap == 0 {
+                assert_eq!(r.detections.len(), 1, "gap {gap}");
+            } else {
+                assert!(r.detections.len() >= 2, "gap {gap} {:?}", r.detections);
+            }
+            for d in r.detections {
+                assert_eq!(d.digits, [5, 9, 0, 1, 2, 3, 4, 1, 2, 3, 4, 5, 7]);
+                let min = d.polygon.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min);
+                let max = d
+                    .polygon
+                    .iter()
+                    .map(|p| p[1])
+                    .fold(f64::NEG_INFINITY, f64::max);
+                assert!(
+                    gap == 0 || max < 110. || min >= 110. + crate::numeric::usize_f64(gap) - 1.,
+                    "merged gap {gap} {min} {max}"
+                );
             }
         }
     }
@@ -560,14 +392,12 @@ fn both_predicted_axes_and_directions() {
     for turn in 0..4 {
         let mut q = qs[0];
         q.rotate_left(turn);
-        for c in CONFIGS {
-            let out = ex.scan(im, &[q], c);
-            assert_eq!(out[0].detections.len(), 1, "{} turn {turn}", c.name);
-            assert_eq!(
-                out[0].detections[0].digits,
-                [5, 9, 0, 1, 2, 3, 4, 1, 2, 3, 4, 5, 7]
-            );
-        }
+        let out = ex.scan(im, &[q]);
+        assert_eq!(out[0].detections.len(), 1, "turn {turn}");
+        assert_eq!(
+            out[0].detections[0].digits,
+            [5, 9, 0, 1, 2, 3, 4, 1, 2, 3, 4, 5, 7]
+        );
     }
 }
 #[test]

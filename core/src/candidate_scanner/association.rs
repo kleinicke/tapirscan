@@ -1,25 +1,5 @@
 //! Associate observations using source continuity, contradiction checks and a shared budget.
-use super::{
-    AssociationBudget, Detection, ImageView, Observation, Timer, Work, distance, point, scan,
-};
-
-pub(super) fn connected(
-    im: ImageView<'_>,
-    m: [f64; 9],
-    a: Observation,
-    b: Observation,
-    work: &mut Work,
-) -> bool {
-    connected_budget(
-        im,
-        m,
-        a,
-        b,
-        work,
-        None,
-        &mut std::collections::HashMap::new(),
-    )
-}
+use super::{AssociationBudget, Detection, ImageView, Observation, Work, distance, point, scan};
 
 pub(super) fn connected_budget(
     im: ImageView<'_>,
@@ -158,57 +138,6 @@ pub(super) fn connected_density(
     true
 }
 
-pub(super) fn assemble(
-    im: ImageView<'_>,
-    m: [f64; 9],
-    observations: &[Observation],
-    work: &mut Work,
-) -> Vec<Detection> {
-    let mut results = vec![];
-    for axis in 0..2 {
-        let mut group: Vec<Observation> = vec![];
-        let emit = |g: &[Observation], out: &mut Vec<Detection>| {
-            if g.len() < 2 {
-                return;
-            }
-            let a = g[0];
-            let b = *g.last().unwrap();
-            if b.fraction - a.fraction < 0.149_999 {
-                return;
-            }
-            let polygon = [
-                point(m, axis, a.left, a.fraction).unwrap(),
-                point(m, axis, a.right, a.fraction).unwrap(),
-                point(m, axis, b.right, b.fraction).unwrap(),
-                point(m, axis, b.left, b.fraction).unwrap(),
-            ];
-            if scan::transform(polygon).is_ok() {
-                out.push(Detection {
-                    digits: a.digits,
-                    polygon,
-                    support: g.len(),
-                    axis,
-                });
-            }
-        };
-        for &b in observations.iter().filter(|r| r.axis == axis) {
-            if let Some(&a) = group.last() {
-                let overlap = a.right.min(b.right) - a.left.max(b.left);
-                if a.digits != b.digits
-                    || overlap <= 0.8 * (a.right - a.left).max(b.right - b.left)
-                    || !connected(im, m, a, b, work)
-                {
-                    emit(&group, &mut results);
-                    group.clear();
-                }
-            }
-            group.push(b);
-        }
-        emit(&group, &mut results);
-    }
-    results
-}
-
 /// Associate multiple intervals on each scanline with distinct spatial tracks.
 /// A track receives at most one observation per fraction. Non-unique links are
 /// left unassociated, rather than joining neighboring equal-value instances.
@@ -234,44 +163,6 @@ pub(super) fn canonical_row(f: f64) -> f64 {
     (f * 1e12).round() / 1e12
 }
 
-pub(crate) fn assemble_many_budget(
-    im: ImageView<'_>,
-    m: [f64; 9],
-    observations: &[Observation],
-    work: &mut Work,
-    source_support: bool,
-    budget: &mut AssociationBudget,
-) -> Vec<Detection> {
-    assemble_many_budget_options(im, m, observations, work, source_support, budget, false)
-}
-
-pub(crate) fn assemble_many_budget_options(
-    im: ImageView<'_>,
-    m: [f64; 9],
-    observations: &[Observation],
-    work: &mut Work,
-    source_support: bool,
-    budget: &mut AssociationBudget,
-    allow_single_row: bool,
-) -> Vec<Detection> {
-    let timer = Timer::now();
-    let result = assemble_many_budget_inner(
-        im,
-        m,
-        observations,
-        work,
-        source_support,
-        budget,
-        allow_single_row,
-    );
-    #[cfg(all(feature = "native-timing", not(target_arch = "wasm32")))]
-    {
-        work.support_ms += timer.ms();
-    }
-    let _ = timer;
-    result
-}
-
 #[expect(
     clippy::float_cmp,
     reason = "These values identify the same sampled path or decoded interval; approximate equality would merge distinct evidence and change work ordering."
@@ -280,14 +171,13 @@ pub(crate) fn assemble_many_budget_options(
     clippy::too_many_lines,
     reason = "This evidence pass keeps ordered hypotheses, contradiction vetoes and work accounting together within one scan transaction."
 )]
-pub(super) fn assemble_many_budget_inner(
+pub(crate) fn assemble_many_budget(
     im: ImageView<'_>,
     m: [f64; 9],
     observations: &[Observation],
     work: &mut Work,
     source_support: bool,
     budget: &mut AssociationBudget,
-    allow_single_row: bool,
 ) -> Vec<Detection> {
     let mut density_cache = std::collections::HashMap::new();
     let mut results = vec![];
@@ -468,7 +358,7 @@ pub(super) fn assemble_many_budget_inner(
             }
             offset = end;
         }
-        'tracks: for t in tracks {
+        for t in tracks {
             let a = t[0];
             let b = *t.last().unwrap();
             let supported =
@@ -499,48 +389,6 @@ pub(super) fn assemble_many_budget_inner(
                 0.15
             };
             if !supported || b.fraction - a.fraction < separation - 1e-6 {
-                if allow_single_row {
-                    // Retain the row-level ambiguity veto and full quiet-zone requirement.
-                    // A permissive read claims a one-source-pixel band, not the entire region.
-                    if let Some(o) = t
-                        .iter()
-                        .filter(|o| !o.short_quiet && (o.cost <= 0.06 && o.gap >= 0.1))
-                        .min_by(|a, b| a.cost.total_cmp(&b.cost))
-                    {
-                        let cross = distance(
-                            point(m, axis, 0.5, 0.).unwrap(),
-                            point(m, axis, 0.5, 1.).unwrap(),
-                        );
-                        if observations.iter().any(|other| {
-                            other.axis == axis
-                                && (other.ambiguous || other.digits != o.digits)
-                                && (other.fraction - o.fraction).abs() * cross <= 2.
-                                && other.right.min(o.right) - other.left.max(o.left)
-                                    > 0.8 * (other.right - other.left).max(o.right - o.left)
-                        }) {
-                            work.conflicts += 1;
-                            continue 'tracks;
-                        }
-                        let half = 0.5 / cross.max(1.);
-                        let ps = [
-                            point(m, axis, o.left, o.fraction - half),
-                            point(m, axis, o.right, o.fraction - half),
-                            point(m, axis, o.right, o.fraction + half),
-                            point(m, axis, o.left, o.fraction + half),
-                        ];
-                        if let [Ok(p0), Ok(p1), Ok(p2), Ok(p3)] = ps {
-                            let polygon = [p0, p1, p2, p3];
-                            if scan::transform(polygon).is_ok() {
-                                results.push(Detection {
-                                    digits: o.digits,
-                                    polygon,
-                                    support: 1,
-                                    axis,
-                                });
-                            }
-                        }
-                    }
-                }
                 continue;
             }
             let points = [

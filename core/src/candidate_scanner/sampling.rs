@@ -1,7 +1,5 @@
 //! Profile sampling and normalization. Scratch storage belongs to `CandidateScanner`.
-use super::{
-    CandidateScanner, Error, ImageView, Observation, Path, Quad, Timer, Work, distance, point, scan,
-};
+use super::{CandidateScanner, Error, ImageView, Quad, Work, distance, point, scan};
 
 pub(super) fn interior_bounds(n: usize, lo: f64, hi: f64) -> (usize, usize) {
     let lower = |upper: bool| {
@@ -22,143 +20,25 @@ pub(super) fn interior_bounds(n: usize, lo: f64, hi: f64) -> (usize, usize) {
     (lower(false), lower(true))
 }
 impl CandidateScanner {
-    /// Diagnostic export through exactly the scanner's own sampling and normalization.
+    /// The normalized profile of one row at source resolution, `None` without contrast.
     /// # Errors
     /// Returns `Path` for an invalid axis or sampling interval and `Geometry` for invalid quadrilaterals or projections; propagates sampling errors.
-    pub fn diagnostic_profile(
+    pub(crate) fn source_profile(
         &mut self,
         im: ImageView<'_>,
         q: Quad,
         axis: usize,
         fraction: f64,
-        native: bool,
     ) -> Result<Option<Vec<f32>>, Error> {
         if axis > 1 || !fraction.is_finite() || !(0.0..=1.0).contains(&fraction) {
             return Err(Error::Path);
         }
         let m = scan::transform(q)?;
-        if native {
-            if self.native_sample(im, m.0, axis, fraction, &mut Work::default())? {
-                Ok(Some(self.signal.clone()))
-            } else {
-                Ok(None)
-            }
+        if self.native_sample(im, m.0, axis, fraction, &mut Work::default())? {
+            Ok(Some(self.signal.clone()))
         } else {
-            Ok(self
-                .fixed
-                .sample(
-                    im,
-                    m,
-                    Path {
-                        axis,
-                        fraction,
-                        curve: 0.,
-                        margin: 0.15,
-                    },
-                )?
-                .map(|p| p.to_vec()))
+            Ok(None)
         }
-    }
-
-    /// Reproduce an explicit straight retry window without changing scanner policy.
-    /// Bounds, sample count and normalization are supplied by the diagnostic caller.
-    /// # Errors
-    /// Returns `Path` for an invalid axis or sampling interval and `Geometry` for invalid quadrilaterals or projections; propagates sampling errors.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "The diagnostic API exposes independent sampling coordinates and switches used by existing experiment callers."
-    )]
-    pub fn diagnostic_segment(
-        &mut self,
-        im: ImageView<'_>,
-        q: Quad,
-        axis: usize,
-        fraction: f64,
-        lo: f64,
-        hi: f64,
-        n: usize,
-        interior: bool,
-    ) -> Result<Option<Vec<f32>>, Error> {
-        let m = scan::transform(q)?;
-        let mut w = Work::default();
-        let normal = self.sample_segment(im, m.0, axis, fraction, lo, hi, n, interior, &mut w)?;
-        let accepted = if interior {
-            self.normalize_interior(lo, hi, &mut w)
-        } else {
-            normal
-        };
-        Ok(accepted.then(|| self.signal.clone()))
-    }
-
-    /// Diagnostic-only independent interpretation of one supplied segment/normalization.
-    /// # Errors
-    /// Returns `Path` for an invalid axis or sampling interval and `Geometry` for invalid quadrilaterals or projections; propagates sampling errors.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "The diagnostic API mirrors diagnostic_segment and adds interpretation without changing its positional contract."
-    )]
-    pub fn diagnostic_segment_reads(
-        &mut self,
-        im: ImageView<'_>,
-        q: Quad,
-        axis: usize,
-        fraction: f64,
-        lo: f64,
-        hi: f64,
-        n: usize,
-        interior: bool,
-    ) -> Result<Vec<Observation>, Error> {
-        let mut observations = vec![];
-        if self
-            .diagnostic_segment(im, q, axis, fraction, lo, hi, n, interior)?
-            .is_some()
-        {
-            self.collect_policy(
-                axis,
-                fraction,
-                lo,
-                hi,
-                &mut Work::default(),
-                &mut observations,
-                true,
-                true,
-            );
-        }
-        Ok(observations)
-    }
-
-    /// Diagnostic provider on the same fixed/native source coordinates.
-    /// # Errors
-    /// Returns `Path` for an invalid axis or sampling interval and `Geometry` for invalid quadrilaterals or projections; propagates sampling errors.
-    pub fn diagnostic_interior_profile(
-        &mut self,
-        im: ImageView<'_>,
-        q: Quad,
-        axis: usize,
-        fraction: f64,
-        native: bool,
-    ) -> Result<Option<Vec<f32>>, Error> {
-        if axis > 1 || !fraction.is_finite() || !(0.0..=1.0).contains(&fraction) {
-            return Err(Error::Path);
-        }
-        let m = scan::transform(q)?;
-        let n = if native {
-            crate::numeric::f64_usize(
-                distance(
-                    point(m.0, axis, -0.15, fraction)?,
-                    point(m.0, axis, 1.15, fraction)?,
-                )
-                .ceil()
-                .clamp(64., 4096.),
-            )
-        } else {
-            512
-        };
-        let mut w = Work::default();
-        self.sample_segment(im, m.0, axis, fraction, -0.15, 1.15, n, true, &mut w)?;
-        Ok(self
-            .normalize_interior(-0.15, 1.15, &mut w)
-            .then(|| self.signal.clone()))
     }
 
     pub(super) fn native_sample(
@@ -265,35 +145,9 @@ impl CandidateScanner {
     /// and normalize them between the shared 5th/95th percentile contrast bounds.
     #[expect(
         clippy::too_many_arguments,
-        reason = "The sampling entry point forwards explicit geometry, output size and shared accounting to the timed implementation."
-    )]
-    pub(crate) fn sample_segment(
-        &mut self,
-        im: ImageView<'_>,
-        m: [f64; 9],
-        axis: usize,
-        f: f64,
-        lo: f64,
-        hi: f64,
-        n: usize,
-        retain_raw: bool,
-        work: &mut Work,
-    ) -> Result<bool, Error> {
-        let timer = Timer::now();
-        let result = self.sample_segment_inner(im, m, axis, f, lo, hi, n, retain_raw, work);
-        #[cfg(all(feature = "native-timing", not(target_arch = "wasm32")))]
-        {
-            work.sampling_ms += timer.ms();
-        }
-        let _ = timer;
-        result
-    }
-
-    #[expect(
-        clippy::too_many_arguments,
         reason = "The sampler needs image, projective geometry, path bounds, normalization policy and mutable work accounting together."
     )]
-    pub(super) fn sample_segment_inner(
+    pub(crate) fn sample_segment(
         &mut self,
         im: ImageView<'_>,
         matrix: [f64; 9],

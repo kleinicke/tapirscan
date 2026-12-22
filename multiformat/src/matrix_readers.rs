@@ -100,23 +100,6 @@ impl Reader {
         };
         if mask & bit == 0 { None } else { Some(self) }
     }
-
-    /// The reader's format name.
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::QrCode(_) => "QRCode",
-            Self::DataMatrix => "DataMatrix",
-            Self::Aztec => "Aztec",
-            Self::MaxiCode => "MaxiCode",
-            Self::Pdf417(_) => "PDF417",
-            Self::MicroPdf417(_) => "MicroPDF417",
-            Self::RmQrCode => "RMQRCode",
-            Self::Postal(_) => "Postal",
-            Self::HanXin => "HanXin",
-            Self::DotCode => "DotCode",
-        }
-    }
 }
 
 /// Fixed reader order, also used when merging concurrent reader results. Restrict

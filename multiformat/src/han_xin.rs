@@ -286,8 +286,8 @@ pub struct Read {
 }
 
 /// Decode a square module matrix (`true` dark, row-major).
-#[must_use]
-pub fn decode_matrix(modules: &[bool], s: usize) -> Option<Read> {
+#[cfg(test)]
+pub(crate) fn decode_matrix(modules: &[bool], s: usize) -> Option<Read> {
     let version = version(s)?;
     if modules.len() != s * s {
         return None;

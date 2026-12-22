@@ -65,6 +65,8 @@
   single bars. On photos that were not used for tuning, Medium reads 243 instead of 220
   of 260 such codes without wrong reads. Scans for postal formats take 4 to 8 ms longer
   per photo; the default formats do not include them.
+- Removed unused and research-only code from the scanner, including its internal
+  diagnostic features and probe binaries. Reads are unchanged.
 - The writer API (`tapirscan/write`, `tapirscan.write`) is no longer a preview.
 - Medium reads Data Matrix codes in large photos (long side over 3,072 pixels)
   faster, about 8–10 % less scan time on 12-megapixel photos with the common

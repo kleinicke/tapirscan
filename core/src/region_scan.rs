@@ -2,8 +2,10 @@
 //! Confidence is uncalibrated. Work exhaustion is retained in the frame result.
 #![forbid(unsafe_code)]
 use crate::SHORT_RETAIL;
+#[cfg(test)]
+use crate::frame::Barcode;
 pub use crate::{
-    frame::{Barcode, Frame},
+    frame::Frame,
     multi_scan::Policy,
     sampling::{Error, ImageView},
     scan::Quad,
@@ -23,13 +25,11 @@ pub struct CandidateError {
 pub struct ScanResult {
     pub frame: Frame,
     pub errors: Vec<CandidateError>,
-    /// False means per-candidate ms fields are unavailable zero placeholders.
-    /// The host must measure actual preparation/copying and the complete call.
-    pub candidate_timings_available: bool,
 }
 impl ScanResult {
     /// Single-result convenience after find-all. Support is a heuristic ordering,
     /// not probability. Equal-support ties preserve the earlier frame ordering.
+    #[cfg(test)]
     #[must_use]
     pub fn best(&self) -> Option<&Barcode> {
         self.frame
@@ -97,14 +97,7 @@ impl RegionScanner {
                 },
             })
             .collect();
-        Ok(ScanResult {
-            frame,
-            errors,
-            candidate_timings_available: cfg!(all(
-                feature = "native-timing",
-                not(target_arch = "wasm32")
-            )),
-        })
+        Ok(ScanResult { frame, errors })
     }
 }
 #[cfg(test)]

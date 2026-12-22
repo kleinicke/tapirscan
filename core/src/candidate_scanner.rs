@@ -5,9 +5,8 @@ mod sampling;
 use sampling::interior_bounds;
 mod association;
 mod decoding;
-use crate::scanner_clock::Timer;
 use crate::{
-    ean, profile, run_ean,
+    profile, run_ean,
     sampling::{Error, ImageView, Path, Sampler},
     scan::{self, Quad},
 };
@@ -80,12 +79,6 @@ pub struct Work {
     pub reuse_paths_split: usize,
 
     pub reuse_short_pieces: usize,
-    #[cfg(all(feature = "native-timing", not(target_arch = "wasm32")))]
-    pub sampling_ms: f64,
-    #[cfg(all(feature = "native-timing", not(target_arch = "wasm32")))]
-    pub interpretation_ms: f64,
-    #[cfg(all(feature = "native-timing", not(target_arch = "wasm32")))]
-    pub support_ms: f64,
     pub paths: usize,
     pub samples: usize,
     pub low_contrast: usize,
@@ -173,94 +166,11 @@ pub struct Candidate {
     pub ms: f64,
     pub error: bool,
 }
-#[derive(Clone, Copy, Debug)]
-pub struct Config {
-    pub name: &'static str,
-    native: bool,
-    dense: bool,
-    decoder: DecoderMode,
-    fixed3: bool,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DecoderMode {
-    Profile,
-    Runs,
-    Combined,
-    Many,
-}
-impl Config {
-    pub(crate) fn with_three_rows(mut self) -> Self {
-        self.fixed3 = true;
-        self.name = "multi_fixed3";
-        self
-    }
-    /// # Errors
-    /// Rejects native-length sampling with a fixed-length profile decoder.
-    pub fn new(
-        name: &'static str,
-        native: bool,
-        dense: bool,
-        decoder: DecoderMode,
-    ) -> Result<Self, Error> {
-        if native && matches!(decoder, DecoderMode::Profile | DecoderMode::Combined) {
-            return Err(Error::Parameters);
-        }
-        Ok(Self {
-            name,
-            native,
-            dense,
-            decoder,
-            fixed3: false,
-        })
-    }
-}
-pub const MULTI_FIXED: Config = Config {
-    name: "multi_fixed5",
-    native: false,
-    dense: false,
-    decoder: DecoderMode::Many,
-    fixed3: false,
-};
-pub const CONFIGS: [Config; 5] = [
-    Config {
-        name: "profile_fixed5",
-        native: false,
-        dense: false,
-        decoder: DecoderMode::Profile,
-        fixed3: false,
-    },
-    Config {
-        name: "runs_fixed5",
-        native: false,
-        dense: false,
-        decoder: DecoderMode::Runs,
-        fixed3: false,
-    },
-    Config {
-        name: "runs_native5",
-        native: true,
-        dense: false,
-        decoder: DecoderMode::Runs,
-        fixed3: false,
-    },
-    Config {
-        name: "runs_native21",
-        native: true,
-        dense: true,
-        decoder: DecoderMode::Runs,
-        fixed3: false,
-    },
-    Config {
-        name: "combined_fixed5",
-        native: false,
-        dense: false,
-        decoder: DecoderMode::Combined,
-        fixed3: false,
-    },
-];
+/// Row fractions of the discovery pass.
+const DISCOVERY_ROWS: [f64; 3] = [0.2, 0.5, 0.8];
 // Map a path position (`u` along `axis`, `fraction` across it) to pixel-center
 // coordinates. The expression and operation order match the inlined loop in
-// `sample_segment_inner`, so coverage endpoints land exactly on sampled positions.
+// `sample_segment`, so coverage endpoints land exactly on sampled positions.
 
 pub(crate) fn point(
     matrix: [f64; 9],
@@ -311,32 +221,107 @@ pub struct CandidateScanner {
     local_scratch: crate::local_signal::Scratch,
 }
 impl CandidateScanner {
-    pub fn scan(
+    #[cfg(test)]
+    pub(crate) fn scan(&mut self, im: ImageView<'_>, candidates: &[Quad]) -> Vec<Candidate> {
+        self.scan_with_budget(im, candidates, &mut AssociationBudget::default(), false)
+    }
+    /// Read one fixed row of a candidate into `out`.
+    fn scan_row(
+        &mut self,
+        im: ImageView<'_>,
+        m: crate::sampling::Transform,
+        axis: usize,
+        fraction: f64,
+        out: &mut Candidate,
+    ) {
+        out.work.paths += 1;
+        out.work.samples += 512;
+        let sampled = self.fixed.sample(
+            im,
+            m,
+            Path {
+                axis,
+                fraction,
+                curve: 0.,
+                margin: 0.15,
+            },
+        );
+        match sampled {
+            Ok(Some(p)) => {
+                self.signal.clear();
+                self.signal.extend_from_slice(p);
+            }
+            Ok(None) => {
+                out.work.low_contrast += 1;
+                return;
+            }
+            Err(_) => {
+                out.error = true;
+                return;
+            }
+        }
+        let before = out.observations.len();
+        self.collect_many(
+            axis,
+            fraction,
+            -0.15,
+            1.15,
+            &mut out.work,
+            &mut out.observations,
+        );
+        if out.observations.len() == before {
+            self.extend_partial(
+                im,
+                m.0,
+                axis,
+                fraction,
+                -0.15,
+                1.15,
+                &mut out.work,
+                &mut out.observations,
+                false,
+                false,
+            );
+        }
+    }
+    /// [`Self::scan`] with other row fractions, for association tests that need
+    /// more rows than the fixed pass reads.
+    #[cfg(test)]
+    pub(crate) fn scan_rows(
         &mut self,
         im: ImageView<'_>,
         candidates: &[Quad],
-        config: Config,
+        rows: &[f64],
     ) -> Vec<Candidate> {
-        self.scan_with_budget(im, candidates, config, &mut AssociationBudget::default())
+        let mut outputs = self.scan(im, candidates);
+        for out in &mut outputs {
+            let Ok(m) = scan::transform(out.coverage) else {
+                continue;
+            };
+            out.observations.clear();
+            out.work = Work::default();
+            for axis in 0..2 {
+                for &fraction in rows {
+                    self.scan_row(im, m, axis, fraction, out);
+                }
+            }
+            out.detections = assemble_many_budget(
+                im,
+                m.0,
+                &out.observations,
+                &mut out.work,
+                false,
+                &mut AssociationBudget::default(),
+            );
+        }
+        outputs
     }
+    /// The fixed rows of every candidate. `module_axis` reads only the first axis of
+    /// a candidate that is not the whole frame.
     pub(crate) fn scan_with_budget(
         &mut self,
         im: ImageView<'_>,
         candidates: &[Quad],
-        config: Config,
-        budget: &mut AssociationBudget,
-    ) -> Vec<Candidate> {
-        self.scan_with_budget_axes(im, candidates, config, budget, false)
-    }
-    #[expect(
-        clippy::too_many_lines,
-        reason = "This evidence pass keeps ordered hypotheses, contradiction vetoes and work accounting together within one scan transaction."
-    )]
-    pub(crate) fn scan_with_budget_axes(
-        &mut self,
-        im: ImageView<'_>,
-        candidates: &[Quad],
-        config: Config,
         budget: &mut AssociationBudget,
         module_axis: bool,
     ) -> Vec<Candidate> {
@@ -345,7 +330,6 @@ impl CandidateScanner {
             .enumerate()
             .map(|(index, &coverage)| {
                 self.retail.coverage(coverage);
-                let start = Timer::now();
                 let mut out = Candidate {
                     index,
                     coverage,
@@ -376,172 +360,18 @@ impl CandidateScanner {
                     if module_axis && axis == 1 && !full {
                         continue;
                     }
-                    let dense = std::array::from_fn::<_, 21, _>(|i| {
-                        0.2 + 0.03 * f64::from(u32::try_from(i).unwrap())
-                    });
-                    let fractions: &[f64] = if config.dense {
-                        &dense
-                    } else if config.fixed3 {
-                        &[0.2, 0.5, 0.8]
-                    } else {
-                        &[0.2, 0.35, 0.5, 0.65, 0.8]
-                    };
-                    for &fraction in fractions {
-                        out.work.paths += 1;
-                        let sample_timer = Timer::now();
-                        let sampled = if config.native {
-                            self.native_sample(im, m.0, axis, fraction, &mut out.work)
-                        } else {
-                            out.work.samples += 512;
-                            self.fixed
-                                .sample(
-                                    im,
-                                    m,
-                                    Path {
-                                        axis,
-                                        fraction,
-                                        curve: 0.,
-                                        margin: 0.15,
-                                    },
-                                )
-                                .map(|p| {
-                                    if let Some(p) = p {
-                                        self.signal.clear();
-                                        self.signal.extend_from_slice(p);
-                                        true
-                                    } else {
-                                        false
-                                    }
-                                })
-                        };
-                        #[cfg(all(feature = "native-timing", not(target_arch = "wasm32")))]
-                        {
-                            if !config.native {
-                                out.work.sampling_ms += sample_timer.ms();
-                            }
-                        }
-                        let _ = sample_timer;
-                        match sampled {
-                            Ok(true) => {}
-                            Ok(false) => {
-                                out.work.low_contrast += 1;
-                                continue;
-                            }
-                            Err(_) => {
-                                out.error = true;
-                                continue;
-                            }
-                        }
-                        if config.decoder == DecoderMode::Many {
-                            let before = out.observations.len();
-                            self.collect_many(
-                                axis,
-                                fraction,
-                                -0.15,
-                                1.15,
-                                &mut out.work,
-                                &mut out.observations,
-                            );
-                            if out.observations.len() == before {
-                                self.extend_partial(
-                                    im,
-                                    m.0,
-                                    axis,
-                                    fraction,
-                                    -0.15,
-                                    1.15,
-                                    &mut out.work,
-                                    &mut out.observations,
-                                    false,
-                                    false,
-                                );
-                            }
-                            continue;
-                        }
-                        let r = if config.decoder == DecoderMode::Profile {
-                            self.profile_decode(&mut out.work)
-                        } else if config.decoder == DecoderMode::Runs {
-                            self.run_decode(&mut out.work).map(|(r, _)| r)
-                        } else {
-                            let a = self.profile_decode(&mut out.work);
-                            let b = self.run_decode(&mut out.work).map(|(r, _)| r);
-                            match (a, b) {
-                                (Some(a), Some(b)) if a.digits != b.digits => {
-                                    out.work.conflicts += 1;
-                                    None
-                                }
-                                (a, b) => a.or(b),
-                            }
-                        };
-                        if let Some(r) = r {
-                            out.work.accepted_paths += 1;
-                            let n = crate::numeric::usize_f64(self.signal.len());
-                            out.observations.push(Observation {
-                                short_quiet: false,
-                                ambiguous: false,
-                                digits: r.digits,
-                                axis,
-                                fraction,
-                                left: -0.15 + 1.3 * (r.left + 0.5) / n,
-                                right: -0.15 + 1.3 * (r.right + 0.5) / n,
-                                cost: r.cost,
-                                gap: r.gap,
-                            });
-                        }
+                    for fraction in DISCOVERY_ROWS {
+                        self.scan_row(im, m, axis, fraction, &mut out);
                     }
                 }
-                out.detections = if config.decoder == DecoderMode::Many {
-                    assemble_many_budget(im, m.0, &out.observations, &mut out.work, false, budget)
-                } else {
-                    assemble(im, m.0, &out.observations, &mut out.work)
-                };
-                out.ms = start.ms();
+                out.detections =
+                    assemble_many_budget(im, m.0, &out.observations, &mut out.work, false, budget);
                 out
             })
             .collect()
     }
 }
 
-// Conservative blank-gap veto, common to all controlled configurations. Every
-// <=0.5 source-pixel cross-band step probes32 nearest-neighbor module positions.
-// This catches blank separation; it is not a general instance-association proof.
-
-// Quantize only numeric row identity (1e-12 of proposal extent). Raw evidence
-// stays unchanged; nearby physically distinct rows retain separate identities.
-
-// Invalid vetoes require three physically separated paths, and full interval
-// containment so a broad unsupported row cannot borrow a narrow track's support.
-
-/// Diagnose whether a uniform 95-module grid between an accepted run's
-/// boundaries decodes on its own. Never used in acceptance or search; no expected
-/// digits supplied.
-#[must_use]
-pub fn profile_at_run_boundary(p: &[f32], left: f64, right: f64) -> Option<[u8; 13]> {
-    if p.len() < 2
-        || !left.is_finite()
-        || !right.is_finite()
-        || left >= right
-        || left < -0.5
-        || right > crate::numeric::usize_f64(p.len()) - 0.5
-        || p.iter().any(|x| !x.is_finite() || !(0.0..=1.0).contains(x))
-    {
-        return None;
-    }
-    let mut modules = [0.; 95];
-    for (i, v) in modules.iter_mut().enumerate() {
-        let x = (left + (crate::numeric::usize_f64(i) + 0.5) * (right - left) / 95.)
-            .clamp(0., crate::numeric::usize_f64(p.len() - 1));
-        let j = crate::numeric::f64_usize(x.floor());
-        let a = p[j];
-        *v = a
-            + (p[(j + 1).min(p.len() - 1)] - a)
-                * crate::numeric::f64_f32(x - crate::numeric::usize_f64(j));
-    }
-    let a = ean::decode(&modules, 0.1, 0.02);
-    modules.reverse();
-    let b = ean::decode(&modules, 0.1, 0.02);
-    a.or(b).map(|r| r.digits)
-}
 #[cfg(test)]
 mod dark_gap_replay_tests;
 #[cfg(test)]
@@ -559,7 +389,11 @@ mod lowres_threshold_tests;
 #[cfg(test)]
 mod nearest_lowres_tests;
 #[cfg(test)]
-mod segment_diagnostic_tests;
+fn dense_rows() -> [f64; 21] {
+    std::array::from_fn(|i| 0.2 + 0.03 * f64::from(u32::try_from(i).unwrap()))
+}
+#[cfg(test)]
+const FIVE_ROWS: [f64; 5] = [0.2, 0.35, 0.5, 0.65, 0.8];
 #[cfg(test)]
 mod tests;
 #[cfg(all(test, feature = "mode-low"))]

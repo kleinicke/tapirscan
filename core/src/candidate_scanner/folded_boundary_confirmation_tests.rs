@@ -35,11 +35,7 @@ fn narrow_trailing_quiet_needs_four_rows_and_preserves_instances_after_rotation(
                     *p = [319. - p[1], p[0]];
                 }
             }
-            let c = CandidateScanner::default().scan(
-                im,
-                &[quad],
-                Config::new("folded_boundary", false, true, DecoderMode::Many).unwrap(),
-            );
+            let c = CandidateScanner::default().scan_rows(im, &[quad], &dense_rows());
             assert_eq!(
                 c[0].detections.len(),
                 2,

@@ -155,14 +155,13 @@ impl Collector {
             let Ok(m) = crate::scan::transform(q) else {
                 continue;
             };
-            found.extend(crate::candidate_scanner::assemble_many_budget_options(
+            found.extend(crate::candidate_scanner::assemble_many_budget(
                 im,
                 m.0,
                 &self.groups[group].1,
                 work,
                 true,
                 budget,
-                false,
             ));
         }
         found

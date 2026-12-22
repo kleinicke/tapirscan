@@ -30,12 +30,14 @@ fn quartile_radius(histogram: &[usize; 44], run_count: usize) -> usize {
 }
 /// # Errors
 /// Returns `Length` for unsupported profile size or `Value` for non-finite samples or values outside [0, 1].
+#[cfg(test)]
 pub fn normalize(p: &[f32]) -> Result<Vec<f32>, Error> {
     let mut scratch = Scratch::default();
     scratch.prepare(p)?;
     Ok(scratch.normalized)
 }
 impl Scratch {
+    #[cfg(test)]
     fn prepare(&mut self, p: &[f32]) -> Result<(), Error> {
         if !(64..=4096).contains(&p.len()) {
             return Err(Error::Length);
@@ -133,6 +135,7 @@ impl Scratch {
 }
 /// # Errors
 /// Returns `Length` for unsupported profile size or `Value` for non-finite samples or values outside [0, 1].
+#[cfg(test)]
 pub fn decode(p: &[f32], max_symbols: usize) -> Result<Reads, Error> {
     decode_mode(p, max_symbols, false)
 }
@@ -140,12 +143,15 @@ pub fn decode(p: &[f32], max_symbols: usize) -> Result<Reads, Error> {
 /// The scanner enables this only when its explicit guard-bias policy is true.
 /// # Errors
 /// Returns `Length` for unsupported profile size or `Value` for non-finite samples or values outside [0, 1].
+#[cfg(test)]
 pub fn decode_guard_bias(p: &[f32], max_symbols: usize) -> Result<Reads, Error> {
     decode_mode(p, max_symbols, true)
 }
+#[cfg(test)]
 fn decode_mode(p: &[f32], max_symbols: usize, guard_bias: bool) -> Result<Reads, Error> {
     decode_reusing(p, max_symbols, guard_bias, &mut Scratch::default())
 }
+#[cfg(test)]
 pub(crate) fn decode_reusing(
     p: &[f32],
     max_symbols: usize,
@@ -191,7 +197,7 @@ pub(crate) fn decode_reusing_validated(
     Ok(reads)
 }
 
-/// Only call immediately after `decode_reusing` on the same scratch/profile.
+/// Only call immediately after `decode_reusing_validated` on the same scratch/profile.
 pub(crate) fn prepared_short(scratch: &Scratch, max_symbols: usize, guard_bias: bool) -> Reads {
     multi_profile::decode_prepared_short(&scratch.runs, max_symbols, guard_bias)
 }

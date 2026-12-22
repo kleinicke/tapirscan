@@ -23,8 +23,8 @@ if sys.platform == "win32":
 else:
     import fcntl
 
-# Embedded copies of the core and multiformat crates keep their full library APIs;
-# each mode's engine uses only part of them. Engine modules are linted normally.
+# Each mode's engine uses only part of its copy of the core crate. The single
+# multiformat copy and the engine modules are linted normally.
 LIBRARY_LINTS = "#[allow(dead_code, unused_imports)]"
 # Seconds between attempts to take the package lock, and between the messages
 # that say a build is waiting for it.
@@ -56,7 +56,6 @@ def copy_module(
     files = {
         str(path.relative_to(source)): path.read_text(encoding="utf-8")
         for path in sorted(source.rglob("*.rs"))
-        if "bin" not in path.relative_to(source).parts
     }
     result = json.loads(
         subprocess.check_output(
@@ -193,7 +192,7 @@ def assemble(destination: Path) -> None:
             rewriter=rewriter,
         )
     )
-    modules.append(f"{LIBRARY_LINTS}\npub(crate) mod multiformat;")
+    modules.append("pub(crate) mod multiformat;")
     (generated / "mod.rs").write_text("\n".join(modules) + "\n", encoding="utf-8")
     entries = [
         f'    ("{name}", {str(enabled).lower()}),'

@@ -33,31 +33,6 @@ fn codewords(matrix: &[bool]) -> Option<[u16; 144]> {
     Some(words)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-#[must_use]
-pub fn diagnostic_words(matrix: &[bool]) -> serde_json::Value {
-    let Some(mut words) = codewords(matrix) else {
-        return serde_json::json!({"stage":"size"});
-    };
-    let field = reed_solomon::words(6, 0x43);
-    let primary = field.correct(&mut words[..20], 10, 1);
-    if primary.is_none() {
-        return serde_json::json!({"stage":"primary"});
-    }
-    let mode = words[0] & 15;
-    let ecc = if mode == 5 { 28 } else { 20 };
-    for offset in 0..2 {
-        let mut block: Vec<_> = (20 + offset..144).step_by(2).map(|i| words[i]).collect();
-        if field.correct(&mut block, ecc, 1).is_none() {
-            return serde_json::json!({"stage":"secondary","mode":mode,"offset":offset});
-        }
-        for (i, value) in (20 + offset..144).step_by(2).zip(block) {
-            words[i] = value;
-        }
-    }
-    serde_json::json!({"stage":"corrected-codewords","mode":mode,"words":words.to_vec()})
-}
-
 fn decode_words(words: &mut [u16; 144]) -> Option<Payload> {
     let field = reed_solomon::words(6, 0x43);
     let mut corrected = field.correct(&mut words[..20], 10, 1)?;

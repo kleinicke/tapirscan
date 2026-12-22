@@ -133,9 +133,6 @@ fn row_step(w: usize, h: usize) -> usize {
 /// periodic textures (checkerboards, stripes, noise) pass the row test at nearly
 /// every run.
 const CHECKS_PER_COLUMN: usize = 16;
-fn centers(bits: &[bool], w: usize, h: usize) -> Vec<Center> {
-    centers_with_rows(bits, w, h, None, None).0
-}
 /// The center and pitches of the bullseye whose row window has its hole at `[x, y]`,
 /// if its vertical and horizontal cross sections and oblique rays show the rings.
 fn crossed(
@@ -369,15 +366,6 @@ impl CenterIndex {
 }
 fn point(t: &[f32; 6], x: f32, y: f32) -> [f32; 2] {
     [t[0] * x + t[1] * y + t[2], t[3] * x + t[4] * y + t[5]]
-}
-#[must_use]
-pub fn diagnostic_centers(bits: &[bool], w: usize, h: usize) -> serde_json::Value {
-    serde_json::json!(
-        centers(bits, w, h)
-            .iter()
-            .map(|c| serde_json::json!({"x":c.x,"y":c.y,"sx":c.sx,"sy":c.sy,"support":c.support}))
-            .collect::<Vec<_>>()
-    )
 }
 fn cell(row: usize, col: usize) -> [f32; 2] {
     [

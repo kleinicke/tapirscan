@@ -29,7 +29,6 @@ fn optional_bands_keep_two_separated_copies_but_not_two_bands_of_one_copy() {
             unfinished: false,
         },
         errors: Vec::new(),
-        candidate_timings_available: false,
     };
     let reads = [(13., 6), (23., 5), (63., 4)].map(|(top, support)| {
         super::super::read::Read::primary(

@@ -4,18 +4,19 @@
 #![forbid(unsafe_code)]
 mod execution;
 mod plan;
-use crate::scanner_clock::Timer;
 use crate::{
     candidate_scanner::{self, Candidate, CandidateScanner, Work},
     sampling::{Error, ImageView},
     scan::{self, Quad},
 };
 #[cfg(test)]
+use plan::scaled_plan;
+#[cfg(test)]
 use plan::{
-    claimed_interval, plan, scaled_plan_allowance, scaled_plan_density, supported_scale_width,
+    claimed_interval, scaled_plan_allowance, scaled_plan_density, supported_scale_width,
     unresolved_plan,
 };
-use plan::{project_claim, projected_interval, scaled_plan};
+use plan::{project_claim, projected_interval};
 #[expect(
     clippy::struct_excessive_bools,
     reason = "These independent research switches form a combinatorial experiment policy, not mutually exclusive states."
@@ -40,7 +41,6 @@ pub struct Policy {
     pub source_identity: bool,
     pub interior_normalization: bool,
     pub guard_bias: bool,
-    pub allow_single_row: bool,
 }
 impl Default for Policy {
     fn default() -> Self {
@@ -59,7 +59,6 @@ impl Default for Policy {
             source_identity: false,
             interior_normalization: false,
             guard_bias: false,
-            allow_single_row: false,
         }
     }
 }
@@ -119,59 +118,6 @@ fn multiple_initial<'a>(items: impl Iterator<Item = &'a candidate_scanner::Detec
 // Two unrelated single-row reads are not corroboration of either width.
 
 impl CandidateScanner {
-    /// Diagnostic only: explicit bounded source rows through real retry/assembly rules.
-    /// The caller's rows are not a deployable scheduler or a coverage claim.
-    /// # Errors
-    /// Returns `Parameters` for invalid scan limits or schedule inputs; propagates invalid quadrilateral and sampling errors.
-    pub fn diagnostic_retry_rows(
-        &mut self,
-        im: ImageView<'_>,
-        q: Quad,
-        fractions: &[f64],
-    ) -> Result<Candidate, Error> {
-        if fractions.len() > 64
-            || fractions
-                .iter()
-                .any(|f| !f.is_finite() || !(0.0..=1.0).contains(f))
-        {
-            return Err(Error::Parameters);
-        }
-        let m = scan::transform(q)?;
-        let mut c = Candidate {
-            index: 0,
-            coverage: q,
-            observations: vec![],
-            detections: vec![],
-            work: Work::default(),
-            ms: 0.,
-            error: false,
-        };
-        for &fraction in fractions {
-            let length = candidate_scanner::distance(
-                candidate_scanner::point(m.0, 0, -0.15, fraction)?,
-                candidate_scanner::point(m.0, 0, 1.15, fraction)?,
-            );
-            let s = Segment {
-                axis: 0,
-                fraction,
-                lo: -0.15,
-                hi: 1.15,
-                samples: crate::numeric::f64_usize(length.ceil().clamp(64., 4096.)),
-                sample_cap: length > 4096.,
-                unresolved: false,
-            };
-            self.retry_segment(im, m.0, s, &mut c, true, true, true);
-        }
-        c.detections = candidate_scanner::assemble_many_budget(
-            im,
-            m.0,
-            &c.observations,
-            &mut c.work,
-            true,
-            &mut candidate_scanner::AssociationBudget::default(),
-        );
-        Ok(c)
-    }
     /// Collect observations along one retry segment with the selected policies.
     fn collect_segment(&mut self, s: Segment, c: &mut Candidate, cleanup: bool, guard_bias: bool) {
         self.collect_policy(
@@ -200,19 +146,11 @@ impl CandidateScanner {
         interior: bool,
         guard_bias: bool,
     ) {
-        #[cfg(all(feature = "diagnostic-tile-events", not(target_arch = "wasm32")))]
-        let observation_start = c.observations.len();
-        let start = Timer::now();
         self.retail.coverage(c.coverage);
         c.work.paths += 1;
         c.work.retry_paths += 1;
         c.work.capped_paths += usize::from(s.sample_cap);
         c.work.unresolved_probe_paths += usize::from(s.unresolved);
-        #[cfg(all(feature = "diagnostic-retry-trace", not(target_arch = "wasm32")))]
-        eprintln!(
-            "{{\"retry\":true,\"axis\":{},\"fraction\":{},\"lo\":{},\"hi\":{},\"samples\":{},\"normalization\":\"global\"}}",
-            s.axis, s.fraction, s.lo, s.hi, s.samples
-        );
         match self.sample_segment(
             im,
             m,
@@ -253,42 +191,8 @@ impl CandidateScanner {
             Err(_) => c.error = true,
         }
         if interior && !c.error && self.normalize_interior(s.lo, s.hi, &mut c.work) {
-            #[cfg(all(feature = "diagnostic-retry-trace", not(target_arch = "wasm32")))]
-            eprintln!("{{\"normalization\":\"interior\"}}");
             self.collect_segment(s, c, cleanup, guard_bias);
         }
-
-        #[cfg(all(feature = "diagnostic-tile-events", not(target_arch = "wasm32")))]
-        eprintln!(
-            "{{\"candidate\":{},\"retry\":{},\"axis\":{},\"fraction\":{},\"lo\":{},\"hi\":{},\"samples\":{},\"observations\":{:?},\"ambiguous\":{}}}",
-            c.index,
-            c.work.retry_paths,
-            s.axis,
-            s.fraction,
-            s.lo,
-            s.hi,
-            s.samples,
-            c.observations[observation_start..]
-                .iter()
-                .filter(|o| !o.ambiguous)
-                .map(|o| o.digits)
-                .collect::<Vec<_>>(),
-            c.observations[observation_start..]
-                .iter()
-                .filter(|o| o.ambiguous)
-                .count()
-        );
-        c.ms += start.ms();
-    }
-    /// # Errors
-    /// Returns `Parameters` for invalid scan limits or schedule inputs; propagates invalid quadrilateral and sampling errors.
-    pub fn scan_all(
-        &mut self,
-        im: ImageView<'_>,
-        candidates: &[Quad],
-        policy: Policy,
-    ) -> Result<Vec<Candidate>, Error> {
-        self.scan_policy(im, candidates, policy, false)
     }
     /// # Errors
     /// Returns `Parameters` for invalid scan limits or schedule inputs; propagates invalid quadrilateral and sampling errors.
@@ -298,16 +202,7 @@ impl CandidateScanner {
         candidates: &[Quad],
         policy: Policy,
     ) -> Result<Vec<Candidate>, Error> {
-        self.scan_policy(im, candidates, policy, true)
-    }
-    fn scan_policy(
-        &mut self,
-        im: ImageView<'_>,
-        candidates: &[Quad],
-        policy: Policy,
-        scaled: bool,
-    ) -> Result<Vec<Candidate>, Error> {
-        self.execute_policy(im, candidates, policy, scaled)
+        self.execute_policy(im, candidates, policy)
     }
 }
 
@@ -372,41 +267,38 @@ mod tests {
         let im = ImageView::new(&pixels, 600, 200, 1, 600).unwrap();
         let q = [[0., 0.], [600., 0.], [600., 200.], [0., 200.]];
         let mut ex = CandidateScanner::default();
-        for scaled in [false, true] {
-            for budget in [0, 1, 3] {
-                let out = ex
-                    .scan_policy(
-                        im,
-                        &[q, [[0.; 2]; 4], q],
-                        Policy {
-                            max_retry_paths_per_candidate: 10,
-                            max_retry_paths_per_frame: budget,
-                            ..Policy::default()
-                        },
-                        scaled,
-                    )
-                    .unwrap();
-                assert_eq!(out.len(), 3);
-                assert!(out[1].error);
-                assert_eq!(out[0].work.paths, 6 + out[0].work.retry_paths);
+        for budget in [0, 1, 3] {
+            let out = ex
+                .scan_scaled(
+                    im,
+                    &[q, [[0.; 2]; 4], q],
+                    Policy {
+                        max_retry_paths_per_candidate: 10,
+                        max_retry_paths_per_frame: budget,
+                        ..Policy::default()
+                    },
+                )
+                .unwrap();
+            assert_eq!(out.len(), 3);
+            assert!(out[1].error);
+            assert_eq!(out[0].work.paths, 6 + out[0].work.retry_paths);
 
-                assert_eq!(out[2].work.paths, 6 + out[2].work.retry_paths);
+            assert_eq!(out[2].work.paths, 6 + out[2].work.retry_paths);
 
-                assert!(out[0].work.retry_paths_pending > 0);
-                assert!(out[2].work.retry_paths_pending > 0);
-                assert_eq!(
-                    out.iter().map(|c| c.work.retry_paths).sum::<usize>(),
-                    budget
-                );
-                if budget == 3 {
-                    assert_eq!(out[0].work.retry_paths, 2);
-                    assert_eq!(out[2].work.retry_paths, 1);
-                }
+            assert!(out[0].work.retry_paths_pending > 0);
+            assert!(out[2].work.retry_paths_pending > 0);
+            assert_eq!(
+                out.iter().map(|c| c.work.retry_paths).sum::<usize>(),
+                budget
+            );
+            if budget == 3 {
+                assert_eq!(out[0].work.retry_paths, 2);
+                assert_eq!(out[2].work.retry_paths, 1);
             }
         }
-        assert!(ex.scan_all(im, &vec![q; 65], Policy::default()).is_err());
+        assert!(ex.scan_scaled(im, &vec![q; 65], Policy::default()).is_err());
         assert!(
-            ex.scan_all(
+            ex.scan_scaled(
                 im,
                 &[q],
                 Policy {
@@ -422,12 +314,13 @@ mod tests {
         let quad = [[0., 0.], [2400., 0.], [2400., 800.], [0., 800.]];
         let m = scan::transform(quad).unwrap();
         let mut dense = Work::default();
-        let a = plan(m.0, Policy::default(), &mut dense).unwrap();
+        let a =
+            scaled_plan_allowance(m.0, Policy::default(), &mut dense, None, false, 65536).unwrap();
         let mut scaled = Work::default();
         #[cfg(feature = "mode-low")]
-        let b = scaled_plan(m.0, Policy::default(), &mut scaled, Some(2000.), true).unwrap();
+        let b = scaled_plan(m.0, Policy::default(), &mut scaled, Some(2000.)).unwrap();
         #[cfg(not(feature = "mode-low"))]
-        let b = scaled_plan(m.0, Policy::default(), &mut scaled, Some(2_000.), true).unwrap();
+        let b = scaled_plan(m.0, Policy::default(), &mut scaled, Some(2_000.)).unwrap();
 
         assert!(b.len() > 10);
         assert!(b.len() < a.len() / 4);
@@ -436,7 +329,7 @@ mod tests {
         assert!(b.iter().any(|p| p.fraction < 0.15));
         assert!(b.iter().any(|p| p.fraction > 0.85));
         let mut unknown = Work::default();
-        let p = scaled_plan(m.0, Policy::default(), &mut unknown, None, true).unwrap();
+        let p = scaled_plan(m.0, Policy::default(), &mut unknown, None).unwrap();
         assert_eq!(p.len(), 256);
         assert!(unknown.retry_paths_pending > p.len());
     }
@@ -483,7 +376,7 @@ mod tests {
     #[test]
     fn capped_schedule_covers_the_whole_extent_and_both_axes() {
         let m = scan::transform([[0., 0.], [4000., 0.], [4000., 4000.], [0., 4000.]]).unwrap();
-        let p = scaled_plan(m.0, Policy::default(), &mut Work::default(), None, true).unwrap();
+        let p = scaled_plan(m.0, Policy::default(), &mut Work::default(), None).unwrap();
         assert_eq!(p.len(), 256);
         for axis in 0..2 {
             assert!(p.iter().any(|s| s.axis == axis && s.fraction < 0.1));
@@ -499,7 +392,7 @@ mod tests {
     #[test]
     fn unknown_large_region_executes_tiles_on_both_axes() {
         let m = scan::transform([[0., 0.], [8440., 0.], [8440., 3200.], [0., 3200.]]).unwrap();
-        let p = scaled_plan(m.0, Policy::default(), &mut Work::default(), None, true).unwrap();
+        let p = scaled_plan(m.0, Policy::default(), &mut Work::default(), None).unwrap();
         assert_eq!(p.len(), 256);
         for axis in 0..2 {
             let tiles: Vec<_> = p
@@ -517,7 +410,8 @@ mod tests {
             let q = [[0., 0.], [size, 0.], [size, size], [0., size]];
             let m = scan::transform(q).unwrap();
             let mut work = Work::default();
-            let p = plan(m.0, Policy::default(), &mut work).unwrap();
+            let p =
+                scaled_plan_allowance(m.0, Policy::default(), &mut work, None, false, 512).unwrap();
             assert_eq!(p.len(), 512);
             assert!(work.retry_paths_pending > p.len());
             assert!(work.sampling_plan_capped > 0);
@@ -538,7 +432,7 @@ mod tests {
         let im = ImageView::new(&pixels, 500, 200, 1, 500).unwrap();
         let q = [[0., 0.], [500., 0.], [500., 200.], [0., 200.]];
         let mut ex = CandidateScanner::default();
-        let first = ex.scan(im, &[q], candidate_scanner::MULTI_FIXED);
+        let first = ex.scan(im, &[q]);
         assert_eq!(first[0].detections.len(), 1);
         let p = Policy {
             max_association_checks: first[0].work.association_checks,
@@ -561,21 +455,14 @@ mod tests {
     fn unread_small_region_refines_rows_with_explicit_pending_budget() {
         let m = scan::transform([[0., 0.], [350., 0.], [350., 117.], [0., 117.]]).unwrap();
         let mut work = Work::default();
-        let p = scaled_plan(m.0, Policy::default(), &mut work, None, true).unwrap();
+        let p = scaled_plan(m.0, Policy::default(), &mut work, None).unwrap();
         assert_eq!(
             p.iter()
                 .filter(|p| p.axis == 0 && p.lo == -0.15 && p.hi == 1.15)
                 .count(),
             21
         );
-        let known = scaled_plan(
-            m.0,
-            Policy::default(),
-            &mut Work::default(),
-            Some(350.),
-            true,
-        )
-        .unwrap();
+        let known = scaled_plan(m.0, Policy::default(), &mut Work::default(), Some(350.)).unwrap();
         assert_eq!(
             known
                 .iter()
@@ -592,7 +479,6 @@ mod tests {
             },
             &mut work,
             None,
-            true,
         )
         .unwrap();
         assert_eq!(p.len(), 7);
@@ -608,14 +494,7 @@ mod tests {
         for width in [200., 1400., 4000.] {
             let q = [[0., 0.], [7000., 0.], [7000., 200.], [0., 200.]];
             let m = scan::transform(q).unwrap().0;
-            let p = scaled_plan(
-                m,
-                Policy::default(),
-                &mut Work::default(),
-                Some(width),
-                true,
-            )
-            .unwrap();
+            let p = scaled_plan(m, Policy::default(), &mut Work::default(), Some(width)).unwrap();
             let tiles: Vec<_> = p
                 .iter()
                 .filter(|s| s.axis == 0 && (s.lo != -0.15 || s.hi != 1.15))
@@ -636,15 +515,8 @@ mod tests {
     fn unsupported_wide_scale_keeps_density_and_known_budget() {
         let q = [[0., 0.], [3000., 0.], [3000., 1000.], [0., 1000.]];
         let m = scan::transform(q).unwrap().0;
-        let p = scaled_plan_density(
-            m,
-            Policy::default(),
-            &mut Work::default(),
-            Some(420.),
-            true,
-            true,
-        )
-        .unwrap();
+        let p = scaled_plan_density(m, Policy::default(), &mut Work::default(), Some(420.), true)
+            .unwrap();
         assert_eq!(
             p.len(),
             512,
@@ -658,15 +530,8 @@ mod tests {
         );
         let q = [[0., 0.], [600., 0.], [600., 100.], [0., 100.]];
         let m = scan::transform(q).unwrap().0;
-        let p = scaled_plan_density(
-            m,
-            Policy::default(),
-            &mut Work::default(),
-            Some(420.),
-            true,
-            true,
-        )
-        .unwrap();
+        let p = scaled_plan_density(m, Policy::default(), &mut Work::default(), Some(420.), true)
+            .unwrap();
         assert_eq!(
             p.iter()
                 .filter(|s| s.axis == 0 && s.lo == -0.15 && s.hi == 1.15)
@@ -712,7 +577,6 @@ mod tests {
             Policy::default(),
             &mut Work::default(),
             supported_scale_width(matrix, &candidate),
-            true,
         )
         .unwrap();
         assert_eq!(
@@ -746,82 +610,6 @@ mod tests {
         assert!((supported_scale_width(matrix, &candidate).unwrap() - 150.).abs() < 1e-6);
     }
 }
-/// Diagnostic unresolved retry plan before execution; excludes fixed/discovery passes.
-/// This is not a claim that a budget-limited frame executed every returned path.
-/// One scheduled path: axis, row fraction, start, end, and sample count.
-pub type ScheduledPath = (usize, f64, f64, f64, usize);
-/// # Errors
-/// Returns `Parameters` for invalid scan limits or schedule inputs; propagates invalid quadrilateral and sampling errors.
-pub fn diagnostic_unresolved_schedule(
-    q: Quad,
-    remaining: usize,
-) -> Result<Vec<ScheduledPath>, Error> {
-    if remaining > 4096 {
-        return Err(Error::Parameters);
-    }
-    let m = scan::transform(q)?;
-    let policy = Policy {
-        max_retry_paths_per_candidate: remaining,
-        ..Policy::default()
-    };
-    Ok(scaled_plan(m.0, policy, &mut Work::default(), None, true)?
-        .into_iter()
-        .map(|s| (s.axis, s.fraction, s.lo, s.hi, s.samples))
-        .collect())
-}
-#[cfg(test)]
-mod schedule_diagnostic_tests {
-    use super::*;
-    #[test]
-    #[expect(
-        clippy::float_cmp,
-        reason = "This regression checks exact deterministic samples, discrete tags or unchanged geometry; an epsilon would hide a behavior change."
-    )]
-    fn unresolved_schedule_uses_actual_plan() {
-        let q = [[160., 576.], [480., 576.], [480., 744.], [160., 744.]];
-        let p = diagnostic_unresolved_schedule(q, 502).unwrap();
-        assert_eq!(p.len(), 42);
-        let a: Vec<_> = p.iter().filter(|p| p.0 == 0).collect();
-        assert_eq!(a.len(), 21);
-        assert!(a.iter().all(|p| p.4 == 416 && p.2 == -0.15 && p.3 == 1.15));
-        assert!(!a.iter().any(|p| (p.1 - 0.6).abs() < 1e-12));
-        assert!(a.iter().any(|p| (p.1 - 12.5 / 21.).abs() < 1e-12));
-        assert!(diagnostic_unresolved_schedule(q, 4097).is_err());
-    }
-}
-#[cfg(test)]
-mod policy_diagnostic_tests {
-    use super::*;
-    #[test]
-    fn diagnostic_rejects_invalid_rows_before_sampling() {
-        let data = vec![255; 100 * 100];
-        let im = ImageView::new(&data, 100, 100, 1, 100).unwrap();
-        let q = [[10., 10.], [90., 10.], [90., 90.], [10., 90.]];
-        let mut e = CandidateScanner::default();
-        for f in [f64::NAN, f64::INFINITY, -0.01, 1.01] {
-            assert!(matches!(
-                e.diagnostic_retry_rows(im, q, &[f]),
-                Err(Error::Parameters)
-            ));
-        }
-        assert!(e.diagnostic_retry_rows(im, q, &[0.5; 65]).is_err());
-        assert!(e.diagnostic_retry_rows(im, [[0., 0.]; 4], &[0.5]).is_err());
-    }
-    #[test]
-    fn blank_and_duplicate_rows_supply_no_evidence() {
-        let data = vec![255; 100 * 100];
-        let im = ImageView::new(&data, 100, 100, 1, 100).unwrap();
-        let q = [[10., 10.], [90., 10.], [90., 90.], [10., 90.]];
-        let mut e = CandidateScanner::default();
-        for f in [vec![], vec![0.5], vec![0.5; 64], vec![0., 1.]] {
-            let c = e.diagnostic_retry_rows(im, q, &f).unwrap();
-            assert!(c.observations.is_empty() && c.detections.is_empty());
-            assert_eq!(c.work.paths, f.len());
-            assert!(!c.error);
-            assert_eq!(c.work.association_truncated, 0);
-        }
-    }
-}
 #[cfg(test)]
 mod tile_completion_tests {
     use super::*;
@@ -836,8 +624,7 @@ mod tile_completion_tests {
                 ..Policy::default()
             };
             let paths =
-                scaled_plan_allowance(matrix.0, policy, &mut work, None, true, false, 65536)
-                    .unwrap();
+                scaled_plan_allowance(matrix.0, policy, &mut work, None, false, 65536).unwrap();
             assert_eq!(
                 paths.len(),
                 work.retry_paths_pending,
@@ -855,7 +642,7 @@ mod tile_completion_tests {
     fn visits_every_counted_pair_when_it_fits_and_keeps_caps() {
         let m = scan::transform([[0., 0.], [600., 0.], [600., 100.], [0., 100.]]).unwrap();
         let mut work = Work::default();
-        let p = scaled_plan(m.0, Policy::default(), &mut work, None, true).unwrap();
+        let p = scaled_plan(m.0, Policy::default(), &mut work, None).unwrap();
         assert_eq!(p.len(), work.retry_paths_pending);
         assert!(p.len() <= 128);
         for (i, a) in p.iter().enumerate() {
@@ -874,7 +661,6 @@ mod tile_completion_tests {
                 },
                 &mut w,
                 None,
-                true,
             )
             .unwrap();
             assert_eq!(q.len(), limit);
@@ -889,42 +675,18 @@ mod tile_completion_tests {
     }
 }
 
-// Deliberately lossy research ablation, not a proven absence-of-barcode test.
-// Every candidate's fixed pass and mandatory native discovery precede this.
-// The planner has already added these rows to retry_paths_pending. Removing
-// materialized retry paths must NOT decrement that unresolved-work counter.
+/// No retries for a candidate whose discovery rows have too few runs for a symbol: lossy,
+/// as those rows may all have missed it. `retry_paths_pending` keeps counting the rows.
 #[cfg(feature = "mode-low")]
-fn defer_structurally_weak_retries(
-    c: &mut Candidate,
-    scaled: bool,
-    paths: Vec<Segment>,
-) -> Vec<Segment> {
-    #[cfg(feature = "mode-low")]
-    {
-        if scaled
-            && matches!(c.work.discovery_paths, 5 | 10)
-            && c.work.accepted_paths == 0
-            && c.work.max_run_count < 30
-        {
-            c.work.structural_retry_skipped += paths.len();
-            Vec::new()
-        } else {
-            paths
-        }
+fn defer_structurally_weak_retries(c: &mut Candidate, paths: Vec<Segment>) -> Vec<Segment> {
+    let weak = matches!(c.work.discovery_paths, 5 | 10)
+        && c.work.accepted_paths == 0
+        && c.work.max_run_count < 30;
+    if !weak {
+        return paths;
     }
-    #[cfg(not(feature = "mode-low"))]
-    {
-        if scaled
-            && c.work.discovery_paths == 10
-            && c.work.accepted_paths == 0
-            && c.work.max_run_count < 30
-        {
-            c.work.structural_retry_skipped += paths.len();
-            Vec::new()
-        } else {
-            paths
-        }
-    }
+    c.work.structural_retry_skipped += paths.len();
+    Vec::new()
 }
 #[cfg(all(test, feature = "mode-low"))]
 mod structural_retry_tests {
@@ -1006,19 +768,18 @@ mod structural_retry_tests {
     }
     #[test]
     fn structural_boundary_supported_and_incomplete_discovery_are_not_suppressed() {
-        for (scaled, discovery, accepted, runs, skip) in [
-            (true, 10, 0, 29, true),
-            (true, 10, 0, 30, false),
-            (true, 10, 1, 0, false),
-            (true, 9, 0, 0, false),
-            (false, 10, 0, 0, false),
+        for (discovery, accepted, runs, skip) in [
+            (10, 0, 29, true),
+            (10, 0, 30, false),
+            (10, 1, 0, false),
+            (9, 0, 0, false),
         ] {
             let mut c = candidate();
             c.work.discovery_paths = discovery;
             c.work.accepted_paths = accepted;
             c.work.max_run_count = runs;
             c.work.retry_paths_pending = 7;
-            let p = defer_structurally_weak_retries(&mut c, scaled, vec![segment(), segment()]);
+            let p = defer_structurally_weak_retries(&mut c, vec![segment(), segment()]);
             assert_eq!(p.len(), if skip { 0 } else { 2 });
             assert_eq!(c.work.structural_retry_skipped, if skip { 2 } else { 0 });
             assert_eq!(c.work.retry_paths_pending, 7);
@@ -1092,10 +853,9 @@ mod unresolved_256_tests {
             let m = scan::transform([[0., 0.], [w, 0.], [w, h], [0., h]]).unwrap();
             let mut before = Work::default();
             let mut after = Work::default();
-            let a =
-                scaled_plan_allowance(m.0, Policy::default(), &mut before, None, true, false, 128)
-                    .unwrap();
-            let b = scaled_plan(m.0, Policy::default(), &mut after, None, true).unwrap();
+            let a = scaled_plan_allowance(m.0, Policy::default(), &mut before, None, false, 128)
+                .unwrap();
+            let b = scaled_plan(m.0, Policy::default(), &mut after, None).unwrap();
             assert_eq!(a.len(), 128);
             assert_eq!(b.len(), 256);
             assert_eq!(before.retry_paths_pending, after.retry_paths_pending);
@@ -1122,7 +882,6 @@ mod unresolved_256_tests {
                     },
                     &mut work,
                     None,
-                    true,
                 )
                 .unwrap();
                 assert_eq!(p.len(), cap);

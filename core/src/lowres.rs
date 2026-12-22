@@ -90,14 +90,13 @@ pub(crate) fn recover(
                 })
                 .collect();
             if let Ok(m) = scan::transform(q) {
-                let mut detections = candidate_scanner::assemble_many_budget_options(
+                let mut detections = candidate_scanner::assemble_many_budget(
                     image,
                     m.0,
                     &observations,
                     &mut candidate.work,
                     true,
                     association,
-                    false,
                 );
                 if !detections.is_empty() {
                     candidate.work.accepted_paths += 2;

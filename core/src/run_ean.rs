@@ -109,6 +109,7 @@ pub struct Evidence {
     pub cost: f32,
     pub gap: f32,
 }
+#[cfg(test)]
 #[must_use]
 pub fn decode(widths: &[f32]) -> Option<[u8; 13]> {
     decode_evidence(widths).map(|e| e.digits)
@@ -488,6 +489,7 @@ mod tests {
 
 /// Diagnostic observed bar/space bias from guard widths only. Never selected by
 /// expected digits or checksum. Missing transitions/guards are not synthesized.
+#[cfg(test)]
 #[must_use]
 pub fn decode_guard_bias(widths: &[f32]) -> Option<Evidence> {
     decode_evidence(&guard_bias_widths(widths)?)
@@ -532,102 +534,6 @@ fn guard_bias_widths_global(widths: &[f32]) -> Option<[f32; 59]> {
     let corrected: [f32; 59] =
         std::array::from_fn(|i| widths[i] - if i % 2 == 0 { bias } else { -bias });
     Some(corrected)
-}
-
-/// Diagnostic visual rankings before checksum rejection. Never used to select
-/// an alternative checksum-valid value in the runtime decoder.
-#[derive(Clone, Debug)]
-pub struct DiagnosticParity {
-    pub digits: [u8; 13],
-    pub cost: f32,
-    pub maximum_digit_cost: f32,
-    pub minimum_digit_gap: f32,
-    pub digit_costs: [f32; 12],
-    pub checksum_valid: bool,
-}
-#[must_use]
-pub fn diagnostic_parities(widths: &[f32]) -> Option<Vec<DiagnosticParity>> {
-    if widths.len() != 59 || widths.iter().any(|v| !v.is_finite() || *v <= 0.) {
-        return None;
-    }
-    let mut result = Vec::with_capacity(10);
-    for first in 0usize..10 {
-        let mut digits = [0; 13];
-        digits[0] = (first).to_le_bytes()[0];
-        let mut costs = [0.; 12];
-        let mut maximum = 0f32;
-        let mut gap = f32::INFINITY;
-        for j in 0..12 {
-            let start = if j < 6 { 3 + j * 4 } else { 32 + (j - 6) * 4 };
-            let side = if j < 6 {
-                ean::parity_side(first, j)
-            } else {
-                b'R'
-            };
-            let d = digit(&widths[start..start + 4], side);
-            digits[j + 1] = d.value;
-            costs[j] = d.cost;
-            maximum = maximum.max(d.cost);
-            gap = gap.min(d.gap);
-        }
-        result.push(DiagnosticParity {
-            digits,
-            cost: costs.iter().sum::<f32>() / 12.,
-            maximum_digit_cost: maximum,
-            minimum_digit_gap: gap,
-            digit_costs: costs,
-            checksum_valid: ean::checksum(&digits),
-        });
-    }
-    result.sort_by(|a, b| a.cost.total_cmp(&b.cost));
-    Some(result)
-}
-#[cfg(test)]
-mod parity_diagnostic_tests {
-    use super::*;
-    #[test]
-    #[expect(
-        clippy::float_cmp,
-        reason = "This regression checks exact deterministic samples, discrete tags or unchanged geometry; an epsilon would hide a behavior change."
-    )]
-    fn rankings_reproduce_best_visual_evidence_without_checksum_repair() {
-        for first in 0u8..10 {
-            let mut d = [first, 9, 0, 1, 2, 3, 4, 1, 2, 3, 4, 5, 0];
-            for c in 0..10 {
-                d[12] = c;
-                if ean::checksum(&d) {
-                    break;
-                }
-            }
-            for bad in [false, true] {
-                let mut value = d;
-                if bad {
-                    value[12] = (value[12] + 1) % 10;
-                }
-                let bits = ean::encode(&value);
-                let mut widths = Vec::new();
-                let mut previous = bits[0];
-                let mut n = 0.;
-                for b in bits {
-                    if b != previous {
-                        widths.push(n);
-                        n = 0.;
-                        previous = b;
-                    }
-                    n += 3.;
-                }
-                widths.push(n);
-                let r = diagnostic_parities(&widths).unwrap();
-                assert_eq!(r.len(), 10);
-                assert_eq!(r[0].digits, value);
-                assert_eq!(r[0].checksum_valid, !bad);
-                assert_eq!(r[0].cost, 0.);
-                assert_eq!(decode(&widths), (!bad).then_some(value));
-            }
-        }
-        assert!(diagnostic_parities(&[]).is_none());
-        assert!(diagnostic_parities(&[f32::NAN; 59]).is_none());
-    }
 }
 
 /// Estimate slowly varying bar/space growth from the three observed guard groups.
