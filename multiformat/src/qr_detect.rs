@@ -6,6 +6,7 @@ mod grid;
 mod micro;
 mod micro_gray;
 pub mod rectangular;
+use crate::binarization::MIDRANGE;
 use crate::{Detection, qr};
 mod partial;
 mod ring;
@@ -757,6 +758,76 @@ fn finder_homography(tl: &Finder, tr: &Finder, bl: &Finder, n: f32) -> Option<[f
     }
     least_squares_homography(&pairs)
 }
+/// Dark where a pixel lies in the lower half of the brightness range around it.
+///
+/// The range comes from a coarse grid of single samples, 32 along the long side, and
+/// reaches four of them to each side. Sampling so sparsely leaves glare spots out, and
+/// averaging the ranges over the same reach follows the light across the frame. Unlike
+/// a cut through the whole histogram, the middle of the range does not depend on how much
+/// of the frame is dark, so it keeps the module widths of blurred symbols. An area whose
+/// range is below the least contrast is light: it holds only noise. A frame that is faint
+/// as a whole lowers that limit to half its own range.
+pub(crate) fn binarize_midrange(gray: &[u8], w: usize, h: usize) -> Vec<bool> {
+    const SAMPLES: usize = 32;
+    const REACH: usize = 4;
+    const LEAST_CONTRAST: u32 = 32;
+    if w == 0 || h == 0 {
+        return Vec::new();
+    }
+    let cell = (w.max(h) / SAMPLES).max(1);
+    let (columns, rows) = (w.div_ceil(cell), h.div_ceil(cell));
+    let grid = |value: &dyn Fn(usize, usize) -> [u32; 2]| -> Vec<[u32; 2]> {
+        (0..columns * rows)
+            .map(|i| value(i % columns, i / columns))
+            .collect()
+    };
+    let around = |x: usize, y: usize| {
+        let across = x.saturating_sub(REACH)..(x + REACH + 1).min(columns);
+        (y.saturating_sub(REACH)..(y + REACH + 1).min(rows))
+            .flat_map(move |row| across.clone().map(move |column| row * columns + column))
+    };
+    let samples = grid(&|x, y| {
+        let at = |cells: usize, limit: usize| (cells * cell + cell / 2).min(limit - 1);
+        [u32::from(gray[at(y, h) * w + at(x, w)]); 2]
+    });
+    let ranges = grid(&|x, y| {
+        around(x, y).fold([u32::MAX, 0], |[low, high], i| {
+            [low.min(samples[i][0]), high.max(samples[i][1])]
+        })
+    });
+    let [low, high] = ranges.iter().fold([u32::MAX, 0], |[low, high], range| {
+        [low.min(range[0]), high.max(range[1])]
+    });
+    let least_contrast = LEAST_CONTRAST.min((high - low).div_ceil(2)).max(1);
+    let cuts: Vec<u8> = grid(&|x, y| {
+        let [low, high, count] = around(x, y).fold([0; 3], |[low, high, count], i| {
+            [low + ranges[i][0], high + ranges[i][1], count + 1]
+        });
+        let flat = high - low < least_contrast * count;
+        [if flat {
+            0
+        } else {
+            (low + high) / (2 * count) + 1
+        }; 2]
+    })
+    .into_iter()
+    .map(|[cut, _]| u8::try_from(cut).unwrap_or(u8::MAX))
+    .collect();
+    let mut out = vec![false; w * h];
+    for (y, (bits, row)) in out
+        .chunks_exact_mut(w)
+        .zip(gray.chunks_exact(w))
+        .enumerate()
+    {
+        let cuts = &cuts[y / cell * columns..];
+        for ((bits, row), &cut) in bits.chunks_mut(cell).zip(row.chunks(cell)).zip(cuts) {
+            for (bit, &pixel) in bits.iter_mut().zip(row) {
+                *bit = pixel < cut;
+            }
+        }
+    }
+    out
+}
 /// Block thresholds in the style of the `ZXing` hybrid binarizer: 8-pixel blocks,
 /// flat blocks inherit their neighbors' black point, and each block uses the mean
 /// black point of its 5x5 block neighborhood.
@@ -1191,46 +1262,42 @@ pub struct Pass {
 }
 /// Threshold modes of a standard pass: the global, local and their inverses.
 const STANDARD_MODES: usize = 4;
-/// Threshold modes of a pass extended by the foreground split.
+/// Threshold modes up to the end of the foreground split.
 const EXTENDED_MODES: usize = 6;
 impl Pass {
-    /// The standard threshold modes; `extended` adds the foreground split.
+    /// The standard threshold modes under the full budget.
     #[must_use]
-    pub fn effort(extended: bool) -> Self {
+    pub fn standard() -> Self {
         Self {
-            modes: 0..if extended {
-                EXTENDED_MODES
-            } else {
-                STANDARD_MODES
-            },
+            modes: 0..STANDARD_MODES,
             budget: FULL_BUDGET,
         }
     }
 }
-/// The QR reader of the multi-format groups under `policy`: effort 2 adds the
-/// foreground split and searches frames up to one megapixel again after sharpening;
-/// its reads join unless the same payload already covers that area.
+/// The threshold image of a mode: the frame-wide modes 0 and 2 take the middle of the
+/// brightness range around a pixel instead of one cut for the whole frame.
+fn image_of(mode: usize) -> usize {
+    match mode {
+        0 => MIDRANGE,
+        2 => MIDRANGE + 1,
+        _ => mode,
+    }
+}
+/// The QR reader of the multi-format groups under `policy`.
 ///
 /// # Panics
 ///
 /// Panics if a supplied binary image or region dimensions are inconsistent.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "The group reader carries the frame, shared region and threshold state, mode policy, effort and symbol selection."
-)]
 pub fn detect_group(
     image: &[u8],
-    w: usize,
-    h: usize,
+    [w, h]: [usize; 2],
     regions: &mut crate::regions::Regions,
     binary_images: &mut crate::binarization::Images<'_>,
     policy: Policy,
-    effort: usize,
     symbols: Symbols,
 ) -> (Vec<Detection>, bool) {
-    let pass = Pass::effort(effort > 1);
-    let (mut reads, mut limited) =
-        detect_symbols(w, h, regions, binary_images, policy, pass.clone(), symbols);
+    let pass = Pass::standard();
+    let (mut reads, limited) = detect_symbols(w, h, regions, binary_images, policy, pass, symbols);
     evidence_retry(
         image,
         [w, h],
@@ -1240,27 +1307,9 @@ pub fn detect_group(
         policy,
         symbols,
     );
-    if effort > 1 && w * h <= SHARPEN_MAX_PIXELS {
-        let enhanced = crate::qr_enhance::sharpen(image, w, h);
-        let mut recovery = crate::binarization::Images::new(&enhanced, w, h);
-        let (extra, extra_limited) =
-            detect_symbols(w, h, regions, &mut recovery, policy, pass, symbols);
-        limited |= extra_limited;
-        for read in extra {
-            if !reads.iter().any(|prior| {
-                prior.format == read.format
-                    && prior.text == read.text
-                    && prior.structured_append == read.structured_append
-                    && crate::regions::overlap(&prior.polygon, &read.polygon) >= 0.65
-            }) {
-                reads.push(read);
-            }
-        }
-    }
     (reads, limited)
 }
-/// Frames up to this size take the sharpened passes of [`detect_group`] and
-/// [`evidence_retry`].
+/// Frames up to this size take the sharpened pass of [`evidence_retry`].
 pub const SHARPEN_MAX_PIXELS: usize = 1_048_576;
 /// Retry a frame whose standard pass read nothing (`reads` empty) but left an
 /// undecoded region of the selected `symbols`, or a grid close to one
@@ -1317,7 +1366,7 @@ pub fn evidence_retry(
         let mut recovery = crate::binarization::Images::new(&enhanced, w, h);
         let pass = Pass {
             budget: EVIDENCE_BUDGET,
-            ..Pass::effort(false)
+            ..Pass::standard()
         };
         *reads = detect_symbols(w, h, &mut scratch, &mut recovery, policy, pass, symbols).0;
     }
@@ -1485,7 +1534,11 @@ pub fn detect_symbols(
         if mode >= EXTENDED_MODES && !binary_images.has_qr_upper_contrast() {
             continue;
         }
-        if binary_images.is_duplicate(mode) && results.len() == prior_count {
+        if mode < STANDARD_MODES
+            && mode % 2 == 1
+            && results.len() == prior_count
+            && binary_images.same(MIDRANGE, 1)
+        {
             continue;
         }
         // Once a symbol is read, the inverse modes are skipped, and the local mode decodes
@@ -1498,7 +1551,7 @@ pub fn detect_symbols(
         prior_count = results.len();
         let step = row_step(w, h);
         let gray = binary_images.gray();
-        let (image, row_cache) = binary_images.get_with_runs(mode, step);
+        let (image, row_cache) = binary_images.get_with_runs(image_of(mode), step);
         let (mut finders, capped) = finders_with_rows(image, w, h, Some(row_cache));
         if settled {
             let unclaimed = finders
@@ -1970,7 +2023,7 @@ pub fn detect_symbols(
     }
     for (mode, finders) in partial_modes {
         limited |= partial::recover(
-            binary_images.get(mode),
+            binary_images.get(image_of(mode)),
             w,
             h,
             &finders,
@@ -2746,6 +2799,52 @@ mod policy_tests {
         }
     }
 
+    /// Vertical stripes seven pixels wide with the dark and light level of each column.
+    fn stripes(side: usize, levels: impl Fn(usize) -> [u8; 2]) -> Vec<u8> {
+        (0..side * side)
+            .map(|i| levels(i % side)[usize::from((i % side / 7).is_multiple_of(2))])
+            .collect()
+    }
+    #[test]
+    fn the_middle_of_the_range_follows_the_light_and_leaves_glare_out() {
+        let side = 320;
+        let mut gray = stripes(side, |x| if x < 160 { [60, 200] } else { [20, 70] });
+        // A glare spot between the samples, which lie at 5, 15, 25, ...
+        for y in 98..103 {
+            gray[y * side + 268..y * side + 273].fill(255);
+        }
+        let bits = super::binarize_midrange(&gray, side, side);
+        for (i, &dark) in bits.iter().enumerate() {
+            let x = i % side;
+            // Eight cells beside the edge of the shadow mix both ranges.
+            if x.abs_diff(160) > 80 {
+                let speck = gray[i] == 255;
+                assert_eq!(dark, !speck && x / 7 % 2 == 1, "pixel {i}");
+            }
+        }
+    }
+    #[test]
+    fn faint_frames_keep_their_symbols_and_flat_areas_stay_light() {
+        let side = 320;
+        let faint = stripes(side, |_| [100, 110]);
+        let bits = super::binarize_midrange(&faint, side, side);
+        assert!((0..side * side).all(|i| bits[i] == (faint[i] == 100)));
+        let part = stripes(side, |x| if x < 160 { [40, 220] } else { [180, 190] });
+        let bits = super::binarize_midrange(&part, side, side);
+        assert!((0..side * side).all(|i| i % side < 240 || !bits[i]));
+        assert_eq!(bits[7], part[7] == 40);
+    }
+    #[test]
+    fn small_frames_have_a_midrange_image() {
+        for (w, h) in [(0, 0), (0, 4), (1, 1), (3, 2), (33, 1), (1, 70), (65, 31)] {
+            let uniform = super::binarize_midrange(&vec![90; w * h], w, h);
+            assert_eq!(uniform, vec![false; w * h]);
+        }
+        assert_eq!(
+            super::binarize_midrange(&[10, 200, 10, 200, 10, 200], 3, 2),
+            [true, false, true, false, true, false]
+        );
+    }
     #[test]
     fn settled_modes_still_read_a_symbol_in_shadow_but_not_one_inverted() {
         use super::{Pass, detect_with};
@@ -2756,7 +2855,7 @@ mod policy_tests {
             draw_tapirscan(&mut gray, w, 8, [30, 220]);
             draw_tapirscan(&mut gray, w, 136, second);
             let mut images = Images::new(&gray, w, h);
-            let pass = Pass::effort(false);
+            let pass = Pass::standard();
             let found = detect_with(
                 w,
                 h,

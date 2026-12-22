@@ -7,14 +7,17 @@ enum ContrastCut {
     Value(u8),
 }
 
+/// Threshold mode of [`crate::qr_detect::binarize_midrange`]; the next mode is its inverse.
+pub(crate) const MIDRANGE: usize = 8;
+
 #[derive(Clone)]
 pub struct Images<'a> {
     gray: &'a [u8],
     width: usize,
     height: usize,
     // Shared so that clones (one per parallel reader) do not copy the images.
-    cached: [Option<std::sync::Arc<Vec<bool>>>; 8],
-    row_offsets: [Option<RowOffsets>; 4],
+    cached: [Option<std::sync::Arc<Vec<bool>>>; 10],
+    row_offsets: [Option<RowOffsets>; 5],
     identical_thresholds: Option<bool>,
     qr_contrast_cut: ContrastCut,
     qr_upper_cut: ContrastCut,
@@ -256,8 +259,8 @@ impl<'a> Images<'a> {
             gray,
             width,
             height,
-            cached: [None, None, None, None, None, None, None, None],
-            row_offsets: [None, None, None, None],
+            cached: [const { None }; 10],
+            row_offsets: [const { None }; 5],
             identical_thresholds: None,
             qr_contrast_cut: ContrastCut::Uncomputed,
             qr_upper_cut: ContrastCut::Uncomputed,
@@ -359,12 +362,22 @@ impl<'a> Images<'a> {
         }
         self.identical_thresholds == Some(true)
     }
+    /// Whether two modes give the same image. Block thresholds stand alone.
+    pub(crate) fn same(&mut self, first: usize, second: usize) -> bool {
+        if self.hybrid {
+            return false;
+        }
+        let _ = self.get(first);
+        let _ = self.get(second);
+        self.cached[first] == self.cached[second]
+    }
     /// Return global/local threshold pixels (modes 0/1) or their inverse (2/3).
-    /// Internal QR recovery additionally uses checked lower (4/5) and upper (6/7) foreground splits.
+    /// The QR reader additionally uses checked lower (4/5) and upper (6/7) foreground
+    /// splits and the [`MIDRANGE`] threshold with its inverse.
     ///
     /// # Panics
     ///
-    /// Panics if `mode` is outside the eight cached slots. Local thresholding
+    /// Panics if `mode` is outside the ten cached slots. Local thresholding
     /// may also panic if the dimensions are inconsistent with the grayscale buffer.
     #[must_use]
     pub fn get(&mut self, mode: usize) -> &[bool] {
@@ -378,7 +391,9 @@ impl<'a> Images<'a> {
                     unreachable!("QR contrast availability checked before use");
                 };
                 self.gray.iter().map(|&pixel| pixel <= cut).collect()
-            } else if mode == 5 || mode == 7 {
+            } else if mode == MIDRANGE {
+                crate::qr_detect::binarize_midrange(self.gray, self.width, self.height)
+            } else if mode == 5 || mode == 7 || mode == MIDRANGE + 1 {
                 self.get(mode - 1).iter().map(|bit| !*bit).collect()
             } else if mode == 1 && self.hybrid {
                 crate::qr_detect::binarize_hybrid(self.gray, self.width, self.height)

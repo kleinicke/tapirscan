@@ -150,12 +150,10 @@ pub fn read(
     match reader {
         Reader::QrCode(symbols) => qr_detect::detect_group(
             image,
-            width,
-            height,
+            [width, height],
             regions,
             binary_images,
             qr_detect::Policy::for_mode(mode.scanner()),
-            effort,
             symbols,
         ),
         Reader::DataMatrix => {

@@ -25,6 +25,11 @@
   wide elements. This replaces the earlier gray-level readers and the retries with
   strong contrast. With the default formats, Medium reads 6,230 instead of 6,141
   codes on 3,080 test photos of many formats in 4 % less time.
+- Every mode reads more small and blurred QR codes, above all on sheets with many of
+  them: the reader follows the light across the frame instead of using one threshold
+  for all of it. On 1,006 test photos with 2,410 QR codes, Medium reads 1,721 instead
+  of 1,660 and Low 1,650 instead of 1,600, in the same time. Photos with one or a few
+  large codes read about as before.
 - The writer API (`tapirscan/write`, `tapirscan.write`) is no longer a preview.
 - Medium reads Data Matrix codes in large photos (long side over 3,072 pixels)
   faster, about 8–10 % less scan time on 12-megapixel photos with the common

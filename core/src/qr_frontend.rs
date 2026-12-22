@@ -1,10 +1,10 @@
 //! QR-only production frontend: the shared multiformat detector under this
-//! mode's [`Policy`], plus block-threshold, evidence, finder-pair window and sharpened
+//! mode's [`Policy`], plus block-threshold, evidence and finder-pair window
 //! retries and halved copies of unread frames with large finders. The multi-format groups
 //! use the same detector and policy without the window retry.
 use barcode_multiformat::numeric::{f32_usize, usize_f32};
 use barcode_multiformat::qr_detect::{self, FULL_BUDGET, Pass, Policy, Symbols};
-use barcode_multiformat::{Detection, Scan, binarization, qr_enhance};
+use barcode_multiformat::{Detection, Scan, binarization};
 
 /// This mode's QR detection choices.
 const POLICY: Policy = Policy::for_mode(if cfg!(feature = "mode-low") { 0 } else { 1 });
@@ -24,7 +24,7 @@ fn detect(
 pub fn scan(image: &[u8], width: usize, height: usize) -> Scan {
     scan_impl(image, width, height, false, 0)
 }
-/// Scan QR with the block thresholds and sharpening of `effort`.
+/// Scan QR; `effort` 1 adds the retries of unread frames.
 #[must_use]
 pub fn scan_with_effort(image: &[u8], width: usize, height: usize, effort: usize) -> Scan {
     scan_impl(image, width, height, false, effort)
@@ -75,10 +75,6 @@ const REDUCED_WINDOWS: usize = 1;
 /// Long side in pixels of a Full HD frame, up to which an unread frame with large
 /// finders is halved.
 const FULL_HD_SIDE: usize = 1920;
-/// Threshold mode of the upper contrast cut of [`binarization::Images`].
-const UPPER_CONTRAST: std::ops::Range<usize> = 6..7;
-/// Distinct finder patterns an unread frame needs for the upper contrast pass.
-const UPPER_CONTRAST_FINDERS: usize = 3;
 /// Smallest module size in pixels of the three finders that admit the halved copy.
 const HALF_COPY_MODULE: f32 = 16.;
 /// Decode attempts of each window pass. A window holds one candidate symbol, whose
@@ -370,25 +366,20 @@ fn further_symbols(
 /// bounded budget that stops quietly.
 ///
 /// Block thresholds follow sharp shadow edges and large modules that the 33-pixel local
-/// mean misses: tried at effort 1 where a QR candidate stayed unread, at effort 2 on
-/// every unread frame. The global upper contrast cut reads symbols whose finders the
-/// other thresholds find but whose modules they split (light modules, cropped quiet
-/// zones): at effort 2 (Medium's extended retry), where finder
-/// patterns were found; retail texture forms such patterns on most frames of a mixed
-/// selection, so Medium's first scan does not take it. A frame up to Full HD whose
+/// mean misses: tried where a QR candidate stayed unread. A frame up to Full HD whose
 /// finders include three large ones that could be one symbol is scanned on a halved
-/// copy, from Medium up: there the finder cores span more than the local mean's 33
-/// pixels, as in the block thresholds' case, and averaging also smooths the modules.
+/// copy: there the finder cores span more than the local mean's 33 pixels, as in the
+/// block thresholds' case, and averaging also smooths the modules. Low, at effort 0,
+/// takes neither.
 fn unread_passes(
     image: &[u8],
     width: usize,
     height: usize,
     effort: usize,
     regions: &mut barcode_multiformat::regions::Regions,
-    binary: &mut binarization::Images<'_>,
 ) -> Vec<Detection> {
     let mut reads = Vec::new();
-    if effort >= 1 && (effort >= 2 || !regions.candidates.is_empty()) {
+    if effort >= 1 && !regions.candidates.is_empty() {
         let mut hybrid = binarization::Images::new_hybrid(image, width, height);
         for modes in [1..2, 3..4] {
             let pass = Pass {
@@ -398,23 +389,12 @@ fn unread_passes(
             reads.extend(detect(width, height, regions, &mut hybrid, pass).0);
         }
     }
-    let distinct = unread_finders(&regions.qr_finders, &[]);
-    if reads.is_empty() && effort >= 2 && distinct.len() >= UPPER_CONTRAST_FINDERS {
-        let pass = Pass {
-            modes: UPPER_CONTRAST,
-            budget: HYBRID_BUDGET,
-        };
-        // Candidates it leaves unread stay out of the frame's regions, which steer the
-        // facade's later recoveries.
-        let mut scratch = barcode_multiformat::regions::Regions::default();
-        reads.extend(detect(width, height, &mut scratch, binary, pass).0);
-    }
     if reads.is_empty()
         && effort >= 1
         && width.max(height) <= FULL_HD_SIDE
-        && large_triple(&distinct)
+        && large_triple(&unread_finders(&regions.qr_finders, &[]))
     {
-        reads.extend(scan_half(image, width, height, effort));
+        reads.extend(scan_half(image, width, height));
     }
     reads
 }
@@ -449,16 +429,14 @@ fn large_triple(finders: &[[f32; 4]]) -> bool {
     })
 }
 
-/// Scan the frame averaged over 2 x 2 blocks with the full pass of `effort` (Medium's
-/// extended retry of the same frame thus also tries the extended modes; a budget like
-/// the other unread passes' lost reads), and map the reads back. Its limited flag is
+/// Scan the frame averaged over 2 x 2 blocks with the full pass (a budget like the
+/// other unread passes' lost reads), and map the reads back. Its limited flag is
 /// not kept: the frame's own passes report the frame.
-fn scan_half(image: &[u8], width: usize, height: usize, effort: usize) -> Vec<Detection> {
+fn scan_half(image: &[u8], width: usize, height: usize) -> Vec<Detection> {
     let (copy, w, h) = window_pixels(image, width, [0, 0, width, height], 2);
     let mut binary = binarization::Images::new(&copy, w, h);
     let mut regions = barcode_multiformat::regions::Regions::default();
-    let pass = Pass::effort(effort > 1);
-    let (mut reads, _) = detect(w, h, &mut regions, &mut binary, pass);
+    let (mut reads, _) = detect(w, h, &mut regions, &mut binary, Pass::standard());
     map_back(&mut reads, 2, [0, 0]);
     reads
 }
@@ -488,7 +466,7 @@ fn scan_frame(
             modes: 4..8,
             budget: FULL_BUDGET,
         },
-        (false, false) => Pass::effort(effort > 1),
+        (false, false) => Pass::standard(),
         (true, true) => Pass {
             modes: WINDOW_FOREGROUND,
             budget: WINDOW_BUDGET,
@@ -498,9 +476,9 @@ fn scan_frame(
             budget: WINDOW_BUDGET,
         },
     };
-    let (mut reads, mut limited) = detect(width, height, &mut regions, binary, pass);
+    let (mut reads, limited) = detect(width, height, &mut regions, binary, pass);
     if !foreground && !window && reads.is_empty() {
-        let extra = unread_passes(image, width, height, effort, &mut regions, binary);
+        let extra = unread_passes(image, width, height, effort, &mut regions);
         reads.extend(extra);
     }
     // Low retries a frame that read nothing but holds QR evidence.
@@ -519,23 +497,6 @@ fn scan_frame(
         let further = further_symbols(image, width, height, &regions.qr_finders, &reads);
         reads.extend(further);
     }
-    if !foreground && effort > 1 && width * height <= qr_detect::SHARPEN_MAX_PIXELS {
-        let enhanced = qr_enhance::sharpen(image, width, height);
-        let mut recovery = binarization::Images::new(&enhanced, width, height);
-        let pass = Pass::effort(true);
-        let (extra, extra_limited) = detect(width, height, &mut regions, &mut recovery, pass);
-        limited |= extra_limited;
-        for read in extra {
-            if !reads.iter().any(|prior| {
-                prior.text == read.text
-                    && prior.structured_append == read.structured_append
-                    && barcode_multiformat::regions::overlap(&prior.polygon, &read.polygon) >= 0.65
-            }) {
-                reads.push(read);
-            }
-        }
-    }
-
     reads.sort_by_key(|r| std::cmp::Reverse(r.support));
     let mut distinct: Vec<Detection> = Vec::new();
     for read in reads {
@@ -658,7 +619,7 @@ mod tests {
     #[test]
     fn halved_frames_read_in_source_coordinates() {
         let image = frame(600, 500, [100, 100], 16);
-        let reads = scan_half(&image, 600, 500, 1);
+        let reads = scan_half(&image, 600, 500);
         assert_eq!(reads.len(), 1);
         assert_eq!(reads[0].text, "TAPIRSCAN");
         let expected = [[100., 100.], [436., 100.], [436., 436.], [100., 436.]];

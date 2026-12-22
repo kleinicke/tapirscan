@@ -1422,33 +1422,16 @@ fn scan_additional(
         #[cfg(not(feature = "low"))]
         scans.extend(grid_retries);
     }
-    // Foreground thresholds for unresolved QR frames. Restoration has a smaller pixel
-    // budget because it introduces another image and threshold search.
+    // Foreground thresholds for unresolved QR frames.
     #[cfg(not(feature = "low"))]
     if qr_foreground_wanted(two_d_mask, matrix, image.width * image.height, &scans)
         && pixels.iter().any(|&value| value != 0 && value != 255)
     {
-        let foreground =
-            barcode_research_core::qr_frontend::scan_foreground(pixels, image.width, image.height);
-        let restore =
-            foreground.barcodes.is_empty() && image.width * image.height <= SMALL_FRAME_PIXELS;
-        scans.push(foreground);
-        if restore {
-            let sharpened =
-                barcode_multiformat::qr_enhance::sharpen(pixels, image.width, image.height);
-            if sharpened != pixels {
-                let sharpened_scan = scan_reader(&sharpened, image.width, image.height, QR_CODE, 1);
-                let retry_foreground = sharpened_scan.barcodes.is_empty();
-                scans.push(sharpened_scan);
-                if retry_foreground {
-                    scans.push(barcode_research_core::qr_frontend::scan_foreground(
-                        &sharpened,
-                        image.width,
-                        image.height,
-                    ));
-                }
-            }
-        }
+        scans.push(barcode_research_core::qr_frontend::scan_foreground(
+            pixels,
+            image.width,
+            image.height,
+        ));
     }
     Ok((scans, coverage))
 }
@@ -1662,15 +1645,6 @@ fn medium_retries(
                 break;
             }
         }
-    }
-    // Revisit an unresolved QR candidate with the existing extended reader.
-    // Requiring a pending region avoids the expensive pass on blank misses.
-    if mask == QR_CODE
-        && !exceeds_full_hd(width, height)
-        && scan.unfinished
-        && !scan.regions.is_empty()
-    {
-        retries.push(scan_reader(pixels, width, height, mask, 2));
     }
     retries
 }
