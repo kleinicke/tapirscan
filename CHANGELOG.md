@@ -43,8 +43,19 @@
   large codes read about as before.
 - Every mode reads more PDF417 symbols whose stop pattern is cut off, hidden or
   blurred: the outline now follows the printed rows from the start pattern to their
-  end. Small symbols are read from a copy enlarged twice. On 455 test photos with
-  1,156 PDF417 codes, Medium reads 546 instead of 478 and Low 525 instead of 456.
+  end. Small symbols are read from a copy enlarged twice. Wide symbols whose rows slope
+  against their start pattern are read, and so are more blurred ones and more with
+  glare. On 455 test photos with 1,156 PDF417 codes, Medium reads 662 instead of 478 and
+  Low 596 instead of 456.
+- Every mode reads more Micro QR symbols whose modules blur together or whose finder
+  pattern is lost, from their outline and gray levels: Medium reads 211 instead of 194 of
+  238 such codes on photos that were not used for tuning, in about the same time.
+- Every mode reads more Pharmacode symbols with small, blurred or tightly framed bars,
+  from their gray levels: Medium reads 194 instead of 141 of 258 on photos that were not
+  used for tuning. A piece of a damaged symbol is no longer reported as a complete code.
+- Every mode reads more small and blurred linear codes, mainly Code 39, Code 128, Code 93
+  and MSI Plessey, also several side by side and beside other print, and reports fewer
+  parts of Codabar, ITF, MSI and 2 of 5 symbols as whole ones.
 - Medium and High read large photos of label sheets also when only linear formats
   other than EAN and UPC are selected: 359 instead of 189 of the labelled codes on
   231 test photos. Other photos over 3,000 pixels without a linear code are scanned
