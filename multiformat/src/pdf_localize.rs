@@ -236,32 +236,33 @@ fn extend_fit(
     let norm = (1. + fit.slope * fit.slope).sqrt();
     let horizontal = fit.module * norm;
     let inward = if fit.start == fit.reversed { -1. } else { 1. };
-    let center = |y: f32, offset: f32| {
+    let sample = |y: f32, offset: f32| {
         let [px, py] = original(
             fit.slope * y + fit.intercept + inward * offset * horizontal,
             y,
         );
         let (px, py) = (px.round(), py.round());
-        // Paper surrounds the image, as in the crops.
         let inside = px >= 0.
             && py >= 0.
             && px < crate::numeric::usize_f32(width)
             && py < crate::numeric::usize_f32(height);
-        if inside {
+        inside.then(|| {
             f32::from(gray[crate::numeric::f32_usize(py) * width + crate::numeric::f32_usize(px)])
-        } else {
-            255.
-        }
+        })
     };
-    let bar = if fit.start { 4. } else { 14.5 };
+    // The centres of the guard's wide bar and wide space.
+    let (bar, space) = if fit.start { (4., 15.5) } else { (14.5, 7.5) };
+    let bar = |y: f32| sample(y, bar).unwrap_or(255.);
+    // The quiet zone, or the wide space where the image ends beside the guard.
+    let paper = |y: f32| sample(y, -1.5).or_else(|| sample(y, space)).unwrap_or(255.);
     let (mut dark, mut light) = (0., 0.);
     let (top, bottom) = (fit.top, fit.bottom);
     let samples = 8;
     for i in 0..=samples {
         let y = top
             + (bottom - top) * crate::numeric::usize_f32(i) / crate::numeric::usize_f32(samples);
-        dark += center(y, bar);
-        light += center(y, -1.5);
+        dark += bar(y);
+        light += paper(y);
     }
     let count = crate::numeric::usize_f32(samples + 1);
     if (light - dark) / count < 40. {
@@ -278,8 +279,8 @@ fn extend_fit(
             y += sign * crate::numeric::usize_f32(step);
             // The quiet zone beside the guard must stay light, or the walk
             // runs on along a dark surface the symbol sits on.
-            let quiet = center(y, -1.5) > threshold;
-            match center(y, bar) {
+            let quiet = paper(y) > threshold;
+            match bar(y) {
                 v if v <= threshold && quiet => {
                     edge = y;
                     light_run = 0;

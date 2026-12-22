@@ -194,8 +194,8 @@
   finder, separator and timing modules, then sampled against the level they give.
   Synthetic format sheets Micro QR 29 -> 34 of 60, curved labels 26 -> 29 of 42; 4
   more labelled reads in large frames, no lost or new false reads, time within 1%.
-- PDF417: a frame whose rows or guards localize a symbol that no row reads is read
-  again after sharpening, which separates the narrow runs that defocus and motion
+- PDF417: a frame whose guards localize a symbol that no row reads is read again
+  after sharpening, which separates the narrow runs that defocus and motion
   blur merge. Synthetic format sheets PDF417 37 -> 43 of 60 (with curved labels 63
   -> 70 of 108); 4 more labelled reads (plus 3 of a binary payload) on the
   development sets, no lost or false reads, time within 0.3%.

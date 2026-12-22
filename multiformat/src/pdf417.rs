@@ -139,7 +139,7 @@ const SMALL_AREA: f32 = 30_000.;
 const MAX_CLIPPED: usize = 2;
 /// Most lines of an upright crop that are read as rows, about.
 const MOST_SCANLINES: usize = 500;
-/// Most pixels of a module in the crop of a proposal.
+/// Most pixels of a module in the first crop of a proposal.
 const CROP_MODULE: f32 = 4.;
 /// Marks a codeword value chosen by nearest-pattern search rather than exact match.
 const GUESS: usize = 1024;
@@ -773,26 +773,22 @@ fn parse_payload_mode(code: &[usize], initial_mode: usize) -> Option<DecodedPayl
         component,
     })
 }
+/// The rows, the data columns and the check codewords most indicators agree on.
 fn group_metadata(rows: &[Row]) -> Option<(usize, usize, usize)> {
-    let mut votes: BTreeMap<(usize, usize, usize), usize> = BTreeMap::new();
+    let mut votes = [[0; 31]; 3];
     for r in rows {
-        for (side, indicator) in [r.left, r.right].into_iter().enumerate() {
-            let Some(indicator) = indicator else {
-                continue;
-            };
-            let kind = match (r.cluster + if side == 1 { 2 } else { 0 }) % 3 {
-                0 => 0,
-                1 => 1,
-                _ => 2,
-            };
-            let value = indicator % 30 + usize::from(kind == 2);
-            *votes.entry((kind, value, 0)).or_default() += 1;
+        // The right indicators are those of the left side, two clusters on.
+        let sides = [(r.left, r.cluster), (r.right, r.cluster + 2)];
+        for (indicator, cluster) in sides {
+            if let Some(indicator) = indicator {
+                let kind = cluster % 3;
+                votes[kind][indicator % 30 + usize::from(kind == 2)] += 1;
+            }
         }
     }
-    let best = |kind| {
-        let matching: Vec<_> = votes.iter().filter(|((k, _, _), _)| *k == kind).collect();
-        let &((_, value, _), _) = matching.iter().max_by_key(|(_, n)| *n)?;
-        Some(*value)
+    let best = |kind: usize| {
+        let (value, votes) = votes[kind].iter().enumerate().max_by_key(|(_, n)| **n)?;
+        (*votes > 0).then_some(value)
     };
     let upper = best(0)?;
     let lower = best(1)?;
@@ -809,8 +805,7 @@ fn group_metadata(rows: &[Row]) -> Option<(usize, usize, usize)> {
     Some((count, cols, ecc))
 }
 fn decode_group(rows: &[Row]) -> Option<(DecodedPayload, usize)> {
-    let meta = group_metadata(rows);
-    let (count, cols, ecc) = meta?;
+    let (count, cols, ecc) = group_metadata(rows)?;
     let mut guessed = false;
     let mut cells = vec![BTreeMap::<usize, usize>::new(); count * cols];
     for r in rows {
@@ -1480,6 +1475,46 @@ mod tests {
     }
 
     #[test]
+    fn grainy_symbols_with_wide_modules_read_from_smaller_crops() {
+        for scale in [2, 4] {
+            let (symbol, w, h) = grid::tests::render(true, 4., 0.6);
+            let (width, height) = (w * scale, h * scale);
+            let mut state = 1u32;
+            let pixels: Vec<u8> = (0..width * height)
+                .map(|i| {
+                    state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    let level = symbol[i / width / scale * w + i % width / scale];
+                    level.saturating_sub((state >> 26) as u8)
+                })
+                .collect();
+            let mut regions = crate::regions::Regions::default();
+            let (reads, _) = detect_plain(&pixels, width, height, &mut regions, 1);
+            assert_eq!(reads.len(), 1, "{scale}");
+            assert_eq!(reads[0].text, grid::tests::TEXT);
+        }
+    }
+
+    #[test]
+    fn a_symbol_that_fills_the_image_reads_in_both_directions() {
+        let (symbol, w, h) = grid::tests::render(true, 3., 0.6);
+        let (left, top) = (30, 8);
+        let (width, height) = (w - 2 * left, h - 2 * top);
+        let at = |x: usize, y: usize| symbol[(y + top) * w + x + left];
+        let level: Vec<u8> = (0..width * height)
+            .map(|i| at(i % width, i / width))
+            .collect();
+        let turned: Vec<u8> = (0..width * height)
+            .map(|i| at(i / height, height - 1 - i % height))
+            .collect();
+        for (pixels, width, height) in [(level, width, height), (turned, height, width)] {
+            let mut regions = crate::regions::Regions::default();
+            let (reads, _) = detect_plain(&pixels, width, height, &mut regions, 1);
+            assert_eq!(reads.len(), 1, "{width} by {height}");
+            assert_eq!(reads[0].text, grid::tests::TEXT);
+        }
+    }
+
+    #[test]
     fn a_crop_whose_rows_slope_is_laid_out_along_them() {
         // The rows sink by almost three of their heights over the symbol.
         let (pixels, w, h) = grid::tests::render(true, 3., 1.);
@@ -1557,6 +1592,42 @@ mod tests {
             .map(|q| q[3][1].min(q[2][1]) - q[0][1].max(q[1][1]))
             .fold(0., f32::max);
         assert!(tallest > 66., "{tallest}");
+    }
+
+    /// The heights of the level crops of a symbol on `paper` whose start guard touches the
+    /// left image border, with 200 lines of `surface` above and below it.
+    fn heights_at_the_border(paper: u8, surface: u8) -> Vec<f32> {
+        let (symbol, width, height) = grid::tests::render(true, 3., 0.6);
+        let (cut, margin) = (29, 200);
+        let size = (width - cut + 40, height + 2 * margin);
+        let mut pixels = vec![surface; size.0 * size.1];
+        for (y, line) in symbol.chunks(width).enumerate() {
+            for (to, &level) in pixels[(y + margin) * size.0..].iter_mut().zip(&line[cut..]) {
+                *to = level.min(paper);
+            }
+        }
+        let (found, _) = crate::pdf_localize::proposals(&pixels, size.0, size.1);
+        found
+            .iter()
+            .map(|p| p.quad)
+            .filter(|q| (q[0][1] - q[1][1]).abs() < 1.)
+            .map(|q| q[3][1] - q[0][1])
+            .collect()
+    }
+
+    #[test]
+    fn a_guard_at_the_image_border_ends_with_the_symbol() {
+        // White and gray paper, and a white label on a dark table.
+        for (paper, surface) in [(255, 255), (150, 150), (255, 40)] {
+            let heights = heights_at_the_border(paper, surface);
+            assert_ne!(heights.len(), 0);
+            for height in heights {
+                assert!(
+                    (60. ..120.).contains(&height),
+                    "{paper} {surface}: {height}"
+                );
+            }
+        }
     }
 }
 
