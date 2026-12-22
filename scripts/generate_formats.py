@@ -177,7 +177,9 @@ def rust_bits_source(registry: dict[str, Any]) -> str:
     matrix = presets["2D"] + registry["engineFrameOptIn"]
     # Variants that hosts translate before scanning appear in no engine mask, and no
     # reader names their bit.
-    alias = '#[allow(dead_code, reason = "Hosts translate this format before scanning.")]\n'
+    alias = (
+        '#[allow(dead_code, reason = "Hosts translate this format before scanning.")]\n'
+    )
     formats = "\n".join(
         f"/// {text}\n{'' if name in linear + matrix else alias}"
         f"pub const {constant(variant)}: u64 = {bit:_};"

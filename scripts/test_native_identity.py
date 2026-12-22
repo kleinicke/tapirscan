@@ -172,7 +172,6 @@ class NativeIdentityTests(unittest.TestCase):
                 self.root,
                 self.library,
                 before,
-                None,
                 identity.build_metadata(BUILD_ENV),
             )
 
