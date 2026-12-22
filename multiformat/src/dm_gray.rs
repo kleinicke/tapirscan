@@ -4,7 +4,7 @@
 //! merge the dark L with neighboring modules in the binary image. The gray values of the
 //! border modules still separate: the corners are tuned to maximize that separation and the
 //! interior is classified against a threshold learned from the border.
-use crate::{datamatrix, gray_sample::bilinear, numeric::usize_f32, qr_detect::map};
+use crate::{datamatrix, gray_sample::bilinear, numeric::usize_f32};
 
 type Point = [f32; 2];
 

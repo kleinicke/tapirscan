@@ -22,6 +22,7 @@ pub mod expanded;
 mod finder_budget;
 pub mod formats;
 pub mod four_state;
+pub mod gray_ean;
 pub mod gray_linear;
 pub mod gray_sample;
 pub mod gs1;

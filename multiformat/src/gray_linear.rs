@@ -699,7 +699,7 @@ impl<const N: usize> Observed<N> {
 }
 
 /// Sum of the products of `a` and `b`, added in eight lanes, which vectorizes.
-fn dot(a: &[f32], b: &[f32]) -> f32 {
+pub(crate) fn dot(a: &[f32], b: &[f32]) -> f32 {
     let mut lanes = [0.; 8];
     let ((a_chunks, a_tail), (b_chunks, b_tail)) = (a.as_chunks::<8>(), b.as_chunks::<8>());
     for (x, y) in a_chunks.iter().zip(b_chunks) {
@@ -714,7 +714,7 @@ fn dot(a: &[f32], b: &[f32]) -> f32 {
 /// Module positions along the profile: a 1D projective map through both ends whose
 /// middle module lies `tau` modules off the middle of the ends.
 #[derive(Clone, Copy)]
-struct Geometry {
+pub(crate) struct Geometry {
     left: f32,
     right: f32,
     modules: f32,
@@ -722,7 +722,7 @@ struct Geometry {
 }
 
 impl Geometry {
-    fn new(left: f32, right: f32, modules: f32, tau: f32) -> Self {
+    pub(crate) fn new(left: f32, right: f32, modules: f32, tau: f32) -> Self {
         let middle = 0.5 + tau / modules;
         Self {
             left,
@@ -731,13 +731,13 @@ impl Geometry {
             bend: (2. * middle - 1.) / (1. - middle),
         }
     }
-    fn at(self, module: f32) -> f32 {
+    pub(crate) fn at(self, module: f32) -> f32 {
         let t = module / self.modules;
         self.left + (self.right - self.left) * t * (1. + self.bend) / (1. + self.bend * t)
     }
 }
 
-fn interpolate(dark: &[f32], x: f32) -> f32 {
+pub(crate) fn interpolate(dark: &[f32], x: f32) -> f32 {
     let last = dark.len() - 1;
     let x = x.clamp(0., usize_f32(last));
     let i = crate::numeric::f32_usize(x).min(last - 1);
@@ -1095,7 +1095,7 @@ fn refine<const N: usize, const S: usize, const L: usize>(
 }
 
 /// The standard normal distribution function, interpolated in a table.
-fn phi(z: f32) -> f32 {
+pub(crate) fn phi(z: f32) -> f32 {
     static TABLE: OnceLock<Vec<f32>> = OnceLock::new();
     let table = TABLE.get_or_init(|| {
         (0..=640_usize)

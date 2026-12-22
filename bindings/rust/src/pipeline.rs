@@ -1,42 +1,18 @@
 #[cfg(not(feature = "low"))]
 use super::fast_linear::SourceProfile;
 use super::{Error, Image, ImageView, Proposal, Quad, Result, ScanOptions, Scanner};
-use barcode_research_core::{frame::Barcode, multi_scan::Policy, shear, stripes};
+use barcode_research_core::{frame::Barcode, multi_scan::Policy};
 
-#[cfg(not(feature = "low"))]
-pub(crate) mod color_crop;
-#[cfg(not(feature = "low"))]
-mod deblur;
-#[cfg(not(feature = "low"))]
-mod restoration;
 pub(crate) mod segment_voting;
 mod source_evidence;
 #[cfg(not(feature = "low"))]
-use restoration::recover_restored_regions;
-#[cfg(not(feature = "low"))]
-use restoration::{recover_late_wide_crop, recover_scaled_crop};
-#[cfg(not(feature = "low"))]
-use source_evidence::independently_confirmed_ean_reads;
-pub(crate) use source_evidence::recovered_ean_source_agreement;
-pub(crate) use source_evidence::source_contradiction;
-#[cfg(not(feature = "low"))]
 pub(crate) use source_evidence::strong_invalid_rival;
+pub(crate) use source_evidence::{recovered_ean_source_agreement, source_contradiction};
 
 struct Localization {
     proposals: Vec<Proposal>,
-    /// Alternative boxes per segment-voting cluster, tried only while it stays unread.
-    #[cfg(not(feature = "low"))]
-    alternatives: Vec<(Quad, Vec<Quad>)>,
     omitted: usize,
     work_limited: bool,
-    search_window: Quad,
-    /// Whether some boxes, fewer than were kept, were dropped as textures. Scanned, they
-    /// could have shown the retail evidence that gates later recoveries, which then also
-    /// searched the kept boxes and the whole frame; dropping them must not remove that work,
-    /// so they count as such evidence. On frames where most boxes are textures, the
-    /// recoveries would mostly search textures.
-    #[cfg(not(feature = "low"))]
-    stray_textures: bool,
     /// Segment-voting boxes beyond the proposal limit; on a sheet of symbols, those that
     /// are no texture are scanned.
     #[cfg(not(feature = "low"))]
@@ -47,17 +23,14 @@ struct Localization {
 #[cfg(not(feature = "low"))]
 const SHEET_BATCH: usize = 24;
 
-/// Per-scan decisions carried through recursive crop recovery, never stored on Scanner.
+/// Per-scan decisions, never stored on Scanner.
 #[derive(Clone, Copy)]
 pub(crate) struct ScanContext {
     pub options: ScanOptions,
     pub consolidate: bool,
     pub shared_retail: bool,
-    /// Other linear formats share this scan: Medium retail crops decode only their box.
-    #[cfg(not(feature = "low"))]
-    pub shared_linear: bool,
-    /// The selected formats. Medium's late recoveries read only EAN-13 and UPC-A, so a
-    /// selection without them skips those recoveries.
+    /// The selected formats. Medium's profile retries read only EAN-13 and UPC-A, so a
+    /// selection without them skips those.
     #[cfg(not(feature = "low"))]
     pub selected: u64,
 }
@@ -67,16 +40,6 @@ impl ScanContext {
     #[cfg(not(feature = "low"))]
     fn primary_selected(self) -> bool {
         self.selected & crate::formats::PRIMARY_RETAIL != 0
-    }
-
-    /// Crop rescans retain format context but decode only primary retail formats.
-    #[cfg(not(feature = "low"))]
-    fn for_crop(self, consolidate: bool) -> Self {
-        Self {
-            consolidate,
-            shared_retail: false,
-            ..self
-        }
     }
 }
 
@@ -110,69 +73,15 @@ pub(super) fn scan(
     scan_prepared(scanner, image, context, coverage)
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "Keep the ordered scan stages together."
+)]
 fn scan_prepared(
     scanner: &mut Scanner,
     image: Image<'_>,
     context: ScanContext,
     coverage: &[Quad],
-) -> std::result::Result<Result, Error> {
-    scan_prepared_impl(scanner, image, context, coverage, TextureSource::of(image))
-}
-
-/// Original pixels behind a scanned image: point `p` of the scanned image lies at
-/// `origin + p / scale` in `image`. Recovery rescans of reduced or restored crops test
-/// textures on original pixels, where reduction cannot alias them.
-#[derive(Clone, Copy)]
-pub(super) struct TextureSource<'a> {
-    image: Image<'a>,
-    origin: [f64; 2],
-    scale: f64,
-    /// The scanned image is the whole frame, which alone runs the restoration retries.
-    frame: bool,
-}
-
-impl<'a> TextureSource<'a> {
-    pub(super) fn of(image: Image<'a>) -> Self {
-        Self {
-            image,
-            origin: [0., 0.],
-            scale: 1.,
-            frame: true,
-        }
-    }
-
-    /// A recovery rescan of a crop or reduced copy of `image`; Low has no such rescans.
-    #[cfg(not(feature = "low"))]
-    pub(super) fn crop(image: Image<'a>, origin: [f64; 2], scale: f64) -> Self {
-        Self {
-            image,
-            origin,
-            scale,
-            frame: false,
-        }
-    }
-
-    pub(super) fn texture(&self, q: &Quad) -> bool {
-        let q = q.map(|p| {
-            [
-                self.origin[0] + p[0] / self.scale,
-                self.origin[1] + p[1] / self.scale,
-            ]
-        });
-        super::texture::texture_proposal(self.image, &q)
-    }
-}
-
-#[expect(
-    clippy::too_many_lines,
-    reason = "Keep the ordered scan stages, including Medium segment-voting alternatives, together."
-)]
-fn scan_prepared_impl(
-    scanner: &mut Scanner,
-    image: Image<'_>,
-    context: ScanContext,
-    coverage: &[Quad],
-    source: TextureSource<'_>,
 ) -> std::result::Result<Result, Error> {
     let ScanContext {
         options,
@@ -180,23 +89,19 @@ fn scan_prepared_impl(
         shared_retail,
         ..
     } = context;
-    let allow_restoration = source.frame;
     let im = checked_image(image)?;
     #[cfg(feature = "low")]
-    let localization = localize(&mut scanner.localizer, im, image, source)?;
+    let localization = localize(scanner.localizer.detect(im)?, image);
     #[cfg(not(feature = "low"))]
-    let localization = localize(im, image, source)?;
+    let localization = localize(im, image);
     let mut candidates: Vec<_> = localization.proposals.iter().map(|p| p.polygon).collect();
-    // Medium scans the full-frame window of a whole image only when its boxes read nothing but
-    // show evidence (below). Crop rescans are small and always scan theirs.
-    let window_first = cfg!(feature = "low") || !allow_restoration;
-    if window_first {
-        candidates.push(localization.search_window);
-    }
-    #[cfg(not(feature = "low"))]
-    let mut window_scanned = window_first;
-    #[cfg(feature = "low")]
-    let window_scanned = window_first;
+    // Low also scans the whole frame as one box.
+    let search_window = if cfg!(feature = "low") {
+        Some(frame_box(image)?)
+    } else {
+        None
+    };
+    candidates.extend(search_window);
     let policy = scan_policy(image, &localization.proposals, coverage, options);
 
     #[cfg(not(feature = "low"))]
@@ -210,7 +115,6 @@ fn scan_prepared_impl(
     let mut retail = finish_retail(&mut scan, &mut scanner.regions, im);
     #[cfg(not(feature = "low"))]
     if options.stop_after_first
-        && allow_restoration
         && scan.frame.barcodes.iter().any(|b| {
             let detection = &b.detection;
             let requested = context.selected & barcode_multiformat::formats::EAN13 != 0
@@ -231,7 +135,7 @@ fn scan_prepared_impl(
             fine_proposals: None,
             localization_omitted: localization.omitted,
             localization_work_limited: localization.work_limited,
-            search_window: window_scanned.then_some(localization.search_window),
+            search_window,
             scan,
             options,
             recovery: None,
@@ -240,12 +144,12 @@ fn scan_prepared_impl(
     }
     // A sheet of symbols read through many of its first boxes: scan its further boxes.
     #[cfg(not(feature = "low"))]
-    if allow_restoration && scan.frame.barcodes.len() + retail.len() >= crate::SHEET_READS {
+    if scan.frame.barcodes.len() + retail.len() >= crate::SHEET_READS {
         let sheet: Vec<Quad> = localization
             .sheet
             .iter()
             .map(|p| p.polygon)
-            .filter(|q| !source.texture(q))
+            .filter(|q| !super::texture::texture_proposal(image, q))
             .collect();
         for batch in sheet.chunks(SHEET_BATCH) {
             retail.extend(scan_extra_boxes(
@@ -258,34 +162,6 @@ fn scan_prepared_impl(
             )?);
         }
     }
-    // A frame whose boxes read nothing but show retail evidence (guard patterns or blurred
-    // symbol windows) also scans the full-frame window, after the segment-voting
-    // alternatives, detail recovery and primary-box profiles, which cost less and read many
-    // such frames first. Other linear symbols sharing the scan show stray guards, so they need
-    // repeated guard passes.
-    #[cfg(not(feature = "low"))]
-    let window_evidence = allow_restoration
-        && scan.frame.barcodes.is_empty()
-        && retail.is_empty()
-        && (localization.stray_textures
-            || scan.frame.candidates.iter().any(|c| {
-                if context.shared_linear {
-                    c.work.guard_pass >= 4
-                } else {
-                    c.work.guard_pass > 0 || c.work.forward_blur_windows >= 2
-                }
-            }));
-    #[cfg(not(feature = "low"))]
-    scan_alternatives(
-        scanner,
-        image,
-        im,
-        options,
-        coverage,
-        &localization,
-        &mut scan,
-        &mut retail,
-    )?;
     #[cfg(feature = "low")]
     let mut retail = Vec::new();
     #[cfg(not(feature = "low"))]
@@ -297,7 +173,6 @@ fn scan_prepared_impl(
         options,
         shared_retail,
         &retail,
-        source,
     )?;
     #[cfg(feature = "low")]
     let recovery: Option<super::read::Recovery> = None;
@@ -316,10 +191,20 @@ fn scan_prepared_impl(
             &mut scanner.fast_profiles,
         )?;
     }
+    #[cfg(not(feature = "low"))]
+    retail.extend(recover_gray_retail(
+        image,
+        context.selected,
+        coverage,
+        &localization.proposals,
+        &retail,
+        &mut scan,
+        &mut scanner.fast_profiles,
+    )?);
     // Small reads in a large frame: scan the boxes of a finer vote. Before detail recovery,
     // their candidates would take its seeds from symbols of the first boxes.
     #[cfg(not(feature = "low"))]
-    let fine_proposals = if allow_restoration {
+    let fine_proposals = {
         let reads: Vec<Quad> = scan
             .frame
             .barcodes
@@ -328,15 +213,13 @@ fn scan_prepared_impl(
             .chain(retail.iter().map(|r| r.polygon))
             .collect();
         segment_voting::fine_boxes(image, &reads, &localization.proposals, &localization.sheet)
-    } else {
-        None
     };
     #[cfg(not(feature = "low"))]
     if let Some(boxes) = &fine_proposals {
         let boxes: Vec<Quad> = boxes
             .iter()
             .map(|p| p.polygon)
-            .filter(|q| !source.texture(q))
+            .filter(|q| !super::texture::texture_proposal(image, q))
             .collect();
         for batch in boxes.chunks(SHEET_BATCH) {
             retail.extend(scan_extra_boxes(
@@ -350,103 +233,6 @@ fn scan_prepared_impl(
         }
     }
     #[cfg(not(feature = "low"))]
-    if window_evidence && scan.frame.barcodes.is_empty() && retail.is_empty() {
-        window_scanned = true;
-        retail = scan_unread_window(
-            scanner,
-            im,
-            localization.search_window,
-            policy,
-            shared_retail,
-            &mut scan,
-        )?;
-    }
-    #[cfg(not(feature = "low"))]
-    if scan.frame.barcodes.is_empty() && retail.is_empty() {
-        recover_deferred_proposals(
-            image,
-            &localization.proposals,
-            &mut scan,
-            &mut scanner.fast_profiles,
-        )?;
-    }
-    // Preserve the shared Retail/Common budget in Medium. Source-region
-    // restoration remains available for EAN-only scans or explicit completion.
-    #[cfg(not(feature = "low"))]
-    if allow_restoration
-        && (!shared_retail
-            || options.finish_candidates
-            || (scan.frame.barcodes.is_empty() && context.primary_selected()))
-    {
-        recover_restored_regions(
-            scanner,
-            image,
-            context,
-            coverage,
-            &localization.proposals,
-            &mut scan,
-            shared_retail && !options.finish_candidates,
-        )?;
-    }
-    #[cfg(not(feature = "low"))]
-    if allow_restoration
-        && context.primary_selected()
-        && scan.frame.barcodes.is_empty()
-        && retail.is_empty()
-    {
-        recover_unread_crops(
-            scanner,
-            image,
-            context,
-            coverage,
-            &localization.proposals,
-            &mut scan,
-        )?;
-    }
-    // Blurred but well localized symbols: deblurred upright crops of the strongest boxes.
-    #[cfg(not(feature = "low"))]
-    let unread = context.primary_selected() && retail.is_empty();
-    #[cfg(not(feature = "low"))]
-    if allow_restoration && unread {
-        deblur::recover_deblurred_crops(
-            scanner,
-            image,
-            options,
-            &localization.proposals,
-            &mut scan,
-        )?;
-        if scan.frame.barcodes.is_empty() {
-            recover_downscaled(scanner, image, context, coverage, &mut scan)?;
-        }
-    }
-    #[cfg(not(feature = "low"))]
-    if allow_restoration
-        && context.primary_selected()
-        && scan.frame.barcodes.is_empty()
-        && retail.is_empty()
-    {
-        recover_enlarged(
-            scanner,
-            image,
-            context,
-            coverage,
-            &localization.proposals,
-            &mut scan,
-        )?;
-    }
-    #[cfg(not(feature = "low"))]
-    if allow_restoration
-        && context.primary_selected()
-        && image.channels >= 3
-        && context.selected & !barcode_multiformat::formats::RETAIL_MASK == 0
-        && scan.frame.barcodes.is_empty()
-        && retail.is_empty()
-    {
-        color_crop::recover(scanner, image, &localization.proposals, context, &mut scan)?;
-    }
-    #[cfg(feature = "low")]
-    let _ = allow_restoration;
-    #[cfg(not(feature = "low"))]
     drop_short_ghosts(&scan, &mut retail);
     #[cfg(not(feature = "low"))]
     merge_cross_list_duplicates(&scan, &mut retail);
@@ -459,246 +245,12 @@ fn scan_prepared_impl(
         fine_proposals,
         localization_omitted: localization.omitted,
         localization_work_limited: localization.work_limited,
-        search_window: window_scanned.then_some(localization.search_window),
+        search_window,
         scan,
         options,
         recovery,
         retail,
     })
-}
-
-/// Late crop retries for frames without any read: a wide-restored crop,
-/// then area-reduced crops of large unresolved symbols.
-#[cfg(not(feature = "low"))]
-fn recover_unread_crops(
-    scanner: &mut Scanner,
-    image: Image<'_>,
-    context: ScanContext,
-    coverage: &[Quad],
-    proposals: &[Proposal],
-    scan: &mut super::ScanResult,
-) -> std::result::Result<(), Error> {
-    recover_late_wide_crop(scanner, image, context.options, coverage, proposals, scan)?;
-    if scan.frame.barcodes.is_empty() {
-        recover_scaled_crop(scanner, image, context, coverage, proposals, scan)?;
-    }
-    Ok(())
-}
-
-/// Large frames whose boxes read nothing but show retail evidence: decoding can fail at one
-/// sampling scale only, so rescan the whole frame reduced to the localizer raster and keep
-/// source-confirmed EAN-13/UPC-A reads.
-#[cfg(not(feature = "low"))]
-fn recover_downscaled(
-    scanner: &mut Scanner,
-    image: Image<'_>,
-    context: ScanContext,
-    coverage: &[Quad],
-    scan: &mut super::ScanResult,
-) -> std::result::Result<(), Error> {
-    use barcode_research_core::numeric::usize_f64;
-    let long = image.width.max(image.height);
-    if long < 1600
-        || !scan
-            .frame
-            .candidates
-            .iter()
-            .any(|c| c.work.guard_pass > 0 || c.work.forward_blur_windows >= 2)
-    {
-        return Ok(());
-    }
-    let factor = 768. / usize_f64(long);
-    let (pixels, w, h) = restoration::reduce_gray(image, factor);
-    let reduced = Image {
-        data: &pixels,
-        width: w,
-        height: h,
-        channels: 1,
-        stride: w,
-    };
-    let scaled: Vec<Quad> = coverage
-        .iter()
-        .map(|q| q.map(|v| [v[0] * factor, v[1] * factor]))
-        .collect();
-    let retry = scan_prepared_impl(
-        scanner,
-        reduced,
-        context.for_crop(false),
-        &scaled,
-        TextureSource::crop(image, [0., 0.], factor),
-    )?;
-    scan.frame.unfinished |= retry.scan.frame.unfinished;
-    for mut read in retry.scan.frame.barcodes {
-        if read.detection.support < 3 {
-            continue;
-        }
-        read.detection.polygon = read
-            .detection
-            .polygon
-            .map(|p| [p[0] / factor, p[1] / factor]);
-        if scan
-            .frame
-            .barcodes
-            .iter()
-            .any(|old| old.detection.digits == read.detection.digits)
-            || !recovered_ean_source_agreement(
-                image,
-                read.detection.polygon,
-                &read.detection.digits,
-            )
-            || source_contradiction(
-                image,
-                read.detection.polygon,
-                read.detection.digits,
-                &mut scanner.fast_profiles,
-            )?
-        {
-            continue;
-        }
-        read.candidate_indices.clear();
-        scan.frame.barcodes.push(read);
-    }
-    Ok(())
-}
-
-/// Crop area up to which an unread box is rescanned enlarged.
-#[cfg(not(feature = "low"))]
-const ENLARGED_CROP_PIXELS: usize = 262_144;
-/// Crop area up to which an enlarged read that fails the source check is read again
-/// from a quadrupled crop.
-#[cfg(not(feature = "low"))]
-const CONFIRMED_CROP_PIXELS: usize = 65_536;
-
-/// Symbols of about one pixel per module fail at their own sampling scale: rescan up to
-/// two small unread boxes that showed retail guard patterns from a doubled crop and keep
-/// source-confirmed EAN-13/UPC-A reads. A read that fails the source check, which rejects
-/// true reads at this scale, is kept when a quadrupled crop of up to
-/// `CONFIRMED_CROP_PIXELS` gives the same digits. EAN-8 and UPC-E have no source check
-/// and are not read here.
-#[cfg(not(feature = "low"))]
-fn recover_enlarged(
-    scanner: &mut Scanner,
-    image: Image<'_>,
-    context: ScanContext,
-    coverage: &[Quad],
-    proposals: &[Proposal],
-    scan: &mut super::ScanResult,
-) -> std::result::Result<(), Error> {
-    let mut boxes: Vec<_> = proposals
-        .iter()
-        .enumerate()
-        .filter(|(i, _)| {
-            scan.frame
-                .candidates
-                .get(*i)
-                .is_some_and(|c| c.detections.is_empty() && c.work.guard_pass >= 1)
-        })
-        .map(|(_, p)| (p.score, restoration::restoration_bounds(image, p.polygon)))
-        .filter(|&(_, (_, _, w, h))| w >= 8 && h >= 8 && w * h <= ENLARGED_CROP_PIXELS)
-        .collect();
-    boxes.sort_by(|a, b| b.0.total_cmp(&a.0));
-    boxes.truncate(2);
-    for (_, bounds) in boxes {
-        let mut quadrupled = None;
-        for read in enlarged_reads(scanner, image, context, coverage, bounds, 1, scan)? {
-            let digits = read.detection.digits;
-            if read.detection.support < 3
-                || scan
-                    .frame
-                    .barcodes
-                    .iter()
-                    .any(|old| old.detection.digits == digits)
-            {
-                continue;
-            }
-            let confirmed = recovered_ean_source_agreement(image, read.detection.polygon, &digits)
-                && !source_contradiction(
-                    image,
-                    read.detection.polygon,
-                    digits,
-                    &mut scanner.fast_profiles,
-                )?;
-            if !confirmed && bounds.2 * bounds.3 <= CONFIRMED_CROP_PIXELS {
-                if quadrupled.is_none() {
-                    quadrupled = Some(enlarged_reads(
-                        scanner, image, context, coverage, bounds, 2, scan,
-                    )?);
-                }
-                if !quadrupled
-                    .iter()
-                    .flatten()
-                    .any(|again| again.detection.digits == digits && again.detection.support >= 3)
-                {
-                    continue;
-                }
-            } else if !confirmed {
-                continue;
-            }
-            scan.frame.barcodes.push(read);
-        }
-        if !scan.frame.barcodes.is_empty() {
-            break;
-        }
-    }
-    Ok(())
-}
-
-/// EAN-13/UPC-A reads of the box `bounds` (x, y, width, height) enlarged by doubling it
-/// `doublings` times, with polygons in frame coordinates.
-#[cfg(not(feature = "low"))]
-fn enlarged_reads(
-    scanner: &mut Scanner,
-    image: Image<'_>,
-    context: ScanContext,
-    coverage: &[Quad],
-    (x, y, w, h): (usize, usize, usize, usize),
-    doublings: u32,
-    scan: &mut super::ScanResult,
-) -> std::result::Result<Vec<Barcode>, Error> {
-    use barcode_research_core::numeric::usize_f64;
-    let crop = Image {
-        data: &image.data[y * image.stride + x * image.channels..],
-        width: w,
-        height: h,
-        channels: image.channels,
-        stride: image.stride,
-    };
-    let (mut gray, _, _) = restoration::reduce_gray(crop, 1.);
-    let (mut width, mut height, mut factor) = (w, h, 1.);
-    for _ in 0..doublings {
-        gray = super::signal_recovery::double(&gray, width, height);
-        width *= 2;
-        height *= 2;
-        factor *= 2.;
-    }
-    let origin = [usize_f64(x), usize_f64(y)];
-    let scaled: Vec<Quad> = coverage
-        .iter()
-        .map(|q| q.map(|v| [(v[0] - origin[0]) * factor, (v[1] - origin[1]) * factor]))
-        .collect();
-    let retry = scan_prepared_impl(
-        scanner,
-        Image {
-            data: &gray,
-            width,
-            height,
-            channels: 1,
-            stride: width,
-        },
-        context.for_crop(false),
-        &scaled,
-        TextureSource::crop(image, origin, factor),
-    )?;
-    scan.frame.unfinished |= retry.scan.frame.unfinished;
-    let mut reads = retry.scan.frame.barcodes;
-    for read in &mut reads {
-        read.detection.polygon = read
-            .detection
-            .polygon
-            .map(|p| [p[0] / factor + origin[0], p[1] / factor + origin[1]]);
-        read.candidate_indices.clear();
-    }
-    Ok(reads)
 }
 
 #[cfg(not(feature = "low"))]
@@ -775,16 +327,12 @@ fn admit_primary_reads(
     Ok(())
 }
 
-/// Unresolved primary proposals with barcode evidence tried with the ghosting hypothesis.
-#[cfg(not(feature = "low"))]
-const DEGHOST_PROPOSALS: usize = 4;
-
 /// Unresolved primary proposals tried with the wide high-pass profile hypothesis.
 #[cfg(not(feature = "low"))]
 const HIGHPASS_PROPOSALS: usize = 8;
 
 /// Decode up to eight unresolved EAN-13/UPC-A proposals from wide high-pass
-/// profiles (blurred, ghosted or unevenly lit photographs). Restored reads need
+/// profiles (blurred or unevenly lit photographs). Restored reads need
 /// payload agreement with unmodified source rows, or five supporting rows, and
 /// must not be contradicted by the source.
 #[cfg(not(feature = "low"))]
@@ -809,40 +357,13 @@ fn recover_highpass_proposals(
         .map(|(_, p)| *p)
         .take(HIGHPASS_PROPOSALS)
         .collect();
-    let (mut reads, _) = super::fast_linear::recover_proposals_as(
+    let (reads, _) = super::fast_linear::recover_proposals_as(
         image,
         &selected,
         1,
         sampler,
         SourceProfile::Highpass(1.5),
     )?;
-    // Camera shake doubles every bar; undo a ghost on either side for boxes with evidence.
-    if reads.is_empty() {
-        let shaken: Vec<_> = selected
-            .iter()
-            .filter(|p| {
-                proposals
-                    .iter()
-                    .position(|q| q.polygon == p.polygon)
-                    .and_then(|i| scan.frame.candidates.get(i))
-                    .is_some_and(|c| c.work.guard_pass > 0 || c.work.forward_blur_windows >= 2)
-            })
-            .take(DEGHOST_PROPOSALS)
-            .copied()
-            .collect();
-        for backward in [false, true] {
-            if reads.is_empty() && !shaken.is_empty() {
-                reads = super::fast_linear::recover_proposals_as(
-                    image,
-                    &shaken,
-                    1,
-                    sampler,
-                    SourceProfile::Deghost(backward),
-                )?
-                .0;
-            }
-        }
-    }
     let mut accepted = Vec::new();
     for r in reads {
         let bytes = r.text.as_bytes();
@@ -850,8 +371,7 @@ fn recover_highpass_proposals(
             continue;
         }
         let digits = std::array::from_fn(|i| bytes[i] - b'0');
-        if (r.support >= 5
-            || source_evidence::recovered_ean_source_agreement(image, r.polygon, &digits))
+        if (r.support >= 5 || recovered_ean_source_agreement(image, r.polygon, &digits))
             && !source_contradiction(image, r.polygon, digits, sampler)?
         {
             accepted.push(r);
@@ -860,7 +380,7 @@ fn recover_highpass_proposals(
     Ok(accepted)
 }
 
-/// Evidence shared by primary profile retries and the deferred-proposal exclusion.
+/// Whether a box that read nothing shows signs of a retail symbol.
 #[cfg(not(feature = "low"))]
 fn recovery_evidence(
     proposal: &Proposal,
@@ -885,7 +405,6 @@ fn recover_primary_proposals(
     scan: &mut super::ScanResult,
     sampler: &mut barcode_research_core::fast_profile::Sampler,
 ) -> std::result::Result<(), Error> {
-    // Only profile retries share this transaction; recursive crop scans start later.
     sampler.with_source_cache(checked_image(image)?, |sampler| {
         recover_primary_profiles(image, proposals, short, scan, sampler)
     })
@@ -929,107 +448,116 @@ fn recover_primary_profiles(
         sampler,
         SourceProfile::Gray(1.0),
     )?;
-    let (colored, _) = super::fast_linear::recover_proposals_as(
-        image,
-        &proposals[..proposals.len().min(2)],
-        1,
-        sampler,
-        SourceProfile::Color(2),
-    )?;
     let highpass =
         recover_highpass_proposals(image, all_proposals, scan, &protected, short, sampler)?;
     admit_primary_reads(
         image,
         scan,
         protected,
-        extra
-            .into_iter()
-            .chain(restored)
-            .chain(colored)
-            .chain(highpass),
-    )?;
-    if !scan.frame.barcodes.is_empty() {
-        return Ok(());
-    }
-    let (extra, _) = super::fast_linear::recover_proposals_as(
-        image,
-        &proposals,
-        1,
-        sampler,
-        SourceProfile::WideEan,
-    )?;
-    let mut accepted = independently_confirmed_ean_reads(image, extra, sampler)?;
-    if accepted.is_empty() {
-        let extra = super::fast_linear::recover_proposals_as(
-            image,
-            &proposals,
-            1,
-            sampler,
-            SourceProfile::BandEan(1.5),
-        )?
-        .0;
-        accepted = independently_confirmed_ean_reads(image, extra, sampler)?;
-    }
-    let protected = protected_primary(image, &scan.frame.barcodes);
-    admit_primary_reads(image, scan, protected, accepted)
+        extra.into_iter().chain(restored).chain(highpass),
+    )
 }
 
-fn localize(
-    #[cfg(feature = "low")] detector: &mut stripes::Detector,
-    im: ImageView<'_>,
+/// Unread boxes read from their gray levels, and the distance between the corners of
+/// two boxes on the same symbol, in box lengths.
+#[cfg(not(feature = "low"))]
+const GRAY_BOXES: usize = 6;
+#[cfg(not(feature = "low"))]
+const SAME_BOX: f64 = 0.06;
+
+/// Read the retail symbols in the first unread boxes from their gray levels, next to
+/// other reads only in boxes with signs of a retail symbol. `short` holds the frame's
+/// EAN-8 and UPC-E reads; returns the new ones.
+#[cfg(not(feature = "low"))]
+fn recover_gray_retail(
     image: Image<'_>,
-    source: TextureSource<'_>,
-) -> std::result::Result<Localization, Error> {
-    // Medium localizes by bar-segment voting: one box per symbol, alternatives kept aside.
-    #[cfg(not(feature = "low"))]
-    let mut voted = segment_voting::localize(image);
-    #[cfg(not(feature = "low"))]
-    let sheet = std::mem::take(&mut voted.more);
-    #[cfg(not(feature = "low"))]
-    let found = stripes::Result {
-        proposals: voted.proposals,
-        omitted: 0,
-        limited: false,
-        trace: [0; 13],
+    selected: u64,
+    coverage: &[Quad],
+    proposals: &[Proposal],
+    short: &[super::read::Read],
+    scan: &mut super::ScanResult,
+    sampler: &mut barcode_research_core::fast_profile::Sampler,
+) -> std::result::Result<Vec<super::read::Read>, Error> {
+    let im = checked_image(image)?;
+    let protected = protected_primary(image, &scan.frame.barcodes);
+    let short: Vec<Quad> = short.iter().map(|r| r.polygon).collect();
+    let blank = protected.is_empty() && short.is_empty();
+    let uncovered = super::formats::uncovered_mask(proposals, coverage, u64::MAX);
+    let same = |a: &Quad, b: &Quad| {
+        let distance = |p: [f64; 2], q: [f64; 2]| (p[0] - q[0]).hypot(p[1] - q[1]);
+        let near = SAME_BOX * distance(a[0], a[1]);
+        [0, 2]
+            .iter()
+            .any(|turn| (0..4).all(|k| distance(a[k], b[(k + turn) % 4]) < near))
     };
-    #[cfg(feature = "low")]
-    let found = detector.detect(im)?;
-    // Boxes on stripes, rings, random bar patterns and similar textures can hold no symbol;
-    // retrying them costs most of the scan of such frames.
-    let mut found = found;
-    #[cfg(not(feature = "low"))]
-    let localized = found.proposals.len();
-    found.proposals.retain(|p| !source.texture(&p.polygon));
-    let count = found.proposals.len();
-    let mut proposals = found.proposals;
-    // Medium also tries the first box sheared to follow its bars. The refinement covers
-    // the same bars and needs no texture test.
-    let examined = if cfg!(feature = "low") {
-        0
-    } else {
-        count.min(1)
-    };
-    if examined == 1
-        && let Some(refined) = shear::refine(im, proposals[0].polygon)
-    {
-        proposals.push(refined);
+    let mut tried: Vec<Quad> = Vec::new();
+    let mut reads = Vec::new();
+    for (i, proposal) in proposals.iter().enumerate() {
+        if uncovered >> i & 1 == 0
+            || !(blank
+                || recovery_evidence(proposal, scan.frame.candidates.get(i))
+                    && !owned_box(proposal, &protected, &short))
+            || tried.iter().any(|other| same(&proposal.polygon, other))
+        {
+            continue;
+        }
+        reads.extend(super::fast_linear::read_gray_retail(
+            im,
+            proposal.polygon,
+            selected,
+            sampler,
+        ));
+        tried.push(proposal.polygon);
+        if tried.len() == GRAY_BOXES {
+            break;
+        }
     }
-    #[cfg(not(feature = "low"))]
-    let stray_textures = localized > count && localized - count < proposals.len();
+    let (primary, short) = reads.into_iter().partition(|read| read.format == "EAN13");
+    admit_primary_reads(image, scan, protected, primary)?;
+    Ok(short)
+}
+
+/// Drop the boxes on stripes, rings, random bar patterns and similar textures, which can
+/// hold no symbol: retrying them costs most of the scan of such frames.
+fn without_textures(mut proposals: Vec<Proposal>, image: Image<'_>) -> Vec<Proposal> {
+    proposals.retain(|p| !super::texture::texture_proposal(image, &p.polygon));
+    proposals
+}
+
+#[cfg(feature = "low")]
+fn localize(found: barcode_research_core::stripes::Result, image: Image<'_>) -> Localization {
+    let proposals = without_textures(found.proposals, image);
+    Localization {
+        omitted: found.omitted + proposals.len(),
+        work_limited: found.limited || !proposals.is_empty(),
+        proposals,
+    }
+}
+
+/// Medium localizes by bar-segment voting: one box per symbol. It also tries the first
+/// box sheared to follow its bars, which needs no texture test.
+#[cfg(not(feature = "low"))]
+fn localize(im: ImageView<'_>, image: Image<'_>) -> Localization {
+    let voted = segment_voting::localize(image);
+    let mut proposals = without_textures(voted.proposals, image);
+    let omitted = proposals.len().saturating_sub(1);
+    let sheared = proposals
+        .first()
+        .and_then(|p| barcode_research_core::shear::refine(im, p.polygon));
+    proposals.extend(sheared);
+    Localization {
+        proposals,
+        omitted,
+        work_limited: omitted > 0,
+        sheet: voted.more,
+    }
+}
+
+/// The whole frame as a box.
+fn frame_box(image: Image<'_>) -> std::result::Result<Quad, Error> {
     let right = f64::from(u32::try_from(image.width - 1).map_err(|_| Error::Parameters)?);
     let bottom = f64::from(u32::try_from(image.height - 1).map_err(|_| Error::Parameters)?);
-    Ok(Localization {
-        proposals,
-        #[cfg(not(feature = "low"))]
-        alternatives: voted.alternatives,
-        omitted: found.omitted + count - examined,
-        work_limited: found.limited || count > examined,
-        search_window: [[0., 0.], [right, 0.], [right, bottom], [0., bottom]],
-        #[cfg(not(feature = "low"))]
-        stray_textures,
-        #[cfg(not(feature = "low"))]
-        sheet,
-    })
+    Ok([[0., 0.], [right, 0.], [right, bottom], [0., bottom]])
 }
 
 fn scan_policy(
@@ -1058,50 +586,6 @@ fn scan_policy(
         guard_bias: true,
         ..Policy::default()
     }
-}
-
-/// Scans the full-frame window of a frame whose boxes read nothing and appends it to `scan`
-/// as the candidate after the boxes, as if it had been scanned with them. Rescanning the
-/// unread boxes would repeat their first pass, so only the window is scanned, with the
-/// window's own retry selection from the frame policy. Retail evidence is grouped per
-/// candidate and the boxes' groups assembled nothing, so it restarts with the window alone.
-#[cfg(not(feature = "low"))]
-fn scan_unread_window(
-    scanner: &mut Scanner,
-    im: ImageView<'_>,
-    window: Quad,
-    policy: Policy,
-    shared_retail: bool,
-    scan: &mut super::ScanResult,
-) -> std::result::Result<Vec<super::read::Read>, Error> {
-    let index = scan.frame.candidates.len();
-    let bit = |mask: u64| u64::from(index < 64 && mask >> index & 1 == 1);
-    let policy = Policy {
-        candidate_retry_mask: bit(policy.candidate_retry_mask),
-        low_resolution_mask: bit(policy.low_resolution_mask),
-        ..policy
-    };
-    scanner
-        .regions
-        .retail_configure(if shared_retail { 15 } else { 1 })?;
-    let mut window = scanner.regions.scan(im, &[window], policy)?;
-    let retail = finish_retail(&mut window, &mut scanner.regions, im);
-    for mut candidate in window.frame.candidates {
-        candidate.index += index;
-        scan.frame.candidates.push(candidate);
-    }
-    for mut barcode in window.frame.barcodes {
-        for i in &mut barcode.candidate_indices {
-            *i += index;
-        }
-        scan.frame.barcodes.push(barcode);
-    }
-    for mut error in window.errors {
-        error.candidate_index += index;
-        scan.errors.push(error);
-    }
-    scan.frame.unfinished |= window.frame.unfinished;
-    Ok(retail)
 }
 
 /// Scan `boxes` after the first candidates, without per-box retries, and append the
@@ -1162,10 +646,6 @@ fn finish_retail(
 }
 
 #[cfg(not(feature = "low"))]
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Forwards the scan state and the original-pixel texture source to detail recovery."
-)]
 fn recover(
     scanner: &mut Scanner,
     image: Image<'_>,
@@ -1174,13 +654,7 @@ fn recover(
     options: ScanOptions,
     shared_retail: bool,
     retail: &[super::read::Read],
-    source: TextureSource<'_>,
 ) -> std::result::Result<Option<super::read::Recovery>, Error> {
-    // The frame's own seed crops already ran before a crop or reduced copy is rescanned;
-    // repeating them there read nothing new.
-    if !source.frame {
-        return Ok(None);
-    }
     let result = super::detail::recover(
         image,
         &mut scan.frame.barcodes,
@@ -1189,7 +663,7 @@ fn recover(
         coverage,
         retail,
         super::detail::RecoveryOptions {
-            texture: &|q| source.texture(q),
+            texture: &|q| super::texture::texture_proposal(image, q),
             complete: options.finish_candidates,
             shared_retail,
             diagnostics: options.retain_diagnostics,
@@ -1243,64 +717,6 @@ pub(super) fn select_one(reads: &mut Vec<Barcode>) {
     }
 }
 
-#[cfg(not(feature = "low"))]
-fn recover_deferred_proposals(
-    image: Image<'_>,
-    proposals: &[Proposal],
-    scan: &mut super::ScanResult,
-    sampler: &mut barcode_research_core::fast_profile::Sampler,
-) -> std::result::Result<(), Error> {
-    let mut eligible: Vec<_> = proposals
-        .iter()
-        .enumerate()
-        .filter(|(i, p)| recovery_evidence(p, scan.frame.candidates.get(*i)))
-        .collect();
-    eligible.sort_by_key(|(i, _)| std::cmp::Reverse(scan.frame.candidates[*i].work.guard_pass));
-    let already: Vec<_> = eligible.iter().take(2).map(|(i, _)| *i).collect();
-    let mut deferred: Vec<_> = proposals
-        .iter()
-        .enumerate()
-        .filter(|(i, p)| {
-            !already.contains(i)
-                && p.score >= 0.75
-                && scan
-                    .frame
-                    .candidates
-                    .get(*i)
-                    .is_some_and(|c| c.detections.is_empty())
-        })
-        .collect();
-    deferred.sort_by(|a, b| b.1.score.total_cmp(&a.1.score));
-    let selected: Vec<_> = deferred.into_iter().take(2).map(|(_, p)| *p).collect();
-    let extra = super::fast_linear::recover_proposals_as(
-        image,
-        &selected,
-        1,
-        sampler,
-        SourceProfile::BandEan(0.75),
-    )?
-    .0;
-    let extra = super::linear_duplicates::merge(extra, image);
-    if extra.len() != 1 {
-        return Ok(());
-    }
-    let mut accepted = Vec::new();
-    for r in extra {
-        let bytes = r.text.as_bytes();
-        if r.support < 4 || bytes.len() != 13 || !bytes.iter().all(u8::is_ascii_digit) {
-            continue;
-        }
-        let digits = std::array::from_fn(|i| bytes[i] - b'0');
-        if recovered_ean_source_agreement(image, r.polygon, &digits)
-            && !source_contradiction(image, r.polygon, digits, sampler)?
-        {
-            accepted.push(r);
-        }
-    }
-    let protected = protected_primary(image, &scan.frame.barcodes);
-    admit_primary_reads(image, scan, protected, accepted)
-}
-
 fn finish_primary(
     scan: &mut super::ScanResult,
     image: Image<'_>,
@@ -1326,102 +742,6 @@ mod recovered_source_tests;
 
 #[cfg(test)]
 mod independent_source_rows_tests;
-
-/// Try alternative boxes of segment-voting clusters whose own box produced no read but whose
-/// candidate showed retail evidence (guard patterns or blurred-symbol windows). Reads from
-/// alternative geometry must not be contradicted by the source image.
-#[cfg(not(feature = "low"))]
-#[allow(clippy::too_many_arguments)] // one ordered pipeline transaction over shared scan state
-fn scan_alternatives(
-    scanner: &mut Scanner,
-    image: Image<'_>,
-    im: ImageView<'_>,
-    options: ScanOptions,
-    coverage: &[Quad],
-    localization: &Localization,
-    scan: &mut super::ScanResult,
-    retail: &mut Vec<super::read::Read>,
-) -> std::result::Result<(), Error> {
-    use barcode_research_core::numeric::usize_f64;
-    let (mx, my) = (usize_f64(image.width - 1), usize_f64(image.height - 1));
-    let mut quads = Vec::new();
-    for (primary, alternatives) in &localization.alternatives {
-        let evidence = localization
-            .proposals
-            .iter()
-            .position(|p| p.polygon == *primary)
-            .and_then(|i| scan.frame.candidates.get(i))
-            .is_some_and(|c| c.work.guard_pass > 0 || c.work.forward_blur_windows >= 2);
-        if !evidence {
-            continue;
-        }
-        let decoded = scan
-            .frame
-            .barcodes
-            .iter()
-            .any(|b| super::geometry::overlap_quads(&b.detection.polygon, primary).0 > 0.3)
-            || retail
-                .iter()
-                .any(|r| super::geometry::overlap_quads(&r.polygon, primary).0 > 0.3);
-        if decoded {
-            continue;
-        }
-        if let Some(r) = shear::refine(im, *primary) {
-            quads.push(r.polygon);
-        }
-        quads.extend(
-            alternatives
-                .iter()
-                .map(|q| q.map(|p| [p[0].clamp(0., mx), p[1].clamp(0., my)])),
-        );
-    }
-    quads.retain(|q| {
-        let a: f64 = (0..4)
-            .map(|k| q[k][0] * q[(k + 1) % 4][1] - q[(k + 1) % 4][0] * q[k][1])
-            .sum();
-        a.abs() > 16.
-    });
-    // Region scans track per-candidate retries in 64-bit masks.
-    quads.truncate(24);
-    if quads.is_empty() {
-        return Ok(());
-    }
-    let props: Vec<Proposal> = quads
-        .iter()
-        .map(|q| Proposal {
-            polygon: *q,
-            score: 0.9,
-        })
-        .collect();
-    let policy = scan_policy(image, &props, coverage, options);
-    let mut extra = scanner.regions.scan(im, &quads, policy)?;
-    let extra_retail = finish_retail(&mut extra, &mut scanner.regions, im);
-    for mut b in extra.frame.barcodes {
-        if source_contradiction(
-            image,
-            b.detection.polygon,
-            b.detection.digits,
-            &mut scanner.fast_profiles,
-        )? {
-            continue;
-        }
-        if !scan.frame.barcodes.iter().any(|o| {
-            o.detection.digits == b.detection.digits
-                && super::geometry::overlap_quads(&o.detection.polygon, &b.detection.polygon).0 > 0.
-        }) {
-            b.candidate_indices.clear();
-            scan.frame.barcodes.push(b);
-        }
-    }
-    for r in extra_retail {
-        if !retail.iter().any(|o| {
-            o.text == r.text && super::geometry::overlap_quads(&o.polygon, &r.polygon).0 > 0.
-        }) {
-            retail.push(r);
-        }
-    }
-    Ok(())
-}
 
 /// Drop UPC-E/EAN-8 reads centred inside an EAN-13/UPC-A read: part-symbol ghosts.
 #[cfg(not(feature = "low"))]

@@ -12,11 +12,15 @@ use barcode_multiformat::linear;
 use barcode_research_core::numeric::usize_f64;
 
 #[cfg(not(feature = "low"))]
+mod gray;
+#[cfg(not(feature = "low"))]
 mod recovery;
 #[cfg(not(feature = "low"))]
+pub(crate) use gray::{read_gray_retail, recover_gray_linear};
+#[cfg(not(feature = "low"))]
 pub(crate) use recovery::{
-    append_recovered, recover_gray_linear, recover_proposals, recover_proposals_as,
-    recover_proposals_hinted, recover_proposals_patient, recover_sheet, recover_uncovered_upce,
+    append_recovered, recover_proposals, recover_proposals_as, recover_proposals_hinted,
+    recover_proposals_patient, recover_sheet, recover_uncovered_upce,
 };
 
 #[cfg(feature = "low")]
@@ -493,19 +497,13 @@ fn remove_decoded_regions(unread: &mut Vec<Region>, reads: &[Read]) {
 pub(crate) enum SourceProfile {
     Gray(f32),
     #[cfg(not(feature = "low"))]
-    Color(u8),
-    #[cfg(not(feature = "low"))]
     Inverted,
-    #[cfg(not(feature = "low"))]
-    WideEan,
-    #[cfg(not(feature = "low"))]
-    BandEan(f64),
     /// The strong contrast hypothesis on rows averaged along the bars, which keeps the few
     /// gray levels that heavy blur leaves of the narrow elements above the pixel noise
     /// that the restoration amplifies.
     #[cfg(not(feature = "low"))]
     StrongBand,
-    /// Wide high-pass hypothesis for blurred or ghosted photographs.
+    /// Wide high-pass hypothesis for blurred photographs.
     Highpass(f32),
     /// Strong contrast restoration of a heavily blurred print, read only by the
     /// whole-profile threshold: local thresholds follow the amplified noise and misread
@@ -514,24 +512,10 @@ pub(crate) enum SourceProfile {
     Sharpened(f32),
     /// Ghosting hypothesis (camera shake): undo a half-strength copy about one EAN-13 module
     /// behind each sample, or ahead of it when `true`.
+    #[cfg(feature = "low")]
     Deghost(bool),
 }
 impl SourceProfile {
-    fn band(profile: Self) -> Option<f64> {
-        #[cfg(not(feature = "low"))]
-        {
-            if let Self::BandEan(offset) = profile {
-                Some(offset)
-            } else {
-                None
-            }
-        }
-        #[cfg(feature = "low")]
-        {
-            let _ = profile;
-            None
-        }
-    }
     fn strong_band(self) -> bool {
         #[cfg(not(feature = "low"))]
         {
@@ -548,17 +532,14 @@ impl SourceProfile {
             Self::Gray(strength) => strength,
             #[cfg(not(feature = "low"))]
             Self::StrongBand => STRONG_CONTRAST,
-            // Discovery uses the wider 1.5 kernel; continuity uses the existing
-            // narrow 2.25 kernel and its stricter source-line confirmation.
-            #[cfg(not(feature = "low"))]
-            Self::WideEan | Self::BandEan(_) => 2.25,
             Self::Highpass(strength) => strength,
             #[cfg(feature = "low")]
             Self::Sharpened(strength) => strength,
             // Restored attempts and the single-format sampling density, as for high-pass.
+            #[cfg(feature = "low")]
             Self::Deghost(_) => 1.,
             #[cfg(not(feature = "low"))]
-            _ => 0.,
+            Self::Inverted => 0.,
         }
     }
     /// Code 39 bits kept for restored profiles of the strong contrast hypothesis.
@@ -570,26 +551,15 @@ impl SourceProfile {
             _ => 0,
         }
     }
-    fn color(self) -> u8 {
-        match self {
-            #[cfg(not(feature = "low"))]
-            Self::Color(channel) => channel,
-            _ => 0,
-        }
-    }
     fn inverted(self) -> bool {
-        match self {
-            Self::Gray(_) => false,
-            #[cfg(not(feature = "low"))]
-            Self::Color(_) => false,
-            #[cfg(not(feature = "low"))]
-            Self::Inverted => true,
-            #[cfg(not(feature = "low"))]
-            Self::WideEan | Self::BandEan(_) | Self::StrongBand => false,
-            Self::Highpass(_) => false,
-            #[cfg(feature = "low")]
-            Self::Sharpened(_) => false,
-            Self::Deghost(_) => false,
+        #[cfg(not(feature = "low"))]
+        {
+            matches!(self, Self::Inverted)
+        }
+        #[cfg(feature = "low")]
+        {
+            let _ = self;
+            false
         }
     }
     /// Profiles read by the whole-profile threshold of their restored copy only.
@@ -604,6 +574,7 @@ impl SourceProfile {
             false
         }
     }
+    #[cfg(feature = "low")]
     fn deghost(self) -> Option<bool> {
         if let Self::Deghost(backward) = self {
             Some(backward)
@@ -616,19 +587,6 @@ impl SourceProfile {
             Some(strength)
         } else {
             None
-        }
-    }
-    fn wide(self) -> bool {
-        match self {
-            Self::Gray(_) => false,
-            #[cfg(not(feature = "low"))]
-            Self::Color(_) | Self::Inverted | Self::StrongBand => false,
-            #[cfg(not(feature = "low"))]
-            Self::WideEan | Self::BandEan(_) => true,
-            Self::Highpass(_) => false,
-            #[cfg(feature = "low")]
-            Self::Sharpened(_) => false,
-            Self::Deghost(_) => false,
         }
     }
 }
@@ -687,7 +645,6 @@ impl<'a> Candidate<'a> {
             // ITF and ordinary Code39 lack mandatory payload checksums; enhanced
             // profiles require a fourth independent row before acceptance.
             let required = if self.profile.inverted()
-                || self.profile.color() > 0
                 || (self.profile.contrast() > 0.
                     && (matches!(o.read.format.as_str(), "ITF" | "Code39")
                         || (!cfg!(feature = "low")
@@ -939,18 +896,7 @@ fn sample_line_density(
             break;
         }
         if method == THRESHOLDS {
-            let deghost = candidate.profile.deghost();
-            if !cfg!(feature = "low") && candidate.profile.wide() {
-                sampler.restore_contrast_wide(1.5);
-            } else if let Some(backward) = deghost {
-                // The profile spans 1.3 box lengths and an EAN-13 holds 95 modules. Boxes
-                // include some quiet zone, so 0.8 box modules approximate one symbol module.
-                sampler.restore_deghost(0.8 / (1.3 * 95.), 0.5, backward);
-            } else if let Some(strength) = candidate.profile.highpass() {
-                sampler.restore_highpass(HIGHPASS_BOXES, strength);
-            } else {
-                sampler.restore_contrast(candidate.profile.contrast());
-            }
+            restore(candidate.profile, sampler);
         }
         let threshold = method % THRESHOLDS;
         if candidate.profile.global_only()
@@ -984,6 +930,22 @@ fn sample_line_density(
         if decoded_wide {
             break;
         }
+    }
+}
+
+/// Undo the blur or ghost that `profile` assumes.
+fn restore(profile: SourceProfile, sampler: &mut barcode_research_core::fast_profile::Sampler) {
+    #[cfg(feature = "low")]
+    if let Some(backward) = profile.deghost() {
+        // The profile spans 1.3 box lengths and an EAN-13 holds 95 modules. Boxes
+        // include some quiet zone, so 0.8 box modules approximate one symbol module.
+        sampler.restore_deghost(0.8 / (1.3 * 95.), 0.5, backward);
+        return;
+    }
+    if let Some(strength) = profile.highpass() {
+        sampler.restore_highpass(HIGHPASS_BOXES, strength);
+    } else {
+        sampler.restore_contrast(profile.contrast());
     }
 }
 
@@ -1096,51 +1058,17 @@ fn sample_candidate_profile(
     let im = candidate.im;
     let a = point(q, -0.15, v);
     let b = point(q, 1.15, v);
-    if candidate.profile.color() > 0 {
-        if !sampler.sample_color_limited(
-            im,
-            a,
-            b,
-            if dense { 3. } else { 1.5 },
-            1024,
-            candidate.profile.color(),
-        ) {
-            return None;
-        }
-    } else if let Some(offset) = SourceProfile::band(candidate.profile) {
-        sampler.sample_band_limited(im, a, b, 2., 1536, offset);
-    } else if candidate.profile.strong_band() {
+    if candidate.profile.strong_band() {
         sampler.sample_band_limited(im, a, b, DENSITY, SAMPLE_LIMIT, STRONG_BAND);
     } else if dense {
         sampler.sample_dense(im, a, b);
+    } else if !cfg!(feature = "low")
+        && candidate.profile.contrast() > 0.
+        && candidate.mask == linear::EAN13
+    {
+        sampler.sample_limited(im, a, b, 1., SAMPLE_LIMIT.min(768));
     } else {
-        sampler.sample_limited(
-            im,
-            a,
-            b,
-            if !cfg!(feature = "low") && candidate.profile.wide() && candidate.mask == linear::EAN13
-            {
-                2.0
-            } else if !cfg!(feature = "low")
-                && candidate.profile.contrast() > 0.
-                && candidate.mask == linear::EAN13
-            {
-                1.0
-            } else {
-                DENSITY
-            },
-            if !cfg!(feature = "low") && candidate.profile.wide() && candidate.mask == linear::EAN13
-            {
-                SAMPLE_LIMIT.min(1536)
-            } else if !cfg!(feature = "low")
-                && candidate.profile.contrast() > 0.
-                && candidate.mask == linear::EAN13
-            {
-                SAMPLE_LIMIT.min(768)
-            } else {
-                SAMPLE_LIMIT
-            },
-        );
+        sampler.sample_limited(im, a, b, DENSITY, SAMPLE_LIMIT);
     }
     if !sampler.has_contrast() {
         return None;

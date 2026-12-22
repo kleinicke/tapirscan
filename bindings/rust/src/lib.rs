@@ -11,8 +11,6 @@ mod pipeline;
 mod read;
 mod result;
 #[cfg(not(feature = "low"))]
-mod retail_projection;
-#[cfg(not(feature = "low"))]
 mod short_crop;
 mod texture;
 mod timer;
@@ -141,8 +139,6 @@ impl Scanner {
                 options,
                 consolidate: true,
                 shared_retail: false,
-                #[cfg(not(feature = "low"))]
-                shared_linear: false,
                 #[cfg(not(feature = "low"))]
                 selected: crate::formats::PRIMARY_RETAIL,
             },

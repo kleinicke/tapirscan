@@ -12,6 +12,12 @@
   read: 573 instead of 541 codes on 480 test photos, in 278 instead of 323 ms per
   photo. JavaScript no longer ships `high.wasm` and `very-high.wasm`; High loads
   `medium.wasm`.
+- Medium and High read more blurred and low-resolution retail codes, faster: EAN-13,
+  UPC-A, EAN-8 and UPC-E in unread boxes are now read from their gray levels, by
+  comparing the row with a drawn, blurred symbol. This replaces nine slower retries.
+  With the retail formats, Medium reads 4,497 instead of 4,253 codes on 6,175 test
+  photos, in 18 instead of 30 ms per photo, and its time varies less between nearly
+  equal images, such as frames turned by a fraction of a degree.
 - The writer API (`tapirscan/write`, `tapirscan.write`) is no longer a preview.
 - Medium reads Data Matrix codes in large photos (long side over 3,072 pixels)
   faster, about 8–10 % less scan time on 12-megapixel photos with the common

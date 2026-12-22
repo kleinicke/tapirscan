@@ -5,9 +5,7 @@
 //! labelled into elongated segments by polarity-aware orientation; segments grown from the
 //! longest unused seed form one cluster per symbol. Each cluster becomes one parallelogram: the
 //! scan axis follows the principal axis of the member centres, the bar direction the
-//! length-weighted mean segment angle. Split clusters of one symbol are merged, and every
-//! cluster keeps a few alternative boxes that the pipeline tries only when its box stays
-//! unread.
+//! length-weighted mean segment angle. Split clusters of one symbol are merged.
 #![allow(
     // Raster indices and small counts convert between usize, isize and f32/f64 throughout;
     // all values are bounded by the working raster (<= 768 px per side).
@@ -38,8 +36,6 @@ const MIN_SEGMENTS: usize = 6;
 const PAD: f64 = 0.08;
 /// Member count at which a cluster scores 1.
 const FULL: f64 = 25.;
-/// Clusters with at least this many segments keep alternative boxes.
-const ALTERNATIVE_SEGMENTS: usize = 10;
 /// Split clusters merge when less than this many box heights apart across the bars. A
 /// box within another's length stays apart if it is lower than this share of the other
 /// and has the segments to be kept on its own: a symbol on stripes or similar texture
@@ -78,9 +74,6 @@ const EMPTY_WORK: f64 = 1536.;
 
 pub(crate) struct Localized {
     pub proposals: Vec<Proposal>,
-    /// Alternative boxes per primary box, tried only for unread clusters.
-    #[cfg(not(feature = "low"))]
-    pub alternatives: Vec<(Quad, Vec<Quad>)>,
     /// Further boxes, by member count, beyond the proposal limit.
     pub more: Vec<Proposal>,
 }
@@ -376,28 +369,6 @@ fn parallelogram(
     ])
 }
 
-/// Box scaled along its first (`su`) and second (`sv`) edge around its centre, then rotated.
-fn scaled(q: Quad, su: f64, sv: f64, rotation: f64) -> Quad {
-    let centre = [
-        q.iter().map(|p| p[0]).sum::<f64>() / 4.,
-        q.iter().map(|p| p[1]).sum::<f64>() / 4.,
-    ];
-    let eu = [q[1][0] - q[0][0], q[1][1] - q[0][1]];
-    let ev = [q[3][0] - q[0][0], q[3][1] - q[0][1]];
-    let (c, sn) = (rotation.cos(), rotation.sin());
-    let r = |d: [f64; 2]| [d[0] * c - d[1] * sn, d[0] * sn + d[1] * c];
-    let (hu, hv) = (
-        r([eu[0] * su / 2., eu[1] * su / 2.]),
-        r([ev[0] * sv / 2., ev[1] * sv / 2.]),
-    );
-    [
-        [centre[0] - hu[0] - hv[0], centre[1] - hu[1] - hv[1]],
-        [centre[0] + hu[0] - hv[0], centre[1] + hu[1] - hv[1]],
-        [centre[0] + hu[0] + hv[0], centre[1] + hu[1] + hv[1]],
-        [centre[0] - hu[0] + hv[0], centre[1] - hu[1] + hv[1]],
-    ]
-}
-
 /// Segments bucketed by centre on a square grid with the median segment length as cell size.
 /// Cell `c` holds `items[starts[c]..starts[c + 1]]`, in increasing segment order.
 struct Grid {
@@ -509,7 +480,6 @@ fn clusters(segs: &[Segment], w: usize, h: usize, s: f64) -> Localized {
     order.sort_by(|&i, &j| segs[j].length.total_cmp(&segs[i].length));
     let mut used = vec![false; n];
     let mut out: Vec<(Proposal, usize)> = Vec::new();
-    let mut alternatives: Vec<(Quad, Vec<Quad>)> = Vec::new();
     let mut cand: Vec<(f64, usize)> = Vec::new();
     for &i in &order {
         if used[i] {
@@ -581,20 +551,12 @@ fn clusters(segs: &[Segment], w: usize, h: usize, s: f64) -> Localized {
         }
         let score = 0.5 + 0.5 * (members.len() as f64 / FULL).min(1.);
         out.push((Proposal { polygon, score }, members.len()));
-        if members.len() >= ALTERNATIVE_SEGMENTS {
-            alternatives.push((polygon, alternative_boxes(polygon)));
-        }
     }
     out.sort_by_key(|v| std::cmp::Reverse(v.1));
-    let mut out = merge_split(out, &mut alternatives);
+    let mut out = merge_split(out);
     let more = limit_boxes(&mut out, w as f64 * h as f64 / (s * s));
-    alternatives.retain(|(q, _)| out.iter().any(|(p, _)| p.polygon == *q));
-    #[cfg(feature = "low")]
-    let _ = alternatives;
     Localized {
         proposals: out.into_iter().map(|(p, _)| p).collect(),
-        #[cfg(not(feature = "low"))]
-        alternatives,
         more,
     }
 }
@@ -618,23 +580,9 @@ fn limit_boxes(out: &mut Vec<(Proposal, usize)>, frame: f64) -> Vec<Proposal> {
     more
 }
 
-/// Alternative geometric hypotheses for one box: taller and wider, and rotated by 1.5 and 3 degrees.
-fn alternative_boxes(polygon: Quad) -> Vec<Quad> {
-    vec![
-        scaled(polygon, 1.15, 1.4, 0.),
-        scaled(polygon, 1.05, 1.0, (-1.5_f64).to_radians()),
-        scaled(polygon, 1.05, 1.0, 1.5_f64.to_radians()),
-        scaled(polygon, 1.05, 1.0, (-3_f64).to_radians()),
-        scaled(polygon, 1.05, 1.0, 3_f64.to_radians()),
-    ]
-}
-
 /// Join split clusters of one symbol: parallel (< 5 degrees), less than 0.3 box heights apart
 /// perpendicular to the scan axis, and adjacent across the bars. Larger clusters absorb smaller.
-fn merge_split(
-    out: Vec<(Proposal, usize)>,
-    alternatives: &mut [(Quad, Vec<Quad>)],
-) -> Vec<(Proposal, usize)> {
+fn merge_split(out: Vec<(Proposal, usize)>) -> Vec<(Proposal, usize)> {
     let mut merged: Vec<(Proposal, usize)> = Vec::new();
     for (p, n) in out {
         let q = p.polygon;
@@ -680,14 +628,8 @@ fn merge_split(
             }
             let (lo, hi) = (b0.min(0.), b1.max(wa));
             let c = |t: f64, w: f64| [a[0][0] + t * u[0] + w * v[0], a[0][1] + t * u[1] + w * v[1]];
-            let old = k.polygon;
             k.polygon = [c(lo, 0.), c(hi, 0.), c(hi, ha), c(lo, ha)];
             *kn += n;
-            for entry in alternatives.iter_mut() {
-                if entry.0 == old {
-                    entry.0 = k.polygon;
-                }
-            }
             absorbed = true;
             break;
         }
@@ -873,8 +815,6 @@ fn localize_at(image: Image<'_>, work: f64) -> Localized {
     if segs.is_empty() {
         return Localized {
             proposals: Vec::new(),
-            #[cfg(not(feature = "low"))]
-            alternatives: Vec::new(),
             more: Vec::new(),
         };
     }
@@ -919,10 +859,6 @@ mod tests {
         let centre_x = q.iter().map(|p| p[0]).sum::<f64>() / 4.;
         let centre_y = q.iter().map(|p| p[1]).sum::<f64>() / 4.;
         assert!((150. ..250.).contains(&centre_x) && (80. ..120.).contains(&centre_y));
-        #[cfg(not(feature = "low"))]
-        assert_eq!(found.alternatives.len(), 1);
-        #[cfg(not(feature = "low"))]
-        assert_eq!(found.alternatives[0].1.len(), 5);
     }
 
     #[test]
@@ -930,8 +866,6 @@ mod tests {
         let data = vec![200u8; 64 * 48];
         let found = localize(image(&data, 64, 48));
         assert!(found.proposals.is_empty(), "{:?}", found.proposals);
-        #[cfg(not(feature = "low"))]
-        assert!(found.alternatives.is_empty(), "expected no alternatives");
     }
 
     #[test]
@@ -1051,27 +985,27 @@ mod tests {
                 n,
             )
         };
-        let halves = merge_split(
-            vec![rect(0., 0., 100., 50., 30), rect(110., 0., 200., 50., 25)],
-            &mut [],
-        );
+        let halves = merge_split(vec![
+            rect(0., 0., 100., 50., 30),
+            rect(110., 0., 200., 50., 25),
+        ]);
         assert_eq!(halves.len(), 1);
         assert_eq!(halves[0].0.polygon[1], [200., 0.]);
         // A frame of stripes votes for one large box around the symbol's smaller one.
         let symbol = rect(400., 200., 800., 330., 60);
-        let kept = merge_split(vec![rect(0., 0., 1280., 720., 300), symbol], &mut []);
+        let kept = merge_split(vec![rect(0., 0., 1280., 720., 300), symbol]);
         assert_eq!(kept.len(), 2);
         assert!(kept.iter().any(|(p, _)| p.polygon == symbol.0.polygon));
         // Specks too few to stand alone, and a lower stretch that lengthens a box, join.
-        let specks = merge_split(
-            vec![rect(0., 0., 100., 50., 30), rect(40., 20., 50., 32., 6)],
-            &mut [],
-        );
+        let specks = merge_split(vec![
+            rect(0., 0., 100., 50., 30),
+            rect(40., 20., 50., 32., 6),
+        ]);
         assert_eq!((specks.len(), specks[0].1), (1, 36));
-        let stretch = merge_split(
-            vec![rect(0., 0., 100., 50., 30), rect(95., 20., 150., 32., 17)],
-            &mut [],
-        );
+        let stretch = merge_split(vec![
+            rect(0., 0., 100., 50., 30),
+            rect(95., 20., 150., 32., 17),
+        ]);
         assert_eq!((stretch.len(), stretch[0].0.polygon[1]), (1, [150., 0.]));
     }
 }

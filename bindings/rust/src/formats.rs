@@ -22,6 +22,7 @@
 //! | QR grid projection of unresolved regions                     | x | x |
 //! | QR foreground thresholds, then sharpened (mixed: small only) |   | x |
 //! | **primary retail scan** (EAN-13/UPC-A; M also EAN-8/UPC-E)   | x | x |
+//! | unread retail boxes: whole symbols fitted to gray levels     |   | x |
 //! | Data Matrix area-averaged copies of unread frames            |   | x |
 //! | sheets (8 linear reads): voting boxes beyond the first 24    | x | x |
 //! | **`recover_linear_regions`**, inside localized boxes         |   | x |
@@ -35,7 +36,6 @@
 //! | Code 128/39/ITF/93 contrast retries (8 proposals)            |   | x |
 //! | short retail crops (`cfg`)                                   |   | x |
 //! | UPC-E separated raw rows: retry 2 uncovered proposals        |   | x |
-//! | empty retail or mixed selection: one small color patch       |   | x |
 //! | deduplication and ranking                                    | x | x |
 //! | support-two long retail results: original-strip rival check  |   | x |
 use crate::format_registry::{ALL_FORMATS_MASK, ENGINE_OPT_IN_MASK, LINEAR_MASK};
@@ -304,16 +304,6 @@ impl Scanner {
         if options.include_regions {
             unread.extend(deferred_reads);
         }
-        #[cfg(not(feature = "low"))]
-        let mut primary = primary;
-        #[cfg(not(feature = "low"))]
-        if reads.is_empty()
-            && let Some(recovered) =
-                self.recover_mixed_retail(image, options, mask, primary.as_mut())?
-        {
-            reads = recovered;
-            unread = retain_unresolved(unread, &reads);
-        }
         reads = crate::linear_duplicates::merge_output(reads, image);
         ranked_result(
             image,
@@ -328,45 +318,7 @@ impl Scanner {
 }
 
 impl Scanner {
-    /// Reuse source localization only after every requested reader returned empty.
-    #[cfg(not(feature = "low"))]
-    fn recover_mixed_retail(
-        &mut self,
-        image: Image<'_>,
-        options: ScanOptions,
-        mask: u64,
-        primary: Option<&mut crate::Result>,
-    ) -> Result<Option<Vec<Read>>, Error> {
-        let Some(result) = primary else {
-            return Ok(None);
-        };
-        if image.channels < 3
-            || mask & PRIMARY_RETAIL == 0
-            || mask & !RETAIL_MASK == 0
-            || !result.barcodes().is_empty()
-        {
-            return Ok(None);
-        }
-        crate::pipeline::color_crop::recover(
-            self,
-            image,
-            &result.proposals,
-            crate::pipeline::ScanContext {
-                options,
-                consolidate: false,
-                shared_retail: false,
-                shared_linear: false,
-                selected: mask & PRIMARY_RETAIL,
-            },
-            &mut result.scan,
-        )?;
-        let mut reads = primary_reads(result);
-        retain_requested_primary(&mut reads, mask);
-        Ok(Some(reads))
-    }
-
-    /// Primary retail scan within a format selection. Medium notes whether other linear
-    /// formats share it, which bounds its retail crop recovery.
+    /// Primary retail scan within a format selection.
     fn scan_primary(
         &mut self,
         image: Image<'_>,
@@ -384,8 +336,6 @@ impl Scanner {
                 options,
                 consolidate: false,
                 shared_retail,
-                #[cfg(not(feature = "low"))]
-                shared_linear: mask & LINEAR_MASK & !RETAIL_MASK != 0,
                 #[cfg(not(feature = "low"))]
                 selected: mask,
             },

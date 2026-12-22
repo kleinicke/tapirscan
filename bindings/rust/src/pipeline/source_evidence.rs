@@ -298,31 +298,6 @@ pub(crate) fn recovered_ean_source_agreement(image: Image<'_>, q: Quad, digits: 
     false
 }
 
-#[cfg(not(feature = "low"))]
-pub(super) fn independently_confirmed_ean_reads(
-    image: Image<'_>,
-    extra: Vec<crate::read::Read>,
-    sampler: &mut barcode_research_core::fast_profile::Sampler,
-) -> std::result::Result<Vec<crate::read::Read>, Error> {
-    if extra.len() != 1 {
-        return Ok(Vec::new());
-    }
-    let mut accepted = Vec::new();
-    for r in extra {
-        let bytes = r.text.as_bytes();
-        if r.support < 4 || bytes.len() != 13 || !bytes.iter().all(u8::is_ascii_digit) {
-            continue;
-        }
-        let digits = std::array::from_fn(|i| bytes[i] - b'0');
-        if recovered_ean_source_agreement(image, r.polygon, &digits)
-            && !source_contradiction(image, r.polygon, digits, sampler)?
-        {
-            accepted.push(r);
-        }
-    }
-    Ok(accepted)
-}
-
 pub(super) fn separated_source_rows_agree(best: &[f64; 3], height: f64) -> bool {
     use barcode_research_core::numeric::usize_f64;
     (0..3).any(|i| {
