@@ -46,6 +46,10 @@
   codes and 1,122 instead of 1,030 of 1,505 of the others, without new wrong reads and
   for 3 to 5 ms more per photo. With the default formats, it reads 6,820 instead of
   6,300 codes on 3,080 test photos in 3 to 5 % more time.
+- Medium and High read more blurred and low-resolution IATA, Industrial, Matrix and
+  Datalogic 2 of 5 symbols, from the gray levels of boxes that stayed unread. On photos
+  that were not used for tuning, Medium reads 157 instead of 116 of 175 such codes, for
+  about 1 ms more per photo.
 - The writer API (`tapirscan/write`, `tapirscan.write`) is no longer a preview.
 - Medium reads Data Matrix codes in large photos (long side over 3,072 pixels)
   faster, about 8–10 % less scan time on 12-megapixel photos with the common

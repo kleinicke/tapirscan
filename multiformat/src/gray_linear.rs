@@ -1,6 +1,6 @@
-//! Code 128, Code 93, Code 39, ITF, Codabar and MSI read from the gray levels of a row
-//! averaged along the bars, where blur or modules about a pixel wide leave no edges to
-//! threshold.
+//! Code 128, Code 93, Code 39, ITF, Codabar, MSI and the other 2 of 5 codes read from the
+//! gray levels of a row averaged along the bars, where blur or modules about a pixel wide
+//! leave no edges to threshold.
 //!
 //! Start patterns drawn with a few amounts of blur are compared with the row near its
 //! start at every module width. From each match the characters are followed one by one: the
@@ -25,6 +25,10 @@ pub enum Symbology {
     Itf,
     Codabar,
     Msi,
+    Industrial25,
+    Iata25,
+    Matrix25,
+    Datalogic25,
 }
 
 impl Symbology {
@@ -114,6 +118,23 @@ fn elements(bits: u16, count: usize) -> Pattern {
     (0..count).rev().map(element).collect()
 }
 
+const NARROW: Element = Element {
+    narrow: 1.,
+    wide: 0.,
+};
+
+/// Digits with two wide ones of five elements, bars and spaces in turn, and a space.
+fn two_of_five() -> impl Iterator<Item = Pattern> {
+    let digits = crate::linear::ITF_DIGITS.into_iter();
+    digits.map(|digit| elements(u16::from(digit) << 1, 6))
+}
+
+/// The same digits in five bars with narrow spaces.
+fn two_of_five_bars() -> impl Iterator<Item = Pattern> {
+    let bars = two_of_five().map(|digit| digit.into_iter().take(5));
+    bars.map(|bars| bars.flat_map(|bar| [bar, NARROW]).collect())
+}
+
 /// How a symbology is printed, and its templates.
 struct Code {
     /// Of every value: start patterns, some with the first character, and characters.
@@ -142,7 +163,7 @@ struct Bank {
 
 impl Code {
     fn of(symbology: Symbology) -> &'static Self {
-        static CODES: [OnceLock<Code>; 6] = [const { OnceLock::new() }; 6];
+        static CODES: [OnceLock<Code>; 10] = [const { OnceLock::new() }; 10];
         CODES[symbology as usize].get_or_init(|| Self::new(symbology))
     }
 
@@ -221,12 +242,45 @@ impl Code {
                 code.stops = vec![elements(0b010, 3)];
                 code.ratios = &[2.];
             }
+            Symbology::Industrial25 => {
+                code.patterns = two_of_five_bars().collect();
+                code.patterns.push(elements(0b10_10_00, 6));
+                (code.starts, code.data, code.least) = (10..11, 0..10, 5);
+                code.stops = vec![elements(0b1_00_01, 5)];
+            }
+            Symbology::Iata25 => {
+                // From 10 on the start pattern with a digit.
+                code.patterns = two_of_five_bars().collect();
+                code.with_starts(&[NARROW; 4]);
+                code.stops = vec![elements(0b100, 3)];
+            }
+            Symbology::Matrix25 => {
+                code.patterns = two_of_five().collect();
+                code.with_starts(&modules(&[4, 1, 1, 1, 1, 1]));
+                code.stops = vec![modules(&[4, 1, 1, 1, 1])];
+            }
+            Symbology::Datalogic25 => {
+                code.patterns = two_of_five().collect();
+                code.with_starts(&[NARROW; 4]);
+                code.stops = vec![elements(0b100, 3)];
+            }
         }
         for &ratio in code.ratios {
             code.banks
                 .extend(SIGMAS.map(|sigma| code.bank(ratio, sigma)));
         }
         code
+    }
+
+    /// Add the ten digits so far with `start` before them as start patterns.
+    fn with_starts(&mut self, start: &[Element]) {
+        for digit in 0..10 {
+            let digit = [start, &self.patterns[digit]].concat();
+            self.patterns.push(digit);
+        }
+        (self.starts, self.data) = (10..20, 0..10);
+        // Print other than these codes looks like shorter ones.
+        (self.shared, self.least) = (start.len(), 4);
     }
 
     fn bank(&self, ratio: f32, sigma: f32) -> Bank {
@@ -479,9 +533,13 @@ fn read_one(symbology: Symbology, sides: &[Side; 2], faint: f32, px: f32) -> Opt
     found
 }
 
-/// Whether a read without a check has so few characters that other print looks like it.
+/// Whether a read without a check has so few characters that other print looks like it. The
+/// limit is higher where the start and stop patterns are short.
 fn short(symbology: Symbology, read: &Read) -> bool {
-    let least = if symbology == Symbology::Itf { 6 } else { 4 };
+    let least = match symbology {
+        Symbology::Itf | Symbology::Iata25 | Symbology::Datalogic25 => 6,
+        _ => 4,
+    };
     !symbology.has_check() && read.text.len() < least
 }
 
@@ -493,6 +551,8 @@ fn decode(symbology: Symbology, values: &[usize], stop: usize) -> Option<Read> {
             .map(|&v| char::from(alphabet[v]))
             .collect()
     };
+    // The first value holds the start pattern too.
+    let digits = || values.iter().map(|v| (v % 10).to_string()).collect();
     let (format, text) = match symbology {
         Symbology::Code128 => {
             let (check, values) = values.split_last()?;
@@ -513,15 +573,15 @@ fn decode(symbology: Symbology, values: &[usize], stop: usize) -> Option<Read> {
         }
         Symbology::Code39 => ("Code39", characters(crate::linear::C39_ALPHABET)),
         Symbology::Codabar => ("Codabar", characters(crate::linear::CODA_ALPHABET)),
-        // The first value holds the start pattern too.
         Symbology::Itf => {
             let pairs = values.iter().map(|v| format!("{:02}", v % 100));
             ("ITF", pairs.collect())
         }
-        Symbology::Msi => {
-            let digits = values.iter().map(|v| (v % 10).to_string());
-            ("MSIPlessey", digits.collect())
-        }
+        Symbology::Msi => ("MSIPlessey", digits()),
+        Symbology::Industrial25 => ("Industrial25", characters(b"0123456789")),
+        Symbology::Iata25 => ("IATA25", digits()),
+        Symbology::Matrix25 => ("Matrix25", digits()),
+        Symbology::Datalogic25 => ("Datalogic25", digits()),
     };
     Some(Read {
         decoded: true,

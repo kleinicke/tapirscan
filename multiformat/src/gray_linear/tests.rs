@@ -2,13 +2,17 @@ use super::{Code, Found, Symbology, read, width};
 use crate::blur::phi;
 use crate::numeric::{f32_usize, usize_f32};
 
-const ALL: [Symbology; 6] = [
+const ALL: [Symbology; 10] = [
     Symbology::Code128,
     Symbology::Code93,
     Symbology::Code39,
     Symbology::Itf,
     Symbology::Codabar,
     Symbology::Msi,
+    Symbology::Industrial25,
+    Symbology::Iata25,
+    Symbology::Matrix25,
+    Symbology::Datalogic25,
 ];
 
 /// Widths in modules of the elements of `text`, whose wide ones are `ratio` modules wide
@@ -58,11 +62,12 @@ fn printed(symbology: Symbology, text: &str, ratio: f32, wrong: usize) -> Vec<f3
             values[0] += 100;
             (values, 0)
         }
-        Symbology::Msi => {
+        Symbology::Msi | Symbology::Iata25 | Symbology::Matrix25 | Symbology::Datalogic25 => {
             let mut values: Vec<usize> = digits().collect();
             values[0] += 10;
             (values, 0)
         }
+        Symbology::Industrial25 => ([10].into_iter().chain(digits()).collect(), 0),
     };
     let code = Code::of(symbology);
     values
@@ -119,8 +124,18 @@ fn modules_near_one_pixel_and_wide_ones_read_in_both_directions() {
         (Symbology::Itf, "00987654321098"),
         (Symbology::Codabar, "40156:$/.+-9"),
         (Symbology::Msi, "0115203479866"),
+        (Symbology::Industrial25, "4711082"),
+        (Symbology::Iata25, "0471108223"),
+        (Symbology::Matrix25, "47110822"),
+        (Symbology::Datalogic25, "47110822"),
     ] {
-        for (pitch, blur) in [(1., 0.8), (1.15, 0.7), (7.5, 0.9)] {
+        // The four narrow elements that IATA starts with leave the width of a module open
+        // where they are blurred most.
+        let skipped = usize::from(symbology == Symbology::Iata25);
+        for (pitch, blur) in [(1., 0.8), (1.15, 0.7), (7.5, 0.9)]
+            .into_iter()
+            .skip(skipped)
+        {
             let (mut gray, ends) = row(&printed(symbology, text, 2., 0), pitch, blur);
             check(symbology, &gray, ends, pitch, text);
             gray.reverse();

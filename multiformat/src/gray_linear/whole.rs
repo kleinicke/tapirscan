@@ -127,13 +127,17 @@ impl<'a> Whole<'a> {
 
     fn convinces(&self, symbology: Symbology, lead: f32, read: &Read) -> bool {
         let short = short(symbology, read);
-        // MSI and ITF have simple characters that fit other print and parts of symbols.
-        let simple = matches!(symbology, Symbology::Itf | Symbology::Msi);
+        // Digits of few elements fit other print and parts of symbols.
+        let simple = !matches!(
+            symbology,
+            Symbology::Code128 | Symbology::Code93 | Symbology::Code39 | Symbology::Codabar
+        );
         let (residual, least) = match symbology {
             Symbology::Code128 | Symbology::Code93 if read.text.len() < 5 => (0.06, 3.),
             Symbology::Code128 | Symbology::Code93 => (0.15, 3.),
             Symbology::Code39 | Symbology::Codabar => (0.2, 10.),
             Symbology::Itf | Symbology::Msi => (0.13, 10.),
+            _ => (0.07, 30.),
         };
         let widest = if symbology == Symbology::Msi {
             2.5
@@ -149,11 +153,12 @@ impl<'a> Whole<'a> {
         {
             return false;
         }
-        // The stop of ITF looks like the start of many characters with a space after it.
-        let reach = if short || symbology == Symbology::Itf {
-            4.
-        } else {
-            2.6
+        let reach = match symbology {
+            // Their stop looks like the start of many characters with a space after it.
+            Symbology::Itf | Symbology::Iata25 | Symbology::Datalogic25 => 4.,
+            Symbology::Industrial25 | Symbology::Matrix25 if self.light.residual > 0.04 => 4.,
+            _ if short => 4.,
+            _ => 2.6,
         };
         let beside = self.beside(reach);
         if beside.modules < 1.5 || simple && beside.dark > 0.45 {
