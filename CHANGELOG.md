@@ -25,6 +25,13 @@
   wide elements. This replaces the earlier gray-level readers and the retries with
   strong contrast. With the default formats, Medium reads 6,230 instead of 6,141
   codes on 3,080 test photos of many formats in 4 % less time.
+- Low reads more blurred and low-resolution linear codes: it reads the two strongest
+  unread boxes from their gray levels, as Medium does with all of them. This replaces
+  four retries that restored the contrast of retail codes. With the default formats,
+  Low reads 4,861 instead of 4,493 codes on 3,163 test photos kept apart from tuning,
+  in 68 instead of 66 ms per photo; with the retail formats, 2,135 instead of 1,962 on
+  3,088 photos in the same time. With linear formats other than retail only, a photo
+  takes about 2 ms longer.
 - Every mode reads more small and blurred QR codes, above all on sheets with many of
   them: the reader follows the light across the frame instead of using one threshold
   for all of it. On 1,006 test photos with 2,410 QR codes, Medium reads 1,721 instead

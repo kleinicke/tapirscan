@@ -237,15 +237,11 @@ fn observation_join_respects_single_pixel_separator() {
     ));
 }
 
-/// A small-module EAN-13 (two pixels per module) blurred by 0.7 modules leaves no
-/// decodable ordinary row. Low recovers it on the strongest proposals
-/// with the contrast and high-pass hypotheses after an empty scan.
-#[test]
+/// The texts that Low reads from the symbol with modules `bits`, two pixels wide and blurred
+/// by 0.7 modules, which leaves no decodable thresholded row.
 // Blurred pixel values stay within 68..=188, so truncating them to u8 is exact enough.
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-fn empty_scan_recovery_reads_blurred_small_ean13() {
-    // EAN-13 4002575076905: start, LGLLGG digits, centre, R digits, end.
-    let bits = b"10100011010100111001001101100010010001011100101010111001010001001010000111010011100101001110101";
+fn read_blurred(bits: &[u8], mask: u64) -> Vec<String> {
     let (scale, padding, sigma) = (2_usize, 40_usize, 1.4_f64);
     let width = bits.len() * scale + 2 * padding;
     let height = 120 + 2 * padding;
@@ -279,13 +275,18 @@ fn empty_scan_recovery_reads_blurred_small_ean13() {
         channels: 1,
         stride: width,
     };
-    let result = scan(&mut Scanner::default(), image, ScanOptions::default(), 15).unwrap();
-    let texts: Vec<_> = result
-        .barcodes
-        .iter()
-        .map(|read| read.text.as_str())
-        .collect();
-    assert_eq!(texts, ["4002575076905"]);
+    let result = scan(&mut Scanner::default(), image, ScanOptions::default(), mask).unwrap();
+    result.barcodes.into_iter().map(|read| read.text).collect()
+}
+
+#[test]
+fn blurred_boxes_are_read_from_their_gray_levels() {
+    // Start, LGLLGG digits, centre, R digits, end.
+    let ean13 = b"10100011010100111001001101100010010001011100101010111001010001001010000111010011100101001110101";
+    assert_eq!(read_blurred(ean13, RETAIL_MASK), ["4002575076905"]);
+    // Start B, six characters, check character, stop.
+    let code128 = b"11010010000101000110001001110011010001011000110011100101000100011011001011100100111011001100011101011";
+    assert_eq!(read_blurred(code128, COMMON_LINEAR_MASK), ["A1B2C3"]);
 }
 
 /// A UPC-E or EAN-8 read centred inside an EAN-13 read is a fragment of that symbol;

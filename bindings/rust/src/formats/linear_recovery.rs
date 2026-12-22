@@ -8,8 +8,8 @@ use crate::format_registry::{ENGINE_OPT_IN_MASK, LINEAR_MASK};
 use crate::read::{Read, Region};
 use crate::{Error, Image, ScanOptions, Scanner, geometry::overlap_quads};
 use barcode_multiformat::formats::{
-    CODABAR, CODE39, CODE93, CODE128, COMMON_LINEAR_MASK, DATA_BAR, DATA_BAR_EXPANDED, DATALOGIC25,
-    EAN8, EAN13, IATA25, INDUSTRIAL25, ITF, MATRIX25, MSI_PLESSEY, RETAIL_MASK, UPCE,
+    CODABAR, CODE39, CODE93, CODE128, COMMON_LINEAR_MASK, DATA_BAR, DATA_BAR_EXPANDED, EAN8, EAN13,
+    ITF, MSI_PLESSEY, RETAIL_MASK, UPCE,
 };
 use barcode_multiformat::gray_linear::Symbology;
 
@@ -736,22 +736,7 @@ impl Scanner {
                 // threshold: read them from the gray levels of the boxes still unread. The
                 // long stripes of a textured ground (wood, corrugated board) form boxes
                 // reaching far beyond the image, which are left out.
-                let gray: Vec<_> = [
-                    (CODE128, Symbology::Code128),
-                    (CODE93, Symbology::Code93),
-                    (CODE39, Symbology::Code39),
-                    (ITF, Symbology::Itf),
-                    (CODABAR, Symbology::Codabar),
-                    (MSI_PLESSEY, Symbology::Msi),
-                    (INDUSTRIAL25, Symbology::Industrial25),
-                    (IATA25, Symbology::Iata25),
-                    (MATRIX25, Symbology::Matrix25),
-                    (DATALOGIC25, Symbology::Datalogic25),
-                ]
-                .into_iter()
-                .filter(|&(bit, _)| mask & bit != 0)
-                .map(|(_, symbology)| symbology)
-                .collect();
+                let gray = crate::fast_linear::gray_symbologies(mask);
                 if !gray.is_empty() {
                     let boxes = proposals
                         .iter()

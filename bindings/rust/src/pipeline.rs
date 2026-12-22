@@ -4,10 +4,12 @@ use super::{Error, Image, ImageView, Proposal, Quad, Result, ScanOptions, Scanne
 use barcode_research_core::{frame::Barcode, multi_scan::Policy};
 
 pub(crate) mod segment_voting;
+#[cfg(not(feature = "low"))]
 mod source_evidence;
 #[cfg(not(feature = "low"))]
 pub(crate) use source_evidence::strong_invalid_rival;
-pub(crate) use source_evidence::{recovered_ean_source_agreement, source_contradiction};
+#[cfg(not(feature = "low"))]
+use source_evidence::{recovered_ean_source_agreement, source_contradiction};
 
 struct Localization {
     proposals: Vec<Proposal>,
@@ -689,7 +691,7 @@ fn retail_pixels(image: Image<'_>, pixels: &mut Vec<u8>) {
     }
 }
 
-fn checked_image(image: Image<'_>) -> std::result::Result<ImageView<'_>, Error> {
+pub(crate) fn checked_image(image: Image<'_>) -> std::result::Result<ImageView<'_>, Error> {
     if image.width < 3 || image.height < 3 {
         return Err(Error::Parameters);
     }
@@ -740,7 +742,7 @@ mod recovery_tests;
 #[cfg(all(test, not(feature = "low")))]
 mod recovered_source_tests;
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "low")))]
 mod independent_source_rows_tests;
 
 /// Drop UPC-E/EAN-8 reads centred inside an EAN-13/UPC-A read: part-symbol ghosts.

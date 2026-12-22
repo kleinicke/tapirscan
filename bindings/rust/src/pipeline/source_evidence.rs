@@ -1,7 +1,7 @@
 //! Independent original-pixel evidence that confirms or contradicts recovered reads.
 use super::{Error, Image, Quad, checked_image};
 
-pub(crate) fn source_contradiction(
+pub(super) fn source_contradiction(
     image: Image<'_>,
     q: Quad,
     expected: [u8; 13],
@@ -201,7 +201,7 @@ pub(super) fn raw_source_profiles(image: Image<'_>, q: Quad) -> Vec<([f64; 256],
 
 // Optional recovery acceptance only: test the claimed payload against unmodified
 // source luminance. Never repair digits or change existing decoder acceptance.
-pub(crate) fn recovered_ean_source_agreement(image: Image<'_>, q: Quad, digits: &[u8; 13]) -> bool {
+pub(super) fn recovered_ean_source_agreement(image: Image<'_>, q: Quad, digits: &[u8; 13]) -> bool {
     use barcode_research_core::numeric::{f64_isize, f64_usize, isize_f64, usize_f64};
     let profiles = raw_source_profiles(image, q);
     let height = f64::midpoint(

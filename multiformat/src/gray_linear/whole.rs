@@ -16,6 +16,11 @@ const STEPS: usize = 4;
 /// Share of the residual that a step must save to go on.
 const LEAST_GAIN: f32 = 0.02;
 
+/// Residual before the first step, and lead of characters that still change, from which no
+/// read comes.
+const HOPELESS_START: f32 = 0.22;
+const HOPELESS_LEAD: f32 = 0.7;
+
 /// Largest blur, growth of the bars and range of ratios of a read, in modules.
 const MAX_SIGMA: f32 = 1.45;
 const MAX_GROWTH: f32 = 0.58;
@@ -81,6 +86,17 @@ fn share(module: f32, count: usize) -> f32 {
     ((module + usize_f32(QUIET)) * usize_f32(SUB) - 0.5) / usize_f32(count - 1)
 }
 
+/// The largest residual and the least lead of a read.
+fn limits(symbology: Symbology, short: bool) -> (f32, f32) {
+    match symbology {
+        Symbology::Code128 | Symbology::Code93 if short => (0.06, 3.),
+        Symbology::Code128 | Symbology::Code93 => (0.15, 3.),
+        Symbology::Code39 | Symbology::Codabar => (0.2, 10.),
+        Symbology::Itf | Symbology::Msi => (0.13, 10.),
+        _ => (0.07, 30.),
+    }
+}
+
 impl<'a> Whole<'a> {
     pub(super) fn new(code: &'static Code, row: &'a Row, path: &super::Path) -> Option<Self> {
         /// Bends drawn towards zero, as few characters say little about them.
@@ -118,7 +134,7 @@ impl<'a> Whole<'a> {
 
     /// The read and the ends of the symbol fitted, if that leaves no doubt.
     pub(super) fn read(mut self, symbology: Symbology) -> Option<(Read, [f32; 2])> {
-        let lead = self.refine();
+        let lead = self.refine(limits(symbology, false).0)?;
         let mut read = decode(symbology, &self.values, self.stop)?;
         read.error = self.light.residual;
         self.convinces(symbology, lead, &read)
@@ -132,13 +148,7 @@ impl<'a> Whole<'a> {
             symbology,
             Symbology::Code128 | Symbology::Code93 | Symbology::Code39 | Symbology::Codabar
         );
-        let (residual, least) = match symbology {
-            Symbology::Code128 | Symbology::Code93 if read.text.len() < 5 => (0.06, 3.),
-            Symbology::Code128 | Symbology::Code93 => (0.15, 3.),
-            Symbology::Code39 | Symbology::Codabar => (0.2, 10.),
-            Symbology::Itf | Symbology::Msi => (0.13, 10.),
-            _ => (0.07, 30.),
-        };
+        let (residual, least) = limits(symbology, read.text.len() < 5);
         let widest = if symbology == Symbology::Msi {
             2.5
         } else {
@@ -258,20 +268,34 @@ impl<'a> Whole<'a> {
         Drawn { dark, by }
     }
 
-    /// Fit the symbol and choose its characters until those stay. Returns their lead.
-    fn refine(&mut self) -> f32 {
+    /// Fit the symbol and choose its characters until those stay. Returns their lead, or
+    /// `None` once the symbol will not come near the largest `residual` of a read.
+    fn refine(&mut self, residual: f32) -> Option<f32> {
+        if self.light.residual > HOPELESS_START {
+            return None;
+        }
         let mut lead = 0.;
         for _ in 0..ROUNDS {
-            // `all` stops at the first step that saves little.
-            (0..STEPS).all(|_| self.step());
+            for _ in 0..STEPS {
+                let saved_much = self.step();
+                if self.light.residual > residual {
+                    return None;
+                }
+                if !saved_much {
+                    break;
+                }
+            }
             let choice = self.choose();
             lead = choice.lead;
             if !choice.changed {
                 break;
             }
+            if lead < HOPELESS_LEAD {
+                return None;
+            }
             self.look();
         }
-        lead
+        Some(lead)
     }
 
     /// Move everything at once by a damped Gauss-Newton step; whether it saved much.

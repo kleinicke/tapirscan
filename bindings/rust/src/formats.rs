@@ -10,6 +10,7 @@
 //! | Pass                                                         | L | M |
 //! |--------------------------------------------------------------|---|---|
 //! | Low fast path for linear selections (`cfg`)                  | x |   |
+//! | its two strongest unread boxes, from their gray levels       | x |   |
 //! | EAN-13 alone: primary scanner before empty-frame recovery    | x | x |
 //! | EAN-13 alone, nothing read: polarity probe                   |   | x |
 //! | **`scan_additional`**, the whole-image readers               |   |   |

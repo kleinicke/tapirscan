@@ -1,5 +1,7 @@
 //! Public Low oriented linear fast path. Deliberately bounded, always reports deferred work.
 #[cfg(feature = "low")]
+use crate::pipeline::checked_image;
+#[cfg(feature = "low")]
 use crate::{Error, ScanOptions, Scanner, read::Region};
 use crate::{
     Image, ImageView, Quad,
@@ -9,14 +11,12 @@ use crate::{
 #[cfg(feature = "low")]
 use barcode_multiformat::formats::{COMMON_LINEAR_MASK, RETAIL_MASK};
 use barcode_multiformat::linear;
-use barcode_research_core::numeric::usize_f64;
+use barcode_research_core::{fast_profile::Sampler, numeric::usize_f64};
 
-#[cfg(not(feature = "low"))]
 mod gray;
 #[cfg(not(feature = "low"))]
 mod recovery;
-#[cfg(not(feature = "low"))]
-pub(crate) use gray::{read_gray_retail, recover_gray_linear};
+pub(crate) use gray::{gray_symbologies, read_gray_retail, recover_gray_linear};
 #[cfg(not(feature = "low"))]
 pub(crate) use recovery::{
     append_recovered, recover_proposals, recover_proposals_as, recover_proposals_hinted,
@@ -38,6 +38,7 @@ const ROWS: &[f64] = &[
 const DENSITY: f64 = 1.5;
 /// Running-box half-widths, in profile samples, of the high-pass local mean:
 /// boxes of 11, 13 and 11 samples, about a four-pixel Gaussian at `DENSITY`.
+#[cfg(not(feature = "low"))]
 const HIGHPASS_BOXES: [usize; 3] = [5, 6, 5];
 /// Runs below this share of the lower-quartile run width are noise specks in Low's retry
 /// (`Sampler::remove_specks`). A narrow element thresholded from a blurred profile stays
@@ -46,11 +47,6 @@ const SPECK_FRACTION: f32 = 0.2;
 /// Fruitless speck-free attempts after which Low stops retrying a box that no row decoded:
 /// noise specks split most rows of a symbol, so its retries succeed early.
 const SPECK_MISSES: usize = 6;
-/// Strength of Low's last contrast hypothesis (`SourceProfile::Sharpened`). Heavy blur
-/// leaves the narrow elements of a low-contrast print a few gray levels deep; the
-/// ordinary 2.25 restoration does not separate them for the whole-profile threshold.
-#[cfg(feature = "low")]
-const SHARPENED_CONTRAST: f32 = 6.;
 const SAMPLE_LIMIT: usize = 4096;
 const ROW_GAP: f64 = 0.141;
 
@@ -228,124 +224,9 @@ pub(crate) fn scan(
         reads.extend(additional);
         unread.extend(regions);
     }
-    if reads.is_empty() && mask & RETAIL_MASK != 0 {
-        let mut recovered = Vec::new();
-        let mut unused = Vec::new();
-        let mut remaining = 32_768;
-        // Contrast and wide high-pass hypotheses for the two strongest proposals.
-        let profiles = [SourceProfile::Gray(2.25), SourceProfile::Highpass(1.5)];
-        // Boxes in which these hypotheses decoded any retail value.
-        let mut evidence = [false; 2];
-        for (index, proposal, &profile) in proposals
-            .iter()
-            .take(local_count.min(2))
-            .enumerate()
-            .flat_map(|(i, p)| profiles.iter().map(move |s| (i, p, s)))
-        {
-            let mut candidate = Candidate::new(
-                image,
-                im,
-                proposal.polygon,
-                profile,
-                mask & RETAIL_MASK,
-                remaining,
-            );
-            for (row, &v) in ROWS.iter().enumerate() {
-                sample_line(&mut candidate, &mut scanner.fast_profiles, row, v);
-                lines += 1;
-            }
-            remaining = candidate.remaining;
-            evidence[index] |= !candidate.observations.is_empty();
-            candidate.append_confirmed(false, &mut recovered, &mut unused);
-        }
-        recovered.retain(|read| read.support >= 4);
-        // Camera shake: undo a ghost on either side of the strongest box (EAN-13 only). Blur
-        // hides the source evidence, so five supporting rows may replace source agreement.
-        let mut ghosted = Vec::new();
-        if recovered.is_empty() && mask & linear::EAN13 != 0 {
-            for backward in [false, true] {
-                if let Some(proposal) = proposals.first().filter(|_| local_count > 0) {
-                    let mut candidate = Candidate::new(
-                        image,
-                        im,
-                        proposal.polygon,
-                        SourceProfile::Deghost(backward),
-                        1,
-                        remaining,
-                    );
-                    for (row, &v) in ROWS.iter().enumerate() {
-                        sample_line(&mut candidate, &mut scanner.fast_profiles, row, v);
-                        lines += 1;
-                    }
-                    remaining = candidate.remaining;
-                    candidate.append_confirmed(false, &mut ghosted, &mut unused);
-                }
-                if !ghosted.is_empty() {
-                    break;
-                }
-            }
-            ghosted.retain(|read| read.support >= 4);
-        }
-        // Heavy blur on a low-contrast print leaves narrow elements a few gray levels deep.
-        // Restore contrast much more strongly in the two strongest boxes once every other
-        // hypothesis read nothing, where the weaker ones decoded some retail value on a
-        // row. It has its own row-connection budget: the earlier hypotheses can spend
-        // theirs connecting partial rows of the same box.
-        if recovered.is_empty() && ghosted.is_empty() {
-            let mut remaining = 32_768;
-            for (proposal, _) in proposals.iter().zip(evidence).filter(|(_, seen)| *seen) {
-                let mut candidate = Candidate::new(
-                    image,
-                    im,
-                    proposal.polygon,
-                    SourceProfile::Sharpened(SHARPENED_CONTRAST),
-                    mask & RETAIL_MASK,
-                    remaining,
-                );
-                for (row, &v) in ROWS.iter().enumerate() {
-                    sample_line(&mut candidate, &mut scanner.fast_profiles, row, v);
-                    lines += 1;
-                }
-                remaining = candidate.remaining;
-                candidate.append_confirmed(false, &mut recovered, &mut unused);
-            }
-            recovered.retain(|read| read.support >= 4);
-        }
-        let mut accepted = Vec::new();
-        for (r, strong) in recovered
-            .into_iter()
-            .map(|r| (r, false))
-            .chain(ghosted.into_iter().map(|r| (r, true)))
-        {
-            if matches!(r.format.as_str(), "EAN13" | "UPCA") {
-                let text = if r.text.len() == 12 {
-                    format!("0{}", r.text)
-                } else {
-                    r.text.clone()
-                };
-                let bytes = text.as_bytes();
-                if bytes.len() != 13 || !bytes.iter().all(u8::is_ascii_digit) {
-                    continue;
-                }
-                let digits = std::array::from_fn(|i| bytes[i] - b'0');
-                if !((strong && r.support >= 5)
-                    || crate::pipeline::recovered_ean_source_agreement(image, r.polygon, &digits))
-                    || crate::pipeline::source_contradiction(
-                        image,
-                        r.polygon,
-                        digits,
-                        &mut scanner.fast_profiles,
-                    )?
-                {
-                    continue;
-                }
-            }
-            accepted.push(r);
-        }
-        let recovered = crate::linear_duplicates::merge_fast(accepted, image);
-        if recovered.len() == 1 {
-            reads.extend(recovered);
-        }
+    if !options.stop_after_first || reads.is_empty() {
+        let boxes = &proposals[..local_count];
+        recover_gray(image, boxes, mask, &mut scanner.fast_profiles, &mut reads)?;
     }
     let reads = finalize_reads(reads, &mut unread, image, mask, options.multiple);
     let raw = options.retain_diagnostics.then(|| {
@@ -355,6 +236,37 @@ pub(crate) fn scan(
         diagnostics(image, options, &local_proposals, lines, &unread)
     });
     crate::formats::typed_result(image, reads, unread, true, raw)
+}
+
+/// Read the strongest boxes that `reads` leave open from their gray levels: a retail symbol
+/// in a frame without a read, then the other linear symbols.
+#[cfg(feature = "low")]
+fn recover_gray(
+    image: Image<'_>,
+    boxes: &[crate::Proposal],
+    mask: u64,
+    sampler: &mut Sampler,
+    reads: &mut Vec<Read>,
+) -> Result<(), Error> {
+    const BOXES: usize = 2;
+    if reads.is_empty() && mask & RETAIL_MASK != 0 {
+        let im = checked_image(image)?;
+        let mut strongest = boxes.iter().take(BOXES);
+        reads.extend(
+            strongest.find_map(|b| read_gray_retail(im, b.polygon, mask & RETAIL_MASK, sampler)),
+        );
+    }
+    let symbologies = gray_symbologies(mask);
+    if !symbologies.is_empty() {
+        let open = |b: &&crate::Proposal| {
+            let mut reads = reads.iter();
+            !reads.any(|read| crate::geometry::overlap_quads(&read.polygon, &b.polygon).0 > 0.)
+        };
+        let open = boxes.iter().filter(open).take(BOXES);
+        let found = recover_gray_linear(image, open, &symbologies, reads, sampler)?;
+        reads.extend(found);
+    }
+    Ok(())
 }
 
 #[cfg(feature = "low")]
@@ -492,27 +404,15 @@ pub(crate) enum SourceProfile {
     #[cfg(not(feature = "low"))]
     Inverted,
     /// Wide high-pass hypothesis for blurred photographs.
+    #[cfg(not(feature = "low"))]
     Highpass(f32),
-    /// Strong contrast restoration of a heavily blurred print, read only by the
-    /// whole-profile threshold: local thresholds follow the amplified noise and misread
-    /// such profiles consistently across rows.
-    #[cfg(feature = "low")]
-    Sharpened(f32),
-    /// Ghosting hypothesis (camera shake): undo a half-strength copy about one EAN-13 module
-    /// behind each sample, or ahead of it when `true`.
-    #[cfg(feature = "low")]
-    Deghost(bool),
 }
 impl SourceProfile {
     fn contrast(self) -> f32 {
         match self {
             Self::Gray(strength) => strength,
+            #[cfg(not(feature = "low"))]
             Self::Highpass(strength) => strength,
-            #[cfg(feature = "low")]
-            Self::Sharpened(strength) => strength,
-            // Restored attempts and the single-format sampling density, as for high-pass.
-            #[cfg(feature = "low")]
-            Self::Deghost(_) => 1.,
             #[cfg(not(feature = "low"))]
             Self::Inverted => 0.,
         }
@@ -526,33 +426,6 @@ impl SourceProfile {
         {
             let _ = self;
             false
-        }
-    }
-    /// Profiles read by the whole-profile threshold of their restored copy only.
-    fn global_only(self) -> bool {
-        #[cfg(feature = "low")]
-        {
-            matches!(self, Self::Sharpened(_))
-        }
-        #[cfg(not(feature = "low"))]
-        {
-            let _ = self;
-            false
-        }
-    }
-    #[cfg(feature = "low")]
-    fn deghost(self) -> Option<bool> {
-        if let Self::Deghost(backward) = self {
-            Some(backward)
-        } else {
-            None
-        }
-    }
-    fn highpass(self) -> Option<f32> {
-        if let Self::Highpass(strength) = self {
-            Some(strength)
-        } else {
-            None
         }
     }
 }
@@ -647,7 +520,7 @@ impl<'a> Candidate<'a> {
 
     fn refine(
         &mut self,
-        sampler: &mut barcode_research_core::fast_profile::Sampler,
+        sampler: &mut Sampler,
         budget: &mut usize,
         used: &mut usize,
         dense_budget: &mut usize,
@@ -814,24 +687,15 @@ impl<'a> Candidate<'a> {
         });
     }
 }
-fn sample_line(
-    candidate: &mut Candidate<'_>,
-    sampler: &mut barcode_research_core::fast_profile::Sampler,
-    row: usize,
-    v: f64,
-) {
+fn sample_line(candidate: &mut Candidate<'_>, sampler: &mut Sampler, row: usize, v: f64) {
     sample_line_density(candidate, sampler, row, v, false);
 }
-/// The thresholds a sampled row is read with, in this order: between local
-/// extrema, adaptive, and one level for the whole line.
-const LOCAL_THRESHOLD: usize = 0;
-const ADAPTIVE_THRESHOLD: usize = 1;
-const WHOLE_LINE_THRESHOLD: usize = 2;
+/// The thresholds a sampled row is read with.
 const THRESHOLDS: usize = 3;
 
 fn sample_line_density(
     candidate: &mut Candidate<'_>,
-    sampler: &mut barcode_research_core::fast_profile::Sampler,
+    sampler: &mut Sampler,
     row: usize,
     v: f64,
     dense: bool,
@@ -863,15 +727,10 @@ fn sample_line_density(
         if method == THRESHOLDS {
             restore(candidate.profile, sampler);
         }
-        let threshold = method % THRESHOLDS;
-        if candidate.profile.global_only()
-            && !(candidate.restored && threshold == WHOLE_LINE_THRESHOLD)
-        {
-            continue;
-        }
-        match threshold {
-            LOCAL_THRESHOLD => sampler.threshold(true),
-            ADAPTIVE_THRESHOLD => sampler.adaptive_threshold(),
+        // Between local extrema, adaptive, and one level for the whole line.
+        match method % THRESHOLDS {
+            0 => sampler.threshold(true),
+            1 => sampler.adaptive_threshold(),
             _ => sampler.threshold(false),
         }
         let (decoded, mut decoded_wide) =
@@ -898,20 +757,14 @@ fn sample_line_density(
     }
 }
 
-/// Undo the blur or ghost that `profile` assumes.
-fn restore(profile: SourceProfile, sampler: &mut barcode_research_core::fast_profile::Sampler) {
-    #[cfg(feature = "low")]
-    if let Some(backward) = profile.deghost() {
-        // The profile spans 1.3 box lengths and an EAN-13 holds 95 modules. Boxes
-        // include some quiet zone, so 0.8 box modules approximate one symbol module.
-        sampler.restore_deghost(0.8 / (1.3 * 95.), 0.5, backward);
+/// Undo the blur that `profile` assumes.
+fn restore(profile: SourceProfile, sampler: &mut Sampler) {
+    #[cfg(not(feature = "low"))]
+    if let SourceProfile::Highpass(strength) = profile {
+        sampler.restore_highpass(HIGHPASS_BOXES, strength);
         return;
     }
-    if let Some(strength) = profile.highpass() {
-        sampler.restore_highpass(HIGHPASS_BOXES, strength);
-    } else {
-        sampler.restore_contrast(profile.contrast());
-    }
+    sampler.restore_contrast(profile.contrast());
 }
 
 /// Low retries an original row that read nothing without the specks that noise leaves on a
@@ -919,10 +772,7 @@ fn restore(profile: SourceProfile, sampler: &mut barcode_research_core::fast_pro
 /// reads are unchanged. A box that no row decoded stops after a few fruitless attempts.
 ///
 /// [`Sampler::remove_specks`]: barcode_research_core::fast_profile::Sampler::remove_specks
-fn despeckle(
-    candidate: &mut Candidate<'_>,
-    sampler: &mut barcode_research_core::fast_profile::Sampler,
-) -> bool {
+fn despeckle(candidate: &mut Candidate<'_>, sampler: &mut Sampler) -> bool {
     if !cfg!(feature = "low")
         || !candidate.localized
         || candidate.restored
@@ -943,7 +793,7 @@ fn despeckle(
 )]
 fn decode_runs(
     candidate: &mut Candidate<'_>,
-    sampler: &mut barcode_research_core::fast_profile::Sampler,
+    sampler: &mut Sampler,
     [a, b]: [[f64; 2]; 2],
     active_mask: u64,
     row: usize,
@@ -1015,7 +865,7 @@ fn directed_mask(mask: u64, from: [f64; 2], to: [f64; 2]) -> u64 {
 
 fn sample_candidate_profile(
     candidate: &Candidate<'_>,
-    sampler: &mut barcode_research_core::fast_profile::Sampler,
+    sampler: &mut Sampler,
     v: f64,
     dense: bool,
 ) -> Option<[[f64; 2]; 2]> {

@@ -7,7 +7,10 @@ use crate::{
     read::{Read, ReaderPayload},
 };
 use barcode_multiformat::{
-    formats::{EAN8, EAN13, UPCA, UPCE},
+    formats::{
+        CODABAR, CODE39, CODE93, CODE128, DATALOGIC25, EAN8, EAN13, IATA25, INDUSTRIAL25, ITF,
+        MATRIX25, MSI_PLESSEY, UPCA, UPCE,
+    },
     gray_ean::{self, Symbol},
     gray_linear,
     numeric::{f32_usize, f64_f32, f64_usize, usize_f32},
@@ -86,6 +89,27 @@ pub(crate) fn read_gray_retail(
         let ends = found.ends.map(share);
         Some(gray_read(q, ends, found.text, format, SUPPORT))
     })
+}
+
+/// The symbologies of the formats in `mask` that [`recover_gray_linear`] reads.
+pub(crate) fn gray_symbologies(mask: u64) -> Vec<gray_linear::Symbology> {
+    use gray_linear::Symbology;
+    [
+        (CODE128, Symbology::Code128),
+        (CODE93, Symbology::Code93),
+        (CODE39, Symbology::Code39),
+        (ITF, Symbology::Itf),
+        (CODABAR, Symbology::Codabar),
+        (MSI_PLESSEY, Symbology::Msi),
+        (INDUSTRIAL25, Symbology::Industrial25),
+        (IATA25, Symbology::Iata25),
+        (MATRIX25, Symbology::Matrix25),
+        (DATALOGIC25, Symbology::Datalogic25),
+    ]
+    .into_iter()
+    .filter(|&(bit, _)| mask & bit != 0)
+    .map(|(_, symbology)| symbology)
+    .collect()
 }
 
 /// Boxes in a row without a read after which the rest are not tried.
