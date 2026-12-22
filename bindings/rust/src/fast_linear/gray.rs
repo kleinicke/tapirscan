@@ -120,7 +120,7 @@ const PATIENCE: usize = 6;
 
 /// Read `symbologies` from the gray levels of rows averaged over the middle half of the
 /// bars of each box (see [`gray_linear`]) that `known` reads and earlier boxes leave open,
-/// until [`PATIENCE`] boxes in a row read nothing.
+/// and what a read leaves of its box, until [`PATIENCE`] boxes in a row read nothing.
 pub(crate) fn recover_gray_linear<'a>(
     image: Image<'_>,
     proposals: impl IntoIterator<Item = &'a crate::Proposal>,
@@ -136,36 +136,36 @@ pub(crate) fn recover_gray_linear<'a>(
         image.stride,
     )?;
     let mut reads: Vec<Read> = Vec::new();
+    let taken = |reads: &[Read], q: &Quad, share: f64| {
+        let mut all = known.iter().chain(reads);
+        all.any(|read| overlap_quads(q, &read.polygon).1 > share)
+    };
     let mut misses = 0;
     for proposal in proposals {
         let q = proposal.polygon;
-        let taken = |q: &Quad, share: f64| {
-            let mut all = known.iter().chain(&reads);
-            all.any(|read| overlap_quads(q, &read.polygon).1 > share)
-        };
-        if taken(&q, 0.5) {
+        if taken(&reads, &q, 0.5) {
             continue;
         }
-        let mut read = read_gray_box(im, q, symbologies, sampler);
-        let mut current = q;
-        for _ in 0..LENGTHENINGS {
-            if read.is_some() {
-                break;
+        // The shares of the box still to read: beside a symbol there may be more.
+        let mut open = vec![[0., 1.]];
+        let before = reads.len();
+        while let Some([from, to]) = open.pop() {
+            let part = quad(q, from, to, 0., 1.);
+            if let Some((read, ends)) = read_gray_box(im, part, symbologies, sampler) {
+                let [left, right] = ends.map(|end| from + (to - from) * end.clamp(0., 1.));
+                let width = right - left;
+                if width > LEAST_READ {
+                    let rest = [[from, left], [right, to]].into_iter();
+                    open.extend(rest.filter(|r| r[1] - r[0] >= width.min(LEAST_REST)));
+                }
+                reads.push(read);
+            } else if reads.len() == before {
+                let taken = |q: &Quad| taken(&reads, q, 0.05);
+                let read = read_lengthened(im, q, symbologies, taken, sampler);
+                reads.extend(read);
             }
-            let Some((longer, open)) = lengthened(im, current, sampler) else {
-                break;
-            };
-            if taken(&longer, 0.05) {
-                break;
-            }
-            read = read_gray_box(im, longer, symbologies, sampler);
-            if !open {
-                break;
-            }
-            current = longer;
         }
-        misses = if read.is_some() { 0 } else { misses + 1 };
-        reads.extend(read);
+        misses = if reads.len() > before { 0 } else { misses + 1 };
         if misses == PATIENCE {
             break;
         }
@@ -173,13 +173,42 @@ pub(crate) fn recover_gray_linear<'a>(
     Ok(reads)
 }
 
-/// The gray read of `symbologies` in box `q` (see [`recover_gray_linear`]).
+/// Share of a box that is searched for another symbol even beside a wider one.
+const LEAST_REST: f64 = 0.2;
+/// Least share of a box that a read takes for its rest to be searched, which limits the reads.
+const LEAST_READ: f64 = 0.05;
+
+/// The gray read of `symbologies` in box `q` made longer by [`lengthened`], unless a longer
+/// one is `taken`.
+fn read_lengthened(
+    im: ImageView<'_>,
+    mut q: Quad,
+    symbologies: &[gray_linear::Symbology],
+    taken: impl Fn(&Quad) -> bool,
+    sampler: &mut Sampler,
+) -> Option<Read> {
+    for _ in 0..LENGTHENINGS {
+        let (longer, open) = lengthened(im, q, sampler)?;
+        if taken(&longer) {
+            return None;
+        }
+        let read = read_gray_box(im, longer, symbologies, sampler);
+        if read.is_some() || !open {
+            return read.map(|r| r.0);
+        }
+        q = longer;
+    }
+    None
+}
+
+/// The gray read of `symbologies` in box `q` (see [`recover_gray_linear`]) and between which
+/// shares of the box its symbol lies, whichever way it reads.
 fn read_gray_box(
     im: ImageView<'_>,
     q: Quad,
     symbologies: &[gray_linear::Symbology],
     sampler: &mut Sampler,
-) -> Option<Read> {
+) -> Option<(Read, [f64; 2])> {
     const ROWS: usize = 9;
     const PAD: f64 = 0.15;
     // Rows above the middle one, the middle one and those below, summed apart.
@@ -230,7 +259,7 @@ fn read_gray_box(
             (left, right) = (right, left);
         }
     }
-    Some(Read {
+    let read = Read {
         codabar_start_stop: read.codabar_start_stop,
         gs1: Some(read.gs1),
         reader_initialization: read.reader_initialization.then_some(true),
@@ -239,7 +268,8 @@ fn read_gray_box(
             error: Some(f64::from(read.error)),
         },
         ..gray_read(q, [left, right], read.text, read.format, 1)
-    })
+    };
+    Some((read, [left.min(right), left.max(right)]))
 }
 
 /// Lengthenings of a box whose edges continue as far as the last one looked.

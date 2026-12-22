@@ -138,13 +138,7 @@ fn modules_near_one_pixel_and_wide_ones_read_in_both_directions() {
         (Symbology::Matrix25, "47110822"),
         (Symbology::Datalogic25, "47110822"),
     ] {
-        // The four narrow elements that IATA starts with leave the width of a module open
-        // where they are blurred most.
-        let skipped = usize::from(symbology == Symbology::Iata25);
-        for (pitch, blur) in [(1., 0.8), (1.15, 0.7), (7.5, 0.9)]
-            .into_iter()
-            .skip(skipped)
-        {
+        for (pitch, blur) in [(1., 0.8), (1.15, 0.7), (7.5, 0.9)] {
             let (mut gray, ends) = row(&printed(symbology, text, 2., 0), pitch, blur);
             check(symbology, &gray, ends, pitch, text);
             gray.reverse();
@@ -207,6 +201,98 @@ fn margins_in_the_box_and_a_growing_module_do_not_matter() {
     let back = |x: f32| last * (3. - (9. - 5. * x / last).sqrt());
     let found = read([Symbology::Code128], &gray, ends.map(back), 1.);
     assert_eq!(found.expect("growing").read.text, "Tapir-128");
+}
+
+#[test]
+fn a_symbol_after_other_print_in_the_box_reads() {
+    for (symbology, text) in [
+        (Symbology::Code128, "Tapir-128"),
+        (Symbology::Code93, "TAPIR-93"),
+        (Symbology::Itf, "12345678"),
+        (Symbology::Codabar, "31117013206375"),
+        (Symbology::Msi, "4071529"),
+    ] {
+        // Before it in the box is a symbol that is not asked for.
+        let (mut gray, before) = row(&printed(Symbology::Code39, "39", 2., 0), 2.6, 0.7);
+        let (after, ends) = row(&printed(symbology, text, 2., 0), 2.6, 0.7);
+        let ends = ends.map(|end| end + usize_f32(gray.len()));
+        gray.extend(after);
+        let found = read([symbology], &gray, [before[0], ends[1]], 1.).expect(text);
+        assert_eq!(found.read.text, text);
+        assert!((found.ends[0] - ends[0]).abs() < 6.);
+    }
+}
+
+#[test]
+fn a_start_further_on_in_the_box_needs_a_light_gap_before_it() {
+    let (print, before) = row(&printed(Symbology::Code39, "39", 2., 0), 2.6, 0.5);
+    let (symbol, ends) = row(&printed(Symbology::Code128, "Tapir-128", 0., 0), 2.6, 0.5);
+    for (light, reads) in [(7., true), (4., false)] {
+        // The rows without the quiet zones between them but for `light` modules.
+        let cut = f32_usize((12. - light / 2.) * 2.6);
+        let gray = [&print[..print.len() - cut], &symbol[cut..]].concat();
+        let end = ends[1] + usize_f32(print.len()) - 2. * usize_f32(cut);
+        let found = read([Symbology::Code128], &gray, [before[0], end], 1.);
+        let text = found.map(|found| found.read.text);
+        assert_eq!(text, reads.then(|| "Tapir-128".into()), "{light} modules");
+    }
+}
+
+#[test]
+fn a_box_over_a_part_of_a_symbol_reads_nothing() {
+    for (symbology, text, ratio, pitch, blur, part) in [
+        // Fits with much wider or narrower bars than drawn.
+        (
+            Symbology::Industrial25,
+            "584250627",
+            3.,
+            1.6,
+            0.8,
+            [0.05, 0.65],
+        ),
+        (Symbology::Iata25, "4130401865", 3., 2.4, 0.8, [0.05, 0.7]),
+        // Fits but for the bars beside it.
+        (
+            Symbology::Industrial25,
+            "1132816155",
+            2.5,
+            2.4,
+            0.8,
+            [0., 0.75],
+        ),
+        (
+            Symbology::Datalogic25,
+            "447885638",
+            3.,
+            1.6,
+            0.8,
+            [0.2, 0.95],
+        ),
+        (Symbology::Msi, "997403613", 2., 1.2, 0.7, [0.3, 1.]),
+        // Fits but for a character in place of the start.
+        (Symbology::Codabar, "5673056900", 3., 1.2, 0.7, [0.2, 1.]),
+        (
+            Symbology::Datalogic25,
+            "2147130589",
+            2.5,
+            1.2,
+            0.7,
+            [0.2, 1.],
+        ),
+        (Symbology::Itf, "476147", 3., 2.4, 0.8, [0.1, 0.9]),
+    ] {
+        let (gray, ends) = row(&printed(symbology, text, ratio, 0), pitch, blur);
+        check(symbology, &gray, ends, pitch, text);
+        let [from, to] = part.map(|share| ends[0] + share * (ends[1] - ends[0]));
+        // The row goes on a little beyond the box.
+        let margin = 0.15 * (to - from);
+        let first = f32_usize((from - margin).max(0.));
+        let last = f32_usize(to + margin).min(gray.len());
+        let ends = [from, to].map(|end| end - usize_f32(first));
+        let found = read([symbology], &gray[first..last], ends, 1.);
+        let text = found.map(|found| found.read.text);
+        assert_eq!(text, None, "{symbology:?}");
+    }
 }
 
 #[test]

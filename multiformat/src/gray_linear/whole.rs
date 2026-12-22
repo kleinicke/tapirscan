@@ -158,11 +158,6 @@ impl<'a> Whole<'a> {
                 && beside.modules >= 1.5;
         }
         let short = short(symbology, read);
-        // Digits of few elements fit other print and parts of symbols.
-        let simple = !matches!(
-            symbology,
-            Symbology::Code128 | Symbology::Code93 | Symbology::Code39 | Symbology::Codabar
-        );
         let (residual, least) = limits(symbology, read.text.len() < 5);
         let widest = if symbology == Symbology::Msi {
             2.5
@@ -170,31 +165,55 @@ impl<'a> Whole<'a> {
             RATIOS[1]
         };
         let two_widths = self.code.ratios[0] > 0.;
+        // What does not fit closely may be a part of a longer symbol or other print: its bars
+        // seem much wider or narrower than drawn, or it is dark beside it.
+        let doubtful = !symbology.has_check() && self.light.residual > 0.04;
+        let growth = if doubtful { 0.25 } else { MAX_GROWTH };
         if self.light.residual > residual
             || lead < least
             || self.sigma > MAX_SIGMA
-            || self.growth.abs() > MAX_GROWTH
+            || self.growth.abs() > growth
             || two_widths && !(RATIOS[0]..widest).contains(&self.ratio)
         {
             return false;
         }
-        let reach = match symbology {
-            // Their stop looks like the start of many characters with a space after it.
-            Symbology::Itf | Symbology::Iata25 | Symbology::Datalogic25 => 4.,
-            Symbology::Industrial25 | Symbology::Matrix25 if self.light.residual > 0.04 => 4.,
-            _ if short => 4.,
-            _ => 2.6,
+        // In a part of a symbol another character is in place of the start or the stop, which
+        // the whole hardly shows.
+        if !symbology.has_check() && self.end_residual() > (2.5 * self.light.residual).max(0.15) {
+            return false;
+        }
+        // The stop of these looks like the start of many characters with a space after it, so
+        // even a close fit may be a part.
+        let ends_early = matches!(
+            symbology,
+            Symbology::Itf | Symbology::Iata25 | Symbology::Datalogic25
+        );
+        let (reach, dark) = if short || doubtful || ends_early {
+            (4., 0.35)
+        } else {
+            (2.6, 0.45)
         };
         let beside = self.beside(reach);
-        if beside.modules < 1.5 || simple && beside.dark > 0.45 {
+        if beside.modules < 1.5 || !symbology.has_check() && beside.dark > dark {
             return false;
         }
         !short
             || self.light.residual <= 0.04
                 && lead >= 100.
                 && self.sigma <= 1.1
-                && beside.dark <= 0.35
                 && beside.modules >= 2.
+    }
+
+    /// The residual of the start or the stop pattern alone, whichever is greater.
+    fn end_residual(&self) -> f32 {
+        let drawn = self.draw(false).dark;
+        let samples = |p: &Pattern| f32_usize(width(p, self.ratio) * usize_f32(SUB));
+        let first = QUIET * SUB;
+        let last = drawn.len() - first;
+        let start = first..first + samples(&self.code.patterns[self.values[0]]);
+        let stop = last - samples(&self.code.stops[self.stop])..last;
+        let residual = |range| self.light.left(&drawn, &self.seen, range);
+        residual(start).max(residual(stop))
     }
 
     fn patterns(&self) -> impl Iterator<Item = &'static Pattern> {
@@ -524,7 +543,8 @@ const BASES: usize = 4;
 struct Light {
     gain: [f32; GAINS],
     base: [f32; BASES],
-    /// Share of the row's variation left.
+    /// Mean square of the row's variation, and the share of it left.
+    variation: f32,
     residual: f32,
 }
 
@@ -539,6 +559,7 @@ impl Light {
     const NONE: Self = Self {
         gain: [1.; GAINS],
         base: [0.; BASES],
+        variation: 1.,
         residual: 1.,
     };
 
@@ -582,6 +603,7 @@ impl Light {
         let mut light = Self {
             gain: from_fn(|i| found[i]),
             base: from_fn(|i| found[GAINS + i]),
+            variation: 1.,
             residual: 1.,
         };
         let most = light.gain.into_iter().fold(0., f32::max);
@@ -589,14 +611,20 @@ impl Light {
             return Self::NONE;
         }
         let mean = seen.iter().sum::<f32>() / n;
-        let (mut left, mut all) = (0., 1e-3);
-        for (i, (dark, seen)) in drawn.iter().zip(seen).enumerate() {
-            let (gain, base) = light.at(usize_f32(i) / (n - 1.));
-            left += (seen - gain * dark - base).powi(2);
-            all += (seen - mean).powi(2);
-        }
-        light.residual = left / all;
+        light.variation = seen.iter().map(|v| (v - mean).powi(2)).sum::<f32>() / n + 1e-6;
+        light.residual = light.left(drawn, seen, 0..seen.len());
         light
+    }
+
+    /// Share of the row's variation left in the samples `range`.
+    fn left(&self, drawn: &[f32], seen: &[f32], range: Range<usize>) -> f32 {
+        let last = usize_f32(seen.len() - 1);
+        let count = usize_f32(range.len());
+        let left = range.map(|i| {
+            let (gain, base) = self.at(usize_f32(i) / last);
+            (seen[i] - gain * drawn[i] - base).powi(2)
+        });
+        left.sum::<f32>() / count / self.variation
     }
 
     /// Gain and base at a share `t` of the row.

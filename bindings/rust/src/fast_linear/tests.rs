@@ -237,11 +237,11 @@ fn observation_join_respects_single_pixel_separator() {
     ));
 }
 
-/// The texts that Low reads from the symbol with modules `bits`, two pixels wide and blurred
-/// by 0.7 modules, which leaves no decodable thresholded row.
+/// Gray levels, width and height of an image of a row of `bits` as modules, two pixels wide
+/// and blurred by 0.7 modules, which leaves no decodable thresholded row.
 // Blurred pixel values stay within 68..=188, so truncating them to u8 is exact enough.
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-fn read_blurred(bits: &[u8], mask: u64) -> Vec<String> {
+fn blurred(bits: &[u8]) -> (Vec<u8>, usize, usize) {
     let (scale, padding, sigma) = (2_usize, 40_usize, 1.4_f64);
     let width = bits.len() * scale + 2 * padding;
     let height = 120 + 2 * padding;
@@ -268,13 +268,23 @@ fn read_blurred(bits: &[u8], mask: u64) -> Vec<String> {
     for y in padding..height - padding {
         pixels[y * width..(y + 1) * width].copy_from_slice(&row);
     }
-    let image = Image {
-        data: &pixels,
+    (pixels, width, height)
+}
+
+fn gray_image(data: &[u8], width: usize, height: usize) -> Image<'_> {
+    Image {
+        data,
         width,
         height,
         channels: 1,
         stride: width,
-    };
+    }
+}
+
+/// The texts that Low reads from the symbol with modules `bits`.
+fn read_blurred(bits: &[u8], mask: u64) -> Vec<String> {
+    let (pixels, width, height) = blurred(bits);
+    let image = gray_image(&pixels, width, height);
     let result = scan(&mut Scanner::default(), image, ScanOptions::default(), mask).unwrap();
     result.barcodes.into_iter().map(|read| read.text).collect()
 }
@@ -293,6 +303,40 @@ fn blurred_boxes_are_read_from_their_gray_levels() {
     assert_eq!(read_blurred(&bars, mask), ["5039"]);
     bars.reverse();
     assert_eq!(read_blurred(&bars, mask), ["4315"]);
+}
+
+#[test]
+fn symbols_side_by_side_in_one_blurred_box_are_all_read() {
+    let long = "11010010000101000110001001110011010001011000110011100101000100011011001011100100111011001100011101011";
+    let short = "1101001000011100010110111011011101110110100011101001100110010000101100011101011";
+    for (symbols, expected) in [
+        (vec![long, short, long], vec!["A1B2C3", "A1B2C3", "X7Y8"]),
+        (vec![short; 6], vec!["X7Y8"; 6]),
+    ] {
+        let bits = symbols.join(&"0".repeat(20));
+        let (mut pixels, width, height) = blurred(bits.as_bytes());
+        let [right, bottom] =
+            [width - 36, height - 40].map(barcode_research_core::numeric::usize_f64);
+        let boxed = crate::Proposal {
+            polygon: [[36., 40.], [right, 40.], [right, bottom], [36., bottom]],
+            score: 1.,
+        };
+        for _ in 0..2 {
+            let reads = recover_gray_linear(
+                gray_image(&pixels, width, height),
+                [&boxed],
+                &gray_symbologies(COMMON_LINEAR_MASK),
+                &[],
+                &mut barcode_research_core::fast_profile::Sampler::default(),
+            )
+            .unwrap();
+            let mut texts: Vec<_> = reads.iter().map(|read| read.text.as_str()).collect();
+            texts.sort_unstable();
+            assert_eq!(texts, expected);
+            // Then turned by half a turn, where they read from right to left.
+            pixels.reverse();
+        }
+    }
 }
 
 /// A UPC-E or EAN-8 read centred inside an EAN-13 read is a fragment of that symbol;

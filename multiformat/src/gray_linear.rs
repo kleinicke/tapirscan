@@ -2,11 +2,12 @@
 //! read from the gray levels of a row averaged along the bars, where blur or modules about
 //! a pixel wide leave no edges to threshold.
 //!
-//! Start patterns drawn with a few amounts of blur are compared with the row near its
-//! start at every module width. From each match the characters are followed one by one: the
-//! best one at the place expected corrects that place and the module width, whose change
-//! along the row is followed too, as on a round or tilted surface. Wherever a stop pattern
-//! fits, the characters so far make a symbol; the best few are fitted as a [`whole`],
+//! Start patterns drawn with a few amounts of blur are compared with the row where light
+//! turns to dark near its start, or further on after a light gap as beside other print, at
+//! every module width. From each match the characters are followed one by one: the best one
+//! at the place expected corrects that place and the module width, whose change along the
+//! row is followed too, as on a round or tilted surface. Wherever a stop pattern fits, the
+//! characters so far make a symbol; the few that fit best are fitted as a [`whole`],
 //! which decides.
 mod whole;
 
@@ -70,6 +71,8 @@ const NEAR_START: f32 = 0.42;
 /// those are tried.
 const SHARED: f32 = 0.2;
 const SHARED_KEPT: usize = 48;
+/// Light modules before a start further on in the box than its first fifth.
+const CLEAR: f32 = 5.;
 /// Starts followed in either direction.
 const STARTS: usize = 10;
 /// Cost of a character that is right without trying other module widths.
@@ -164,6 +167,8 @@ struct Code {
 struct Bank {
     ratio: f32,
     sigma: f32,
+    /// Modules that start templates begin before their pattern.
+    lead: f32,
     shared: Option<Template>,
     starts: Vec<Template>,
     data: Vec<Template>,
@@ -301,6 +306,7 @@ impl Code {
 
     fn bank(&self, ratio: f32, sigma: f32) -> Bank {
         let quiet = usize_f32(QUIET);
+        let lead = quiet + spread(&self.patterns[self.starts.start], ratio, sigma);
         let narrowest = |values: &Range<usize>| {
             let widths = self.patterns[values.clone()]
                 .iter()
@@ -310,15 +316,16 @@ impl Code {
         let next = narrowest(&self.data) + 1.;
         let start = |p: &Pattern| {
             let length = quiet + narrowest(&self.starts) + 0.5;
-            Template::new(p, ratio, sigma, quiet, length, true)
+            Template::new(p, ratio, sigma, lead, length, true)
         };
         Bank {
             ratio,
             sigma,
+            lead,
             shared: (self.shared > 0).then(|| {
                 let elements = &self.patterns[self.starts.start][..self.shared];
                 let length = quiet + width(elements, ratio) + 0.7;
-                Template::new(elements, ratio, sigma, quiet, length, true)
+                Template::new(elements, ratio, sigma, lead, length, true)
             }),
             starts: self.patterns[self.starts.clone()]
                 .iter()
@@ -338,6 +345,24 @@ impl Code {
                 .collect(),
         }
     }
+}
+
+/// How many modules before the first bar of `pattern` its blurred edge is steepest.
+fn spread(pattern: &[Element], ratio: f32, sigma: f32) -> f32 {
+    let steepness = |before: f32| {
+        let (mut end, mut sign, mut sum) = (0., 1., 0.);
+        for e in pattern {
+            sum += sign * bell((end + before) / sigma);
+            end += e.narrow + e.wide * ratio;
+            sign = -sign;
+        }
+        sum
+    };
+    let places = (0..=30).map(|i| usize_f32(i) * 0.05);
+    let steepest = places
+        .map(|at| (steepness(at), at))
+        .fold((0., 0.), |a: (f32, f32), b| if b.0 > a.0 { b } else { a });
+    steepest.1
 }
 
 /// Samples of the next character that a character's blur reaches.
@@ -710,12 +735,17 @@ impl Follower<'_> {
         self.energy()
     }
 
-    /// The strongest edges from light to dark up to sample `to`.
-    fn edges(&self, level: usize, to: f32) -> Vec<f32> {
+    /// Edges from light to dark where a symbol may start in a box from `inner[0]` to
+    /// `inner[1]`, and how many samples before them are light: the strongest in the first
+    /// fifth of the box, whatever is before them, and those further on after the longest
+    /// light gaps, as beside other print.
+    fn edges(&self, level: usize, inner: [f32; 2]) -> Vec<(f32, f32)> {
         const MOST: usize = 12;
+        const FURTHER: usize = 4;
         let row = &self.row.0[level];
         let scale = usize_f32(1 << level);
         let last = row.len().saturating_sub(2);
+        let index = |share: f32| f32_usize((inner[0] + share * (inner[1] - inner[0])) / scale) + 2;
         let rise = |i: usize| {
             if i < last {
                 row[i + 1] - row[i - 1]
@@ -723,35 +753,51 @@ impl Follower<'_> {
                 0.
             }
         };
-        let mut edges: Vec<(f32, f32)> = (2..last.min(f32_usize(to / scale) + 2))
+        let mut edges: Vec<(f32, usize, f32)> = (2..last.min(index(0.8)))
             .filter_map(|i| {
                 let [a, b, c] = [rise(i - 1), rise(i), rise(i + 1)];
                 let bend = a - 2. * b + c;
                 (b * b > self.faint && b > 0. && b >= a && b > c).then(|| {
                     let shift = (0.5 * (a - c) / bend).clamp(-0.5, 0.5);
-                    (b, (usize_f32(i) + shift + 0.5) * scale - 0.5)
+                    (b, i, (usize_f32(i) + shift + 0.5) * scale - 0.5)
                 })
             })
             .collect();
+        let near = edges.partition_point(|e| e.1 < index(0.2));
+        let mut gaps: Vec<(f32, f32)> = edges
+            .drain(near..)
+            .map(|(_, i, at)| {
+                // Back over the foot of the edge, and on where it stays as light.
+                let foot = (1..=i).rev().find(|&i| row[i - 1] >= row[i]).unwrap_or(0);
+                let dark = row[foot] + 3. * self.faint.sqrt();
+                let light = row[..foot].iter().rev().take_while(|&&v| v < dark);
+                (at, usize_f32(light.count()) * scale)
+            })
+            .collect();
+        gaps.sort_by(|a, b| b.1.total_cmp(&a.1));
+        gaps.truncate(FURTHER);
         edges.sort_by(|a, b| b.0.total_cmp(&a.0));
         edges.truncate(MOST);
-        edges.into_iter().map(|e| e.1).collect()
+        let near = edges.into_iter().map(|e| (e.2, f32::INFINITY));
+        near.chain(gaps).collect()
     }
 
-    /// The best start patterns in the first fifth of the box.
+    /// The best start patterns of the box.
     fn starts(&mut self, inner: [f32; 2], px: f32) -> Vec<Start> {
         let code = self.code;
         let length = inner[1] - inner[0];
         let narrowest = width(&code.patterns[code.starts.start], code.ratios[0]);
         let widest = (PITCH[1] / px).min(0.8 * length / narrowest);
-        let mut edges: Vec<Option<Vec<f32>>> = vec![None; self.row.0.len()];
+        let mut edges = vec![None; self.row.0.len()];
         let mut found = Vec::new();
         let mut pitch = PITCH[0] / px;
         while pitch < widest {
             self.level = self.row.level(pitch);
-            let lefts = edges[self.level]
-                .get_or_insert_with(|| self.edges(self.level, inner[0] + 0.2 * length));
-            for &left in &*lefts {
+            let lefts = edges[self.level].get_or_insert_with(|| self.edges(self.level, inner));
+            for &(left, light) in &*lefts {
+                if light < CLEAR * pitch {
+                    continue;
+                }
                 if code.shared > 0 {
                     found.extend(self.shared_start(left, pitch));
                 } else {
@@ -814,7 +860,7 @@ impl Follower<'_> {
                     let bank = r * SIGMAS.len() + b;
                     found.push(Start {
                         cost,
-                        left,
+                        left: left + (banks[b].lead - usize_f32(QUIET)) * pitch,
                         pitch,
                         bank,
                     });
@@ -885,9 +931,8 @@ impl Follower<'_> {
         let code = self.code;
         self.level = self.row.level(start.pitch);
         // The banks of the start's ratio, and the one whose blur fits best so far.
-        let blurs = start.bank - start.bank % SIGMAS.len();
-        let banks = &code.banks[blurs..blurs + SIGMAS.len()];
-        let mut blur = start.bank - blurs;
+        let banks = &code.banks[start.bank / SIGMAS.len() * SIGMAS.len()..][..SIGMAS.len()];
+        let mut blur = start.bank % SIGMAS.len();
         let mut costs = [0.; SIGMAS.len()];
         let mut values = Vec::new();
         let mut places = Vec::new();
@@ -904,38 +949,38 @@ impl Follower<'_> {
                     &banks[blur].data
                 }
             };
-            let lead = if first { usize_f32(QUIET) } else { 0.5 };
+            let lead = |blur: usize| if first { banks[blur].lead } else { 0.5 };
             let poor = first || total > POOR * usize_f32(values.len());
             let turns = &TURNS[..if poor { 1 } else { TURNS.len() }];
-            let Some(fit) = self.fit(templates(blur), lead, &place, before.as_ref(), turns) else {
+            let Some(fit) = self.fit(templates(blur), lead(blur), &place, before.as_ref(), turns)
+            else {
                 return;
             };
             place = fit.place;
             let n = templates(blur)[fit.value].shape.len();
             let clear = fit.cost < 0.3;
-            let energy = if clear {
-                self.look(
-                    place.at - lead * place.pitch,
-                    place.pitch,
-                    n,
-                    before.as_ref(),
-                )
-            } else {
-                None
-            };
-            before = energy.map(|energy| {
-                for (sum, bank) in costs.iter_mut().zip(0..) {
-                    let product = dot(&templates(bank)[fit.value].shape, &self.seen);
-                    *sum += 1. - product * product / energy;
-                }
-                let least = |a: &usize, b: &usize| costs[*a].total_cmp(&costs[*b]);
-                blur = (0..SIGMAS.len()).min_by(least).unwrap_or(blur);
-                let t = &templates(blur)[fit.value];
-                Tail {
-                    shape: &t.tail,
-                    gain: dot(&t.shape, &self.seen) / t.norm,
-                }
-            });
+            before = clear
+                .then(|| {
+                    let mut gains = [0.; SIGMAS.len()];
+                    let mut energy = 0.;
+                    for bank in 0..SIGMAS.len() {
+                        if first || bank == 0 {
+                            let from = place.at - lead(bank) * place.pitch;
+                            energy = self.look(from, place.pitch, n, before.as_ref())?;
+                        }
+                        let t = &templates(bank)[fit.value];
+                        let product = dot(&t.shape, &self.seen);
+                        costs[bank] += 1. - product * product / energy;
+                        gains[bank] = product / t.norm;
+                    }
+                    let least = |a: &usize, b: &usize| costs[*a].total_cmp(&costs[*b]);
+                    blur = (0..SIGMAS.len()).min_by(least).unwrap_or(blur);
+                    Some(Tail {
+                        shape: &templates(blur)[fit.value].tail,
+                        gain: gains[blur],
+                    })
+                })
+                .flatten();
             if first {
                 places.push(place.at);
             }
