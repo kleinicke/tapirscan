@@ -322,8 +322,8 @@ fn read_enlarged(
     let mut ignored = regions::Regions::default();
     for crop in crops(seen, [width, height]) {
         let [x0, y0, x1, y1] = crop;
-        let (w, h) = ((x1 - x0) * ENLARGE, (y1 - y0) * ENLARGE);
-        let large = crate::resample::bilinear_enlarge(image, width, crop, ENLARGE);
+        let window = [x0, y0, x1 - x0, y1 - y0];
+        let (large, w, h) = crate::resample::enlarge(image, width, height, window, ENLARGE);
         let mut images = binarization::Images::new(&large, w, h);
         let to_image = ([usize_f32(x0), usize_f32(y0)], usize_f32(ENLARGE));
         for pass in [Pass::Mode(1), FINE, FINE_2] {

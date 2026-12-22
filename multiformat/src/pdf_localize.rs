@@ -724,18 +724,13 @@ fn linear(gray: &[u8], w: usize, h: usize, [x, y]: [f32; 2]) -> u8 {
             .round(),
     )
 }
-/// Gray level on the cubic (Catmull-Rom) surface through the 16 pixels around a place.
+/// Gray level on the cubic surface through the 16 pixels around a place.
 /// Unlike [`linear`] it keeps the contrast of modules little wider than a pixel.
 fn cubic(gray: &[u8], w: usize, h: usize, [x, y]: [f32; 2]) -> u8 {
-    let weights = |t: f32| {
-        [
-            ((2. - t) * t - 1.) * t / 2.,
-            (1.5 * t - 2.5) * t * t + 1.,
-            ((4. - 3. * t) * t + 1.) * t / 2.,
-            (t - 1.) * t * t / 2.,
-        ]
+    let place = |v: f32| {
+        let weights = crate::resample::cubic_weights(v - v.floor());
+        (crate::numeric::f32_usize(v.floor()), weights)
     };
-    let place = |v: f32| (crate::numeric::f32_usize(v.floor()), weights(v - v.floor()));
     let ((x0, across), (y0, down)) = (place(x), place(y));
     let near = |from: usize, i: usize, end: usize| (from + i).saturating_sub(1).min(end - 1);
     let sum: f32 = down

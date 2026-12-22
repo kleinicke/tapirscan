@@ -127,7 +127,7 @@ impl Search {
                 continue;
             }
             *pixels -= cost;
-            let (larger, out_width, out_height) = crate::resample::catmull_rom_enlarge(
+            let (larger, out_width, out_height) = crate::resample::enlarge(
                 gray,
                 width,
                 height,
@@ -310,7 +310,7 @@ mod tests {
             .collect();
         for factor in [2, 3] {
             let (larger, out_width, out_height) =
-                crate::resample::catmull_rom_enlarge(&gray, width, height, [5, 4, 20, 10], factor);
+                crate::resample::enlarge(&gray, width, height, [5, 4, 20, 10], factor);
             assert_eq!((out_width, out_height), (20 * factor, 10 * factor));
             // Away from the borders a linear ramp is reproduced exactly: the
             // enlarged pixel x sits at source x0 + (x + 0.5) / factor - 0.5.

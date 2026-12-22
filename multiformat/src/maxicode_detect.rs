@@ -772,7 +772,7 @@ pub fn detect(
     let (mut results, limited) = detect_with(w, h, regions, images, near.as_mut());
     if let Some(near) = near {
         for window in enlarged_windows(near.centers, &results, w, h) {
-            results.extend(enlarged_reads(images.gray(), w, window));
+            results.extend(enlarged_reads(images.gray(), w, h, window));
         }
     }
     (results, limited)
@@ -831,14 +831,15 @@ fn enlarged_windows(
 }
 /// Reads of the crop `window` of the frame, detected enlarged [`ENLARGE`] times and
 /// mapped back to frame coordinates.
-fn enlarged_reads(gray: &[u8], w: usize, window: [usize; 4]) -> Vec<Detection> {
-    let [width, height] = [window[2] - window[0], window[3] - window[1]].map(|v| v * ENLARGE);
-    let large = crate::resample::bilinear_enlarge(gray, w, window, ENLARGE);
+fn enlarged_reads(gray: &[u8], w: usize, h: usize, window: [usize; 4]) -> Vec<Detection> {
+    let [x0, y0, x1, y1] = window;
+    let (large, width, height) =
+        crate::resample::enlarge(gray, w, h, [x0, y0, x1 - x0, y1 - y0], ENLARGE);
     let mut regions = crate::regions::Regions::default();
     let mut images = crate::binarization::Images::new(&large, width, height);
     let (mut reads, _) = detect_with(width, height, &mut regions, &mut images, None);
     let scale = crate::numeric::usize_f32(ENLARGE);
-    let origin = [window[0], window[1]].map(crate::numeric::usize_f32);
+    let origin = [x0, y0].map(crate::numeric::usize_f32);
     for read in &mut reads {
         for point in &mut read.polygon {
             *point = [origin[0] + point[0] / scale, origin[1] + point[1] / scale];

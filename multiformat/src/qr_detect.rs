@@ -6,7 +6,7 @@ mod grid;
 mod micro;
 mod micro_gray;
 pub mod rectangular;
-use crate::binarization::MIDRANGE;
+use crate::binarization::{MIDRANGE, image_of};
 use crate::{Detection, qr};
 mod partial;
 mod ring;
@@ -1272,15 +1272,6 @@ impl Pass {
             modes: 0..STANDARD_MODES,
             budget: FULL_BUDGET,
         }
-    }
-}
-/// The threshold image of a mode: the frame-wide modes 0 and 2 take the middle of the
-/// brightness range around a pixel instead of one cut for the whole frame.
-fn image_of(mode: usize) -> usize {
-    match mode {
-        0 => MIDRANGE,
-        2 => MIDRANGE + 1,
-        _ => mode,
     }
 }
 /// The QR reader of the multi-format groups under `policy`.

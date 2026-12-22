@@ -10,6 +10,17 @@ enum ContrastCut {
 /// Threshold mode of [`crate::qr_detect::binarize_midrange`]; the next mode is its inverse.
 pub(crate) const MIDRANGE: usize = 8;
 
+/// The threshold image of a mode of the QR and Data Matrix detectors: the frame-wide modes
+/// 0 and 2 take the middle of the brightness range around a pixel instead of one cut for
+/// the whole frame.
+pub(crate) fn image_of(mode: usize) -> usize {
+    match mode {
+        0 => MIDRANGE,
+        2 => MIDRANGE + 1,
+        _ => mode,
+    }
+}
+
 #[derive(Clone)]
 pub struct Images<'a> {
     gray: &'a [u8],

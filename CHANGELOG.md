@@ -38,6 +38,14 @@
   other than EAN and UPC are selected: 359 instead of 189 of the labelled codes on
   231 test photos. Other photos over 3,000 pixels without a linear code are scanned
   2 % faster with the default formats.
+- Medium and High read many more small QR, Micro QR, Aztec, Data Matrix and MaxiCode
+  symbols, whose modules are only one or two pixels wide: patches with the texture of a
+  symbol are cut out upright, enlarged and read. Data Matrix also follows the light
+  across the frame, as QR does. On photos that were not used for tuning, Medium reads
+  1,202 instead of 737 of 1,625 Data Matrix codes, 1,098 instead of 886 of 1,556 QR
+  codes and 1,122 instead of 1,030 of 1,505 of the others, without new wrong reads and
+  for 3 to 5 ms more per photo. With the default formats, it reads 6,820 instead of
+  6,300 codes on 3,080 test photos in 3 to 5 % more time.
 - The writer API (`tapirscan/write`, `tapirscan.write`) is no longer a preview.
 - Medium reads Data Matrix codes in large photos (long side over 3,072 pixels)
   faster, about 8–10 % less scan time on 12-megapixel photos with the common

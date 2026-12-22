@@ -20,6 +20,7 @@
 //! | enlarged QR thumbnails                                       | x | x |
 //! | pending matrix regions: crop retries (up to 32)              |   | x |
 //! | QR grid projection of unresolved regions                     | x | x |
+//! | small QR, Micro QR, Aztec, Data Matrix and MaxiCode as blobs |   | x |
 //! | QR foreground thresholds, then sharpened (mixed: small only) |   | x |
 //! | **primary retail scan** (EAN-13/UPC-A; M also EAN-8/UPC-E)   | x | x |
 //! | unread retail boxes: whole symbols fitted to gray levels     |   | x |
@@ -73,6 +74,8 @@ mod composite;
 mod linear_recovery;
 #[cfg(not(feature = "low"))]
 mod retail_evidence;
+#[cfg(not(feature = "low"))]
+mod small_symbols;
 mod supplements;
 
 /// The detector limits of the compiled mode.
@@ -1422,6 +1425,14 @@ fn scan_additional(
         #[cfg(not(feature = "low"))]
         scans.extend(grid_retries);
     }
+    #[cfg(not(feature = "low"))]
+    scans.push(small_symbols::read(
+        pixels,
+        [image.width, image.height],
+        matrix,
+        stop_after_first,
+        &scans,
+    ));
     // Foreground thresholds for unresolved QR frames.
     #[cfg(not(feature = "low"))]
     if qr_foreground_wanted(two_d_mask, matrix, image.width * image.height, &scans)
@@ -2484,32 +2495,34 @@ fn scan_reader_with(
 
 #[cfg(test)]
 mod upscale_tests {
+    /// Version 1-M "TAPIRSCAN".
+    pub(super) const QR: [&str; 21] = [
+        "111111101101001111111",
+        "100000101100001000001",
+        "101110100011001011101",
+        "101110101110101011101",
+        "101110100001001011101",
+        "100000100111101000001",
+        "111111101010101111111",
+        "000000001111100000000",
+        "101101110111101001011",
+        "000001001001111100011",
+        "011110110111000001001",
+        "100011010001001011111",
+        "001100100010100100000",
+        "000000001101001010111",
+        "111111101111100101101",
+        "100000101010000110100",
+        "101110100010111000111",
+        "101110101101001101010",
+        "101110101000101100000",
+        "100000100110010100100",
+        "111111101000010011010",
+    ];
+
     #[test]
     fn tiny_qr_reads_enlarged_with_source_coordinates() {
-        // Version 1-M "TAPIRSCAN" at two pixels per module.
-        let rows = [
-            "111111101101001111111",
-            "100000101100001000001",
-            "101110100011001011101",
-            "101110101110101011101",
-            "101110100001001011101",
-            "100000100111101000001",
-            "111111101010101111111",
-            "000000001111100000000",
-            "101101110111101001011",
-            "000001001001111100011",
-            "011110110111000001001",
-            "100011010001001011111",
-            "001100100010100100000",
-            "000000001101001010111",
-            "111111101111100101101",
-            "100000101010000110100",
-            "101110100010111000111",
-            "101110101101001101010",
-            "101110101000101100000",
-            "100000100110010100100",
-            "111111101000010011010",
-        ];
+        // Two pixels per module.
         let (n, scale, margin) = (21, 2, 4);
         let side = (n + 2 * margin) * scale;
         let pixels: Vec<u8> = (0..side * side)
@@ -2517,7 +2530,7 @@ mod upscale_tests {
                 let (x, y) = (i % side / scale, i / side / scale);
                 let dark = (margin..n + margin).contains(&x)
                     && (margin..n + margin).contains(&y)
-                    && rows[y - margin].as_bytes()[x - margin] == b'1';
+                    && QR[y - margin].as_bytes()[x - margin] == b'1';
                 if dark { 30 } else { 225 }
             })
             .collect();

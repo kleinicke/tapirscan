@@ -1,43 +1,25 @@
 //! Grayscale crop resampling for the enlarged and reduced matrix retries.
 //!
-//! Each kernel keeps its own arithmetic: readers were tuned on these exact
-//! pixels, so the kernels are not interchangeable approximations of each other.
-//! - [`bilinear_enlarge`]: per-pixel bilinear weights in f32, edge-clamped
-//!   (Data Matrix small-box retry).
-//! - [`catmull_rom_enlarge`]: separable Catmull-Rom with precomputed taps, a
-//!   horizontal f32 pass over the touched rows, then a vertical pass (Aztec).
+//! - [`enlarge`]: separable cubic with precomputed taps, a horizontal f32 pass over the
+//!   touched rows, then a vertical pass. Bilinear enlargement blurs away modules little
+//!   wider than a pixel.
 //! - [`sampled_average`]: integer area average from at most four evenly spaced
 //!   samples per axis (Data Matrix large-box retry).
 use crate::numeric;
 
-/// Bilinear enlargement of the crop `[x0, y0, x1, y1)` by an integer factor.
-pub(crate) fn bilinear_enlarge(
-    gray: &[u8],
-    stride: usize,
-    [x0, y0, x1, y1]: [usize; 4],
-    factor: usize,
-) -> Vec<u8> {
-    let (cw, ch) = (x1 - x0, y1 - y0);
-    let (out_w, out_h) = (cw * factor, ch * factor);
-    let scale = numeric::usize_f32(factor);
-    let mut out = vec![0_u8; out_w * out_h];
-    for y in 0..out_h {
-        let fy =
-            ((numeric::usize_f32(y) + 0.5) / scale - 0.5).clamp(0., numeric::usize_f32(ch - 1));
-        let (ya, wy) = (numeric::f32_usize(fy.floor()), fy.fract());
-        let yb = (ya + 1).min(ch - 1);
-        for x in 0..out_w {
-            let fx =
-                ((numeric::usize_f32(x) + 0.5) / scale - 0.5).clamp(0., numeric::usize_f32(cw - 1));
-            let (xa, wx) = (numeric::f32_usize(fx.floor()), fx.fract());
-            let xb = (xa + 1).min(cw - 1);
-            let at = |row: usize, column: usize| f32::from(gray[(y0 + row) * stride + x0 + column]);
-            let top = at(ya, xa) * (1. - wx) + at(ya, xb) * wx;
-            let bottom = at(yb, xa) * (1. - wx) + at(yb, xb) * wx;
-            out[y * out_w + x] = numeric::f32_u8((top * (1. - wy) + bottom * wy).round());
-        }
-    }
-    out
+/// How far the cubic weights undershoot: 0.5 is Catmull-Rom. 1 restores more of the
+/// contrast that a camera takes from modules little wider than a pixel.
+const SHARPNESS: f32 = 1.;
+
+/// The cubic weights of the four samples around a place, `t` past the second of them.
+pub(crate) fn cubic_weights(t: f32) -> [f32; 4] {
+    let (a, t2, t3) = (SHARPNESS, t * t, t * t * t);
+    [
+        a * (2. * t2 - t3 - t),
+        (2. - a) * t3 - (3. - a) * t2 + 1.,
+        (a - 2.) * t3 + (3. - 2. * a) * t2 + a * t,
+        a * (t3 - t2),
+    ]
 }
 
 /// Area average of the crop `[x0, y0, x1, y1)` at the given output size, from
@@ -77,13 +59,8 @@ pub(crate) fn sampled_average(
     out
 }
 
-/// Catmull-Rom taps (source indices, weights) for one output coordinate.
-fn catmull_rom_taps(
-    out: usize,
-    origin: usize,
-    factor: usize,
-    limit: usize,
-) -> ([usize; 4], [f32; 4]) {
+/// Cubic taps (source indices, weights) for one output coordinate.
+fn cubic_taps(out: usize, origin: usize, factor: usize, limit: usize) -> ([usize; 4], [f32; 4]) {
     let position = (numeric::usize_f32(out) + 0.5) / numeric::usize_f32(factor) - 0.5
         + numeric::usize_f32(origin);
     let floor = position.floor();
@@ -92,21 +69,12 @@ fn catmull_rom_taps(
     let last = numeric::usize_f32(limit - 1);
     let index =
         |offset: isize| numeric::f32_usize(numeric::isize_f32(base + offset).clamp(0., last));
-    let (t2, t3) = (t * t, t * t * t);
-    (
-        [index(-1), index(0), index(1), index(2)],
-        [
-            -0.5 * t3 + t2 - 0.5 * t,
-            1.5 * t3 - 2.5 * t2 + 1.,
-            -1.5 * t3 + 2. * t2 + 0.5 * t,
-            0.5 * t3 - 0.5 * t2,
-        ],
-    )
+    ([index(-1), index(0), index(1), index(2)], cubic_weights(t))
 }
 
 /// The window `[x0, x0 + width) x [y0, y0 + height)` of a `stride` x `rows`
-/// image, enlarged `factor` times with Catmull-Rom weights.
-pub(crate) fn catmull_rom_enlarge(
+/// image, enlarged `factor` times with [`cubic_weights`].
+pub(crate) fn enlarge(
     gray: &[u8],
     stride: usize,
     rows: usize,
@@ -116,10 +84,10 @@ pub(crate) fn catmull_rom_enlarge(
     let [x0, y0, width, height] = window;
     let (out_width, out_height) = (width * factor, height * factor);
     let columns: Vec<_> = (0..out_width)
-        .map(|x| catmull_rom_taps(x, x0, factor, stride))
+        .map(|x| cubic_taps(x, x0, factor, stride))
         .collect();
     let lines: Vec<_> = (0..out_height)
-        .map(|y| catmull_rom_taps(y, y0, factor, rows))
+        .map(|y| cubic_taps(y, y0, factor, rows))
         .collect();
     // Horizontal pass for the source rows the vertical taps touch.
     let first = lines.iter().map(|l| l.0[0]).min().unwrap_or(0);

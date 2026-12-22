@@ -1,0 +1,388 @@
+//! Small matrix symbols, located as textured blobs instead of by their finder patterns.
+//!
+//! The finder patterns, borders and bullseyes that the readers search for vanish first
+//! when modules are one or two pixels wide. The symbol as a whole still stands out: it is
+//! a compact patch in which dark and light alternate often along both of its axes.
+//! [`find`] lists such patches and [`Blob::crop`] cuts one out upright and enlarged, a
+//! copy on which every reader finds its symbol.
+use crate::dm_detect::{component_hull, fast_components, rotated_rectangle};
+use crate::numeric::{f32_usize, usize_f32};
+
+type Point = [f32; 2];
+
+/// Side in pixels of the cells whose texture and brightness are measured.
+const CELL: usize = 8;
+/// Gray-level changes along a cell's rows, and along its columns, that make it textured,
+/// as a sum over the sampled pixels.
+const CELL_CHANGES: u32 = 150;
+/// How much darker than its surroundings ink is.
+const INK_MARGIN: u32 = 7;
+/// Sides of the blobs in pixels.
+const SIDES: std::ops::RangeInclusive<usize> = 14..=200;
+/// Longest side of the blobs that are enlarged three times instead of twice.
+const TINY: f32 = 56.;
+/// Dark-light changes per row and per column that ordinary printing rarely reaches.
+const CHANGES: f32 = 5.;
+/// The same for the blobs of a sheet of equal symbols.
+const SHEET_CHANGES: f32 = 2.5;
+/// Blobs of about the same size that make a sheet.
+const SHEET: usize = 6;
+/// Paper around a crop.
+const FRAME: usize = 12;
+
+/// A textured patch of the size of a small symbol.
+pub struct Blob {
+    /// The smallest rectangle around the patch.
+    pub quad: [Point; 4],
+    /// Whether the image shows many patches of this size, as a sheet of labels does.
+    pub on_sheet: bool,
+    /// The smaller of its dark-light changes per row and per column.
+    changes: f32,
+}
+
+/// An upright, enlarged copy of a [`Blob`].
+pub struct Crop {
+    pub pixels: Vec<u8>,
+    pub width: usize,
+    pub height: usize,
+    to_image: [f32; 8],
+}
+
+impl Crop {
+    /// The place in the image of a point of the crop.
+    #[must_use]
+    pub fn to_image(&self, [x, y]: Point) -> Point {
+        let frame = usize_f32(FRAME);
+        crate::qr_detect::map(&self.to_image, x - frame, y - frame)
+    }
+}
+
+/// The textured cells of an image and their brightness.
+struct Cells {
+    columns: usize,
+    textured: Vec<bool>,
+    brightness: Vec<u32>,
+}
+
+/// Measures the cells on every fourth row of pixels. A cell counts as textured when it and
+/// at least two of its neighbours change often in both directions, or beside such a cell.
+fn cells(gray: &[u8], w: usize, h: usize) -> Cells {
+    let (columns, rows) = (w / CELL, h / CELL);
+    let mut brightness = vec![0; columns * rows];
+    let mut strong = vec![false; columns * rows];
+    let mut sums = vec![[0_u32; 3]; columns];
+    for cy in 0..rows {
+        sums.fill([0; 3]);
+        for y in [cy * CELL, cy * CELL + CELL / 2] {
+            let (row, below) = gray[y * w..(y + 2) * w].split_at(w);
+            let pairs = row.as_chunks::<CELL>().0.iter().zip(below.as_chunks().0);
+            for ([across, down, light], (row, below)) in sums.iter_mut().zip(pairs) {
+                let below: &[u8; CELL] = below;
+                let differences = |a: &[u8], b: &[u8]| -> u32 {
+                    let sum: u16 = a
+                        .iter()
+                        .zip(b)
+                        .map(|(a, b)| u16::from(a.abs_diff(*b)))
+                        .sum();
+                    sum.into()
+                };
+                // Seven steps lie between eight pixels.
+                *across += differences(&row[1..], &row[..CELL - 1]) * 8 / 7;
+                *down += differences(row, below);
+                *light += u32::from(row.iter().map(|&v| u16::from(v)).sum::<u16>());
+            }
+        }
+        let line = cy * columns..(cy + 1) * columns;
+        let cells = brightness[line.clone()].iter_mut().zip(&mut strong[line]);
+        for ((brightness, strong), [across, down, light]) in cells.zip(&sums) {
+            *brightness = light / 16;
+            *strong = *across.min(down) >= CELL_CHANGES;
+        }
+    }
+    let mut textured = vec![false; columns * rows];
+    for (cell, _) in strong.iter().enumerate().filter(|(_, strong)| **strong) {
+        let near = || around(cell, columns, rows);
+        if near().flatten().filter(|&cell| strong[cell]).count() >= 3 {
+            near().for_each(|line| textured[line].fill(true));
+        }
+    }
+    Cells {
+        columns,
+        textured,
+        brightness,
+    }
+}
+
+/// The 3 x 3 cells around a cell, as one range per row.
+fn around(
+    cell: usize,
+    columns: usize,
+    rows: usize,
+) -> impl Iterator<Item = std::ops::Range<usize>> {
+    let (cx, cy) = (cell % columns, cell / columns);
+    let (x0, x1) = (cx.saturating_sub(1), (cx + 2).min(columns));
+    (cy.saturating_sub(1)..(cy + 2).min(rows)).map(move |y| y * columns + x0..y * columns + x1)
+}
+
+/// The ink of the textured cells, every pixel widened by its neighbours: this joins the
+/// modules of a symbol but not symbols with a quiet zone between them.
+fn widened_ink(gray: &[u8], w: usize, h: usize, cells: &Cells) -> Vec<bool> {
+    let (columns, rows) = (cells.columns, h / CELL);
+    let mut ink = vec![false; w * h];
+    let (mut cuts, mut dark) = (Vec::new(), Vec::new());
+    for cy in 0..rows {
+        let line = &cells.textured[cy * columns..(cy + 1) * columns];
+        let mut end = 0;
+        for run in line.chunk_by(|a, b| a == b) {
+            let start = end;
+            end += run.len();
+            if !run[0] {
+                continue;
+            }
+            cuts.clear();
+            cuts.extend((start..end).map(|cx| {
+                let near = around(cy * columns + cx, columns, rows);
+                let (sum, count) = near.fold((0, 0), |(sum, count), line| {
+                    let line = &cells.brightness[line];
+                    (
+                        sum + line.iter().sum::<u32>(),
+                        count + 1_u32.max(length(line)),
+                    )
+                });
+                u8::try_from((sum / count).saturating_sub(INK_MARGIN)).unwrap_or(u8::MAX)
+            }));
+            let (x0, wide) = (start * CELL, run.len() * CELL);
+            for y in cy * CELL..(cy + 1) * CELL {
+                dark.clear();
+                dark.resize(wide + 2, false);
+                let pixels = gray[y * w + x0..][..wide].as_chunks::<CELL>().0;
+                let targets = dark[1..].as_chunks_mut::<CELL>().0.iter_mut();
+                for ((target, pixels), cut) in targets.zip(pixels).zip(&cuts) {
+                    for (target, value) in target.iter_mut().zip(pixels) {
+                        *target = value < cut;
+                    }
+                }
+                for row in y.saturating_sub(1)..(y + 2).min(h) {
+                    let target = &mut ink[row * w + x0..][..wide];
+                    for shift in 0..3 {
+                        for (ink, dark) in target.iter_mut().zip(&dark[shift..]) {
+                            *ink |= dark;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    ink
+}
+fn length(line: &[u32]) -> u32 {
+    u32::try_from(line.len()).unwrap_or(u32::MAX)
+}
+
+fn sides(quad: &[Point; 4]) -> [f32; 2] {
+    [1, 3].map(|i| (quad[i][0] - quad[0][0]).hypot(quad[i][1] - quad[0][1]))
+}
+
+/// The dark-light changes of the image in a rectangle per row and per column, whichever
+/// are fewer; `None` without contrast.
+fn changes(gray: &[u8], w: usize, h: usize, quad: &[Point; 4]) -> Option<f32> {
+    let [across, along] = sides(quad).map(|side| f32_usize(side.round()));
+    let step =
+        |to: Point, count: usize| [0, 1].map(|axis| (to[axis] - quad[0][axis]) / usize_f32(count));
+    let (right, down) = (step(quad[1], across), step(quad[3], along));
+    let mut grid = Vec::with_capacity(across * along);
+    let mut histogram = [0_usize; 256];
+    for row in 0..along {
+        for column in 0..across {
+            let (row, column) = (usize_f32(row) + 0.5, usize_f32(column) + 0.5);
+            let [x, y] = [(0, w), (1, h)].map(|(axis, limit)| {
+                let place = quad[0][axis] + column * right[axis] + row * down[axis];
+                f32_usize(place.max(0.)).min(limit - 1)
+            });
+            let value = gray[y * w + x];
+            grid.push(value);
+            histogram[usize::from(value)] += 1;
+        }
+    }
+    let level = |percent: usize| {
+        let mut left = across * along * percent / 100;
+        let mut counts = histogram.iter();
+        let found = counts.position(|&count| {
+            let found = count > left;
+            left = left.saturating_sub(count);
+            found
+        });
+        found.unwrap_or(255)
+    };
+    let (dark, light) = (level(5), level(95));
+    if light < dark + 40 {
+        return None;
+    }
+    let cut = u8::try_from(usize::midpoint(dark, light)).unwrap_or(u8::MAX);
+    let differ = |a: u8, b: u8| (a < cut) != (b < cut);
+    let rows = grid
+        .chunks_exact(across)
+        .flat_map(|row| row.windows(2))
+        .filter(|pair| differ(pair[0], pair[1]))
+        .count();
+    let columns = grid
+        .iter()
+        .zip(&grid[across..])
+        .filter(|(a, b)| differ(**a, **b))
+        .count();
+    Some((usize_f32(rows) / usize_f32(along)).min(usize_f32(columns) / usize_f32(across)))
+}
+
+/// The blobs that may be small symbols: those of a sheet of equal symbols first, then the
+/// most textured.
+///
+/// # Panics
+///
+/// Panics if `gray` has fewer than `w * h` pixels.
+#[must_use]
+pub fn find(gray: &[u8], w: usize, h: usize) -> Vec<Blob> {
+    let cells = cells(gray, w, h);
+    if !cells.textured.contains(&true) {
+        return Vec::new();
+    }
+    let components = fast_components(&widened_ink(gray, w, h, &cells), w, h);
+    let (mut low, mut high, mut rows) = (vec![usize::MAX; h], vec![0; h], Vec::new());
+    let mut blobs = Vec::new();
+    for component in &components.list {
+        let (width, height) = (
+            component.x1 + 1 - component.x0,
+            component.y1 + 1 - component.y0,
+        );
+        if !SIDES.contains(&width) || !SIDES.contains(&height) {
+            continue;
+        }
+        let spans = components.spans(component);
+        let hull = component_hull(spans, &mut low, &mut high, &mut rows);
+        let Some(quad) = rotated_rectangle(&hull) else {
+            continue;
+        };
+        let [n, m] = sides(&quad);
+        if n.min(m) < 10. || n.max(m) > 4.5 * n.min(m) || usize_f32(component.count) < 0.5 * n * m {
+            continue;
+        }
+        if let Some(changes) = changes(gray, w, h, &quad).filter(|&v| v >= SHEET_CHANGES) {
+            blobs.push(Blob {
+                quad,
+                on_sheet: false,
+                changes,
+            });
+        }
+    }
+    let sizes: Vec<_> = blobs
+        .iter()
+        .map(|blob| {
+            let [n, m] = sides(&blob.quad);
+            [n.max(m), n.min(m)]
+        })
+        .collect();
+    for (blob, size) in blobs.iter_mut().zip(&sizes) {
+        let alike = |other: &&[f32; 2]| {
+            let mut pairs = size.iter().zip(*other);
+            pairs.all(|(size, other)| (other - size).abs() <= 0.12 * size)
+        };
+        blob.on_sheet = sizes.iter().filter(alike).count() >= SHEET;
+    }
+    blobs.retain(|blob| blob.on_sheet || blob.changes >= CHANGES);
+    blobs.sort_by(|a, b| {
+        let sheets = b.on_sheet.cmp(&a.on_sheet);
+        sheets.then(b.changes.total_cmp(&a.changes))
+    });
+    blobs
+}
+
+impl Blob {
+    /// The blob upright, enlarged and with paper around it.
+    #[must_use]
+    pub fn crop(&self, gray: &[u8], w: usize, h: usize) -> Option<Crop> {
+        let [n, m] = sides(&self.quad);
+        let scale = if n.max(m) > TINY { 2 } else { 3 };
+        let (inner, n, m, to_image) = crate::pdf_localize::rectify(gray, w, h, self.quad, scale)?;
+        let mut sorted = inner.clone();
+        let paper = *sorted.select_nth_unstable(inner.len() * 95 / 100).1;
+        let (width, height) = (n + 2 * FRAME, m + 2 * FRAME);
+        let mut pixels = vec![paper; width * height];
+        let rows = pixels[FRAME * width..].chunks_exact_mut(width);
+        for (row, inner) in rows.zip(inner.chunks_exact(n)) {
+            row[FRAME..FRAME + n].copy_from_slice(inner);
+        }
+        Some(Crop {
+            pixels,
+            width,
+            height,
+            to_image,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dm_gray::tests::ROWS;
+
+    const SIZE: [usize; 2] = [320, 200];
+
+    /// Data Matrix symbols of 16 x 16 modules of two pixels, turned by 0.4 radians.
+    fn image(centres: &[Point]) -> Vec<u8> {
+        let (sin, cos) = 0.4_f32.sin_cos();
+        let mut pixels = vec![220; SIZE[0] * SIZE[1]];
+        for (i, pixel) in pixels.iter_mut().enumerate() {
+            let (x, y) = (usize_f32(i % SIZE[0]) + 0.5, usize_f32(i / SIZE[0]) + 0.5);
+            for centre in centres {
+                let [x, y] = [x - centre[0], y - centre[1]];
+                let [u, v] = [x * cos + y * sin, y * cos - x * sin].map(|v| v / 2. + 8.);
+                if u.min(v) >= 0. && u.max(v) < 16. {
+                    let dark = ROWS[f32_usize(v)].as_bytes()[f32_usize(u)] == b'1';
+                    *pixel = if dark { 40 } else { 220 };
+                }
+            }
+        }
+        pixels
+    }
+
+    #[test]
+    fn a_turned_symbol_is_cropped_upright() {
+        let mut pixels = image(&[[80., 100.]]);
+        // Bars alternate along one axis only.
+        for row in &mut pixels.as_chunks_mut::<{ SIZE[0] }>().0[60..120] {
+            for (x, pixel) in row[180..260].iter_mut().enumerate() {
+                *pixel = if x / 2 % 2 == 0 { 40 } else { 220 };
+            }
+        }
+        let blobs = find(&pixels, SIZE[0], SIZE[1]);
+        assert_eq!(blobs.len(), 1);
+        assert!(!blobs[0].on_sheet);
+        let crop = blobs[0].crop(&pixels, SIZE[0], SIZE[1]).unwrap();
+        // 32 pixels and the widened ink, three times enlarged, inside the frame.
+        for side in [crop.width, crop.height] {
+            assert!((117..=135).contains(&side), "{side}");
+        }
+        let centre = crop.to_image([crop.width, crop.height].map(|side| usize_f32(side) / 2.));
+        assert!((centre[0] - 80.).abs() < 1.5 && (centre[1] - 100.).abs() < 1.5);
+        let frame = &crop.pixels[..crop.width * FRAME];
+        assert!(frame.iter().all(|&v| v == frame[0] && v >= 220));
+    }
+
+    #[test]
+    fn equal_symbols_make_a_sheet() {
+        let centres: Vec<_> = (0..6)
+            .map(|i| [50. + 80. * usize_f32(i % 3), 50. + 90. * usize_f32(i / 3)])
+            .collect();
+        for count in [5, 6] {
+            let blobs = find(&image(&centres[..count]), SIZE[0], SIZE[1]);
+            assert_eq!(blobs.len(), count);
+            assert!(blobs.iter().all(|blob| blob.on_sheet == (count == 6)));
+        }
+    }
+
+    #[test]
+    fn blank_and_tiny_images_have_no_blobs() {
+        for (w, h) in [(0, 0), (7, 40), (64, 64)] {
+            assert!(find(&vec![90; w * h], w, h).is_empty());
+        }
+    }
+}

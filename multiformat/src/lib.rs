@@ -68,6 +68,7 @@ pub mod retail_profile;
 pub mod rm4scc;
 pub mod rmqr;
 mod rmqr_tables;
+pub mod small_symbols;
 mod telepen;
 pub mod two_of_five;
 use serde::Serialize;

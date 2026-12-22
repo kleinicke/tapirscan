@@ -1,6 +1,6 @@
 //! Component hull proposals with ECC200 border scoring and projective sampling.
 use crate::DetectorMode;
-use crate::{Detection, datamatrix, qr_detect::map};
+use crate::{Detection, binarization::image_of, datamatrix, qr_detect::map};
 type Point = [f32; 2];
 fn cross(a: Point, b: Point, c: Point) -> f32 {
     (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
@@ -162,7 +162,7 @@ pub(crate) fn enclosing_quad(
     }
     best
 }
-fn rotated_rectangle(poly: &[Point]) -> Option<[Point; 4]> {
+pub(crate) fn rotated_rectangle(poly: &[Point]) -> Option<[Point; 4]> {
     if poly.len() < 4 {
         return None;
     }
@@ -203,20 +203,20 @@ fn rotated_rectangle(poly: &[Point]) -> Option<[Point; 4]> {
     best
 }
 #[derive(Clone, Copy, Debug)]
-struct Span {
+pub(crate) struct Span {
     y: usize,
     left: usize,
     right: usize,
 }
 
 #[derive(Clone, Debug)]
-struct Component {
+pub(crate) struct Component {
     origin: usize,
-    count: usize,
-    x0: usize,
-    x1: usize,
-    y0: usize,
-    y1: usize,
+    pub(crate) count: usize,
+    pub(crate) x0: usize,
+    pub(crate) x1: usize,
+    pub(crate) y0: usize,
+    pub(crate) y1: usize,
     // First entry of the component's run list. The hull needs only each row's
     // leftmost and rightmost point, which `component_hull` reduces the runs to.
     head: usize,
@@ -247,7 +247,7 @@ fn find_component(parents: &mut [usize], mut index: usize) -> usize {
 // rows of a component are gathered when a proposal needs its hull. Downstream
 // orders proposals by size and origin, so the order of the returned components
 // does not matter.
-fn fast_components(image: &[bool], w: usize, h: usize) -> Components {
+pub(crate) fn fast_components(image: &[bool], w: usize, h: usize) -> Components {
     fast_components_impl(image, w, h, false)
 }
 
@@ -302,14 +302,14 @@ struct Run {
 }
 
 /// Components with the run lists that [`Components::spans`] walks.
-struct Components {
-    list: Vec<Component>,
+pub(crate) struct Components {
+    pub(crate) list: Vec<Component>,
     runs: Vec<Run>,
 }
 
 impl Components {
     /// The row spans of `component`.
-    fn spans(&self, component: &Component) -> impl Iterator<Item = Span> + '_ {
+    pub(crate) fn spans(&self, component: &Component) -> impl Iterator<Item = Span> + '_ {
         std::iter::successors(Some(component.head), move |&run| {
             Some(self.runs[run].next).filter(|&next| next != NO_RUN)
         })
@@ -580,7 +580,7 @@ fn flood_fill_components_impl(
     }
 }
 
-fn component_hull(
+pub(crate) fn component_hull(
     spans: impl Iterator<Item = Span>,
     row_min: &mut [usize],
     row_max: &mut [usize],
@@ -1831,10 +1831,10 @@ fn detect_with_retries(
                 && failed
                     .iter()
                     .all(|f| f.0.first().is_none_or(|first| near_result(&results, first)));
-            if binary_images.is_duplicate(mode) || (settled && mode >= 2) {
+            if binary_images.is_duplicate(image_of(mode)) || (settled && mode >= 2) {
                 continue;
             }
-            let image = binary_images.get(mode);
+            let image = binary_images.get(image_of(mode));
             let (proposals, limited) = if mode < 2 && settled {
                 proposals_from_components(fast_components(image, w, h), h, base_limit)
             } else if mode < 2 {
@@ -2034,7 +2034,7 @@ fn detect_with_retries(
         {
             continue;
         }
-        let image = binary_images.get(mode);
+        let image = binary_images.get(image_of(mode));
         let mut hypotheses = Vec::new();
         let mut fair = Vec::new();
         for &q in &orientations {
@@ -2190,17 +2190,16 @@ fn padded_box(quad: &[Point; 4], pad: f32, (w, h): (usize, usize)) -> Option<[us
 /// Longest side of an unread candidate box that is enlarged instead of reduced.
 const SMALL_BOX: usize = 96;
 
-/// Reads of a candidate box, detected on a bilinear enlargement by `factor` (1 is the
-/// source scale) and mapped back to source coordinates.
+/// Reads of a candidate box, detected on a copy enlarged `factor` times (1 is the source
+/// scale) and mapped back to source coordinates.
 fn enlarged_reads(
     gray: &[u8],
-    stride: usize,
-    candidate: [usize; 4],
+    (w, h): (usize, usize),
+    [x0, y0, x1, y1]: [usize; 4],
     factor: usize,
 ) -> Vec<Detection> {
-    let (cw, ch) = (candidate[2] - candidate[0], candidate[3] - candidate[1]);
-    let (out_w, out_h) = (cw * factor, ch * factor);
-    let large = crate::resample::bilinear_enlarge(gray, stride, candidate, factor);
+    let window = [x0, y0, x1 - x0, y1 - y0];
+    let (large, out_w, out_h) = crate::resample::enlarge(gray, w, h, window, factor);
     let mut crop_regions = crate::regions::Regions::default();
     let mut images = crate::binarization::Images::new(&large, out_w, out_h);
     let (mut reads, _) = detect_with_retries(
@@ -2215,8 +2214,8 @@ fn enlarged_reads(
     for read in &mut reads {
         for point in &mut read.polygon {
             *point = [
-                crate::numeric::usize_f32(candidate[0]) + point[0] / scale,
-                crate::numeric::usize_f32(candidate[1]) + point[1] / scale,
+                crate::numeric::usize_f32(x0) + point[0] / scale,
+                crate::numeric::usize_f32(y0) + point[1] / scale,
             ];
         }
     }
@@ -2311,7 +2310,7 @@ pub(crate) fn crop_retries_for(
         }
     }
     if let Some((candidate, factor)) = smalls.into_iter().rev().max_by_key(|(b, _)| area(b)) {
-        for read in enlarged_reads(gray, w, candidate, factor) {
+        for read in enlarged_reads(gray, (w, h), candidate, factor) {
             if !near_result(&found, &read.polygon) && !near_result(results, &read.polygon) {
                 found.push(read);
             }
