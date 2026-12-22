@@ -848,16 +848,12 @@ fn sample_candidate_profile(
     let im = candidate.im;
     let a = point(q, -0.15, v);
     let b = point(q, 1.15, v);
-    if dense {
-        sampler.sample_limited(im, a, b, 3., 4096);
-    } else if !cfg!(feature = "low")
-        && candidate.profile.contrast() > 0.
-        && candidate.mask == linear::EAN13
-    {
-        sampler.sample_limited(im, a, b, 1., SAMPLE_LIMIT.min(768));
+    let (density, limit) = if dense {
+        (3., 4096)
     } else {
-        sampler.sample_limited(im, a, b, DENSITY, SAMPLE_LIMIT);
-    }
+        (DENSITY, SAMPLE_LIMIT)
+    };
+    sampler.sample_limited(im, a, b, density, limit);
     if !sampler.has_contrast() {
         return None;
     }

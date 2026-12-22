@@ -775,6 +775,16 @@ pub(crate) fn faint_boxes(image: Image<'_>) -> Vec<Proposal> {
     localize_at(image, FAINT_WORK, FAINT_EDGE).proposals
 }
 
+/// The boxes of a vote on a raster of [`FINE_WORK`] pixels, which outlines low and small
+/// symbols better, or none where the first vote used every pixel.
+#[cfg(not(feature = "low"))]
+pub(crate) fn closer_boxes(image: Image<'_>) -> Vec<Proposal> {
+    if image.width.max(image.height) as f64 <= WORK {
+        return Vec::new();
+    }
+    localize_at(image, FINE_WORK, EDGE).proposals
+}
+
 /// The boxes of a second vote over a frame with small reads (see [`FINE_WORK`]), or `None`
 /// where the frame is not voted again. Boxes that repeat one of `proposals` or `further`, the
 /// first vote's, or that cross one of `reads` are left out.

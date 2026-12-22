@@ -222,26 +222,34 @@ fn unread_by(reads: &[Read], p: &crate::Proposal) -> bool {
 
 impl Scanner {
     /// The last pass over a frame in which nothing at all was read: the best box of a vote that
-    /// counts faint edges as well.
-    pub(super) fn scan_faint(&mut self, image: Image<'_>, mask: u64) -> Result<Vec<Read>, Error> {
+    /// counts faint edges as well, then the best ones of a vote on a finer raster.
+    pub(super) fn look_again(&mut self, image: Image<'_>, mask: u64) -> Result<Vec<Read>, Error> {
+        use crate::pipeline::segment_voting::{closer_boxes, faint_boxes};
+        type Vote = fn(Image<'_>) -> Vec<crate::Proposal>;
+        const VOTES: [(Vote, usize); 2] = [(faint_boxes, 1), (closer_boxes, 3)];
         let mask = mask & (RETAIL_MASK | BOXED_LINEAR);
         if mask == 0 {
             return Ok(Vec::new());
         }
-        let boxes = crate::pipeline::segment_voting::faint_boxes(image);
-        let printed = |p: &crate::Proposal| !crate::texture::texture_proposal(image, &p.polygon);
-        let Some(best) = boxes.into_iter().find(printed) else {
-            return Ok(Vec::new());
-        };
         let im = crate::pipeline::checked_image(image)?;
+        let printed = |p: &crate::Proposal| !crate::texture::texture_proposal(image, &p.polygon);
         let mut profiles = std::mem::take(&mut self.fast_profiles);
         let reads = profiles.with_source_cache(im, |sampler| {
-            let retail = crate::fast_linear::read_gray_retail(im, best.polygon, mask, sampler)
-                .and_then(|read| requested(read, mask));
-            match retail {
-                Some(read) => Ok(vec![read]),
-                None => read_boxes(image, &[best], mask, &[], sampler),
+            for (vote, count) in VOTES {
+                for best in vote(image).into_iter().filter(printed).take(count) {
+                    let q = best.polygon;
+                    let retail = crate::fast_linear::read_gray_retail(im, q, mask, sampler)
+                        .and_then(|read| requested(read, mask));
+                    let reads = match retail {
+                        Some(read) => vec![read],
+                        None => read_boxes(image, &[best], mask, &[], sampler)?,
+                    };
+                    if !reads.is_empty() {
+                        return Ok(reads);
+                    }
+                }
             }
+            Ok(Vec::new())
         });
         self.fast_profiles = profiles;
         reads

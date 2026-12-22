@@ -359,16 +359,17 @@ fn recover_primary_proposals(
     admit_primary_reads(image, scan, protected, extra)
 }
 
-/// Unread boxes read from their gray levels, and the distance between the corners of
-/// two boxes on the same symbol, in box lengths.
+/// Boxes read from their gray levels in a frame without a read and beside other reads, and
+/// the distance between the corners of two boxes on the same symbol, in box lengths.
 #[cfg(not(feature = "low"))]
 const GRAY_BOXES: usize = 6;
 #[cfg(not(feature = "low"))]
+const GRAY_BOXES_BESIDE: usize = 3;
+#[cfg(not(feature = "low"))]
 const SAME_BOX: f64 = 0.06;
 
-/// Read the retail symbols in the first unread boxes from their gray levels, next to
-/// other reads only in boxes with signs of a retail symbol. `short` holds the frame's
-/// EAN-8 and UPC-E reads; returns the new ones.
+/// Read the retail symbols in the first unread boxes from their gray levels. `short` holds
+/// the frame's EAN-8 and UPC-E reads; returns the new ones.
 #[cfg(not(feature = "low"))]
 fn recover_gray_retail(
     image: Image<'_>,
@@ -391,13 +392,12 @@ fn recover_gray_retail(
             .iter()
             .any(|turn| (0..4).all(|k| distance(a[k], b[(k + turn) % 4]) < near))
     };
+    let most = if blank { GRAY_BOXES } else { GRAY_BOXES_BESIDE };
     let mut tried: Vec<Quad> = Vec::new();
     let mut reads = Vec::new();
     for (i, proposal) in proposals.iter().enumerate() {
         if uncovered >> i & 1 == 0
-            || !(blank
-                || recovery_evidence(proposal, scan.frame.candidates.get(i))
-                    && !owned_box(proposal, &protected, &short))
+            || owned_box(proposal, &protected, &short)
             || tried.iter().any(|other| same(&proposal.polygon, other))
         {
             continue;
@@ -409,7 +409,7 @@ fn recover_gray_retail(
             sampler,
         ));
         tried.push(proposal.polygon);
-        if tried.len() == GRAY_BOXES {
+        if tried.len() == most {
             break;
         }
     }

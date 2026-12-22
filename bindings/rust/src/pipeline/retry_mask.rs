@@ -10,19 +10,10 @@ const EDGES: usize = 48;
 const CONTRAST: f64 = 20.;
 const HYSTERESIS: f64 = 0.06;
 
-/// One bit per box of `proposals` that has the edges of bars; the bit after the last box
-/// stands for the whole frame.
+/// One bit per box of `proposals`, set if it has the edges of bars.
 pub(super) fn retry_mask(image: Image<'_>, proposals: &[Proposal]) -> u64 {
-    let mut mask = 0;
-    for (i, proposal) in proposals.iter().enumerate() {
-        if has_bars(image, proposal.polygon) {
-            mask |= 1_u64 << i;
-        }
-    }
-    if proposals.len() < 64 {
-        mask |= 1_u64 << proposals.len();
-    }
-    mask
+    let bit = |(i, p): (usize, &Proposal)| u64::from(has_bars(image, p.polygon)) << i;
+    proposals.iter().enumerate().map(bit).sum()
 }
 
 /// Whether one of four rows along either axis of box `q`, an eighth longer than it at both
@@ -78,7 +69,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn boxes_with_many_edges_and_the_frame_are_retried() {
+    fn boxes_with_many_edges_are_retried() {
         let (width, height) = (300, 60);
         let bars = |dark: u8| -> Vec<u8> {
             (0..width * height)
@@ -100,7 +91,7 @@ mod tests {
             };
             retry_mask(image, &boxes)
         };
-        assert_eq!(mask(&bars(20)), 0b101);
-        assert_eq!(mask(&bars(190)), 0b100);
+        assert_eq!(mask(&bars(20)), 0b01);
+        assert_eq!(mask(&bars(190)), 0);
     }
 }

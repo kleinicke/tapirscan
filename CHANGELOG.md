@@ -15,11 +15,13 @@
 - Medium and High read more blurred, low-resolution and curved retail codes, faster:
   EAN-13, UPC-A, EAN-8 and UPC-E in unread boxes are now read from their gray levels,
   by comparing the row with a drawn, blurred symbol that may lie on a round surface.
-  This replaces nine slower retries, and boxes no longer take in lines of print beside
-  a symbol. A photo in which nothing was read is searched once more for faint bars, in
-  shade, glare or blur. With the retail formats, Medium reads 4,628 instead of 4,253
-  codes on 6,175 test photos in 44 % less time per photo, and its time varies less
-  between nearly equal images, such as frames turned by a fraction of a degree.
+  A symbol may fill only part of its box, as beside an add-on or other print. This
+  replaces a dozen slower retries, and boxes no longer take in lines of print beside a
+  symbol. A photo in which nothing was read is searched once more for faint bars, in
+  shade, glare or blur, and for low symbols of 10 to 20 pixels. With the retail
+  formats, Medium reads 4,707 instead of 4,253 codes on 6,175 test photos in 40 % less
+  time per photo, and its time varies less between nearly equal images, such as frames
+  turned by a fraction of a degree.
 - Medium and High read more blurred, low-resolution, unevenly lit and curved Code 128,
   Code 93, Code 39, ITF, Codabar and MSI Plessey symbols: boxes still unread are read
   from their gray levels in the same way, whatever the width of the modules and of the
@@ -29,7 +31,7 @@
 - Low reads more blurred and low-resolution linear codes: it reads the two strongest
   unread boxes from their gray levels, as Medium does with all of them. This replaces
   four retries that restored the contrast of retail codes. With the retail formats,
-  Low reads 2,135 instead of 1,962 codes on 3,088 test photos in the same time.
+  Low reads 2,188 instead of 1,962 codes on 3,088 test photos in about the same time.
 - Low reads more small QR, Micro QR, Aztec, Data Matrix and MaxiCode symbols, from
   enlarged upright cut-outs as Medium does, with fewer tries. Together with the linear
   codes above, Low reads 5,175 instead of 4,493 codes with the default formats on 3,163
@@ -67,7 +69,8 @@
   of 260 such codes without wrong reads. Scans for postal formats take 4 to 8 ms longer
   per photo; the default formats do not include them.
 - Removed unused and research-only code from the scanner, including its internal
-  diagnostic features and probe binaries. Reads are unchanged.
+  diagnostic features and probe binaries. Reads are unchanged. The unstable raw
+  diagnostics of `inspect` no longer hold a `recovery`.
 - The writer API (`tapirscan/write`, `tapirscan.write`) is no longer a preview.
 - Medium reads Data Matrix codes in large photos (long side over 3,072 pixels)
   faster, about 8–10 % less scan time on 12-megapixel photos with the common

@@ -22,6 +22,10 @@ const GROWTH: f32 = 0.5;
 /// that does not fit with a residual below this must fill its box and have less growth.
 const CLOSE: f32 = 0.08;
 const SHORT_GROWTH: f32 = 0.3;
+/// Changes between light and dark along a symbol, in shares of its edges, most of which
+/// strong blur hides, and the least change that counts, in shares of the contrast of the box.
+const CHANGES: RangeInclusive<f32> = 0.28..=1.;
+const CHANGE: f32 = 0.05;
 /// Light modules beyond both ends that count in the fit.
 const QUIET: usize = 3;
 /// The search for the ends of a symbol around those of a box, and around those of a part
@@ -49,6 +53,8 @@ const APART: f32 = 0.8;
 const MAX_GUARDS: f32 = 0.5;
 /// Placements left after each round of the refinement; the last rounds keep the last.
 const KEPT: [usize; 10] = [6, 3, 2, 2, 2, 2, 2, 2, 2, 2];
+/// The largest residual after each of the first rounds that can still become a read.
+const HOPE: [f32; 3] = [0.45, 0.4, 0.3];
 /// Steps of a refinement at most, and the share of the residual that one must save for
 /// the next.
 const STEPS: usize = 6;
@@ -58,6 +64,9 @@ const LEAST_GAIN: f32 = 0.02;
 const CURVE: f32 = 6.;
 const BLUR: RangeInclusive<f32> = 0.25..=2.5;
 const TAU: f32 = 5.;
+/// The largest residual of a read, and the least lead of one that fits exactly.
+const RESIDUAL: f32 = 0.25;
+const LEAST_LEAD: f32 = 0.005;
 /// How much better than the read a number that fails the check may fit, in leads.
 const MAX_SHORT: f32 = 0.1;
 /// How much larger the residual of another number at the other placement kept must be.
@@ -126,14 +135,15 @@ impl Symbol {
         };
         same(0..half) && (self == Self::Upce || same(half..2 * half))
     }
-    /// The largest residual of a read, and its least lead: without a residual, and more
-    /// for each part of one.
-    fn limits(self) -> (f32, f32, f32) {
-        match self {
-            Self::Ean13 => (0.25, 0.005, 0.1),
-            Self::Ean8 => (0.2, 0.005, 0.2),
-            Self::Upce => (0.25, 0.005, 0.3),
-        }
+    /// The least lead of a read with this residual: the fewer digits a symbol has, the more
+    /// often another number fits it as well by chance.
+    fn least_lead(self, residual: f32) -> f32 {
+        let slope = match self {
+            Self::Ean13 => 1.25,
+            Self::Ean8 => 2.,
+            Self::Upce => 3.,
+        };
+        LEAST_LEAD + slope * residual * residual
     }
     /// All digits of a number.
     fn text(self, number: Number) -> String {
@@ -175,6 +185,9 @@ pub struct Found {
 /// `inner` holds the sample positions of the located box ends.
 #[must_use]
 pub fn read(symbol: Symbol, profile: &[f32], inner: [f32; 2]) -> Option<Found> {
+    if inner[1] <= inner[0] {
+        return None;
+    }
     search(symbol, profile, inner, BOX).or_else(|| {
         parts(profile, inner)
             .into_iter()
@@ -221,10 +234,12 @@ fn search(symbol: Symbol, profile: &[f32], inner: [f32; 2], search: Search) -> O
     let backward: Vec<f32> = forward.iter().rev().copied().collect();
     let last = usize_f32(profile.len() - 1);
     let readers = [&forward, &backward].map(|dark| Reader { symbol, dark });
-    let forwards = readers[0].placements(inner, search);
+    let changes = changes(&forward, inner);
+    let forwards = readers[0].placements(inner, search, &changes);
     // Only the guard bars of UPC-E tell the directions apart.
     let backwards = if symbol == Symbol::Upce {
-        readers[1].placements([last - inner[1], last - inner[0]], search)
+        let changes: Vec<f32> = changes.iter().rev().map(|at| last - at).collect();
+        readers[1].placements([last - inner[1], last - inner[0]], search, &changes)
     } else {
         let mirrored = |s: &State| State {
             left: last - s.right,
@@ -236,12 +251,16 @@ fn search(symbol: Symbol, profile: &[f32], inner: [f32; 2], search: Search) -> O
     let mut trials: Vec<Trial> = Vec::new();
     trials.extend(forwards.into_iter().map(|s| readers[0].trial(s, false)));
     trials.extend(backwards.into_iter().map(|s| readers[1].trial(s, true)));
-    for kept in KEPT {
+    for (round, kept) in KEPT.into_iter().enumerate() {
         for trial in trials.iter_mut().filter(|t| !t.settled) {
             readers[usize::from(trial.reversed)].refine(trial);
         }
         trials.sort_by(|a, b| a.fit.residual.total_cmp(&b.fit.residual));
         trials.truncate(kept);
+        let hope = HOPE.get(round).copied().unwrap_or(RESIDUAL);
+        if trials.first().is_none_or(|t| t.fit.residual > hope) {
+            return None;
+        }
         if trials.iter().all(|t| t.settled) {
             break;
         }
@@ -264,6 +283,28 @@ fn search(symbol: Symbol, profile: &[f32], inner: [f32; 2], search: Search) -> O
             [left, right]
         },
     })
+}
+
+/// Places where `row` turns lighter or darker by [`CHANGE`] of its contrast within `inner`.
+fn changes(row: &[f32], inner: [f32; 2]) -> Vec<f32> {
+    let end = |at: f32| f32_usize(at).min(row.len() - 1);
+    let within = &row[end(inner[0])..=end(inner[1])];
+    let (low, high) = within.iter().fold((f32::MAX, f32::MIN), |(low, high), v| {
+        (low.min(*v), high.max(*v))
+    });
+    let enough = CHANGE * (high - low);
+    let mut changes = Vec::new();
+    let (mut rising, mut extreme) = (true, row[0]);
+    for (i, &v) in row.iter().enumerate() {
+        let back = if rising { extreme - v } else { v - extreme };
+        if back <= 0. {
+            extreme = v;
+        } else if back > enough {
+            (rising, extreme) = (!rising, v);
+            changes.push(usize_f32(i));
+        }
+    }
+    changes
 }
 
 /// Dark modules of a symbol, module `i` in bit `i`.
@@ -512,11 +553,10 @@ impl Trial {
     /// Whether the drawn symbol explains the row, or `part` of it, and its digits lead
     /// clearly.
     fn convinces(&self, symbol: Symbol, part: bool) -> bool {
-        let (most, least, slope) = symbol.limits();
         let residual = self.fit.residual;
-        residual < most
+        residual < RESIDUAL
             && !symbol.even(self.number)
-            && self.lead > least + slope * residual
+            && self.lead > symbol.least_lead(residual)
             && self.short <= MAX_SHORT * self.lead
             && (symbol == Symbol::Ean13
                 || residual < CLOSE
@@ -666,8 +706,21 @@ impl Reader<'_> {
             .collect()
     }
 
-    /// Placements of the guard bars near the ends `inner`, best first.
-    fn placements(&self, inner: [f32; 2], Search { reach, least, .. }: Search) -> Vec<State> {
+    /// Placements of the guard bars near the ends `inner`, best first, between which `changes`
+    /// between light and dark are as many as in a symbol.
+    fn placements(
+        &self,
+        inner: [f32; 2],
+        Search { reach, least, .. }: Search,
+        changes: &[f32],
+    ) -> Vec<State> {
+        let bits = self.modules(0);
+        let edges = usize_f32((bits ^ bits << 1).count_ones() as usize);
+        let plausible = |s: &State| {
+            let before = |end: f32| changes.partition_point(|at| *at < end);
+            let count = usize_f32(before(s.right) - before(s.left));
+            CHANGES.contains(&(count / edges))
+        };
         let modules = usize_f32(self.symbol.modules());
         let width = inner[1] - inner[0];
         let spans = self.spans();
@@ -751,7 +804,7 @@ impl Reader<'_> {
             let near = |s: &State| {
                 (s.left - state.left).abs() <= apart && (s.right - state.right).abs() <= apart
             };
-            if !out.iter().any(near) {
+            if !out.iter().any(near) && plausible(&state) {
                 out.push(state);
                 if out.len() == PLACEMENTS {
                     break;
@@ -1043,6 +1096,25 @@ mod tests {
             row.reverse();
             inner = [inner[1], inner[0]].map(|x| usize_f32(row.len()) - x);
         }
+    }
+
+    #[test]
+    fn a_short_symbol_beside_other_print_reads() {
+        let print = "1100111000110001110011";
+        for (symbol, modules, expected) in [
+            (Symbol::Ean8, EAN8, "73513537"),
+            (Symbol::Upce, UPCE, "04252614"),
+        ] {
+            let row = row(&format!("{modules}000000000{print}"));
+            let inner = [BEFORE * PITCH, row.len() - BEFORE * PITCH].map(usize_f32);
+            let found = read(symbol, &row, inner).map(|found| found.text);
+            assert_eq!(found.as_deref(), Some(expected));
+        }
+    }
+
+    #[test]
+    fn a_box_without_width_does_not_read() {
+        assert!(read(Symbol::Ean13, &row(EAN13), [200., 100.]).is_none());
     }
 
     #[test]

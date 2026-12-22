@@ -343,7 +343,6 @@ fn assert_diagnostics_in_source_coordinates(
                 for (key, item) in object {
                     match key.as_str() {
                         "polygon" | "coverage" => out.push(item),
-                        "frame" => {}
                         _ => polygons(item, out),
                     }
                 }

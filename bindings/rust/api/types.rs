@@ -397,7 +397,7 @@ pub struct UndecodedRegion {
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct Diagnostics {
-    /// Unstable engine-specific JSON, including proposals, work counters and recovery.
+    /// Unstable engine-specific JSON, including proposals and work counters.
     /// Ordinary scanning and drawing barcodes do not require inspecting this value.
     pub raw: serde_json::Value,
 }
@@ -486,9 +486,7 @@ impl InspectionResult {
 }
 
 /// Scale the image geometry in raw diagnostics from the scanned to the supplied image:
-/// every `polygon` and `coverage` point list, and the `x`, `y`, `w`, `h` crop of a
-/// recovery attempt. A recovery attempt's nested `frame` describes the enlarged crop
-/// in its own coordinates and stays unchanged.
+/// every `polygon` and `coverage` point list.
 fn restore_diagnostic_geometry(value: &mut serde_json::Value, [x, y]: [f64; 2]) {
     use serde_json::Value;
     let scale = |value: &mut Value, factor: f64| {
@@ -503,9 +501,6 @@ fn restore_diagnostic_geometry(value: &mut serde_json::Value, [x, y]: [f64; 2]) 
             }
         }
         Value::Object(object) => {
-            let crop = ["x", "y", "w", "h"]
-                .iter()
-                .all(|key| object.get(*key).is_some_and(Value::is_number));
             for (key, item) in object.iter_mut() {
                 match key.as_str() {
                     "polygon" | "coverage" => {
@@ -516,9 +511,6 @@ fn restore_diagnostic_geometry(value: &mut serde_json::Value, [x, y]: [f64; 2]) 
                             }
                         }
                     }
-                    "x" | "w" if crop => scale(item, x),
-                    "y" | "h" if crop => scale(item, y),
-                    "frame" => {}
                     _ => restore_diagnostic_geometry(item, [x, y]),
                 }
             }

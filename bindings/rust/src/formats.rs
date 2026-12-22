@@ -35,7 +35,8 @@
 //! | short retail contrast hypothesis                             |   | x |
 //! | polarity probe: retail, Code 128/93, Code 39/ITF/Codabar/MSI |   | x |
 //! | Code 128/39/ITF/93 contrast retries (8 proposals)            |   | x |
-//! | nothing at all read: best box of a vote with faint edges     |   | x |
+//! | nothing at all read: best boxes of votes with faint edges    |   |   |
+//! | and on a finer raster                                        |   | x |
 //! | deduplication and ranking                                    | x | x |
 //! | support-two long retail results: original-strip rival check  |   | x |
 use crate::format_registry::{ALL_FORMATS_MASK, ENGINE_OPT_IN_MASK, LINEAR_MASK};
@@ -212,7 +213,7 @@ impl Scanner {
         if result.barcodes().is_empty() {
             let mut extra = self.inverted_retail(image, &result.proposals)?;
             if extra.is_empty() {
-                extra = self.scan_faint(image, EAN13)?;
+                extra = self.look_again(image, EAN13)?;
             }
             return primary_result(image, &result, extra);
         }
@@ -300,7 +301,7 @@ impl Scanner {
         }
         #[cfg(not(feature = "low"))]
         if reads.is_empty() {
-            reads = self.scan_faint(image, mask)?;
+            reads = self.look_again(image, mask)?;
             unread = retain_unresolved(unread, &reads);
         }
         if had_extras {
