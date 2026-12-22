@@ -28,7 +28,7 @@ fn rectified_oracle(
             ]
             .map(|[x, y]| qr_detect::map(&t, x, y));
             let Some((pixels, cw, ch, _)) =
-                barcode_multiformat::pdf_localize::rectify(gray, width, height, expanded)
+                barcode_multiformat::pdf_localize::rectify(gray, width, height, expanded, 1)
             else {
                 continue;
             };

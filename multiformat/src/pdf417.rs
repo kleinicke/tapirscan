@@ -132,6 +132,9 @@ const GRID_REREADS: usize = 24;
 /// Most localized proposals per scan that touch the image border and are read again for
 /// the column count their indicators give.
 const BORDER_REREADS: usize = 2;
+/// Area in pixels below which a localized proposal nothing read is read again from a
+/// crop at twice its size.
+const SMALL_AREA: f32 = 30_000.;
 /// Cells a symbol that runs to the image border may lose before its row is still read.
 const MAX_CLIPPED: usize = 2;
 /// Marks a codeword value chosen by nearest-pattern search rather than exact match.
@@ -1132,11 +1135,52 @@ pub fn detect(
     (results, limited)
 }
 
+/// Localized proposals that may still be read in more costly ways.
+struct Rereads {
+    grid: usize,
+    border: usize,
+}
+
+/// Read a localized proposal from an upright crop at `scale` times its size.
+fn read_proposal(
+    gray: &[u8],
+    (w, h): (usize, usize),
+    polygon: [[f32; 2]; 4],
+    scale: u8,
+    rereads: &mut Rereads,
+) -> (Vec<Detection>, bool) {
+    let Some((pixels, width, height, t)) = crate::pdf_localize::rectify(gray, w, h, polygon, scale)
+    else {
+        return (Vec::new(), true);
+    };
+    let mut regions = crate::regions::Regions::default();
+    let mut detect = |columns| detect_axes(&pixels, width, height, &mut regions, 500, columns);
+    let (mut found, mut limited) = detect(None);
+    // A symbol cut by the image border has no end bar or stop pattern for
+    // the strict reader.
+    if found.is_empty()
+        && rereads.border > 0
+        && touches_border(&polygon, w, h)
+        && let Some(columns) = crop_columns(&pixels, width, height)
+    {
+        rereads.border -= 1;
+        // The guards localized a symbol the strict row reader could not
+        // finish: read each row for the column count its indicators give.
+        let (reread, capped) = detect(Some(columns));
+        limited |= capped;
+        found = reread;
+    }
+    if found.is_empty() && rereads.grid > 0 {
+        rereads.grid -= 1;
+        found = grid::read(&pixels, width, height);
+    }
+    for read in &mut found {
+        read.polygon = read.polygon.map(|p| crate::qr_detect::map(&t, p[0], p[1]));
+    }
+    (found, limited || regions.limited)
+}
+
 /// One read of `gray`: whole-image rows, then the guard proposals.
-#[expect(
-    clippy::too_many_lines,
-    reason = "Whole-image rows, dense retry and the per-proposal rereads share the result list and work-limit flags."
-)]
 fn detect_plain(
     gray: &[u8],
     w: usize,
@@ -1179,9 +1223,10 @@ fn detect_plain(
     }
     let (proposals, capped) = crate::pdf_localize::proposals(gray, w, h);
     limited |= capped;
-    let grid_rereads = if mode == 0 { 0 } else { GRID_REREADS };
-    let mut border_attempts = 0;
-    let mut grid_attempts = 0;
+    let mut rereads = Rereads {
+        grid: if mode == 0 { 0 } else { GRID_REREADS },
+        border: BORDER_REREADS,
+    };
     for (polygon, support) in proposals {
         // A row-scan read of a sheet can span its neighbours too: only a read of
         // about the proposal's size covers it.
@@ -1193,41 +1238,17 @@ fn detect_plain(
             continue;
         }
         regions.add("PDF417", polygon, 1., support);
-        let Some((pixels, width, height, t)) = crate::pdf_localize::rectify(gray, w, h, polygon)
-        else {
-            limited = true;
-            continue;
-        };
-        let mut crop_regions = crate::regions::Regions::default();
-        let (mut found, capped) = detect_axes(&pixels, width, height, &mut crop_regions, 500, None);
-        limited |= capped || crop_regions.limited;
-        // A symbol cut by the image border has no end bar or stop pattern for
-        // the strict reader.
-        if found.is_empty()
-            && border_attempts < BORDER_REREADS
-            && touches_border(&polygon, w, h)
-            && let Some(columns) = crop_columns(&pixels, width, height)
-        {
-            border_attempts += 1;
-            // The guards localized a symbol the strict row reader could not
-            // finish: read each row for the column count its indicators give.
-            let (reread, capped) = detect_axes(
-                &pixels,
-                width,
-                height,
-                &mut crop_regions,
-                500,
-                Some(columns),
-            );
+        let scales: &[u8] = if area < SMALL_AREA { &[1, 2] } else { &[1] };
+        let mut found = Vec::new();
+        for &scale in scales {
+            let (reads, capped) = read_proposal(gray, (w, h), polygon, scale, &mut rereads);
             limited |= capped;
-            found = reread;
+            found = reads;
+            if !found.is_empty() {
+                break;
+            }
         }
-        if found.is_empty() && grid_attempts < grid_rereads {
-            grid_attempts += 1;
-            found = grid::read(&pixels, width, height);
-        }
-        for mut read in found {
-            read.polygon = read.polygon.map(|p| crate::qr_detect::map(&t, p[0], p[1]));
+        for read in found {
             let same = results.iter_mut().find(|d| {
                 d.text == read.text && crate::regions::overlap(&d.polygon, &read.polygon) > 0.65
             });
@@ -1294,6 +1315,7 @@ fn drop_conflicting_corrections(results: &mut Vec<Detection>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::numeric::{f32_u8, f32_usize, usize_f32};
 
     fn widths(pattern: u32) -> [f32; 8] {
         let mut out = [0f32; 8];
@@ -1342,6 +1364,50 @@ mod tests {
     #[test]
     fn nearest_symbol_rejects_runs_far_from_any_codeword() {
         assert_eq!(nearest_symbol(&[2., 9., 2., 9., 2., 9., 2., 9.], 0), None);
+    }
+
+    /// `pixels` turned and shrunk into the middle of a light image.
+    fn turned(
+        (pixels, w, h): &(Vec<u8>, usize, usize),
+        shrink: f32,
+        degrees: f32,
+    ) -> (Vec<u8>, usize, usize) {
+        let (width, height) = (320usize, 160usize);
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        let value = |x: f32, y: f32| {
+            let (x, y) = (x - 160., y - 80.);
+            let along = (x * cos + y * sin) * shrink + usize_f32(*w) / 2.;
+            let across = (y * cos - x * sin) * shrink + usize_f32(*h) / 2.;
+            if along < 0. || across < 0. || along >= usize_f32(*w) || across >= usize_f32(*h) {
+                return 255.;
+            }
+            f32::from(pixels[f32_usize(across) * w + f32_usize(along)])
+        };
+        let out = (0..width * height)
+            .map(|at| {
+                let (x, y) = (usize_f32(at % width), usize_f32(at / width));
+                let sum: f32 = (0..16)
+                    .map(|i| {
+                        let part = |i: usize| (usize_f32(i) + 0.5) / 4.;
+                        value(x + part(i % 4), y + part(i / 4))
+                    })
+                    .sum();
+                f32_u8(sum / 16.)
+            })
+            .collect();
+        (out, width, height)
+    }
+
+    #[test]
+    fn small_tilted_symbols_without_a_stop_guard_read() {
+        let symbol = grid::tests::render(false, 4.8, 1.);
+        for degrees in [0., 5., -8.] {
+            let (image, w, h) = turned(&symbol, 4., degrees);
+            let mut regions = crate::regions::Regions::default();
+            let (reads, _) = detect_plain(&image, w, h, &mut regions, 0);
+            assert_eq!(reads.len(), 1, "{degrees} degrees");
+            assert_eq!(reads[0].text, grid::tests::TEXT);
+        }
     }
 
     #[test]

@@ -30,6 +30,10 @@
   for all of it. On 1,006 test photos with 2,410 QR codes, Medium reads 1,721 instead
   of 1,660 and Low 1,650 instead of 1,600, in the same time. Photos with one or a few
   large codes read about as before.
+- Every mode reads more PDF417 symbols whose stop pattern is cut off, hidden or
+  blurred: the outline now follows the printed rows from the start pattern to their
+  end. Small symbols are read from a copy enlarged twice. On 455 test photos with
+  1,156 PDF417 codes, Medium reads 546 instead of 478 and Low 525 instead of 456.
 - The writer API (`tapirscan/write`, `tapirscan.write`) is no longer a preview.
 - Medium reads Data Matrix codes in large photos (long side over 3,072 pixels)
   faster, about 8–10 % less scan time on 12-megapixel photos with the common

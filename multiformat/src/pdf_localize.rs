@@ -1,6 +1,9 @@
 //! PDF417 guard-strip localization independent of payload row decoding.
 //! Fit the repeated start/stop guards across rows, then rectify their bar axes.
 use crate::linear::pattern_error;
+
+mod rows;
+
 type Quad = [[f32; 2]; 4];
 
 // Wasm has truncation but no ties-away rounding instruction. Keep the same
@@ -281,94 +284,6 @@ fn extend_fit(
     };
     fit.top = walk(top, -1.).min(top);
     fit.bottom = walk(bottom, 1.).max(bottom);
-}
-// Compact PDF417 has only the repeated start guard. Recover its width from
-// independently decoded left indicators after aligning to the fitted bar axis.
-fn compact_quad(
-    gray: &[u8],
-    w: usize,
-    h: usize,
-    fit: &Fit,
-    step: usize,
-    original: impl Fn(f32, f32) -> [f32; 2],
-) -> Option<[Quad; 2]> {
-    let norm = (1. + fit.slope * fit.slope).sqrt();
-    let sign = if fit.reversed { -1. } else { 1. };
-    let cross = |y: f32| ((fit.slope * y + fit.intercept) * fit.slope + y) / norm;
-    let delta = fit.module * START_MODULES * fit.slope * sign;
-    let top = cross(fit.top) - (-delta).max(0.) - crate::numeric::usize_f32(step);
-    let bottom = cross(fit.bottom) + delta.max(0.) + crate::numeric::usize_f32(step);
-    let point = |along: f32, across: f32| {
-        let y = (across * norm - fit.intercept * fit.slope) / norm.powi(2);
-        let x = fit.slope * y + fit.intercept;
-        original(x + along * sign / norm, y - along * sign * fit.slope / norm)
-    };
-    let mut votes = [[0usize; 30]; 3];
-    let mut modules = Vec::new();
-    let samples =
-        crate::numeric::f32_usize(((bottom - top) / fit.module.max(1.)).ceil().clamp(3., 270.));
-    let width = crate::numeric::f32_usize((fit.module * 38.).ceil());
-    if width < 38 {
-        return None;
-    }
-    for i in 0..samples {
-        let across = top
-            + (crate::numeric::usize_f32(i) + 0.5) * (bottom - top)
-                / crate::numeric::usize_f32(samples);
-        let row: Vec<u8> = (0..width)
-            .map(|x| {
-                let [xx, yy] = point(crate::numeric::usize_f32(x) - fit.module * 2., across);
-                let xx = crate::numeric::f32_isize(xx.round());
-                let yy = crate::numeric::f32_isize(yy.round());
-                if xx >= 0 && yy >= 0 && xx < (w).cast_signed() && yy < (h).cast_signed() {
-                    gray[(yy).cast_unsigned() * w + (xx).cast_unsigned()]
-                } else {
-                    255
-                }
-            })
-            .collect();
-        if let Some((value, cluster, module)) = crate::pdf417::left_indicator(&row, 0)
-            .or_else(|| crate::pdf417::left_indicator(&row, 1))
-        {
-            votes[cluster][value % 30] += 1;
-            modules.push(module);
-        }
-    }
-    let mut metadata = [0; 3];
-    for (i, counts) in votes.iter().enumerate() {
-        let (value, &count) = counts.iter().enumerate().max_by_key(|(_, count)| *count)?;
-        if count < 2 || count * 2 <= counts.iter().sum() {
-            return None;
-        }
-        metadata[i] = value;
-    }
-    let rows = metadata[0] * 3 + metadata[1] % 3 + 1;
-    let columns = metadata[2] + 1;
-    let level = metadata[1] / 3;
-    if !(3..=90).contains(&rows)
-        || level > 8
-        || rows * columns > 928
-        || (1usize << (level + 1)) >= rows * columns
-    {
-        return None;
-    }
-    // Keep an extra module beyond the two-module quiet zone so resampling and
-    // reversed scanline edge rounding cannot shorten it below the reader gate.
-    modules.sort_by(f32::total_cmp);
-    let module = modules[modules.len() / 2];
-    let quad = |modules: usize| {
-        let end = module * crate::numeric::usize_f32(modules + 4);
-        [
-            point(-2. * fit.module, top),
-            point(end, top),
-            point(end, bottom),
-            point(-2. * fit.module, bottom),
-        ]
-    };
-    // A start guard without a matched stop guard is either a Compact symbol
-    // (start, left indicator, data) or a full symbol whose stop guard blur or
-    // print gain hid: offer both widths.
-    Some([quad((columns + 2) * 17), quad((columns + 3) * 17 + 18)])
 }
 ///
 /// # Panics
@@ -743,29 +658,32 @@ pub fn proposals(gray: &[u8], w: usize, h: usize) -> (Vec<(Quad, usize)>, bool) 
                         continue;
                     }
                     compact_attempts[which] += 1;
-                    if let Some(quads) = compact_quad(gray, w, h, a, step, original) {
-                        for q in quads {
-                            // Preserve overlapping crops with different fitted
-                            // axes until row metadata and correction are tested.
-                            let axis = [q[1][0] - q[0][0], q[1][1] - q[0][1]];
-                            if compact_out.iter().flatten().any(|(p, _)| {
-                                let other = [p[1][0] - p[0][0], p[1][1] - p[0][1]];
-                                let sine = (axis[0] * other[1] - axis[1] * other[0]).abs()
-                                    / (axis[0].hypot(axis[1]) * other[0].hypot(other[1]));
-                                let length = axis[0].hypot(axis[1]);
-                                let other_length = other[0].hypot(other[1]);
-                                sine < 0.025
-                                    && (length / other_length - 1.).abs() < 0.03
-                                    && same_extent(p, &q)
-                                    && crate::regions::overlap(p, &q) > 0.7
-                            }) {
-                                continue;
-                            }
-                            if compact_out[which].len() < 96 {
-                                compact_out[which].push((q, a.support));
-                            } else {
-                                limited = true;
-                            }
+                    let rows = rows::GuardRows::new(gray, (w, h), a, original);
+                    let (counted, printed) = match rows.counted(crate::numeric::usize_f32(step)) {
+                        Some(quads) => (Some(quads), None),
+                        None => (None, rows.printed()),
+                    };
+                    for q in counted.into_iter().flatten().chain(printed) {
+                        // Preserve overlapping crops with different fitted
+                        // axes until row metadata and correction are tested.
+                        let axis = [q[1][0] - q[0][0], q[1][1] - q[0][1]];
+                        if compact_out.iter().flatten().any(|(p, _)| {
+                            let other = [p[1][0] - p[0][0], p[1][1] - p[0][1]];
+                            let sine = (axis[0] * other[1] - axis[1] * other[0]).abs()
+                                / (axis[0].hypot(axis[1]) * other[0].hypot(other[1]));
+                            let length = axis[0].hypot(axis[1]);
+                            let other_length = other[0].hypot(other[1]);
+                            sine < 0.025
+                                && (length / other_length - 1.).abs() < 0.03
+                                && same_extent(p, &q)
+                                && crate::regions::overlap(p, &q) > 0.7
+                        }) {
+                            continue;
+                        }
+                        if compact_out[which].len() < 96 {
+                            compact_out[which].push((q, a.support));
+                        } else {
+                            limited = true;
                         }
                     }
                 }
@@ -791,16 +709,62 @@ pub fn proposals(gray: &[u8], w: usize, h: usize) -> (Vec<(Quad, usize)>, bool) 
     (ordered, limited)
 }
 
+/// Gray level between the four pixels around a place in the image.
+fn linear(gray: &[u8], w: usize, h: usize, [x, y]: [f32; 2]) -> u8 {
+    let x0 = crate::numeric::f32_usize(x.floor());
+    let y0 = crate::numeric::f32_usize(y.floor());
+    let x1 = (x0 + 1).min(w - 1);
+    let y1 = (y0 + 1).min(h - 1);
+    let fx = x - crate::numeric::usize_f32(x0);
+    let fy = y - crate::numeric::usize_f32(y0);
+    crate::numeric::f32_u8(
+        ((f32::from(gray[y0 * w + x0]) * (1. - fx) + f32::from(gray[y0 * w + x1]) * fx)
+            * (1. - fy)
+            + (f32::from(gray[y1 * w + x0]) * (1. - fx) + f32::from(gray[y1 * w + x1]) * fx) * fy)
+            .round(),
+    )
+}
+/// Gray level on the cubic (Catmull-Rom) surface through the 16 pixels around a place.
+/// Unlike [`linear`] it keeps the contrast of modules little wider than a pixel.
+fn cubic(gray: &[u8], w: usize, h: usize, [x, y]: [f32; 2]) -> u8 {
+    let weights = |t: f32| {
+        [
+            ((2. - t) * t - 1.) * t / 2.,
+            (1.5 * t - 2.5) * t * t + 1.,
+            ((4. - 3. * t) * t + 1.) * t / 2.,
+            (t - 1.) * t * t / 2.,
+        ]
+    };
+    let place = |v: f32| (crate::numeric::f32_usize(v.floor()), weights(v - v.floor()));
+    let ((x0, across), (y0, down)) = (place(x), place(y));
+    let near = |from: usize, i: usize, end: usize| (from + i).saturating_sub(1).min(end - 1);
+    let sum: f32 = down
+        .iter()
+        .enumerate()
+        .map(|(j, weight)| {
+            let line = &gray[near(y0, j, h) * w..][..w];
+            let row = across.iter().enumerate();
+            weight
+                * row
+                    .map(|(i, weight)| weight * f32::from(line[near(x0, i, w)]))
+                    .sum::<f32>()
+        })
+        .sum();
+    crate::numeric::f32_u8(sum.round().clamp(0., 255.))
+}
+
+/// The part of the image in a quad, upright and at `scale` times its size.
 #[must_use]
 pub fn rectify(
     gray: &[u8],
     w: usize,
     h: usize,
     q: Quad,
+    scale: u8,
 ) -> Option<(Vec<u8>, usize, usize, [f32; 8])> {
     let distance = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).hypot(a[1] - b[1]);
-    let width = crate::numeric::f32_usize(distance(q[0], q[1]).ceil());
-    let height = crate::numeric::f32_usize(distance(q[0], q[3]).ceil());
+    let width = crate::numeric::f32_usize((distance(q[0], q[1]) * f32::from(scale)).ceil());
+    let height = crate::numeric::f32_usize((distance(q[0], q[3]) * f32::from(scale)).ceil());
     if width < 30 || height < 8 || width.checked_mul(height)? > 8 * 1024 * 1024 {
         return None;
     }
@@ -831,20 +795,11 @@ pub fn rectify(
             {
                 continue;
             }
-            let x0 = crate::numeric::f32_usize(xx.floor());
-            let y0 = crate::numeric::f32_usize(yy.floor());
-            let x1 = (x0 + 1).min(w - 1);
-            let y1 = (y0 + 1).min(h - 1);
-            let fx = xx - crate::numeric::usize_f32(x0);
-            let fy = yy - crate::numeric::usize_f32(y0);
-            pixels[y * width + x] = crate::numeric::f32_u8(
-                ((f32::from(gray[y0 * w + x0]) * (1. - fx) + f32::from(gray[y0 * w + x1]) * fx)
-                    * (1. - fy)
-                    + (f32::from(gray[y1 * w + x0]) * (1. - fx)
-                        + f32::from(gray[y1 * w + x1]) * fx)
-                        * fy)
-                    .round(),
-            );
+            pixels[y * width + x] = if scale > 1 {
+                cubic(gray, w, h, [xx, yy])
+            } else {
+                linear(gray, w, h, [xx, yy])
+            };
         }
     }
     Some((pixels, width, height, t))
@@ -853,6 +808,19 @@ pub fn rectify(
 #[cfg(test)]
 mod guard_tests {
     use super::*;
+
+    #[test]
+    fn cubic_sampling_follows_ramps_and_keeps_thin_lines() {
+        let ramp: Vec<u8> = (0..8 * 8).map(|i| 10 * (i % 8) + 5 * (i / 8)).collect();
+        for (x, y, value) in [(3., 3., 45), (3.4, 3., 49), (2., 4.6, 43), (0., 0., 0)] {
+            assert_eq!(cubic(&ramp, 8, 8, [x, y]), value);
+        }
+        let mut line = vec![200; 8 * 8];
+        for row in line.chunks_mut(8) {
+            row[4] = 0;
+        }
+        assert!(cubic(&line, 8, 8, [4.4, 3.]) + 10 < linear(&line, 8, 8, [4.4, 3.]));
+    }
 
     #[test]
     #[expect(

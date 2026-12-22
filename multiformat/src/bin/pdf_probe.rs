@@ -11,7 +11,7 @@ fn main() {
     let (proposals, limited) = pdf_localize::proposals(&gray, w, h);
     let mut output = Vec::new();
     for (i, (quad, support)) in proposals.into_iter().enumerate() {
-        if let Some((pixels, width, height, _)) = pdf_localize::rectify(&gray, w, h, quad) {
+        if let Some((pixels, width, height, _)) = pdf_localize::rectify(&gray, w, h, quad, 1) {
             let path = format!("{}-{i}.gray", args[4]);
             fs::write(&path, &pixels).unwrap();
             output.push(serde_json::json!({"path":path,"width":width,"height":height,
