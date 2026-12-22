@@ -9,11 +9,13 @@ use crate::{
 use barcode_multiformat::{
     formats::{
         CODABAR, CODE39, CODE93, CODE128, DATALOGIC25, EAN8, EAN13, IATA25, INDUSTRIAL25, ITF,
-        MATRIX25, MSI_PLESSEY, UPCA, UPCE,
+        MATRIX25, MSI_PLESSEY, PHARMACODE, UPCA, UPCE,
     },
     gray_ean::{self, Symbol},
     gray_linear,
+    linear::pharmacode_direction,
     numeric::{f32_usize, f64_f32, f64_usize, usize_f32},
+    pharmacode,
 };
 use barcode_research_core::{fast_profile::Sampler, numeric::usize_f64};
 
@@ -105,6 +107,7 @@ pub(crate) fn gray_symbologies(mask: u64) -> Vec<gray_linear::Symbology> {
         (IATA25, Symbology::Iata25),
         (MATRIX25, Symbology::Matrix25),
         (DATALOGIC25, Symbology::Datalogic25),
+        (PHARMACODE, Symbology::Pharmacode),
     ]
     .into_iter()
     .filter(|&(bit, _)| mask & bit != 0)
@@ -215,8 +218,18 @@ fn read_gray_box(
         .filter(|symbology| agrees || symbology.has_check());
     let found = gray_linear::read(symbologies, &sum, inner, px_per_sample)?;
     let u = |x: f32| f64::from(x) / last * (1. + 2. * PAD) - PAD;
-    let (left, right) = (u(found.ends[0]), u(found.ends[1]));
-    let read = found.read;
+    let (mut left, mut right) = (u(found.ends[0]), u(found.ends[1]));
+    let mut read = found.read;
+    if read.format == "Pharmacode" {
+        // Its value depends on the reading direction, which the image defines.
+        let sign = if left < right { 1. } else { -1. };
+        if !pharmacode_direction(sign * (end[0] - middle[0]), sign * (end[1] - middle[1])) {
+            let mut bars = pharmacode::bars(read.text.parse().ok()?);
+            bars.reverse();
+            read.text = pharmacode::value(&bars)?.to_string();
+            (left, right) = (right, left);
+        }
+    }
     Some(Read {
         codabar_start_stop: read.codabar_start_stop,
         gs1: Some(read.gs1),

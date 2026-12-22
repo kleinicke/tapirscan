@@ -37,7 +37,7 @@
 //! | Code 128/39/ITF/93 contrast retries (8 proposals)            |   | x |
 //! | nothing at all read: best boxes of votes with faint edges    |   |   |
 //! | and on a finer raster                                        |   | x |
-//! | deduplication and ranking                                    | x | x |
+//! | deduplication; texture and fragments dropped; ranking        | x | x |
 //! | support-two long retail results: original-strip rival check  |   | x |
 use crate::format_registry::{ALL_FORMATS_MASK, ENGINE_OPT_IN_MASK, LINEAR_MASK};
 use crate::read::{Read, Region};
@@ -55,6 +55,7 @@ use barcode_multiformat::formats::{
     CODABAR, CODE93, DATA_BAR_LIMITED, MICRO_PDF417, RMQR_CODE, TELEPEN_NUMERIC,
 };
 use barcode_multiformat::linear::AddOn;
+use barcode_multiformat::pharmacode;
 use barcode_multiformat::{DetectorMode, MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE};
 use scanner_types::EngineScan;
 use serde_json::{Value, json};
@@ -501,19 +502,6 @@ fn primary_reads(result: &crate::Result) -> Vec<Read> {
         .collect()
 }
 
-/// Narrow/wide bars of a Pharmacode value, left to right (`true` for wide).
-fn pharmacode_bars(text: &str) -> Option<Vec<bool>> {
-    let mut value: u32 = text.parse().ok()?;
-    let mut bars = Vec::new();
-    while value > 0 {
-        let wide = value.is_multiple_of(2);
-        bars.push(wide);
-        value = (value - if wide { 2 } else { 1 }) / 2;
-    }
-    bars.reverse();
-    Some(bars)
-}
-
 /// Whether `short`, read along a line (within about 18 degrees) parallel to `long`'s reading axis (its first edge),
 /// lies within `long`'s extent along that axis and within `across` of its length across
 /// it. A read outline covers only the rows that decoded; a fragment from other rows of
@@ -542,6 +530,10 @@ fn along_same_bars(long: &crate::Quad, short: &crate::Quad, across_limit: f64) -
     }) && across(center(short)) <= across_limit * length
 }
 
+fn pharmacode_bars(read: &Read) -> Vec<bool> {
+    read.text.parse().map(pharmacode::bars).unwrap_or_default()
+}
+
 /// MSI Plessey, the 2 of 5 variants and Pharmacode have no per-character check: a
 /// threshold pass that erases part of a symbol can leave a fragment that still reads
 /// (an MSI prefix whose last digit passes the mod-10 check, Industrial, IATA, Matrix or
@@ -554,12 +546,10 @@ fn drop_unchecked_fragments(reads: &mut Vec<Read>) {
         "Industrial25" | "IATA25" | "Matrix25" | "Datalogic25" => {
             long.text.len() > short.text.len() && long.text.contains(&short.text)
         }
-        "Pharmacode" => match (pharmacode_bars(&long.text), pharmacode_bars(&short.text)) {
-            (Some(long), Some(short)) => {
-                long.len() > short.len() && long.windows(short.len()).any(|w| w == short)
-            }
-            _ => false,
-        },
+        "Pharmacode" => {
+            let (long, short) = (pharmacode_bars(long), pharmacode_bars(short));
+            long.len() > short.len() && long.windows(short.len()).any(|w| w == short)
+        }
         _ => false,
     };
     let fragments: Vec<bool> = reads
@@ -657,6 +647,10 @@ pub(crate) fn typed_result(
 ) -> Result<EngineScan, Error> {
     drop_texture_reads(&mut reads, image);
     drop_unchecked_fragments(&mut reads);
+    reads.retain(|read| {
+        read.format != "Pharmacode"
+            || !crate::texture::goes_on(image, &read.polygon, &pharmacode_bars(read))
+    });
     if let Some(raw) = &mut diagnostics {
         raw["scan"]["barcodes"] = serde_json::to_value(&reads).map_err(|_| Error::OutputShape)?;
         raw["scan"]["unfinished"] = json!(unfinished);

@@ -50,7 +50,7 @@ pub mod numeric;
 pub mod pdf417;
 mod pdf417_tables;
 pub mod pdf_localize;
-mod pharmacode;
+pub mod pharmacode;
 pub mod postal;
 mod postal_gray;
 mod postal_tables;

@@ -1384,6 +1384,89 @@ pub(crate) fn uneven_bars(image: Image<'_>, q: &Quad, modules: f64) -> bool {
     })
 }
 
+/// Modules searched beside a Pharmacode for another bar: two bars lost to glare or a
+/// scratch leave a gap of about ten, the next bar is up to three wide, and light follows.
+const BESIDE: f64 = 14.;
+
+/// How often `levels` get darker by `ripple` and lighter by as much again.
+fn bars_seen(levels: &[f64], ripple: f64) -> usize {
+    let (mut inside, mut extreme, mut count) = (false, f64::NEG_INFINITY, 0);
+    for &level in levels {
+        if inside {
+            extreme = extreme.min(level);
+            if level > extreme + ripple {
+                (inside, extreme) = (false, level);
+                count += 1;
+            }
+        } else {
+            extreme = extreme.max(level);
+            if level < extreme - ripple {
+                (inside, extreme) = (true, level);
+            }
+        }
+    }
+    count
+}
+
+/// Whether the Pharmacode of `bars` in `q` is only a part of one, which goes on after a gap:
+/// it has no start or stop to tell. An edge of the paper is no bar, as no light follows.
+pub(crate) fn goes_on(image: Image<'_>, q: &Quad, bars: &[bool]) -> bool {
+    /// Lines averaged, and samples per module.
+    const LINES: usize = 9;
+    const SAMPLES: usize = 2;
+    /// The greatest and least share of the contrast by which bars are taken to differ from
+    /// the spaces; blur leaves little of narrow ones.
+    const RIPPLE: [f64; 2] = [0.36, 0.02];
+    if !measurable(image, q) {
+        return false;
+    }
+    let axis = Axis::of(q);
+    let modules = bars
+        .iter()
+        .map(|&wide| if wide { 5. } else { 3. })
+        .sum::<f64>()
+        - 2.;
+    let height = norm(q[3][0] - q[0][0], q[3][1] - q[0][1]);
+    let reach = BESIDE / modules;
+    // Half pixels, or finer where a module has less than four.
+    let fine = f64_usize((axis.length / modules / (STEP * usize_f64(SAMPLES))).ceil()).max(1);
+    let step = axis.length / modules / usize_f64(SAMPLES * fine);
+    let mut line = Vec::new();
+    let mut sum: Vec<Option<f64>> = Vec::new();
+    for i in 0..LINES {
+        let offset = height * (usize_f64(i) / usize_f64(LINES - 1) - 0.5) / 2.;
+        axis.sample(image, offset, (-reach, 1. + reach), step, &mut line);
+        sum.resize(line.len(), Some(0.));
+        for (sum, level) in sum.iter_mut().zip(&line) {
+            *sum = sum.zip(*level).map(|(a, b)| a + b);
+        }
+    }
+    let scale = 1. / usize_f64(LINES * fine);
+    let levels: Vec<Option<f64>> = sum
+        .chunks_exact(fine)
+        .map(|levels| {
+            levels
+                .iter()
+                .copied()
+                .sum::<Option<f64>>()
+                .map(|sum| sum * scale)
+        })
+        .collect();
+    let seen = |beside: f64, ripple: f64| {
+        let from = f64_usize((BESIDE - beside) * usize_f64(SAMPLES));
+        let part = &levels[from.min(levels.len())..levels.len() - from.min(levels.len())];
+        let part: Vec<f64> = part.iter().flatten().copied().collect();
+        let darkest = part.iter().copied().fold(f64::INFINITY, f64::min);
+        let lightest = part.iter().copied().fold(0., f64::max);
+        bars_seen(&part, ripple * (lightest - darkest))
+    };
+    // Bars beside are as clear as those of the symbol, or a little less.
+    std::iter::successors(Some(RIPPLE[0]), |ripple| Some(ripple * 0.85))
+        .take_while(|&ripple| ripple > RIPPLE[1])
+        .find(|&ripple| seen(1., ripple) >= bars.len())
+        .is_some_and(|ripple| seen(BESIDE, ripple * 2. / 3.) > bars.len())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1478,6 +1561,50 @@ mod tests {
         assert!(!uneven_bars(image, &quad(43., 50.), 51.));
         // Taller than the tall bars of a postal symbol of that length.
         assert!(!uneven_bars(view(&postal, 160, 100), &quad(36., 56.), 51.));
+    }
+
+    #[test]
+    fn a_pharmacode_goes_on_if_another_bar_follows_a_gap() {
+        // Four pixels per module; the bars are blurred by `blur` modules.
+        let picture = |bars: &[(f64, f64)], blur: f64| {
+            render(320, 60, |x, _| {
+                let dark = |&(from, to): &(f64, f64)| {
+                    let left_of = |edge: f64| 1. / (1. + ((edge - x / 4.) * 1.7 / blur).exp());
+                    left_of(from) - left_of(to)
+                };
+                220. - 180. * bars.iter().map(dark).sum::<f64>()
+            })
+        };
+        // Narrow, wide, narrow and narrow bars from the module 30 on.
+        let symbol = [(30., 31.), (33., 36.), (38., 39.), (41., 42.)];
+        let read = [false, true, false, false];
+        let quad = [[120., 5.], [168., 5.], [168., 55.], [120., 55.]];
+        for blur in [0.2, 0.6, 0.9] {
+            for (beside, more) in [
+                // One and two bars lost to glare in front of the next.
+                (vec![(47., 48.)], true),
+                (vec![(20., 21.)], true),
+                (vec![(52., 55.)], true),
+                // Paper, its edge on a dark ground on both sides, and print farther away.
+                (vec![], false),
+                (vec![(-9., 25.), (46., 99.)], false),
+                (vec![(58., 59.), (7., 8.)], false),
+            ] {
+                let bars = [&symbol[..], &beside].concat();
+                let image = picture(&bars, blur);
+                let found = goes_on(view(&image, 320, 60), &quad, &read);
+                assert_eq!(found, more, "{blur} {beside:?}");
+            }
+        }
+        // The image ends at the symbol.
+        let image = picture(&symbol, 0.6);
+        let cut: Vec<u8> = image
+            .chunks(320)
+            .flat_map(|line| &line[116..172])
+            .copied()
+            .collect();
+        let quad = quad.map(|[x, y]| [x - 116., y]);
+        assert!(!goes_on(view(&cut, 56, 60), &quad, &read));
     }
 
     #[test]

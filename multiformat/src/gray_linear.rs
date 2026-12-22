@@ -1,6 +1,6 @@
-//! Code 128, Code 93, Code 39, ITF, Codabar, MSI and the other 2 of 5 codes read from the
-//! gray levels of a row averaged along the bars, where blur or modules about a pixel wide
-//! leave no edges to threshold.
+//! Code 128, Code 93, Code 39, ITF, Codabar, MSI, the other 2 of 5 codes and Pharmacode
+//! read from the gray levels of a row averaged along the bars, where blur or modules about
+//! a pixel wide leave no edges to threshold.
 //!
 //! Start patterns drawn with a few amounts of blur are compared with the row near its
 //! start at every module width. From each match the characters are followed one by one: the
@@ -29,6 +29,8 @@ pub enum Symbology {
     Iata25,
     Matrix25,
     Datalogic25,
+    /// Has no direction: its value is that from `ends[0]` to `ends[1]` of the read.
+    Pharmacode,
 }
 
 impl Symbology {
@@ -135,6 +137,13 @@ fn two_of_five_bars() -> impl Iterator<Item = Pattern> {
     bars.map(|bars| bars.flat_map(|bar| [bar, NARROW]).collect())
 }
 
+/// Bars of three modules for ones among the last `count` bits of `bits` and of one module
+/// for zeros, each with the space after it.
+fn pharmacode_bars(bits: u8, count: usize) -> Pattern {
+    let bars = (0..count).rev().map(|i| 1 + 2 * (bits >> i & 1));
+    modules(&bars.flat_map(|bar| [bar, 2]).collect::<Vec<_>>())
+}
+
 /// How a symbology is printed, and its templates.
 struct Code {
     /// Of every value: start patterns, some with the first character, and characters.
@@ -163,7 +172,7 @@ struct Bank {
 
 impl Code {
     fn of(symbology: Symbology) -> &'static Self {
-        static CODES: [OnceLock<Code>; 10] = [const { OnceLock::new() }; 10];
+        static CODES: [OnceLock<Code>; 11] = [const { OnceLock::new() }; 11];
         CODES[symbology as usize].get_or_init(|| Self::new(symbology))
     }
 
@@ -264,6 +273,13 @@ impl Code {
                 code.with_starts(&[NARROW; 4]);
                 code.stops = vec![elements(0b100, 3)];
             }
+            Symbology::Pharmacode => {
+                // From 2 on three bars as a start.
+                code.patterns = (0..2).map(|v| pharmacode_bars(v, 1)).collect();
+                code.patterns.extend((0..8).map(|v| pharmacode_bars(v, 3)));
+                (code.starts, code.data, code.ratios) = (2..10, 0..2, &[0.]);
+                code.stops = vec![modules(&[1]), modules(&[3])];
+            }
         }
         for &ratio in code.ratios {
             code.banks
@@ -285,12 +301,15 @@ impl Code {
 
     fn bank(&self, ratio: f32, sigma: f32) -> Bank {
         let quiet = usize_f32(QUIET);
-        let widths = self.patterns[self.data.clone()]
-            .iter()
-            .map(|p| width(p, ratio));
-        let narrowest = widths.fold(f32::INFINITY, f32::min);
+        let narrowest = |values: &Range<usize>| {
+            let widths = self.patterns[values.clone()]
+                .iter()
+                .map(|p| width(p, ratio));
+            widths.fold(f32::INFINITY, f32::min)
+        };
+        let next = narrowest(&self.data) + 1.;
         let start = |p: &Pattern| {
-            let length = quiet + width(p, ratio) + 0.5;
+            let length = quiet + narrowest(&self.starts) + 0.5;
             Template::new(p, ratio, sigma, quiet, length, true)
         };
         Bank {
@@ -307,7 +326,7 @@ impl Code {
                 .collect(),
             data: self.patterns[self.data.clone()]
                 .iter()
-                .map(|p| Template::new(p, ratio, sigma, 0.5, narrowest + 1., true))
+                .map(|p| Template::new(p, ratio, sigma, 0.5, next, true))
                 .collect(),
             stops: self
                 .stops
@@ -582,6 +601,13 @@ fn decode(symbology: Symbology, values: &[usize], stop: usize) -> Option<Read> {
         Symbology::Iata25 => ("IATA25", digits()),
         Symbology::Matrix25 => ("Matrix25", digits()),
         Symbology::Datalogic25 => ("Datalogic25", digits()),
+        Symbology::Pharmacode => {
+            let code = Code::of(symbology);
+            let characters = values.iter().map(|&v| &code.patterns[v]);
+            let elements = characters.chain([&code.stops[stop]]).flatten();
+            let bars: Vec<bool> = elements.step_by(2).map(|e| e.narrow > 2.).collect();
+            ("Pharmacode", crate::pharmacode::value(&bars)?.to_string())
+        }
     };
     Some(Read {
         decoded: true,
@@ -856,7 +882,6 @@ impl Follower<'_> {
     /// Follow the characters from a start and collect the symbols that a stop pattern ends.
     fn follow(&mut self, start: Start, found: &mut Vec<Path>) {
         const TURNS: [f32; 5] = [0., 0.035, -0.035, 0.07, -0.07];
-        const STOP_TURNS: [f32; 3] = [0., 0.04, -0.04];
         let code = self.code;
         self.level = self.row.level(start.pitch);
         // The banks of the start's ratio, and the one whose blur fits best so far.
@@ -930,13 +955,9 @@ impl Follower<'_> {
             if values.len() < code.least {
                 continue;
             }
-            let stops = &banks[blur].stops;
-            if let Some(stop) = self.fit(stops, 0.5, &place, before.as_ref(), &STOP_TURNS)
-                && stop.cost < STOP
-            {
+            for (stop, end) in self.stops(&banks[blur].stops, &place, before.as_ref()) {
                 let mut places = places.clone();
                 places.pop();
-                let end = stop.place.at + stops[stop.value].width * stop.place.pitch;
                 places.extend([stop.place.at, end]);
                 found.push(Path {
                     cost: (total + stop.cost) / (count + 1.),
@@ -948,6 +969,30 @@ impl Follower<'_> {
                 });
             }
         }
+    }
+
+    /// The best of the stop patterns `all` of each width that fits at `place`, and where it
+    /// ends.
+    fn stops(
+        &mut self,
+        all: &'static [Template],
+        place: &Place,
+        before: Option<&Tail>,
+    ) -> Vec<(Fit, f32)> {
+        const TURNS: [f32; 3] = [0., 0.04, -0.04];
+        let mut found = Vec::new();
+        let mut first = 0;
+        for stops in all.chunk_by(|a, b| a.shape.len() == b.shape.len()) {
+            if let Some(mut stop) = self.fit(stops, 0.5, place, before, &TURNS)
+                && stop.cost < STOP
+            {
+                let end = stop.place.at + stops[stop.value].width * stop.place.pitch;
+                stop.value += first;
+                found.push((stop, end));
+            }
+            first += stops.len();
+        }
+        found
     }
 }
 

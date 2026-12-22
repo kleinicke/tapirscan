@@ -287,6 +287,12 @@ fn blurred_boxes_are_read_from_their_gray_levels() {
     // Start B, six characters, check character, stop.
     let code128 = b"11010010000101000110001001110011010001011000110011100101000100011011001011100100111011001100011101011";
     assert_eq!(read_blurred(code128, COMMON_LINEAR_MASK), ["A1B2C3"]);
+    // Without a start or stop, the value is that from left to right.
+    let mut bars = *b"10010011100111001110010011100111001001001001";
+    let mask = barcode_multiformat::formats::PHARMACODE;
+    assert_eq!(read_blurred(&bars, mask), ["5039"]);
+    bars.reverse();
+    assert_eq!(read_blurred(&bars, mask), ["4315"]);
 }
 
 /// A UPC-E or EAN-8 read centred inside an EAN-13 read is a fragment of that symbol;

@@ -2,7 +2,7 @@ use super::{Code, Found, Symbology, read, width};
 use crate::blur::phi;
 use crate::numeric::{f32_usize, usize_f32};
 
-const ALL: [Symbology; 10] = [
+const ALL: [Symbology; 11] = [
     Symbology::Code128,
     Symbology::Code93,
     Symbology::Code39,
@@ -13,6 +13,7 @@ const ALL: [Symbology; 10] = [
     Symbology::Iata25,
     Symbology::Matrix25,
     Symbology::Datalogic25,
+    Symbology::Pharmacode,
 ];
 
 /// Widths in modules of the elements of `text`, whose wide ones are `ratio` modules wide
@@ -68,6 +69,14 @@ fn printed(symbology: Symbology, text: &str, ratio: f32, wrong: usize) -> Vec<f3
             (values, 0)
         }
         Symbology::Industrial25 => ([10].into_iter().chain(digits()).collect(), 0),
+        Symbology::Pharmacode => {
+            let bars = crate::pharmacode::bars(text.parse().unwrap());
+            let bars: Vec<usize> = bars.into_iter().map(usize::from).collect();
+            let (first, rest) = bars.split_at(3);
+            let start = 2 + first.iter().fold(0, |v, bar| v * 2 + bar);
+            let (&stop, rest) = rest.split_last().unwrap();
+            ([start].iter().chain(rest).copied().collect(), stop)
+        }
     };
     let code = Code::of(symbology);
     values
@@ -264,5 +273,35 @@ fn short_symbols_without_a_check_must_be_clear() {
         assert!(read([symbology], &gray, ends, 1.).is_none(), "{text}");
         let (gray, ends) = row(&widths, 2.5, 1.3);
         assert!(read([symbology], &gray, ends, 1.).is_none(), "{text}");
+    }
+}
+
+#[test]
+fn pharmacode_reads_when_small_or_near_other_print() {
+    let bars = |text: &str| crate::pharmacode::bars(text.parse().unwrap());
+    let read = |gray: &[f32], ends| {
+        let found = read([Symbology::Pharmacode], gray, ends, 1.)?;
+        let mut bars = bars(&found.read.text);
+        if found.ends[0] > found.ends[1] {
+            bars.reverse();
+        }
+        Some(bars)
+    };
+    for (text, pitch, blur) in [("76767", 1.1, 0.6), ("5039", 2.4, 0.8), ("112", 3., 0.4)] {
+        let widths = printed(Symbology::Pharmacode, text, 0., 0);
+        let (mut gray, ends) = row(&widths, pitch, blur);
+        assert_eq!(read(&gray, ends), Some(bars(text)));
+        // A dark surface that begins four modules after the last bar.
+        gray[f32_usize(ends[1] - 3. + 4. * pitch)..].fill(60.);
+        assert_eq!(read(&gray, ends).is_some(), bars(text).len() > 7, "{text}");
+    }
+    // Bars of one width, and too few of them.
+    for text in ["127", "254", "9"] {
+        let bars = bars(text).into_iter();
+        let widths: Vec<f32> = bars
+            .flat_map(|wide| [if wide { 3. } else { 1. }, 2.])
+            .collect();
+        let (gray, ends) = row(&widths[..widths.len() - 1], 3., 0.4);
+        assert_eq!(read(&gray, ends), None);
     }
 }

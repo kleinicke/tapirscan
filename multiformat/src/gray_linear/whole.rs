@@ -25,6 +25,9 @@ const HOPELESS_LEAD: f32 = 0.7;
 const MAX_SIGMA: f32 = 1.45;
 const MAX_GROWTH: f32 = 0.58;
 const RATIOS: [f32; 2] = [1.8, 3.35];
+/// Fewer bars of a Pharmacode, which occur in other print, need a clearer picture and
+/// more light paper on both sides.
+const FEW_BARS: usize = 8;
 
 #[derive(Clone)]
 pub(super) struct Whole<'a> {
@@ -93,6 +96,7 @@ fn limits(symbology: Symbology, short: bool) -> (f32, f32) {
         Symbology::Code128 | Symbology::Code93 => (0.15, 3.),
         Symbology::Code39 | Symbology::Codabar => (0.2, 10.),
         Symbology::Itf | Symbology::Msi => (0.13, 10.),
+        Symbology::Pharmacode => (0.025, 0.),
         _ => (0.07, 30.),
     }
 }
@@ -142,6 +146,17 @@ impl<'a> Whole<'a> {
     }
 
     fn convinces(&self, symbology: Symbology, lead: f32, read: &Read) -> bool {
+        if symbology == Symbology::Pharmacode {
+            // Without start, stop and check, only the exact shape speaks for it.
+            let few = self.edges().len() < 2 * FEW_BARS;
+            let (residual, reach) = if few { (0.012, 6.) } else { (0.025, 2.6) };
+            let beside = self.beside(reach);
+            return self.light.residual <= residual
+                && self.sigma <= 1.1
+                && self.growth.abs() <= 0.2
+                && beside.dark <= 0.35
+                && beside.modules >= 1.5;
+        }
         let short = short(symbology, read);
         // Digits of few elements fit other print and parts of symbols.
         let simple = !matches!(

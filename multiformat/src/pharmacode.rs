@@ -45,6 +45,35 @@ const MAX_ERROR: f32 = 0.06;
 /// Smallest mean space relative to the narrow bar (printed 2).
 const MIN_SPACE_TO_NARROW: f32 = 1.2;
 
+/// The bars of `value`, from left to right, `true` for wide ones.
+#[must_use]
+pub fn bars(mut value: u32) -> Vec<bool> {
+    let mut bars = Vec::new();
+    while value > 0 {
+        let wide = value.is_multiple_of(2);
+        bars.push(wide);
+        value = (value - if wide { 2 } else { 1 }) / 2;
+    }
+    bars.reverse();
+    bars
+}
+
+/// The value of `bars`, unless there are too few or too many, all of one width, or a
+/// complete Industrial 2 of 5 symbol.
+#[must_use]
+pub fn value(bars: &[bool]) -> Option<u32> {
+    let backwards: Vec<bool> = bars.iter().rev().copied().collect();
+    let read = (MIN_BARS..=MAX_BARS).contains(&bars.len())
+        && bars.contains(&true)
+        && bars.contains(&false)
+        && !crate::industrial25::bar_pattern(bars)
+        && !crate::industrial25::bar_pattern(&backwards);
+    read.then(|| {
+        bars.iter()
+            .fold(0, |v, &wide| v * 2 + if wide { 2 } else { 1 })
+    })
+}
+
 /// Pharmacode runs starting at bar `s`; `r[s - 1]` must be the left quiet zone.
 pub(crate) fn decode(r: &[f32], s: usize) -> Option<Read> {
     if s == 0 {
@@ -73,7 +102,7 @@ pub(crate) fn decode(r: &[f32], s: usize) -> Option<Read> {
         end += 2;
     }
     let bars: Vec<f32> = (s..end).step_by(2).map(|i| r[i]).collect();
-    if !(MIN_BARS..=MAX_BARS).contains(&bars.len()) {
+    if bars.len() < MIN_BARS {
         return None;
     }
     let spaces: Vec<f32> = (s + 1..end).step_by(2).map(|i| r[i]).collect();
@@ -124,14 +153,7 @@ pub(crate) fn decode(r: &[f32], s: usize) -> Option<Read> {
         total += deviation;
     }
     let pattern: Vec<bool> = bars.iter().map(|&w| w > threshold).collect();
-    if crate::industrial25::bar_pattern(&pattern)
-        || crate::industrial25::bar_pattern(&pattern.iter().rev().copied().collect::<Vec<_>>())
-    {
-        return None;
-    }
-    let value = pattern
-        .iter()
-        .fold(0u32, |v, &wide| v * 2 + if wide { 2 } else { 1 });
+    let value = value(&pattern)?;
     let error = total / (bars.iter().sum::<f32>() + spaces.iter().sum::<f32>());
     // Spaces are nominally twice the narrow bar (1 mm and 0.5 mm); Industrial 2 of 5
     // and text strokes have spaces about as wide as their bars.
@@ -174,16 +196,8 @@ mod tests {
 
     /// Runs of a Pharmacode symbol (narrow 1, wide 3, space 2 modules) with ink spread.
     fn runs(value: u32, module: f32, spread: f32) -> Vec<f32> {
-        let mut bars = Vec::new();
-        let mut v = value;
-        while v > 0 {
-            let wide = v.is_multiple_of(2);
-            bars.push(wide);
-            v = (v - if wide { 2 } else { 1 }) / 2;
-        }
-        bars.reverse();
         let mut out = vec![15. * module];
-        for (i, &wide) in bars.iter().enumerate() {
+        for (i, &wide) in super::bars(value).iter().enumerate() {
             if i > 0 {
                 out.push(2. * module - spread);
             }
