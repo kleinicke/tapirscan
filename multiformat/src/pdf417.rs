@@ -1561,6 +1561,21 @@ mod tests {
         assert_eq!(reads.len(), 1);
         assert_eq!(reads[0].text, grid::tests::TEXT);
     }
+
+    #[test]
+    fn a_stroke_across_a_guard_does_not_cut_the_symbol_short() {
+        // A dark stroke covers the start guard and the quiet zone beside it.
+        let (mut pixels, width, height) = grid::tests::render(true, 3., 0.6);
+        for line in pixels.chunks_mut(width).skip(36).take(12) {
+            line[..90].fill(30);
+        }
+        let (boxes, _) = crate::pdf_localize::proposals(&pixels, width, height);
+        let tallest = boxes
+            .iter()
+            .map(|(q, _)| q[3][1].min(q[2][1]) - q[0][1].max(q[1][1]))
+            .fold(0., f32::max);
+        assert!(tallest > 66., "{tallest}");
+    }
 }
 
 #[cfg(test)]

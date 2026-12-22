@@ -342,16 +342,20 @@ fn read_line(
     Some((values, total / numeric::usize_f32(cells)))
 }
 
-fn read_lines(lines: &[Scanline], layout: &Layout, module: f32) -> Vec<Row> {
-    let bank = Bank::new(module);
+fn read_lines(crop: &Crop, layout: &Layout) -> Vec<Row> {
+    let Crop {
+        lines,
+        bank,
+        module,
+        ..
+    } = crop;
     let step = numeric::f32_isize((module * 0.6).round()).clamp(1, 3);
     // The left indicator tells each line's cluster.
     let first: Vec<Option<(f32, usize, usize)>> = lines
         .iter()
         .enumerate()
         .map(|(y, line)| {
-            match_cell(&bank, &line.pixels, layout.origin(y, 0), &[0], 0..3)
-                .map(|m| (m.0, m.1, m.2))
+            match_cell(bank, &line.pixels, layout.origin(y, 0), &[0], 0..3).map(|m| (m.0, m.1, m.2))
         })
         .collect();
     // Row indicators repeat per cluster: cluster 2 carries the column count and
@@ -388,6 +392,7 @@ fn read_lines(lines: &[Scanline], layout: &Layout, module: f32) -> Vec<Row> {
             })
             .sum()
     };
+    let matched = first.iter().flatten().count();
     let mut by_row: BTreeMap<usize, Vec<(f32, usize, usize)>> = BTreeMap::new();
     for (y, f) in first.into_iter().enumerate() {
         if let Some((_, cluster, value)) = f.filter(|f| expected[f.1] == Some(f.2 % 30)) {
@@ -396,6 +401,10 @@ fn read_lines(lines: &[Scanline], layout: &Layout, module: f32) -> Vec<Row> {
                 .or_default()
                 .push((change(y), y, cluster));
         }
+    }
+    // The indicators of a symbol that can be read mostly agree.
+    if by_row.values().map(Vec::len).sum::<usize>() * 2 < matched {
+        return Vec::new();
     }
     for row in by_row.values_mut() {
         row.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -410,7 +419,7 @@ fn read_lines(lines: &[Scanline], layout: &Layout, module: f32) -> Vec<Row> {
             .take(CANDIDATE_LINES)
             .filter_map(|&(_, y, cluster)| {
                 let (values, error) =
-                    read_line(&bank, layout, y, &lines[y].pixels, cluster, &offsets)?;
+                    read_line(bank, layout, y, &lines[y].pixels, cluster, &offsets)?;
                 Some((error, y, cluster, values))
             })
             .collect();
@@ -445,6 +454,7 @@ struct Crop {
     left: Edge,
     /// Module width of the guards.
     module: f32,
+    bank: Bank,
     /// Lines whose start guard agrees with `left`.
     aligned: Vec<usize>,
 }
@@ -452,12 +462,11 @@ struct Crop {
 impl Crop {
     /// The column count that most cluster-2 left row indicators spell.
     fn indicator_columns(&self) -> Option<usize> {
-        let bank = Bank::new(self.module);
         let mut votes = [0usize; 30];
         for &y in &self.aligned {
             let origin = self.left.at(y) + self.module * 17.;
             if let Some((_, 2, value, _)) =
-                match_cell(&bank, &self.lines[y].pixels, origin, &[0], 0..3)
+                match_cell(&self.bank, &self.lines[y].pixels, origin, &[0], 0..3)
             {
                 votes[value % 30] += 1;
             }
@@ -501,16 +510,17 @@ impl Crop {
             lines,
             left,
             module,
+            bank: Bank::new(module),
             aligned,
         })
     }
 
-    /// Every span (in 17-module cells, the start guard included) whose end is a
-    /// lone bar one module wide at the same place in most lines, with the share
-    /// of lines that agree and the right edge.
-    fn spans(&self, w: usize) -> Vec<(f32, usize, Edge)> {
+    /// The span (in 17-module cells, the start guard included) whose end is a lone
+    /// bar one module wide at the same place in the most lines, at least 30% of
+    /// them, and the right edge.
+    fn span(&self, w: usize) -> Option<(usize, Edge)> {
         let module = self.module;
-        let mut spans = Vec::new();
+        let mut best: Option<(f32, usize, Edge)> = None;
         for span in 3..=MAX_CELLS {
             let length = 17. * numeric::usize_f32(span) + 1.;
             if self.left.at(0) + module * length - module > numeric::usize_f32(w) {
@@ -556,11 +566,12 @@ impl Crop {
             let exact = (right.at(middle) - self.left.at(middle)) / length;
             if (exact / module - 1.).abs() <= 0.035 {
                 let share = numeric::usize_f32(agree) / numeric::usize_f32(self.aligned.len());
-                spans.push((share, span, right));
+                if share >= 0.3 && best.is_none_or(|(most, ..)| share > most) {
+                    best = Some((share, span, right));
+                }
             }
         }
-        spans.sort_by(|a, b| b.0.total_cmp(&a.0));
-        spans
+        best.map(|(_, span, right)| (span, right))
     }
 
     /// A full symbol ends in a stop pattern whose first bar is seven modules
@@ -589,64 +600,53 @@ impl Crop {
 /// Decode a crop whose rows run left to right (`mirrored` flips them).
 fn read_oriented(gray: &[u8], w: usize, h: usize, mirrored: bool) -> Option<Detection> {
     let crop = Crop::new(gray, w, h, mirrored)?;
-    for &(share, span, right) in crop.spans(w).iter().take(2) {
-        if share < 0.3 {
-            break;
-        }
-        // The indicators settle whether the last cell is a right indicator
-        // before a stop pattern (full) or a data column (compact); blur can hide
-        // the stop pattern's wide bar from the darkness test.
-        let full = match crop.indicator_columns() {
-            Some(c) if c + 4 == span => true,
-            Some(c) if c + 2 == span => false,
-            _ => crop.is_full(right),
-        };
-        let Some(columns) = span
-            .checked_sub(if full { 4 } else { 2 })
-            .filter(|&c| c > 0)
-        else {
-            continue;
-        };
-        let layout = Layout {
-            left: crop.left,
-            right,
-            length: 17. * numeric::usize_f32(span) + 1.,
-            columns,
-            full,
-        };
-        let rows = read_lines(&crop.lines, &layout, crop.module);
-        let Some((read, corrected)) = decode_group(&rows) else {
-            continue;
-        };
-        let Some(read) = read.reported("PDF417") else {
-            continue;
-        };
-        let (top, bottom) = rows
-            .iter()
-            .fold((f32::INFINITY, 0f32), |(t, b), r| (t.min(r.y), b.max(r.y)));
-        let (x0, x1) = (layout.left.at(h / 2), layout.right.at(h / 2));
-        let (x0, x1) = if mirrored {
-            (numeric::usize_f32(w) - x1, numeric::usize_f32(w) - x0)
-        } else {
-            (x0, x1)
-        };
-        return Some(Detection {
-            assembled_rows: false,
-            bytes: Some(read.bytes),
-            structured_append: read.structured_append,
-            reader_initialization: read.reader_initialization,
-            linked: false,
-            addon: None,
-            codabar_start_stop: None,
-            format: read.format.into(),
-            text: read.text,
-            polygon: [[x0, top], [x1, top], [x1, bottom], [x0, bottom]],
-            support: rows.len(),
-            error: numeric::usize_f32(corrected),
-            gs1: read.gs1,
-        });
-    }
-    None
+    let (span, right) = crop.span(w)?;
+    // The indicators settle whether the last cell is a right indicator before a
+    // stop pattern (full) or a data column (compact); blur can hide the stop
+    // pattern's wide bar from the darkness test.
+    let full = match crop.indicator_columns() {
+        Some(c) if c + 4 == span => true,
+        Some(c) if c + 2 == span => false,
+        Some(_) => return None,
+        None => crop.is_full(right),
+    };
+    let columns = span
+        .checked_sub(if full { 4 } else { 2 })
+        .filter(|&c| c > 0)?;
+    let layout = Layout {
+        left: crop.left,
+        right,
+        length: 17. * numeric::usize_f32(span) + 1.,
+        columns,
+        full,
+    };
+    let rows = read_lines(&crop, &layout);
+    let (read, corrected) = decode_group(&rows)?;
+    let read = read.reported("PDF417")?;
+    let (top, bottom) = rows
+        .iter()
+        .fold((f32::INFINITY, 0f32), |(t, b), r| (t.min(r.y), b.max(r.y)));
+    let (x0, x1) = (layout.left.at(h / 2), layout.right.at(h / 2));
+    let (x0, x1) = if mirrored {
+        (numeric::usize_f32(w) - x1, numeric::usize_f32(w) - x0)
+    } else {
+        (x0, x1)
+    };
+    Some(Detection {
+        assembled_rows: false,
+        bytes: Some(read.bytes),
+        structured_append: read.structured_append,
+        reader_initialization: read.reader_initialization,
+        linked: false,
+        addon: None,
+        codabar_start_stop: None,
+        format: read.format.into(),
+        text: read.text,
+        polygon: [[x0, top], [x1, top], [x1, bottom], [x0, bottom]],
+        support: rows.len(),
+        error: numeric::usize_f32(corrected),
+        gs1: read.gs1,
+    })
 }
 
 /// Template-matched read of a rectified crop, in either row direction.

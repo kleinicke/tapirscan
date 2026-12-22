@@ -189,6 +189,9 @@ impl Strip {
         })
     }
 }
+/// Longest dark patch beside a guard, in modules, that the walk along it crosses.
+const COVERED_MODULES: f32 = 24.;
+
 /// Blur and perspective shorten the matched part of a guard strip. Follow the
 /// centre of the guard's wide bar along the fitted line until it turns light,
 /// so the fitted ends reach the symbol's true top and bottom edges.
@@ -238,6 +241,7 @@ fn extend_fit(
     let walk = |from: f32, sign: f32| {
         let mut edge = from;
         let mut light_run = 0;
+        let mut covered = 0;
         let mut y = from;
         while (y - from).abs() < limit {
             y += sign * crate::numeric::usize_f32(step);
@@ -248,6 +252,16 @@ fn extend_fit(
                 Some(v) if v <= threshold && quiet => {
                     edge = y;
                     light_run = 0;
+                    covered = 0;
+                }
+                // A dark patch over the quiet zone too, such as a pen stroke, is
+                // crossed, but only light beyond it moves the edge.
+                Some(v)
+                    if v <= threshold
+                        && crate::numeric::usize_f32((covered + 1) * step)
+                            <= fit.module * COVERED_MODULES =>
+                {
+                    covered += 1;
                 }
                 _ => {
                     light_run += 1;

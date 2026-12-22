@@ -382,6 +382,13 @@
   elsewhere. A read without a check character (Codabar, Code 39, ITF, MSI
   Plessey, 2 of 5, Pharmacode, Code 11) that lies on the bars of a Code 128 or
   Code 93 read is dropped as a misread of that symbol.
+- PDF417 codes with a dark patch over the margin beside a start or stop
+  pattern, such as a pen stroke, are found at full height again, as in 1.8.1: the
+  search for the symbol's top and bottom crosses the patch instead of stopping
+  there. 4 more of 2,233 PDF417 codes, none lost.
+- Scans for PDF417 alone take 10 % less time: the slow re-read of blurred codes
+  is skipped when the row indicators contradict the measured width or each
+  other, which never led to a read.
 
 ## 1.8.1
 
