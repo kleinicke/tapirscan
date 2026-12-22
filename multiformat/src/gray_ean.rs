@@ -18,13 +18,30 @@ const SIGMAS: [f32; 3] = [0.75, 0.45, 1.15];
 const NEAR: f32 = 0.3;
 /// The most by which bars are wider or narrower than drawn, in modules.
 const GROWTH: f32 = 0.5;
-/// The most for the short symbols, which other codes imitate with wide or narrow bars.
+/// Parts of other codes and codes with wide or narrow bars imitate the short symbols: one
+/// that does not fit with a residual below this must fill its box and have less growth.
+const CLOSE: f32 = 0.08;
 const SHORT_GROWTH: f32 = 0.3;
 /// Light modules beyond both ends that count in the fit.
 const QUIET: usize = 3;
-/// Ends searched around those of the box, in shares of the symbol, and the least width.
-const REACH: f32 = 0.25;
-const MIN_WIDTH: f32 = 0.6;
+/// The search for the ends of a symbol around those of a box, and around those of a part
+/// of it between two light gaps (see [`parts`]).
+const BOX: Search = Search {
+    reach: 0.25,
+    least: 0.6,
+    part: false,
+};
+const PART: Search = Search {
+    reach: 0.1,
+    least: 0.85,
+    part: true,
+};
+/// Parts tried, their lengths in boxes, the least width of the gaps at their ends in
+/// parts, and how far the light gaps lie above the darkest level.
+const PARTS: usize = 2;
+const LENGTHS: RangeInclusive<f32> = 0.3..=1.5;
+const GAP: f32 = 0.045;
+const LIGHT: f32 = 0.6;
 /// Placements refined, their least distance in modules, and the largest residual of
 /// the guard bars.
 const PLACEMENTS: usize = 6;
@@ -137,6 +154,15 @@ impl Symbol {
     }
 }
 
+/// How far the ends of a symbol may lie from the given ones, and its least width, in
+/// shares of their distance.
+#[derive(Clone, Copy)]
+struct Search {
+    reach: f32,
+    least: f32,
+    part: bool,
+}
+
 /// A read and the ends of its symbol, the first digit's first, in samples of the profile.
 #[derive(Clone, Debug)]
 pub struct Found {
@@ -149,14 +175,56 @@ pub struct Found {
 /// `inner` holds the sample positions of the located box ends.
 #[must_use]
 pub fn read(symbol: Symbol, profile: &[f32], inner: [f32; 2]) -> Option<Found> {
+    search(symbol, profile, inner, BOX).or_else(|| {
+        parts(profile, inner)
+            .into_iter()
+            .find_map(|part| search(symbol, profile, part, PART))
+    })
+}
+
+/// The stretches of `profile` between two light gaps, those with the widest gaps first: the
+/// box `inner` can hold an add-on or other print beside the symbol, or only part of it.
+fn parts(profile: &[f32], inner: [f32; 2]) -> Vec<[f32; 2]> {
+    let width = inner[1] - inner[0];
+    let last = profile.len() - 1;
+    let within = &profile[f32_usize(inner[0]).min(last)..=f32_usize(inner[1]).min(last)];
+    let (low, high) = within.iter().fold((f32::MAX, f32::MIN), |(low, high), v| {
+        (low.min(*v), high.max(*v))
+    });
+    let light = |v: &f32| *v >= low + LIGHT * (high - low);
+    let mut gaps = Vec::new();
+    let mut from = 0;
+    for run in profile.chunk_by(|a, b| light(a) == light(b)) {
+        if light(&run[0]) {
+            gaps.push([from, from + run.len() - 1].map(usize_f32));
+        }
+        from += run.len();
+    }
+    let mut found = Vec::new();
+    for (i, left) in gaps.iter().enumerate() {
+        for right in &gaps[i + 1..] {
+            let length = right[0] - left[1];
+            let gap = (left[1] - left[0]).min(right[1] - right[0]) / length;
+            if LENGTHS.contains(&(length / width)) && gap >= GAP {
+                found.push((gap, [left[1], right[0]]));
+            }
+        }
+    }
+    found.sort_by(|a, b| b.0.total_cmp(&a.0));
+    found.truncate(PARTS);
+    found.into_iter().map(|(_, part)| part).collect()
+}
+
+/// Read `symbol` with its ends around `inner`.
+fn search(symbol: Symbol, profile: &[f32], inner: [f32; 2], search: Search) -> Option<Found> {
     let forward: Vec<f32> = profile.iter().map(|v| 255. - v).collect();
     let backward: Vec<f32> = forward.iter().rev().copied().collect();
     let last = usize_f32(profile.len() - 1);
     let readers = [&forward, &backward].map(|dark| Reader { symbol, dark });
-    let forwards = readers[0].placements(inner);
+    let forwards = readers[0].placements(inner, search);
     // Only the guard bars of UPC-E tell the directions apart.
     let backwards = if symbol == Symbol::Upce {
-        readers[1].placements([last - inner[1], last - inner[0]])
+        readers[1].placements([last - inner[1], last - inner[0]], search)
     } else {
         let mirrored = |s: &State| State {
             left: last - s.right,
@@ -178,7 +246,9 @@ pub fn read(symbol: Symbol, profile: &[f32], inner: [f32; 2]) -> Option<Found> {
             break;
         }
     }
-    let best = trials.first().filter(|t| t.convinces(symbol))?;
+    let best = trials
+        .first()
+        .filter(|t| t.convinces(symbol, search.part))?;
     if trials
         .iter()
         .any(|t| t.number != best.number && t.fit.residual < RIVAL * best.fit.residual)
@@ -439,15 +509,18 @@ struct Trial {
 }
 
 impl Trial {
-    /// Whether the drawn symbol explains the row and its digits lead clearly.
-    fn convinces(&self, symbol: Symbol) -> bool {
+    /// Whether the drawn symbol explains the row, or `part` of it, and its digits lead
+    /// clearly.
+    fn convinces(&self, symbol: Symbol, part: bool) -> bool {
         let (most, least, slope) = symbol.limits();
         let residual = self.fit.residual;
         residual < most
             && !symbol.even(self.number)
             && self.lead > least + slope * residual
             && self.short <= MAX_SHORT * self.lead
-            && (symbol == Symbol::Ean13 || self.state.growth.abs() <= SHORT_GROWTH)
+            && (symbol == Symbol::Ean13
+                || residual < CLOSE
+                || !part && self.state.growth.abs() <= SHORT_GROWTH)
     }
 }
 
@@ -594,7 +667,7 @@ impl Reader<'_> {
     }
 
     /// Placements of the guard bars near the ends `inner`, best first.
-    fn placements(&self, inner: [f32; 2]) -> Vec<State> {
+    fn placements(&self, inner: [f32; 2], Search { reach, least, .. }: Search) -> Vec<State> {
         let modules = usize_f32(self.symbol.modules());
         let width = inner[1] - inner[0];
         let spans = self.spans();
@@ -619,12 +692,12 @@ impl Reader<'_> {
             (sigma, drawn, norm)
         });
         let mut all = Vec::new();
-        for k in 0..=f32_usize((1. + 2. * REACH - MIN_WIDTH) * 2. * modules) {
-            let wide = width * (MIN_WIDTH + usize_f32(k) / (2. * modules));
+        for k in 0..=f32_usize((1. + 2. * reach - least) * 2. * modules) {
+            let wide = width * (least + usize_f32(k) / (2. * modules));
             let step = wide / (modules * usize_f32(SUB));
             // Left ends a sample apart, so that they share the samples.
-            let first = (inner[0] - REACH * width).max(inner[1] - REACH * width - wide);
-            let last = (inner[0] + REACH * width).min(inner[1] + REACH * width - wide);
+            let first = (inner[0] - reach * width).max(inner[1] - reach * width - wide);
+            let last = (inner[0] + reach * width).min(inner[1] + reach * width - wide);
             if last < first {
                 continue;
             }
@@ -957,6 +1030,19 @@ mod tests {
         let inner = [80., usize_f32(bent.len()) - 80.];
         let found = read(Symbol::Ean13, &bent, inner).map(|found| found.text);
         assert_eq!(found.as_deref(), Some("4006381333931"));
+    }
+
+    #[test]
+    fn a_symbol_that_fills_part_of_its_box_reads() {
+        let add_on = "10110110001010010011010111101010100011010110001";
+        let mut row = row(&format!("{EAN13}000000000{add_on}"));
+        let mut inner = [BEFORE * PITCH, row.len() - BEFORE * PITCH].map(usize_f32);
+        for _ in 0..2 {
+            let found = read(Symbol::Ean13, &row, inner).map(|found| found.text);
+            assert_eq!(found.as_deref(), Some("4006381333931"));
+            row.reverse();
+            inner = [inner[1], inner[0]].map(|x| usize_f32(row.len()) - x);
+        }
     }
 
     #[test]
