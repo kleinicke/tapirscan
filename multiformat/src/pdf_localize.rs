@@ -3,38 +3,10 @@
 use crate::linear::pattern_error;
 
 pub(crate) mod blurred;
+mod lines;
 mod rows;
 
 type Quad = [[f32; 2]; 4];
-
-// Wasm has truncation but no ties-away rounding instruction. Keep the same
-// rounded integer without calling roundf for each rotated image coordinate.
-fn rounded_coordinate(value: f32) -> isize {
-    #[cfg(target_arch = "wasm32")]
-    {
-        wasm_rounded_coordinate(value)
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        crate::numeric::f32_isize(value.round())
-    }
-}
-
-#[cfg(any(target_arch = "wasm32", test))]
-fn wasm_rounded_coordinate(value: f32) -> isize {
-    let integral = value.trunc();
-    let rounded = if (value - integral).abs() >= 0.5 {
-        integral + 1.0_f32.copysign(value)
-    } else {
-        integral
-    };
-    crate::numeric::f32_isize(rounded)
-}
-fn zero_degree_exact(w: usize, h: usize, generated_width: usize, generated_height: usize) -> bool {
-    // At 0 degrees on the image's own grid, below 2^24, every rotated coordinate
-    // is an exact pixel index, so the row is copied; otherwise rows are sampled.
-    generated_width == w && generated_height == h && w <= (1usize << 24) && h <= (1usize << 24)
-}
 
 // Both guards begin with a wide bar followed by two one-module runs.
 // The existing matcher permits at most one module of error per run: even
@@ -340,44 +312,9 @@ pub fn proposals(gray: &[u8], w: usize, h: usize) -> (Vec<Proposal>, bool) {
     let mut limited = false;
     let mut compact_attempts = [0usize; 2];
     for degrees in [0f32, 90., 45., -45.] {
-        let angle = degrees.to_radians();
-        let cs = angle.cos();
-        let sn = angle.sin();
-        let corners = [
-            [0., 0.],
-            [crate::numeric::usize_f32(w) - 1., 0.],
-            [
-                crate::numeric::usize_f32(w) - 1.,
-                crate::numeric::usize_f32(h) - 1.,
-            ],
-            [0., crate::numeric::usize_f32(h) - 1.],
-        ];
-        let amin = corners
-            .iter()
-            .map(|p| p[0] * cs + p[1] * sn)
-            .fold(f32::INFINITY, f32::min);
-        let amax = corners
-            .iter()
-            .map(|p| p[0] * cs + p[1] * sn)
-            .fold(f32::NEG_INFINITY, f32::max);
-        let bmin = corners
-            .iter()
-            .map(|p| -p[0] * sn + p[1] * cs)
-            .fold(f32::INFINITY, f32::min);
-        let bmax = corners
-            .iter()
-            .map(|p| -p[0] * sn + p[1] * cs)
-            .fold(f32::NEG_INFINITY, f32::max);
-        let (width, height) = (
-            crate::numeric::f32_usize((amax - amin).ceil()) + 1,
-            crate::numeric::f32_usize((bmax - bmin).ceil()) + 1,
-        );
-        let original = |x: f32, y: f32| {
-            [
-                (x + amin) * cs - (y + bmin) * sn,
-                (x + amin) * sn + (y + bmin) * cs,
-            ]
-        };
+        let lines = lines::Lines::new(gray, [w, h], degrees);
+        let (width, height) = (lines.width, lines.height);
+        let original = |x: f32, y: f32| lines.to_image(x, y);
         let step = (height / 400).max(1);
         // Slots 0 and 1 hold guards that match as printed, one per threshold
         // mode. Slots 2 and 3 hold guards that match only after undoing print
@@ -395,37 +332,6 @@ pub fn proposals(gray: &[u8], w: usize, h: usize) -> (Vec<Proposal>, bool) {
         let mut row = Vec::with_capacity(width);
         let mut run_buffers: [(Vec<f32>, Vec<usize>); 2] =
             std::array::from_fn(|_| (Vec::new(), Vec::new()));
-        // The rotated coordinates split into column and row products, computed
-        // once each; every sample subtracts and adds exactly these f32 values.
-        let direct_rows = degrees == 0. && zero_degree_exact(w, h, width, height);
-        let columns: Vec<[f32; 2]> = if direct_rows {
-            Vec::new()
-        } else {
-            (0..width)
-                .map(|x| {
-                    let x = crate::numeric::usize_f32(x) + amin;
-                    [x * cs, x * sn]
-                })
-                .collect()
-        };
-        let sample = |y: usize, row: &mut Vec<u8>| {
-            row.clear();
-            if direct_rows {
-                row.extend_from_slice(&gray[y * w..(y + 1) * w]);
-            } else {
-                let along = crate::numeric::usize_f32(y) + bmin;
-                let (row_x, row_y) = (along * sn, along * cs);
-                row.extend(columns.iter().map(|&[column_x, column_y]| {
-                    let xx = rounded_coordinate(column_x - row_x);
-                    let yy = rounded_coordinate(column_y + row_y);
-                    if xx >= 0 && yy >= 0 && xx < (w).cast_signed() && yy < (h).cast_signed() {
-                        gray[(yy).cast_unsigned() * w + (xx).cast_unsigned()]
-                    } else {
-                        255
-                    }
-                }));
-            }
-        };
         // Probe sparse rows for a guard before the full row walk; most frames have no
         // PDF417 symbol, and the walk at four angles dominates their localization time.
         {
@@ -436,10 +342,11 @@ pub fn proposals(gray: &[u8], w: usize, h: usize) -> (Vec<Proposal>, bool) {
             let mut recent: Vec<(usize, f32, f32, bool, usize)> = Vec::new();
             let probe_step = step * GUARD_PROBE_STRIDE;
             let found = (0..height).step_by(probe_step).any(|y| {
-                sample(y, &mut row);
+                let start = crate::numeric::usize_f32(lines.sample(y, &mut row));
                 if row.iter().all(|&value| value == row[0]) {
                     return false;
                 }
+                let width = row.len();
                 recent.retain(|&(row_y, ..)| y - row_y <= 2 * probe_step);
                 let mut matches = Vec::new();
                 for mode in 0..2 {
@@ -464,9 +371,9 @@ pub fn proposals(gray: &[u8], w: usize, h: usize) -> (Vec<Proposal>, bool) {
                                     continue;
                                 };
                             let edge = if reversed {
-                                crate::numeric::usize_f32(width) - left
+                                start + crate::numeric::usize_f32(width) - left
                             } else {
-                                left
+                                start + left
                             };
                             // A guard is a vertical structure: a match only counts beside
                             // one of a nearby earlier row at about the same place and
@@ -505,10 +412,11 @@ pub fn proposals(gray: &[u8], w: usize, h: usize) -> (Vec<Proposal>, bool) {
         while let Some(y) = (next_y < height).then_some(next_y) {
             next_y = if y < dense_until { y + fine } else { y + step };
             let mut matched = false;
-            sample(y, &mut row);
+            let row_start = crate::numeric::usize_f32(lines.sample(y, &mut row));
             if row.iter().all(|&value| value == row[0]) {
                 continue;
             }
+            let width = row.len();
             let same_row = previous_row == row;
             for mode in 0..2 {
                 // A completed strip can never match a later row again. Keep
@@ -572,9 +480,9 @@ pub fn proposals(gray: &[u8], w: usize, h: usize) -> (Vec<Proposal>, bool) {
                             let strips = &mut strips_by_mode[slot];
                             let active = &mut active_by_mode[slot];
                             let edge_x = if reversed {
-                                crate::numeric::usize_f32(width) - edge
+                                row_start + crate::numeric::usize_f32(width) - edge
                             } else {
-                                edge
+                                row_start + edge
                             };
                             let group = active
                                 .iter()
@@ -935,107 +843,5 @@ mod guard_tests {
         // Print gain the other way still matches.
         let gained = [83., 7., 13., 7., 13., 7., 13., 27.];
         assert!(guard_at(&gained, 0));
-    }
-}
-
-#[cfg(test)]
-mod axial_sampling_tests {
-    use super::zero_degree_exact;
-
-    #[test]
-    #[expect(
-        clippy::cast_precision_loss,
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "Reference sampler reproduces old f32 roundtrip on bounded positive test coordinates."
-    )]
-    fn zero_degree_direct_row_matches_old_integer_affine_sampling() {
-        for &(w, h) in &[(1, 1), (2, 3), (40, 41), (401, 257)] {
-            let gray: Vec<u8> = (0..w * h).map(|i| u8::try_from(i % 251).unwrap()).collect();
-            let y = h / 2;
-            let old: Vec<u8> = (0..w)
-                .map(|x| {
-                    let xx = (x as f32).round() as usize;
-                    let yy = (y as f32).round() as usize;
-                    gray[yy * w + xx]
-                })
-                .collect();
-            let direct = gray[y * w..(y + 1) * w].to_vec();
-            assert_eq!(direct, old);
-            assert!(zero_degree_exact(w, h, w, h));
-        }
-    }
-
-    #[test]
-    fn zero_degree_guard_rejects_unrepresentable_f32_dimensions() {
-        let exact = 1usize << 24;
-        assert!(zero_degree_exact(exact, 1, exact, 1));
-        assert!(!zero_degree_exact(exact + 1, 1, exact + 1, 1));
-        assert!(!zero_degree_exact(exact + 2, 1, exact + 2, 1));
-        assert!(zero_degree_exact(exact, 1, exact, 1));
-        assert!(!zero_degree_exact(exact + 1, 1, exact + 1, 1));
-        assert!(!zero_degree_exact(exact, 1, exact + 1, 1));
-    }
-}
-
-#[cfg(test)]
-mod rounding_tests {
-    use super::{rounded_coordinate, wasm_rounded_coordinate};
-
-    #[test]
-    fn rotated_coordinates_match_ties_away_rounding() {
-        let check = |value: f32| {
-            assert_eq!(
-                wasm_rounded_coordinate(value),
-                crate::numeric::f32_isize(value.round()),
-                "{value:?}"
-            );
-            assert_eq!(
-                rounded_coordinate(value),
-                crate::numeric::f32_isize(value.round())
-            );
-        };
-        for integer in -4096..=4096 {
-            #[expect(
-                clippy::cast_precision_loss,
-                reason = "The bounded test integers are exactly representable."
-            )]
-            let boundary = integer as f32 + 0.5;
-            check(boundary);
-            check(boundary.next_down());
-            check(boundary.next_up());
-        }
-        for bits in [
-            0,
-            1,
-            0x007f_ffff,
-            0x8000_0000,
-            0x8000_0001,
-            0x807f_ffff,
-            0x7f80_0001,
-            0xff80_0001,
-            0x7f80_0000,
-            0xff80_0000,
-            0x7fc0_0000,
-            0xffc0_0000,
-            0x7f7f_ffff,
-            0xff7f_ffff,
-        ] {
-            check(f32::from_bits(bits));
-        }
-        for power in [22, 23, 24, 31, 32, 63, 64] {
-            for sign in [-1., 1.] {
-                let value = sign * 2.0_f32.powi(power);
-                check(value.next_down());
-                check(value);
-                check(value.next_up());
-            }
-        }
-        // Cover exponents, signs and mantissas, including conversion saturation.
-        let mut bits = 0x7361_6d70_u32;
-        for _ in 0..200_000 {
-            bits = bits.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-            check(f32::from_bits(bits));
-        }
     }
 }

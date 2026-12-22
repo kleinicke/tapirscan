@@ -7,13 +7,12 @@ mod micro;
 mod micro_gray;
 pub use micro::decode_outlined;
 pub mod rectangular;
-use crate::binarization::{MIDRANGE, image_of};
 use crate::{Detection, qr};
 mod partial;
 mod ring;
 mod single;
 #[derive(Clone, Debug)]
-struct Finder {
+pub(crate) struct Finder {
     x: f32,
     y: f32,
     module: f32,
@@ -44,7 +43,7 @@ fn ratio_error(r: &[usize], module: f32) -> usize {
     crate::numeric::f32_usize((worst * 1024.).round())
 }
 /// Row step of the finder scans.
-fn row_step(w: usize, h: usize) -> usize {
+pub(crate) fn row_step(w: usize, h: usize) -> usize {
     crate::finder_budget::row_step(w, h, 600)
 }
 fn cross(
@@ -113,13 +112,13 @@ const MAX_FINDERS: usize = 512;
 const PIXELS_PER_CHECK: usize = 16;
 #[cfg(test)]
 fn finders(image: &[bool], w: usize, h: usize) -> (Vec<Finder>, bool) {
-    finders_with_rows(image, w, h, None)
+    finders_with_rows(image, w, h, &crate::binarization::RowOffsets::new())
 }
-fn finders_with_rows(
+pub(crate) fn finders_with_rows(
     image: &[bool],
     w: usize,
     h: usize,
-    row_cache: Option<&crate::binarization::RowOffsets>,
+    row_cache: &crate::binarization::RowOffsets,
 ) -> (Vec<Finder>, bool) {
     let mut found = finder_index::Index::new(w, h);
     let step = row_step(w, h);
@@ -137,11 +136,7 @@ fn finders_with_rows(
     for y in (0..h).step_by(step) {
         available += w;
         let row = &image[y * w..(y + 1) * w];
-        if let Some(cache) = row_cache {
-            cache.copy_or_extract(y, row, &mut offsets);
-        } else {
-            crate::transition_offsets_into(row, &mut offsets);
-        }
+        row_cache.copy_or_extract(y, row, &mut offsets);
         // A short row skips windows inside periodic textures (equal runs pass the
         // ratio test) and checks the windows closest to 1:1:3:1:1.
         let allowed = available / (2 * PIXELS_PER_CHECK);
@@ -830,7 +825,7 @@ pub fn binarize_hybrid(gray: &[u8], w: usize, h: usize) -> Vec<bool> {
     const BLOCK: usize = 8;
     let (columns, rows) = (w.div_ceil(BLOCK), h.div_ceil(BLOCK));
     if columns < 5 || rows < 5 {
-        return binarize(gray, w, h, true);
+        return binarize(gray, w, h);
     }
     let offset = |block: usize, limit: usize| (block * BLOCK).min(limit - BLOCK);
     let mut black = vec![0_u32; columns * rows];
@@ -885,16 +880,14 @@ pub fn binarize_hybrid(gray: &[u8], w: usize, h: usize) -> Vec<bool> {
     }
     out
 }
-#[must_use]
+/// Compares each pixel with the mean of the 33 by 33 pixels around it.
 ///
 /// # Panics
 ///
-/// During local thresholding, panics if `gray` is shorter than `w * h` or if
-/// the dimensions overflow intermediate allocation/index calculations.
-pub fn binarize(gray: &[u8], w: usize, h: usize, local: bool) -> Vec<bool> {
-    if !local {
-        return super::threshold(gray, 0);
-    }
+/// Panics if `gray` is shorter than `w * h` or if the dimensions overflow intermediate
+/// allocation/index calculations.
+#[must_use]
+pub fn binarize(gray: &[u8], w: usize, h: usize) -> Vec<bool> {
     let radius = 16;
     let mut out = vec![false; w * h];
     // Only the current 33-row window is needed. A full-frame u64
@@ -1518,7 +1511,7 @@ pub fn detect_symbols(
         if mode < STANDARD_MODES
             && mode % 2 == 1
             && results.len() == prior_count
-            && binary_images.same(MIDRANGE, 1)
+            && binary_images.same(0, 1)
         {
             continue;
         }
@@ -1530,10 +1523,9 @@ pub fn detect_symbols(
             continue;
         }
         prior_count = results.len();
-        let step = row_step(w, h);
         let gray = binary_images.gray();
-        let (image, row_cache) = binary_images.get_with_runs(image_of(mode), step);
-        let (mut finders, capped) = finders_with_rows(image, w, h, Some(row_cache));
+        let (mut finders, capped) = (*binary_images.finders(mode)).clone();
+        let image = binary_images.get(mode);
         if settled {
             let unclaimed = finders
                 .iter()
@@ -2004,7 +1996,7 @@ pub fn detect_symbols(
     }
     for (mode, finders) in partial_modes {
         limited |= partial::recover(
-            binary_images.get(image_of(mode)),
+            binary_images.get(mode),
             w,
             h,
             &finders,
@@ -2338,17 +2330,14 @@ mod rolling_binarize_tests {
             assert_eq!(bit, (x / 5 + y / 5) % 2 == 0, "pixel {x},{y}");
         }
         assert!(
-            binarize(&gray, w, h, false)
+            crate::threshold(&gray, 0)
                 .iter()
                 .enumerate()
                 .any(|(i, &bit)| { bit != ((i % w / 24 + i / w / 24) % 2 == 0) })
         );
         // Too small for 5x5 blocks: the local mean decides.
         let small = vec![128; 30 * 30];
-        assert_eq!(
-            binarize_hybrid(&small, 30, 30),
-            binarize(&small, 30, 30, true)
-        );
+        assert_eq!(binarize_hybrid(&small, 30, 30), binarize(&small, 30, 30));
     }
 
     fn integral_reference(gray: &[u8], w: usize, h: usize) -> Vec<bool> {
@@ -2398,7 +2387,7 @@ mod rolling_binarize_tests {
                 seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
                 *value = (seed >> 24) as u8;
             }
-            assert_eq!(binarize(&gray, w, h, true), integral_reference(&gray, w, h));
+            assert_eq!(binarize(&gray, w, h), integral_reference(&gray, w, h));
         }
     }
 
@@ -2406,7 +2395,7 @@ mod rolling_binarize_tests {
     fn rolling_matches_uniform_extremes() {
         for &(w, h, value) in &[(1, 80, 0_u8), (80, 1, 255), (64, 64, 127), (64, 64, 255)] {
             let gray = vec![value; w * h];
-            assert_eq!(binarize(&gray, w, h, true), integral_reference(&gray, w, h));
+            assert_eq!(binarize(&gray, w, h), integral_reference(&gray, w, h));
         }
     }
 }

@@ -217,6 +217,17 @@ pub const fn f64_i32(value: f64) -> i32 {
     value as i32
 }
 
+/// Truncate a floating-point sample coordinate to an i64 (saturating; NaN becomes zero).
+#[inline]
+#[must_use]
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "Sampling uses Rust float-to-integer saturation and truncation; negatives, infinities and NaN retain their established conversion behavior."
+)]
+pub const fn f64_i64(value: f64) -> i64 {
+    value as i64
+}
+
 /// Round a u64 coordinate or count to the nearest f32.
 #[inline]
 #[allow(

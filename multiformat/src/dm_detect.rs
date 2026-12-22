@@ -1,6 +1,6 @@
 //! Component hull proposals with ECC200 border scoring and projective sampling.
 use crate::DetectorMode;
-use crate::{Detection, binarization::image_of, datamatrix, qr_detect::map};
+use crate::{Detection, datamatrix, qr_detect::map};
 type Point = [f32; 2];
 fn cross(a: Point, b: Point, c: Point) -> f32 {
     (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
@@ -1812,10 +1812,10 @@ fn detect_with_retries(
                 && failed
                     .iter()
                     .all(|f| f.0.first().is_none_or(|first| near_result(&results, first)));
-            if binary_images.is_duplicate(image_of(mode)) || (settled && mode >= 2) {
+            if binary_images.is_duplicate(mode) || (settled && mode >= 2) {
                 continue;
             }
-            let image = binary_images.get(image_of(mode));
+            let image = binary_images.get(mode);
             let (proposals, limited) = if mode < 2 && settled {
                 proposals_from_components(fast_components(image, w, h), h, base_limit)
             } else if mode < 2 {
@@ -2015,7 +2015,7 @@ fn detect_with_retries(
         {
             continue;
         }
-        let image = binary_images.get(image_of(mode));
+        let image = binary_images.get(mode);
         let mut hypotheses = Vec::new();
         let mut fair = Vec::new();
         for &q in &orientations {

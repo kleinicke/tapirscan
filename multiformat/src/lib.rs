@@ -1484,7 +1484,7 @@ mod qr_speed_regressions {
         let height = 33;
         let image = vec![255_u8; width * height];
         // The full row prefix exceeds u32; every 33x33 local sum still fits.
-        let threshold = crate::qr_detect::binarize(&image, width, height, true);
+        let threshold = crate::qr_detect::binarize(&image, width, height);
         assert_eq!(threshold.len(), image.len());
         assert!(threshold.iter().all(|&bit| !bit));
     }

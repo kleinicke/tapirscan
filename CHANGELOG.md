@@ -47,6 +47,10 @@
   for all of it. On 1,006 test photos with 2,410 QR codes, Medium reads 1,721 instead
   of 1,660 and Low 1,650 instead of 1,600, in the same time. Photos with one or a few
   large codes read about as before.
+- Medium takes 5 % less computing time per photo with the default formats and reads a few
+  more Aztec codes: all 2D readers share one black and white image that follows the
+  light, QR and rMQR share their finder patterns, and the search for PDF417 no longer
+  walks over places outside the photo.
 - Every mode reads more PDF417 symbols whose stop pattern is cut off, hidden or
   blurred: the outline now follows the printed rows from the start pattern to their
   end. Small symbols are read from a copy enlarged twice. Wide symbols whose rows slope

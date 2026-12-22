@@ -7,19 +7,7 @@ enum ContrastCut {
     Value(u8),
 }
 
-/// Threshold mode of [`crate::qr_detect::binarize_midrange`]; the next mode is its inverse.
-pub(crate) const MIDRANGE: usize = 8;
-
-/// The threshold image of a mode of the QR and Data Matrix detectors: the frame-wide modes
-/// 0 and 2 take the middle of the brightness range around a pixel instead of one cut for
-/// the whole frame.
-pub(crate) fn image_of(mode: usize) -> usize {
-    match mode {
-        0 => MIDRANGE,
-        2 => MIDRANGE + 1,
-        _ => mode,
-    }
-}
+type Finders = (Vec<crate::qr_detect::Finder>, bool);
 
 #[derive(Clone)]
 pub struct Images<'a> {
@@ -27,8 +15,9 @@ pub struct Images<'a> {
     width: usize,
     height: usize,
     // Shared so that clones (one per parallel reader) do not copy the images.
-    cached: [Option<std::sync::Arc<Vec<bool>>>; 10],
-    row_offsets: [Option<RowOffsets>; 5],
+    cached: [Option<std::sync::Arc<Vec<bool>>>; 8],
+    row_offsets: [Option<RowOffsets>; 4],
+    finders: [Option<std::sync::Arc<Finders>>; 8],
     identical_thresholds: Option<bool>,
     qr_contrast_cut: ContrastCut,
     qr_upper_cut: ContrastCut,
@@ -67,7 +56,7 @@ pub struct RowOffsets {
 }
 
 impl RowOffsets {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             rows: Vec::new(),
             payload_bytes: 0,
@@ -270,8 +259,9 @@ impl<'a> Images<'a> {
             gray,
             width,
             height,
-            cached: [const { None }; 10],
-            row_offsets: [const { None }; 5],
+            cached: [const { None }; 8],
+            row_offsets: [const { None }; 4],
+            finders: [const { None }; 8],
             identical_thresholds: None,
             qr_contrast_cut: ContrastCut::Uncomputed,
             qr_upper_cut: ContrastCut::Uncomputed,
@@ -383,12 +373,12 @@ impl<'a> Images<'a> {
         self.cached[first] == self.cached[second]
     }
     /// Return global/local threshold pixels (modes 0/1) or their inverse (2/3).
-    /// The QR reader additionally uses checked lower (4/5) and upper (6/7) foreground
-    /// splits and the [`MIDRANGE`] threshold with its inverse.
+    /// The global one follows the light, see [`crate::qr_detect::binarize_midrange`]. The
+    /// QR reader additionally uses checked lower (4/5) and upper (6/7) foreground splits.
     ///
     /// # Panics
     ///
-    /// Panics if `mode` is outside the ten cached slots. Local thresholding
+    /// Panics if `mode` is outside the eight cached slots. Local thresholding
     /// may also panic if the dimensions are inconsistent with the grayscale buffer.
     #[must_use]
     pub fn get(&mut self, mode: usize) -> &[bool] {
@@ -402,21 +392,14 @@ impl<'a> Images<'a> {
                     unreachable!("QR contrast availability checked before use");
                 };
                 self.gray.iter().map(|&pixel| pixel <= cut).collect()
-            } else if mode == MIDRANGE {
-                crate::qr_detect::binarize_midrange(self.gray, self.width, self.height)
-            } else if mode == 5 || mode == 7 || mode == MIDRANGE + 1 {
+            } else if mode == 5 || mode == 7 {
                 self.get(mode - 1).iter().map(|bit| !*bit).collect()
             } else if mode == 1 && self.hybrid {
                 crate::qr_detect::binarize_hybrid(self.gray, self.width, self.height)
             } else if mode == 0 {
-                // Equal to `binarize(.., false)`, with the frame counts kept
-                // for the foreground cuts.
-                let count = self.gray.len();
-                let cut = otsu_cut_or(self.histogram(), count, 128);
-                let cut = u8::try_from(cut).expect("histogram has 256 bins");
-                self.gray.iter().map(|&pixel| pixel <= cut).collect()
+                crate::qr_detect::binarize_midrange(self.gray, self.width, self.height)
             } else if mode == 1 {
-                crate::qr_detect::binarize(self.gray, self.width, self.height, true)
+                crate::qr_detect::binarize(self.gray, self.width, self.height)
             } else {
                 self.get(mode - 2).iter().map(|b| !*b).collect()
             };
@@ -439,10 +422,12 @@ impl<'a> Images<'a> {
         let (gray, width, height) = (self.gray, self.width, self.height);
         let invert = |image: &[bool]| std::sync::Arc::new(image.iter().map(|b| !*b).collect());
         let chain = |local: bool| {
-            let image = std::sync::Arc::new(if local && self.hybrid {
+            let image = std::sync::Arc::new(if !local {
+                crate::qr_detect::binarize_midrange(gray, width, height)
+            } else if self.hybrid {
                 crate::qr_detect::binarize_hybrid(gray, width, height)
             } else {
-                crate::qr_detect::binarize(gray, width, height, local)
+                crate::qr_detect::binarize(gray, width, height)
             });
             let inverse = invert(&image);
             (image, inverse)
@@ -484,6 +469,18 @@ impl<'a> Images<'a> {
         let offsets = row_offsets[base].get_or_insert_with(RowOffsets::new);
         offsets.populate(bits, width, height, step);
         (bits, offsets)
+    }
+
+    /// The QR finder patterns of a mode, which the QR and rMQR readers share, and whether
+    /// the search for them was cut short.
+    pub(crate) fn finders(&mut self, mode: usize) -> std::sync::Arc<Finders> {
+        if self.finders[mode].is_none() {
+            let (width, height) = (self.width, self.height);
+            let (bits, rows) = self.get_with_runs(mode, crate::qr_detect::row_step(width, height));
+            let found = crate::qr_detect::finders_with_rows(bits, width, height, rows);
+            self.finders[mode] = Some(std::sync::Arc::new(found));
+        }
+        self.finders[mode].clone().unwrap()
     }
 }
 
@@ -627,25 +624,6 @@ mod tests {
 
 #[cfg(test)]
 mod foreground_tests {
-    #[test]
-    fn global_mode_equals_the_global_binarize_in_either_order() {
-        let mut state = 7_u32;
-        for (width, height) in [(0, 0), (8, 8), (40, 30), (97, 41)] {
-            let pixels: Vec<u8> = (0..width * height)
-                .map(|i| {
-                    state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                    let base = if (i / 7) % 2 == 0 { 60 } else { 180 };
-                    base + (state >> 27).to_le_bytes()[0]
-                })
-                .collect();
-            let reference = crate::qr_detect::binarize(&pixels, width, height, false);
-            let mut images = super::Images::new(&pixels, width, height);
-            assert_eq!(images.get(0), reference);
-            let mut images = super::Images::new(&pixels, width, height);
-            let _ = images.has_qr_contrast();
-            assert_eq!(images.get(0), reference);
-        }
-    }
     #[test]
     fn two_tone_inputs_have_no_new_foreground_split() {
         for value in [0u8, 127, 255] {

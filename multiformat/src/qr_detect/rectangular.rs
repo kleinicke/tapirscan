@@ -1,5 +1,5 @@
 //! Bounded rMQR finder search with format-first rejection and timing refinement.
-use super::{finders_with_rows, map, single};
+use super::{map, single};
 use crate::{Detection, numeric::usize_f32 as f, rmqr, rmqr_tables as tables};
 
 type Transform = [f32; 8];
@@ -312,8 +312,9 @@ pub fn detect(
         if images.is_duplicate(mode) {
             continue;
         }
+        let found = images.finders(mode);
+        let (found, cut) = &*found;
         let image = images.get(mode);
-        let (found, cut) = finders_with_rows(image, w, h, None);
         limited |= cut;
         limited |= found.len() > 64;
         for finder in found.iter().take(64) {

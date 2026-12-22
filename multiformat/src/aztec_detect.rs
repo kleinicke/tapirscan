@@ -1346,10 +1346,10 @@ impl Search {
         self.limited = limited;
         self.refine_budget = refine_budget;
     }
-    /// Additional thresholds reuse one histogram and skip unavailable splits.
-    pub fn contrast(
+    /// The foreground splits, where the frame has them.
+    fn contrast(
         &mut self,
-        gray: &[u8],
+        images: &mut binarization::Images<'_>,
         w: usize,
         h: usize,
         regions: &mut crate::regions::Regions,
@@ -1357,7 +1357,7 @@ impl Search {
         if !self.policy.contrast {
             return;
         }
-        let mut images = binarization::Images::new(gray, w, h);
+        let gray = images.gray();
         for mode in [4, 6] {
             let Some(cut) = images.foreground_cut(mode) else {
                 continue;
@@ -1464,7 +1464,7 @@ pub fn detect(
             }
         }
     }
-    search.contrast(gray, w, h, regions);
+    search.contrast(images, w, h, regions);
     if effort > 0 {
         search.upscaled(gray, w, h);
     }
