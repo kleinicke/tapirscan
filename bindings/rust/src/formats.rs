@@ -35,7 +35,6 @@
 //! | short retail contrast hypothesis                             |   | x |
 //! | polarity probe: retail, Code 128/93, Code 39/ITF/Codabar/MSI |   | x |
 //! | Code 128/39/ITF/93 contrast retries (8 proposals)            |   | x |
-//! | UPC-E separated raw rows: retry 2 uncovered proposals        |   | x |
 //! | nothing at all read: best box of a vote with faint edges     |   | x |
 //! | deduplication and ranking                                    | x | x |
 //! | support-two long retail results: original-strip rival check  |   | x |
@@ -732,17 +731,13 @@ fn unread_regions(result: &crate::Result, reads: &[Read]) -> Vec<Region> {
         .iter()
         .flat_map(|read| read.candidate_indices.iter().flatten().copied())
         .collect();
-    let mut unread: Vec<_> = result
+    result
         .proposals
         .iter()
         .enumerate()
         .filter(|(i, _)| !decoded.contains(i))
         .map(|(_, proposal)| Region::unknown(proposal.polygon))
-        .collect();
-    if let Some(recovery) = &result.recovery {
-        unread.extend(recovery.unread.iter().cloned());
-    }
-    unread
+        .collect()
 }
 
 // Source rows are validated before conversion. Specializing the channel count

@@ -1,15 +1,13 @@
-#[cfg(not(feature = "low"))]
-use super::fast_linear::SourceProfile;
 use super::{Error, Image, ImageView, Proposal, Quad, Result, ScanOptions, Scanner};
 use barcode_research_core::{frame::Barcode, multi_scan::Policy};
 
+#[cfg(not(feature = "low"))]
+mod retry_mask;
 pub(crate) mod segment_voting;
 #[cfg(not(feature = "low"))]
 mod source_evidence;
 #[cfg(not(feature = "low"))]
 pub(crate) use source_evidence::strong_invalid_rival;
-#[cfg(not(feature = "low"))]
-use source_evidence::{recovered_ean_source_agreement, source_contradiction};
 
 struct Localization {
     proposals: Vec<Proposal>,
@@ -140,7 +138,6 @@ fn scan_prepared(
             search_window,
             scan,
             options,
-            recovery: None,
             retail,
         });
     }
@@ -165,23 +162,7 @@ fn scan_prepared(
         }
     }
     #[cfg(feature = "low")]
-    let mut retail = Vec::new();
-    #[cfg(not(feature = "low"))]
-    let recovery = recover(
-        scanner,
-        image,
-        &mut scan,
-        coverage,
-        options,
-        shared_retail,
-        &retail,
-    )?;
-    #[cfg(feature = "low")]
-    let recovery: Option<super::read::Recovery> = None;
-    if let Some(recovery) = &recovery {
-        retail.extend(recovery.retail.iter().cloned());
-    }
-
+    let retail = Vec::new();
     #[cfg(not(feature = "low"))]
     if context.primary_selected() {
         let short: Vec<Quad> = retail.iter().map(|r| r.polygon).collect();
@@ -203,8 +184,7 @@ fn scan_prepared(
         &mut scan,
         &mut scanner.fast_profiles,
     )?);
-    // Small reads in a large frame: scan the boxes of a finer vote. Before detail recovery,
-    // their candidates would take its seeds from symbols of the first boxes.
+    // Small reads in a large frame: scan the boxes of a finer vote.
     #[cfg(not(feature = "low"))]
     let fine_proposals = {
         let reads: Vec<Quad> = scan
@@ -250,7 +230,6 @@ fn scan_prepared(
         search_window,
         scan,
         options,
-        recovery,
         retail,
     })
 }
@@ -329,59 +308,6 @@ fn admit_primary_reads(
     Ok(())
 }
 
-/// Unresolved primary proposals tried with the wide high-pass profile hypothesis.
-#[cfg(not(feature = "low"))]
-const HIGHPASS_PROPOSALS: usize = 8;
-
-/// Decode up to eight unresolved EAN-13/UPC-A proposals from wide high-pass
-/// profiles (blurred or unevenly lit photographs). Restored reads need
-/// payload agreement with unmodified source rows, or five supporting rows, and
-/// must not be contradicted by the source.
-#[cfg(not(feature = "low"))]
-fn recover_highpass_proposals(
-    image: Image<'_>,
-    proposals: &[Proposal],
-    scan: &super::ScanResult,
-    protected: &[Barcode],
-    short: &[Quad],
-    sampler: &mut barcode_research_core::fast_profile::Sampler,
-) -> std::result::Result<Vec<super::read::Read>, Error> {
-    let selected: Vec<_> = proposals
-        .iter()
-        .enumerate()
-        .filter(|(i, p)| {
-            scan.frame
-                .candidates
-                .get(*i)
-                .is_some_and(|c| c.detections.is_empty())
-                && !owned_box(p, protected, short)
-        })
-        .map(|(_, p)| *p)
-        .take(HIGHPASS_PROPOSALS)
-        .collect();
-    let (reads, _) = super::fast_linear::recover_proposals_as(
-        image,
-        &selected,
-        1,
-        sampler,
-        SourceProfile::Highpass(1.5),
-    )?;
-    let mut accepted = Vec::new();
-    for r in reads {
-        let bytes = r.text.as_bytes();
-        if bytes.len() != 13 || !bytes.iter().all(u8::is_ascii_digit) {
-            continue;
-        }
-        let digits = std::array::from_fn(|i| bytes[i] - b'0');
-        if (r.support >= 5 || recovered_ean_source_agreement(image, r.polygon, &digits))
-            && !source_contradiction(image, r.polygon, digits, sampler)?
-        {
-            accepted.push(r);
-        }
-    }
-    Ok(accepted)
-}
-
 /// Whether a box that read nothing shows signs of a retail symbol.
 #[cfg(not(feature = "low"))]
 fn recovery_evidence(
@@ -397,21 +323,6 @@ fn recovery_evidence(
     })
 }
 
-/// Retry bounded unresolved source proposals with independent row confirmation.
-/// Protect reconciled original ownership before adding a new physical read.
-#[cfg(not(feature = "low"))]
-fn recover_primary_proposals(
-    image: Image<'_>,
-    proposals: &[Proposal],
-    short: &[Quad],
-    scan: &mut super::ScanResult,
-    sampler: &mut barcode_research_core::fast_profile::Sampler,
-) -> std::result::Result<(), Error> {
-    sampler.with_source_cache(checked_image(image)?, |sampler| {
-        recover_primary_profiles(image, proposals, short, scan, sampler)
-    })
-}
-
 /// Whether a box is mostly covered by a read: its bars are no unresolved EAN-13/UPC-A.
 #[cfg(not(feature = "low"))]
 fn owned_box(p: &Proposal, protected: &[Barcode], short: &[Quad]) -> bool {
@@ -422,9 +333,10 @@ fn owned_box(p: &Proposal, protected: &[Barcode], short: &[Quad]) -> bool {
         .any(|q| super::geometry::overlap_quads(&p.polygon, q).1 >= 0.3)
 }
 
-/// `short` holds the frame's EAN-8 and UPC-E reads, whose boxes are not retried.
+/// Retry the two unread boxes with the most guard bars, their reads confirmed by several
+/// rows. `short` holds the frame's EAN-8 and UPC-E reads, whose boxes are not retried.
 #[cfg(not(feature = "low"))]
-fn recover_primary_profiles(
+fn recover_primary_proposals(
     image: Image<'_>,
     proposals: &[Proposal],
     short: &[Quad],
@@ -432,7 +344,6 @@ fn recover_primary_profiles(
     sampler: &mut barcode_research_core::fast_profile::Sampler,
 ) -> std::result::Result<(), Error> {
     let protected = protected_primary(image, &scan.frame.barcodes);
-    let all_proposals = proposals;
     let mut unresolved: Vec<_> = proposals
         .iter()
         .enumerate()
@@ -442,22 +353,10 @@ fn recover_primary_profiles(
         .collect();
     unresolved.sort_by_key(|(i, _)| std::cmp::Reverse(scan.frame.candidates[*i].work.guard_pass));
     let proposals: Vec<_> = unresolved.into_iter().take(2).map(|(_, p)| *p).collect();
-    let (extra, _) = super::fast_linear::recover_proposals(image, &proposals, 1, sampler)?;
-    let (restored, _) = super::fast_linear::recover_proposals_as(
-        image,
-        &proposals,
-        1,
-        sampler,
-        SourceProfile::Gray(1.0),
-    )?;
-    let highpass =
-        recover_highpass_proposals(image, all_proposals, scan, &protected, short, sampler)?;
-    admit_primary_reads(
-        image,
-        scan,
-        protected,
-        extra.into_iter().chain(restored).chain(highpass),
-    )
+    let (extra, _) = sampler.with_source_cache(checked_image(image)?, |sampler| {
+        super::fast_linear::recover_proposals(image, &proposals, 1, sampler)
+    })?;
+    admit_primary_reads(image, scan, protected, extra)
 }
 
 /// Unread boxes read from their gray levels, and the distance between the corners of
@@ -571,7 +470,7 @@ fn scan_policy(
     #[cfg(feature = "low")]
     let _ = (image, proposals, coverage);
     #[cfg(not(feature = "low"))]
-    let retry_mask = super::detail::retry_mask(image, proposals);
+    let retry_mask = retry_mask::retry_mask(image, proposals);
     Policy {
         complete: options.finish_candidates,
         #[cfg(not(feature = "low"))]
@@ -629,7 +528,7 @@ fn finish_retail(
     regions: &mut super::RegionScanner,
     im: ImageView<'_>,
 ) -> Vec<super::read::Read> {
-    let Some(retail) = regions.retail_finish_typed(im, &scan.frame, false) else {
+    let Some(retail) = regions.retail_finish_typed(im, &scan.frame) else {
         return Vec::new();
     };
     scan.frame.unfinished |= retail.unfinished;
@@ -638,34 +537,6 @@ fn finish_retail(
         .into_iter()
         .map(|d| super::read::Read::retail(d.digits, d.polygon, d.support))
         .collect()
-}
-
-#[cfg(not(feature = "low"))]
-fn recover(
-    scanner: &mut Scanner,
-    image: Image<'_>,
-    scan: &mut super::ScanResult,
-    coverage: &[Quad],
-    options: ScanOptions,
-    shared_retail: bool,
-    retail: &[super::read::Read],
-) -> std::result::Result<Option<super::read::Recovery>, Error> {
-    let result = super::detail::recover(
-        image,
-        &mut scan.frame.barcodes,
-        &mut scanner.recovery,
-        &mut scanner.recovery_pixels,
-        coverage,
-        retail,
-        super::detail::RecoveryOptions {
-            texture: &|q| super::texture::texture_proposal(image, q),
-            complete: options.finish_candidates,
-            shared_retail,
-            diagnostics: options.retain_diagnostics,
-        },
-    )?;
-    scan.frame.unfinished = true;
-    Ok(Some(result))
 }
 
 fn retail_pixels(image: Image<'_>, pixels: &mut Vec<u8>) {
@@ -731,12 +602,6 @@ mod tests;
 
 #[cfg(all(test, not(feature = "low")))]
 mod recovery_tests;
-
-#[cfg(all(test, not(feature = "low")))]
-mod recovered_source_tests;
-
-#[cfg(all(test, not(feature = "low")))]
-mod independent_source_rows_tests;
 
 /// Drop UPC-E/EAN-8 reads centred inside an EAN-13/UPC-A read: part-symbol ghosts.
 #[cfg(not(feature = "low"))]

@@ -72,7 +72,6 @@ impl Collector {
             let group = self.active;
             let old_cap = self.peak_counts[group];
             self.peak_counts[group] = 0;
-            self.recovery_boxes += 1;
             for axis in [0, 1] {
                 for j in 0..ROI_ROWS {
                     if self.recovery_samples >= 65_536 {
@@ -137,7 +136,6 @@ impl Collector {
                             ((end + 1) as f64 - origin) / span,
                         )
                     };
-                    self.recovery_paths += 1;
                     self.recovery_samples += p.len();
                     if multi_profile::sample_runs(&p, 64, &mut raw).is_err() {
                         continue;

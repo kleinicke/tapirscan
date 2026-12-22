@@ -596,35 +596,6 @@ impl Scanner {
                     )?;
                     push_apart(reads, crate::linear_duplicates::merge(extra, image));
                 }
-                if mask & UPCE != 0 && mask != UPCE && reads.iter().any(is_linear_read) {
-                    // Retry proposals that do not intersect a current read, then those that a
-                    // read covers less than half of (a UPC-E beside an EAN-13 in one box);
-                    // keep proposal and unread lists intact.
-                    let free = |proposal: &&crate::Proposal| {
-                        !reads
-                            .iter()
-                            .any(|read| overlap_quads(&read.polygon, &proposal.polygon).0 > 0.)
-                    };
-                    let partly = |proposal: &&crate::Proposal| {
-                        !free(proposal)
-                            && !reads.iter().any(|read| {
-                                overlap_quads(&proposal.polygon, &read.polygon).1 >= 0.5
-                            })
-                    };
-                    let uncovered: Vec<_> = proposals
-                        .iter()
-                        .filter(free)
-                        .chain(proposals.iter().filter(partly))
-                        .take(2)
-                        .copied()
-                        .collect();
-                    if !uncovered.is_empty() {
-                        push_apart(
-                            reads,
-                            crate::fast_linear::recover_uncovered_upce(image, &uncovered, sampler)?,
-                        );
-                    }
-                }
                 // Small reads in a large frame: decode the boxes of a finer vote, the primary
                 // scan's when it voted again, with the first boxes' readers and then the gray
                 // readers. Retail symbols there are the primary scan's. A very large frame with

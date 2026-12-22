@@ -20,7 +20,6 @@ pub(crate) use gray::{gray_symbologies, read_gray_retail, recover_gray_linear};
 #[cfg(not(feature = "low"))]
 pub(crate) use recovery::{
     append_recovered, recover_proposals, recover_proposals_as, recover_sheet,
-    recover_uncovered_upce,
 };
 
 #[cfg(feature = "low")]
@@ -36,10 +35,6 @@ const ROWS: &[f64] = &[
 ];
 // Preserve small source modules; normalized caps bound work on large symbols.
 const DENSITY: f64 = 1.5;
-/// Running-box half-widths, in profile samples, of the high-pass local mean:
-/// boxes of 11, 13 and 11 samples, about a four-pixel Gaussian at `DENSITY`.
-#[cfg(not(feature = "low"))]
-const HIGHPASS_BOXES: [usize; 3] = [5, 6, 5];
 /// Runs below this share of the lower-quartile run width are noise specks in Low's retry
 /// (`Sampler::remove_specks`). A narrow element thresholded from a blurred profile stays
 /// well above it.
@@ -76,7 +71,6 @@ struct Observation {
     min_span: f64,
     last_row: usize,
     seen_rows: u64,
-    original_rows: u64,
     dense: bool,
 }
 /// Linear formats without a check that restored profiles must not add.
@@ -406,16 +400,11 @@ pub(crate) enum SourceProfile {
     Gray(f32),
     #[cfg(not(feature = "low"))]
     Inverted,
-    /// Wide high-pass hypothesis for blurred photographs.
-    #[cfg(not(feature = "low"))]
-    Highpass(f32),
 }
 impl SourceProfile {
     fn contrast(self) -> f32 {
         match self {
             Self::Gray(strength) => strength,
-            #[cfg(not(feature = "low"))]
-            Self::Highpass(strength) => strength,
             #[cfg(not(feature = "low"))]
             Self::Inverted => 0.,
         }
@@ -488,10 +477,7 @@ impl<'a> Candidate<'a> {
             // profiles require a fourth independent row before acceptance.
             let required = if self.profile.inverted()
                 || (self.profile.contrast() > 0.
-                    && (matches!(o.read.format.as_str(), "ITF" | "Code39")
-                        || (!cfg!(feature = "low")
-                            && self.mask == linear::EAN13
-                            && o.original_rows.count_ones() < 3)))
+                    && matches!(o.read.format.as_str(), "ITF" | "Code39"))
             {
                 4
             } else {
@@ -634,9 +620,6 @@ impl<'a> Candidate<'a> {
                         &mut self.remaining,
                     ))
         }) {
-            if !self.restored {
-                old.original_rows |= 1_u64 << row;
-            }
             if old.seen_rows & (1_u64 << row) == 0 {
                 old.seen_rows |= 1_u64 << row;
                 old.read.support += 1;
@@ -664,7 +647,6 @@ impl<'a> Candidate<'a> {
             anchor: v,
             last_row: row,
             seen_rows: 1_u64 << row,
-            original_rows: if self.restored { 0 } else { 1_u64 << row },
             dense: self.dense,
             read: Read {
                 assembled_rows: false,
@@ -728,7 +710,7 @@ fn sample_line_density(
             break;
         }
         if method == THRESHOLDS {
-            restore(candidate.profile, sampler);
+            sampler.restore_contrast(candidate.profile.contrast());
         }
         // Between local extrema, adaptive, and one level for the whole line.
         match method % THRESHOLDS {
@@ -758,16 +740,6 @@ fn sample_line_density(
             break;
         }
     }
-}
-
-/// Undo the blur that `profile` assumes.
-fn restore(profile: SourceProfile, sampler: &mut Sampler) {
-    #[cfg(not(feature = "low"))]
-    if let SourceProfile::Highpass(strength) = profile {
-        sampler.restore_highpass(HIGHPASS_BOXES, strength);
-        return;
-    }
-    sampler.restore_contrast(profile.contrast());
 }
 
 /// Low retries an original row that read nothing without the specks that noise leaves on a
@@ -877,7 +849,7 @@ fn sample_candidate_profile(
     let a = point(q, -0.15, v);
     let b = point(q, 1.15, v);
     if dense {
-        sampler.sample_dense(im, a, b);
+        sampler.sample_limited(im, a, b, 3., 4096);
     } else if !cfg!(feature = "low")
         && candidate.profile.contrast() > 0.
         && candidate.mask == linear::EAN13

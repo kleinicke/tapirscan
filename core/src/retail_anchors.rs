@@ -22,7 +22,6 @@ impl Collector {
             }
             for row in rows.iter().filter(|o| !o.ambiguous && o.digits[0] == 14) {
                 if self.protected_observation(*q, row) {
-                    self.protection_skips += 1;
                     continue;
                 }
                 if seeds
@@ -75,7 +74,6 @@ impl Collector {
                     break;
                 }
                 spent += p.len();
-                self.recovery_paths += 1;
                 self.recovery_samples += p.len();
                 if multi_profile::sample_runs(&p, 64, &mut raw).is_err() {
                     continue;

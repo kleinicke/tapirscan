@@ -218,12 +218,6 @@ impl Region {
     }
 }
 
-pub(crate) struct Recovery {
-    pub unread: Vec<Region>,
-    pub retail: Vec<Read>,
-    pub diagnostics: Option<serde_json::Value>,
-}
-
 // A reader that reports non-finite coordinates is malformed; reject its output.
 fn validate_polygon(polygon: Quad) -> Result<(), Error> {
     if polygon

@@ -117,9 +117,6 @@ def check(package: Path) -> None:
                     "undecoded": len(result.diagnostics.regions.undecoded),
                 }
             )
-    if not any(case["expected"].get("recovery", {}).get("additions") for case in cases):
-        message = "Corpus must exercise successful source-detail recovery"
-        raise AssertionError(message)
     path = destination / "cases.json"
     path.write_text(json.dumps(cases))
     subprocess.run(

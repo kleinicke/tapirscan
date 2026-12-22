@@ -45,9 +45,6 @@ pub struct Sampler {
     values: Vec<f32>,
     /// Reused copy of `values` for contrast hypotheses.
     restore_scratch: Vec<f32>,
-    /// Reused local-mean buffers for the high-pass hypothesis.
-    highpass_scratch: Vec<f32>,
-    highpass_next: Vec<f32>,
     positions: Vec<f64>,
     envelope: Vec<[f32; 4]>,
     widths: Vec<f32>,
@@ -118,15 +115,12 @@ impl Sampler {
         saved.runs.clone_from(&self.runs);
         saved.first_black = self.first_black;
     }
-    /// Sample a source line. Out-of-image samples are white quiet-zone padding.
-    pub fn sample(&mut self, image: ImageView<'_>, start: [f64; 2], end: [f64; 2]) {
-        self.sample_scaled(image, start, end, 1.5, 4096);
+    #[cfg(test)]
+    fn sample(&mut self, image: ImageView<'_>, start: [f64; 2], end: [f64; 2]) {
+        self.sample_limited(image, start, end, 1.5, 4096);
     }
-    /// Retry unresolved decoder evidence at twice the ordinary sample density.
-    pub fn sample_dense(&mut self, image: ImageView<'_>, start: [f64; 2], end: [f64; 2]) {
-        self.sample_scaled(image, start, end, 3., 4096);
-    }
-    /// Bounded sampling policy for private fast-reader research artifacts.
+    /// Sample a source line with `density` samples per pixel, at most `limit`.
+    /// Out-of-image samples are white quiet-zone padding.
     pub fn sample_limited(
         &mut self,
         image: ImageView<'_>,
@@ -135,16 +129,7 @@ impl Sampler {
         density: f64,
         limit: usize,
     ) {
-        self.sample_scaled(image, start, end, density, limit.clamp(32, 4096));
-    }
-    fn sample_scaled(
-        &mut self,
-        image: ImageView<'_>,
-        start: [f64; 2],
-        end: [f64; 2],
-        density: f64,
-        limit: usize,
-    ) {
+        let limit = limit.clamp(32, 4096);
         self.cache_current = None;
         let length = (end[0] - start[0]).hypot(end[1] - start[1]);
         self.samples = crate::numeric::f64_isize((length * density).ceil())
@@ -235,39 +220,6 @@ impl Sampler {
             self.values[i] = (original[i] + strength * (original[i] - blurred)).clamp(0., 255.);
         }
         self.restore_scratch = original;
-    }
-    /// Wide high-pass hypothesis: subtract a local mean (three edge-clamped running
-    /// boxes of the given half-widths, approximately Gaussian). Removes slow
-    /// illumination and partially undoes ghosting; positions are unchanged.
-    pub fn restore_highpass(&mut self, half_widths: [usize; 3], strength: f32) {
-        self.cache_current = None;
-        let n = self.values.len();
-        if n == 0 {
-            return;
-        }
-        let mut original = std::mem::take(&mut self.restore_scratch);
-        original.clone_from(&self.values);
-        let mut blurred = std::mem::take(&mut self.highpass_scratch);
-        blurred.clone_from(&original);
-        let mut next = std::mem::take(&mut self.highpass_next);
-        next.resize(n, 0.);
-        for half in half_widths {
-            // `at(j)` reads sample `j - half`, clamped to the profile.
-            let at = |j: usize| blurred[j.saturating_sub(half).min(n - 1)];
-            let width = crate::numeric::usize_f32(2 * half + 1);
-            let mut sum: f32 = (0..=2 * half).map(at).sum();
-            for (i, mean) in next.iter_mut().enumerate() {
-                *mean = sum / width;
-                sum += at(i + 2 * half + 1) - at(i);
-            }
-            std::mem::swap(&mut blurred, &mut next);
-        }
-        for i in 0..n {
-            self.values[i] = (original[i] + strength * (original[i] - blurred[i])).clamp(0., 255.);
-        }
-        self.restore_scratch = original;
-        self.highpass_scratch = blurred;
-        self.highpass_next = next;
     }
     /// No threshold method can create transitions below eight gray levels.
     /// Gray levels of the last sampled line.
@@ -695,36 +647,6 @@ mod tests {
         assert_eq!(sampler.values, values);
         sampler.threshold(true);
         assert!(sampler.runs.len() <= 2);
-    }
-    #[test]
-    fn highpass_restoration_preserves_coordinates_and_removes_slow_shading() {
-        let pixels = [127; 300];
-        let mut sampler = Sampler::default();
-        sampler.sample(
-            ImageView::new(&pixels, 100, 3, 1, 100).unwrap(),
-            [0., 1.],
-            [99., 1.],
-        );
-        let positions = sampler.positions.clone();
-        let values = sampler.values.clone();
-        sampler.restore_highpass([5, 6, 5], 1.5);
-        assert_eq!(sampler.positions, positions);
-        assert_eq!(sampler.values, values);
-        // A linear ramp keeps its interior values: the local mean equals the sample.
-        let ramp: Vec<f32> = (0..64u8).map(|i| 64. + f32::from(i)).collect();
-        sampler.values.clone_from(&ramp);
-        sampler.restore_highpass([5, 6, 5], 1.5);
-        for (value, expected) in sampler.values[16..48].iter().zip(&ramp[16..48]) {
-            assert!((value - expected).abs() < 1e-3);
-        }
-        // A dark bar on a shaded background is deepened relative to its surroundings.
-        let bar: Vec<f32> = (0..64u8)
-            .map(|i| if (28..36).contains(&i) { 90. } else { 150. })
-            .collect();
-        sampler.values.clone_from(&bar);
-        sampler.restore_highpass([5, 6, 5], 1.5);
-        assert!(sampler.values[32] < 90.);
-        assert!(sampler.values[2] >= 150.);
     }
     #[test]
     fn uniform_profiles_do_not_invent_bars() {

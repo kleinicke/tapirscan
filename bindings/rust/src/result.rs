@@ -50,13 +50,6 @@ pub(crate) fn value(
                 }))
                 .collect::<Vec<_>>()
         );
-        if let Some(recovery) = result
-            .recovery
-            .as_ref()
-            .and_then(|r| r.diagnostics.as_ref())
-        {
-            output["recovery"] = recovery.clone();
-        }
     }
     Ok(output)
 }

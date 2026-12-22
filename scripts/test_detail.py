@@ -1,4 +1,4 @@
-"""Generated small/rotated barcode checks for the full source-detail pipeline."""
+"""Small and rotated generated barcodes read alike by the native and WASM builds."""
 
 import json
 import sys
@@ -54,11 +54,11 @@ def normalized_reads(value: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 class Detail(unittest.TestCase):
-    """Exercise real additional reads, not merely successful library loading."""
+    """Compare real reads, not merely successful library loading."""
 
-    def test_recovery_native_wasm_parity(self) -> None:
-        """Keep recovery, rotation, source geometry, and distinct copies aligned."""
-        recovered = 0
+    def test_native_wasm_parity(self) -> None:
+        """Keep small symbols, rotation, geometry, and distinct copies aligned."""
+        reads = 0
         with tempfile.TemporaryDirectory(prefix="tapirscan-detail-") as temp:
             destination = Path(temp)
             manifest = make_fixtures(destination)
@@ -88,16 +88,10 @@ class Detail(unittest.TestCase):
                                 path,
                                 1,
                             )["debug"]
-                            self.assertEqual(
-                                normalized_reads(native), normalized_reads(wasm)
-                            )
-                            self.assertTrue(native["scan"]["unfinished"])
-                            self.assertEqual(
-                                len(native["recovery"]["attempts"]),
-                                len(wasm["recovery"]["attempts"]),
-                            )
-                            recovered += len(native["recovery"]["additions"])
-            self.assertGreater(recovered, 0, "Fixtures must exercise actual recovery")
+                            expected = normalized_reads(native)
+                            self.assertEqual(expected, normalized_reads(wasm))
+                            reads += len(expected)
+            self.assertGreater(reads, 0, "Fixtures must contain readable symbols")
 
 
 if __name__ == "__main__":

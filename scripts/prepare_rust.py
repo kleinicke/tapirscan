@@ -166,7 +166,6 @@ def assemble(destination: Path) -> None:
                     {mode},
                     {
                         "barcode_research_core": core,
-                        "recovery_core": "core_low",
                         "barcode_multiformat": "multiformat",
                         "scanner_types": "crate::types",
                         "scanner_timer": "crate::timer",
@@ -178,9 +177,7 @@ def assemble(destination: Path) -> None:
         gate = f"#[cfg(tapirscan_mode_{name})]"
         modules.extend(
             [
-                f"{LIBRARY_LINTS}\npub(crate) mod {core};"
-                if name == "low"
-                else f"{gate}\n{LIBRARY_LINTS}\npub(crate) mod {core};",
+                f"{gate}\n{LIBRARY_LINTS}\npub(crate) mod {core};",
                 f"{gate}\npub(crate) mod {name};",
             ]
         )
@@ -234,7 +231,6 @@ def assemble(destination: Path) -> None:
                 "edge-weight test preserves exact decisions with "
                 "4-epsilon relative weight tolerance across libm implementations"
             ),
-            "low mode reused for recovery from the same maintained core",
         ],
         "sourceHashes": {
             str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest()

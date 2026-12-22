@@ -1,9 +1,7 @@
 //! Optional retail evidence, with an independent assembly budget and no primary feedback.
 // Preserve validated arithmetic and observation layout. Coordinates are bounded
 // by image/profile limits; digit and pixel casts follow explicit clamps.
-// Low intentionally compiles the zero-budget ROI path out.
 #![allow(
-    clippy::absurd_extreme_comparisons,
     clippy::cast_sign_loss,
     clippy::cast_possible_truncation,
     clippy::cast_precision_loss,
@@ -20,7 +18,6 @@ use crate::{
     scan::Quad,
 };
 use barcode_multiformat::formats::EAN8;
-use std::fmt::Write;
 #[path = "retail_anchors.rs"]
 mod anchors;
 #[path = "retail_peak_scratch.rs"]
@@ -29,13 +26,7 @@ mod peak_scratch;
 mod protection;
 #[path = "retail_roi.rs"]
 mod roi;
-#[cfg(feature = "mode-low")]
-const ANCHORS: bool = false;
-#[cfg(not(feature = "mode-low"))]
-const ANCHORS: bool = true;
-#[cfg(feature = "mode-low")]
-const ROI_LIMIT: usize = 0;
-#[cfg(not(feature = "mode-low"))]
+/// Boxes searched for a symbol once more.
 const ROI_LIMIT: usize = 3;
 /// Profiles sampled across each recovery box per axis.
 const ROI_ROWS: usize = 10;
@@ -43,17 +34,10 @@ const ROI_ROWS: usize = 10;
 pub struct Collector {
     group_calls: Vec<usize>,
     primary: Vec<Quad>,
-    protection_skips: usize,
-    profile_calls: usize,
     gray_calls: usize,
-    protection_rejects: usize,
-    recovery_boxes: usize,
-    recovery_paths: usize,
     recovery_samples: usize,
     scratch: peak_scratch::Scratch,
     peak_row: Vec<u8>,
-    peak_requests: usize,
-    peak_unique: usize,
     pub mask: u64,
     pub use_raw: bool,
     pub use_peaks: bool,
@@ -62,14 +46,11 @@ pub struct Collector {
     active: usize,
     groups: Vec<(Quad, Vec<Observation>)>,
     starts: Vec<usize>,
-    paths: usize,
-    calls: usize,
     capped: bool,
 }
 pub struct RetailResult {
     pub detections: Vec<crate::candidate_scanner::Detection>,
     pub unfinished: bool,
-    pub diagnostics: Option<String>,
 }
 
 impl Collector {
@@ -89,7 +70,6 @@ impl Collector {
             self.capped = true;
             return;
         }
-        self.profile_calls += 1;
         let row: Vec<u8> = p
             .iter()
             .map(|v| ((1. - v) * 255.).round().clamp(0., 255.) as u8)
@@ -134,19 +114,10 @@ impl Collector {
     pub fn reset(&mut self) {
         self.groups.clear();
         self.primary.clear();
-        self.protection_skips = 0;
-        self.profile_calls = 0;
         self.gray_calls = 0;
-        self.protection_rejects = 0;
         self.group_calls.clear();
-        self.recovery_boxes = 0;
-        self.recovery_paths = 0;
         self.recovery_samples = 0;
-        self.peak_requests = 0;
-        self.peak_unique = 0;
         self.peak_counts.clear();
-        self.paths = 0;
-        self.calls = 0;
         self.capped = false;
     }
     pub fn coverage(&mut self, q: Quad) {
@@ -171,9 +142,7 @@ impl Collector {
         {
             return;
         }
-        self.peak_requests += 1;
         self.peak_counts[self.active] += 1;
-        self.peak_unique += 1;
         self.peak_row.clear();
         self.peak_row.extend(
             p.iter()
@@ -229,8 +198,6 @@ impl Collector {
         self.append(out, axis, f, lo, hi, n);
     }
     fn append(&mut self, out: ShortReads, axis: usize, f: f64, lo: f64, hi: f64, n: usize) {
-        self.paths += 1;
-        self.calls += out.digit_calls;
         self.capped |= out.truncated;
         if self.groups.is_empty() {
             return;
@@ -317,7 +284,7 @@ impl Collector {
         }
         reads
     }
-    pub fn finish_typed(&mut self, im: ImageView<'_>, diagnostics: bool) -> RetailResult {
+    pub fn finish_typed(&mut self, im: ImageView<'_>) -> RetailResult {
         let mut budget = AssociationBudget {
             checks_left: 100_000,
             pixels_left: 1_000_000,
@@ -351,88 +318,29 @@ impl Collector {
                 detections.push(d);
             }
         }
-        if ROI_LIMIT > 0 {
-            for d in self.recover_boxes(im, &done, &mut work, &mut budget) {
-                if !detections
-                    .iter()
-                    .any(|a| a.digits == d.digits && crate::frame::same_space(a.polygon, d.polygon))
-                {
-                    detections.push(d);
-                }
+        for d in self.recover_boxes(im, &done, &mut work, &mut budget) {
+            if !detections
+                .iter()
+                .any(|a| a.digits == d.digits && crate::frame::same_space(a.polygon, d.polygon))
+            {
+                detections.push(d);
             }
         }
-        if ANCHORS {
-            let after_done: Vec<bool> = (0..self.groups.len())
-                .map(|i| done.get(i).copied().unwrap_or(false))
-                .collect();
-            for d in self.recover_anchors(im, &after_done, &mut work, &mut budget) {
-                if !detections
-                    .iter()
-                    .any(|a| a.digits == d.digits && crate::frame::same_space(a.polygon, d.polygon))
-                {
-                    detections.push(d);
-                }
+        let after_done: Vec<bool> = (0..self.groups.len())
+            .map(|i| done.get(i).copied().unwrap_or(false))
+            .collect();
+        for d in self.recover_anchors(im, &after_done, &mut work, &mut budget) {
+            if !detections
+                .iter()
+                .any(|a| a.digits == d.digits && crate::frame::same_space(a.polygon, d.polygon))
+            {
+                detections.push(d);
             }
         }
-        let before = detections.len();
         detections.retain(|d| !self.protected_detection(d));
-        self.protection_rejects += before - detections.len();
-        let diagnostics = diagnostics.then(|| self.format_result(&detections, &work));
         RetailResult {
             detections,
             unfinished: self.capped || work.association_truncated > 0,
-            diagnostics,
         }
-    }
-
-    fn format_result(
-        &self,
-        detections: &[crate::candidate_scanner::Detection],
-        work: &Work,
-    ) -> String {
-        let mut out = String::from("{\"barcodes\":[");
-        for (i, d) in detections.iter().enumerate() {
-            if i > 0 {
-                out.push(',');
-            }
-            let text: String = d.digits[5..]
-                .iter()
-                .map(|v| char::from(b'0' + *v))
-                .collect();
-            let format = if d.digits[0] == 14 { "EAN8" } else { "UPCE" };
-            write!(
-                out,
-                "{{\"format\":\"{format}\",\"text\":\"{text}\",\"polygon\":{:?},\"support\":{}}}",
-                d.polygon, d.support
-            )
-            .unwrap();
-        }
-        write!(out,"],\"paths\":{},\"digitCalls\":{},\"observations\":{},\"checks\":{},\"pixels\":{},\"unfinished\":{}}}",self.paths,self.calls,self.groups.iter().map(|(_,o)|o.len()).sum::<usize>(),work.association_checks,work.continuity_samples,self.capped||work.association_truncated>0).unwrap();
-        out.pop();
-        write!(
-            out,
-            ",\"peakRequests\":{},\"peakUnique\":{},\"peakCached\":0}}",
-            self.peak_requests, self.peak_unique
-        )
-        .unwrap();
-        out.pop();
-        write!(
-            out,
-            ",\"recoveryBoxes\":{},\"recoveryPaths\":{},\"recoverySamples\":{}}}",
-            self.recovery_boxes, self.recovery_paths, self.recovery_samples
-        )
-        .unwrap();
-        out.pop();
-        write!(
-            out,
-            ",\"protectionSkips\":{},\"protectionRejects\":{}}}",
-            self.protection_skips, self.protection_rejects
-        )
-        .unwrap();
-        out.pop();
-        write!(out, ",\"recoveryProfileCalls\":{}}}", self.profile_calls).unwrap();
-        out.pop();
-        write!(out, ",\"grayCalls\":{}}}", self.gray_calls).unwrap();
-        out
     }
 }

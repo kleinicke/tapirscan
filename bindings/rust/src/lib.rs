@@ -1,7 +1,5 @@
 //! Safe full-image facade for one compile-time-selected scanner mode.
 #![forbid(unsafe_code)]
-#[cfg(not(feature = "low"))]
-mod detail;
 mod fast_linear;
 mod fast_sparse;
 mod format_registry;
@@ -24,8 +22,7 @@ pub struct Image<'a> {
     pub stride: usize,
 }
 impl Image<'_> {
-    /// Binary-fraction luminance used by detail and continuity evidence.
-    /// All weighted terms and their sum are exact integers below 65536.
+    /// Luminance as a binary fraction: all weighted terms and their sum are exact integers below 65536.
     #[inline]
     pub(crate) fn fixed_luminance(self, offset: usize) -> f64 {
         if self.channels == 1 {
@@ -99,7 +96,6 @@ pub struct Result {
     search_window: Option<Quad>,
     scan: ScanResult,
     options: ScanOptions,
-    recovery: Option<read::Recovery>,
     retail: Vec<read::Read>,
 }
 /// Detailed region evidence, inspected by the engine's own tests.
@@ -115,10 +111,6 @@ pub struct Scanner {
     additional_gray: Vec<u8>,
     fast_profiles: barcode_research_core::fast_profile::Sampler,
     retail_rgba: Vec<u8>,
-    #[cfg(not(feature = "low"))]
-    recovery: recovery_core::region_scan::RegionScanner,
-    #[cfg(not(feature = "low"))]
-    recovery_pixels: Vec<u8>,
 }
 impl Scanner {
     /// Scanning effort is independent of output options: every candidate is attempted.

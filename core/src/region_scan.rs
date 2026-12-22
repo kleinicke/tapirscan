@@ -63,13 +63,12 @@ impl RegionScanner {
         &mut self,
         image: ImageView<'_>,
         frame: &Frame,
-        diagnostics: bool,
     ) -> Option<crate::retail_pipeline::RetailResult> {
         if self.engine.retail.mask & SHORT_RETAIL == 0 {
             return None;
         }
         self.engine.retail.set_primary(frame);
-        Some(self.engine.retail.finish_typed(image, diagnostics))
+        Some(self.engine.retail.finish_typed(image))
     }
     /// Always attempts every supplied candidate's cheap pass before retries.
     /// Input is borrowed for this call; output owns its polygons/observations.
