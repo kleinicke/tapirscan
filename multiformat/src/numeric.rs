@@ -111,6 +111,17 @@ pub const fn f32_i32(value: f32) -> i32 {
     value as i32
 }
 
+/// Round an i32 sum to the nearest f32.
+#[inline]
+#[must_use]
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "Edge sums beyond 2^24 need no more than the precision of f32."
+)]
+pub const fn i32_f32(value: i32) -> f32 {
+    value as f32
+}
+
 /// Sign-extend an offset and reinterpret it as an unsigned pointer-sized word.
 #[inline]
 #[must_use]

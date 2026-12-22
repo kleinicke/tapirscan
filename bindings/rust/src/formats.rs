@@ -26,7 +26,8 @@
 //! | QR foreground thresholds, then sharpened (mixed: small only) |   | x |
 //! | **primary retail scan** (EAN-13/UPC-A; M also EAN-8/UPC-E)   | x | x |
 //! | unread retail boxes: whole symbols fitted to gray levels     |   | x |
-//! | Data Matrix area-averaged copies of unread frames            |   | x |
+//! | `DataBar` on patches of bars, from their gray levels         | x | x |
+//! | unread frames: Micro QR again, averaged Data Matrix copies   |   | x |
 //! | sheets (8 linear reads): voting boxes beyond the first 24    | x | x |
 //! | **`recover_linear_regions`**, inside localized boxes         |   | x |
 //! | sheets: unread and further boxes with Low's budget per box   |   | x |
@@ -74,6 +75,7 @@ const NON_RETAIL_LINEAR: u64 =
 #[cfg(not(feature = "low"))]
 const BOXED_LINEAR: u64 = NON_RETAIL_LINEAR | DATA_BAR | DATA_BAR_EXPANDED | ENGINE_OPT_IN_MASK;
 
+mod bar_patches;
 mod composite;
 #[cfg(not(feature = "low"))]
 mod linear_recovery;
@@ -259,9 +261,18 @@ impl Scanner {
         let (mut reads, mut unread) = requested_primary(primary.as_ref(), mask);
         // Before `recover_linear_regions`, which reuses the gray buffer for its crops.
         #[cfg(not(feature = "low"))]
-        let extras = if !matrix_hit && reads.is_empty() {
-            unread_frame_copies(image, additional_mask, &self.additional_gray, extras)
+        let extras = if matrix_hit {
+            extras
         } else {
+            let mut extras = extras;
+            let pixels = gray_plane(image, &self.additional_gray);
+            if reads.is_empty() || !options.stop_after_first {
+                let size = [image.width, image.height];
+                extras.extend(bar_patches::read(pixels, size, mask, &reads, &extras));
+            }
+            if reads.is_empty() {
+                unread_frame_copies(image, additional_mask, pixels, &mut extras);
+            }
             extras
         };
         let mut unfinished = primary
@@ -1058,22 +1069,39 @@ pub(crate) fn uncovered_mask(
         })
 }
 
+/// The frame as one contiguous gray plane: itself, or else the copy `gray` that
+/// [`scan_additional`] made of it.
+fn gray_plane<'a>(image: Image<'a>, gray: &'a [u8]) -> &'a [u8] {
+    if image.channels == 1 && image.stride == image.width {
+        &image.data[..image.width * image.height]
+    } else {
+        gray
+    }
+}
+
 /// Broad selections also retain the existing full-image readers, including their
-/// complementary linear detections. Pure `Common1D` never pays for this pass.
+/// complementary linear detections. Pure `Common1D` never pays for this pass. `reads` are
+/// those of the localized boxes.
 #[cfg(feature = "low")]
 pub(crate) fn fast_additional(
     scanner: &mut Scanner,
     image: Image<'_>,
     options: ScanOptions,
     mask: u64,
+    reads: &[Read],
 ) -> Result<(Vec<Read>, Vec<Region>), Error> {
-    let (scans, _) = scan_additional(
+    let (mut scans, _) = scan_additional(
         image,
         mask,
         mask & RETAIL_MASK != 0,
         options.stop_after_first,
         &mut scanner.additional_gray,
     )?;
+    if !(options.stop_after_first && scans.iter().any(|scan| !scan.barcodes.is_empty())) {
+        let pixels = gray_plane(image, &scanner.additional_gray);
+        let size = [image.width, image.height];
+        scans.extend(bar_patches::read(pixels, size, mask, reads, &scans));
+    }
     let mut reads = Vec::new();
     let mut unread = Vec::new();
     for scan in scans {
@@ -1462,40 +1490,21 @@ fn merge_extras(
 }
 
 /// Adds what `scan_additional` left to a frame without a retail read: on frames up to
-/// full HD that its readers read nothing on, the denser `DataBar` sweep and then, when
-/// that read nothing either, the second Micro QR scan; then the averaged Data Matrix
-/// copies.
-/// `mask` is the one it was given and `gray` the copy it made of a frame that is not
-/// already one contiguous gray plane.
+/// full HD that nothing was read on, the second Micro QR scan, and then the averaged Data
+/// Matrix copies.
+/// `mask` is the one it was given and `pixels` the frame as one contiguous gray plane.
 #[cfg(not(feature = "low"))]
 fn unread_frame_copies(
     image: Image<'_>,
     mask: u64,
-    gray: &[u8],
-    mut scans: Vec<barcode_multiformat::Scan>,
-) -> Vec<barcode_multiformat::Scan> {
+    pixels: &[u8],
+    scans: &mut Vec<barcode_multiformat::Scan>,
+) {
     let matrix = mask & !PRIMARY_RETAIL & !LINEAR_MASK;
-    let unread = scans.iter().all(|scan| scan.barcodes.is_empty());
-    let small = !exceeds_full_hd(image.width, image.height);
-    let micro_qr = unread && small && matrix & MICRO_QR_CODE != 0;
-    let data_matrix = unread && matrix & DATA_MATRIX != 0;
-    let data_bar = if unread && small {
-        mask & (DATA_BAR | DATA_BAR_EXPANDED)
-    } else {
-        0
-    };
-    if !micro_qr && !data_matrix && data_bar == 0 {
-        return scans;
+    if scans.iter().any(|scan| !scan.barcodes.is_empty()) {
+        return;
     }
-    let pixels = if image.channels == 1 && image.stride == image.width {
-        &image.data[..image.width * image.height]
-    } else {
-        gray
-    };
-    if data_bar != 0 {
-        scans.push(scan_reader(pixels, image.width, image.height, data_bar, 1));
-    }
-    if micro_qr && scans.last().is_none_or(|scan| scan.barcodes.is_empty()) {
+    if matrix & MICRO_QR_CODE != 0 && !exceeds_full_hd(image.width, image.height) {
         scans.push(scan_reader_with_mode(
             pixels,
             image.width,
@@ -1505,10 +1514,9 @@ fn unread_frame_copies(
             COMPILED_MODE,
         ));
     }
-    if data_matrix && scans.iter().all(|scan| scan.barcodes.is_empty()) {
-        data_matrix_averaged_copies(pixels, image, &mut scans);
+    if matrix & DATA_MATRIX != 0 && scans.iter().all(|scan| scan.barcodes.is_empty()) {
+        data_matrix_averaged_copies(pixels, image, scans);
     }
-    scans
 }
 
 /// Large, blurred Data Matrix symbols span tens of pixels per module, far
@@ -1603,10 +1611,6 @@ fn medium_retries(
         return Vec::new();
     }
     let mut retries = Vec::new();
-    if mask == DATA_BAR {
-        let sparse = crate::fast_sparse::Prepared::new(pixels, width, height);
-        retries.push(sparse.scan(mask, 0));
-    }
     // A MaxiCode group of a mixed 2D selection retries only where it left a
     // candidate, so other selections do not pay for it on every large image.
     let maxi_candidate = matrix == MAXI_CODE || !scan.regions.is_empty();

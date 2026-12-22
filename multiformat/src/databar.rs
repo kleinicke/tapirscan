@@ -47,7 +47,8 @@ pub(crate) fn compositions(sum: usize, max: usize, one_required: bool) -> Vec<[u
 pub(crate) fn key(widths: [u8; 8]) -> u32 {
     widths.iter().fold(0, |v, &n| (v << 4) | u32::from(n))
 }
-fn tables() -> &'static [Vec<Pattern>; 2] {
+/// The characters outside of the finders and those inside of them.
+pub(crate) fn tables() -> &'static [Vec<Pattern>; 2] {
     static TABLES: OnceLock<[Vec<Pattern>; 2]> = OnceLock::new();
     TABLES.get_or_init(|| {
         let mut out = [Vec::new(), Vec::new()];
@@ -402,7 +403,7 @@ pub fn decode(runs: &[f32], s: usize) -> Option<Read> {
     })
 }
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     /// The 23 runs of a left half at four pixels per module, with its outer and
     /// inner character stretched by the given factors.
@@ -428,38 +429,57 @@ mod tests {
         assert_eq!(accepted(17. / 16., 17. / 15.), 0);
         assert_eq!(accepted(0.82, 0.82), 0);
     }
-    /// The runs of a single-row symbol at four pixels per module, with its outer
-    /// and inner characters stretched by the given factors.
-    fn row(outer: f32, inner: f32) -> Vec<f32> {
+    /// The finders of a symbol of these patterns of the outer and inner characters.
+    fn check(characters: [usize; 4]) -> usize {
         let tables = tables();
-        let characters = [
-            &tables[0][100],
-            &tables[1][200],
-            &tables[0][300],
-            &tables[1][400],
-        ];
-        let mut check = characters
-            .iter()
+        let mut check = (0..4)
             .zip(WEIGHTS)
-            .flat_map(|(c, weights)| c.widths.iter().zip(weights))
-            .map(|(&width, weight)| usize::from(width) * weight)
+            .flat_map(|(i, weights)| tables[i % 2][characters[i]].widths.into_iter().zip(weights))
+            .map(|(width, weight)| usize::from(width) * weight)
             .sum::<usize>()
             % 79;
         check += usize::from(check >= 8);
-        check += usize::from(check >= 72);
-        let widths = |w: &[u8], scale: f32| -> Vec<f32> {
-            w.iter().map(|&w| f32::from(w) * 4. * scale).collect()
-        };
-        let reversed = |w: &[u8], scale| widths(w, scale).into_iter().rev();
-        let mut runs = vec![4.];
-        runs.extend(widths(&characters[0].widths, outer));
-        runs.extend(widths(&FINDERS[check / 9], 1.));
-        runs.extend(reversed(&characters[1].widths, inner));
-        runs.extend(widths(&characters[3].widths, inner));
-        runs.extend(reversed(&FINDERS[check % 9], 1.));
-        runs.extend(reversed(&characters[2].widths, outer));
-        runs.extend([4., 4.]);
-        runs
+        check + usize::from(check >= 72)
+    }
+    /// The elements in modules of the left and the right half of a symbol, each between
+    /// its guards and from a bar on.
+    pub(crate) fn widths(characters: [usize; 4]) -> [Vec<u8>; 2] {
+        let tables = tables();
+        let check = check(characters);
+        let [a, b, c, d] = [0, 1, 2, 3].map(|i| tables[i % 2][characters[i]].widths);
+        let mut left = vec![1];
+        left.extend(a);
+        left.extend(FINDERS[check / 9]);
+        left.extend(b.iter().rev());
+        left.push(1);
+        let mut right = vec![1, 1];
+        right.extend(d);
+        right.extend(FINDERS[check % 9].iter().rev());
+        right.extend(c.iter().rev());
+        right.extend([1, 1]);
+        [left, right]
+    }
+    /// The runs of a single-row symbol at four pixels per module, with its outer
+    /// and inner characters stretched by the given factors.
+    fn row(outer: f32, inner: f32) -> Vec<f32> {
+        let [left, right] = widths([100, 200, 300, 400]);
+        let scales = [
+            (1, 1.),
+            (8, outer),
+            (5, 1.),
+            (16, inner),
+            (5, 1.),
+            (8, outer),
+            (2, 1.),
+        ];
+        let scales = scales
+            .into_iter()
+            .flat_map(|(n, scale)| std::iter::repeat_n(scale, n));
+        let elements = left[..22].iter().chain(&right[2..]);
+        elements
+            .zip(scales)
+            .map(|(&width, scale)| f32::from(width) * 4. * scale)
+            .collect()
     }
     #[test]
     fn rows_require_characters_at_the_finder_pitch() {
@@ -501,6 +521,37 @@ mod tests {
         assert_eq!(reads(WEAK_SUPPORT, 1.), 1);
         assert_eq!(reads(WEAK_SUPPORT, 1.2), 0);
         assert_eq!(reads(WEAK_SUPPORT + 1, 1.2), 1);
+    }
+    #[test]
+    fn stacked_halves_far_apart_belong_to_two_symbols() {
+        let reads = |gap: f32| {
+            let half = |side: usize, top| HalfGroup {
+                half: Half {
+                    side,
+                    value: 100,
+                    checksum: side,
+                    finder: side,
+                    start: 0,
+                    end: 0,
+                    error: 0.,
+                    slope: 1.,
+                },
+                lo: 0.,
+                hi: 100.,
+                first: [0., 100.],
+                last: [0., 100.],
+                top,
+                bottom: top + 60.,
+                angle: 0.,
+                support: 9,
+                line: 0,
+                reverse: false,
+            };
+            let groups = vec![half(0, 0.), half(1, 60. + gap)];
+            Stacked { groups }.finish(1.).0.len()
+        };
+        assert_eq!(reads(6.), 1);
+        assert_eq!(reads(70.), 0);
     }
     #[test]
     fn stacked_halves_pair_mirrored_only_without_upright_pairs() {
@@ -561,9 +612,9 @@ mod tests {
     }
     #[test]
     fn slanted_halves_pair_and_outline_along_the_bars() {
-        // Rows tilted by fifteen degrees against the lines: each line meets
+        // Rows tilted by twenty-five degrees against the lines: each line meets
         // them further along the lower it lies.
-        let slant = 15_f32.to_radians().tan();
+        let slant = 25_f32.to_radians().tan();
         let group = |side: usize, top: f32| {
             let at = |y: f32| [y * slant, 100. + y * slant];
             HalfGroup {
@@ -590,7 +641,7 @@ mod tests {
             }
         };
         // Unshifted, the rows overlap along the lines by less than three quarters.
-        let groups = vec![group(0, 0.), group(1, 150.)];
+        let groups = vec![group(0, 0.), group(1, 85.)];
         assert!(groups[0].hi - groups[1].lo < 0.75 * (groups[0].hi - groups[0].lo));
         let reads = Stacked { groups }.finish(2.).0;
         assert_eq!(reads.len(), 1);
@@ -892,7 +943,7 @@ impl Stacked {
             || a.reverse != b.reverse
             || overlap < width * 0.75
             || ((a.hi - a.lo) / (b.hi - b.lo) - 1.).abs() > 0.25
-            || gap > width * 1.5
+            || gap > width / 2. + 2. * step
             || a.top.max(b.top) < a.bottom.min(b.bottom) - step
             || (a.support.min(b.support) <= WEAK_SUPPORT
                 && (a.half.slope / b.half.slope).ln().abs() > HALF_SLOPE_DIFFERENCE)

@@ -9,7 +9,7 @@ use crate::{
 };
 use std::fmt::Write as _;
 use std::sync::OnceLock;
-fn table() -> &'static Vec<Pattern> {
+pub(crate) fn table() -> &'static Vec<Pattern> {
     static TABLE: OnceLock<Vec<Pattern>> = OnceLock::new();
     TABLE.get_or_init(|| {
         let groups = [
@@ -779,16 +779,16 @@ impl Stacked {
 }
 
 #[cfg(test)]
-mod stacked_instance_tests {
+pub(crate) mod stacked_instance_tests {
     use super::*;
 
-    #[test]
-    fn stacked_rows_are_read_in_their_printed_direction() {
-        let character = |value| {
-            let p = table().iter().find(|p| p.value == value).unwrap();
-            (value, p.widths, 0.)
-        };
-        // Eight characters in two rows of two blocks: finders 1, 6 over 3, 8.
+    fn character(value: usize) -> (usize, [u8; 8], f32) {
+        let p = table().iter().find(|p| p.value == value).unwrap();
+        (value, p.widths, 0.)
+    }
+    /// The check character of a symbol of eight characters in two rows of two blocks, with
+    /// the finders 1, 6 over 3, 8. The first of its words is 512, the others are 0.
+    fn check() -> (usize, [u8; 8], f32) {
         let words = [512, 0, 0, 0, 0, 0, 0];
         let mut checksum = 0;
         for (word, row) in words.into_iter().zip([0, 9, 10, 3, 4, 13, 14]) {
@@ -801,7 +801,26 @@ mod stacked_instance_tests {
                 weight = weight * 3 % 211;
             }
         }
-        let check = character(4 * 211 + checksum % 211);
+        character(4 * 211 + checksum % 211)
+    }
+    /// The elements in modules of the two rows of that symbol, from a bar on.
+    pub(crate) fn rows() -> Vec<Vec<u8>> {
+        let block = |finder: usize, left: [u8; 8], right: usize| {
+            let mut widths = left.to_vec();
+            widths.extend(FINDERS[finder - 1]);
+            widths.extend(character(right).1.iter().rev());
+            widths
+        };
+        let row = |blocks: [Vec<u8>; 2]| [vec![1], blocks.concat(), vec![1, 1]].concat();
+        let zero = character(0).1;
+        let mut second = row([block(3, zero, 0), block(8, zero, 0)]);
+        second.reverse();
+        vec![row([block(1, check().1, 512), block(6, zero, 0)]), second]
+    }
+
+    #[test]
+    fn stacked_rows_are_read_in_their_printed_direction() {
+        let check = check();
         let block = |finder, left, lo, top, reverse| Block {
             finder,
             left,
@@ -837,23 +856,7 @@ mod stacked_instance_tests {
 
     #[test]
     fn stacked_rows_read_on_lines_at_a_slant() {
-        let character = |value| {
-            let p = table().iter().find(|p| p.value == value).unwrap();
-            (value, p.widths, 0.)
-        };
-        let words = [512, 0, 0, 0, 0, 0, 0];
-        let mut checksum = 0;
-        for (word, row) in words.into_iter().zip([0, 9, 10, 3, 4, 13, 14]) {
-            let mut weight = 1;
-            for _ in 0..row * 8 {
-                weight = weight * 3 % 211;
-            }
-            for width in character(word).1 {
-                checksum += usize::from(width) * weight;
-                weight = weight * 3 % 211;
-            }
-        }
-        let check = character(4 * 211 + checksum % 211);
+        let check = check();
         let reads = |degrees: f32| {
             let (sin, cos) = degrees.to_radians().sin_cos();
             // A block printed at `lo` along its row and `top` across, seen on

@@ -32,6 +32,12 @@
   unread boxes from their gray levels, as Medium does with all of them. This replaces
   four retries that restored the contrast of retail codes. With the retail formats,
   Low reads 2,188 instead of 1,962 codes on 3,088 test photos in about the same time.
+- Medium and Low read many more GS1 DataBar and DataBar Expanded symbols, stacked ones
+  included: patches of bars are now read from their gray levels, which finds small, low,
+  tilted and slightly blurred symbols that the row scan misses. On generated sheets and
+  photos kept apart from tuning, Medium reads 491 instead of 275 of them. The time per
+  photo is unchanged in Medium and 1–2 % higher in Low. This replaces the denser sweep
+  over unread frames.
 - Low reads more small QR, Micro QR, Aztec, Data Matrix and MaxiCode symbols, from
   enlarged upright cut-outs as Medium does, with fewer tries. Together with the linear
   codes above, Low reads 5,175 instead of 4,493 codes with the default formats on 3,163
@@ -90,10 +96,9 @@
 - DataBar and DataBar Expanded scans check the guard bars and character widths
   before the finder patterns: 6–8 % faster in photos when DataBar is selected
   alone, same reads.
-- Medium no longer repeats the denser DataBar sweep or the second Micro QR scan
-  on unread frames larger than full HD: with every format selected, 15–25 %
-  less scan time on large photos without a read (6 % on 2D label photos), same
-  reads.
+- Medium no longer repeats the second Micro QR scan on unread frames larger than
+  full HD: with every format selected, less scan time on large photos without a
+  read, same reads.
 - Medium, High and Very High read more DataBar Limited codes in large photos:
   the whole-image sweep now covers DataBar Limited, whose short symbols vanish
   on the reduced raster that locates the other linear formats. 6 more of 231
@@ -726,7 +731,7 @@ and timing can differ from 1.5.0. See the
   undecoded Data Matrix candidates.
 - Medium reads more of what High reads: PDF417 symbols the row reader cannot
   finish (large label photos take longer where this applies), and
-  Micro QR and DataBar symbols in frames where nothing was read, which adds a little time to such frames. MaxiCode and Micro QR symbols that are found but not
+  Micro QR symbols in frames where nothing was read, which adds a little time to such frames. MaxiCode and Micro QR symbols that are found but not
   read get a crop retry.
 - Sheets of many small linear symbols: when a frame above 1536 pixels already
   read at least six distinct values, Medium, High and Very High scan it again in
