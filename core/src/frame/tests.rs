@@ -47,22 +47,7 @@ fn rotated_product389_duplicate_keeps_raw_gap_contradiction() {
         [213.572_476_108_807_42, 455.680_282_780_548_17],
     ];
     candidate.detections.push(second);
-    #[cfg(any(feature = "mode-low", feature = "mode-medium"))]
     let observation = crate::candidate_scanner::Observation {
-        short_quiet: false,
-        ambiguous: false,
-        digits: [7, 8, 5, 8, 1, 7, 7, 0, 0, 0, 4, 8, 3],
-        axis: 0,
-        fraction: 0.5,
-        left: 0.136_914_062_499_999_96,
-        right: 0.979_882_812_499_999_8,
-        cost: 0.065_870_23,
-        gap: 0.028_946_504,
-    };
-    #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-    let observation = crate::candidate_scanner::Observation {
-        #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-        invalid_checksum: false,
         short_quiet: false,
         ambiguous: false,
         digits: [7, 8, 5, 8, 1, 7, 7, 0, 0, 0, 4, 8, 3],
@@ -132,22 +117,7 @@ fn rotated_real_duplicate_retains_conflicting_gap_observation() {
         [831.384_260_323_076_9, 1_951.421_259_663_886_5],
     ];
     candidate.detections.push(second);
-    #[cfg(any(feature = "mode-low", feature = "mode-medium"))]
     let observation = crate::candidate_scanner::Observation {
-        short_quiet: false,
-        ambiguous: false,
-        digits: [7, 0, 2, 5, 6, 4, 7, 1, 0, 2, 4, 3, 9],
-        axis: 0,
-        fraction: 0.6875,
-        left: 0.034_294_564_269_340_74,
-        right: 0.896_728_315_959_380_7,
-        cost: 0.061_383_46,
-        gap: 0.031_900_98,
-    };
-    #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-    let observation = crate::candidate_scanner::Observation {
-        #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-        invalid_checksum: false,
         short_quiet: false,
         ambiguous: false,
         digits: [7, 0, 2, 5, 6, 4, 7, 1, 0, 2, 4, 3, 9],
@@ -212,22 +182,7 @@ fn frozen_derived_duplicate_retains_competing_gap_read() {
         [69.113_526_834_611_15, 808.235_870_755_750_3],
     ];
     candidate.detections.push(second);
-    #[cfg(any(feature = "mode-low", feature = "mode-medium"))]
     let observation = crate::candidate_scanner::Observation {
-        short_quiet: false,
-        digits: [3, 6, 4, 1, 2, 0, 0, 3, 5, 9, 3, 0, 6],
-        axis: 0,
-        fraction: 0.5,
-        left: 0.053_730_147_864_183_98,
-        right: 0.877_139_495_481_927_5,
-        cost: 0.099_777_33,
-        gap: 0.020_716_548,
-        ambiguous: false,
-    };
-    #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-    let observation = crate::candidate_scanner::Observation {
-        #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-        invalid_checksum: false,
         short_quiet: false,
         digits: [3, 6, 4, 1, 2, 0, 0, 3, 5, 9, 3, 0, 6],
         axis: 0,
@@ -414,21 +369,17 @@ fn overlapping_tile_bands_require_source_agreement_and_no_contradiction() {
                 let mut b = c(1, q(0., 0., 500., 200.), [1; 13]);
                 b.detections[0].polygon = q(50., 55., 400., 60.);
                 if contradictory {
-                    {
-                        b.observations.push(crate::candidate_scanner::Observation {
-                            #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-                            invalid_checksum: false,
-                            short_quiet: false,
-                            ambiguous: false,
-                            digits: [2; 13],
-                            axis: 0,
-                            fraction: 0.35,
-                            left: 0.1,
-                            right: 0.9,
-                            cost: 0.,
-                            gap: 1.,
-                        });
-                    }
+                    b.observations.push(crate::candidate_scanner::Observation {
+                        short_quiet: false,
+                        ambiguous: false,
+                        digits: [2; 13],
+                        axis: 0,
+                        fraction: 0.35,
+                        left: 0.1,
+                        right: 0.9,
+                        cost: 0.,
+                        gap: 1.,
+                    });
                 }
                 let mut cs = vec![a, b];
                 if reverse {
@@ -471,21 +422,17 @@ fn disjoint_tile_bands_require_source_agreement_and_no_contradiction() {
                 let mut b = c(1, q(0., 0., 500., 200.), [1; 13]);
                 b.detections[0].polygon = q(50., 80., 400., 40.);
                 if contradictory {
-                    {
-                        b.observations.push(crate::candidate_scanner::Observation {
-                            #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-                            invalid_checksum: false,
-                            short_quiet: false,
-                            ambiguous: false,
-                            digits: [2; 13],
-                            axis: 0,
-                            fraction: 0.35,
-                            left: 0.1,
-                            right: 0.9,
-                            cost: 0.,
-                            gap: 1.,
-                        });
-                    }
+                    b.observations.push(crate::candidate_scanner::Observation {
+                        short_quiet: false,
+                        ambiguous: false,
+                        digits: [2; 13],
+                        axis: 0,
+                        fraction: 0.35,
+                        left: 0.1,
+                        right: 0.9,
+                        cost: 0.,
+                        gap: 1.,
+                    });
                 }
                 let mut cs = vec![a, b];
                 if reverse {
@@ -608,24 +555,18 @@ fn source_association_budget_is_shared_across_candidates() {
         )
         .unwrap();
     assert!(frame.unfinished);
+    #[cfg(feature = "mode-low")]
     {
-        #[cfg(feature = "mode-low")]
-        {
-            assert!(
-                frame
-                    .candidates
-                    .iter()
-                    .all(|c| matches!(c.work.paths, 3 | 6))
-            );
-        }
-        #[cfg(feature = "mode-medium")]
-        {
-            assert!(frame.candidates.iter().all(|c| c.work.paths == 6));
-        }
-        #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-        {
-            assert!(frame.candidates.iter().all(|c| c.work.paths == 10));
-        }
+        assert!(
+            frame
+                .candidates
+                .iter()
+                .all(|c| matches!(c.work.paths, 3 | 6))
+        );
+    }
+    #[cfg(not(feature = "mode-low"))]
+    {
+        assert!(frame.candidates.iter().all(|c| c.work.paths == 6));
     }
 
     assert!(
@@ -691,10 +632,6 @@ fn conflicts_with_nonrepresentative_members_survive_permutations() {
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Keep the paired identity and separating-gap controls in one regression."
-)]
 fn source_identity_preserves_ambiguity_and_neighbor_gaps() {
     let mut pixels = vec![255; 500 * 200];
     for y in 0..200 {
@@ -720,21 +657,17 @@ fn source_identity_preserves_ambiguity_and_neighbor_gaps() {
                 axis: 0,
             },
         ];
-        {
-            c.observations.push(crate::candidate_scanner::Observation {
-                #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-                invalid_checksum: false,
-                short_quiet: false,
-                ambiguous: true,
-                digits: [0; 13],
-                axis: 0,
-                fraction: 0.5,
-                left: 0.1,
-                right: 0.9,
-                cost: 0.,
-                gap: 0.,
-            });
-        }
+        c.observations.push(crate::candidate_scanner::Observation {
+            short_quiet: false,
+            ambiguous: true,
+            digits: [0; 13],
+            axis: 0,
+            fraction: 0.5,
+            left: 0.1,
+            right: 0.9,
+            cost: 0.,
+            gap: 0.,
+        });
 
         c
     };
@@ -754,32 +687,14 @@ fn source_identity_preserves_ambiguity_and_neighbor_gaps() {
     assert_eq!(f.barcodes[0].detection.polygon, q(50., 120., 400., 60.));
     assert_eq!(f.barcodes[0].detection.support, 4);
     let mut contradictory = make();
-    {
-        #[cfg(any(feature = "mode-low", feature = "mode-medium"))]
-        {
-            contradictory
-                .observations
-                .push(crate::candidate_scanner::Observation {
-                    short_quiet: false,
-                    ambiguous: false,
-                    digits: [2; 13],
-                    ..contradictory.observations[0]
-                });
-        }
-        #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-        {
-            contradictory
-                .observations
-                .push(crate::candidate_scanner::Observation {
-                    #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-                    invalid_checksum: false,
-                    short_quiet: false,
-                    ambiguous: false,
-                    digits: [2; 13],
-                    ..contradictory.observations[0]
-                });
-        }
-    }
+    contradictory
+        .observations
+        .push(crate::candidate_scanner::Observation {
+            short_quiet: false,
+            ambiguous: false,
+            digits: [2; 13],
+            ..contradictory.observations[0]
+        });
 
     let f = reconcile_image(
         Some(ImageView::new(&pixels, 500, 200, 1, 500).unwrap()),

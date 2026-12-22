@@ -13,12 +13,7 @@ pub(super) struct Raster {
     pub tiles: Vec<Tile>,
 }
 impl Raster {
-    pub fn prepare(
-        &mut self,
-        im: ImageView<'_>,
-        working_dimension: f64,
-        bilinear: bool,
-    ) -> Result<(), Error> {
+    pub fn prepare(&mut self, im: ImageView<'_>, working_dimension: f64) -> Result<(), Error> {
         if im.width < 3 || im.height < 3 {
             return Err(Error::Dimensions);
         }
@@ -37,76 +32,16 @@ impl Raster {
         // Sparse sampling and image borders leave cells unwritten; clear old gradients.
         self.gx.fill(0.);
         self.gy.fill(0.);
-        let conditioned = self.sample(im, bilinear);
+        let conditioned = self.sample(im);
         self.sparse =
             cfg!(feature = "mode-low") && self.width.max(self.height) > 512 && !conditioned;
-        self.gradients(conditioned, bilinear);
+        self.gradients(conditioned);
         Ok(())
     }
-    fn sample(&mut self, im: ImageView<'_>, bilinear: bool) -> bool {
+    fn sample(&mut self, im: ImageView<'_>) -> bool {
         let mut histogram_lanes = [[0usize; 256]; 4];
-        if bilinear {
-            self.sample_bilinear(im, &mut histogram_lanes);
-        } else {
-            self.sample_nearest(im, &mut histogram_lanes);
-        }
+        self.sample_nearest(im, &mut histogram_lanes);
         condition(&mut self.gray, &histogram_lanes)
-    }
-    fn sample_bilinear(&mut self, im: ImageView<'_>, histogram_lanes: &mut [[usize; 256]; 4]) {
-        let (working_width, working_height) = (self.width, self.height);
-        let gray = &mut self.gray;
-
-        // Antialiased working raster: bilinear sampling at output-pixel centers with
-        // the 77/150/29 (/256) luminance weights of the nearest-neighbour raster.
-        // It only feeds localization; decoders sample source pixels themselves.
-        #[cfg(any(feature = "mode-low", feature = "mode-medium", feature = "mode-high"))]
-        let luminance = |x: usize, y: usize| {
-            let i = y * im.stride + x * im.channels;
-            if im.channels == 1 {
-                f64::from(im.data[i])
-            } else {
-                (77. * f64::from(im.data[i])
-                    + 150. * f64::from(im.data[i + 1])
-                    + 29. * f64::from(im.data[i + 2]))
-                    / 256.
-            }
-        };
-        #[cfg(any(feature = "mode-low", feature = "mode-medium", feature = "mode-high"))]
-        {
-            for y in 0..working_height {
-                let sy = ((crate::numeric::usize_f64(y) + 0.5)
-                    * crate::numeric::usize_f64(im.height)
-                    / crate::numeric::usize_f64(working_height)
-                    - 0.5)
-                    .clamp(0., crate::numeric::usize_f64(im.height - 1));
-                let y0 = crate::numeric::f64_usize(sy.floor());
-                let y1 = (y0 + 1).min(im.height - 1);
-                let fy = sy - crate::numeric::usize_f64(y0);
-                for x in 0..working_width {
-                    let sx = ((crate::numeric::usize_f64(x) + 0.5)
-                        * crate::numeric::usize_f64(im.width)
-                        / crate::numeric::usize_f64(working_width)
-                        - 0.5)
-                        .clamp(0., crate::numeric::usize_f64(im.width - 1));
-                    let x0 = crate::numeric::f64_usize(sx.floor());
-                    let x1 = (x0 + 1).min(im.width - 1);
-                    let fx = sx - crate::numeric::usize_f64(x0);
-                    let top_left = luminance(x0, y0);
-                    let top_right = luminance(x1, y0);
-                    let bottom_left = luminance(x0, y1);
-                    let bottom_right = luminance(x1, y1);
-                    let u = top_left + (top_right - top_left) * fx;
-                    let v = bottom_left + (bottom_right - bottom_left) * fx;
-                    let value = crate::numeric::f64_f32(u + (v - u) * fy);
-                    gray[y * working_width + x] = value;
-                    histogram_lanes[x & 3][crate::numeric::f32_usize(value)] += 1;
-                }
-            }
-        }
-        #[cfg(feature = "mode-very-high")]
-        {
-            secondary_gray(im, working_width, working_height, gray, histogram_lanes);
-        }
     }
     fn sample_nearest(&mut self, im: ImageView<'_>, histogram_lanes: &mut [[usize; 256]; 4]) {
         let (working_width, working_height) = (self.width, self.height);
@@ -153,7 +88,7 @@ impl Raster {
         }
     }
 
-    fn gradients(&mut self, conditioned: bool, bilinear: bool) {
+    fn gradients(&mut self, conditioned: bool) {
         let (working_width, working_height) = (self.width, self.height);
         let tw = working_width.div_ceil(8);
         self.tiles
@@ -176,122 +111,57 @@ impl Raster {
             } else {
                 1
             };
-            {
-                {
-                    while x < working_width - 1 {
-                        let i = y * working_width + x;
-                        // Unconditioned samples are exact multiples of 1/256. Every Scharr
-                        // intermediate fits within 20 significant bits, so f32 is exact.
-                        // Conditioned and bilinear samples are not 1/256 multiples; use f64.
-                        let (dx, dy) = if !conditioned && !bilinear {
-                            let g = |i: usize| gray[i];
-                            (
-                                f64::from(
-                                    (3. * (g(i - working_width + 1) - g(i - working_width - 1))
-                                        + 10. * (g(i + 1) - g(i - 1))
-                                        + 3. * (g(i + working_width + 1)
-                                            - g(i + working_width - 1)))
-                                        / 16.,
-                                ),
-                                f64::from(
-                                    (3. * (g(i + working_width - 1) - g(i - working_width - 1))
-                                        + 10. * (g(i + working_width) - g(i - working_width))
-                                        + 3. * (g(i + working_width + 1)
-                                            - g(i - working_width + 1)))
-                                        / 16.,
-                                ),
-                            )
-                        } else {
-                            let g = |i: usize| f64::from(gray[i]);
-                            let dx = (3. * (g(i - working_width + 1) - g(i - working_width - 1))
+            while x < working_width - 1 {
+                let i = y * working_width + x;
+                // Unconditioned samples are exact multiples of 1/256. Every Scharr
+                // intermediate fits within 20 significant bits, so f32 is exact.
+                // Conditioned samples are not 1/256 multiples; use f64.
+                let (dx, dy) = if conditioned {
+                    let g = |i: usize| f64::from(gray[i]);
+                    let dx = (3. * (g(i - working_width + 1) - g(i - working_width - 1))
+                        + 10. * (g(i + 1) - g(i - 1))
+                        + 3. * (g(i + working_width + 1) - g(i + working_width - 1)))
+                        / 16.;
+                    let dy = (3. * (g(i + working_width - 1) - g(i - working_width - 1))
+                        + 10. * (g(i + working_width) - g(i - working_width))
+                        + 3. * (g(i + working_width + 1) - g(i - working_width + 1)))
+                        / 16.;
+                    (dx, dy)
+                } else {
+                    let g = |i: usize| gray[i];
+                    (
+                        f64::from(
+                            (3. * (g(i - working_width + 1) - g(i - working_width - 1))
                                 + 10. * (g(i + 1) - g(i - 1))
                                 + 3. * (g(i + working_width + 1) - g(i + working_width - 1)))
-                                / 16.;
-                            let dy = (3. * (g(i + working_width - 1) - g(i - working_width - 1))
+                                / 16.,
+                        ),
+                        f64::from(
+                            (3. * (g(i + working_width - 1) - g(i - working_width - 1))
                                 + 10. * (g(i + working_width) - g(i - working_width))
                                 + 3. * (g(i + working_width + 1) - g(i - working_width + 1)))
-                                / 16.;
-                            (dx, dy)
-                        };
-                        gx[i] = crate::numeric::f64_f32(dx);
-                        gy[i] = crate::numeric::f64_f32(dy);
-                        let tile = &mut tiles[y / 8 * tw + x / 8];
-                        tile.xx += dx * dx * weight;
-                        tile.xy += dx * dy * weight;
-                        tile.yy += dy * dy * weight;
-                        x += if !sparse {
-                            1
-                        } else if x % 8 == a {
-                            bin_index - a
-                        } else {
-                            8 + a - bin_index
-                        };
-                    }
-                }
+                                / 16.,
+                        ),
+                    )
+                };
+                gx[i] = crate::numeric::f64_f32(dx);
+                gy[i] = crate::numeric::f64_f32(dy);
+                let tile = &mut tiles[y / 8 * tw + x / 8];
+                tile.xx += dx * dx * weight;
+                tile.xy += dx * dy * weight;
+                tile.yy += dy * dy * weight;
+                x += if !sparse {
+                    1
+                } else if x % 8 == a {
+                    bin_index - a
+                } else {
+                    8 + a - bin_index
+                };
             }
         }
 
-        {
-            for tile in tiles.iter_mut() {
-                tile.classify(0.60);
-            }
-        }
-    }
-}
-// Column geometry is invariant across rows. The integer RGB dot product equals
-// the f64 weighted sum of the bilinear raster exactly: bounded integer inputs
-// and a binary denominator 256.
-#[cfg(feature = "mode-very-high")]
-pub(super) fn secondary_gray(
-    im: ImageView<'_>,
-    width: usize,
-    height: usize,
-    gray: &mut [f32],
-    histogram: &mut [[usize; 256]; 4],
-) {
-    let columns: Vec<_> = (0..width)
-        .map(|x| {
-            let sx = ((crate::numeric::usize_f64(x) + 0.5) * crate::numeric::usize_f64(im.width)
-                / crate::numeric::usize_f64(width)
-                - 0.5)
-                .clamp(0., crate::numeric::usize_f64(im.width - 1));
-            let x0 = crate::numeric::f64_usize(sx.floor());
-            (
-                x0 * im.channels,
-                (x0 + 1).min(im.width - 1) * im.channels,
-                sx - crate::numeric::usize_f64(x0),
-            )
-        })
-        .collect();
-    let lum = |row: &[u8], i: usize| {
-        if im.channels == 1 {
-            f64::from(row[i])
-        } else {
-            f64::from(
-                77 * u32::from(row[i]) + 150 * u32::from(row[i + 1]) + 29 * u32::from(row[i + 2]),
-            ) / 256.
-        }
-    };
-    for y in 0..height {
-        let sy = ((crate::numeric::usize_f64(y) + 0.5) * crate::numeric::usize_f64(im.height)
-            / crate::numeric::usize_f64(height)
-            - 0.5)
-            .clamp(0., crate::numeric::usize_f64(im.height - 1));
-        let y0 = crate::numeric::f64_usize(sy.floor());
-        let y1 = (y0 + 1).min(im.height - 1);
-        let fy = sy - crate::numeric::usize_f64(y0);
-        let top = &im.data[y0 * im.stride..];
-        let bottom = &im.data[y1 * im.stride..];
-        for (x, &(x0, x1, fx)) in columns.iter().enumerate() {
-            let top_left = lum(top, x0);
-            let top_right = lum(top, x1);
-            let bottom_left = lum(bottom, x0);
-            let bottom_right = lum(bottom, x1);
-            let u = top_left + (top_right - top_left) * fx;
-            let v = bottom_left + (bottom_right - bottom_left) * fx;
-            let value = crate::numeric::f64_f32(u + (v - u) * fy);
-            gray[y * width + x] = value;
-            histogram[x & 3][crate::numeric::f32_usize(value)] += 1;
+        for tile in tiles.iter_mut() {
+            tile.classify(0.60);
         }
     }
 }
@@ -303,14 +173,10 @@ fn condition(gray: &mut [f32], histogram_lanes: &[[usize; 256]; 4]) -> bool {
         std::array::from_fn(|i| histogram_lanes.iter().map(|lane| lane[i]).sum());
     let quantile = |target: usize| {
         let mut sum = 0;
-        {
-            {
-                for (i, &neighbor_index) in histogram.iter().enumerate() {
-                    sum += neighbor_index;
-                    if sum > target {
-                        return crate::numeric::usize_f32(i);
-                    }
-                }
+        for (i, &neighbor_index) in histogram.iter().enumerate() {
+            sum += neighbor_index;
+            if sum > target {
+                return crate::numeric::usize_f32(i);
             }
         }
 

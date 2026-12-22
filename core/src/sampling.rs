@@ -90,14 +90,11 @@ impl<'a> ImageView<'a> {
     /// are blended horizontally before vertically. Changing either order changes
     /// rounding and can flip borderline decisions (core/README.md, Numerical
     /// rules). Interior footprints take an unclamped path with the same offsets.
-    #[cfg_attr(
-        not(feature = "mode-high"),
-        expect(
-            clippy::inline_always,
-            reason = "Inlining these inner pixel operations is measurably faster; validate any change with paired end-to-end timing."
-        ),
-        inline(always)
+    #[expect(
+        clippy::inline_always,
+        reason = "Inlining these inner pixel operations is measurably faster; validate any change with paired end-to-end timing."
     )]
+    #[inline(always)]
     pub(crate) fn bilinear(self, x: f64, y: f64) -> f32 {
         let x0 = x.floor();
         let y0 = y.floor();
@@ -147,14 +144,11 @@ impl<'a> ImageView<'a> {
         )
     }
 
-    #[cfg_attr(
-        not(feature = "mode-high"),
-        expect(
-            clippy::inline_always,
-            reason = "Inlining these inner pixel operations is measurably faster; validate any change with paired end-to-end timing."
-        ),
-        inline(always)
+    #[expect(
+        clippy::inline_always,
+        reason = "Inlining these inner pixel operations is measurably faster; validate any change with paired end-to-end timing."
     )]
+    #[inline(always)]
     pub(crate) fn gray(self, x: f64, y: f64) -> f64 {
         let x = crate::numeric::f64_usize(x.clamp(0., crate::numeric::usize_f64(self.width - 1)));
         let y = crate::numeric::f64_usize(y.clamp(0., crate::numeric::usize_f64(self.height - 1)));

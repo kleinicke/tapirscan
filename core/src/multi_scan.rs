@@ -22,11 +22,7 @@ use plan::{project_claim, projected_interval, scaled_plan};
 )]
 #[derive(Clone, Copy, Debug)]
 pub struct Policy {
-    #[cfg(any(
-        feature = "mode-medium",
-        feature = "mode-high",
-        feature = "mode-very-high"
-    ))]
+    #[cfg(not(feature = "mode-low"))]
     /// Deep-retry selection; initial discovery remains enabled for every candidate.
     pub candidate_retry_mask: u64,
     #[cfg(not(feature = "mode-low"))]
@@ -86,7 +82,6 @@ use verified_coverage::{ReuseBudget, reuse_plan, verified_claims};
 
 // Equal text can denote separate physical barcodes. Only overlapping,
 // agreeing initial detections may share the easier-frame effort allocation.
-#[cfg(any(feature = "mode-low", feature = "mode-medium"))]
 fn multiple_initial<'a>(items: impl Iterator<Item = &'a candidate_scanner::Detection>) -> bool {
     let bounds = |q: Quad| {
         [
@@ -393,27 +388,9 @@ mod tests {
                     .unwrap();
                 assert_eq!(out.len(), 3);
                 assert!(out[1].error);
-                {
-                    #[cfg(any(feature = "mode-low", feature = "mode-medium"))]
-                    {
-                        assert_eq!(out[0].work.paths, 6 + out[0].work.retry_paths);
-                    }
-                    #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-                    {
-                        assert_eq!(out[0].work.paths, 10 + out[0].work.retry_paths);
-                    }
-                }
+                assert_eq!(out[0].work.paths, 6 + out[0].work.retry_paths);
 
-                {
-                    #[cfg(any(feature = "mode-low", feature = "mode-medium"))]
-                    {
-                        assert_eq!(out[2].work.paths, 6 + out[2].work.retry_paths);
-                    }
-                    #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-                    {
-                        assert_eq!(out[2].work.paths, 10 + out[2].work.retry_paths);
-                    }
-                }
+                assert_eq!(out[2].work.paths, 6 + out[2].work.retry_paths);
 
                 assert!(out[0].work.retry_paths_pending > 0);
                 assert!(out[2].work.retry_paths_pending > 0);
@@ -447,13 +424,9 @@ mod tests {
         let mut dense = Work::default();
         let a = plan(m.0, Policy::default(), &mut dense).unwrap();
         let mut scaled = Work::default();
-        #[cfg(any(
-            feature = "mode-low",
-            feature = "mode-high",
-            feature = "mode-very-high"
-        ))]
+        #[cfg(feature = "mode-low")]
         let b = scaled_plan(m.0, Policy::default(), &mut scaled, Some(2000.), true).unwrap();
-        #[cfg(feature = "mode-medium")]
+        #[cfg(not(feature = "mode-low"))]
         let b = scaled_plan(m.0, Policy::default(), &mut scaled, Some(2_000.), true).unwrap();
 
         assert!(b.len() > 10);
@@ -464,7 +437,7 @@ mod tests {
         assert!(b.iter().any(|p| p.fraction > 0.85));
         let mut unknown = Work::default();
         let p = scaled_plan(m.0, Policy::default(), &mut unknown, None, true).unwrap();
-        assert_eq!(p.len(), if true { 256 } else { 128 });
+        assert_eq!(p.len(), 256);
         assert!(unknown.retry_paths_pending > p.len());
     }
     #[test]
@@ -511,7 +484,7 @@ mod tests {
     fn capped_schedule_covers_the_whole_extent_and_both_axes() {
         let m = scan::transform([[0., 0.], [4000., 0.], [4000., 4000.], [0., 4000.]]).unwrap();
         let p = scaled_plan(m.0, Policy::default(), &mut Work::default(), None, true).unwrap();
-        assert_eq!(p.len(), if true { 256 } else { 128 });
+        assert_eq!(p.len(), 256);
         for axis in 0..2 {
             assert!(p.iter().any(|s| s.axis == axis && s.fraction < 0.1));
             assert!(p.iter().any(|s| s.axis == axis && s.fraction > 0.9));
@@ -527,7 +500,7 @@ mod tests {
     fn unknown_large_region_executes_tiles_on_both_axes() {
         let m = scan::transform([[0., 0.], [8440., 0.], [8440., 3200.], [0., 3200.]]).unwrap();
         let p = scaled_plan(m.0, Policy::default(), &mut Work::default(), None, true).unwrap();
-        assert_eq!(p.len(), if true { 256 } else { 128 });
+        assert_eq!(p.len(), 256);
         for axis in 0..2 {
             let tiles: Vec<_> = p
                 .iter()
@@ -701,7 +674,6 @@ mod tests {
             21
         );
     }
-    #[cfg(any(feature = "mode-low", feature = "mode-medium"))]
     #[test]
     #[expect(
         clippy::float_cmp,
@@ -711,154 +683,6 @@ mod tests {
         let quad = [[0., 0.], [600., 0.], [600., 200.], [0., 200.]];
         let matrix = scan::transform(quad).unwrap().0;
         let obs = |digits, left, right, fraction| candidate_scanner::Observation {
-            short_quiet: false,
-            ambiguous: false,
-            digits,
-            axis: 0,
-            fraction,
-            left,
-            right,
-            cost: 0.01,
-            gap: 0.3,
-        };
-        let a = [5, 9, 0, 1, 2, 3, 4, 1, 2, 3, 4, 5, 7];
-        let b = [4, 0, 0, 6, 3, 8, 1, 3, 3, 3, 9, 3, 1];
-        let mut candidate = Candidate {
-            index: 0,
-            coverage: quad,
-            observations: vec![obs(a, 0.05, 0.30, 0.3), obs(b, 0.65, 0.95, 0.7)],
-            detections: vec![],
-            work: Work::default(),
-            ms: 0.,
-            error: false,
-        };
-        assert_eq!(supported_scale_width(matrix, &candidate), None);
-        candidate.observations[1].digits = a;
-        assert_eq!(supported_scale_width(matrix, &candidate), None);
-        let p = scaled_plan(
-            matrix,
-            Policy::default(),
-            &mut Work::default(),
-            supported_scale_width(matrix, &candidate),
-            true,
-        )
-        .unwrap();
-        assert_eq!(
-            p.iter()
-                .filter(|s| s.axis == 0 && s.lo == -0.15 && s.hi == 1.15)
-                .count(),
-            21
-        );
-        candidate.detections.push(candidate_scanner::Detection {
-            digits: a,
-            polygon: [
-                [389.5, 129.5],
-                [569.5, 129.5],
-                [569.5, 149.5],
-                [389.5, 149.5],
-            ],
-            support: 3,
-            axis: 0,
-        });
-        assert_eq!(
-            supported_scale_width(matrix, &candidate),
-            None,
-            "separate equal-value track cannot support smallest width"
-        );
-        candidate.detections.push(candidate_scanner::Detection {
-            digits: a,
-            polygon: [[29.5, 49.5], [179.5, 49.5], [179.5, 69.5], [29.5, 69.5]],
-            support: 3,
-            axis: 0,
-        });
-        assert!((supported_scale_width(matrix, &candidate).unwrap() - 150.).abs() < 1e-6);
-    }
-    #[cfg(feature = "mode-high")]
-    #[test]
-    #[expect(
-        clippy::float_cmp,
-        reason = "This regression checks exact deterministic samples, discrete tags or unchanged geometry; an epsilon would hide a behavior change."
-    )]
-    fn unrelated_single_row_symbols_cannot_corroborate_scale() {
-        let quad = [[0., 0.], [600., 0.], [600., 200.], [0., 200.]];
-        let matrix = scan::transform(quad).unwrap().0;
-        let obs = |digits, left, right, fraction| candidate_scanner::Observation {
-            #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-            invalid_checksum: false,
-            short_quiet: false,
-            ambiguous: false,
-            digits,
-            axis: 0,
-            fraction,
-            left,
-            right,
-            cost: 0.01,
-            gap: 0.3,
-        };
-        let a = [5, 9, 0, 1, 2, 3, 4, 1, 2, 3, 4, 5, 7];
-        let b = [4, 0, 0, 6, 3, 8, 1, 3, 3, 3, 9, 3, 1];
-        let mut candidate = Candidate {
-            index: 0,
-            coverage: quad,
-            observations: vec![obs(a, 0.05, 0.30, 0.3), obs(b, 0.65, 0.95, 0.7)],
-            detections: vec![],
-            work: Work::default(),
-            ms: 0.,
-            error: false,
-        };
-        assert_eq!(supported_scale_width(matrix, &candidate), None);
-        candidate.observations[1].digits = a;
-        assert_eq!(supported_scale_width(matrix, &candidate), None);
-        let p = scaled_plan(
-            matrix,
-            Policy::default(),
-            &mut Work::default(),
-            supported_scale_width(matrix, &candidate),
-            true,
-        )
-        .unwrap();
-        assert_eq!(
-            p.iter()
-                .filter(|s| s.axis == 0 && s.lo == -0.15 && s.hi == 1.15)
-                .count(),
-            21
-        );
-        candidate.detections.push(candidate_scanner::Detection {
-            digits: a,
-            polygon: [
-                [389.5, 129.5],
-                [569.5, 129.5],
-                [569.5, 149.5],
-                [389.5, 149.5],
-            ],
-            support: 3,
-            axis: 0,
-        });
-        assert_eq!(
-            supported_scale_width(matrix, &candidate),
-            None,
-            "separate equal-value track cannot support smallest width"
-        );
-        candidate.detections.push(candidate_scanner::Detection {
-            digits: a,
-            polygon: [[29.5, 49.5], [179.5, 49.5], [179.5, 69.5], [29.5, 69.5]],
-            support: 3,
-            axis: 0,
-        });
-        assert!((supported_scale_width(matrix, &candidate).unwrap() - 150.).abs() < 1e-6);
-    }
-    #[cfg(feature = "mode-very-high")]
-    #[test]
-    #[expect(
-        clippy::float_cmp,
-        reason = "This regression checks exact deterministic samples, discrete tags or unchanged geometry; an epsilon would hide a behavior change."
-    )]
-    fn unrelated_single_row_symbols_cannot_corroborate_scale() {
-        let quad = [[0., 0.], [600., 0.], [600., 200.], [0., 200.]];
-        let matrix = scan::transform(quad).unwrap().0;
-        let obs = |digits, left, right, fraction| candidate_scanner::Observation {
-            #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-            invalid_checksum: false,
             short_quiet: false,
             ambiguous: false,
             digits,
@@ -1069,46 +893,40 @@ mod tile_completion_tests {
 // Every candidate's fixed pass and mandatory native discovery precede this.
 // The planner has already added these rows to retry_paths_pending. Removing
 // materialized retry paths must NOT decrement that unresolved-work counter.
-#[cfg(any(feature = "mode-low", feature = "mode-very-high"))]
+#[cfg(feature = "mode-low")]
 fn defer_structurally_weak_retries(
     c: &mut Candidate,
     scaled: bool,
     paths: Vec<Segment>,
 ) -> Vec<Segment> {
+    #[cfg(feature = "mode-low")]
     {
-        #[cfg(feature = "mode-low")]
+        if scaled
+            && matches!(c.work.discovery_paths, 5 | 10)
+            && c.work.accepted_paths == 0
+            && c.work.max_run_count < 30
         {
-            if scaled
-                && matches!(c.work.discovery_paths, 5 | 10)
-                && c.work.accepted_paths == 0
-                && c.work.max_run_count < 30
-            {
-                c.work.structural_retry_skipped += paths.len();
-                Vec::new()
-            } else {
-                paths
-            }
+            c.work.structural_retry_skipped += paths.len();
+            Vec::new()
+        } else {
+            paths
         }
-        #[cfg(any(
-            feature = "mode-medium",
-            feature = "mode-high",
-            feature = "mode-very-high"
-        ))]
+    }
+    #[cfg(not(feature = "mode-low"))]
+    {
+        if scaled
+            && c.work.discovery_paths == 10
+            && c.work.accepted_paths == 0
+            && c.work.max_run_count < 30
         {
-            if scaled
-                && c.work.discovery_paths == 10
-                && c.work.accepted_paths == 0
-                && c.work.max_run_count < 30
-            {
-                c.work.structural_retry_skipped += paths.len();
-                Vec::new()
-            } else {
-                paths
-            }
+            c.work.structural_retry_skipped += paths.len();
+            Vec::new()
+        } else {
+            paths
         }
     }
 }
-#[cfg(all(test, any(feature = "mode-low", feature = "mode-very-high")))]
+#[cfg(all(test, feature = "mode-low"))]
 mod structural_retry_tests {
     use super::*;
     fn quad(x: f64, y: f64, w: f64, h: f64) -> Quad {
@@ -1163,31 +981,15 @@ mod structural_retry_tests {
             {
                 assert_eq!(c.work.retry_paths, c.work.discovery_paths);
             }
-            #[cfg(any(feature = "mode-medium", feature = "mode-high"))]
+            #[cfg(not(feature = "mode-low"))]
             {
                 assert_eq!(c.work.discovery_paths, 10);
             }
-            #[cfg(feature = "mode-very-high")]
-            {
-                assert_eq!(c.work.discovery_requests, 10);
-            }
-            #[cfg(feature = "mode-very-high")]
-            {
-                assert!(c.work.discovery_paths >= 4);
-            }
-            #[cfg(any(
-                feature = "mode-medium",
-                feature = "mode-high",
-                feature = "mode-very-high"
-            ))]
+            #[cfg(not(feature = "mode-low"))]
             {
                 assert_eq!(c.work.paths, 20);
             }
-            #[cfg(any(
-                feature = "mode-medium",
-                feature = "mode-high",
-                feature = "mode-very-high"
-            ))]
+            #[cfg(not(feature = "mode-low"))]
             {
                 assert_eq!(c.work.retry_paths, 10);
             }
@@ -1257,17 +1059,9 @@ mod structural_retry_tests {
                 {
                     assert!(matches!(c.work.discovery_paths, 5 | 10));
                 }
-                #[cfg(any(feature = "mode-medium", feature = "mode-high"))]
+                #[cfg(not(feature = "mode-low"))]
                 {
                     assert_eq!(c.work.discovery_paths, 10);
-                }
-                #[cfg(feature = "mode-very-high")]
-                {
-                    assert_eq!(c.work.discovery_requests, 10);
-                }
-                #[cfg(feature = "mode-very-high")]
-                {
-                    assert!(c.work.discovery_paths >= 4);
                 }
                 assert!(c.work.accepted_paths > 0);
                 assert_eq!(c.work.structural_retry_skipped, 0);
@@ -1336,7 +1130,6 @@ mod unresolved_256_tests {
         }
     }
 }
-#[cfg(any(feature = "mode-low", feature = "mode-medium"))]
 #[cfg(test)]
 mod adaptive_multi_tests {
     use super::*;
@@ -1397,7 +1190,7 @@ mod completion_tests {
             assert!(c.work.retry_paths > 0);
             assert_eq!(c.work.retry_paths, r.work.retry_paths);
             assert_eq!(c.work.retry_paths_pending, r.work.retry_paths_pending);
-            #[cfg(any(feature = "mode-low", feature = "mode-very-high"))]
+            #[cfg(feature = "mode-low")]
             assert_eq!(
                 c.work.structural_retry_skipped,
                 r.work.structural_retry_skipped
@@ -1406,11 +1199,7 @@ mod completion_tests {
         }
     }
 }
-#[cfg(any(
-    feature = "mode-medium",
-    feature = "mode-high",
-    feature = "mode-very-high"
-))]
+#[cfg(not(feature = "mode-low"))]
 #[cfg(test)]
 mod candidate_retry_mask_tests {
     use super::*;
@@ -1465,10 +1254,8 @@ mod candidate_retry_mask_tests {
         let control = engine
             .scan_scaled(image, &[quad], Policy::default())
             .unwrap();
-        // Very High already defers blank regions through its structural gate.
-        // Enabling bit 63 must preserve that mode's existing behavior too.
         assert_eq!(candidates[63].work.retry_paths, control[0].work.retry_paths);
-        #[cfg(not(any(feature = "mode-low", feature = "mode-very-high")))]
+        #[cfg(not(feature = "mode-low"))]
         assert!(candidates[63].work.retry_paths > 10);
     }
 }

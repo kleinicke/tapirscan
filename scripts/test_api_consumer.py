@@ -63,7 +63,7 @@ def check(manifest_path: Path, library_dir: str | None = None) -> list[dict[str,
     checks = unittest.TestCase()
     fixtures = json.loads(manifest_path.read_text())
     observations = []
-    for mode in ("low", "medium", "high", "very-high"):
+    for mode in ("low", "medium", "high"):
         for case in fixtures:
             pixels = tapirscan.PixelImage(
                 (manifest_path.parent / case["file"]).read_bytes(),

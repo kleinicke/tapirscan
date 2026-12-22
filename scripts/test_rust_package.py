@@ -69,7 +69,7 @@ def check(package: Path) -> None:
     }
     policies = ["ignore", "read", "require"]
     cases: list[dict[str, Any]] = []
-    modes: list[Mode] = ["low", "medium", "high", "very-high"]
+    modes: list[Mode] = ["low", "medium", "high"]
     for mode_index, mode in enumerate(modes):
         for image in images:
             selected = image["formats"]

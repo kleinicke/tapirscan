@@ -9,10 +9,8 @@ const commands = [];
 if (mode === "rust") {
   const matrix = release
     ? [
-        ...["low", "medium", "high", "very-high"].map((mode) => [
-          "core/Cargo.toml",
-          `mode-${mode}`,
-        ]),
+        ["core/Cargo.toml", "mode-low"],
+        ["core/Cargo.toml", "mode-medium"],
         ["multiformat/Cargo.toml", null],
         ["tools/package-source/Cargo.toml", null],
       ]

@@ -2,7 +2,7 @@
   "name": "tapirscan",
   "version": "1.8.1",
   "type": "module",
-  "description": "Orientation-aware barcode scanning with a Rust/WASM core and four effort modes",
+  "description": "Orientation-aware barcode scanning with a Rust/WASM core and three effort modes",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -41,12 +41,12 @@
       "import": "./dist/browser-worker-high.js"
     },
     "./browser/very-high": {
-      "types": "./dist/browser-very-high.d.ts",
-      "import": "./dist/browser-very-high.js"
+      "types": "./dist/browser-high.d.ts",
+      "import": "./dist/browser-high.js"
     },
     "./browser/very-high/worker": {
-      "types": "./dist/browser-worker-very-high.d.ts",
-      "import": "./dist/browser-worker-very-high.js"
+      "types": "./dist/browser-worker-high.d.ts",
+      "import": "./dist/browser-worker-high.js"
     },
     "./camera": {
       "types": "./dist/camera.d.ts",
@@ -66,8 +66,8 @@
     },
     "./wasm/low.wasm": "./wasm/low.wasm",
     "./wasm/medium.wasm": "./wasm/medium.wasm",
-    "./wasm/high.wasm": "./wasm/high.wasm",
-    "./wasm/very-high.wasm": "./wasm/very-high.wasm",
+    "./wasm/high.wasm": "./wasm/medium.wasm",
+    "./wasm/very-high.wasm": "./wasm/medium.wasm",
     "./wasm/write.wasm": "./wasm/write.wasm"
   },
   "files": [
@@ -76,8 +76,6 @@
     "THIRD_PARTY_NOTICES.md",
     "wasm/low.wasm",
     "wasm/medium.wasm",
-    "wasm/high.wasm",
-    "wasm/very-high.wasm",
     "wasm/write.wasm",
     "wasm/build.json"
   ],

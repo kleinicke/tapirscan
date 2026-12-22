@@ -77,10 +77,6 @@ pub(super) fn verified_claims(
             continue;
         };
         for o in &c.observations {
-            #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-            if o.invalid_checksum {
-                continue;
-            }
             let (Ok(a), Ok(b)) = (
                 candidate_scanner::point(m.0, o.axis, o.left, o.fraction),
                 candidate_scanner::point(m.0, o.axis, o.right, o.fraction),
@@ -539,21 +535,17 @@ mod reuse_tests {
         );
         for ambiguous in [false, true] {
             let mut c = candidate(q, vec![detection(band, 1)]);
-            {
-                c.observations.push(candidate_scanner::Observation {
-                    #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-                    invalid_checksum: false,
-                    short_quiet: false,
-                    ambiguous,
-                    digits: if ambiguous { [1; 13] } else { [2; 13] },
-                    axis: 0,
-                    fraction: 0.4,
-                    left: 0.1,
-                    right: 0.6,
-                    cost: 0.,
-                    gap: 1.,
-                });
-            }
+            c.observations.push(candidate_scanner::Observation {
+                short_quiet: false,
+                ambiguous,
+                digits: if ambiguous { [1; 13] } else { [2; 13] },
+                axis: 0,
+                fraction: 0.4,
+                left: 0.1,
+                right: 0.6,
+                cost: 0.,
+                gap: 1.,
+            });
 
             assert!(
                 verified_claims(
@@ -643,25 +635,13 @@ mod reuse_tests {
                 {
                     assert!(matches!(c.work.paths - c.work.retry_paths, 3 | 6));
                 }
-                #[cfg(any(feature = "mode-medium", feature = "mode-high"))]
+                #[cfg(not(feature = "mode-low"))]
                 {
                     assert_eq!(c.work.discovery_paths, 10);
                 }
-                #[cfg(feature = "mode-medium")]
+                #[cfg(not(feature = "mode-low"))]
                 {
                     assert_eq!(c.work.paths, c.work.retry_paths + 6);
-                }
-                #[cfg(feature = "mode-very-high")]
-                {
-                    assert_eq!(c.work.discovery_requests, 10);
-                }
-                #[cfg(feature = "mode-very-high")]
-                {
-                    assert!(c.work.discovery_paths >= 4);
-                }
-                #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-                {
-                    assert_eq!(c.work.paths, c.work.retry_paths + 10);
                 }
                 assert!(
                     c.detections
@@ -805,21 +785,17 @@ mod extension_tests {
         assert!(claims[0][2][1] > 100.);
         for ambiguous in [false, true] {
             let mut c = make();
-            {
-                c.observations.push(candidate_scanner::Observation {
-                    #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-                    invalid_checksum: false,
-                    short_quiet: false,
-                    ambiguous,
-                    digits: if ambiguous { [1; 13] } else { [2; 13] },
-                    axis: 0,
-                    fraction: 75. / 140.,
-                    left: 20. / 420.,
-                    right: 400. / 420.,
-                    cost: 0.,
-                    gap: 1.,
-                });
-            }
+            c.observations.push(candidate_scanner::Observation {
+                short_quiet: false,
+                ambiguous,
+                digits: if ambiguous { [1; 13] } else { [2; 13] },
+                axis: 0,
+                fraction: 75. / 140.,
+                left: 20. / 420.,
+                right: 400. / 420.,
+                cost: 0.,
+                gap: 1.,
+            });
 
             assert!(
                 verified_claims(&[c], &mut budget(), &mut Work::default(), image(&p)).is_empty(),
@@ -996,17 +972,9 @@ mod stacked_extension_regressions {
                             "both normalized axes and at least five native module-axis rows"
                         );
                     }
-                    #[cfg(any(feature = "mode-medium", feature = "mode-high"))]
+                    #[cfg(not(feature = "mode-low"))]
                     {
                         assert_eq!(c.work.discovery_paths, 10);
-                    }
-                    #[cfg(feature = "mode-very-high")]
-                    {
-                        assert_eq!(c.work.discovery_requests, 10);
-                    }
-                    #[cfg(feature = "mode-very-high")]
-                    {
-                        assert!(c.work.discovery_paths >= 4);
                     }
                     for (digits, sign) in [(A, -1.), (second, 1.)] {
                         if !c.detections.iter().any(|d| {

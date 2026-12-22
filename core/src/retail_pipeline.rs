@@ -242,8 +242,6 @@ impl Collector {
             digits[0] = 10 + r.format as u8;
             digits[5..].copy_from_slice(&r.digits);
             let o = Observation {
-                #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-                invalid_checksum: false,
                 digits,
                 axis,
                 fraction: f,
@@ -275,8 +273,6 @@ impl Collector {
                 break;
             }
             rows.push(Observation {
-                #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-                invalid_checksum: false,
                 digits: [0; 13],
                 axis,
                 fraction: f,
@@ -292,7 +288,7 @@ impl Collector {
     /// Medium: EAN-8 and UPC-E reads the rows collected so far already assemble into, for
     /// effort selection only. A small probe budget per box, separate from the frame's and the
     /// final assembly's; a truncated box contributes nothing.
-    #[cfg(feature = "mode-medium")]
+    #[cfg(not(feature = "mode-low"))]
     pub(crate) fn probe(&self, im: ImageView<'_>) -> Vec<crate::candidate_scanner::Detection> {
         let mut reads = Vec::new();
         for (q, obs) in &self.groups {

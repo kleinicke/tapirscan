@@ -52,7 +52,7 @@ test("package verification rejects WASM files built from different source", asyn
         "camera-controls.d.ts",
         "session.js",
         "session.d.ts",
-        ...["low", "medium", "high", "very-high"].flatMap((mode) => [
+        ...["low", "medium", "high"].flatMap((mode) => [
           `browser-${mode}.js`,
           `browser-${mode}.d.ts`,
           `browser-worker-${mode}.js`,

@@ -1039,7 +1039,6 @@ fn decode_runs(
         let mut decoded =
             linear::decode(&sampler.runs, first, directed_mask(active_mask, from, to));
         supplement_ean(&sampler.runs, first, active_mask, &mut decoded);
-        #[cfg(any(feature = "low", feature = "medium"))]
         if candidate.profile.contrast() > 0. && decoded.is_empty() {
             supplement_ean8_visual(
                 &sampler.runs,
@@ -1242,7 +1241,6 @@ fn supplement_ean(runs: &[f32], first_black: bool, mask: u64, out: &mut Vec<line
     }
 }
 
-#[cfg(any(feature = "low", feature = "medium"))]
 fn supplement_ean8_visual(runs: &[f32], first_black: bool, mask: u64, out: &mut Vec<linear::Read>) {
     if mask & linear::EAN8 == 0 {
         return;
@@ -1297,5 +1295,5 @@ mod tests;
 #[cfg(test)]
 mod restored_quiet_tests;
 
-#[cfg(all(test, any(feature = "low", feature = "medium")))]
+#[cfg(test)]
 mod source_ean8_tests;

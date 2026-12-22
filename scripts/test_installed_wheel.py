@@ -16,7 +16,7 @@ import importlib.util, json, pathlib, sys
 import tapirscan
 assert importlib.util.find_spec("tapirscan.pyzbar") is None
 pixels = pathlib.Path(sys.argv[1]).read_bytes()
-for mode in ('low', 'medium', 'high', 'very-high'):
+for mode in ('low', 'medium', 'high'):
     with tapirscan.Scanner(mode) as scanner:
         result = scanner.scan(
             tapirscan.PixelImage(pixels, width=480, height=180)
@@ -30,7 +30,7 @@ with tapirscan.Scanner('medium') as scanner:
     if [b.text for b in result.barcodes] != ['tapirscan.write']:
         raise AssertionError(('write', result))
 print(json.dumps({
-    'package': tapirscan.__file__, 'modes': 4, 'bundled': True, 'write': True
+    'package': tapirscan.__file__, 'modes': 3, 'bundled': True, 'write': True
 }))
 """
 

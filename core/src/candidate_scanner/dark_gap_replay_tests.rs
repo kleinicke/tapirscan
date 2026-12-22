@@ -94,22 +94,7 @@ fn specular_light_density_loss_preserves_dark_bar_continuity() {
     }
     let quad = [[0., 0.], [384., 0.], [384., 4.], [0., 4.]];
     let m = scan::transform(quad).unwrap().0;
-    #[cfg(any(feature = "mode-low", feature = "mode-medium"))]
     let a = Observation {
-        short_quiet: false,
-        ambiguous: false,
-        digits: [0; 13],
-        axis: 0,
-        fraction: 0.125,
-        left: 0.,
-        right: 1.,
-        cost: 0.,
-        gap: 1.,
-    };
-    #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-    let a = Observation {
-        #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-        invalid_checksum: false,
         short_quiet: false,
         ambiguous: false,
         digits: [0; 13],
@@ -121,15 +106,7 @@ fn specular_light_density_loss_preserves_dark_bar_continuity() {
         gap: 1.,
     };
 
-    #[cfg(any(feature = "mode-low", feature = "mode-medium"))]
     let b = Observation {
-        fraction: 0.625,
-        ..a
-    };
-    #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-    let b = Observation {
-        #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-        invalid_checksum: false,
         fraction: 0.625,
         ..a
     };

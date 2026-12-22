@@ -362,11 +362,7 @@ fn projection_angle(
             }
         }
     }
-    #[cfg(any(
-        feature = "mode-medium",
-        feature = "mode-high",
-        feature = "mode-very-high"
-    ))]
+    #[cfg(not(feature = "mode-low"))]
     {
         angle = exhaustive_angle(edges, initial, offset, &mut bins);
     }
@@ -375,11 +371,7 @@ fn projection_angle(
 
 /// Evaluate all 21 half-degree angles in one pass over the edges. Each angle keeps its own
 /// bins and the edge order of per-angle loops, so scores match a loop per angle bit for bit.
-#[cfg(any(
-    feature = "mode-medium",
-    feature = "mode-high",
-    feature = "mode-very-high"
-))]
+#[cfg(not(feature = "mode-low"))]
 fn exhaustive_angle(edges: &[Edge], initial: f64, offset: f64, bins: &mut Vec<f32>) -> f64 {
     let mut best = f64::NEG_INFINITY;
     let mut angle = initial;

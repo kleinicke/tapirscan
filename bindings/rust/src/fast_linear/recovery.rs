@@ -1,4 +1,4 @@
-//! Source-profile recovery for localized regions in Medium, High and Very High:
+//! Source-profile recovery for localized regions in Medium:
 //! contrast, color and polarity variants, band probes, and bridge decoding that
 //! proves separate recovered bands belong to one physical symbol.
 use super::{Candidate, DENSITY, ROWS, SourceProfile, point, sample_line};
@@ -10,7 +10,7 @@ use crate::{
 use barcode_multiformat::linear;
 use barcode_research_core::numeric::usize_f64;
 
-/// Reuse confirmed oriented source profiles for localized regions in Medium, High and Very High.
+/// Reuse confirmed oriented source profiles for localized regions.
 pub(crate) fn recover_proposals(
     image: Image<'_>,
     proposals: &[crate::Proposal],
@@ -799,7 +799,7 @@ fn bridge_line(
     false
 }
 
-#[cfg(all(test, feature = "medium"))]
+#[cfg(all(test, not(feature = "low")))]
 mod band_probe_tests;
 #[cfg(test)]
 mod bridge_tests;

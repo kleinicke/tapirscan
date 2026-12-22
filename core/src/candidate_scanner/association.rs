@@ -272,82 +272,6 @@ pub(crate) fn assemble_many_budget_options(
     result
 }
 
-#[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-#[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-pub(super) fn invalid_contains(detection: &Detection, p: [f64; 2]) -> bool {
-    let (mut positive, mut negative) = (false, false);
-    for i in 0..4 {
-        let a = detection.polygon[i];
-        let b = detection.polygon[(i + 1) % 4];
-        let c = (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
-        positive |= c > 1e-6;
-        negative |= c < -1e-6;
-    }
-    !(positive && negative)
-}
-
-#[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-#[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-pub(super) fn invalid_interval(
-    matrix: [f64; 9],
-    t: &Detection,
-    o: &Observation,
-) -> Option<([f64; 2], [f64; 2])> {
-    if o.axis != t.axis || o.digits != t.digits {
-        return None;
-    }
-    let (a, b) = (
-        point(matrix, o.axis, o.left, o.fraction).ok()?,
-        point(matrix, o.axis, o.right, o.fraction).ok()?,
-    );
-    (invalid_contains(t, a) && invalid_contains(t, b)).then_some((a, b))
-}
-
-#[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-#[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-pub(super) fn invalid_track_spaced(
-    m: [f64; 9],
-    t: &Detection,
-    observations: &[Observation],
-    budget: &mut AssociationBudget,
-    work: &mut Work,
-) -> bool {
-    if t.support < 3 {
-        return false;
-    }
-    let mut rows = Vec::new();
-    for o in observations {
-        if !budget.check(work) {
-            return false;
-        }
-        if let Some((a, b)) = invalid_interval(m, t, o) {
-            rows.push((o.fraction, a, b));
-        }
-    }
-    rows.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let mut selected: Vec<([f64; 2], [f64; 2])> = Vec::new();
-    'rows: for (_, a, b) in rows {
-        for (x, y) in &selected {
-            if !budget.check(work) {
-                return false;
-            }
-            let v = [y[0] - x[0], y[1] - x[1]];
-            let n = v[0].hypot(v[1]);
-            if n <= 0.
-                || ((a[0] - x[0]) * v[1] - (a[1] - x[1]) * v[0]).abs() / n < 1. - 1e-6
-                || ((b[0] - y[0]) * v[1] - (b[1] - y[1]) * v[0]).abs() / n < 1. - 1e-6
-            {
-                continue 'rows;
-            }
-        }
-        selected.push((a, b));
-        if selected.len() == 3 {
-            return true;
-        }
-    }
-    false
-}
-
 #[expect(
     clippy::float_cmp,
     reason = "These values identify the same sampled path or decoded interval; approximate equality would merge distinct evidence and change work ordering."
@@ -365,63 +289,6 @@ pub(super) fn assemble_many_budget_inner(
     budget: &mut AssociationBudget,
     allow_single_row: bool,
 ) -> Vec<Detection> {
-    #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-    {
-        #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-        if observations.iter().any(|o| o.invalid_checksum) {
-            let invalid: Vec<_> = observations
-                .iter()
-                .filter(|o| o.invalid_checksum)
-                .map(|o| {
-                    let mut o = *o;
-                    o.invalid_checksum = false;
-                    o.ambiguous = false;
-                    o
-                })
-                .collect();
-            // Same grouping/continuity machinery, but invalid values are never emitted.
-            let tracks: Vec<_> =
-                assemble_many_budget_inner(im, m, &invalid, work, source_support, budget, false)
-                    .into_iter()
-                    .filter(|t| invalid_track_spaced(m, t, &invalid, budget, work))
-                    .collect();
-            let mut valid: Vec<_> = observations
-                .iter()
-                .filter(|o| !o.invalid_checksum)
-                .copied()
-                .collect();
-            for mut o in invalid {
-                let mut supported = false;
-                for t in &tracks {
-                    if !budget.check(work) {
-                        break;
-                    }
-                    if invalid_interval(m, t, &o).is_some() {
-                        supported = true;
-                        break;
-                    }
-                }
-                if supported {
-                    o.ambiguous = true;
-                    valid.push(o);
-                    work.invalid_consensus_blocks += 1;
-                }
-                if work.association_truncated > 0 {
-                    break;
-                }
-            }
-            return assemble_many_budget_inner(
-                im,
-                m,
-                &valid,
-                work,
-                source_support,
-                budget,
-                allow_single_row,
-            );
-        }
-    }
-
     let mut density_cache = std::collections::HashMap::new();
     let mut results = vec![];
     for axis in 0..2 {
@@ -619,22 +486,13 @@ pub(super) fn assemble_many_budget_inner(
                 let pixels = if strong {
                     1.
                 } else {
-                    {
-                        #[cfg(any(feature = "mode-low", feature = "mode-medium"))]
-                        {
-                            (distance(left, right)
-                                / match a.digits[0] {
-                                    14 => 67.,
-                                    18 => 51.,
-                                    _ => 95.,
-                                })
-                            .clamp(2., 12.)
-                        }
-                        #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-                        {
-                            (distance(left, right) / 95.).clamp(2., 12.)
-                        }
-                    }
+                    (distance(left, right)
+                        / match a.digits[0] {
+                            14 => 67.,
+                            18 => 51.,
+                            _ => 95.,
+                        })
+                    .clamp(2., 12.)
                 };
                 pixels / cross.max(1.)
             } else {

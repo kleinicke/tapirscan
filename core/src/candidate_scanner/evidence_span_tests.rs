@@ -15,22 +15,7 @@ fn weak_repeated_edges_need_wider_source_support() {
     let im = ImageView::new(&pixels, width, h, 1, width).unwrap();
     let quad = [[0., 0.], [360., 0.], [360., 100.], [0., 100.]];
     let m = scan::transform(quad).unwrap().0;
-    #[cfg(any(feature = "mode-low", feature = "mode-medium"))]
     let obs = |f, cost, gap| Observation {
-        short_quiet: false,
-        ambiguous: false,
-        digits: d,
-        axis: 0,
-        fraction: f,
-        left: 30. / 360.,
-        right: 315. / 360.,
-        cost,
-        gap,
-    };
-    #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-    let obs = |f, cost, gap| Observation {
-        #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-        invalid_checksum: false,
         short_quiet: false,
         ambiguous: false,
         digits: d,

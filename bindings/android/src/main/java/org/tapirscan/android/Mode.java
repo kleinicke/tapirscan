@@ -6,10 +6,14 @@ public enum Mode {
     LOW(0, "low"),
     /** Default balance of work and recovery. */
     MEDIUM(1, "medium"),
-    /** Additional effort and source-detail recovery. */
-    HIGH(2, "high"),
-    /** Highest available effort, including an additional localization grid. */
-    VERY_HIGH(3, "very-high");
+    /**
+     * Everything {@link #MEDIUM} does, then again on altered copies of the image: a few more codes
+     * in difficult images for two to three times the time.
+     */
+    HIGH(2, "high");
+
+    /** The former fourth mode, now the same as {@link #HIGH}. */
+    public static final Mode VERY_HIGH = HIGH;
 
     private final int code;
     private final String schemaName;
@@ -29,7 +33,7 @@ public enum Mode {
         throw new IllegalStateException("Unknown native mode " + code);
     }
 
-    /** Stable name shared with the other language bindings, such as {@code "very-high"}. */
+    /** Stable name shared with the other language bindings, such as {@code "medium"}. */
     @Override
     public String toString() {
         return schemaName;

@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-# Mode order defines engine IDs; budgets live in bindings/rust/src/effort.rs.
+# The compiled engines; High runs Medium's (bindings/rust/api/copies.rs).
 MODES = tuple(
     json.loads((ROOT / "config/modes.json").read_text(encoding="utf-8"))["modes"]
 )

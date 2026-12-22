@@ -55,8 +55,8 @@ fn texts(data: &[u8], mask: u64) -> Vec<String> {
         .collect()
 }
 
-/// High and Very High read EAN-13 from the 5-pixel and EAN-8 from the 2-pixel
-/// checkerboard, and `DataBar` from the zone plate, before texture reads were rejected.
+/// Regression: EAN-13 was read from the 5-pixel and EAN-8 from the 2-pixel checkerboard,
+/// and `DataBar` from the zone plate, before texture reads were rejected.
 #[test]
 fn periodic_textures_give_no_linear_reads() {
     for cell in [2, 5] {
@@ -162,8 +162,8 @@ fn random_bar_frames_keep_no_retail_proposals() {
 }
 
 /// Pixel quantization hides the repetition of 3- and 4-pixel rings and of 3-pixel stripes
-/// at 7 degrees from run widths; boxes along such stripes follow their moire. Main kept up
-/// to 8 proposals with 850 decoding paths on these frames (High and Very High).
+/// at 7 degrees from run widths; boxes along such stripes follow their moire. A scanner
+/// that keeps them spends hundreds of decoding paths.
 #[test]
 fn fine_ring_and_stripe_frames_keep_few_retail_proposals() {
     use barcode_research_core::numeric::usize_f64;

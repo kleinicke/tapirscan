@@ -6,13 +6,7 @@ use crate::{
     scan,
 };
 
-pub(crate) const MAX_ATTEMPTS: usize = if cfg!(feature = "mode-medium") {
-    2
-} else if cfg!(feature = "mode-high") {
-    4
-} else {
-    6
-};
+pub(crate) const MAX_ATTEMPTS: usize = 2;
 
 fn eligible(candidate: &Candidate) -> bool {
     if candidate.error
@@ -21,14 +15,9 @@ fn eligible(candidate: &Candidate) -> bool {
     {
         return false;
     }
-    // Medium reuses evidence already gathered by ordinary decoding. Texture
-    // without a guard, or repeated visually invalid checksum evidence, does
-    // not justify another search. Higher efforts may revisit distorted reads.
-    #[cfg(feature = "mode-medium")]
-    if candidate.work.guard_pass == 0 || candidate.work.invalid_visual_seen >= 2 {
-        return false;
-    }
-    true
+    // Texture without a guard, or repeated visually invalid checksum evidence, does
+    // not justify another search.
+    candidate.work.guard_pass > 0 && candidate.work.invalid_visual_seen < 2
 }
 
 pub(crate) fn recover(
@@ -61,27 +50,12 @@ pub(crate) fn recover(
             candidate.work.retry_paths_pending += 1;
             return;
         }
-        let regions = photo::regions(image, q, !cfg!(feature = "mode-medium"));
-        for q in regions
-            .into_iter()
-            .take(if cfg!(feature = "mode-medium") { 1 } else { 2 })
-        {
-            if *attempts == 0 {
-                candidate.work.retry_paths_pending += 1;
-                return;
-            }
+        if let Some(q) = photo::region(image, q) {
             *attempts -= 1;
             candidate.work.retry_paths += 1;
-            let mut output = photo::scan(image, q, false);
+            let output = photo::scan(image, q);
             candidate.work.decoder_calls += output.trials;
             candidate.work.samples += output.pixels;
-            if cfg!(feature = "mode-very-high") && !photo::accepted(&output) && *attempts > 0 {
-                *attempts -= 1;
-                candidate.work.retry_paths += 1;
-                output = photo::scan(image, q, true);
-                candidate.work.decoder_calls += output.trials;
-                candidate.work.samples += output.pixels;
-            }
             if !photo::accepted(&output) {
                 continue;
             }
@@ -103,8 +77,6 @@ pub(crate) fn recover(
                 .map(|fraction| {
                     let offset = h.shear * (fraction - 0.5);
                     Observation {
-                        #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-                        invalid_checksum: false,
                         short_quiet: false,
                         ambiguous: false,
                         digits: h.result.digits,
@@ -234,9 +206,8 @@ mod tests {
         assert_eq!(c.work.retry_paths_pending, 1);
     }
 
-    #[cfg(feature = "mode-medium")]
     #[test]
-    fn weak_or_repeated_invalid_evidence_does_not_enter_medium_recovery() {
+    fn weak_or_repeated_invalid_evidence_does_not_enter_recovery() {
         let (bytes, q) = fixture();
         let image = ImageView::new(&bytes, 160, 100, 1, 160).unwrap();
         for (guards, invalid) in [(0, 0), (3, 2)] {

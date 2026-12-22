@@ -5,6 +5,7 @@
 mod code39_variants;
 mod content;
 mod content_kind;
+mod copies;
 #[allow(missing_docs)]
 #[path = "../generated/mod.rs"]
 mod engine;
@@ -135,10 +136,6 @@ enum Engine {
     Low(engine::low::Scanner),
     #[cfg(tapirscan_mode_medium)]
     Medium(engine::medium::Scanner),
-    #[cfg(tapirscan_mode_high)]
-    High(engine::high::Scanner),
-    #[cfg(tapirscan_mode_very_high)]
-    VeryHigh(engine::very_high::Scanner),
     Unavailable,
 }
 
@@ -160,11 +157,7 @@ impl Scanner {
             #[cfg(tapirscan_mode_low)]
             Mode::Low => Engine::Low(engine::low::Scanner::default()),
             #[cfg(tapirscan_mode_medium)]
-            Mode::Medium => Engine::Medium(engine::medium::Scanner::default()),
-            #[cfg(tapirscan_mode_high)]
-            Mode::High => Engine::High(engine::high::Scanner::default()),
-            #[cfg(tapirscan_mode_very_high)]
-            Mode::VeryHigh => Engine::VeryHigh(engine::very_high::Scanner::default()),
+            Mode::Medium | Mode::High => Engine::Medium(engine::medium::Scanner::default()),
             #[allow(unreachable_patterns)]
             _ => Engine::Unavailable,
         };
@@ -300,10 +293,20 @@ impl Scanner {
             diagnostics,
             options.stop_after_first,
         )?;
+        if !options.stop_after_first {
+            self.scan_sheet_tiles(start, source, formats, &mut result)?;
+        }
+        if self.options.mode == Mode::High {
+            self.scan_copies(
+                start,
+                source,
+                formats,
+                options.stop_after_first,
+                &mut result,
+            )?;
+        }
         if options.stop_after_first {
             result.barcodes.truncate(1);
-        } else {
-            self.scan_sheet_tiles(start, source, formats, &mut result)?;
         }
         drop_misreads_of_checked(&mut result.barcodes);
         if let Some(reduced) = reduced {
@@ -366,10 +369,6 @@ impl Scanner {
             Engine::Low(scanner) => run!(scanner, low),
             #[cfg(tapirscan_mode_medium)]
             Engine::Medium(scanner) => run!(scanner, medium),
-            #[cfg(tapirscan_mode_high)]
-            Engine::High(scanner) => run!(scanner, high),
-            #[cfg(tapirscan_mode_very_high)]
-            Engine::VeryHigh(scanner) => run!(scanner, very_high),
             Engine::Unavailable => {
                 return Err(Error::InvalidOptions(
                     "selected scanner mode is not enabled in this build",
@@ -435,6 +434,38 @@ impl Scanner {
         result.barcodes.extend(extra);
         Ok(())
     }
+
+    /// High's scans of altered [`copies`] of `source`: add each read that lies on none of
+    /// the reads so far. The copies' undecoded regions are not reported.
+    fn scan_copies(
+        &mut self,
+        start: &timer::Timer,
+        source: Image<'_>,
+        formats: Formats,
+        stop_after_first: bool,
+        result: &mut InspectionResult,
+    ) -> Result<(), Error> {
+        for alteration in copies::alterations(source.width, source.height) {
+            if stop_after_first && !result.barcodes.is_empty() {
+                break;
+            }
+            let Some(copy) = copies::Copy::new(source, alteration) else {
+                continue;
+            };
+            let image = copy.image();
+            let size = [image.width, image.height];
+            let scan = self.scan_frame(start, image, size, formats, false, stop_after_first)?;
+            for mut barcode in scan.barcodes {
+                copy.to_source(&mut barcode.polygon);
+                let known = &mut result.barcodes;
+                known.retain(|cut| cut.text == barcode.text || !covers(&barcode, cut));
+                if !known.iter().any(|known| same_place(known, &barcode)) {
+                    known.push(barcode);
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Frames above this long side may take the sheet tile pass.
@@ -489,6 +520,12 @@ fn covers(known: &Barcode, read: &Barcode) -> bool {
     known.format == read.format
         && known.text.contains(read.text.as_str())
         && boxes_overlap(&known.polygon, &read.polygon)
+}
+
+/// Whether two reads lie on the same bars or modules: most of the smaller one is inside
+/// the other.
+fn same_place(a: &Barcode, b: &Barcode) -> bool {
+    inside_share(&a.polygon, &b.polygon).max(inside_share(&b.polygon, &a.polygon)) >= 0.5
 }
 
 /// Formats without a check character, whose readers can pass a misread of a symbol of

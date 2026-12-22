@@ -1,12 +1,25 @@
 //! Bounded source contrast recovery for selected matrix readers.
 
-/// How [`region_retries`] reads a region's crop: the reader formats and effort, the
-/// detector mode (`formats::scan_reader_with_mode`) and the copies, in order.
+/// A copy of a crop that the retries of pending matrix regions read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CropCopy {
+    Plain,
+    Sharpened,
+    /// Doubled in width and height.
+    Doubled,
+}
+
+impl CropCopy {
+    /// Every copy, in reading order.
+    pub(crate) const ALL: &'static [Self] = &[Self::Plain, Self::Sharpened, Self::Doubled];
+}
+
+/// How [`region_retries`] reads a region's crop: the reader formats, the detector mode
+/// (`formats::scan_reader_with_mode`) and the copies, in order.
 pub(crate) struct CropReader {
     pub mask: u64,
-    pub effort: usize,
     pub mode: barcode_multiformat::DetectorMode,
-    pub copies: &'static [crate::formats::CropCopy],
+    pub copies: &'static [CropCopy],
 }
 
 /// The crop window of `region` in a `width` x `height` frame (`crop_bounds`), unless it
@@ -30,7 +43,6 @@ pub(crate) fn region_retries(
     region: &barcode_multiformat::regions::Region,
     reader: &CropReader,
 ) -> Vec<barcode_multiformat::Scan> {
-    use crate::formats::CropCopy;
     let (w, h) = (x1 - x0, y1 - y0);
     let mut crop = Vec::with_capacity(w * h);
     for y in y0..y1 {
@@ -48,7 +60,7 @@ pub(crate) fn region_retries(
             w * scale,
             h * scale,
             reader.mask,
-            reader.effort,
+            1,
             reader.mode,
         );
         retry.barcodes.retain(|r| {
@@ -118,7 +130,6 @@ pub(crate) fn reduced_retry(
     width: usize,
     window: [usize; 4],
     mask: u64,
-    effort: usize,
 ) -> barcode_multiformat::Scan {
     let [x0, y0, x1, y1] = window;
     let factor = (x1 - x0)
@@ -127,7 +138,7 @@ pub(crate) fn reduced_retry(
         .max(2);
     let (small, w, h) =
         barcode_research_core::qr_frontend::window_pixels(pixels, width, window, factor);
-    let mut retry = crate::formats::scan_reader(&small, w, h, mask, effort);
+    let mut retry = crate::formats::scan_reader(&small, w, h, mask, 1);
     map_back(
         &mut retry,
         barcode_multiformat::numeric::usize_f32(factor),
@@ -231,53 +242,5 @@ mod coverage_tests {
             region,
             [region[0], region[3], region[2], region[1]]
         ));
-    }
-}
-
-/// Histogram normalization for bounded, otherwise unresolved higher-effort QR frames.
-#[cfg(any(feature = "high", feature = "very-high"))]
-pub(crate) fn equalize(pixels: &[u8]) -> Vec<u8> {
-    let mut histogram = [0_usize; 256];
-    for &value in pixels {
-        histogram[usize::from(value)] += 1;
-    }
-    let last = histogram.iter().rposition(|&count| count != 0).unwrap_or(0);
-    let step = (pixels.len() - histogram[last]) / 255;
-    if step == 0 {
-        return pixels.to_vec();
-    }
-    let mut sum = step / 2;
-    let table: [u8; 256] = std::array::from_fn(|value| {
-        let normalized = u8::try_from((sum / step).min(255)).expect("clamped intensity");
-        sum += histogram[value];
-        normalized
-    });
-    pixels
-        .iter()
-        .map(|&value| table[usize::from(value)])
-        .collect()
-}
-
-#[cfg(all(test, any(feature = "high", feature = "very-high")))]
-mod normalization_tests {
-    #[test]
-    fn histogram_normalization_matches_independent_reference_and_preserves_flat_frames() {
-        // Expected intensities independently generated with Pillow ImageOps.equalize.
-        let bands = [(0, 512), (64, 256), (128, 384), (192, 128), (255, 256)];
-        let input: Vec<u8> = bands
-            .into_iter()
-            .flat_map(|(value, count)| std::iter::repeat_n(value, count))
-            .collect();
-        let output = super::equalize(&input);
-        let mut start = 0;
-        for ((_, count), expected) in bands.into_iter().zip([0, 102, 154, 230, 255]) {
-            assert!(output[start..start + count].iter().all(|&v| v == expected));
-            start += count;
-        }
-        for value in [0, 127, 255] {
-            let flat = vec![value; 1024];
-            assert_eq!(super::equalize(&flat), flat);
-        }
-        assert!(super::equalize(&[]).is_empty(), "expected no samples");
     }
 }

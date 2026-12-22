@@ -35,7 +35,7 @@ fn native_parity() {
         }
         .with_stride(case.stride);
         let mut scanner = Scanner::new(ScannerOptions {
-            mode: [Mode::Low, Mode::Medium, Mode::High, Mode::VeryHigh][case.mode],
+            mode: [Mode::Low, Mode::Medium, Mode::High][case.mode],
             formats: Formats::try_from(case.formats).unwrap(),
             ean_add_on_policy: [
                 EanAddOnPolicy::Ignore,

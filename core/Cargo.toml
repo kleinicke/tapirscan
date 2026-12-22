@@ -15,8 +15,6 @@ barcode-multiformat={path="../multiformat"}
 default = ["mode-medium"]
 "mode-low" = []
 "mode-medium" = []
-"mode-high" = []
-"mode-very-high" = []
 "native-timing" = []
 "diagnostic-retry-trace" = []
 "diagnostic-tile-events" = []

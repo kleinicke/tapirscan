@@ -156,7 +156,7 @@ def build_server(  # noqa: C901, PLR0915
         path: str | None = None,
         image_base64: str | None = None,
         formats: str = "common",
-        mode: Literal["low", "medium", "high", "very-high"] = "medium",
+        mode: Literal["low", "medium", "high"] = "medium",
     ) -> dict[str, Any]:
         """Scan an image and decode every barcode and QR code in it.
 
@@ -166,7 +166,7 @@ def build_server(  # noqa: C901, PLR0915
         Code 128/39, ITF, QR and Data Matrix, "all" adds PDF417, Aztec, MaxiCode,
         DataBar and more (see list_barcode_formats). Opt-in formats (postal,
         Han Xin, MicroPDF417...) must be named. `mode` trades speed for reads:
-        medium is the default; use high or very-high for blurry or tiny codes.
+        medium is the default; use high for blurry or tiny codes.
         Returns each code's text, format and position (polygon, rect in pixels).
         """
         img = _load_image(files, path, image_base64)

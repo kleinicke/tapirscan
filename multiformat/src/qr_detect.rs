@@ -1,7 +1,6 @@
 //! Project-owned QR finder grouping, projective grid estimation and sampling.
 //! Mode-dependent choices arrive as a [`Policy`]: this crate has no mode features.
 mod alignment_cached;
-mod curved;
 mod finder_index;
 mod grid;
 mod micro;
@@ -338,14 +337,13 @@ fn transpose_if_mirrored(matrix: &[bool], n: usize, mirror: bool) -> std::borrow
 
 /// Resample module centers in gray and threshold each module against the mean of
 /// its 7x7 module neighborhood, which follows shadows across the symbol; then
-/// decode. With `erasures`, also retry with the lowest-margin modules as erasures.
+/// decode.
 fn gray_decode(
     gray: &[u8],
     [width, height]: [usize; 2],
     n: usize,
     transform: &[f32; 8],
     hard: &[bool],
-    erasures: bool,
 ) -> Option<qr::Payload> {
     let mut values = Vec::with_capacity(n * n);
     for y in 0..n {
@@ -376,7 +374,6 @@ fn gray_decode(
     }
     let radius = 3;
     let mut bits = vec![false; n * n];
-    let mut margins = erasures.then(|| vec![0_i32; n * n]);
     for y in 0..n {
         for x in 0..n {
             let (x0, y0, x1, y1) = (
@@ -390,9 +387,6 @@ fn gray_decode(
                 + sum[y0 * (n + 1) + x0];
             let value = values[y * n + x] * area;
             bits[y * n + x] = value < total;
-            if let Some(margins) = &mut margins {
-                margins[y * n + x] = (value - total).abs() / area;
-            }
         }
     }
     // Match the polarity of the threshold image the grid was found in.
@@ -401,26 +395,9 @@ fn gray_decode(
             *bit = !*bit;
         }
     }
-    // Optionally retry with the weakest twelfth of the modules as erasures.
-    let uncertain = margins.map(|margins| {
-        let mut order: Vec<usize> = (0..n * n).collect();
-        let weakest = n * n / 12;
-        order.select_nth_unstable_by_key(weakest, |&i| (margins[i], i));
-        let mut uncertain = vec![false; n * n];
-        for &i in &order[..weakest] {
-            uncertain[i] = true;
-        }
-        uncertain
-    });
     for mirror in [false, true] {
         let matrix = transpose_if_mirrored(&bits, n, mirror);
         if let Some(read) = qr::decode_matrix(&matrix, n) {
-            return Some(read);
-        }
-        if let Some(uncertain) = &uncertain
-            && let Some(read) =
-                qr::decode_matrix_soft(&matrix, n, &transpose_if_mirrored(uncertain, n, mirror))
-        {
             return Some(read);
         }
     }
@@ -1135,8 +1112,20 @@ const ATTEMPTS_PER_READ: usize = 24;
 /// Attempts a pass gains when its base thresholds use up the budget before the
 /// foreground split it tries next.
 const FOREGROUND_ALLOWANCE: usize = 300;
-/// Mode-dependent work limits and decoding retries of a QR detection. Every QR
-/// reader, alone or in a multi-format group, uses [`Policy::for_mode`].
+/// Once two or more symbols are read, a threshold mode stops trying triples after this
+/// many decode attempts without a further read (see [`Policy::patience`]). A frame that
+/// already shows several symbols likely holds more, and on a sheet of codes over a grainy
+/// background the false triples between two true ones can outlast the single-read patience.
+const SEVERAL_PATIENCE: usize = 100;
+/// Reads after which a pass that stopped with work left likely holds further symbols
+/// whatever its finders look like; fewer reads need finders like a sheet's.
+const SHEET_READS: usize = 4;
+/// Decode attempts of each pass of [`evidence_retry`]. Texture that gave the evidence can
+/// hold hundreds of false triples; the budget bounds what a frame without QR pays, and
+/// the pass stops quietly.
+const EVIDENCE_BUDGET: usize = 200;
+/// Work limits of a QR detection that differ between Low and Medium. Every QR reader,
+/// alone or in a multi-format group, uses [`Policy::for_mode`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Policy {
     /// Once a symbol is read, a threshold mode stops trying triples after this
@@ -1144,124 +1133,50 @@ pub struct Policy {
     /// early, so this skips the long tail of accidental triples; images without
     /// any read keep the full attempt budget.
     pub patience: usize,
-    /// The patience once two or more symbols are read. A frame that already
-    /// shows several symbols likely holds more, and on a sheet of codes over a
-    /// grainy background the false triples between two true ones can outlast
-    /// the single-read patience.
-    pub several_patience: usize,
     /// Alignment searches per detection pass. Plausible but false triples on
     /// textured frames reach this costly stage.
     pub alignment_budget: usize,
-    /// Search for an alignment pattern whatever the format bits look like.
-    /// Otherwise search only where an affine fit from the finders reads intact
-    /// format information.
-    pub align_anyway: bool,
-    /// Retry the majority of the offset samplings with the modules on which they
-    /// disagree as erasures.
-    pub offset_erasures: bool,
-    /// The gray resampling retry after the threshold samplings.
-    pub gray: GrayRetry,
-    /// Extend a standard pass with the foreground split once it stopped with
-    /// work left and likely holds further symbols (see [`further_symbols_likely`]).
-    pub dense_foreground: bool,
-    /// Reads after which a pass that stopped with work left likely holds further
-    /// symbols whatever its finders look like; fewer reads need finders like a sheet's.
-    pub sheet_reads: usize,
+    /// Search for an alignment pattern and resample in gray only where an affine fit from
+    /// the finders reads intact format information. Triples of texture that pass the
+    /// cheaper header check rarely do, so frames without QR keep their cost.
+    pub intact_format_only: bool,
     /// Finders of the standard threshold modes recorded in
     /// [`crate::regions::Regions::qr_finders`] for the QR frontend's window retry.
     pub recorded_finders: usize,
-    /// Decode attempts of each pass of [`evidence_retry`], which retries a frame that
-    /// read nothing but holds QR or Micro QR evidence; 0 turns the retry off. Texture
-    /// that gave the evidence can hold hundreds of false triples; the budget bounds
-    /// what a frame without QR pays, and the pass stops quietly.
-    pub evidence_budget: usize,
-    /// The symbols whose evidence [`evidence_retry`] retries.
-    pub evidence_symbols: Symbols,
-    /// The standard threshold modes a pass skips once earlier ones read symbols.
-    pub settle: Settle,
+    /// Whether [`evidence_retry`] also retries QR Code evidence, not only Micro QR's.
+    pub qr_evidence_retry: bool,
     /// Piecewise alignment-grid samplings per detection pass, for version 7 and
     /// larger candidates whose header passed but whose single grid did not decode.
     pub grid_budget: usize,
 }
-/// The standard threshold modes a pass skips after reads.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Settle {
-    /// Every mode runs.
-    Never,
-    /// Once a symbol is read, the inverse modes are skipped, and the local mode
-    /// decodes only when its own finders include unclaimed ones: three for a QR Code,
-    /// one for a Micro QR. A further symbol in shadow shows its finders there; one of
-    /// the other polarity beside a read symbol is left to High.
-    Explained,
-}
-/// Resampling module centers in gray with module-space thresholds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum GrayRetry {
-    /// No gray resampling.
-    Off,
-    /// Decode the gray resampling where the first threshold sampling reads intact
-    /// format information. Triples of texture that pass the cheaper header check
-    /// rarely do, so frames without QR keep their cost.
-    Intact,
-    /// Decode the gray resampling.
-    Hard,
-    /// Also retry the gray resampling with its weakest modules as erasures.
-    Erasures,
-}
 impl Policy {
-    /// The policy of scanner `mode` (0 Low, 1 Medium, 2 High, 3 Very High).
+    /// The policy of scanner `mode` 0 (Low) or 1 (Medium).
     #[must_use]
     pub const fn for_mode(mode: usize) -> Self {
-        Self {
-            // Low serves live camera frames, where the next frame is another chance.
-            patience: if mode == 0 { 50 } else { 100 },
-            several_patience: 100,
-            // Low and Medium bound the alignment searches per pass; High keeps searching.
-            alignment_budget: match mode {
-                0 => 150,
-                1 => 25,
-                _ => usize::MAX,
-            },
-            // Low checks the format bits first: false triples would otherwise use up
-            // its budget. Medium's budget is small enough that the check would save
-            // nothing.
-            align_anyway: mode != 0,
-            offset_erasures: true,
-            // Low resamples in gray only grids with intact format information;
-            // Medium has no use for the erasure retry.
-            gray: match mode {
-                0 => GrayRetry::Intact,
-                1 => GrayRetry::Hard,
-                _ => GrayRetry::Erasures,
-            },
-            // High's standard pass already includes the foreground split.
-            dense_foreground: mode <= 1,
-            // Low and Medium continue after two or three reads only where the
-            // finders look like a sheet's.
-            sheet_reads: if mode <= 1 { 4 } else { 2 },
-            // Low has no window retry.
-            recorded_finders: if mode == 0 {
-                0
-            } else {
-                crate::regions::MAX_QR_FINDERS
-            },
-            // Low and Medium retry Micro QR evidence; for QR Code, Medium and above run
-            // their own foreground and sharpened recoveries.
-            evidence_budget: if mode <= 1 { 200 } else { 0 },
-            evidence_symbols: Symbols {
-                qr: mode == 0,
-                micro: true,
-            },
-            // High and above search every mode.
-            settle: if mode <= 1 {
-                Settle::Explained
-            } else {
-                Settle::Never
-            },
-            // Low tries the alignment grid of two large candidates per pass; Medium
-            // and above of sixteen, as the false triples in the data area of a
-            // large symbol rank among the true one.
-            grid_budget: if mode == 0 { 2 } else { 16 },
+        if mode == 0 {
+            // Low serves live camera frames, where the next frame is another chance, and
+            // has no window retry.
+            Self {
+                patience: 50,
+                alignment_budget: 150,
+                intact_format_only: true,
+                recorded_finders: 0,
+                qr_evidence_retry: true,
+                grid_budget: 2,
+            }
+        } else {
+            Self {
+                patience: SEVERAL_PATIENCE,
+                // Small enough that checking the format bits first would save nothing.
+                alignment_budget: 25,
+                intact_format_only: false,
+                recorded_finders: crate::regions::MAX_QR_FINDERS,
+                // The facade runs its own foreground and sharpened recoveries.
+                qr_evidence_retry: false,
+                // The false triples in the data area of a large symbol rank among the
+                // true one.
+                grid_budget: 16,
+            }
         }
     }
 }
@@ -1270,8 +1185,6 @@ impl Policy {
 pub struct Pass {
     /// Threshold modes of [`crate::binarization::Images`], in search order.
     pub modes: std::ops::Range<usize>,
-    /// Also test bounded timing-guided curved grids (Very High effort).
-    pub curved: bool,
     /// Decode attempts. A budget below [`FULL_BUDGET`] ends the pass without
     /// partial recovery or a work-limited flag.
     pub budget: usize,
@@ -1281,24 +1194,21 @@ const STANDARD_MODES: usize = 4;
 /// Threshold modes of a pass extended by the foreground split.
 const EXTENDED_MODES: usize = 6;
 impl Pass {
-    /// The standard threshold modes; `extended` adds the foreground split and
-    /// `curved` the curved grids.
+    /// The standard threshold modes; `extended` adds the foreground split.
     #[must_use]
-    pub fn effort(extended: bool, curved: bool) -> Self {
+    pub fn effort(extended: bool) -> Self {
         Self {
             modes: 0..if extended {
                 EXTENDED_MODES
             } else {
                 STANDARD_MODES
             },
-            curved,
             budget: FULL_BUDGET,
         }
     }
 }
 /// The QR reader of the multi-format groups under `policy`: effort 2 adds the
-/// foreground split and effort 3 the curved grids. Above
-/// effort 1, frames up to one megapixel are searched again after sharpening;
+/// foreground split and searches frames up to one megapixel again after sharpening;
 /// its reads join unless the same payload already covers that area.
 ///
 /// # Panics
@@ -1318,7 +1228,7 @@ pub fn detect_group(
     effort: usize,
     symbols: Symbols,
 ) -> (Vec<Detection>, bool) {
-    let pass = Pass::effort(effort > 1, effort > 2);
+    let pass = Pass::effort(effort > 1);
     let (mut reads, mut limited) =
         detect_symbols(w, h, regions, binary_images, policy, pass.clone(), symbols);
     evidence_retry(
@@ -1358,8 +1268,8 @@ pub const SHARPEN_MAX_PIXELS: usize = 1_048_576;
 /// the localization found a symbol that the frame-wide thresholds or blur kept from
 /// decoding. The foreground split first separates the symbol from a dark surround,
 /// then frames up to [`SHARPEN_MAX_PIXELS`] are searched again after sharpening.
-/// Without such evidence, or under a policy without [`Policy::evidence_budget`], it
-/// does nothing, so frames without QR keep their cost. QR evidence from a pass cut
+/// Without such evidence it does nothing, so frames without QR keep their cost; QR Code
+/// evidence counts only under [`Policy::qr_evidence_retry`]. QR evidence from a pass cut
 /// by its work limits does not count: dense texture yields accidental QR grids, and
 /// the retry would repeat its costly finder search.
 ///
@@ -1377,13 +1287,11 @@ pub fn evidence_retry(
 ) {
     let found = |format: &str| regions.candidates.iter().any(|r| r.format == format);
     let qr = symbols.qr
-        && policy.evidence_symbols.qr
+        && policy.qr_evidence_retry
         && !regions.limited
         && (regions.near_qr || found("QRCode"));
-    let micro = symbols.micro
-        && policy.evidence_symbols.micro
-        && (regions.near_micro_qr || found("MicroQRCode"));
-    if policy.evidence_budget == 0 || !reads.is_empty() || !(qr || micro) {
+    let micro = symbols.micro && (regions.near_micro_qr || found("MicroQRCode"));
+    if !reads.is_empty() || !(qr || micro) {
         return;
     }
     // The frame's undecoded regions and work flag stay those of its standard pass:
@@ -1392,8 +1300,7 @@ pub fn evidence_retry(
     let mut scratch = crate::regions::Regions::default();
     let foreground = Pass {
         modes: STANDARD_MODES..EXTENDED_MODES,
-        curved: false,
-        budget: policy.evidence_budget,
+        budget: EVIDENCE_BUDGET,
     };
     *reads = detect_symbols(
         w,
@@ -1409,24 +1316,19 @@ pub fn evidence_retry(
         let enhanced = crate::qr_enhance::sharpen(image, w, h);
         let mut recovery = crate::binarization::Images::new(&enhanced, w, h);
         let pass = Pass {
-            budget: policy.evidence_budget,
-            ..Pass::effort(false, false)
+            budget: EVIDENCE_BUDGET,
+            ..Pass::effort(false)
         };
         *reads = detect_symbols(w, h, &mut scratch, &mut recovery, policy, pass, symbols).0;
     }
 }
 /// Whether a pass that stopped with work left likely holds further symbols: it
-/// read `sheet_reads` or more, or it read fewer than that, or used up its budget,
+/// read [`SHEET_READS`] or more, or it read fewer than that, or used up its budget,
 /// among `finders` that look like a sheet of equal symbols. There at least 12
 /// finders (four symbols) share one module size within 25% and make up 85% of all;
 /// texture and the usual photo of one or two symbols give finders of scattered sizes.
-fn further_symbols_likely(
-    reads: usize,
-    sheet_reads: usize,
-    starved: bool,
-    finders: &[Finder],
-) -> bool {
-    if reads >= sheet_reads {
+fn further_symbols_likely(reads: usize, starved: bool, finders: &[Finder]) -> bool {
+    if reads >= SHEET_READS {
         return true;
     }
     if reads == 0 && !starved {
@@ -1516,11 +1418,7 @@ pub fn detect_symbols(
     regions: &mut crate::regions::Regions,
     binary_images: &mut crate::binarization::Images<'_>,
     policy: Policy,
-    Pass {
-        modes,
-        curved: curved_recovery,
-        budget,
-    }: Pass,
+    Pass { modes, budget }: Pass,
     symbols: Symbols,
 ) -> (Vec<Detection>, bool) {
     let mut results: Vec<Detection> = Vec::new();
@@ -1535,8 +1433,6 @@ pub fn detect_symbols(
     } else {
         policy.grid_budget
     };
-    let mut curved_attempts = 0;
-    let mut curved_limited = false;
     let mut single_attempts = 0;
     let mut single_alignments = 0;
     let mut single_limited = false;
@@ -1546,13 +1442,11 @@ pub fn detect_symbols(
     let mut used: Vec<Finder> = Vec::new();
     let mut prior_count = 0;
     let mut partial_modes: Vec<(usize, Vec<Finder>)> = Vec::new();
-    // The offset samplings are kept only for the retries that use them.
-    let keep_samples = policy.offset_erasures || policy.gray != GrayRetry::Off;
     // A standard pass that stopped with work left and likely holds more symbols,
     // such as a sheet or a crop of one, continues with its foreground split: it
     // separates the symbols from a dark surround that the frame-wide thresholds
     // share with them.
-    let dense = if policy.dense_foreground && modes.end == STANDARD_MODES {
+    let dense = if modes.end == STANDARD_MODES {
         STANDARD_MODES..EXTENDED_MODES
     } else {
         0..0
@@ -1577,9 +1471,9 @@ pub fn detect_symbols(
         }
         if mode >= standard_end
             && !(regions.limited
-                && partial_modes.iter().any(|(_, finders)| {
-                    further_symbols_likely(results.len(), policy.sheet_reads, starved, finders)
-                }))
+                && partial_modes
+                    .iter()
+                    .any(|(_, finders)| further_symbols_likely(results.len(), starved, finders)))
         {
             break;
         }
@@ -1594,8 +1488,10 @@ pub fn detect_symbols(
         if binary_images.is_duplicate(mode) && results.len() == prior_count {
             continue;
         }
-        let settled =
-            policy.settle == Settle::Explained && !results.is_empty() && mode < STANDARD_MODES;
+        // Once a symbol is read, the inverse modes are skipped, and the local mode decodes
+        // only when its own finders include unclaimed ones: three for a QR Code, one for a
+        // Micro QR. A further symbol in shadow shows its finders there.
+        let settled = !results.is_empty() && mode < STANDARD_MODES;
         if settled && mode >= 2 {
             continue;
         }
@@ -1659,7 +1555,7 @@ pub fn detect_symbols(
                 last_read = attempts;
             }
             let patience = if read_count > 1 {
-                policy.several_patience
+                SEVERAL_PATIENCE
             } else {
                 policy.patience
             };
@@ -1820,7 +1716,8 @@ pub fn detect_symbols(
                     if stage == 3
                         && version > 1
                         && align_calls < policy.alignment_budget
-                        && (policy.align_anyway || format_intact_under(image, [w, h], n, &early))
+                        && (!policy.intact_format_only
+                            || format_intact_under(image, [w, h], n, &early))
                     {
                         align_calls += 1;
                         let guess = [br[0] - 3. * (ex[0] + ey[0]), br[1] - 3. * (ex[1] + ey[1])];
@@ -1853,12 +1750,7 @@ pub fn detect_symbols(
                                 if !starved
                                     && mode < STANDARD_MODES
                                     && foreground_follows
-                                    && further_symbols_likely(
-                                        results.len(),
-                                        policy.sheet_reads,
-                                        true,
-                                        &finders,
-                                    )
+                                    && further_symbols_likely(results.len(), true, &finders)
                                 {
                                     starved = true;
                                     regions.limited = true;
@@ -1885,42 +1777,6 @@ pub fn detect_symbols(
                                     );
                                 }
                                 return (results, true);
-                            }
-                            if curved_recovery
-                                && stage == 0
-                                && offset_index == 0
-                                && n >= 25
-                                && curved_attempts >= 24
-                            {
-                                curved_limited = true;
-                            }
-                            if curved_recovery
-                                && stage == 0
-                                && offset_index == 0
-                                && n >= 25
-                                && curved_attempts < 24
-                            {
-                                curved_attempts += 1;
-                                if let Some(read) = curved::recover(image, w, h, n, &t) {
-                                    used.extend(finder_triple.iter().map(|p| (*p).clone()));
-                                    results.push(Detection {
-                                        assembled_rows: false,
-                                        bytes: Some(read.bytes),
-                                        structured_append: read.structured_append,
-                                        reader_initialization: false,
-                                        linked: false,
-                                        addon: None,
-                                        codabar_start_stop: None,
-                                        format: "QRCode".into(),
-                                        text: read.text,
-                                        polygon: [[0., 0.], [nf, 0.], [nf, nf], [0., nf]]
-                                            .map(|[x, y]| map(&t, x, y)),
-                                        support: tl.support.min(tr.support).min(bl.support),
-                                        error: crate::numeric::usize_f32(read.corrected),
-                                        gs1: read.gs1,
-                                    });
-                                    break 'versions;
-                                }
                             }
                             if !qr::plausible_image_header(n, |x, y| {
                                 let p = map(
@@ -1982,17 +1838,15 @@ pub fn detect_symbols(
                                         score,
                                         tl.support.min(tr.support).min(bl.support),
                                     );
-                                } else if policy.evidence_symbols.qr && !regions.near_qr {
+                                } else if policy.qr_evidence_retry && !regions.near_qr {
                                     regions.near_qr = qr::format_copies_agree(&matrix, n);
                                 }
                             }
-                            if keep_samples {
-                                samples.push(matrix);
-                            }
+                            samples.push(matrix);
                         }
                         // Modules on which the offset samplings disagree are
                         // uncertain; their codewords become erasures.
-                        if policy.offset_erasures && samples.len() >= 2 {
+                        if samples.len() >= 2 {
                             let majority: Vec<bool> = (0..n * n)
                                 .map(|i| {
                                     samples.iter().filter(|m| m[i]).count() * 2 > samples.len()
@@ -2034,18 +1888,10 @@ pub fn detect_symbols(
                                 }
                             }
                         }
-                        if policy.gray != GrayRetry::Off
-                            && !samples.is_empty()
-                            && (policy.gray != GrayRetry::Intact
+                        if !samples.is_empty()
+                            && (!policy.intact_format_only
                                 || qr::format_intact(n, |x, y| Some(samples[0][y * n + x])))
-                            && let Some(read) = gray_decode(
-                                gray,
-                                [w, h],
-                                n,
-                                &t,
-                                &samples[0],
-                                policy.gray == GrayRetry::Erasures,
-                            )
+                            && let Some(read) = gray_decode(gray, [w, h], n, &t, &samples[0])
                         {
                             used.extend(finder_triple.iter().map(|p| (*p).clone()));
                             results.push(Detection {
@@ -2118,7 +1964,7 @@ pub fn detect_symbols(
         }
         partial_modes.push((mode, finders));
     }
-    let mut limited = single_limited || curved_limited || starved || micro_limited;
+    let mut limited = single_limited || starved || micro_limited;
     if !symbols.qr {
         partial_modes.clear();
     }
@@ -2347,18 +2193,13 @@ mod gray_decode_tests {
         let inverted_gray: Vec<u8> = gray.iter().map(|v| 255 - v).collect();
         let mirrored_gray: Vec<u8> = (0..w * w).map(|i| gray[(i % w) * w + i / w]).collect();
         let mirrored_bits: Vec<bool> = (0..n * n).map(|i| bits[(i % n) * n + i / n]).collect();
-        for erasures in [false, true] {
+        for (gray, bits) in [
+            (&gray, &bits),
+            (&inverted_gray, &bits),
+            (&mirrored_gray, &mirrored_bits),
+        ] {
             assert_eq!(
-                gray_decode(&gray, [w, w], n, &t, &bits, erasures).map(|r| r.text),
-                Some("TAPIRSCAN".into())
-            );
-            assert_eq!(
-                gray_decode(&inverted_gray, [w, w], n, &t, &bits, erasures).map(|r| r.text),
-                Some("TAPIRSCAN".into())
-            );
-            assert_eq!(
-                gray_decode(&mirrored_gray, [w, w], n, &t, &mirrored_bits, erasures)
-                    .map(|r| r.text),
+                gray_decode(gray, [w, w], n, &t, bits).map(|r| r.text),
                 Some("TAPIRSCAN".into())
             );
         }
@@ -2906,19 +2747,6 @@ mod policy_tests {
     }
 
     #[test]
-    fn several_reads_get_medium_patience_in_every_mode() {
-        // Low stops early after a single read only; a sheet of several symbols
-        // gets Medium's patience, so Low does not read fewer of them.
-        let medium = Policy::for_mode(1);
-        for mode in 0..4 {
-            let policy = Policy::for_mode(mode);
-            assert!(policy.several_patience >= policy.patience, "mode {mode}");
-            assert!(policy.several_patience >= medium.patience, "mode {mode}");
-        }
-        assert!(Policy::for_mode(0).patience < medium.patience);
-    }
-
-    #[test]
     fn settled_modes_still_read_a_symbol_in_shadow_but_not_one_inverted() {
         use super::{Pass, detect_with};
         use crate::{binarization::Images, regions::Regions};
@@ -2928,7 +2756,7 @@ mod policy_tests {
             draw_tapirscan(&mut gray, w, 8, [30, 220]);
             draw_tapirscan(&mut gray, w, 136, second);
             let mut images = Images::new(&gray, w, h);
-            let pass = Pass::effort(false, false);
+            let pass = Pass::effort(false);
             let found = detect_with(
                 w,
                 h,
@@ -2939,15 +2767,10 @@ mod policy_tests {
             );
             found.0.len()
         };
-        for mode in 0..4 {
+        for mode in 0..2 {
             // The local threshold shows the shaded symbol's finders.
             assert_eq!(reads([40, 95], mode), 2, "shadow, mode {mode}");
-            // Low and Medium leave a symbol of the other polarity beside a read one to High.
-            assert_eq!(
-                reads([220, 30], mode),
-                if mode <= 1 { 1 } else { 2 },
-                "inverted, mode {mode}"
-            );
+            assert_eq!(reads([220, 30], mode), 1, "inverted, mode {mode}");
         }
     }
 
@@ -2955,13 +2778,6 @@ mod policy_tests {
     fn low_retries_qr_and_micro_medium_micro_only_on_evidence() {
         use super::{Symbols, evidence_retry};
         use crate::{binarization::Images, regions::Regions};
-        assert!(Policy::for_mode(0).evidence_budget > 0 && Policy::for_mode(0).evidence_symbols.qr);
-        assert!(
-            Policy::for_mode(1).evidence_budget > 0 && !Policy::for_mode(1).evidence_symbols.qr
-        );
-        for mode in 2..4 {
-            assert_eq!(Policy::for_mode(mode).evidence_budget, 0, "mode {mode}");
-        }
         // Version 1-M "TAPIRSCAN" with 4-pixel modules, which a retry reads.
         let rows = TAPIRSCAN;
         let (w, h) = (140, 140);
@@ -3025,26 +2841,20 @@ mod policy_tests {
             .collect();
         sheet.extend([5., 9.]);
         let sheet = finders(&sheet);
-        assert!(super::further_symbols_likely(1, 2, false, &sheet));
-        assert!(super::further_symbols_likely(0, 2, true, &sheet));
-        assert!(!super::further_symbols_likely(0, 2, false, &sheet));
-        assert!(super::further_symbols_likely(3, 4, false, &sheet));
+        assert!(super::further_symbols_likely(1, false, &sheet));
+        assert!(super::further_symbols_likely(0, true, &sheet));
+        assert!(!super::further_symbols_likely(0, false, &sheet));
+        assert!(super::further_symbols_likely(3, false, &sheet));
         // Texture or one symbol: finder sizes scattered over a decade.
         let scattered: Vec<f32> = (0..40).map(|i| 1.5_f32 * 1.06_f32.powi(i)).collect();
         let scattered = finders(&scattered);
-        assert!(!super::further_symbols_likely(1, 2, false, &scattered));
-        assert!(!super::further_symbols_likely(0, 2, true, &scattered));
-        assert!(super::further_symbols_likely(2, 2, false, &scattered));
-        // Low and Medium continue after two or three reads only on sheet-like finders.
-        assert!(!super::further_symbols_likely(3, 4, false, &scattered));
-        assert!(super::further_symbols_likely(4, 4, false, &scattered));
+        assert!(!super::further_symbols_likely(1, false, &scattered));
+        assert!(!super::further_symbols_likely(0, true, &scattered));
+        // Two or three reads continue only on sheet-like finders.
+        assert!(!super::further_symbols_likely(3, false, &scattered));
+        assert!(super::further_symbols_likely(4, false, &scattered));
         // Too few finders for four symbols.
-        assert!(!super::further_symbols_likely(
-            1,
-            2,
-            false,
-            &finders(&[2.; 9])
-        ));
+        assert!(!super::further_symbols_likely(1, false, &finders(&[2.; 9])));
     }
 
     #[test]

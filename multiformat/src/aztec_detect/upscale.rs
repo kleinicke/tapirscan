@@ -16,7 +16,7 @@ pub(super) const MAX_UNRESOLVED: usize = 32;
 const WINDOW_HALF_MODULES: f32 = 48.;
 const WINDOW_HALF_LIMIT: f32 = 150.;
 /// Ring widths, in enlarged pixels, the factors aim for.
-const TARGET_MODULES: [f32; 3] = [4., 6., 3.];
+const TARGET_MODULES: [f32; 2] = [4., 6.];
 /// Largest and smallest enlargement factors.
 const MAX_FACTOR: usize = 4;
 const MIN_FACTOR: usize = 2;
@@ -42,35 +42,16 @@ fn rune_like(text: &str) -> bool {
 /// Overlap at which two reads of one text are one symbol, as in the final merge.
 const DUPLICATE_OVERLAP: f32 = 0.65;
 
-/// Limits of one scan's retries. Photos without Aztec still produce bullseye-like
-/// candidates (barcode quiet zones, text), most of them with a poor ring fit or
-/// wide rings, so Medium keeps only candidates that fit well at small sizes.
-struct Policy {
-    /// Candidates retried, best ring fit first.
-    targets: usize,
-    /// Enlargement factors tried per candidate, from `TARGET_MODULES`.
-    factors: usize,
-    /// Enlarged pixels all windows of one scan may search.
-    pixels: usize,
-    /// Worst accepted ring mismatch (of 81 cells) and widest accepted ring, in pixels.
-    max_fit: usize,
-    max_module: f32,
-}
-const MEDIUM: Policy = Policy {
-    targets: 2,
-    factors: 2,
-    pixels: 600_000,
-    max_fit: 18,
-    max_module: 2.5,
-};
-const WIDE: Policy = Policy {
-    targets: 3,
-    factors: 3,
-    pixels: 1_600_000,
-    max_fit: 33,
-    max_module: 5.,
-};
-
+// Limits of one scan's retries. Photos without Aztec still produce bullseye-like
+// candidates (barcode quiet zones, text), most of them with a poor ring fit or
+// wide rings, so only candidates that fit well at small sizes are retried.
+/// Candidates retried, best ring fit first.
+const TARGETS: usize = 2;
+/// Enlarged pixels all windows of one scan may search.
+const PIXELS: usize = 600_000;
+/// Worst accepted ring mismatch (of 81 cells) and widest accepted ring, in pixels.
+const MAX_FIT: usize = 18;
+const MAX_MODULE: f32 = 2.5;
 fn center_of(polygon: &[[f32; 2]; 4]) -> [f32; 2] {
     polygon
         .iter()
@@ -80,20 +61,18 @@ fn center_of(polygon: &[[f32; 2]; 4]) -> [f32; 2] {
 impl Search {
     /// Retry bullseye candidates that stayed unread, on enlarged windows.
     ///
-    /// `effort` 1 (Medium) uses the `MEDIUM` limits, higher efforts `WIDE`. The
-    /// best-fitting candidates go first, and a candidate stops at its first read.
-    pub fn upscaled(&mut self, gray: &[u8], width: usize, height: usize, effort: usize) {
-        if effort == 0 || self.unresolved.is_empty() || gray.len() < width * height {
+    /// The best-fitting candidates go first, and a candidate stops at its first read.
+    pub fn upscaled(&mut self, gray: &[u8], width: usize, height: usize) {
+        if self.unresolved.is_empty() || gray.len() < width * height {
             return;
         }
-        let policy = if effort == 1 { &MEDIUM } else { &WIDE };
         let mut targets: Vec<Center> = Vec::new();
         let mut unresolved = std::mem::take(&mut self.unresolved);
         unresolved.sort_by_key(|(fit, c)| (*fit, std::cmp::Reverse(c.support)));
         for (fit, c) in unresolved {
-            if fit > policy.max_fit
-                || c.module > policy.max_module
-                || targets.len() == policy.targets
+            if fit > MAX_FIT
+                || c.module > MAX_MODULE
+                || targets.len() == TARGETS
                 || targets
                     .iter()
                     .any(|t| near(&c, [t.x, t.y], SAME_CANDIDATE_RINGS))
@@ -106,7 +85,7 @@ impl Search {
             }
             targets.push(c);
         }
-        let mut pixels = policy.pixels;
+        let mut pixels = PIXELS;
         for c in targets {
             // An earlier target's window may have read this candidate's symbol.
             if self
@@ -116,18 +95,11 @@ impl Search {
             {
                 continue;
             }
-            self.retry_candidate(&c, gray, [width, height], policy.factors, &mut pixels);
+            self.retry_candidate(&c, gray, [width, height], &mut pixels);
         }
     }
 
-    fn retry_candidate(
-        &mut self,
-        c: &Center,
-        gray: &[u8],
-        size: [usize; 2],
-        tries: usize,
-        pixels: &mut usize,
-    ) {
+    fn retry_candidate(&mut self, c: &Center, gray: &[u8], size: [usize; 2], pixels: &mut usize) {
         let [width, height] = size;
         let half = (c.module * WINDOW_HALF_MODULES).min(WINDOW_HALF_LIMIT);
         let bound = |center: f32, limit: usize| {
@@ -141,7 +113,7 @@ impl Search {
             return;
         }
         let mut factors: Vec<usize> = Vec::new();
-        for target in &TARGET_MODULES[..tries] {
+        for target in TARGET_MODULES {
             let factor =
                 numeric::f32_usize((target / c.module).round()).clamp(MIN_FACTOR, MAX_FACTOR);
             if !factors.contains(&factor) {
@@ -324,7 +296,7 @@ mod tests {
             .collect();
         for policy in POLICIES {
             let mut search = Search::new(policy);
-            search.upscaled(&gray, side, side, 2);
+            search.upscaled(&gray, side, side);
             assert!(search.reads.is_empty() && !search.limited);
             assert!(read(&gray, side, policy, 2).is_empty());
         }

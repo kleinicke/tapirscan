@@ -86,12 +86,15 @@ pub enum Mode {
     /// Default balance of work and recovery.
     #[default]
     Medium,
-    /// Additional effort and source-detail recovery.
+    /// Everything Medium does, then again on altered copies of the image: a few more
+    /// codes in difficult images for two to three times the time.
     High,
-    /// Highest available effort, including an additional localization grid.
-    VeryHigh,
 }
 impl Mode {
+    /// The former fourth mode, now the same as [`Mode::High`].
+    #[allow(non_upper_case_globals)] // Keeps the name of the former variant.
+    pub const VeryHigh: Self = Self::High;
+
     /// Stable schema name used by language adapters.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -99,7 +102,6 @@ impl Mode {
             Self::Low => "low",
             Self::Medium => "medium",
             Self::High => "high",
-            Self::VeryHigh => "very-high",
         }
     }
 }

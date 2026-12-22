@@ -119,7 +119,8 @@ function open(instance: WebAssembly.Instance, settings: Settings): [RustExports,
       throw new ScannerError("abi_shape", `Missing WASM export: ${name}`);
   if (exports.tapirscan_abi_version() !== 4)
     throw new ScannerError("abi_version", "Unsupported scanner ABI");
-  if (exports.tapirscan_mode() !== mode)
+  // medium.wasm (1) also runs High (2).
+  if (exports.tapirscan_mode() !== Math.min(mode, 1))
     throw new ScannerError("abi_mode", "Scanner WASM mode does not match the requested mode");
   const handle = exports.tapirscan_create(mode, ...splitMask(formats), addOnPolicy);
   if (!handle) throw new ScannerError("capacity", "Could not create scanner session");

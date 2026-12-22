@@ -10,10 +10,6 @@ use crate::{
     scan::Quad,
 };
 use conflict::same_text_identity;
-#[cfg(feature = "mode-very-high")]
-use conflict::source_conflict_winner;
-#[cfg(feature = "mode-very-high")]
-use conflict::source_pair_winner;
 #[derive(Debug)]
 pub struct Barcode {
     pub detection: Detection,
@@ -31,8 +27,6 @@ pub struct ReconciliationWork {
     pub source_matches: usize,
     pub source_pixels: usize,
     pub source_capped: usize,
-    #[cfg(feature = "mode-very-high")]
-    pub source_cache_hits: usize,
     pub optional_identity_deferred: usize,
     pub pending_coverage_checks: usize,
     pub pending_quarantined: usize,
@@ -132,62 +126,6 @@ fn ordered_entries(candidates: &[Candidate]) -> Vec<(usize, usize)> {
     entries
 }
 
-#[cfg(feature = "mode-very-high")]
-fn reject_source_aliases(
-    im: Option<ImageView<'_>>,
-    candidates: &[Candidate],
-    mut entries: Vec<(usize, usize)>,
-    budget: &mut AssociationBudget,
-    counter: &mut Work,
-) -> Vec<(usize, usize)> {
-    // Finite source-validated rejection; preserve all raw candidate evidence.
-    if let Some(im) = im.filter(|_| {
-        entries.first().is_some_and(|&(a, b)| {
-            entries.iter().any(|&(c, d)| {
-                candidates[c].detections[d].digits != candidates[a].detections[b].digits
-            })
-        })
-    }) {
-        let mut rejected = vec![false; entries.len()];
-        let mut probes = 0;
-        'outer: for i in 0..entries.len() {
-            for j in 0..entries.len() {
-                if i == j || rejected[i] || rejected[j] {
-                    continue;
-                }
-                if budget.checks_left == 0 || probes >= 32 {
-                    break 'outer;
-                }
-                budget.checks_left -= 1;
-                counter.association_checks += 1;
-                let (a, b) = entries[i];
-                let (c, d) = entries[j];
-                let thin = &candidates[a].detections[b];
-                let broad = &candidates[c].detections[d];
-                if thin.digits == broad.digits {
-                    continue;
-                }
-                let overlap = same_space(thin.polygon, broad.polygon);
-                if !overlap && crate::identity::gap_edges(thin.polygon, broad.polygon).is_none() {
-                    continue;
-                }
-                probes += 1;
-                if (overlap && source_conflict_winner(im, broad, thin, budget, counter))
-                    || (probes <= 4 && source_pair_winner(im, broad, thin, budget, counter))
-                {
-                    rejected[i] = true;
-                }
-            }
-        }
-        entries = entries
-            .into_iter()
-            .enumerate()
-            .filter_map(|(i, e)| (!rejected[i]).then_some(e))
-            .collect();
-    }
-    entries
-}
-
 #[expect(
     clippy::too_many_lines,
     reason = "Frame reconciliation retains raw candidates while applying identity checks and ranking in their established order."
@@ -196,8 +134,6 @@ fn reconcile_image(im: Option<ImageView<'_>>, candidates: Vec<Candidate>, policy
     let mut budget = remaining_budget(&candidates, policy);
     let mut counter = Work::default();
     let mut work = ReconciliationWork::default();
-    #[cfg(feature = "mode-very-high")]
-    let mut identity_cache = crate::identity::IdentityCache::default();
     work.pending_observations = candidates
         .iter()
         .map(|c| {
@@ -216,8 +152,6 @@ fn reconcile_image(im: Option<ImageView<'_>>, candidates: Vec<Candidate>, policy
         .collect();
     let entries = ordered_entries(&candidates);
 
-    #[cfg(feature = "mode-very-high")]
-    let entries = reject_source_aliases(im, &candidates, entries, &mut budget, &mut counter);
     let mut groups: Vec<Group> = vec![];
     'observations: for (position, &(ci, di)) in entries.iter().enumerate() {
         let d = &candidates[ci].detections[di];
@@ -262,33 +196,9 @@ fn reconcile_image(im: Option<ImageView<'_>>, candidates: Vec<Candidate>, policy
                         b.reverse();
                     }
                     work.source_pairs += 1;
-                    {
-                        #[cfg(any(
-                            feature = "mode-low",
-                            feature = "mode-medium",
-                            feature = "mode-high"
-                        ))]
-                        {
-                            if same_text_identity(im, a, b, &mut budget, &mut counter, &mut work) {
-                                overlap = true;
-                                work.source_matches += 1;
-                            }
-                        }
-                        #[cfg(feature = "mode-very-high")]
-                        {
-                            if same_text_identity(
-                                im,
-                                a,
-                                b,
-                                &mut budget,
-                                &mut counter,
-                                &mut work,
-                                &mut identity_cache,
-                            ) {
-                                overlap = true;
-                                work.source_matches += 1;
-                            }
-                        }
+                    if same_text_identity(im, a, b, &mut budget, &mut counter, &mut work) {
+                        overlap = true;
+                        work.source_matches += 1;
                     }
                 }
                 if !overlap
@@ -318,13 +228,6 @@ fn reconcile_image(im: Option<ImageView<'_>>, candidates: Vec<Candidate>, policy
                             };
                             let source_axis = if source == ci { d.axis } else { member.axis };
                             for o in candidates[source].observations.iter().filter(|o| {
-                                #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-                                {
-                                    #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-                                    if o.invalid_checksum {
-                                        return false;
-                                    }
-                                }
                                 (o.ambiguous && o.axis == source_axis)
                                     || (!o.ambiguous && o.digits != d.digits)
                             }) {
@@ -355,40 +258,9 @@ fn reconcile_image(im: Option<ImageView<'_>>, candidates: Vec<Candidate>, policy
                             && counter.association_truncated == 0
                         {
                             work.source_pairs += 1;
-                            {
-                                #[cfg(any(
-                                    feature = "mode-low",
-                                    feature = "mode-medium",
-                                    feature = "mode-high"
-                                ))]
-                                {
-                                    if same_text_identity(
-                                        im,
-                                        a,
-                                        b,
-                                        &mut budget,
-                                        &mut counter,
-                                        &mut work,
-                                    ) {
-                                        overlap = true;
-                                        work.source_matches += 1;
-                                    }
-                                }
-                                #[cfg(feature = "mode-very-high")]
-                                {
-                                    if same_text_identity(
-                                        im,
-                                        a,
-                                        b,
-                                        &mut budget,
-                                        &mut counter,
-                                        &mut work,
-                                        &mut identity_cache,
-                                    ) {
-                                        overlap = true;
-                                        work.source_matches += 1;
-                                    }
-                                }
+                            if same_text_identity(im, a, b, &mut budget, &mut counter, &mut work) {
+                                overlap = true;
+                                work.source_matches += 1;
                             }
                         }
                     }
@@ -432,10 +304,6 @@ fn reconcile_image(im: Option<ImageView<'_>>, candidates: Vec<Candidate>, policy
                 conflicted: false,
             });
         }
-    }
-    #[cfg(feature = "mode-very-high")]
-    {
-        work.source_cache_hits = identity_cache.hits;
     }
     work.comparisons = counter.association_checks;
     work.source_pixels = counter.continuity_samples;
@@ -521,11 +389,5 @@ mod crossing_identity_tests;
 mod crossing_physical_evidence_tests;
 #[cfg(test)]
 mod optional_identity_tests;
-#[cfg(feature = "mode-very-high")]
-#[cfg(test)]
-mod paired_pixel_tests;
-#[cfg(feature = "mode-very-high")]
-#[cfg(test)]
-mod source_conflict_probe_tests;
 #[cfg(test)]
 mod tests;

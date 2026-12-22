@@ -196,7 +196,6 @@ pub fn read(
             image,
             [width, height],
             effort,
-            mode.scanner(),
             formats,
             regions,
             binary_images,

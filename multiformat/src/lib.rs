@@ -81,7 +81,7 @@ const NESTED_PASS_FORMATS: u64 = formats::COMMON_LINEAR_MASK;
 
 // Threshold passes of one scanline, in order. Effort 0 takes only the global (Otsu)
 // threshold; higher efforts add the adaptive threshold. There, axial lines with
-// EAN-8, or UPC-E above effort 1, add three retail-only passes: retail profile runs,
+// EAN-8 add three retail-only passes: retail profile runs,
 // then the sharpened row under the global and the adaptive threshold. A nested
 // threshold of the dark range follows last for the common linear formats.
 /// Global (Otsu) threshold of the row.
@@ -485,17 +485,15 @@ fn direction_agrees(image: &[u8], width: usize, height: usize, group: &Group) ->
 /// Whose retry limits the detectors of a scan take.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DetectorMode {
-    /// A scanner mode: 0 Low, 1 Medium, 2 High, 3 and above Very High.
+    /// A scanner mode: 0 Low, 1 and above Medium.
     Scanner(usize),
-    /// The facade's crops of fair-border Data Matrix regions, in every scanner mode.
-    /// A fair region comes from the dark-on-light thresholds (light-on-dark candidates
-    /// record clean borders only), so its crop searches those with Medium's limits:
-    /// High's 64 unranked candidates go to the crop's texture before the symbol's,
-    /// Medium's four ranked ones reach it. For a Data Matrix-only mask.
+    /// The facade's crops of fair-border Data Matrix regions. A fair region comes from
+    /// the dark-on-light thresholds (light-on-dark candidates record clean borders only),
+    /// so its crop searches those with Medium's limits. For a Data Matrix-only mask.
     FairDataMatrixCrop,
     /// Medium's area-averaged copy of a frame without a read. The copy is small and
     /// mostly texture: it searches the dark-on-light thresholds, retries its eight
-    /// best-ranked candidates with High's grayscale attempts and reads no crops of its
+    /// best-ranked candidates with more grayscale attempts and reads no crops of its
     /// own, which cost as much as the rest of the copy and read little. For a Data
     /// Matrix-only mask.
     AveragedDataMatrixCopy,
@@ -515,9 +513,8 @@ impl DetectorMode {
 
 /// Scan a row-major grayscale image for the formats selected by `mask`.
 ///
-/// Effort 0 uses axial scanlines; 1 adds diagonal and adaptive-threshold retries,
-/// and larger values add intermediate angles. `effort` also serves as the mode of
-/// [`scan_for_mode`]. Invalid dimensions or a short image buffer return an empty
+/// Effort 0 uses axial scanlines; 1 adds diagonal and adaptive-threshold retries.
+/// `effort` also serves as the mode of [`scan_for_mode`]. Invalid dimensions or a short image buffer return an empty
 /// scan. Results include qualified unread regions.
 #[must_use]
 pub fn scan(image: &[u8], width: usize, height: usize, mask: u64, effort: usize) -> Scan {
@@ -658,16 +655,14 @@ pub fn scan_with_images(
             active[3] = active[3].max(y);
         }
     }
-    // Effort 1 without retail formats is the Code 128/ITF sweep of High and Very High: twice
-    // as many lines on large frames keep short fields of label photos between two lines.
-    let dense = effort == 1 && mask & formats::RETAIL_MASK == 0;
+    // Effort 1 without retail formats: twice as many lines on large frames keep short
+    // fields of label photos between two lines.
+    let dense = effort > 0 && mask & formats::RETAIL_MASK == 0;
     let step = crate::numeric::usize_f32(
         (width.min(height) / if effort > 0 { 120 } else { 64 })
             .clamp(2, if dense { 8 } else { 16 }),
     );
-    let angles: &[f32] = if effort > 1 {
-        &[0., 90., 45., -45., 22.5, -22.5, 67.5, -67.5]
-    } else if effort > 0 {
+    let angles: &[f32] = if effort > 0 {
         &[0., 90., 45., -45.]
     } else {
         &[0., 90.]
@@ -851,7 +846,7 @@ pub fn scan_with_images(
                     let mut sharpened_row = None;
                     let ordinary_passes = if effort == 0 {
                         1
-                    } else if (mask & linear::EAN8 != 0 || (effort > 1 && mask & linear::UPCE != 0))
+                    } else if mask & linear::EAN8 != 0
                         && (deg.abs() < 0.01 || (deg - 90.).abs() < 0.01)
                     {
                         5
@@ -865,12 +860,6 @@ pub fn scan_with_images(
                         ordinary_passes
                     };
                     for pass in 0..passes {
-                        if pass == RETAIL_PROFILE_PASS
-                            && ordinary_passes > 2
-                            && mask & linear::EAN8 == 0
-                        {
-                            continue;
-                        }
                         let nested = pass == ordinary_passes;
                         if nested {
                             let Some(upper) = nested_upper else {
@@ -917,13 +906,7 @@ pub fn scan_with_images(
                         let mask = if nested {
                             mask & NESTED_PASS_FORMATS
                         } else if pass >= RETAIL_PROFILE_PASS {
-                            let retail = linear::EAN8
-                                | if effort > 1 && pass >= SHARPENED_PASS {
-                                    linear::UPCE
-                                } else {
-                                    0
-                                };
-                            mask & retail
+                            mask & linear::EAN8
                         } else {
                             mask
                         };

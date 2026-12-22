@@ -94,7 +94,7 @@ __all__ = [
     "scan",
     "scan_many",
 ]
-_MODES = ("low", "medium", "high", "very-high")
+_MODES = ("low", "medium", "high")
 _ADDON_POLICIES = ("ignore", "read", "require")
 # tapirscan_parallel: DEFAULT follows the process default.
 _PARALLEL_DEFAULT = 0
@@ -279,8 +279,10 @@ class Scanner:
         library_dir: str | os.PathLike[str] | None = None,
     ) -> None:
         """Initialize the scanner state or native error code."""
+        if mode == "very-high":  # The former fourth mode.
+            mode = "high"
         if mode not in _MODES:
-            msg = "mode must be low, medium, high or very-high"
+            msg = "mode must be low, medium or high"
             raise ValueError(msg)
         if ean_add_on_policy not in _ADDON_POLICIES:
             msg = 'ean_add_on_policy must be "ignore", "read" or "require"'

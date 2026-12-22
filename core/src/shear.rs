@@ -136,14 +136,7 @@ fn refine_envelope(im: ImageView<'_>, quad: Quad, full_frame: bool) -> Option<Pr
                 quad[0][0] + u * horizontal_edge[0] + v * vertical_edge[0],
                 quad[0][1] + u * horizontal_edge[1] + v * vertical_edge[1],
             ) {
-                #[cfg(any(
-                    feature = "mode-low",
-                    feature = "mode-medium",
-                    feature = "mode-very-high"
-                ))]
                 let m = (d[0] * d[0] + d[1] * d[1]).sqrt();
-                #[cfg(feature = "mode-high")]
-                let m = d[0].hypot(d[1]);
 
                 derivatives.push((d, m));
                 magnitudes.push(m);
@@ -196,25 +189,9 @@ fn refine_envelope(im: ImageView<'_>, quad: Quad, full_frame: bool) -> Option<Pr
                 center[1] + alpha * normal[1] + beta * tangent[1],
             ) {
                 let response = (d[0] * normal[0] + d[1] * normal[1]).abs();
-                {
-                    #[cfg(any(
-                        feature = "mode-low",
-                        feature = "mode-medium",
-                        feature = "mode-very-high"
-                    ))]
-                    {
-                        if response / (d[0] * d[0] + d[1] * d[1]).sqrt().max(1.) >= 0.86 {
-                            samples.push((i / 4, beta, response));
-                            values.push(response);
-                        }
-                    }
-                    #[cfg(feature = "mode-high")]
-                    {
-                        if response / d[0].hypot(d[1]).max(1.) >= 0.86 {
-                            samples.push((i / 4, beta, response));
-                            values.push(response);
-                        }
-                    }
+                if response / (d[0] * d[0] + d[1] * d[1]).sqrt().max(1.) >= 0.86 {
+                    samples.push((i / 4, beta, response));
+                    values.push(response);
                 }
             }
         }

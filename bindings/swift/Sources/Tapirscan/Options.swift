@@ -4,18 +4,19 @@ public enum Mode: UInt32, CaseIterable, Sendable, CustomStringConvertible {
     case low = 0
     /// Default balance of work and recovery.
     case medium
-    /// Additional effort and source-detail recovery.
+    /// Everything `medium` does, then again on altered copies of the image: a few more
+    /// codes in difficult images for two to three times the time.
     case high
-    /// Highest available effort, including an additional localization grid.
-    case veryHigh
 
-    /// Stable name shared with the other language bindings, such as `"very-high"`.
+    /// The former fourth mode, now the same as `high`.
+    public static let veryHigh = Mode.high
+
+    /// Stable name shared with the other language bindings, such as `"medium"`.
     public var name: String {
         switch self {
         case .low: "low"
         case .medium: "medium"
         case .high: "high"
-        case .veryHigh: "very-high"
         }
     }
 

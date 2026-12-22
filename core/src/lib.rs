@@ -1,23 +1,5 @@
 //! Production scanner kernels. Select one effort mode at compile time.
 //! Algorithm changes are made directly in this tree.
-#[cfg(not(any(
-    feature = "mode-low",
-    feature = "mode-medium",
-    feature = "mode-high",
-    feature = "mode-very-high"
-)))]
-compile_error!("Select one core mode; use mode-medium for the default policy.");
-#[cfg(any(
-    all(feature = "mode-low", feature = "mode-medium"),
-    all(feature = "mode-low", feature = "mode-high"),
-    all(feature = "mode-low", feature = "mode-very-high"),
-    all(feature = "mode-medium", feature = "mode-high"),
-    all(feature = "mode-medium", feature = "mode-very-high"),
-    all(feature = "mode-high", feature = "mode-very-high")
-))]
-compile_error!(
-    "Core modes are mutually exclusive; pass --no-default-features when selecting a mode."
-);
 use barcode_multiformat::formats::{EAN8, UPCE};
 /// The short retail formats, EAN-8 and UPC-E, read by their own retail stages.
 pub(crate) const SHORT_RETAIL: u64 = EAN8 | UPCE;

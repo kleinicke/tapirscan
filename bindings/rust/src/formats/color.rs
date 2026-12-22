@@ -1,4 +1,4 @@
-//! Alternate contrast for empty retail frames in the higher effort modes.
+//! Alternate contrast for empty retail frames.
 use super::{EAN13, Error, Image, RETAIL_MASK, ScanOptions, Scanner, UPCA};
 use crate::retail_projection::Plane;
 use scanner_types::{Barcode, EngineScan};
@@ -150,60 +150,50 @@ pub(super) fn recover(
     }
     let start = crate::timer::Timer::start();
     let mut pixels = Vec::new();
-    for &plane in if cfg!(feature = "very-high") {
-        &[Plane::Brightest, Plane::Darkest][..]
-    } else {
-        &[Plane::Brightest][..]
-    } {
-        if !plane.project(image, &mut pixels) {
-            break;
-        }
-        let gray = Image {
-            data: &pixels,
-            width: image.width,
-            height: image.height,
-            channels: 1,
-            stride: image.width,
-        };
-        let Some(mut trial) = scan_plane(scanner, image, gray, mask & (EAN13 | UPCA), options)?
-        else {
-            continue;
-        };
-        if options.include_regions {
-            for region in base.undecoded.drain(..) {
-                if !trial
-                    .undecoded
+    if !Plane::Brightest.project(image, &mut pixels) {
+        return Ok(base);
+    }
+    let gray = Image {
+        data: &pixels,
+        width: image.width,
+        height: image.height,
+        channels: 1,
+        stride: image.width,
+    };
+    let Some(mut trial) = scan_plane(scanner, image, gray, mask & (EAN13 | UPCA), options)? else {
+        return Ok(base);
+    };
+    if options.include_regions {
+        for region in base.undecoded.drain(..) {
+            if !trial
+                .undecoded
+                .iter()
+                .any(|r| r.format == region.format && r.polygon == region.polygon)
+                && !trial
+                    .barcodes
                     .iter()
-                    .any(|r| r.format == region.format && r.polygon == region.polygon)
-                    && !trial.barcodes.iter().any(|b| {
-                        crate::geometry::overlap_quads(&region.polygon, &b.polygon).1 >= 0.65
-                    })
-                {
-                    trial.undecoded.push(region);
-                }
+                    .any(|b| crate::geometry::overlap_quads(&region.polygon, &b.polygon).1 >= 0.65)
+            {
+                trial.undecoded.push(region);
             }
         }
-        if let Some(raw) = &mut trial.diagnostics {
-            let name = match plane {
-                Plane::Brightest => "brightest",
-                Plane::Darkest => "darkest",
-            };
-            if let Some(primary) = base.diagnostics.as_ref() {
-                if raw.get("projectedWindow").is_some() {
-                    for key in ["localization", "localizationLimited", "searchWindows"] {
-                        if let Some(value) = primary.get(key) {
-                            raw[key] = value.clone();
-                        }
+    }
+    if let Some(raw) = &mut trial.diagnostics {
+        if let Some(primary) = base.diagnostics.as_ref() {
+            if raw.get("projectedWindow").is_some() {
+                for key in ["localization", "localizationLimited", "searchWindows"] {
+                    if let Some(value) = primary.get(key) {
+                        raw[key] = value.clone();
                     }
                 }
-                if let Some(elapsed) = primary["elapsedMs"].as_f64() {
-                    raw["elapsedMs"] =
-                        serde_json::json!(elapsed + start.elapsed().as_secs_f64() * 1000.);
-                }
             }
-            raw["colorRecovery"] = serde_json::json!({"plane": name, "primary": base.diagnostics});
+            if let Some(elapsed) = primary["elapsedMs"].as_f64() {
+                raw["elapsedMs"] =
+                    serde_json::json!(elapsed + start.elapsed().as_secs_f64() * 1000.);
+            }
         }
-        return Ok(trial);
+        raw["colorRecovery"] =
+            serde_json::json!({"plane": "brightest", "primary": base.diagnostics});
     }
-    Ok(base)
+    Ok(trial)
 }

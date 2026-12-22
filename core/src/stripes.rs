@@ -52,9 +52,9 @@ pub struct Result {
 
 // For finite Scharr gradients, max(|dx|,|dy|) <= hypot <= |dx|+|dy|.
 // These one-sided bounds only reject edges the exact norm test below rejects.
-// Low and Very High compute the norm directly (image gradients cannot overflow
-// or underflow); Medium and High use `hypot`. The forms differ in the last bit,
-// so each mode keeps its own to keep borderline decisions stable.
+// Low computes the norm directly (image gradients cannot overflow or underflow);
+// Medium uses `hypot`. The forms differ in the last bit, so each mode keeps its own to
+// keep borderline decisions stable.
 fn edge_weight(dx: f64, dy: f64, ax: f64, ay: f64) -> Option<f64> {
     let (x, y) = (dx.abs(), dy.abs());
     if x + y <= 18. {
@@ -64,9 +64,9 @@ fn edge_weight(dx: f64, dy: f64, ax: f64, ay: f64) -> Option<f64> {
     if projection <= 0.85 * x.max(y) {
         return None;
     }
-    #[cfg(any(feature = "mode-low", feature = "mode-very-high"))]
+    #[cfg(feature = "mode-low")]
     let weight = (dx * dx + dy * dy).sqrt();
-    #[cfg(any(feature = "mode-medium", feature = "mode-high"))]
+    #[cfg(not(feature = "mode-low"))]
     let weight = dx.hypot(dy);
 
     (weight > 18. && projection > 0.85 * weight).then_some(weight)
@@ -74,11 +74,11 @@ fn edge_weight(dx: f64, dy: f64, ax: f64, ay: f64) -> Option<f64> {
 // Each mode keeps its own evaluation (direct square root or `hypot`); the forms
 // differ in the last bit and can change borderline decisions.
 fn tensor_magnitude(xx: f64, xy: f64, yy: f64) -> f64 {
-    #[cfg(any(feature = "mode-low", feature = "mode-very-high"))]
+    #[cfg(feature = "mode-low")]
     {
         ((xx - yy) * (xx - yy) + 4. * xy * xy).sqrt()
     }
-    #[cfg(any(feature = "mode-medium", feature = "mode-high"))]
+    #[cfg(not(feature = "mode-low"))]
     {
         (xx - yy).hypot(2. * xy)
     }
@@ -159,7 +159,7 @@ impl Detector {
     /// # Errors
     /// Rejects unsupported image dimensions.
     pub fn detect(&mut self, im: ImageView<'_>) -> std::result::Result<Result, Error> {
-        self.detect_grid(im, 768., false, |_| {})
+        self.detect_grid(im, 768., |_| {})
     }
     /// Detect on a working raster of `working_dimension` pixels on the long side.
     /// # Errors
@@ -169,7 +169,7 @@ impl Detector {
         im: ImageView<'_>,
         working_dimension: f64,
     ) -> std::result::Result<Result, Error> {
-        self.detect_grid(im, working_dimension, false, |_| {})
+        self.detect_grid(im, working_dimension, |_| {})
     }
     /// Observe primary stripe groups while reusing the detector raster.
     /// The observer does not modify primary proposal decisions.
@@ -180,7 +180,7 @@ impl Detector {
         im: ImageView<'_>,
         observe: impl FnMut(GroupDiagnostic),
     ) -> std::result::Result<Result, Error> {
-        self.detect_grid(im, 768., false, observe)
+        self.detect_grid(im, 768., observe)
     }
     /// Sparse source-gradient hypotheses.
     /// # Errors
@@ -188,20 +188,13 @@ impl Detector {
     pub fn detect_sparse(&mut self, im: ImageView<'_>) -> std::result::Result<Result, Error> {
         quick::detect(&mut self.raster, im)
     }
-    /// Detect the supplementary grid after the primary pass.
-    /// # Errors
-    /// Rejects unsupported image dimensions.
-    pub fn detect_secondary(&mut self, im: ImageView<'_>) -> std::result::Result<Result, Error> {
-        self.detect_grid(im, 640., true, |_| {})
-    }
     fn detect_grid(
         &mut self,
         im: ImageView<'_>,
         working_dimension: f64,
-        bilinear: bool,
         observe: impl FnMut(GroupDiagnostic),
     ) -> std::result::Result<Result, Error> {
-        self.raster.prepare(im, working_dimension, bilinear)?;
+        self.raster.prepare(im, working_dimension)?;
         let groups = groups::collect(&self.raster);
         let fitted = proposals::fit(im, &self.raster, &groups, observe);
         Ok(refinement::finish(im, self.raster.scale, groups, fitted))
@@ -219,7 +212,7 @@ pub fn detect_with_observer(
     im: ImageView<'_>,
     observe: impl FnMut(GroupDiagnostic),
 ) -> std::result::Result<Result, Error> {
-    Detector::default().detect_grid(im, 768., false, observe)
+    Detector::default().detect_grid(im, 768., observe)
 }
 
 #[cfg(test)]
@@ -265,8 +258,8 @@ mod reuse_tests {
                 &Detector::default().detect(image).unwrap(),
             );
             same(
-                &detector.detect_secondary(image).unwrap(),
-                &Detector::default().detect_secondary(image).unwrap(),
+                &detector.detect_at(image, 640.).unwrap(),
+                &Detector::default().detect_at(image, 640.).unwrap(),
             );
         }
     }

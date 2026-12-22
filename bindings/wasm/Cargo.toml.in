@@ -17,8 +17,6 @@ tapirscan = { path = "@PUBLIC_CRATE@", default-features = false, features = ["mo
 default = ["mode-@MODE@"]
 mode-low = []
 mode-medium = []
-mode-high = []
-mode-very-high = []
 
 [profile.release]
 panic = "abort"

@@ -9,12 +9,17 @@
 //! with supplement decoding runs once over such results and the space for a
 //! supplement on either side of them, and may supply it.
 
-use super::{EanAddOnPolicy, POLICY, gray_image, scan_reader_add_ons};
+use super::{EanAddOnPolicy, LOW, gray_image, scan_reader_add_ons};
 use crate::{Error, Image, ScanOptions, geometry::overlap_quads};
 use barcode_multiformat::formats::{EAN8, EAN13, UPCA, UPCE};
 use barcode_multiformat::numeric::f64_f32;
 use scanner_types::{EngineScan, UndecodedRegion};
 use serde_json::{Value, json};
+
+/// Grayscale profiles across an EAN/UPC result on which the supplement reader looks for a
+/// supplement; two must agree. The extra profiles cross supplements that only part of the
+/// symbol height shows sharply.
+const SUPPLEMENT_PROFILES: usize = if LOW { 3 } else { 5 };
 
 /// The engine bit of a retail format name, or `None` for other formats.
 fn retail_bit(format: &str) -> Option<u64> {
@@ -55,7 +60,7 @@ pub(super) fn apply(
             &polygon,
             barcode.format.as_str(),
             &barcode.text,
-            POLICY.supplement_profiles,
+            SUPPLEMENT_PROFILES,
         );
         if addon.is_none() && promising {
             evidence |= bit;
@@ -205,13 +210,7 @@ fn sweep(
             row[x0..x1].copy_from_slice(source);
         }
     }
-    let found = scan_reader_add_ons(
-        gray,
-        image.width,
-        image.height,
-        formats,
-        POLICY.supplement_sweep_effort,
-    );
+    let found = scan_reader_add_ons(gray, image.width, image.height, formats, usize::from(!LOW));
     for detection in found.barcodes.iter().filter(|d| d.addon.is_some()) {
         let polygon = detection.polygon.map(|point| point.map(f64::from));
         for barcode in &mut scan.barcodes {

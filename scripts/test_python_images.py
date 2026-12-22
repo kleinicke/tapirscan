@@ -101,7 +101,7 @@ class Images(unittest.TestCase):
         self, image: barcode.ImageInput, *, value_range: barcode.ValueRange = "auto"
     ) -> None:
         """Verify an image produces the expected typed barcode in both modes."""
-        for mode in ("low", "medium", "high", "very-high"):
+        for mode in ("low", "medium", "high"):
             reads = decode(image, mode=mode, library_dir=LIBS, value_range=value_range)
             self.assertEqual(reads.values, [TEXT])
             self.assertIsInstance(reads.barcodes[0], Barcode)

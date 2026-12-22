@@ -254,10 +254,8 @@ pub(crate) fn decode_local_variants_validated(
         }
     }
 
-    {
-        scratch.reused_calls.set(0);
-        scratch.identical_models = exact_same_runs(&scratch.integer, &scratch.fractional);
-    }
+    scratch.reused_calls.set(0);
+    scratch.identical_models = exact_same_runs(&scratch.integer, &scratch.fractional);
     let fractional = decode_positions(&scratch.fractional, max_symbols, false);
 
     let integer = if scratch.identical_models {

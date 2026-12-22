@@ -6,14 +6,14 @@ use crate::{
 
 // Image-derived profiles are finite nonnegative values, which Medium compares directly.
 fn minimum(a: f32, b: f32) -> f32 {
-    if cfg!(feature = "mode-medium") {
+    if cfg!(not(feature = "mode-low")) {
         if a < b { a } else { b }
     } else {
         a.min(b)
     }
 }
 fn maximum(a: f32, b: f32) -> f32 {
-    if cfg!(feature = "mode-medium") {
+    if cfg!(not(feature = "mode-low")) {
         if a > b { a } else { b }
     } else {
         a.max(b)
@@ -79,7 +79,6 @@ impl Sampler {
     pub fn with_source_cache<T>(
         &mut self,
         image: ImageView<'_>,
-        enabled: bool,
         run: impl FnOnce(&mut Self) -> T,
     ) -> T {
         self.source_cache_used = 0;
@@ -91,7 +90,7 @@ impl Sampler {
             image.channels,
             image.stride,
         ]);
-        self.cache_active = enabled;
+        self.cache_active = true;
         let scope = SourceCacheScope(self);
         run(scope.0)
     }
@@ -1029,7 +1028,7 @@ mod scoped_source_cache_tests {
         let image = ImageView::new(&pixels, 320, 3, 1, 320).unwrap();
         let mut cached = Sampler::default();
         let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            cached.with_source_cache(image, true, |sampler| {
+            cached.with_source_cache(image, |sampler| {
                 sampler.sample(image, [0., 1.], [319., 1.]);
                 sampler.threshold(true);
                 panic!("interrupt the cache transaction");
@@ -1066,7 +1065,7 @@ mod scoped_source_cache_tests {
         let image = ImageView::new(&pixels, 640, 8, 1, 640).unwrap();
         let mut cached = Sampler::default();
         let mut plain = Sampler::default();
-        cached.with_source_cache(image, true, |cached| {
+        cached.with_source_cache(image, |cached| {
             for repeat in 0..5 {
                 for (a, b) in [([-10., 2.], [650., 5.]), ([610., 5.], [12., 1.])] {
                     cached.sample_limited(image, a, b, 1.5, 1536);
@@ -1110,7 +1109,7 @@ mod scoped_source_cache_tests {
             let mut plain = Sampler::default();
             plain.sample(image, [0., 1.], [319., 1.]);
             plain.threshold(true);
-            cached.with_source_cache(image, true, |cached| {
+            cached.with_source_cache(image, |cached| {
                 for _ in 0..2 {
                     cached.sample(image, [0., 1.], [319., 1.]);
                     cached.threshold(true);
@@ -1139,7 +1138,7 @@ mod scoped_source_cache_tests {
         let other = ImageView::new(&other, width, height, 1, width).unwrap();
         let mut cached = Sampler::default();
         let mut plain = Sampler::default();
-        cached.with_source_cache(image, true, |cached| {
+        cached.with_source_cache(image, |cached| {
             for source in [image, other, image] {
                 cached.sample(source, [-3., 1.], [82., 2.]);
                 plain.sample(source, [-3., 1.], [82., 2.]);

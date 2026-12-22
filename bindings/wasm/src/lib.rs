@@ -17,24 +17,9 @@ const MAX_SIDE: u32 = 65_535;
 const MAX_SCANNERS: usize = 1_024;
 const ABI_VERSION: u32 = 4;
 
-const MODE_ID: u32 = if cfg!(feature = "mode-low") {
-    0
-} else if cfg!(feature = "mode-medium") {
-    1
-} else if cfg!(feature = "mode-high") {
-    2
-} else {
-    3
-};
-const MODE: Mode = if cfg!(feature = "mode-low") {
-    Mode::Low
-} else if cfg!(feature = "mode-medium") {
-    Mode::Medium
-} else if cfg!(feature = "mode-high") {
-    Mode::High
-} else {
-    Mode::VeryHigh
-};
+/// Low's engine is a module of its own; the other module runs Medium and High.
+const LOW: bool = cfg!(feature = "mode-low");
+
 #[derive(Clone, Copy)]
 struct ImageSpec {
     width: usize,
@@ -96,10 +81,10 @@ pub extern "C" fn tapirscan_abi_version() -> u32 {
     ABI_VERSION
 }
 
-/// Compiled effort mode: low=0, medium=1, high=2, very-high=3.
+/// Compiled engine: low=0, medium=1. Medium's engine also runs High.
 #[unsafe(no_mangle)]
 pub extern "C" fn tapirscan_mode() -> u32 {
-    MODE_ID
+    u32::from(!LOW)
 }
 
 /// Join the low and high halves of a 64-bit format mask; JavaScript passes plain numbers.
@@ -115,9 +100,12 @@ pub extern "C" fn tapirscan_create(
     formats_high: u32,
     addon_policy: u32,
 ) -> u32 {
-    if mode != MODE_ID {
-        return 0;
-    }
+    let mode = match (mode, LOW) {
+        (0, true) => Mode::Low,
+        (1, false) => Mode::Medium,
+        (2, false) => Mode::High,
+        _ => return 0,
+    };
     let Ok(formats) = Formats::try_from(format_mask(formats_low, formats_high)) else {
         return 0;
     };
@@ -135,7 +123,7 @@ pub extern "C" fn tapirscan_create(
             id,
             Session {
                 scanner: Scanner::new(ScannerOptions {
-                    mode: MODE,
+                    mode,
                     formats,
                     ean_add_on_policy,
                     ..ScannerOptions::default()
@@ -465,7 +453,7 @@ mod row_input_tests {
 
     #[test]
     fn repeated_chunks_reuse_zeroed_storage_and_release_excess() {
-        let handle = tapirscan_create(MODE_ID, 1, 0, 0);
+        let handle = tapirscan_create(tapirscan_mode(), 1, 0, 0);
         assert_ne!(handle, 0);
         assert_eq!(tapirscan_prepare_rows(handle, 6000, 6000, 1, 1), OK);
         let pointer = REGISTRY.with_borrow_mut(|registry| {
@@ -494,7 +482,7 @@ mod row_input_tests {
 
     #[test]
     fn invalid_row_prepare_keeps_existing_input_and_output() {
-        let handle = tapirscan_create(MODE_ID, 1, 0, 0);
+        let handle = tapirscan_create(tapirscan_mode(), 1, 0, 0);
         assert_ne!(handle, 0);
         assert_eq!(tapirscan_prepare(handle, 3, 3, 1, 3), OK);
         REGISTRY.with_borrow_mut(|registry| {

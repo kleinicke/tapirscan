@@ -345,14 +345,12 @@ fn warped_matrix(
 }
 
 /// Refine the grid of `q` for `size`, classify the modules from gray values and decode;
-/// `regions` lets symbols of several data regions refine each region on its own.
 pub(crate) fn recover(
     gray: &[u8],
     dimensions: (usize, usize),
     q: [Point; 4],
     size: datamatrix::Size,
     inverted: bool,
-    regions: bool,
 ) -> Option<(crate::qr::Payload, [Point; 4])> {
     let frame = Frame {
         gray,
@@ -382,41 +380,7 @@ pub(crate) fn recover(
     {
         return Some((read, q));
     }
-    // Large symbols tile data regions that each carry their own L and clock tracks;
-    // curvature and lens distortion bend the whole grid but leave every region nearly
-    // planar, so each region refines its own corners on its own border.
-    let (region_w, region_h) = (size.rw + 2, size.rh + 2);
-    if !regions || (size.w == region_w && size.h == region_h) {
-        return None;
-    }
-    matrix.fill(false);
-    for top in (0..size.h).step_by(region_h) {
-        for left in (0..size.w).step_by(region_w) {
-            let corner = |column: usize, row: usize| {
-                map(&transform, usize_f32(left + column), usize_f32(top + row))
-            };
-            let region = [
-                corner(0, 0),
-                corner(region_w, 0),
-                corner(region_w, region_h),
-                corner(0, region_h),
-            ];
-            let region = frame.refine(region, (region_w, region_h))?;
-            let transform = crate::dm_detect::rectangle_transform(region_w, region_h, region)?;
-            let (dark, light) = frame.border_means(&transform, (region_w, region_h))?;
-            if light - dark < 24. {
-                return None;
-            }
-            let cut = f32::midpoint(light, dark);
-            for row in 0..region_h {
-                for column in 0..region_w {
-                    matrix[(top + row) * size.w + left + column] =
-                        frame.sample_module(&transform, (column, row), cut)?;
-                }
-            }
-        }
-    }
-    datamatrix::decode_matrix(&matrix, size.w, size.h).map(|read| (read, q))
+    None
 }
 
 #[cfg(test)]
@@ -486,54 +450,6 @@ pub(crate) mod tests {
         )
     }
 
-    /// A 44x44 symbol (four 20x20 regions) of 126 bytes, `(i * 37 + 11) % 256 | 0x80`.
-    const BIG: [&str; 44] = [
-        "10101010101010101010101010101010101010101010",
-        "11001110000010011100111111000001100100111001",
-        "10000111110001100000001010110111011110011100",
-        "10111011111101011000111100111001111000100111",
-        "10000101011011100011001001101011011000000110",
-        "11001001010100011010111000110111011001110001",
-        "11101110010010010001101111010001111101100010",
-        "10101010001110111000111001010000110100000101",
-        "10011000100010111011101110011000001011011100",
-        "10011100000000100111111000101001010110000101",
-        "11110111101010000000001110100011000101011010",
-        "11010000111001110100011011011000100101101101",
-        "10110010110101000100001000011001111000100000",
-        "10111000110101100100011011000000101100000011",
-        "10100100101010010001101010111011111010010110",
-        "11001001001001101111011001000100000110000111",
-        "11010001111010111010101001000111000101101010",
-        "11011000101100111111111011110110110011000101",
-        "11010001001110000011001001000011001011010110",
-        "11000000000111010100111101101100010100101111",
-        "10001010110101010011101010010111100010111110",
-        "11111111111111111111111111111111111111111111",
-        "10101010101010101010101010101010101010101010",
-        "11111011111011100110111000010111101011000001",
-        "11111100101011000011101001111101111010010010",
-        "11110100101001111011111110110010011010000011",
-        "11010101000101110100101010100001111011000100",
-        "10101010001100100000111100110110110011011011",
-        "11010001011010101011001010010001011010101110",
-        "11110110000101101001111001101110111111010101",
-        "10011011101111101110001110100111000110010110",
-        "10010011110111011011111011000100101001111101",
-        "10111111100101000100101011111011010100111000",
-        "11011100010011000101111001010000101011100101",
-        "11000001100101100001001100100000001101001100",
-        "11001000110001001111111101010000100111001111",
-        "10001011110110111110101011100101010111111110",
-        "11110011111010011100111010100110110100011111",
-        "11010101100011000101001100001101110011001000",
-        "10000101000100111000111000111001111000001101",
-        "11100111111000111110101110111010000010011010",
-        "11100001110110010100011110100111000110101111",
-        "11100111111100100101101101101101100111011010",
-        "11111111111111111111111111111111111111111111",
-    ];
-
     fn size_16() -> datamatrix::Size {
         *datamatrix::SIZES
             .iter()
@@ -554,7 +470,7 @@ pub(crate) mod tests {
             [hi + skew, hi - skew],
             [lo - skew, hi + skew],
         ];
-        let (read, refined) = recover(&gray, (side, side), quad, size_16(), false, false).unwrap();
+        let (read, refined) = recover(&gray, (side, side), quad, size_16(), false).unwrap();
         assert_eq!(read.text, "TAPIRSCAN-DM-42");
         let tolerance = usize_f32(module) * 0.25;
         for (point, expected) in refined.iter().zip([[lo, lo], [hi, lo], [hi, hi], [lo, hi]]) {
@@ -574,15 +490,15 @@ pub(crate) mod tests {
         }
         let (lo, hi) = (usize_f32(3 * module), usize_f32(19 * module));
         let quad = [[lo, lo], [hi, lo], [hi, hi], [lo, hi]];
-        assert!(recover(&gray, (side, side), quad, size_16(), true, false).is_some());
-        assert!(recover(&gray, (side, side), quad, size_16(), false, false).is_none());
+        assert!(recover(&gray, (side, side), quad, size_16(), true).is_some());
+        assert!(recover(&gray, (side, side), quad, size_16(), false).is_none());
     }
 
     #[test]
     fn a_flat_patch_has_no_border_contrast_and_reads_nothing() {
         let gray = vec![128_u8; 200 * 200];
         let quad = [[20., 20.], [180., 20.], [180., 180.], [20., 180.]];
-        assert!(recover(&gray, (200, 200), quad, size_16(), false, false).is_none());
+        assert!(recover(&gray, (200, 200), quad, size_16(), false).is_none());
     }
 
     #[test]
@@ -591,7 +507,7 @@ pub(crate) mod tests {
         let (gray, side) = blurred_symbol(module, 20);
         let (lo, hi) = (usize_f32(3 * module), usize_f32(19 * module));
         let candidate = [[lo, lo], [hi, lo], [hi, hi], [lo, hi]];
-        let reads = crate::dm_detect::crop_retries_for(&gray, (side, side), &[candidate], &[], 1);
+        let reads = crate::dm_detect::crop_retries_for(&gray, (side, side), &[candidate], &[]);
         assert_eq!(reads.len(), 1);
         assert_eq!(reads[0].text, "TAPIRSCAN-DM-42");
         let centre = reads[0]
@@ -602,7 +518,7 @@ pub(crate) mod tests {
         assert!((centre[1] - usize_f32(11 * module)).abs() < usize_f32(module));
         // A read symbol is not retried.
         assert!(
-            crate::dm_detect::crop_retries_for(&gray, (side, side), &[candidate], &reads, 1)
+            crate::dm_detect::crop_retries_for(&gray, (side, side), &[candidate], &reads)
                 .is_empty()
         );
     }
@@ -613,7 +529,7 @@ pub(crate) mod tests {
         let (gray, side) = blurred_symbol(module, 0);
         let (lo, hi) = (usize_f32(3 * module), usize_f32(19 * module));
         let candidate = [[lo, lo], [hi, lo], [hi, hi], [lo, hi]];
-        let reads = crate::dm_detect::crop_retries_for(&gray, (side, side), &[candidate], &[], 1);
+        let reads = crate::dm_detect::crop_retries_for(&gray, (side, side), &[candidate], &[]);
         assert_eq!(reads.len(), 1);
         assert_eq!(reads[0].text, "TAPIRSCAN-DM-42");
         let centre = reads[0]
@@ -623,22 +539,6 @@ pub(crate) mod tests {
         assert!((centre[0] - usize_f32(11 * module)).abs() < usize_f32(module) * 2.);
     }
 
-    #[test]
-    fn an_unread_mid_size_symbol_reads_from_a_crop_at_source_scale_from_high_up() {
-        let module = 10;
-        let (gray, side) = blurred_symbol(module, 2);
-        let (lo, hi) = (usize_f32(3 * module), usize_f32(19 * module));
-        let candidate = [[lo, lo], [hi, lo], [hi, hi], [lo, hi]];
-        // Low and Medium retry one box and skip mid-size ones; High retries two.
-        let one = crate::dm_detect::crop_retries_for(&gray, (side, side), &[candidate], &[], 1);
-        assert!(one.is_empty());
-        let reads = crate::dm_detect::crop_retries_for(&gray, (side, side), &[candidate], &[], 2);
-        assert_eq!(reads.len(), 1);
-        assert_eq!(reads[0].text, "TAPIRSCAN-DM-42");
-    }
-
-    /// `BIG` with a quiet zone, `module` pixels per module and the columns bowed by
-    /// `bow` modules around the middle row, as on a curved surface.
     /// `rows` with a three-module quiet zone, `module` pixels per module, its columns
     /// shifted by up to `bow` modules around the middle row.
     fn bowed_symbol(rows: &[&str], module: usize, bow: f32) -> (Vec<u8>, usize) {
@@ -683,29 +583,12 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn regions_of_a_curved_symbol_refine_on_their_own_borders() {
-        let module = 8;
-        let (gray, side) = bowed_symbol(&BIG, module, 1.2);
-        let (lo, hi) = (usize_f32(3 * module), usize_f32(47 * module));
-        let quad = [[lo, lo], [hi, lo], [hi, hi], [lo, hi]];
-        let big = *datamatrix::SIZES
-            .iter()
-            .find(|s| s.w == 44 && s.h == 44)
-            .unwrap();
-        let (read, _) = recover(&gray, (side, side), quad, big, false, true).unwrap();
-        let expected: Vec<u8> = (0..126_usize)
-            .map(|i| u8::try_from((i * 37 + 11) % 256).unwrap() | 0x80)
-            .collect();
-        assert_eq!(read.bytes, expected);
-    }
-
-    #[test]
     fn a_bowed_single_region_symbol_reads_on_its_measured_outline() {
         let module = 8;
         let (gray, side) = bowed_symbol(&ROWS, module, 0.8);
         let (lo, hi) = (usize_f32(3 * module), usize_f32(19 * module));
         let quad = [[lo, lo], [hi, lo], [hi, hi], [lo, hi]];
-        let (read, _) = recover(&gray, (side, side), quad, size_16(), false, true).unwrap();
+        let (read, _) = recover(&gray, (side, side), quad, size_16(), false).unwrap();
         assert_eq!(read.text, "TAPIRSCAN-DM-42");
     }
 }

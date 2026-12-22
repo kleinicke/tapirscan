@@ -52,7 +52,6 @@ def source_files() -> dict[str, str]:
             "scripts/build_wasm.py",
             "scripts/wasm_rustc.py",
             "config/formats.json",
-            # Mode order determines the adapters' mode IDs.
             "config/modes.json",
         ]
     )
@@ -100,7 +99,7 @@ def arguments() -> argparse.Namespace:
     )
     args = parser.parse_args()
     if set(args.modes) - set(MODES):
-        parser.error("modes must be low, medium, high or very-high")
+        parser.error("modes must be low or medium")
     return args
 
 
@@ -126,11 +125,9 @@ def build_variant(
     template = (ROOT / "bindings/wasm/Cargo.toml.in").read_text()
     write_changed(
         out / "Cargo.toml",
-        (
-            template.replace("@PUBLIC_CRATE@", PACKAGE.as_posix())
-            .replace("@MODE@", mode)
-            .replace("@MODE_ID@", str(list(MODES).index(mode)))
-        ).encode(),
+        template.replace("@PUBLIC_CRATE@", PACKAGE.as_posix())
+        .replace("@MODE@", mode)
+        .encode(),
     )
     write_changed(out / "Cargo.lock", (PACKAGE / "Cargo.lock").read_bytes())
     subprocess.run(

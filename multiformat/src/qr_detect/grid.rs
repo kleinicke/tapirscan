@@ -400,7 +400,7 @@ mod tests {
             &mut Regions::default(),
             &mut images,
             policy,
-            Pass::effort(false, false),
+            Pass::effort(false),
         )
         .0
         .into_iter()

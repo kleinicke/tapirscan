@@ -9,10 +9,7 @@ pub(crate) fn value(
     mode: &str,
     elapsed_ms: f64,
 ) -> std::result::Result<Value, Error> {
-    if !["low", "medium", "high", "very-high"].contains(&mode)
-        || !elapsed_ms.is_finite()
-        || elapsed_ms < 0.0
-    {
+    if !["low", "medium"].contains(&mode) || !elapsed_ms.is_finite() || elapsed_ms < 0.0 {
         return Err(Error::Parameters);
     }
     let scan = if result.options.include_regions {

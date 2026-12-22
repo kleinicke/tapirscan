@@ -1694,10 +1694,9 @@ pub fn detect(
 struct Retries {
     /// Grayscale refinements.
     gray: usize,
-    /// Whether the grayscale refinement refines the data regions of large symbols apart.
-    region_grids: bool,
-    /// Unread candidate boxes retried on area-averaged or enlarged crops.
-    crops: usize,
+    /// Whether the largest unread candidate box is retried on an area-averaged crop, and
+    /// the largest small one on an enlarged crop.
+    crops: bool,
     /// Failing candidates kept for the retries, which spend their work on the best-scoring
     /// ones; gathering a candidate costs little.
     candidates: usize,
@@ -1705,12 +1704,6 @@ struct Retries {
     /// instead of the first ones found. Real-looking candidates cost more retry work
     /// than bare L borders, so only a short list is ranked.
     ranked: bool,
-    /// Width-to-height ratios, relative to a symbol size, that the first pass samples.
-    /// The retry of failed candidates (see `candidates`) samples ratios from 0.5 to 2
-    /// in every mode, so a symbol squashed to about 0.6 of its width (a camera frame
-    /// resampled to another aspect) is read in the first pass by High and Very High,
-    /// and by Low and Medium only in that retry.
-    aspect: [f32; 2],
     /// Unread candidates that recorded a region (see `region_error`) whose
     /// grayscale refinement tries two further sizes, after the other refinements and
     /// with attempts of their own; a full list takes such candidates in addition. On busy
@@ -1728,17 +1721,15 @@ struct Retries {
     /// keeps clean borders only, and the facade limits Medium's crops of fair ones.
     region_error: f32,
 }
-/// Retry limits per frame for Low, Medium and High; modes beyond the table (Very High)
-/// use its last entry. Medium retries only its four best-ranked candidates; Low and
-/// High retry the first 64 unranked, because ranking costs more than it finds there.
-const MODE_RETRIES: [Retries; 3] = [
+/// Retry limits per frame for Low and Medium. Medium retries only its four best-ranked
+/// candidates; Low retries the first 64 unranked, because ranking costs more than it
+/// finds there.
+const MODE_RETRIES: [Retries; 2] = [
     Retries {
         gray: 3,
-        region_grids: false,
-        crops: 1,
+        crops: true,
         candidates: 64,
         ranked: false,
-        aspect: [0.65, 1.55],
         recorded: 2,
         settle: true,
         thresholds: 4,
@@ -1746,29 +1737,19 @@ const MODE_RETRIES: [Retries; 3] = [
     },
     Retries {
         gray: 3,
-        region_grids: false,
-        crops: 1,
+        crops: true,
         candidates: 4,
         ranked: true,
-        aspect: [0.65, 1.55],
         recorded: 0,
         settle: true,
         thresholds: 4,
         region_error: FAIR_BORDER,
     },
-    Retries {
-        gray: 6,
-        region_grids: true,
-        crops: 2,
-        candidates: 64,
-        ranked: false,
-        aspect: [0.55, 1.8],
-        recorded: 0,
-        settle: false,
-        thresholds: 4,
-        region_error: FAIR_BORDER,
-    },
 ];
+/// Width-to-height ratios, relative to a symbol size, that the first pass samples. The
+/// retry of failed candidates (see [`Retries::candidates`]) samples ratios from 0.5 to 2,
+/// for symbols squashed by a camera frame resampled to another aspect.
+const FIRST_PASS_ASPECT: [f32; 2] = [0.65, 1.55];
 /// Border error of a clean Data Matrix border.
 const CLEAN_BORDER: f32 = 0.08;
 /// Border error of a fair Data Matrix border.
@@ -1785,8 +1766,8 @@ fn mode_retries(mode: DetectorMode) -> Retries {
             ..MODE_RETRIES[1]
         },
         DetectorMode::AveragedDataMatrixCopy => Retries {
-            gray: MODE_RETRIES[2].gray,
-            crops: 0,
+            gray: 6,
+            crops: false,
             candidates: 8,
             thresholds: 2,
             ..MODE_RETRIES[1]
@@ -1798,11 +1779,9 @@ const GRAY_SIZES_PER_CANDIDATE: usize = 2;
 /// The detection on a crop retries only a little itself and never crops again.
 const CROP_PASS: Retries = Retries {
     gray: 3,
-    region_grids: false,
-    crops: 0,
+    crops: false,
     candidates: 64,
     ranked: false,
-    aspect: [0.65, 1.55],
     recorded: 0,
     settle: false,
     thresholds: 4,
@@ -1845,8 +1824,8 @@ fn detect_with_retries(
             DENSE_BASE_PROPOSALS
         };
         for mode in 0..retries.thresholds {
-            // Low and Medium skip the inverse thresholds once every failed
-            // candidate lies on a read symbol.
+            // The inverse thresholds are skipped once every failed candidate lies on a
+            // read symbol.
             let settled = retries.settle
                 && !results.is_empty()
                 && failed
@@ -1933,7 +1912,7 @@ fn detect_with_retries(
                             let ratio = (dx / dy)
                                 / (crate::numeric::usize_f32(size.w)
                                     / crate::numeric::usize_f32(size.h));
-                            if !(retries.aspect[0]..=retries.aspect[1]).contains(&ratio)
+                            if !(FIRST_PASS_ASPECT[0]..=FIRST_PASS_ASPECT[1]).contains(&ratio)
                                 || dx / crate::numeric::usize_f32(size.w) < 0.8
                                 || dy / crate::numeric::usize_f32(size.h) < 0.8
                             {
@@ -2134,31 +2113,17 @@ fn detect_with_retries(
         }
     }
     queue.sort_by(|a, b| a.0.total_cmp(&b.0));
-    refine_queue(
-        gray,
-        (w, h),
-        queue,
-        retries.gray,
-        retries.region_grids,
-        &mut results,
-    );
+    refine_queue(gray, (w, h), queue, retries.gray, &mut results);
     recorded_queue.sort_by(|a, b| a.0.total_cmp(&b.0));
     refine_queue(
         gray,
         (w, h),
         recorded_queue,
         retries.recorded * GRAY_SIZES_PER_CANDIDATE,
-        retries.region_grids,
         &mut results,
     );
-    if retries.crops > 0 {
-        results.extend(crop_retries_for(
-            gray,
-            (w, h),
-            &unread,
-            &results,
-            retries.crops,
-        ));
+    if retries.crops {
+        results.extend(crop_retries_for(gray, (w, h), &unread, &results));
     }
     (results, false)
 }
@@ -2170,7 +2135,6 @@ fn refine_queue(
     (w, h): (usize, usize),
     queue: Vec<(f32, datamatrix::Size, [Point; 4], bool)>,
     mut attempts: usize,
-    region_grids: bool,
     results: &mut Vec<Detection>,
 ) {
     for (score, size, q, inverted) in queue {
@@ -2181,9 +2145,7 @@ fn refine_queue(
             continue;
         }
         attempts -= 1;
-        if let Some((read, polygon)) =
-            crate::dm_gray::recover(gray, (w, h), q, size, inverted, region_grids)
-        {
+        if let Some((read, polygon)) = crate::dm_gray::recover(gray, (w, h), q, size, inverted) {
             results.push(Detection {
                 assembled_rows: false,
                 bytes: Some(read.bytes),
@@ -2261,43 +2223,19 @@ fn enlarged_reads(
     reads
 }
 
-/// Retry the largest small or mid-size boxes (with their enlargement factors) that no
-/// read covers, adding what they read to `found`.
-fn enlarged_retries(
-    gray: &[u8],
-    stride: usize,
-    mut boxes: Vec<([usize; 4], usize)>,
-    limit: usize,
-    results: &[Detection],
-    found: &mut Vec<Detection>,
-) {
-    boxes.sort_by_key(|(b, _)| std::cmp::Reverse((b[2] - b[0]) * (b[3] - b[1])));
-    boxes.dedup_by(|(a, _), (b, _)| {
-        (a[0].abs_diff(b[0]) + a[1].abs_diff(b[1])) * 4 < (a[2] - a[0]).max(a[3] - a[1])
-    });
-    for (candidate, factor) in boxes.into_iter().take(limit) {
-        for read in enlarged_reads(gray, stride, candidate, factor) {
-            if !near_result(found, &read.polygon) && !near_result(results, &read.polygon) {
-                found.push(read);
-            }
-        }
-    }
-}
-
 /// Large symbols whose modules span tens of pixels leave candidates that do not
 /// decode at full resolution, and tiny ones with two-pixel modules leave candidates the
-/// binary pass cannot sample. Retry the most extensive unread candidates on
-/// area-averaged crops and the small ones on enlarged crops, which both removes the module blur and keeps the cost
-/// proportional to the candidate, not the frame.
+/// binary pass cannot sample. Retry the most extensive unread candidate on an
+/// area-averaged crop and the largest small one on an enlarged crop, which both removes
+/// the module blur and keeps the cost proportional to the candidate, not the frame.
 pub(crate) fn crop_retries_for(
     gray: &[u8],
     (w, h): (usize, usize),
     unread: &[[Point; 4]],
     results: &[Detection],
-    limit: usize,
 ) -> Vec<Detection> {
-    const TARGETS: [usize; 2] = [192, 96];
-    let targets = &TARGETS[..if limit > 1 { 2 } else { 1 }];
+    /// Long side of the averaged crop.
+    const TARGET: usize = 192;
     let mut boxes: Vec<[usize; 4]> = Vec::new();
     let mut smalls: Vec<([usize; 4], usize)> = Vec::new();
     for quad in unread {
@@ -2315,19 +2253,7 @@ pub(crate) fn crop_retries_for(
             }
             continue;
         }
-        if cw.max(ch) < TARGETS[0] * 3 / 2 {
-            // Between the two sizes, a crop at source scale gets a threshold of its own
-            // (from High up, which retries two boxes).
-            if limit > 1
-                && cw.max(ch) > SMALL_BOX
-                && cw.max(ch) <= 3 * cw.min(ch)
-                && let Some(wide) = padded_box(quad, 0.3, (w, h))
-            {
-                smalls.push((wide, 1));
-            }
-            continue;
-        }
-        if cw.max(ch) > 3 * cw.min(ch) {
+        if cw.max(ch) < TARGET * 3 / 2 || cw.max(ch) > 3 * cw.min(ch) {
             continue;
         }
         let covered = |outer: &[usize; 4]| {
@@ -2346,53 +2272,51 @@ pub(crate) fn crop_retries_for(
             boxes.push(candidate);
         }
     }
-    boxes.sort_by_key(|b| std::cmp::Reverse((b[2] - b[0]) * (b[3] - b[1])));
+    let area = |b: &[usize; 4]| (b[2] - b[0]) * (b[3] - b[1]);
     let mut found: Vec<Detection> = Vec::new();
-    for candidate in boxes.into_iter().take(limit) {
+    // `max_by_key` keeps the last of equal boxes, the reversed order the first.
+    if let Some(candidate) = boxes.into_iter().rev().max_by_key(area) {
         let (cw, ch) = (candidate[2] - candidate[0], candidate[3] - candidate[1]);
         let long = cw.max(ch);
-        for &target in targets {
-            if long < target * 3 / 2 {
-                continue;
+        let (out_w, out_h) = ((cw * TARGET / long).max(8), (ch * TARGET / long).max(8));
+        let small = crate::resample::sampled_average(gray, w, candidate, (out_w, out_h));
+        let mut crop_regions = crate::regions::Regions::default();
+        let mut images = crate::binarization::Images::new(&small, out_w, out_h);
+        let (reads, _) = detect_with_retries(
+            out_w,
+            out_h,
+            &mut crop_regions,
+            &mut images,
+            true,
+            CROP_PASS,
+        );
+        let scale = [
+            crate::numeric::usize_f32(cw) / crate::numeric::usize_f32(out_w),
+            crate::numeric::usize_f32(ch) / crate::numeric::usize_f32(out_h),
+        ];
+        let origin = [
+            crate::numeric::usize_f32(candidate[0]),
+            crate::numeric::usize_f32(candidate[1]),
+        ];
+        for mut read in reads {
+            for point in &mut read.polygon {
+                *point = [
+                    origin[0] + point[0] * scale[0],
+                    origin[1] + point[1] * scale[1],
+                ];
             }
-            let (out_w, out_h) = ((cw * target / long).max(8), (ch * target / long).max(8));
-            let small = crate::resample::sampled_average(gray, w, candidate, (out_w, out_h));
-            let mut crop_regions = crate::regions::Regions::default();
-            let mut images = crate::binarization::Images::new(&small, out_w, out_h);
-            let (reads, _) = detect_with_retries(
-                out_w,
-                out_h,
-                &mut crop_regions,
-                &mut images,
-                true,
-                CROP_PASS,
-            );
-            let scale = [
-                crate::numeric::usize_f32(cw) / crate::numeric::usize_f32(out_w),
-                crate::numeric::usize_f32(ch) / crate::numeric::usize_f32(out_h),
-            ];
-            let origin = [
-                crate::numeric::usize_f32(candidate[0]),
-                crate::numeric::usize_f32(candidate[1]),
-            ];
-            let before = found.len();
-            for mut read in reads {
-                for point in &mut read.polygon {
-                    *point = [
-                        origin[0] + point[0] * scale[0],
-                        origin[1] + point[1] * scale[1],
-                    ];
-                }
-                if !near_result(&found, &read.polygon) && !near_result(results, &read.polygon) {
-                    found.push(read);
-                }
-            }
-            if found.len() > before {
-                break;
+            if !near_result(&found, &read.polygon) && !near_result(results, &read.polygon) {
+                found.push(read);
             }
         }
     }
-    enlarged_retries(gray, w, smalls, limit, results, &mut found);
+    if let Some((candidate, factor)) = smalls.into_iter().rev().max_by_key(|(b, _)| area(b)) {
+        for read in enlarged_reads(gray, w, candidate, factor) {
+            if !near_result(&found, &read.polygon) && !near_result(results, &read.polygon) {
+                found.push(read);
+            }
+        }
+    }
     found
 }
 
@@ -2747,14 +2671,12 @@ mod region_error_tests {
         // retries it on a crop.
         assert_eq!(recorded(mode_retries(DetectorMode::Scanner(0)), false), 0);
         assert_eq!(recorded(mode_retries(DetectorMode::Scanner(1)), false), 1);
-        assert_eq!(recorded(mode_retries(DetectorMode::Scanner(2)), false), 1);
-        assert_eq!(recorded(mode_retries(DetectorMode::Scanner(3)), false), 1);
         assert_eq!(recorded(CROP_PASS, false), 0);
     }
 
     #[test]
     fn a_fair_light_on_dark_border_records_no_region() {
-        assert_eq!(recorded(mode_retries(DetectorMode::Scanner(2)), true), 0);
+        assert_eq!(recorded(mode_retries(DetectorMode::Scanner(1)), true), 0);
     }
 
     /// Texts read from "TAPIRSCAN-DM-42" (16 x 16, 4 pixels per module), light on dark
@@ -2803,26 +2725,11 @@ mod region_error_tests {
     #[test]
     fn an_averaged_copy_reads_no_crops_and_no_light_on_dark_symbols() {
         let copy = mode_retries(DetectorMode::AveragedDataMatrixCopy);
-        assert_eq!((copy.crops, copy.thresholds), (0, 2));
-        assert_eq!((copy.gray, copy.candidates), (MODE_RETRIES[2].gray, 8));
+        assert!(!copy.crops);
+        assert_eq!(copy.thresholds, 2);
+        assert_eq!((copy.gray, copy.candidates), (6, 8));
         assert!(copy.ranked);
         assert_eq!(symbol_reads(copy, false), ["TAPIRSCAN-DM-42"]);
         assert_eq!(symbol_reads(copy, true), Vec::<String>::new());
-    }
-
-    #[test]
-    fn efforts_above_very_high_keep_its_limits() {
-        // `scan` passes its effort as the scanner mode.
-        let last = MODE_RETRIES[MODE_RETRIES.len() - 1];
-        let limits = |r: Retries| (r.gray, r.region_grids, r.crops, r.candidates, r.ranked);
-        for mode in [3, 4, 10] {
-            let retries = mode_retries(DetectorMode::Scanner(mode));
-            assert_eq!(retries.thresholds, 4);
-            assert_eq!(limits(retries), limits(last));
-        }
-        assert_eq!(
-            symbol_reads(mode_retries(DetectorMode::Scanner(4)), true),
-            ["TAPIRSCAN-DM-42"]
-        );
     }
 }

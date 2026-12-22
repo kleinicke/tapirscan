@@ -92,7 +92,5 @@ fn folded_source_profiles_require_experimental_boundary_model() {
             assert_eq!(s.digits, [8, 0, 0, 2, 3, 3, 0, 1, 1, 2, 7, 5, 2]);
         }
     }
-    {
-        assert!(successes >= 1, "native saved profiles must recover");
-    }
+    assert!(successes >= 1, "native saved profiles must recover");
 }

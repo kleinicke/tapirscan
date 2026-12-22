@@ -3,18 +3,7 @@ use barcode_multiformat::gray_sample::bilinear;
 use barcode_multiformat::numeric::usize_f32;
 use barcode_multiformat::{Detection, Scan, qr, qr_detect};
 type Quad = [[f32; 2]; 4];
-const BASE_OFFSETS: &[(f32, f32)] = &[(0., 0.), (-0.15, -0.15), (0.15, 0.15)];
-const HIGH_OFFSETS: &[(f32, f32)] = &[
-    (0., 0.),
-    (-0.15, -0.15),
-    (0.15, 0.15),
-    (-0.15, 0.15),
-    (0.15, -0.15),
-    (-0.3, 0.),
-    (0.3, 0.),
-    (0., -0.3),
-    (0., 0.3),
-];
+const OFFSETS: [(f32, f32); 3] = [(0., 0.), (-0.15, -0.15), (0.15, 0.15)];
 
 fn transform(quad: Quad, size: usize) -> Option<[f32; 8]> {
     let size = usize_f32(size);
@@ -87,9 +76,7 @@ pub fn recover(
     known: &[&Detection],
 ) -> Scan {
     let mut reads: Vec<Detection> = Vec::new();
-    let higher = cfg!(any(feature = "mode-high", feature = "mode-very-high"));
-    let mut budget = if higher { 1_000_000 } else { 250_000 };
-    let offsets = if higher { HIGH_OFFSETS } else { BASE_OFFSETS };
+    let mut budget = 250_000;
     for region in scan.regions.iter().filter(|r| r.format == "QRCode").take(8) {
         if known
             .iter()
@@ -115,10 +102,9 @@ pub fn recover(
             }
         }
         candidates.sort_by(|first, second| second.0.total_cmp(&first.0));
-        'candidate: for (_, size, projection, quad, cut, inverse) in
-            candidates.into_iter().take(if higher { 16 } else { 8 })
+        'candidate: for (_, size, projection, quad, cut, inverse) in candidates.into_iter().take(8)
         {
-            for &(offset_x, offset_y) in offsets {
+            for (offset_x, offset_y) in OFFSETS {
                 if size * size > budget {
                     break 'candidate;
                 }

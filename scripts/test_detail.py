@@ -62,7 +62,7 @@ class Detail(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="tapirscan-detail-") as temp:
             destination = Path(temp)
             manifest = make_fixtures(destination)
-            for mode in ("medium", "high", "very-high"):
+            for mode in ("medium", "high"):
                 with Scanner(mode, library_dir=LIBS) as scanner:
                     for fixture in manifest:
                         with self.subTest(mode=mode, image=fixture["name"]):

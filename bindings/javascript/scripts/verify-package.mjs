@@ -44,7 +44,9 @@ export async function sourceDigest() {
   return sha256(JSON.stringify(entries));
 }
 
-const expectedModes = ["low", "medium", "high", "very-high"];
+// Each mode's WASM file; tapirscan_mode() is 0 in low.wasm and 1 in medium.wasm.
+const modeFiles = { low: "low.wasm", medium: "medium.wasm", high: "medium.wasm" };
+const wasmFiles = ["low.wasm", "medium.wasm"];
 export async function verifyPackage() {
   const manifest = JSON.parse(await readFile(new URL("wasm/build.json", pkg), "utf8"));
   if (manifest.schema !== 2) throw Error("Unsupported WASM build manifest");
@@ -53,15 +55,15 @@ export async function verifyPackage() {
 
   const packageMetadata = JSON.parse(await readFile(new URL("package.json", pkg), "utf8"));
   const listed = Object.keys(manifest.files).sort();
-  if (JSON.stringify(listed) !== JSON.stringify(expectedModes.map((mode) => `${mode}.wasm`).sort()))
-    throw Error("WASM build manifest must list exactly the modes");
+  if (JSON.stringify(listed) !== JSON.stringify(wasmFiles))
+    throw Error("WASM build manifest must list exactly low.wasm and medium.wasm");
   // The barcode writer (tapirscan/write) ships its own module, checked below.
   const packedWasm = packageMetadata.files.filter(
     (file) => file.endsWith(".wasm") && file !== "wasm/write.wasm",
   );
   if (
-    packedWasm.length !== expectedModes.length ||
-    expectedModes.some((mode) => !packedWasm.includes(`wasm/${mode}.wasm`)) ||
+    packedWasm.length !== wasmFiles.length ||
+    wasmFiles.some((file) => !packedWasm.includes(`wasm/${file}`)) ||
     !packageMetadata.files.includes("wasm/build.json")
   )
     throw Error("Package file list must include exactly the public WASM files and build.json");
@@ -69,40 +71,41 @@ export async function verifyPackage() {
   const source = await readFile(new URL("src/index.ts", pkg), "utf8");
   const compiled = await readFile(new URL("dist/index.js", pkg), "utf8");
   const worker = await readFile(new URL("dist/browser-worker.js", pkg), "utf8");
-  for (const mode of expectedModes) {
-    const file = `${mode}.wasm`;
+  for (const [mode, file] of Object.entries(modeFiles)) {
+    // tapirscan/browser needs literal URLs so bundlers emit the assets.
+    if (!worker.includes(`${mode}: new URL("../wasm/${file}", import.meta.url)`))
+      throw Error(`Missing ${mode} URL in the browser worker`);
+    if (packageMetadata.exports[`./wasm/${mode}.wasm`] !== `./wasm/${file}`)
+      throw Error(`Missing WASM export: ${mode}`);
+  }
+  for (const [id, file] of wasmFiles.entries()) {
     const record = manifest.files[file];
     if (!source.includes(file) || !compiled.includes(file))
-      throw Error(`Missing ${mode} selection`);
-    // tapirscan/browser needs literal URLs so bundlers emit the assets.
-    if (!worker.includes(`new URL("../wasm/${file}", import.meta.url)`))
-      throw Error(`Missing ${mode} URL in the browser worker`);
-    if (packageMetadata.exports[`./wasm/${file}`] !== `./wasm/${file}`)
-      throw Error(`Missing WASM export: ${mode}`);
+      throw Error(`Missing ${file} selection`);
     const binary = await readFile(new URL(`wasm/${file}`, pkg));
     if (binary.byteLength !== record.bytes || sha256(binary) !== record.sha256)
-      throw Error(`WASM does not match build.json: ${mode}`);
+      throw Error(`WASM does not match build.json: ${file}`);
     const { instance } = await WebAssembly.instantiate(binary, {});
-    if (instance.exports.tapirscan_mode() !== expectedModes.indexOf(mode))
-      throw Error(`WASM compiled mode does not match its name: ${mode}`);
+    if (instance.exports.tapirscan_mode() !== id)
+      throw Error(`WASM compiled mode does not match its name: ${file}`);
   }
   // Each single-mode entry starts its own worker, which names only its own WASM,
   // so bundlers emit only that file.
-  for (const mode of expectedModes) {
+  for (const [mode, file] of Object.entries(modeFiles)) {
     const entry = await readFile(new URL(`dist/browser-${mode}.js`, pkg), "utf8");
     const spawned = [...entry.matchAll(/new URL\("\.\/(browser-worker[\w-]*)\.js"/g)];
     if (spawned.length !== 1 || spawned[0][1] !== `browser-worker-${mode}`)
       throw Error(`tapirscan/browser/${mode} must start only browser-worker-${mode}.js`);
     const modeWorker = await readFile(new URL(`dist/browser-worker-${mode}.js`, pkg), "utf8");
-    const named = [...modeWorker.matchAll(/new URL\("\.\.\/wasm\/([\w-]+)\.wasm"/g)];
-    if (named.length !== 1 || named[0][1] !== mode)
-      throw Error(`The ${mode} browser worker must name only ${mode}.wasm`);
+    const named = [...modeWorker.matchAll(/new URL\("\.\.\/wasm\/([\w.-]+)"/g)];
+    if (named.length !== 1 || named[0][1] !== file)
+      throw Error(`The ${mode} browser worker must name only ${file}`);
   }
   await verifyWriter(packageMetadata);
   for (const file of [
     "dist/index.d.ts",
     "dist/index.js",
-    ...["", ...expectedModes.map((mode) => `-${mode}`)].flatMap((entry) => [
+    ...["", ...Object.keys(modeFiles).map((mode) => `-${mode}`)].flatMap((entry) => [
       `dist/browser${entry}.d.ts`,
       `dist/browser${entry}.js`,
       `dist/browser-worker${entry}.d.ts`,

@@ -205,11 +205,9 @@ fn decode_clustered_runs(
 /// Equal reads from one source row contribute only one observation.
 #[must_use]
 pub fn merge_reads(mut raw: Reads, clean: Reads, max_symbols: usize) -> Reads {
-    {
-        raw.run_visual_capped |= clean.run_visual_capped;
-        for v in &clean.run_visual {
-            crate::invalid_visual::append(&mut raw.run_visual, &mut raw.run_visual_capped, *v);
-        }
+    raw.run_visual_capped |= clean.run_visual_capped;
+    for v in &clean.run_visual {
+        crate::invalid_visual::append(&mut raw.run_visual, &mut raw.run_visual_capped, *v);
     }
     raw.bias_model_pass += clean.bias_model_pass;
     raw.bias_guard_pass += clean.bias_guard_pass;

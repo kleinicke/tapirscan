@@ -111,7 +111,7 @@ const WIDE: Pass = Pass::Fine {
     radius: 3,
     margin: 4,
 };
-/// The two-module window of High and Very High and of enlarged crops.
+/// The two-module window of enlarged crops.
 const FINE_2: Pass = Pass::Fine {
     radius: 2,
     margin: 0,
@@ -123,7 +123,6 @@ pub fn detect(
     image: &[u8],
     [width, height]: [usize; 2],
     effort: usize,
-    mode: usize,
     mask: u64,
     regions: &mut regions::Regions,
     binary_images: &mut binarization::Images<'_>,
@@ -137,14 +136,13 @@ pub fn detect(
     // symbols whose bars are wider than the local window. When neither reads,
     // windows about a module across separate blurred bars. Next to the paper at
     // the bar ends the window mean rises and blurred gaps fall below it, joining
-    // neighbours; a margin below the mean keeps the gaps open there. High and
-    // Very High (`mode` 2 and 3) try a further window size. The margin pass runs only
-    // where an earlier pass found bar rows: on frames without any it cost a quarter of
+    // neighbours; a margin below the mean keeps the gaps open there. The margin pass runs
+    // only where an earlier pass found bar rows: on frames without any it cost a quarter of
     // the postal scan time and read nothing.
-    let passes: &[Pass] = match (effort, mode) {
-        (0, _) => &[Pass::Mode(1)],
-        (_, 0 | 1) => &[Pass::Mode(1), Pass::Mode(0), FINE, WIDE],
-        _ => &[Pass::Mode(1), Pass::Mode(0), FINE, FINE_2, WIDE],
+    let passes: &[Pass] = if effort == 0 {
+        &[Pass::Mode(1)]
+    } else {
+        &[Pass::Mode(1), Pass::Mode(0), FINE, WIDE]
     };
     let mut any_rows = false;
     let mut seen = Vec::new();
@@ -540,7 +538,6 @@ pub fn scan(gray: &[u8], width: usize, height: usize, effort: usize, mask: u64) 
     let (reads, _) = detect(
         gray,
         [width, height],
-        effort,
         effort,
         mask,
         &mut regions,

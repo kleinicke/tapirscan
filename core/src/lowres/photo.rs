@@ -17,108 +17,76 @@ fn point(q: [[f64; 2]; 4], u: f64, v: f64) -> [f64; 2] {
 }
 
 /// Guard and quiet-zone screening only; no payload or checksum is used here.
-pub fn regions(image: ImageView<'_>, q: [[f64; 2]; 4], angles: bool) -> Vec<[[f64; 2]; 4]> {
-    let center = [
-        q.iter().map(|p| p[0]).sum::<f64>() / 4.,
-        q.iter().map(|p| p[1]).sum::<f64>() / 4.,
-    ];
+pub fn region(image: ImageView<'_>, q: [[f64; 2]; 4]) -> Option<[[f64; 2]; 4]> {
     let mut ranked = Vec::new();
-    for &angle in if angles {
-        &[-4f64, 0., 4.][..]
-    } else {
-        &[0.][..]
-    } {
-        let (sine, cosine) = angle.to_radians().sin_cos();
-        let q = q.map(|p| {
-            [
-                center[0] + cosine * (p[0] - center[0]) - sine * (p[1] - center[1]),
-                center[1] + sine * (p[0] - center[0]) + cosine * (p[1] - center[1]),
-            ]
-        });
-        for fraction in [1., 0.6] {
-            let lo = (1. - fraction) * 0.5;
-            let q = [
-                point(q, 0., lo),
-                point(q, 1., lo),
-                point(q, 1., 1. - lo),
-                point(q, 0., 1. - lo),
-            ];
-            let px = pixels(image, q);
-            if px.len() < 120 {
-                continue;
-            }
-            let p = profile(&px, 0., 0, false);
-            // Coherent transitions must survive averaging across height. Random
-            // pixel noise, flat regions and strokes with no paper contrast fail.
-            let transitions = (1..190)
-                .filter(|&j| {
-                    (sample(&p, f64::from(j) * 0.5) > 0.5)
-                        != (sample(&p, f64::from(j - 1) * 0.5) > 0.5)
-                })
-                .count();
-            if transitions < 24 {
-                continue;
-            }
-            for span in 50..=104 {
-                for start in -10..=(210 - 2 * span) {
-                    let left = f64::from(start) * 0.5;
-                    let right = left + f64::from(span) - 95.;
-                    let h = Hypothesis {
-                        result: ean::Result {
-                            digits: [0; 13],
-                            cost: 1.,
-                            gap: 0.,
-                            guard: 1.,
-                        },
-                        score: 1.,
-                        left,
-                        right,
-                        shear: 0.,
-                        bend: 0.,
-                        sharpen: 0.,
-                        reverse: false,
-                        local: false,
-                        quiet: 1.,
-                    };
-                    let guard = guard_score(&p, h);
-                    if guard > 0.13 {
-                        continue;
-                    }
-                    let quiet = quiet_score(&p, h);
-                    if quiet > 0.22 {
-                        continue;
-                    }
-                    ranked.push((
-                        guard + 0.15 * quiet,
-                        [
-                            point(q, left / 95., 0.),
-                            point(q, (95. + right) / 95., 0.),
-                            point(q, (95. + right) / 95., 1.),
-                            point(q, left / 95., 1.),
-                        ],
-                    ));
-                }
-            }
-        }
-    }
-    ranked.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let mut output: Vec<[[f64; 2]; 4]> = Vec::new();
-    for (_, q) in ranked {
-        if output.iter().any(|old| {
-            old.iter()
-                .zip(q)
-                .map(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1]))
-                .sum::<f64>()
-                < 8.
-        }) {
+    for fraction in [1., 0.6] {
+        let lo = (1. - fraction) * 0.5;
+        let q = [
+            point(q, 0., lo),
+            point(q, 1., lo),
+            point(q, 1., 1. - lo),
+            point(q, 0., 1. - lo),
+        ];
+        let px = pixels(image, q);
+        if px.len() < 120 {
             continue;
         }
-        output.push(q);
-        if output.len() == 3 {
-            break;
+        let p = profile(&px, 0., 0, false);
+        // Coherent transitions must survive averaging across height. Random
+        // pixel noise, flat regions and strokes with no paper contrast fail.
+        let transitions = (1..190)
+            .filter(|&j| {
+                (sample(&p, f64::from(j) * 0.5) > 0.5) != (sample(&p, f64::from(j - 1) * 0.5) > 0.5)
+            })
+            .count();
+        if transitions < 24 {
+            continue;
+        }
+        for span in 50..=104 {
+            for start in -10..=(210 - 2 * span) {
+                let left = f64::from(start) * 0.5;
+                let right = left + f64::from(span) - 95.;
+                let h = Hypothesis {
+                    result: ean::Result {
+                        digits: [0; 13],
+                        cost: 1.,
+                        gap: 0.,
+                        guard: 1.,
+                    },
+                    score: 1.,
+                    left,
+                    right,
+                    shear: 0.,
+                    bend: 0.,
+                    sharpen: 0.,
+                    reverse: false,
+                    local: false,
+                    quiet: 1.,
+                };
+                let guard = guard_score(&p, h);
+                if guard > 0.13 {
+                    continue;
+                }
+                let quiet = quiet_score(&p, h);
+                if quiet > 0.22 {
+                    continue;
+                }
+                ranked.push((
+                    guard + 0.15 * quiet,
+                    [
+                        point(q, left / 95., 0.),
+                        point(q, (95. + right) / 95., 0.),
+                        point(q, (95. + right) / 95., 1.),
+                        point(q, left / 95., 1.),
+                    ],
+                ));
+            }
         }
     }
-    output
+    ranked
+        .into_iter()
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, q)| q)
 }
 
 #[derive(Clone, Copy)]
@@ -417,25 +385,20 @@ fn add_fit(p: &[f64], h: Hypothesis, best: &mut BTreeMap<[u8; 13], Hypothesis>) 
     }
 }
 
-fn parameter_grid(wide: bool) -> (Vec<f64>, Vec<f64>) {
-    let limit = if wide { 12 } else { 6 };
-    let shifts = (-limit..=limit).map(|v| f64::from(v) * 0.5).collect();
-    let limit = if wide { 20 } else { 4 };
-    let bends = (-limit..=limit).map(|v| f64::from(v) * 3.).collect();
-    (shifts, bends)
-}
 fn search_profiles(
     profiles: &[(f64, bool, Vec<f64>)],
-    wide: bool,
     trials: &mut usize,
     best: &mut BTreeMap<[u8; 13], Hypothesis>,
 ) {
+    /// Beam candidates decoded per profile.
+    const KEEP: usize = 16;
+    let shifts = (-6..=6).map(|v| f64::from(v) * 0.5);
+    let bends = (-4..=4).map(|v| f64::from(v) * 3.);
     for (shear, local, p) in profiles {
-        let (shifts, bends) = parameter_grid(wide);
         let mut beam = Vec::new();
-        for &left in &shifts {
-            for &right in &shifts {
-                for &bend in &bends {
+        for left in shifts.clone() {
+            for right in shifts.clone() {
+                for bend in bends.clone() {
                     let h = Hypothesis {
                         result: ean::Result {
                             digits: [0; 13],
@@ -457,7 +420,6 @@ fn search_profiles(
                 }
             }
         }
-        let keep = if wide { 96 } else { 16 };
         if beam.len() > 512 {
             beam.select_nth_unstable_by(512, |a, b| a.0.total_cmp(&b.0));
             beam.truncate(512);
@@ -465,12 +427,12 @@ fn search_profiles(
         for (score, h) in &mut beam {
             *score += quiet_score(p, *h) * 0.1;
         }
-        if beam.len() > keep {
-            beam.select_nth_unstable_by(keep, |a, b| a.0.total_cmp(&b.0));
-            beam.truncate(keep);
+        if beam.len() > KEEP {
+            beam.select_nth_unstable_by(KEEP, |a, b| a.0.total_cmp(&b.0));
+            beam.truncate(KEEP);
         }
         beam.sort_by(|a, b| a.0.total_cmp(&b.0));
-        for &(_, h) in beam.iter().take(keep) {
+        for &(_, h) in beam.iter().take(KEEP) {
             for sharpen in [0., 1., 2.] {
                 for reverse in [false, true] {
                     *trials += 1;
@@ -489,7 +451,7 @@ fn search_profiles(
     }
 }
 
-pub fn scan(image: ImageView<'_>, q: [[f64; 2]; 4], wide: bool) -> Output {
+pub fn scan(image: ImageView<'_>, q: [[f64; 2]; 4]) -> Output {
     let px = pixels(image, q);
     let mut out = Output {
         hypotheses: Vec::new(),
@@ -505,21 +467,16 @@ pub fn scan(image: ImageView<'_>, q: [[f64; 2]; 4], wide: bool) -> Output {
         return out;
     }
     let mut best = BTreeMap::<[u8; 13], Hypothesis>::new();
-    let shears: &[f64] = if wide {
-        &[-2., -1., 0., 1., 2.]
-    } else {
-        &[-1., 0., 1.]
-    };
     let mut profiles = Vec::new();
-    for &shear in shears {
+    for shear in [-1., 0., 1.] {
         for local in [false, true] {
             profiles.push((shear, local, profile(&px, shear, 0, local)));
         }
     }
-    search_profiles(&profiles, wide, &mut out.trials, &mut best);
+    search_profiles(&profiles, &mut out.trials, &mut best);
     let mut seeds: Vec<_> = best.values().copied().collect();
     seeds.sort_by(|a, b| a.score.total_cmp(&b.score));
-    for h in seeds.into_iter().take(if wide { 8 } else { 4 }) {
+    for h in seeds.into_iter().take(4) {
         let p = &profiles
             .iter()
             .find(|(s, l, _)| s.to_bits() == h.shear.to_bits() && *l == h.local)
@@ -746,7 +703,7 @@ mod tests {
             [[0., 0.]; 4],
             [[100., 100.], [120., 100.], [120., 110.], [100., 110.]],
         ] {
-            let output = scan(image, q, true);
+            let output = scan(image, q);
             assert!(output.hypotheses.is_empty());
             assert!(!accepted(&output));
         }
@@ -766,7 +723,7 @@ mod tests {
         }
         let image = ImageView::new(&gray, 230, 40, 1, 230).unwrap();
         let quad = [[20., 5.], [210., 5.], [210., 35.], [20., 35.]];
-        let mut result = scan(image, quad, false);
+        let mut result = scan(image, quad);
         assert_eq!(result.hypotheses[0].result.digits, digits);
         assert!(!accepted(&result));
         let px = pixels(image, quad);

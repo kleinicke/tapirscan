@@ -111,7 +111,7 @@ pub(super) fn recover_restored_regions(
     unresolved.sort_by_key(|(i, _)| std::cmp::Reverse(scan.frame.candidates[*i].work.guard_pass));
     let mut remaining = if retail_limited {
         262_144
-    } else if cfg!(feature = "medium") {
+    } else if cfg!(not(feature = "low")) {
         131_072
     } else {
         262_144
@@ -202,7 +202,7 @@ fn rescan_crop(
     consolidate: bool,
     source: TextureSource<'_>,
 ) -> std::result::Result<(Vec<Barcode>, bool), Error> {
-    #[cfg(feature = "medium")]
+    #[cfg(not(feature = "low"))]
     if context.shared_linear {
         let policy = scan_policy(
             crop,
@@ -219,7 +219,7 @@ fn rescan_crop(
             .scan(checked_image(crop)?, &[local], policy)?;
         return Ok((retry.frame.barcodes, retry.frame.unfinished));
     }
-    #[cfg(not(feature = "medium"))]
+    #[cfg(feature = "low")]
     let _ = local;
     let retry = scan_prepared_impl(
         scanner,

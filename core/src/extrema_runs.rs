@@ -156,10 +156,8 @@ pub(crate) fn decode_extrema_validated(
                 if crossing.is_some() {
                     scratch.ambiguous = true;
 
-                    {
-                        crossing = None;
-                        break;
-                    }
+                    crossing = None;
+                    break;
                 }
                 crossing = Some(crate::numeric::usize_f64(j) - 0.5 + (threshold - v) / (width - v));
             }

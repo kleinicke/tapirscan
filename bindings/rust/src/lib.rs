@@ -2,9 +2,7 @@
 #![forbid(unsafe_code)]
 #[cfg(not(feature = "low"))]
 mod detail;
-mod effort;
 mod fast_linear;
-#[cfg(any(feature = "low", feature = "medium"))]
 mod fast_sparse;
 mod format_registry;
 mod geometry;
@@ -14,7 +12,7 @@ mod read;
 mod result;
 #[cfg(not(feature = "low"))]
 mod retail_projection;
-#[cfg(feature = "medium")]
+#[cfg(not(feature = "low"))]
 mod short_crop;
 mod texture;
 mod timer;
@@ -97,7 +95,7 @@ pub struct Result {
     further_proposals: Vec<Proposal>,
     /// Boxes of the finer vote over a frame with small reads, when it ran; linear recovery
     /// decodes them too.
-    #[cfg(feature = "medium")]
+    #[cfg(not(feature = "low"))]
     fine_proposals: Option<Vec<Proposal>>,
     localization_omitted: usize,
     localization_work_limited: bool,
@@ -124,7 +122,7 @@ pub struct Scanner {
     #[cfg(not(feature = "low"))]
     recovery: recovery_core::region_scan::RegionScanner,
     #[cfg(not(feature = "low"))]
-    recovery_scratch: detail::Scratch,
+    recovery_pixels: Vec<u8>,
 }
 impl Scanner {
     /// Scanning effort is independent of output options: every candidate is attempted.
@@ -246,7 +244,7 @@ mod tests {
             regions.frame.candidates.len(),
             regions.proposals.len() + window
         );
-        assert_eq!(window, usize::from(!cfg!(feature = "medium")));
+        assert_eq!(window, usize::from(LOW_FAST_PATH));
         assert!(detailed.barcodes().is_empty());
         assert!(detailed.to_json("medium", 0.).contains("\"searchWindows\""));
         assert!(
@@ -283,22 +281,12 @@ mod tests {
 }
 
 // Low uses fast_linear for eligible selections; add-ons use the primary pipeline.
-// Higher effort modes must never inherit the bounded Low policy.
+// Medium must never inherit the bounded Low policy.
 pub(crate) const LOW_FAST_PATH: bool = cfg!(feature = "low");
 
-/// Compiled effort mode, as its index in `config/modes.json`: 0 Low to 3 Very High.
-pub const MODE_ID: u32 = if cfg!(feature = "low") {
-    0
-} else if cfg!(feature = "high") {
-    2
-} else if cfg!(feature = "very-high") {
-    3
-} else {
-    1
-};
-pub const MODE: &str = ["low", "medium", "high", "very-high"][MODE_ID as usize];
-/// High or Very High: the modes with the larger fixed recovery budgets.
-pub(crate) const HIGH_EFFORT: bool = cfg!(any(feature = "high", feature = "very-high"));
+/// The compiled engine: 0 for Low, 1 for Medium.
+pub const MODE_ID: u32 = if LOW_FAST_PATH { 0 } else { 1 };
+pub const MODE: &str = if LOW_FAST_PATH { "low" } else { "medium" };
 /// Linear reads of the first boxes that mark a sheet of symbols, whose further boxes
 /// are then decoded too.
 pub(crate) const SHEET_READS: usize = 8;
@@ -307,12 +295,7 @@ pub mod formats;
 #[cfg(not(feature = "low"))]
 mod signal_recovery;
 
-#[cfg(feature = "very-high")]
-mod recovery_conflicts;
-
-#[cfg(any(feature = "medium", feature = "high"))]
+#[cfg(not(feature = "low"))]
 use fast_linear as recovery_admission;
-#[cfg(feature = "very-high")]
-use recovery_conflicts as recovery_admission;
 
 mod matrix_frontend;

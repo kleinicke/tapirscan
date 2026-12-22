@@ -289,7 +289,7 @@ pub(super) fn recover_deblurred_crops(
                 &[],
                 options,
             );
-            #[cfg(feature = "medium")]
+            #[cfg(not(feature = "low"))]
             scanner.regions.retail_configure(1)?;
             let retry = scanner
                 .regions

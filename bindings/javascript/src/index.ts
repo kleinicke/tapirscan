@@ -175,11 +175,12 @@ interface WireResult {
   debug?: RawDiagnostics;
 }
 
+// medium.wasm also runs High; "very-high", the former fourth mode, means High.
 const modes: Record<Mode, { id: number; file: string }> = {
   low: { id: 0, file: "low.wasm" },
   medium: { id: 1, file: "medium.wasm" },
-  high: { id: 2, file: "high.wasm" },
-  "very-high": { id: 3, file: "very-high.wasm" },
+  high: { id: 2, file: "medium.wasm" },
+  "very-high": { id: 2, file: "medium.wasm" },
 };
 const addOnPolicies: Record<EanAddOnPolicy, number> = { ignore: 0, read: 1, require: 2 };
 

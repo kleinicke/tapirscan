@@ -1,4 +1,4 @@
-//! Bar-segment voting localizer used by Low, Medium, High and Very High.
+//! Bar-segment voting localizer.
 //!
 //! A linear barcode is a family of parallel, similarly long edge segments whose centres lie on
 //! one line across the bars. Strong Scharr edges on a working raster (never upscaled) are
@@ -60,20 +60,20 @@ const SMALL_MEMBERS: usize = 10;
 /// [`FINE_WORK`] pixels: the working raster merges or blurs away more symbols of that size.
 /// A fine box that covers this share of a working-raster box, and is covered by it as much,
 /// repeats it.
-#[cfg(feature = "medium")]
+#[cfg(not(feature = "low"))]
 const FINE_MIN_SIDE: f64 = 1024.;
-#[cfg(feature = "medium")]
+#[cfg(not(feature = "low"))]
 const FINE_READ_LENGTH: f64 = 80.;
-#[cfg(feature = "medium")]
+#[cfg(not(feature = "low"))]
 const FINE_WORK: f64 = 1152.;
-#[cfg(feature = "medium")]
+#[cfg(not(feature = "low"))]
 const FINE_REPEAT: f64 = 0.5;
 /// A frame of more than [`EMPTY_MIN_SIDE`] pixels in which nothing was read is voted again
 /// on a raster of [`EMPTY_WORK`] pixels: a sheet of small labels in a 20-megapixel photo
 /// leaves too few bar segments on the working raster, and even on [`FINE_WORK`].
-#[cfg(feature = "medium")]
+#[cfg(not(feature = "low"))]
 const EMPTY_MIN_SIDE: f64 = 3000.;
-#[cfg(feature = "medium")]
+#[cfg(not(feature = "low"))]
 const EMPTY_WORK: f64 = 1536.;
 
 pub(crate) struct Localized {
@@ -800,7 +800,7 @@ pub(crate) fn localize(image: Image<'_>) -> Localized {
 /// The boxes of a second vote over a frame with small reads (see [`FINE_WORK`]), or `None`
 /// where the frame is not voted again. Boxes that repeat one of `proposals` or `further`, the
 /// first vote's, or that cross one of `reads` are left out.
-#[cfg(feature = "medium")]
+#[cfg(not(feature = "low"))]
 pub(crate) fn fine_boxes(
     image: Image<'_>,
     reads: &[Quad],
@@ -829,7 +829,7 @@ pub(crate) fn fine_boxes(
 /// The boxes of a second vote over a frame in which nothing was read (see [`EMPTY_WORK`]), or
 /// `None` where the frame is not voted again. Boxes that repeat one of `proposals` or
 /// `further`, the first vote's, are left out.
-#[cfg(feature = "medium")]
+#[cfg(not(feature = "low"))]
 pub(crate) fn empty_frame_boxes(
     image: Image<'_>,
     proposals: &[Proposal],
@@ -841,7 +841,7 @@ pub(crate) fn empty_frame_boxes(
 
 /// The boxes of a vote on a raster of `work` pixels that neither cross one of `reads` nor
 /// repeat one of `proposals` or `further`.
-#[cfg(feature = "medium")]
+#[cfg(not(feature = "low"))]
 fn finer_boxes(
     image: Image<'_>,
     work: f64,
@@ -919,9 +919,9 @@ mod tests {
         let centre_x = q.iter().map(|p| p[0]).sum::<f64>() / 4.;
         let centre_y = q.iter().map(|p| p[1]).sum::<f64>() / 4.;
         assert!((150. ..250.).contains(&centre_x) && (80. ..120.).contains(&centre_y));
-        #[cfg(feature = "medium")]
+        #[cfg(not(feature = "low"))]
         assert_eq!(found.alternatives.len(), 1);
-        #[cfg(feature = "medium")]
+        #[cfg(not(feature = "low"))]
         assert_eq!(found.alternatives[0].1.len(), 5);
     }
 
@@ -930,7 +930,7 @@ mod tests {
         let data = vec![200u8; 64 * 48];
         let found = localize(image(&data, 64, 48));
         assert!(found.proposals.is_empty(), "{:?}", found.proposals);
-        #[cfg(feature = "medium")]
+        #[cfg(not(feature = "low"))]
         assert!(found.alternatives.is_empty(), "expected no alternatives");
     }
 
@@ -958,7 +958,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "medium")]
+    #[cfg(not(feature = "low"))]
     #[test]
     fn small_reads_in_a_large_frame_vote_again_for_boxes_not_yet_known() {
         let (width, height) = (1600, 1200);
@@ -1011,7 +1011,7 @@ mod tests {
         assert!(empty_frame_boxes(frame, &[], &[]).is_none());
     }
 
-    #[cfg(feature = "medium")]
+    #[cfg(not(feature = "low"))]
     #[test]
     fn a_very_large_frame_without_reads_votes_again_for_small_symbols() {
         let (width, height) = (3200, 2400);

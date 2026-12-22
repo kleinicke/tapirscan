@@ -1,6 +1,4 @@
 //! Source-pixel refinement and final bounded proposal assembly.
-#[cfg(all(test, feature = "mode-very-high"))]
-use super::raster::secondary_gray;
 use super::{Edge, ImageView, Proposal, Result, distance};
 #[cfg(test)]
 use super::{detect, detect_with_observer, edge_weight};
@@ -259,22 +257,16 @@ fn source_angle(im: ImageView<'_>, proposal: &Proposal) -> Option<Proposal> {
             let (x, y) = (crate::numeric::f64_usize(x), crate::numeric::f64_usize(y));
             let dx = gray(x + 1, y) - gray(x - 1, y);
             let dy = gray(x, y + 1) - gray(x, y - 1);
+            #[cfg(feature = "mode-low")]
             {
-                #[cfg(feature = "mode-low")]
-                {
-                    if dx * dx + dy * dy < 18. * 18. {
-                        continue;
-                    }
+                if dx * dx + dy * dy < 18. * 18. {
+                    continue;
                 }
-                #[cfg(any(
-                    feature = "mode-medium",
-                    feature = "mode-high",
-                    feature = "mode-very-high"
-                ))]
-                {
-                    if dx.hypot(dy) < 18. {
-                        continue;
-                    }
+            }
+            #[cfg(not(feature = "mode-low"))]
+            {
+                if dx.hypot(dy) < 18. {
+                    continue;
                 }
             }
 
@@ -286,11 +278,7 @@ fn source_angle(im: ImageView<'_>, proposal: &Proposal) -> Option<Proposal> {
     }
     #[cfg(feature = "mode-low")]
     let coherence = ((xx - yy) * (xx - yy) + 4. * xy * xy).sqrt() / (xx + yy + 1.);
-    #[cfg(any(
-        feature = "mode-medium",
-        feature = "mode-high",
-        feature = "mode-very-high"
-    ))]
+    #[cfg(not(feature = "mode-low"))]
     let coherence = (xx - yy).hypot(2. * xy) / (xx + yy + 1.);
 
     if count < 80 || coherence < 0.6 {
@@ -362,11 +350,7 @@ pub(super) fn refine_band_angle(
     }
     #[cfg(feature = "mode-low")]
     let coherence = ((xx - yy) * (xx - yy) + 4. * xy * xy).sqrt() / (xx + yy + 1.);
-    #[cfg(any(
-        feature = "mode-medium",
-        feature = "mode-high",
-        feature = "mode-very-high"
-    ))]
+    #[cfg(not(feature = "mode-low"))]
     let coherence = (xx - yy).hypot(2. * xy) / (xx + yy + 1.);
 
     if coherence < 0.60 {
@@ -568,17 +552,13 @@ fn source_extent(im: ImageView<'_>, p: &Proposal) -> Option<Proposal> {
         while end < events.len() && events[end] - events[end - 1] <= gap {
             end += 1;
         }
+        if end - begin >= 30
+            && events[begin] < width * 0.5
+            && events[end - 1] > width * 0.5
+            && end - begin > best_end - best_begin
         {
-            {
-                if end - begin >= 30
-                    && events[begin] < width * 0.5
-                    && events[end - 1] > width * 0.5
-                    && end - begin > best_end - best_begin
-                {
-                    best_begin = begin;
-                    best_end = end;
-                }
-            }
+            best_begin = begin;
+            best_end = end;
         }
 
         begin = end;
@@ -589,21 +569,15 @@ fn source_extent(im: ImageView<'_>, p: &Proposal) -> Option<Proposal> {
     let lo = (events[best_begin] - 2.).min(0.);
     let hi = (events[best_end - 1] + 2.).max(width);
 
-    {
-        {
-            if lo >= -2. && hi <= width + 2. {
-                return None;
-            }
-        }
+    if lo >= -2. && hi <= width + 2. {
+        return None;
     }
 
     let at = |u: f64, v: f64| {
-        {
-            [
-                quad[0][0] + ex[0] * u / width + ey[0] * v,
-                quad[0][1] + ex[1] * u / width + ey[1] * v,
-            ]
-        }
+        [
+            quad[0][0] + ex[0] * u / width + ey[0] * v,
+            quad[0][1] + ex[1] * u / width + ey[1] * v,
+        ]
     };
     Some(Proposal {
         polygon: [at(lo, 0.), at(hi, 0.), at(hi, 1.), at(lo, 1.)],
@@ -647,11 +621,7 @@ mod extent_tests {
             }),
             score: 1.,
         };
-        #[cfg(any(
-            feature = "mode-medium",
-            feature = "mode-high",
-            feature = "mode-very-high"
-        ))]
+        #[cfg(not(feature = "mode-low"))]
         let quad = Proposal {
             polygon: [[90., 40.], [275., 40.], [275., 60.], [90., 60.]].map(|p| {
                 let (x, y) = (p[0] - 182.5, p[1] - 50.);
@@ -665,35 +635,22 @@ mod extent_tests {
 
         #[cfg(feature = "mode-low")]
         let corrected = source_angle(im, &q).expect("native stripe tensor corrects slant");
-        #[cfg(any(
-            feature = "mode-medium",
-            feature = "mode-high",
-            feature = "mode-very-high"
-        ))]
+        #[cfg(not(feature = "mode-low"))]
         let corrected = source_angle(im, &quad).expect("native stripe tensor corrects slant");
 
         let grown = source_extent(im, &corrected).expect("clipped stripe extent grows");
         assert!(grown.polygon[0][0] < 70.);
         assert!((grown.polygon[1][1] - grown.polygon[0][1]).abs() < 1.);
         let blank = image(0);
+        #[cfg(feature = "mode-low")]
         {
-            #[cfg(feature = "mode-low")]
-            {
-                assert!(
-                    source_angle(ImageView::new(&blank, 360, 100, 1, 360).unwrap(), &q).is_none()
-                );
-            }
-            #[cfg(any(
-                feature = "mode-medium",
-                feature = "mode-high",
-                feature = "mode-very-high"
-            ))]
-            {
-                assert!(
-                    source_angle(ImageView::new(&blank, 360, 100, 1, 360).unwrap(), &quad)
-                        .is_none()
-                );
-            }
+            assert!(source_angle(ImageView::new(&blank, 360, 100, 1, 360).unwrap(), &q).is_none());
+        }
+        #[cfg(not(feature = "mode-low"))]
+        {
+            assert!(
+                source_angle(ImageView::new(&blank, 360, 100, 1, 360).unwrap(), &quad).is_none()
+            );
         }
     }
     #[test]
@@ -803,74 +760,46 @@ mod angle_distance_tests {
 mod tall_band_tests {
     use super::*;
     #[test]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "Mode-specific arithmetic is checked against the same connected-border fixture."
-    )]
     fn dense_barcode_band_survives_tall_connected_border() {
-        #[cfg(any(
-            feature = "mode-low",
-            feature = "mode-high",
-            feature = "mode-very-high"
-        ))]
+        #[cfg(feature = "mode-low")]
         let (width, height) = (400, 400);
-        #[cfg(feature = "mode-medium")]
+        #[cfg(not(feature = "mode-low"))]
         let (w, h) = (400, 400);
 
-        #[cfg(any(
-            feature = "mode-low",
-            feature = "mode-high",
-            feature = "mode-very-high"
-        ))]
+        #[cfg(feature = "mode-low")]
         let mut d = vec![255u8; width * height];
-        #[cfg(feature = "mode-medium")]
+        #[cfg(not(feature = "mode-low"))]
         let mut d = vec![255u8; w * h];
 
         for y in 20..380 {
             for x in 80..83 {
+                #[cfg(feature = "mode-low")]
                 {
-                    #[cfg(any(
-                        feature = "mode-low",
-                        feature = "mode-high",
-                        feature = "mode-very-high"
-                    ))]
-                    {
-                        d[y * width + x] = 0;
-                    }
-                    #[cfg(feature = "mode-medium")]
-                    {
-                        d[y * w + x] = 0;
-                    }
+                    d[y * width + x] = 0;
+                }
+                #[cfg(not(feature = "mode-low"))]
+                {
+                    d[y * w + x] = 0;
                 }
             }
         }
         for y in 200..260 {
             for x in 80..280 {
                 if ((x - 80) / 3) % 2 == 0 {
+                    #[cfg(feature = "mode-low")]
                     {
-                        #[cfg(any(
-                            feature = "mode-low",
-                            feature = "mode-high",
-                            feature = "mode-very-high"
-                        ))]
-                        {
-                            d[y * width + x] = 0;
-                        }
-                        #[cfg(feature = "mode-medium")]
-                        {
-                            d[y * w + x] = 0;
-                        }
+                        d[y * width + x] = 0;
+                    }
+                    #[cfg(not(feature = "mode-low"))]
+                    {
+                        d[y * w + x] = 0;
                     }
                 }
             }
         }
-        #[cfg(any(
-            feature = "mode-low",
-            feature = "mode-high",
-            feature = "mode-very-high"
-        ))]
+        #[cfg(feature = "mode-low")]
         let im = ImageView::new(&d, width, height, 1, width).unwrap();
-        #[cfg(feature = "mode-medium")]
+        #[cfg(not(feature = "mode-low"))]
         let im = ImageView::new(&d, w, h, 1, w).unwrap();
 
         let mut tall = false;
@@ -879,37 +808,31 @@ mod tall_band_tests {
         })
         .unwrap();
         assert!(tall, "must exercise rejected connected parent");
+        #[cfg(feature = "mode-low")]
         {
-            #[cfg(feature = "mode-low")]
-            {
-                assert!(
-                    r.proposals.iter().any(|p| {
-                        let q = p.polygon;
-                        let width = (q[1][0] - q[0][0]).hypot(q[1][1] - q[0][1]);
-                        let height = (q[3][0] - q[0][0]).hypot(q[3][1] - q[0][1]);
-                        let cy = q.iter().map(|p| p[1]).sum::<f64>() / 4.;
-                        width > 180. && height < 80. && (200. ..260.).contains(&cy)
-                    }),
-                    "dense band missing"
-                );
-            }
-            #[cfg(any(
-                feature = "mode-medium",
-                feature = "mode-high",
-                feature = "mode-very-high"
-            ))]
-            {
-                assert!(
-                    r.proposals.iter().any(|p| {
-                        let quad = p.polygon;
-                        let width = (quad[1][0] - quad[0][0]).hypot(quad[1][1] - quad[0][1]);
-                        let height = (quad[3][0] - quad[0][0]).hypot(quad[3][1] - quad[0][1]);
-                        let cy = quad.iter().map(|p| p[1]).sum::<f64>() / 4.;
-                        width > 180. && height < 80. && (200. ..260.).contains(&cy)
-                    }),
-                    "dense band missing"
-                );
-            }
+            assert!(
+                r.proposals.iter().any(|p| {
+                    let q = p.polygon;
+                    let width = (q[1][0] - q[0][0]).hypot(q[1][1] - q[0][1]);
+                    let height = (q[3][0] - q[0][0]).hypot(q[3][1] - q[0][1]);
+                    let cy = q.iter().map(|p| p[1]).sum::<f64>() / 4.;
+                    width > 180. && height < 80. && (200. ..260.).contains(&cy)
+                }),
+                "dense band missing"
+            );
+        }
+        #[cfg(not(feature = "mode-low"))]
+        {
+            assert!(
+                r.proposals.iter().any(|p| {
+                    let quad = p.polygon;
+                    let width = (quad[1][0] - quad[0][0]).hypot(quad[1][1] - quad[0][1]);
+                    let height = (quad[3][0] - quad[0][0]).hypot(quad[3][1] - quad[0][1]);
+                    let cy = quad.iter().map(|p| p[1]).sum::<f64>() / 4.;
+                    width > 180. && height < 80. && (200. ..260.).contains(&cy)
+                }),
+                "dense band missing"
+            );
         }
 
         let plain = detect(im).unwrap();
@@ -960,11 +883,7 @@ mod edge_bound_tests {
             }
         }
     }
-    #[cfg(any(
-        feature = "mode-medium",
-        feature = "mode-high",
-        feature = "mode-very-high"
-    ))]
+    #[cfg(not(feature = "mode-low"))]
     #[test]
     fn prefilter_keeps_exact_original_weights_and_decisions() {
         for ix in -255..=255 {
@@ -1070,20 +989,12 @@ mod band_angle_tests {
             .expect("coherent slanted band");
         #[cfg(feature = "mode-low")]
         let q = p.polygon;
-        #[cfg(any(
-            feature = "mode-medium",
-            feature = "mode-high",
-            feature = "mode-very-high"
-        ))]
+        #[cfg(not(feature = "mode-low"))]
         let quad = p.polygon;
 
         #[cfg(feature = "mode-low")]
         let angle = (q[1][1] - q[0][1]).atan2(q[1][0] - q[0][0]);
-        #[cfg(any(
-            feature = "mode-medium",
-            feature = "mode-high",
-            feature = "mode-very-high"
-        ))]
+        #[cfg(not(feature = "mode-low"))]
         let angle = (quad[1][1] - quad[0][1]).atan2(quad[1][0] - quad[0][0]);
 
         assert!(distance(angle, a) < 1f64.to_radians());
@@ -1120,11 +1031,7 @@ fn join_fragments(a: &Proposal, b: &Proposal, max_gap: f64) -> Option<Proposal> 
         }
         extents
     };
-    #[cfg(any(
-        feature = "mode-medium",
-        feature = "mode-high",
-        feature = "mode-very-high"
-    ))]
+    #[cfg(not(feature = "mode-low"))]
     let bounds = |quad: crate::scan::Quad| {
         let mut extents = [
             f64::INFINITY,
@@ -1423,95 +1330,6 @@ mod quarter_lattice_tests {
                     }
                     assert_eq!(actual, expected);
                 }
-            }
-        }
-    }
-}
-#[cfg(feature = "mode-very-high")]
-#[cfg(test)]
-mod secondary_sampler_tests {
-    use super::*;
-    #[test]
-    fn cached_columns_preserve_every_output_bit_with_stride_and_channel_variants() {
-        for channels in [1, 3, 4] {
-            for (iw, ih, w, h) in [
-                (3, 3, 3, 3),
-                (17, 29, 11, 19),
-                (83, 57, 41, 29),
-                (31, 11, 43, 15),
-            ] {
-                let stride = iw * channels + 7;
-                let mut bytes = vec![0; stride * ih];
-                let mut seed = 0x1293_87ab_u32;
-                for top_right in &mut bytes {
-                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                    *top_right = (seed >> 24) as u8;
-                }
-                let im = ImageView::new(&bytes, iw, ih, channels, stride).unwrap();
-                let mut actual = vec![0.; w * h];
-                let mut histogram = [[0usize; 256]; 4];
-                secondary_gray(im, w, h, &mut actual, &mut histogram);
-                let mut gray = vec![0f32; w * h];
-                // Reference: the f64 bilinear working raster of Low, Medium and High
-                // (77/150/29 /256 weights, output-pixel centers). `secondary_gray`
-                // must match it exactly.
-                let luminance = |x: usize, y: usize| {
-                    let i = y * im.stride + x * im.channels;
-                    if im.channels == 1 {
-                        f64::from(im.data[i])
-                    } else {
-                        (77. * f64::from(im.data[i])
-                            + 150. * f64::from(im.data[i + 1])
-                            + 29. * f64::from(im.data[i + 2]))
-                            / 256.
-                    }
-                };
-                for y in 0..h {
-                    let sy = ((crate::numeric::usize_f64(y) + 0.5)
-                        * crate::numeric::usize_f64(im.height)
-                        / crate::numeric::usize_f64(h)
-                        - 0.5)
-                        .clamp(0., crate::numeric::usize_f64(im.height - 1));
-                    let y0 = crate::numeric::f64_usize(sy.floor());
-                    let y1 = (y0 + 1).min(im.height - 1);
-                    let fy = sy - crate::numeric::usize_f64(y0);
-                    for x in 0..w {
-                        let sx = ((crate::numeric::usize_f64(x) + 0.5)
-                            * crate::numeric::usize_f64(im.width)
-                            / crate::numeric::usize_f64(w)
-                            - 0.5)
-                            .clamp(0., crate::numeric::usize_f64(im.width - 1));
-                        let x0 = crate::numeric::f64_usize(sx.floor());
-                        let x1 = (x0 + 1).min(im.width - 1);
-                        let fx = sx - crate::numeric::usize_f64(x0);
-                        let top_left = luminance(x0, y0);
-                        let top_right = luminance(x1, y0);
-                        let bottom_left = luminance(x0, y1);
-                        let bottom_right = luminance(x1, y1);
-                        let u = top_left + (top_right - top_left) * fx;
-                        let v = bottom_left + (bottom_right - bottom_left) * fx;
-                        gray[y * w + x] = crate::numeric::f64_f32(u + (v - u) * fy);
-                    }
-                }
-
-                let mut expected_histogram = [0usize; 256];
-                for &value in &gray {
-                    expected_histogram[crate::numeric::f32_usize(value.clamp(0., 255.).floor())] +=
-                        1;
-                }
-                for (bin, expected) in expected_histogram.iter().enumerate() {
-                    assert_eq!(
-                        histogram.iter().map(|lane| lane[bin]).sum::<usize>(),
-                        *expected
-                    );
-                }
-                assert!(
-                    actual
-                        .iter()
-                        .zip(&gray)
-                        .all(|(top_left, top_right)| top_left.to_bits() == top_right.to_bits()),
-                    "channels={channels} input={iw}x{ih} output={w}x{h}"
-                );
             }
         }
     }

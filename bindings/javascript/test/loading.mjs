@@ -25,7 +25,10 @@ test("stable exports resolve to a working scanner for each mode", async () => {
       },
     });
     try {
-      assert.deepEqual(scanner.inspect(image).values, []);
+      const result = scanner.inspect(image);
+      assert.deepEqual(result.values, []);
+      // The former fourth mode means High.
+      assert.equal(result.mode, mode === "very-high" ? "high" : mode);
     } finally {
       scanner.dispose();
     }

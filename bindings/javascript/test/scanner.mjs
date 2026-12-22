@@ -13,7 +13,7 @@ const loadWasm = async (url) => {
   return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
 };
 import { fixture } from "./fixtures.mjs";
-for (const mode of ["low", "medium", "high", "very-high"]) {
+for (const mode of ["low", "medium", "high"]) {
   test(`${mode}: known EAN, native/WASM parity and lifetime`, async () => {
     const scanner = await Scanner.create({ mode, loadWasm, formats: "EAN13" });
     const temp = await mkdtemp(join(tmpdir(), "barcode-parity-"));
@@ -411,7 +411,7 @@ test("formats are public and immutable", async () => {
 });
 
 test("EAN evidence stays available when creation enables additional formats", async () => {
-  for (const mode of ["low", "medium", "high", "very-high"]) {
+  for (const mode of ["low", "medium", "high"]) {
     const results = [];
     for (const formats of ["EAN13", "all"]) {
       const scanner = await Scanner.create({ mode, formats });
@@ -576,7 +576,7 @@ test("Codabar reports its start and stop characters beside the stripped text", a
     }
   });
   const image = { data, width, height, channels: 1, stride: width };
-  for (const mode of ["low", "medium", "high", "very-high"]) {
+  for (const mode of ["low", "medium", "high"]) {
     const scanner = await Scanner.create({ mode, loadWasm, formats: "Codabar" });
     try {
       const reads = scanner
@@ -613,7 +613,7 @@ test("RM4SCC (format bit 32) is opt-in and survives masks, scans and results", a
       data.fill(0, y * width + 20 + 12 * i, y * width + 26 + 12 * i);
   });
   const image = { data, width, height, channels: 1, stride: width };
-  for (const mode of ["low", "medium", "high", "very-high"]) {
+  for (const mode of ["low", "medium", "high"]) {
     for (const formats of ["all", ["RM4SCC", "EAN13"]]) {
       const scanner = await Scanner.create({ mode, loadWasm, formats });
       try {
@@ -938,7 +938,7 @@ test("HanXin (format bit 37) is opt-in and read by name", async () => {
     }),
   );
   const image = { data, width: side, height: side, channels: 1, stride: side };
-  for (const mode of ["low", "medium", "high", "very-high"]) {
+  for (const mode of ["low", "medium", "high"]) {
     for (const formats of ["all", "2D", ["HanXin", "QRCode"]]) {
       const scanner = await Scanner.create({ mode, loadWasm, formats });
       try {
@@ -991,7 +991,7 @@ test("DotCode (format bit 38) is opt-in and read by name", async () => {
     }),
   );
   const image = { data, width, height, channels: 1, stride: width };
-  for (const mode of ["low", "medium", "high", "very-high"]) {
+  for (const mode of ["low", "medium", "high"]) {
     for (const formats of ["all", "2D", ["DotCode", "QRCode"]]) {
       const scanner = await Scanner.create({ mode, loadWasm, formats });
       try {
@@ -1019,7 +1019,7 @@ test("first accepted is a per-call choice across all modes", async () => {
   data.set(image.data, image.data.length * 2);
   const pair = { ...image, height: image.height * 3, data };
   const blank = { ...image, data: new Uint8Array(image.data.length).fill(255) };
-  for (const mode of ["low", "medium", "high", "very-high"]) {
+  for (const mode of ["low", "medium", "high"]) {
     const scanner = await Scanner.create({ mode, formats: "retail", loadWasm });
     try {
       const first = { stopAfterFirst: true };

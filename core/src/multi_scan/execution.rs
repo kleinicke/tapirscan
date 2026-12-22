@@ -1,7 +1,6 @@
 //! Ordered retry execution over one explicit frame budget.
-#[cfg(any(feature = "mode-low", feature = "mode-very-high"))]
+#[cfg(feature = "mode-low")]
 use super::defer_structurally_weak_retries;
-#[cfg(any(feature = "mode-low", feature = "mode-medium"))]
 use super::multiple_initial;
 use super::plan::{
     scaled_plan_density, supported_scale_width, supported_scale_width_checked, unresolved_plan,
@@ -84,7 +83,7 @@ impl CandidateScanner {
         let mut run = Execution::new(policy);
         let mut outputs = self.initial_pass(im, candidates, &mut run.association);
         self.discover(im, &mut outputs, &mut run, scaled);
-        #[cfg(any(feature = "mode-low", feature = "mode-very-high"))]
+        #[cfg(feature = "mode-low")]
         for c in &mut outputs {
             c.work.structural_discovery_complete = true;
         }
@@ -96,8 +95,6 @@ impl CandidateScanner {
         let confirmation = prepare_confirmation(&mut outputs, &mut run, &plans, &verified);
         self.execute_confirmation(im, &mut outputs, &mut run, &plans, &confirmation);
         assemble(im, &mut outputs, &mut run, &plans);
-        #[cfg(feature = "mode-very-high")]
-        self.rescue_phases(im, &mut outputs, &mut run, &plans);
         #[cfg(not(feature = "mode-low"))]
         Self::recover_low_resolution(im, &mut outputs, &mut run);
         Ok(outputs)
@@ -147,15 +144,13 @@ impl CandidateScanner {
             budget,
             true,
         );
-        #[cfg(feature = "mode-medium")]
+        #[cfg(not(feature = "mode-low"))]
         let outputs = self.scan_with_budget(
             im,
             candidates,
             candidate_scanner::MULTI_FIXED.with_three_rows(),
             budget,
         );
-        #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-        let outputs = self.scan_with_budget(im, candidates, candidate_scanner::MULTI_FIXED, budget);
 
         outputs
     }
@@ -166,16 +161,6 @@ impl CandidateScanner {
         run: &mut Execution,
         scaled: bool,
     ) {
-        #[cfg(feature = "mode-very-high")]
-        let early_claims = if run.policy.max_association_checks < 10_000
-            || run.policy.max_association_pixels < 10_000
-        {
-            Vec::new()
-        } else {
-            claims(im, outputs, &mut run.reuse)
-        };
-        #[cfg(not(feature = "mode-very-high"))]
-        let early_claims = Vec::new();
         // Fixed-pass coverage accounting also belongs to unscaled scans.
         if !scaled {
             return;
@@ -183,7 +168,7 @@ impl CandidateScanner {
         // Round-robin discovery completes before selecting effort.
         for step in 0..10 {
             for candidate in outputs.iter_mut() {
-                self.discover_candidate(im, candidate, run, step, &early_claims);
+                self.discover_candidate(im, candidate, run, step);
             }
         }
     }
@@ -193,40 +178,32 @@ impl CandidateScanner {
         c: &mut Candidate,
         run: &mut Execution,
         i: usize,
-        early_claims: &[Quad],
     ) {
         let policy = run.policy;
         let used = &mut run.used;
-        #[cfg(feature = "mode-very-high")]
-        let reuse_budget = &mut run.reuse;
-        #[cfg(not(feature = "mode-very-high"))]
-        let _ = early_claims;
-        #[cfg(feature = "mode-low")]
-        let full = c
-            .coverage
-            .iter()
-            .zip([
-                [0., 0.],
-                [crate::numeric::usize_f64(im.width - 1), 0.],
-                [
-                    crate::numeric::usize_f64(im.width - 1),
-                    crate::numeric::usize_f64(im.height - 1),
-                ],
-                [0., crate::numeric::usize_f64(im.height - 1)],
-            ])
-            .all(|(a, b)| (a[0] - b[0]).abs() <= 1. && (a[1] - b[1]).abs() <= 1.);
+        // Low's window over the whole frame keeps both axes and skips the costly retries.
+        let full = cfg!(feature = "mode-low")
+            && c.coverage
+                .iter()
+                .zip([
+                    [0., 0.],
+                    [crate::numeric::usize_f64(im.width - 1), 0.],
+                    [
+                        crate::numeric::usize_f64(im.width - 1),
+                        crate::numeric::usize_f64(im.height - 1),
+                    ],
+                    [0., crate::numeric::usize_f64(im.height - 1)],
+                ])
+                .all(|(a, b)| (a[0] - b[0]).abs() <= 1. && (a[1] - b[1]).abs() <= 1.);
 
         // Localizer quads identify the module axis. Fixed discovery still covers
         // both axes; retain both native axes for full frames or contrary evidence.
-        #[cfg(feature = "mode-low")]
+        if cfg!(feature = "mode-low")
+            && i % 2 == 1
+            && !full
+            && !c.observations.iter().any(|o| o.axis == 1 && !o.ambiguous)
         {
-            if i % 2 == 1 && !full && !c.observations.iter().any(|o| o.axis == 1 && !o.ambiguous) {
-                return;
-            }
-        }
-        #[cfg(feature = "mode-very-high")]
-        {
-            c.work.discovery_requests += 1;
+            return;
         }
         if (!policy.complete && *used >= policy.max_retry_paths_per_frame)
             || c.work.retry_paths >= policy.max_retry_paths_per_candidate
@@ -241,9 +218,6 @@ impl CandidateScanner {
             c.error = true;
             return;
         };
-        #[cfg(any(feature = "mode-medium", feature = "mode-high"))]
-        let full = false;
-        #[cfg(not(feature = "mode-very-high"))]
         self.retry_segment(
             im,
             m.0,
@@ -253,47 +227,8 @@ impl CandidateScanner {
             policy.interior_normalization && !full,
             policy.guard_bias,
         );
-        #[cfg(any(feature = "mode-low", feature = "mode-medium", feature = "mode-high"))]
-        {
-            *used += 1;
-        }
-        #[cfg(any(feature = "mode-low", feature = "mode-medium", feature = "mode-high"))]
-        {
-            c.work.discovery_paths += 1;
-        }
-        #[cfg(feature = "mode-very-high")]
-        {
-            c.work.retry_paths_pending += 1;
-        }
-        #[cfg(feature = "mode-very-high")]
-        let segments = if i == 2 || i == 3 || i == 6 || i == 7 {
-            vec![segment]
-        } else {
-            reuse_plan(m.0, vec![segment], early_claims, reuse_budget, &mut c.work)
-        };
-
-        #[cfg(feature = "mode-very-high")]
-        {
-            for segment in segments {
-                if (!policy.complete && *used >= policy.max_retry_paths_per_frame)
-                    || c.work.retry_paths >= policy.max_retry_paths_per_candidate
-                {
-                    continue;
-                }
-                c.work.retry_paths_pending = c.work.retry_paths_pending.saturating_sub(1);
-                self.retry_segment(
-                    im,
-                    m.0,
-                    segment,
-                    c,
-                    policy.transition_cleanup,
-                    policy.interior_normalization,
-                    policy.guard_bias,
-                );
-                *used += 1;
-                c.work.discovery_paths += 1;
-            }
-        }
+        *used += 1;
+        c.work.discovery_paths += 1;
     }
     fn execute_retries(
         &mut self,
@@ -305,10 +240,7 @@ impl CandidateScanner {
     ) {
         let policy = run.policy;
         let used = &mut run.used;
-        #[cfg(feature = "mode-medium")]
         let budget = &mut run.association;
-        #[cfg(not(feature = "mode-medium"))]
-        let _ = refresh;
         for step in 0..policy.max_retry_paths_per_candidate {
             if !policy.complete && *used >= policy.max_retry_paths_per_frame {
                 break;
@@ -319,19 +251,8 @@ impl CandidateScanner {
                 }
                 let Some((m, paths)) = p else { continue };
                 let Some(s) = paths.get(step) else { continue };
-                {
-                    #[cfg(any(feature = "mode-low", feature = "mode-medium"))]
-                    {
-                        if c.work.retry_paths >= c.work.selected_retry_limit {
-                            continue;
-                        }
-                    }
-                    #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-                    {
-                        if c.work.retry_paths >= policy.max_retry_paths_per_candidate {
-                            continue;
-                        }
-                    }
+                if c.work.retry_paths >= c.work.selected_retry_limit {
+                    continue;
                 }
 
                 *used += 1;
@@ -350,44 +271,41 @@ impl CandidateScanner {
             // Refresh effort only after every candidate has received the same
             // retry prefix. Strict assembly selects effort; final assembly still
             // determines returned reads. Association work shares the frame budget.
-            #[cfg(feature = "mode-medium")]
-            {
-                if refresh && matches!(step, 31 | 95) {
-                    for (candidate, plan) in outputs.iter_mut().zip(plans) {
-                        if candidate.work.selected_retry_limit <= 128
-                            || candidate.observations.len() < 4
-                            || budget.checks_left < 2_000
-                            || budget.pixels_left < 131_072
-                        {
-                            continue;
-                        }
-                        let Some((transform, _)) = plan else { continue };
-                        let mut probe = candidate_scanner::AssociationBudget {
-                            checks_left: 2_000,
-                            pixels_left: 131_072,
-                        };
-                        let mut work = Work::default();
-                        let reads = candidate_scanner::assemble_many_budget_options(
-                            im,
-                            *transform,
-                            &candidate.observations,
-                            &mut work,
-                            true,
-                            &mut probe,
-                            false,
-                        );
-                        let checks_used = 2_000 - probe.checks_left;
-                        let pixels_used = 131_072 - probe.pixels_left;
-                        budget.checks_left -= checks_used;
-                        budget.pixels_left -= pixels_used;
-                        candidate.work.association_checks += checks_used;
-                        candidate.work.continuity_samples += work.continuity_samples;
-                        if work.association_truncated == 0
-                            && reads.iter().any(|read| read.support >= 4)
-                            && !multiple_initial(reads.iter())
-                        {
-                            candidate.work.selected_retry_limit = 128;
-                        }
+            if cfg!(not(feature = "mode-low")) && refresh && matches!(step, 31 | 95) {
+                for (candidate, plan) in outputs.iter_mut().zip(plans) {
+                    if candidate.work.selected_retry_limit <= 128
+                        || candidate.observations.len() < 4
+                        || budget.checks_left < 2_000
+                        || budget.pixels_left < 131_072
+                    {
+                        continue;
+                    }
+                    let Some((transform, _)) = plan else { continue };
+                    let mut probe = candidate_scanner::AssociationBudget {
+                        checks_left: 2_000,
+                        pixels_left: 131_072,
+                    };
+                    let mut work = Work::default();
+                    let reads = candidate_scanner::assemble_many_budget_options(
+                        im,
+                        *transform,
+                        &candidate.observations,
+                        &mut work,
+                        true,
+                        &mut probe,
+                        false,
+                    );
+                    let checks_used = 2_000 - probe.checks_left;
+                    let pixels_used = 131_072 - probe.pixels_left;
+                    budget.checks_left -= checks_used;
+                    budget.pixels_left -= pixels_used;
+                    candidate.work.association_checks += checks_used;
+                    candidate.work.continuity_samples += work.continuity_samples;
+                    if work.association_truncated == 0
+                        && reads.iter().any(|read| read.support >= 4)
+                        && !multiple_initial(reads.iter())
+                    {
+                        candidate.work.selected_retry_limit = 128;
                     }
                 }
             }
@@ -411,22 +329,16 @@ impl CandidateScanner {
                 if !policy.complete && *used >= policy.max_retry_paths_per_frame {
                     break;
                 }
+                #[cfg(feature = "mode-low")]
                 {
-                    #[cfg(any(
-                        feature = "mode-low",
-                        feature = "mode-high",
-                        feature = "mode-very-high"
-                    ))]
-                    {
-                        if c.work.retry_paths >= policy.max_retry_paths_per_candidate {
-                            continue;
-                        }
+                    if c.work.retry_paths >= policy.max_retry_paths_per_candidate {
+                        continue;
                     }
-                    #[cfg(feature = "mode-medium")]
-                    {
-                        if c.work.retry_paths >= c.work.selected_retry_limit {
-                            continue;
-                        }
+                }
+                #[cfg(not(feature = "mode-low"))]
+                {
+                    if c.work.retry_paths >= c.work.selected_retry_limit {
+                        continue;
                     }
                 }
 
@@ -447,99 +359,6 @@ impl CandidateScanner {
             }
         }
     }
-    #[cfg(feature = "mode-very-high")]
-    fn rescue_phases(
-        &mut self,
-        im: ImageView<'_>,
-        outputs: &mut [Candidate],
-        run: &mut Execution,
-        plans: &[PreparedPlan],
-    ) {
-        let policy = run.policy;
-        let used = &mut run.used;
-        let budget = &mut run.association;
-        // Different sampling phases of a source row are not independent
-        // row votes. Existing canonical-row grouping and source checks apply.
-        #[cfg(feature = "mode-very-high")]
-        {
-            for (c, p) in outputs.iter_mut().zip(plans) {
-                if c.error
-                    || c.work.association_truncated > 0
-                    || !c.detections.is_empty()
-                    || c.work.max_run_count < 30
-                {
-                    continue;
-                }
-                let Some((m, _)) = p else { continue };
-                let before = c.work.phase_rescue_paths;
-                for axis in 0..2 {
-                    let (Ok(a), Ok(b)) = (
-                        candidate_scanner::point(*m, axis, 0., 0.5),
-                        candidate_scanner::point(*m, axis, 1., 0.5),
-                    ) else {
-                        continue;
-                    };
-                    let width = candidate_scanner::distance(a, b);
-                    if !(76. ..=384.).contains(&width) {
-                        continue;
-                    }
-                    c.work.retry_paths_pending += 10;
-                    for fraction in [0.1, 0.3, 0.5, 0.7, 0.9] {
-                        for phase in [-0.5, 0.5] {
-                            if (!policy.complete && *used >= policy.max_retry_paths_per_frame)
-                                || c.work.retry_paths >= policy.max_retry_paths_per_candidate
-                            {
-                                continue;
-                            }
-                            let delta = phase / width;
-                            let lo = -0.15 + delta;
-                            let hi = 1.15 + delta;
-                            let (Ok(a), Ok(b)) = (
-                                candidate_scanner::point(*m, axis, lo, fraction),
-                                candidate_scanner::point(*m, axis, hi, fraction),
-                            ) else {
-                                c.error = true;
-                                continue;
-                            };
-                            let length = candidate_scanner::distance(a, b);
-                            let seg = Segment {
-                                axis,
-                                fraction,
-                                lo,
-                                hi,
-                                samples: crate::numeric::f64_usize(length.ceil().clamp(64., 4096.)),
-                                sample_cap: length > 4096.,
-                                unresolved: false,
-                            };
-                            *used += 1;
-                            c.work.retry_paths_pending -= 1;
-                            c.work.phase_rescue_paths += 1;
-                            self.retry_segment(
-                                im,
-                                *m,
-                                seg,
-                                c,
-                                policy.transition_cleanup,
-                                policy.interior_normalization,
-                                policy.guard_bias,
-                            );
-                        }
-                    }
-                }
-                if c.work.phase_rescue_paths > before {
-                    c.detections = candidate_scanner::assemble_many_budget_options(
-                        im,
-                        *m,
-                        &c.observations,
-                        &mut c.work,
-                        true,
-                        budget,
-                        policy.allow_single_row,
-                    );
-                }
-            }
-        }
-    }
 }
 fn select_effort(
     im: ImageView<'_>,
@@ -548,36 +367,28 @@ fn select_effort(
     scaled: bool,
     retail: &crate::retail_pipeline::Collector,
 ) -> bool {
-    #[cfg(any(feature = "mode-low", feature = "mode-medium"))]
     let policy = run.policy;
-    #[cfg(any(feature = "mode-low", feature = "mode-medium"))]
     let budget = &mut run.association;
-    #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-    let _ = (im, outputs, run, scaled, retail);
     #[cfg(feature = "mode-low")]
     let (discovery_reads, _) = (probe_discovery(im, outputs, policy, budget, scaled), retail);
-    #[cfg(feature = "mode-medium")]
+    #[cfg(not(feature = "mode-low"))]
     let mut discovery_reads = probe_discovery(im, outputs, policy, budget, scaled);
-    #[cfg(feature = "mode-medium")]
+    #[cfg(not(feature = "mode-low"))]
     add_short_reads(im, outputs, &mut discovery_reads, retail, scaled);
-    #[cfg(any(feature = "mode-low", feature = "mode-medium"))]
     let strong = outputs
         .iter()
         .any(|c| c.detections.iter().any(|d| d.support >= 2))
         || discovery_reads.iter().any(|d| d.support >= 2);
-    #[cfg(any(feature = "mode-low", feature = "mode-medium"))]
     let multiple = multiple_initial(
         outputs
             .iter()
             .flat_map(|c| c.detections.iter())
             .chain(discovery_reads.iter()),
     );
-    #[cfg(any(feature = "mode-low", feature = "mode-medium"))]
     let confident = outputs
         .iter()
         .any(|c| c.detections.iter().any(|d| d.support >= 4))
         || discovery_reads.iter().any(|d| d.support >= 4);
-    #[cfg(any(feature = "mode-low", feature = "mode-medium"))]
     let cap = if multiple {
         192
     } else if confident {
@@ -585,74 +396,61 @@ fn select_effort(
     } else if strong {
         16
     } else {
+        #[cfg(feature = "mode-low")]
         {
-            #[cfg(feature = "mode-low")]
-            {
-                64
-            }
-            #[cfg(feature = "mode-medium")]
-            {
-                512
-            }
+            64
+        }
+        #[cfg(not(feature = "mode-low"))]
+        {
+            512
         }
     };
-    #[cfg(any(feature = "mode-low", feature = "mode-medium"))]
     let policy = Policy {
         max_retry_paths_per_candidate: policy.max_retry_paths_per_candidate.min(cap),
         ..policy
     };
-    #[cfg(any(feature = "mode-low", feature = "mode-medium"))]
-    {
-        for c in outputs.iter_mut() {
-            #[cfg(feature = "mode-low")]
-            {
-                c.work.selected_retry_limit = if confident && !multiple {
-                    c.work
-                        .discovery_paths
-                        .min(policy.max_retry_paths_per_candidate)
-                } else {
-                    policy.max_retry_paths_per_candidate
-                };
-            }
-            #[cfg(feature = "mode-medium")]
-            let dimensions = u32::try_from(im.width.saturating_sub(1))
-                .ok()
-                .zip(u32::try_from(im.height.saturating_sub(1)).ok());
-            #[cfg(feature = "mode-medium")]
-            let broad = dimensions.is_some_and(|(width, height)| {
-                let (right, bottom) = (f64::from(width), f64::from(height));
-                let full = [[0., 0.], [right, 0.], [right, bottom], [0., bottom]];
-                c.coverage
-                    .iter()
-                    .flatten()
-                    .zip(full.iter().flatten())
-                    .all(|(a, b)| (a - b).abs() <= f64::EPSILON)
-            });
-            #[cfg(feature = "mode-medium")]
-            {
-                c.work.selected_retry_limit = if !multiple && !strong && !broad {
-                    let evidence_cap = if c.work.guard_pass > 0 { 512 } else { 64 };
-                    policy.max_retry_paths_per_candidate.min(evidence_cap)
-                } else {
-                    policy.max_retry_paths_per_candidate
-                };
-            }
+    for c in outputs.iter_mut() {
+        #[cfg(feature = "mode-low")]
+        {
+            c.work.selected_retry_limit = if confident && !multiple {
+                c.work
+                    .discovery_paths
+                    .min(policy.max_retry_paths_per_candidate)
+            } else {
+                policy.max_retry_paths_per_candidate
+            };
+        }
+        #[cfg(not(feature = "mode-low"))]
+        let dimensions = u32::try_from(im.width.saturating_sub(1))
+            .ok()
+            .zip(u32::try_from(im.height.saturating_sub(1)).ok());
+        #[cfg(not(feature = "mode-low"))]
+        let broad = dimensions.is_some_and(|(width, height)| {
+            let (right, bottom) = (f64::from(width), f64::from(height));
+            let full = [[0., 0.], [right, 0.], [right, bottom], [0., bottom]];
+            c.coverage
+                .iter()
+                .flatten()
+                .zip(full.iter().flatten())
+                .all(|(a, b)| (a - b).abs() <= f64::EPSILON)
+        });
+        #[cfg(not(feature = "mode-low"))]
+        {
+            c.work.selected_retry_limit = if !multiple && !strong && !broad {
+                let evidence_cap = if c.work.guard_pass > 0 { 512 } else { 64 };
+                policy.max_retry_paths_per_candidate.min(evidence_cap)
+            } else {
+                policy.max_retry_paths_per_candidate
+            };
         }
     }
-    #[cfg(any(feature = "mode-low", feature = "mode-medium"))]
-    {
-        run.policy = policy;
-        !multiple && !strong
-    }
-    #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-    {
-        false
-    }
+    run.policy = policy;
+    !multiple && !strong
 }
 /// Medium also counts the EAN-8 and UPC-E reads the shared retail rows already assemble,
 /// unless a primary read is already confident or they show further symbols: they may lower
 /// the frame's effort, never raise it.
-#[cfg(feature = "mode-medium")]
+#[cfg(not(feature = "mode-low"))]
 fn add_short_reads(
     im: ImageView<'_>,
     outputs: &[Candidate],
@@ -684,7 +482,7 @@ fn prepare_retries(
     let reuse_budget = &mut run.reuse;
     let mut plans = Vec::with_capacity(outputs.len());
     for c in outputs.iter_mut() {
-        #[cfg(feature = "mode-medium")]
+        #[cfg(not(feature = "mode-low"))]
         let policy = Policy {
             max_retry_paths_per_candidate: c.work.selected_retry_limit,
             ..policy
@@ -699,7 +497,6 @@ fn prepare_retries(
                         None
                     };
                     c.work.scale_hint_used = usize::from(width.is_some());
-                    #[cfg(any(feature = "mode-low", feature = "mode-medium"))]
                     let reserve = confirmation_reserve(policy.max_retry_paths_per_candidate);
                     #[cfg(feature = "mode-low")]
                     let remaining = Policy {
@@ -710,19 +507,12 @@ fn prepare_retries(
                             .saturating_sub(reserve),
                         ..policy
                     };
-                    #[cfg(feature = "mode-medium")]
+                    #[cfg(not(feature = "mode-low"))]
                     let remaining = Policy {
                         max_retry_paths_per_candidate: policy
                             .max_retry_paths_per_candidate
                             .saturating_sub(c.work.retry_paths)
                             .saturating_sub(reserve),
-                        ..policy
-                    };
-                    #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-                    let remaining = Policy {
-                        max_retry_paths_per_candidate: policy
-                            .max_retry_paths_per_candidate
-                            .saturating_sub(c.work.retry_paths),
                         ..policy
                     };
 
@@ -751,13 +541,9 @@ fn prepare_retries(
                     }
 
                     let p = reuse_plan(m.0, p, claims, reuse_budget, &mut c.work);
-                    #[cfg(any(feature = "mode-low", feature = "mode-very-high"))]
+                    #[cfg(feature = "mode-low")]
                     let p = defer_structurally_weak_retries(c, scaled, p);
-                    #[cfg(any(
-                        feature = "mode-medium",
-                        feature = "mode-high",
-                        feature = "mode-very-high"
-                    ))]
+                    #[cfg(not(feature = "mode-low"))]
                     let p = if policy.candidate_retry_mask & (1_u64 << c.index) == 0
                         && c.work.accepted_paths == 0
                     {
@@ -922,7 +708,6 @@ fn discovery_segment(transform: [f64; 9], step: usize) -> Option<Segment> {
     })
 }
 
-#[cfg(any(feature = "mode-low", feature = "mode-medium"))]
 fn probe_discovery(
     im: ImageView<'_>,
     outputs: &mut [Candidate],
@@ -940,93 +725,55 @@ fn probe_discovery(
     let mut discovery_reads = Vec::new();
     let mut probe_checks = budget.checks_left.min(policy.max_association_checks / 10);
     let mut probe_pixels = budget.pixels_left.min(policy.max_association_pixels / 10);
-    {
-        if scaled && budget.checks_left >= 10_000 && budget.pixels_left >= 10_000 {
-            for c in outputs.iter_mut() {
-                if c.observations.len() < 2 || probe_checks == 0 || probe_pixels == 0 {
-                    continue;
-                }
-                let Ok(m) = scan::transform(c.coverage) else {
-                    continue;
-                };
-                #[cfg(feature = "mode-low")]
-                let checks = probe_checks.min(2000);
-                #[cfg(feature = "mode-medium")]
-                let checks = probe_checks.min(2_000);
+    if scaled && budget.checks_left >= 10_000 && budget.pixels_left >= 10_000 {
+        for c in outputs.iter_mut() {
+            if c.observations.len() < 2 || probe_checks == 0 || probe_pixels == 0 {
+                continue;
+            }
+            let Ok(m) = scan::transform(c.coverage) else {
+                continue;
+            };
+            #[cfg(feature = "mode-low")]
+            let checks = probe_checks.min(2000);
+            #[cfg(not(feature = "mode-low"))]
+            let checks = probe_checks.min(2_000);
 
-                let pixels = probe_pixels.min(32768);
-                let mut small = candidate_scanner::AssociationBudget {
-                    checks_left: checks,
-                    pixels_left: pixels,
-                };
-                let mut work = Work::default();
-                let reads = candidate_scanner::assemble_many_budget_options(
-                    im,
-                    m.0,
-                    &c.observations,
-                    &mut work,
-                    true,
-                    &mut small,
-                    false,
-                );
-                let used_checks = checks - small.checks_left;
-                let used_pixels = pixels - small.pixels_left;
-                probe_checks -= used_checks;
-                probe_pixels -= used_pixels;
-                budget.checks_left -= used_checks;
-                budget.pixels_left -= used_pixels;
-                c.work.association_checks += used_checks;
-                c.work.continuity_samples += work.continuity_samples;
-                if work.association_truncated == 0 {
-                    discovery_reads.extend(reads);
-                }
+            let pixels = probe_pixels.min(32768);
+            let mut small = candidate_scanner::AssociationBudget {
+                checks_left: checks,
+                pixels_left: pixels,
+            };
+            let mut work = Work::default();
+            let reads = candidate_scanner::assemble_many_budget_options(
+                im,
+                m.0,
+                &c.observations,
+                &mut work,
+                true,
+                &mut small,
+                false,
+            );
+            let used_checks = checks - small.checks_left;
+            let used_pixels = pixels - small.pixels_left;
+            probe_checks -= used_checks;
+            probe_pixels -= used_pixels;
+            budget.checks_left -= used_checks;
+            budget.pixels_left -= used_pixels;
+            c.work.association_checks += used_checks;
+            c.work.continuity_samples += work.continuity_samples;
+            if work.association_truncated == 0 {
+                discovery_reads.extend(reads);
             }
         }
     }
     discovery_reads
 }
 
-#[cfg(any(feature = "mode-low", feature = "mode-medium"))]
 fn confirmation_reserve(limit: usize) -> usize {
     match limit {
         129..=256 => 16,
         24..=128 => 8,
         16..24 => 4,
         _ => 0,
-    }
-}
-
-#[cfg(all(test, feature = "mode-very-high"))]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn unscaled_paths_keep_fixed_pass_coverage_accounting() {
-        let pixels = vec![255; 64 * 64];
-        let image = ImageView::new(&pixels, 64, 64, 1, 64).unwrap();
-        let quad = [[4., 4.], [60., 4.], [60., 60.], [4., 60.]];
-        for (checks, expected_claims) in [(0, 0), (100_000, 1)] {
-            let mut candidates = [Candidate {
-                index: 0,
-                coverage: quad,
-                observations: Vec::new(),
-                detections: vec![candidate_scanner::Detection {
-                    digits: [4, 0, 0, 6, 3, 8, 1, 3, 3, 3, 9, 3, 1],
-                    polygon: quad,
-                    support: 2,
-                    axis: 0,
-                }],
-                work: Work::default(),
-                ms: 0.,
-                error: false,
-            }];
-            let mut run = Execution::new(Policy {
-                max_association_checks: checks,
-                ..Policy::default()
-            });
-            CandidateScanner::default().discover(image, &mut candidates, &mut run, false);
-            assert_eq!(candidates[0].work.discovery_paths, 0);
-            assert_eq!(candidates[0].work.reuse_claims, expected_claims);
-        }
     }
 }

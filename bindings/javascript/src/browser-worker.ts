@@ -6,6 +6,6 @@ import { serve } from "./browser-worker-core.js";
 serve({
   low: new URL("../wasm/low.wasm", import.meta.url),
   medium: new URL("../wasm/medium.wasm", import.meta.url),
-  high: new URL("../wasm/high.wasm", import.meta.url),
-  "very-high": new URL("../wasm/very-high.wasm", import.meta.url),
+  high: new URL("../wasm/medium.wasm", import.meta.url),
+  "very-high": new URL("../wasm/medium.wasm", import.meta.url),
 });

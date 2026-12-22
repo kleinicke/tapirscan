@@ -1,9 +1,8 @@
 //! Ordered, bounded recovery of linear symbols inside localized source regions.
 use super::{
     NON_RETAIL_LINEAR, PRIMARY_RETAIL, SHORT_RETAIL, SWEPT, contains_point, first_result,
-    gray_image, is_label_sheet_sized, is_large_frame, is_linear_read,
-    policy::{POLICY, PreservedSweep},
-    scan_reader, swept_without_retail,
+    gray_image, is_label_sheet_sized, is_large_frame, is_linear_read, scan_reader,
+    swept_without_retail,
 };
 use crate::format_registry::{ENGINE_OPT_IN_MASK, LINEAR_MASK};
 use crate::read::{Read, Region};
@@ -16,51 +15,11 @@ use barcode_multiformat::formats::{
 /// EAN-13/UPC-A reads that mark a large frame as a batch frame (shelf, carton).
 const RETAIL_BATCH_READS: usize = 8;
 
-/// Window size, in source pixels, for linear localization of large frames. A
-/// 1536-pixel window puts the 768-pixel localizer raster at half scale.
-const WINDOW_SIDE: usize = 1536;
-/// Most windowed proposals decoded per frame, strongest first.
-const WINDOW_PROPOSALS: usize = 32;
+/// Most half-scale proposals decoded per frame, strongest first.
+const HALF_SCALE_PROPOSALS: usize = 32;
 
-/// Stripe proposals from overlapping windows that no full-frame proposal covers.
-fn windowed_proposals(
-    localizer: &mut barcode_research_core::stripes::Detector,
-    image: Image<'_>,
-    known: &[barcode_research_core::oriented::Proposal],
-) -> Result<Vec<barcode_research_core::oriented::Proposal>, Error> {
-    let starts = |n: usize| -> Vec<usize> {
-        if n <= WINDOW_SIDE {
-            return vec![0];
-        }
-        let mut starts: Vec<usize> = (0..n - WINDOW_SIDE).step_by(WINDOW_SIDE - 256).collect();
-        starts.push(n - WINDOW_SIDE);
-        starts
-    };
-    let (width, height) = (image.width.min(WINDOW_SIDE), image.height.min(WINDOW_SIDE));
-    let mut candidates = Vec::new();
-    for y in starts(image.height) {
-        for x in starts(image.width) {
-            let offset = y * image.stride + x * image.channels;
-            let window = crate::ImageView::new(
-                &image.data[offset..],
-                width,
-                height,
-                image.channels,
-                image.stride,
-            )?;
-            for mut proposal in localizer.detect(window)?.proposals {
-                for point in &mut proposal.polygon {
-                    point[0] += barcode_research_core::numeric::usize_f64(x);
-                    point[1] += barcode_research_core::numeric::usize_f64(y);
-                }
-                candidates.push(proposal);
-            }
-        }
-    }
-    Ok(strongest_new_proposals(known, candidates))
-}
-
-/// Stripe proposals from one half-scale raster that no full-frame proposal covers.
+/// The strongest stripe proposals from one half-scale raster that no full-frame proposal
+/// (`known`) covers.
 fn half_scale_proposals(
     localizer: &mut barcode_research_core::stripes::Detector,
     image: Image<'_>,
@@ -75,15 +34,6 @@ fn half_scale_proposals(
     )?;
     let side = barcode_research_core::numeric::usize_f64(image.width.max(image.height));
     let candidates = localizer.detect_at(view, side * 0.5)?.proposals;
-    Ok(strongest_new_proposals(known, candidates))
-}
-
-/// The strongest `WINDOW_PROPOSALS` candidates, in order, that neither `known` nor
-/// an earlier kept candidate already covers.
-fn strongest_new_proposals(
-    known: &[barcode_research_core::oriented::Proposal],
-    candidates: Vec<barcode_research_core::oriented::Proposal>,
-) -> Vec<barcode_research_core::oriented::Proposal> {
     let mut found: Vec<barcode_research_core::oriented::Proposal> = Vec::new();
     for proposal in candidates {
         // Only a proposal of similar extent was already tried: a large
@@ -97,8 +47,8 @@ fn strongest_new_proposals(
         }
     }
     found.sort_by(|a, b| b.score.total_cmp(&a.score));
-    found.truncate(WINDOW_PROPOSALS);
-    found
+    found.truncate(HALF_SCALE_PROPOSALS);
+    Ok(found)
 }
 
 /// Unread retail boxes whose central band is decoded for the other linear formats.
@@ -176,7 +126,7 @@ fn sweep_box(
         stride: image.stride,
     };
     gray_image(crop, gray)?;
-    let scan = scan_reader(gray, crop.width, crop.height, mask, POLICY.sweep_effort);
+    let scan = scan_reader(gray, crop.width, crop.height, mask, 0);
     let offset = [
         barcode_multiformat::numeric::usize_f32(x0),
         barcode_multiformat::numeric::usize_f32(y0),
@@ -300,7 +250,7 @@ const STRONG_BAND_SUPPORT: u64 = 3;
 const STRONG_ITF_DIGITS: usize = 8;
 /// Boxes of a finer vote over a frame where nothing was read that the gray readers try
 /// before the rest; a sheet of small symbols reads in its first boxes.
-#[cfg(feature = "medium")]
+#[cfg(not(feature = "low"))]
 const EMPTY_GRAY_PROBE: usize = 8;
 
 /// Linear formats for which one localized pass can end a first-hit scan.
@@ -354,7 +304,6 @@ impl Scanner {
                 image.channels,
                 image.stride,
             )?,
-            POLICY.source_profile_cache,
             |sampler| polarity_probe(image, proposals, EAN13, sampler),
         );
         self.fast_profiles = profiles;
@@ -383,7 +332,6 @@ impl Scanner {
                 image.channels,
                 image.stride,
             )?,
-            POLICY.source_profile_cache,
             |sampler| {
                 crate::fast_linear::recover_proposals(
                     image,
@@ -423,7 +371,6 @@ impl Scanner {
                 image.channels,
                 image.stride,
             )?,
-            POLICY.source_profile_cache,
             |sampler| {
                 let mut deferred_reads = Vec::new();
                 let localized;
@@ -557,9 +504,8 @@ impl Scanner {
                 }
                 // Segment voting (and the retail boxes, on its 768-pixel raster) can miss thin
                 // and partial symbols, such as rows of small labels on a large sheet. Frames
-                // without a linear read fall back to the stripe boxes (the sparse search; from
-                // High up also the full search's other boxes, so High reads what Medium reads
-                // there); reads of 2D formats do not stop it. Large label sheets carry many
+                // without a linear read fall back to the sparse search's stripe boxes; reads of 2D
+                // formats do not stop it. Large label sheets carry many
                 // short Code 128 fields: one read there also takes the stripe boxes, with retail
                 // selected only on frames above twice that raster.
                 let linear_read = reads.iter().chain(found.iter()).any(is_linear_read);
@@ -580,19 +526,10 @@ impl Scanner {
                         image.stride,
                     )?;
                     let stripes = self.localizer.detect_sparse(im)?.proposals;
-                    let full = if POLICY.full_stripe_fallback {
-                        self.localizer.detect(im)?.proposals
-                    } else {
-                        Vec::new()
-                    };
-                    // Each list keeps its own proposal limit and decoding budgets.
-                    for boxes in [stripes, full] {
-                        if boxes.is_empty() {
-                            continue;
-                        }
+                    if !stripes.is_empty() {
                         let (extra, regions) = crate::fast_linear::recover_proposals_hinted(
                             image,
-                            &boxes,
+                            &stripes,
                             oriented_mask,
                             sampler,
                             &mut hinted,
@@ -646,11 +583,7 @@ impl Scanner {
                     && oriented_mask & LINEAR_MASK & !COMMON_LINEAR_MASK & !SWEPT != 0
                     && !reads.iter().chain(found.iter()).any(is_linear_read)
                 {
-                    let preserved = if POLICY.preserved_sweep == PreservedSweep::Off {
-                        0
-                    } else {
-                        swept_without_retail(large)
-                    };
+                    let preserved = swept_without_retail(large);
                     for polygon in hinted.iter().take(UNREAD_BOX_SWEEPS) {
                         found.extend(sweep_box(
                             image,
@@ -663,17 +596,11 @@ impl Scanner {
                 // With retail selected, that reader runs on the first unread boxes with such
                 // rows that no read covers, also on frames with other reads, for the non-retail
                 // linear formats. Medium leaves out Code 128 and Code 39 on large frames, where
-                // its whole-image sweep reads them; High and Very High keep them, so they read
-                // the fields such crops give Medium.
+                // its whole-image sweep reads them.
                 if primary.is_some()
                     && oriented_mask & LINEAR_MASK & !COMMON_LINEAR_MASK & !SWEPT != 0
                 {
-                    let preserved =
-                        if POLICY.preserved_sweep == PreservedSweep::LargeFrames && large {
-                            CODE128 | CODE39
-                        } else {
-                            0
-                        };
+                    let preserved = if large { CODE128 | CODE39 } else { 0 };
                     for polygon in unread_hints(reads, &found) {
                         // A crop of a partly covered ITF can yield a short fragment of it;
                         // ITF payloads shorter than six digits are not kept from these crops.
@@ -689,28 +616,6 @@ impl Scanner {
                         );
                     }
                 }
-                // The localizer works on a 768-pixel raster: in large frames small
-                // symbols fall below its minimum group size. Localize again at half
-                // scale (High and Very High), then on overlapping windows (Very High),
-                // and decode only the new proposals. Very High reads what High reads plus
-                // what the windows add. Medium keeps its cost on large retail photos.
-                if POLICY.half_scale_proposals && oriented_mask != 0 && large {
-                    let mut windowed = half_scale_proposals(&mut self.localizer, image, proposals)?;
-                    if POLICY.window_proposals {
-                        let known: Vec<_> = proposals.iter().chain(&windowed).copied().collect();
-                        windowed.extend(windowed_proposals(&mut self.localizer, image, &known)?);
-                    }
-                    if !windowed.is_empty() {
-                        let (extra, regions) = crate::fast_linear::recover_proposals(
-                            image,
-                            &windowed,
-                            oriented_mask,
-                            sampler,
-                        )?;
-                        found.extend(extra);
-                        pending.extend(regions);
-                    }
-                }
                 if upce_hypothesis {
                     found.retain(|read| {
                         read.format != "UPCE" || read.support >= UPCE_HYPOTHESIS_SUPPORT
@@ -718,10 +623,9 @@ impl Scanner {
                 }
                 reads.extend(found);
                 // Batch frames (shelves, cartons) of many EAN-13 or UPC-A symbols lose the
-                // smaller ones on the 768-pixel raster: once a large frame read eight, Medium
-                // also decodes the boxes of one half-scale raster (High upscales crops).
-                if POLICY.retail_batch_half_scale
-                    && mask & PRIMARY_RETAIL != 0
+                // smaller ones on the 768-pixel raster: once a large frame read eight, the
+                // boxes of one half-scale raster are decoded too.
+                if mask & PRIMARY_RETAIL != 0
                     && large
                     && reads
                         .iter()
@@ -748,33 +652,13 @@ impl Scanner {
                 // Independent short-code source hypothesis, bounded to unresolved proposals.
                 if reads.is_empty() && mask & SHORT_RETAIL != 0 {
                     let unresolved: Vec<_> = proposals.iter().take(4).copied().collect();
-                    let (mut extra, regions) = crate::fast_linear::recover_proposals_as(
+                    let (extra, regions) = crate::fast_linear::recover_proposals_as(
                         image,
                         &unresolved,
                         mask & SHORT_RETAIL,
                         sampler,
                         crate::fast_linear::SourceProfile::Gray(1.5),
                     )?;
-                    if POLICY.short_retail_withholds_repeats {
-                        // Additional unresolved equal-payload claims remain provisional;
-                        // an equal value alone cannot establish physical ownership.
-                        extra = crate::linear_duplicates::merge(extra, image);
-                        let ambiguous: Vec<_> = extra
-                            .iter()
-                            .enumerate()
-                            .filter(|(i, read)| {
-                                extra[..*i]
-                                    .iter()
-                                    .any(|old| old.format == read.format && old.text == read.text)
-                            })
-                            .map(|(_, read)| (read.format.clone(), read.text.clone()))
-                            .collect();
-                        extra.retain(|read| {
-                            !ambiguous
-                                .iter()
-                                .any(|(format, text)| *format == read.format && *text == read.text)
-                        });
-                    }
                     for r in extra {
                         // Preserve existing physical owners and require separate source rows.
                         if r.support < 4
@@ -826,7 +710,7 @@ impl Scanner {
                                     .all(|point| contains_point(*point, &read.polygon))
                             })
                         })
-                        .take(POLICY.checksum_free_recovery_proposals)
+                        .take(8)
                         .copied()
                         .collect();
                     let (extra, regions) = crate::fast_linear::recover_proposals_as(
@@ -923,21 +807,7 @@ impl Scanner {
                         crate::fast_linear::recover_gray_linear(image, strongest, &gray, sampler)?;
                     reads.extend(crate::linear_duplicates::merge(extra, image));
                 }
-                #[cfg(any(feature = "high", feature = "very-high"))]
-                if mask & PRIMARY_RETAIL != 0 {
-                    let bands = crate::detail::source_bands(image, reads);
-                    let (extra, regions) = crate::fast_linear::recover_proposals(
-                        image,
-                        &bands,
-                        mask & PRIMARY_RETAIL,
-                        sampler,
-                    )?;
-                    reads.extend(extra);
-                    if options.include_regions {
-                        unread.extend(regions);
-                    }
-                }
-                #[cfg(feature = "medium")]
+                #[cfg(not(feature = "low"))]
                 if mask & SHORT_RETAIL != 0 && image.width.max(image.height) > 768 {
                     crate::short_crop::recover(
                         &mut self.localizer,
@@ -989,7 +859,7 @@ impl Scanner {
                 // unread 2D rows, in which short ITF, without a check digit, can read. A very
                 // large frame in which nothing at all was read votes again too, after a
                 // primary scan only: the cheaper scans without retail found nothing there.
-                #[cfg(feature = "medium")]
+                #[cfg(not(feature = "low"))]
                 {
                     let voted;
                     let fine =

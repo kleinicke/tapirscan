@@ -1,22 +1,13 @@
 //! QR-only production frontend: the shared multiformat detector under this
 //! mode's [`Policy`], plus block-threshold, evidence, finder-pair window and sharpened
-//! retries, halved copies of unread frames with large finders and, from High, reduced
-//! copies of large read frames. The multi-format groups use the same detector and
-//! policy without the window retry.
+//! retries and halved copies of unread frames with large finders. The multi-format groups
+//! use the same detector and policy without the window retry.
 use barcode_multiformat::numeric::{f32_usize, usize_f32};
 use barcode_multiformat::qr_detect::{self, FULL_BUDGET, Pass, Policy, Symbols};
 use barcode_multiformat::{Detection, Scan, binarization, qr_enhance};
 
 /// This mode's QR detection choices.
-const POLICY: Policy = Policy::for_mode(if cfg!(feature = "mode-low") {
-    0
-} else if cfg!(feature = "mode-medium") {
-    1
-} else if cfg!(feature = "mode-high") {
-    2
-} else {
-    3
-});
+const POLICY: Policy = Policy::for_mode(if cfg!(feature = "mode-low") { 0 } else { 1 });
 /// Run one detection pass under this mode's policy.
 fn detect(
     width: usize,
@@ -33,7 +24,7 @@ fn detect(
 pub fn scan(image: &[u8], width: usize, height: usize) -> Scan {
     scan_impl(image, width, height, false, 0)
 }
-/// Scan QR with the block thresholds, sharpening and curved grids of `effort`.
+/// Scan QR with the block thresholds and sharpening of `effort`.
 #[must_use]
 pub fn scan_with_effort(image: &[u8], width: usize, height: usize, effort: usize) -> Scan {
     scan_impl(image, width, height, false, effort)
@@ -64,16 +55,8 @@ fn scan_impl(image: &[u8], width: usize, height: usize, foreground: bool, effort
 }
 
 /// Windows around unread finder pairs searched again per frame. Low serves live
-/// frames, where the next frame is the retry. High and above read more symbols before
-/// their windows, so their unread finders pair differently from Medium's; they search
-/// more windows.
-const WINDOWS: usize = if cfg!(feature = "mode-low") {
-    0
-} else if cfg!(feature = "mode-medium") {
-    3
-} else {
-    12
-};
+/// frames, where the next frame is the retry.
+const WINDOWS: usize = if cfg!(feature = "mode-low") { 0 } else { 3 };
 /// Longest side in pixels of the image a window is scanned in. It bounds the cost
 /// of a window: a larger window is scanned on an area-averaged copy reduced by an
 /// integer factor to fit.
@@ -82,34 +65,16 @@ pub const WINDOW_MAX: usize = 640;
 /// finder to the frame-wide thresholds too, such as dark symbols on a sheet that
 /// a lamp lights unevenly.
 const WINDOW_REACH: f32 = 3. * usize_f32(WINDOW_MAX);
-/// Share of a window's half side within which a read's center skips the window. Medium
-/// skips any window that holds a read. High and above, which read more symbols before
-/// their windows, keep windows that hold a read away from their core.
-const READ_CENTER_REACH: f32 = if cfg!(feature = "mode-medium") {
-    1.
-} else {
-    0.5
-};
 /// Smallest module width in pixels a window may hold once scanned (reduced or not). Pairs
 /// of finders this small rarely form a symbol a window reads; skipping them leaves the
 /// window for a pair that does.
 const WINDOW_MODULE: f32 = 2.5;
 /// Reduced windows per frame. Each costs a full window scan plus the reduction, on
-/// frames that mostly read nothing more: Medium takes one, High and above three
-/// (Low has none).
-const REDUCED_WINDOWS: usize = if cfg!(feature = "mode-medium") { 1 } else { 3 };
-/// Whether a read frame above [`FULL_HD_SIDE`] that leaves a pair of finders unread is
-/// also scanned on a reduced copy (High and Very High). Medium's full-resolution pass
-/// reads none of a dark sheet's symbols there and so takes the facade's reduced copy,
-/// which reads them all; High's extended pass reads one and would not.
-const COPY_AFTER_READ: bool = !cfg!(feature = "mode-low") && !cfg!(feature = "mode-medium");
-/// Long side in pixels of a Full HD frame, as the facade's `REDUCED_COPY_SIDE`. Above
-/// it the facade scans reduced copies itself and High also copies a read frame
-/// ([`COPY_AFTER_READ`]); up to it an unread frame with large finders is halved.
+/// frames that mostly read nothing more.
+const REDUCED_WINDOWS: usize = 1;
+/// Long side in pixels of a Full HD frame, up to which an unread frame with large
+/// finders is halved.
 const FULL_HD_SIDE: usize = 1920;
-/// Long side in pixels the copy is reduced towards, by the largest integer factor that
-/// keeps it at least this long (960 to 1,439 pixels).
-const COPY_SIDE: usize = 960;
 /// Threshold mode of the upper contrast cut of [`binarization::Images`].
 const UPPER_CONTRAST: std::ops::Range<usize> = 6..7;
 /// Distinct finder patterns an unread frame needs for the upper contrast pass.
@@ -231,8 +196,8 @@ fn unread_finders(finders: &[[f32; 4]], reads: &[Detection]) -> Vec<[f32; 4]> {
 /// a symbol on either side of a side pair (its far corners lie 1.12 distances away),
 /// plus 8 modules of finder half-width and quiet zone. Bars and text produce clusters
 /// of finder candidates while a symbol's data area holds few, so pairs rank by
-/// support over the candidates around them. A window that holds a read's center (within
-/// [`READ_CENTER_REACH`]), or whose pair lies in the core of a chosen window, is skipped.
+/// support over the candidates around them. A window that holds a read's center, or
+/// whose pair lies in the core of a chosen window, is skipped.
 fn local_windows(
     finders: &[[f32; 4]],
     reads: &[Detection],
@@ -264,10 +229,10 @@ fn local_windows(
                 continue;
             }
             let middle = [f32::midpoint(a[0], b[0]), f32::midpoint(a[1], b[1])];
-            if read_centers.iter().any(|c| {
-                (c[0] - middle[0]).abs() < half * READ_CENTER_REACH
-                    && (c[1] - middle[1]).abs() < half * READ_CENTER_REACH
-            }) {
+            if read_centers
+                .iter()
+                .any(|c| (c[0] - middle[0]).abs() < half && (c[1] - middle[1]).abs() < half)
+            {
                 continue;
             }
             let crowd = counts.around(middle, half).max(2);
@@ -385,41 +350,10 @@ fn map_back(reads: &mut [Detection], factor: usize, origin: [usize; 2]) {
     }
 }
 
-/// Scan the whole frame averaged over `factor` x `factor` blocks, `factor` the largest
-/// that keeps the long side at [`COPY_SIDE`] or more, with the standard pass of this
-/// mode's policy, and map the reads back. Its limited flag is not kept: like a
-/// window's, the copy's budget stops it quietly.
-fn scan_copy(image: &[u8], width: usize, height: usize) -> Vec<Detection> {
-    let factor = (width.max(height) / COPY_SIDE).max(2);
-    let (copy, w, h) = window_pixels(image, width, [0, 0, width, height], factor);
-    let mut binary = binarization::Images::new(&copy, w, h);
-    let mut regions = barcode_multiformat::regions::Regions::default();
-    let (mut reads, _) = detect(w, h, &mut regions, &mut binary, Pass::effort(false, false));
-    map_back(&mut reads, factor, [0, 0]);
-    reads
-}
-
-/// The reads of `extra` that repeat none of `prior`: a coarser copy's read of a symbol
-/// the frame already read would otherwise replace the finer one.
-fn fresh(prior: &[&Detection], extra: Vec<Detection>) -> Vec<Detection> {
-    extra
-        .into_iter()
-        .filter(|read| {
-            !prior.iter().any(|p| {
-                p.text == read.text
-                    && p.structured_append == read.structured_append
-                    && barcode_multiformat::regions::overlap(&p.polygon, &read.polygon) >= 0.65
-            })
-        })
-        .collect()
-}
-
 /// Symbols beside the reads of a frame. A second symbol whose third finder was lost is
 /// searched in windows around its finder pairs. Only beside a read: a frame without one
 /// takes the facade's foreground and reduced-copy retries, which a window read would
-/// suppress. High also scans a reduced copy of a frame above [`FULL_HD_SIDE`] that leaves
-/// a pair of finders unread ([`COPY_AFTER_READ`]); the frame's reads, not the windows',
-/// decide, as a window can read one of a sheet's symbols and leave the other unread.
+/// suppress.
 fn further_symbols(
     image: &[u8],
     width: usize,
@@ -427,29 +361,19 @@ fn further_symbols(
     finders: &[[f32; 4]],
     reads: &[Detection],
 ) -> Vec<Detection> {
-    let mut found = Vec::new();
-    for window in local_windows(finders, reads, width, height, WINDOWS) {
-        found.extend(scan_window(image, width, window));
-    }
-    if COPY_AFTER_READ
-        && width.max(height) > FULL_HD_SIDE
-        && unread_finders(finders, reads).len() >= 2
-    {
-        let prior: Vec<&Detection> = reads.iter().chain(&found).collect();
-        let copy = fresh(&prior, scan_copy(image, width, height));
-        found.extend(copy);
-    }
-    found
+    local_windows(finders, reads, width, height, WINDOWS)
+        .into_iter()
+        .flat_map(|window| scan_window(image, width, window))
+        .collect()
 }
-
 /// Further threshold passes of a frame whose first pass read nothing, each with a
 /// bounded budget that stops quietly.
 ///
 /// Block thresholds follow sharp shadow edges and large modules that the 33-pixel local
-/// mean misses: Medium tries them where a QR candidate stayed unread, High and Very High
-/// on every unread frame. The global upper contrast cut reads symbols whose finders the
+/// mean misses: tried at effort 1 where a QR candidate stayed unread, at effort 2 on
+/// every unread frame. The global upper contrast cut reads symbols whose finders the
 /// other thresholds find but whose modules they split (light modules, cropped quiet
-/// zones): from effort 2 (High, Very High and Medium's extended retry), where finder
+/// zones): at effort 2 (Medium's extended retry), where finder
 /// patterns were found; retail texture forms such patterns on most frames of a mixed
 /// selection, so Medium's first scan does not take it. A frame up to Full HD whose
 /// finders include three large ones that could be one symbol is scanned on a halved
@@ -469,7 +393,6 @@ fn unread_passes(
         for modes in [1..2, 3..4] {
             let pass = Pass {
                 modes,
-                curved: false,
                 budget: HYBRID_BUDGET,
             };
             reads.extend(detect(width, height, regions, &mut hybrid, pass).0);
@@ -479,7 +402,6 @@ fn unread_passes(
     if reads.is_empty() && effort >= 2 && distinct.len() >= UPPER_CONTRAST_FINDERS {
         let pass = Pass {
             modes: UPPER_CONTRAST,
-            curved: false,
             budget: HYBRID_BUDGET,
         };
         // Candidates it leaves unread stay out of the frame's regions, which steer the
@@ -535,7 +457,7 @@ fn scan_half(image: &[u8], width: usize, height: usize, effort: usize) -> Vec<De
     let (copy, w, h) = window_pixels(image, width, [0, 0, width, height], 2);
     let mut binary = binarization::Images::new(&copy, w, h);
     let mut regions = barcode_multiformat::regions::Regions::default();
-    let pass = Pass::effort(effort > 1, effort > 2);
+    let pass = Pass::effort(effort > 1);
     let (mut reads, _) = detect(w, h, &mut regions, &mut binary, pass);
     map_back(&mut reads, 2, [0, 0]);
     reads
@@ -564,18 +486,15 @@ fn scan_frame(
     let pass = match (foreground, window) {
         (true, false) => Pass {
             modes: 4..8,
-            curved: false,
             budget: FULL_BUDGET,
         },
-        (false, false) => Pass::effort(effort > 1, effort > 2),
+        (false, false) => Pass::effort(effort > 1),
         (true, true) => Pass {
             modes: WINDOW_FOREGROUND,
-            curved: false,
             budget: WINDOW_BUDGET,
         },
         (false, true) => Pass {
             modes: WINDOW_MODES,
-            curved: false,
             budget: WINDOW_BUDGET,
         },
     };
@@ -603,7 +522,7 @@ fn scan_frame(
     if !foreground && effort > 1 && width * height <= qr_detect::SHARPEN_MAX_PIXELS {
         let enhanced = qr_enhance::sharpen(image, width, height);
         let mut recovery = binarization::Images::new(&enhanced, width, height);
-        let pass = Pass::effort(true, effort > 2);
+        let pass = Pass::effort(true);
         let (extra, extra_limited) = detect(width, height, &mut regions, &mut recovery, pass);
         limited |= extra_limited;
         for read in extra {
@@ -643,8 +562,8 @@ fn scan_frame(
 #[cfg(test)]
 mod tests {
     use super::{
-        REDUCED_WINDOWS, WINDOW_MAX, WINDOW_REACH, fresh, large_triple, local_windows, scan_copy,
-        scan_half, scan_window, scan_with_effort, unread_finders, window_pixels,
+        REDUCED_WINDOWS, WINDOW_MAX, WINDOW_REACH, large_triple, local_windows, scan_half,
+        scan_window, scan_with_effort, unread_finders, window_pixels,
     };
 
     /// Version 1-M "TAPIRSCAN", drawn dark on light with `scale`-pixel modules at
@@ -787,31 +706,6 @@ mod tests {
     }
 
     #[test]
-    fn frame_copies_read_in_source_coordinates() {
-        let image = frame(2400, 1400, [200, 200], 12);
-        let reads = scan_copy(&image, 2400, 1400);
-        assert_eq!(reads.len(), 1);
-        assert_eq!(reads[0].text, "TAPIRSCAN");
-        let expected = [[200., 200.], [452., 200.], [452., 452.], [200., 452.]];
-        for (corner, want) in reads[0].polygon.iter().zip(expected) {
-            assert!(
-                (corner[0] - want[0]).abs() <= 6. && (corner[1] - want[1]).abs() <= 6.,
-                "{corner:?} vs {want:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn copy_reads_leave_prior_reads_in_place() {
-        let image = frame(2400, 1400, [200, 200], 12);
-        let prior = scan_with_effort(&image, 2400, 1400, 1).barcodes;
-        assert_eq!(prior.len(), 1);
-        let prior: Vec<_> = prior.iter().collect();
-        assert!(fresh(&prior, scan_copy(&image, 2400, 1400)).is_empty());
-        assert_eq!(fresh(&[], scan_copy(&image, 2400, 1400)).len(), 1);
-    }
-
-    #[test]
     fn reduced_windows_average_whole_blocks() {
         let image: Vec<u8> = (0..36).map(|v| v * 7).collect();
         assert_eq!(
@@ -832,7 +726,7 @@ mod tests {
             .flat_map(|&x| [[x, 1000., 12., 9.], [x, 1600., 12., 9.]])
             .collect();
         let windows = local_windows(&finders, &[], 6000, 6000, 3);
-        assert_eq!(windows.len(), REDUCED_WINDOWS.min(3), "{windows:?}");
+        assert_eq!(windows.len(), REDUCED_WINDOWS, "{windows:?}");
         assert!(windows.iter().all(|w| w[2] - w[0] > WINDOW_MAX));
     }
 

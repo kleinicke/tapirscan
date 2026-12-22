@@ -1505,7 +1505,7 @@ mod tests {
 
     #[test]
     fn checkerboard_false_reads_are_textures() {
-        // High read EAN-13 and EAN-8 along these slanted lines of 5- and 2-pixel
+        // A reader once read EAN-13 and EAN-8 along these slanted lines of 5- and 2-pixel
         // checkerboards (shifted by whole periods).
         let data = render(640, 480, checkerboard(5));
         let quad = [[134., 137.], [490., 320.], [490., 327.], [134., 143.]];
@@ -1517,7 +1517,7 @@ mod tests {
 
     #[test]
     fn zone_plate_false_read_is_a_texture() {
-        // High read DataBar along this vertical line of a 1080p zone plate.
+        // A reader once read DataBar along this vertical line of a 1080p zone plate.
         let data = render(1920, 1080, |x, y| {
             127.5 + 127.5 * (((x - 960.).powi(2) + (y - 540.).powi(2)) / 2000.).cos()
         });
@@ -1636,7 +1636,7 @@ mod tests {
 
     #[test]
     fn oblique_read_between_stripes_is_not_a_texture() {
-        // High read a DataBar Expanded symbol with horizontal bars on vertical stripes along a
+        // A reader once read a DataBar Expanded symbol with horizontal bars on vertical stripes along a
         // 45-degree band that leaves the symbol into the stripes at both ends: the band
         // crosses bars of two directions, which no fitted fan follows.
         let bits = ean_bits();
@@ -1824,7 +1824,7 @@ mod tests {
     fn wide_bars_over_faint_paper_stripes_are_kept() {
         // A two-width symbol with 8-pixel modules on paper whose brightness varies by 15 gray
         // levels every 22 pixels, parallel to the bars, between the lines of a frame-sized
-        // box (Medium lost an ITF-14 so; Low, High and Very High read it).
+        // box (Medium once lost an ITF-14 so).
         let widths: Vec<usize> = elements(30, 3).iter().map(|&e| 1 + 2 * (e % 2)).collect();
         let paper = |x: f64| 225. + 15. * (x * std::f64::consts::TAU / 22.).sin();
         let with = render(1600, 1200, |x, y| {

@@ -1,4 +1,4 @@
-// tapirscan/browser/high: tapirscan/browser with only the high WASM bundled.
+// tapirscan/browser/high: tapirscan/browser in high mode with only its WASM bundled.
 import { BrowserScanner, oneShot, type SingleModeOptions } from "./browser-scanner.js";
 
 export * from "./browser-types.js";

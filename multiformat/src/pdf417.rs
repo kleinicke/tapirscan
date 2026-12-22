@@ -127,41 +127,11 @@ const SPARE: usize = 8;
 /// Check codewords a decode with erasures must leave unused: spending every
 /// check codeword on erasures leaves nothing to confirm the result.
 const MIN_SPARE: usize = 2;
-/// Per-scan re-read budgets for the localized proposals of one scanner mode.
-#[derive(Clone, Copy)]
-struct ProposalRereads {
-    /// Most proposals that get the costlier column-count re-read: about one read per
-    /// dense sheet, at a tenth of a second there.
-    tolerant: usize,
-    /// Most proposals that get the template-matched re-read.
-    grid: usize,
-    /// Most proposals touching the image border that get the column-count re-read
-    /// once the tolerant budget is spent.
-    border: usize,
-}
-/// Re-read budgets for Low, Medium and High; modes beyond the table (Very High) use
-/// its last entry.
-const MODE_REREADS: [ProposalRereads; 3] = [
-    ProposalRereads {
-        tolerant: 0,
-        grid: 0,
-        border: 2,
-    },
-    ProposalRereads {
-        tolerant: 0,
-        grid: 24,
-        border: 2,
-    },
-    ProposalRereads {
-        tolerant: 48,
-        grid: 24,
-        border: 8,
-    },
-];
-/// The re-read budgets of a scanner `mode`.
-fn mode_rereads(mode: usize) -> ProposalRereads {
-    MODE_REREADS[mode.min(MODE_REREADS.len() - 1)]
-}
+/// Most localized proposals per scan that Medium re-reads by template matching.
+const GRID_REREADS: usize = 24;
+/// Most localized proposals per scan that touch the image border and are read again for
+/// the column count their indicators give.
+const BORDER_REREADS: usize = 2;
 /// Cells a symbol that runs to the image border may lose before its row is still read.
 const MAX_CLIPPED: usize = 2;
 /// Marks a codeword value chosen by nearest-pattern search rather than exact match.
@@ -1129,7 +1099,7 @@ fn touches_border(polygon: &[[f32; 2]; 4], w: usize, h: usize) -> bool {
     })
 }
 /// Whole-image rows plus guard-guided rectification at arbitrary in-plane angles, with the
-/// retry limits of a scanner `mode` (0 Low, 1 Medium, 2 High, 3 Very High). A frame
+/// retry limits of a scanner `mode` (0 Low, 1 Medium). A frame
 /// that localizes a symbol but reads none is read again after sharpening.
 pub fn detect(
     gray: &[u8],
@@ -1209,8 +1179,7 @@ fn detect_plain(
     }
     let (proposals, capped) = crate::pdf_localize::proposals(gray, w, h);
     limited |= capped;
-    let rereads = mode_rereads(mode);
-    let mut tolerant_attempts = 0;
+    let grid_rereads = if mode == 0 { 0 } else { GRID_REREADS };
     let mut border_attempts = 0;
     let mut grid_attempts = 0;
     for (polygon, support) in proposals {
@@ -1233,17 +1202,13 @@ fn detect_plain(
         let (mut found, capped) = detect_axes(&pixels, width, height, &mut crop_regions, 500, None);
         limited |= capped || crop_regions.limited;
         // A symbol cut by the image border has no end bar or stop pattern for
-        // the strict reader: such crops get the re-read in every mode.
-        let tolerant = tolerant_attempts < rereads.tolerant;
+        // the strict reader.
         if found.is_empty()
-            && (tolerant || touches_border(&polygon, w, h) && border_attempts < rereads.border)
+            && border_attempts < BORDER_REREADS
+            && touches_border(&polygon, w, h)
             && let Some(columns) = crop_columns(&pixels, width, height)
         {
-            if tolerant {
-                tolerant_attempts += 1;
-            } else {
-                border_attempts += 1;
-            }
+            border_attempts += 1;
             // The guards localized a symbol the strict row reader could not
             // finish: read each row for the column count its indicators give.
             let (reread, capped) = detect_axes(
@@ -1257,7 +1222,7 @@ fn detect_plain(
             limited |= capped;
             found = reread;
         }
-        if found.is_empty() && grid_attempts < rereads.grid {
+        if found.is_empty() && grid_attempts < grid_rereads {
             grid_attempts += 1;
             found = grid::read(&pixels, width, height);
         }

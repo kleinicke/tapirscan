@@ -381,8 +381,8 @@ fn mode_from(value: u32) -> Result<Mode, i32> {
     match value {
         0 => Ok(Mode::Low),
         1 => Ok(Mode::Medium),
-        2 => Ok(Mode::High),
-        3 => Ok(Mode::VeryHigh),
+        // 3 is the former fourth mode.
+        2 | 3 => Ok(Mode::High),
         _ => Err(ARG),
     }
 }
@@ -391,7 +391,6 @@ fn mode_id(mode: Mode) -> u32 {
         Mode::Low => 0,
         Mode::Medium => 1,
         Mode::High => 2,
-        Mode::VeryHigh => 3,
     }
 }
 

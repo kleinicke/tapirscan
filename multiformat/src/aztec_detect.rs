@@ -2,7 +2,7 @@
 //!
 //! One detector serves every caller. Mode-dependent recovery arrives as a
 //! [`Policy`], since this crate has no mode features: Low selects
-//! [`Policy::LOW`], the other modes [`Policy::STANDARD`].
+//! [`Policy::LOW`], Medium [`Policy::STANDARD`].
 use crate::{Detection, aztec, binarization, qr_detect};
 mod center_index;
 mod curves;
@@ -37,7 +37,7 @@ impl Policy {
         bow_budget: 0,
         adaptive_budget: 0,
     };
-    /// Medium, High and Very High.
+    /// Medium.
     pub const STANDARD: Self = Self {
         gray_recovery: true,
         contrast: true,
@@ -46,7 +46,7 @@ impl Policy {
         bow_budget: 50_000,
         adaptive_budget: 50_000,
     };
-    /// The policy of scanner mode `mode` (0 Low, 1 Medium, 2 High, 3 Very High).
+    /// The policy of scanner mode `mode` (0 Low, 1 Medium).
     #[must_use]
     pub const fn for_mode(mode: usize) -> Self {
         if mode == 0 { Self::LOW } else { Self::STANDARD }
@@ -1465,7 +1465,9 @@ pub fn detect(
         }
     }
     search.contrast(gray, w, h, regions);
-    search.upscaled(gray, w, h, effort);
+    if effort > 0 {
+        search.upscaled(gray, w, h);
+    }
     (search.reads, search.limited)
 }
 

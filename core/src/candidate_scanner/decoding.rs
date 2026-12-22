@@ -128,31 +128,10 @@ impl CandidateScanner {
 
     pub(super) fn profile_decode(&mut self, work: &mut Work) -> Option<crate::run_profile::Read> {
         self.blur_rejected_intervals.clear();
+        if self.signal.len() != 512
+            && !(cfg!(not(feature = "mode-low")) && (76..=384).contains(&self.signal.len()))
         {
-            #[cfg(any(feature = "mode-low", feature = "mode-medium", feature = "mode-high"))]
-            {
-                if self.signal.len() != 512
-                    && !(cfg!(any(
-                        feature = "mode-medium",
-                        feature = "mode-high",
-                        feature = "mode-very-high"
-                    )) && (76..=384).contains(&self.signal.len()))
-                {
-                    return None;
-                }
-            }
-            #[cfg(feature = "mode-very-high")]
-            {
-                if self.signal.len() != 512
-                    && !(cfg!(any(
-                        feature = "mode-medium",
-                        feature = "mode-high",
-                        feature = "mode-very-high"
-                    )) && (76..=1536).contains(&self.signal.len()))
-                {
-                    return None;
-                }
-            }
+            return None;
         }
 
         // Charge the decoder trace even on a cache hit so saved computation never
@@ -340,7 +319,7 @@ impl CandidateScanner {
         );
         crate::multi_profile::sample_runs(&self.signal, 64, &mut self.runs)
             .expect("validated sampled profile");
-        #[cfg(any(feature = "mode-low", feature = "mode-very-high"))]
+        #[cfg(feature = "mode-low")]
         if !work.structural_discovery_complete {
             work.max_run_count = work.max_run_count.max(self.runs.len());
         }
@@ -367,8 +346,6 @@ impl CandidateScanner {
             let n = crate::numeric::usize_f64(self.signal.len());
             for (left, right) in short.rejected_intervals {
                 observations.push(Observation {
-                    #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-                    invalid_checksum: false,
                     short_quiet: true,
                     ambiguous: true,
                     digits: [0; 13],
@@ -382,8 +359,6 @@ impl CandidateScanner {
             }
             for r in short.symbols {
                 observations.push(Observation {
-                    #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-                    invalid_checksum: false,
                     short_quiet: true,
                     ambiguous: false,
                     digits: r.digits,
@@ -397,15 +372,11 @@ impl CandidateScanner {
             }
         }
         let raw = crate::multi_profile::decode_runs(&self.runs, 64);
-        {
+        self.retail
+            .raw(&self.runs, &raw, axis, fraction, lo, hi, self.signal.len());
+        if !cleanup || self.retail.peak_retry {
             self.retail
-                .raw(&self.runs, &raw, axis, fraction, lo, hi, self.signal.len());
-        }
-        {
-            if !cleanup || self.retail.peak_retry {
-                self.retail
-                    .peaks(&self.signal, &raw, axis, fraction, lo, hi);
-            }
+                .peaks(&self.signal, &raw, axis, fraction, lo, hi);
         }
         #[cfg(all(feature = "diagnostic-retry-trace", not(target_arch = "wasm32")))]
         trace_reads("raw", &raw);
@@ -458,8 +429,6 @@ impl CandidateScanner {
                 let n = crate::numeric::usize_f64(self.signal.len());
                 for (left, right) in short.rejected_intervals {
                     observations.push(Observation {
-                        #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-                        invalid_checksum: false,
                         short_quiet: true,
                         ambiguous: true,
                         digits: [0; 13],
@@ -473,8 +442,6 @@ impl CandidateScanner {
                 }
                 for r in short.symbols {
                     observations.push(Observation {
-                        #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-                        invalid_checksum: false,
                         short_quiet: true,
                         ambiguous: false,
                         digits: r.digits,
@@ -488,10 +455,8 @@ impl CandidateScanner {
                 }
             }
 
-            {
-                work.redundant_decode_calls_avoided +=
-                    crate::local_signal::reused_calls(&self.local_scratch);
-            }
+            work.redundant_decode_calls_avoided +=
+                crate::local_signal::reused_calls(&self.local_scratch);
 
             {
                 let e = &self.local_scratch.extrema;
@@ -501,45 +466,35 @@ impl CandidateScanner {
                 work.extrema_ambiguous += usize::from(e.ambiguous);
                 work.extrema_decoder_calls += e.decoder_calls;
             }
-            {
-                self.retail.local(
-                    &self.local_scratch,
-                    &local,
-                    axis,
-                    fraction,
-                    lo,
-                    hi,
-                    self.signal.len(),
-                );
-            }
+            self.retail.local(
+                &self.local_scratch,
+                &local,
+                axis,
+                fraction,
+                lo,
+                hi,
+                self.signal.len(),
+            );
             reads = crate::transition::merge_reads(reads, local, 64);
         }
 
         // Under-resolved source profiles can lose narrow dark/bright elements
         // at the middle threshold. Two fixed photometric hypotheses use observed
         // pixels only; their competing values still veto overlapping evidence.
-        #[cfg(not(feature = "mode-low"))]
-        let threshold_budget_available =
-            self.signal.len() <= 384 || work.medium_threshold_profiles < 8;
-        #[cfg(feature = "mode-low")]
-        let threshold_budget_available = true;
-        let long_profiles_allowed = cfg!(feature = "mode-medium");
         // Profiles up to 384 samples take the bounded extra threshold attempts;
         // fixed 512-sample profiles never do, and longer native profiles only
         // in Medium and while they are still unresolved.
-        if cleanup
-            && (self.signal.len() <= 384 || long_profiles_allowed)
-            && (self.signal.len() <= 384 || (self.signal.len() != 512 && reads.symbols.is_empty()))
-            && (76..=if cfg!(feature = "mode-low") {
-                384
-            } else {
-                1536
-            })
-                .contains(&self.signal.len())
-            && (45..61).contains(&self.runs.len())
-            && threshold_budget_available
-        {
-            #[cfg(not(feature = "mode-low"))]
+        let length_allowed = match self.signal.len() {
+            76..=384 => true,
+            512 => false,
+            385..=1536 => {
+                cfg!(not(feature = "mode-low"))
+                    && reads.symbols.is_empty()
+                    && work.medium_threshold_profiles < 8
+            }
+            _ => false,
+        };
+        if cleanup && length_allowed && (45..61).contains(&self.runs.len()) {
             if self.signal.len() > 384 {
                 work.medium_threshold_profiles += 1;
             }
@@ -575,7 +530,7 @@ impl CandidateScanner {
         work.conflicts += reads.ambiguous_intervals;
         work.truncated_paths += usize::from(reads.truncated);
 
-        let extra_profile_allowed = !cfg!(feature = "mode-medium")
+        let extra_profile_allowed = cfg!(feature = "mode-low")
             || self.signal.len() == 512
             || (self.signal.len() <= 384
                 && reads.symbols.is_empty()
@@ -583,122 +538,51 @@ impl CandidateScanner {
         // Medium limits the extra native-length fit to unresolved short profiles
         // with barcode-like transition counts; fixed 512-sample profiles always
         // take it. Run ambiguity still vetoes the single-result fallback.
-        #[cfg(any(feature = "mode-low", feature = "mode-medium", feature = "mode-high"))]
+        if (self.signal.len() == 512
+            || (cfg!(not(feature = "mode-low")) && (76..=384).contains(&self.signal.len())))
+            && reads.ambiguous_intervals == 0
+            && extra_profile_allowed
+            && let Some(p) = self.profile_decode(work)
         {
-            if (self.signal.len() == 512
-                || (cfg!(any(
-                    feature = "mode-medium",
-                    feature = "mode-high",
-                    feature = "mode-very-high"
-                )) && (76..=384).contains(&self.signal.len())))
-                && reads.ambiguous_intervals == 0
-                && extra_profile_allowed
-                && let Some(p) = self.profile_decode(work)
+            soft_reads.push(p);
+            let overlaps = |r: &crate::run_profile::Read| r.left < p.right && p.left < r.right;
+            if reads
+                .symbols
+                .iter()
+                .any(|r| overlaps(r) && r.digits != p.digits)
             {
-                soft_reads.push(p);
-                let overlaps = |r: &crate::run_profile::Read| r.left < p.right && p.left < r.right;
-                if reads
-                    .symbols
-                    .iter()
-                    .any(|r| overlaps(r) && r.digits != p.digits)
-                {
-                    work.conflicts += 1;
-                    reads.rejected_intervals.push((p.left, p.right));
-                    reads.symbols.retain(|r| !overlaps(r));
-                } else if !reads
-                    .symbols
-                    .iter()
-                    .any(|r| overlaps(r) && r.digits == p.digits)
-                {
-                    reads.symbols.push(p);
-                }
+                work.conflicts += 1;
+                reads.rejected_intervals.push((p.left, p.right));
+                reads.symbols.retain(|r| !overlaps(r));
+            } else if !reads
+                .symbols
+                .iter()
+                .any(|r| overlaps(r) && r.digits == p.digits)
+            {
+                reads.symbols.push(p);
             }
         }
-        #[cfg(any(feature = "mode-low", feature = "mode-medium", feature = "mode-high"))]
+        if (self.signal.len() == 512
+            || (cfg!(not(feature = "mode-low")) && (76..=384).contains(&self.signal.len())))
+            && reads.ambiguous_intervals == 0
+            && extra_profile_allowed
         {
-            if (self.signal.len() == 512
-                || (cfg!(any(
-                    feature = "mode-medium",
-                    feature = "mode-high",
-                    feature = "mode-very-high"
-                )) && (76..=384).contains(&self.signal.len())))
-                && reads.ambiguous_intervals == 0
-                && extra_profile_allowed
-            {
-                // Intervals the forward-blur profile decoder rejected as contradictory
-                // in this window also veto run reads there, so a run read cannot
-                // reinstate a value the profile evidence contradicts. Reads in
-                // disjoint source intervals are kept.
-                for &(left, right) in &self.blur_rejected_intervals {
-                    reads.rejected_intervals.push((left, right));
-                    reads.symbols.retain(|r| r.right <= left || r.left >= right);
-                }
+            // Intervals the forward-blur profile decoder rejected as contradictory
+            // in this window also veto run reads there, so a run read cannot
+            // reinstate a value the profile evidence contradicts. Reads in
+            // disjoint source intervals are kept.
+            for &(left, right) in &self.blur_rejected_intervals {
+                reads.rejected_intervals.push((left, right));
+                reads.symbols.retain(|r| r.right <= left || r.left >= right);
             }
         }
 
-        // Medium limits the extra native-length fit to unresolved short profiles
-        // with barcode-like transition counts; fixed 512-sample profiles always
-        // take it. Run ambiguity still vetoes the single-result fallback.
-        #[cfg(feature = "mode-very-high")]
-        {
-            if (self.signal.len() == 512
-                || (cfg!(any(
-                    feature = "mode-medium",
-                    feature = "mode-high",
-                    feature = "mode-very-high"
-                )) && (76..=1536).contains(&self.signal.len())))
-                && reads.ambiguous_intervals == 0
-                && extra_profile_allowed
-                && let Some(p) = self.profile_decode(work)
-            {
-                soft_reads.push(p);
-                let overlaps = |r: &crate::run_profile::Read| r.left < p.right && p.left < r.right;
-                if reads
-                    .symbols
-                    .iter()
-                    .any(|r| overlaps(r) && r.digits != p.digits)
-                {
-                    work.conflicts += 1;
-                    reads.rejected_intervals.push((p.left, p.right));
-                    reads.symbols.retain(|r| !overlaps(r));
-                } else if !reads
-                    .symbols
-                    .iter()
-                    .any(|r| overlaps(r) && r.digits == p.digits)
-                {
-                    reads.symbols.push(p);
-                }
-            }
-        }
-        #[cfg(feature = "mode-very-high")]
-        {
-            if (self.signal.len() == 512
-                || (cfg!(any(
-                    feature = "mode-medium",
-                    feature = "mode-high",
-                    feature = "mode-very-high"
-                )) && (76..=1536).contains(&self.signal.len())))
-                && reads.ambiguous_intervals == 0
-                && extra_profile_allowed
-            {
-                // Intervals the forward-blur profile decoder rejected as contradictory
-                // in this window also veto run reads there, so a run read cannot
-                // reinstate a value the profile evidence contradicts. Reads in
-                // disjoint source intervals are kept.
-                for &(left, right) in &self.blur_rejected_intervals {
-                    reads.rejected_intervals.push((left, right));
-                    reads.symbols.retain(|r| r.right <= left || r.left >= right);
-                }
-            }
-        }
         #[cfg(all(feature = "diagnostic-retry-trace", not(target_arch = "wasm32")))]
         trace_reads("merged", &reads);
 
         for (left, right) in reads.rejected_intervals {
             let n = crate::numeric::usize_f64(self.signal.len());
             observations.push(Observation {
-                #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-                invalid_checksum: false,
                 short_quiet: false,
                 ambiguous: true,
                 digits: [0; 13],
@@ -714,27 +598,23 @@ impl CandidateScanner {
             let n = crate::numeric::usize_f64(self.signal.len());
             // Native soft-only recovery uses the existing strict four-row
             // consensus gate, also used by short-quiet/retail recovery evidence.
-            let weak_native = cfg!(feature = "mode-medium")
+            let weak_native = cfg!(not(feature = "mode-low"))
                 && self.signal.len() != 512
                 && soft_reads
                     .iter()
                     .any(|p| p.digits == r.digits && p.left < r.right && r.left < p.right);
 
-            {
-                observations.push(Observation {
-                    #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-                    invalid_checksum: false,
-                    short_quiet: weak_native,
-                    ambiguous: false,
-                    digits: r.digits,
-                    axis,
-                    fraction,
-                    left: lo + (hi - lo) * (r.left + 0.5) / n,
-                    right: lo + (hi - lo) * (r.right + 0.5) / n,
-                    cost: r.cost,
-                    gap: r.gap,
-                });
-            }
+            observations.push(Observation {
+                short_quiet: weak_native,
+                ambiguous: false,
+                digits: r.digits,
+                axis,
+                fraction,
+                left: lo + (hi - lo) * (r.left + 0.5) / n,
+                right: lo + (hi - lo) * (r.right + 0.5) / n,
+                cost: r.cost,
+                gap: r.gap,
+            });
         }
 
         {

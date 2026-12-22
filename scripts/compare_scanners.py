@@ -28,7 +28,7 @@ if TYPE_CHECKING:
     from tapirscan import EanAddOnPolicy, Mode
     from tapirscan.formats import FormatSelection
 
-MODES = ("low", "medium", "high", "very-high")
+MODES = ("low", "medium", "high")
 TIMING_KEYS = frozenset(
     {
         "elapsedMs",

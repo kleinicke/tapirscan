@@ -1,6 +1,6 @@
 // Usage: node test/bundle.mjs package.tgz
 // Builds the Vite example against a packed tarball: tapirscan/browser/medium must
-// emit its worker and only medium.wasm, and tapirscan/browser all eight WASM files.
+// emit its worker and only medium.wasm, and tapirscan/browser both scanner WASM files.
 // Serves the medium build and scans a barcode photo through the page in installed
 // Google Chrome.
 import assert from "node:assert/strict";
@@ -14,7 +14,7 @@ import { contentType, launchChrome, serve } from "./harness.mjs";
 const [tarball] = process.argv.slice(2).map((path) => resolve(path));
 assert.ok(tarball, "Supply the npm tarball");
 const app = await realpath(await mkdtemp(join(tmpdir(), "tapirscan-vite-")));
-const modes = ["low", "medium", "high", "very-high"];
+const modes = ["low", "medium"];
 try {
   await cp(new URL("../examples/vite/", import.meta.url), app, { recursive: true });
   const npm = (...args) => execFileSync("npm", args, { cwd: app, stdio: "inherit" });
@@ -45,7 +45,7 @@ try {
   await writeFile(main, code.replace('"tapirscan/browser/medium"', '"tapirscan/browser"'));
   assert.deepEqual(await build(), modes);
   console.log(
-    "Vite emitted only medium.wasm for tapirscan/browser/medium and all eight for tapirscan/browser.",
+    "Vite emitted only medium.wasm for tapirscan/browser/medium and both scanner files for tapirscan/browser.",
   );
 } finally {
   await rm(app, { recursive: true, force: true });

@@ -57,8 +57,6 @@ fn short_quiet_requires_four_distinct_source_supported_rows_and_keeps_vetoes() {
     assert!(assemble_many(im, m.0, &repeated, &mut Work::default(), true).is_empty());
     let mut conflict = obs[..4].to_vec();
     conflict.push(Observation {
-        #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-        invalid_checksum: false,
         ambiguous: true,
         ..obs[2]
     });
@@ -122,7 +120,6 @@ fn canonical_rows_deduplicate_and_veto_conflicts_without_merging_nearby_rows() {
     let (pixels, qs) = fixture(0);
     let im = ImageView::new(&pixels, 1000, 240, 1, 1000).unwrap();
     let m = scan::transform(qs[0]).unwrap();
-    #[cfg(any(feature = "mode-low", feature = "mode-medium"))]
     let a = Observation {
         short_quiet: false,
         ambiguous: false,
@@ -134,56 +131,18 @@ fn canonical_rows_deduplicate_and_veto_conflicts_without_merging_nearby_rows() {
         cost: 0.,
         gap: 1.,
     };
-    #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-    let a = Observation {
-        #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-        invalid_checksum: false,
-        short_quiet: false,
-        ambiguous: false,
-        digits: [0; 13],
-        axis: 0,
-        fraction: 0.3,
-        left: 0.,
-        right: 1.,
-        cost: 0.,
-        gap: 1.,
-    };
 
-    #[cfg(any(feature = "mode-low", feature = "mode-medium"))]
     let b = Observation {
         fraction: 0.1 + 0.2,
         ..a
     };
-    #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-    let b = Observation {
-        #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-        invalid_checksum: false,
-        fraction: 0.1 + 0.2,
-        ..a
-    };
 
-    #[cfg(any(feature = "mode-low", feature = "mode-medium"))]
     let c = Observation { fraction: 0.7, ..a };
-    #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-    let c = Observation {
-        #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-        invalid_checksum: false,
-        fraction: 0.7,
-        ..a
-    };
 
     let ds = assemble_many(im, m.0, &[a, b, c], &mut Work::default(), false);
     assert_eq!(ds.len(), 1);
     assert_eq!(ds[0].support, 2);
-    #[cfg(any(feature = "mode-low", feature = "mode-medium"))]
     let conflict = Observation {
-        digits: [1; 13],
-        ..b
-    };
-    #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-    let conflict = Observation {
-        #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-        invalid_checksum: false,
         digits: [1; 13],
         ..b
     };
@@ -212,22 +171,7 @@ fn one_fraction_cannot_supply_its_own_consensus() {
     let (p, qs) = fixture(0);
     let im = ImageView::new(&p, 1000, 240, 1, 1000).unwrap();
     let m = scan::transform(qs[0]).unwrap();
-    #[cfg(any(feature = "mode-low", feature = "mode-medium"))]
     let a = Observation {
-        short_quiet: false,
-        ambiguous: false,
-        digits: [0; 13],
-        axis: 0,
-        fraction: 0.5,
-        left: 0.,
-        right: 1.,
-        cost: 0.,
-        gap: 1.,
-    };
-    #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-    let a = Observation {
-        #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-        invalid_checksum: false,
         short_quiet: false,
         ambiguous: false,
         digits: [0; 13],
@@ -249,8 +193,6 @@ fn incompatible_intervening_read_ends_a_track() {
     let mut obs = vec![];
     for (fraction, value) in [(0.1, 0), (0.2, 0), (0.3, 1), (0.4, 1), (0.5, 0), (0.6, 0)] {
         obs.push(Observation {
-            #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-            invalid_checksum: false,
             short_quiet: false,
             ambiguous: false,
             digits: [value; 13],
@@ -267,30 +209,11 @@ fn incompatible_intervening_read_ends_a_track() {
     assert!(out.iter().all(|d| d.support == 2));
 }
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Mode-specific acceptance controls share the same adversarial observation fixture."
-)]
 fn permissive_single_row_is_opt_in_and_keeps_ambiguity_veto() {
     let (p, qs) = fixture(0);
     let im = ImageView::new(&p, 1000, 240, 1, 1000).unwrap();
     let m = scan::transform(qs[0]).unwrap().0;
-    #[cfg(any(feature = "mode-low", feature = "mode-medium"))]
     let o = Observation {
-        short_quiet: false,
-        ambiguous: false,
-        digits: [5, 9, 0, 1, 2, 3, 4, 1, 2, 3, 4, 5, 7],
-        axis: 0,
-        fraction: 0.5,
-        left: 0.,
-        right: 1.,
-        cost: 0.,
-        gap: 1.,
-    };
-    #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-    let o = Observation {
-        #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-        invalid_checksum: false,
         short_quiet: false,
         ambiguous: false,
         digits: [5, 9, 0, 1, 2, 3, 4, 1, 2, 3, 4, 5, 7],
@@ -318,183 +241,72 @@ fn permissive_single_row_is_opt_in_and_keeps_ambiguity_veto() {
     assert_eq!(ds.len(), 1);
     assert_eq!(ds[0].support, 1);
     assert!((distance(ds[0].polygon[0], ds[0].polygon[3]) - 1.).abs() < 1e-8);
-    {
-        #[cfg(any(feature = "mode-low", feature = "mode-medium"))]
-        {
-            assert!(
-                run(
-                    &[Observation {
-                        ambiguous: true,
-                        ..o
-                    }],
-                    true
-                )
-                .is_empty()
-            );
-        }
-        #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-        {
-            assert!(
-                run(
-                    &[Observation {
-                        #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-                        invalid_checksum: false,
-                        ambiguous: true,
-                        ..o
-                    }],
-                    true
-                )
-                .is_empty()
-            );
-        }
-    }
+    assert!(
+        run(
+            &[Observation {
+                ambiguous: true,
+                ..o
+            }],
+            true
+        )
+        .is_empty()
+    );
 
-    {
-        #[cfg(any(feature = "mode-low", feature = "mode-medium"))]
-        {
-            assert!(
-                run(
-                    &[Observation {
-                        short_quiet: true,
-                        ..o
-                    }],
-                    true
-                )
-                .is_empty()
-            );
-        }
-        #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-        {
-            assert!(
-                run(
-                    &[Observation {
-                        #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-                        invalid_checksum: false,
-                        short_quiet: true,
-                        ..o
-                    }],
-                    true
-                )
-                .is_empty()
-            );
-        }
-    }
+    assert!(
+        run(
+            &[Observation {
+                short_quiet: true,
+                ..o
+            }],
+            true
+        )
+        .is_empty()
+    );
 
     for fraction in [0.5005, 0.505] {
-        {
-            #[cfg(any(feature = "mode-low", feature = "mode-medium"))]
-            {
-                assert!(
-                    run(
-                        &[
-                            o,
-                            Observation {
-                                fraction,
-                                ambiguous: true,
-                                ..o
-                            }
-                        ],
-                        true
-                    )
-                    .is_empty()
-                );
-            }
-            #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-            {
-                assert!(
-                    run(
-                        &[
-                            o,
-                            Observation {
-                                #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-                                invalid_checksum: false,
-                                fraction,
-                                ambiguous: true,
-                                ..o
-                            }
-                        ],
-                        true
-                    )
-                    .is_empty()
-                );
-            }
-        }
+        assert!(
+            run(
+                &[
+                    o,
+                    Observation {
+                        fraction,
+                        ambiguous: true,
+                        ..o
+                    }
+                ],
+                true
+            )
+            .is_empty()
+        );
 
-        {
-            #[cfg(any(feature = "mode-low", feature = "mode-medium"))]
-            {
-                assert!(
-                    run(
-                        &[
-                            o,
-                            Observation {
-                                fraction,
-                                digits: [4; 13],
-                                ..o
-                            }
-                        ],
-                        true
-                    )
-                    .is_empty()
-                );
-            }
-            #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-            {
-                assert!(
-                    run(
-                        &[
-                            o,
-                            Observation {
-                                #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-                                invalid_checksum: false,
-                                fraction,
-                                digits: [4; 13],
-                                ..o
-                            }
-                        ],
-                        true
-                    )
-                    .is_empty()
-                );
-            }
-        }
+        assert!(
+            run(
+                &[
+                    o,
+                    Observation {
+                        fraction,
+                        digits: [4; 13],
+                        ..o
+                    }
+                ],
+                true
+            )
+            .is_empty()
+        );
     }
-    {
-        #[cfg(any(feature = "mode-low", feature = "mode-medium"))]
-        {
-            assert!(
-                run(
-                    &[
-                        o,
-                        Observation {
-                            digits: [4, 0, 0, 6, 3, 8, 1, 3, 3, 3, 9, 3, 1],
-                            ..o
-                        }
-                    ],
-                    true
-                )
-                .is_empty()
-            );
-        }
-        #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-        {
-            assert!(
-                run(
-                    &[
-                        o,
-                        Observation {
-                            #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-                            invalid_checksum: false,
-                            digits: [4, 0, 0, 6, 3, 8, 1, 3, 3, 3, 9, 3, 1],
-                            ..o
-                        }
-                    ],
-                    true
-                )
-                .is_empty()
-            );
-        }
-    }
+    assert!(
+        run(
+            &[
+                o,
+                Observation {
+                    digits: [4, 0, 0, 6, 3, 8, 1, 3, 3, 3, 9, 3, 1],
+                    ..o
+                }
+            ],
+            true
+        )
+        .is_empty()
+    );
 
     assert_eq!(run(&[o, o, o], true)[0].support, 1);
 }
@@ -503,22 +315,7 @@ fn ambiguous_row_is_a_spatial_barrier() {
     let (p, qs) = fixture(0);
     let im = ImageView::new(&p, 1000, 240, 1, 1000).unwrap();
     let m = scan::transform(qs[0]).unwrap();
-    #[cfg(any(feature = "mode-low", feature = "mode-medium"))]
     let o = |fraction, digits| Observation {
-        short_quiet: false,
-        ambiguous: false,
-        digits,
-        axis: 0,
-        fraction,
-        left: 0.,
-        right: 1.,
-        cost: 0.,
-        gap: 1.,
-    };
-    #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-    let o = |fraction, digits| Observation {
-        #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-        invalid_checksum: false,
         short_quiet: false,
         ambiguous: false,
         digits,
@@ -553,22 +350,7 @@ fn aggregate_link_and_pixel_limits_are_reported() {
     let (p, qs) = fixture(0);
     let im = ImageView::new(&p, 1000, 240, 1, 1000).unwrap();
     let m = scan::transform(qs[0]).unwrap();
-    #[cfg(any(feature = "mode-low", feature = "mode-medium"))]
     let a = Observation {
-        short_quiet: false,
-        ambiguous: false,
-        digits: [0; 13],
-        axis: 0,
-        fraction: 0.2,
-        left: 0.,
-        right: 1.,
-        cost: 0.,
-        gap: 1.,
-    };
-    #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-    let a = Observation {
-        #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-        invalid_checksum: false,
         short_quiet: false,
         ambiguous: false,
         digits: [0; 13],
@@ -580,15 +362,7 @@ fn aggregate_link_and_pixel_limits_are_reported() {
         gap: 1.,
     };
 
-    #[cfg(any(feature = "mode-low", feature = "mode-medium"))]
     let b = Observation { fraction: 0.8, ..a };
-    #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-    let b = Observation {
-        #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-        invalid_checksum: false,
-        fraction: 0.8,
-        ..a
-    };
 
     for (checks, pixels) in [(0, 100_000), (100, 31)] {
         let mut work = Work::default();
@@ -801,22 +575,7 @@ fn unused_pixel_budget_does_not_silently_stop_disjoint_tracks() {
     let pixels = vec![255; 600 * 200];
     let im = ImageView::new(&pixels, 600, 200, 1, 600).unwrap();
     let m = scan::transform([[0., 0.], [600., 0.], [600., 200.], [0., 200.]]).unwrap();
-    #[cfg(any(feature = "mode-low", feature = "mode-medium"))]
     let a = Observation {
-        short_quiet: false,
-        ambiguous: false,
-        digits: [1; 13],
-        axis: 0,
-        fraction: 0.2,
-        left: 0.1,
-        right: 0.4,
-        cost: 0.,
-        gap: 1.,
-    };
-    #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-    let a = Observation {
-        #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-        invalid_checksum: false,
         short_quiet: false,
         ambiguous: false,
         digits: [1; 13],
@@ -828,18 +587,7 @@ fn unused_pixel_budget_does_not_silently_stop_disjoint_tracks() {
         gap: 1.,
     };
 
-    #[cfg(any(feature = "mode-low", feature = "mode-medium"))]
     let b = Observation {
-        digits: [2; 13],
-        fraction: 0.5,
-        left: 0.6,
-        right: 0.9,
-        ..a
-    };
-    #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-    let b = Observation {
-        #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-        invalid_checksum: false,
         digits: [2; 13],
         fraction: 0.5,
         left: 0.6,

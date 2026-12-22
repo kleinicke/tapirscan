@@ -139,31 +139,14 @@ fn phase_pixel_shortfall_is_deferred_not_global_truncation() {
     };
     let mut w = Work::default();
     let mut r = ReconciliationWork::default();
-    {
-        #[cfg(any(feature = "mode-low", feature = "mode-medium", feature = "mode-high"))]
-        {
-            assert!(!same_text_identity(
-                im,
-                [[20., 20.], [400., 20.]],
-                [[22., 100.], [402., 100.]],
-                &mut budget,
-                &mut w,
-                &mut r
-            ));
-        }
-        #[cfg(feature = "mode-very-high")]
-        {
-            assert!(!same_text_identity(
-                im,
-                [[20., 20.], [400., 20.]],
-                [[22., 100.], [402., 100.]],
-                &mut budget,
-                &mut w,
-                &mut r,
-                &mut crate::identity::IdentityCache::default()
-            ));
-        }
-    }
+    assert!(!same_text_identity(
+        im,
+        [[20., 20.], [400., 20.]],
+        [[22., 100.], [402., 100.]],
+        &mut budget,
+        &mut w,
+        &mut r
+    ));
 
     assert_eq!(w.continuity_samples, 192);
     assert_eq!(budget.pixels_left, 992);

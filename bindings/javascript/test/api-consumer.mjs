@@ -33,7 +33,7 @@ function checkGeometry(result, fixture) {
 }
 export async function runApiChecks(Scanner, fixtures, options = {}) {
   const observations = [];
-  for (const mode of ["low", "medium", "high", "very-high"]) {
+  for (const mode of ["low", "medium", "high"]) {
     for (const fixture of fixtures) {
       const scanner = await Scanner.create({
         ...options,

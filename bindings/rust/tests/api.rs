@@ -51,14 +51,13 @@ fn micro_pdf417_is_explicit_only() {
     );
 }
 
-/// Modes compiled into this test build: all four by default, fewer with
+/// Modes compiled into this test build: all by default, fewer with
 /// `--no-default-features --features mode-...`.
 fn compiled_modes() -> Vec<Mode> {
     [
         (Mode::Low, cfg!(feature = "mode-low")),
         (Mode::Medium, cfg!(feature = "mode-medium")),
-        (Mode::High, cfg!(feature = "mode-high")),
-        (Mode::VeryHigh, cfg!(feature = "mode-very-high")),
+        (Mode::High, cfg!(feature = "mode-medium")),
     ]
     .into_iter()
     .filter_map(|(mode, compiled)| compiled.then_some(mode))
@@ -68,7 +67,7 @@ fn compiled_modes() -> Vec<Mode> {
 #[test]
 fn modes_left_out_of_the_build_fail_clearly() {
     let (pixels, width, height) = fixture(false);
-    for mode in [Mode::Low, Mode::Medium, Mode::High, Mode::VeryHigh] {
+    for mode in [Mode::Low, Mode::Medium, Mode::High] {
         let result = Scanner::new(ScannerOptions {
             mode,
             ..ScannerOptions::default()
@@ -1256,11 +1255,24 @@ fn dot_code_is_read_only_when_selected() {
     assert_eq!(Format::DotCode.as_str(), "DotCode");
 }
 
+/// High's enlarged copies of a long strip would exceed the accepted side.
+#[test]
+fn every_mode_scans_a_strip_of_the_largest_side() {
+    let pixels = vec![255_u8; 65_535 * 8];
+    for mode in compiled_modes() {
+        let mut scanner = Scanner::new(ScannerOptions {
+            mode,
+            ..ScannerOptions::default()
+        });
+        assert!(scanner.scan(Image::gray(&pixels, 65_535, 8)).is_ok());
+    }
+}
+
 /// A 16x16 Data Matrix ("TAPIRSCAN-DM-42") drawn at 80 pixels per module, low
 /// contrast and heavily blurred, as in close-up phone photos. At this scale the
-/// module-scale localizer finds nothing; High and Very High read it on a reduced copy.
+/// module-scale localizer finds nothing; High reads it on a smaller turned copy.
 #[test]
-fn large_blurred_data_matrix_reads_from_high_up() {
+fn high_reads_a_large_blurred_data_matrix() {
     const ROWS: [&str; 16] = [
         "1010101010101010",
         "1111010001001111",
@@ -1317,26 +1329,18 @@ fn large_blurred_data_matrix_reads_from_high_up() {
     // The blurred values stay within 60..=190, so the cast is exact.
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let pixels: Vec<u8> = plane.iter().map(|&v| v.round() as u8).collect();
-    for mode in compiled_modes() {
-        if matches!(mode, Mode::Low | Mode::Medium) {
-            continue;
-        }
-        let mut scanner = Scanner::new(ScannerOptions {
-            mode,
-            formats: Format::DataMatrix.into(),
-            ..ScannerOptions::default()
-        });
-        let result = scanner.scan(Image::gray(&pixels, size, size)).unwrap();
-        assert_eq!(
-            result
-                .barcodes
-                .iter()
-                .map(|b| b.text.as_str())
-                .collect::<Vec<_>>(),
-            vec!["TAPIRSCAN-DM-42"],
-            "{mode:?}"
-        );
+    if !cfg!(feature = "mode-medium") {
+        return;
     }
+    let mut scanner = Scanner::new(ScannerOptions {
+        mode: Mode::High,
+        formats: Format::DataMatrix.into(),
+        ..ScannerOptions::default()
+    });
+    let result = scanner.scan(Image::gray(&pixels, size, size)).unwrap();
+    assert_eq!(result.values().collect::<Vec<_>>(), ["TAPIRSCAN-DM-42"]);
+    // The former fourth mode is an alias.
+    assert_eq!(Mode::VeryHigh, Mode::High);
 }
 
 /// The 16x16 Data Matrix "TAPIRSCAN-DM-42" with a three-module quiet zone, drawn with

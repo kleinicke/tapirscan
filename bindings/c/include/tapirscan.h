@@ -47,7 +47,7 @@ typedef enum tapirscan_mode {
     TAPIRSCAN_MODE_LOW = 0,
     TAPIRSCAN_MODE_MEDIUM = 1,
     TAPIRSCAN_MODE_HIGH = 2,
-    TAPIRSCAN_MODE_VERY_HIGH = 3
+    TAPIRSCAN_MODE_VERY_HIGH = 3 /* the same as HIGH; results report HIGH */
 } tapirscan_mode;
 
 /* Whether to read the adjacent two/five-digit EAN/UPC supplement. REQUIRE

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the native library, containing all four modes, over the public Rust crate."""
+"""Build the native library, containing every mode, over the public Rust crate."""
 
 import argparse
 import json

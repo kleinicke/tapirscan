@@ -73,7 +73,7 @@ target_link_libraries(c_consumer PRIVATE tapirscan::native)
     run("cmake", "--build", build)
     run(build / "c_consumer")
     output = subprocess.check_output([str(build / "consumer")], text=True)
-    if json.loads(output) != ["low", "medium", "high", "very-high"]:
+    if json.loads(output) != ["low", "medium", "high", "high"]:
         msg = f"Installed consumer returned unexpected modes: {output}"
         raise AssertionError(msg)
 

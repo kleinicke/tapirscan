@@ -66,8 +66,6 @@ fn narrow_trailing_quiet_needs_four_rows_and_preserves_instances_after_rotation(
             );
             let mut conflict = obs[..4].to_vec();
             conflict.push(Observation {
-                #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-                invalid_checksum: false,
                 ambiguous: true,
                 ..obs[1]
             });

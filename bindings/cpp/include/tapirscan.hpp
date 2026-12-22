@@ -48,7 +48,7 @@ enum class Mode : std::uint32_t {
     Low = TAPIRSCAN_MODE_LOW,
     Medium = TAPIRSCAN_MODE_MEDIUM,
     High = TAPIRSCAN_MODE_HIGH,
-    VeryHigh = TAPIRSCAN_MODE_VERY_HIGH,
+    VeryHigh = High,  ///< The former fourth mode, now the same as High.
 };
 
 /// Whether to read the adjacent two/five-digit EAN/UPC supplement.
@@ -64,13 +64,12 @@ inline std::string_view to_string(Format format) {
     return name ? name : "";
 }
 
-/// Stable mode name, such as "very-high".
+/// Stable mode name, such as "medium".
 inline std::string_view to_string(Mode mode) {
     switch (mode) {
     case Mode::Low: return "low";
     case Mode::Medium: return "medium";
     case Mode::High: return "high";
-    case Mode::VeryHigh: return "very-high";
     }
     return "";
 }

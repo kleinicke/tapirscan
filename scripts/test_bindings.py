@@ -33,7 +33,7 @@ sys.path.insert(
 from tapirscan import Content, ContentField, InspectionResult, PixelImage, Scanner
 
 LIBS = ROOT / "build/native"
-MODES = ("low", "medium", "high", "very-high")
+MODES = ("low", "medium", "high")
 EAN13 = 1
 # Engine evidence compared across languages; timing fields are excluded.
 EVIDENCE = ("scan", "localization", "searchWindows")
@@ -357,6 +357,9 @@ class Bindings(unittest.TestCase):
         self.assertEqual(
             [r.mode for r in results], ["medium", "high", "medium", "high"]
         )
+        with Scanner("very-high", library_dir=LIBS) as former_fourth_mode:
+            image = PixelImage(pixels, width=w, height=h)
+            self.assertEqual(former_fourth_mode.inspect(image).mode, "high")
         self.assertTrue(all(r.values == [TEXT] for r in results))
 
 

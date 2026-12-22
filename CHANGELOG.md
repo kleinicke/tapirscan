@@ -6,6 +6,12 @@
   in JavaScript, `wasm/experimental-turbo*.wasm`, the `abi_turbo` error code and
   the WASM export `tapirscan_experimental_turbo`). Use `mode: "low"`. The npm
   package is 11 MB smaller unpacked; `inspect` results always have a `mode`.
+- **High and Very High are one mode.** Both names are accepted everywhere and mean
+  High; results report `high`. High now reads everything Medium reads, then scans two
+  altered copies of the image (turned and resized, and enlarged) and adds what they
+  read: 573 instead of 541 codes on 480 test photos, in 278 instead of 323 ms per
+  photo. JavaScript no longer ships `high.wasm` and `very-high.wasm`; High loads
+  `medium.wasm`.
 - The writer API (`tapirscan/write`, `tapirscan.write`) is no longer a preview.
 - Medium reads Data Matrix codes in large photos (long side over 3,072 pixels)
   faster, about 8–10 % less scan time on 12-megapixel photos with the common

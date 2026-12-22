@@ -14,8 +14,6 @@ use crate::{
 pub(crate) use association::*;
 #[derive(Clone, Copy, Debug)]
 pub struct Observation {
-    #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-    pub invalid_checksum: bool,
     pub short_quiet: bool,
     pub ambiguous: bool,
     pub digits: [u8; 13],
@@ -28,15 +26,9 @@ pub struct Observation {
 }
 #[derive(Default, Debug, Clone)]
 pub struct Work {
-    #[cfg(not(feature = "mode-low"))]
     /// Additional long-profile threshold attempts, capped at eight per candidate.
     pub medium_threshold_profiles: usize,
-    #[cfg(any(feature = "mode-low", feature = "mode-medium"))]
     pub selected_retry_limit: usize,
-    #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-    pub invalid_consensus_observations: usize,
-    #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-    pub invalid_consensus_blocks: usize,
     pub invalid_visual_seen: usize,
     pub invalid_veto_intervals: usize,
     pub invalid_veto_reads: usize,
@@ -50,11 +42,11 @@ pub struct Work {
     pub extrema_decoder_calls: usize,
 
     pub redundant_decode_calls_avoided: usize,
-    #[cfg(any(feature = "mode-low", feature = "mode-very-high"))]
+    #[cfg(feature = "mode-low")]
     pub max_run_count: usize,
-    #[cfg(any(feature = "mode-low", feature = "mode-very-high"))]
+    #[cfg(feature = "mode-low")]
     pub structural_retry_skipped: usize,
-    #[cfg(any(feature = "mode-low", feature = "mode-very-high"))]
+    #[cfg(feature = "mode-low")]
     pub(crate) structural_discovery_complete: bool,
 
     pub continuity_cache_hits: usize,
@@ -94,8 +86,6 @@ pub struct Work {
     pub interpretation_ms: f64,
     #[cfg(all(feature = "native-timing", not(target_arch = "wasm32")))]
     pub support_ms: f64,
-    #[cfg(feature = "mode-very-high")]
-    pub phase_rescue_paths: usize,
     pub paths: usize,
     pub samples: usize,
     pub low_contrast: usize,
@@ -114,8 +104,6 @@ pub struct Work {
     pub retry_paths: usize,
     pub retry_paths_pending: usize,
     pub sampling_plan_capped: usize,
-    #[cfg(feature = "mode-very-high")]
-    pub discovery_requests: usize,
     pub discovery_paths: usize,
     pub scale_hint_used: usize,
     pub unresolved_probe_paths: usize,
@@ -201,7 +189,6 @@ pub enum DecoderMode {
     Many,
 }
 impl Config {
-    #[cfg(any(feature = "mode-low", feature = "mode-medium"))]
     pub(crate) fn with_three_rows(mut self) -> Self {
         self.fixed3 = true;
         self.name = "multi_fixed3";
@@ -490,8 +477,6 @@ impl CandidateScanner {
                             out.work.accepted_paths += 1;
                             let n = crate::numeric::usize_f64(self.signal.len());
                             out.observations.push(Observation {
-                                #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-                                invalid_checksum: false,
                                 short_quiet: false,
                                 ambiguous: false,
                                 digits: r.digits,
@@ -577,7 +562,7 @@ mod nearest_lowres_tests;
 mod segment_diagnostic_tests;
 #[cfg(test)]
 mod tests;
-#[cfg(all(test, any(feature = "mode-low", feature = "mode-very-high")))]
+#[cfg(all(test, feature = "mode-low"))]
 mod structural_run_count_tests {
     use super::*;
     #[test]
@@ -606,161 +591,3 @@ mod structural_run_count_tests {
 mod folded_boundary_confirmation_tests;
 #[cfg(test)]
 mod redundant_collection_test;
-#[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-#[cfg(all(test, any(feature = "mode-high", feature = "mode-very-high")))]
-mod invalid_consensus_tests {
-    use super::*;
-    #[test]
-    fn invalid_values_never_escape_and_only_three_distinct_rows_block() {
-        let pixels: Vec<u8> = (0..600 * 100)
-            .map(|i| if i % 600 % 4 < 2 { 0 } else { 255 })
-            .collect();
-        let im = ImageView::new(&pixels, 600, 100, 1, 600).unwrap();
-        let q = [[0., 0.], [599., 0.], [599., 99.], [0., 99.]];
-        let m = scan::transform(q).unwrap().0;
-        let good = [5, 9, 0, 1, 2, 3, 4, 1, 2, 3, 4, 5, 7];
-        let mut bad = good;
-        bad[12] = 8;
-        let o = |fraction, invalid, left, right| Observation {
-            invalid_checksum: invalid,
-            short_quiet: false,
-            ambiguous: invalid,
-            digits: if invalid { bad } else { good },
-            axis: 0,
-            fraction,
-            left,
-            right,
-            cost: 0.01,
-            gap: 0.2,
-        };
-        let run = |rows: &[Observation]| {
-            let mut w = Work::default();
-            let out = assemble_many_budget_inner(
-                im,
-                m,
-                rows,
-                &mut w,
-                true,
-                &mut AssociationBudget::default(),
-                false,
-            );
-            (out, w)
-        };
-        let invalid: Vec<_> = [0.2, 0.5, 0.8]
-            .into_iter()
-            .map(|f| o(f, true, 0.05, 0.45))
-            .collect();
-        let (out, w) = run(&invalid);
-        assert!(out.is_empty());
-        assert!(w.invalid_consensus_blocks >= 3);
-        let valid: Vec<_> = [0.2, 0.5, 0.8]
-            .into_iter()
-            .map(|f| o(f, false, 0.05, 0.45))
-            .collect();
-        let mut all = valid.clone();
-        all.extend(&invalid);
-        assert!(run(&all).0.is_empty());
-        let mut only_two = valid.clone();
-        only_two.extend(&invalid[..2]);
-        assert!(run(&only_two).0.iter().any(|d| d.digits == good));
-        let mut duplicate = valid.clone();
-        duplicate.extend([invalid[0]; 8]);
-        assert!(run(&duplicate).0.iter().any(|d| d.digits == good));
-        let mut separated = invalid;
-        separated.extend([0.2, 0.5, 0.8].into_iter().map(|f| o(f, false, 0.55, 0.95)));
-        let result = run(&separated).0;
-        assert!(result.iter().any(|d| d.digits == good));
-        assert!(result.iter().all(|d| d.digits != bad));
-    }
-}
-#[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-#[cfg(all(test, any(feature = "mode-high", feature = "mode-very-high")))]
-mod invalid_spacing_tests {
-    use super::*;
-    #[test]
-    fn fractional_repeats_do_not_count_as_distinct_source_rows() {
-        let q = [[0., 0.], [199., 0.], [199., 99.], [0., 99.]];
-        let m = scan::transform(q).unwrap().0;
-        let d = Detection {
-            digits: [1; 13],
-            polygon: q,
-            support: 3,
-            axis: 0,
-        };
-        let obs = |fraction| Observation {
-            invalid_checksum: true,
-            short_quiet: false,
-            ambiguous: true,
-            digits: [1; 13],
-            axis: 0,
-            fraction,
-            left: 0.1,
-            right: 0.9,
-            cost: 0.01,
-            gap: 0.2,
-        };
-        let spaced = |v: &[Observation]| {
-            invalid_track_spaced(
-                m,
-                &d,
-                v,
-                &mut AssociationBudget::default(),
-                &mut Work::default(),
-            )
-        };
-        assert!(!spaced(&[obs(0.3), obs(0.3001), obs(0.3002)]));
-        assert!(!spaced(&[obs(0.3), obs(0.3001), obs(0.4)]));
-        assert!(spaced(&[obs(0.3), obs(0.32), obs(0.4)]));
-        assert!(!spaced(&[obs(0.3), obs(0.3), obs(0.4)]));
-    }
-}
-#[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-#[cfg(all(test, any(feature = "mode-high", feature = "mode-very-high")))]
-mod invalid_bounded_tests {
-    use super::*;
-    #[test]
-    fn wide_unsupported_interval_cannot_borrow_narrow_track_support() {
-        let matrix = scan::transform([[0., 0.], [100., 0.], [100., 100.], [0., 100.]])
-            .unwrap()
-            .0;
-        let d = Detection {
-            digits: [1; 13],
-            polygon: [
-                point(matrix, 0, 0.3, 0.2).unwrap(),
-                point(matrix, 0, 0.5, 0.2).unwrap(),
-                point(matrix, 0, 0.5, 0.8).unwrap(),
-                point(matrix, 0, 0.3, 0.8).unwrap(),
-            ],
-            support: 3,
-            axis: 0,
-        };
-        let o = Observation {
-            invalid_checksum: true,
-            short_quiet: false,
-            ambiguous: true,
-            digits: [1; 13],
-            axis: 0,
-            fraction: 0.5,
-            left: 0.,
-            right: 0.8,
-            cost: 0.01,
-            gap: 0.2,
-        };
-        assert!(invalid_contains(&d, [40., 50.]));
-        assert!(invalid_interval(matrix, &d, &o).is_none());
-        let o = Observation {
-            left: 0.3,
-            right: 0.5,
-            ..o
-        };
-        assert!(invalid_interval(matrix, &d, &o).is_some());
-        let mut work = Work::default();
-        let mut b = AssociationBudget {
-            checks_left: 0,
-            pixels_left: 1000,
-        };
-        assert!(!invalid_track_spaced(matrix, &d, &[o], &mut b, &mut work));
-        assert_eq!(work.association_truncated, 1);
-        assert_eq!(work.association_checks, 0);
-    }
-}

@@ -90,7 +90,7 @@ fn visit_row(
 
 /// Withhold a support-two long read only when separated original strips agree
 /// strongly on an invalid rival and do not provide the same support for the claim.
-#[cfg(feature = "medium")]
+#[cfg(not(feature = "low"))]
 pub(crate) fn strong_invalid_rival(
     image: Image<'_>,
     q: Quad,

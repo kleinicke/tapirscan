@@ -24,12 +24,13 @@ encoding_rs = "0.8.35"
 image = { version = "0.25.10", default-features = false, optional = true }
 
 [features]
-default = ["image", "mode-low", "mode-medium", "mode-high", "mode-very-high"]
+default = ["image", "mode-low", "mode-medium"]
 image = ["dep:image"]
 
-# Each mode feature adds one effort mode, so features from different dependents
-# only ever combine. For a smaller build, disable default features and list modes.
+# Each mode feature adds one engine, so features from different dependents only ever
+# combine. For a smaller build, disable default features and list modes.
 mode-low = []
+# Medium and High run the same engine.
 mode-medium = []
-mode-high = []
-mode-very-high = []
+mode-high = ["mode-medium"]
+mode-very-high = ["mode-medium"]

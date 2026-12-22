@@ -45,12 +45,10 @@ fn sample(p: &[f32], x: f32, reverse: bool) -> f32 {
 fn module_sample(p: &[f32], left: f32, right: f32, i: usize, reverse: bool) -> f32 {
     let pitch = (right - left) / 95.;
     let center = left + (crate::numeric::usize_f32(i) + 0.5) * pitch;
-    {
-        (sample(p, center - pitch / 6., reverse)
-            + sample(p, center, reverse)
-            + sample(p, center + pitch / 6., reverse))
-            / 3.
-    }
+    (sample(p, center - pitch / 6., reverse)
+        + sample(p, center, reverse)
+        + sample(p, center + pitch / 6., reverse))
+        / 3.
 }
 /// EAN guard/digit max cost 0.1 and per-digit ambiguity gap 0.02 stay unchanged.
 /// # Errors
@@ -93,11 +91,7 @@ fn decode_impl(
 ) -> Result<Option<Read>, Error> {
     decode_impl_length(p, precheck, prune, false, trace)
 }
-#[cfg(any(
-    feature = "mode-medium",
-    feature = "mode-high",
-    feature = "mode-very-high"
-))]
+#[cfg(not(feature = "mode-low"))]
 pub(crate) fn decode_native_with_blur_trace(p: &[f32]) -> (Result<Option<Read>, Error>, BlurTrace) {
     let mut trace = BlurTrace::default();
     let result = decode_impl_length(p, true, true, true, &mut trace);
@@ -115,16 +109,7 @@ fn decode_impl_length(
     trace: &mut BlurTrace,
 ) -> Result<Option<Read>, Error> {
     if if native {
-        {
-            #[cfg(any(feature = "mode-low", feature = "mode-medium", feature = "mode-high"))]
-            {
-                !(76..=384).contains(&p.len())
-            }
-            #[cfg(feature = "mode-very-high")]
-            {
-                !(76..=1536).contains(&p.len())
-            }
-        }
+        !(76..=384).contains(&p.len())
     } else {
         p.len() != LEN
     } {
@@ -161,10 +146,8 @@ fn decode_impl_length(
             }
         }
 
-        {
-            trace.boundary_pairs += ns * ne;
-            trace.digit_hypotheses += (ns * ne).min(4);
-        }
+        trace.boundary_pairs += ns * ne;
+        trace.digit_hypotheses += (ns * ne).min(4);
         let mut best = [EMPTY; 4];
         for &left in &starts[..ns] {
             'hypothesis: for &right in &ends[..ne] {
@@ -536,14 +519,7 @@ mod forward_blur_tests {
     }
 }
 
-#[cfg(all(
-    test,
-    any(
-        feature = "mode-medium",
-        feature = "mode-high",
-        feature = "mode-very-high"
-    )
-))]
+#[cfg(all(test, not(feature = "mode-low")))]
 mod native_soft_tests {
     use super::*;
     #[test]
@@ -593,7 +569,7 @@ mod native_soft_tests {
             decode_native_with_blur_trace(&[0.; 75]).0,
             Err(Error::Length)
         ));
-        #[cfg(any(feature = "mode-medium", feature = "mode-high"))]
+        #[cfg(not(feature = "mode-low"))]
         assert!(matches!(
             decode_native_with_blur_trace(&[0.; 385]).0,
             Err(Error::Length)

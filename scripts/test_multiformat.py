@@ -13,7 +13,7 @@ from test_bindings import LIBS, PixelImage, Scanner, run
 
 from build import ROOT
 
-MODES = ("low", "medium", "high", "very-high")
+MODES = ("low", "medium", "high")
 CASES = (
     ("EAN8", "EAN8", "96385074", 4),
     ("Code128", "Code128", "Tapirscan 1234567890", 16),

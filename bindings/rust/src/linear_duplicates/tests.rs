@@ -263,36 +263,6 @@ fn changing_bar_width_keeps_continuity_but_white_cuts_break_it() {
     pixels[100 * 320..101 * 320].fill(255);
     assert!(proof(&pixels).is_none());
 }
-#[cfg(any(feature = "high", feature = "very-high"))]
-#[test]
-fn long_ownership_traces_require_unbroken_bars() {
-    let mut pixels = vec![220; 1200 * 700];
-    for y in 40..660 {
-        for x in 80..1120 {
-            if (x - 80) % 16 < 7 {
-                pixels[y * 1200 + x] = 20;
-            }
-        }
-    }
-    let a = [[80., 97.], [1120., 97.], [1120., 103.], [80., 103.]];
-    let b = [[80., 547.], [1120., 547.], [1120., 553.], [80., 553.]];
-    let proof = |pixels: &[u8]| {
-        Evidence {
-            image: Image {
-                data: pixels,
-                width: 1200,
-                height: 700,
-                channels: 1,
-                stride: 1200,
-            },
-            remaining: 262_144,
-        }
-        .owned_bars(a, b, false)
-    };
-    assert!(proof(&pixels).is_some());
-    pixels[320 * 1200..324 * 1200].fill(255);
-    assert!(proof(&pixels).is_none());
-}
 
 #[test]
 fn weak_itf_requires_shared_bars_not_just_overlapping_retail_boxes() {
@@ -457,46 +427,6 @@ fn footprints_arbitrate_different_payloads_only_on_connected_source_bars() {
     };
     assert_eq!(scan(&pixels).len(), 1);
     pixels[120 * 320..121 * 320].fill(240);
-    assert_eq!(scan(&pixels).len(), 2);
-}
-#[test]
-#[cfg(any(feature = "high", feature = "very-high"))]
-fn upce_fragment_requires_continuous_source_bars() {
-    let mut pixels = vec![220; 320 * 260];
-    for y in 20..240 {
-        for x in 60..252 {
-            if (x - 60) / 3 % 3 == 0 {
-                pixels[y * 320 + x] = 20;
-            }
-        }
-    }
-    let primary = crate::read::Read::primary(
-        [4, 0, 0, 6, 3, 8, 1, 3, 3, 3, 9, 3, 1],
-        [[60., 50.], [252., 50.], [252., 160.], [60., 160.]],
-        7,
-        0,
-        vec![],
-    );
-    let mut fragment = primary.clone();
-    fragment.format = "UPCE".into();
-    fragment.text = "12562213".into();
-    fragment.support = 5;
-    fragment.polygon = [[60., 70.], [156., 70.], [156., 180.], [60., 180.]];
-    let scan = |pixels: &[u8]| {
-        merge(
-            vec![primary.clone(), fragment.clone()],
-            Image {
-                data: pixels,
-                width: 320,
-                height: 260,
-                channels: 1,
-                stride: 320,
-            },
-        )
-    };
-    assert_eq!(scan(&pixels).len(), 1);
-    // The same overlapping outlines cannot prove ownership across a white gap.
-    pixels[115 * 320..116 * 320].fill(255);
     assert_eq!(scan(&pixels).len(), 2);
 }
 

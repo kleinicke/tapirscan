@@ -3,14 +3,12 @@ use crate::{Image, Quad, geometry::distance};
 mod area;
 mod footprint;
 
-// High and Very High trace bars further on large source images, without relaxing
-// the continuity proof.
 /// Longest distance, in pixels along the bar, that a trace may need.
-const TRACE_DISTANCE: f64 = if crate::HIGH_EFFORT { 1024. } else { 384. };
+const TRACE_DISTANCE: f64 = 384.;
 /// Steps one trace may take.
-const TRACE_STEPS: usize = if crate::HIGH_EFFORT { 2048 } else { 768 };
+const TRACE_STEPS: usize = 768;
 /// Sample budget of the ownership pass over unresolved results.
-const OWNED_PASS_BUDGET: usize = if crate::HIGH_EFFORT { 524_288 } else { 32_768 };
+const OWNED_PASS_BUDGET: usize = 32_768;
 
 fn midpoint(a: [f64; 2], b: [f64; 2]) -> [f64; 2] {
     [a[0].midpoint(b[0]), a[1].midpoint(b[1])]
@@ -598,8 +596,6 @@ impl Evidence<'_> {
         false
     }
 
-    // Width is finite and clamped to a small positive sampling bound.
-    #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     fn owned_bars(&mut self, a: Quad, mut b: Quad, partial: bool) -> Option<Quad> {
         let al = line(a);
         let mut bl = line(b);
@@ -625,19 +621,10 @@ impl Evidence<'_> {
         {
             return None;
         }
-        let count = if crate::HIGH_EFFORT {
-            usize::try_from((aw.ceil().clamp(256., 2048.)) as u32).ok()?
-        } else {
-            256
-        };
-        let count_f = f64::from(u32::try_from(count).ok()?);
-        #[cfg(not(feature = "low"))]
-        let mut values = vec![0.; count];
-        #[cfg(feature = "low")]
         let mut values = [0.; 256];
         let (mut low, mut high) = (255_f64, 0_f64);
         for (i, v) in values.iter_mut().enumerate() {
-            let f = (f64::from(u32::try_from(i).ok()?) + 0.5) / count_f;
+            let f = (f64::from(u32::try_from(i).ok()?) + 0.5) / 256.;
             *v = self.smooth([al[0][0] + f * av[0], al[0][1] + f * av[1]])?;
             low = low.min(*v);
             high = high.max(*v);
@@ -649,19 +636,19 @@ impl Evidence<'_> {
         let cut = low.midpoint(high);
         let mut bars = Vec::new();
         let mut i = 1usize;
-        while i < count - 1 {
+        while i < values.len() - 1 {
             if values[i] >= threshold || values[i - 1] < threshold {
                 i += 1;
                 continue;
             }
             let start = i;
-            while i < count - 1 && values[i] < threshold {
+            while i < values.len() - 1 && values[i] < threshold {
                 i += 1;
             }
-            let width = f64::from(u32::try_from(i - start).ok()?) * aw / count_f;
-            if i < count - 1 && (0.8..=aw * 0.07).contains(&width) {
+            let width = f64::from(u32::try_from(i - start).ok()?) * aw / 256.;
+            if i < values.len() - 1 && (0.8..=aw * 0.07).contains(&width) {
                 bars.push((
-                    (f64::from(u32::try_from(start + i).ok()?) * 0.5) / count_f,
+                    (f64::from(u32::try_from(start + i).ok()?) * 0.5) / 256.,
                     width,
                 ));
             }
@@ -757,11 +744,6 @@ fn conflicts<T>(weak: &Read<T>, strong: &Read<T>) -> bool {
             && strong.format == "Code39"
             && strong.support >= 3
             && weak.support <= strong.support)
-        || (crate::HIGH_EFFORT
-            && weak.format == "UPCE"
-            && weak.support <= strong.support
-            && strong.support >= 3
-            && matches!(strong.format.as_str(), "EAN13" | "UPCA"))
 }
 
 fn consolidate<T>(mut reads: Vec<Read<T>>, image: Image<'_>) -> Vec<Read<T>> {

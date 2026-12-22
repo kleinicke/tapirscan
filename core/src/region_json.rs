@@ -4,17 +4,14 @@ use crate::{
     candidate_scanner::{Candidate, Work},
     frame, scan,
 };
+use std::fmt::Write as _;
 fn text(d: [u8; 13]) -> String {
     d.iter().map(|v| (b'0' + v) as char).collect()
 }
 // Writing formatted primitives to String is infallible; append without temporary allocations.
-#[expect(
-    clippy::too_many_lines,
-    reason = "Serialize one complete work-counter record with mode-specific fields."
-)]
 fn work(w: &Work) -> String {
-    let s = format!(
-        "{{\"paths\":{},\"samples\":{},\"low_contrast\":{},\"run_windows\":{},\"quiet_pass\":{},\"guard_pass\":{},\"run_decoder_calls\":{},\"accepted_paths\":{},\"conflicts\":{},\"continuity_samples\":{},\"continuity_rejects\":{},\"capped_paths\":{},\"profile_boundary_pairs\":{},\"profile_digit_hypotheses\":{},\"truncated_paths\":{},\"retry_paths\":{},\"retry_paths_pending\":{},\"sampling_plan_capped\":{},\"discovery_paths\":{},\"scale_hint_used\":{},\"unresolved_probe_paths\":{},\"sparse_normalizations\":{},\"association_checks\":{},\"association_truncated\":{},\"continuity_capped_links\":{},\"retained_initial_detections\":{},\"cleanup_paths\":{},\"cleanup_examined\":{},\"cleanup_removed_runs\":{},\"cleanup_pixels\":{},\"interior_paths\":{},\"interior_values\":{},\"bias_paths\":{},\"bias_model_pass\":{},\"bias_guard_pass\":{}}}",
+    let mut s = format!(
+        "{{\"paths\":{},\"samples\":{},\"low_contrast\":{},\"run_windows\":{},\"quiet_pass\":{},\"guard_pass\":{},\"run_decoder_calls\":{},\"accepted_paths\":{},\"conflicts\":{},\"continuity_samples\":{},\"continuity_rejects\":{},\"capped_paths\":{},\"profile_boundary_pairs\":{},\"profile_digit_hypotheses\":{},\"truncated_paths\":{},\"retry_paths\":{},\"retry_paths_pending\":{},\"sampling_plan_capped\":{},\"discovery_paths\":{},\"scale_hint_used\":{},\"unresolved_probe_paths\":{},\"sparse_normalizations\":{},\"association_checks\":{},\"association_truncated\":{},\"continuity_capped_links\":{},\"retained_initial_detections\":{},\"cleanup_paths\":{},\"cleanup_examined\":{},\"cleanup_removed_runs\":{},\"cleanup_pixels\":{},\"interior_paths\":{},\"interior_values\":{},\"bias_paths\":{},\"bias_model_pass\":{},\"bias_guard_pass\":{}",
         w.paths,
         w.samples,
         w.low_contrast,
@@ -51,150 +48,69 @@ fn work(w: &Work) -> String {
         w.bias_model_pass,
         w.bias_guard_pass
     );
-    #[cfg(feature = "mode-very-high")]
-    let s = {
-        use std::fmt::Write as _;
-        let mut s = s;
-        s.pop();
-        let _ = write!(s, ",\"discovery_requests\":{}}}", w.discovery_requests);
-        s
-    };
-    #[cfg(feature = "mode-very-high")]
-    let s = {
-        use std::fmt::Write as _;
-        let mut s = s;
-        s.pop();
-        let _ = write!(s, ",\"phase_rescue_paths\":{}}}", w.phase_rescue_paths);
-        s
-    };
-    #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-    #[cfg(any(feature = "mode-high", feature = "mode-very-high"))]
-    let s = {
-        use std::fmt::Write as _;
-        let mut s = s;
-        s.pop();
-        let _ = write!(
-            s,
-            ",\"invalid_consensus_observations\":{},\"invalid_consensus_blocks\":{}}}",
-            w.invalid_consensus_observations, w.invalid_consensus_blocks
-        );
-        s
-    };
 
-    let s = {
-        use std::fmt::Write as _;
-        let mut s = s;
-        s.pop();
-        let _ = write!(
-            s,
-            ",\"invalid_visual_seen\":{},\"invalid_veto_intervals\":{},\"invalid_veto_reads\":{},\"invalid_soft_conflicts\":{},\"invalid_veto_capped\":{}}}",
-            w.invalid_visual_seen,
-            w.invalid_veto_intervals,
-            w.invalid_veto_reads,
-            w.invalid_soft_conflicts,
-            w.invalid_veto_capped
-        );
-        s
-    };
+    let _ = write!(
+        s,
+        ",\"invalid_visual_seen\":{},\"invalid_veto_intervals\":{},\"invalid_veto_reads\":{},\"invalid_soft_conflicts\":{},\"invalid_veto_capped\":{}",
+        w.invalid_visual_seen,
+        w.invalid_veto_intervals,
+        w.invalid_veto_reads,
+        w.invalid_soft_conflicts,
+        w.invalid_veto_capped
+    );
 
-    let s = {
-        use std::fmt::Write as _;
-        let mut s = s;
-        s.pop();
-        let _ = write!(
-            s,
-            ",\"continuity_cache_hits\":{}}}",
-            w.continuity_cache_hits
-        );
-        s
-    };
+    let _ = write!(s, ",\"continuity_cache_hits\":{}", w.continuity_cache_hits);
 
-    let s = {
-        use std::fmt::Write as _;
-        let mut s = s;
-        s.pop();
-        let _ = write!(
-            s,
-            ",\"extension_cache_hits\":{},\"extension_samples\":{},\"extension_claims\":{},\"extension_capped\":{},\"reuse_claims\":{},\"reuse_claims_rejected\":{},\"reuse_checks\":{},\"reuse_checks_capped\":{},\"reuse_paths_changed\":{},\"reuse_paths_removed\":{},\"reuse_paths_split\":{},\"reuse_short_pieces\":{}}}",
-            w.extension_cache_hits,
-            w.extension_samples,
-            w.extension_claims,
-            w.extension_capped,
-            w.reuse_claims,
-            w.reuse_claims_rejected,
-            w.reuse_checks,
-            w.reuse_checks_capped,
-            w.reuse_paths_changed,
-            w.reuse_paths_removed,
-            w.reuse_paths_split,
-            w.reuse_short_pieces
-        );
-        s
-    };
+    let _ = write!(
+        s,
+        ",\"extension_cache_hits\":{},\"extension_samples\":{},\"extension_claims\":{},\"extension_capped\":{},\"reuse_claims\":{},\"reuse_claims_rejected\":{},\"reuse_checks\":{},\"reuse_checks_capped\":{},\"reuse_paths_changed\":{},\"reuse_paths_removed\":{},\"reuse_paths_split\":{},\"reuse_short_pieces\":{}",
+        w.extension_cache_hits,
+        w.extension_samples,
+        w.extension_claims,
+        w.extension_capped,
+        w.reuse_claims,
+        w.reuse_claims_rejected,
+        w.reuse_checks,
+        w.reuse_checks_capped,
+        w.reuse_paths_changed,
+        w.reuse_paths_removed,
+        w.reuse_paths_split,
+        w.reuse_short_pieces
+    );
 
-    let s = {
-        use std::fmt::Write as _;
-        let mut s = s;
-        s.pop();
-        let _ = write!(
-            s,
-            ",\"forward_blur_calls\":{},\"forward_blur_windows\":{},\"forward_blur_model_attempts\":{},\"forward_blur_accepted_windows\":{},\"forward_blur_conflicts\":{}}}",
-            w.forward_blur_calls,
-            w.forward_blur_windows,
-            w.forward_blur_model_attempts,
-            w.forward_blur_accepted_windows,
-            w.forward_blur_conflicts
-        );
-        s
-    };
-    #[cfg(any(feature = "mode-low", feature = "mode-very-high"))]
-    let s = {
-        use std::fmt::Write as _;
-        let mut s = s;
-        s.pop();
-        let _ = write!(
-            s,
-            ",\"max_run_count\":{},\"structural_retry_skipped\":{}}}",
-            w.max_run_count, w.structural_retry_skipped
-        );
-        s
-    };
+    let _ = write!(
+        s,
+        ",\"forward_blur_calls\":{},\"forward_blur_windows\":{},\"forward_blur_model_attempts\":{},\"forward_blur_accepted_windows\":{},\"forward_blur_conflicts\":{}",
+        w.forward_blur_calls,
+        w.forward_blur_windows,
+        w.forward_blur_model_attempts,
+        w.forward_blur_accepted_windows,
+        w.forward_blur_conflicts
+    );
+    #[cfg(feature = "mode-low")]
+    let _ = write!(
+        s,
+        ",\"max_run_count\":{},\"structural_retry_skipped\":{}",
+        w.max_run_count, w.structural_retry_skipped
+    );
 
-    let s = {
-        use std::fmt::Write as _;
-        let mut s = s;
-        s.pop();
-        let _ = write!(
-            s,
-            ",\"redundant_decode_calls_avoided\":{}}}",
-            w.redundant_decode_calls_avoided
-        );
-        s
-    };
+    let _ = write!(
+        s,
+        ",\"redundant_decode_calls_avoided\":{}",
+        w.redundant_decode_calls_avoided
+    );
 
-    let s = {
-        use std::fmt::Write as _;
-        let mut s = s;
-        s.pop();
-        let _ = write!(
-            s,
-            ",\"extrema_calls\":{},\"extrema_examined\":{},\"extrema_capped\":{},\"extrema_ambiguous\":{},\"extrema_decoder_calls\":{}}}",
-            w.extrema_calls,
-            w.extrema_examined,
-            w.extrema_capped,
-            w.extrema_ambiguous,
-            w.extrema_decoder_calls
-        );
-        s
-    };
-    #[cfg(any(feature = "mode-low", feature = "mode-medium"))]
-    let s = {
-        use std::fmt::Write as _;
-        let mut s = s;
-        s.pop();
-        let _ = write!(s, ",\"selected_retry_limit\":{}}}", w.selected_retry_limit);
-        s
-    };
+    let _ = write!(
+        s,
+        ",\"extrema_calls\":{},\"extrema_examined\":{},\"extrema_capped\":{},\"extrema_ambiguous\":{},\"extrema_decoder_calls\":{}",
+        w.extrema_calls,
+        w.extrema_examined,
+        w.extrema_capped,
+        w.extrema_ambiguous,
+        w.extrema_decoder_calls
+    );
+    let _ = write!(s, ",\"selected_retry_limit\":{}", w.selected_retry_limit);
+    s.push('}');
     s
 }
 fn coverage_json(q: scan::Quad) -> String {
@@ -238,8 +154,6 @@ pub fn frame_json(frame: &frame::Frame) -> String {
         w.optional_identity_deferred
     );
 
-    #[cfg(feature = "mode-very-high")]
-    let optional = format!("{optional},\"source_cache_hits\":{}", w.source_cache_hits);
     format!(
         "{{\"unfinished\":{}{},\"reconciliation\":{{\"comparisons\":{},\"merged\":{},\"ambiguous\":{},\"conflicting\":{},\"pending_observations\":{},\"truncated\":{},\"source_pairs\":{},\"source_matches\":{},\"source_pixels\":{},\"source_capped\":{},\"pending_coverage_checks\":{},\"pending_quarantined\":{}{}}},\"barcodes\":[{}],\"candidates\":[{}]}}",
         frame.unfinished,

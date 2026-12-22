@@ -14,10 +14,13 @@ import 'result.dart';
 enum Mode {
   low(0),
   medium(1),
-  high(2),
-  veryHigh(3);
+  high(2);
 
   const Mode(this._native);
+
+  /// The former fourth mode, now the same as [high].
+  static const veryHigh = Mode.high;
+
   final int _native;
 }
 

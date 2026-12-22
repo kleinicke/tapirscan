@@ -1,10 +1,9 @@
-use super::effort::SELECTED;
 #[cfg(not(feature = "low"))]
 use super::fast_linear::SourceProfile;
 use super::{Error, Image, ImageView, Proposal, Quad, Result, ScanOptions, Scanner};
 use barcode_research_core::{frame::Barcode, multi_scan::Policy, shear, stripes};
 
-#[cfg(feature = "medium")]
+#[cfg(not(feature = "low"))]
 pub(crate) mod color_crop;
 #[cfg(not(feature = "low"))]
 mod deblur;
@@ -20,7 +19,7 @@ use restoration::{recover_late_wide_crop, recover_scaled_crop};
 use source_evidence::independently_confirmed_ean_reads;
 pub(crate) use source_evidence::recovered_ean_source_agreement;
 pub(crate) use source_evidence::source_contradiction;
-#[cfg(feature = "medium")]
+#[cfg(not(feature = "low"))]
 pub(crate) use source_evidence::strong_invalid_rival;
 
 struct Localization {
@@ -183,17 +182,20 @@ fn scan_prepared_impl(
     } = context;
     let allow_restoration = source.frame;
     let im = checked_image(image)?;
+    #[cfg(feature = "low")]
     let localization = localize(&mut scanner.localizer, im, image, source)?;
+    #[cfg(not(feature = "low"))]
+    let localization = localize(im, image, source)?;
     let mut candidates: Vec<_> = localization.proposals.iter().map(|p| p.polygon).collect();
     // Medium scans the full-frame window of a whole image only when its boxes read nothing but
     // show evidence (below). Crop rescans are small and always scan theirs.
-    let window_first = cfg!(not(feature = "medium")) || !allow_restoration;
+    let window_first = cfg!(feature = "low") || !allow_restoration;
     if window_first {
         candidates.push(localization.search_window);
     }
-    #[cfg(feature = "medium")]
+    #[cfg(not(feature = "low"))]
     let mut window_scanned = window_first;
-    #[cfg(not(feature = "medium"))]
+    #[cfg(feature = "low")]
     let window_scanned = window_first;
     let policy = scan_policy(image, &localization.proposals, coverage, options);
 
@@ -225,7 +227,7 @@ fn scan_prepared_impl(
         return Ok(Result {
             proposals: localization.proposals,
             further_proposals: localization.sheet,
-            #[cfg(feature = "medium")]
+            #[cfg(not(feature = "low"))]
             fine_proposals: None,
             localization_omitted: localization.omitted,
             localization_work_limited: localization.work_limited,
@@ -261,7 +263,7 @@ fn scan_prepared_impl(
     // alternatives, detail recovery and primary-box profiles, which cost less and read many
     // such frames first. Other linear symbols sharing the scan show stray guards, so they need
     // repeated guard passes.
-    #[cfg(feature = "medium")]
+    #[cfg(not(feature = "low"))]
     let window_evidence = allow_restoration
         && scan.frame.barcodes.is_empty()
         && retail.is_empty()
@@ -303,7 +305,7 @@ fn scan_prepared_impl(
         retail.extend(recovery.retail.iter().cloned());
     }
 
-    #[cfg(feature = "medium")]
+    #[cfg(not(feature = "low"))]
     if context.primary_selected() {
         let short: Vec<Quad> = retail.iter().map(|r| r.polygon).collect();
         recover_primary_proposals(
@@ -316,7 +318,7 @@ fn scan_prepared_impl(
     }
     // Small reads in a large frame: scan the boxes of a finer vote. Before detail recovery,
     // their candidates would take its seeds from symbols of the first boxes.
-    #[cfg(feature = "medium")]
+    #[cfg(not(feature = "low"))]
     let fine_proposals = if allow_restoration {
         let reads: Vec<Quad> = scan
             .frame
@@ -329,7 +331,7 @@ fn scan_prepared_impl(
     } else {
         None
     };
-    #[cfg(feature = "medium")]
+    #[cfg(not(feature = "low"))]
     if let Some(boxes) = &fine_proposals {
         let boxes: Vec<Quad> = boxes
             .iter()
@@ -347,7 +349,7 @@ fn scan_prepared_impl(
             )?);
         }
     }
-    #[cfg(feature = "medium")]
+    #[cfg(not(feature = "low"))]
     if window_evidence && scan.frame.barcodes.is_empty() && retail.is_empty() {
         window_scanned = true;
         retail = scan_unread_window(
@@ -359,42 +361,8 @@ fn scan_prepared_impl(
             &mut scan,
         )?;
     }
-    #[cfg(feature = "medium")]
+    #[cfg(not(feature = "low"))]
     if scan.frame.barcodes.is_empty() && retail.is_empty() {
-        recover_deferred_proposals(
-            image,
-            &localization.proposals,
-            &mut scan,
-            &mut scanner.fast_profiles,
-        )?;
-    }
-    #[cfg(any(feature = "high", feature = "very-high"))]
-    recover_primary_proposals_high(
-        image,
-        &localization.proposals,
-        &mut scan,
-        &mut scanner.fast_profiles,
-    )?;
-    // Medium's contrast, high-pass, wide and band profile recoveries also apply here, but only
-    // to frames High's own retries left unread: frames with a read pay nothing. Other linear
-    // symbols sharing the scan show stray guards, so they need repeated guard passes.
-    #[cfg(any(feature = "high", feature = "very-high"))]
-    let retail_unread = scan.frame.barcodes.is_empty()
-        && (!context.shared_linear
-            || localization.stray_textures
-            || scan.frame.candidates.iter().any(|c| c.work.guard_pass >= 4));
-    #[cfg(any(feature = "high", feature = "very-high"))]
-    if retail_unread {
-        recover_primary_proposals(
-            image,
-            &localization.proposals,
-            &[],
-            &mut scan,
-            &mut scanner.fast_profiles,
-        )?;
-    }
-    #[cfg(any(feature = "high", feature = "very-high"))]
-    if retail_unread && scan.frame.barcodes.is_empty() {
         recover_deferred_proposals(
             image,
             &localization.proposals,
@@ -406,8 +374,7 @@ fn scan_prepared_impl(
     // restoration remains available for EAN-only scans or explicit completion.
     #[cfg(not(feature = "low"))]
     if allow_restoration
-        && (!cfg!(feature = "medium")
-            || !shared_retail
+        && (!shared_retail
             || options.finish_candidates
             || (scan.frame.barcodes.is_empty() && context.primary_selected()))
     {
@@ -418,28 +385,10 @@ fn scan_prepared_impl(
             coverage,
             &localization.proposals,
             &mut scan,
-            cfg!(feature = "medium") && shared_retail && !options.finish_candidates,
+            shared_retail && !options.finish_candidates,
         )?;
     }
-    // Each crop rescans the whole High pipeline. Retry only frames with repeated guard passes
-    // (Medium's threshold for its shared full-frame rescan), and not when other linear formats
-    // share the scan: there most frames are retail-unread.
-    #[cfg(any(feature = "high", feature = "very-high"))]
-    if allow_restoration
-        && scan.frame.barcodes.is_empty()
-        && !context.shared_linear
-        && scan.frame.candidates.iter().any(|c| c.work.guard_pass >= 4)
-    {
-        recover_unread_crops(
-            scanner,
-            image,
-            context,
-            coverage,
-            &localization.proposals,
-            &mut scan,
-        )?;
-    }
-    #[cfg(feature = "medium")]
+    #[cfg(not(feature = "low"))]
     if allow_restoration
         && context.primary_selected()
         && scan.frame.barcodes.is_empty()
@@ -455,10 +404,8 @@ fn scan_prepared_impl(
         )?;
     }
     // Blurred but well localized symbols: deblurred upright crops of the strongest boxes.
-    #[cfg(feature = "medium")]
+    #[cfg(not(feature = "low"))]
     let unread = context.primary_selected() && retail.is_empty();
-    #[cfg(any(feature = "high", feature = "very-high"))]
-    let unread = scan.frame.barcodes.is_empty();
     #[cfg(not(feature = "low"))]
     if allow_restoration && unread {
         deblur::recover_deblurred_crops(
@@ -472,7 +419,7 @@ fn scan_prepared_impl(
             recover_downscaled(scanner, image, context, coverage, &mut scan)?;
         }
     }
-    #[cfg(feature = "medium")]
+    #[cfg(not(feature = "low"))]
     if allow_restoration
         && context.primary_selected()
         && scan.frame.barcodes.is_empty()
@@ -487,7 +434,7 @@ fn scan_prepared_impl(
             &mut scan,
         )?;
     }
-    #[cfg(feature = "medium")]
+    #[cfg(not(feature = "low"))]
     if allow_restoration
         && context.primary_selected()
         && image.channels >= 3
@@ -508,7 +455,7 @@ fn scan_prepared_impl(
         proposals: localization.proposals,
         #[cfg(not(feature = "low"))]
         further_proposals: localization.sheet,
-        #[cfg(feature = "medium")]
+        #[cfg(not(feature = "low"))]
         fine_proposals,
         localization_omitted: localization.omitted,
         localization_work_limited: localization.work_limited,
@@ -615,11 +562,11 @@ fn recover_downscaled(
 }
 
 /// Crop area up to which an unread box is rescanned enlarged.
-#[cfg(feature = "medium")]
+#[cfg(not(feature = "low"))]
 const ENLARGED_CROP_PIXELS: usize = 262_144;
 /// Crop area up to which an enlarged read that fails the source check is read again
 /// from a quadrupled crop.
-#[cfg(feature = "medium")]
+#[cfg(not(feature = "low"))]
 const CONFIRMED_CROP_PIXELS: usize = 65_536;
 
 /// Symbols of about one pixel per module fail at their own sampling scale: rescan up to
@@ -627,8 +574,8 @@ const CONFIRMED_CROP_PIXELS: usize = 65_536;
 /// source-confirmed EAN-13/UPC-A reads. A read that fails the source check, which rejects
 /// true reads at this scale, is kept when a quadrupled crop of up to
 /// `CONFIRMED_CROP_PIXELS` gives the same digits. EAN-8 and UPC-E have no source check
-/// and are not read here. High reads these symbols in its own stages.
-#[cfg(feature = "medium")]
+/// and are not read here.
+#[cfg(not(feature = "low"))]
 fn recover_enlarged(
     scanner: &mut Scanner,
     image: Image<'_>,
@@ -698,7 +645,7 @@ fn recover_enlarged(
 
 /// EAN-13/UPC-A reads of the box `bounds` (x, y, width, height) enlarged by doubling it
 /// `doublings` times, with polygons in frame coordinates.
-#[cfg(feature = "medium")]
+#[cfg(not(feature = "low"))]
 fn enlarged_reads(
     scanner: &mut Scanner,
     image: Image<'_>,
@@ -853,14 +800,11 @@ fn recover_highpass_proposals(
         .iter()
         .enumerate()
         .filter(|(i, p)| {
-            scan.frame.candidates.get(*i).is_some_and(|c| {
-                // High and Very High retry only boxes with retail evidence, keeping frames
-                // without a symbol cheap; Medium retries every unread box.
-                c.detections.is_empty()
-                    && (cfg!(feature = "medium")
-                        || c.work.guard_pass > 0
-                        || c.work.forward_blur_windows >= 2)
-            }) && !owned_box(p, protected, short)
+            scan.frame
+                .candidates
+                .get(*i)
+                .is_some_and(|c| c.detections.is_empty())
+                && !owned_box(p, protected, short)
         })
         .map(|(_, p)| *p)
         .take(HIGHPASS_PROPOSALS)
@@ -941,17 +885,10 @@ fn recover_primary_proposals(
     scan: &mut super::ScanResult,
     sampler: &mut barcode_research_core::fast_profile::Sampler,
 ) -> std::result::Result<(), Error> {
-    #[cfg(feature = "medium")]
-    {
-        // Only profile retries share this transaction; recursive crop scans start later.
-        sampler.with_source_cache(checked_image(image)?, true, |sampler| {
-            recover_primary_profiles(image, proposals, short, scan, sampler)
-        })
-    }
-    #[cfg(not(feature = "medium"))]
-    {
+    // Only profile retries share this transaction; recursive crop scans start later.
+    sampler.with_source_cache(checked_image(image)?, |sampler| {
         recover_primary_profiles(image, proposals, short, scan, sampler)
-    }
+    })
 }
 
 /// Whether a box is mostly covered by a read: its bars are no unresolved EAN-13/UPC-A.
@@ -1037,72 +974,26 @@ fn recover_primary_profiles(
     admit_primary_reads(image, scan, protected, accepted)
 }
 
-/// Retry bounded unresolved source proposals with independent row confirmation.
-/// Protect reconciled original ownership before adding a new physical read.
-#[cfg(any(feature = "high", feature = "very-high"))]
-fn recover_primary_proposals_high(
-    image: Image<'_>,
-    proposals: &[Proposal],
-    scan: &mut super::ScanResult,
-    sampler: &mut barcode_research_core::fast_profile::Sampler,
-) -> std::result::Result<(), Error> {
-    let protected = protected_primary(image, &scan.frame.barcodes);
-    let mut unresolved: Vec<_> = proposals
-        .iter()
-        .enumerate()
-        .filter(|(i, p)| {
-            recovery_evidence(p, scan.frame.candidates.get(*i))
-                && !protected.iter().any(|b| {
-                    super::geometry::overlap_quads(&p.polygon, &b.detection.polygon).1 >= 0.3
-                })
-        })
-        .collect();
-    unresolved.sort_by_key(|(i, _)| std::cmp::Reverse(scan.frame.candidates[*i].work.guard_pass));
-    let proposals: Vec<_> = unresolved.into_iter().take(6).map(|(_, p)| *p).collect();
-    let (extra, _) = super::fast_linear::recover_proposals(image, &proposals, 1, sampler)?;
-    let (colored, _) = super::fast_linear::recover_proposals_as(
-        image,
-        &proposals[..proposals.len().min(2)],
-        1,
-        sampler,
-        SourceProfile::Color(2),
-    )?;
-    admit_primary_reads(image, scan, protected, extra.into_iter().chain(colored))
-}
-
 fn localize(
-    detector: &mut stripes::Detector,
+    #[cfg(feature = "low")] detector: &mut stripes::Detector,
     im: ImageView<'_>,
     image: Image<'_>,
     source: TextureSource<'_>,
 ) -> std::result::Result<Localization, Error> {
     // Medium localizes by bar-segment voting: one box per symbol, alternatives kept aside.
-    #[cfg(feature = "medium")]
+    #[cfg(not(feature = "low"))]
     let mut voted = segment_voting::localize(image);
-    #[cfg(feature = "medium")]
+    #[cfg(not(feature = "low"))]
     let sheet = std::mem::take(&mut voted.more);
-    #[cfg(feature = "medium")]
+    #[cfg(not(feature = "low"))]
     let found = stripes::Result {
         proposals: voted.proposals,
         omitted: 0,
         limited: false,
         trace: [0; 13],
     };
-    #[cfg(not(feature = "medium"))]
-    // High and Very High box symbols by segment voting, so they skip the stripe pass except
-    // on tiny frames.
-    let found = if cfg!(any(feature = "high", feature = "very-high")) && !tiny_stripes(image) {
-        stripes::Result {
-            proposals: Vec::new(),
-            omitted: 0,
-            limited: false,
-            trace: [0; 13],
-        }
-    } else {
-        detector.detect(im)?
-    };
-    #[cfg(any(feature = "high", feature = "very-high"))]
-    let (found, alternatives, sheet) = high_boxes(found, image);
+    #[cfg(feature = "low")]
+    let found = detector.detect(im)?;
     // Boxes on stripes, rings, random bar patterns and similar textures can hold no symbol;
     // retrying them costs most of the scan of such frames.
     let mut found = found;
@@ -1110,142 +1001,35 @@ fn localize(
     let localized = found.proposals.len();
     found.proposals.retain(|p| !source.texture(&p.polygon));
     let count = found.proposals.len();
-    #[allow(
-        clippy::unnecessary_min_or_max,
-        reason = "fit_limit is a per-mode constant; Low's 0 makes the bound trivial only in that mode."
-    )]
-    let examined = count.min(SELECTED.fit_limit);
     let mut proposals = found.proposals;
-    for i in 0..examined {
-        if let Some(p) = shear::refine(im, proposals[i].polygon) {
-            proposals.push(p);
-        }
-    }
-    // Refinements of kept boxes cover the same bars and need no texture test.
-    let refined = proposals.len();
-    let (secondary_omitted, secondary_limited) =
-        add_secondary_proposals(detector, im, image, &mut proposals);
-    // Secondary boxes get the same texture test.
-    let mut index = 0;
-    #[cfg(not(feature = "low"))]
-    let added = proposals.len();
-    proposals.retain(|p| {
-        index += 1;
-        index <= refined || !source.texture(&p.polygon)
-    });
-    #[cfg(not(feature = "low"))]
-    let stray_textures = {
-        let dropped = localized - count + added - proposals.len();
-        dropped > 0 && dropped < proposals.len()
+    // Medium also tries the first box sheared to follow its bars. The refinement covers
+    // the same bars and needs no texture test.
+    let examined = if cfg!(feature = "low") {
+        0
+    } else {
+        count.min(1)
     };
-    if proposals.len() > SELECTED.proposal_limit {
-        return Err(Error::Parameters);
+    if examined == 1
+        && let Some(refined) = shear::refine(im, proposals[0].polygon)
+    {
+        proposals.push(refined);
     }
+    #[cfg(not(feature = "low"))]
+    let stray_textures = localized > count && localized - count < proposals.len();
     let right = f64::from(u32::try_from(image.width - 1).map_err(|_| Error::Parameters)?);
     let bottom = f64::from(u32::try_from(image.height - 1).map_err(|_| Error::Parameters)?);
     Ok(Localization {
         proposals,
-        #[cfg(feature = "medium")]
+        #[cfg(not(feature = "low"))]
         alternatives: voted.alternatives,
-        #[cfg(any(feature = "high", feature = "very-high"))]
-        alternatives,
-        omitted: found.omitted + count - examined + secondary_omitted,
-        work_limited: found.limited
-            || count > examined
-            || secondary_limited
-            || secondary_omitted > 0,
+        omitted: found.omitted + count - examined,
+        work_limited: found.limited || count > examined,
         search_window: [[0., 0.], [right, 0.], [right, bottom], [0., bottom]],
         #[cfg(not(feature = "low"))]
         stray_textures,
         #[cfg(not(feature = "low"))]
         sheet,
     })
-}
-
-/// Alternative boxes per segment-voting box.
-#[cfg(any(feature = "high", feature = "very-high"))]
-type Alternatives = Vec<(Quad, Vec<Quad>)>;
-/// Segment-voting boxes beyond the proposal limit.
-#[cfg(any(feature = "high", feature = "very-high"))]
-type Further = Vec<Proposal>;
-
-/// High and Very High also box symbols by segment voting; on tiny frames the stripe pass
-/// still supplies stripe evidence and boxes.
-#[cfg(any(feature = "high", feature = "very-high"))]
-fn high_boxes(
-    mut found: stripes::Result,
-    image: Image<'_>,
-) -> (stripes::Result, Alternatives, Further) {
-    let mut voted = segment_voting::localize(image);
-    let sheet = std::mem::take(&mut voted.more);
-    if tiny_stripes(image) {
-        // Voting has few segments on tiny frames; keep distinct stripe boxes after its boxes.
-        let mut proposals = voted.proposals;
-        for p in std::mem::take(&mut found.proposals) {
-            if !proposals
-                .iter()
-                .any(|q| super::geometry::overlap_quads(&p.polygon, &q.polygon).0 >= 0.9)
-            {
-                proposals.push(p);
-            }
-        }
-        proposals.truncate(SELECTED.proposal_limit - SELECTED.fit_limit - 12);
-        (
-            stripes::Result { proposals, ..found },
-            voted.alternatives,
-            sheet,
-        )
-    } else {
-        (
-            stripes::Result {
-                proposals: voted.proposals,
-                omitted: 0,
-                limited: false,
-                trace: found.trace,
-            },
-            voted.alternatives,
-            sheet,
-        )
-    }
-}
-
-/// Frames below half the voting raster also run the stripe localizer in High and Very High.
-#[cfg(not(feature = "medium"))]
-fn tiny_stripes(image: Image<'_>) -> bool {
-    image.width.max(image.height) < 384
-}
-
-fn add_secondary_proposals(
-    detector: &mut stripes::Detector,
-    im: ImageView<'_>,
-    image: Image<'_>,
-    proposals: &mut Vec<Proposal>,
-) -> (usize, bool) {
-    if !cfg!(feature = "very-high") || image.width.max(image.height) <= 640 {
-        return (0, false);
-    }
-    // At most eight alternate base proposals plus four shear refinements. Keep
-    // the entire original prefix; no code value or GT selects this extra grid.
-    let Ok(second) = detector.detect_secondary(im) else {
-        return (0, true);
-    };
-    let secondary_count = second.proposals.len();
-    let selected = secondary_count.min(8);
-    let mut omitted = second.omitted + secondary_count - selected;
-    let extra: Vec<_> = second.proposals.into_iter().take(selected).collect();
-    for p in &extra {
-        proposals.push(Proposal {
-            polygon: p.polygon,
-            score: p.score,
-        });
-    }
-    for p in extra.iter().take(4) {
-        if let Some(p) = shear::refine(im, p.polygon) {
-            proposals.push(p);
-        }
-    }
-    omitted += selected.saturating_sub(4);
-    (omitted, second.limited)
 }
 
 fn scan_policy(
@@ -1281,7 +1065,7 @@ fn scan_policy(
 /// unread boxes would repeat their first pass, so only the window is scanned, with the
 /// window's own retry selection from the frame policy. Retail evidence is grouped per
 /// candidate and the boxes' groups assembled nothing, so it restarts with the window alone.
-#[cfg(feature = "medium")]
+#[cfg(not(feature = "low"))]
 fn scan_unread_window(
     scanner: &mut Scanner,
     im: ImageView<'_>,
@@ -1392,21 +1176,20 @@ fn recover(
     retail: &[super::read::Read],
     source: TextureSource<'_>,
 ) -> std::result::Result<Option<super::read::Recovery>, Error> {
-    // The frame's own seed crops already ran before Medium rescans a crop or reduced copy;
-    // repeating them there read nothing new. From High up they can still add row support.
-    if cfg!(feature = "medium") && !source.frame {
+    // The frame's own seed crops already ran before a crop or reduced copy is rescanned;
+    // repeating them there read nothing new.
+    if !source.frame {
         return Ok(None);
     }
     let result = super::detail::recover(
         image,
         &mut scan.frame.barcodes,
         &mut scanner.recovery,
-        &mut scanner.recovery_scratch,
+        &mut scanner.recovery_pixels,
         coverage,
         retail,
         super::detail::RecoveryOptions {
             texture: &|q| source.texture(q),
-            directions: SELECTED.recovery_directions,
             complete: options.finish_candidates,
             shared_retail,
             diagnostics: options.retain_diagnostics,
@@ -1538,10 +1321,10 @@ mod tests;
 #[cfg(all(test, not(feature = "low")))]
 mod recovery_tests;
 
-#[cfg(all(test, feature = "medium"))]
+#[cfg(all(test, not(feature = "low")))]
 mod recovered_source_tests;
 
-#[cfg(all(test, any(feature = "medium", feature = "low")))]
+#[cfg(test)]
 mod independent_source_rows_tests;
 
 /// Try alternative boxes of segment-voting clusters whose own box produced no read but whose

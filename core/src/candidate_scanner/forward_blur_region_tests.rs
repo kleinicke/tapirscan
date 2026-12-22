@@ -41,17 +41,9 @@ fn scan_scaled_many_reaches_blur_and_retains_native_discovery() {
             "both normalized axes and at least five native module-axis rows"
         );
     }
-    #[cfg(any(feature = "mode-medium", feature = "mode-high"))]
+    #[cfg(not(feature = "mode-low"))]
     {
         assert_eq!(c.work.discovery_paths, 10);
-    }
-    #[cfg(feature = "mode-very-high")]
-    {
-        assert_eq!(c.work.discovery_requests, 10);
-    }
-    #[cfg(feature = "mode-very-high")]
-    {
-        assert!(c.work.discovery_paths >= 4);
     }
     assert!(c.work.forward_blur_calls > 0);
     assert!(c.work.forward_blur_windows > 0);
