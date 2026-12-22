@@ -365,6 +365,13 @@
   tile read that contains the value of an overlapping read of the same format
   replaces it. Synthetic sheets: 10 such fragments fewer, every labelled read
   kept.
+- Four-state and POSTNET symbols whose bars break up or merge are read more
+  often: the half-size copy of a textured frame tries each of its thresholds
+  until one reads, and where nothing reads, the longest rows of only some of a
+  symbol's bars are extended to the bars' ends and read from gray levels.
+  Generated postal symbols 201 -> 204 of 240 and 288 -> 299 of 320 at display
+  width, no wrong reads; no new values on the development sets, 1-6 % more
+  time when postal formats are selected.
 
 ## 1.8.1
 

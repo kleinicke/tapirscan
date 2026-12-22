@@ -290,7 +290,11 @@ full bar. They share one reader:
 - POSTNET and PLANET use only two bar heights. The row search yields such two-state rows only when one of them is selected.
 - Where texture fills the row search's work limit before it reaches the lower
   half of a frame of at least 1200 pixels on each side and nothing reads, the
-  search runs once more on a half-size copy, which has fewer specks.
+  search runs once more on a half-size copy, which has fewer specks, with each
+  of its thresholds in turn until one reads.
+- Bars about a module wide can also break up, leaving rows of only some of a
+  symbol's bars. Where nothing reads, the longest rows whose bars continue past
+  an end are extended to where the bars end and read from gray levels.
 - Bars about a pixel wide, or blurred, merge into one dark shape in which no
   single bar stands out. When no postal symbol reads otherwise, such shapes are
   read from their gray levels: the bands that only some bars cross (above and

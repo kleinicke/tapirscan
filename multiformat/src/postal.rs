@@ -148,6 +148,7 @@ pub fn detect(
     };
     let mut any_rows = false;
     let mut seen = Vec::new();
+    let mut open_rows = Vec::new();
     let mut combs: Vec<four_state::Comb> = Vec::new();
     for &pass in passes {
         if pass == WIDE && !any_rows {
@@ -182,6 +183,11 @@ pub fn detect(
         limited |= stopped;
         any_rows |= !rows.is_empty();
         seen.extend(rows.iter().map(|r| (r.polygon, r.bars.len())));
+        open_rows.extend(
+            rows.iter()
+                .filter(|r| r.open)
+                .map(|r| (r.polygon, r.bars.len())),
+        );
         consume(rows, &selected, regions, &mut reads, None);
     }
     // Bars a module across or blurred merge into one long component; the bands
@@ -209,8 +215,14 @@ pub fn detect(
         }
     }
     if reads.is_empty() && early_stop && effort > 0 {
-        let rows = reduced_rows(image, [width, height], two_state);
-        consume(rows, &selected, regions, &mut reads, Some(([0., 0.], 0.5)));
+        read_reduced(
+            image,
+            [width, height],
+            two_state,
+            &selected,
+            regions,
+            &mut reads,
+        );
     }
     // Bars a module or two across merge in every threshold image. Rows found but
     // not read get a second look at twice the size.
@@ -224,9 +236,44 @@ pub fn detect(
             &mut reads,
         );
     }
+    // Bars a module or so across also break up, leaving rows of only some of a
+    // symbol's bars, whose next bars continue past an end. Combs along the longest
+    // such rows, out to where the bars end, read from gray levels.
+    if reads.is_empty() && effort > 0 && !open_rows.is_empty() {
+        let lengths = four_state_lengths(mask);
+        let mut readable = |row: &Row| {
+            selected
+                .iter()
+                .any(|f| f.bit & FOUR_STATE != 0 && (f.read)(row).is_some())
+        };
+        open_rows.sort_by_key(|&(_, bars)| std::cmp::Reverse(bars));
+        let mut tried: Vec<four_state::Comb> = Vec::new();
+        'rows: for &(polygon, bars) in open_rows.iter().take(OPEN_ROWS) {
+            for c in comb::along_row(image, [width, height], &polygon, bars) {
+                // The same row found in several passes gives the same combs.
+                if tried.iter().any(|t| {
+                    (t.centre[0] - c.centre[0]).hypot(t.centre[1] - c.centre[1]) < 1.
+                        && (t.axis[0] * c.axis[1] - t.axis[1] * c.axis[0]).abs() < 0.01
+                }) {
+                    continue;
+                }
+                tried.push(c);
+                if let Some(row) =
+                    comb::row(image, [width, height], &c, mask, &lengths, &mut readable)
+                {
+                    consume(vec![row], &selected, regions, &mut reads, None);
+                    if !reads.is_empty() {
+                        break 'rows;
+                    }
+                }
+            }
+        }
+    }
     (reads, limited)
 }
 
+/// Rows continued past an end that a scan without reads extends into combs.
+const OPEN_ROWS: usize = 8;
 /// The factor of the second look at undecoded rows.
 const ENLARGE: usize = 2;
 /// Shortest side of a frame's half-size copy.
@@ -267,17 +314,41 @@ fn read_enlarged(
     }
 }
 
-/// The rows of a half-size area average of a frame whose texture filled the component
-/// budget before the scan reached its lower half: the copy has fewer specks. Frames
-/// whose copy would be under [`REDUCED_MIN_SIDE`] on a side give none.
-fn reduced_rows(image: &[u8], [width, height]: [usize; 2], two_state: bool) -> Vec<Row> {
+/// Reads of a half-size area average of a frame whose texture filled the component
+/// budget before the scan reached its lower half: the copy has fewer specks. Its local
+/// threshold can split a row that the global one and the module window keep whole, so
+/// those follow until one reads. Frames whose copy would be under [`REDUCED_MIN_SIDE`]
+/// on a side give none.
+fn read_reduced(
+    image: &[u8],
+    [width, height]: [usize; 2],
+    two_state: bool,
+    selected: &[&Format],
+    regions: &mut regions::Regions,
+    reads: &mut Vec<Detection>,
+) {
     if width.min(height) < 2 * REDUCED_MIN_SIDE {
-        return Vec::new();
+        return;
     }
     let (w, h) = (width / 2, height / 2);
     let small = crate::resample::sampled_average(image, width, [0, 0, 2 * w, 2 * h], (w, h));
     let mut images = binarization::Images::new(&small, w, h);
-    four_state::rows(images.get(1), w, h, two_state).0
+    for pass in [Pass::Mode(1), Pass::Mode(0), FINE] {
+        let (rows, _) = match pass {
+            Pass::Mode(0) if images.is_duplicate(1) => continue,
+            Pass::Mode(mode) => four_state::rows(images.get(mode), w, h, two_state),
+            Pass::Fine { radius, margin } => {
+                let bits =
+                    four_state::fine_threshold(&small, images.get(1), [w, h], radius, margin);
+                four_state::rows(&bits, w, h, two_state)
+            }
+        };
+        let before = reads.len();
+        consume(rows, selected, regions, reads, Some(([0., 0.], 0.5)));
+        if reads.len() > before {
+            break;
+        }
+    }
 }
 
 /// Image rectangles around the rows `seen` (polygon and bar count), most bars
@@ -454,16 +525,7 @@ mod tests {
     #[test]
     fn each_format_reads_only_when_selected() {
         let symbols = [
-            // zint --dump --barcode=KIX -d 2500GG30250
-            (
-                KIX,
-                [
-                    "0A 0A 0A 0A 28 28 0A 0A 0A 0A 0A",
-                    "AA AA AA AA AA AA AA AA AA AA AA",
-                    "28 A0 0A 0A 88 88 82 0A 28 A0 0A",
-                ],
-                "2500GG30250",
-            ),
+            (KIX, KIX_DUMP, "2500GG30250"),
             // zint --dump --barcode=AUSPOST -d 39987520
             (
                 AUSTRALIA_POST,
@@ -481,6 +543,80 @@ mod tests {
             assert_eq!(scan(&gray, width, height, 1, MASK), [text]);
             assert_eq!(scan(&gray, width, height, 1, MASK & !bit), [""; 0]);
         }
+    }
+
+    // zint --dump --barcode=KIX -d 2500GG30250
+    const KIX_DUMP: [&str; 3] = [
+        "0A 0A 0A 0A 28 28 0A 0A 0A 0A 0A",
+        "AA AA AA AA AA AA AA AA AA AA AA",
+        "28 A0 0A 0A 88 88 82 0A 28 A0 0A",
+    ];
+
+    #[test]
+    fn combs_along_a_partial_row_read_its_symbol() {
+        let bars = zint_bars(KIX_DUMP);
+        let (module, degrees) = (2., 8.);
+        let (gray, width, height) = render(&bars, module, degrees, 1);
+        let (n, centre) = (usize_f32(bars.len()), usize_f32(width) / 2.);
+        let (sin, cos) = f32::to_radians(degrees).sin_cos();
+        let point = |along: f32, across: f32| {
+            [
+                centre + along * cos - across * sin,
+                centre + along * sin + across * cos,
+            ]
+        };
+        // The first 13 bars, as a threshold image that broke up the rest leaves them.
+        let (first, last) = (-n * module, (25. - n) * module);
+        let row = [
+            point(first, -5. * module),
+            point(last, -5. * module),
+            point(last, 5. * module),
+            point(first, 5. * module),
+        ];
+        let combs = comb::along_row(&gray, [width, height], &row, 13);
+        let found = combs.first().expect("a comb along the row");
+        let symbol = f64::from((2. * n - 1.) * module);
+        assert!(
+            (found.length - symbol).abs() < 4.,
+            "{} {symbol}",
+            found.length
+        );
+        let middle = point(-0.5 * module, 0.).map(f64::from);
+        let off = (found.centre[0] - middle[0]).hypot(found.centre[1] - middle[1]);
+        assert!(off < 4., "{off}");
+        let kix = FORMATS.iter().find(|f| f.bit == KIX).expect("KIX");
+        let row = comb::row(
+            &gray,
+            [width, height],
+            found,
+            KIX,
+            &four_state_lengths(KIX),
+            &mut |row: &Row| (kix.read)(row).is_some(),
+        )
+        .expect("a row");
+        assert_eq!(
+            (kix.read)(&row).map(|(text, _)| text).as_deref(),
+            Some("2500GG30250")
+        );
+    }
+
+    #[test]
+    fn half_size_copies_of_large_frames_read() {
+        let (gray, width, height) =
+            crate::four_state::testing::render_on_paper(&zint_bars(KIX_DUMP), 6., 5., 0);
+        assert!(width.min(height) >= 2 * REDUCED_MIN_SIDE);
+        let selected: Vec<&Format> = FORMATS.iter().filter(|f| f.bit == KIX).collect();
+        let mut reads = Vec::new();
+        read_reduced(
+            &gray,
+            [width, height],
+            false,
+            &selected,
+            &mut regions::Regions::default(),
+            &mut reads,
+        );
+        let texts: Vec<&str> = reads.iter().map(|r| r.text.as_str()).collect();
+        assert_eq!(texts, ["2500GG30250"]);
     }
 
     #[test]

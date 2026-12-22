@@ -289,6 +289,109 @@ fn dark_length(profile: &[f64], start: f64) -> f64 {
     STEP * usize_f64(last - first)
 }
 
+/// Tilts in degrees about a row's axis for the combs along it: a short row gives
+/// the axis only roughly, and a degree off leaves a symbol's band over its length.
+const TILTS: [f64; 5] = [0., -1., 1., -2., 2.];
+/// Least span along a row, as a fraction of the longest of its tilts, for a comb.
+/// Tilted off the symbol, the band leaves it before its end; such a short span read
+/// a part of a KIX symbol, which has no check character.
+const SPAN_KEEP: f64 = 0.9;
+
+/// Combs along a row of `bars` evenly spaced bars (its `polygon`), out to where
+/// the band every bar crosses turns light: the symbol of which the row is a part,
+/// when its other bars broke up in the threshold image. One for each of the
+/// [`TILTS`] whose span is long enough ([`SPAN_KEEP`]), longest first.
+#[must_use]
+pub fn along_row(gray: &[u8], size: [usize; 2], polygon: &[[f32; 2]; 4], bars: usize) -> Vec<Comb> {
+    let p = polygon.map(|q| q.map(f64::from));
+    let along = [p[1][0] - p[0][0], p[1][1] - p[0][1]];
+    let length = along[0].hypot(along[1]);
+    if length < 4. || bars < 2 {
+        return Vec::new();
+    }
+    let axis = [along[0] / length, along[1] / length];
+    let side = [p[3][0] - p[0][0], p[3][1] - p[0][1]];
+    let width = (side[0] * axis[1] - side[1] * axis[0]).abs();
+    let centre = [
+        (p[0][0] + p[1][0] + p[2][0] + p[3][0]) / 4.,
+        (p[0][1] + p[1][1] + p[2][1] + p[3][1]) / 4.,
+    ];
+    let pitch = length / usize_f64(bars);
+    // The longest symbols have 78 bars, and the row may be at either end.
+    let reach = 80. * pitch;
+    let mut out = Vec::new();
+    for tilt in TILTS {
+        let (sin, cos) = f64::to_radians(tilt).sin_cos();
+        let axis = [axis[0] * cos - axis[1] * sin, axis[0] * sin + axis[1] * cos];
+        let probe = Comb {
+            centre,
+            axis,
+            length,
+            width,
+        };
+        let frame = Frame {
+            gray,
+            size,
+            comb: &probe,
+        };
+        let Some(across) = frame.across() else {
+            continue;
+        };
+        let tall = across.v1 - across.v0;
+        let band = if across.middle >= across.upper.max(across.lower) {
+            [0.4, 0.6]
+        } else if across.lower > across.upper {
+            [0.05, 0.25]
+        } else {
+            [0.75, 0.95]
+        };
+        let rs: Vec<f64> = steps(-reach, reach, STEP).collect();
+        let profile: Vec<f64> = rs
+            .iter()
+            .map(|&r| mean(steps(band[0], band[1], 0.1).map(|f| frame.at(r, across.v0 + f * tall))))
+            .collect();
+        let radius = f64_usize(pitch / STEP).max(1);
+        let smooth: Vec<f64> = (0..profile.len())
+            .map(|i| {
+                mean(
+                    profile[i.saturating_sub(radius)..(i + radius + 1).min(profile.len())]
+                        .iter()
+                        .copied(),
+                )
+            })
+            .collect();
+        let Some(middle) = rs.iter().position(|&r| r >= 0.) else {
+            continue;
+        };
+        let mut inner: Vec<f64> = (0..rs.len())
+            .filter(|&i| rs[i].abs() <= length / 2.)
+            .map(|i| smooth[i])
+            .collect();
+        if inner.is_empty() {
+            continue;
+        }
+        let half = inner.len() / 2;
+        let level = *inner.select_nth_unstable_by(half, f64::total_cmp).1;
+        let floor = smooth.iter().copied().fold(f64::MAX, f64::min);
+        let (lo, hi) = span(&smooth, middle, floor + 0.5 * (level - floor));
+        let (r0, r1) = (rs[lo], rs[hi]);
+        if r1 - r0 < length {
+            continue;
+        }
+        let point = frame.point(f64::midpoint(r0, r1), f64::midpoint(across.v0, across.v1));
+        out.push(Comb {
+            centre: point,
+            axis,
+            length: r1 - r0,
+            width: tall,
+        });
+    }
+    let longest = out.iter().map(|c| c.length).fold(0., f64::max);
+    out.retain(|c| c.length >= SPAN_KEEP * longest);
+    out.sort_by(|a, b| b.length.total_cmp(&a.length));
+    out
+}
+
 /// The postal row of `comb` read from gray levels: two-state if `mask` holds
 /// POSTNET or PLANET, else four-state of one of `lengths` that `read` accepts.
 #[must_use]
