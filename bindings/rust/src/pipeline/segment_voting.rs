@@ -68,11 +68,14 @@ const FINE_READ_LENGTH: f64 = 80.;
 const FINE_WORK: f64 = 1152.;
 #[cfg(not(feature = "low"))]
 const FINE_REPEAT: f64 = 0.5;
-/// A frame of more than [`EMPTY_MIN_SIDE`] pixels in which nothing was read is voted again
-/// on a raster of [`EMPTY_WORK`] pixels: a sheet of small labels in a 20-megapixel photo
-/// leaves too few bar segments on the working raster, and even on [`FINE_WORK`].
+/// A frame of more than [`EMPTY_MIN_SIDE`] pixels with [`EMPTY_MIN_BOXES`] boxes but no linear
+/// read is voted again on a raster of [`EMPTY_WORK`] pixels: a sheet of small labels in a
+/// 20-megapixel photo leaves too few bar segments on the working raster, and even on
+/// [`FINE_WORK`], to outline its symbols, but enough for several boxes.
 #[cfg(not(feature = "low"))]
 const EMPTY_MIN_SIDE: f64 = 3000.;
+#[cfg(not(feature = "low"))]
+const EMPTY_MIN_BOXES: usize = 6;
 #[cfg(not(feature = "low"))]
 const EMPTY_WORK: f64 = 1536.;
 
@@ -792,16 +795,16 @@ pub(crate) fn fine_boxes(
     ))
 }
 
-/// The boxes of a second vote over a frame in which nothing was read (see [`EMPTY_WORK`]), or
-/// `None` where the frame is not voted again. Boxes that repeat one of `proposals` or
-/// `further`, the first vote's, are left out.
+/// The boxes of a second vote over a frame that looks like a sheet of small labels but gave no
+/// linear read (see [`EMPTY_WORK`]), or `None` where the frame is not voted again. Boxes that
+/// repeat one of `proposals` or `further`, the first vote's, are left out.
 #[cfg(not(feature = "low"))]
 pub(crate) fn empty_frame_boxes(
     image: Image<'_>,
     proposals: &[Proposal],
     further: &[Proposal],
 ) -> Option<Vec<Proposal>> {
-    (image.width.max(image.height) as f64 > EMPTY_MIN_SIDE)
+    (image.width.max(image.height) as f64 > EMPTY_MIN_SIDE && proposals.len() >= EMPTY_MIN_BOXES)
         .then(|| finer_boxes(image, EMPTY_WORK, &[], proposals, further))
 }
 
@@ -988,7 +991,16 @@ mod tests {
         let narrow = image(&data[..width * 1000], 1000, 1000);
         assert!(fine_boxes(narrow, &[small], &[], &[]).is_none());
         // Without reads, only a frame of more than 3000 pixels is voted again.
-        assert!(empty_frame_boxes(frame, &[], &[]).is_none());
+        assert!(empty_frame_boxes(frame, &[elsewhere(); EMPTY_MIN_BOXES], &[]).is_none());
+    }
+
+    /// A box of the first vote in a corner without symbols.
+    #[cfg(not(feature = "low"))]
+    fn elsewhere() -> Proposal {
+        Proposal {
+            polygon: [[0., 0.], [90., 0.], [90., 40.], [0., 40.]],
+            score: 1.,
+        }
     }
 
     #[cfg(not(feature = "low"))]
@@ -1007,7 +1019,10 @@ mod tests {
             x += bar + 3 + (k * 7) % 3;
         }
         let frame = image(&data, width, height);
-        let boxes = empty_frame_boxes(frame, &[], &[]).expect("voted again");
+        // One box is not yet a sheet.
+        assert!(empty_frame_boxes(frame, &[elsewhere()], &[]).is_none());
+        let known = [elsewhere(); EMPTY_MIN_BOXES];
+        let boxes = empty_frame_boxes(frame, &known, &[]).expect("voted again");
         assert!(
             boxes.iter().any(|p| {
                 let [cx, cy] = [

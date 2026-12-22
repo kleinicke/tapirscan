@@ -801,8 +801,7 @@ impl Scanner {
                 // scan's when it voted again, with the first boxes' readers and then the gray
                 // readers. Retail symbols there are the primary scan's. Such boxes include
                 // unread 2D rows, in which short ITF, without a check digit, can read. A very
-                // large frame in which nothing at all was read votes again too, after a
-                // primary scan only: the cheaper scans without retail found nothing there.
+                // large frame with several boxes and no linear read votes again too.
                 #[cfg(not(feature = "low"))]
                 {
                     let voted;
@@ -815,7 +814,7 @@ impl Scanner {
                                 .filter(|r| is_linear_read(r))
                                 .map(|r| r.polygon)
                                 .collect();
-                            voted = if reads.is_empty() && primary.is_some() {
+                            voted = if linear.is_empty() {
                                 crate::pipeline::segment_voting::empty_frame_boxes(
                                     image, proposals, further,
                                 )

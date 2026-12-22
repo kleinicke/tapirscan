@@ -34,6 +34,10 @@
   blurred: the outline now follows the printed rows from the start pattern to their
   end. Small symbols are read from a copy enlarged twice. On 455 test photos with
   1,156 PDF417 codes, Medium reads 546 instead of 478 and Low 525 instead of 456.
+- Medium and High read large photos of label sheets also when only linear formats
+  other than EAN and UPC are selected: 359 instead of 189 of the labelled codes on
+  231 test photos. Other photos over 3,000 pixels without a linear code are scanned
+  2 % faster with the default formats.
 - The writer API (`tapirscan/write`, `tapirscan.write`) is no longer a preview.
 - Medium reads Data Matrix codes in large photos (long side over 3,072 pixels)
   faster, about 8–10 % less scan time on 12-megapixel photos with the common
