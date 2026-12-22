@@ -23,16 +23,8 @@ impl Execution {
         Self {
             policy,
             association: candidate_scanner::AssociationBudget {
-                checks_left: if policy.complete {
-                    usize::MAX
-                } else {
-                    policy.max_association_checks
-                },
-                pixels_left: if policy.complete {
-                    usize::MAX
-                } else {
-                    policy.max_association_pixels
-                },
+                checks_left: policy.max_association_checks,
+                pixels_left: policy.max_association_pixels,
             },
             reuse: ReuseBudget {
                 remaining: policy.max_association_checks,
@@ -107,20 +99,17 @@ impl CandidateScanner {
             {
                 continue;
             }
-            let mut budget = remaining;
-            if !run.policy.complete {
-                budget = budget
-                    .min(
-                        run.policy
-                            .max_retry_paths_per_frame
-                            .saturating_sub(run.used),
-                    )
-                    .min(
-                        run.policy
-                            .max_retry_paths_per_candidate
-                            .saturating_sub(c.work.retry_paths),
-                    );
-            }
+            let mut budget = remaining
+                .min(
+                    run.policy
+                        .max_retry_paths_per_frame
+                        .saturating_sub(run.used),
+                )
+                .min(
+                    run.policy
+                        .max_retry_paths_per_candidate
+                        .saturating_sub(c.work.retry_paths),
+                );
             let before = budget;
             crate::lowres::recover(im, c, &mut budget, &mut run.association);
             remaining -= before - budget;
@@ -176,7 +165,7 @@ impl CandidateScanner {
         {
             return;
         }
-        if (!policy.complete && *used >= policy.max_retry_paths_per_frame)
+        if *used >= policy.max_retry_paths_per_frame
             || c.work.retry_paths >= policy.max_retry_paths_per_candidate
         {
             c.work.retry_paths_pending += 1;
@@ -213,11 +202,11 @@ impl CandidateScanner {
         let used = &mut run.used;
         let budget = &mut run.association;
         for step in 0..policy.max_retry_paths_per_candidate {
-            if !policy.complete && *used >= policy.max_retry_paths_per_frame {
+            if *used >= policy.max_retry_paths_per_frame {
                 break;
             }
             for (c, p) in outputs.iter_mut().zip(plans) {
-                if !policy.complete && *used >= policy.max_retry_paths_per_frame {
+                if *used >= policy.max_retry_paths_per_frame {
                     break;
                 }
                 let Some((m, paths)) = p else { continue };
@@ -292,11 +281,11 @@ impl CandidateScanner {
         let policy = run.policy;
         let used = &mut run.used;
         for step in 0..policy.max_retry_paths_per_candidate {
-            if !policy.complete && *used >= policy.max_retry_paths_per_frame {
+            if *used >= policy.max_retry_paths_per_frame {
                 break;
             }
             for ((c, p), extra) in outputs.iter_mut().zip(plans).zip(confirmation) {
-                if !policy.complete && *used >= policy.max_retry_paths_per_frame {
+                if *used >= policy.max_retry_paths_per_frame {
                     break;
                 }
                 #[cfg(feature = "mode-low")]

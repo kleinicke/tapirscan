@@ -23,10 +23,8 @@ pub(crate) use recovery::{
 };
 
 #[cfg(feature = "low")]
-pub(crate) fn enabled(options: ScanOptions, mask: u64) -> bool {
-    crate::LOW_FAST_PATH
-        && mask & crate::format_registry::LINEAR_MASK != 0
-        && !options.finish_candidates
+pub(crate) fn enabled(mask: u64) -> bool {
+    mask & crate::format_registry::LINEAR_MASK != 0
 }
 
 // Scan-row positions, as fractions of the box height.
@@ -222,7 +220,7 @@ pub(crate) fn scan(
         let boxes = &proposals[..local_count];
         recover_gray(image, boxes, mask, &mut scanner.fast_profiles, &mut reads)?;
     }
-    let reads = finalize_reads(reads, &mut unread, image, mask, options.multiple);
+    let reads = finalize_reads(reads, &mut unread, image, mask);
     let raw = options.retain_diagnostics.then(|| {
         let mut local_proposals = proposals[..local_count].to_vec();
         let unscanned = if sheet_scanned { 0 } else { sheet_count };
@@ -272,7 +270,6 @@ fn finalize_reads(
     unread: &mut Vec<Region>,
     image: Image<'_>,
     mask: u64,
-    multiple: bool,
 ) -> Vec<Read> {
     let mut reads = drop_nested_short_retail(keep_one_per_symbol(
         crate::linear_duplicates::merge_fast(reads, image),
@@ -281,9 +278,6 @@ fn finalize_reads(
         remove_decoded_regions(unread, &reads);
     }
     reads.sort_by_key(|r| std::cmp::Reverse(r.support));
-    if !multiple {
-        reads.truncate(1);
-    }
     reads
 }
 
@@ -362,7 +356,7 @@ fn diagnostics(
 ) -> serde_json::Value {
     let mut raw = serde_json::json!({
         "schemaVersion": 2, "mode": "low", "policy": "low-fast",
-        "multiple": options.multiple, "elapsedMs": 0.,
+        "elapsedMs": 0.,
         "localizationLimited": false, "lines": lines,
         "scan": {"barcodes": [], "unfinished": true}
     });

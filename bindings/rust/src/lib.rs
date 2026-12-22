@@ -55,10 +55,6 @@ impl Image<'_> {
     reason = "Independent effort and output controls are not mutually exclusive states."
 )]
 pub struct ScanOptions {
-    /// Finish selected EAN/UPC candidate work beyond shared frame budgets.
-    pub finish_candidates: bool,
-    /// False returns at most the highest-support decoded read after the full scan.
-    pub multiple: bool,
     /// Permit early termination at an accepted stage boundary.
     pub stop_after_first: bool,
     /// Include localization proposals, search windows and per-candidate evidence.
@@ -71,8 +67,6 @@ pub struct ScanOptions {
 impl Default for ScanOptions {
     fn default() -> Self {
         Self {
-            finish_candidates: false,
-            multiple: true,
             stop_after_first: false,
             include_regions: false,
             retain_diagnostics: false,
@@ -213,9 +207,7 @@ mod tests {
             .scan_with_options(
                 image(),
                 ScanOptions {
-                    finish_candidates: false,
                     stop_after_first: false,
-                    multiple: false,
                     include_regions: true,
                     retain_diagnostics: true,
                     parallel: true,
@@ -247,22 +239,6 @@ mod tests {
                 )
                 .is_err()
         );
-    }
-    #[test]
-    fn single_selects_support_and_keeps_first_tie() {
-        let make = |support, id| Barcode {
-            detection: barcode_research_core::candidate_scanner::Detection {
-                digits: [id; 13],
-                polygon: [[0., 0.]; 4],
-                support,
-                axis: 0,
-            },
-            candidate_indices: vec![],
-        };
-        let mut reads = vec![make(1, 1), make(4, 2), make(4, 3)];
-        pipeline::select_one(&mut reads);
-        assert_eq!(reads.len(), 1);
-        assert_eq!(reads[0].detection.digits, [2; 13]);
     }
 }
 

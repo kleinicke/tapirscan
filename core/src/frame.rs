@@ -84,18 +84,10 @@ fn reconcile(candidates: Vec<Candidate>, policy: Policy) -> Frame {
 fn remaining_budget(candidates: &[Candidate], policy: Policy) -> AssociationBudget {
     let used_checks: usize = candidates.iter().map(|c| c.work.association_checks).sum();
     AssociationBudget {
-        checks_left: if policy.complete {
-            usize::MAX
-        } else {
-            policy.max_association_checks.saturating_sub(used_checks)
-        },
-        pixels_left: if policy.complete {
-            usize::MAX
-        } else {
-            policy
-                .max_association_pixels
-                .saturating_sub(candidates.iter().map(|c| c.work.continuity_samples).sum())
-        },
+        checks_left: policy.max_association_checks.saturating_sub(used_checks),
+        pixels_left: policy
+            .max_association_pixels
+            .saturating_sub(candidates.iter().map(|c| c.work.continuity_samples).sum()),
     }
 }
 

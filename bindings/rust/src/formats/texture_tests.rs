@@ -42,7 +42,6 @@ fn texts(data: &[u8], mask: u64) -> Vec<String> {
         .scan_formats_typed_with_addons(
             image(data),
             crate::ScanOptions {
-                multiple: true,
                 ..crate::ScanOptions::default()
             },
             mask,
@@ -102,7 +101,6 @@ fn ring_frames_keep_no_retail_proposals() {
             .scan_with_options(
                 image(&data),
                 crate::ScanOptions {
-                    multiple: true,
                     include_regions: true,
                     ..crate::ScanOptions::default()
                 },
@@ -164,7 +162,6 @@ fn random_bar_frames_keep_no_retail_proposals() {
         .scan_with_options(
             image,
             crate::ScanOptions {
-                multiple: true,
                 include_regions: true,
                 ..crate::ScanOptions::default()
             },
@@ -204,7 +201,6 @@ fn fine_ring_and_stripe_frames_keep_few_retail_proposals() {
             .scan_with_options(
                 image(&data),
                 crate::ScanOptions {
-                    multiple: true,
                     include_regions: true,
                     ..crate::ScanOptions::default()
                 },

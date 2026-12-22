@@ -1,17 +1,9 @@
 use super::*;
 
 #[test]
-fn public_low_selection_preserves_explicit_recovery_requests() {
-    let basic = ScanOptions::default();
-    assert_eq!(enabled(basic, 1), crate::LOW_FAST_PATH);
-    assert!(!enabled(basic, 512));
-    assert!(!enabled(
-        ScanOptions {
-            finish_candidates: true,
-            ..basic
-        },
-        1
-    ));
+fn only_selections_with_a_linear_format_use_the_fast_reader() {
+    assert!(enabled(1));
+    assert!(!enabled(512));
 }
 
 /// Independent ZXing-writer module patterns, reproduced without an encoder dependency.

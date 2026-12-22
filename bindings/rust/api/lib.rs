@@ -339,13 +339,11 @@ impl Scanner {
                     stride: source.stride,
                 };
                 let settings = selected::ScanOptions {
-                    multiple: true,
                     // Derived Code 39 variants may discard a decoded base symbol.
                     stop_after_first: stop_after_first
                         && !code39_variants::selected(formats.bits()),
                     include_regions: diagnostics,
                     retain_diagnostics: diagnostics,
-                    finish_candidates: false,
                     parallel: self.options.parallel,
                 };
                 let policy = match addons {

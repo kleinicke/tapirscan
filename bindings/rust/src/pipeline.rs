@@ -1,5 +1,7 @@
 use super::{Error, Image, ImageView, Proposal, Quad, Result, ScanOptions, Scanner};
-use barcode_research_core::{frame::Barcode, multi_scan::Policy};
+#[cfg(not(feature = "low"))]
+use barcode_research_core::frame::Barcode;
+use barcode_research_core::multi_scan::Policy;
 
 #[cfg(not(feature = "low"))]
 mod retry_mask;
@@ -102,7 +104,7 @@ fn scan_prepared(
         None
     };
     candidates.extend(search_window);
-    let policy = scan_policy(image, &localization.proposals, coverage, options);
+    let policy = scan_policy(image, &localization.proposals, coverage);
 
     #[cfg(not(feature = "low"))]
     scanner
@@ -127,7 +129,7 @@ fn scan_prepared(
     {
         drop_short_ghosts(&scan, &mut retail);
         merge_cross_list_duplicates(&scan, &mut retail);
-        finish_primary(&mut scan, image, consolidate, options.multiple);
+        finish_primary(&mut scan, image, consolidate);
         return Ok(Result {
             proposals: localization.proposals,
             further_proposals: localization.sheet,
@@ -218,7 +220,7 @@ fn scan_prepared(
     drop_short_ghosts(&scan, &mut retail);
     #[cfg(not(feature = "low"))]
     merge_cross_list_duplicates(&scan, &mut retail);
-    finish_primary(&mut scan, image, consolidate, options.multiple);
+    finish_primary(&mut scan, image, consolidate);
     Ok(Result {
         proposals: localization.proposals,
         #[cfg(not(feature = "low"))]
@@ -461,18 +463,12 @@ fn frame_box(image: Image<'_>) -> std::result::Result<Quad, Error> {
     Ok([[0., 0.], [right, 0.], [right, bottom], [0., bottom]])
 }
 
-fn scan_policy(
-    image: Image<'_>,
-    proposals: &[Proposal],
-    coverage: &[Quad],
-    options: ScanOptions,
-) -> Policy {
+fn scan_policy(image: Image<'_>, proposals: &[Proposal], coverage: &[Quad]) -> Policy {
     #[cfg(feature = "low")]
     let _ = (image, proposals, coverage);
     #[cfg(not(feature = "low"))]
     let retry_mask = retry_mask::retry_mask(image, proposals);
     Policy {
-        complete: options.finish_candidates,
         #[cfg(not(feature = "low"))]
         candidate_retry_mask: super::formats::uncovered_mask(proposals, coverage, retry_mask),
         transition_cleanup: true,
@@ -568,32 +564,9 @@ pub(crate) fn checked_image(image: Image<'_>) -> std::result::Result<ImageView<'
     )
 }
 
-pub(super) fn select_one(reads: &mut Vec<Barcode>) {
-    // A strict improvement preserves the first result on equal support.
-    let mut best = 0;
-    for i in 1..reads.len() {
-        if reads[i].detection.support > reads[best].detection.support {
-            best = i;
-        }
-    }
-    if !reads.is_empty() {
-        let selected = reads.remove(best);
-        reads.clear();
-        reads.push(selected);
-    }
-}
-
-fn finish_primary(
-    scan: &mut super::ScanResult,
-    image: Image<'_>,
-    consolidate: bool,
-    multiple: bool,
-) {
+fn finish_primary(scan: &mut super::ScanResult, image: Image<'_>, consolidate: bool) {
     if consolidate {
         super::linear_duplicates::merge_primary(&mut scan.frame.barcodes, image);
-    }
-    if !multiple {
-        select_one(&mut scan.frame.barcodes);
     }
 }
 

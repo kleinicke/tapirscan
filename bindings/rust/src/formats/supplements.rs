@@ -87,16 +87,10 @@ pub(super) fn apply(
             keep
         });
     }
-    // One result was asked for: the best one; the others become undecoded regions.
-    let mut demoted = Vec::new();
-    if !options.multiple && scan.barcodes.len() > 1 {
-        demoted = scan.barcodes.split_off(1);
-    }
     if options.include_regions {
         scan.undecoded.extend(
             withheld
                 .into_iter()
-                .chain(demoted.iter().map(|b| (b.format, b.polygon)))
                 .map(|(format, polygon)| UndecodedRegion {
                     format: Some(format),
                     polygon,
@@ -107,7 +101,6 @@ pub(super) fn apply(
         update_diagnostics(
             raw,
             scan.barcodes.as_slice(),
-            options,
             start.elapsed().as_secs_f64() * 1000.0,
         );
     }
@@ -227,12 +220,7 @@ fn sweep(
 }
 
 /// Mirror the supplements and the kept results in the raw diagnostics.
-fn update_diagnostics(
-    raw: &mut Value,
-    barcodes: &[scanner_types::Barcode],
-    options: ScanOptions,
-    elapsed_ms: f64,
-) {
+fn update_diagnostics(raw: &mut Value, barcodes: &[scanner_types::Barcode], elapsed_ms: f64) {
     if let Some(reads) = raw["scan"]["barcodes"].as_array_mut() {
         let mut kept = Vec::new();
         let mut used = vec![false; barcodes.len()];
@@ -263,7 +251,6 @@ fn update_diagnostics(
         }
         *reads = kept;
     }
-    raw["multiple"] = json!(options.multiple);
     if let Some(total) = raw["elapsedMs"].as_f64() {
         raw["elapsedMs"] = json!(total + elapsed_ms);
     }
@@ -286,7 +273,7 @@ mod supplement_area_tests {
             serde_json::from_value(second.clone()).expect("valid second copy");
         retained.ean_add_on = Some("05".to_owned());
         let mut raw = serde_json::json!({"scan": {"barcodes": [first, second]}});
-        super::update_diagnostics(&mut raw, &[retained], crate::ScanOptions::default(), 0.);
+        super::update_diagnostics(&mut raw, &[retained], 0.);
         let reads = raw["scan"]["barcodes"].as_array().expect("barcode list");
         assert_eq!(reads.len(), 1);
         assert_eq!(reads[0]["polygon"], second["polygon"]);

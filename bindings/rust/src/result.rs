@@ -23,7 +23,6 @@ pub(crate) fn value(
     let mut output = json!({
         "schemaVersion": 2,
         "mode": mode,
-        "multiple": result.options.multiple,
         "elapsedMs": elapsed_ms,
         "localizationLimited": result.localization_work_limited,
         "scan": scan,

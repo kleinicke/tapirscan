@@ -163,7 +163,6 @@ impl Scanner {
             // without them, then the supplement stage attaches or requires them.
             // Composites read their linear part too and join the two halves first.
             let all = ScanOptions {
-                multiple: true,
                 stop_after_first: false,
                 ..options
             };
@@ -230,7 +229,7 @@ impl Scanner {
     ) -> Result<EngineScan, Error> {
         validate(image, mask)?;
         #[cfg(feature = "low")]
-        if crate::fast_linear::enabled(options, mask) {
+        if crate::fast_linear::enabled(mask) {
             return crate::fast_linear::scan(self, image, options, mask);
         }
 
@@ -242,11 +241,6 @@ impl Scanner {
             return Ok(first);
         }
         let start = crate::timer::Timer::start();
-        // Rank only after all selected readers have finished.
-        let full_options = ScanOptions {
-            multiple: true,
-            ..options
-        };
         let shared_retail = shares_short_retail(mask);
         let additional_mask = mask & !(if shared_retail { SHORT_RETAIL } else { 0 });
         let (extras, coverage) = scan_additional(
@@ -258,7 +252,7 @@ impl Scanner {
         )?;
         let matrix_hit = options.stop_after_first && has_verified_matrix(&extras);
         let primary = if !matrix_hit && (shared_retail || mask & PRIMARY_RETAIL != 0) {
-            Some(self.scan_primary(image, full_options, &coverage, shared_retail, mask)?)
+            Some(self.scan_primary(image, options, &coverage, shared_retail, mask)?)
         } else {
             None
         };
@@ -428,7 +422,7 @@ fn first_result(
 fn ranked_result(
     image: Image<'_>,
     mut reads: Vec<Read>,
-    mut unread: Vec<Region>,
+    unread: Vec<Region>,
     unfinished: bool,
     primary: Option<&crate::Result>,
     options: ScanOptions,
@@ -436,18 +430,6 @@ fn ranked_result(
 ) -> Result<EngineScan, Error> {
     rank_reads(&mut reads);
     let raw = format_diagnostics(primary, &reads, &unread, options, elapsed_ms)?;
-    if !options.multiple && reads.len() > 1 {
-        let remaining = reads.split_off(1);
-        if options.include_regions {
-            unread.extend(remaining.into_iter().map(|read| Region {
-                format: read.format,
-                text: read.text,
-                polygon: read.polygon,
-                support: read.support,
-                localization_score: None,
-            }));
-        }
-    }
     typed_result(image, reads, unread, unfinished, raw)
 }
 
@@ -464,7 +446,7 @@ fn format_diagnostics(
     let mut raw = if let Some(primary) = primary {
         crate::result::value(primary, MODE, 0.0)?
     } else {
-        json!({"schemaVersion":2,"mode":MODE,"multiple":true,"elapsedMs":0.0,"localizationLimited":false,"scan":{"barcodes":[],"unfinished":false}})
+        json!({"schemaVersion":2,"mode":MODE,"elapsedMs":0.0,"localizationLimited":false,"scan":{"barcodes":[],"unfinished":false}})
     };
     if options.include_regions {
         let mut regions: Vec<_> = reads
@@ -481,7 +463,6 @@ fn format_diagnostics(
         );
         raw["scan"]["regions"] = json!(regions);
     }
-    raw["multiple"] = json!(options.multiple);
     raw["elapsedMs"] = json!(elapsed_ms);
     Ok(Some(raw))
 }
@@ -2585,7 +2566,6 @@ mod finer_localization_tests {
             .scan_formats_typed_with_addons(
                 image,
                 crate::ScanOptions {
-                    multiple: true,
                     ..crate::ScanOptions::default()
                 },
                 32,

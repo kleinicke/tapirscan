@@ -26,9 +26,6 @@ pub struct Policy {
     #[cfg(not(feature = "mode-low"))]
     /// Deep-retry selection; initial discovery remains enabled for every candidate.
     pub candidate_retry_mask: u64,
-    /// Remove shared frame execution/association budgets. Per-candidate effort,
-    /// weak-candidate deferral, sampling geometry and safety caps still apply.
-    pub complete: bool,
     pub max_retry_paths_per_candidate: usize,
     pub max_retry_paths_per_frame: usize,
     pub max_association_checks: usize,
@@ -44,7 +41,6 @@ impl Default for Policy {
         Self {
             #[cfg(not(feature = "mode-low"))]
             candidate_retry_mask: u64::MAX,
-            complete: false,
             max_retry_paths_per_candidate: 512,
             max_retry_paths_per_frame: 8192,
             max_association_checks: 200_000,
@@ -903,54 +899,6 @@ mod adaptive_multi_tests {
         let mut c = a.clone();
         c.digits[0] = 2;
         assert!(multiple_initial([&a, &c].into_iter()));
-    }
-}
-#[cfg(test)]
-mod completion_tests {
-    use super::*;
-    #[test]
-    fn completion_ignores_frame_budget_but_preserves_candidate_effort() {
-        let pixels = vec![255; 600 * 300];
-        let im = ImageView::new(&pixels, 600, 300, 1, 600).unwrap();
-        let q = [[0., 0.], [599., 0.], [599., 299.], [0., 299.]];
-        let policy = Policy {
-            max_retry_paths_per_frame: 0,
-            ..Policy::default()
-        };
-        let mut engine = CandidateScanner::default();
-        let bounded = engine.scan_scaled(im, &[q; 3], policy).unwrap();
-        let complete = engine
-            .scan_scaled(
-                im,
-                &[q; 3],
-                Policy {
-                    complete: true,
-                    ..policy
-                },
-            )
-            .unwrap();
-        let reference = engine
-            .scan_scaled(
-                im,
-                &[q; 3],
-                Policy {
-                    max_retry_paths_per_frame: 65536,
-                    ..policy
-                },
-            )
-            .unwrap();
-        assert!(bounded.iter().all(|c| c.work.retry_paths == 0));
-        for (c, r) in complete.iter().zip(&reference) {
-            assert!(c.work.retry_paths > 0);
-            assert_eq!(c.work.retry_paths, r.work.retry_paths);
-            assert_eq!(c.work.retry_paths_pending, r.work.retry_paths_pending);
-            #[cfg(feature = "mode-low")]
-            assert_eq!(
-                c.work.structural_retry_skipped,
-                r.work.structural_retry_skipped
-            );
-            assert!(c.work.retry_paths <= policy.max_retry_paths_per_candidate);
-        }
     }
 }
 #[cfg(not(feature = "mode-low"))]
