@@ -209,15 +209,17 @@ fn set_c(v: usize) -> Modules {
     !set_a(v) & 0x7f
 }
 
-/// Blurred bar edges at the sample positions within [`Edges::REACH`] modules.
+/// A blurred edge at the samples of the [`Edges::REACH`] modules before and after it.
+type Edge = [f32; 2 * Edges::REACH * SUB + SUB];
+
+/// Both edges of blurred bars.
 struct Edges {
-    rise: [[f32; SUB]; Self::SPAN],
-    fall: [[f32; SUB]; Self::SPAN],
+    rise: Edge,
+    fall: Edge,
 }
 
 impl Edges {
     const REACH: usize = 5;
-    const SPAN: usize = 2 * Self::REACH + 1;
     /// Bars blurred by `sigma` modules and wider by `growth` modules than drawn.
     fn new(sigma: f32, growth: f32) -> Self {
         Self::tables(growth, |past| phi(past / sigma))
@@ -229,20 +231,15 @@ impl Edges {
     /// How those change with `growth`.
     fn by_growth(sigma: f32, growth: f32) -> Self {
         let mut tables = Self::tables(growth, |past| bell(past / sigma) / (2. * sigma));
-        for v in tables.fall.as_flattened_mut() {
+        for v in &mut tables.fall {
             *v = -*v;
         }
         tables
     }
     fn tables(growth: f32, value: impl Fn(f32) -> f32) -> Self {
-        let table = |shift: f32| {
-            std::array::from_fn(|k| {
-                std::array::from_fn(|s| {
-                    // The sample lies `s` samples into the module `REACH - k` past the edge.
-                    let past = usize_f32(Self::REACH) - usize_f32(k)
-                        + (usize_f32(s) + 0.5) / usize_f32(SUB);
-                    value(past + shift)
-                })
+        let table = |shift: f32| -> Edge {
+            std::array::from_fn(|i| {
+                value((usize_f32(i) + 0.5) / usize_f32(SUB) - usize_f32(Self::REACH) + shift)
             })
         };
         Self {
@@ -257,17 +254,29 @@ impl Edges {
     }
     /// The sum of the edges, and of `full` where dark modules go on.
     fn sum(&self, bits: Modules, from: usize, out: &mut [f32], full: f32) {
-        // Shifted so that every edge in reach has a module before it.
+        // Bit `m` is module `m - REACH - 1`, the last one before those in reach of module `m`.
         let bits = bits << (QUIET + Self::REACH + 1);
         for (at, samples) in (from..).zip(out.as_chunks_mut::<SUB>().0) {
-            let window = bits >> at;
-            *samples = [if window & 1 == 1 { full } else { 0. }; SUB];
-            for (k, (rise, fall)) in self.rise.iter().zip(&self.fall).enumerate() {
-                match (window >> k) & 3 {
-                    0b10 => samples.iter_mut().zip(rise).for_each(|(v, e)| *v += e),
-                    0b01 => samples.iter_mut().zip(fall).for_each(|(v, e)| *v -= e),
-                    _ => {}
-                }
+            *samples = [if bits >> at & 1 == 1 { full } else { 0. }; SUB];
+        }
+        // An edge between bits `at` and `at + 1` reaches modules `at - 2 * REACH..=at`.
+        let mut edges = (bits ^ bits >> 1) >> from;
+        while edges != 0 {
+            let at = edges.trailing_zeros() as usize;
+            edges &= edges - 1;
+            let first = at.saturating_sub(2 * Self::REACH);
+            let Some(out) = out.get_mut(first * SUB..) else {
+                break;
+            };
+            let hidden = (first + 2 * Self::REACH - at) * SUB;
+            if bits >> (from + at + 1) & 1 == 1 {
+                out.iter_mut()
+                    .zip(&self.rise[hidden..])
+                    .for_each(|(v, e)| *v += e);
+            } else {
+                out.iter_mut()
+                    .zip(&self.fall[hidden..])
+                    .for_each(|(v, e)| *v -= e);
             }
         }
     }

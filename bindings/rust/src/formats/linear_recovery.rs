@@ -1,17 +1,16 @@
 //! Ordered, bounded recovery of linear symbols inside localized source regions.
 use super::{
-    NON_RETAIL_LINEAR, PRIMARY_RETAIL, SHORT_RETAIL, SWEPT, contains_point, first_result,
-    gray_image, is_label_sheet_sized, is_large_frame, is_linear_read, scan_reader,
-    swept_without_retail,
+    BOXED_LINEAR, NON_RETAIL_LINEAR, PRIMARY_RETAIL, SHORT_RETAIL, SWEPT, contains_point,
+    first_result, gray_image, is_label_sheet_sized, is_large_frame, is_linear_read, requested,
+    scan_reader, swept_without_retail,
 };
-use crate::format_registry::{ENGINE_OPT_IN_MASK, LINEAR_MASK};
+use crate::format_registry::LINEAR_MASK;
 use crate::read::{Read, Region};
 use crate::{Error, Image, ScanOptions, Scanner, geometry::overlap_quads};
 use barcode_multiformat::formats::{
     CODABAR, CODE39, CODE93, CODE128, COMMON_LINEAR_MASK, DATA_BAR, DATA_BAR_EXPANDED, EAN8, EAN13,
     ITF, MSI_PLESSEY, RETAIL_MASK, UPCE,
 };
-use barcode_multiformat::gray_linear::Symbology;
 
 /// EAN-13/UPC-A reads that mark a large frame as a batch frame (shelf, carton).
 const RETAIL_BATCH_READS: usize = 8;
@@ -279,7 +278,62 @@ fn polarity_probe(
     Ok((extra, regions))
 }
 
+/// Read the linear formats of `mask` in `boxes` of a second vote, then from the gray levels of
+/// those still unread the formats other than EAN/UPC. Such boxes include unread 2D rows, in which MSI
+/// and short ITF, with a weak or no check digit, can read.
+fn read_boxes(
+    image: Image<'_>,
+    boxes: &[crate::Proposal],
+    mask: u64,
+    known: &[Read],
+    sampler: &mut barcode_research_core::fast_profile::Sampler,
+) -> Result<Vec<Read>, Error> {
+    let (mut reads, _) =
+        crate::fast_linear::recover_proposals_hinted(image, boxes, mask, sampler, &mut Vec::new())?;
+    let gray = crate::fast_linear::gray_symbologies(mask & !MSI_PLESSEY);
+    if !gray.is_empty() {
+        let rest = boxes.iter().filter(|p| unread_by(&reads, p));
+        let known: Vec<_> = known.iter().chain(&reads).cloned().collect();
+        let found = crate::fast_linear::recover_gray_linear(image, rest, &gray, &known, sampler)?;
+        reads.extend(found);
+    }
+    reads.retain(|read| read.format != "ITF" || read.text.len() >= FINE_ITF_DIGITS);
+    Ok(reads)
+}
+
+fn unread_by(reads: &[Read], p: &crate::Proposal) -> bool {
+    !reads
+        .iter()
+        .any(|r| overlap_quads(&r.polygon, &p.polygon).0 > 0.)
+}
+
 impl Scanner {
+    /// The last pass over a frame in which nothing at all was read: the best box of a vote that
+    /// counts faint edges as well.
+    pub(super) fn scan_faint(&mut self, image: Image<'_>, mask: u64) -> Result<Vec<Read>, Error> {
+        let mask = mask & (RETAIL_MASK | BOXED_LINEAR);
+        if mask == 0 {
+            return Ok(Vec::new());
+        }
+        let boxes = crate::pipeline::segment_voting::faint_boxes(image);
+        let printed = |p: &crate::Proposal| !crate::texture::texture_proposal(image, &p.polygon);
+        let Some(best) = boxes.into_iter().find(printed) else {
+            return Ok(Vec::new());
+        };
+        let im = crate::pipeline::checked_image(image)?;
+        let mut profiles = std::mem::take(&mut self.fast_profiles);
+        let reads = profiles.with_source_cache(im, |sampler| {
+            let retail = crate::fast_linear::read_gray_retail(im, best.polygon, mask, sampler)
+                .and_then(|read| requested(read, mask));
+            match retail {
+                Some(read) => Ok(vec![read]),
+                None => read_boxes(image, &[best], mask, &[], sampler),
+            }
+        });
+        self.fast_profiles = profiles;
+        reads
+    }
+
     /// The polarity probe of [`Self::recover_linear_regions`] for an EAN-13 selection,
     /// which the primary scan reads alone.
     pub(super) fn inverted_retail(
@@ -393,9 +447,7 @@ impl Scanner {
                 };
                 // Every non-retail linear format reuses the localized boxes; Low does the same in
                 // its fast path. DataBar and DataBar Expanded gained most (Low reads them best).
-                let oriented_mask = mask
-                    & (NON_RETAIL_LINEAR | DATA_BAR | DATA_BAR_EXPANDED | ENGINE_OPT_IN_MASK)
-                    | selected_rare;
+                let oriented_mask = mask & BOXED_LINEAR | selected_rare;
                 // Low's fast path reads UPC-E in the localized boxes with any selection; the
                 // primary scan misses rotated ones. Where the boxes are decoded for other
                 // linear formats anyway and the primary scan read no linear symbol, they are
@@ -788,9 +840,8 @@ impl Scanner {
                 }
                 // Small reads in a large frame: decode the boxes of a finer vote, the primary
                 // scan's when it voted again, with the first boxes' readers and then the gray
-                // readers. Retail symbols there are the primary scan's. Such boxes include
-                // unread 2D rows, in which short ITF, without a check digit, can read. A very
-                // large frame with several boxes and no linear read votes again too.
+                // readers. Retail symbols there are the primary scan's. A very large frame with
+                // several boxes and no linear read votes again too.
                 #[cfg(not(feature = "low"))]
                 {
                     let voted;
@@ -815,11 +866,6 @@ impl Scanner {
                             .unwrap_or_default();
                             &voted
                         };
-                    let unread_by = |found: &[Read], p: &&crate::Proposal| {
-                        !found
-                            .iter()
-                            .any(|r| overlap_quads(&r.polygon, &p.polygon).0 > 0.)
-                    };
                     let boxes: Vec<_> = fine
                         .iter()
                         .filter(|p| unread_by(reads, p))
@@ -827,30 +873,7 @@ impl Scanner {
                         .collect();
                     let fine_mask = oriented_mask & !UPCE;
                     if !boxes.is_empty() && fine_mask != 0 {
-                        let (mut extra, _) = crate::fast_linear::recover_proposals_hinted(
-                            image,
-                            &boxes,
-                            fine_mask,
-                            sampler,
-                            &mut Vec::new(),
-                        )?;
-                        let fine_gray: Vec<_> = gray
-                            .iter()
-                            .copied()
-                            .filter(|&s| s != Symbology::Msi)
-                            .collect();
-                        if !fine_gray.is_empty() {
-                            let rest: Vec<_> =
-                                boxes.iter().filter(|p| unread_by(&extra, p)).collect();
-                            let known: Vec<_> = reads.iter().chain(&extra).cloned().collect();
-                            extra.extend(crate::fast_linear::recover_gray_linear(
-                                image, rest, &fine_gray, &known, sampler,
-                            )?);
-                        }
-                        extra.retain(|read| {
-                            read.format != "ITF" || read.text.len() >= FINE_ITF_DIGITS
-                        });
-                        push_apart(reads, extra);
+                        push_apart(reads, read_boxes(image, &boxes, fine_mask, reads, sampler)?);
                     }
                 }
                 if options.include_regions {

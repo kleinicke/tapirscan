@@ -16,9 +16,10 @@
   EAN-13, UPC-A, EAN-8 and UPC-E in unread boxes are now read from their gray levels,
   by comparing the row with a drawn, blurred symbol that may lie on a round surface.
   This replaces nine slower retries, and boxes no longer take in lines of print beside
-  a symbol. With the retail formats, Medium reads 4,551 instead of 4,253 codes on 6,175
-  test photos, in 16 instead of 30 ms per photo, and its time varies less between
-  nearly equal images, such as frames turned by a fraction of a degree.
+  a symbol. A photo in which nothing was read is searched once more for faint bars, in
+  shade, glare or blur. With the retail formats, Medium reads 4,628 instead of 4,253
+  codes on 6,175 test photos in 44 % less time per photo, and its time varies less
+  between nearly equal images, such as frames turned by a fraction of a degree.
 - Medium and High read more blurred, low-resolution, unevenly lit and curved Code 128,
   Code 93, Code 39, ITF, Codabar and MSI Plessey symbols: boxes still unread are read
   from their gray levels in the same way, whatever the width of the modules and of the

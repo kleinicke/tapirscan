@@ -55,6 +55,26 @@ fn texts(data: &[u8], mask: u64) -> Vec<String> {
         .collect()
 }
 
+/// Bars this faint give no box in the first vote.
+#[cfg(not(feature = "low"))]
+#[test]
+fn faint_symbols_are_read_in_a_frame_without_other_reads() {
+    // Start, LGLLGG digits, centre, R digits, end.
+    let ean13 = b"10100011010100111001001101100010010001011100101010111001010001001010000111010011100101001110101";
+    let data = frame(|x, y| {
+        let bar = x.checked_sub(500).and_then(|x| ean13.get(x / 8));
+        if (400..700).contains(&y) && bar == Some(&b'1') {
+            140
+        } else {
+            150
+        }
+    });
+    let read = ["EAN13 4002575076905"];
+    assert_eq!(texts(&data, EAN13), read);
+    assert_eq!(texts(&data, RETAIL_MASK | CODE128 | QR_CODE), read);
+    assert_eq!(texts(&data, UPCA), [""; 0]);
+}
+
 /// Regression: EAN-13 was read from the 5-pixel and EAN-8 from the 2-pixel checkerboard,
 /// and `DataBar` from the zone plate, before texture reads were rejected.
 #[test]

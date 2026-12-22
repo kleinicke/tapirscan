@@ -78,6 +78,14 @@ const EMPTY_MIN_SIDE: f64 = 3000.;
 const EMPTY_MIN_BOXES: usize = 6;
 #[cfg(not(feature = "low"))]
 const EMPTY_WORK: f64 = 1536.;
+/// Edge limit and raster of the vote over a frame in which nothing was read: a third of
+/// [`EDGE`], a step of five gray levels, finds the bars of blurred symbols and of those in
+/// shade or glare. The first vote loses about as many symbols with it as it gains, in the
+/// texture around them.
+#[cfg(not(feature = "low"))]
+const FAINT_EDGE: f32 = 80.;
+#[cfg(not(feature = "low"))]
+const FAINT_WORK: f64 = 512.;
 
 pub(crate) struct Localized {
     pub proposals: Vec<Proposal>,
@@ -170,22 +178,50 @@ fn average_cells<const C: usize>(r0: &[u8], r1: &[u8], xs: &[[usize; 2]], cells:
     }
 }
 
-/// Polynomial arctangent (error below 0.005 rad), ample for 22.5 degree bins.
-fn fast_angle(gx: f32, gy: f32) -> f32 {
+/// The direction of the gradient (`gx`, `gy`) in sixteenths of a turn, `u8::MAX` if its square
+/// is at most `limit`. Without branches or an arctangent, so that rows are computed in vectors.
+#[inline]
+fn direction(gx: f32, gy: f32, limit: f32) -> u8 {
+    /// Tangent of a sixteenth of a turn.
+    const SIXTEENTH: f32 = 0.414_213_57;
     let (ax, ay) = (gx.abs(), gy.abs());
-    let (mn, mx) = (ax.min(ay), ax.max(ay).max(1e-9));
-    let t = mn / mx;
-    let mut r = t * (0.9724 - 0.1919 * t * t);
-    if ay > ax {
-        r = std::f32::consts::FRAC_PI_2 - r;
+    let beyond = u8::from(ax.min(ay) > SIXTEENTH * ax.max(ay));
+    // Each comparison mirrors the directions counted so far; an axis goes to the sixteenth
+    // after it, so that opposite edges of an upright bar get opposite directions.
+    let left = u8::from(gx < 0.) | u8::from(gx == 0.) & u8::from(gy > 0.);
+    let up = u8::from(gy < 0.) | u8::from(gy == 0.) & u8::from(gx < 0.);
+    let turn = beyond ^ (3 * u8::from(ay > ax)) ^ (7 * left) ^ (15 * up);
+    turn | if gx * gx + gy * gy > limit {
+        0
+    } else {
+        u8::MAX
     }
-    if gx < 0. {
-        r = std::f32::consts::PI - r;
+}
+
+/// The [`direction`] of the Scharr gradient of every pixel but the border's, where it is above
+/// `edge`.
+fn directions(g: &[f32], w: usize, h: usize, edge: f32) -> Vec<u8> {
+    let mut bin = vec![u8::MAX; w * h];
+    let mut gradients = vec![[0f32; 2]; w - 2];
+    for y in 1..h - 1 {
+        let row = |y: usize| &g[y * w..][..w];
+        let (r0, r1, r2) = (row(y - 1), row(y), row(y + 1));
+        for (x, gradient) in gradients.iter_mut().enumerate() {
+            let (left, right) = (x, x + 2);
+            *gradient = [
+                3. * (r0[right] - r0[left])
+                    + 10. * (r1[right] - r1[left])
+                    + 3. * (r2[right] - r2[left]),
+                3. * (r2[left] - r0[left])
+                    + 10. * (r2[x + 1] - r0[x + 1])
+                    + 3. * (r2[right] - r0[right]),
+            ];
+        }
+        for (b, [gx, gy]) in bin[y * w + 1..].iter_mut().zip(&gradients) {
+            *b = direction(*gx, *gy, edge * edge);
+        }
     }
-    if gy < 0. {
-        r = -r;
-    }
-    r
+    bin
 }
 
 /// Claim the segment of `seed`: the pixels connected to it through pixels whose bin lies
@@ -231,46 +267,13 @@ fn grow(bin: &mut [u8], w: usize, seed: usize, stack: &mut [usize]) -> [u64; 6] 
     sums
 }
 
-fn segments(g: &[f32], w: usize, h: usize) -> Vec<Segment> {
-    let n = w * h;
-    let mut bin = vec![u8::MAX; n];
-    let mut strong = Vec::new();
-    let limit = EDGE * EDGE;
-    let mut gxs = vec![0f32; w];
-    let mut gys = vec![0f32; w];
-    let mut m2 = vec![0f32; w];
-    for y in 1..h - 1 {
-        let (r0, r1, r2) = (
-            &g[(y - 1) * w..y * w],
-            &g[y * w..(y + 1) * w],
-            &g[(y + 1) * w..(y + 2) * w],
-        );
-        for x in 1..w - 1 {
-            let gx = 3. * (r0[x + 1] - r0[x - 1])
-                + 10. * (r1[x + 1] - r1[x - 1])
-                + 3. * (r2[x + 1] - r2[x - 1]);
-            let gy =
-                3. * (r2[x - 1] - r0[x - 1]) + 10. * (r2[x] - r0[x]) + 3. * (r2[x + 1] - r0[x + 1]);
-            gxs[x] = gx;
-            gys[x] = gy;
-            m2[x] = gx * gx + gy * gy;
-        }
-        for x in 1..w - 1 {
-            if m2[x] > limit {
-                let a = fast_angle(gxs[x], gys[x]);
-                let i = y * w + x;
-                bin[i] = ((((a + std::f32::consts::PI) / (2. * std::f32::consts::PI)) * BINS as f32)
-                    as usize
-                    % BINS) as u8;
-                strong.push(i);
-            }
-        }
-    }
+fn segments(g: &[f32], w: usize, h: usize, edge: f32) -> Vec<Segment> {
+    let mut bin = directions(g, w, h, edge);
     // Each pixel enters the stack at most once.
-    let mut stack = vec![0usize; strong.len() + 8];
+    let mut stack = vec![0usize; bin.len() + 8];
     let mut out = Vec::new();
-    // Each pixel joins the segment of the first seed, in `strong` order, that reaches it.
-    for &seed in &strong {
+    // Each pixel joins the segment of the first seed, in raster order, that reaches it.
+    for seed in 0..bin.len() {
         if bin[seed] == u8::MAX {
             continue;
         }
@@ -763,7 +766,13 @@ fn fragment_unions(out: &[(Proposal, usize)]) -> Vec<(Proposal, usize)> {
 }
 
 pub(crate) fn localize(image: Image<'_>) -> Localized {
-    localize_at(image, WORK)
+    localize_at(image, WORK, EDGE)
+}
+
+/// The boxes of a vote that counts faint edges as well (see [`FAINT_EDGE`]).
+#[cfg(not(feature = "low"))]
+pub(crate) fn faint_boxes(image: Image<'_>) -> Vec<Proposal> {
+    localize_at(image, FAINT_WORK, FAINT_EDGE).proposals
 }
 
 /// The boxes of a second vote over a frame with small reads (see [`FINE_WORK`]), or `None`
@@ -819,7 +828,7 @@ fn finer_boxes(
     further: &[Proposal],
 ) -> Vec<Proposal> {
     use crate::geometry::overlap_quads;
-    let fine = localize_at(image, work);
+    let fine = localize_at(image, work, EDGE);
     let repeats = |p: &Quad, q: &Quad| {
         overlap_quads(p, q).1 >= FINE_REPEAT && overlap_quads(q, p).1 >= FINE_REPEAT
     };
@@ -836,9 +845,9 @@ fn finer_boxes(
         .collect()
 }
 
-fn localize_at(image: Image<'_>, work: f64) -> Localized {
+fn localize_at(image: Image<'_>, work: f64, edge: f32) -> Localized {
     let (g, w, h, s) = gray(image, work);
-    let segs = segments(&g, w, h);
+    let segs = segments(&g, w, h, edge);
     if segs.is_empty() {
         return Localized {
             proposals: Vec::new(),
@@ -863,21 +872,37 @@ mod tests {
     }
 
     #[test]
-    fn one_box_spans_a_bar_pattern_across_its_bars() {
-        // 30 dark bars with varying widths in a 400 x 200 white image, bars x 100..~300.
-        let (width, height) = (400, 200);
-        let mut data = vec![255u8; width * height];
+    fn directions_are_sixteenths_of_a_turn() {
+        for step in 0..160_u8 {
+            // Off the borders between two of them.
+            let angle = (f32::from(step) + 0.5) * std::f32::consts::TAU / 160.;
+            let (gy, gx) = angle.sin_cos();
+            assert_eq!(direction(gx, gy, 0.9), step / 10, "{angle}");
+            assert_eq!(direction(gx, gy, 1.1), u8::MAX);
+        }
+        for (axis, (gx, gy)) in (0..).zip([(1., 0.), (0., 1.), (-1., 0.), (0., -1.)]) {
+            assert_eq!(direction(gx, gy, 0.9), 4 * axis);
+        }
+    }
+
+    /// 30 bars `depth` gray levels darker than the paper, with varying widths, in a
+    /// 400 x 200 image: x 100..~300, y 60..140.
+    fn bars(depth: u8) -> Vec<u8> {
+        let mut data = vec![200u8; 400 * 200];
         let mut x = 100;
         for k in 0..30 {
             let bar = 2 + k % 3;
             for y in 60..140 {
-                for dx in 0..bar {
-                    data[y * width + x + dx] = 0;
-                }
+                data[y * 400 + x..][..bar].fill(200 - depth);
             }
             x += bar + 2 + (k * 7) % 3;
         }
-        let found = localize(image(&data, width, height));
+        data
+    }
+
+    #[test]
+    fn one_box_spans_a_bar_pattern_across_its_bars() {
+        let found = localize(image(&bars(200), 400, 200));
         assert_eq!(found.proposals.len(), 1);
         let q = found.proposals[0].polygon;
         let across = (q[1][0] - q[0][0]).hypot(q[1][1] - q[0][1]);
@@ -886,6 +911,15 @@ mod tests {
         let centre_x = q.iter().map(|p| p[0]).sum::<f64>() / 4.;
         let centre_y = q.iter().map(|p| p[1]).sum::<f64>() / 4.;
         assert!((150. ..250.).contains(&centre_x) && (80. ..120.).contains(&centre_y));
+    }
+
+    #[cfg(not(feature = "low"))]
+    #[test]
+    fn faint_bars_are_found_by_the_vote_with_faint_edges() {
+        let pixels = bars(9);
+        let frame = image(&pixels, 400, 200);
+        assert!(localize(frame).proposals.is_empty());
+        assert_eq!(faint_boxes(frame).len(), 1);
     }
 
     #[cfg(not(feature = "low"))]

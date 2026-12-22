@@ -38,6 +38,7 @@
 //! | Code 128/39/ITF/93 contrast retries (8 proposals)            |   | x |
 //! | short retail crops (`cfg`)                                   |   | x |
 //! | UPC-E separated raw rows: retry 2 uncovered proposals        |   | x |
+//! | nothing at all read: best box of a vote with faint edges     |   | x |
 //! | deduplication and ranking                                    | x | x |
 //! | support-two long retail results: original-strip rival check  |   | x |
 use crate::format_registry::{ALL_FORMATS_MASK, ENGINE_OPT_IN_MASK, LINEAR_MASK};
@@ -69,6 +70,9 @@ pub(crate) const SHORT_RETAIL: u64 = EAN8 | UPCE;
 #[cfg(not(feature = "low"))]
 const NON_RETAIL_LINEAR: u64 =
     CODE128 | CODE39 | ITF | CODABAR | CODE93 | DATA_BAR_LIMITED | TELEPEN | TELEPEN_NUMERIC;
+/// Every linear format other than EAN/UPC that is read in localized boxes.
+#[cfg(not(feature = "low"))]
+const BOXED_LINEAR: u64 = NON_RETAIL_LINEAR | DATA_BAR | DATA_BAR_EXPANDED | ENGINE_OPT_IN_MASK;
 
 mod composite;
 #[cfg(not(feature = "low"))]
@@ -209,8 +213,11 @@ impl Scanner {
         let result = self.scan_with_options(image, options)?;
         #[cfg(not(feature = "low"))]
         if result.barcodes().is_empty() {
-            let inverted = self.inverted_retail(image, &result.proposals)?;
-            return primary_result(image, &result, inverted);
+            let mut extra = self.inverted_retail(image, &result.proposals)?;
+            if extra.is_empty() {
+                extra = self.scan_faint(image, EAN13)?;
+            }
+            return primary_result(image, &result, extra);
         }
         primary_result(image, &result, Vec::new())
     }
@@ -278,10 +285,7 @@ impl Scanner {
         #[cfg(not(feature = "low"))]
         // Every selection with a linear format, including DataBar and DataBar Expanded
         // together or next to 2D formats, decodes the localized boxes.
-        if mask
-            & (RETAIL_MASK | NON_RETAIL_LINEAR | DATA_BAR | DATA_BAR_EXPANDED | ENGINE_OPT_IN_MASK)
-            != 0
-        {
+        if mask & (RETAIL_MASK | BOXED_LINEAR) != 0 {
             deferred_reads = self.recover_linear_regions(
                 image,
                 options,
@@ -296,6 +300,11 @@ impl Scanner {
             {
                 return Ok(first);
             }
+        }
+        #[cfg(not(feature = "low"))]
+        if reads.is_empty() {
+            reads = self.scan_faint(image, mask)?;
+            unread = retain_unresolved(unread, &reads);
         }
         if had_extras {
             reads = distinct(reads);
@@ -364,9 +373,9 @@ fn requested_primary(primary: Option<&crate::Result>, mask: u64) -> (Vec<Read>, 
     let Some(result) = primary else {
         return (Vec::new(), Vec::new());
     };
-    let mut reads = primary_reads(result);
-    retain_requested_primary(&mut reads, mask);
-    extend_primary_retail(&mut reads, result, mask);
+    let reads = primary_reads(result).into_iter();
+    let reads = reads.chain(result.retail.iter().cloned());
+    let reads: Vec<_> = reads.filter_map(|read| requested(read, mask)).collect();
     let unread = unread_regions(result, &reads);
     (reads, unread)
 }
@@ -1744,30 +1753,46 @@ mod grayscale_reuse_tests;
 #[cfg(test)]
 mod texture_tests;
 
-fn retain_requested_primary(reads: &mut Vec<Read>, mask: u64) {
-    reads.retain_mut(|read| {
-        if mask & UPCA != 0 && read.text.starts_with('0') {
+/// An EAN/UPC read if its format is in `mask`; an EAN-13 number that is one of UPC-A becomes
+/// that where UPC-A is selected.
+pub(crate) fn requested(mut read: Read, mask: u64) -> Option<Read> {
+    let format = match read.format.as_str() {
+        "EAN13" if mask & UPCA != 0 && read.text.starts_with('0') => {
             read.text.remove(0);
             read.format = "UPCA".into();
-            true
-        } else {
-            mask & EAN13 != 0
+            UPCA
         }
-    });
+        "EAN13" => EAN13,
+        "EAN8" => EAN8,
+        "UPCE" => UPCE,
+        _ => return None,
+    };
+    (mask & format != 0).then_some(read)
 }
 
-fn extend_primary_retail(reads: &mut Vec<Read>, primary: &crate::Result, mask: u64) {
-    reads.extend(
-        primary
-            .retail
-            .iter()
-            .filter(|read| match read.format.as_str() {
-                "EAN8" => mask & EAN8 != 0,
-                "UPCE" => mask & UPCE != 0,
-                _ => false,
-            })
-            .cloned(),
-    );
+#[cfg(test)]
+mod requested_tests {
+    use super::{EAN8, EAN13, Read, UPCA, requested};
+
+    #[test]
+    fn upca_numbers_are_ean13_unless_upca_is_selected() {
+        let name = |format: &str, text: &str, mask| {
+            let read = Read {
+                format: format.into(),
+                text: text.into(),
+                ..Read::primary([0; 13], [[0.; 2]; 4], 3, 0, Vec::new())
+            };
+            requested(read, mask).map(|read| (read.format, read.text))
+        };
+        let is = |format: &str, text: &str| Some((format.to_string(), text.to_string()));
+        let (upca, ean13) = ("0036000291452", "4006381333931");
+        assert_eq!(name("EAN13", upca, EAN13 | UPCA), is("UPCA", &upca[1..]));
+        assert_eq!(name("EAN13", upca, EAN13), is("EAN13", upca));
+        assert_eq!(name("EAN13", ean13, EAN13 | UPCA), is("EAN13", ean13));
+        assert_eq!(name("EAN13", ean13, UPCA), None);
+        assert_eq!(name("EAN8", "96385074", EAN8), is("EAN8", "96385074"));
+        assert_eq!(name("EAN8", "96385074", EAN13), None);
+    }
 }
 
 /// The reader flag for a region's format name, or 0 when that format gets no crop retry.

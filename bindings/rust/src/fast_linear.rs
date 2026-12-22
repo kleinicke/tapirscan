@@ -254,7 +254,9 @@ fn recover_gray(
         let im = checked_image(image)?;
         let mut strongest = boxes.iter().take(BOXES);
         reads.extend(
-            strongest.find_map(|b| read_gray_retail(im, b.polygon, mask & RETAIL_MASK, sampler)),
+            strongest
+                .find_map(|b| read_gray_retail(im, b.polygon, mask, sampler))
+                .and_then(|read| crate::formats::requested(read, mask)),
         );
     }
     let symbologies = gray_symbologies(mask);
