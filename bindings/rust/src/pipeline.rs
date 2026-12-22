@@ -571,17 +571,11 @@ fn scan_policy(
     #[cfg(feature = "low")]
     let _ = (image, proposals, coverage);
     #[cfg(not(feature = "low"))]
-    let (retry_mask, low_resolution_mask) = super::detail::retry_masks(image, proposals);
+    let retry_mask = super::detail::retry_mask(image, proposals);
     Policy {
         complete: options.finish_candidates,
         #[cfg(not(feature = "low"))]
         candidate_retry_mask: super::formats::uncovered_mask(proposals, coverage, retry_mask),
-        #[cfg(not(feature = "low"))]
-        low_resolution_mask: super::formats::uncovered_mask(
-            proposals,
-            coverage,
-            low_resolution_mask,
-        ),
         transition_cleanup: true,
         source_identity: true,
         interior_normalization: true,
@@ -604,7 +598,6 @@ fn scan_extra_boxes(
     let index = scan.frame.candidates.len();
     let policy = Policy {
         candidate_retry_mask: 0,
-        low_resolution_mask: 0,
         ..policy
     };
     scanner

@@ -10,8 +10,6 @@ mod linear_duplicates;
 mod pipeline;
 mod read;
 mod result;
-#[cfg(not(feature = "low"))]
-mod short_crop;
 mod texture;
 mod timer;
 pub use barcode_research_core::region_scan::{Error, ImageView, RegionScanner, ScanResult};

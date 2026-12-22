@@ -103,9 +103,7 @@ impl CandidateScanner {
         let mut remaining = crate::lowres::MAX_ATTEMPTS;
         for c in outputs {
             if c.work.association_truncated > 0
-                || (run.policy.candidate_retry_mask | run.policy.low_resolution_mask)
-                    & (1_u64 << c.index)
-                    == 0
+                || run.policy.candidate_retry_mask & (1_u64 << c.index) == 0
             {
                 continue;
             }

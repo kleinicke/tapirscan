@@ -28,15 +28,13 @@
 //! | Data Matrix area-averaged copies of unread frames            |   | x |
 //! | sheets (8 linear reads): voting boxes beyond the first 24    | x | x |
 //! | **`recover_linear_regions`**, inside localized boxes         |   | x |
-//! | sheets: unread and further boxes, Low's whole-image sweep    |   | x |
-//! | other linear formats in retail boxes and their central bands |   | x |
+//! | sheets: unread and further boxes with Low's budget per box   |   | x |
+//! | other linear formats in retail boxes                         |   | x |
 //! | stripe boxes for unread or label frames (sparse search)      |   | x |
-//! | unread linear-only frames: Low's sweep (Codabar, Code 93)    |   | x |
 //! | large batch frames: half-scale retail boxes                  |   | x |
 //! | short retail contrast hypothesis                             |   | x |
 //! | polarity probe: retail, Code 128/93, Code 39/ITF/Codabar/MSI |   | x |
 //! | Code 128/39/ITF/93 contrast retries (8 proposals)            |   | x |
-//! | short retail crops (`cfg`)                                   |   | x |
 //! | UPC-E separated raw rows: retry 2 uncovered proposals        |   | x |
 //! | nothing at all read: best box of a vote with faint edges     |   | x |
 //! | deduplication and ranking                                    | x | x |

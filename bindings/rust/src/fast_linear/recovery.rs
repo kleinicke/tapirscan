@@ -20,49 +20,6 @@ pub(crate) fn recover_proposals(
     recover_proposals_as(image, proposals, mask, sampler, SourceProfile::Gray(0.))
 }
 
-/// [`recover_proposals`] that also returns the unread boxes whose rows decoded the
-/// selected formats too rarely for acceptance.
-#[cfg(not(feature = "low"))]
-pub(crate) fn recover_proposals_hinted(
-    image: Image<'_>,
-    proposals: &[crate::Proposal],
-    mask: u64,
-    sampler: &mut barcode_research_core::fast_profile::Sampler,
-    hinted: &mut Vec<Quad>,
-) -> Result<(Vec<Read>, Vec<Region>), Error> {
-    recover_variant(
-        image,
-        proposals,
-        mask,
-        sampler,
-        SourceProfile::Gray(0.),
-        RECOVERY_BUDGETS,
-        hinted,
-        RecoveryAdmission::Standard,
-    )
-}
-
-/// [`recover_proposals`] with the sample budgets of Low's fast path, which reads
-/// thin or rotated symbols whose dense confirmation rows exhaust the recovery budgets.
-#[cfg(not(feature = "low"))]
-pub(crate) fn recover_proposals_patient(
-    image: Image<'_>,
-    proposals: &[crate::Proposal],
-    mask: u64,
-    sampler: &mut barcode_research_core::fast_profile::Sampler,
-) -> Result<(Vec<Read>, Vec<Region>), Error> {
-    recover_variant(
-        image,
-        proposals,
-        mask,
-        sampler,
-        SourceProfile::Gray(0.),
-        super::FAST_PATH_BUDGETS,
-        &mut Vec::new(),
-        RecoveryAdmission::Standard,
-    )
-}
-
 /// [`recover_proposals`] for the boxes of a sheet of symbols, with the sample budgets of
 /// Low's fast path for every 24 boxes: the sheet's symbols share them.
 #[cfg(not(feature = "low"))]
@@ -85,7 +42,6 @@ pub(crate) fn recover_sheet(
         sampler,
         SourceProfile::Gray(0.),
         budgets,
-        &mut Vec::new(),
         RecoveryAdmission::Standard,
     )
 }
@@ -112,7 +68,6 @@ pub(crate) fn recover_proposals_as(
         sampler,
         profile,
         RECOVERY_BUDGETS,
-        &mut Vec::new(),
         RecoveryAdmission::Standard,
     )
 }
@@ -139,7 +94,6 @@ pub(crate) fn recover_uncovered_upce(
         sampler,
         SourceProfile::Gray(0.),
         RECOVERY_BUDGETS,
-        &mut Vec::new(),
         RecoveryAdmission::SeparatedRawUpce,
     )
     .map(|(reads, _)| reads)
@@ -185,10 +139,6 @@ fn retain_separated_raw_upce(candidate: &mut Candidate<'_>) {
     });
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Keep recovery budgets and source-row admission explicit."
-)]
 fn recover_variant(
     image: Image<'_>,
     proposals: &[crate::Proposal],
@@ -196,7 +146,6 @@ fn recover_variant(
     sampler: &mut barcode_research_core::fast_profile::Sampler,
     profile: SourceProfile,
     budgets: super::Budgets,
-    hinted: &mut Vec<Quad>,
     admission: RecoveryAdmission,
 ) -> Result<(Vec<Read>, Vec<Region>), Error> {
     let contrast = profile.contrast();
@@ -236,16 +185,12 @@ fn recover_variant(
             &mut dense_lines,
         );
         let before = reads.len() + refined.len();
-        let observed = !candidate.observations.is_empty();
         match admission {
             RecoveryAdmission::Standard => {}
             RecoveryAdmission::SeparatedRawUpce => retain_separated_raw_upce(&mut candidate),
         }
         candidate.append_confirmed(refined_count > 0, &mut reads, &mut refined);
         if reads.len() + refined.len() == before {
-            if observed {
-                hinted.push(proposal.polygon);
-            }
             unread.push(Region::unknown(proposal.polygon));
         }
     }

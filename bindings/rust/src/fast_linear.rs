@@ -19,8 +19,8 @@ mod recovery;
 pub(crate) use gray::{gray_symbologies, read_gray_retail, recover_gray_linear};
 #[cfg(not(feature = "low"))]
 pub(crate) use recovery::{
-    append_recovered, recover_proposals, recover_proposals_as, recover_proposals_hinted,
-    recover_proposals_patient, recover_sheet, recover_uncovered_upce,
+    append_recovered, recover_proposals, recover_proposals_as, recover_sheet,
+    recover_uncovered_upce,
 };
 
 #[cfg(feature = "low")]

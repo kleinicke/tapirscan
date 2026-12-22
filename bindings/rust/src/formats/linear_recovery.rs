@@ -1,15 +1,14 @@
 //! Ordered, bounded recovery of linear symbols inside localized source regions.
 use super::{
-    BOXED_LINEAR, NON_RETAIL_LINEAR, PRIMARY_RETAIL, SHORT_RETAIL, SWEPT, contains_point,
-    first_result, gray_image, is_label_sheet_sized, is_large_frame, is_linear_read, requested,
-    scan_reader, swept_without_retail,
+    BOXED_LINEAR, PRIMARY_RETAIL, SHORT_RETAIL, contains_point, first_result, is_label_sheet_sized,
+    is_large_frame, is_linear_read, requested,
 };
 use crate::format_registry::LINEAR_MASK;
 use crate::read::{Read, Region};
 use crate::{Error, Image, ScanOptions, Scanner, geometry::overlap_quads};
 use barcode_multiformat::formats::{
-    CODABAR, CODE39, CODE93, CODE128, COMMON_LINEAR_MASK, DATA_BAR, DATA_BAR_EXPANDED, EAN8, EAN13,
-    ITF, MSI_PLESSEY, RETAIL_MASK, UPCE,
+    CODABAR, CODE39, CODE93, CODE128, DATA_BAR, DATA_BAR_EXPANDED, EAN8, EAN13, ITF, MSI_PLESSEY,
+    RETAIL_MASK, UPCE,
 };
 
 /// EAN-13/UPC-A reads that mark a large frame as a batch frame (shelf, carton).
@@ -51,98 +50,13 @@ fn half_scale_proposals(
     Ok(found)
 }
 
-/// Unread retail boxes whose central band is decoded for the other linear formats.
-const CORE_PROPOSALS: usize = 4;
 /// Boxes that, with half of [`crate::SHEET_READS`] read from them, also mark a sheet: rotated
 /// symbols spend the shared recovery budgets before eight of them are read.
 const SHEET_BOXES: usize = 16;
 
-/// The middle 40% of a box across its bars, keeping its full length.
-fn central_band(q: &crate::Quad) -> crate::Quad {
-    use crate::geometry::{distance, lerp};
-    // Corners 0-1 and 3-2 run along the bars' scan axis unless 1-2 is the longer edge.
-    if distance(q[0], q[1]) >= distance(q[1], q[2]) {
-        [
-            lerp(q[0], q[3], 0.3),
-            lerp(q[1], q[2], 0.3),
-            lerp(q[1], q[2], 0.7),
-            lerp(q[0], q[3], 0.7),
-        ]
-    } else {
-        [
-            lerp(q[0], q[1], 0.3),
-            lerp(q[0], q[1], 0.7),
-            lerp(q[3], q[2], 0.7),
-            lerp(q[3], q[2], 0.3),
-        ]
-    }
-}
-
-/// Unread boxes with unconfirmed rows that the whole-image linear reader retries on a
-/// linear-only frame (see `sweep_box`).
-const UNREAD_BOX_SWEEPS: usize = 2;
-
 /// Rows that a UPC-E read of the broadened localized recovery needs: a row through an
 /// EAN-13 can decode as a short UPC-E.
 const UPCE_HYPOTHESIS_SUPPORT: u64 = 3;
-
-/// Run the whole-image linear reader on the padded bounding rectangle of one box, with
-/// reads in source coordinates.
-fn sweep_box(
-    image: Image<'_>,
-    polygon: &crate::Quad,
-    mask: u64,
-    gray: &mut Vec<u8>,
-) -> Result<Vec<Read>, Error> {
-    let (mut low, mut high) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
-    for point in polygon {
-        for axis in 0..2 {
-            low[axis] = low[axis].min(point[axis]);
-            high[axis] = high[axis].max(point[axis]);
-        }
-    }
-    let pad = (high[0] - low[0]).max(high[1] - low[1]) * 0.1 + 8.;
-    let clamp = |value: f64, limit: usize| {
-        barcode_research_core::numeric::f64_usize(
-            value.clamp(0., barcode_research_core::numeric::usize_f64(limit)),
-        )
-    };
-    let (x0, x1) = (
-        clamp((low[0] - pad).floor(), image.width),
-        clamp((high[0] + pad).ceil(), image.width),
-    );
-    let (y0, y1) = (
-        clamp((low[1] - pad).floor(), image.height),
-        clamp((high[1] + pad).ceil(), image.height),
-    );
-    if x1 <= x0 + 2 || y1 <= y0 + 2 {
-        return Ok(Vec::new());
-    }
-    let crop = Image {
-        data: &image.data[y0 * image.stride + x0 * image.channels..],
-        width: x1 - x0,
-        height: y1 - y0,
-        channels: image.channels,
-        stride: image.stride,
-    };
-    gray_image(crop, gray)?;
-    let scan = scan_reader(gray, crop.width, crop.height, mask, 0);
-    let offset = [
-        barcode_multiformat::numeric::usize_f32(x0),
-        barcode_multiformat::numeric::usize_f32(y0),
-    ];
-    Ok(scan
-        .barcodes
-        .into_iter()
-        .map(|mut barcode| {
-            for point in &mut barcode.polygon {
-                point[0] += offset[0];
-                point[1] += offset[1];
-            }
-            Read::additional(barcode)
-        })
-        .collect())
-}
 
 /// Whether a first-hit scan already has a read that survives the final checks.
 fn stops_here(
@@ -288,8 +202,7 @@ fn read_boxes(
     known: &[Read],
     sampler: &mut barcode_research_core::fast_profile::Sampler,
 ) -> Result<Vec<Read>, Error> {
-    let (mut reads, _) =
-        crate::fast_linear::recover_proposals_hinted(image, boxes, mask, sampler, &mut Vec::new())?;
+    let (mut reads, _) = crate::fast_linear::recover_proposals(image, boxes, mask, sampler)?;
     let gray = crate::fast_linear::gray_symbologies(mask & !MSI_PLESSEY);
     if !gray.is_empty() {
         let rest = boxes.iter().filter(|p| unread_by(&reads, p));
@@ -460,13 +373,11 @@ impl Scanner {
                 } else {
                     oriented_mask
                 };
-                let mut hinted = Vec::new();
-                let (mut found, mut pending) = crate::fast_linear::recover_proposals_hinted(
+                let (mut found, mut pending) = crate::fast_linear::recover_proposals(
                     image,
                     proposals,
                     oriented_mask,
                     sampler,
-                    &mut hinted,
                 )?;
                 if stops_here(image, reads, &found, primary, options)? {
                     reads.append(&mut found);
@@ -505,47 +416,6 @@ impl Scanner {
                         found.extend(extra);
                     }
                 }
-                // On such a sheet, also run Low's whole-image sweep for the non-retail
-                // formats that Medium otherwise reads only in boxes: Low reads their rows
-                // there. Swept UPC-E rows give wrong reads on sheets of them.
-                if oriented_mask & NON_RETAIL_LINEAR != 0 && sheet_like {
-                    let w = barcode_research_core::numeric::usize_f64(image.width);
-                    let h = barcode_research_core::numeric::usize_f64(image.height);
-                    found.extend(sweep_box(
-                        image,
-                        &[[0., 0.], [w, 0.], [w, h], [0., h]],
-                        oriented_mask & NON_RETAIL_LINEAR,
-                        &mut self.additional_gray,
-                    )?);
-                }
-                // Retail boxes span the full bar height; rows near their edges can keep
-                // checksum-free formats below their row support. Decode the central band of
-                // unread boxes, which stripe localization would have proposed on its own.
-                if oriented_mask & NON_RETAIL_LINEAR != 0 {
-                    let cores: Vec<_> = proposals
-                        .iter()
-                        .filter(|p| {
-                            !reads
-                                .iter()
-                                .chain(found.iter())
-                                .any(|read| overlap_quads(&read.polygon, &p.polygon).0 > 0.)
-                        })
-                        .take(CORE_PROPOSALS)
-                        .map(|p| crate::Proposal {
-                            polygon: central_band(&p.polygon),
-                            score: p.score,
-                        })
-                        .collect();
-                    if !cores.is_empty() {
-                        let (extra, _) = crate::fast_linear::recover_proposals(
-                            image,
-                            &cores,
-                            oriented_mask & NON_RETAIL_LINEAR,
-                            sampler,
-                        )?;
-                        found.extend(extra);
-                    }
-                }
                 // Segment voting (and the retail boxes, on its 768-pixel raster) can miss thin
                 // and partial symbols, such as rows of small labels on a large sheet. Frames
                 // without a linear read fall back to the sparse search's stripe boxes; reads of 2D
@@ -571,12 +441,11 @@ impl Scanner {
                     )?;
                     let stripes = self.localizer.detect_sparse(im)?.proposals;
                     if !stripes.is_empty() {
-                        let (extra, regions) = crate::fast_linear::recover_proposals_hinted(
+                        let (extra, regions) = crate::fast_linear::recover_proposals(
                             image,
                             &stripes,
                             oriented_mask,
                             sampler,
-                            &mut hinted,
                         )?;
                         found.extend(extra);
                         pending.extend(regions);
@@ -587,77 +456,6 @@ impl Scanner {
                             unread.extend(pending);
                         }
                         return Ok(deferred_reads);
-                    }
-                }
-                // Low confirms thin or rotated symbols whose rows decoded too rarely here: its
-                // fast path spends four times the samples on dense confirmation rows. The first
-                // such boxes that no read covers are retried with its budgets.
-                let unread_hints = |reads: &[Read], found: &[Read]| -> Vec<crate::Quad> {
-                    hinted
-                        .iter()
-                        .filter(|polygon| {
-                            !reads
-                                .iter()
-                                .chain(found)
-                                .any(|read| overlap_quads(&read.polygon, polygon).0 > 0.)
-                        })
-                        .take(UNREAD_BOX_SWEEPS)
-                        .copied()
-                        .collect()
-                };
-                let retries: Vec<_> = unread_hints(reads, &found)
-                    .into_iter()
-                    .map(|polygon| crate::Proposal { polygon, score: 1. })
-                    .collect();
-                if !retries.is_empty() {
-                    let (extra, _) = crate::fast_linear::recover_proposals_patient(
-                        image,
-                        &retries,
-                        oriented_mask,
-                        sampler,
-                    )?;
-                    found.extend(extra);
-                }
-                // With Codabar or Code 93 selected, Low sweeps the whole image for every selected
-                // linear format; that reader decodes symbols whose rows the profiles decode too
-                // rarely to accept. Linear-only frames still unread here run that reader on the
-                // first boxes with such rows, for the formats not swept before. Sweeping the
-                // whole image or the first unread boxes cost Medium 3-14% on them in Chrome.
-                if primary.is_none()
-                    && oriented_mask & LINEAR_MASK & !COMMON_LINEAR_MASK & !SWEPT != 0
-                    && !reads.iter().chain(found.iter()).any(is_linear_read)
-                {
-                    let preserved = swept_without_retail(large);
-                    for polygon in hinted.iter().take(UNREAD_BOX_SWEEPS) {
-                        found.extend(sweep_box(
-                            image,
-                            polygon,
-                            oriented_mask & LINEAR_MASK & !SWEPT & !preserved,
-                            &mut self.additional_gray,
-                        )?);
-                    }
-                }
-                // With retail selected, that reader runs on the first unread boxes with such
-                // rows that no read covers, also on frames with other reads, for the non-retail
-                // linear formats. Medium leaves out Code 128 and Code 39 on large frames, where
-                // its whole-image sweep reads them.
-                if primary.is_some()
-                    && oriented_mask & LINEAR_MASK & !COMMON_LINEAR_MASK & !SWEPT != 0
-                {
-                    let preserved = if large { CODE128 | CODE39 } else { 0 };
-                    for polygon in unread_hints(reads, &found) {
-                        // A crop of a partly covered ITF can yield a short fragment of it;
-                        // ITF payloads shorter than six digits are not kept from these crops.
-                        found.extend(
-                            sweep_box(
-                                image,
-                                &polygon,
-                                oriented_mask & NON_RETAIL_LINEAR & !preserved,
-                                &mut self.additional_gray,
-                            )?
-                            .into_iter()
-                            .filter(|read| read.format != "ITF" || read.text.len() >= 6),
-                        );
                     }
                 }
                 if upce_hypothesis {
@@ -798,17 +596,6 @@ impl Scanner {
                     )?;
                     push_apart(reads, crate::linear_duplicates::merge(extra, image));
                 }
-                #[cfg(not(feature = "low"))]
-                if mask & SHORT_RETAIL != 0 && image.width.max(image.height) > 768 {
-                    crate::short_crop::recover(
-                        &mut self.localizer,
-                        image,
-                        proposals,
-                        mask,
-                        sampler,
-                        reads,
-                    )?;
-                }
                 if mask & UPCE != 0 && mask != UPCE && reads.iter().any(is_linear_read) {
                     // Retry proposals that do not intersect a current read, then those that a
                     // read covers less than half of (a UPC-E beside an EAN-13 in one box);
@@ -898,31 +685,6 @@ mod separate_outlines_tests {
         let outlines = [at(0.), at(10.), at(200.), at(400.)];
         assert_eq!(separate_outlines(&outlines), 3);
         assert_eq!(separate_outlines(&[]), 0);
-    }
-}
-
-#[cfg(test)]
-mod central_band_tests {
-    use super::central_band;
-
-    fn assert_close(actual: crate::Quad, expected: crate::Quad) {
-        for (a, e) in actual.iter().flatten().zip(expected.iter().flatten()) {
-            assert!((a - e).abs() < 1e-9, "{actual:?} != {expected:?}");
-        }
-    }
-
-    #[test]
-    fn keeps_the_scan_axis_and_the_middle_of_the_bars() {
-        let along = [[0., 0.], [100., 0.], [100., 20.], [0., 20.]];
-        assert_close(
-            central_band(&along),
-            [[0., 6.], [100., 6.], [100., 14.], [0., 14.]],
-        );
-        let across = [[0., 0.], [20., 0.], [20., 100.], [0., 100.]];
-        assert_close(
-            central_band(&across),
-            [[6., 0.], [14., 0.], [14., 100.], [6., 100.]],
-        );
     }
 }
 
