@@ -9,7 +9,7 @@
 //! placement to fit nearly as well with another number.
 use crate::gray_linear::{Geometry, dot, interpolate, phi};
 use crate::numeric::{f32_usize, usize_f32};
-use std::ops::Range;
+use std::ops::{Range, RangeInclusive};
 
 /// Samples per module.
 const SUB: usize = 2;
@@ -32,12 +32,19 @@ const APART: f32 = 0.8;
 const MAX_GUARDS: f32 = 0.5;
 /// Placements left after each round of the refinement; the last rounds keep the last.
 const KEPT: [usize; 10] = [6, 3, 2, 2, 2, 2, 2, 2, 2, 2];
-/// Steps of the refinement in modules.
-const STEPS: [f32; 3] = [0.5, 0.25, 0.12];
+/// Steps of a refinement at most, and the share of the residual that one must save for
+/// the next.
+const STEPS: usize = 6;
+const LEAST_GAIN: f32 = 0.02;
+/// The most that the bars of a symbol on a cylinder lie outside their even places, about
+/// 2.5 times as many modules.
+const CURVE: f32 = 6.;
+const BLUR: RangeInclusive<f32> = 0.25..=2.5;
+const TAU: f32 = 5.;
 /// How much better than the read a number that fails the check may fit, in leads.
 const MAX_SHORT: f32 = 0.1;
 /// How much larger the residual of another number at the other placement kept must be.
-const RIVAL: f32 = 1.5;
+const RIVAL: f32 = 1.3;
 
 /// Dark modules of the digits in number set A, the first in the highest bit. Set C
 /// inverts them and set B mirrors set C.
@@ -92,6 +99,15 @@ impl Symbol {
             Self::Ean8 => &[(0, 3, 0b101), (31, 5, 0b01010), (64, 3, 0b101)],
             Self::Upce => &[(0, 3, 0b101), (45, 6, 0b10_1010)],
         }
+    }
+    /// Whether both halves repeat one digit, as evenly spaced lines seem to.
+    fn even(self, number: Number) -> bool {
+        let half = self.half();
+        let same = |mut digits: Range<usize>| {
+            let first = digit(number, digits.start);
+            digits.all(|i| digit(number, i) == first)
+        };
+        same(0..half) && (self == Self::Upce || same(half..2 * half))
     }
     /// The largest residual of a read, and its least lead: without a residual, and more
     /// for each part of one.
@@ -204,13 +220,28 @@ impl Edges {
     const SPAN: usize = 2 * Self::REACH + 1;
     /// Bars blurred by `sigma` modules and wider by `growth` modules than drawn.
     fn new(sigma: f32, growth: f32) -> Self {
+        Self::tables(growth, |past| phi(past / sigma))
+    }
+    /// How those change with the logarithm of `sigma`.
+    fn by_sigma(sigma: f32, growth: f32) -> Self {
+        Self::tables(growth, |past| -past / sigma * bell(past / sigma))
+    }
+    /// How those change with `growth`.
+    fn by_growth(sigma: f32, growth: f32) -> Self {
+        let mut tables = Self::tables(growth, |past| bell(past / sigma) / (2. * sigma));
+        for v in tables.fall.as_flattened_mut() {
+            *v = -*v;
+        }
+        tables
+    }
+    fn tables(growth: f32, value: impl Fn(f32) -> f32) -> Self {
         let table = |shift: f32| {
             std::array::from_fn(|k| {
                 std::array::from_fn(|s| {
                     // The sample lies `s` samples into the module `REACH - k` past the edge.
                     let past = usize_f32(Self::REACH) - usize_f32(k)
                         + (usize_f32(s) + 0.5) / usize_f32(SUB);
-                    phi((past + shift) / sigma)
+                    value(past + shift)
                 })
             })
         };
@@ -222,11 +253,15 @@ impl Edges {
     /// Darkness at the samples of modules `from..`, counted from [`QUIET`] modules
     /// before the symbol.
     fn draw(&self, bits: Modules, from: usize, out: &mut [f32]) {
+        self.sum(bits, from, out, 1.);
+    }
+    /// The sum of the edges, and of `full` where dark modules go on.
+    fn sum(&self, bits: Modules, from: usize, out: &mut [f32], full: f32) {
         // Shifted so that every edge in reach has a module before it.
         let bits = bits << (QUIET + Self::REACH + 1);
         for (at, samples) in (from..).zip(out.as_chunks_mut::<SUB>().0) {
             let window = bits >> at;
-            *samples = [if window & 1 == 1 { 1. } else { 0. }; SUB];
+            *samples = [if window & 1 == 1 { full } else { 0. }; SUB];
             for (k, (rise, fall)) in self.rise.iter().zip(&self.fall).enumerate() {
                 match (window >> k) & 3 {
                     0b10 => samples.iter_mut().zip(rise).for_each(|(v, e)| *v += e),
@@ -244,21 +279,37 @@ struct State {
     left: f32,
     right: f32,
     tau: f32,
+    /// Places in modules off the even ones, by the cube of the distance from the middle.
+    curve: f32,
     sigma: f32,
     growth: f32,
 }
 
 impl State {
-    fn plausible(self) -> bool {
-        self.tau.abs() <= 5. && self.growth.abs() <= GROWTH && (0.25..2.5).contains(&self.sigma)
+    /// The state moved by a share of a step, which is in modules and the logarithm of the blur.
+    fn moved(self, step: &[f32; UNKNOWNS], share: f32, pitch: f32) -> Self {
+        let by = |i: usize, most: f32| step[i].clamp(-most, most) * share;
+        Self {
+            left: self.left + by(0, 1.) * pitch,
+            right: self.right + by(1, 1.) * pitch,
+            tau: (self.tau + by(2, 1.5)).clamp(-TAU, TAU),
+            curve: (self.curve + by(3, 2.)).clamp(0., CURVE),
+            sigma: (self.sigma * by(4, 0.4).exp()).clamp(*BLUR.start(), *BLUR.end()),
+            growth: (self.growth + by(5, 0.25)).clamp(-GROWTH, GROWTH),
+        }
     }
 }
+
+/// The parts of the state in the order of its fields, then gain, base and slope.
+const UNKNOWNS: usize = 9;
 
 /// The drawn digits in groups of four bits, the last lowest, and from [`SETS`] on a bit
 /// for each digit in set B.
 type Number = u64;
 const SETS: u32 = 48;
 
+/// Samples of a drawn digit.
+type Shape = [f32; 7 * SUB];
 /// Costs of the values 0 to 9 of a digit.
 type Costs = [f32; 10];
 /// The two cheapest numbers.
@@ -384,6 +435,7 @@ impl Trial {
         let (most, least, slope) = symbol.limits();
         let residual = self.fit.residual;
         residual < most
+            && !symbol.even(self.number)
             && self.lead > least + slope * residual
             && self.short <= MAX_SHORT * self.lead
             && (symbol == Symbol::Ean13 || self.state.growth.abs() <= SHORT_GROWTH)
@@ -399,8 +451,13 @@ impl Reader<'_> {
     fn observe(&self, state: State) -> Vec<f32> {
         let modules = usize_f32(self.symbol.modules());
         let geometry = Geometry::new(state.left, state.right, modules, state.tau);
+        let curve = state.curve * (state.right - state.left) / modules;
         (0..self.samples())
-            .map(|i| interpolate(self.dark, geometry.at(place(i))))
+            .map(|i| {
+                let u = 2. * place(i) / modules - 1.;
+                let at = geometry.at(place(i)) + curve * (u - u * u * u);
+                interpolate(self.dark, at)
+            })
             .collect()
     }
 
@@ -436,53 +493,75 @@ impl Reader<'_> {
     fn numbers(&self, seen: &[f32], state: State, context: Modules) -> (Two, f32) {
         let half = self.symbol.half();
         let edges = Edges::new(state.sigma, state.growth);
-        let costs = |i: usize, set: fn(usize) -> Modules| -> Costs {
-            let at = self.symbol.digit(i);
-            let seen = &seen[(QUIET + at) * SUB..][..7 * SUB];
-            std::array::from_fn(|v| {
-                let bits = context & !(0x7f << at) | set(v) << at;
+        // The digits of a set and its mirror begin and end alike, so that what differs from
+        // the first digit is the same everywhere.
+        let shapes = |set: fn(usize) -> Modules, first: Modules| -> [(Shape, f32); 10] {
+            let drawn = |bits: Modules| {
                 let mut drawn = [0.; 7 * SUB];
-                edges.draw(bits, QUIET + at, &mut drawn);
-                let sum: f32 = drawn.iter().zip(seen).map(|(a, b)| (a - b) * (a - b)).sum();
-                sum / usize_f32(7 * SUB)
+                edges.draw(bits, QUIET, &mut drawn);
+                drawn
+            };
+            let base = drawn(first);
+            std::array::from_fn(|v| {
+                let mut shape = drawn(set(v));
+                shape.iter_mut().zip(base).for_each(|(v, b)| *v -= b);
+                (shape, shape.iter().map(|v| v * v).sum())
+            })
+        };
+        let costs = |i: usize, first: Modules, shapes: &[(Shape, f32); 10]| -> Costs {
+            let at = self.symbol.digit(i);
+            let mut rest = [0.; 7 * SUB];
+            edges.draw(context & !(0x7f << at) | first << at, QUIET + at, &mut rest);
+            for (r, s) in rest.iter_mut().zip(&seen[(QUIET + at) * SUB..]) {
+                *r = s - *r;
+            }
+            let own: f32 = rest.iter().map(|v| v * v).sum();
+            shapes.each_ref().map(|(shape, norm)| {
+                let product: f32 = shape.iter().zip(&rest).map(|(a, b)| a * b).sum();
+                (own - 2. * product + norm) / usize_f32(7 * SUB)
             })
         };
         let left = |set: fn(usize) -> Modules| -> Vec<Costs> {
-            (0..half).map(|i| costs(i, set)).collect()
+            let shapes = shapes(set, set_a(0));
+            (0..half).map(|i| costs(i, set_a(0), &shapes)).collect()
         };
-        let a = left(set_a);
+        let (a, b) = (left(set_a), left(set_b));
         if self.symbol == Symbol::Upce {
-            let b = left(set_b);
             let free = UPCE_PARITY
                 .map(|p| chosen(p, &a, &b).map(least).sum::<f32>())
                 .into_iter()
                 .fold(f32::INFINITY, f32::min);
             return (upce(&a, &b), free);
         }
-        let c: Vec<Costs> = (half..2 * half).map(|i| costs(i, set_c)).collect();
+        let shapes = shapes(set_c, set_c(0));
+        let c: Vec<Costs> = (half..2 * half)
+            .map(|i| costs(i, set_c(0), &shapes))
+            .collect();
         let right = cheapest(c.iter().zip(WEIGHTS));
         let rest: f32 = c.iter().map(least).sum();
-        let mut free = f32::INFINITY;
+        // First digits, which only EAN-13 has, by the least cost of any digits with their sets.
+        let firsts = if self.symbol == Symbol::Ean13 { 10 } else { 1 };
+        let mut order: Vec<(f32, usize)> = (0..firsts)
+            .map(|first| {
+                let left: f32 = chosen(PARITY[first], &a, &b).map(least).sum();
+                (left + rest, first)
+            })
+            .collect();
+        order.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+        let free = order[0].0;
         let mut best = NONE;
-        let mut join = |left: &[Two; 10], first: usize, parity: u8| {
+        for (bound, first) in order {
+            if bound >= best[1].0 {
+                break;
+            }
+            let left = cheapest(chosen(PARITY[first], &a, &b).zip(WEIGHTS));
             for (sum, list) in left.iter().enumerate() {
                 for &(cost, digits) in list.iter().filter(|e| e.0.is_finite()) {
                     for &(more, rest) in &right[(20 - sum - first) % 10] {
-                        let number = digits << (4 * half) | rest | Number::from(parity) << SETS;
-                        insert(&mut best, (cost + more, number));
+                        let sets = Number::from(PARITY[first]) << SETS;
+                        insert(&mut best, (cost + more, digits << (4 * half) | rest | sets));
                     }
                 }
-            }
-        };
-        if self.symbol == Symbol::Ean8 {
-            free = a.iter().map(least).sum::<f32>() + rest;
-            join(&cheapest(a.iter().zip(WEIGHTS)), 0, 0);
-        } else {
-            let b = left(set_b);
-            for (first, parity) in PARITY.into_iter().enumerate() {
-                let sets = chosen(parity, &a, &b);
-                free = free.min(sets.clone().map(least).sum::<f32>() + rest);
-                join(&cheapest(sets.zip(WEIGHTS)), first, parity);
             }
         }
         (best, free)
@@ -517,6 +596,7 @@ impl Reader<'_> {
                 left: 0.,
                 right: 0.,
                 tau: 0.,
+                curve: 0.,
                 sigma,
                 growth: 0.,
             };
@@ -573,6 +653,7 @@ impl Reader<'_> {
                             left,
                             right,
                             tau: 0.,
+                            curve: 0.,
                             sigma: *sigma,
                             growth: 0.,
                         };
@@ -622,48 +703,121 @@ impl Reader<'_> {
         trial.short = cost - free;
         trial.settled = number == trial.number;
         trial.number = number;
-        let mut drawn = self.draw(number, trial.state);
-        trial.fit = Fit::new(&drawn, &trial.seen);
-        if trial.settled {
-            return;
+        trial.fit = Fit::new(&self.draw(number, trial.state), &trial.seen);
+        if !trial.settled {
+            // `all` stops at the first step that saves little.
+            (0..STEPS).all(|_| self.step(trial));
         }
-        for step in STEPS {
-            let width = trial.state.right - trial.state.left;
-            let pitch = width / usize_f32(self.symbol.modules()) * step;
-            for _ in 0..2 {
-                let mut moved = false;
-                for (part, step) in (0..5).flat_map(|part| [(part, -step), (part, step)]) {
-                    let mut state = trial.state;
-                    match part {
-                        0 => state.left += pitch.copysign(step),
-                        1 => state.right += pitch.copysign(step),
-                        2 => state.tau += 2. * step,
-                        3 => state.sigma *= 1. + 0.3 * step,
-                        _ => state.growth += 0.4 * step,
-                    }
-                    if !state.plausible() {
-                        continue;
-                    }
-                    if part < 3 {
-                        let seen = self.observe(state);
-                        let fit = Fit::new(&drawn, &seen);
-                        if fit.residual < trial.fit.residual {
-                            (trial.state, trial.seen, trial.fit, moved) = (state, seen, fit, true);
-                        }
-                    } else {
-                        let redrawn = self.draw(number, state);
-                        let fit = Fit::new(&redrawn, &trial.seen);
-                        if fit.residual < trial.fit.residual {
-                            (trial.state, drawn, trial.fit, moved) = (state, redrawn, fit, true);
-                        }
-                    }
-                }
-                if !moved {
-                    break;
-                }
+    }
+
+    /// Move the whole state at once by a damped Gauss-Newton step; whether it saved much.
+    fn step(&self, trial: &mut Trial) -> bool {
+        /// Modules to either side over which the slope of the row is taken.
+        const SIDE: f32 = 0.3;
+        const DAMPING: f32 = 0.01;
+        let State { sigma, growth, .. } = trial.state;
+        let modules = usize_f32(self.symbol.modules());
+        let pitch = (trial.state.right - trial.state.left) / modules;
+        let bits = self.modules(trial.number);
+        let changes = |edges: &Edges| {
+            let mut changes = vec![0.; self.samples()];
+            edges.sum(bits, 0, &mut changes, 0.);
+            changes
+        };
+        let drawn = self.draw(trial.number, trial.state);
+        let blurred = changes(&Edges::by_sigma(sigma, growth));
+        let grown = changes(&Edges::by_growth(sigma, growth));
+        let aside = |modules: f32| {
+            self.observe(State {
+                left: trial.state.left + modules * pitch,
+                right: trial.state.right + modules * pitch,
+                ..trial.state
+            })
+        };
+        let (before, after) = (aside(-SIDE), aside(SIDE));
+        let Fit {
+            gain, base, slope, ..
+        } = trial.fit;
+        let mut system = System::default();
+        for (i, seen) in trial.seen.iter().enumerate() {
+            let t = place(i) / modules;
+            let u = 2. * t - 1.;
+            let rise = (after[i] - before[i]) / (2. * SIDE);
+            let row = [
+                (t - 1.) * rise,
+                -t * rise,
+                (u * u - 1.) * rise,
+                (u * u * u - u) * rise,
+                gain * blurred[i],
+                gain * grown[i],
+                gain * drawn[i],
+                gain,
+                gain * u,
+            ];
+            system.add(&row, seen - gain * drawn[i] - base - slope * usize_f32(i));
+        }
+        let Some(step) = system.solve(DAMPING) else {
+            return false;
+        };
+        for share in [1., 0.35] {
+            let state = trial.state.moved(&step, share, pitch);
+            let seen = self.observe(state);
+            let fit = Fit::new(&self.draw(trial.number, state), &seen);
+            let saved = trial.fit.residual - fit.residual;
+            if saved > 0. {
+                let much = saved > LEAST_GAIN * trial.fit.residual;
+                (trial.state, trial.seen, trial.fit) = (state, seen, fit);
+                return much;
+            }
+        }
+        false
+    }
+}
+
+/// Normal equations of a least-squares step, of which the lower half is kept.
+#[derive(Default)]
+struct System {
+    matrix: [[f32; UNKNOWNS]; UNKNOWNS],
+    right: [f32; UNKNOWNS],
+}
+
+impl System {
+    fn add(&mut self, row: &[f32; UNKNOWNS], rest: f32) {
+        for (x, factor) in row.iter().enumerate() {
+            self.right[x] += factor * rest;
+            for (sum, other) in self.matrix[x][..=x].iter_mut().zip(row) {
+                *sum += factor * other;
             }
         }
     }
+    /// The step (Cholesky decomposition), shorter where the rows say little.
+    fn solve(self, damping: f32) -> Option<[f32; UNKNOWNS]> {
+        let (mut a, mut b) = (self.matrix, self.right);
+        for x in 0..UNKNOWNS {
+            a[x][x] = a[x][x] * (1. + damping) + 1e-3;
+            for y in 0..=x {
+                let sum = a[x][y] - dot(&a[x][..y], &a[y][..y]);
+                a[x][y] = if x > y {
+                    sum / a[y][y]
+                } else if sum > 0. {
+                    sum.sqrt()
+                } else {
+                    return None;
+                };
+            }
+            b[x] = (b[x] - dot(&a[x][..x], &b[..x])) / a[x][x];
+        }
+        for x in (0..UNKNOWNS).rev() {
+            let known: f32 = (x + 1..UNKNOWNS).map(|k| a[k][x] * b[k]).sum();
+            b[x] = (b[x] - known) / a[x][x];
+        }
+        Some(b)
+    }
+}
+
+/// Density of the normal distribution.
+fn bell(z: f32) -> f32 {
+    (-z * z / 2.).exp() * 0.398_942_3
 }
 
 /// Modules from the start of the symbol to sample `i`.
@@ -798,6 +952,32 @@ mod tests {
             row.reverse();
             assert_eq!(text(symbol, &row).as_deref(), Some(expected));
         }
+    }
+
+    #[test]
+    fn a_symbol_around_a_bottle_reads() {
+        let flat = row(EAN13);
+        let (middle, reach) = (usize_f32(flat.len() - 1) / 2., 0.9_f32);
+        // The row of a cylinder that shows 0.9 radians to either side of its middle.
+        let bent: Vec<f32> = (0..flat.len())
+            .map(|i| {
+                let seen = (usize_f32(i) / middle - 1.) * reach.sin();
+                crate::gray_linear::interpolate(&flat, (seen.asin() / reach + 1.) * middle)
+            })
+            .collect();
+        let inner = [80., usize_f32(bent.len()) - 80.];
+        let found = read(Symbol::Ean13, &bent, inner).map(|found| found.text);
+        assert_eq!(found.as_deref(), Some("4006381333931"));
+    }
+
+    #[test]
+    fn evenly_spaced_lines_do_not_read() {
+        let four = "0100011".repeat(6);
+        let six = "1010000".repeat(6);
+        assert_eq!(
+            text(Symbol::Ean13, &row(&format!("101{four}01010{six}101"))),
+            None
+        );
     }
 
     #[test]
