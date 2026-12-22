@@ -32,6 +32,10 @@ const PARALLEL_DEGREES: f64 = 8.;
 const ALONG: f64 = 0.35;
 const GAP: f64 = 0.6;
 const MIN_SEGMENTS: usize = 6;
+/// Lines beside a symbol, such as the edge of its label or a finger, lie beyond a gap this
+/// many times the usual one. At most this share of a cluster is cut off as such.
+const BESIDE_GAP: f64 = 8.;
+const BESIDE_SHARE: usize = 4;
 /// Quiet-zone pad across the bars, as a fraction of the cluster width.
 const PAD: f64 = 0.08;
 /// Member count at which a cluster scores 1.
@@ -369,6 +373,23 @@ fn parallelogram(
     ])
 }
 
+/// The part of `run[lo..=hi]`, sorted by position, without the lines beside the symbol.
+fn without_lines_beside(run: &[(f64, usize)], lo: usize, hi: usize) -> (usize, usize) {
+    let count = hi - lo + 1;
+    let most = count / BESIDE_SHARE;
+    let gap = |i: usize| run[i + 1].0 - run[i].0;
+    let mut gaps: Vec<f64> = (lo..hi).map(gap).collect();
+    gaps.sort_by(f64::total_cmp);
+    let limit = BESIDE_GAP * gaps[gaps.len() / 2];
+    let first = (lo..lo + most).rev().find(|&i| gap(i) > limit);
+    let last = (hi - most..hi).find(|&i| gap(i) > limit);
+    let (first, last) = (first.map_or(lo, |i| i + 1), last.unwrap_or(hi));
+    if count < 2 * MIN_SEGMENTS || first - lo + hi - last > most {
+        return (lo, hi);
+    }
+    (first, last)
+}
+
 /// Segments bucketed by centre on a square grid with the median segment length as cell size.
 /// Cell `c` holds `items[starts[c]..starts[c + 1]]`, in increasing segment order.
 struct Grid {
@@ -510,10 +531,13 @@ fn clusters(segs: &[Segment], w: usize, h: usize, s: f64) -> Localized {
         if hi - lo + 1 < MIN_SEGMENTS {
             continue;
         }
-        let members: Vec<usize> = cand[lo..=hi].iter().map(|c| c.1).collect();
-        for &m in &members {
-            used[m] = true;
+        for c in &cand[lo..=hi] {
+            used[c.1] = true;
         }
+        if cfg!(not(feature = "low")) {
+            (lo, hi) = without_lines_beside(&cand, lo, hi);
+        }
+        let members: Vec<usize> = cand[lo..=hi].iter().map(|c| c.1).collect();
         let pad = PAD * (cand[hi].0 - cand[lo].0);
         let (u0, u1) = (cand[lo].0 - pad, cand[hi].0 + pad);
         let mut pv: Vec<f64> = members
@@ -859,6 +883,28 @@ mod tests {
         let centre_x = q.iter().map(|p| p[0]).sum::<f64>() / 4.;
         let centre_y = q.iter().map(|p| p[1]).sum::<f64>() / 4.;
         assert!((150. ..250.).contains(&centre_x) && (80. ..120.).contains(&centre_y));
+    }
+
+    #[cfg(not(feature = "low"))]
+    #[test]
+    fn lines_beside_a_symbol_do_not_widen_its_box() {
+        let (width, height) = (400, 200);
+        let mut pixels = vec![255u8; width * height];
+        for y in 60..140 {
+            // Bars of 1 to 3 modules of 2 pixels, then a line beyond a quiet zone.
+            for i in 0..24 {
+                let x = 100 + i * 8;
+                pixels[y * width + x..][..2 + i % 3 * 2].fill(0);
+            }
+            pixels[y * width + 325..][..4].fill(0);
+        }
+        let found = super::localize(image(&pixels, width, height));
+        let right = found.proposals[0]
+            .polygon
+            .iter()
+            .map(|p| p[0])
+            .fold(0., f64::max);
+        assert!((290. ..315.).contains(&right), "{right}");
     }
 
     #[test]
