@@ -193,26 +193,8 @@ pub fn detect(
     // Bars a module across or blurred merge into one long component; the bands
     // that only some bars cross still show them in the gray levels.
     if reads.is_empty() && !combs.is_empty() {
-        let lengths = four_state_lengths(mask);
-        let mut readable = |row: &Row| {
-            selected
-                .iter()
-                .any(|f| f.bit & FOUR_STATE != 0 && (f.read)(row).is_some())
-        };
-        let mut tried: Vec<[f64; 2]> = Vec::new();
-        for c in &combs {
-            if tried
-                .iter()
-                .any(|t| (t[0] - c.centre[0]).hypot(t[1] - c.centre[1]) < c.width / 2.)
-            {
-                continue;
-            }
-            tried.push(c.centre);
-            let row = comb::row(image, [width, height], c, mask, &lengths, &mut readable);
-            if let Some(row) = row {
-                consume(vec![row], &selected, regions, &mut reads, None);
-            }
-        }
+        let size = [width, height];
+        read_merged(image, size, mask, &selected, regions, &mut reads, &combs);
     }
     if reads.is_empty() && early_stop && effort > 0 {
         read_reduced(
@@ -237,39 +219,89 @@ pub fn detect(
         );
     }
     // Bars a module or so across also break up, leaving rows of only some of a
-    // symbol's bars, whose next bars continue past an end. Combs along the longest
-    // such rows, out to where the bars end, read from gray levels.
+    // symbol's bars, whose next bars continue past an end.
     if reads.is_empty() && effort > 0 && !open_rows.is_empty() {
-        let lengths = four_state_lengths(mask);
-        let mut readable = |row: &Row| {
-            selected
-                .iter()
-                .any(|f| f.bit & FOUR_STATE != 0 && (f.read)(row).is_some())
-        };
-        open_rows.sort_by_key(|&(_, bars)| std::cmp::Reverse(bars));
-        let mut tried: Vec<four_state::Comb> = Vec::new();
-        'rows: for &(polygon, bars) in open_rows.iter().take(OPEN_ROWS) {
-            for c in comb::along_row(image, [width, height], &polygon, bars) {
-                // The same row found in several passes gives the same combs.
-                if tried.iter().any(|t| {
-                    (t.centre[0] - c.centre[0]).hypot(t.centre[1] - c.centre[1]) < 1.
-                        && (t.axis[0] * c.axis[1] - t.axis[1] * c.axis[0]).abs() < 0.01
-                }) {
-                    continue;
-                }
-                tried.push(c);
-                if let Some(row) =
-                    comb::row(image, [width, height], &c, mask, &lengths, &mut readable)
-                {
-                    consume(vec![row], &selected, regions, &mut reads, None);
-                    if !reads.is_empty() {
-                        break 'rows;
-                    }
+        read_open_rows(
+            image,
+            [width, height],
+            mask,
+            &selected,
+            regions,
+            &mut reads,
+            open_rows,
+        );
+    }
+    (reads, limited)
+}
+
+/// Reads of the merged bars under `combs` from gray levels, one comb per place.
+fn read_merged(
+    image: &[u8],
+    size: [usize; 2],
+    mask: u64,
+    selected: &[&Format],
+    regions: &mut regions::Regions,
+    reads: &mut Vec<Detection>,
+    combs: &[four_state::Comb],
+) {
+    let lengths = four_state_lengths(mask);
+    let mut readable = |row: &Row| {
+        selected
+            .iter()
+            .any(|f| f.bit & FOUR_STATE != 0 && (f.read)(row).is_some())
+    };
+    let mut tried: Vec<[f64; 2]> = Vec::new();
+    for c in combs {
+        if tried
+            .iter()
+            .any(|t| (t[0] - c.centre[0]).hypot(t[1] - c.centre[1]) < c.width / 2.)
+        {
+            continue;
+        }
+        tried.push(c.centre);
+        if let Some(row) = comb::row(image, size, c, mask, &lengths, &mut readable) {
+            consume(vec![row], selected, regions, reads, None);
+        }
+    }
+}
+
+/// Reads of combs along the longest of `open_rows` (polygon and bar count), out to
+/// where their bars end, from gray levels; the first read ends the search.
+fn read_open_rows(
+    image: &[u8],
+    size: [usize; 2],
+    mask: u64,
+    selected: &[&Format],
+    regions: &mut regions::Regions,
+    reads: &mut Vec<Detection>,
+    mut open_rows: Vec<([[f32; 2]; 4], usize)>,
+) {
+    let lengths = four_state_lengths(mask);
+    let mut readable = |row: &Row| {
+        selected
+            .iter()
+            .any(|f| f.bit & FOUR_STATE != 0 && (f.read)(row).is_some())
+    };
+    open_rows.sort_by_key(|&(_, bars)| std::cmp::Reverse(bars));
+    let mut tried: Vec<four_state::Comb> = Vec::new();
+    for &(polygon, bars) in open_rows.iter().take(OPEN_ROWS) {
+        for c in comb::along_row(image, size, &polygon, bars) {
+            // The same row found in several passes gives the same combs.
+            if tried.iter().any(|t| {
+                (t.centre[0] - c.centre[0]).hypot(t.centre[1] - c.centre[1]) < 1.
+                    && (t.axis[0] * c.axis[1] - t.axis[1] * c.axis[0]).abs() < 0.01
+            }) {
+                continue;
+            }
+            tried.push(c);
+            if let Some(row) = comb::row(image, size, &c, mask, &lengths, &mut readable) {
+                consume(vec![row], selected, regions, reads, None);
+                if !reads.is_empty() {
+                    return;
                 }
             }
         }
     }
-    (reads, limited)
 }
 
 /// Rows continued past an end that a scan without reads extends into combs.

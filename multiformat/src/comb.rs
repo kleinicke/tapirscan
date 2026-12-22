@@ -310,8 +310,8 @@ pub fn along_row(gray: &[u8], size: [usize; 2], polygon: &[[f32; 2]; 4], bars: u
         return Vec::new();
     }
     let axis = [along[0] / length, along[1] / length];
-    let side = [p[3][0] - p[0][0], p[3][1] - p[0][1]];
-    let width = (side[0] * axis[1] - side[1] * axis[0]).abs();
+    let height = [p[3][0] - p[0][0], p[3][1] - p[0][1]];
+    let width = (height[0] * axis[1] - height[1] * axis[0]).abs();
     let centre = [
         (p[0][0] + p[1][0] + p[2][0] + p[3][0]) / 4.,
         (p[0][1] + p[1][1] + p[2][1] + p[3][1]) / 4.,
