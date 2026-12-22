@@ -534,6 +534,7 @@ fn read_one(symbology: Symbology, sides: &[Side; 2], faint: f32, px: f32) -> Opt
             faint: faint * faint,
             level: 0,
             seen: Vec::new(),
+            shared: Vec::new(),
         };
         let mut found = Vec::new();
         for start in follower.starts(side.inner, px) {
@@ -706,6 +707,8 @@ struct Follower<'a> {
     level: usize,
     /// The samples compared last.
     seen: Vec<f32>,
+    /// Those that the start patterns of all ratios share.
+    shared: Vec<f32>,
 }
 
 impl Follower<'_> {
@@ -846,10 +849,10 @@ impl Follower<'_> {
         // Those of the widest ratio, listed last, take in the samples of the others.
         let longest = code.banks.last().map_or(0, length);
         self.sample(left - usize_f32(QUIET) * pitch, pitch, longest);
-        let seen = std::mem::take(&mut self.seen);
+        std::mem::swap(&mut self.seen, &mut self.shared);
         for (r, banks) in code.banks.chunks(SIGMAS.len()).enumerate() {
             self.seen.clear();
-            self.seen.extend(&seen[..length(&banks[0])]);
+            self.seen.extend(&self.shared[..length(&banks[0])]);
             let Some(energy) = self.energy() else {
                 continue;
             };

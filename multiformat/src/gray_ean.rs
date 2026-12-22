@@ -745,6 +745,7 @@ impl Reader<'_> {
             (sigma, drawn, norm)
         });
         let mut all = Vec::new();
+        let (mut row, mut sums) = (Vec::new(), Vec::new());
         for k in 0..=f32_usize((1. + 2. * reach - least) * 2. * modules) {
             let wide = width * (least + usize_f32(k) / (2. * modules));
             let step = wide / (modules * usize_f32(SUB));
@@ -755,10 +756,13 @@ impl Reader<'_> {
                 continue;
             }
             let shifts = f32_usize((last - first) / step) + 1;
-            let row: Vec<f32> = (0..self.samples() + shifts)
-                .map(|i| interpolate(self.dark, first + place(i) * step * usize_f32(SUB)))
-                .collect();
-            let mut sums = vec![(0., 0.)];
+            row.clear();
+            row.extend(
+                (0..self.samples() + shifts)
+                    .map(|i| interpolate(self.dark, first + place(i) * step * usize_f32(SUB))),
+            );
+            sums.clear();
+            sums.push((0., 0.));
             sums.extend(row.iter().scan((0., 0.), |(sum, square), v| {
                 *sum += v;
                 *square += v * v;
