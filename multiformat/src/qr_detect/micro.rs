@@ -3,6 +3,7 @@
 //! the format bits beside it name the symbol size, the timing and separator
 //! modules rank the orientations, and the Micro QR decoder's Reed-Solomon check
 //! validates the sampled grid.
+use super::micro_gray::{self, Frame};
 use super::{Finder, distance, map, sample, single};
 use crate::{Detection, micro_qr};
 
@@ -252,6 +253,11 @@ fn decode_finder(
     let mut widest = quads[0];
     let mut region: Option<(f32, [[f32; 2]; 4])> = None;
     let mut tried_outer = false;
+    let levels = Frame {
+        gray,
+        width: w,
+        height: h,
+    };
     while let Some((quad, span)) = quads.pop() {
         if budget.scored >= SCORED_QUADS {
             *limited = true;
@@ -315,8 +321,7 @@ fn decode_finder(
             }
             if finder.module < GRAY_MODULE && budget.attempts < ATTEMPTS {
                 budget.attempts += 1;
-                if let Some((read, t)) =
-                    super::micro_gray::decode(gray, (w, h), &c.transform, c.symbol, c.mask)
+                if let Some((read, t)) = micro_gray::decode(&levels, &c.transform, c.symbol, c.mask)
                 {
                     return Some(detection(read, n, &t, finder.support));
                 }
@@ -342,10 +347,10 @@ fn decode_finder(
     let t = transform(&frame, shrinkage.recip(), 0.);
     if BLURRED_SHRINKAGE.contains(&shrinkage)
         && budget.attempts < ATTEMPTS
-        && super::micro_gray::symbol_beside(gray, (w, h), &t)
+        && micro_gray::symbol_beside(&levels, &t)
     {
         budget.attempts += 1;
-        if let Some((read, t, n)) = super::micro_gray::decode_blurred(gray, (w, h), &t) {
+        if let Some((read, t, n)) = micro_gray::decode_blurred(&levels, &t) {
             return Some(detection(read, n, &t, finder.support));
         }
     }
@@ -354,6 +359,28 @@ fn decode_finder(
         regions.add("MicroQRCode", polygon, score, finder.support);
     }
     None
+}
+
+/// The Micro QR symbol that fills the rectangle `quad` of the image, read without its
+/// finder. Takes one of the `tries` if the rectangle looks like such a symbol but does not
+/// read.
+pub fn decode_outlined(
+    gray: &[u8],
+    [width, height]: [usize; 2],
+    quad: &[[f32; 2]; 4],
+    tries: &mut usize,
+) -> Option<Detection> {
+    let levels = Frame {
+        gray,
+        width,
+        height,
+    };
+    let (grid, n) = micro_gray::outlined(&levels, quad)?;
+    let read = micro_gray::decode_on(&levels, grid, n);
+    if read.is_none() {
+        *tries = tries.saturating_sub(1);
+    }
+    read.map(|(read, t, n)| detection(read, n, &t, 3))
 }
 
 /// Try every finder that no read claims as a Micro QR finder; well-localized

@@ -21,6 +21,7 @@
 //! | enlarged QR thumbnails                                       | x | x |
 //! | pending matrix regions: crop retries (up to 32)              |   | x |
 //! | QR grid projection of unresolved regions                     | x | x |
+//! | Micro QR without its finder, from outlines and gray levels   | x | x |
 //! | small QR, Micro QR, Aztec, Data Matrix and MaxiCode as blobs | x | x |
 //! | QR foreground thresholds, then sharpened (mixed: small only) |   | x |
 //! | **primary retail scan** (EAN-13/UPC-A; M also EAN-8/UPC-E)   | x | x |

@@ -12,11 +12,32 @@ type Point = [f32; 2];
 
 /// Side in pixels of the cells whose texture and brightness are measured.
 const CELL: usize = 8;
-/// Gray-level changes along a cell's rows, and along its columns, that make it textured,
-/// as a sum over the sampled pixels.
-const CELL_CHANGES: u32 = 150;
-/// How much darker than its surroundings ink is.
-const INK_MARGIN: u32 = 7;
+/// How clearly the symbols looked for stand out.
+#[derive(Clone, Copy)]
+pub struct Clarity {
+    /// Gray-level changes along a cell's rows, and along its columns, that make it
+    /// textured, as a sum over the sampled pixels.
+    changes: u32,
+    /// How much darker than its surroundings ink is.
+    margin: u32,
+    /// How many times longer than wide a symbol is at most.
+    longest: f32,
+}
+
+/// Print whose modules are told apart.
+pub const SHARP: Clarity = Clarity {
+    changes: 150,
+    margin: 7,
+    longest: 4.5,
+};
+/// Square symbols whose modules blur into each other: with half the changes or a smaller
+/// margin a fifth more time finds no more on test photos, with twice the changes symbols
+/// are lost.
+pub const BLURRED: Clarity = Clarity {
+    changes: 50,
+    margin: 4,
+    longest: 1.25,
+};
 /// Sides of the blobs in pixels.
 const SIDES: std::ops::RangeInclusive<usize> = 14..=200;
 /// Longest side of the blobs that are enlarged three times instead of twice.
@@ -34,6 +55,9 @@ const FRAME: usize = 12;
 pub struct Blob {
     /// The smallest rectangle around the patch.
     pub quad: [Point; 4],
+    /// Whether dark and light alternate as often as in the symbols that readers know by
+    /// their texture alone.
+    pub textured: bool,
     /// Whether the image shows many patches of this size, as a sheet of labels does.
     pub on_sheet: bool,
     /// The smaller of its dark-light changes per row and per column.
@@ -66,7 +90,7 @@ struct Cells {
 
 /// Measures the cells on every fourth row of pixels. A cell counts as textured when it and
 /// at least two of its neighbours change often in both directions, or beside such a cell.
-fn cells(gray: &[u8], w: usize, h: usize) -> Cells {
+fn cells(gray: &[u8], w: usize, h: usize, clarity: Clarity) -> Cells {
     let (columns, rows) = (w / CELL, h / CELL);
     let mut brightness = vec![0; columns * rows];
     let mut strong = vec![false; columns * rows];
@@ -96,7 +120,7 @@ fn cells(gray: &[u8], w: usize, h: usize) -> Cells {
         let cells = brightness[line.clone()].iter_mut().zip(&mut strong[line]);
         for ((brightness, strong), [across, down, light]) in cells.zip(&sums) {
             *brightness = light / 16;
-            *strong = *across.min(down) >= CELL_CHANGES;
+            *strong = *across.min(down) >= clarity.changes;
         }
     }
     let mut textured = vec![false; columns * rows];
@@ -126,7 +150,7 @@ fn around(
 
 /// The ink of the textured cells, every pixel widened by its neighbours: this joins the
 /// modules of a symbol but not symbols with a quiet zone between them.
-fn widened_ink(gray: &[u8], w: usize, h: usize, cells: &Cells) -> Vec<bool> {
+fn widened_ink(gray: &[u8], w: usize, h: usize, cells: &Cells, margin: u32) -> Vec<bool> {
     let (columns, rows) = (cells.columns, h / CELL);
     let mut ink = vec![false; w * h];
     let (mut cuts, mut dark) = (Vec::new(), Vec::new());
@@ -149,7 +173,7 @@ fn widened_ink(gray: &[u8], w: usize, h: usize, cells: &Cells) -> Vec<bool> {
                         count + 1_u32.max(length(line)),
                     )
                 });
-                u8::try_from((sum / count).saturating_sub(INK_MARGIN)).unwrap_or(u8::MAX)
+                u8::try_from((sum / count).saturating_sub(margin)).unwrap_or(u8::MAX)
             }));
             let (x0, wide) = (start * CELL, run.len() * CELL);
             for y in cy * CELL..(cy + 1) * CELL {
@@ -240,12 +264,12 @@ fn changes(gray: &[u8], w: usize, h: usize, quad: &[Point; 4]) -> Option<f32> {
 ///
 /// Panics if `gray` has fewer than `w * h` pixels.
 #[must_use]
-pub fn find(gray: &[u8], w: usize, h: usize) -> Vec<Blob> {
-    let cells = cells(gray, w, h);
+pub fn find(gray: &[u8], w: usize, h: usize, clarity: Clarity) -> Vec<Blob> {
+    let cells = cells(gray, w, h, clarity);
     if !cells.textured.contains(&true) {
         return Vec::new();
     }
-    let components = fast_components(&widened_ink(gray, w, h, &cells), w, h);
+    let components = fast_components(&widened_ink(gray, w, h, &cells, clarity.margin), w, h);
     let (mut low, mut high, mut rows) = (vec![usize::MAX; h], vec![0; h], Vec::new());
     let mut blobs = Vec::new();
     for component in &components.list {
@@ -262,12 +286,16 @@ pub fn find(gray: &[u8], w: usize, h: usize) -> Vec<Blob> {
             continue;
         };
         let [n, m] = sides(&quad);
-        if n.min(m) < 10. || n.max(m) > 4.5 * n.min(m) || usize_f32(component.count) < 0.5 * n * m {
+        if n.min(m) < 10.
+            || n.max(m) > clarity.longest * n.min(m)
+            || usize_f32(component.count) < 0.5 * n * m
+        {
             continue;
         }
         if let Some(changes) = changes(gray, w, h, &quad).filter(|&v| v >= SHEET_CHANGES) {
             blobs.push(Blob {
                 quad,
+                textured: changes >= CHANGES,
                 on_sheet: false,
                 changes,
             });
@@ -286,8 +314,8 @@ pub fn find(gray: &[u8], w: usize, h: usize) -> Vec<Blob> {
             pairs.all(|(size, other)| (other - size).abs() <= 0.12 * size)
         };
         blob.on_sheet = sizes.iter().filter(alike).count() >= SHEET;
+        blob.textured |= blob.on_sheet;
     }
-    blobs.retain(|blob| blob.on_sheet || blob.changes >= CHANGES);
     blobs.sort_by(|a, b| {
         let sheets = b.on_sheet.cmp(&a.on_sheet);
         sheets.then(b.changes.total_cmp(&a.changes))
@@ -296,6 +324,22 @@ pub fn find(gray: &[u8], w: usize, h: usize) -> Vec<Blob> {
 }
 
 impl Blob {
+    /// The ink of the blob if it fills about a square, without the widening.
+    #[must_use]
+    pub fn square(&self) -> Option<[Point; 4]> {
+        let [n, m] = sides(&self.quad);
+        if n.min(m) < 0.8 * n.max(m) {
+            return None;
+        }
+        let [right, down] = [(1, n), (3, m)]
+            .map(|(i, side)| [0, 1].map(|axis| (self.quad[i][axis] - self.quad[0][axis]) / side));
+        let inwards = [(1., 1.), (-1., 1.), (-1., -1.), (1., -1.)];
+        Some(std::array::from_fn(|i| {
+            let (x, y) = inwards[i];
+            [0, 1].map(|axis| self.quad[i][axis] + x * right[axis] + y * down[axis])
+        }))
+    }
+
     /// The blob upright, enlarged and with paper around it.
     #[must_use]
     pub fn crop(&self, gray: &[u8], w: usize, h: usize) -> Option<Crop> {
@@ -353,7 +397,7 @@ mod tests {
                 *pixel = if x / 2 % 2 == 0 { 40 } else { 220 };
             }
         }
-        let blobs = find(&pixels, SIZE[0], SIZE[1]);
+        let blobs = find(&pixels, SIZE[0], SIZE[1], SHARP);
         assert_eq!(blobs.len(), 1);
         assert!(!blobs[0].on_sheet);
         let crop = blobs[0].crop(&pixels, SIZE[0], SIZE[1]).unwrap();
@@ -368,12 +412,30 @@ mod tests {
     }
 
     #[test]
+    fn a_square_blob_gives_the_outline_of_its_symbol() {
+        let pixels = image(&[[80., 100.]]);
+        let blobs = find(&pixels, SIZE[0], SIZE[1], BLURRED);
+        assert_eq!(blobs.len(), 1);
+        let outline = blobs[0].square().unwrap();
+        for [x, y] in outline {
+            // Half the diagonal of 32 pixels.
+            let far = (x - 80.).hypot(y - 100.);
+            assert!((far - 22.6).abs() < 1.5, "{far}");
+        }
+        let long = Blob {
+            quad: [[0., 0.], [40., 0.], [40., 30.], [0., 30.]],
+            ..blobs[0]
+        };
+        assert!(long.square().is_none());
+    }
+
+    #[test]
     fn equal_symbols_make_a_sheet() {
         let centres: Vec<_> = (0..6)
             .map(|i| [50. + 80. * usize_f32(i % 3), 50. + 90. * usize_f32(i / 3)])
             .collect();
         for count in [5, 6] {
-            let blobs = find(&image(&centres[..count]), SIZE[0], SIZE[1]);
+            let blobs = find(&image(&centres[..count]), SIZE[0], SIZE[1], SHARP);
             assert_eq!(blobs.len(), count);
             assert!(blobs.iter().all(|blob| blob.on_sheet == (count == 6)));
         }
@@ -382,7 +444,7 @@ mod tests {
     #[test]
     fn blank_and_tiny_images_have_no_blobs() {
         for (w, h) in [(0, 0), (7, 40), (64, 64)] {
-            assert!(find(&vec![90; w * h], w, h).is_empty());
+            assert!(find(&vec![90; w * h], w, h, SHARP).is_empty());
         }
     }
 }

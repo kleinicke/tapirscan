@@ -5,6 +5,7 @@ mod finder_index;
 mod grid;
 mod micro;
 mod micro_gray;
+pub use micro::decode_outlined;
 pub mod rectangular;
 use crate::binarization::{MIDRANGE, image_of};
 use crate::{Detection, qr};
