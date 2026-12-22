@@ -21,7 +21,7 @@
 //! | enlarged QR thumbnails                                       | x | x |
 //! | pending matrix regions: crop retries (up to 32)              |   | x |
 //! | QR grid projection of unresolved regions                     | x | x |
-//! | small QR, Micro QR, Aztec, Data Matrix and MaxiCode as blobs |   | x |
+//! | small QR, Micro QR, Aztec, Data Matrix and MaxiCode as blobs | x | x |
 //! | QR foreground thresholds, then sharpened (mixed: small only) |   | x |
 //! | **primary retail scan** (EAN-13/UPC-A; M also EAN-8/UPC-E)   | x | x |
 //! | unread retail boxes: whole symbols fitted to gray levels     |   | x |
@@ -75,7 +75,6 @@ mod composite;
 mod linear_recovery;
 #[cfg(not(feature = "low"))]
 mod retail_evidence;
-#[cfg(not(feature = "low"))]
 mod small_symbols;
 mod supplements;
 
@@ -1426,7 +1425,6 @@ fn scan_additional(
         #[cfg(not(feature = "low"))]
         scans.extend(grid_retries);
     }
-    #[cfg(not(feature = "low"))]
     scans.push(small_symbols::read(
         pixels,
         [image.width, image.height],

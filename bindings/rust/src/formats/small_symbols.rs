@@ -1,14 +1,16 @@
 //! Small 2D symbols that the readers cannot locate, read on enlarged upright crops.
-use super::{centre_inside, matrix_retries, scan_reader};
+#[cfg(not(feature = "low"))]
+use super::matrix_retries;
+use super::{LOW, centre_inside, scan_reader};
 use barcode_multiformat::formats::{AZTEC, DATA_MATRIX, MAXI_CODE, MICRO_QR_CODE, QR_CODE};
 use barcode_multiformat::{Detection, Scan};
 
 /// The formats read here, in the order they are tried.
 const FORMATS: [u64; 5] = [QR_CODE, DATA_MATRIX, AZTEC, MICRO_QR_CODE, MAXI_CODE];
 /// Crops that may fail in a row: most textured blobs of ordinary photos are print.
-const PATIENCE: usize = 2;
+const PATIENCE: usize = if LOW { 1 } else { 2 };
 /// The same on a sheet of equal symbols.
-const SHEET_PATIENCE: usize = 6;
+const SHEET_PATIENCE: usize = if LOW { 3 } else { 6 };
 
 /// Reads the textured blobs of the image that no read of `scans` covers in the `selected`
 /// formats, or only one of them with `stop_after_first`.
@@ -80,10 +82,16 @@ pub(super) fn read(
 /// The symbols of one format on a crop.
 fn read_crop(pixels: &[u8], [width, height]: [usize; 2], format: u64) -> Vec<Detection> {
     crate::matrix_frontend::with_parallel(false, || {
-        let mut scan = scan_reader(pixels, width, height, format, 1);
-        let retries = matrix_retries(pixels, [width, height], format, &mut scan, &[]);
+        let scan = scan_reader(pixels, width, height, format, 1);
+        #[cfg(not(feature = "low"))]
+        let scan = {
+            let mut scan = scan;
+            let retries = matrix_retries(pixels, [width, height], format, &mut scan, &[]);
+            let more = retries.into_iter().flat_map(|retry| retry.barcodes);
+            scan.barcodes.extend(more);
+            scan
+        };
         let mut reads = scan.barcodes;
-        reads.extend(retries.into_iter().flat_map(|scan| scan.barcodes));
         // An Aztec Rune has so few modules that print can look like one.
         reads.retain(|read| format != AZTEC || !is_rune(&read.text));
         reads

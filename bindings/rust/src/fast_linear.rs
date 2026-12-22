@@ -239,7 +239,7 @@ pub(crate) fn scan(
 }
 
 /// Read the strongest boxes that `reads` leave open from their gray levels: a retail symbol
-/// in a frame without a read, then the other linear symbols.
+/// in a frame without a linear read, then the other linear symbols.
 #[cfg(feature = "low")]
 fn recover_gray(
     image: Image<'_>,
@@ -249,7 +249,8 @@ fn recover_gray(
     reads: &mut Vec<Read>,
 ) -> Result<(), Error> {
     const BOXES: usize = 2;
-    if reads.is_empty() && mask & RETAIL_MASK != 0 {
+    let linear = |read: &Read| !crate::read::matrix_first(&read.format);
+    if mask & RETAIL_MASK != 0 && !reads.iter().any(linear) {
         let im = checked_image(image)?;
         let mut strongest = boxes.iter().take(BOXES);
         reads.extend(
