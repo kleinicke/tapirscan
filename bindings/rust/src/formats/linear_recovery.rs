@@ -11,6 +11,7 @@ use barcode_multiformat::formats::{
     CODABAR, CODE39, CODE93, CODE128, COMMON_LINEAR_MASK, DATA_BAR, DATA_BAR_EXPANDED, EAN8, EAN13,
     ITF, MSI_PLESSEY, RETAIL_MASK, UPCE,
 };
+use barcode_multiformat::gray_linear::Symbology;
 
 /// EAN-13/UPC-A reads that mark a large frame as a batch frame (shelf, carton).
 const RETAIL_BATCH_READS: usize = 8;
@@ -175,20 +176,16 @@ fn separate_outlines<'a>(outlines: impl IntoIterator<Item = &'a crate::Quad>) ->
     kept.len()
 }
 
-/// Boxes tried by the strong contrast hypothesis (`fast_linear::STRONG_CONTRAST`).
-const STRONG_CONTRAST_BOXES: usize = 2;
-
-/// The strongest boxes for the readers of a single box that need a whole symbol: those
-/// at least nine tenths inside the image. The long stripes of a textured ground (wood,
-/// corrugated board) form boxes reaching far beyond the image that would otherwise
-/// take the place of a small label.
-fn strongest_boxes(image: Image<'_>, proposals: &[crate::Proposal]) -> Vec<crate::Proposal> {
-    proposals
-        .iter()
-        .filter(|proposal| inside_fraction(&proposal.polygon, image.width, image.height) >= 0.9)
-        .take(STRONG_CONTRAST_BOXES)
-        .copied()
-        .collect()
+/// Add those of `extra` that overlap no read before them.
+fn push_apart(reads: &mut Vec<Read>, extra: Vec<Read>) {
+    for read in extra {
+        if !reads
+            .iter()
+            .any(|old| overlap_quads(&read.polygon, &old.polygon).0 > 0.)
+        {
+            reads.push(read);
+        }
+    }
 }
 
 /// The fraction of quadrilateral `quad`'s area inside a `width` x `height` image.
@@ -244,14 +241,9 @@ fn inside_fraction(quad: &[[f64; 2]; 4], width: usize, height: usize) -> f64 {
     }
     area(&polygon) / whole
 }
-/// Fewest rows and ITF digits of a read kept from `SourceProfile::StrongBand`; the ITF digits
-/// also bound reads in the boxes of a finer vote.
-const STRONG_BAND_SUPPORT: u64 = 3;
-const STRONG_ITF_DIGITS: usize = 8;
-/// Boxes of a finer vote over a frame where nothing was read that the gray readers try
-/// before the rest; a sheet of small symbols reads in its first boxes.
+/// Fewest digits of ITF read in the boxes of a finer vote.
 #[cfg(not(feature = "low"))]
-const EMPTY_GRAY_PROBE: usize = 8;
+const FINE_ITF_DIGITS: usize = 8;
 
 /// Linear formats for which one localized pass can end a first-hit scan.
 const FIRST_PASS_LINEAR: u64 = PRIMARY_RETAIL
@@ -740,72 +732,30 @@ impl Scanner {
                         pending.extend(regions);
                     }
                 }
-                // Heavy blur leaves the narrow elements of these formats a few gray levels
-                // deep, below what that restoration separates. Frames still without a linear
-                // read restore the two strongest boxes much more strongly.
-                if recovery_mask != 0 && !reads.iter().any(is_linear_read) {
-                    let strongest = &strongest_boxes(image, proposals);
-                    let (extra, _) = crate::fast_linear::recover_proposals_as(
-                        image,
-                        strongest,
-                        recovery_mask,
-                        sampler,
-                        crate::fast_linear::SourceProfile::Gray(
-                            crate::fast_linear::STRONG_CONTRAST,
-                        ),
-                    )?;
-                    reads.extend(crate::linear_duplicates::merge(extra, image));
-                }
-                // Rows averaged along the bars read some boxes that restoration of single
-                // rows leaves too noisy. Neighbouring averaged rows share pixels, so a read
-                // needs more of them; short ITF has no check digit to guard it.
-                if recovery_mask != 0 && !reads.iter().any(is_linear_read) {
-                    let strongest = &strongest_boxes(image, proposals);
-                    let (extra, _) = crate::fast_linear::recover_proposals_as(
-                        image,
-                        strongest,
-                        recovery_mask,
-                        sampler,
-                        crate::fast_linear::SourceProfile::StrongBand,
-                    )?;
-                    let extra = extra
-                        .into_iter()
-                        .filter(|read| {
-                            read.support >= STRONG_BAND_SUPPORT
-                                && (read.format != "ITF" || read.text.len() >= STRONG_ITF_DIGITS)
-                        })
-                        .collect();
-                    reads.extend(crate::linear_duplicates::merge(extra, image));
-                }
-                // Bars and spaces about one pixel wide blur below any threshold; read
-                // Code 128, Code 93, Code 39, ITF, Codabar and MSI there from the gray
-                // levels of the strongest boxes.
+                // Bars blurred together, or about one pixel wide, leave no edges to
+                // threshold: read them from the gray levels of the boxes still unread. The
+                // long stripes of a textured ground (wood, corrugated board) form boxes
+                // reaching far beyond the image, which are left out.
                 let gray: Vec<_> = [
-                    (
-                        CODE128,
-                        barcode_multiformat::gray_linear::Symbology::Code128,
-                    ),
-                    (CODE93, barcode_multiformat::gray_linear::Symbology::Code93),
-                    (CODE39, barcode_multiformat::gray_linear::Symbology::Code39),
-                    (ITF, barcode_multiformat::gray_linear::Symbology::Itf),
-                    (
-                        CODABAR,
-                        barcode_multiformat::gray_linear::Symbology::Codabar,
-                    ),
-                    (
-                        MSI_PLESSEY,
-                        barcode_multiformat::gray_linear::Symbology::Msi,
-                    ),
+                    (CODE128, Symbology::Code128),
+                    (CODE93, Symbology::Code93),
+                    (CODE39, Symbology::Code39),
+                    (ITF, Symbology::Itf),
+                    (CODABAR, Symbology::Codabar),
+                    (MSI_PLESSEY, Symbology::Msi),
                 ]
                 .into_iter()
                 .filter(|&(bit, _)| mask & bit != 0)
                 .map(|(_, symbology)| symbology)
                 .collect();
-                if !gray.is_empty() && !reads.iter().any(is_linear_read) {
-                    let strongest = &strongest_boxes(image, proposals);
-                    let extra =
-                        crate::fast_linear::recover_gray_linear(image, strongest, &gray, sampler)?;
-                    reads.extend(crate::linear_duplicates::merge(extra, image));
+                if !gray.is_empty() {
+                    let boxes = proposals
+                        .iter()
+                        .filter(|p| inside_fraction(&p.polygon, image.width, image.height) >= 0.9);
+                    let extra = crate::fast_linear::recover_gray_linear(
+                        image, boxes, &gray, reads, sampler,
+                    )?;
+                    push_apart(reads, crate::linear_duplicates::merge(extra, image));
                 }
                 #[cfg(not(feature = "low"))]
                 if mask & SHORT_RETAIL != 0 && image.width.max(image.height) > 768 {
@@ -841,16 +791,10 @@ impl Scanner {
                         .copied()
                         .collect();
                     if !uncovered.is_empty() {
-                        for read in
-                            crate::fast_linear::recover_uncovered_upce(image, &uncovered, sampler)?
-                        {
-                            if !reads
-                                .iter()
-                                .any(|old| overlap_quads(&read.polygon, &old.polygon).0 > 0.)
-                            {
-                                reads.push(read);
-                            }
-                        }
+                        push_apart(
+                            reads,
+                            crate::fast_linear::recover_uncovered_upce(image, &uncovered, sampler)?,
+                        );
                     }
                 }
                 // Small reads in a large frame: decode the boxes of a finer vote, the primary
@@ -902,46 +846,23 @@ impl Scanner {
                             sampler,
                             &mut Vec::new(),
                         )?;
-                        let rest: Vec<_> = boxes
-                            .iter()
-                            .filter(|p| unread_by(&extra, p))
-                            .copied()
-                            .collect();
                         let fine_gray: Vec<_> = gray
                             .iter()
                             .copied()
-                            .filter(|&s| s != barcode_multiformat::gray_linear::Symbology::Msi)
+                            .filter(|&s| s != Symbology::Msi)
                             .collect();
-                        if !rest.is_empty() && !fine_gray.is_empty() {
-                            // Where nothing was read, the boxes are mostly texture: the
-                            // costly gray readers go past the first ones only once those
-                            // read a symbol.
-                            let probe = if reads.is_empty() && extra.is_empty() {
-                                EMPTY_GRAY_PROBE.min(rest.len())
-                            } else {
-                                rest.len()
-                            };
-                            let (head, tail) = rest.split_at(probe);
-                            let first = crate::fast_linear::recover_gray_linear(
-                                image, head, &fine_gray, sampler,
-                            )?;
-                            let go_on = !first.is_empty() && !tail.is_empty();
-                            extra.extend(first);
-                            if go_on {
-                                extra.extend(crate::fast_linear::recover_gray_linear(
-                                    image, tail, &fine_gray, sampler,
-                                )?);
-                            }
+                        if !fine_gray.is_empty() {
+                            let rest: Vec<_> =
+                                boxes.iter().filter(|p| unread_by(&extra, p)).collect();
+                            let known: Vec<_> = reads.iter().chain(&extra).cloned().collect();
+                            extra.extend(crate::fast_linear::recover_gray_linear(
+                                image, rest, &fine_gray, &known, sampler,
+                            )?);
                         }
-                        for read in extra {
-                            if (read.format != "ITF" || read.text.len() >= STRONG_ITF_DIGITS)
-                                && !reads
-                                    .iter()
-                                    .any(|old| overlap_quads(&read.polygon, &old.polygon).0 > 0.)
-                            {
-                                reads.push(read);
-                            }
-                        }
+                        extra.retain(|read| {
+                            read.format != "ITF" || read.text.len() >= FINE_ITF_DIGITS
+                        });
+                        push_apart(reads, extra);
                     }
                 }
                 if options.include_regions {

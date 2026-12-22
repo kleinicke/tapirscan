@@ -12,12 +12,19 @@
   read: 573 instead of 541 codes on 480 test photos, in 278 instead of 323 ms per
   photo. JavaScript no longer ships `high.wasm` and `very-high.wasm`; High loads
   `medium.wasm`.
-- Medium and High read more blurred and low-resolution retail codes, faster: EAN-13,
-  UPC-A, EAN-8 and UPC-E in unread boxes are now read from their gray levels, by
-  comparing the row with a drawn, blurred symbol. This replaces nine slower retries.
-  With the retail formats, Medium reads 4,497 instead of 4,253 codes on 6,175 test
-  photos, in 18 instead of 30 ms per photo, and its time varies less between nearly
-  equal images, such as frames turned by a fraction of a degree.
+- Medium and High read more blurred, low-resolution and curved retail codes, faster:
+  EAN-13, UPC-A, EAN-8 and UPC-E in unread boxes are now read from their gray levels,
+  by comparing the row with a drawn, blurred symbol that may lie on a round surface.
+  This replaces nine slower retries, and boxes no longer take in lines of print beside
+  a symbol. With the retail formats, Medium reads 4,551 instead of 4,253 codes on 6,175
+  test photos, in 16 instead of 30 ms per photo, and its time varies less between
+  nearly equal images, such as frames turned by a fraction of a degree.
+- Medium and High read more blurred, low-resolution, unevenly lit and curved Code 128,
+  Code 93, Code 39, ITF, Codabar and MSI Plessey symbols: boxes still unread are read
+  from their gray levels in the same way, whatever the width of the modules and of the
+  wide elements. This replaces the earlier gray-level readers and the retries with
+  strong contrast. With the default formats, Medium reads 6,230 instead of 6,141
+  codes on 3,080 test photos of many formats in 4 % less time.
 - The writer API (`tapirscan/write`, `tapirscan.write`) is no longer a preview.
 - Medium reads Data Matrix codes in large photos (long side over 3,072 pixels)
   faster, about 8–10 % less scan time on 12-megapixel photos with the common
@@ -84,10 +91,6 @@
   codes, 65 instead of 62 of 110 PLANET codes and one more RM4SCC code; no new
   reads in 18,000 frames without postal codes, which a postal-only scan reads
   about 7 % slower.
-- Blurred Code 128, Code 93 and ITF read more often: frames without a linear
-  read try a much stronger contrast restoration in their two strongest boxes.
-  8 more of 300 generated codes and 3 more in 5,315 all-format photos; no new
-  values in 18,000 photos, under 1 ms more on frames without a read.
 - MSI Plessey labels with narrow quiet zones read: 3 instead of 8 modules on each
   side are enough. 43 instead of 39 of 80 generated codes; no new values in
   18,000 photos scanned for all unchecked formats.
@@ -104,10 +107,6 @@
   rest does not, the reader tries perspective-corrected grids. Generated symbols
   tilted by 25 to 55 degrees now read, and 5 more of the all-format photos; frames
   with unreadable MaxiCode symbols take a few milliseconds longer.
-- Medium reads Code 39 from the strong contrast restoration that frames without
-  any linear read already try, so heavily blurred Code 39 symbols (narrow elements
-  defocused past about 0.6 module) decode; other checkless formats stay limited to
-  original profiles.
 - Medium no longer discards Code 39 reads from restored scan lines of symbols with
   narrow bars under two pixels wide: small blurred Code 39 symbols now read, 10
   more of the all-format photos, with no new wrong values in about 20,000
@@ -122,10 +121,6 @@
   size (at most two fifths of the image). Generated bench set RM4SCC +1, KIX +2,
   Intelligent Mail +4, POSTNET +1 of 60 each, no change on about 20,000
   development frames.
-- Blurred MSI Plessey symbols read: the contrast-restored retries of Code 128,
-  Code 39, Code 93 and ITF now include MSI. Generated bench set MSI 43 -> 50/80
-  (18 of the 80 carry no check digit and stay unread by design), no change on
-  about 20,000 development frames.
 - MaxiCode: the finder now fits the bullseye as an ellipse along 32 rays, so
   symbols tilted in two directions (an ellipse leaning off the image axes) are
   sampled on the right grid; the previous axis-aligned shape is tried after it.
@@ -147,21 +142,12 @@
   blur merge. Synthetic format sheets PDF417 37 -> 43 of 60 (with curved labels 63
   -> 70 of 108); 4 more labelled reads (plus 3 of a binary payload) on the
   development sets, no lost or false reads, time within 0.3%.
-- Code 128, Code 39, ITF, Code 93 and MSI: frames that the strong contrast retry
-  still leaves without a linear read try its two boxes once more on rows averaged
-  along the bars, which keeps heavily blurred narrow elements above the pixel
-  noise. These reads need three agreeing rows, and ITF from them eight digits. 20
-  more labelled reads on the development sets (Code 39 +10, ITF +5, Code 128 +5),
-  none lost, no false reads, time within 1%.
 - MSI Plessey is read without a check digit: every digit is returned (a mod-10
   check digit, if printed, as before) and none is verified. Quiet zones, one
   narrow/wide model for all bars and three agreeing rows still guard it. Synthetic
   MSI sheets: 52 -> 64 of 80 and 241 -> 325 of 400 (stress set, 30% without check
   digit), no wrong values; no MSI reads on 20,000 development frames with MSI
   requested.
-- Codabar joins the contrast-restored linear retries of Code 128, Code 39, ITF,
-  Code 93 and MSI. Synthetic format sheets Codabar 44 -> 48 of 60, no wrong
-  values; development sets unchanged, time +0.4%.
 - POSTNET and PLANET symbols whose bars merge, a module of about a pixel or
   blurred, are read from the gray levels of the joined bars. On generated camera
   images POSTNET reads went from 43 to 55 of 60; scans with postal formats
@@ -171,60 +157,11 @@
   On generated camera images RM4SCC reads went from 38 to 47 of 60, KIX from 39 to
   49 and Intelligent Mail from 40 to 44; scans with postal formats requested take
   up to 2% longer.
-- Code 128, GS1-128 and Code 93 symbols whose bars and spaces are about a pixel
-  wide are read from the gray levels of their strongest boxes when the threshold
-  readers find nothing (Medium effort and up). Generated camera images with
-  modules of 0.85 to 1.5 pixels went from 70 to 99 of 120 Code 128 reads and from
-  20 to 38 of 60 Code 93 reads, the synthetic format sheets from 103 to 110 of 120
-  Code 128 and from 49 to 53 of 60 Code 93 reads, and the full-frame format set
-  gained 131 labeled values with none lost or misread. Scans of the default
-  formats take about 1% longer, scans of Code 93 alone up to 0.9 ms longer per
-  frame without a symbol.
-- Code 39 symbols whose bars and spaces are about a pixel wide (wide elements
-  twice the narrow ones) are read the same way. Without a check character such a
-  read needs a closer fit, three light modules beyond both ends, and the same
-  pattern in the upper and lower rows of the box. Generated camera images with
-  modules of 0.85 to 1.5 pixels went from 26 to 43 of 60 reads, the synthetic
-  format sheets from 43 to 55 of 60, and the full-frame format set gained 4
-  labeled values with none lost or misread. Generated Code 93 symbols, whose ends
-  are now also found at a lower darkness, went from 38 to 45 of 60 (sheets 53 to
-  52). Scans of the default formats take up to 1% longer.
-- ITF symbols whose bars and spaces are about a pixel wide (wide elements three
-  times the narrow ones) are read from gray levels too, under the same rules as
-  Code 39, with at least three digit pairs. Generated camera images with modules
-  of 0.85 to 1.5 pixels went from 22 to 43 of 60 reads and the synthetic format
-  sheets from 48 to 55 of 60; the full-frame format set gained 8 labeled values
-  with the default formats and 10 with ITF alone, with none lost or misread.
-  Lengths whose start and stop patterns fit poorly are no longer refined, which
-  makes scans of Code 93 or Code 39 alone up to 14% faster; scans of the default
-  formats take up to 2% longer, of ITF alone up to 0.5 ms per frame.
-- Codabar symbols whose bars and spaces are about a pixel wide are read from gray
-  levels too, under the same rules as Code 39. Their characters take ten or eleven
-  modules, so the widths that fill the symbol best are searched with the length
-  and perspective. Generated camera images with modules of 0.85 to 1.5 pixels went
-  from 22 to 35 of 60 reads and the synthetic format sheets from 48 to 54 of 60,
-  with nothing lost or misread on the other sets and no new reads on 6135 images
-  without Codabar. Scans of the default formats take no longer; scans of Codabar
-  alone take up to 1 ms per frame longer.
-- Gray-level linear reads no longer stop at a stop-like pattern inside the symbol:
-  a read whose ends take in the best one's, with more characters, wins. On
-  generated ITF sheets a truncated 12-digit read of a 14-digit symbol became the
-  right value (43 to 44 of 60); default formats and ITF, Code 39 or Codabar alone
-  read the same elsewhere and are no slower, with no new reads on about 6,100
-  images without them.
 - Pharmacode symbols of twelve bars or more read with quiet zones of three and a
   half space widths (seven modules) instead of five, unless a bar follows closely,
   as where blur takes out bars inside a symbol. Generated sheets: 29 to 36 of 60
   read with the expected value, no wrong values; no new reads on about 6,500
   images and real photos without Pharmacode; default formats unchanged.
-- MSI Plessey symbols with modules about a pixel wide are read from gray levels,
-  like Code 39, ITF and Codabar, with the stop matched together with two light
-  modules beyond it. Generated MSI sheets: 325 to 339 of 400 and 64 to 69 of 80,
-  no wrong values; no new reads on about 6,500 images without MSI; default formats
-  unchanged, MSI alone up to 0.3 ms per frame slower.
-- The gray Code 93 reader matches the stop, which ends in a one-module bar, with
-  two light modules beyond it: one more of 50 generated one-pixel symbols is read,
-  with no new values on about 6,100 images without Code 93 and no change in time.
 - MSI Plessey reads with the documented three light modules before the start: the
   general start test asked for twice the first bar, four modules for MSI's wide
   start bar, and missed labels trimmed close to the symbol. Generated MSI sheets:
@@ -235,54 +172,11 @@
   dark ground: three light modules suffice where a dark run of seven lies right
   beyond. Generated IATA sheet: 36 to 38 of 60, no wrong values; no new reads on
   about 6,500 images without them or on photos; time unchanged.
-- The gray reader of one-pixel Code 128, Code 93, Code 39, ITF, Codabar and MSI
-  also tries each box lengthened over the edges that continue beyond it, since
-  such symbols are often located only in part. Generated one-pixel sheets: Code
-  128 47 to 51 of 60, Code 93 47 to 51, Code 39 43 to 44, ITF 44 to 45, bench
-  sheets +2, no wrong values; 22 more labelled values on the all-format set at
-  default formats; no new reads on about 6,000 to 6,500 images without each
-  symbology; about 1% slower at default formats.
-- One-pixel Codabar read from gray levels needs two and a half light modules
-  beyond each end instead of three, for labels trimmed close to the symbol:
-  generated one-pixel sheet 35 to 37 of 60, no wrong values, no new reads on about
-  6,100 images without Codabar, time unchanged.
 - ITF reads labels trimmed close on a dark ground: two and a half light modules on
   each side are a quiet zone where a dark run wider than any ITF bar lies beyond
   both. Generated sheets: one-pixel ITF 45 to 47 of 60, bench 55 to 57, no wrong
   values; no new reads on about 6,100 images without ITF or on the photo sets at
   default, ITF-only or all linear formats; time unchanged.
-- The last linear readers of a frame without a read (strong contrast, averaged
-  rows and gray levels) try the strongest boxes at least nine tenths inside the
-  image, so the long stripes of a textured ground such as corrugated board no
-  longer take the place of a small label. Generated one-pixel sheets: Codabar 37
-  to 39 of 60, Code 128 51 to 53, Code 93 51 to 52, ITF 47 to 49, MSI stress 349
-  to 350, no wrong values; one more labelled read and one false ITF read fewer on
-  the photo sets; time unchanged.
-- Code 39 symbols whose wide elements are three times the narrow ones and ITF
-  symbols whose wide elements are twice the narrow ones, both common outside the
-  ratios the gray-level reader was built for, are now read at Medium and up when
-  their bars are about a pixel wide. The other ratio is tried only where the first
-  one's start and stop patterns fit. Rendered test symbols of 0.9 and 1.05 pixel
-  modules: Code 39 at 3:1 8 to 31 and 19 to 32 of 40, ITF at 2:1 1 to 25 and 21 to
-  35 of 40; 34 more labelled reads on the all-format photos, none lost, no new
-  false values, time unchanged.
-- Blurred Codabar, ITF and Code 39 symbols of one-pixel modules in a box with some
-  background around them read more often at Medium and up. The background sets
-  the light level, so the ends found under heavy blur lie outside the outer bars,
-  and the length search placed the start and stop patterns there and picked the
-  wrong module count; it now also tries them a little inside the outermost ends.
-  Rendered test symbols of 0.9, 1.05 and 1.3 pixel modules, of 40: Codabar 14 to
-  34, 25 to 39 and 33 to 40, ITF at 2:1 25 to 29 and 35 to 40, Code 39 34 to 35;
-  three more labelled reads on the all-format photos, none lost, no new false
-  values, time up 0.6 % (1 % with only the formats without a check character).
-- Blurred Code 39 symbols whose wide elements are three times the narrow ones, and
-  ITF symbols with two times, no longer read with a wrong or missing character at
-  Medium and up. The patterns of the usual ratio could pass on them and were kept
-  without trying the other ratio; now the reads of both ratios compete unless the
-  first fits very closely. Of 2,000 rendered blurred symbols of one-pixel modules
-  each: Code 39 at 3:1 from 44 to 4 wrong values (40 more right), ITF at 2:1 from
-  21 to 2 (19 more right); same reads on the photo sets, about 4 % more time when
-  Code 39 is scanned alone and 1–3 % for ITF alone.
 - Micro QR symbols blurred by about half a module, at any module size, are read.
   Blur thins the finder's ring, so a finder whose thresholded outline comes out
   smaller than its runs say is read in gray: the blur that best explains the
@@ -300,21 +194,6 @@
   one to three digits 0 -> 31 of 40 and two-digit ITF 0 -> 16 of 21; no lost or new
   false reads on the development sets or on 7,835 frames scanned for MSI, ITF,
   Codabar and Code 39; time unchanged.
-- Code 128, Code 93, Code 39, ITF, Codabar and MSI Plessey symbols under glare,
-  shading or heavy blur are read more often at Medium and up. When a box's own
-  light and dark levels give no gray read and vary along it, its rows are read
-  against levels taken in blocks of five wide modules; a box gives a second read
-  from the mean of every three samples for modules wider than about two and a half
-  pixels (blur or motion over several pixels), if its middle level is crossed
-  often enough for a symbol and not too often; a box whose edges continue as far as
-  was looked is lengthened once more; Code 93 symbols of up to 80 symbol
-  characters and Code 128 control characters are read. ITF reads of only three
-  digit pairs need lighter quiet zones, as such a read also fits inside a blurred
-  EAN or UPC symbol. 79 more labelled reads on the development sets (Code 128 24,
-  Code 39 22, ITF 19, MSI Plessey 14), among them synthetic camera frames of linear
-  symbols 464 -> 494 of 1,240, small linear symbols 207 -> 217 of 360 and MSI
-  Plessey stress frames 361 -> 372 of 400; none lost, no new false values; about
-  2–3 % more time.
 - Small four-state postal symbols whose trackers come out one pixel wide and two
   tall are read: such bars were dropped as specks. Six more RM4SCC, KIX and
   Intelligent Mail reads on the synthetic format sheets (774 -> 780 of 920, each
@@ -348,12 +227,10 @@
   1 % more time when MaxiCode is scanned.
 - Code 39 and Codabar symbols on labels trimmed close to the symbol on a dark
   ground are read with two and a half modules of quiet zone, as ITF already was,
-  when a dark run wider than any of their bars lies right beyond both ends. Code 39
-  read from gray levels may also fit more loosely where every character clearly
-  leads every other pattern. Synthetic display frames (symbols over a share of the
-  frame width, some on tight labels) Code 39 58 -> 63 and Codabar 52 -> 55 of 80;
-  on the development sets 7 more labelled Code 39 reads (all-formats frames) and
-  none lost, at the same time.
+  when a dark run wider than any of their bars lies right beyond both ends.
+  Synthetic display frames (symbols over a share of the frame width, some on tight
+  labels) Code 39 58 -> 63 and Codabar 52 -> 55 of 80; on the development sets 7
+  more labelled Code 39 reads (all-formats frames) and none lost, at the same time.
 - Symbols on stripes or similar texture keep a box of their own from Medium up: a
   box within the length of one at least twice as tall, with enough bar segments
   of its own, no longer merges into it, while lower parts that lengthen a box (an
@@ -391,8 +268,8 @@
 - Sheets of small labels in very large photos are read in Medium: where nothing
   at all was read in a frame of more than 3000 pixels, segment voting runs again
   on a 1536-pixel raster and its new boxes are decoded for the linear formats
-  other than retail (the gray-level readers past the first eight boxes only once
-  one of them reads). Development photos 2819 -> 3011 labelled reads (Code 128
+  other than retail (the gray-level
+  readers stop after six boxes in a row without a read). Development photos 2819 -> 3011 labelled reads (Code 128
   label sheets) and 145 -> 415 outlined symbols, none lost; 5 % more time on the
   development photos and 2.5 % on large generated frames, about the same
   elsewhere. A read without a check character (Codabar, Code 39, ITF, MSI
@@ -405,12 +282,6 @@
 - Scans for PDF417 alone take 10 % less time: the slow re-read of blurred codes
   is skipped when the row indicators contradict the measured width or each
   other, which never led to a read.
-- Code 128 and Code 93 symbols so blurred that each bar runs into the next
-  character read more often from Medium up: the characters are chosen again so
-  that the whole symbol, drawn and blurred, fits the photo. 35 more labelled reads
-  on about 6,200 development images, most of them small labels in photos (711 to
-  732 of 1,739), none lost and nothing new on images without a barcode; 0-4 % more
-  time with every format selected.
 
 ## 1.8.1
 

@@ -3,7 +3,7 @@
 use super::{point, quad};
 use crate::{
     Error, Image, ImageView, Quad,
-    geometry::lerp,
+    geometry::{lerp, overlap_quads},
     read::{Read, ReaderPayload},
 };
 use barcode_multiformat::{
@@ -88,14 +88,17 @@ pub(crate) fn read_gray_retail(
     })
 }
 
-/// Read `symbologies` from the gray levels of rows averaged over the middle half of
-/// the bars of each box (see [`gray_linear`]): symbols whose
-/// bars and spaces are about one pixel wide, or blurred over several pixels, which
-/// thresholded runs miss.
-pub(crate) fn recover_gray_linear(
+/// Boxes in a row without a read after which the rest are not tried.
+const PATIENCE: usize = 6;
+
+/// Read `symbologies` from the gray levels of rows averaged over the middle half of the
+/// bars of each box (see [`gray_linear`]) that `known` reads and earlier boxes leave open,
+/// until [`PATIENCE`] boxes in a row read nothing.
+pub(crate) fn recover_gray_linear<'a>(
     image: Image<'_>,
-    proposals: &[crate::Proposal],
+    proposals: impl IntoIterator<Item = &'a crate::Proposal>,
     symbologies: &[gray_linear::Symbology],
+    known: &[Read],
     sampler: &mut Sampler,
 ) -> Result<Vec<Read>, Error> {
     let im = ImageView::new(
@@ -105,12 +108,18 @@ pub(crate) fn recover_gray_linear(
         image.channels,
         image.stride,
     )?;
-    let mut reads = Vec::new();
+    let mut reads: Vec<Read> = Vec::new();
+    let mut misses = 0;
     for proposal in proposals {
         let q = proposal.polygon;
-        // Lengthening serves symbols of pixel-scale modules located in part, so wide
-        // modules are read in the box as located only.
-        let mut read = read_gray_box(im, q, symbologies, true, sampler);
+        let taken = |q: &Quad, share: f64| {
+            let mut all = known.iter().chain(&reads);
+            all.any(|read| overlap_quads(q, &read.polygon).1 > share)
+        };
+        if taken(&q, 0.5) {
+            continue;
+        }
+        let mut read = read_gray_box(im, q, symbologies, sampler);
         let mut current = q;
         for _ in 0..LENGTHENINGS {
             if read.is_some() {
@@ -119,24 +128,29 @@ pub(crate) fn recover_gray_linear(
             let Some((longer, open)) = lengthened(im, current, sampler) else {
                 break;
             };
-            read = read_gray_box(im, longer, symbologies, false, sampler);
+            if taken(&longer, 0.05) {
+                break;
+            }
+            read = read_gray_box(im, longer, symbologies, sampler);
             if !open {
                 break;
             }
             current = longer;
         }
+        misses = if read.is_some() { 0 } else { misses + 1 };
         reads.extend(read);
+        if misses == PATIENCE {
+            break;
+        }
     }
     Ok(reads)
 }
 
-/// The gray read of `symbologies` in box `q` (see [`recover_gray_linear`]), with
-/// modules wider than the pixel-scale ones if `wide`.
+/// The gray read of `symbologies` in box `q` (see [`recover_gray_linear`]).
 fn read_gray_box(
     im: ImageView<'_>,
     q: Quad,
     symbologies: &[gray_linear::Symbology],
-    wide: bool,
     sampler: &mut Sampler,
 ) -> Option<Read> {
     const ROWS: usize = 9;
@@ -171,21 +185,11 @@ fn read_gray_box(
     let inner = [at(0.), at(1.)];
     let agrees = agreement(upper, lower, inner) >= MIN_AGREEMENT;
     let px_per_sample = f64_f32(length / last);
-    let symbologies = || {
-        symbologies
-            .iter()
-            .filter(|symbology| agrees || symbology.has_check())
-    };
-    let found = symbologies()
-        .find_map(|&symbology| gray_linear::read(symbology, &sum, inner, px_per_sample))
-        .or_else(|| {
-            if !wide {
-                return None;
-            }
-            symbologies().find_map(|&symbology| {
-                gray_linear::read_wide(symbology, &sum, inner, px_per_sample)
-            })
-        })?;
+    let symbologies = symbologies
+        .iter()
+        .copied()
+        .filter(|symbology| agrees || symbology.has_check());
+    let found = gray_linear::read(symbologies, &sum, inner, px_per_sample)?;
     let u = |x: f32| f64::from(x) / last * (1. + 2. * PAD) - PAD;
     let (left, right) = (u(found.ends[0]), u(found.ends[1]));
     let read = found.read;

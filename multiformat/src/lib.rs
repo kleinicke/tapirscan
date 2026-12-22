@@ -4,6 +4,7 @@ pub mod aztec;
 pub mod aztec_detect;
 pub mod binarization;
 mod bit_reader;
+mod blur;
 pub mod code11;
 pub mod comb;
 pub mod component_geometry;

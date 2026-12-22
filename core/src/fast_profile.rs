@@ -219,52 +219,6 @@ impl Sampler {
             self.cache_current = Some(index);
         }
     }
-    /// Average three parallel original-pixel lines without changing module positions.
-    pub fn sample_band_limited(
-        &mut self,
-        image: ImageView<'_>,
-        start: [f64; 2],
-        end: [f64; 2],
-        density: f64,
-        limit: usize,
-        offset: f64,
-    ) {
-        self.sample_limited(image, start, end, density, limit);
-        self.cache_current = None;
-        let length = (end[0] - start[0]).hypot(end[1] - start[1]);
-        if length <= 0. {
-            return;
-        }
-        let normal = [
-            -(end[1] - start[1]) / length * offset,
-            (end[0] - start[0]) / length * offset,
-        ];
-        let mut upper = crate::sampling::BilinearCursor::new(image);
-        let mut lower = crate::sampling::BilinearCursor::new(image);
-        for (i, &t) in self.positions.iter().enumerate() {
-            let x = start[0] + (end[0] - start[0]) * t;
-            let y = start[1] + (end[1] - start[1]) * t;
-            let inside = |x: f64, y: f64| {
-                x >= 0.
-                    && y >= 0.
-                    && x <= usize_f64(image.width - 1)
-                    && y <= usize_f64(image.height - 1)
-            };
-            let (ux, uy) = (x + normal[0], y + normal[1]);
-            let (lx, ly) = (x - normal[0], y - normal[1]);
-            let a = if inside(ux, uy) {
-                upper.sample(ux, uy)
-            } else {
-                255.
-            };
-            let b = if inside(lx, ly) {
-                lower.sample(lx, ly)
-            } else {
-                255.
-            };
-            self.values[i] = (self.values[i] + a + b) / 3.;
-        }
-    }
     /// Restore a bounded profile contrast hypothesis without changing source positions.
     pub fn restore_contrast(&mut self, strength: f32) {
         self.cache_current = None;

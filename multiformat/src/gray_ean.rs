@@ -7,7 +7,7 @@
 //! growth. A read needs the whole symbol to fit, the digits to lead every other number
 //! that passes the check, hardly any number that fails it to fit better, and no other
 //! placement to fit nearly as well with another number.
-use crate::gray_linear::{Geometry, dot, interpolate, phi};
+use crate::blur::{System, bell, dot, interpolate, phi};
 use crate::numeric::{f32_usize, usize_f32};
 use std::ops::{Range, RangeInclusive};
 
@@ -738,7 +738,7 @@ impl Reader<'_> {
         let Fit {
             gain, base, slope, ..
         } = trial.fit;
-        let mut system = System::default();
+        let mut system = System::<UNKNOWNS>::EMPTY;
         for (i, seen) in trial.seen.iter().enumerate() {
             let t = place(i) / modules;
             let u = 2. * t - 1.;
@@ -756,7 +756,7 @@ impl Reader<'_> {
             ];
             system.add(&row, seen - gain * drawn[i] - base - slope * usize_f32(i));
         }
-        let Some(step) = system.solve(DAMPING) else {
+        let Some(step) = system.solve(DAMPING, 1e-3) else {
             return false;
         };
         for share in [1., 0.35] {
@@ -774,50 +774,30 @@ impl Reader<'_> {
     }
 }
 
-/// Normal equations of a least-squares step, of which the lower half is kept.
-#[derive(Default)]
-struct System {
-    matrix: [[f32; UNKNOWNS]; UNKNOWNS],
-    right: [f32; UNKNOWNS],
+/// Module positions along the profile: a 1D projective map through both ends whose
+/// middle module lies `tau` modules off the middle of the ends.
+#[derive(Clone, Copy)]
+struct Geometry {
+    left: f32,
+    right: f32,
+    modules: f32,
+    bend: f32,
 }
 
-impl System {
-    fn add(&mut self, row: &[f32; UNKNOWNS], rest: f32) {
-        for (x, factor) in row.iter().enumerate() {
-            self.right[x] += factor * rest;
-            for (sum, other) in self.matrix[x][..=x].iter_mut().zip(row) {
-                *sum += factor * other;
-            }
+impl Geometry {
+    fn new(left: f32, right: f32, modules: f32, tau: f32) -> Self {
+        let middle = 0.5 + tau / modules;
+        Self {
+            left,
+            right,
+            modules,
+            bend: (2. * middle - 1.) / (1. - middle),
         }
     }
-    /// The step (Cholesky decomposition), shorter where the rows say little.
-    fn solve(self, damping: f32) -> Option<[f32; UNKNOWNS]> {
-        let (mut a, mut b) = (self.matrix, self.right);
-        for x in 0..UNKNOWNS {
-            a[x][x] = a[x][x] * (1. + damping) + 1e-3;
-            for y in 0..=x {
-                let sum = a[x][y] - dot(&a[x][..y], &a[y][..y]);
-                a[x][y] = if x > y {
-                    sum / a[y][y]
-                } else if sum > 0. {
-                    sum.sqrt()
-                } else {
-                    return None;
-                };
-            }
-            b[x] = (b[x] - dot(&a[x][..x], &b[..x])) / a[x][x];
-        }
-        for x in (0..UNKNOWNS).rev() {
-            let known: f32 = (x + 1..UNKNOWNS).map(|k| a[k][x] * b[k]).sum();
-            b[x] = (b[x] - known) / a[x][x];
-        }
-        Some(b)
+    fn at(self, module: f32) -> f32 {
+        let t = module / self.modules;
+        self.left + (self.right - self.left) * t * (1. + self.bend) / (1. + self.bend * t)
     }
-}
-
-/// Density of the normal distribution.
-fn bell(z: f32) -> f32 {
-    (-z * z / 2.).exp() * 0.398_942_3
 }
 
 /// Modules from the start of the symbol to sample `i`.
@@ -962,7 +942,7 @@ mod tests {
         let bent: Vec<f32> = (0..flat.len())
             .map(|i| {
                 let seen = (usize_f32(i) / middle - 1.) * reach.sin();
-                crate::gray_linear::interpolate(&flat, (seen.asin() / reach + 1.) * middle)
+                crate::blur::interpolate(&flat, (seen.asin() / reach + 1.) * middle)
             })
             .collect();
         let inner = [80., usize_f32(bent.len()) - 80.];

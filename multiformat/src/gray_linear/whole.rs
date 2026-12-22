@@ -1,0 +1,567 @@
+//! A symbol drawn with all its characters and fitted to the row at once: where along a
+//! curve each module lies, the blur, how much the bars grew, the width of wide elements,
+//! and a contrast and paper level that change slowly along the row, as under glare.
+use super::{Code, Pattern, QUIET, Row, SUB, Symbology, decode, short, width};
+use crate::blur::{System, bell, dot, phi};
+use crate::linear::Read;
+use crate::numeric::{f32_usize, usize_f32};
+use std::{array::from_fn, iter, ops::Range};
+
+/// Coefficients of the curve, and all unknowns of a step.
+const TERMS: usize = 4;
+const UNKNOWNS: usize = TERMS + 6;
+/// Rounds of fitting and choosing the characters again, and steps of a fit.
+const ROUNDS: usize = 4;
+const STEPS: usize = 4;
+/// Share of the residual that a step must save to go on.
+const LEAST_GAIN: f32 = 0.02;
+
+/// Largest blur, growth of the bars and range of ratios of a read, in modules.
+const MAX_SIGMA: f32 = 1.45;
+const MAX_GROWTH: f32 = 0.58;
+const RATIOS: [f32; 2] = [1.8, 3.35];
+
+#[derive(Clone)]
+pub(super) struct Whole<'a> {
+    code: &'static Code,
+    row: &'a Row,
+    level: usize,
+    values: Vec<usize>,
+    stop: usize,
+    /// Sample at a place from -1 to 1 along the symbol, as a polynomial.
+    curve: [f32; TERMS],
+    sigma: f32,
+    growth: f32,
+    ratio: f32,
+    seen: Vec<f32>,
+    light: Light,
+}
+
+/// An edge: the modules before it, narrow and in wide elements, and 1 where a bar begins
+/// or -1 where one ends.
+struct Edge {
+    narrow: f32,
+    wide: f32,
+    sign: f32,
+}
+
+/// The darkness of the drawn symbol, and its changes with the logarithm of the blur, the
+/// growth of the bars, the ratio and the module.
+struct Drawn {
+    dark: Vec<f32>,
+    by: [Vec<f32>; 4],
+}
+
+/// How well the characters chosen again beat the next best ones.
+struct Choice {
+    changed: bool,
+    /// Least lead of a character, in shares of the noise.
+    lead: f32,
+}
+
+/// The darkness next to a symbol.
+struct Beside {
+    /// The greatest, from the paper's to the bars' level.
+    dark: f32,
+    /// Modules inside the row on the side that has fewer.
+    modules: f32,
+}
+
+fn powers(u: f32) -> [f32; TERMS] {
+    [1., u, u * u, u * u * u]
+}
+
+/// Module of sample `i`.
+fn module(i: usize) -> f32 {
+    (usize_f32(i) + 0.5) / usize_f32(SUB) - usize_f32(QUIET)
+}
+
+/// Sample at `module`, as a share of `count` samples.
+fn share(module: f32, count: usize) -> f32 {
+    ((module + usize_f32(QUIET)) * usize_f32(SUB) - 0.5) / usize_f32(count - 1)
+}
+
+impl<'a> Whole<'a> {
+    pub(super) fn new(code: &'static Code, row: &'a Row, path: &super::Path) -> Option<Self> {
+        /// Bends drawn towards zero, as few characters say little about them.
+        const DAMPING: [f32; TERMS] = [0., 0., 0.05, 0.05];
+        let mut whole = Self {
+            code,
+            row,
+            level: 0,
+            values: path.values.clone(),
+            stop: path.stop,
+            curve: [0.; TERMS],
+            sigma: path.sigma,
+            growth: 0.,
+            ratio: path.ratio,
+            seen: Vec::new(),
+            light: Light::NONE,
+        };
+        let modules = whole.modules();
+        let mut system = System::EMPTY;
+        let mut at = 0.;
+        let widths = whole.patterns().map(|p| width(p, path.ratio));
+        for (place, width) in path.places.iter().zip(widths.chain([0.])) {
+            system.add(&powers(2. * at / modules - 1.), *place);
+            at += width;
+        }
+        for (t, damping) in DAMPING.into_iter().enumerate() {
+            system.matrix[t][t] += damping;
+        }
+        whole.curve = system.solve(0., 1e-6)?;
+        let ends = path.ends();
+        whole.level = row.level((ends[1] - ends[0]) / modules);
+        whole.look();
+        Some(whole)
+    }
+
+    /// The read and the ends of the symbol fitted, if that leaves no doubt.
+    pub(super) fn read(mut self, symbology: Symbology) -> Option<(Read, [f32; 2])> {
+        let lead = self.refine();
+        let mut read = decode(symbology, &self.values, self.stop)?;
+        read.error = self.light.residual;
+        self.convinces(symbology, lead, &read)
+            .then(|| (read, [0., 1.].map(|end| self.at(1., end))))
+    }
+
+    fn convinces(&self, symbology: Symbology, lead: f32, read: &Read) -> bool {
+        let short = short(symbology, read);
+        // MSI and ITF have simple characters that fit other print and parts of symbols.
+        let simple = matches!(symbology, Symbology::Itf | Symbology::Msi);
+        let (residual, least) = match symbology {
+            Symbology::Code128 | Symbology::Code93 if read.text.len() < 5 => (0.06, 3.),
+            Symbology::Code128 | Symbology::Code93 => (0.15, 3.),
+            Symbology::Code39 | Symbology::Codabar => (0.2, 10.),
+            Symbology::Itf | Symbology::Msi => (0.13, 10.),
+        };
+        let widest = if symbology == Symbology::Msi {
+            2.5
+        } else {
+            RATIOS[1]
+        };
+        let two_widths = self.code.ratios[0] > 0.;
+        if self.light.residual > residual
+            || lead < least
+            || self.sigma > MAX_SIGMA
+            || self.growth.abs() > MAX_GROWTH
+            || two_widths && !(RATIOS[0]..widest).contains(&self.ratio)
+        {
+            return false;
+        }
+        // The stop of ITF looks like the start of many characters with a space after it.
+        let reach = if short || symbology == Symbology::Itf {
+            4.
+        } else {
+            2.6
+        };
+        let beside = self.beside(reach);
+        if beside.modules < 1.5 || simple && beside.dark > 0.45 {
+            return false;
+        }
+        !short
+            || self.light.residual <= 0.04
+                && lead >= 100.
+                && self.sigma <= 1.1
+                && beside.dark <= 0.35
+                && beside.modules >= 2.
+    }
+
+    fn patterns(&self) -> impl Iterator<Item = &'static Pattern> {
+        let code = self.code;
+        let characters = self.values.iter().map(|&v| &code.patterns[v]);
+        characters.chain(iter::once(&code.stops[self.stop]))
+    }
+
+    fn modules(&self) -> f32 {
+        self.patterns().map(|p| width(p, self.ratio)).sum()
+    }
+
+    /// Samples of the symbol and its quiet zones.
+    fn count(&self) -> usize {
+        f32_usize((self.modules() * usize_f32(SUB)).round()) + 2 * QUIET * SUB
+    }
+
+    /// Place in the row of `module` of a symbol `modules` wide. Beyond its ends the curve
+    /// goes on straight.
+    fn at(&self, modules: f32, module: f32) -> f32 {
+        let u = 2. * module / modules - 1.;
+        let inside = u.clamp(-1., 1.);
+        let [_, b, c, d] = self.curve;
+        let slope = b + inside * (2. * c + 3. * d * inside);
+        dot(&self.curve, &powers(inside)) + (u - inside) * slope
+    }
+
+    fn edges(&self) -> Vec<Edge> {
+        let (mut narrow, mut wide) = (0., 0.);
+        let mut edges = Vec::new();
+        for pattern in self.patterns() {
+            let mut sign = 1.;
+            for e in pattern {
+                edges.push(Edge { narrow, wide, sign });
+                narrow += e.narrow;
+                wide += e.wide;
+                sign = -sign;
+            }
+        }
+        let sign = -1.;
+        edges.push(Edge { narrow, wide, sign });
+        edges
+    }
+
+    /// Look at the row where the symbol now lies.
+    fn look(&mut self) {
+        let modules = self.modules();
+        let at = |i| self.row.at(self.level, self.at(modules, module(i)));
+        self.seen = (0..self.count()).map(at).collect();
+        self.light = Light::new(&self.draw(false).dark, &self.seen);
+    }
+
+    fn draw(&self, changes: bool) -> Drawn {
+        let n = self.count();
+        let mut dark = vec![0.; n];
+        let mut by: [Vec<f32>; 4] = from_fn(|_| vec![0.; if changes { n } else { 0 }]);
+        let edges = self.edges();
+        let modules = self.modules();
+        let wides = edges[edges.len() - 1].wide;
+        let reach = 4. * self.sigma;
+        let index =
+            |module: f32| f32_usize(((module + usize_f32(QUIET)) * usize_f32(SUB)).max(0.)).min(n);
+        let mut full = 0;
+        for e in &edges {
+            let place = e.narrow + e.wide * self.ratio;
+            let at = place - e.sign * self.growth / 2.;
+            let near = index(at - reach)..index(at + reach);
+            // Dark from the last rise to a fall, and corrected around both edges.
+            if e.sign < 0. {
+                dark[full..near.end].iter_mut().for_each(|v| *v += 1.);
+            } else {
+                full = near.end;
+            }
+            for i in near {
+                let z = (module(i) - at) / self.sigma;
+                dark[i] += e.sign * phi(z);
+                if changes {
+                    let slope = bell(z) / self.sigma;
+                    by[0][i] -= e.sign * z * slope * self.sigma;
+                    by[1][i] += slope / 2.;
+                    by[2][i] -= e.sign * slope * (e.wide - place * wides / modules);
+                    by[3][i] += e.sign * slope;
+                }
+            }
+        }
+        Drawn { dark, by }
+    }
+
+    /// Fit the symbol and choose its characters until those stay. Returns their lead.
+    fn refine(&mut self) -> f32 {
+        let mut lead = 0.;
+        for _ in 0..ROUNDS {
+            // `all` stops at the first step that saves little.
+            (0..STEPS).all(|_| self.step());
+            let choice = self.choose();
+            lead = choice.lead;
+            if !choice.changed {
+                break;
+            }
+            self.look();
+        }
+        lead
+    }
+
+    /// Move everything at once by a damped Gauss-Newton step; whether it saved much.
+    fn step(&mut self) -> bool {
+        const DAMPING: f32 = 0.01;
+        let Drawn { dark, by } = self.draw(true);
+        let modules = self.modules();
+        let pitch = (self.at(1., 1.) - self.at(1., 0.)) / modules;
+        let two_widths = f32::from(u8::from(self.code.ratios[0] > 0.));
+        let n = self.seen.len();
+        let mut system = System::<UNKNOWNS>::EMPTY;
+        for (i, seen) in self.seen.iter().enumerate() {
+            let t = usize_f32(i) / usize_f32(n - 1);
+            let (gain, base) = self.light.at(t);
+            let [one, u, square, cube] = powers((2. * module(i) / modules - 1.).clamp(-1., 1.));
+            let along = -gain * by[3][i];
+            let row = [
+                along * one,
+                along * u,
+                along * square,
+                along * cube,
+                gain * by[0][i],
+                gain * by[1][i],
+                gain * by[2][i] * two_widths,
+                gain * dark[i],
+                gain,
+                gain * (2. * t - 1.),
+            ];
+            system.add(&row, seen - gain * dark[i] - base);
+        }
+        let Some(step) = system.solve(DAMPING, 1e-6) else {
+            return false;
+        };
+        for share in [1., 0.35] {
+            let step = step.map(|s| s * share);
+            let mut next = self.clone();
+            for (term, by) in next.curve.iter_mut().zip(step) {
+                *term += by.clamp(-2., 2.) * pitch;
+            }
+            next.sigma = (next.sigma * step[TERMS].clamp(-0.4, 0.4).exp()).clamp(0.2, 2.5);
+            next.growth = (next.growth + step[TERMS + 1].clamp(-0.25, 0.25)).clamp(-0.6, 0.6);
+            if two_widths > 0. {
+                next.ratio = (next.ratio + step[TERMS + 2].clamp(-0.3, 0.3)).clamp(1.7, 3.4);
+            }
+            next.look();
+            let saved = self.light.residual - next.light.residual;
+            if saved > 0. {
+                let much = saved > LEAST_GAIN * self.light.residual;
+                *self = next;
+                return much;
+            }
+        }
+        false
+    }
+
+    /// Choose every character again next to its neighbours, among those of its width.
+    fn choose(&mut self) -> Choice {
+        let edges = self.edges();
+        let residual = self.light.residual;
+        let noise = (residual / (1. - residual).max(0.05)).max(0.005) * 0.25;
+        let mut choice = Choice {
+            changed: false,
+            lead: f32::INFINITY,
+        };
+        let mut shapes: Vec<Shapes> = Vec::new();
+        let mut values = self.values.clone();
+        let mut first = 0;
+        for (c, value) in values.iter_mut().enumerate() {
+            let pattern = &self.code.patterns[*value];
+            let own = first..first + pattern.len();
+            first = own.end;
+            let width = width(pattern, self.ratio);
+            let known = shapes
+                .iter()
+                .position(|s| s.starts == (c == 0) && (s.width - width).abs() < 1e-3);
+            let known = known.unwrap_or_else(|| {
+                shapes.push(Shapes::new(self, width, c == 0));
+                shapes.len() - 1
+            });
+            let rest = self.rest(&edges, own, &shapes[known]);
+            let mut best = [(f32::INFINITY, *value); 2];
+            for (v, shape, energy) in &shapes[known].values {
+                let cost = energy - 2. * dot(shape, &rest);
+                if cost < best[0].0 {
+                    best = [(cost, *v), best[0]];
+                } else if cost < best[1].0 {
+                    best[1] = (cost, *v);
+                }
+            }
+            choice.changed |= best[0].1 != *value;
+            choice.lead = choice.lead.min((best[1].0 - best[0].0) / noise);
+            *value = best[0].1;
+        }
+        self.values = values;
+        choice
+    }
+
+    /// The darkness around the character with the edges `own` that its other edges besides
+    /// the first explain: the row without all edges outside it.
+    fn rest(&self, edges: &[Edge], own: Range<usize>, shapes: &Shapes) -> Vec<f32> {
+        /// Edges to either side that can matter. Those far before add up to nothing, as they
+        /// are bars and spaces in turn.
+        const NEAR: usize = 12;
+        let modules = self.modules();
+        let place = |e: &Edge| e.narrow + e.wide * self.ratio;
+        let start = place(&edges[own.start]);
+        let near = own.start.saturating_sub(NEAR)..=own.start;
+        let others = edges[near].iter().chain(edges[own.end..].iter().take(NEAR));
+        let others: Vec<_> = others
+            .map(|e| (place(e) - e.sign * self.growth / 2., e.sign))
+            .collect();
+        let sample = |k| {
+            let module = start + shapes.module(k);
+            let (gain, base) = self.light.at(share(module, self.seen.len()));
+            let seen = (self.row.at(self.level, self.at(modules, module)) - base) / gain;
+            let drawn = others
+                .iter()
+                .map(|&(at, sign)| sign * phi((module - at) / self.sigma));
+            seen - drawn.sum::<f32>()
+        };
+        (0..shapes.count).map(sample).collect()
+    }
+
+    fn beside(&self, reach: f32) -> Beside {
+        let modules = self.modules();
+        let last = usize_f32(self.row.len() - 1);
+        let mut beside = Beside {
+            dark: 0.,
+            modules: f32::INFINITY,
+        };
+        for (end, side) in [(0., -1.), (modules, 1.)] {
+            let mut inside = 0.;
+            // Blurred bars reach about this far.
+            let mut distance = (0.75 + 1.5 * self.sigma).min(2.);
+            while distance < reach {
+                let places =
+                    [-0.375, -0.125, 0.125, 0.375].map(|part| end + side * (distance + part));
+                if places
+                    .iter()
+                    .any(|&m| !(0. ..=last).contains(&self.at(modules, m)))
+                {
+                    break;
+                }
+                let dark = places.map(|m| {
+                    let (gain, base) = self.light.at(share(m, self.seen.len()));
+                    (self.row.at(self.level, self.at(modules, m)) - base) / gain
+                });
+                beside.dark = beside.dark.max(dark.iter().sum::<f32>() / 4.);
+                inside = distance;
+                distance += 0.5;
+            }
+            beside.modules = beside.modules.min(inside);
+        }
+        beside
+    }
+}
+
+/// The values of one width, drawn from a module before to one after them without their
+/// first edge.
+struct Shapes {
+    width: f32,
+    starts: bool,
+    count: usize,
+    /// Each with its darkness and the energy of that.
+    values: Vec<(usize, Vec<f32>, f32)>,
+}
+
+impl Shapes {
+    fn new(whole: &Whole, wanted: f32, starts: bool) -> Self {
+        let code = whole.code;
+        let mut shapes = Self {
+            width: wanted,
+            starts,
+            count: f32_usize(((wanted + 2.) * usize_f32(SUB)).round()),
+            values: Vec::new(),
+        };
+        let range = if starts { &code.starts } else { &code.data };
+        for v in range.clone() {
+            let pattern = &code.patterns[v];
+            if (width(pattern, whole.ratio) - wanted).abs() >= 1e-3 {
+                continue;
+            }
+            let mut shape = vec![0.; shapes.count];
+            let (mut at, mut sign) = (0., 1.);
+            for e in &pattern[..pattern.len() - 1] {
+                at += e.narrow + e.wide * whole.ratio;
+                sign = -sign;
+                let edge = at - sign * whole.growth / 2.;
+                for (k, dark) in shape.iter_mut().enumerate() {
+                    *dark += sign * phi((shapes.module(k) - edge) / whole.sigma);
+                }
+            }
+            let energy = dot(&shape, &shape);
+            shapes.values.push((v, shape, energy));
+        }
+        shapes
+    }
+
+    /// Module of sample `k` from the start of the character.
+    fn module(&self, k: usize) -> f32 {
+        (usize_f32(k) + 0.5) * (self.width + 2.) / usize_f32(self.count) - 1.
+    }
+}
+
+const GAINS: usize = 7;
+const BASES: usize = 4;
+
+/// `seen = gain * drawn + base`, where both change slowly along the row: values at even
+/// distances and straight lines between them.
+#[derive(Clone, Copy)]
+struct Light {
+    gain: [f32; GAINS],
+    base: [f32; BASES],
+    /// Share of the row's variation left.
+    residual: f32,
+}
+
+/// The values at even distances around `t`, from 0 to 1, and the share of the second.
+fn between(t: f32, count: usize) -> (usize, f32) {
+    let at = t.clamp(0., 1.) * usize_f32(count - 1);
+    let first = f32_usize(at).min(count - 2);
+    (first, at - usize_f32(first))
+}
+
+impl Light {
+    const NONE: Self = Self {
+        gain: [1.; GAINS],
+        base: [0.; BASES],
+        residual: 1.,
+    };
+
+    fn new(drawn: &[f32], seen: &[f32]) -> Self {
+        const N: usize = GAINS + BASES;
+        /// How much neighbouring values are drawn together.
+        const TIES: [f32; 2] = [0.1, 0.3];
+        /// Least gain, as a share of the greatest: less is no print.
+        const MIN_GAIN: f32 = 0.15;
+        let n = usize_f32(seen.len());
+        let mut system = System::<N>::EMPTY;
+        for (i, (&dark, &seen)) in drawn.iter().zip(seen).enumerate() {
+            let t = usize_f32(i) / (n - 1.);
+            let (g, second) = between(t, GAINS);
+            let (b, other) = between(t, BASES);
+            let b = GAINS + b;
+            let row = [
+                (g, dark * (1. - second)),
+                (g + 1, dark * second),
+                (b, 1. - other),
+                (b + 1, other),
+            ];
+            for (k, &(x, factor)) in row.iter().enumerate() {
+                system.right[x] += factor * seen;
+                for &(y, other) in &row[..=k] {
+                    system.matrix[x][y] += factor * other;
+                }
+            }
+        }
+        for (range, tie) in [0..GAINS, GAINS..N].into_iter().zip(TIES) {
+            let strength = tie * n / usize_f32(range.len());
+            for i in range.start..range.end - 1 {
+                system.matrix[i][i] += strength;
+                system.matrix[i + 1][i + 1] += strength;
+                system.matrix[i + 1][i] -= strength;
+            }
+        }
+        let Some(found) = system.solve(1e-5, 1e-6) else {
+            return Self::NONE;
+        };
+        let mut light = Self {
+            gain: from_fn(|i| found[i]),
+            base: from_fn(|i| found[GAINS + i]),
+            residual: 1.,
+        };
+        let most = light.gain.into_iter().fold(0., f32::max);
+        if light.gain.iter().any(|&g| g <= MIN_GAIN * most) {
+            return Self::NONE;
+        }
+        let mean = seen.iter().sum::<f32>() / n;
+        let (mut left, mut all) = (0., 1e-3);
+        for (i, (dark, seen)) in drawn.iter().zip(seen).enumerate() {
+            let (gain, base) = light.at(usize_f32(i) / (n - 1.));
+            left += (seen - gain * dark - base).powi(2);
+            all += (seen - mean).powi(2);
+        }
+        light.residual = left / all;
+        light
+    }
+
+    /// Gain and base at a share `t` of the row.
+    fn at(&self, t: f32) -> (f32, f32) {
+        let (g, second) = between(t, GAINS);
+        let (b, other) = between(t, BASES);
+        (
+            self.gain[g] + second * (self.gain[g + 1] - self.gain[g]),
+            self.base[b] + other * (self.base[b + 1] - self.base[b]),
+        )
+    }
+}

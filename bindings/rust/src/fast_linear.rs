@@ -51,13 +51,6 @@ const SPECK_MISSES: usize = 6;
 /// ordinary 2.25 restoration does not separate them for the whole-profile threshold.
 #[cfg(feature = "low")]
 const SHARPENED_CONTRAST: f32 = 6.;
-/// Contrast restoration of Medium's last Code 128/39/93, ITF and MSI hypothesis on frames
-/// without a linear read. Its restored profiles may also read Code 39: narrow elements
-/// blurred to a few gray levels separate only at this strength.
-pub(crate) const STRONG_CONTRAST: f32 = 9.;
-/// Offset in pixels of the two side lines averaged into every row of
-/// `SourceProfile::StrongBand`.
-const STRONG_BAND: f64 = 3.;
 const SAMPLE_LIMIT: usize = 4096;
 const ROW_GAP: f64 = 0.141;
 
@@ -498,11 +491,6 @@ pub(crate) enum SourceProfile {
     Gray(f32),
     #[cfg(not(feature = "low"))]
     Inverted,
-    /// The strong contrast hypothesis on rows averaged along the bars, which keeps the few
-    /// gray levels that heavy blur leaves of the narrow elements above the pixel noise
-    /// that the restoration amplifies.
-    #[cfg(not(feature = "low"))]
-    StrongBand,
     /// Wide high-pass hypothesis for blurred photographs.
     Highpass(f32),
     /// Strong contrast restoration of a heavily blurred print, read only by the
@@ -516,22 +504,9 @@ pub(crate) enum SourceProfile {
     Deghost(bool),
 }
 impl SourceProfile {
-    fn strong_band(self) -> bool {
-        #[cfg(not(feature = "low"))]
-        {
-            matches!(self, Self::StrongBand)
-        }
-        #[cfg(feature = "low")]
-        {
-            let _ = self;
-            false
-        }
-    }
     fn contrast(self) -> f32 {
         match self {
             Self::Gray(strength) => strength,
-            #[cfg(not(feature = "low"))]
-            Self::StrongBand => STRONG_CONTRAST,
             Self::Highpass(strength) => strength,
             #[cfg(feature = "low")]
             Self::Sharpened(strength) => strength,
@@ -540,15 +515,6 @@ impl SourceProfile {
             Self::Deghost(_) => 1.,
             #[cfg(not(feature = "low"))]
             Self::Inverted => 0.,
-        }
-    }
-    /// Code 39 bits kept for restored profiles of the strong contrast hypothesis.
-    fn restored_code39(self) -> u64 {
-        match self {
-            Self::Gray(strength) if strength >= STRONG_CONTRAST => linear::CODE39,
-            #[cfg(not(feature = "low"))]
-            Self::StrongBand => linear::CODE39,
-            _ => 0,
         }
     }
     fn inverted(self) -> bool {
@@ -884,11 +850,10 @@ fn sample_line_density(
     for method in 0..methods {
         candidate.restored = method >= THRESHOLDS;
         // Code39 has no mandatory checksum. Restored narrow bars can turn H
-        // into B consistently across rows, so only original profiles may add it,
-        // except under the strong hypothesis of frames without any linear read;
-        // the checkless opt-in bar codes stay original-only.
+        // into B consistently across rows, so only original profiles may add it
+        // and the other bar codes without a check.
         let active_mask = if candidate.restored {
-            candidate.mask & !(UNCHECKED_BARS & !candidate.profile.restored_code39())
+            candidate.mask & !UNCHECKED_BARS
         } else {
             candidate.mask
         };
@@ -1058,9 +1023,7 @@ fn sample_candidate_profile(
     let im = candidate.im;
     let a = point(q, -0.15, v);
     let b = point(q, 1.15, v);
-    if candidate.profile.strong_band() {
-        sampler.sample_band_limited(im, a, b, DENSITY, SAMPLE_LIMIT, STRONG_BAND);
-    } else if dense {
+    if dense {
         sampler.sample_dense(im, a, b);
     } else if !cfg!(feature = "low")
         && candidate.profile.contrast() > 0.
