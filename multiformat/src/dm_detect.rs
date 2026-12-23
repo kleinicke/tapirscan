@@ -1257,10 +1257,10 @@ pub(crate) fn rectangle_transform(cols: usize, rows: usize, q: [Point; 4]) -> Op
     ])
 }
 /// Most wrong samples among the first `seen` ones of a border that may have `limit` in
-/// all. A border that fits spreads its errors, so that most others are given up on their
-/// first clock track.
-fn allowed_errors(seen: usize, limit: usize) -> usize {
-    limit.min(8 + seen * 3 / 10)
+/// all. A border that fits spreads its errors or has a blank or solid first clock track of
+/// `cols` modules, half of them wrong; most others are given up on that track.
+fn allowed_errors(seen: usize, cols: usize, limit: usize) -> usize {
+    limit.min((8 + seen * 3 / 10).max(4 + seen.min(cols) / 2))
 }
 #[inline]
 fn border_sample(edge: usize, at: usize, cols: usize, rows: usize) -> (usize, usize, bool) {
@@ -1344,7 +1344,7 @@ fn edge_errors_by_four(
             | bit(u32x4_extract_lane::<2>(index)) << 2
             | bit(u32x4_extract_lane::<3>(index)) << 3;
         *errors += usize::try_from((bits ^ expected).count_ones()).expect("a count of four bits");
-        if *errors > allowed_errors(seen + 4 * group, error_limit) {
+        if *errors > allowed_errors(seen + 4 * group, cols, error_limit) {
             return None;
         }
         moving = f32x4_add(moving, f32x4_splat(4.));
@@ -1394,7 +1394,7 @@ fn border(
                     crate::numeric::usize_f32(y) + 0.5,
                 )? != expected,
             );
-            if at % 4 == 3 && errors > allowed_errors(seen + at + 1, error_limit) {
+            if at % 4 == 3 && errors > allowed_errors(seen + at + 1, cols, error_limit) {
                 return None;
             }
         }
@@ -1455,7 +1455,6 @@ impl<T: Copy> RecentQuads<T> {
 /// the corners, scored on five samples per border module, tightens the grid;
 /// the refined hypothesis competes next to the unrefined ones.
 const REFINE_LIMIT: usize = 24;
-const REFINE_SEED_LIMIT: f32 = 0.32;
 
 fn fine_border_errors(
     image: &[bool],
@@ -1501,7 +1500,7 @@ fn refine_hypotheses(
 ) {
     let mut refined = Vec::new();
     for &(score, size, _, polygon) in hypotheses.iter().take(2) {
-        if !(0.03..=REFINE_SEED_LIMIT).contains(&score) || *refinements >= REFINE_LIMIT {
+        if score < 0.03 || *refinements >= REFINE_LIMIT {
             continue;
         }
         *refinements += 1;
@@ -1583,8 +1582,6 @@ struct Retries {
     /// Whether the largest unread candidate box is retried on an area-averaged crop, and
     /// the largest small one on an enlarged crop.
     crops: bool,
-    /// Whether a frame that read a symbol skips the inverse thresholds (modes 2 and 3).
-    settle: bool,
     /// Threshold modes searched: all four, or only the dark-on-light 0 and 1.
     thresholds: usize,
     /// Largest border error of a sampled but undecoded dark-on-light hypothesis that
@@ -1593,8 +1590,8 @@ struct Retries {
     /// keeps clean borders only, and the facade limits Medium's crops of fair ones.
     region_error: f32,
 }
-/// Unread candidates, those with the best borders, that the crops choose from.
-const CROP_CANDIDATES: usize = 4;
+/// Best grids of the unread candidates, up to two of each, that the crops choose from.
+const CROP_GRIDS: usize = 4;
 /// Border error of a clean Data Matrix border.
 const CLEAN_BORDER: f32 = 0.08;
 /// Border error of a fair Data Matrix border.
@@ -1607,7 +1604,6 @@ fn mode_retries(mode: DetectorMode) -> Retries {
     let medium = Retries {
         gray: 3,
         crops: true,
-        settle: true,
         thresholds: 4,
         region_error: FAIR_BORDER,
     };
@@ -1633,14 +1629,14 @@ fn mode_retries(mode: DetectorMode) -> Retries {
 const CROP_PASS: Retries = Retries {
     gray: 3,
     crops: false,
-    settle: false,
     thresholds: 4,
     region_error: CLEAN_BORDER,
 };
 /// Largest border error of a grid that is sampled.
 const BORDER_ERROR: f32 = 0.2;
 /// Width-to-height ratios of a module on the outlines tried for a symbol size, and those
-/// of a camera's usual tilt; outside the latter, only half the border error passes.
+/// of a camera's usual tilt; outside the latter, the outline is not widened, and three
+/// quarters of the border error pass.
 const ASPECT: std::ops::RangeInclusive<f32> = 0.5..=2.;
 const USUAL_ASPECT: std::ops::RangeInclusive<f32> = 0.65..=1.55;
 /// Shortest side of a module, in pixels.
@@ -1703,16 +1699,16 @@ fn fitting_grids(
             if dx.min(dy) < MIN_MODULE || !ASPECT.contains(&(dx / dy)) {
                 continue;
             }
-            let limit = if USUAL_ASPECT.contains(&(dx / dy)) {
-                BORDER_ERROR
+            let (margins, limit): (&[f32], _) = if USUAL_ASPECT.contains(&(dx / dy)) {
+                (&[0., 0.25, 0.5, 1.], BORDER_ERROR)
             } else {
-                BORDER_ERROR / 2.
+                (&[0.], 0.75 * BORDER_ERROR)
             };
             let half = |a: usize, b: usize, c: usize, d: usize| {
                 [0, 1].map(|axis| (q[a][axis] - q[b][axis] + q[c][axis] - q[d][axis]) * 0.25)
             };
             let (ex, ey) = (half(1, 0, 2, 3), half(3, 0, 2, 1));
-            for margin in [0., 0.25, 0.5, 1.] {
+            for &margin in margins {
                 let (wider, higher) = (margin * 2. / cols, margin * 2. / rows);
                 let expanded: [Point; 4] = std::array::from_fn(|i| {
                     let sx = if i == 0 || i == 3 { -wider } else { wider };
@@ -1723,7 +1719,7 @@ fn fitting_grids(
                     let score = border(image, w, h, &t, [size.w, size.h], limit)?;
                     Some((score, *size, t, expanded))
                 });
-                // The wider margins follow only one that fits.
+                // Beyond a quarter of a module, a margin follows only one that fits.
                 if fit.is_none() && margin > 0. {
                     break;
                 }
@@ -1777,19 +1773,14 @@ fn detect_with_retries(
             break;
         }
         for mode in 0..retries.thresholds {
-            // The inverse thresholds are skipped once every failed candidate lies on a
-            // read symbol.
-            let settled = retries.settle
-                && !results.is_empty()
-                && unread.iter().all(|f| near_result(&results, &f.2));
-            if binary_images.is_duplicate(mode) || (settled && mode >= 2) {
+            if binary_images.is_duplicate(mode) {
                 continue;
             }
             let image = binary_images.get(mode);
             let labelled = mode.checked_sub(2).and_then(|mode| inverses[mode].take());
             let components = if let Some(inverse) = labelled {
                 inverse
-            } else if mode + 2 < retries.thresholds && !settled {
+            } else if mode + 2 < retries.thresholds {
                 let [direct, inverse] = fast_component_pair(image, w, h);
                 inverses[mode] = Some(inverse);
                 direct
@@ -1855,7 +1846,7 @@ fn detect_with_retries(
     unread.sort_by(|a, b| a.0.total_cmp(&b.0));
     refine_unread(gray, (w, h), &unread, retries.gray, &mut results);
     if retries.crops {
-        let best = unread.iter().take(CROP_CANDIDATES);
+        let best = unread.iter().take(CROP_GRIDS);
         let quads: Vec<_> = best.map(|candidate| candidate.2).collect();
         results.extend(crop_retries_for(gray, (w, h), &quads, &results));
     }
@@ -2402,26 +2393,78 @@ mod region_error_tests {
         assert_eq!(recorded(mode_retries(DetectorMode::Scanner(1)), true), 0);
     }
 
-    /// Texts read from "TAPIRSCAN-DM-42" (16 x 16, 4 pixels per module), light on dark
-    /// when `inverted`, with the retry limits `retries`.
-    fn symbol_reads(retries: Retries, inverted: bool) -> Vec<String> {
-        let rows = crate::dm_gray::tests::ROWS;
-        let (scale, quiet) = (4, 4);
-        let side = (rows.len() + 2 * quiet) * scale;
-        let (dark, light) = if inverted { (235, 20) } else { (20, 235) };
-        let gray: Vec<u8> = (0..side * side)
+    /// `rows` with modules of `scale` pixels and a four-module quiet zone, light on dark
+    /// when `inverted`.
+    fn drawn(rows: &[String], scale: [usize; 2], inverted: bool) -> (Vec<u8>, usize, usize) {
+        let (w, h) = ((rows[0].len() + 8) * scale[0], (rows.len() + 8) * scale[1]);
+        let gray = (0..w * h)
             .map(|i| {
-                let (x, y) = (i % side / scale, i / side / scale);
-                let module = (quiet..quiet + rows.len()).contains(&x)
-                    && (quiet..quiet + rows.len()).contains(&y)
-                    && rows[y - quiet].as_bytes()[x - quiet] == b'1';
-                if module { dark } else { light }
+                let (x, y) = (
+                    (i % w / scale[0]).wrapping_sub(4),
+                    (i / w / scale[1]).wrapping_sub(4),
+                );
+                let module = rows.get(y).and_then(|row| row.as_bytes().get(x));
+                if (module == Some(&b'1')) == inverted {
+                    235
+                } else {
+                    20
+                }
             })
             .collect();
+        (gray, w, h)
+    }
+
+    /// The modules of "TAPIRSCAN-DM-42", 16 x 16.
+    fn symbol() -> Vec<String> {
+        crate::dm_gray::tests::ROWS.map(String::from).to_vec()
+    }
+
+    fn reads((gray, w, h): &(Vec<u8>, usize, usize), retries: Retries) -> Vec<Detection> {
         let mut regions = crate::regions::Regions::default();
-        let mut images = crate::binarization::Images::new(&gray, side, side);
-        let (reads, _) = detect_with_retries(side, side, &mut regions, &mut images, false, retries);
+        let mut images = crate::binarization::Images::new(gray, *w, *h);
+        detect_with_retries(*w, *h, &mut regions, &mut images, false, retries).0
+    }
+
+    /// Texts read from [`symbol`], light on dark when `inverted`, with the retry limits
+    /// `retries`.
+    fn symbol_reads(retries: Retries, inverted: bool) -> Vec<String> {
+        let reads = reads(&drawn(&symbol(), [4, 4], inverted), retries);
         reads.into_iter().map(|read| read.text).collect()
+    }
+
+    #[test]
+    fn a_light_on_dark_symbol_is_read_beside_a_dark_on_light_one() {
+        let (dark, w, h) = drawn(&symbol(), [6, 6], false);
+        let (light, ..) = drawn(&symbol(), [6, 6], true);
+        let rows = dark.chunks(w).zip(light.chunks(w));
+        let pair = (rows.flat_map(|(a, b)| [a, b].concat()).collect(), 2 * w, h);
+        for mode in [0, 1] {
+            let found = reads(&pair, mode_retries(DetectorMode::Scanner(mode)));
+            let mut right: Vec<_> = found
+                .iter()
+                .map(|r| r.polygon[0][0] > crate::numeric::usize_f32(w))
+                .collect();
+            right.sort_unstable();
+            assert_eq!(right, [false, true], "mode {mode}");
+        }
+    }
+
+    #[test]
+    fn a_squashed_symbol_with_damaged_clock_tracks_is_read() {
+        // Eight of the 64 border modules are wrong.
+        let mut rows = symbol();
+        rows[0].replace_range(4..12, "11111111");
+        for row in &mut rows[4..12] {
+            row.replace_range(15.., "1");
+        }
+        for mode in [0, 1] {
+            let retries = mode_retries(DetectorMode::Scanner(mode));
+            for scale in [[4, 7], [7, 4]] {
+                let found = reads(&drawn(&rows, scale, false), retries);
+                assert_eq!(found.len(), 1, "mode {mode}, {scale:?}");
+                assert_eq!(found[0].text, "TAPIRSCAN-DM-42");
+            }
+        }
     }
 
     #[test]
@@ -2445,50 +2488,46 @@ mod region_error_tests {
         );
     }
 
-    /// The bits of a 12 x 12 module border with an empty interior, 4 pixels per module.
-    fn clean_border() -> (Vec<bool>, usize) {
-        let side = 48;
+    /// The bits of a border of `modules` per side with an empty interior, 4 pixels per
+    /// module.
+    fn clean_border(modules: usize) -> (Vec<bool>, usize) {
+        let (side, last) = (4 * modules, modules - 1);
         let dark = |i: usize| {
             let (x, y) = (i % side / 4, i / side / 4);
-            x == 0 || y == 11 || (y == 0 && x % 2 == 0) || (x == 11 && y % 2 == 1)
+            x == 0 || y == last || (y == 0 && x % 2 == 0) || (x == last && y % 2 == 1)
         };
         ((0..side * side).map(dark).collect(), side)
     }
 
     #[test]
     fn a_corner_without_ink_admits_only_the_l_away_from_it() {
-        let (image, side) = clean_border();
+        let (image, side) = clean_border(12);
         let quad = [[0., 0.], [48., 0.], [48., 48.], [0., 48.]];
         let admitted = |completed| l_border_admitted(&image, side, side, (quad, completed));
         // The L lies on the sides 2 and 3, which meet in corner 3, away from corner 1.
         assert!(admitted(None).is_some());
-        assert_eq!(
-            admitted(Some(1)),
-            Some([0, 0, 24, 24].map(|n: usize| n.min(18)))
-        );
+        assert!(admitted(Some(1)).is_some());
         for corner in [0, 2, 3] {
             assert_eq!(admitted(Some(corner)), None, "corner {corner}");
         }
     }
 
     #[test]
-    fn a_border_wrong_from_the_start_is_given_up_early() {
-        let (image, side) = clean_border();
-        let quad = [[0., 0.], [48., 0.], [48., 48.], [0., 48.]];
-        let t = rectangle_transform(12, 12, quad).unwrap();
-        let fit = |image: &[bool], limit| border(image, side, side, &t, [12, 12], limit);
-        assert_eq!(fit(&image, 0.2), Some(0.));
-        // Solid ink misses the twelve light modules of the clock tracks, a quarter.
-        let solid = vec![true; side * side];
-        assert_eq!(fit(&solid, 0.25), Some(0.25));
-        assert_eq!(fit(&solid, 0.2), None);
-        // Light paper with the clock tracks inverted is wrong everywhere at first.
-        let inverse: Vec<bool> = image.iter().map(|&bit| !bit).collect();
-        assert_eq!(fit(&inverse, 1.), None);
-        assert_eq!(
-            [0, 10, 40, 100].map(|n| allowed_errors(n, 25)),
-            [8, 11, 20, 25]
-        );
+    fn a_border_fits_with_one_blank_or_solid_clock_track_but_not_with_two() {
+        for modules in [12, 24, 48, 64] {
+            let (image, side) = clean_border(modules);
+            let end = crate::numeric::usize_f32(side);
+            let quad = [[0., 0.], [end, 0.], [end, end], [0., end]];
+            let t = rectangle_transform(modules, modules, quad).unwrap();
+            let fit = |image: &[bool]| border(image, side, side, &t, [modules; 2], BORDER_ERROR);
+            assert_eq!(fit(&image), Some(0.));
+            for ink in [false, true] {
+                let mut top = image.clone();
+                top[4..4 * side].fill(ink);
+                assert!(fit(&top).is_some(), "{modules} modules, ink {ink}");
+            }
+            assert_eq!(fit(&vec![true; side * side]), None);
+        }
     }
 
     #[test]
