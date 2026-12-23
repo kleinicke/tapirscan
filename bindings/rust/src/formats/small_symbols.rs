@@ -1,9 +1,12 @@
-//! Small 2D symbols that the readers cannot locate, read on enlarged upright crops.
+//! Small 2D symbols that the readers cannot locate, read from their outlines or on enlarged
+//! upright crops.
 #[cfg(not(feature = "low"))]
 use super::matrix_retries;
 use super::{LOW, centre_inside, scan_reader};
+use barcode_multiformat::blurred_matrix;
 use barcode_multiformat::formats::{AZTEC, DATA_MATRIX, MAXI_CODE, MICRO_QR_CODE, QR_CODE};
 use barcode_multiformat::qr_detect::decode_outlined;
+use barcode_multiformat::regions::area;
 use barcode_multiformat::small_symbols::{BLURRED, Blob, SHARP, find};
 use barcode_multiformat::{Detection, Scan};
 
@@ -13,6 +16,8 @@ const FORMATS: [u64; 5] = [QR_CODE, DATA_MATRIX, AZTEC, MICRO_QR_CODE, MAXI_CODE
 const PATIENCE: usize = if LOW { 1 } else { 2 };
 /// The same on a sheet of equal symbols.
 const SHEET_PATIENCE: usize = if LOW { 3 } else { 6 };
+/// How many times more blobs may fail in a row to read from their outlines.
+const OUTLINE_PATIENCE: usize = 2;
 /// Outlines that look like a Micro QR symbol and may fail to read: in test photos at most
 /// one does before the symbol is read.
 const OUTLINE_TRIES: usize = if LOW { 2 } else { 4 };
@@ -21,11 +26,12 @@ const OUTLINE_TRIES: usize = if LOW { 2 } else { 4 };
 /// formats, or only one of them with `stop_after_first`.
 pub(super) fn read(
     pixels: &[u8],
-    [width, height]: [usize; 2],
+    size: [usize; 2],
     selected: u64,
     stop_after_first: bool,
     scans: &[Scan],
 ) -> Scan {
+    let [width, height] = size;
     let mut barcodes: Vec<Detection> = Vec::new();
     let mut formats: Vec<u64> = FORMATS
         .into_iter()
@@ -37,33 +43,52 @@ pub(super) fn read(
         find(pixels, width, height, SHARP)
     };
     if selected & MICRO_QR_CODE != 0 {
-        let size = [width, height];
         read_outlined(pixels, size, &blobs, stop_after_first, scans, &mut barcodes);
         if stop_after_first && !barcodes.is_empty() {
             return found(barcodes);
         }
     }
-    let mut failures = 0;
+    let (mut failures, mut work) = (0, blurred_matrix::WORK);
     for blob in blobs {
         let patience = if blob.on_sheet {
             SHEET_PATIENCE
         } else {
             PATIENCE
         };
-        if failures >= patience || !blob.textured || is_read(&blob.quad, scans, &barcodes) {
+        if failures >= OUTLINE_PATIENCE * patience
+            || !blob.textured
+            || is_read(&blob.quad, scans, &barcodes)
+        {
             continue;
+        }
+        if let Some(read) = blurred_matrix::read(pixels, size, &blob, selected, &mut work) {
+            let is_alone = area(&read.polygon).abs() > 0.5 * area(&blob.quad).abs();
+            barcodes.push(read);
+            failures = 0;
+            if stop_after_first {
+                break;
+            }
+            // The blob may hold two symbols that touch.
+            if is_alone {
+                continue;
+            }
+        } else {
+            failures += 1;
+            if failures > patience || blob.upright {
+                continue;
+            }
         }
         let Some(crop) = blob.crop(pixels, width, height) else {
             continue;
         };
-        failures += 1;
         for index in 0..formats.len() {
             let mut reads = read_crop(&crop.pixels, [crop.width, crop.height], formats[index]);
-            if reads.is_empty() {
-                continue;
-            }
             for read in &mut reads {
                 read.polygon = read.polygon.map(|point| crop.to_image(point));
+            }
+            reads.retain(|read| !is_read(&read.polygon, scans, &barcodes));
+            if reads.is_empty() {
+                continue;
             }
             barcodes.append(&mut reads);
             // The symbols of a photo are often of one format.
@@ -177,13 +202,13 @@ mod tests {
     /// pixels and turned by half a radian around `centre`.
     fn photo(rows: &[&str], size: f32, sigma: f32, centre: [f32; 2]) -> Vec<u8> {
         let (sin, cos) = 0.5_f32.sin_cos();
+        let columns = usize_f32(rows[0].len());
         let module = |x: f32, y: f32| {
             let [x, y] = [x - centre[0], y - centre[1]];
-            let [column, row] = [x * cos + y * sin, y * cos - x * sin]
-                .map(|v| v / size + usize_f32(rows.len()) / 2.);
-            let inside = |v: f32| (0. ..usize_f32(rows.len())).contains(&v);
-            inside(column)
-                && inside(row)
+            let column = (x * cos + y * sin) / size + columns / 2.;
+            let row = (y * cos - x * sin) / size + usize_f32(rows.len()) / 2.;
+            (0. ..columns).contains(&column)
+                && (0. ..usize_f32(rows.len())).contains(&row)
                 && rows[f32_usize(row)].as_bytes()[f32_usize(column)] == b'1'
         };
         // Six equal shares of the Gaussian.
@@ -212,6 +237,18 @@ mod tests {
         assert!(again.barcodes.is_empty());
         let others = read(&pixels, [SIDE; 2], !QR_CODE, false, &[]);
         assert!(others.barcodes.is_empty());
+    }
+
+    #[test]
+    fn two_symbols_that_touch_read_both() {
+        let pair: Vec<String> = QR.iter().map(|row| format!("{row}0{row}")).collect();
+        let pair: Vec<&str> = pair.iter().map(String::as_str).collect();
+        let pixels = photo(&pair, 1.8, 0.5, [80., 80.]);
+        let scan = read(&pixels, [SIDE; 2], QR_CODE | AZTEC, false, &[]);
+        assert_eq!(scan.barcodes.len(), 2);
+        let [a, b] = [0, 1].map(|i| &scan.barcodes[i]);
+        assert!(!centre_inside(&a.polygon, &b.polygon));
+        assert_eq!([&a.text, &b.text], ["TAPIRSCAN"; 2]);
     }
 
     #[test]

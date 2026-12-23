@@ -34,6 +34,21 @@ pub fn bilinear(
     Some(upper * (1. - fy) + lower * fy)
 }
 
+/// The gray levels of an image.
+#[derive(Clone, Copy)]
+pub(crate) struct Frame<'a> {
+    pub(crate) gray: &'a [u8],
+    pub(crate) width: usize,
+    pub(crate) height: usize,
+}
+
+impl Frame<'_> {
+    /// The gray level at the grid position (`x`, `y`) under `transform`; none off the image.
+    pub(crate) fn at(&self, transform: &[f32; 8], x: f32, y: f32) -> Option<f32> {
+        bilinear(self.gray, self.width, self.height, transform, x, y)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

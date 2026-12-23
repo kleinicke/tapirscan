@@ -175,12 +175,12 @@ impl Search {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::aztec_detect::Policy;
 
     /// A 27-module compact symbol (4 layers), generated independently with ZXing-C++.
-    const ROWS: [&str; 27] = [
+    pub(crate) const ROWS: [&str; 27] = [
         "010001010000110101101000011",
         "110011100100001001101011100",
         "010010101101000011110111101",
@@ -209,7 +209,8 @@ mod tests {
         "111100001011010110000101000",
         "000001110101100100001001101",
     ];
-    const TEXT: &str = "MODE-CONSISTENCY-MODE-CONSISTENCY-MODE-CONSISTENCY-MODE-CONSISTENCY-";
+    pub(crate) const TEXT: &str =
+        "MODE-CONSISTENCY-MODE-CONSISTENCY-MODE-CONSISTENCY-MODE-CONSISTENCY-";
 
     /// The symbol at `pixels` per module, averaged over each pixel, on a light
     /// frame whose center holds the symbol.

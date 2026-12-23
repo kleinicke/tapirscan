@@ -101,6 +101,12 @@ fn mode_words(matrix: &[bool], dimension: usize, compact: bool) -> Option<Vec<u1
             .collect(),
     )
 }
+/// Whether `ecc` check words confirm a payload with as many words `corrected`. A sampling with
+/// more errors than they correct often decodes to another valid-looking payload if they are
+/// few; such symbols keep a correction in reserve.
+fn has_reserve(corrected: usize, ecc: usize) -> bool {
+    ecc > 10 || corrected * 2 + 2 <= ecc
+}
 /// Aztec Rune: one byte, protected by five GF(16) parity words and the
 /// alternating-bit mask specified in ISO/IEC 24778 Annex A.
 #[must_use]
@@ -112,7 +118,9 @@ pub fn decode_rune(matrix: &[bool], n: usize) -> Option<Payload> {
     for word in &mut words {
         *word ^= 0xA;
     }
-    let corrected = reed_solomon::words(4, 0x13).correct(&mut words, 5, 1)?;
+    let corrected = reed_solomon::words(4, 0x13)
+        .correct(&mut words, 5, 1)
+        .filter(|&corrected| has_reserve(corrected, 5))?;
     let value = (words[0] << 4) | words[1];
     let text = format!("{value:03}");
     Some(Payload {
@@ -182,7 +190,8 @@ pub(crate) fn decode_consistent(
 ) -> Option<Payload> {
     decode_matrix_impl(matrix, n, Some((compact, mode)))
 }
-fn symbol_dimension(base: usize, compact: bool) -> usize {
+/// Modules along a side of a symbol with `base` of them outside its reference grid.
+pub(crate) fn symbol_dimension(base: usize, compact: bool) -> usize {
     if compact {
         base
     } else {
@@ -257,12 +266,9 @@ fn decode_matrix_impl(
             continue;
         }
         let ecc = words.len() - data_words;
-        // Six error-correction words correct three; a sampling with more errors can then
-        // decode to another valid-looking payload, which small symbols on sheets showed.
-        // Such symbols keep one correction in reserve.
         let Some(corrected) = reed_solomon::words(word_bits, poly)
             .correct(&mut words, ecc, 1)
-            .filter(|&corrected| ecc > 6 || corrected * 2 < ecc)
+            .filter(|&corrected| has_reserve(corrected, ecc))
         else {
             continue;
         };
@@ -467,6 +473,56 @@ fn parse(bits: &[bool]) -> Option<Payload> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn few_check_words_keep_a_correction_in_reserve() {
+        // "TAPIRSCAN" with nine check words.
+        const ROWS: [&str; 15] = [
+            "000011011001110",
+            "101001010010010",
+            "101100000110101",
+            "101111111111111",
+            "001100000001111",
+            "101101111101000",
+            "101101000101110",
+            "000101010101010",
+            "100101000101001",
+            "101101111101101",
+            "101100000001101",
+            "100111111111100",
+            "010011000110001",
+            "110000001110101",
+            "100010010111011",
+        ];
+        // The Rune 53 with its five.
+        const RUNE: [&str; 11] = [
+            "11100111101",
+            "11111111111",
+            "11000000011",
+            "01011111011",
+            "01010001011",
+            "01010101011",
+            "01010001011",
+            "01011111011",
+            "11000000010",
+            "01111111111",
+            "00111000100",
+        ];
+        let mut modules: Vec<bool> = ROWS.concat().bytes().map(|module| module == b'1').collect();
+        assert_eq!(decode_matrix(&modules, 15).unwrap().text, "TAPIRSCAN");
+        // One module of another word each.
+        for (row, reads) in [(1, true), (4, true), (7, true), (10, false)] {
+            modules[row * 15] ^= true;
+            assert_eq!(decode_matrix(&modules, 15).is_some(), reads, "{row}");
+        }
+        let mut modules: Vec<bool> = RUNE.concat().bytes().map(|module| module == b'1').collect();
+        assert_eq!(decode_matrix(&modules, 11).unwrap().text, "053");
+        for (column, reads) in [(2, true), (6, false)] {
+            modules[column] ^= true;
+            assert_eq!(decode_matrix(&modules, 11).is_some(), reads, "{column}");
+        }
+    }
+
     fn bits(values: &[(usize, usize)]) -> Vec<bool> {
         values
             .iter()

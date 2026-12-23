@@ -9,7 +9,7 @@
 //! longer separates the format and timing modules. [`decode_blurred`] then looks for
 //! the modules whose blurred picture explains the gray levels, from the grid of the
 //! finder; [`outlined`] gives [`decode_on`] a grid where the finder is lost too.
-use crate::{gray_sample::bilinear, micro_qr, module_fit::Fit, numeric::usize_f32};
+use crate::{gray_sample::Frame, micro_qr, module_fit::Fit, numeric::usize_f32};
 
 /// Largest number of contrast evaluations spent on one refinement.
 const EVALUATION_LIMIT: usize = 300;
@@ -42,18 +42,7 @@ fn fixed_modules(n: usize) -> Vec<(usize, usize, bool)> {
         .collect()
 }
 
-/// The gray levels of an image.
-pub(super) struct Frame<'a> {
-    pub(super) gray: &'a [u8],
-    pub(super) width: usize,
-    pub(super) height: usize,
-}
-
 impl Frame<'_> {
-    fn at(&self, transform: &[f32; 8], x: f32, y: f32) -> Option<f32> {
-        bilinear(self.gray, self.width, self.height, transform, x, y)
-    }
-
     fn sample(&self, transform: &[f32; 8], x: usize, y: usize) -> Option<f32> {
         self.at(transform, usize_f32(x) + 0.5, usize_f32(y) + 0.5)
     }
@@ -334,48 +323,7 @@ fn fitted(
         let (x, y) = (center(x), center(y));
         frame.at(grid, x, y)
     };
-    crate::module_fit::fit(n, level, fixed, before, decided)
-}
-
-/// The `grid` of a symbol of side `n`, its corners moved by a step to where the image looks
-/// most like `picture`, the levels at the module centers of the symbol and one around it.
-fn placed(frame: &Frame<'_>, grid: &[f32; 8], n: usize, picture: &[f32]) -> Option<[f32; 8]> {
-    let side = usize_f32(n);
-    let level = |x: f32, y: f32, [right, down]: [f32; 2]| {
-        let mut grid = *grid;
-        for (k, by) in [(0, right), (3, down)] {
-            // Moves the place in the image, whatever the perspective.
-            grid[k] += by * grid[6];
-            grid[k + 1] += by * grid[7];
-            grid[k + 2] += by;
-        }
-        frame.at(&grid, x, y)
-    };
-    let mut system = crate::blur::System::<8>::EMPTY;
-    for (at, pictured) in picture.iter().enumerate() {
-        let [x, y] = [at % (n + 2), at / (n + 2)].map(|v| usize_f32(v) - 0.5);
-        let step = |by| Some(level(x, y, by)? - level(x, y, [-by[0], -by[1]])?);
-        if let (Some(seen), Some(right), Some(down)) =
-            (level(x, y, [0.; 2]), step([0.5, 0.]), step([0., 0.5]))
-        {
-            let [[left, right_share], [top, bottom]] = [x, y].map(|at| [1. - at / side, at / side]);
-            let shares = [
-                left * top,
-                right_share * top,
-                right_share * bottom,
-                left * bottom,
-            ];
-            let row = std::array::from_fn(|i| shares[i / 2] * [right, down][i % 2]);
-            system.add(&row, pictured - seen);
-        }
-    }
-    let moves = system.solve(1e-3, 1.)?;
-    let corners = [[0., 0.], [side, 0.], [side, side], [0., side]];
-    let mut targets = corners.map(|[x, y]| super::map(grid, x, y));
-    for (target, by) in targets.iter_mut().flatten().zip(moves) {
-        *target += by;
-    }
-    super::homography(corners, targets)
+    crate::module_fit::fit([n; 2], level, fixed, before, decided)
 }
 
 /// Read the symbol of side `n` near `grid` from the modules that explain its gray levels.
@@ -408,7 +356,7 @@ fn read_fitted(
                 return read;
             }
         }
-        grid = placed(frame, &grid, n, &fit.picture)?;
+        grid = crate::module_fit::placed(frame, &grid, [n; 2], &fit.picture)?;
         before = Some(fit);
     }
     None

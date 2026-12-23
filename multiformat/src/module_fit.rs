@@ -4,7 +4,9 @@
 //! taking off what the neighbours add magnifies the noise. That every module is either
 //! dark or light still decides: of all symbols, the printed one leaves the least of the
 //! gray levels unexplained.
+use crate::gray_sample::Frame;
 use crate::numeric::usize_f32;
+use crate::qr_detect::{homography, map};
 
 /// Gaussian blurs, in modules, among which the known modules choose.
 const BLURS: std::ops::RangeInclusive<u8> = 5..=22;
@@ -17,12 +19,15 @@ const FRAME: usize = 1 + REACH;
 /// Largest number of rounds over all modules, of any darkness and then dark or light.
 const ROUNDS: usize = 30;
 const SWEEPS: usize = 20;
+/// Fewest centers beyond the blur of unknown modules that tell the blur; a QR finder pattern
+/// has 49.
+const CLEAR: usize = 40;
 /// Least difference of the dark and light gray levels.
 const MIN_CONTRAST: f32 = 12.;
 
 /// Shares of a module center's darkness from the modules `-REACH..=REACH` along one
 /// axis under a Gaussian blur of `sigma` modules.
-fn weights(sigma: f32) -> [f32; SPAN] {
+pub(crate) fn weights(sigma: f32) -> [f32; SPAN] {
     std::array::from_fn(|i| {
         let k = usize_f32(i) - usize_f32(REACH);
         crate::blur::phi((k + 0.5) / sigma) - crate::blur::phi((k - 0.5) / sigma)
@@ -146,26 +151,125 @@ pub(crate) struct Fit {
     pub(crate) left: f32,
     /// The gray levels that they explain, at the module centers of the symbol and of one
     /// light module around it.
-    pub(crate) picture: Vec<f32>,
+    pub(crate) picture: Vec<Center>,
 }
 
-/// The symbol of side `n` whose module centers have the gray levels `level`, if `decided`
-/// one of dark and light modules only. `level` is also asked for the light modules next to
-/// the symbol, which may lie outside the image, and `known` for the modules that every such
-/// symbol shares. These modules give the blur, or all do once a fit `before` found them.
+/// A place in modules and the gray level there.
+pub(crate) type Center = ([f32; 2], f32);
+
+/// The `grid` of a symbol of `size`, its corners moved by a step to where the image looks
+/// most like `picture`.
+pub(crate) fn placed(
+    frame: &Frame<'_>,
+    grid: &[f32; 8],
+    size: [usize; 2],
+    picture: &[Center],
+) -> Option<[f32; 8]> {
+    let [columns, rows] = size.map(usize_f32);
+    let moved = |right: f32, down: f32| {
+        let mut grid = *grid;
+        for (k, by) in [(0, right), (3, down)] {
+            // Moves the place in the image, whatever the perspective.
+            grid[k] += by * grid[6];
+            grid[k + 1] += by * grid[7];
+            grid[k + 2] += by;
+        }
+        grid
+    };
+    let steps = [
+        moved(0.5, 0.),
+        moved(-0.5, 0.),
+        moved(0., 0.5),
+        moved(0., -0.5),
+    ];
+    let mut system = crate::blur::System::<8>::EMPTY;
+    for &([x, y], pictured) in picture {
+        let level = |grid: &[f32; 8]| frame.at(grid, x, y);
+        if let (Some(seen), [Some(right), Some(left), Some(below), Some(above)]) =
+            (level(grid), steps.each_ref().map(level))
+        {
+            let [[left_share, right_share], [top, bottom]] =
+                [x / columns, y / rows].map(|at| [1. - at, at]);
+            let shares = [
+                left_share * top,
+                right_share * top,
+                right_share * bottom,
+                left_share * bottom,
+            ];
+            let row = std::array::from_fn(|i| shares[i / 2] * [right - left, below - above][i % 2]);
+            system.add(&row, pictured - seen);
+        }
+    }
+    let shifts = system.solve(1e-3, 1.)?;
+    let corners = rectangle([0., 0., columns, rows]);
+    let mut targets = corners.map(|[x, y]| map(grid, x, y));
+    for (target, by) in targets.iter_mut().flatten().zip(shifts) {
+        *target += by;
+    }
+    homography(corners, targets)
+}
+
+/// The corners of a rectangle with these left, top, right and bottom ends.
+pub(crate) fn rectangle([left, top, right, bottom]: [f32; 4]) -> [[f32; 2]; 4] {
+    [[left, top], [right, top], [right, bottom], [left, bottom]]
+}
+
+/// The line of gray levels over darkness.
+pub(crate) struct Line {
+    pub(crate) light: f32,
+    pub(crate) contrast: f32,
+    /// Squares of the levels that it leaves unexplained.
+    left: f32,
+    /// Correlation of darkness with the lack of light.
+    pub(crate) likeness: f32,
+}
+
+impl Line {
+    /// The best line through `places` of known darkness and gray level.
+    pub(crate) fn through(places: impl Iterator<Item = (f32, f32)> + Clone) -> Self {
+        let (mut count, mut dark_mean, mut level_mean) = (0., 0., 0.);
+        for (dark, level) in places.clone() {
+            count += 1.;
+            dark_mean += dark;
+            level_mean += level;
+        }
+        dark_mean /= count;
+        level_mean /= count;
+        let (mut darks, mut products, mut levels) = (1e-6, 0., 1e-6);
+        for (dark, level) in places {
+            let (dark, lack) = (dark - dark_mean, level_mean - level);
+            darks += dark * dark;
+            products += dark * lack;
+            levels += lack * lack;
+        }
+        let contrast = products / darks;
+        Self {
+            light: level_mean + contrast * dark_mean,
+            contrast,
+            left: levels - contrast * products,
+            likeness: products / (darks * levels).sqrt(),
+        }
+    }
+}
+
+/// The symbol of `columns` and `rows` whose module centers have the gray levels `level`, if
+/// `decided` one of dark and light modules only. `level` is also asked for the light modules
+/// next to the symbol, which may lie outside the image, and `known` for the modules that every
+/// such symbol shares. These modules give the blur, far from others if they can, or all do
+/// once a fit `before` found them.
 pub(crate) fn fit(
-    n: usize,
+    [columns, rows]: [usize; 2],
     level: impl Fn(isize, isize) -> Option<f32>,
     known: impl Fn(usize, usize) -> Option<bool>,
     before: Option<&Fit>,
     decided: bool,
 ) -> Option<Fit> {
-    let side = n + 2 * FRAME;
-    let count = side * side;
-    let module = |at: usize| (at / n + FRAME) * side + at % n + FRAME;
+    let side = columns + 2 * FRAME;
+    let count = side * (rows + 2 * FRAME);
+    let module = |at: usize| (at / columns + FRAME) * side + at % columns + FRAME;
     let (mut dark, mut free) = (vec![0.; count], vec![false; count]);
-    for at in 0..n * n {
-        match (known(at % n, at / n), before) {
+    for at in 0..columns * rows {
+        match (known(at % columns, at / columns), before) {
             (Some(known), _) => dark[module(at)] = f32::from(u8::from(known)),
             (None, before) => {
                 free[module(at)] = true;
@@ -173,22 +277,27 @@ pub(crate) fn fit(
             }
         }
     }
-    let shown = n + 2;
+    let shown = columns + 2;
+    let shown_count = shown * (rows + 2);
     let center = |at: usize| (at / shown + REACH) * side + at % shown + REACH;
     let (mut levels, mut seen) = (vec![0.; count], vec![0.; count]);
-    let mut centers = Vec::with_capacity(shown * shown);
-    for at in 0..shown * shown {
+    let mut centers = Vec::with_capacity(shown_count);
+    for at in 0..shown_count {
         let [x, y] = [at % shown, at / shown].map(|v| v.cast_signed() - 1);
         if let Some(level) = level(x, y) {
             levels[center(at)] = level;
             seen[center(at)] = 1.;
             centers.push(center(at));
-        } else if [x, y].iter().all(|v| (0..n.cast_signed()).contains(v)) {
+        } else if (0..columns.cast_signed()).contains(&x) && (0..rows.cast_signed()).contains(&y) {
             return None;
         }
     }
     let certain = |at: &usize| before.is_some() || window(*at, side).all(|at| !free[at]);
-    let compared: Vec<usize> = centers.iter().copied().filter(certain).collect();
+    let mut compared: Vec<usize> = centers.iter().copied().filter(certain).collect();
+    if compared.len() < CLEAR {
+        // Border lines are too narrow. Unknown modules beside them count as half dark.
+        compared = centers.iter().copied().filter(|&at| !free[at]).collect();
+    }
     let (sigma, light, contrast) = blur(&dark, &levels, &compared, side)?;
     let mut plane = Plane {
         side,
@@ -209,10 +318,18 @@ pub(crate) fn fit(
     }
     let squares: f32 = plane.residual.iter().map(|r| r * r).sum();
     Some(Fit {
-        modules: (0..n * n).map(|at| plane.values[module(at)]).collect(),
+        modules: (0..columns * rows)
+            .map(|at| plane.values[module(at)])
+            .collect(),
         left: (squares / usize_f32(centers.len())).sqrt(),
-        picture: (0..shown * shown)
-            .map(|at| levels[center(at)] + contrast * plane.residual[center(at)])
+        picture: (0..shown_count)
+            .map(|at| {
+                let pictured = levels[center(at)] + contrast * plane.residual[center(at)];
+                (
+                    [at % shown, at / shown].map(|v| usize_f32(v) - 0.5),
+                    pictured,
+                )
+            })
             .collect(),
     })
 }
@@ -232,8 +349,6 @@ fn blur(
     compared: &[usize],
     side: usize,
 ) -> Option<([f32; 2], f32, f32)> {
-    let count = usize_f32(compared.len());
-    let level_mean = compared.iter().map(|&at| levels[at]).sum::<f32>() / count;
     // `values` blurred by `sigma` along the modules that are `step` apart.
     let blurred = |values: &[f32], sigma: f32, step: usize| -> Vec<f32> {
         let (weights, reach) = (weights(sigma), REACH * step);
@@ -246,32 +361,26 @@ fn blur(
         }
         sums
     };
-    // The error, the light level and the contrast with these shares of darkness: the line
-    // through the levels over the shares.
-    let explain = |shares: &[f32]| {
-        let share_mean = compared.iter().map(|&at| shares[at]).sum::<f32>() / count;
-        let (mut ss, mut sl, mut ll) = (0., 0., 0.);
-        for &at in compared {
-            let (share, level) = (shares[at] - share_mean, levels[at] - level_mean);
-            ss += share * share;
-            sl += share * level;
-            ll += level * level;
-        }
-        let slope = sl / ss.max(1e-6);
-        (ll - slope * sl, level_mean - slope * share_mean, -slope)
-    };
     let best = |shares: &dyn Fn(f32) -> Vec<f32>| {
         let sigmas = BLURS.map(|step| f32::from(step) * BLUR_STEP);
-        sigmas
-            .map(|sigma| (sigma, explain(&shares(sigma))))
-            .min_by(|a, b| a.1.0.total_cmp(&b.1.0))
+        let lines = sigmas.map(|sigma| {
+            let shares = shares(sigma);
+            let places = compared.iter().map(|&at| (shares[at], levels[at]));
+            (sigma, Line::through(places))
+        });
+        lines.min_by(|a, b| a.1.left.total_cmp(&b.1.left))
     };
     // Motion blurs one axis more than the other.
     let (across, _) = best(&|sigma| blurred(&blurred(dark, sigma, 1), sigma, side))?;
     let rows = blurred(dark, across, 1);
     let (down, _) = best(&|sigma| blurred(&rows, sigma, side))?;
     let columns = blurred(dark, down, side);
-    let (across, (_, light, contrast)) = best(&|sigma| blurred(&columns, sigma, 1))?;
+    let (
+        across,
+        Line {
+            light, contrast, ..
+        },
+    ) = best(&|sigma| blurred(&columns, sigma, 1))?;
     (contrast.abs() >= MIN_CONTRAST).then_some(([across, down], light, contrast))
 }
 
@@ -302,13 +411,13 @@ mod tests {
             // The outer light modules on the left lie outside the image.
             (x >= 0).then_some(200. - 120. * share)
         };
-        let open = fit(N, level, known, None, false).unwrap();
-        let decided = fit(N, level, known, Some(&open), true).unwrap();
+        let open = fit([N; 2], level, known, None, false).unwrap();
+        let decided = fit([N; 2], level, known, Some(&open), true).unwrap();
         assert!(decided.left < 0.01, "{}", decided.left);
         for (at, darkness) in decided.modules.iter().enumerate() {
             assert_eq!(*darkness > 0.5, module(at % N, at / N), "{at}");
         }
-        assert!(fit(N, |x, y| level(x, y).map(|_| 90.), known, None, false).is_none());
-        assert!(fit(N, |x, y| level(x - 1, y), known, None, false).is_none());
+        assert!(fit([N; 2], |x, y| level(x, y).map(|_| 90.), known, None, false).is_none());
+        assert!(fit([N; 2], |x, y| level(x - 1, y), known, None, false).is_none());
     }
 }

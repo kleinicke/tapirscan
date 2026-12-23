@@ -6,6 +6,7 @@ pub mod bar_patches;
 pub mod binarization;
 mod bit_reader;
 mod blur;
+pub mod blurred_matrix;
 pub mod code11;
 pub mod component_geometry;
 pub mod composite;

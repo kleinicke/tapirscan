@@ -245,17 +245,12 @@ pub(crate) fn fast_components(image: &[bool], w: usize, h: usize) -> Components 
     fast_components_impl(image, w, h, false)
 }
 
-#[cfg(test)]
-fn fast_all_components(image: &[bool], w: usize, h: usize) -> Components {
+/// All components, however small or filled.
+pub(crate) fn fast_all_components(image: &[bool], w: usize, h: usize) -> Components {
     fast_components_impl(image, w, h, true)
 }
 
-fn fast_components_impl(
-    image: &[bool],
-    w: usize,
-    h: usize,
-    retain_ineligible_for_test: bool,
-) -> Components {
+fn fast_components_impl(image: &[bool], w: usize, h: usize, all: bool) -> Components {
     let mut labeller = Labeller::default();
     let mut offsets = Vec::new();
     for y in 0..h {
@@ -266,7 +261,7 @@ fn fast_components_impl(
         let first_set = usize::from(!line.first().copied().unwrap_or(false));
         labeller.row(y, y * w, offsets[first_set..].as_chunks::<2>().0);
     }
-    labeller.finish(retain_ineligible_for_test)
+    labeller.finish(all)
 }
 
 /// The components of `image` and of its inverse. The inverse image has the same
@@ -436,12 +431,12 @@ impl Labeller {
         root
     }
 
-    /// The eligible components (all of them for tests).
-    fn finish(self, retain_ineligible_for_test: bool) -> Components {
+    /// The eligible components, or `all`.
+    fn finish(self, all: bool) -> Components {
         let labels = self.labels.into_iter().zip(self.parents).enumerate();
         let list = labels
             .filter(|(label, (component, parent))| {
-                label == parent && (retain_ineligible_for_test || component_is_eligible(component))
+                label == parent && (all || component_is_eligible(component))
             })
             .map(|(_, (component, _))| component)
             .collect();
@@ -476,12 +471,7 @@ fn flood_fill_all_components(image: &[bool], w: usize, h: usize) -> Components {
 }
 
 #[cfg(test)]
-fn flood_fill_components_impl(
-    image: &[bool],
-    w: usize,
-    h: usize,
-    retain_ineligible_for_test: bool,
-) -> Components {
+fn flood_fill_components_impl(image: &[bool], w: usize, h: usize, all: bool) -> Components {
     let mut seen = vec![false; image.len()];
     let mut components = Vec::new();
     let mut runs: Vec<Run> = Vec::new();
@@ -553,7 +543,7 @@ fn flood_fill_components_impl(
             && width >= 9
             && height >= 7
             && crate::numeric::usize_f32(count) / crate::numeric::usize_f32(width * height) <= 0.92;
-        if eligible || retain_ineligible_for_test {
+        if eligible || all {
             let (head, tail) = push_run_list(
                 &mut runs,
                 touched_rows.iter().map(|&y| Span {

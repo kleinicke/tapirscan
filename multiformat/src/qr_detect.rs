@@ -2374,11 +2374,11 @@ mod bounded_work_tests {
     }
 }
 #[cfg(test)]
-mod policy_tests {
+pub(crate) mod policy_tests {
     use super::Policy;
 
     /// Version 1-M "TAPIRSCAN".
-    const TAPIRSCAN: [&str; 21] = [
+    pub(crate) const TAPIRSCAN: [&str; 21] = [
         "111111101101001111111",
         "100000101100001000001",
         "101110100011001011101",

@@ -7,7 +7,7 @@ use crate::{Detection, aztec, binarization, qr_detect};
 mod center_index;
 mod curves;
 mod refinement;
-mod upscale;
+pub(crate) mod upscale;
 
 /// Mode-dependent Aztec recovery and its work budgets.
 #[derive(Clone, Copy, Debug)]
@@ -510,7 +510,7 @@ fn transform_turned(c: &Center, [cos, sin]: [f32; 2], module: f32, n: usize) -> 
         0.,
     ]
 }
-fn rotate(matrix: &[bool], n: usize, turn: usize, mirror: bool) -> Vec<bool> {
+pub(crate) fn rotate(matrix: &[bool], n: usize, turn: usize, mirror: bool) -> Vec<bool> {
     (0..n * n)
         .map(|i| {
             let mut x = i % n;
@@ -1104,9 +1104,6 @@ impl Search {
                                         limited = true;
                                         continue;
                                     }
-                                    if mode >= 4 && read.corrected > 1 {
-                                        continue;
-                                    }
                                     if read.corrected > 0 {
                                         let agree = [-0.12, 0.12].into_iter().any(|offset| {
                                             qr_detect::sample(
@@ -1207,11 +1204,7 @@ impl Search {
                             };
                             let layers = descriptor.layers;
                             let base = layers * 4 + if compact { 11 } else { 14 };
-                            let n = if compact {
-                                base
-                            } else {
-                                base + 1 + 2 * ((base / 2 - 1) / 15)
-                            };
+                            let n = aztec::symbol_dimension(base, compact);
                             let t = centered(&base_transform, n);
                             let Some(grid) = qr_detect::sample(bits, w, h, n, &t, 0.) else {
                                 continue;
@@ -1644,7 +1637,7 @@ mod bounded_work_tests {
 }
 
 #[cfg(test)]
-mod reference_grid_tests {
+pub(crate) mod reference_grid_tests {
     use super::*;
     /// A 71-module full symbol (15 layers) written by ZXing-C++ for [`text`],
     /// rows first, as hexadecimal bits.
@@ -1665,11 +1658,11 @@ mod reference_grid_tests {
         "a2b482104d2ec463d5bab1295cee200e0dd8847a9b5602aaaaaaaaaaaaaaaaaa764ca0b4f24a2958d2f56eac",
         "4657666a0b224a515a410801c3738",
     ];
-    const SIDE: usize = 71;
+    pub(crate) const SIDE: usize = 71;
     fn text() -> String {
         "REFERENCE-GRID-0123456789-".repeat(22)[..560].to_owned()
     }
-    fn module(x: usize, y: usize) -> bool {
+    pub(crate) fn module(x: usize, y: usize) -> bool {
         let bit = y * SIDE + x;
         let digit = SYMBOL.concat().as_bytes()[bit / 4];
         let value = char::from(digit).to_digit(16).expect("hexadecimal fixture");

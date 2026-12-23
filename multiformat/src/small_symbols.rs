@@ -5,8 +5,11 @@
 //! a compact patch in which dark and light alternate often along both of its axes.
 //! [`find`] lists such patches and [`Blob::crop`] cuts one out upright and enlarged, a
 //! copy on which every reader finds its symbol.
-use crate::dm_detect::{fast_components, rotated_rectangle};
+use crate::dm_detect::{fast_all_components, rotated_rectangle};
+use crate::gray_sample::Frame;
+use crate::module_fit::rectangle;
 use crate::numeric::{f32_usize, usize_f32};
+use crate::qr_detect::{homography, map};
 
 type Point = [f32; 2];
 
@@ -48,8 +51,11 @@ const CHANGES: f32 = 5.;
 const SHEET_CHANGES: f32 = 2.5;
 /// Blobs of about the same size that make a sheet.
 const SHEET: usize = 6;
+/// Shares of the usual darkness of a symbol's rows below which a row lies beside it: light
+/// rows inside some symbols are as light as the gap to the print beside others.
+const GAPS: [f32; 2] = [0.3, 0.6];
 /// Paper around a crop.
-const FRAME: usize = 12;
+const PAPER: usize = 12;
 
 /// A textured patch of the size of a small symbol.
 pub struct Blob {
@@ -60,6 +66,8 @@ pub struct Blob {
     pub textured: bool,
     /// Whether the image shows many patches of this size, as a sheet of labels does.
     pub on_sheet: bool,
+    /// Whether it fills its upright box. Enlarging such a patch gains nothing.
+    pub upright: bool,
     /// The smaller of its dark-light changes per row and per column.
     changes: f32,
 }
@@ -76,7 +84,7 @@ impl Crop {
     /// The place in the image of a point of the crop.
     #[must_use]
     pub fn to_image(&self, [x, y]: Point) -> Point {
-        let frame = usize_f32(FRAME);
+        let frame = usize_f32(PAPER);
         crate::qr_detect::map(&self.to_image, x - frame, y - frame)
     }
 }
@@ -269,7 +277,7 @@ pub fn find(gray: &[u8], w: usize, h: usize, clarity: Clarity) -> Vec<Blob> {
     if !cells.textured.contains(&true) {
         return Vec::new();
     }
-    let components = fast_components(&widened_ink(gray, w, h, &cells, clarity.margin), w, h);
+    let components = fast_all_components(&widened_ink(gray, w, h, &cells, clarity.margin), w, h);
     let mut blobs = Vec::new();
     for component in &components.list {
         let (width, height) = (
@@ -294,6 +302,7 @@ pub fn find(gray: &[u8], w: usize, h: usize, clarity: Clarity) -> Vec<Blob> {
                 quad,
                 textured: changes >= CHANGES,
                 on_sheet: false,
+                upright: usize_f32(component.count) > 0.92 * usize_f32(width * height),
                 changes,
             });
         }
@@ -320,7 +329,88 @@ pub fn find(gray: &[u8], w: usize, h: usize, clarity: Clarity) -> Vec<Blob> {
     blobs
 }
 
+/// The span of the longest run of lines that the shares `dark` of dark ink make, without
+/// print beside it: lines with less than the share `gap` of the usual darkness end it.
+fn span(dark: &[f32], gap: f32) -> Option<[f32; 2]> {
+    let mut sorted = dark.to_vec();
+    let usual = *sorted
+        .select_nth_unstable_by(dark.len() / 2, f32::total_cmp)
+        .1;
+    let (mut end, mut longest) = (0, 0..0);
+    for run in dark.chunk_by(|a, b| (*a < gap * usual) == (*b < gap * usual)) {
+        let start = end;
+        end += run.len();
+        if run[0] >= gap * usual && run.len() > longest.len() {
+            longest = start..end;
+        }
+    }
+    let run = &dark[longest.clone()];
+    // The place where half of the darkness of the outermost modules is reached.
+    let edge = |lines: &mut dyn Iterator<Item = f32>| {
+        let lines: Vec<f32> = lines.collect();
+        let first = lines.iter().position(|&v| v >= usual / 2.)?;
+        let cut = lines[first..].iter().take(3).fold(usual, |a, &b| a.max(b)) / 2.;
+        let first = lines.iter().position(|&v| v >= cut)?;
+        let outer = if first == 0 { 0. } else { lines[first - 1] };
+        Some(usize_f32(first) - 0.5 + ((cut - outer) / (lines[first] - outer)).clamp(0., 1.))
+    };
+    Some([
+        usize_f32(longest.start) + edge(&mut run.iter().copied())?,
+        usize_f32(longest.end) - edge(&mut run.iter().rev().copied())?,
+    ])
+}
+
+/// The left, top, right and bottom end of the symbol in an upright image of `across` columns;
+/// rows of less than the share `gap` of its darkness lie beside it.
+fn outline(darkness: &[f32], across: usize, gap: f32) -> Option<[f32; 4]> {
+    let rows = || darkness.chunks_exact(across);
+    let dark: Vec<f32> = rows().map(|row| row.iter().sum()).collect();
+    let [top, bottom] = span(&dark, gap)?;
+    let inside = f32_usize(top.max(0.).round())..f32_usize(bottom.round());
+    let mut dark = vec![0.; across];
+    for row in rows().take(inside.end).skip(inside.start) {
+        for (sum, dark) in dark.iter_mut().zip(row) {
+            *sum += dark;
+        }
+    }
+    let [left, right] = span(&dark, gap)?;
+    Some([left, top, right, bottom])
+}
+
 impl Blob {
+    /// The corners of the symbol to about half a module, by different [`GAPS`]: without the
+    /// widening of the ink and without the print beside it.
+    pub(crate) fn outlines(&self, frame: &Frame<'_>) -> Vec<[Point; 4]> {
+        let [across, along] = sides(&self.quad).map(|side| f32_usize(side.ceil()));
+        let corners = rectangle([0., 0., usize_f32(across), usize_f32(along)]);
+        let Some(to_image) = homography(corners, self.quad) else {
+            return Vec::new();
+        };
+        let levels: Vec<Option<f32>> = (0..across * along)
+            .map(|at| {
+                let [x, y] = [at % across, at / across].map(|v| usize_f32(v) + 0.5);
+                frame.at(&to_image, x, y)
+            })
+            .collect();
+        let mut sorted: Vec<f32> = levels.iter().flatten().copied().collect();
+        let paper = sorted.len() * 95 / 100;
+        if sorted.is_empty() {
+            return Vec::new();
+        }
+        let light = *sorted.select_nth_unstable_by(paper, f32::total_cmp).1;
+        let levels = levels.into_iter().map(|level| level.unwrap_or(light));
+        let darkness: Vec<f32> = levels.map(|level| light - level).collect();
+        let mut outlines: Vec<[f32; 4]> = GAPS
+            .iter()
+            .filter_map(|&gap| outline(&darkness, across, gap))
+            .collect();
+        outlines.dedup_by(|a, b| a.iter().zip(b).all(|(a, b)| (*a - *b).abs() <= 0.3));
+        outlines
+            .into_iter()
+            .map(|ends| rectangle(ends).map(|[x, y]| map(&to_image, x, y)))
+            .collect()
+    }
+
     /// The ink of the blob if it fills about a square, without the widening.
     #[must_use]
     pub fn square(&self) -> Option<[Point; 4]> {
@@ -345,11 +435,11 @@ impl Blob {
         let (inner, n, m, to_image) = crate::pdf_localize::rectify(gray, w, h, self.quad, scale)?;
         let mut sorted = inner.clone();
         let paper = *sorted.select_nth_unstable(inner.len() * 95 / 100).1;
-        let (width, height) = (n + 2 * FRAME, m + 2 * FRAME);
+        let (width, height) = (n + 2 * PAPER, m + 2 * PAPER);
         let mut pixels = vec![paper; width * height];
-        let rows = pixels[FRAME * width..].chunks_exact_mut(width);
+        let rows = pixels[PAPER * width..].chunks_exact_mut(width);
         for (row, inner) in rows.zip(inner.chunks_exact(n)) {
-            row[FRAME..FRAME + n].copy_from_slice(inner);
+            row[PAPER..PAPER + n].copy_from_slice(inner);
         }
         Some(Crop {
             pixels,
@@ -404,7 +494,7 @@ mod tests {
         }
         let centre = crop.to_image([crop.width, crop.height].map(|side| usize_f32(side) / 2.));
         assert!((centre[0] - 80.).abs() < 1.5 && (centre[1] - 100.).abs() < 1.5);
-        let frame = &crop.pixels[..crop.width * FRAME];
+        let frame = &crop.pixels[..crop.width * PAPER];
         assert!(frame.iter().all(|&v| v == frame[0] && v >= 220));
     }
 

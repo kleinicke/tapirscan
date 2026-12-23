@@ -3,8 +3,9 @@
 //! the format bits beside it name the symbol size, the timing and separator
 //! modules rank the orientations, and the Micro QR decoder's Reed-Solomon check
 //! validates the sampled grid.
-use super::micro_gray::{self, Frame};
+use super::micro_gray;
 use super::{Finder, distance, map, outer, sample};
+use crate::gray_sample::Frame;
 use crate::{Detection, micro_qr};
 
 /// Grid decodes per detection pass.
