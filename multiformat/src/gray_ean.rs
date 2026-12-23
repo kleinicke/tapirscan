@@ -1153,7 +1153,7 @@ impl Reader<'_> {
         let modules = usize_f32(self.symbol.modules());
         let mut system = System::<4>::EMPTY;
         for (i, middle) in middles.into_iter().rev().enumerate() {
-            let off = (shifts >> (4 * i) & 15) as f32 - usize_f32(ASTRAY);
+            let off = f32::from((shifts >> (4 * i) & 15) as u8) - usize_f32(ASTRAY);
             system.add(&places(middle / modules), off);
         }
         let Some([left, right, tau, curve]) = system.solve(DAMPING, 1e-3) else {
