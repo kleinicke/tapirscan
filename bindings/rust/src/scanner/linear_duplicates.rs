@@ -141,7 +141,7 @@ impl Evidence<'_> {
         if !(0. ..right).contains(&p[0]) || !(0. ..bottom).contains(&p[1]) {
             return None;
         }
-        Some(self.image.bilinear_luminance(p[0], p[1]))
+        Some(self.image.luminance_within(p[0], p[1]))
     }
 }
 

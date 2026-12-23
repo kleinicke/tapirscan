@@ -36,8 +36,13 @@ impl Image<'_> {
     /// Edge-clamped bilinear [`Self::fixed_luminance`] at the source position (`x`, `y`).
     #[inline]
     pub(crate) fn bilinear_luminance(self, x: f64, y: f64) -> f64 {
-        let x = x.clamp(0., usize_f64(self.width - 1));
-        let y = y.clamp(0., usize_f64(self.height - 1));
+        let [right, bottom] = [self.width, self.height].map(|side| usize_f64(side - 1));
+        self.luminance_within(x.clamp(0., right), y.clamp(0., bottom))
+    }
+
+    /// [`Self::bilinear_luminance`] at a position within the outer pixel centers.
+    #[inline]
+    pub(crate) fn luminance_within(self, x: f64, y: f64) -> f64 {
         let (x0, y0) = (f64_usize(x), f64_usize(y));
         let (x1, y1) = ((x0 + 1).min(self.width - 1), (y0 + 1).min(self.height - 1));
         let (fx, fy) = (x - usize_f64(x0), y - usize_f64(y0));
