@@ -52,19 +52,19 @@ if (mode === "rust") {
     ],
   ]);
   commands.push([
-      process.execPath,
-      [
-        "tools/quality/node_modules/typescript/bin/tsc",
-        "--noEmit",
-        "--strict",
-        "--skipLibCheck",
-        "--target",
-        "ES2022",
-        "--module",
-        "NodeNext",
-        "bindings/javascript/test/api-types.ts",
-      ],
-    ]);
+    process.execPath,
+    [
+      "tools/quality/node_modules/typescript/bin/tsc",
+      "--noEmit",
+      "--strict",
+      "--skipLibCheck",
+      "--target",
+      "ES2022",
+      "--module",
+      "NodeNext",
+      "bindings/javascript/test/api-types.ts",
+    ],
+  ]);
 } else throw new Error("Use rust or js");
 let failed = false;
 for (const [command, args] of commands) {

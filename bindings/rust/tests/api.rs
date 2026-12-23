@@ -26,6 +26,7 @@ fn default_formats_are_common() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "mode-medium"), ignore = "scans in Medium, the default")]
 fn micro_pdf417_is_explicit_only() {
     assert_ne!(Formats::ALL | Format::MicroPdf417, Formats::ALL);
     assert_ne!(Formats::MATRIX | Format::MicroPdf417, Formats::MATRIX);
@@ -123,6 +124,7 @@ fn all_modes_preserve_instances_and_inspection_parity() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "mode-medium"), ignore = "scans in Medium, the default")]
 fn padded_rgb_rgba_and_rotated_pixels() {
     let (pixels, width, height) = fixture(false);
     let mut scanner = Scanner::default();
@@ -174,6 +176,7 @@ fn padded_rgb_rgba_and_rotated_pixels() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "mode-medium"), ignore = "scans in Medium, the default")]
 fn errors_do_not_poison_scanner_and_results_own_data() {
     let mut scanner = Scanner::default();
     for image in [
@@ -218,6 +221,7 @@ fn errors_do_not_poison_scanner_and_results_own_data() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "mode-medium"), ignore = "scans in Medium, the default")]
 fn formats_and_supplement_policy_are_independent_of_effort() {
     let (pixels, width, height) = fixture(false);
     let image = Image::gray(&pixels, width, height);
@@ -298,6 +302,7 @@ fn image_crate_buffers_work_without_pixel_copies() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "mode-medium"), ignore = "scans in Medium, the default")]
 fn one_shot_returns_owned_results_and_work_status() {
     let result = {
         let (pixels, width, height) = fixture(true);
@@ -379,6 +384,7 @@ fn assert_diagnostics_in_source_coordinates(
 }
 
 #[test]
+#[cfg_attr(not(feature = "mode-medium"), ignore = "scans in Medium, the default")]
 fn images_above_the_working_size_report_source_coordinates() {
     // 20× the fixture is 34.6 MP, above the 32 MP working size.
     let (small, small_width, small_height) = fixture(false);
@@ -496,6 +502,7 @@ fn metadata_absence_and_enclosing_pixel_bounds() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "mode-medium"), ignore = "scans in Medium, the default")]
 fn best_selects_first_highest_support() {
     let (pixels, width, height) = fixture(true);
     let image = Image::gray(&pixels, width, height);
@@ -772,6 +779,7 @@ fn inverted_symbols_are_read_above_each_other() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "mode-medium"), ignore = "scans in Medium, the default")]
 fn opt_in_pharmacy_formats_convert_code39_reads() {
     let code32 = reads(Format::Code32.into(), CODE32_BITS);
     assert_eq!(
@@ -828,6 +836,7 @@ const EXTENDED_BITS: &str =
     "10010110110101001010010010110101001101010010100100101011010011010100101101101";
 
 #[test]
+#[cfg_attr(not(feature = "mode-medium"), ignore = "scans in Medium, the default")]
 fn extended_code39_expands_shift_pairs_only_when_selected() {
     assert_eq!(
         reads(Format::Code39Extended.into(), EXTENDED_BITS),
@@ -916,6 +925,7 @@ fn pharmacode_bits(mut value: u32) -> String {
 }
 
 #[test]
+#[cfg_attr(not(feature = "mode-medium"), ignore = "scans in Medium, the default")]
 fn industrial25_and_pharmacode_are_read_only_when_selected() {
     for (bits, format, text) in [
         (industrial25_bits("4711"), Format::Industrial25, "4711"),

@@ -14,12 +14,7 @@ test("package verification rejects WASM files built from different source", asyn
   const temporary = await mkdtemp(join(tmpdir(), "tapirscan-package-build-"));
   try {
     // The source tree that the manifest digest covers.
-    const folders = [
-      "multiformat",
-      "bindings/rust",
-      "bindings/wasm",
-      "tools/package-source",
-    ];
+    const folders = ["multiformat", "bindings/rust", "bindings/wasm", "tools/package-source"];
     for (const folder of folders)
       await cp(new URL(`${folder}/`, repository), join(temporary, folder), {
         recursive: true,

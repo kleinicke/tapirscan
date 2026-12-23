@@ -180,12 +180,7 @@ impl<'a> BilinearCursor<'a> {
 
 /// # Errors
 /// Rejects zero/oversized dimensions, unsupported channel counts, short strides and size overflow.
-fn image_len(
-    width: usize,
-    height: usize,
-    channels: usize,
-    stride: usize,
-) -> Result<usize, Error> {
+fn image_len(width: usize, height: usize, channels: usize, stride: usize) -> Result<usize, Error> {
     if width == 0 || height == 0 {
         return Err(Error::Dimensions);
     }
