@@ -1051,9 +1051,6 @@ fn clock_track_is_flat(
     const STEPS: usize = 160;
     let along = [end[0] - start[0], end[1] - start[1]];
     let length = along[0].hypot(along[1]);
-    if length < 12. {
-        return false;
-    }
     let direction = [along[0] / length, along[1] / length];
     // Component of the direction to the opposite side that is perpendicular to the side.
     let dot = toward[0] * direction[0] + toward[1] * direction[1];
@@ -1096,7 +1093,7 @@ fn clock_track_is_flat(
     true
 }
 /// Direction from the middle of each side of `quad` toward its center, with its length;
-/// `None` when a side lies within a pixel of the center, which leaves no L to measure.
+/// `None` when a side lies closer to the center than on the least symbol, so that no size fits.
 fn l_border_insets(quad: [Point; 4]) -> Option<[([f32; 2], f32); 4]> {
     let center = quad
         .iter()
@@ -1109,7 +1106,7 @@ fn l_border_insets(quad: [Point; 4]) -> Option<[([f32; 2], f32); 4]> {
             center[1] - f32::midpoint(edge_start[1], edge_end[1]),
         ];
         let length = inward[0].hypot(inward[1]);
-        if length < 1. {
+        if length < LEAST_ROWS * MIN_MODULE / 2. {
             return None;
         }
         *inset = (inward, length);
@@ -1645,6 +1642,8 @@ const ASPECT: std::ops::RangeInclusive<f32> = 0.5..=2.;
 const USUAL_ASPECT: std::ops::RangeInclusive<f32> = 0.65..=1.55;
 /// Shortest side of a module, in pixels.
 const MIN_MODULE: f32 = 0.8;
+/// Rows of the lowest symbols.
+const LEAST_ROWS: f32 = 8.;
 /// Hypotheses of a candidate that are sampled and decoded.
 const DECODE_LIMIT: usize = 12;
 
@@ -2069,6 +2068,12 @@ mod geometry_tests {
             }
         }
         assert!(!flat(&image));
+        // A short side has room for a clock track of small modules only.
+        for (module, blank) in [(1, false), (4, true)] {
+            let image: Vec<bool> = (0..w * h).map(|i| i % w / module % 2 == 0).collect();
+            let short = clock_track_is_flat(&image, (w, h), [8., 8.], [17., 8.], [8., 56.]);
+            assert_eq!(short, blank, "modules of {module} pixels");
+        }
         // A side that leaves the frame is never called flat.
         assert!(!clock_track_is_flat(
             &image,
@@ -2539,6 +2544,16 @@ mod region_error_tests {
         assert!(admitted(Some(1)).is_some());
         for corner in [0, 2, 3] {
             assert_eq!(admitted(Some(corner)), None, "corner {corner}");
+        }
+    }
+
+    #[test]
+    fn an_outline_without_room_for_the_least_symbol_is_not_admitted() {
+        let image = vec![true; 64 * 64];
+        for (height, room) in [(6., false), (7., true)] {
+            let quad = [[8., 8.], [56., 8.], [56., 8. + height], [8., 8. + height]];
+            let admitted = l_border_admitted(&image, 64, 64, (quad, None));
+            assert_eq!(admitted.is_some(), room, "{height} pixels high");
         }
     }
 
