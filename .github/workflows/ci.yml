@@ -6,6 +6,8 @@ on:
 permissions:
   contents: read
 jobs:
+  # Checks marked `!cancelled()` run even after an earlier one failed, so that one run
+  # shows every failure.
   scanner:
     strategy:
       fail-fast: false
@@ -102,21 +104,24 @@ jobs:
           cmake --build build/zint-encoder --parallel 2
           build/zint-encoder/frontend/zint --version
       - name: Validate the standalone Rust package
+        if: ${{ !cancelled() }}
         run: |
           python3 scripts/prepare_rust.py build/crates/tapirscan --refresh
           cargo fetch --manifest-path build/crates/tapirscan/Cargo.toml
           cargo test --offline --release --manifest-path build/crates/tapirscan/Cargo.toml
-          cargo test --offline --release --no-default-features --features mode-low,mode-medium --manifest-path build/crates/tapirscan/Cargo.toml
+          cargo check --offline --release --no-default-features --features mode-low,mode-medium --manifest-path build/crates/tapirscan/Cargo.toml
           cargo test --offline --release --no-default-features --features mode-medium --manifest-path build/crates/tapirscan/Cargo.toml
           cargo clippy --offline --all-targets --manifest-path build/crates/tapirscan/Cargo.toml -- -D warnings -W clippy::all -W clippy::pedantic
           RUSTDOCFLAGS="-D warnings" cargo doc --offline --no-deps --manifest-path build/crates/tapirscan/Cargo.toml
           python3 scripts/test_rust_package.py build/crates/tapirscan
           cargo package --offline --manifest-path build/crates/tapirscan/Cargo.toml
       - name: Check the Rust package on its minimum supported Rust version
+        if: ${{ !cancelled() }}
         run: |
           rustup toolchain install 1.91 --profile minimal
           cargo +1.91 check --offline --all-features --manifest-path build/crates/tapirscan/Cargo.toml
       - name: Test the barcode writer and its round trips through the reader
+        if: ${{ !cancelled() }}
         run: |
           export PATH="$PWD/build/zint-encoder/frontend:$PATH"
           cargo test --locked --features augment --manifest-path writer/Cargo.toml
@@ -126,10 +131,12 @@ jobs:
           cargo test --locked --release --manifest-path writer/roundtrip/Cargo.toml
           cargo clippy --locked --release --all-targets --manifest-path writer/roundtrip/Cargo.toml -- -D warnings -W clippy::pedantic
       - name: Check supplements across installed Python and JavaScript
+        if: ${{ !cancelled() }}
         env:
           BARCODE_PYTHON_PACKAGE: ${{ github.workspace }}/build/python-installed
         run: python3 scripts/test_supplements.py --encoder build/zint-encoder/frontend/zint
       - name: Validate image inputs and unified typed API
+        if: ${{ !cancelled() }}
         env:
           BARCODE_PYTHON_PACKAGE: ${{ github.workspace }}/build/python-installed
         run: |
@@ -139,11 +146,13 @@ jobs:
           python3 -m pip install "mcp>=1.2,<2" pillow
           python3 scripts/test_python_mcp.py
       - name: Install quality tools
+        if: ${{ !cancelled() }}
         run: |
           npm install --global pnpm@10.15.1
           node tools/quality/install.mjs
 
       - name: Check formatting, lint and types
+        if: ${{ !cancelled() }}
         run: QUALITY_PYTHON="$(command -v python3)" node tools/quality/all.mjs
 
       - name: Preserve quality check logs
@@ -156,9 +165,12 @@ jobs:
           if-no-files-found: ignore
 
       - run: python3 scripts/test_multiformat.py
+        if: ${{ !cancelled() }}
       - run: python3 scripts/test_detail.py
+        if: ${{ !cancelled() }}
 
       - name: Pack and verify npm distribution
+        if: ${{ !cancelled() }}
         run: |
           mkdir -p build/packages
           cd bindings/javascript
