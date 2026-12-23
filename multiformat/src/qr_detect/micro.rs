@@ -3,6 +3,7 @@
 //! the format bits beside it name the symbol size, the timing and separator
 //! modules rank the orientations, and the Micro QR decoder's Reed-Solomon check
 //! validates the sampled grid.
+use super::gray_finders::GrayFinder;
 use super::micro_gray;
 use super::{Finder, distance, map, outer, outline, sample};
 use crate::gray_sample::Frame;
@@ -16,8 +17,6 @@ const ATTEMPTS: usize = 64;
 /// timing modules of eight orientations at every turn and scale correction, so
 /// this bounds a pass over texture with hundreds of finder-like squares.
 const SCORED_QUADS: usize = 256;
-/// Finder modules, in pixels, below which an undecoded orientation is refined in gray.
-const GRAY_MODULE: f32 = 3.;
 /// Grid decodes per finder, best-ranked orientations first.
 const FINDER_CANDIDATES: usize = 4;
 /// Module-size corrections of the finder estimate.
@@ -27,9 +26,6 @@ const SCALES: [f32; 5] = [1., 0.94, 1.06, 0.88, 1.12];
 const TURNS: [f32; 5] = [0., -0.07, 0.07, -0.14, 0.14];
 /// Sampling offsets, in modules, of the grids tried per orientation.
 const OFFSETS: [f32; 3] = [0., -0.2, 0.2];
-/// Ratios of a finder's thresholded quad to its runs at which an undecoded finder is
-/// read as blurred.
-const BLURRED_SHRINKAGE: std::ops::Range<f32> = 0.6..0.98;
 
 /// Work of the Micro QR search in one detection pass, shared by its threshold
 /// modes; the foreground modes renew the scoring allowance.
@@ -222,13 +218,8 @@ pub(super) fn inside(polygon: &[[f32; 2]; 4], x: f32, y: f32) -> bool {
     sides.iter().all(|&s| s >= 0.) || sides.iter().all(|&s| s <= 0.)
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "The finder search shares its threshold and gray frames, work budget and undecoded regions."
-)]
 fn decode_finder(
     image: &[bool],
-    gray: &[u8],
     w: usize,
     h: usize,
     finder: &Finder,
@@ -237,14 +228,8 @@ fn decode_finder(
     regions: &mut crate::regions::Regions,
 ) -> Option<Detection> {
     let mut quads = vec![(finder.quad?, 3.)];
-    let mut widest = quads[0];
     let mut region: Option<(f32, [[f32; 2]; 4])> = None;
     let mut tried_outer = false;
-    let levels = Frame {
-        gray,
-        width: w,
-        height: h,
-    };
     while let Some((quad, span)) = quads.pop() {
         if budget.scored >= SCORED_QUADS {
             *limited = true;
@@ -271,10 +256,6 @@ fn decode_finder(
         candidates.sort_by_key(|c| c.score);
         for c in candidates.iter().take(FINDER_CANDIDATES) {
             let n = micro_qr::size(c.symbol);
-            // An orientation whose score, with format bit errors counting double,
-            // stays within a quarter of its checked modules is evidence for the Low
-            // and Medium retry even when it fails to decode.
-            regions.near_micro_qr |= c.score * 4 <= 2 * (n - 8) + 16;
             if let Some(score) = c.localization
                 && region.is_none_or(|(best, _)| score > best)
             {
@@ -304,39 +285,13 @@ fn decode_finder(
                     return Some(detection(read, n, t, finder.support));
                 }
             }
-            if finder.module < GRAY_MODULE && budget.attempts < ATTEMPTS {
-                budget.attempts += 1;
-                if let Some((read, t)) = micro_gray::decode(&levels, &c.transform, c.symbol, c.mask)
-                {
-                    return Some(detection(read, n, &t, finder.support));
-                }
-            }
         }
         // The outer ring gives a longer orientation and scale baseline.
         if !tried_outer {
             tried_outer = true;
             if let Some(outer) = outer::quad(image, w, h, finder) {
                 quads.push((outer, 7.));
-                widest = (outer, 7.);
             }
-        }
-    }
-    // Under blur of half a module the format and timing modules no longer separate on
-    // the binary image. Blur also thins the finder's ring, so its thresholded quad
-    // comes out smaller than its runs say: only a finder shrunk so is read in gray,
-    // at the module of its runs.
-    let (quad, span) = widest;
-    let frame = outer::frame(quad, 0, false, span);
-    let quad_module = frame[0].hypot(frame[1]).midpoint(frame[2].hypot(frame[3]));
-    let shrinkage = quad_module / finder.module;
-    let t = transform(&frame, shrinkage.recip(), 0.);
-    if BLURRED_SHRINKAGE.contains(&shrinkage)
-        && budget.attempts < ATTEMPTS
-        && micro_gray::symbol_beside(&levels, &t)
-    {
-        budget.attempts += 1;
-        if let Some((read, t, n)) = micro_gray::decode_blurred(&levels, &t) {
-            return Some(detection(read, n, &t, finder.support));
         }
     }
     // Undecoded coverage: the best-localized orientation that failed to decode.
@@ -346,26 +301,20 @@ fn decode_finder(
     None
 }
 
-/// The Micro QR symbol that fills the rectangle `quad` of the image, read without its
-/// finder. Takes one of the `tries` if the rectangle looks like such a symbol but does not
-/// read.
-pub fn decode_outlined(
+/// The Micro QR symbol with the `finder` that the gray levels of an image show.
+#[must_use]
+pub fn decode_gray(
     gray: &[u8],
     [width, height]: [usize; 2],
-    quad: &[[f32; 2]; 4],
-    tries: &mut usize,
+    finder: &GrayFinder,
 ) -> Option<Detection> {
     let levels = Frame {
         gray,
         width,
         height,
     };
-    let (grid, n) = micro_gray::outlined(&levels, quad)?;
-    let read = micro_gray::decode_on(&levels, grid, n);
-    if read.is_none() {
-        *tries = tries.saturating_sub(1);
-    }
-    read.map(|(read, t, n)| detection(read, n, &t, 3))
+    let (read, grid, n) = micro_gray::decode_blurred(&levels, &finder.grid)?;
+    Some(detection(read, n, &grid, 3))
 }
 
 /// Try every finder that no read claims as a Micro QR finder; well-localized
@@ -378,7 +327,6 @@ pub fn decode_outlined(
 )]
 pub(super) fn recover(
     image: &[bool],
-    gray: &[u8],
     w: usize,
     h: usize,
     finders: &[Finder],
@@ -398,8 +346,7 @@ pub(super) fn recover(
         {
             continue;
         }
-        if let Some(read) = decode_finder(image, gray, w, h, finder, budget, &mut limited, regions)
-        {
+        if let Some(read) = decode_finder(image, w, h, finder, budget, &mut limited, regions) {
             results.push(read);
             used.push(finder.clone());
         }
@@ -443,7 +390,6 @@ mod tests {
         let mut results = Vec::new();
         let limited = recover(
             &bits,
-            &vec![0; w * h],
             w,
             h,
             &finders,

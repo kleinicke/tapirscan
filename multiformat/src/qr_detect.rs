@@ -1,9 +1,11 @@
 //! Project-owned QR finder grouping, projective grid estimation and sampling.
 //! Mode-dependent choices arrive as a [`Policy`]: this crate has no mode features.
 mod finder_index;
+mod gray_finders;
 mod micro;
 mod micro_gray;
-pub use micro::decode_outlined;
+pub use gray_finders::gray_finders;
+pub use micro::decode_gray;
 pub mod rectangular;
 use crate::{Detection, qr};
 mod missing;
@@ -1269,8 +1271,8 @@ pub struct Policy {
     /// Finders of the standard threshold modes recorded in
     /// [`crate::regions::Regions::qr_finders`] for the QR frontend's window retry.
     pub recorded_finders: usize,
-    /// Whether [`evidence_retry`] also retries QR Code evidence, not only Micro QR's.
-    pub qr_evidence_retry: bool,
+    /// Whether [`evidence_retry`] runs.
+    pub evidence_retry: bool,
 }
 impl Policy {
     /// The policy of scanner `mode` 0 (Low) or 1 (Medium).
@@ -1282,14 +1284,14 @@ impl Policy {
             Self {
                 patience: 50,
                 recorded_finders: 0,
-                qr_evidence_retry: true,
+                evidence_retry: true,
             }
         } else {
             Self {
                 patience: SEVERAL_PATIENCE,
                 recorded_finders: crate::regions::MAX_QR_FINDERS,
                 // The facade runs its own foreground and sharpened recoveries.
-                qr_evidence_retry: false,
+                evidence_retry: false,
             }
         }
     }
@@ -1346,15 +1348,14 @@ pub fn detect_group(
 /// Frames up to this size take the sharpened pass of [`evidence_retry`].
 pub const SHARPEN_MAX_PIXELS: usize = 1_048_576;
 /// Retry a frame whose standard pass read nothing (`reads` empty) but left an
-/// undecoded region of the selected `symbols`, or a grid close to one
-/// ([`crate::regions::Regions::near_qr`], [`crate::regions::Regions::near_micro_qr`]):
+/// undecoded QR Code region, or a grid close to one ([`crate::regions::Regions::near_qr`]),
+/// under [`Policy::evidence_retry`]:
 /// the localization found a symbol that the frame-wide thresholds or blur kept from
 /// decoding. The foreground split first separates the symbol from a dark surround,
 /// then frames up to [`SHARPEN_MAX_PIXELS`] are searched again after sharpening.
-/// Without such evidence it does nothing, so frames without QR keep their cost; QR Code
-/// evidence counts only under [`Policy::qr_evidence_retry`]. QR evidence from a pass cut
-/// by its work limits does not count: dense texture yields accidental QR grids, and
-/// the retry would repeat its costly finder search.
+/// Without such evidence it does nothing, so frames without QR keep their cost. Evidence
+/// from a pass cut by its work limits does not count: dense texture yields accidental QR
+/// grids, and the retry would repeat its costly finder search.
 ///
 /// # Panics
 ///
@@ -1368,13 +1369,11 @@ pub fn evidence_retry(
     policy: Policy,
     symbols: Symbols,
 ) {
-    let found = |format: &str| regions.candidates.iter().any(|r| r.format == format);
-    let qr = symbols.qr
-        && policy.qr_evidence_retry
+    let evidence = symbols.qr
+        && policy.evidence_retry
         && !regions.limited
-        && (regions.near_qr || found("QRCode"));
-    let micro = symbols.micro && (regions.near_micro_qr || found("MicroQRCode"));
-    if !reads.is_empty() || !(qr || micro) {
+        && (regions.near_qr || regions.candidates.iter().any(|r| r.format == "QRCode"));
+    if !reads.is_empty() || !evidence {
         return;
     }
     // The frame's undecoded regions and work flag stay those of its standard pass:
@@ -1658,7 +1657,7 @@ pub fn detect_symbols(
                     }
                     Grid::Unread { bits, .. } => {
                         add_region(regions, &bits, n, outline(n, at), corners.support());
-                        if policy.qr_evidence_retry && !regions.near_qr {
+                        if policy.evidence_retry && !regions.near_qr {
                             regions.near_qr = [false, true].into_iter().any(|mirror| {
                                 let bits = transpose_if_mirrored(&bits, n, mirror);
                                 qr::format_copies_agree(&bits, n)
@@ -1710,7 +1709,6 @@ pub fn detect_symbols(
         if symbols.micro && !exhausted {
             micro_limited |= micro::recover(
                 image,
-                gray,
                 w,
                 h,
                 finders,
@@ -2481,7 +2479,7 @@ pub(crate) mod policy_tests {
     }
 
     #[test]
-    fn low_retries_qr_and_micro_medium_micro_only_on_evidence() {
+    fn only_low_retries_and_only_on_evidence() {
         use super::{Symbols, evidence_retry};
         use crate::{binarization::Images, regions::Regions};
         // Version 1-M "TAPIRSCAN" with 4-pixel modules, which a retry reads.
@@ -2519,7 +2517,7 @@ pub(crate) mod policy_tests {
         let reads = retry(Policy::for_mode(0), &evidence);
         assert_eq!(reads.len(), 1);
         assert_eq!(reads[0].text, "TAPIRSCAN");
-        // No retry without evidence, after a work-limited pass, or for QR Code above Low.
+        // No retry without evidence, after a work-limited pass, or above Low.
         assert!(retry(Policy::for_mode(0), &Regions::default()).is_empty());
         evidence.limited = true;
         assert!(retry(Policy::for_mode(0), &evidence).is_empty());

@@ -1,17 +1,13 @@
-//! Gray refinement of small Micro QR grids. At two pixels a module and less, a
-//! frame-wide threshold merges neighboring modules and an orientation that the
-//! finder, format and timing modules support still samples a wrong grid. The gray
-//! values of the fixed modules (finder, separator, timing) still separate: the
-//! grid is tuned to maximize that separation and the other modules are classified
-//! against the level it learns.
+//! Micro QR symbols read from gray levels, from the place of their finder.
 //!
-//! Under blur of about half a module, at any module size, the binary image no
-//! longer separates the format and timing modules. [`decode_blurred`] then looks for
-//! the modules whose blurred picture explains the gray levels, from the grid of the
-//! finder; [`outlined`] gives [`decode_on`] a grid where the finder is lost too.
+//! At two pixels a module and less, or under blur of about half a module at any size, no
+//! threshold separates the modules. The gray levels of the fixed ones (finder, separator,
+//! timing) still differ: the grid is tuned to tell them apart as clearly as possible,
+//! first on the finder and then on ever larger symbols. The other modules are those whose
+//! blurred picture explains the gray levels.
 use crate::{gray_sample::Frame, micro_qr, module_fit::Fit, numeric::usize_f32};
 
-/// Largest number of contrast evaluations spent on one refinement.
+/// Largest number of separations measured on one refinement.
 const EVALUATION_LIMIT: usize = 300;
 
 /// Whether the module at (`x`, `y`) of a symbol is fixed dark (`Some(true)`), fixed
@@ -47,34 +43,49 @@ impl Frame<'_> {
         self.at(transform, usize_f32(x) + 0.5, usize_f32(y) + 0.5)
     }
 
-    /// Dark and light means of the fixed modules.
-    fn means(&self, transform: &[f32; 8], modules: &[(usize, usize, bool)]) -> Option<(f32, f32)> {
-        let (mut dark, mut light, mut dark_count, mut light_count) = (0., 0., 0., 0.);
-        for &(x, y, expected) in modules {
-            let value = self.sample(transform, x, y)?;
-            if expected {
-                dark += value;
-                dark_count += 1.;
-            } else {
-                light += value;
-                light_count += 1.;
+    /// How clearly the fixed `modules` of a symbol of side `n` stand out on `grid`, with the
+    /// light `paper` on rows and columns there: how far the means of the light and the dark
+    /// levels lie apart, in standard deviations.
+    fn separation(
+        &self,
+        grid: &[f32; 8],
+        n: usize,
+        modules: &[(usize, usize, bool)],
+        paper: &[f32],
+    ) -> Option<f32> {
+        // Count, sum and sum of squares of the light and the dark levels.
+        let mut sums = [[0_f32; 3]; 2];
+        let mut add = |dark: bool, value: f32| {
+            let sums = &mut sums[usize::from(dark)];
+            for (sum, power) in sums.iter_mut().zip([1., value, value * value]) {
+                *sum += power;
+            }
+        };
+        for &(x, y, dark) in modules {
+            add(dark, self.sample(grid, x, y)?);
+        }
+        for &line in paper {
+            for k in 0..n {
+                let k = usize_f32(k) + 0.5;
+                // The quiet zone may lie outside the image.
+                let levels = [(k, line), (line, k)].map(|(x, y)| self.at(grid, x, y));
+                levels.into_iter().flatten().for_each(|v| add(false, v));
             }
         }
-        Some((dark / dark_count, light / light_count))
+        let [light, dark] = sums.map(|[count, sum, _]| sum / count);
+        let squares = sums.map(|[count, sum, squares]| squares - sum * sum / count);
+        let count = sums[0][0] + sums[1][0];
+        let spread = (squares.iter().sum::<f32>().max(0.) / count).sqrt();
+        Some((light - dark).abs() / (spread + 2.))
     }
 }
 
 /// The grid of `transform` for a symbol of side `n`, tuned by coordinate descent on
-/// its six affine parameters to maximize the separation of the dark and light fixed
-/// `modules`, whose mean levels it returns too.
-fn refine(
-    frame: &Frame<'_>,
-    mut transform: [f32; 8],
-    modules: &[(usize, usize, bool)],
-    n: usize,
-) -> Option<([f32; 8], f32, f32)> {
-    let contrast = |t: &[f32; 8]| frame.means(t, modules).map(|(d, l)| (l - d).abs());
-    let mut best = contrast(&transform)?;
+/// its six affine parameters to maximize the separation of its fixed modules.
+fn refine(frame: &Frame<'_>, mut transform: [f32; 8], n: usize) -> Option<[f32; 8]> {
+    let modules = fixed_modules(n);
+    let separation = |t: &[f32; 8]| frame.separation(t, n, &modules, &[]);
+    let mut best = separation(&transform)?;
     let module = transform[0].hypot(transform[3]);
     let mut step = 0.3;
     let mut evaluations = 0;
@@ -91,10 +102,10 @@ fn refine(
                 let mut candidate = transform;
                 candidate[parameter] += direction * unit;
                 evaluations += 1;
-                if let Some(value) = contrast(&candidate)
-                    && value > best
+                if let Some(better) = separation(&candidate)
+                    && better > best
                 {
-                    best = value;
+                    best = better;
                     transform = candidate;
                     improved = true;
                 }
@@ -104,51 +115,23 @@ fn refine(
             step *= 0.5;
         }
     }
-    let (dark, light) = frame.means(&transform, modules)?;
-    Some((transform, dark, light))
+    Some(transform)
 }
 
-/// Decode a Micro QR symbol of `symbol` number on the grid `transform` (finder at the
-/// origin) after gray refinement; returns the read and the refined grid.
-pub(super) fn decode(
-    frame: &Frame<'_>,
-    transform: &[f32; 8],
-    symbol: usize,
-    mask: usize,
-) -> Option<(crate::qr::Payload, [f32; 8])> {
-    let n = micro_qr::size(symbol);
-    let (refined, dark, light) = refine(frame, *transform, &fixed_modules(n), n)?;
-    if (light - dark).abs() < 12. {
-        return None;
-    }
-    let cut = dark.midpoint(light);
-    let mut grid = Vec::with_capacity(n * n);
-    for y in 0..n {
-        for x in 0..n {
-            grid.push((frame.sample(&refined, x, y)? < cut) == (dark < light));
-        }
-    }
-    let read = format(&grid, n, 3).filter(|&(symbol, _)| micro_qr::size(symbol) == n);
-    let searched = Some((symbol, mask)).filter(|&searched| read != Some(searched));
-    read.into_iter()
-        .chain(searched)
-        .find_map(|(symbol, mask)| micro_qr::decode_matrix(&grid, n, symbol, mask))
-        .map(|read| (read, refined))
-}
-
-/// Mean darkness of the data modules beside a finder taken as evidence of a symbol;
-/// data darker than the finder's core is not a symbol's.
-const DATA_DARKNESS: std::ops::RangeInclusive<f32> = 0.25..=0.85;
-/// Side of the smallest symbol, M1.
-const SMALLEST: usize = 11;
 /// Sides of the symbols M1 to M4.
 const SIDES: [usize; 4] = [11, 13, 15, 17];
-/// Least [`separation`] in the outline of a symbol: 19 of 20 blurred symbols of test
-/// photos have more, and a twelfth of the other print.
-const OUTLINED_SEPARATION: f32 = 1.;
+/// Least separation of the modules of a finder with the light line around it, and of
+/// the fixed modules of a symbol.
+const FINDER_SEPARATION: f32 = 1.2;
+const SYMBOL_SEPARATION: f32 = 1.;
+/// Modules from a symbol to where the paper beside it is measured.
+const PAPER: f32 = 0.8;
 /// Largest share of the contrast that the modules of a read may leave unexplained: the
-/// symbols of test photos leave up to 0.09, half of the other print more than this.
+/// symbols of test photos leave up to 0.09, half of the other print more than this. The
+/// first fits, on a grid not yet placed, may leave more.
 const UNEXPLAINED: f32 = 0.12;
+const UNPLACED: f32 = 0.25;
+const PLACING_FITS: usize = 3;
 /// Fits of the modules of a symbol, and how many of them, the first, may leave modules
 /// between dark and light.
 const FITS: usize = 24;
@@ -170,144 +153,44 @@ fn quarter_turn(grid: &[f32; 8]) -> [f32; 8] {
     ]
 }
 
-/// Mean darkness of the data modules of the smallest symbol on `grid`, from the
-/// quiet zone a module beyond the finder's outer sides (0) to its core (1); none off
-/// the image. Blur keeps it near one half on a symbol, where the paper around a lone
-/// finder-like pattern stays light.
-fn data_darkness(frame: &Frame<'_>, grid: &[f32; 8]) -> Option<f32> {
-    let at = |x: f32, y: f32| frame.at(grid, x, y);
-    let mut light = 0.;
-    for k in 0..7 {
-        let k = usize_f32(k) + 0.5;
-        light += at(-1., k)? + at(k, -1.)?;
-    }
-    light /= 14.;
-    let mut dark = 0.;
-    for y in 2..5 {
-        for x in 2..5 {
-            dark += frame.sample(grid, x, y)?;
-        }
-    }
-    dark /= 9.;
-    if (light - dark).abs() < 12. {
-        return None;
-    }
-    let n = SMALLEST;
-    let (mut sum, mut count) = (0., 0.);
-    for y in 1..n {
-        for x in 1..n {
-            if fixed(x, y).is_none() {
-                sum += (light - frame.sample(grid, x, y)?) / (light - dark);
-                count += 1.;
-            }
-        }
-    }
-    Some(sum / count)
-}
-
-/// Whether a rotation of grid `transform` (finder at the origin) has the data
-/// modules of a symbol beside its finder.
-pub(super) fn symbol_beside(frame: &Frame<'_>, transform: &[f32; 8]) -> bool {
-    std::iter::successors(Some(*transform), |t| Some(quarter_turn(t)))
-        .take(4)
-        .any(|t| data_darkness(frame, &t).is_some_and(|d| DATA_DARKNESS.contains(&d)))
-}
-
-/// Decode a Micro QR symbol whose modules blur into each other from the grid of its
-/// finder, `transform`. The grid is tuned to the finder, then, in the rotation with
-/// most data beside the finder, to the fixed modules of the smallest symbol. The
-/// modules there that explain the gray levels give the format and so the side.
-/// Returns the read, its grid and side.
+/// Decode the Micro QR symbol whose finder lies near the grid `transform`, with its modules
+/// blurred into each other. Returns the read, its grid and side.
 pub(super) fn decode_blurred(
     frame: &Frame<'_>,
     transform: &[f32; 8],
 ) -> Option<(crate::qr::Payload, [f32; 8], usize)> {
-    let (tuned, ..) = refine(frame, *transform, &fixed_modules(7), 7)?;
-    let grid = std::iter::successors(Some(tuned), |t| Some(quarter_turn(t)))
-        .take(4)
-        .filter_map(|t| Some((data_darkness(frame, &t)?, t)))
-        .filter(|(darkness, _)| DATA_DARKNESS.contains(darkness))
-        .max_by(|a, b| a.0.total_cmp(&b.0))?
-        .1;
-    let (grid, dark, light) = refine(frame, grid, &fixed_modules(SMALLEST), SMALLEST)?;
-    if (light - dark).abs() < 12. {
+    let (grid, n) = symbol_at(frame, transform)?;
+    read_fitted(frame, grid, n)
+}
+
+/// The grid and side of the symbol whose fixed modules stand out most around the finder near
+/// the grid `transform`. The grid is tuned to the finder, then to the fixed modules of the
+/// smallest symbol in the rotation that separates them most, and grows with the sides from
+/// there.
+fn symbol_at(frame: &Frame<'_>, transform: &[f32; 8]) -> Option<([f32; 8], usize)> {
+    let finder = refine(frame, *transform, 7)?;
+    if separation(frame, &finder, 7, &[-0.5, 7.5])? < FINDER_SEPARATION {
         return None;
     }
-    // The format modules, which name the side, also lie in the smallest symbol.
-    let open = fitted(frame, &grid, SMALLEST, None, false)?;
-    let smallest = fitted(frame, &grid, SMALLEST, Some(&open), true)?;
-    let n = orientations(&dark_modules(&smallest), SMALLEST, &grid)
-        .into_iter()
-        .find_map(|(modules, _)| Some(micro_qr::size(format(&modules, SMALLEST, 2)?.0)))?;
-    let (grid, ..) = refine(frame, grid, &fixed_modules(n), n)?;
-    read_fitted(frame, grid, n)
+    let turns = std::iter::successors(Some(finder), |grid| Some(quarter_turn(grid)));
+    let smallest = turns.take(4).filter_map(|grid| {
+        let grid = refine(frame, grid, SIDES[0])?;
+        Some((separation(frame, &grid, SIDES[0], &[-PAPER])?, grid))
+    });
+    let (_, mut grid) = smallest.max_by(|a, b| a.0.total_cmp(&b.0))?;
+    let symbols = SIDES.into_iter().map_while(|n| {
+        grid = refine(frame, grid, n)?;
+        let paper = [-PAPER, usize_f32(n) + PAPER];
+        Some((separation(frame, &grid, n, &paper)?, (grid, n)))
+    });
+    let (apart, symbol) = symbols.max_by(|a, b| a.0.total_cmp(&b.0))?;
+    (apart >= SYMBOL_SEPARATION).then_some(symbol)
 }
 
-/// The grid and side of the Micro QR symbol that fills the rectangle `quad`: of all sides
-/// and rotations, the printed one separates the fixed modules most.
-pub(super) fn outlined(frame: &Frame<'_>, quad: &[[f32; 2]; 4]) -> Option<([f32; 8], usize)> {
-    let (separation, grid, n) = SIDES
-        .into_iter()
-        .flat_map(|n| (0..4).map(move |corner| (n, corner)))
-        .filter_map(|(n, corner)| {
-            let [origin, right, _, down] = std::array::from_fn(|i| quad[(corner + i) % 4]);
-            let axis = |to: [f32; 2], k: usize| (to[k] - origin[k]) / usize_f32(n);
-            let grid = [
-                axis(right, 0),
-                axis(down, 0),
-                origin[0],
-                axis(right, 1),
-                axis(down, 1),
-                origin[1],
-                0.,
-                0.,
-            ];
-            Some((separation(frame, &grid, n)?, grid, n))
-        })
-        .max_by(|a, b| a.0.total_cmp(&b.0))?;
-    (separation >= OUTLINED_SEPARATION).then_some((grid, n))
-}
-
-/// Decode the Micro QR symbol of side `n` near `grid`.
-pub(super) fn decode_on(
-    frame: &Frame<'_>,
-    grid: [f32; 8],
-    n: usize,
-) -> Option<(crate::qr::Payload, [f32; 8], usize)> {
-    let (grid, ..) = refine(frame, grid, &fixed_modules(n), n)?;
-    read_fitted(frame, grid, n)
-}
-
-/// How far the light and dark fixed modules of a symbol of side `n` on `grid`, with the
-/// quiet zone beside them, lie apart, in standard deviations of their gray levels.
-fn separation(frame: &Frame<'_>, grid: &[f32; 8], n: usize) -> Option<f32> {
-    // Count, sum and sum of squares of the light and the dark levels.
-    let mut levels = [[0_f32; 3]; 2];
-    let mut add = |dark: bool, value: f32| {
-        let sums = &mut levels[usize::from(dark)];
-        for (sum, power) in sums.iter_mut().zip([1., value, value * value]) {
-            *sum += power;
-        }
-    };
-    for (x, y, dark) in fixed_modules(n) {
-        add(dark, frame.sample(grid, x, y)?);
-    }
-    for k in 0..n {
-        let k = usize_f32(k) + 0.5;
-        for (x, y) in [(k, -0.8), (-0.8, k)] {
-            // The quiet zone may lie outside the image.
-            if let Some(value) = frame.at(grid, x, y) {
-                add(false, value);
-            }
-        }
-    }
-    let [light, dark] = levels.map(|[count, sum, _]| sum / count);
-    let squares: f32 = levels
-        .iter()
-        .map(|[count, sum, squares]| squares - sum * sum / count)
-        .sum();
-    let spread = (squares.max(0.) / (levels[0][0] + levels[1][0])).sqrt();
-    Some((light - dark).abs() / (spread + 2.))
+/// How clearly the fixed modules of a symbol of side `n` on `grid` stand out, with the
+/// light `paper` on rows and columns there.
+fn separation(frame: &Frame<'_>, grid: &[f32; 8], n: usize, paper: &[f32]) -> Option<f32> {
+    frame.separation(grid, n, &fixed_modules(n), paper)
 }
 
 /// The modules of a symbol of side `n` on `grid` that explain its gray levels.
@@ -337,7 +220,12 @@ fn read_fitted(
     for round in 0..FITS {
         let decided = round >= OPEN_FITS;
         let fit = fitted(frame, &grid, n, before.as_ref(), decided)?;
-        if fit.left > UNEXPLAINED {
+        let most = if round < PLACING_FITS {
+            UNPLACED
+        } else {
+            UNEXPLAINED
+        };
+        if fit.left > most {
             return None;
         }
         if decided {
@@ -515,53 +403,9 @@ mod tests {
         let frame = square(&gray, side);
         // The finder estimate: a third of a module off and 4 % too large.
         let start = grid(module * 1.04, 0.17, [31.8, 26.5]);
-        let (_, symbol, mask) = symbol();
-        assert!(super::decode(&frame, &start, symbol, mask).is_none());
         // Any rotation of the finder's grid serves.
         let turned = super::quarter_turn(&super::quarter_turn(&start));
-        assert!(super::symbol_beside(&frame, &turned));
         let (read, ..) = super::decode_blurred(&frame, &turned).unwrap();
-        assert_eq!(read.text, "abc");
-    }
-
-    #[test]
-    fn a_blurred_symbol_reads_from_its_outline() {
-        let side = 120;
-        let module = 5.5;
-        let truth = grid(module, 0.15, [30., 25.]);
-        let gray = render(&truth, side, 0.65 * module, 2.);
-        let frame = square(&gray, side);
-        // The outline starts at any corner and is a third of a module off.
-        let outline = [[15.3, 0.], [15., 15.2], [-0.3, 15.], [0., -0.2]]
-            .map(|[x, y]| super::super::map(&truth, x, y));
-        let (grid, n) = super::outlined(&frame, &outline).unwrap();
-        assert_eq!(n, 15);
-        let (read, ..) = super::decode_on(&frame, grid, n).unwrap();
-        assert_eq!(read.text, "abc");
-        // Stripes separate no fixed modules.
-        let stripes: Vec<u8> = (0..side * side)
-            .map(|i| if i % side / 6 % 2 == 0 { 60 } else { 200 })
-            .collect();
-        assert!(super::outlined(&square(&stripes, side), &outline).is_none());
-    }
-
-    #[test]
-    fn a_small_blurred_symbol_reads_on_a_grid_tuned_to_its_fixed_modules() {
-        let side = 48;
-        let truth = grid(1.7, 0.2, [12., 8.]);
-        let gray = render(&truth, side, 0.5, 0.);
-        let frame = square(&gray, side);
-        // The finder estimate: a third of a module off and 4% too large.
-        let start = grid(1.77, 0.23, [12.6, 8.5]);
-        let n = 15;
-        let (_, symbol, mask) = symbol();
-        let at = |t: &[f32; 8], x: usize, y: usize| {
-            let p = super::super::map(t, usize_f32(x) + 0.5, usize_f32(y) + 0.5);
-            gray[crate::numeric::f32_usize(p[1]) * side + crate::numeric::f32_usize(p[0])] < 130
-        };
-        let hard: Vec<bool> = (0..n * n).map(|i| at(&start, i % n, i / n)).collect();
-        assert!(crate::micro_qr::decode_matrix(&hard, n, symbol, mask).is_none());
-        let (read, _) = super::decode(&frame, &start, symbol, mask).unwrap();
         assert_eq!(read.text, "abc");
     }
 }

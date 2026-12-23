@@ -360,7 +360,7 @@ mod tests {
     use crate::dm_gray::tests::ROWS as SQUARE;
     use crate::numeric::{f32_u8, f32_usize};
     use crate::qr_detect::policy_tests::TAPIRSCAN;
-    use crate::small_symbols::{SHARP, find};
+    use crate::small_symbols::find;
 
     const FORMATS: u64 = AZTEC | DATA_MATRIX | QR_CODE;
     const SIDE: usize = 120;
@@ -408,7 +408,7 @@ mod tests {
     }
 
     fn read_all(pixels: &[u8], formats: u64) -> Vec<Option<Detection>> {
-        let blobs = find(pixels, SIDE, SIDE, SHARP);
+        let blobs = find(pixels, SIDE, SIDE);
         let blobs = blobs.iter().filter(|blob| blob.textured);
         blobs
             .map(|blob| Reader::default().read(pixels, [SIDE; 2], blob, formats))
@@ -475,7 +475,7 @@ mod tests {
     fn only_unread_symbols_take_from_the_work_left() {
         let read = |rows: &[&str], work: usize| {
             let pixels = photo(rows, 1.6, 0.4, 0.4);
-            let blob = &find(&pixels, SIDE, SIDE, SHARP)[0];
+            let blob = &find(&pixels, SIDE, SIDE)[0];
             let mut reader = Reader {
                 work,
                 ..Reader::default()

@@ -1,14 +1,14 @@
-//! Small 2D symbols that the readers cannot locate, read from their outlines or on enlarged
-//! upright crops, and larger Data Matrix symbols read from their outlines on reduced copies.
+//! 2D symbols that the readers cannot locate: Micro QR read from finder patterns seen in the
+//! gray levels alone, small symbols from their outlines or on enlarged upright crops,
+//! and larger Data Matrix symbols from their outlines on reduced copies.
 use super::{Thresholds, centre_inside, matrix_retries, scan_reader_with};
 use crate::{Effort, ScanOptions};
 use barcode_multiformat::blurred_matrix::Reader;
 use barcode_multiformat::formats::{AZTEC, DATA_MATRIX, MAXI_CODE, MICRO_QR_CODE, QR_CODE};
-use barcode_multiformat::qr_detect::decode_outlined;
+use barcode_multiformat::qr_detect::{decode_gray, gray_finders};
 use barcode_multiformat::regions::area;
-use barcode_multiformat::small_symbols::{BLURRED, Blob, SHARP, find};
+use barcode_multiformat::small_symbols::find;
 use barcode_multiformat::{Detection, Scan};
-use std::cell::LazyCell;
 
 /// The formats read here, in the order they are tried.
 const FORMATS: [u64; 5] = [QR_CODE, DATA_MATRIX, AZTEC, MICRO_QR_CODE, MAXI_CODE];
@@ -23,9 +23,9 @@ const OUTLINE_PATIENCE: usize = 2;
 const COPY_PATIENCE: usize = 3;
 /// Least short side of a reduced copy in pixels.
 const SMALLEST_COPY: usize = 32;
-/// Outlines that look like a Micro QR symbol and may fail to read in Low and in Medium: in test
-/// photos at most one does before the symbol is read.
-const OUTLINE_TRIES: [usize; 2] = [2, 4];
+/// Finder patterns found by their gray levels that may fail in a row to read in Low and in
+/// Medium: on test photos the symbol's own is nearly always the clearest.
+const FINDER_PATIENCE: [usize; 2] = [4, 8];
 
 /// Width, height and pixels of a reduced image.
 type Reduced = (usize, usize, Vec<u8>);
@@ -42,7 +42,6 @@ pub(super) fn read(
     let [width, height] = size;
     let level = usize::from(options.effort.is_medium());
     let stop_after_first = options.stop_after_first;
-    let mut barcodes: Vec<Detection> = Vec::new();
     let mut formats: Vec<u64> = FORMATS
         .into_iter()
         .filter(|format| selected & format != 0)
@@ -50,12 +49,16 @@ pub(super) fn read(
     let blobs = if formats.is_empty() {
         Vec::new()
     } else {
-        find(pixels, width, height, SHARP)
+        find(pixels, width, height)
     };
-    let halved = LazyCell::new(|| super::halved_frame(pixels, width, height));
+    let copies = if selected & (MICRO_QR_CODE | DATA_MATRIX) == 0 {
+        Vec::new()
+    } else {
+        reduced(pixels, size)
+    };
+    let mut barcodes = Vec::new();
     if selected & MICRO_QR_CODE != 0 {
-        let blobs = (&blobs[..], &halved);
-        read_outlined(pixels, size, blobs, options, scans, &mut barcodes);
+        barcodes = read_finders(pixels, size, &copies, options, scans);
         if stop_after_first && !barcodes.is_empty() {
             return found(barcodes);
         }
@@ -115,27 +118,82 @@ pub(super) fn read(
         }
     }
     if selected & DATA_MATRIX != 0 && (barcodes.is_empty() || !stop_after_first) {
-        read_larger(&halved, stop_after_first, scans, &mut barcodes);
+        read_larger(
+            copies.get(1..).unwrap_or_default(),
+            stop_after_first,
+            scans,
+            &mut barcodes,
+        );
     }
     found(barcodes)
 }
 
+/// Reads the Micro QR symbols from the finder patterns that the gray levels of the image and
+/// of its reduced `copies` show and that no read of `scans` covers, or only one of them if
+/// `options` ask for no more.
+fn read_finders(
+    pixels: &[u8],
+    size: [usize; 2],
+    copies: &[Reduced],
+    options: ScanOptions,
+    scans: &[Scan],
+) -> Vec<Detection> {
+    let patience = FINDER_PATIENCE[usize::from(options.effort.is_medium())];
+    let halved = copies
+        .iter()
+        .map(|(width, height, copy)| (*width, *height, &copy[..]));
+    let image = std::iter::once((size[0], size[1], pixels));
+    let mut finders = gray_finders(&image.chain(halved).collect::<Vec<_>>());
+    finders.retain(|finder| !is_read(&[finder.center(); 4], scans, &[]));
+    let mut barcodes = Vec::new();
+    let mut failures = 0;
+    for finder in finders {
+        if is_read(&[finder.center(); 4], &[], &barcodes) {
+            continue;
+        }
+        if let Some(read) = decode_gray(pixels, size, &finder) {
+            barcodes.push(read);
+            if options.stop_after_first {
+                break;
+            }
+            failures = 0;
+        } else {
+            failures += 1;
+            if failures == patience {
+                break;
+            }
+        }
+    }
+    barcodes
+}
+
+/// Copies of the image, each of half the size of the one before.
+fn reduced(pixels: &[u8], [width, height]: [usize; 2]) -> Vec<Reduced> {
+    let first = super::halved_frame(pixels, width, height);
+    let copies = std::iter::successors(Some(first), |(width, height, copy)| {
+        let more = *width.min(height) >= SMALLEST_COPY / 2;
+        more.then(|| super::halved_frame(copy, *width, *height))
+    });
+    copies.collect()
+}
+
 /// Reads the Data Matrix symbols that are too large for an outline on the image, or whose
-/// borders are cut there, on copies of a quarter of its size and smaller, made from the
-/// `halved` one, or only one of them with `stop_after_first`.
+/// borders are cut there, on its `copies` of a quarter of its size and below, or only one of
+/// them with `stop_after_first`.
 fn read_larger(
-    halved: &Reduced,
+    copies: &[Reduced],
     stop_after_first: bool,
     scans: &[Scan],
     barcodes: &mut Vec<Detection>,
 ) {
     let mut outlined = Reader::default();
     let mut scale = 4.;
-    let mut copy = super::halved_frame(&halved.2, halved.0, halved.1);
-    while copy.0.min(copy.1) >= SMALLEST_COPY {
-        let (width, height, pixels) = &copy;
+    for (width, height, pixels) in copies {
+        if *width.min(height) < SMALLEST_COPY {
+            break;
+        }
         let mut failures = 0;
-        for blob in find(pixels, *width, *height, SHARP) {
+        for blob in find(pixels, *width, *height) {
             let quad = blob.quad.map(|point| point.map(|v| scale * v));
             if !blob.textured || is_read(&quad, scans, barcodes) {
                 continue;
@@ -154,7 +212,6 @@ fn read_larger(
                 }
             }
         }
-        copy = super::halved_frame(pixels, *width, *height);
         scale *= 2.;
     }
 }
@@ -172,36 +229,6 @@ fn found(barcodes: Vec<Detection>) -> Scan {
 fn is_read(quad: &[[f32; 2]; 4], scans: &[Scan], barcodes: &[Detection]) -> bool {
     let mut reads = scans.iter().flat_map(|scan| &scan.barcodes).chain(barcodes);
     reads.any(|read| centre_inside(quad, &read.polygon) || centre_inside(&read.polygon, quad))
-}
-
-/// Reads the Micro QR symbols whose finder blurs away from their outlines: those of the
-/// `blobs`, and of the ones that stand out on the `halved` image, or only one of them if
-/// `options` ask for no more.
-fn read_outlined(
-    pixels: &[u8],
-    size: [usize; 2],
-    (blobs, halved): (&[Blob], &LazyCell<Reduced, impl FnOnce() -> Reduced>),
-    options: ScanOptions,
-    scans: &[Scan],
-    barcodes: &mut Vec<Detection>,
-) {
-    let blurred = || {
-        let (width, height, smaller) = &**halved;
-        let quads = find(smaller, *width, *height, BLURRED);
-        let quads = quads.iter().filter_map(Blob::square);
-        let quads = quads.map(|quad| quad.map(|point| point.map(|v| 2. * v)));
-        quads.collect::<Vec<_>>()
-    };
-    let quads = blobs.iter().filter_map(Blob::square);
-    let mut tries = OUTLINE_TRIES[usize::from(options.effort.is_medium())];
-    for quad in quads.chain(std::iter::once_with(blurred).flatten()) {
-        if !is_read(&quad, scans, barcodes) {
-            barcodes.extend(decode_outlined(pixels, size, &quad, &mut tries));
-            if tries == 0 || options.stop_after_first && !barcodes.is_empty() {
-                break;
-            }
-        }
-    }
 }
 
 /// The symbols of one format on a crop of the given `size`.
