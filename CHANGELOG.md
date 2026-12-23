@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Data Matrix symbols that are tilted, or have a faint, damaged or touching border, are read
+  more often, also beside many other shapes and on sheets: of 630 drawn symbols with such
+  damage, Medium reads 416 instead of 342 and Low 407 instead of 333.
+- Finding 2D codes takes less work, because the readers share the rows, components and
+  thresholds they look at. With the default formats, Medium needs 5 % and Low 7 % less
+  computing time.
 - Medium reads EAN-8 and UPC-E from the gray levels in the boxes around them, like
   EAN-13, and divides boxes that hold several EAN or UPC symbols. On the test images it
   reads about 60 more codes. The older scan along slanted lines, its EAN-8 and UPC-E reader
