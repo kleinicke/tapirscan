@@ -35,28 +35,37 @@ const BLURRED_UNEXPLAINED: f32 = 0.3;
 /// match beside a match of a nearby earlier probe row, it skips its full row walk: a
 /// guard that can fit a strip (four rows) appears on at least two probe rows.
 const GUARD_PROBE_STRIDE: usize = 2;
+/// Most places per direction where a guard on a single probe row is followed up.
+const FLAT_BANDS: usize = 8;
 /// Probe rows on which a blurred start guard must match.
 const BLURRED_PROBES: usize = 4;
 
-/// Whether the runs starting at `s` match a start or stop guard, exactly, after print
-/// gain or loosely for small modules: the acceptance of the full row walk.
-fn guard_at(runs: &[f32], s: usize) -> bool {
-    [true, false].into_iter().any(|start| {
-        let pattern: &[u8] = if start {
-            &[8, 1, 1, 1, 1, 1, 1, 3]
-        } else {
-            &[7, 1, 1, 3, 1, 1, 1, 2, 1]
-        };
-        if s + pattern.len() > runs.len() {
-            return false;
-        }
-        let modules = if start { START_MODULES } else { STOP_MODULES };
-        let small = runs[s..s + pattern.len()].iter().sum::<f32>() < modules * SMALL_GUARD_MODULE;
-        let error = pattern_error(&runs[s..], pattern);
-        error <= GUARD_ERROR
-            || gain_error(&runs[s..], pattern) <= GUARD_ERROR
-            || (small && error <= SMALL_GUARD_ERROR)
-    })
+/// The run widths of a start or stop guard and their sum in modules.
+#[inline]
+fn guard(start: bool) -> (&'static [u8], f32) {
+    if start {
+        (&[8, 1, 1, 1, 1, 1, 1, 3], START_MODULES)
+    } else {
+        (&[7, 1, 1, 3, 1, 1, 1, 2, 1], STOP_MODULES)
+    }
+}
+
+/// Whether `runs` begin with a guard, and whether exactly. A guard of small modules rounds its
+/// narrow runs to one or two pixels by where the symbol falls on the pixel grid: it may match
+/// as loosely as one after print gain.
+#[inline]
+fn match_guard(runs: &[f32], start: bool) -> Option<bool> {
+    let (pattern, modules) = guard(start);
+    if pattern.len() > runs.len() {
+        return None;
+    }
+    let error = pattern_error(runs, pattern);
+    if error <= GUARD_ERROR {
+        return Some(true);
+    }
+    let small = || runs[..pattern.len()].iter().sum::<f32>() < modules * SMALL_GUARD_MODULE;
+    let loose = gain_error(runs, pattern) <= GUARD_ERROR || (error <= SMALL_GUARD_ERROR && small());
+    loose.then_some(false)
 }
 /// The outer edge and module width of a start guard whose narrow bars blur into one gray
 /// band, if its wide bar is the run `s` of a row, counted from the row's end if `reversed`.
@@ -90,6 +99,14 @@ fn gain_error(runs: &[f32], pattern: &[u8]) -> f32 {
             if i % 2 == 0 { excess } else { -excess }
         })
         .sum();
+    // Undoing print gain moves a run by up to half a module, some of it back by the scale:
+    // that cannot make up for a much worse match.
+    let error: f32 = (runs.iter().zip(pattern))
+        .map(|(run, &modules)| (run - f32::from(modules) * module).abs())
+        .sum();
+    if error > (GUARD_ERROR + 0.3) * modules * module {
+        return f32::INFINITY;
+    }
     let direction = if lean < 0. { -1. } else { 1. };
     let mut best = f32::INFINITY;
     for gain in [0.25f32, 0.5].map(|gain| gain * direction) {
@@ -293,6 +310,120 @@ pub struct Proposal {
     pub module: f32,
 }
 
+/// Whether the least rows of a symbol can be too low for two lines `apart`.
+fn low(module: f32, apart: usize) -> bool {
+    module * 6. < crate::numeric::usize_f32(2 * apart)
+}
+
+/// A guard on a probe row.
+struct Probe {
+    y: usize,
+    edge: f32,
+    module: f32,
+    reversed: bool,
+    /// How many more matches it needs.
+    more: usize,
+}
+
+impl Probe {
+    /// A guard is a vertical structure: a match only counts beside one of a nearby earlier row
+    /// at about the same place and module size.
+    fn beside(&self, before: &Self) -> bool {
+        let apart = crate::numeric::usize_f32(self.y - before.y);
+        self.reversed == before.reversed
+            && (before.module / self.module - 1.).abs() < 0.3
+            && (before.edge - self.edge).abs() <= apart * 1.5 + self.module * 4.
+    }
+}
+
+/// Room for a row, its dark pixels, and its runs with their places.
+type Buffers = (Vec<u8>, Vec<bool>, Vec<f32>, Vec<usize>);
+
+/// The start guards on row `y` of `lines`, in both directions.
+fn probe(lines: &lines::Lines, y: usize, (row, bits, runs, offsets): &mut Buffers) -> Vec<Probe> {
+    let start = crate::numeric::usize_f32(lines.sample(y, row));
+    let mut found = Vec::new();
+    if row.iter().all(|&value| value == row[0]) {
+        return found;
+    }
+    let width = row.len();
+    for mode in 0..2 {
+        crate::threshold_into(row, mode, bits);
+        crate::runs_into(bits, runs, offsets);
+        for reversed in [false, true] {
+            if reversed {
+                crate::reverse_runs(runs, offsets, width);
+            }
+            let first_black = bits[if reversed { width - 1 } else { 0 }];
+            for s in (usize::from(!first_black)..runs.len()).step_by(2) {
+                let (left, module, more) = if possible_guard(&runs[s..])
+                    && [true, false]
+                        .iter()
+                        .any(|&start| match_guard(&runs[s..], start).is_some())
+                {
+                    // A loose module estimate: only ratios and a tolerance use it.
+                    let module = runs[s..s + 8].iter().sum::<f32>() / 15.;
+                    (crate::numeric::usize_f32(offsets[s]), module, 1)
+                } else if let Some((left, module)) =
+                    blurred_start(row, offsets, s, reversed, blurred::CLEAR)
+                {
+                    (left, module, BLURRED_PROBES - 1)
+                } else {
+                    continue;
+                };
+                let edge = if reversed {
+                    start + crate::numeric::usize_f32(width) - left
+                } else {
+                    start + left
+                };
+                found.push(Probe {
+                    y,
+                    edge,
+                    module,
+                    reversed,
+                    more,
+                });
+            }
+        }
+    }
+    found
+}
+
+/// The bands of rows that can show guards, from a probe of sparse rows: all rows, if a guard
+/// matches on enough of them, or the surroundings of guards that may be too low for that and
+/// also match `fine` rows further on.
+fn guard_bands(lines: &lines::Lines, step: usize, fine: usize) -> Vec<(usize, usize)> {
+    let height = lines.height;
+    let step = step * GUARD_PROBE_STRIDE;
+    let mut bands: Vec<(usize, usize)> = Vec::new();
+    let mut buffers = Buffers::default();
+    // The guards of the previous rows.
+    let mut recent: Vec<Probe> = Vec::new();
+    for y in (0..height).step_by(step) {
+        recent.retain(|before| y - before.y <= 2 * step);
+        let mut found = probe(lines, y, &mut buffers);
+        for guard in &mut found {
+            let before = recent.iter().filter(|before| guard.beside(before));
+            let more = before.map(|before| before.more - 1).min();
+            guard.more = more.map_or(guard.more, |more| more.min(guard.more));
+        }
+        if found.iter().any(|guard| guard.more == 0) {
+            return vec![(0, height)];
+        }
+        let flat = |guard: &&Probe| guard.more == 1 && low(guard.module, step);
+        if bands.len() < FLAT_BANDS && y + fine < height && found.iter().any(|g| flat(&g)) {
+            let next = probe(lines, y + fine, &mut buffers);
+            let mut next = next.iter().filter(|next| next.more == 1);
+            if next.any(|next| found.iter().filter(flat).any(|guard| next.beside(guard))) {
+                let from = bands.last().map_or(0, |band| band.1);
+                bands.push((y.saturating_sub(step).max(from), (y + step).min(height)));
+            }
+        }
+        recent.append(&mut found);
+    }
+    bands
+}
+
 /// The places where start and stop guards, or a start guard alone, show a symbol in one of
 /// four directions, and whether there were more than fit the limits.
 ///
@@ -316,6 +447,8 @@ pub fn proposals(gray: &[u8], w: usize, h: usize) -> (Vec<Proposal>, bool) {
         let (width, height) = (lines.width, lines.height);
         let original = |x: f32, y: f32| lines.to_image(x, y);
         let step = (height / 400).max(1);
+        // Guards seen on a few rows only are looked for on rows this close.
+        let fine = (step / 3).max(1);
         // Slots 0 and 1 hold guards that match as printed, one per threshold
         // mode. Slots 2 and 3 hold guards that match only after undoing print
         // gain; they never mix with exact ones, so gain tolerance cannot
@@ -332,86 +465,28 @@ pub fn proposals(gray: &[u8], w: usize, h: usize) -> (Vec<Proposal>, bool) {
         let mut row = Vec::with_capacity(width);
         let mut run_buffers: [(Vec<f32>, Vec<usize>); 2] =
             std::array::from_fn(|_| (Vec::new(), Vec::new()));
-        // Probe sparse rows for a guard before the full row walk; most frames have no
-        // PDF417 symbol, and the walk at four angles dominates their localization time.
-        {
-            let mut bits = Vec::new();
-            let (mut runs, mut offsets) = (Vec::new(), Vec::new());
-            // Guard matches of the previous probe rows: (row, edge, module, reversed), and
-            // how many more matches a guard there needs.
-            let mut recent: Vec<(usize, f32, f32, bool, usize)> = Vec::new();
-            let probe_step = step * GUARD_PROBE_STRIDE;
-            let found = (0..height).step_by(probe_step).any(|y| {
-                let start = crate::numeric::usize_f32(lines.sample(y, &mut row));
-                if row.iter().all(|&value| value == row[0]) {
-                    return false;
-                }
-                let width = row.len();
-                recent.retain(|&(row_y, ..)| y - row_y <= 2 * probe_step);
-                let mut matches = Vec::new();
-                for mode in 0..2 {
-                    crate::threshold_into(&row, mode, &mut bits);
-                    crate::runs_into(&bits, &mut runs, &mut offsets);
-                    for reversed in [false, true] {
-                        if reversed {
-                            crate::reverse_runs(&mut runs, &mut offsets, width);
-                        }
-                        let first_black = bits[if reversed { width - 1 } else { 0 }];
-                        for s in (usize::from(!first_black)..runs.len()).step_by(2) {
-                            let (left, module, more) =
-                                if possible_guard(&runs[s..]) && guard_at(&runs, s) {
-                                    // A loose module estimate: only ratios and a tolerance use it.
-                                    let module = runs[s..s + 8].iter().sum::<f32>() / 15.;
-                                    (crate::numeric::usize_f32(offsets[s]), module, 1)
-                                } else if let Some((left, module)) =
-                                    blurred_start(&row, &offsets, s, reversed, blurred::CLEAR)
-                                {
-                                    (left, module, BLURRED_PROBES - 1)
-                                } else {
-                                    continue;
-                                };
-                            let edge = if reversed {
-                                start + crate::numeric::usize_f32(width) - left
-                            } else {
-                                start + left
-                            };
-                            // A guard is a vertical structure: a match only counts beside
-                            // one of a nearby earlier row at about the same place and
-                            // module size.
-                            let before = recent
-                                .iter()
-                                .filter(|&&(row_y, e, m, r, _)| {
-                                    r == reversed
-                                        && (m / module - 1.).abs() < 0.3
-                                        && (e - edge).abs()
-                                            <= crate::numeric::usize_f32(y - row_y) * 1.5
-                                                + module * 4.
-                                })
-                                .map(|m| m.4 - 1)
-                                .min();
-                            let more = before.map_or(more, |before| before.min(more));
-                            if more == 0 {
-                                return true;
-                            }
-                            matches.push((y, edge, module, reversed, more));
-                        }
-                    }
-                }
-                recent.extend(matches);
-                false
-            });
-            if !found {
+        // Most frames have no PDF417 symbol, and the walk at four angles dominates their
+        // localization time.
+        let bands = guard_bands(&lines, step, fine);
+        let whole = bands == [(0, height)];
+        // A guard strip that has too few points to fit gets rows at a third of
+        // the step until it does, so flat symbols spanning only a few sampled
+        // rows still localize.
+        let (mut next_y, mut dense_until) = (0, 0);
+        // Rows on which a first match may still ask for closer rows.
+        let mut first_matches = FLAT_BANDS;
+        let mut bands = bands.into_iter().peekable();
+        while let Some(&(from, to)) = bands.peek() {
+            let y = next_y.max(from);
+            if y >= to {
+                bands.next();
                 continue;
             }
-        }
-        // A guard strip that has matched twice but has too few points to fit
-        // gets rows at a third of the step until it does, so flat symbols
-        // spanning only a few sampled rows still localize.
-        let fine = (step / 3).max(1);
-        let (mut next_y, mut dense_until) = (0, 0);
-        while let Some(y) = (next_y < height).then_some(next_y) {
+            if !whole {
+                dense_until = to;
+            }
             next_y = if y < dense_until { y + fine } else { y + step };
-            let mut matched = false;
+            let (mut matched, mut first) = (false, false);
             let row_start = crate::numeric::usize_f32(lines.sample(y, &mut row));
             if row.iter().all(|&value| value == row[0]) {
                 continue;
@@ -443,30 +518,16 @@ pub fn proposals(gray: &[u8], w: usize, h: usize) -> (Vec<Proposal>, bool) {
                         // The slot, kind, module width and outer edge of the guards here.
                         let mut guards = [None, None];
                         for start in [true, false] {
-                            let pattern: &[u8] = if start {
-                                &[8, 1, 1, 1, 1, 1, 1, 3]
-                            } else {
-                                &[7, 1, 1, 3, 1, 1, 1, 2, 1]
-                            };
-                            if !possible_guard(&runs[s..]) || s + pattern.len() > runs.len() {
+                            if !possible_guard(&runs[s..]) {
                                 continue;
                             }
-                            // A guard of small modules rounds its narrow runs to one or two
-                            // pixels by where the symbol falls on the pixel grid; such
-                            // looser matches join the print-gain slots, after the exact ones.
-                            let modules = if start { START_MODULES } else { STOP_MODULES };
-                            let small = runs[s..s + pattern.len()].iter().sum::<f32>()
-                                < modules * SMALL_GUARD_MODULE;
-                            let error = pattern_error(&runs[s..], pattern);
-                            let slot = if error <= GUARD_ERROR {
-                                mode
-                            } else if gain_error(&runs[s..], pattern) <= GUARD_ERROR
-                                || (small && error <= SMALL_GUARD_ERROR)
-                            {
-                                mode + 2
-                            } else {
-                                continue;
+                            // Looser matches join the print-gain slots, after the exact ones.
+                            let slot = match match_guard(&runs[s..], start) {
+                                Some(true) => mode,
+                                Some(false) => mode + 2,
+                                None => continue,
                             };
+                            let (pattern, modules) = guard(start);
                             let module = runs[s..s + pattern.len()].iter().sum::<f32>() / modules;
                             let edge = offsets[if start { s } else { s + 9 }];
                             guards[usize::from(!start)] =
@@ -495,31 +556,34 @@ pub fn proposals(gray: &[u8], w: usize, h: usize) -> (Vec<Proposal>, bool) {
                                 })
                                 .filter(|&index| {
                                     let g = &strips[index];
-                                    let p = g.points.last().unwrap();
-                                    let dy = crate::numeric::usize_f32(y) - p[1];
+                                    let last = g.points.last().unwrap();
+                                    let dy = crate::numeric::usize_f32(y) - last[1];
                                     // The module allowance for edge jitter shrinks on the finer
                                     // rows, so a strip cannot creep along unrelated edges.
                                     dy > 0.
                                         && dy <= crate::numeric::usize_f32(step) * 3.
-                                        && (p[0] - edge_x).abs()
+                                        && (last[0] - edge_x).abs()
                                             <= dy * 1.5
                                                 + module
                                                     * (1. + dy / crate::numeric::usize_f32(step))
                                                         .min(2.)
                                 })
-                                .min_by(|&a, &b| {
-                                    let a = &strips[a];
-                                    let b = &strips[b];
-                                    (a.points.last().unwrap()[0] - edge_x)
-                                        .abs()
-                                        .total_cmp(&(b.points.last().unwrap()[0] - edge_x).abs())
+                                .min_by(|&first, &second| {
+                                    let away = |index: usize| {
+                                        (strips[index].points.last().unwrap()[0] - edge_x).abs()
+                                    };
+                                    away(first).total_cmp(&away(second))
                                 });
                             if let Some(index) = group {
                                 let g = &mut strips[index];
                                 g.points.push([edge_x, crate::numeric::usize_f32(y)]);
                                 g.module = (g.module * 3. + module) / 4.;
                                 matched |= g.points.len() < 4;
+                                if g.points.len() == 4 {
+                                    first_matches = FLAT_BANDS;
+                                }
                             } else if strips.len() < 1024 {
+                                first |= slot < 2 && low(module, step);
                                 active.push(strips.len());
                                 strips.push(Strip {
                                     start,
@@ -535,8 +599,12 @@ pub fn proposals(gray: &[u8], w: usize, h: usize) -> (Vec<Proposal>, bool) {
                 }
             }
             std::mem::swap(&mut row, &mut previous_row);
+            if first && !matched && first_matches > 0 {
+                first_matches -= 1;
+                matched = true;
+            }
             if matched && fine < step {
-                dense_until = y + step;
+                dense_until = dense_until.max(y + step);
                 next_y = y + fine;
             }
         }
@@ -581,10 +649,16 @@ pub fn proposals(gray: &[u8], w: usize, h: usize) -> (Vec<Proposal>, bool) {
                         )
                     };
                     let (at, ab) = extent(a);
-                    let (bt, bb) = extent(b);
+                    let (mut bt, mut bb) = extent(b);
                     let overlap = ab.min(bb) - at.max(bt);
                     if overlap < (ab - at).min(bb - bt) * 0.4 {
                         continue;
+                    }
+                    // The stop guard of a symbol close to others can run on along them, or
+                    // break off early: the start guard, whose bar is wider, tells the height.
+                    let share = (bb - bt) / (ab - at) * (a.module / b.module).sqrt();
+                    if !(0.8..=1.25).contains(&share) {
+                        (bt, bb) = (at, ab);
                     }
                     let edge_point = |g: &Fit, cross: f32, side: f32| {
                         let y = (cross * norm - g.intercept * slope) / (1. + g.slope * slope);
@@ -839,9 +913,38 @@ mod guard_tests {
         // photo): the narrow bars lose 3 pixels to their spaces.
         let start = [83., 12., 7., 14., 7., 14., 7., 35.];
         assert!(pattern_error(&start, &[8, 1, 1, 1, 1, 1, 1, 3]) > GUARD_ERROR);
-        assert!(guard_at(&start, 0));
+        assert_eq!(match_guard(&start, true), Some(false));
         // Print gain the other way still matches.
         let gained = [83., 7., 13., 7., 13., 7., 13., 27.];
-        assert!(guard_at(&gained, 0));
+        assert_eq!(match_guard(&gained, true), Some(false));
+    }
+
+    #[test]
+    fn runs_that_are_not_scored_match_no_guard_after_undoing_print_gain() {
+        let mut state = 1u32;
+        let mut random = || {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            crate::numeric::usize_f32((state >> 16) as usize) / 65_536.
+        };
+        let mut unscored = 0;
+        for i in 0..20_000 {
+            let (pattern, modules) = guard(i % 2 == 0);
+            let spread = 2.5 * random();
+            let runs: Vec<f32> = (pattern.iter().map(|&width| f32::from(width)))
+                .map(|width| (width + spread * (random() - 0.5) * 2.).max(0.1) * 3.)
+                .collect();
+            if gain_error(&runs, pattern).is_finite() {
+                continue;
+            }
+            unscored += 1;
+            let module = runs.iter().sum::<f32>() / modules;
+            for gain in [-0.5, -0.25, 0.25, 0.5] {
+                let undone: Vec<f32> = (runs.iter().zip([1., -1.].iter().cycle()))
+                    .map(|(run, side)| (run - gain * side * module).max(module * 0.2))
+                    .collect();
+                assert!(pattern_error(&undone, pattern) > GUARD_ERROR);
+            }
+        }
+        assert!(unscored > 1000, "{unscored}");
     }
 }

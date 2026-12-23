@@ -16,7 +16,7 @@ const EDGE_WINDOW: f32 = 8.;
 /// Light modules that end the rows, and how far outside its line an edge is looked for.
 const EDGE_GAP: f32 = 1.5;
 /// Edge places that give a better direction than the guard.
-const EDGE_POINTS: usize = 5;
+const EDGE_POINTS: usize = 4;
 /// Shortest symbol: start guard, left indicator and one column, less one module.
 const LEAST_MODULES: f32 = 50.;
 /// Longest symbol, 30 columns with both guards and indicators, and some slack.
@@ -116,71 +116,20 @@ impl<'a, F: Fn(f32, f32) -> [f32; 2]> GuardRows<'a, F> {
         })
     }
 
-    /// The upper and lower edge of the rows as `[position, slope]`: the guard's own ends,
-    /// or lines through the edges found along the rows. A flat symbol's guard spans too
-    /// few pixels to tell its direction; the long edges do.
-    fn edges(&self, dark: &impl Fn(f32, f32) -> bool) -> [[f32; 2]; 2] {
+    /// The last place along the rows before a light gap wider than any in the symbol, looked
+    /// for from `end` up to `most` between the `edges` of the rows.
+    fn end(
+        &self,
+        dark: &impl Fn(f32, f32) -> bool,
+        edges: [[f32; 2]; 2],
+        mut end: f32,
+        most: f32,
+    ) -> f32 {
         let module = self.fit.module;
-        let own = [[self.top, 0.], [self.bottom, 0.]];
-        let mut lines = own;
-        let mut found: [Vec<[f32; 2]>; 2] = [Vec::new(), Vec::new()];
-        let stride = (module / 2.).max(1.);
-        let samples = f32_usize(EDGE_WINDOW * module / stride);
-        let fine = (module / 3.).max(0.5);
-        let mut along = module * EDGE_WINDOW / 2.;
-        while along < module * MOST_MODULES {
-            let [upper, lower] = lines.map(|[at, slope]| at + slope * along);
-            let height = lower - upper;
-            if height < module * 2. {
-                break;
-            }
-            let left = along - module * EDGE_WINDOW / 2.;
-            // From inside the rows outwards, the last dark place before a light gap.
-            let last = |expected: f32, outward: f32| {
-                let mut depth = -(height / 2.).min(module * 4.);
-                let mut last = None;
-                while depth <= module * EDGE_GAP
-                    && last.is_none_or(|last| depth - last <= module * EDGE_GAP)
-                {
-                    let across = expected + outward * depth;
-                    if (0..=samples).any(|i| dark(left + usize_f32(i) * stride, across)) {
-                        last = Some(depth);
-                    }
-                    depth += fine;
-                }
-                last.map(|last| expected + outward * (last + fine / 2.))
-            };
-            let (Some(upper), Some(lower)) = (last(upper, -1.), last(lower, 1.)) else {
-                break;
-            };
-            found[0].push([upper, along]);
-            found[1].push([lower, along]);
-            if found[0].len() >= 3 {
-                for (line, edge) in lines.iter_mut().zip(&found) {
-                    let fit = fit_line(edge.iter().copied());
-                    *line = [fit.intercept, fit.slope];
-                }
-            }
-            along += module * EDGE_WINDOW * 0.75;
-        }
-        if found[0].len() < EDGE_POINTS {
-            own
-        } else {
-            lines
-        }
-    }
-
-    /// The outline from the guard to `beyond` modules after the rows end.
-    pub(super) fn printed(&self, beyond: f32) -> Option<Quad> {
-        let module = self.fit.module;
-        let dark = self.darkness()?;
-        let edges = self.edges(&dark);
-        let across = |side: usize, along: f32| edges[side][0] + edges[side][1] * along;
-        let mut end = module * START_MODULES;
         let mut along = end;
-        while along - end <= module * END_MODULES && along < module * MOST_MODULES {
+        while along - end <= module * END_MODULES && along < most {
             along += (module / 2.).max(1.);
-            let (upper, lower) = (across(0, along), across(1, along));
+            let [upper, lower] = edges.map(|[at, slope]| at + slope * along);
             let count = (0..END_LINES)
                 .filter(|&line| {
                     let part = (usize_f32(line) + 0.5) / usize_f32(END_LINES);
@@ -191,6 +140,76 @@ impl<'a, F: Fn(f32, f32) -> [f32; 2]> GuardRows<'a, F> {
                 end = along;
             }
         }
+        end
+    }
+
+    /// The upper and lower edge of the rows as `[position, slope]`, and where the rows end:
+    /// the guard's own ends, or lines through the edges found along the rows. A flat
+    /// symbol's guard spans too few pixels to tell its direction; the long edges do.
+    fn edges(&self, dark: &impl Fn(f32, f32) -> bool) -> ([[f32; 2]; 2], f32) {
+        let module = self.fit.module;
+        let own = [[self.top, 0.], [self.bottom, 0.]];
+        let mut lines = own;
+        let mut found: [Vec<[f32; 2]>; 2] = [Vec::new(), Vec::new()];
+        let stride = (module / 2.).max(1.);
+        let samples = f32_usize(EDGE_WINDOW * module / stride);
+        let fine = (module / 3.).max(0.5);
+        let mut along = module * EDGE_WINDOW / 2.;
+        let mut end = module * START_MODULES;
+        while along < module * MOST_MODULES {
+            let [upper, lower] = lines.map(|[at, slope]| at + slope * along);
+            let height = lower - upper;
+            if height < module * 2. {
+                break;
+            }
+            // Print after the rows has edges of its own.
+            end = self.end(dark, lines, end, along + module * EDGE_WINDOW / 2.);
+            if along > end {
+                break;
+            }
+            let left = along - module * EDGE_WINDOW / 2.;
+            // From inside the rows outwards, the last dark place before a light gap. Print
+            // that goes on, such as a line of text close to the symbol, shows no edge.
+            let last = |expected: f32, outward: f32| {
+                let mut depth = -(height / 2.).min(module * 4.);
+                let mut last = None;
+                while depth - last.unwrap_or(0.) <= module * EDGE_GAP {
+                    if last.is_some_and(|last| last > module * EDGE_GAP) {
+                        return None;
+                    }
+                    let across = expected + outward * depth;
+                    if (0..=samples).any(|i| dark(left + usize_f32(i) * stride, across)) {
+                        last = Some(depth);
+                    }
+                    depth += fine;
+                }
+                last.map(|last| expected + outward * (last + fine / 2.))
+            };
+            for ((edge, expected), outward) in found.iter_mut().zip([upper, lower]).zip([-1., 1.]) {
+                edge.extend(last(expected, outward).map(|at| [at, along]));
+            }
+            // An edge that shows in too few places runs along the other one.
+            let fits = [0, 1].map(|side| {
+                (found[side].len() >= EDGE_POINTS).then(|| fit_line(found[side].iter().copied()))
+            });
+            for side in 0..2 {
+                lines[side] = match (&fits[side], &fits[1 - side]) {
+                    (Some(fit), _) => [fit.intercept, fit.slope],
+                    (None, Some(other)) => [own[side][0], other.slope],
+                    (None, None) => own[side],
+                };
+            }
+            along += module * EDGE_WINDOW * 0.75;
+        }
+        let end = self.end(dark, lines, module * START_MODULES, module * MOST_MODULES);
+        (lines, end)
+    }
+
+    /// The outline from the guard to `beyond` modules after the rows end.
+    pub(super) fn printed(&self, beyond: f32) -> Option<Quad> {
+        let module = self.fit.module;
+        let (edges, end) = self.edges(&self.darkness()?);
+        let across = |side: usize, along: f32| edges[side][0] + edges[side][1] * along;
         // The row reader wants two light modules beside a guard, whatever blur and
         // print gain take from them.
         let (left, right) = (-4. * module, end + beyond * module);

@@ -1579,6 +1579,58 @@ mod tests {
     }
 
     #[test]
+    fn a_flat_symbol_between_the_sampled_rows_is_located() {
+        // Rows of two lines: 18 of 2,400 lines, of which every twelfth is probed.
+        let (symbol, w, _) = grid::tests::render(true, 3., 0.6);
+        let lines: Vec<&[u8]> = symbol.chunks(w).skip(8).take(72).step_by(4).collect();
+        for y in 1200..1212 {
+            let mut pixels = vec![255; w * 2400];
+            pixels[y * w..][..lines.len() * w].copy_from_slice(&lines.concat());
+            let (found, _) = crate::pdf_localize::proposals(&pixels, w, 2400);
+            assert!(!found.is_empty(), "line {y}");
+        }
+    }
+
+    #[test]
+    fn a_stop_guard_that_runs_on_does_not_change_the_height() {
+        let (mut pixels, w, h) = grid::tests::render(true, 3., 0.6);
+        let line = pixels[8 * w..9 * w].to_vec();
+        let stop = w - 30 - 54..w;
+        for _ in 0..60 {
+            let from = pixels.len();
+            pixels.resize(from + w, 255);
+            pixels[from..][stop.clone()].copy_from_slice(&line[stop.clone()]);
+        }
+        // The bars of the stop pattern go on below the symbol.
+        for y in h - 8..h {
+            pixels[y * w..][stop.clone()].copy_from_slice(&line[stop.clone()]);
+        }
+        let (found, _) = crate::pdf_localize::proposals(&pixels, w, h + 60);
+        let [_, _, [_, bottom], _] = found[0].quad;
+        assert!((70. ..95.).contains(&bottom), "{bottom}");
+    }
+
+    #[test]
+    fn print_below_a_symbol_does_not_pull_its_edge_down() {
+        // A Compact symbol with print two lines below its right half.
+        let (mut pixels, width, height) = grid::tests::render(false, 3., 0.6);
+        pixels.resize(width * (height + 40), 255);
+        for line in pixels.chunks_mut(width).skip(82).take(28) {
+            for (x, level) in line.iter_mut().enumerate().skip(width / 2) {
+                if x / 4 % 3 != 0 {
+                    *level = 40;
+                }
+            }
+        }
+        let (found, _) = crate::pdf_localize::proposals(&pixels, width, height + 40);
+        assert!(found.iter().any(|p| {
+            let side = |[x, y]: [f32; 2], [to, below]: [f32; 2]| (x - to).hypot(y - below);
+            let (left, right) = (side(p.quad[0], p.quad[3]), side(p.quad[1], p.quad[2]));
+            (left / right - 1.).abs() < 0.1 && left < 90.
+        }));
+    }
+
+    #[test]
     fn a_stroke_across_a_guard_does_not_cut_the_symbol_short() {
         // A dark stroke covers the start guard and the quiet zone beside it.
         let (mut pixels, width, height) = grid::tests::render(true, 3., 0.6);
