@@ -139,6 +139,36 @@ fn glare_across_the_bars_does_not_split_one_symbol() {
     );
 }
 #[test]
+fn equal_code93_labels_apart_stay_two() {
+    let mut pixels = vec![255; 320 * 160];
+    for y in 10..150 {
+        for x in 40..280 {
+            pixels[y * 320 + x] = if (x - 40) / 3 % 3 == 0 { 20 } else { 220 };
+        }
+    }
+    let read = |top, bottom| {
+        let polygon = [[40., top], [280., top], [280., bottom], [40., bottom]];
+        let mut read = crate::read::Read::primary([0; 13], polygon, 7, 0, vec![]);
+        read.format = "Code93".into();
+        read.text = "SAME-CODE".into();
+        read
+    };
+    let count = |pixels: &[u8]| {
+        let image = Image {
+            data: pixels,
+            width: 320,
+            height: 160,
+            channels: 1,
+            stride: 320,
+        };
+        merge(vec![read(20., 50.), read(110., 140.)], image).len()
+    };
+    assert_eq!(count(&pixels), 1);
+    pixels[74 * 320..86 * 320].fill(255);
+    assert_eq!(count(&pixels), 2);
+}
+
+#[test]
 fn crossing_bands_share_ink_but_an_oblique_separator_breaks_the_proof() {
     let mut pixels = vec![255; 320 * 260];
     for y in 20..240 {

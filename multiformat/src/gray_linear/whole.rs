@@ -170,7 +170,7 @@ impl<'a> Whole<'a> {
         let two_widths = self.code.ratios[0] > 0.;
         // What does not fit closely may be a part of a longer symbol or other print: its bars
         // seem much wider or narrower than drawn, or it is dark beside it.
-        let doubtful = !symbology.has_check() && self.light.residual > 0.04;
+        let doubtful = self.light.residual > 0.04;
         let growth = if doubtful { 0.25 } else { MAX_GROWTH };
         if self.light.residual > residual
             || lead < least
@@ -182,7 +182,9 @@ impl<'a> Whole<'a> {
         }
         // In a part of a symbol another character is in place of the start or the stop, which
         // the whole hardly shows.
-        if !symbology.has_check() && self.end_residual() > (2.5 * self.light.residual).max(0.15) {
+        if (doubtful || !symbology.has_check())
+            && self.end_residual() > (2.5 * self.light.residual).max(0.15)
+        {
             return false;
         }
         // The stop of these looks like the start of many characters with a space after it, so
@@ -197,7 +199,7 @@ impl<'a> Whole<'a> {
             (2.6, 0.45)
         };
         let beside = self.beside(reach);
-        if beside.modules < 1.5 || !symbology.has_check() && beside.dark > dark {
+        if beside.modules < 1.5 || (doubtful || !symbology.has_check()) && beside.dark > dark {
             return false;
         }
         !short

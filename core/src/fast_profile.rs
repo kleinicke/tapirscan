@@ -43,7 +43,6 @@ pub struct Sampler {
     source_cache_used: usize,
     source_cache: Vec<SourceCacheEntry>,
     values: Vec<f32>,
-    /// Reused copy of `values` for contrast hypotheses.
     positions: Vec<f64>,
     envelope: Vec<[f32; 4]>,
     widths: Vec<f32>,

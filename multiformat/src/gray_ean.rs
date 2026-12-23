@@ -53,11 +53,13 @@ const LENGTHS: RangeInclusive<f32> = 0.3..=1.5;
 const GAP: f32 = 0.045;
 const LIGHT: f32 = 0.6;
 /// Placements refined, of the short symbols fewer because other codes imitate them, their
-/// least distance in modules, and the largest residual of the guard bars.
+/// least distance in modules, the largest residual of the guard bars, and that of those at the
+/// ends alone, which dark ground close to them raises.
 const PLACEMENTS: usize = 12;
 const SHORT_PLACEMENTS: usize = 6;
 const APART: f32 = 0.8;
 const MAX_GUARDS: f32 = 0.5;
+const MAX_ENDS: f32 = 0.6;
 /// Samples by which the middle guard bars may lie off the middle of the ends in a symbol
 /// seen at an angle, and what each adds to the residual: without it, bars of the digits
 /// replace the true ones.
@@ -115,11 +117,12 @@ impl Symbol {
             Self::Ean8 => 4,
         }
     }
-    /// Placements to refine.
-    fn placements(self) -> usize {
+    /// Placements to try, and to refine. The guard bars of UPC-E alone hardly tell which fit.
+    fn placements(self) -> [usize; 2] {
         match self {
-            Self::Ean13 => PLACEMENTS,
-            Self::Ean8 | Self::Upce => SHORT_PLACEMENTS,
+            Self::Ean13 => [PLACEMENTS; 2],
+            Self::Ean8 => [SHORT_PLACEMENTS; 2],
+            Self::Upce => [PLACEMENTS, SHORT_PLACEMENTS],
         }
     }
     /// Drawn digits.
@@ -298,14 +301,15 @@ fn search(symbol: Symbol, profile: &[f32], inner: [f32; 2], search: Search) -> O
         }
     };
     decode(&mut trials);
-    if !rank(&mut trials, symbol.placements()) {
+    let [_, refined] = symbol.placements();
+    if !rank(&mut trials, refined) {
         return None;
     }
     for round in 0..ROUNDS {
         for trial in trials.iter_mut().filter(|t| !t.settled) {
             readers[usize::from(trial.reversed)].refine(trial);
         }
-        if !rank(&mut trials, (symbol.placements() >> round).max(2)) {
+        if !rank(&mut trials, (refined >> round).max(2)) {
             return None;
         }
         decode(&mut trials);
@@ -625,17 +629,28 @@ impl Template {
     /// badly or the symbol has no middle guard bars.
     fn fit(&self, ends: Seen, middle: Option<impl Fn(usize) -> Seen>) -> (f32, f32) {
         let alone = self.ends.residual(ends);
-        let Some(middle) = middle.filter(|_| alone < MAX_GUARDS) else {
+        let Some(middle) = middle.filter(|_| alone < MAX_ENDS) else {
             return (alone, 0.);
         };
-        (0..=2 * MIDDLE)
-            .map(|i| {
-                let off = usize_f32(i) - usize_f32(MIDDLE);
-                let residual = self.all.residual(add(ends, middle(i)));
-                (residual + ASIDE * off.abs(), off / usize_f32(SUB))
-            })
-            .min_by(|a, b| a.0.total_cmp(&b.0))
-            .unwrap_or((alone, 0.))
+        let at = |place: usize| {
+            let off = usize_f32(place) - usize_f32(MIDDLE);
+            let residual = self.all.residual(add(ends, middle(place)));
+            (residual + ASIDE * off.abs(), off / usize_f32(SUB), place)
+        };
+        // Every second place, then the two beside the best of them.
+        let mut best = at(1);
+        for place in (3..2 * MIDDLE).step_by(2) {
+            let next = at(place);
+            if next.0 < best.0 {
+                best = next;
+            }
+        }
+        for next in [best.2 - 1, best.2 + 1].map(at) {
+            if next.0 < best.0 {
+                best = next;
+            }
+        }
+        (best.0, best.1)
     }
 }
 
@@ -924,7 +939,7 @@ impl Reader<'_> {
             };
             if !out.iter().any(near) && plausible(&state) {
                 out.push(state);
-                if out.len() == self.symbol.placements() {
+                if out.len() == self.symbol.placements()[0] {
                     break;
                 }
             }
@@ -1227,6 +1242,7 @@ mod tests {
         for (symbol, modules, expected) in [
             (Symbol::Ean13, EAN13, "4006381333931"),
             (Symbol::Ean8, EAN8, "73513537"),
+            (Symbol::Upce, UPCE, "04252614"),
         ] {
             let flat = row(modules);
             let last = usize_f32(flat.len() - 1);
