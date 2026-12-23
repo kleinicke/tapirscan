@@ -15,7 +15,7 @@
     clippy::cast_possible_wrap,
     clippy::many_single_char_names
 )]
-use super::{Image, Proposal, Quad};
+use super::{Effort, Image, Proposal, Quad};
 
 /// Long side of the working raster; smaller images keep their resolution.
 const WORK: f64 = 768.;
@@ -60,40 +60,28 @@ const SMALL_MEMBERS: usize = 10;
 /// [`FINE_WORK`] pixels: the working raster merges or blurs away more symbols of that size.
 /// A fine box that covers this share of a working-raster box, and is covered by it as much,
 /// repeats it.
-#[cfg(not(feature = "low"))]
 const FINE_MIN_SIDE: f64 = 1024.;
-#[cfg(not(feature = "low"))]
 const FINE_READ_LENGTH: f64 = 80.;
-#[cfg(not(feature = "low"))]
 const FINE_WORK: f64 = 1152.;
-#[cfg(not(feature = "low"))]
 const FINE_REPEAT: f64 = 0.5;
 /// A frame of more than [`EMPTY_MIN_SIDE`] pixels with [`EMPTY_MIN_BOXES`] boxes but no linear
 /// read is voted again on a raster of [`EMPTY_WORK`] pixels: a sheet of small labels in a
 /// 20-megapixel photo leaves too few bar segments on the working raster, and even on
 /// [`FINE_WORK`], to outline its symbols, but enough for several boxes.
-#[cfg(not(feature = "low"))]
 const EMPTY_MIN_SIDE: f64 = 3000.;
-#[cfg(not(feature = "low"))]
 const EMPTY_MIN_BOXES: usize = 6;
-#[cfg(not(feature = "low"))]
 const EMPTY_WORK: f64 = 1536.;
 /// A frame of more than [`SHEET_MIN_SIDE`] pixels with [`SHEET_VALUES`] different reads is a
 /// sheet of symbols, of which the working raster joins those beside each other to one box or
 /// loses small ones: it is voted again at this share of its size.
-#[cfg(not(feature = "low"))]
 const SHEET_MIN_SIDE: f64 = 1536.;
-#[cfg(not(feature = "low"))]
 const SHEET_VALUES: usize = 6;
-#[cfg(not(feature = "low"))]
 const SHEET_WORK: f64 = 0.75;
 /// Edge limit and raster of the vote over a frame in which nothing was read: a third of
 /// [`EDGE`], a step of five gray levels, finds the bars of blurred symbols and of those in
 /// shade or glare. The first vote loses about as many symbols with it as it gains, in the
 /// texture around them.
-#[cfg(not(feature = "low"))]
 const FAINT_EDGE: f32 = 80.;
-#[cfg(not(feature = "low"))]
 const FAINT_WORK: f64 = 512.;
 
 pub(crate) struct Localized {
@@ -506,7 +494,7 @@ impl Grid {
 
 /// One cluster per symbol, grown from the longest unused segment; candidates are compared with
 /// the seed only, so segment lengths cannot drift along a chain.
-fn clusters(segs: &[Segment], w: usize, h: usize, s: f64) -> Localized {
+fn clusters(segs: &[Segment], w: usize, h: usize, s: f64, effort: Effort) -> Localized {
     let n = segs.len();
     let mut lens: Vec<f64> = segs.iter().map(|s| s.length).collect();
     lens.sort_by(f64::total_cmp);
@@ -549,7 +537,7 @@ fn clusters(segs: &[Segment], w: usize, h: usize, s: f64) -> Localized {
         for c in &cand[lo..=hi] {
             used[c.1] = true;
         }
-        if cfg!(not(feature = "low")) {
+        if effort.is_medium() {
             (lo, hi) = without_lines_beside(&cand, lo, hi);
         }
         let members: Vec<usize> = cand[lo..=hi].iter().map(|c| c.1).collect();
@@ -774,30 +762,27 @@ fn fragment_unions(out: &[(Proposal, usize)]) -> Vec<(Proposal, usize)> {
     unions
 }
 
-pub(crate) fn localize(image: Image<'_>) -> Localized {
-    localize_at(image, WORK, EDGE)
+pub(crate) fn localize(image: Image<'_>, effort: Effort) -> Localized {
+    localize_at(image, WORK, EDGE, effort)
 }
 
 /// The boxes of a vote that counts faint edges as well (see [`FAINT_EDGE`]).
-#[cfg(not(feature = "low"))]
 pub(crate) fn faint_boxes(image: Image<'_>) -> Vec<Proposal> {
-    localize_at(image, FAINT_WORK, FAINT_EDGE).proposals
+    localize_at(image, FAINT_WORK, FAINT_EDGE, Effort::Medium).proposals
 }
 
 /// The boxes of a vote on a raster of [`FINE_WORK`] pixels, which outlines low and small
 /// symbols better, or none where the first vote used every pixel.
-#[cfg(not(feature = "low"))]
 pub(crate) fn closer_boxes(image: Image<'_>) -> Vec<Proposal> {
     if image.width.max(image.height) as f64 <= WORK {
         return Vec::new();
     }
-    localize_at(image, FINE_WORK, EDGE).proposals
+    localize_at(image, FINE_WORK, EDGE, Effort::Medium).proposals
 }
 
 /// The boxes of a second vote over a frame with small reads (see [`FINE_WORK`]), or `None`
 /// where the frame is not voted again. Boxes that repeat one of `proposals` or `further`, the
 /// first vote's, or that cross one of `reads` are left out.
-#[cfg(not(feature = "low"))]
 pub(crate) fn fine_boxes(
     image: Image<'_>,
     reads: &[Quad],
@@ -826,7 +811,6 @@ pub(crate) fn fine_boxes(
 /// The boxes of a second vote over a frame that looks like a sheet of small labels but gave no
 /// linear read (see [`EMPTY_WORK`]), or `None` where the frame is not voted again. Boxes that
 /// repeat one of `proposals` or `further`, the first vote's, are left out.
-#[cfg(not(feature = "low"))]
 pub(crate) fn empty_frame_boxes(
     image: Image<'_>,
     proposals: &[Proposal],
@@ -838,13 +822,12 @@ pub(crate) fn empty_frame_boxes(
 
 /// The boxes of the vote on a sheet (see [`SHEET_WORK`]), of which `reads` with as many
 /// different `values` are known, without the parts that these fill. None for other frames.
-#[cfg(not(feature = "low"))]
 pub(crate) fn sheet_boxes(image: Image<'_>, values: usize, reads: &[Quad]) -> Vec<Proposal> {
     let long = image.width.max(image.height) as f64;
     if long <= SHEET_MIN_SIDE || values < SHEET_VALUES {
         return Vec::new();
     }
-    let voted = localize_at(image, long * SHEET_WORK, EDGE);
+    let voted = localize_at(image, long * SHEET_WORK, EDGE, Effort::Medium);
     let open = |p: Proposal| {
         let parts = crate::geometry::open_parts(&p.polygon, reads).into_iter();
         parts.map(move |polygon| Proposal { polygon, ..p })
@@ -855,7 +838,6 @@ pub(crate) fn sheet_boxes(image: Image<'_>, values: usize, reads: &[Quad]) -> Ve
 
 /// The boxes of a vote on a raster of `work` pixels that neither cross one of `reads` nor
 /// repeat one of `proposals` or `further`.
-#[cfg(not(feature = "low"))]
 fn finer_boxes(
     image: Image<'_>,
     work: f64,
@@ -864,7 +846,7 @@ fn finer_boxes(
     further: &[Proposal],
 ) -> Vec<Proposal> {
     use crate::geometry::overlap_quads;
-    let fine = localize_at(image, work, EDGE);
+    let fine = localize_at(image, work, EDGE, Effort::Medium);
     let repeats = |p: &Quad, q: &Quad| {
         overlap_quads(p, q).1 >= FINE_REPEAT && overlap_quads(q, p).1 >= FINE_REPEAT
     };
@@ -881,7 +863,7 @@ fn finer_boxes(
         .collect()
 }
 
-fn localize_at(image: Image<'_>, work: f64, edge: f32) -> Localized {
+fn localize_at(image: Image<'_>, work: f64, edge: f32, effort: Effort) -> Localized {
     let (g, w, h, s) = gray(image, work);
     let segs = segments(&g, w, h, edge);
     if segs.is_empty() {
@@ -890,7 +872,7 @@ fn localize_at(image: Image<'_>, work: f64, edge: f32) -> Localized {
             more: Vec::new(),
         };
     }
-    clusters(&segs, w, h, s)
+    clusters(&segs, w, h, s, effort)
 }
 
 #[cfg(test)]
@@ -938,7 +920,7 @@ mod tests {
 
     #[test]
     fn one_box_spans_a_bar_pattern_across_its_bars() {
-        let found = localize(image(&bars(200), 400, 200));
+        let found = localize(image(&bars(200), 400, 200), Effort::Medium);
         assert_eq!(found.proposals.len(), 1);
         let q = found.proposals[0].polygon;
         let across = (q[1][0] - q[0][0]).hypot(q[1][1] - q[0][1]);
@@ -949,16 +931,14 @@ mod tests {
         assert!((150. ..250.).contains(&centre_x) && (80. ..120.).contains(&centre_y));
     }
 
-    #[cfg(not(feature = "low"))]
     #[test]
     fn faint_bars_are_found_by_the_vote_with_faint_edges() {
         let pixels = bars(9);
         let frame = image(&pixels, 400, 200);
-        assert!(localize(frame).proposals.is_empty());
+        assert!(localize(frame, Effort::Medium).proposals.is_empty());
         assert_eq!(faint_boxes(frame).len(), 1);
     }
 
-    #[cfg(not(feature = "low"))]
     #[test]
     fn lines_beside_a_symbol_do_not_widen_its_box() {
         let (width, height) = (400, 200);
@@ -971,7 +951,7 @@ mod tests {
             }
             pixels[y * width + 325..][..4].fill(0);
         }
-        let found = super::localize(image(&pixels, width, height));
+        let found = localize(image(&pixels, width, height), Effort::Medium);
         let right = found.proposals[0]
             .polygon
             .iter()
@@ -983,7 +963,7 @@ mod tests {
     #[test]
     fn blank_images_have_no_proposals() {
         let data = vec![200u8; 64 * 48];
-        let found = localize(image(&data, 64, 48));
+        let found = localize(image(&data, 64, 48), Effort::Medium);
         assert!(found.proposals.is_empty(), "{:?}", found.proposals);
     }
 
@@ -1011,7 +991,6 @@ mod tests {
         );
     }
 
-    #[cfg(not(feature = "low"))]
     #[test]
     fn small_reads_in_a_large_frame_vote_again_for_boxes_not_yet_known() {
         let (width, height) = (1600, 1200);
@@ -1065,7 +1044,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(not(feature = "low"))]
     fn a_sheet_votes_again_without_the_parts_already_read() {
         // Two rows of three codes, close enough together to share the boxes of a row.
         let (width, height) = (1600, 800);
@@ -1101,7 +1079,6 @@ mod tests {
     }
 
     /// A box of the first vote in a corner without symbols.
-    #[cfg(not(feature = "low"))]
     fn elsewhere() -> Proposal {
         Proposal {
             polygon: [[0., 0.], [90., 0.], [90., 40.], [0., 40.]],
@@ -1109,7 +1086,6 @@ mod tests {
         }
     }
 
-    #[cfg(not(feature = "low"))]
     #[test]
     fn a_very_large_frame_without_reads_votes_again_for_small_symbols() {
         let (width, height) = (3200, 2400);

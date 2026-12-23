@@ -11,9 +11,7 @@
 use crate::{Image, Quad};
 use barcode_multiformat::numeric::{f64_isize, f64_usize, isize_f64, usize_f64};
 
-#[cfg(not(feature = "low"))]
 mod boxes;
-#[cfg(not(feature = "low"))]
 pub(crate) use boxes::texture_proposal;
 
 /// Distance between profile samples along the scan axis, in pixels.

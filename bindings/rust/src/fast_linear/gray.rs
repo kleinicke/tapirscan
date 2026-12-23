@@ -454,7 +454,6 @@ fn stretched(im: ImageView<'_>, q: Quad, sampler: &mut Sampler) -> Option<(Quad,
 
 /// The retail symbols of the selected formats next to the one in box `q`, before its start or
 /// `after` its end, if their place is `free`.
-#[cfg(not(feature = "low"))]
 pub(crate) fn read_beside(
     im: ImageView<'_>,
     q: Quad,

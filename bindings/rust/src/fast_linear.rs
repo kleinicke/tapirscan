@@ -1,12 +1,9 @@
 //! Public Low oriented linear fast path. Deliberately bounded, always reports deferred work.
-#[cfg(feature = "low")]
-use crate::{Error, ScanOptions, Scanner, read::Region};
 use crate::{
-    Image, ImageView, Quad,
+    Error, Image, ImageView, Quad, ScanOptions, Scanner,
     geometry::lerp,
-    read::{Read, ReaderPayload},
+    read::{Read, ReaderPayload, Region},
 };
-#[cfg(feature = "low")]
 use barcode_multiformat::formats::{CODE39, CODE128, ITF, RETAIL_MASK};
 use barcode_multiformat::linear;
 use barcode_multiformat::{
@@ -15,19 +12,14 @@ use barcode_multiformat::{
 };
 
 mod gray;
-#[cfg(not(feature = "low"))]
 mod recovery;
-#[cfg(not(feature = "low"))]
 pub(crate) use gray::read_beside;
 pub(crate) use gray::{gray_symbologies, read_gray_retail, recover_gray_linear};
-#[cfg(not(feature = "low"))]
 pub(crate) use recovery::{recover_proposals, recover_sheet};
 
 /// The formats that Low reads in their boxes alone, without a sweep of the image.
-#[cfg(feature = "low")]
 const BOXES_ONLY: u64 = RETAIL_MASK | CODE128 | CODE39 | ITF;
 
-#[cfg(feature = "low")]
 pub(crate) fn enabled(mask: u64) -> bool {
     mask & crate::format_registry::LINEAR_MASK != 0
 }
@@ -117,7 +109,6 @@ fn quad(base: Quad, left: f64, right: f64, top: f64, bottom: f64) -> Quad {
     ]
 }
 
-#[cfg(feature = "low")]
 fn full_frame_proposals(image: Image<'_>) -> [crate::Proposal; 2] {
     // Sparse horizontal and vertical discovery remains available even without a proposal.
     let w = usize_f64(image.width - 1);
@@ -134,7 +125,6 @@ fn full_frame_proposals(image: Image<'_>) -> [crate::Proposal; 2] {
     ]
 }
 
-#[cfg(feature = "low")]
 pub(crate) fn scan(
     scanner: &mut Scanner,
     image: Image<'_>,
@@ -144,7 +134,7 @@ pub(crate) fn scan(
     let start = crate::timer::Timer::start();
     let im = image.view()?;
     // Localize by bar-segment voting: one box per symbol, low-resolution safe.
-    let voted = crate::segment_voting::localize(image);
+    let voted = crate::segment_voting::localize(image, options.effort);
     let (mut proposals, sheet) = (voted.proposals, voted.more);
     let local_count = proposals.len();
     proposals.extend(full_frame_proposals(image));
@@ -175,7 +165,7 @@ pub(crate) fn scan(
         }
         let q = proposal.polygon;
         let candidate = Candidate {
-            localized: proposal.score > 0.,
+            despeckled: proposal.score > 0.,
             ..Candidate::new(image, im, q, mask & crate::format_registry::LINEAR_MASK)
         };
         let before = reads.len() + refined_reads.len();
@@ -227,7 +217,6 @@ pub(crate) fn scan(
 
 /// Read the strongest boxes that `reads` leave open from their gray levels: a retail symbol
 /// in a frame without a linear read, then the other linear symbols.
-#[cfg(feature = "low")]
 fn recover_gray(
     image: Image<'_>,
     im: ImageView<'_>,
@@ -259,7 +248,6 @@ fn recover_gray(
     Ok(())
 }
 
-#[cfg(feature = "low")]
 fn finalize_reads(
     reads: Vec<Read>,
     unread: &mut Vec<Region>,
@@ -279,7 +267,6 @@ fn finalize_reads(
 /// One printed symbol holds one code: a UPC-E or EAN-8 read centred inside an EAN-13 or UPC-A
 /// read is a fragment of that symbol (its six or eight modules match part of the longer code)
 /// and is dropped. Broad selections add such fragments from the full-image linear sweep.
-#[cfg(feature = "low")]
 fn drop_nested_short_retail(mut reads: Vec<Read>) -> Vec<Read> {
     let long: Vec<crate::Quad> = reads
         .iter()
@@ -307,7 +294,6 @@ fn drop_nested_short_retail(mut reads: Vec<Read>) -> Vec<Read> {
 /// One read per symbol: among nearby reads with the same format and payload (centres within half
 /// the longer read's long side), keep the best supported when the two overlap or one is a
 /// fragment (less than half the other's short side). Separate equal symbols stay apart.
-#[cfg(feature = "low")]
 fn keep_one_per_symbol(mut reads: Vec<Read>, image: Image<'_>) -> Vec<Read> {
     let centre = |q: &crate::Quad| {
         [
@@ -347,7 +333,8 @@ struct Candidate<'a> {
     quad: Quad,
     mask: u64,
     dense: bool,
-    localized: bool,
+    /// Whether a row that reads nothing is read again without specks, see [`despeckle`].
+    despeckled: bool,
     remaining: usize,
     observations: Vec<Observation>,
     row_positions: Vec<f64>,
@@ -365,7 +352,7 @@ impl<'a> Candidate<'a> {
             quad,
             mask,
             dense: false,
-            localized: true,
+            despeckled: false,
             remaining: 0,
             observations: Vec::new(),
             row_positions: Vec::new(),
@@ -630,8 +617,7 @@ fn sample_line(candidate: &mut Candidate<'_>, sampler: &mut Sampler, v: f64) {
 ///
 /// [`Sampler::remove_specks`]: barcode_multiformat::fast_profile::Sampler::remove_specks
 fn despeckle(candidate: &mut Candidate<'_>, sampler: &mut Sampler) -> bool {
-    if !cfg!(feature = "low")
-        || !candidate.localized
+    if !candidate.despeckled
         || (candidate.observations.is_empty() && candidate.speck_misses >= SPECK_MISSES)
     {
         return false;
@@ -763,5 +749,5 @@ fn supplement_ean(runs: &[f32], first_black: bool, mask: u64, out: &mut Vec<line
     }
 }
 
-#[cfg(all(test, feature = "low"))]
+#[cfg(test)]
 mod tests;

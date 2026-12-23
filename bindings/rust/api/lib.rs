@@ -1,7 +1,7 @@
 #![doc = include_str!("../README.md")]
 #![deny(missing_docs)]
 
-// Internal engine; its items are documented in core/README.md, not rustdoc.
+// The internal engine, whose items are not part of the documentation.
 mod code39_variants;
 mod content;
 mod content_kind;
@@ -125,18 +125,7 @@ pub fn inspect<'a>(image: impl Into<Image<'a>>) -> Result<InspectionResult, Erro
 /// within the engine's work limits; [`InspectionResult::best`] does not change that work.
 pub struct Scanner {
     options: ScannerOptions,
-    engine: Engine,
-}
-
-// The long-code variants keep comparable reusable scratch (about 9 KiB).
-// Keep construction inline rather than adding heap indirection for that small difference.
-#[allow(clippy::large_enum_variant)]
-enum Engine {
-    #[cfg(tapirscan_mode_low)]
-    Low(engine::low::Scanner),
-    #[cfg(tapirscan_mode_medium)]
-    Medium(engine::medium::Scanner),
-    Unavailable,
+    engine: engine::scanner::Scanner,
 }
 
 impl Default for Scanner {
@@ -153,15 +142,10 @@ impl Scanner {
     /// and infallible. Input validation happens during scanning.
     #[must_use]
     pub fn new(options: ScannerOptions) -> Self {
-        let engine = match options.mode {
-            #[cfg(tapirscan_mode_low)]
-            Mode::Low => Engine::Low(engine::low::Scanner::default()),
-            #[cfg(tapirscan_mode_medium)]
-            Mode::Medium | Mode::High => Engine::Medium(engine::medium::Scanner::default()),
-            #[allow(unreachable_patterns)]
-            _ => Engine::Unavailable,
-        };
-        Self { options, engine }
+        Self {
+            options,
+            engine: engine::scanner::Scanner::default(),
+        }
     }
 
     /// Return the configuration used to construct this scanner.
@@ -323,53 +307,43 @@ impl Scanner {
         diagnostics: bool,
         stop_after_first: bool,
     ) -> Result<InspectionResult, Error> {
-        let addons = self.options.ean_add_on_policy;
-        // Each arm calls the exact selected host/core pair.
-        macro_rules! run {
-            ($scanner:expr, $module:ident) => {{
-                use engine::$module as selected;
-                let input = selected::Image {
-                    data: source.data,
-                    width: source.width,
-                    height: source.height,
-                    channels: source.channels,
-                    stride: source.stride,
-                };
-                let settings = selected::ScanOptions {
-                    // Derived Code 39 variants may discard a decoded base symbol.
-                    stop_after_first: stop_after_first
-                        && !code39_variants::selected(formats.bits()),
-                    include_regions: diagnostics,
-                    retain_diagnostics: diagnostics,
-                    parallel: self.options.parallel,
-                };
-                let policy = match addons {
-                    EanAddOnPolicy::Ignore => selected::formats::EanAddOnPolicy::Ignore,
-                    EanAddOnPolicy::Read => selected::formats::EanAddOnPolicy::Read,
-                    EanAddOnPolicy::Require => selected::formats::EanAddOnPolicy::Require,
-                };
-                let output = $scanner
-                    .scan_formats_typed_with_addons(
-                        input,
-                        settings,
-                        code39_variants::engine_bits(formats.bits()),
-                        policy,
-                    )
-                    .map_err(|error| Error::Engine(error.to_string()))?;
-                InspectionResult::from_engine(output, size, self.options.mode, start.elapsed())
-            }};
-        }
-        let mut result = match &mut self.engine {
-            #[cfg(tapirscan_mode_low)]
-            Engine::Low(scanner) => run!(scanner, low),
-            #[cfg(tapirscan_mode_medium)]
-            Engine::Medium(scanner) => run!(scanner, medium),
-            Engine::Unavailable => {
+        use engine::scanner::{self, Effort, formats::EanAddOnPolicy as Policy};
+        let effort = match self.options.mode {
+            Mode::Low => Effort::Low,
+            Mode::Medium | Mode::High if cfg!(feature = "mode-medium") => Effort::Medium,
+            Mode::Medium | Mode::High => {
                 return Err(Error::InvalidOptions(
                     "selected scanner mode is not enabled in this build",
                 ));
             }
         };
+        let input = scanner::Image {
+            data: source.data,
+            width: source.width,
+            height: source.height,
+            channels: source.channels,
+            stride: source.stride,
+        };
+        let settings = scanner::ScanOptions {
+            effort,
+            // Derived Code 39 variants may discard a decoded base symbol.
+            stop_after_first: stop_after_first && !code39_variants::selected(formats.bits()),
+            include_regions: diagnostics,
+            retain_diagnostics: diagnostics,
+            parallel: self.options.parallel,
+        };
+        let addons = match self.options.ean_add_on_policy {
+            EanAddOnPolicy::Ignore => Policy::Ignore,
+            EanAddOnPolicy::Read => Policy::Read,
+            EanAddOnPolicy::Require => Policy::Require,
+        };
+        let selected = code39_variants::engine_bits(formats.bits());
+        let output = self
+            .engine
+            .scan_formats_typed_with_addons(input, settings, selected, addons)
+            .map_err(|error| Error::Engine(error.to_string()))?;
+        let mut result =
+            InspectionResult::from_engine(output, size, self.options.mode, start.elapsed());
         // Code32 and PZN are interpretations of Code 39 reads.
         code39_variants::apply(formats.bits(), &mut result.barcodes, &mut result.undecoded);
         Ok(result)

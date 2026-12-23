@@ -106,8 +106,8 @@ jobs:
           python3 scripts/prepare_rust.py build/crates/tapirscan --refresh
           cargo fetch --manifest-path build/crates/tapirscan/Cargo.toml
           cargo test --offline --release --manifest-path build/crates/tapirscan/Cargo.toml
-          cargo check --offline --release --no-default-features --features mode-low,mode-medium --manifest-path build/crates/tapirscan/Cargo.toml
-          cargo test --offline --release --no-default-features --features mode-medium --manifest-path build/crates/tapirscan/Cargo.toml
+          cargo check --offline --release --no-default-features --features mode-medium --manifest-path build/crates/tapirscan/Cargo.toml
+          cargo test --offline --release --no-default-features --test api --manifest-path build/crates/tapirscan/Cargo.toml
           cargo clippy --offline --all-targets --manifest-path build/crates/tapirscan/Cargo.toml -- -D warnings -W clippy::all -W clippy::pedantic
           RUSTDOCFLAGS="-D warnings" cargo doc --offline --no-deps --manifest-path build/crates/tapirscan/Cargo.toml
           python3 scripts/test_rust_package.py build/crates/tapirscan

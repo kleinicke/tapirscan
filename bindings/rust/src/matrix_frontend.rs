@@ -1,7 +1,7 @@
 //! Matrix reader orchestration with shared baseline thresholds and bounded Aztec recovery.
 //! Reader order and non-Aztec policies mirror `barcode_multiformat::scan_with_images`.
 use barcode_multiformat::matrix_readers::{self, Reader};
-use barcode_multiformat::{Detection, Scan, binarization, regions};
+use barcode_multiformat::{Detection, Request, Scan, binarization, regions};
 /// Stack for reader threads, sized like a typical main-thread stack.
 #[cfg(not(target_family = "wasm"))]
 const READER_STACK: usize = 8 << 20;
@@ -21,21 +21,12 @@ fn readers(mask: u64) -> Vec<Reader> {
 fn run_reader(
     reader: Reader,
     image: &[u8],
-    width: usize,
-    height: usize,
-    effort: usize,
+    size: [usize; 2],
+    Request { effort, mode, .. }: Request,
     regions: &mut regions::Regions,
     binary_images: &mut binarization::Images<'_>,
 ) -> (Vec<Detection>, bool) {
-    matrix_readers::read(
-        reader,
-        image,
-        [width, height],
-        effort,
-        crate::formats::COMPILED_MODE,
-        regions,
-        binary_images,
-    )
+    matrix_readers::read(reader, image, size, effort, mode, regions, binary_images)
 }
 
 /// Run the readers concurrently, each with private regions and binarization.
@@ -48,9 +39,8 @@ fn run_reader(
 fn parallel_readers(
     readers: &[Reader],
     image: &[u8],
-    width: usize,
-    height: usize,
-    effort: usize,
+    [width, height]: [usize; 2],
+    request: Request,
 ) -> Option<(Vec<ReaderRun>, regions::Regions)> {
     // The base thresholds every grid reader starts from are computed once and
     // shared read-only (cloning the cache shares the images); binarization is
@@ -81,9 +71,8 @@ fn parallel_readers(
         let (reads, limited) = run_reader(
             reader,
             image,
-            width,
-            height,
-            effort,
+            [width, height],
+            request,
             &mut regions,
             &mut binary_images,
         );
@@ -211,42 +200,30 @@ pub(crate) fn concurrent(
         .collect()
 }
 
-/// Scan the matrix readers of `mask`. On one thread they use `binary_images`, a threshold
+/// Scan the matrix readers of `request`. On one thread they use `binary_images`, a threshold
 /// cache of the same `image` that other reader groups of the frame share.
 pub(crate) fn scan(
     image: &[u8],
-    width: usize,
-    height: usize,
-    mask: u64,
-    effort: usize,
+    size: [usize; 2],
+    request: Request,
     binary_images: &mut binarization::Images<'_>,
 ) -> Scan {
-    scan_with(
-        image,
-        width,
-        height,
-        mask,
-        effort,
-        parallel_enabled(),
-        binary_images,
-    )
+    scan_with(image, size, request, parallel_enabled(), binary_images)
 }
 
 fn scan_with(
     image: &[u8],
-    width: usize,
-    height: usize,
-    mask: u64,
-    effort: usize,
+    size: [usize; 2],
+    request: Request,
     allow_parallel: bool,
     binary_images: &mut binarization::Images<'_>,
 ) -> Scan {
-    let readers = readers(mask);
+    let readers = readers(request.mask);
     let mut matrix_results = Vec::new();
     let mut matrix_unfinished = false;
     #[cfg(not(target_family = "wasm"))]
     let parallel = if readers.len() > 1 && allow_parallel {
-        parallel_readers(&readers, image, width, height, effort)
+        parallel_readers(&readers, image, size, request)
     } else {
         None
     };
@@ -264,15 +241,8 @@ fn scan_with(
     } else {
         let mut regions = regions::Regions::default();
         for reader in readers {
-            let (mut reads, limited) = run_reader(
-                reader,
-                image,
-                width,
-                height,
-                effort,
-                &mut regions,
-                binary_images,
-            );
+            let (mut reads, limited) =
+                run_reader(reader, image, size, request, &mut regions, binary_images);
             matrix_results.append(&mut reads);
             matrix_unfinished |= limited;
             if !matrix_results.is_empty() && STOP_ON_READ.with(std::cell::Cell::get) {
@@ -306,6 +276,7 @@ fn scan_with(
 #[cfg(all(test, not(target_family = "wasm")))]
 mod tests {
     use super::{concurrent, scan_with};
+    use crate::Effort;
     use barcode_multiformat::formats::{AZTEC, DATA_MATRIX, MAXI_CODE, PDF417, QR_CODE};
 
     fn report(scan: &barcode_multiformat::Scan) -> String {
@@ -360,33 +331,18 @@ mod tests {
         }
         for image in &images {
             let fresh = || barcode_multiformat::binarization::Images::new(image, width, height);
-            for effort in 0..4 {
+            for effort in [Effort::Low, Effort::Medium] {
                 for mask in [
                     QR_CODE | DATA_MATRIX,
                     QR_CODE | DATA_MATRIX | AZTEC | MAXI_CODE | PDF417,
                     DATA_MATRIX | PDF417,
                 ] {
-                    assert_eq!(
-                        report(&scan_with(
-                            image,
-                            width,
-                            height,
-                            mask,
-                            effort,
-                            true,
-                            &mut fresh()
-                        )),
-                        report(&scan_with(
-                            image,
-                            width,
-                            height,
-                            mask,
-                            effort,
-                            false,
-                            &mut fresh()
-                        )),
-                        "effort {effort} mask {mask}"
-                    );
+                    let request = effort.request(mask, 1);
+                    let scan = |parallel| {
+                        let size = [width, height];
+                        report(&scan_with(image, size, request, parallel, &mut fresh()))
+                    };
+                    assert_eq!(scan(true), scan(false), "{effort:?} mask {mask}");
                 }
             }
         }

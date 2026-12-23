@@ -359,7 +359,6 @@ fn consolidate(mut reads: Vec<Read>, image: Image<'_>, geometry: bool) -> Vec<Re
 }
 
 /// Consolidate intermediate reads; decoded outlines stay unchanged.
-#[cfg(any(not(feature = "low"), test))]
 pub(crate) fn merge(reads: Vec<Read>, image: Image<'_>) -> Vec<Read> {
     consolidate(reads, image, false)
 }
@@ -371,7 +370,6 @@ pub(crate) fn merge_output(reads: Vec<Read>, image: Image<'_>) -> Vec<Read> {
 
 /// Whether `a` and `b`, reads of the same text, are strips of one symbol: see
 /// [`crate::geometry::adjacent_strips`], without blank rows between them.
-#[cfg(feature = "low")]
 pub(crate) fn strips(a: Quad, b: Quad, image: Image<'_>) -> bool {
     let mut evidence = Evidence {
         image,

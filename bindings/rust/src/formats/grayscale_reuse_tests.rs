@@ -115,7 +115,7 @@ fn color_then_padded_gray_reuses_storage_without_stale_pixels() {
 
 #[test]
 fn reader_groups_read_alike_with_a_shared_threshold_cache() {
-    use super::{Thresholds, scan_reader, scan_reader_with};
+    use super::{Effort, Thresholds, scan_reader, scan_reader_with};
     use barcode_multiformat::formats::{AZTEC, DATA_MATRIX, MAXI_CODE, PDF417, QR_CODE};
     let report = |scan: &barcode_multiformat::Scan| {
         format!(
@@ -150,16 +150,10 @@ fn reader_groups_read_alike_with_a_shared_threshold_cache() {
         ] {
             let mut shared = Thresholds::new(&image, width, height);
             for mask in groups {
+                let (size, request) = ([width, height], Effort::Medium.request(mask, 1));
                 assert_eq!(
-                    report(&scan_reader_with(
-                        &image,
-                        [width, height],
-                        mask,
-                        1,
-                        super::COMPILED_MODE,
-                        &mut shared
-                    )),
-                    report(&scan_reader(&image, width, height, mask, 1)),
+                    report(&scan_reader_with(&image, size, request, &mut shared)),
+                    report(&scan_reader(&image, size, request)),
                     "block {block} mask {mask}"
                 );
             }
@@ -167,7 +161,6 @@ fn reader_groups_read_alike_with_a_shared_threshold_cache() {
     }
 }
 
-#[cfg(not(feature = "low"))]
 #[test]
 fn localized_only_selections_leave_shared_grayscale_untouched() {
     use super::scan_additional;
@@ -186,7 +179,8 @@ fn localized_only_selections_leave_shared_grayscale_untouched() {
         };
         let mut gray = vec![23, 41, 79];
         for mask in [CODE39, CODABAR, EAN13 | ITF] {
-            let (scans, coverage) = scan_additional(image, mask, false, &mut gray).unwrap();
+            let options = super::ScanOptions::default();
+            let (scans, coverage) = scan_additional(image, options, mask, &mut gray).unwrap();
             assert!(scans.is_empty());
             assert_eq!(coverage, [] as [crate::Quad; 0]);
             assert_eq!(gray, [23, 41, 79]);

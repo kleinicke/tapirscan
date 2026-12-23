@@ -1,14 +1,16 @@
-//! Safe full-image facade for one compile-time-selected scanner mode.
+//! The scanner engine: one scan of a whole image in a mode chosen per scan.
 #![forbid(unsafe_code)]
 mod fast_linear;
 mod format_registry;
+pub mod formats;
 mod geometry;
 mod linear_duplicates;
-#[cfg(not(feature = "low"))]
+mod matrix_frontend;
 mod pipeline;
 mod read;
 #[path = "pipeline/segment_voting.rs"]
 mod segment_voting;
+mod signal_recovery;
 mod texture;
 mod timer;
 pub use barcode_multiformat::outline::{Proposal, Quad};
@@ -65,15 +67,51 @@ impl<'a> Image<'a> {
             + (at(x0, y1) * (1. - fx) + at(x1, y1) * fx) * fy
     }
 }
+/// How much work a scan may take. High is a Medium scan of the image and of altered copies.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Effort {
+    /// One bounded pass for live frames, which reads linear formats in `fast_linear`.
+    Low,
+    #[default]
+    Medium,
+}
+
+impl Effort {
+    /// Whether this is Medium. A constant in builds without it, which drops its passes.
+    #[inline]
+    pub(crate) const fn is_medium(self) -> bool {
+        cfg!(feature = "mode-medium") && matches!(self, Self::Medium)
+    }
+
+    pub(crate) const fn name(self) -> &'static str {
+        if self.is_medium() { "medium" } else { "low" }
+    }
+
+    /// The detector limits of the 2D readers.
+    pub(crate) const fn detector(self) -> barcode_multiformat::DetectorMode {
+        barcode_multiformat::DetectorMode::Scanner(self.is_medium() as usize)
+    }
+
+    /// A scan with the 2D readers of `mask` at the reader effort `level`.
+    pub(crate) const fn request(self, mask: u64, level: usize) -> barcode_multiformat::Request {
+        barcode_multiformat::Request {
+            mask,
+            effort: level,
+            mode: self.detector(),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 #[expect(
     clippy::struct_excessive_bools,
     reason = "Independent effort and output controls are not mutually exclusive states."
 )]
 pub struct ScanOptions {
+    pub effort: Effort,
     /// Permit early termination at an accepted stage boundary.
     pub stop_after_first: bool,
-    /// Include localization proposals, search windows and per-candidate evidence.
+    /// Report the regions left unread.
     pub include_regions: bool,
     pub retain_diagnostics: bool,
     /// Run the formats of one scan on separate threads where the host allows it.
@@ -83,6 +121,7 @@ pub struct ScanOptions {
 impl Default for ScanOptions {
     fn default() -> Self {
         Self {
+            effort: Effort::default(),
             stop_after_first: false,
             include_regions: false,
             retain_diagnostics: false,
@@ -90,9 +129,12 @@ impl Default for ScanOptions {
         }
     }
 }
+/// Linear reads of the first boxes that mark a sheet of symbols, whose further boxes
+/// are then decoded too.
+pub(crate) const SHEET_READS: usize = 8;
+
 #[derive(Default)]
 pub struct Scanner {
-    #[cfg(not(feature = "low"))]
     localizer: barcode_multiformat::stripes::Detector,
     additional_gray: Vec<u8>,
     fast_profiles: barcode_multiformat::fast_profile::Sampler,
@@ -122,20 +164,3 @@ mod tests {
         }
     }
 }
-
-// Low reads every selection with a linear format in fast_linear, add-ons included, and has
-// no primary retail scan. Medium must never inherit the bounded Low policy.
-pub(crate) const LOW_FAST_PATH: bool = cfg!(feature = "low");
-
-/// The compiled engine: 0 for Low, 1 for Medium.
-pub const MODE_ID: u32 = if LOW_FAST_PATH { 0 } else { 1 };
-pub const MODE: &str = if LOW_FAST_PATH { "low" } else { "medium" };
-/// Linear reads of the first boxes that mark a sheet of symbols, whose further boxes
-/// are then decoded too.
-pub(crate) const SHEET_READS: usize = 8;
-
-pub mod formats;
-#[cfg(not(feature = "low"))]
-mod signal_recovery;
-
-mod matrix_frontend;

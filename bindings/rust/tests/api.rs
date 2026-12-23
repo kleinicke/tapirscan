@@ -51,17 +51,13 @@ fn micro_pdf417_is_explicit_only() {
     );
 }
 
-/// Modes compiled into this test build: all by default, fewer with
-/// `--no-default-features --features mode-...`.
-fn compiled_modes() -> Vec<Mode> {
-    [
-        (Mode::Low, cfg!(feature = "mode-low")),
-        (Mode::Medium, cfg!(feature = "mode-medium")),
-        (Mode::High, cfg!(feature = "mode-medium")),
-    ]
-    .into_iter()
-    .filter_map(|(mode, compiled)| compiled.then_some(mode))
-    .collect()
+/// Modes compiled into this test build: Low alone with `--no-default-features`.
+fn compiled_modes() -> &'static [Mode] {
+    if cfg!(feature = "mode-medium") {
+        &[Mode::Low, Mode::Medium, Mode::High]
+    } else {
+        &[Mode::Low]
+    }
 }
 
 #[test]

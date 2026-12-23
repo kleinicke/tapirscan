@@ -1,20 +1,18 @@
 //! `DataBar` symbols that the scan lines of the whole image miss, read on patches of bars.
+use crate::Effort;
 use crate::read::Read;
 use barcode_multiformat::databar_gray::{self, same_symbol};
 use barcode_multiformat::formats::{DATA_BAR, DATA_BAR_EXPANDED};
 use barcode_multiformat::numeric::f64_f32;
 use barcode_multiformat::{Detection, Scan, bar_patches};
 
-/// Patches that may fail beyond those that read: in ordinary photos most are print.
-const PATIENCE: usize = if super::LOW { 1 } else { 3 };
+/// Patches that may fail beyond those that read, in Low and in Medium: in ordinary photos
+/// most are print.
+const PATIENCE: [usize; 2] = [1, 3];
 /// Pixels of the failing patches and of the rows read again on them in one image.
 const PIXELS: f32 = 2.5e6;
-/// Drops of the rows of a symbol per pixel across its bars that are tried.
-const SLOPES: &[f32] = if super::LOW {
-    &[0.]
-} else {
-    &[0., 0.08, -0.08]
-};
+/// Drops of the rows of a symbol per pixel across its bars that are tried in Low and in Medium.
+const SLOPES: [&[f32]; 2] = [&[0.], &[0., 0.08, -0.08]];
 
 /// Reads the patches of the image that `reads` and `scans` do not cover in the `selected`
 /// formats. `None` without a read, since a scan makes the caller merge the unread regions.
@@ -22,6 +20,7 @@ pub(super) fn read(
     pixels: &[u8],
     size: [usize; 2],
     selected: u64,
+    effort: Effort,
     reads: &[Read],
     scans: &[Scan],
 ) -> Option<Scan> {
@@ -35,14 +34,22 @@ pub(super) fn read(
     let scanned = scans.iter().flat_map(|scan| &scan.barcodes);
     let mut known: Vec<_> = known.chain(scanned.map(|read| read.polygon)).collect();
     let mut barcodes: Vec<Detection> = Vec::new();
-    let (mut chances, mut left) = (PATIENCE, PIXELS);
+    let level = usize::from(effort.is_medium());
+    let (mut chances, mut left) = (PATIENCE[level], PIXELS);
     for patch in bar_patches::find(pixels, size, &known) {
         if patch.area() > left {
             continue;
         }
         let mut rest = left;
-        let mut found =
-            databar_gray::read(pixels, size, &patch, formats, SLOPES, &mut rest, &mut known);
+        let mut found = databar_gray::read(
+            pixels,
+            size,
+            &patch,
+            formats,
+            SLOPES[level],
+            &mut rest,
+            &mut known,
+        );
         let is_new = |read: &Detection| !barcodes.iter().any(|known| same_symbol(known, read));
         found.retain(is_new);
         if found.is_empty() {
@@ -112,7 +119,7 @@ mod tests {
                 unfinished: false,
                 lines: 0,
             };
-            super::read(&gray, size, u64::MAX, &[], &[known])
+            super::read(&gray, size, u64::MAX, Effort::Medium, &[], &[known])
         };
         let all = read(&[]).expect("a scan").barcodes;
         assert_eq!(all.len(), 3);
@@ -162,7 +169,7 @@ mod tests {
     #[test]
     fn nothing_is_added_without_a_read() {
         let (gray, size) = page(1);
-        let read = |gray: &[u8], formats| read(gray, size, formats, &[], &[]);
+        let read = |gray: &[u8], formats| read(gray, size, formats, Effort::Medium, &[], &[]);
         assert_eq!(texts(read(&gray, u64::MAX).as_ref()), ["0113454238512455"]);
         assert!(read(&gray, !(DATA_BAR | DATA_BAR_EXPANDED)).is_none());
         assert!(read(&vec![230; gray.len()], u64::MAX).is_none());

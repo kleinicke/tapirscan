@@ -6,16 +6,16 @@
 //! profiles across the decoded symbol (`barcode_multiformat::addon_profile`) and,
 //! under `require`, withholds retail results without one.
 
-use super::{EanAddOnPolicy, LOW};
+use super::EanAddOnPolicy;
 use crate::{Image, ScanOptions};
 use barcode_multiformat::numeric::f64_f32;
 use scanner_types::{EngineScan, UndecodedRegion};
 use serde_json::{Value, json};
 
 /// Grayscale profiles across an EAN/UPC result on which the supplement reader looks for a
-/// supplement; two must agree. The extra profiles cross supplements that only part of the
-/// symbol height shows sharply.
-const SUPPLEMENT_PROFILES: usize = if LOW { 3 } else { 5 };
+/// supplement in Low and in Medium; two must agree. The extra profiles cross supplements that
+/// only part of the symbol height shows sharply.
+const SUPPLEMENT_PROFILES: [usize; 2] = [3, 5];
 
 fn is_retail(format: &str) -> bool {
     matches!(format, "EAN13" | "UPCA" | "EAN8" | "UPCE")
@@ -43,7 +43,7 @@ pub(super) fn apply(
                 &barcode.polygon.map(|point| point.map(f64_f32)),
                 barcode.format.as_str(),
                 &barcode.text,
-                SUPPLEMENT_PROFILES,
+                SUPPLEMENT_PROFILES[usize::from(options.effort.is_medium())],
             );
         }
     }

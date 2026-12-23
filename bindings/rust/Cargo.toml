@@ -11,7 +11,7 @@ homepage = "https://tapirscan.dev"
 readme = "README.md"
 keywords = ["barcode", "scanner", "ean", "qrcode", "image"]
 categories = ["multimedia::images", "computer-vision"]
-include = ["api/**", "generated/**", "tests/**", "examples/**", "LICENSE", "THIRD_PARTY_NOTICES.md", "README.md", "provenance.json", "build.rs"]
+include = ["api/**", "generated/**", "tests/**", "examples/**", "LICENSE", "THIRD_PARTY_NOTICES.md", "README.md", "provenance.json"]
 autoexamples = true
 
 [lib]
@@ -27,10 +27,9 @@ image = { version = "0.25.10", default-features = false, optional = true }
 default = ["image", "mode-low", "mode-medium"]
 image = ["dep:image"]
 
-# Each mode feature adds one engine, so features from different dependents only ever
-# combine. For a smaller build, disable default features and list modes.
+# Every build scans in Low. For a smaller one without the other modes, disable the default
+# features.
 mode-low = []
-# Medium and High run the same engine.
 mode-medium = []
 mode-high = ["mode-medium"]
 mode-very-high = ["mode-medium"]

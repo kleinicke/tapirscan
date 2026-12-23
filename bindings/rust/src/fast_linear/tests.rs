@@ -417,14 +417,15 @@ fn speck_retries_stay_bounded_in_boxes_without_reads() {
         [[0., 0.], [9., 0.], [9., 9.], [0., 9.]],
         linear::EAN8,
     );
+    candidate.despeckled = true;
     let mut sampler = barcode_multiformat::fast_profile::Sampler::default();
     set_runs(&mut sampler, true);
     assert!(despeckle(&mut candidate, &mut sampler));
     sampler.restore_specks();
-    // The unlocalized full-frame axes never retry.
-    candidate.localized = false;
+    // Full-frame axes and the boxes of Medium never retry.
+    candidate.despeckled = false;
     assert!(!despeckle(&mut candidate, &mut sampler));
-    candidate.localized = true;
+    candidate.despeckled = true;
     // Rows without specks count as fruitless attempts; a box that no row decoded stops.
     set_runs(&mut sampler, false);
     for _ in 0..SPECK_MISSES {
@@ -447,7 +448,6 @@ fn speck_retries_stay_bounded_in_boxes_without_reads() {
 }
 
 /// On a sheet, the box of a symbol leads to those beside it.
-#[cfg(not(feature = "low"))]
 #[test]
 fn the_symbols_beside_a_read_one_are_read() {
     const EAN8: &str = "1010001011010111101111010110111010101001110111001010001001011100101";

@@ -3,7 +3,7 @@
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     io::{self, Read},
     ops::Range,
 };
@@ -11,13 +11,11 @@ use std::{
 #[derive(Deserialize)]
 struct Request {
     namespace: String,
-    features: BTreeSet<String>,
     aliases: BTreeMap<String, String>,
     files: BTreeMap<String, String>,
 }
 #[derive(Serialize)]
 struct Response {
-    flags: BTreeMap<String, bool>,
     files: BTreeMap<String, String>,
 }
 struct Edit {
@@ -26,7 +24,6 @@ struct Edit {
 }
 struct Rewriter<'a> {
     request: &'a Request,
-    flags: BTreeMap<String, bool>,
 }
 fn ident(token: Option<&TokenTree>, name: &str) -> bool {
     matches!(token, Some(TokenTree::Ident(value)) if value == name)
@@ -48,13 +45,7 @@ fn export_attribute(group: &proc_macro2::Group) -> bool {
     false
 }
 impl Rewriter<'_> {
-    fn visit(
-        &mut self,
-        stream: TokenStream,
-        configuration: bool,
-        attribute: bool,
-        edits: &mut Vec<Edit>,
-    ) -> Result<(), String> {
+    fn visit(&self, stream: TokenStream, edits: &mut Vec<Edit>) {
         let tokens: Vec<_> = stream.into_iter().collect();
         let mut index = 0;
         while index < tokens.len() {
@@ -69,28 +60,6 @@ impl Rewriter<'_> {
                     replacement: String::new(),
                 });
                 index += 2;
-                continue;
-            }
-            if configuration && ident(Some(token), "feature") && punct(tokens.get(index + 1), '=') {
-                let literal = tokens.get(index + 2).ok_or("missing feature literal")?;
-                let TokenTree::Literal(value) = literal else {
-                    return Err("feature must have a string literal".into());
-                };
-                let feature = syn::parse_str::<syn::LitStr>(&value.to_string())
-                    .map_err(|e| e.to_string())?
-                    .value();
-                let name = format!(
-                    "tapirscan_{}_{}",
-                    self.request.namespace,
-                    feature.replace('-', "_")
-                );
-                self.flags
-                    .insert(name.clone(), self.request.features.contains(&feature));
-                edits.push(Edit {
-                    range: token.span().byte_range().start..literal.span().byte_range().end,
-                    replacement: name,
-                });
-                index += 3;
                 continue;
             }
             if let TokenTree::Ident(name) = token {
@@ -119,37 +88,15 @@ impl Rewriter<'_> {
                 }
             }
             if let TokenTree::Group(group) = token {
-                let previous = index.checked_sub(1).and_then(|i| tokens.get(i));
-                let macro_name = index.checked_sub(2).and_then(|i| tokens.get(i));
-                if attribute && ident(previous, "cfg_attr") {
-                    let inner: Vec<_> = group.stream().into_iter().collect();
-                    let comma = inner
-                        .iter()
-                        .position(|t| punct(Some(t), ','))
-                        .ok_or("cfg_attr needs an attribute")?;
-                    self.visit(inner[..comma].iter().cloned().collect(), true, false, edits)?;
-                    self.visit(
-                        inner[comma + 1..].iter().cloned().collect(),
-                        false,
-                        true,
-                        edits,
-                    )?;
-                } else {
-                    let cfg = configuration
-                        || (attribute && ident(previous, "cfg"))
-                        || (punct(previous, '!') && ident(macro_name, "cfg"));
-                    let attr = group.delimiter() == Delimiter::Bracket && punct(previous, '#');
-                    self.visit(group.stream(), cfg, attr, edits)?;
-                }
+                self.visit(group.stream(), edits);
             }
             index += 1;
         }
-        Ok(())
     }
-    fn rewrite(&mut self, source: &str) -> Result<String, String> {
+    fn rewrite(&self, source: &str) -> Result<String, String> {
         let tokens = source.parse::<TokenStream>().map_err(|e| e.to_string())?;
         let mut edits = Vec::new();
-        self.visit(tokens, false, false, &mut edits)?;
+        self.visit(tokens, &mut edits);
         edits.sort_by_key(|edit| edit.range.start);
         let mut result = String::with_capacity(source.len());
         let mut cursor = 0;
@@ -185,10 +132,7 @@ impl Rewriter<'_> {
     }
 }
 fn transform(request: &Request) -> Result<Response, String> {
-    let mut rewriter = Rewriter {
-        request,
-        flags: BTreeMap::new(),
-    };
+    let rewriter = Rewriter { request };
     let mut files = BTreeMap::new();
     for (path, source) in &request.files {
         files.insert(
@@ -198,10 +142,7 @@ fn transform(request: &Request) -> Result<Response, String> {
                 .map_err(|e| format!("{path}: {e}"))?,
         );
     }
-    Ok(Response {
-        files,
-        flags: rewriter.flags,
-    })
+    Ok(Response { files })
 }
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut input = String::new();
@@ -217,8 +158,7 @@ mod tests {
     use super::*;
     fn run(source: &str) -> Response {
         transform(&Request {
-            namespace: "core_low".into(),
-            features: BTreeSet::from(["mode-low".into()]),
+            namespace: "scanner".into(),
             aliases: BTreeMap::from([("decoder".into(), "shared".into())]),
             files: BTreeMap::from([("lib.rs".into(), source.into())]),
         })
@@ -232,29 +172,8 @@ mod tests {
             output.files["lib.rs"],
             input.replace(
                 "{ crate::scan(); decoder::read();",
-                "{ crate::engine::core_low::scan(); crate::engine::shared::read();"
+                "{ crate::engine::scanner::scan(); crate::engine::shared::read();"
             )
-        );
-        assert!(output.flags.is_empty());
-    }
-    #[test]
-    fn rewrites_cfg_attributes_and_macros_but_not_ordinary_assignments() {
-        let input = r#"#[cfg(all(feature="mode-low", target_arch="wasm32"))]
-#[cfg_attr(not(feature = "mode-high"), allow(dead_code))]
-fn f() { let feature = "mode-low"; assert!(cfg!(feature = "mode-high")); crate::scan(); }
-"#;
-        let output = run(input);
-        let text = &output.files["lib.rs"];
-        assert!(text.contains("all(tapirscan_core_low_mode_low, target_arch=\"wasm32\")"));
-        assert!(text.contains("not(tapirscan_core_low_mode_high)"));
-        assert!(text.contains("cfg!(tapirscan_core_low_mode_high)"));
-        assert!(text.contains("let feature = \"mode-low\""));
-        assert_eq!(
-            output.flags,
-            BTreeMap::from([
-                ("tapirscan_core_low_mode_low".into(), true),
-                ("tapirscan_core_low_mode_high".into(), false)
-            ])
         );
     }
     #[test]
@@ -264,7 +183,7 @@ fn f() { let feature = "mode-low"; assert!(cfg!(feature = "mode-high")); crate::
         );
         assert_eq!(
             output.files["lib.rs"],
-            " pub extern \"C\" fn f() {}\n fn g() {}\nuse {crate::engine::core_low::a, crate::engine::shared::{b,c}};"
+            " pub extern \"C\" fn f() {}\n fn g() {}\nuse {crate::engine::scanner::a, crate::engine::shared::{b,c}};"
         );
     }
     #[test]
@@ -277,30 +196,9 @@ fn f() { let feature = "mode-low"; assert!(cfg!(feature = "mode-high")); crate::
         );
     }
     #[test]
-    fn scopes_feature_rewrites_to_predicates() {
-        let input = r#"#[cfg_attr(feature="mode-low", custom(feature="literal"), cfg(feature="mode-high"))]
-fn f() { cfg(feature="ordinary"); }
-"#;
-        let output = run(input);
-        let text = &output.files["lib.rs"];
-        assert!(text.contains("cfg_attr(tapirscan_core_low_mode_low, custom(feature=\"literal\"), cfg(tapirscan_core_low_mode_high))"));
-        assert!(text.contains("cfg(feature=\"ordinary\")"));
-        assert_eq!(output.flags.len(), 2);
-    }
-    #[test]
-    fn retains_conditional_exports_under_the_relocated_feature() {
-        let output = run("#[cfg_attr(feature=\"ffi\", no_mangle)] fn f() {}");
-        assert_eq!(
-            output.files["lib.rs"],
-            "#[cfg_attr(tapirscan_core_low_ffi, no_mangle)] fn f() {}"
-        );
-        assert!(!output.flags["tapirscan_core_low_ffi"]);
-    }
-    #[test]
     fn reports_invalid_input_with_filename() {
         let request = Request {
             namespace: "x".into(),
-            features: BTreeSet::new(),
             aliases: BTreeMap::new(),
             files: BTreeMap::from([("broken.rs".into(), "fn {".into())]),
         };

@@ -1,6 +1,5 @@
 use super::*;
 
-#[cfg(feature = "low")]
 #[test]
 fn contrast_shortcut_preserves_boundary_color_and_budget_semantics() {
     for channels in [1, 3, 4] {

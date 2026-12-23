@@ -14,9 +14,9 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import BinaryIO, cast
+from typing import BinaryIO
 
-from build import MODES, ROOT, rust_toolchain
+from build import ROOT, rust_toolchain
 
 if sys.platform == "win32":
     import msvcrt
@@ -35,10 +35,9 @@ BUSY = {errno.EACCES, errno.EAGAIN, errno.EWOULDBLOCK, errno.EDEADLK}
 
 @dataclass
 class Module:
-    """Namespace and compile-time selection for one embedded crate."""
+    """Namespace of one embedded crate and of the crates that it uses."""
 
     namespace: str
-    features: set[str]
     aliases: dict[str, str]
 
 
@@ -48,8 +47,8 @@ def copy_module(
     module: Module,
     *,
     rewriter: Path,
-) -> dict[str, bool]:
-    """Relocate crate paths and select mode features; keep target cfgs intact."""
+) -> None:
+    """Relocate the crate paths of `source` into `module`."""
     files = {
         str(path.relative_to(source)): path.read_text(encoding="utf-8")
         for path in sorted(source.rglob("*.rs"))
@@ -60,7 +59,6 @@ def copy_module(
             input=json.dumps(
                 {
                     "namespace": module.namespace,
-                    "features": sorted(module.features),
                     "aliases": module.aliases,
                     "files": files,
                 }
@@ -73,7 +71,6 @@ def copy_module(
         target = destination / ("mod.rs" if relative == "lib.rs" else relative)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text, encoding="utf-8")
-    return cast("dict[str, bool]", result["flags"])
 
 
 def source_rewriter() -> Path:
@@ -136,77 +133,22 @@ def assemble(destination: Path) -> None:
     shutil.copytree(binding / "tests", destination / "tests")
     shutil.copytree(binding / "examples", destination / "examples")
     generated = destination / "generated"
-    modules = []
-    flags = {}
-    for mode in MODES:
-        name = mode.replace("-", "_")
-        flags.update(
-            copy_module(
-                binding / "src",
-                generated / name,
-                Module(
-                    name,
-                    {mode},
-                    {
-                        "barcode_multiformat": "multiformat",
-                        "scanner_types": "crate::types",
-                        "scanner_timer": "crate::timer",
-                    },
-                ),
-                rewriter=rewriter,
-            )
-        )
-        gate = f"#[cfg(tapirscan_mode_{name})]"
-        modules.append(f"{gate}\npub(crate) mod {name};")
-    flags.update(
-        copy_module(
-            ROOT / "multiformat/src",
-            generated / "multiformat",
-            Module("multiformat", set(), {}),
-            rewriter=rewriter,
-        )
-    )
-    # Low alone uses only part of the readers.
-    modules.append(
-        "#[cfg_attr(not(tapirscan_mode_medium), allow(dead_code))]\n"
-        "pub(crate) mod multiformat;"
-    )
-    (generated / "mod.rs").write_text("\n".join(modules) + "\n", encoding="utf-8")
-    entries = [
-        f'    ("{name}", {str(enabled).lower()}),'
-        for name, enabled in sorted(flags.items())
-    ]
-    mode_entries = [
-        f'    ("tapirscan_mode_{m.replace("-", "_")}", '
-        f'"CARGO_FEATURE_MODE_{m.replace("-", "_").upper()}"),'
-        for m in MODES
-    ]
-    (destination / "build.rs").write_text(
-        "const FLAGS: &[(&str, bool)] = &[\n"
-        + "\n".join(entries)
-        + "\n];\n"
-        + "const MODES: &[(&str, &str)] = &[\n"
-        + "\n".join(mode_entries)
-        + "\n];\n"
-        + "fn main() {\n"
-        + "    for (name, feature) in MODES {\n"
-        + '        println!("cargo::rustc-check-cfg=cfg({name})");\n'
-        + '        println!("cargo::rerun-if-env-changed={feature}");\n'
-        + "        if std::env::var_os(feature).is_some() {\n"
-        + '            println!("cargo::rustc-cfg={name}");\n'
-        + "        }\n    }\n"
-        + '    println!("cargo::rerun-if-changed=build.rs");\n'
-        + "    for (name, enabled) in FLAGS {\n"
-        + '        println!("cargo::rustc-check-cfg=cfg({name})");\n'
-        + '        if *enabled { println!("cargo::rustc-cfg={name}"); }\n'
-        + "    }\n}\n",
-        encoding="utf-8",
+    aliases = {
+        "barcode_multiformat": "multiformat",
+        "scanner_types": "crate::types",
+        "scanner_timer": "crate::timer",
+    }
+    for source, module in [
+        (binding / "src", Module("scanner", aliases)),
+        (ROOT / "multiformat/src", Module("multiformat", {})),
+    ]:
+        copy_module(source, generated / module.namespace, module, rewriter=rewriter)
+    (generated / "mod.rs").write_text(
+        "pub(crate) mod multiformat;\npub(crate) mod scanner;\n", encoding="utf-8"
     )
     provenance = {
-        "modes": list(MODES),
         "adaptations": [
             "crate paths relocated into private modules",
-            "mode features fixed as private namespaced cfg flags",
             "C exports use Rust symbol mangling",
             (
                 "edge-weight test preserves exact decisions with "
@@ -237,9 +179,6 @@ def assemble(destination: Path) -> None:
                 ROOT / "tools/package-source/src/main.rs",
             ]
         },
-        "buildScriptSha256": hashlib.sha256(
-            (destination / "build.rs").read_bytes()
-        ).hexdigest(),
         "generatedHashes": {
             str(p.relative_to(destination)): hashlib.sha256(p.read_bytes()).hexdigest()
             for p in sorted(generated.rglob("*"))

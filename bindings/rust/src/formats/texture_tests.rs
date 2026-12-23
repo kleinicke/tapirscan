@@ -29,7 +29,6 @@ fn checkerboard(cell: usize) -> Vec<u8> {
     })
 }
 
-#[cfg(not(feature = "low"))]
 fn rings(period: f64) -> Vec<u8> {
     use barcode_multiformat::numeric::usize_f64;
     frame(|x, y| {
@@ -56,7 +55,6 @@ fn texts(data: &[u8], mask: u64) -> Vec<String> {
 }
 
 /// The passes of other formats merge the unread regions only where they add something.
-#[cfg(not(feature = "low"))]
 #[test]
 fn unread_regions_beside_a_retail_symbol_stay() {
     let ean13 = b"10100011010100111001001101100010010001011100101010111001010001001010000111010011100101001110101";
@@ -80,7 +78,6 @@ fn unread_regions_beside_a_retail_symbol_stay() {
 }
 
 /// Bars this faint give no box in the first vote.
-#[cfg(not(feature = "low"))]
 #[test]
 fn faint_symbols_are_read_in_a_frame_without_other_reads() {
     // Start, LGLLGG digits, centre, R digits, end.
@@ -117,7 +114,6 @@ fn periodic_textures_give_no_linear_reads() {
 }
 
 /// The boxes that the retail scan of a frame without a symbol keeps.
-#[cfg(not(feature = "low"))]
 fn retail_boxes(image: Image<'_>) -> usize {
     let mut sampler = barcode_multiformat::fast_profile::Sampler::default();
     let found = crate::pipeline::scan(image, RETAIL_MASK, false, &[], &mut sampler).unwrap();
@@ -127,7 +123,6 @@ fn retail_boxes(image: Image<'_>) -> usize {
 
 /// Ring boxes once drove every retail retry and crop recovery (about 8 times the work
 /// of a photo); none of them may reach decoding.
-#[cfg(not(feature = "low"))]
 #[test]
 fn ring_frames_keep_no_retail_proposals() {
     for period in [10., 16.] {
@@ -138,7 +133,6 @@ fn ring_frames_keep_no_retail_proposals() {
 }
 
 /// Bars 1 to 4 pixels wide, drawn anew every 8 rows (a deterministic generator).
-#[cfg(not(feature = "low"))]
 fn random_bars(width: usize, height: usize) -> Vec<u8> {
     let mut state = 0x9E37_79B9_7F4A_7C15_u64;
     let mut next = move || {
@@ -166,7 +160,6 @@ fn random_bars(width: usize, height: usize) -> Vec<u8> {
 
 /// Random bar patterns must keep no retail proposals: decoding them is expensive
 /// and risks a false EAN-8 read.
-#[cfg(not(feature = "low"))]
 #[test]
 fn random_bar_frames_keep_no_retail_proposals() {
     let (width, height) = (960, 960);
@@ -184,7 +177,6 @@ fn random_bar_frames_keep_no_retail_proposals() {
 
 /// Pixel quantization hides the repetition of 3- and 4-pixel rings and of 3-pixel stripes
 /// at 7 degrees from run widths; boxes along such stripes follow their moire.
-#[cfg(not(feature = "low"))]
 #[test]
 fn fine_ring_and_stripe_frames_keep_few_retail_proposals() {
     use barcode_multiformat::numeric::usize_f64;

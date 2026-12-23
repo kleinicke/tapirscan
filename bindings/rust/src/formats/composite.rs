@@ -27,7 +27,7 @@ use barcode_multiformat::{Detection, binarization, regions};
 
 use super::gray_image;
 use crate::geometry::overlap_quads;
-use crate::{Error, Image};
+use crate::{Effort, Error, Image};
 
 /// Linear formats that carry a composite component.
 pub(super) const LINEAR: u64 =
@@ -583,7 +583,12 @@ fn reduce(source: &[u8], [width, height]: [usize; 2], factor: usize) -> (Vec<u8>
 
 /// The component reads of `pixels`. Only GS1-128 carries a CC-C, so only
 /// `wide` symbols run the PDF417 reader.
-fn components(pixels: &[u8], [width, height]: [usize; 2], wide: bool) -> Vec<Detection> {
+fn components(
+    pixels: &[u8],
+    [width, height]: [usize; 2],
+    wide: bool,
+    effort: Effort,
+) -> Vec<Detection> {
     const ONLY: Stacked = Stacked {
         plain: false,
         composite: true,
@@ -601,7 +606,7 @@ fn components(pixels: &[u8], [width, height]: [usize; 2], wide: bool) -> Vec<Det
             pixels,
             [width, height],
             1,
-            crate::formats::COMPILED_MODE,
+            effort.detector(),
             &mut regions,
             &mut binary_images,
         );
@@ -614,6 +619,7 @@ fn components(pixels: &[u8], [width, height]: [usize; 2], wide: bool) -> Vec<Det
 /// as `GS1Composite` reads for [`pair`].
 pub(super) fn locate(
     image: Image<'_>,
+    effort: Effort,
     scan: &mut EngineScan,
     gray: &mut Vec<u8>,
 ) -> Result<(), Error> {
@@ -657,7 +663,7 @@ pub(super) fn locate(
         gray_image(image, gray)?;
         let wide = copies.iter().any(|&(_, wide)| wide);
         add(
-            components(gray, [image.width, image.height], wide),
+            components(gray, [image.width, image.height], wide, effort),
             &|point| point,
         );
     } else {
@@ -683,7 +689,7 @@ pub(super) fn locate(
             } else {
                 copy.render(gray, [crop.width, crop.height], [x0, y0], 1, &mut pixels);
             }
-            add(components(&pixels, copy.size, *wide), &|point| {
+            add(components(&pixels, copy.size, *wide, effort), &|point| {
                 copy.point(point)
             });
         }

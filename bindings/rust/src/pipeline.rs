@@ -1,6 +1,6 @@
 //! The retail scan of Medium: EAN-13 (with UPC-A) in the rows of the boxes of the bar-segment
 //! vote, then EAN-13, EAN-8 and UPC-E in the gray levels of those that stay unread.
-use super::{Error, Image, Proposal, Quad, read::Read, segment_voting};
+use super::{Effort, Error, Image, Proposal, Quad, read::Read, segment_voting};
 use barcode_multiformat::fast_profile::Sampler;
 
 /// Boxes scanned together.
@@ -314,7 +314,7 @@ fn without_textures(mut proposals: Vec<Proposal>, image: Image<'_>) -> Vec<Propo
 /// The boxes of the bar-segment vote, one for each symbol, with the first one again sheared to
 /// follow its bars, and those beyond the proposal limit.
 fn localize(image: Image<'_>) -> Result<(Vec<Proposal>, Vec<Proposal>), Error> {
-    let voted = segment_voting::localize(image);
+    let voted = segment_voting::localize(image, Effort::Medium);
     let mut proposals = without_textures(voted.proposals, image);
     let im = image.view()?;
     let sheared = proposals

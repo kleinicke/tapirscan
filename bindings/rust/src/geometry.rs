@@ -58,7 +58,6 @@ pub(crate) fn adjacent_strips(a: &crate::Quad, b: &crate::Quad) -> bool {
 
 /// What the `reads` on `quad` leave of it along its first side: the parts at least half as
 /// long as the shortest read, or all of it without one.
-#[cfg(not(feature = "low"))]
 pub(crate) fn open_parts(quad: &crate::Quad, reads: &[crate::Quad]) -> Vec<crate::Quad> {
     let [origin, right, far, down] = *quad;
     let u = [right[0] - origin[0], right[1] - origin[1]];
@@ -140,7 +139,7 @@ pub(crate) fn overlap_quads(first_quad: &crate::Quad, second_quad: &crate::Quad)
     )
 }
 
-#[cfg(all(test, not(feature = "low")))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

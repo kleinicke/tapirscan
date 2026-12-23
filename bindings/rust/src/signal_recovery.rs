@@ -15,7 +15,7 @@ impl CropCopy {
 }
 
 /// How [`region_retries`] reads a region's crop: the reader formats, the detector mode
-/// (`formats::scan_reader_with_mode`) and the copies, in order.
+/// (`formats::scan_reader`) and the copies, in order.
 pub(crate) struct CropReader {
     pub mask: u64,
     pub mode: barcode_multiformat::DetectorMode,
@@ -55,14 +55,12 @@ pub(crate) fn region_retries(
             CropCopy::Sharpened => (barcode_multiformat::qr_enhance::sharpen(&crop, w, h), 1),
             CropCopy::Doubled => (double(&crop, w, h), 2),
         };
-        let mut retry = crate::formats::scan_reader_with_mode(
-            &image,
-            w * scale,
-            h * scale,
-            reader.mask,
-            1,
-            reader.mode,
-        );
+        let request = barcode_multiformat::Request {
+            mask: reader.mask,
+            effort: 1,
+            mode: reader.mode,
+        };
+        let mut retry = crate::formats::scan_reader(&image, [w * scale, h * scale], request);
         retry.barcodes.retain(|r| {
             !(reader.mask == barcode_multiformat::formats::AZTEC
                 && r.text.len() == 3
@@ -138,7 +136,8 @@ pub(crate) fn reduced_retry(
         .max(2);
     let (small, w, h) =
         barcode_multiformat::qr_frontend::window_pixels(pixels, width, window, factor);
-    let mut retry = crate::formats::scan_reader(&small, w, h, mask, 1);
+    let request = crate::Effort::Medium.request(mask, 1);
+    let mut retry = crate::formats::scan_reader(&small, [w, h], request);
     map_back(
         &mut retry,
         barcode_multiformat::numeric::usize_f32(factor),

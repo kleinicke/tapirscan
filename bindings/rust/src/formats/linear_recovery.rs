@@ -261,7 +261,7 @@ impl Scanner {
             return Ok(None);
         }
         let start = crate::timer::Timer::start();
-        let proposals = crate::segment_voting::localize(image).proposals;
+        let proposals = crate::segment_voting::localize(image, options.effort).proposals;
         let mut profiles = std::mem::take(&mut self.fast_profiles);
         let mask = mask & FIRST_PASS_LINEAR;
         let found = profiles.with_source_cache(image.view()?, |sampler| {
@@ -297,7 +297,7 @@ impl Scanner {
             let (proposals, further) = if let Some(retail) = retail {
                 (retail.proposals.as_slice(), retail.further.as_slice())
             } else {
-                let voted = crate::segment_voting::localize(image);
+                let voted = crate::segment_voting::localize(image, options.effort);
                 localized = voted.proposals;
                 voted_further = voted.more;
                 (localized.as_slice(), voted_further.as_slice())
