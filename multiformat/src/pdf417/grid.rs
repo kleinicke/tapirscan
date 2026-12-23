@@ -32,6 +32,10 @@ const MIN_LINES: usize = 4;
 const GROUP_ROWS: usize = 6;
 /// Share of a row's height whose lines are averaged.
 const ROW_CORE: f32 = 0.45;
+/// Blur from row to row, per blur along the rows. Above one, as the rows beside a row are mixed
+/// themselves: their light is taken off a little too small. Chosen on photos, 1 to 1.6 read about
+/// as well.
+const ROW_BLUR: f32 = 1.4;
 /// The median misfit of the row indicators beside the guards of a symbol at most.
 const INDICATOR_ERROR: f32 = 0.55;
 /// Lines whose row indicators are read at most.
@@ -43,6 +47,13 @@ const LEVEL_LINES: usize = 16;
 const LEAST_END: f32 = 0.3;
 /// What the column count of the indicators adds to the likeness.
 const COUNTED: f32 = 0.6;
+/// How much longer or shorter than its guard tells a symbol may be, as a share of its length: a
+/// little, or more if its row indicators agree on the column count, as the modules of a bent or
+/// tilted label change their width along the rows.
+const SLACK: f32 = 0.035;
+const STRETCH: f32 = 0.25;
+/// What an end loses of its likeness for the `SLACK`, or a quarter of the `STRETCH`, it is away.
+const AWAY: f32 = 0.05;
 /// Quarter modules by which the first and the last line may disagree on the end.
 const END_TURN: isize = 8;
 /// Share of a row that a crop must cut off to be laid out anew.
@@ -156,17 +167,23 @@ impl Templates {
         }
     }
 
-    /// The codeword of `clusters` most like the gray levels `line` from `start` on.
-    fn best(&self, line: &[f32], start: isize, clusters: std::ops::Range<usize>) -> Option<Match> {
+    /// The codeword of `clusters` most like the gray `level` of a line from `start` on.
+    fn best(
+        &self,
+        level: impl Fn(usize) -> f32,
+        width: usize,
+        start: isize,
+        clusters: std::ops::Range<usize>,
+    ) -> Option<Match> {
         let pixel = |at: isize| {
-            let at = usize::try_from(at).ok();
-            at.and_then(|at| line.get(at)).map_or(255., |&v| v)
+            let at = usize::try_from(at).ok().filter(|&at| at < width);
+            at.map_or(255., &level)
         };
         let mut values = vec![0f32; self.samples];
         let mut used = 0;
         for (k, value) in values.iter_mut().enumerate() {
             let at = start + (k * self.stride).cast_signed();
-            if at >= line.len().cast_signed() {
+            if at >= width.cast_signed() {
                 break;
             }
             *value = (0..self.stride)
@@ -289,18 +306,6 @@ impl Bank {
             Templates::new(numeric::usize_f32(quarter) / 4., self.module, self.blur)
         })
     }
-}
-
-/// Best codeword of `clusters` for a cell whose origin is `origin`.
-fn match_cell(
-    bank: &Bank,
-    line: &[f32],
-    origin: f32,
-    clusters: std::ops::Range<usize>,
-) -> Option<Match> {
-    let at = numeric::f32_isize((origin * 4.).round());
-    let set = bank.get(usize::try_from(at.rem_euclid(4)).unwrap_or(0));
-    set.best(line, at.div_euclid(4) + set.first, clusters)
 }
 
 /// The middle line of row `r`: `.0[0] + .0[1] * r + .0[2] * r * r`.
@@ -490,20 +495,11 @@ impl Rows {
         let [left, right] = self.middles.map(|middle| middle.at(row));
         let height = self.height(row);
         let middle = left + (right - left) * part + sink * height + 0.5;
-        let half = height * ROW_CORE / 2.;
-        let y = numeric::f32_usize(middle.max(0.));
-        let from = numeric::f32_usize((middle - half).round().max(0.));
-        let to = numeric::f32_usize((middle + half).round().max(0.));
-        let (from, to) = if to > from { (from, to) } else { (y, y + 1) };
-        if to > crop.height {
-            return None;
-        }
-        let origin = layout.origin(y.min(crop.height - 1), cell) + moved;
+        let y = numeric::f32_usize(middle.max(0.)).min(crop.height - 1);
         let cluster = row % 3;
-        match_cell(
-            &crop.bank,
-            &crop.level(from, to),
-            origin,
+        crop.codeword(
+            crop.row(middle, height)?,
+            layout.origin(y, cell) + moved,
             cluster..cluster + 1,
         )
     }
@@ -563,15 +559,59 @@ struct Crop {
     bank: Bank,
     /// Lines whose start guard agrees with `left`.
     aligned: Vec<usize>,
+    /// Whether the end of the symbol may lie beyond the crop, as at the border of the image.
+    open: bool,
+    /// How far right of its place a pixel was, per square of its distance from the left edge.
+    bend: f32,
 }
 
 impl Crop {
-    /// The mean gray levels of the lines `from..to`.
-    fn level(&self, from: usize, to: usize) -> Vec<f32> {
+    /// The mean gray level of the lines `from..to` at a pixel.
+    fn mean(&self, from: usize, to: usize) -> impl Fn(usize) -> f32 {
         let row = |y: usize| &self.sums[y * self.width..][..self.width];
+        let (above, below) = (row(from), row(to));
         let count = numeric::usize_f32(to - from);
-        let ends = row(to).iter().zip(row(from));
-        ends.map(|(a, b)| (a - b) / count).collect()
+        move |x| (below[x] - above[x]) / count
+    }
+
+    fn line(&self, y: usize) -> Vec<f32> {
+        (0..self.width).map(self.mean(y, y + 1)).collect()
+    }
+
+    /// The gray level at a pixel of a row of `height` around `middle`, without what blur adds
+    /// of the rows beside it.
+    fn row(&self, middle: f32, height: f32) -> Option<impl Fn(usize) -> f32> {
+        let half = height * ROW_CORE / 2.;
+        let core = |middle: f32| {
+            let [y, from, to] = [middle, (middle - half).round(), (middle + half).round()]
+                .map(|y| numeric::f32_usize(y.max(0.)));
+            let (from, to) = if to > from { (from, to) } else { (y, y + 1) };
+            (to <= self.height).then(|| self.mean(from, to))
+        };
+        let own = core(middle)?;
+        let beside = [middle - height, middle + height];
+        let beside = beside.map(|middle| (middle >= half).then(|| core(middle))?);
+        let blur = self.bank.blur * self.module * ROW_BLUR;
+        let part = |y: f32| phi((y * half - height / 2.) / blur) / 3.;
+        let share = part(-0.7) + part(0.) + part(0.7);
+        Some(move |x| {
+            let beside = beside.iter().flatten().map(|level| level(x));
+            own(x) - share * beside.sum::<f32>()
+        })
+    }
+
+    /// The best of `clusters` at an `origin` on a line of this gray `level`.
+    fn codeword(
+        &self,
+        level: impl Fn(usize) -> f32,
+        origin: f32,
+        clusters: std::ops::Range<usize>,
+    ) -> Option<Match> {
+        let at = numeric::f32_isize((origin * 4.).round());
+        let set = self
+            .bank
+            .get(usize::try_from(at.rem_euclid(4)).unwrap_or(0));
+        set.best(level, self.width, at.div_euclid(4) + set.first, clusters)
     }
 
     /// The codewords at an `origin` on `lines`, with the line.
@@ -582,7 +622,7 @@ impl Crop {
     ) -> Vec<(f32, Match)> {
         lines
             .filter_map(|y| {
-                let found = match_cell(&self.bank, &self.level(y, y + 1), origin(y), 0..3);
+                let found = self.codeword(self.mean(y, y + 1), origin(y), 0..3);
                 Some((numeric::usize_f32(y), found?))
             })
             .collect()
@@ -662,7 +702,40 @@ impl Crop {
             module,
             bank: Bank::new(module, blur),
             aligned,
+            open: false,
+            bend: 0.,
         })
+    }
+
+    /// Where a place of these lines was before they were made even.
+    fn before(&self, [x, y]: [f32; 2]) -> [f32; 2] {
+        let along = (x - self.left.0 - self.left.1 * y).max(0.);
+        [x + self.bend * along * along, y]
+    }
+
+    /// The crop with modules as wide as those of the guard all along the rows of a symbol of
+    /// `length` modules, which are a share of `wider` than that on average.
+    fn even(mut self, length: f32, wider: f32) -> Self {
+        let length = self.module * length;
+        self.bend = wider / length;
+        // Rows of narrower modules become longer than the crop.
+        let left = self.left.at(0).max(self.left.at(self.height - 1));
+        let right = numeric::f32_usize((left + length + 4. * self.module).max(0.));
+        let width = self.width.max(right);
+        let mut sums = vec![0.; width * (self.height + 1)];
+        for y in 0..self.height {
+            let line = self.line(y);
+            for x in 0..width {
+                let place = [numeric::usize_f32(x) + 0.5, numeric::usize_f32(y)];
+                let level = interpolate(&line, self.before(place)[0] - 0.5);
+                sums[(y + 1) * width + x] = sums[y * width + x] + level;
+            }
+        }
+        Self {
+            width,
+            sums,
+            ..self
+        }
     }
 
     /// The column count and right edge of a full or Compact symbol that fit the crop best:
@@ -678,7 +751,7 @@ impl Crop {
     /// The best end of a `full` or Compact symbol, and how well it fits.
     fn end(&self, lines: &[usize], full: bool, left: &Indicators) -> Option<(f32, Layout)> {
         let end = End::new(if full { &STOP } else { &[1] }, self.bank.blur);
-        let levels: Vec<Vec<f32>> = lines.iter().map(|&y| self.level(y, y + 1)).collect();
+        let levels: Vec<Vec<f32>> = lines.iter().map(|&y| self.line(y)).collect();
         let (first, last) = (lines[0], *lines.last()?);
         let distance = numeric::usize_f32((last - first).max(1));
         let mut found: Option<(f32, Layout)> = None;
@@ -687,18 +760,30 @@ impl Crop {
                 continue;
             }
             let length = 17. * numeric::usize_f32(columns + if full { 4 } else { 2 }) + 1.;
-            let slack = numeric::f32_isize((length * 0.035 * 4.).clamp(4., 16.));
+            let near = (length * SLACK * 4.).clamp(4., 16.);
+            let told = !self.open && left.columns[columns - 1] > 0.5;
+            let (slack, far) = if told {
+                (length * STRETCH * 4., near.max(length * STRETCH))
+            } else {
+                (near, near)
+            };
+            let slack = numeric::f32_isize(slack);
             // The right edge on a line, `shift` quarter modules beside its place.
             let right = |y: usize, shift: isize| {
                 self.left.at(y) + self.module * (length + numeric::isize_f32(shift) / 4.)
             };
             if right(first, -slack).min(right(last, -slack)) > numeric::usize_f32(self.width) {
-                break;
+                continue;
             }
             let alike = |(&y, line): (&usize, &Vec<f32>)| -> Vec<f32> {
                 let level = |at: f32| interpolate(line, at - 0.5);
                 (-slack..=slack)
-                    .map(|shift| end.alike(|along| level(right(y, shift) + along * self.module)))
+                    .map(|shift| {
+                        // The bars at the end are as much wider again as those before them.
+                        let wider = numeric::isize_f32(shift) / 2. / length;
+                        let module = self.module * (1. + wider);
+                        end.alike(|along| level(right(y, shift) + along * module))
+                    })
                     .collect()
             };
             let alike: Vec<Vec<f32>> = lines.iter().zip(&levels).map(alike).collect();
@@ -715,8 +800,7 @@ impl Crop {
                 let sum: f32 = lines.iter().zip(&alike).map(|(&y, line)| line[at(y)]).sum();
                 // Without an end in sight, the guard tells where it lies.
                 let away = numeric::isize_f32(top.abs() + bottom.abs());
-                let alike =
-                    sum / numeric::usize_f32(lines.len()) - away / numeric::isize_f32(slack) * 0.05;
+                let alike = sum / numeric::usize_f32(lines.len()) - away / far * AWAY;
                 let score = alike.max(0.) + COUNTED * left.columns[columns - 1];
                 if (alike < LEAST_END && away > 0.)
                     || score < LEAST_END
@@ -858,19 +942,25 @@ fn correct(cells: &[Option<Match>], ecc: usize) -> Option<(Vec<usize>, usize)> {
 fn read_oriented(
     gray: &[u8],
     (w, h): (usize, usize),
-    mirrored: bool,
+    [mirrored, open]: [bool; 2],
     allowed: &mut usize,
 ) -> Option<Result<Detection, Quad>> {
     if *allowed == 0 {
         return None;
     }
-    let crop = Crop::new(gray, w, h, mirrored)?;
+    let mut crop = Crop::new(gray, w, h, mirrored)?;
+    crop.open = open;
     let left = Indicators::new(&crop.indicators()?)?;
     *allowed -= 1;
-    let layout = crop.layout(&left)?;
+    let mut layout = crop.layout(&left)?;
+    let wider = layout.module(h / 2) / crop.module - 1.;
+    if wider.abs() > SLACK {
+        crop = crop.even(layout.length, wider);
+        layout = crop.layout(&left)?;
+    }
     let rows = Rows::new(&crop, &layout, &left)?;
     let cells = read_cells(&crop, &layout, &rows);
-    let mut polygon = rows.outline(&layout);
+    let mut polygon = rows.outline(&layout).map(|corner| crop.before(corner));
     if mirrored {
         let turned = polygon.map(|[x, y]| [numeric::usize_f32(w) - x, y]);
         polygon = [1, 0, 3, 2].map(|corner| turned[corner]);
@@ -895,16 +985,17 @@ fn read_oriented(
 
 /// Template-matched read of a rectified crop, in either row direction, or the corners in the
 /// crop of a symbol whose rows it cuts off. Crops with the row indicators of a symbol count
-/// against the reads `allowed`.
+/// against the reads `allowed`. The symbol may end beyond an `open` crop.
 pub(super) fn read(
     gray: &[u8],
     w: usize,
     h: usize,
+    open: bool,
     allowed: &mut usize,
 ) -> Option<Result<Detection, Quad>> {
     [false, true]
         .into_iter()
-        .find_map(|mirrored| read_oriented(gray, (w, h), mirrored, allowed))
+        .find_map(|mirrored| read_oriented(gray, (w, h), [mirrored, open], allowed))
 }
 
 #[cfg(test)]
@@ -955,15 +1046,16 @@ pub(super) mod tests {
         code
     }
 
-    /// The left and right row indicators of a row.
-    fn indicators(row: usize) -> (usize, usize) {
+    /// The left and right row indicators of a row of a symbol with `columns`.
+    fn indicators(row: usize, columns: usize) -> (usize, usize) {
+        let last = ROWS * COLUMNS / columns - 1;
         let base = row / 3 * 30;
-        let upper = (ROWS - 1) / 3;
-        let lower = LEVEL * 3 + (ROWS - 1) % 3;
+        let upper = last / 3;
+        let lower = LEVEL * 3 + last % 3;
         match row % 3 {
-            0 => (base + upper, base + COLUMNS - 1),
+            0 => (base + upper, base + columns - 1),
             1 => (base + lower, base + upper),
-            _ => (base + COLUMNS - 1, base + lower),
+            _ => (base + columns - 1, base + lower),
         }
     }
 
@@ -972,8 +1064,8 @@ pub(super) mod tests {
         let code = codewords();
         let rows = code.chunks(COLUMNS).enumerate();
         rows.map(|(row, values)| Row {
-            left: Some(indicators(row).0),
-            right: Some(indicators(row).1),
+            left: Some(indicators(row, COLUMNS).0),
+            right: Some(indicators(row, COLUMNS).1),
             cluster: row % 3,
             values: values.iter().copied().map(Some).collect(),
             x0: 0.,
@@ -984,51 +1076,57 @@ pub(super) mod tests {
     }
 
     /// Dark and light run widths, in modules, of every row.
-    fn rows(full: bool) -> Vec<Vec<usize>> {
+    fn rows(full: bool, columns: usize) -> Vec<Vec<usize>> {
         let code = codewords();
-        (0..ROWS)
-            .map(|row| {
-                let cluster = row % 3;
-                let (left, right) = indicators(row);
-                let mut values = vec![left];
-                values.extend_from_slice(&code[row * COLUMNS..(row + 1) * COLUMNS]);
-                if full {
-                    values.push(right);
-                }
-                let mut runs = vec![8, 1, 1, 1, 1, 1, 1, 3];
-                for value in values {
-                    let pattern = CODES[cluster][value];
-                    let mut previous = true;
-                    let mut width = 0;
-                    for bit in (0..17).rev().map(|shift| (pattern >> shift) & 1 == 1) {
-                        if bit == previous {
-                            width += 1;
-                        } else {
-                            runs.push(width);
-                            previous = bit;
-                            width = 1;
-                        }
+        let rows = code.chunks(columns).enumerate();
+        rows.map(|(row, code)| {
+            let cluster = row % 3;
+            let (left, right) = indicators(row, columns);
+            let mut values = vec![left];
+            values.extend_from_slice(code);
+            if full {
+                values.push(right);
+            }
+            let mut runs = vec![8, 1, 1, 1, 1, 1, 1, 3];
+            for value in values {
+                let pattern = CODES[cluster][value];
+                let mut previous = true;
+                let mut width = 0;
+                for bit in (0..17).rev().map(|shift| (pattern >> shift) & 1 == 1) {
+                    if bit == previous {
+                        width += 1;
+                    } else {
+                        runs.push(width);
+                        previous = bit;
+                        width = 1;
                     }
-                    runs.push(width);
                 }
-                runs.extend_from_slice(if full {
-                    &[7, 1, 1, 3, 1, 1, 1, 2, 1]
-                } else {
-                    &[1]
-                });
-                runs
-            })
-            .collect()
+                runs.push(width);
+            }
+            runs.extend_from_slice(if full {
+                &[7, 1, 1, 3, 1, 1, 1, 2, 1]
+            } else {
+                &[1]
+            });
+            runs
+        })
+        .collect()
     }
 
     /// Blurred rendering at `module` pixels per module and eight lines per row.
     pub(in crate::pdf417) fn render(full: bool, module: f32, blur: f32) -> (Vec<u8>, usize, usize) {
+        render_wide(full, COLUMNS, module, blur)
+    }
+
+    /// The same codewords in rows of `columns`.
+    fn render_wide(full: bool, columns: usize, module: f32, blur: f32) -> (Vec<u8>, usize, usize) {
         let quiet = 10. * module;
-        let rows = rows(full);
+        let rows = rows(full, columns);
         let modules: usize = rows[0].iter().sum();
         let width = crate::numeric::f32_usize(
             (quiet * 2. + module * crate::numeric::usize_f32(modules)).ceil(),
         );
+        let lines = 8 * ROWS / rows.len();
         let height = 8 * ROWS + 16;
         let mut pixels = vec![255u8; width * height];
         for (row, runs) in rows.iter().enumerate() {
@@ -1047,8 +1145,8 @@ pub(super) mod tests {
                     crate::numeric::f32_u8(255. - 200. * dark.clamp(0., 1.))
                 })
                 .collect();
-            for y in 0..8 {
-                let at = (8 + row * 8 + y) * width;
+            for y in 0..lines {
+                let at = (8 + row * lines + y) * width;
                 pixels[at..at + width].copy_from_slice(&line);
             }
         }
@@ -1057,7 +1155,7 @@ pub(super) mod tests {
 
     /// The text read from a crop.
     fn read(pixels: &[u8], width: usize, height: usize) -> Option<String> {
-        let found = super::read(pixels, width, height, &mut 9)?;
+        let found = super::read(pixels, width, height, false, &mut 9)?;
         found.ok().map(|read| read.text)
     }
 
@@ -1101,6 +1199,88 @@ pub(super) mod tests {
         assert_eq!(read(&bent, width, height).as_deref(), Some(TEXT));
     }
 
+    /// The `pixels` of a line or column at the places that `from` gives.
+    fn moved(pixels: &[u8], width: usize, count: usize, from: impl Fn(f32) -> f32) -> Vec<u8> {
+        let places: Vec<usize> = (0..count)
+            .map(|x| crate::numeric::f32_usize(from(crate::numeric::usize_f32(x) + 0.5).max(0.)))
+            .collect();
+        let line = |line: &[u8]| -> Vec<u8> {
+            places
+                .iter()
+                .map(|&x| line.get(x).copied().unwrap_or(255))
+                .collect()
+        };
+        pixels.chunks(width).flat_map(line).collect()
+    }
+
+    #[test]
+    fn modules_that_grow_or_shrink_along_the_rows_are_made_even() {
+        for (full, columns, share) in [
+            (true, COLUMNS, -0.1),
+            (true, COLUMNS, 0.15),
+            (false, 12, -0.15),
+            (true, 12, -0.12),
+            (true, 12, 0.2),
+        ] {
+            let (pixels, width, height) = render_wide(full, columns, 3., 1.2);
+            let length = crate::numeric::usize_f32(width) - 60.;
+            // The last column is `share` further from the first than the start guard tells.
+            let count = crate::numeric::f32_usize(length * (1. + share)) + 60;
+            let from = |x: f32| {
+                let along = ((x - 30.) / length).max(0.);
+                x + length * (((1. + 4. * share * along).sqrt() - 1.) / (2. * share) - along)
+            };
+            let bent = moved(&pixels, width, count, from);
+            let read = super::read(&bent, count, height, false, &mut 1)
+                .unwrap()
+                .ok()
+                .unwrap();
+            assert_eq!(read.text, TEXT);
+            let right = read.polygon[1][0] - crate::numeric::usize_f32(count - 30);
+            assert!(right.abs() < 4., "{columns} {share} {right}");
+        }
+    }
+
+    #[test]
+    fn a_symbol_whose_end_is_cut_off_is_read_as_long_as_its_guard_tells() {
+        let (pixels, width, height) = render_wide(true, 6, 3., 1.2);
+        // Without the stop pattern, then without half of the row indicators before it.
+        for lost in [18, 28] {
+            let cut = width - 30 - lost * 3;
+            let line = |line: &[u8]| line[..cut].to_vec();
+            let pixels: Vec<u8> = pixels.chunks(width).flat_map(line).collect();
+            let read = super::read(&pixels, cut, height, true, &mut 1).unwrap();
+            assert_eq!(read.ok().unwrap().text, TEXT);
+        }
+    }
+
+    #[test]
+    fn low_rows_are_read_without_the_light_of_the_rows_beside_them() {
+        let (pixels, width, height) = render(true, 3., 1.8);
+        // Rows of four lines, each line blurred with those within a row of it.
+        let low: Vec<&[u8]> = pixels.chunks(width).step_by(2).collect();
+        let weights: Vec<f32> = (0..9)
+            .map(|i| {
+                phi((crate::numeric::usize_f32(i) - 3.5) / 1.9)
+                    - phi((crate::numeric::usize_f32(i) - 4.5) / 1.9)
+            })
+            .collect();
+        let line = |y: usize| {
+            let low = &low;
+            let weights = &weights;
+            (0..width).map(move |x| {
+                let level = |(i, weight): (usize, &f32)| {
+                    let line = low.get((y + i).wrapping_sub(4));
+                    weight * line.map_or(255., |line| f32::from(line[x]))
+                };
+                crate::numeric::f32_u8(weights.iter().enumerate().map(level).sum())
+            })
+        };
+        let height = height / 2;
+        let blurred: Vec<u8> = (0..height).flat_map(line).collect();
+        assert_eq!(read(&blurred, width, height).as_deref(), Some(TEXT));
+    }
+
     #[test]
     fn cells_under_glare_are_missing_not_wrong() {
         // Four check codewords repair two missing cells, but guesses with two wrong ones
@@ -1118,7 +1298,7 @@ pub(super) mod tests {
     #[test]
     fn a_blank_crop_reads_nothing_and_does_not_count() {
         let mut allowed = 1;
-        assert!(super::read(&vec![200; 300 * 60], 300, 60, &mut allowed).is_none());
+        assert!(super::read(&vec![200; 300 * 60], 300, 60, false, &mut allowed).is_none());
         assert_eq!(allowed, 1);
     }
 

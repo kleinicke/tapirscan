@@ -39,6 +39,9 @@
 - PDF417: reads more blurred, flat and closely packed symbols and symbols photographed at
   an angle, and no longer reports some symbols twice. On the test images, Medium reads
   743 instead of 661 of 1,156 symbols and Low 623 instead of 600, for the same time.
+- PDF417: Medium reads more symbols on bent or tilted labels, whose modules change their width
+  along the rows, and more with low, blurred rows: 762 instead of 743 of 1,156 on the test
+  images, in less time.
 - Blank frames with some sensor noise, such as a camera pointed at a wall, take less than
   half the time.
 - Small blurred Data Matrix, Aztec and QR symbols, with modules of one to three pixels
