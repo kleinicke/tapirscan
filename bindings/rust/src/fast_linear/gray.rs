@@ -335,15 +335,26 @@ fn bar_rows(im: ImageView<'_>, q: Quad, step: f64, sampler: &mut Sampler) -> Vec
 /// Put the labels of a stack in place of each of the `boxes` that lies across them: with bars
 /// too thin for the raster of the vote, low labels one above the other look like the bars of a
 /// single symbol. The first labels of all stacks come before the second ones, and so on.
-pub(crate) fn split_stacks(im: ImageView<'_>, boxes: &mut Vec<Proposal>, sampler: &mut Sampler) {
+/// Returns the boxes that stay whole.
+pub(crate) fn split_stacks(
+    im: ImageView<'_>,
+    boxes: &mut Vec<Proposal>,
+    sampler: &mut Sampler,
+) -> Vec<Proposal> {
     let mut ranked: Vec<(usize, Proposal)> = Vec::new();
+    let mut whole = Vec::new();
     for p in &*boxes {
-        let labels = stacked(im, p.polygon, sampler).unwrap_or_else(|| vec![p.polygon]);
-        let labels = labels.into_iter().map(|polygon| Proposal { polygon, ..*p });
-        ranked.extend(labels.enumerate());
+        if let Some(labels) = stacked(im, p.polygon, sampler) {
+            let labels = labels.into_iter().map(|polygon| Proposal { polygon, ..*p });
+            ranked.extend(labels.enumerate());
+        } else {
+            ranked.push((0, *p));
+            whole.push(*p);
+        }
     }
     ranked.sort_by_key(|&(rank, _)| rank);
     *boxes = ranked.into_iter().map(|(_, label)| label).collect();
+    whole
 }
 
 /// The labels one above the other that box `q` lies across, or `None` if it does not.

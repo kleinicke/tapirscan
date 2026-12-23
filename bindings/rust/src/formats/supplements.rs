@@ -46,7 +46,8 @@ pub(super) fn apply(
     let mut withheld = Vec::new();
     if policy == EanAddOnPolicy::Require {
         scan.barcodes.retain(|barcode| {
-            let keep = !crate::read::is_retail(barcode.format.as_str()) || barcode.ean_add_on.is_some();
+            let keep =
+                !crate::read::is_retail(barcode.format.as_str()) || barcode.ean_add_on.is_some();
             if !keep {
                 withheld.push((barcode.format, barcode.polygon));
             }

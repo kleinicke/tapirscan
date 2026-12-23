@@ -151,20 +151,18 @@ impl Scanner {
     /// EAN-13 alone: the retail scan, then another look at a frame it left unread.
     fn scan_ean13(&mut self, image: Image<'_>, options: ScanOptions) -> Result<EngineScan, Error> {
         let start = crate::timer::Timer::start();
-        let Retail {
-            proposals, reads, ..
-        } = self.scan_retail(image, options, &[], EAN13)?;
+        let Retail { boxes, reads, .. } = self.scan_retail(image, options, &[], EAN13)?;
         let mut found = crate::linear_duplicates::merge_output(reads.long, image);
         if found.is_empty() {
             found = self.look_again(image, options, EAN13, &reads.tried)?;
         }
-        let unread = retain_unresolved(unread_boxes(options, &proposals), &found);
+        let unread = retain_unresolved(unread_boxes(options, &boxes.proposals), &found);
         ranked_result(
             image,
             found,
             unread,
             false,
-            Some(&proposals),
+            Some(&boxes.proposals),
             options,
             &start,
         )
@@ -237,17 +235,19 @@ impl Scanner {
         };
         let (mut reads, mut unread) = (Vec::new(), Vec::new());
         if let Some(Retail {
-            proposals,
+            boxes,
             reads: found,
             ..
         }) = &retail
         {
             let found = found.long.iter().chain(&found.short).cloned();
             reads.extend(found.filter_map(|read| requested(read, mask)));
-            unread = unread_boxes(options, proposals);
+            unread = unread_boxes(options, &boxes.proposals);
             drop_decoded(&mut unread, &reads);
         }
-        let boxes = retail.as_ref().map(|retail| retail.proposals.as_slice());
+        let boxes = retail
+            .as_ref()
+            .map(|retail| retail.boxes.proposals.as_slice());
         // Before `recover_linear_regions`, which reuses the gray buffer for its crops.
         if !matrix_hit {
             let pixels = gray_plane(image, &self.additional_gray);

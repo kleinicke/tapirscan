@@ -65,13 +65,13 @@ const FINE_MIN_SIDE: f64 = 1024.;
 const FINE_READ_LENGTH: f64 = 80.;
 const FINE_WORK: f64 = 1152.;
 const FINE_REPEAT: f64 = 0.5;
-/// A frame of more than [`EMPTY_MIN_SIDE`] pixels with [`EMPTY_MIN_BOXES`] boxes but no linear
-/// read is voted again on a raster of [`EMPTY_WORK`] pixels: a sheet of small labels in a
-/// 20-megapixel photo leaves too few bar segments on the working raster, and even on
-/// [`FINE_WORK`], to outline its symbols, but enough for several boxes.
-const EMPTY_MIN_SIDE: f64 = 3000.;
-const EMPTY_MIN_BOXES: usize = 6;
-const EMPTY_WORK: f64 = 1536.;
+/// A frame of more than [`LARGE_MIN_SIDE`] pixels with [`LARGE_MIN_BOXES`] boxes but no linear
+/// read, or a small one, is voted again on a raster of [`LARGE_WORK`] pixels: a sheet of small
+/// labels in a 20-megapixel photo leaves too few bar segments on the working raster, and even
+/// on [`FINE_WORK`], to outline its symbols, but enough for several boxes.
+const LARGE_MIN_SIDE: f64 = 3000.;
+const LARGE_MIN_BOXES: usize = 6;
+const LARGE_WORK: f64 = 1536.;
 /// A frame of more than [`SHEET_MIN_SIDE`] pixels with [`SHEET_VALUES`] different reads is a
 /// sheet of symbols, of which the working raster joins those beside each other to one box or
 /// loses small ones: it is voted again at this share of its size.
@@ -85,10 +85,13 @@ const SHEET_WORK: f64 = 0.75;
 const FAINT_EDGE: f32 = 80.;
 const FAINT_WORK: f64 = 512.;
 
+#[derive(Default)]
 pub(crate) struct Localized {
     pub proposals: Vec<Proposal>,
     /// Further boxes, by member count, beyond the proposal limit.
     pub more: Vec<Proposal>,
+    /// The boxes of both lists that [`localize`] did not divide into labels.
+    pub whole: Vec<Proposal>,
 }
 
 struct Segment {
@@ -586,6 +589,7 @@ fn clusters(segs: &[Segment], w: usize, h: usize, s: f64, effort: Effort) -> Loc
     Localized {
         proposals: out.into_iter().map(|(p, _)| p).collect(),
         more,
+        whole: Vec::new(),
     }
 }
 
@@ -772,15 +776,25 @@ pub(crate) fn localize(
     let Localized {
         mut proposals,
         mut more,
+        ..
     } = localize_at(image, WORK, EDGE, effort);
     let first = proposals.len().max(MAX_PROPOSALS);
+    let mut whole = Vec::new();
     for boxes in [&mut proposals, &mut more] {
-        crate::fast_linear::split_stacks(image.view()?, boxes, sampler);
+        whole.extend(crate::fast_linear::split_stacks(
+            image.view()?,
+            boxes,
+            sampler,
+        ));
     }
     if proposals.len() > first {
         more.splice(..0, proposals.drain(first..));
     }
-    Ok(Localized { proposals, more })
+    Ok(Localized {
+        proposals,
+        more,
+        whole,
+    })
 }
 
 /// The boxes of a vote that counts faint edges as well (see [`FAINT_EDGE`]).
@@ -798,13 +812,12 @@ pub(crate) fn closer_boxes(image: Image<'_>) -> Vec<Proposal> {
 }
 
 /// The boxes of a second vote over a frame with small reads (see [`FINE_WORK`]), or `None`
-/// where the frame is not voted again. Boxes that repeat one of `proposals` or `further`, the
-/// first vote's, or that cross one of `reads` are left out.
+/// where the frame is not voted again. Boxes that repeat a whole one of `known`, the first
+/// vote's, or that cross one of `reads` are left out.
 pub(crate) fn fine_boxes(
     image: Image<'_>,
     reads: &[Quad],
-    proposals: &[Proposal],
-    further: &[Proposal],
+    known: &Localized,
 ) -> Option<Vec<Proposal>> {
     use crate::geometry::distance;
     let long = image.width.max(image.height) as f64;
@@ -816,25 +829,24 @@ pub(crate) fn fine_boxes(
     {
         return None;
     }
-    Some(finer_boxes(
-        image,
-        FINE_WORK.min(long),
-        reads,
-        proposals,
-        further,
-    ))
+    let work = if is_large_sheet(image, known) {
+        LARGE_WORK
+    } else {
+        FINE_WORK.min(long)
+    };
+    Some(finer_boxes(image, work, reads, &known.whole))
 }
 
 /// The boxes of a second vote over a frame that looks like a sheet of small labels but gave no
-/// linear read (see [`EMPTY_WORK`]), or `None` where the frame is not voted again. Boxes that
-/// repeat one of `proposals` or `further`, the first vote's, are left out.
-pub(crate) fn empty_frame_boxes(
-    image: Image<'_>,
-    proposals: &[Proposal],
-    further: &[Proposal],
-) -> Option<Vec<Proposal>> {
-    (image.width.max(image.height) as f64 > EMPTY_MIN_SIDE && proposals.len() >= EMPTY_MIN_BOXES)
-        .then(|| finer_boxes(image, EMPTY_WORK, &[], proposals, further))
+/// linear read (see [`LARGE_WORK`]), or `None` where the frame is not voted again. Boxes that
+/// repeat a whole one of `known`, the first vote's, are left out.
+pub(crate) fn empty_frame_boxes(image: Image<'_>, known: &Localized) -> Option<Vec<Proposal>> {
+    is_large_sheet(image, known).then(|| finer_boxes(image, LARGE_WORK, &[], &known.whole))
+}
+
+fn is_large_sheet(image: Image<'_>, known: &Localized) -> bool {
+    image.width.max(image.height) as f64 > LARGE_MIN_SIDE
+        && known.proposals.len() >= LARGE_MIN_BOXES
 }
 
 /// The boxes of the vote on a sheet (see [`SHEET_WORK`]), of which `reads` with as many
@@ -854,14 +866,8 @@ pub(crate) fn sheet_boxes(image: Image<'_>, values: usize, reads: &[Quad]) -> Ve
 }
 
 /// The boxes of a vote on a raster of `work` pixels that neither cross one of `reads` nor
-/// repeat one of `proposals` or `further`.
-fn finer_boxes(
-    image: Image<'_>,
-    work: f64,
-    reads: &[Quad],
-    proposals: &[Proposal],
-    further: &[Proposal],
-) -> Vec<Proposal> {
+/// repeat one of `known`.
+fn finer_boxes(image: Image<'_>, work: f64, reads: &[Quad], known: &[Proposal]) -> Vec<Proposal> {
     use crate::geometry::overlap_quads;
     let fine = localize_at(image, work, EDGE, Effort::Medium);
     let repeats = |p: &Quad, q: &Quad| {
@@ -871,12 +877,7 @@ fn finer_boxes(
         .into_iter()
         .chain(fine.more)
         .filter(|p| !reads.iter().any(|q| overlap_quads(q, &p.polygon).0 > 0.))
-        .filter(|p| {
-            !proposals
-                .iter()
-                .chain(further)
-                .any(|q| repeats(&p.polygon, &q.polygon))
-        })
+        .filter(|p| !known.iter().any(|q| repeats(&p.polygon, &q.polygon)))
         .collect()
 }
 
@@ -884,10 +885,7 @@ fn localize_at(image: Image<'_>, work: f64, edge: f32, effort: Effort) -> Locali
     let (g, w, h, s) = gray(image, work);
     let segs = segments(&g, w, h, edge);
     if segs.is_empty() {
-        return Localized {
-            proposals: Vec::new(),
-            more: Vec::new(),
-        };
+        return Localized::default();
     }
     clusters(&segs, w, h, s, effort)
 }
@@ -952,7 +950,11 @@ mod tests {
     fn faint_bars_are_found_by_the_vote_with_faint_edges() {
         let pixels = bars(9);
         let frame = image(&pixels, 400, 200);
-        assert!(localize_at(frame, WORK, EDGE, Effort::Medium).proposals.is_empty());
+        assert!(
+            localize_at(frame, WORK, EDGE, Effort::Medium)
+                .proposals
+                .is_empty()
+        );
         assert_eq!(faint_boxes(frame).len(), 1);
     }
 
@@ -1027,9 +1029,9 @@ mod tests {
         let rect = |x: f64, y: f64, w: f64| [[x, y], [x + w, y], [x + w, y + 40.], [x, y + 40.]];
         // A read 100 pixels long is 48 pixels on the working raster; one of 400 is not small.
         let small = rect(1300., 1000., 100.);
-        assert!(fine_boxes(frame, &[], &[], &[]).is_none());
-        assert!(fine_boxes(frame, &[rect(1100., 1000., 400.)], &[], &[]).is_none());
-        let boxes = fine_boxes(frame, &[small], &[], &[]).expect("voted again");
+        assert!(fine_boxes(frame, &[], &voted(&[])).is_none());
+        assert!(fine_boxes(frame, &[rect(1100., 1000., 400.)], &voted(&[])).is_none());
+        let boxes = fine_boxes(frame, &[small], &voted(&[])).expect("voted again");
         let centre = |q: &Quad| {
             [
                 q.iter().map(|p| p[0]).sum::<f64>() / 4.,
@@ -1048,16 +1050,16 @@ mod tests {
         }
         // Boxes crossing a read, or repeating a known box, are left out.
         let read = rect(250., 220., 150.);
-        let fewer = fine_boxes(frame, &[small, read], &[], &[]).expect("voted again");
+        let fewer = fine_boxes(frame, &[small, read], &voted(&[])).expect("voted again");
         assert!(!fewer.iter().any(|p| at_pattern(&p.polygon, origins[0])));
         assert!(fewer.iter().any(|p| at_pattern(&p.polygon, origins[1])));
-        let known = fine_boxes(frame, &[small], &[], &boxes).expect("voted again");
+        let known = fine_boxes(frame, &[small], &voted(&boxes)).expect("voted again");
         assert!(known.is_empty(), "{known:?}");
         // A frame the working raster already samples at about this scale is not voted again.
         let narrow = image(&data[..width * 1000], 1000, 1000);
-        assert!(fine_boxes(narrow, &[small], &[], &[]).is_none());
+        assert!(fine_boxes(narrow, &[small], &voted(&[])).is_none());
         // Without reads, only a frame of more than 3000 pixels is voted again.
-        assert!(empty_frame_boxes(frame, &[elsewhere(); EMPTY_MIN_BOXES], &[]).is_none());
+        assert!(empty_frame_boxes(frame, &voted(&[elsewhere(); LARGE_MIN_BOXES])).is_none());
     }
 
     #[test]
@@ -1096,6 +1098,14 @@ mod tests {
     }
 
     /// A box of the first vote in a corner without symbols.
+    fn voted(boxes: &[Proposal]) -> Localized {
+        Localized {
+            proposals: boxes.to_vec(),
+            more: Vec::new(),
+            whole: boxes.to_vec(),
+        }
+    }
+
     fn elsewhere() -> Proposal {
         Proposal {
             polygon: [[0., 0.], [90., 0.], [90., 40.], [0., 40.]],
@@ -1119,9 +1129,9 @@ mod tests {
         }
         let frame = image(&data, width, height);
         // One box is not yet a sheet.
-        assert!(empty_frame_boxes(frame, &[elsewhere()], &[]).is_none());
-        let known = [elsewhere(); EMPTY_MIN_BOXES];
-        let boxes = empty_frame_boxes(frame, &known, &[]).expect("voted again");
+        assert!(empty_frame_boxes(frame, &voted(&[elsewhere()])).is_none());
+        let known = voted(&[elsewhere(); LARGE_MIN_BOXES]);
+        let boxes = empty_frame_boxes(frame, &known).expect("voted again");
         assert!(
             boxes.iter().any(|p| {
                 let [cx, cy] = [

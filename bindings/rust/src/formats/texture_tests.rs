@@ -118,7 +118,7 @@ fn retail_boxes(image: Image<'_>) -> usize {
     let mut sampler = barcode_multiformat::fast_profile::Sampler::default();
     let found = crate::pipeline::scan(image, RETAIL_MASK, false, &[], &mut sampler).unwrap();
     assert_eq!((found.reads.long.len(), found.reads.short.len()), (0, 0));
-    found.proposals.len()
+    found.boxes.proposals.len()
 }
 
 /// Ring boxes once drove every retail retry and crop recovery (about 8 times the work

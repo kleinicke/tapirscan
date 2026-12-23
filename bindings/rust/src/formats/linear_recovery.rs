@@ -333,18 +333,16 @@ impl Scanner {
     ) -> Result<(), Error> {
         let mut profiles = std::mem::take(&mut self.fast_profiles);
         let result = profiles.with_source_cache(image.view()?, |sampler| {
-            let localized;
-            let voted_further;
-            // The first boxes and voting's boxes beyond its limit: the retail scan's, or
-            // this pass's own segment voting, whose boxes follow rotated and warped bars.
-            let (proposals, further) = if let Some(retail) = retail {
-                (retail.proposals.as_slice(), retail.further.as_slice())
+            // The retail scan's boxes, or this pass's own segment voting, whose boxes follow
+            // rotated and warped bars.
+            let voted;
+            let boxes = if let Some(retail) = retail {
+                &retail.boxes
             } else {
-                let voted = crate::segment_voting::localize(image, options.effort, sampler)?;
-                localized = voted.proposals;
-                voted_further = voted.more;
-                (localized.as_slice(), voted_further.as_slice())
+                voted = crate::segment_voting::localize(image, options.effort, sampler)?;
+                &voted
             };
+            let proposals = &boxes.proposals;
             // Every non-retail linear format reuses the localized boxes; Low does the same in
             // its fast path. DataBar and DataBar Expanded gained most (Low reads them best).
             let oriented_mask = mask & BOXED_LINEAR;
@@ -368,7 +366,7 @@ impl Scanner {
                 // its unread first boxes and further boxes get Low's per box.
                 let sheet: Vec<_> = proposals
                     .iter()
-                    .chain(further)
+                    .chain(&boxes.more)
                     .copied()
                     .filter(|p| apart(reads, &p.polygon) && apart(&found, &p.polygon))
                     .collect();
@@ -457,9 +455,9 @@ impl Scanner {
                 let mut boxes = if let Some(fine) = retail.and_then(|retail| retail.fine.clone()) {
                     fine
                 } else if linear.is_empty() {
-                    empty_frame_boxes(image, proposals, further).unwrap_or_default()
+                    empty_frame_boxes(image, boxes).unwrap_or_default()
                 } else {
-                    fine_boxes(image, &linear, proposals, further).unwrap_or_default()
+                    fine_boxes(image, &linear, boxes).unwrap_or_default()
                 };
                 boxes.retain(|p| apart(reads, &p.polygon));
                 if !boxes.is_empty() {

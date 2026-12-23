@@ -1,6 +1,10 @@
 //! The retail scan of Medium: EAN-13 (with UPC-A) in the rows of the boxes of the bar-segment
 //! vote, then EAN-13, EAN-8 and UPC-E in the gray levels of those that stay unread.
-use super::{Effort, Error, Image, Proposal, Quad, read::Read, segment_voting};
+use super::{
+    Effort, Error, Image, Proposal, Quad,
+    read::Read,
+    segment_voting::{self, Localized},
+};
 use barcode_multiformat::fast_profile::Sampler;
 
 /// Boxes scanned together.
@@ -9,10 +13,8 @@ const BATCH: usize = 24;
 /// The boxes of a frame and what the retail scan read in them.
 #[derive(Default)]
 pub(crate) struct Retail {
-    /// The first boxes of the vote, and its first one again, sheared to follow its bars.
-    pub proposals: Vec<Proposal>,
-    /// Boxes beyond the proposal limit, which are scanned on a sheet of symbols.
-    pub further: Vec<Proposal>,
+    /// The boxes of the vote, with its first one again, sheared to follow its bars.
+    pub boxes: Localized,
     /// Boxes of the finer vote over a frame with small reads, when it ran.
     pub fine: Option<Vec<Proposal>>,
     pub reads: Reads,
@@ -40,10 +42,10 @@ pub(crate) fn scan(
     coverage: &[Quad],
     sampler: &mut Sampler,
 ) -> Result<Retail, Error> {
-    let (proposals, further) = localize(image, sampler)?;
+    let boxes = localize(image, sampler)?;
     let mut reads = Reads::default();
     let mut fine = None;
-    reads.scan_rows(image, &proposals, coverage, sampler)?;
+    reads.scan_rows(image, &boxes.proposals, coverage, sampler)?;
     let ends = |read: &Read| {
         super::formats::requested(read.clone(), selected).is_some()
             && !super::texture::texture_read(image, &read.polygon)
@@ -51,13 +53,13 @@ pub(crate) fn scan(
     if !(first && reads.long.iter().any(ends)) {
         // A sheet of symbols read through many of its first boxes: scan its further boxes.
         if reads.long.len() >= crate::SHEET_READS {
-            let boxes = without_textures(further.clone(), image);
+            let boxes = without_textures(boxes.more.clone(), image);
             reads.scan_rows(image, &boxes, coverage, sampler)?;
         }
-        let boxes = [&proposals, &further].map(Vec::as_slice);
-        reads.scan_gray(image, selected, coverage, boxes, sampler)?;
+        let all = [&boxes.proposals, &boxes.more].map(Vec::as_slice);
+        reads.scan_gray(image, selected, coverage, all, sampler)?;
         // Small reads in a large frame: scan the boxes of a finer vote.
-        fine = segment_voting::fine_boxes(image, &reads.outlines(), &proposals, &further);
+        fine = segment_voting::fine_boxes(image, &reads.outlines(), &boxes);
         if let Some(fine) = &fine {
             let boxes = without_textures(fine.clone(), image);
             reads.scan_rows(image, &boxes, coverage, sampler)?;
@@ -66,12 +68,7 @@ pub(crate) fn scan(
         reads.scan_neighbours(image, selected, coverage, sampler)?;
         reads.drop_short_ghosts();
     }
-    Ok(Retail {
-        proposals,
-        further,
-        fine,
-        reads,
-    })
+    Ok(Retail { boxes, fine, reads })
 }
 
 impl Reads {
@@ -313,18 +310,14 @@ fn without_textures(mut proposals: Vec<Proposal>, image: Image<'_>) -> Vec<Propo
 
 /// The boxes of the bar-segment vote, one for each symbol, with the first one again sheared to
 /// follow its bars, and those beyond the proposal limit.
-fn localize(
-    image: Image<'_>,
-    sampler: &mut Sampler,
-) -> Result<(Vec<Proposal>, Vec<Proposal>), Error> {
-    let voted = segment_voting::localize(image, Effort::Medium, sampler)?;
-    let mut proposals = without_textures(voted.proposals, image);
+fn localize(image: Image<'_>, sampler: &mut Sampler) -> Result<Localized, Error> {
+    let mut boxes = segment_voting::localize(image, Effort::Medium, sampler)?;
+    boxes.proposals = without_textures(boxes.proposals, image);
     let im = image.view()?;
-    let sheared = proposals
-        .first()
-        .and_then(|p| barcode_multiformat::shear::refine(im, p.polygon));
-    proposals.extend(sheared);
-    Ok((proposals, voted.more))
+    let first = boxes.proposals.first();
+    let sheared = first.and_then(|p| barcode_multiformat::shear::refine(im, p.polygon));
+    boxes.proposals.extend(sheared);
+    Ok(boxes)
 }
 
 #[cfg(test)]

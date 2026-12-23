@@ -314,23 +314,25 @@ fn a_box_across_a_stack_of_labels_is_divided_into_them() {
     let split = |pixels: &[u8]| {
         let right = barcode_multiformat::numeric::usize_f64(width - 36);
         // Its first side runs along the bars.
-        let mut boxes = vec![crate::Proposal {
+        let across = crate::Proposal {
             polygon: [[36., 160.], [36., 40.], [right, 40.], [right, 160.]],
             score: 1.,
-        }];
+        };
+        let mut boxes = vec![across; 2];
         let view = crate::ImageView::new(pixels, width, height, 1, width).unwrap();
         let mut sampler = barcode_multiformat::fast_profile::Sampler::default();
-        split_stacks(view, &mut boxes, &mut sampler);
-        boxes
+        let whole = split_stacks(view, &mut boxes, &mut sampler);
+        (boxes, whole.len())
     };
-    assert_eq!(split(&pixels).len(), 1);
-    // Three labels of 32 rows, 12 rows apart.
+    let (boxes, whole) = split(&pixels);
+    assert_eq!([boxes.len(), whole], [2, 2]);
+    // Three labels of 32 rows, 12 rows apart: the first ones of both boxes come first.
     for gap in [72, 116] {
         pixels[gap * width..(gap + 12) * width].fill(188);
     }
-    let labels = split(&pixels);
-    assert_eq!(labels.len(), 3);
-    for (label, top) in labels.iter().zip([40., 84., 128.]) {
+    let (labels, whole) = split(&pixels);
+    assert_eq!([labels.len(), whole], [6, 0]);
+    for (label, top) in labels.iter().zip([40., 40., 84., 84., 128., 128.]) {
         let found = [label.polygon[0][1], label.polygon[3][1]];
         assert!(
             (found[0] - top).abs() < 4. && (found[1] - top - 32.).abs() < 4.,
