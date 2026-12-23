@@ -14,7 +14,9 @@
 //! quiet zones of at least seven narrow modules on both sides, or the narrower margins
 //! of a label trimmed close on a dark ground or of a frame (`linear::clear_margins`).
 
-use crate::linear::{ITF_DIGITS, MIN_MODULE, Read, after, clear_margins, side_quiet, wide_bits};
+use crate::linear::{
+    ITF_DIGITS, MIN_MODULE, Read, after, clear_margins, level_cells, side_quiet, wide_bits,
+};
 
 /// Element classes of the physical model.
 #[derive(Clone, Copy, PartialEq)]
@@ -112,13 +114,19 @@ fn finish(
     })
 }
 
+/// How much wider the digit of `runs` runs from run `at` on is than the one before it: along
+/// a curved label, or one seen at an angle, the scale changes.
+fn growth(r: &[f32], at: usize, runs: usize) -> f32 {
+    r[at..at + runs].iter().sum::<f32>() / r[at - runs..at].iter().sum::<f32>()
+}
+
 /// IATA 2 of 5 runs starting at bar `s`; `r[s - 1]` must be the left quiet zone.
 pub(crate) fn iata(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
     if s == 0 || s + 13 > r.len() {
         return None;
     }
     // Start: two narrow bars and their spaces, all of one width.
-    let unit = r[s..s + 4].iter().sum::<f32>() / 4.;
+    let mut unit = r[s..s + 4].iter().sum::<f32>() / 4.;
     if r[s..s + 4].iter().any(|&w| (w - unit).abs() > unit * 0.5) {
         return None;
     }
@@ -128,6 +136,7 @@ pub(crate) fn iata(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
         // The stop (wide bar, narrow space, narrow bar) is followed by the right
         // quiet zone; inside the symbol the run after it is a narrow space.
         if !digits.is_empty() && side_quiet(after(r, at + 3), unit, 2.5) && r[at] > unit * 1.5 {
+            let r = &level_cells(r, s + 4, 10, digits.len());
             let mut elements: Vec<(f32, Class)> =
                 r[s..s + 4].iter().map(|&w| (w, Class::Narrow)).collect();
             for (k, &d) in digits.iter().enumerate() {
@@ -152,6 +161,9 @@ pub(crate) fn iata(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
         }
         let bars: [f32; 5] = std::array::from_fn(|i| r[at + 2 * i]);
         let (pattern, _) = wide_bits(&bars, 5, 2)?;
+        if !digits.is_empty() {
+            unit *= growth(r, at, 10);
+        }
         digits.push(digit(pattern)?);
         at += 10;
     }
@@ -165,7 +177,7 @@ pub(crate) fn matrix(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
         return None;
     }
     // Start: a four-module bar, then five narrow elements.
-    let unit = r[s + 1..s + 6].iter().sum::<f32>() / 5.;
+    let mut unit = r[s + 1..s + 6].iter().sum::<f32>() / 5.;
     if r[s] < unit * 2.8
         || r[s + 1..s + 6]
             .iter()
@@ -182,6 +194,7 @@ pub(crate) fn matrix(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
         // The stop (long bar and four narrow elements) is followed by the quiet
         // zone; a digit's fifth element is followed by a narrow space.
         if !digits.is_empty() && side_quiet(after(r, at + 5), unit, 5.) && r[at] > unit * 2.8 {
+            let r = &level_cells(r, s + 6, 6, digits.len());
             let mut elements: Vec<(f32, Class)> = vec![(r[s], Class::Long)];
             elements.extend(r[s + 1..s + 6].iter().map(|&w| (w, Class::Narrow)));
             for (k, &d) in digits.iter().enumerate() {
@@ -195,6 +208,9 @@ pub(crate) fn matrix(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
         }
         if at + 6 > r.len() {
             return None;
+        }
+        if !digits.is_empty() {
+            unit *= growth(r, at, 6);
         }
         digits.push(read_matrix_digit(r, at, unit, spread)?);
         at += 6;
@@ -211,7 +227,7 @@ pub(crate) fn datalogic(r: &[f32], s: usize, limited: &mut bool) -> Option<Read>
         return None;
     }
     // Start: two narrow bars and their spaces. Ink spread is measured on them.
-    let unit = r[s..s + 4].iter().sum::<f32>() / 4.;
+    let mut unit = r[s..s + 4].iter().sum::<f32>() / 4.;
     let spread = (f32::midpoint(r[s], r[s + 2]) - f32::midpoint(r[s + 1], r[s + 3])) / 2.;
     let corrected = |i: usize| r[s + i] + if i.is_multiple_of(2) { -spread } else { spread };
     if spread.abs() > unit * 0.5 || (0..4).any(|i| (corrected(i) - unit).abs() > unit * 0.4) {
@@ -225,6 +241,7 @@ pub(crate) fn datalogic(r: &[f32], s: usize, limited: &mut bool) -> Option<Read>
             && side_quiet(after(r, at + 3), unit, 2.5)
             && r[at] > unit * 1.5
         {
+            let r = &level_cells(r, s + 4, 6, digits.len());
             let mut elements: Vec<(f32, Class)> =
                 r[s..s + 4].iter().map(|&w| (w, Class::Narrow)).collect();
             for (k, &d) in digits.iter().enumerate() {
@@ -241,6 +258,9 @@ pub(crate) fn datalogic(r: &[f32], s: usize, limited: &mut bool) -> Option<Read>
         }
         if at + 6 > r.len() {
             return None;
+        }
+        if !digits.is_empty() {
+            unit *= growth(r, at, 6);
         }
         digits.push(read_matrix_digit(r, at, unit, spread)?);
         at += 6;

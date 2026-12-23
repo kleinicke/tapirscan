@@ -1549,36 +1549,31 @@ fn itf(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
 /// Largest ratio of the bars' to the spaces' wide-narrow difference, or the inverse, in
 /// a one-pair ITF symbol; real symbols stay within 1.2.
 const ITF_PAIR_DIFFERENCE_RATIO: f32 = 1.5;
-/// Largest ratio between the narrow widths of the start, the digit pair and the stop
-/// of a one-pair ITF symbol; real symbols, on curved labels too, stay within 1.3.
-const ITF_PAIR_SCALE_RATIO: f32 = 1.4;
+/// Largest ratio between the narrow widths of the start, the digit pairs and the stop of an
+/// ITF symbol of one pair, of up to three, up to five and more. On curved labels or ones seen
+/// at an angle, the scale of two pairs stays unknown, and that of a few less certain.
+const ITF_SCALE_RATIOS: [f32; 4] = [1.4, 2.2, 1.8, 1.55];
 /// ITF has no per-character structure: any ten runs with two wide bars and two wide
 /// spaces form a digit pair, so fragments of other symbols can parse as ITF. A real
 /// symbol prints every element from one narrow/wide model: fit narrow and wide bar and
-/// space widths to the data characters, each digit pair first scaled to the mean pair
-/// width so that a label foreshortened towards one end (curved or tilted) keeps one
-/// model. A local print defect (a stain, a stamp over
-/// the bars) may move a few elements, at most one per three digit pairs, by more than
-/// a narrow module from their class; the others must lie on average within a quarter
-/// module. A misparsed Code 39 symbol puts narrow elements into wide classes across
-/// the whole symbol, which moves the class means and most of their members.
+/// space widths to the data characters, on one scale ([`level`]). A local print defect (a
+/// stain, a stamp over the bars) may move a few elements, at most one per three digit
+/// pairs, by more than a narrow module from their class; the others must lie on average
+/// within a quarter module. A misparsed Code 39 symbol puts narrow elements into wide
+/// classes across the whole symbol, which moves the class means and most of their members.
 fn itf_consistent(r: &[f32], s: usize, digits: &[u8], cut: bool) -> bool {
     // Per class: bar narrow, bar wide, space narrow, space wide.
     let mut sums = [0f32; 4];
     let mut counts = [0u8; 4];
     let pairs = digits.len() / 2;
-    let widths: Vec<f32> = (0..pairs)
-        .map(|pair| r[s + 4 + pair * 10..][..10].iter().sum())
-        .collect();
-    let scale = smooth_scale(&widths);
+    let r = &level_cells(r, s + 4, 10, pairs);
     let classify = |pair: usize, i: usize| -> [(f32, usize); 2] {
         let at = s + 4 + pair * 10 + 2 * i;
         let bars = ITF_DIGITS[usize::from(digits[2 * pair])];
         let spaces = ITF_DIGITS[usize::from(digits[2 * pair + 1])];
-        let k = scale[pair];
         [
-            (r[at] * k, usize::from(bars & (16 >> i) != 0)),
-            (r[at + 1] * k, 2 + usize::from(spaces & (16 >> i) != 0)),
+            (r[at], usize::from(bars & (16 >> i) != 0)),
+            (r[at + 1], 2 + usize::from(spaces & (16 >> i) != 0)),
         ]
     };
     for pair in 0..pairs {
@@ -1594,21 +1589,18 @@ fn itf_consistent(r: &[f32], s: usize, digits: &[u8], cut: bool) -> bool {
     if narrow <= 0. {
         return false;
     }
+    // The start and the stop print the same narrow elements.
+    let start = r[s..s + 4].iter().sum::<f32>() / 4.;
+    let stop = f32::midpoint(r[s + 5 + pairs * 10], r[s + 6 + pairs * 10]);
+    let ratio = ITF_SCALE_RATIOS[(pairs / 2).min(3)];
+    if start.max(narrow).max(stop) > ratio * start.min(narrow).min(stop) {
+        return false;
+    }
     // A single pair has few elements per class. Print gain and blur shift bars and
-    // spaces by the same amount, so both colors keep one wide-narrow difference; and
-    // the start, the pair and the stop span too little of a curved label for their
-    // narrow widths to differ much.
-    if pairs == 1 {
-        let (bars, spaces) = (mean[1] - mean[0], mean[3] - mean[2]);
-        let start = r[s..s + 4].iter().sum::<f32>() / 4.;
-        let stop = f32::midpoint(r[s + 15], r[s + 16]);
-        let low = start.min(narrow).min(stop);
-        let high = start.max(narrow).max(stop);
-        if bars.max(spaces) > ITF_PAIR_DIFFERENCE_RATIO * bars.min(spaces)
-            || high > ITF_PAIR_SCALE_RATIO * low
-        {
-            return false;
-        }
+    // spaces by the same amount, so both colors keep one wide-narrow difference.
+    let (bars, spaces) = (mean[1] - mean[0], mean[3] - mean[2]);
+    if pairs == 1 && bars.max(spaces) > ITF_PAIR_DIFFERENCE_RATIO * bars.min(spaces) {
+        return false;
     }
     let mut total = 0f32;
     let mut outliers = 0;
@@ -1627,55 +1619,48 @@ fn itf_consistent(r: &[f32], s: usize, digits: &[u8], cut: bool) -> bool {
     outliers <= if cut { 0 } else { 1.max(pairs / 3) }
         && total <= narrow * 0.25 * crate::numeric::usize_f32(pairs * 10 - outliers)
 }
-/// Factors that bring each digit pair to the mean pair width along a quadratic fit of
-/// the pair widths over the symbol: the smooth change of scale across a curved or
-/// tilted label, which leaves pair-to-pair width errors in place. Fewer than five
-/// pairs keep one scale.
-fn smooth_scale(widths: &[f32]) -> Vec<f32> {
-    let count = widths.len();
-    if count < 5 {
-        return vec![1.; count];
-    }
-    let basis = |i: usize| {
-        let x = crate::numeric::usize_f64(i);
-        [1., x, x * x]
-    };
-    // Least squares on the pair index: normal equations of 1, x and x², solved by
-    // Cramer's rule.
-    let mut normal = [[0f64; 3]; 3];
-    let mut rhs = [0f64; 3];
-    for (i, &width) in widths.iter().enumerate() {
-        let terms = basis(i);
-        for row in 0..3 {
-            for col in 0..3 {
-                normal[row][col] += terms[row] * terms[col];
-            }
-            rhs[row] += terms[row] * f64::from(width);
-        }
-    }
-    let det = |m: &[[f64; 3]; 3]| {
-        m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
-            - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
-            + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0])
-    };
-    let whole = det(&normal);
-    let coef: [f64; 3] = std::array::from_fn(|k| {
-        let mut replaced = normal;
-        for row in 0..3 {
-            replaced[row][k] = rhs[row];
-        }
-        det(&replaced) / whole
-    });
-    let fit: Vec<f64> = (0..count)
-        .map(|i| basis(i).iter().zip(coef).map(|(t, c)| t * c).sum())
-        .collect();
-    if fit.iter().any(|&f| f <= 0.) {
-        return vec![1.; count];
-    }
-    let mean = fit.iter().sum::<f64>() / crate::numeric::usize_f64(count);
-    fit.iter()
-        .map(|&f| crate::numeric::f64_f32(mean / f))
+/// The runs with one scale along a symbol: on a curved label, or one seen at an angle, it
+/// changes from end to end. `widths` are those of its characters, relative to what they
+/// should be; the first one begins at run `first`, the next `runs` later.
+pub(crate) fn level(r: &[f32], first: usize, runs: usize, widths: &[f32]) -> Vec<f32> {
+    let scale = smooth_scale(widths);
+    let cell = |i: usize| (i.saturating_sub(first) / runs).min(scale.len() - 1);
+    r.iter()
+        .enumerate()
+        .map(|(i, w)| w * scale[cell(i)])
         .collect()
+}
+/// The same for a symbol of `count` characters that are all equally wide.
+pub(crate) fn level_cells(r: &[f32], first: usize, runs: usize, count: usize) -> Vec<f32> {
+    let widths = r[first..]
+        .chunks(runs)
+        .take(count)
+        .map(|cell| cell.iter().sum());
+    level(r, first, runs, &widths.collect::<Vec<f32>>())
+}
+/// Factors that bring each character to the mean width along a smooth curve through the
+/// characters' widths, which leaves the width errors from one to the next in place: a
+/// parabola, a straight line for fewer than five characters, nothing for fewer than three.
+fn smooth_scale(widths: &[f32]) -> Vec<f32> {
+    let count = crate::numeric::usize_f32(widths.len());
+    let mean = widths.iter().sum::<f32>() / count;
+    // Orthogonal terms over the characters: 1, x and x² less its mean.
+    let line = |i: usize| crate::numeric::usize_f32(i) - (count - 1.) / 2.;
+    let bend = |i: usize| line(i) * line(i) - (count * count - 1.) / 12.;
+    let share = |term: &dyn Fn(usize) -> f32, least: usize| {
+        if widths.len() < least {
+            return 0.;
+        }
+        let terms = || (0..widths.len()).map(term);
+        let along: f32 = terms().zip(widths).map(|(t, w)| t * w).sum();
+        along / terms().map(|t| t * t).sum::<f32>()
+    };
+    let (slope, curve) = (share(&line, 3), share(&bend, 5));
+    let fit = |i: usize| mean + slope * line(i) + curve * bend(i);
+    if (0..widths.len()).any(|i| fit(i) <= 0.) {
+        return vec![1.; widths.len()];
+    }
+    (0..widths.len()).map(|i| mean / fit(i)).collect()
 }
 /// On overlap prefer the format with more structure. Code 39 characters are nine
 /// elements, three of them wide, from a fixed table, separated by a narrow gap; they
@@ -1738,6 +1723,31 @@ fn codabar_one(r: &[f32]) -> Option<(usize, f32)> {
 /// narrowest element of its start character). Labels often print less than the
 /// specified 10; wide elements inside a symbol are at most 3.
 const CODABAR_QUIET_MODULES: f32 = 3.5;
+/// The [`level`] runs of the Codabar symbol of `characters` from bar `s` on. Characters have
+/// two or three wide elements.
+fn codabar_level(r: &[f32], s: usize, characters: &[usize]) -> Vec<f32> {
+    let cells = || {
+        characters
+            .iter()
+            .zip(r[s..].chunks(8).map(|cell| &cell[..7]))
+    };
+    let mut sums = [0f32; 2];
+    let mut counts = [0f32; 2];
+    for (&character, cell) in cells() {
+        for (i, width) in cell.iter().enumerate() {
+            let wide = usize::from(CODA[character] & (64 >> i) != 0);
+            sums[wide] += width;
+            counts[wide] += 1.;
+        }
+    }
+    let ratio = sums[1] * counts[0] / (counts[1] * sums[0]);
+    let widths = cells().map(|(&character, cell)| {
+        let wide = |i: usize| CODA[character] & (64 >> i) != 0;
+        let nominal = (0..7).map(|i| if wide(i) { ratio } else { 1. });
+        cell.iter().sum::<f32>() / nominal.sum::<f32>()
+    });
+    level(r, s, 8, &widths.collect::<Vec<f32>>())
+}
 fn codabar(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
     let one = codabar_one;
     let module = r[s..s + 7].iter().copied().fold(f32::INFINITY, f32::min);
@@ -1766,6 +1776,7 @@ fn codabar(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
             // A checkless reader must fit one physical narrow/wide model
             // across the complete symbol. Independent per-character fits can
             // otherwise reinterpret a short fragment of another symbology.
+            let r = &codabar_level(r, s, &characters);
             let elements = || {
                 characters
                     .iter()
@@ -1951,6 +1962,7 @@ fn msi_finish(r: &[f32], s: usize, end: usize, digits: &[u8]) -> Option<Read> {
         bits.extend((0..4).rev().map(|b| d & (1 << b) != 0));
     }
     bits.push(false);
+    let r = &level_cells(r, s, 2, bits.len());
     let elements = || {
         bits.iter().enumerate().flat_map(|(i, &one)| {
             [
@@ -2457,28 +2469,89 @@ mod tests {
         crowded[2] = 6.;
         assert_eq!(decode(&crowded, false, MSI_PLESSEY)[0].text, "1234566");
     }
+    /// The runs with a scale that goes from 1 to `end` along them.
+    fn stretched(runs: &[f32], end: f32) -> Vec<f32> {
+        let total: f32 = runs.iter().sum();
+        let mut at = 0.;
+        runs.iter()
+            .map(|&run| {
+                let scale = 1. + (end - 1.) * (at + run / 2.) / total;
+                at += run;
+                run * scale
+            })
+            .collect()
+    }
     #[test]
-    fn a_curved_label_is_read_to_its_end() {
-        // The scale doubles along the symbol, so its last wide spaces are as wide as a
-        // quiet zone at the scale of the start.
-        for text in ["12345674", "80008000", "10203040", "90000009"] {
-            for (format, name, runs) in [
-                (MSI_PLESSEY, "MSIPlessey", msi_runs(text, 2., 0.)),
-                (ITF, "ITF", itf_tests::itf_runs(text, 2., 2.5, 0.)),
-            ] {
-                let total: f32 = runs.iter().sum();
-                let mut at = 0.;
-                let stretched: Vec<f32> = runs
-                    .iter()
-                    .map(|&run| {
-                        let scale = 1. + (at + run / 2.) / total;
-                        at += run;
-                        run * scale
-                    })
-                    .collect();
-                let reads = decode(&stretched, false, format);
-                assert_eq!(reads.len(), 1, "{name} {text}");
-                assert_eq!((reads[0].format, reads[0].text.as_str()), (name, text));
+    fn a_label_seen_at_an_angle_is_read_to_its_end() {
+        use crate::formats::{DATALOGIC25, IATA25, INDUSTRIAL25, MATRIX25};
+        use crate::{industrial25, pharmacode, two_of_five};
+        // At an end scale of 2 the last wide spaces are as wide as a quiet zone at the
+        // scale of the start, and at one of 0.4 the last wide elements as wide as its
+        // narrow ones.
+        for text in [
+            "12345674",
+            "80008000",
+            "10203040",
+            "90000009",
+            "12345678901231",
+        ] {
+            for end in [2., 0.4] {
+                for (format, name, runs) in [
+                    (MSI_PLESSEY, "MSIPlessey", msi_runs(text, 3., 0.)),
+                    (ITF, "ITF", itf_tests::itf_runs(text, 3., 2.5, 0.)),
+                    (
+                        CODABAR,
+                        "Codabar",
+                        symbol_tests::codabar_runs(format!("A{text}B").as_bytes(), 36.),
+                    ),
+                    (
+                        INDUSTRIAL25,
+                        "Industrial25",
+                        industrial25::tests::runs(text, 3., 3., 0.),
+                    ),
+                    (
+                        IATA25,
+                        "IATA25",
+                        two_of_five::tests::runs(text, IATA25, 3., 0.),
+                    ),
+                    (
+                        MATRIX25,
+                        "Matrix25",
+                        two_of_five::tests::runs(text, MATRIX25, 3., 0.),
+                    ),
+                    (
+                        DATALOGIC25,
+                        "Datalogic25",
+                        two_of_five::tests::runs(text, DATALOGIC25, 3., 0.),
+                    ),
+                ] {
+                    let reads = decode(&stretched(&runs, end), false, format);
+                    assert_eq!(reads.len(), 1, "{name} {text} {end}");
+                    assert_eq!((reads[0].format, reads[0].text.as_str()), (name, text));
+                }
+            }
+        }
+        // The scale along two digit pairs is unknown.
+        for end in [2., 0.5] {
+            let runs = stretched(&itf_tests::itf_runs("9294", 3., 2.5, 0.), end);
+            let reads = decode(&runs, false, ITF);
+            assert_eq!(reads.len(), 1, "{end}");
+            assert_eq!(reads[0].text, "9294");
+        }
+        // The bars of short IATA symbols are no Pharmacode.
+        for text in ["8", "38"] {
+            for end in [2., 1.5, 1., 0.6] {
+                let runs = stretched(&two_of_five::tests::runs(text, IATA25, 3., 0.), end);
+                let reads = decode(&runs, false, crate::formats::PHARMACODE);
+                assert!(reads.is_empty(), "{text} {end}");
+            }
+        }
+        for value in [1234, 12345, 131_069] {
+            for end in [1.5, 0.6] {
+                let runs = stretched(&pharmacode::tests::runs(value, 3., 0.), end);
+                let reads = decode(&runs, false, crate::formats::PHARMACODE);
+                assert_eq!(reads.len(), 1, "{value} {end}");
+                assert_eq!(reads[0].text, value.to_string());
             }
         }
     }
@@ -2886,28 +2959,6 @@ mod itf_tests {
         // beyond a short gap may belong to the symbol.
         assert!(label([20., 40., 6.], [24., 2., 20.]).is_empty());
         assert!(label([20., 4., 6.], [6., 40., 20.]).is_empty());
-    }
-
-    #[test]
-    fn reads_itf_foreshortened_towards_one_end() {
-        // A label turned away from the camera: the scale falls from 1 to 0.4 along the
-        // symbol, so wide elements at the far end are as wide as narrow ones at the
-        // start, and the far quiet zone is under seven start modules.
-        let text = "12345678901231";
-        let runs = itf_runs(text, 3., 2.5, 0.);
-        let total: f32 = runs.iter().sum();
-        let mut at = 0.;
-        let shrunk: Vec<f32> = runs
-            .iter()
-            .map(|&run| {
-                let scale = 1. - 0.6 * (at + run / 2.) / total;
-                at += run;
-                run * scale
-            })
-            .collect();
-        let reads = decode(&shrunk, false, ITF);
-        assert_eq!(reads.len(), 1);
-        assert_eq!(reads[0].text, text);
     }
 
     /// Runs of a Code 39 symbol cut by a crop at random places, starting with the

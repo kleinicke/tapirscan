@@ -303,6 +303,16 @@ fn weak_itf_requires_shared_bars_not_just_overlapping_retail_boxes() {
     supported.support = 3;
     // The full measured footprint proves this stronger alias uses the same bars.
     assert_eq!(scan(&pixels, supported).len(), 1);
+    // Part of the bars reads as a different symbol, however many rows agree on it.
+    for format in ["ITF", "DataBarLimited"] {
+        let mut part = weak.clone();
+        part.format = format.into();
+        part.support = 13;
+        part.polygon = [[60., 50.], [210., 50.], [210., 160.], [60., 160.]];
+        let reads = scan(&pixels, part);
+        assert_eq!(reads.len(), 1);
+        assert_eq!(reads[0].format, "EAN13");
+    }
     pixels[115 * 320..116 * 320].fill(255);
     assert_eq!(scan(&pixels, weak).len(), 2);
 }

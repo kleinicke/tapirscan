@@ -155,7 +155,7 @@ fn single_character_code39_needs_full_quiet_zones() {
     );
 }
 
-fn codabar_runs(text: &[u8], quiet: f32) -> Vec<f32> {
+pub(super) fn codabar_runs(text: &[u8], quiet: f32) -> Vec<f32> {
     let mut runs = vec![quiet];
     for (i, &c) in text.iter().enumerate() {
         if i > 0 {

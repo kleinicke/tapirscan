@@ -9,7 +9,9 @@
 //! trimmed or framed label (`linear::clear_margins`). A symbol cut by the image edge
 //! is not read.
 
-use crate::linear::{ITF_DIGITS, MIN_MODULE, Read, after, clear_margins, side_quiet, wide_bits};
+use crate::linear::{
+    ITF_DIGITS, MIN_MODULE, Read, after, clear_margins, level_cells, side_quiet, wide_bits,
+};
 
 /// Start bars: wide, wide, narrow.
 const START: [bool; 3] = [true, true, false];
@@ -89,6 +91,7 @@ pub(crate) fn decode(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
 /// Validate the complete symbol (start at `s`, stop at `stop`) against one physical model.
 fn finish(r: &[f32], s: usize, stop: usize, digits: &[u8]) -> Option<Read> {
     let end = stop + 5;
+    let r = &level_cells(r, s + 6, 10, digits.len());
     // Bars: start W W N, data, stop W N W; spaces: every space between them.
     let mut bars: Vec<(f32, bool)> = START
         .iter()

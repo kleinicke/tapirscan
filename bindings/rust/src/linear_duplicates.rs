@@ -16,6 +16,11 @@ fn midpoint(a: [f64; 2], b: [f64; 2]) -> [f64; 2] {
 fn line(q: Quad) -> [[f64; 2]; 2] {
     [midpoint(q[0], q[3]), midpoint(q[1], q[2])]
 }
+/// Length along the bars' row.
+fn length(q: Quad) -> f64 {
+    let [a, b] = line(q);
+    crate::geometry::distance(a, b)
+}
 struct Profile {
     bits: u64,
     dark: u64,
@@ -731,19 +736,26 @@ impl<T> Read<T> {
     }
 }
 
-// An unchecked weak ITF interpretation may occupy bars already established as
-// a supported checksum-valid retail symbol, or as a Code 39 symbol (whose nine-element
-// characters fill the ten runs of an ITF digit pair). Geometry only admits the proof;
-// distributed source-bar continuity must establish the shared physical region.
+/// Whether the bars of `a` go on beyond those that `b` was read from.
+fn longer<T>(a: &Read<T>, b: &Read<T>) -> bool {
+    length(a.polygon) > 1.2 * length(b.polygon)
+}
+
+// An ITF or DataBar Limited interpretation, weak or of only part of the bars, may occupy bars
+// already established as a supported checksum-valid retail symbol, or an ITF one those of a
+// Code 39 symbol (whose nine-element characters fill the ten runs of an ITF digit pair).
+// Geometry only admits the proof; distributed source-bar continuity must establish the
+// shared physical region.
 fn conflicts<T>(weak: &Read<T>, strong: &Read<T>) -> bool {
-    (weak.format == "ITF"
-        && weak.support <= 2
-        && strong.support >= 3
-        && matches!(strong.format.as_str(), "EAN13" | "UPCA" | "EAN8" | "UPCE"))
-        || (weak.format == "ITF"
-            && strong.format == "Code39"
-            && strong.support >= 3
-            && weak.support <= strong.support)
+    let itf = weak.format == "ITF";
+    if strong.support < 3 || !(itf || weak.format == "DataBarLimited") {
+        return false;
+    }
+    match strong.format.as_str() {
+        "EAN13" | "UPCA" | "EAN8" | "UPCE" => (itf && weak.support <= 2) || longer(strong, weak),
+        "Code39" => itf && weak.support <= strong.support,
+        _ => false,
+    }
 }
 
 fn consolidate<T>(mut reads: Vec<Read<T>>, image: Image<'_>) -> Vec<Read<T>> {
@@ -860,9 +872,6 @@ fn consolidate_owned<T>(extended: Vec<Read<T>>, image: Image<'_>) -> Vec<Read<T>
     }
     let mut keep = vec![true; owned.len()];
     for (i, weak) in owned.iter().enumerate() {
-        if !matches!(weak.format.as_str(), "ITF" | "UPCE") {
-            continue;
-        }
         for strong in &owned {
             if conflicts(weak, strong)
                 && !weak.assembled_rows
@@ -914,13 +923,9 @@ fn trace_footprints<T>(
         for (j, owner) in &owners {
             let a = &reads[*j];
             let b = &reads[i];
-            let same_metadata = a.addon == b.addon
-                && a.gs1 == b.gs1
-                && a.reader_initialization == b.reader_initialization;
-            if same_metadata
-                && (a.same_symbol(b) || (a.support >= 3 && a.support >= b.support))
-                && owner.owns(b.polygon)
-            {
+            let weaker =
+                a.addon == b.addon && a.support >= 3 && a.support >= b.support && !longer(b, a);
+            if (a.same_symbol(b) || weaker) && owner.owns(b.polygon) {
                 if a.same_symbol(b) {
                     absorbed.push((*j, i));
                 }

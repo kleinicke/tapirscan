@@ -10,6 +10,10 @@
   Post and Japan Post) are read when photographed at an angle or with the edge of a
   shadow across them: 1,030 instead of 880 of 1,115 test codes. A KIX code whose end is
   cut off, covered or too faint is far less often read as a shorter address.
+- Codabar, ITF, MSI Plessey, the 2 of 5 codes and Pharmacode are read when photographed at
+  a steep angle along the bars' row, where one end of the symbol looks up to twice as wide
+  as the other. An ITF or DataBar Limited reading of only some bars of an EAN or UPC symbol
+  is no longer reported beside it.
 - Data Matrix takes about a third less computing time in Medium and a quarter less in Low,
   and Low reads a few more symbols. With the default formats, Medium takes 7 % less.
 - Every mode reads Code 39, Codabar, Code 93 and Code 128 symbols on labels that are

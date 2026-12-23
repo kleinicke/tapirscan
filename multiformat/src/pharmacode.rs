@@ -14,7 +14,7 @@
 
 use std::ops::RangeInclusive;
 
-use crate::linear::{MIN_MODULE, Read, full_quiet_zones};
+use crate::linear::{MIN_MODULE, Read, full_quiet_zones, level};
 
 /// Fewest bars read: shorter groups of two bar widths are too common in other prints.
 pub(crate) const MIN_BARS: usize = 5;
@@ -44,6 +44,9 @@ const SPACE_DEVIATION: f32 = 0.35;
 const MAX_ERROR: f32 = 0.06;
 /// Smallest mean space relative to the narrow bar (printed 2).
 const MIN_SPACE_TO_NARROW: f32 = 1.2;
+/// Smallest narrow bar with its space relative to the wide-narrow bar difference, whatever
+/// the ink spread (printed 1.5; 1 in IATA and Industrial 2 of 5).
+const MIN_PITCH_TO_DELTA: f32 = 1.2;
 
 /// The bars of `value`, from left to right, `true` for wide ones.
 #[must_use]
@@ -90,6 +93,9 @@ pub(crate) fn decode(r: &[f32], s: usize) -> Option<Read> {
         let bars = (end - s).div_ceil(2);
         let spaces = bars - 1;
         if spaces > 0 && r[end] > END_SPACE_RATIO * space_sum / crate::numeric::usize_f32(spaces) {
+            if bars < MIN_BARS {
+                return None;
+            }
             break;
         }
         if spaces == 0 && r[end] > FIRST_SPACE_RATIO * r[s] {
@@ -101,11 +107,20 @@ pub(crate) fn decode(r: &[f32], s: usize) -> Option<Read> {
         space_sum += r[end];
         end += 2;
     }
-    let bars: Vec<f32> = (s..end).step_by(2).map(|i| r[i]).collect();
-    if bars.len() < MIN_BARS {
-        return None;
-    }
-    let spaces: Vec<f32> = (s + 1..end).step_by(2).map(|i| r[i]).collect();
+    let spaces: Vec<f32> = r[s + 1..end].iter().step_by(2).copied().collect();
+    fit(r, s, end).or_else(|| fit(&level(r, s, 2, &spaces), s, end))
+}
+
+/// The symbol whose bars and spaces are the runs from `s` to `end`.
+fn fit(r: &[f32], s: usize, end: usize) -> Option<Read> {
+    let every_second = |from| {
+        r[from..end]
+            .iter()
+            .step_by(2)
+            .copied()
+            .collect::<Vec<f32>>()
+    };
+    let (bars, spaces) = (every_second(s), every_second(s + 1));
     let quiet = if bars.len() >= SHORT_QUIET_BARS {
         MIN_QUIET_SPACES
     } else {
@@ -157,7 +172,10 @@ pub(crate) fn decode(r: &[f32], s: usize) -> Option<Read> {
     let error = total / (bars.iter().sum::<f32>() + spaces.iter().sum::<f32>());
     // Spaces are nominally twice the narrow bar (1 mm and 0.5 mm); Industrial 2 of 5
     // and text strokes have spaces about as wide as their bars.
-    if error > MAX_ERROR || space < narrow * MIN_SPACE_TO_NARROW {
+    if error > MAX_ERROR
+        || space < narrow * MIN_SPACE_TO_NARROW
+        || space + narrow < delta * MIN_PITCH_TO_DELTA
+    {
         return None;
     }
     Some(Read {
@@ -191,11 +209,11 @@ fn bar_beyond(r: &[f32], [s, end]: [usize; 2], space: f32, widths: &RangeInclusi
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use crate::linear::{INDUSTRIAL25, PHARMACODE, decode};
 
     /// Runs of a Pharmacode symbol (narrow 1, wide 3, space 2 modules) with ink spread.
-    fn runs(value: u32, module: f32, spread: f32) -> Vec<f32> {
+    pub(crate) fn runs(value: u32, module: f32, spread: f32) -> Vec<f32> {
         let mut out = vec![15. * module];
         for (i, &wide) in super::bars(value).iter().enumerate() {
             if i > 0 {
