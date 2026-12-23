@@ -57,10 +57,10 @@ const SLOPES: [f32; 3] = [0., 0.08, -0.08];
 
 /// What is read on all patches of the image; the same symbol may lie on two of them.
 fn texts(gray: &[u8], size: [usize; 2], mask: u64, mut left: f32) -> Vec<String> {
-    let patches = bar_patches::find(gray, size);
+    let patches = bar_patches::find(gray, size, &[]);
     let reads = patches
         .iter()
-        .flat_map(|patch| read(gray, size, patch, mask, &SLOPES, &mut left));
+        .flat_map(|patch| read(gray, size, patch, mask, &SLOPES, &mut left, &mut Vec::new()));
     let mut texts: Vec<String> = reads.map(|read| read.text).collect();
     texts.dedup();
     texts
@@ -134,8 +134,18 @@ fn low_tilted_rows_are_read_with_their_own_slope() {
         slope: 0.09,
     };
     let (gray, size) = render(&rows, view);
-    let patch = &bar_patches::find(&gray, size)[0];
-    let reads = |slopes: &[f32]| read(&gray, size, patch, DATA_BAR, slopes, &mut 1e6);
+    let patch = &bar_patches::find(&gray, size, &[])[0];
+    let reads = |slopes: &[f32]| {
+        read(
+            &gray,
+            size,
+            patch,
+            DATA_BAR,
+            slopes,
+            &mut 1e6,
+            &mut Vec::new(),
+        )
+    };
     assert_eq!(reads(&SLOPES[..1]).len(), 0);
     let tilted = reads(&SLOPES);
     assert_eq!(tilted.len(), 1);
@@ -172,4 +182,48 @@ fn rows_far_apart_belong_to_two_symbols() {
     assert_eq!(two.len(), 2);
     assert_eq!(two[0].text, two[1].text);
     assert!(two[0].polygon[2][1] < two[1].polygon[0][1]);
+}
+
+#[test]
+fn parts_of_a_symbol_are_one_symbol() {
+    let rows = stacked(&omni_widths([100, 200, 300, 400]), [33., 33.]);
+    let view = View {
+        module: 1.7,
+        blur: 0.5,
+        degrees: 0.,
+        slope: 0.,
+    };
+    let (gray, size) = render(&rows, view);
+    let patch = &bar_patches::find(&gray, size, &[])[0];
+    let (mut left, mut known) = (1e6, Vec::new());
+    let whole = &read(&gray, size, patch, DATA_BAR, &SLOPES, &mut left, &mut known)[0];
+    // Rows from `top` to `bottom` in the middle that drop by `drop` over 200 pixels.
+    let part = |top: f32, bottom: f32, drop: f32| Detection {
+        polygon: [
+            [0., top - drop / 2.],
+            [200., top + drop / 2.],
+            [200., bottom + drop / 2.],
+            [0., bottom - drop / 2.],
+        ],
+        ..whole.clone()
+    };
+    let read = part(100., 120., 0.);
+    for other in [
+        part(90., 130., 16.),
+        part(105., 110., -16.),
+        part(122., 130., 16.),
+        part(80., 97., -16.),
+    ] {
+        assert!(same_symbol(&read, &other) && same_symbol(&other, &read));
+    }
+    // The next label below, and another symbol on the same place.
+    assert!(!same_symbol(&read, &part(128., 148., 0.)));
+    let text = "another".into();
+    assert!(!same_symbol(
+        &read,
+        &Detection {
+            text,
+            ..read.clone()
+        }
+    ));
 }

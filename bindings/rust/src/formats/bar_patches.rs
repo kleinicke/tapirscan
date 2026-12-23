@@ -1,14 +1,13 @@
 //! `DataBar` symbols that the scan lines of the whole image miss, read on patches of bars.
-use super::centre_inside;
 use crate::read::Read;
+use barcode_multiformat::databar_gray::{self, same_symbol};
 use barcode_multiformat::formats::{DATA_BAR, DATA_BAR_EXPANDED};
 use barcode_multiformat::numeric::f64_f32;
-use barcode_multiformat::regions::area;
-use barcode_multiformat::{Detection, Scan, bar_patches, databar_gray};
+use barcode_multiformat::{Detection, Scan, bar_patches};
 
-/// Patches that may fail in a row: in ordinary photos most are print.
+/// Patches that may fail beyond those that read: in ordinary photos most are print.
 const PATIENCE: usize = if super::LOW { 1 } else { 3 };
-/// Pixels of all patches and of the rows read again on them in one image.
+/// Pixels of the failing patches and of the rows read again on them in one image.
 const PIXELS: f32 = 2.5e6;
 /// Drops of the rows of a symbol per pixel across its bars that are tried.
 const SLOPES: &[f32] = if super::LOW {
@@ -16,8 +15,6 @@ const SLOPES: &[f32] = if super::LOW {
 } else {
     &[0., 0.08, -0.08]
 };
-/// Part of a patch that the known symbols on it fill together, where no more are looked for.
-const COVERED: f32 = 0.4;
 
 /// Reads the patches of the image that `reads` and `scans` do not cover in the `selected`
 /// formats. `None` without a read, since a scan makes the caller merge the unread regions.
@@ -36,22 +33,25 @@ pub(super) fn read(
         .iter()
         .map(|read| read.polygon.map(|point| point.map(f64_f32)));
     let scanned = scans.iter().flat_map(|scan| &scan.barcodes);
-    let known: Vec<_> = known.chain(scanned.map(|read| read.polygon)).collect();
+    let mut known: Vec<_> = known.chain(scanned.map(|read| read.polygon)).collect();
     let mut barcodes: Vec<Detection> = Vec::new();
-    let (mut failures, mut left) = (0, PIXELS);
-    for patch in bar_patches::find(pixels, size) {
-        let quad = patch.quad();
-        let on_patch =
-            |known: &&[[f32; 2]; 4]| centre_inside(&quad, known) || centre_inside(known, &quad);
-        let known = known.iter().filter(on_patch);
-        let filled: f32 = known.map(|known| area(known).abs()).sum();
-        if patch.area() > left || filled > COVERED * patch.area() {
+    let (mut chances, mut left) = (PATIENCE, PIXELS);
+    for patch in bar_patches::find(pixels, size, &known) {
+        if patch.area() > left {
             continue;
         }
-        let mut found = databar_gray::read(pixels, size, &patch, formats, SLOPES, &mut left);
-        failures = if found.is_empty() { failures + 1 } else { 0 };
+        let mut rest = left;
+        let mut found =
+            databar_gray::read(pixels, size, &patch, formats, SLOPES, &mut rest, &mut known);
+        let is_new = |read: &Detection| !barcodes.iter().any(|known| same_symbol(known, read));
+        found.retain(is_new);
+        if found.is_empty() {
+            (chances, left) = (chances - 1, rest);
+        } else {
+            chances += 1;
+        }
         barcodes.append(&mut found);
-        if failures == PATIENCE {
+        if chances == 0 {
             break;
         }
     }
@@ -103,7 +103,7 @@ mod tests {
     }
 
     #[test]
-    fn known_symbols_cover_a_patch_together() {
+    fn known_symbols_are_not_read_again() {
         let (gray, size) = page(3);
         let read = |known: &[Detection]| {
             let known = Scan {

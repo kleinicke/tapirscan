@@ -5,7 +5,7 @@
 //! the characters beside it are then compared with every pattern of their kind, drawn as
 //! blurred as the finder looks. The best patterns make up a row of exact runs that the
 //! readers of the scan lines check and assemble.
-use crate::bar_patches::Patch;
+use crate::bar_patches::{Patch, inside};
 use crate::blur::interpolate;
 use crate::databar::{ScanLine, match_finder};
 use crate::databar_tables::{EXPANDED_FINDERS, OMNI_FINDERS};
@@ -28,7 +28,7 @@ const SCALE: f32 = 3.;
 const RINGING: f32 = 0.2;
 /// Pixels between two rows.
 const ROW: f32 = 1.;
-/// Pixels around a symbol in which its finders lie on rows of another slope.
+/// Pixels around a symbol in which its finders lie.
 const MARGIN: f32 = 2.;
 /// Largest error of the runs of a finder that is compared.
 const FINDER_ERROR: f32 = 0.3;
@@ -269,24 +269,39 @@ impl Row {
         inverse: bool,
         seen: &mut Vec<f32>,
     ) -> Option<(usize, f32)> {
-        let mut best = ((0, module), -1., -1.);
-        for stretch in [0., 0.02, -0.02, 0.04, -0.04] {
-            let module = module * (1. + stretch);
+        let best = |module: f32, seen: &mut Vec<f32>| {
             let length = self.look(bank, end, module, inverse, seen);
             let (pattern, like, next) = bank.best(level, seen, length);
-            if like > best.1 {
-                best = ((pattern, module), like, next);
+            ((pattern, module), like, next)
+        };
+        let (mut found, mut like, mut next) = best(module, seen);
+        if (0.8..=0.99).contains(&like) {
+            // The pattern found shows the module, with which all are compared again.
+            let mut closest = (like, module);
+            for stretch in [0.02, -0.02, 0.04, -0.04] {
+                let module = module * (1. + stretch);
+                let like = self.likeness(bank, [level, found.0], [end, module], inverse, seen);
+                if like > closest.0 {
+                    closest = (like, module);
+                }
             }
-            if best.1 > 0.99 || best.1 < 0.8 {
-                break;
+            if closest.0 > like {
+                (found, like, next) = best(closest.1, seen);
             }
         }
-        let (found, like, next) = best;
         (like >= LIKE && 1. - like <= CLEAR * (1. - next)).then_some(found)
     }
 
-    /// The finders with characters beside them. `known` are those of the row before.
-    fn pieces(&self, mask: u64, edges: &[f32], first_black: bool, known: &[Piece]) -> Vec<Piece> {
+    /// The finders with characters beside them, but for those at places that are `taken`.
+    /// `known` are those of the row before.
+    fn pieces(
+        &self,
+        mask: u64,
+        edges: &[f32],
+        first_black: bool,
+        known: &[Piece],
+        taken: impl Fn(f32) -> bool,
+    ) -> Vec<Piece> {
         let mut seen = Vec::new();
         let mut out: Vec<Piece> = known
             .iter()
@@ -316,6 +331,7 @@ impl Row {
                     || match_finder(&runs[k..], patterns, reverse)
                         .is_none_or(|(_, error)| error > FINDER_ERROR)
                     || out.iter().any(near)
+                    || taken(place)
                 {
                     continue;
                 }
@@ -559,6 +575,23 @@ struct Rows<'a> {
     patch: &'a Patch,
     mask: u64,
 }
+
+/// Whether a symbol of `known` lies at `place` in the image.
+fn is_known(known: &[[[f32; 2]; 4]], place: [f32; 2]) -> bool {
+    known.iter().any(|quad| inside(quad, place, MARGIN))
+}
+
+/// Whether two reads are of one symbol: they have the same text and overlap or touch in the
+/// middle of their bars, as those of two slopes or patches do that each show a part of it.
+#[must_use]
+pub fn same_symbol(a: &Detection, b: &Detection) -> bool {
+    let starts_in = |read: &Detection, other: &Detection| {
+        let [from, to, ..] = read.polygon;
+        let start = from_fn(|i| f32::midpoint(from[i], to[i]));
+        inside(&other.polygon, start, 2. * MARGIN)
+    };
+    a.text == b.text && (starts_in(a, b) || starts_in(b, a))
+}
 impl Rows<'_> {
     fn count(&self) -> usize {
         let [from, to] = self.patch.along;
@@ -579,8 +612,8 @@ impl Rows<'_> {
         self.patch.to_image([u, v])
     }
 
-    /// Reads row `line`. `last` are the pieces of the row before.
-    fn look(&self, line: usize, slope: f32, last: &[Piece]) -> Vec<Piece> {
+    /// Reads row `line` beside the symbols `known`. `last` are the pieces of the row before.
+    fn look(&self, line: usize, slope: f32, last: &[Piece], known: &[[[f32; 2]; 4]]) -> Vec<Piece> {
         let start = self.patch.across[0];
         let place =
             |sample: f32| self.to_image([start + (sample + 0.5) / SCALE, self.along(line)], slope);
@@ -588,7 +621,8 @@ impl Rows<'_> {
         let step = from_fn(|i| to[i] - from[i]);
         let row = sample(self.gray, self.size, from, step, self.columns());
         let (edges, first_black) = row.edges();
-        row.pieces(self.mask, &edges, first_black, last)
+        let taken = |sample: f32| is_known(known, place(sample));
+        row.pieces(self.mask, &edges, first_black, last, taken)
     }
 
     /// The symbols that the rows of `slope` make up, their places in samples across the
@@ -608,10 +642,10 @@ impl Rows<'_> {
 }
 
 /// The `DataBar` symbols of the formats in `mask` on a patch of the image, which has less
-/// than `left` pixels. Takes the pixels of the rows read off `left` and stops at zero.
-/// `slopes` are the drops of the rows of a symbol per pixel across its bars that are tried,
-/// since a tilted one is no rectangle: the later ones where finders of the earlier ones are
-/// left over.
+/// than `left` pixels, beside the symbols `known`, to which they are added. Takes the pixels
+/// of the rows read off `left` and stops at zero. `slopes` are the drops of the rows of a
+/// symbol per pixel across its bars that are tried, since a tilted one is no rectangle: the
+/// later ones where finders of the earlier ones are left over.
 #[must_use]
 pub fn read(
     gray: &[u8],
@@ -620,6 +654,7 @@ pub fn read(
     mask: u64,
     slopes: &[f32],
     left: &mut f32,
+    known: &mut Vec<[[f32; 2]; 4]>,
 ) -> Vec<Detection> {
     let rows = Rows {
         gray,
@@ -636,15 +671,13 @@ pub fn read(
     let mut first: Vec<Option<Vec<Piece>>> = (0..count).map(|_| None).collect();
     *left -= patch.area();
     for line in (APART / 2..count).step_by(APART) {
-        let seen = rows.look(line, slopes[0], &[]);
+        let seen = rows.look(line, slopes[0], &[], known);
         if !seen.is_empty() {
             around(&mut wanted, line);
         }
         first[line] = Some(seen);
     }
     let mut reads: Vec<Detection> = Vec::new();
-    // The place of each read, as that of a finder.
-    let mut places: Vec<[f32; 2]> = Vec::new();
     for &slope in slopes {
         let mut seen: Vec<(usize, Vec<Piece>)> = Vec::new();
         for line in (0..count).filter(|&line| wanted[line]) {
@@ -654,40 +687,26 @@ pub fn read(
             *left -= usize_f32(rows.columns()) / SCALE * ROW;
             let last = seen.last().map_or(&[][..], |(_, pieces)| pieces);
             let row = first.get_mut(line).and_then(Option::take);
-            seen.push((line, row.unwrap_or_else(|| rows.look(line, slope, last))));
+            seen.push((
+                line,
+                row.unwrap_or_else(|| rows.look(line, slope, last, known)),
+            ));
         }
         first.clear();
-        let (symbols, mut finders) = rows.symbols(seen);
+        let (symbols, finders) = rows.symbols(seen);
+        let to_image = |[u, v]: [f32; 2]| rows.to_image([patch.across[0] + u, v], slope);
         for mut read in symbols {
-            read.polygon = read.polygon.map(|place| place.map(|v| v / SCALE));
-            let bounds: [[f32; 2]; 2] = from_fn(|i| {
-                let ends = read.polygon.map(|place| place[i]);
-                let least = ends.into_iter().fold(f32::INFINITY, f32::min);
-                let most = ends.into_iter().fold(f32::NEG_INFINITY, f32::max);
-                [least - MARGIN, most + MARGIN]
-            });
-            let holds = |place: [f32; 2]| {
-                let mut place = place.iter().zip(&bounds);
-                place.all(|(v, [from, to])| from <= v && v <= to)
-            };
-            finders.retain(|&(line, u)| !holds([u, rows.along(line)]));
-            let known = reads.iter().zip(&places);
-            if known
-                .into_iter()
-                .any(|(known, &place)| known.text == read.text && holds(place))
-            {
-                continue;
+            read.polygon = read.polygon.map(|place| to_image(place.map(|v| v / SCALE)));
+            known.push(read.polygon);
+            if !reads.iter().any(|known| same_symbol(known, &read)) {
+                reads.push(read);
             }
-            places.push(bounds.map(|[from, to]| f32::midpoint(from, to)));
-            let start = patch.across[0];
-            read.polygon = read
-                .polygon
-                .map(|[u, v]| rows.to_image([start + u, v], slope));
-            reads.push(read);
         }
         wanted.fill(false);
-        for (line, _) in finders {
-            around(&mut wanted, line);
+        for (line, u) in finders {
+            if !is_known(known, to_image([u, rows.along(line)])) {
+                around(&mut wanted, line);
+            }
         }
     }
     reads

@@ -30,11 +30,13 @@ const DIRECTIONS: usize = 3;
 const BINS: usize = 36;
 /// Fewest coherent cells of a patch, and fewest cells.
 const FEWEST: usize = 2;
-const CELLS: usize = 30;
+const CELLS: usize = 14;
 /// Cells between two that are joined: the wide elements of a code leave some empty.
-const REACH: usize = 2;
-/// Least part of its rectangle that the cells of a patch fill.
+const REACH: i8 = 2;
+/// Least part of its rectangle that the cells of a patch fill, and the part below which they
+/// are those of several codes side by side: only neighbours along the bars are joined then.
 const FILLED: f32 = 0.25;
+const WHOLE: f32 = 0.4;
 /// Least extent of a patch across the bars in pixels.
 const WIDTH: f32 = 48.;
 
@@ -60,11 +62,6 @@ impl Patch {
     #[must_use]
     pub fn area(&self) -> f32 {
         (self.across[1] - self.across[0]) * (self.along[1] - self.along[0])
-    }
-    #[must_use]
-    pub fn quad(&self) -> [[f32; 2]; 4] {
-        let ([u0, u1], [v0, v1]) = (self.across, self.along);
-        [[u0, v0], [u1, v0], [u1, v1], [u0, v1]].map(|point| self.to_image(point))
     }
 }
 
@@ -170,9 +167,43 @@ fn directions(coherent: &[(usize, [f32; 2])]) -> Vec<[f32; 2]> {
     out
 }
 
-/// The patches of parallel bars in the image, those with the strongest edges first.
+/// Whether `point` lies in the convex `quad`, or less than `margin` outside each of its sides.
+pub(crate) fn inside(quad: &[[f32; 2]; 4], [x, y]: [f32; 2], margin: f32) -> bool {
+    let beyond = |i: usize| {
+        let ([ax, ay], [bx, by]) = (quad[i], quad[(i + 1) % 4]);
+        let (dx, dy) = (bx - ax, by - ay);
+        (dx * (y - ay) - dy * (x - ax)) / dx.hypot(dy).max(1e-6)
+    };
+    let sides: [f32; 4] = from_fn(beyond);
+    sides.iter().all(|side| *side > -margin) || sides.iter().all(|side| *side < margin)
+}
+
+/// The cells of `open`, which are closed, that steps out of `near` join to `seed`.
+fn joined(open: &mut [bool], columns: usize, seed: usize, near: &[[i8; 2]]) -> Vec<usize> {
+    let rows = open.len() / columns;
+    open[seed] = false;
+    let mut members = vec![seed];
+    let mut next = 0;
+    while let Some(&cell) = members.get(next) {
+        next += 1;
+        for &[dx, dy] in near {
+            let place = |v: usize, step: i8| v.checked_add_signed(isize::from(step));
+            let (x, y) = (place(cell % columns, dx), place(cell / columns, dy));
+            let Some((x, y)) = x.zip(y).filter(|&(x, y)| x < columns && y < rows) else {
+                continue;
+            };
+            if std::mem::take(&mut open[y * columns + x]) {
+                members.push(y * columns + x);
+            }
+        }
+    }
+    members
+}
+
+/// The patches of parallel bars in the image, beside the symbols `known`, those with the
+/// strongest edges first.
 #[must_use]
-pub fn find(gray: &[u8], [w, h]: [usize; 2]) -> Vec<Patch> {
+pub fn find(gray: &[u8], [w, h]: [usize; 2], known: &[[[f32; 2]; 4]]) -> Vec<Patch> {
     let (columns, rows) = (w.saturating_sub(1) / CELL, h.saturating_sub(2) / CELL);
     if columns < 2 || rows < 2 {
         return Vec::new();
@@ -181,6 +212,12 @@ pub fn find(gray: &[u8], [w, h]: [usize; 2]) -> Vec<Patch> {
     let strongest = strongest(&cells);
     let strong: Vec<(usize, Steps)> = (0..cells.len())
         .filter(|&i| cells[i][0] >= ENERGY * strongest)
+        .filter(|&i| {
+            let centre = [i % columns, i / columns].map(|v| (usize_f32(v) + 0.5) * usize_f32(CELL));
+            !known
+                .iter()
+                .any(|quad| inside(quad, centre, usize_f32(CELL)))
+        })
         .map(|i| (i, around(&cells, columns, [i % columns, i / columns])))
         .filter(|(_, [sum, _, _, down, up])| down * down + up * up <= SINGLE * sum)
         .collect();
@@ -201,42 +238,57 @@ pub fn find(gray: &[u8], [w, h]: [usize; 2]) -> Vec<Patch> {
         for &(i, [sum, double_x, double_y, ..]) in &strong {
             open[i] = 0.5 * (sum + double_x * x + double_y * y) >= ACROSS * sum;
         }
+        let (sin, cos) = (0.5 * y.atan2(x)).sin_cos();
+        let steps = -REACH..=REACH;
+        let mut near: Vec<[i8; 2]> = steps
+            .clone()
+            .flat_map(|dy| steps.clone().map(move |dx| [dx, dy]))
+            .collect();
+        // Those to cells beside each other along the bars come first.
+        let apart = |[dx, dy]: &[i8; 2]| (f32::from(*dy) * cos - f32::from(*dx) * sin).abs() > 1.;
+        near.sort_by_key(apart);
+        let beside = &near[..near.partition_point(|step| !apart(step))];
+        let patch = |members: &[usize]| {
+            patch(members, &is_coherent, &cells, [x, y], columns)
+                .filter(|(patch, _)| patch.steps >= STEPS * strongest)
+        };
         for &(seed, double) in &coherent {
             if !open[seed] || double[0] * x + double[1] * y < 0.9 {
                 continue;
             }
-            open[seed] = false;
-            let mut members = vec![seed];
-            let mut next = 0;
-            while let Some(&cell) = members.get(next) {
-                next += 1;
-                let (cx, cy) = (cell % columns, cell / columns);
-                for ny in cy.saturating_sub(REACH)..(cy + REACH + 1).min(rows) {
-                    for nx in cx.saturating_sub(REACH)..(cx + REACH + 1).min(columns) {
-                        if std::mem::take(&mut open[ny * columns + nx]) {
-                            members.push(ny * columns + nx);
-                        }
-                    }
+            let members = joined(&mut open, columns, seed, &near);
+            let whole = patch(&members);
+            if whole.as_ref().is_none_or(|(_, filled)| *filled >= WHOLE) {
+                patches.extend(whole.map(|(patch, _)| patch));
+                continue;
+            }
+            for &cell in &members {
+                open[cell] = true;
+            }
+            for &cell in &members {
+                if open[cell] {
+                    let part = patch(&joined(&mut open, columns, cell, beside));
+                    patches.extend(
+                        part.filter(|(_, filled)| *filled >= FILLED)
+                            .map(|(patch, _)| patch),
+                    );
                 }
             }
-            patches.extend(
-                patch(&members, &is_coherent, &cells, [x, y], columns)
-                    .filter(|patch| patch.steps >= STEPS * strongest),
-            );
         }
     }
     patches.sort_by(|a, b| b.steps.total_cmp(&a.steps));
     patches
 }
 
-/// The rectangle around the cells `members`, whose bars follow the double angle `common`.
+/// The rectangle around the cells `members`, whose bars follow the double angle `common`, and
+/// the part of it that they fill.
 fn patch(
     members: &[usize],
     coherent: &[Option<[f32; 2]>],
     cells: &[Steps],
     common: [f32; 2],
     columns: usize,
-) -> Option<Patch> {
+) -> Option<(Patch, f32)> {
     let mut double = [0., 0.];
     let mut count = 0;
     let mut energy = 0.;
@@ -275,8 +327,8 @@ fn patch(
         along,
         steps: energy / count,
     };
-    let filled = count * usize_f32(CELL * CELL) >= FILLED * patch.area();
-    (filled && across[1] - across[0] >= WIDTH).then_some(patch)
+    let filled = count * usize_f32(CELL * CELL) / patch.area();
+    (across[1] - across[0] >= WIDTH).then_some((patch, filled))
 }
 
 #[cfg(test)]
@@ -304,7 +356,7 @@ mod tests {
                 let (u, v) = (x * cos + y * sin, y * cos - x * sin);
                 u.abs() < 70. && v.abs() < 20. && u.rem_euclid(5.) < 2.
             });
-            let patches = find(&gray, [320, 320]);
+            let patches = find(&gray, [320, 320], &[]);
             assert_eq!(patches.len(), 1, "{degrees}: {patches:?}");
             let patch = &patches[0];
             let across = patch.cos * cos + patch.sin * sin;
@@ -316,13 +368,30 @@ mod tests {
     }
 
     #[test]
+    fn codes_beside_each_other_are_patches_of_their_own() {
+        // Two codes, the second a step along the bars further, whose corners nearly touch.
+        let gray = image(320, |x, y| {
+            let on = |[left, top]: [f32; 2]| {
+                (left..left + 110.).contains(&x) && (top..top + 32.).contains(&y)
+            };
+            (on([24., 40.]) || on([150., 88.])) && x.rem_euclid(5.) < 2.
+        });
+        let patches = find(&gray, [320, 320], &[]);
+        assert_eq!(patches.len(), 2, "{patches:?}");
+        let first = [[24., 40.], [134., 40.], [134., 72.], [24., 72.]];
+        let beside = find(&gray, [320, 320], &[first]);
+        assert_eq!(beside.len(), 1, "{beside:?}");
+        assert!(beside[0].to_image([beside[0].across[0], beside[0].along[0]])[0] > 134.);
+    }
+
+    #[test]
     fn single_edges_and_checks_are_no_patches() {
         let page = image(320, |x, y| x + 0.2 * y > 150.);
-        assert!(find(&page, [320, 320]).is_empty());
+        assert!(find(&page, [320, 320], &[]).is_empty());
         let checks = image(320, |x, y| {
             (x.rem_euclid(10.) < 5.) != (y.rem_euclid(10.) < 5.)
         });
-        assert!(find(&checks, [320, 320]).is_empty());
-        assert!(find(&[200; 64], [8, 8]).is_empty());
+        assert!(find(&checks, [320, 320], &[]).is_empty());
+        assert!(find(&[200; 64], [8, 8], &[]).is_empty());
     }
 }
