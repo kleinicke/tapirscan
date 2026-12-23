@@ -267,16 +267,8 @@ impl<'a, F: Fn(f32, f32) -> [f32; 2]> GuardRows<'a, F> {
             }
             metadata[i] = value;
         }
-        let rows = metadata[0] * 3 + metadata[1] % 3 + 1;
         let columns = metadata[2] + 1;
-        let level = metadata[1] / 3;
-        if !(3..=90).contains(&rows)
-            || level > 8
-            || rows * columns > 928
-            || (1usize << (level + 1)) >= rows * columns
-        {
-            return None;
-        }
+        crate::pdf417::metadata(metadata[0], metadata[1], columns)?;
         // Keep an extra module beyond the two-module quiet zone so resampling and
         // reversed scanline edge rounding cannot shorten it below the reader gate.
         modules.sort_by(f32::total_cmp);

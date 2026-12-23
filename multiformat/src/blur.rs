@@ -15,6 +15,15 @@ pub(crate) fn dot(a: &[f32], b: &[f32]) -> f32 {
     lanes.iter().sum::<f32>() + tail
 }
 
+/// Moves `values` around their mean and gives their length.
+pub(crate) fn center(values: &mut [f32]) -> f32 {
+    let mean = values.iter().sum::<f32>() / usize_f32(values.len());
+    for value in &mut *values {
+        *value -= mean;
+    }
+    dot(values, values).sqrt()
+}
+
 /// Value of `row` at position `x`, or at its end nearest to `x`.
 pub(crate) fn interpolate(row: &[f32], x: f32) -> f32 {
     let last = row.len() - 1;

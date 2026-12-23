@@ -670,7 +670,7 @@ fn group_metadata(rows: &[Row]) -> Option<(usize, usize, usize)> {
 }
 /// The rows, the data columns and the check codewords of a symbol, from what its indicators
 /// tell of the row count and the correction level.
-fn metadata(upper: usize, lower: usize, cols: usize) -> Option<(usize, usize, usize)> {
+pub(crate) fn metadata(upper: usize, lower: usize, cols: usize) -> Option<(usize, usize, usize)> {
     let count = upper * 3 + lower % 3 + 1;
     let level = lower / 3;
     if !(3..=90).contains(&count) || !(1..=30).contains(&cols) || level > 8 || count * cols > 928 {

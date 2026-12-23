@@ -11,7 +11,7 @@
 use super::{accepted_start, metadata};
 use crate::{
     Detection,
-    blur::{System, dot, interpolate, phi},
+    blur::{System, center, dot, interpolate, phi},
     numeric,
     pdf_localize::blurred,
     pdf417_tables::CODES,
@@ -38,7 +38,7 @@ const INDICATOR_LINES: usize = 192;
 /// The stop pattern in modules.
 const STOP: [u8; 9] = [7, 1, 1, 3, 1, 1, 1, 2, 1];
 /// Lines compared with the end of a symbol, and how alike they must be.
-const END_LINES: usize = 16;
+const LEVEL_LINES: usize = 16;
 const LEAST_END: f32 = 0.3;
 /// What the column count of the indicators adds to the likeness.
 const COUNTED: f32 = 0.6;
@@ -667,7 +667,7 @@ impl Crop {
     /// The column count and right edge of a full or Compact symbol that fit the crop best:
     /// where the lines look most like the end of such a symbol, in a straight line.
     fn layout(&self, left: &Indicators) -> Option<Layout> {
-        let stride = self.aligned.len().div_ceil(END_LINES);
+        let stride = self.aligned.len().div_ceil(LEVEL_LINES);
         let lines: Vec<usize> = self.aligned.iter().step_by(stride).copied().collect();
         let ends = [true, false].map(|full| self.end(&lines, full, left));
         let best = |a: (f32, Layout), b: (f32, Layout)| if b.0 > a.0 { b } else { a };
@@ -739,14 +739,6 @@ impl Crop {
     }
 }
 
-/// Moves `values` so that their mean is 0.
-fn center(values: &mut [f32]) {
-    let mean = values.iter().sum::<f32>() / numeric::usize_f32(values.len());
-    for value in values {
-        *value -= mean;
-    }
-}
-
 /// The end of a symbol, seen from two modules after it back to before its last bars.
 struct End {
     /// Darkness every half module, around its mean and of length one.
@@ -775,8 +767,7 @@ impl End {
                 darkness
             })
             .collect();
-        center(&mut profile);
-        let length = dot(&profile, &profile).sqrt();
+        let length = center(&mut profile);
         for value in &mut profile {
             *value /= length;
         }
@@ -790,9 +781,8 @@ impl End {
         let mut darkness: Vec<f32> = (0..self.profile.len())
             .map(|i| -level(Self::place(i)))
             .collect();
-        center(&mut darkness);
+        let contrast = center(&mut darkness);
         let count = numeric::usize_f32(darkness.len());
-        let contrast = dot(&darkness, &darkness).sqrt();
         dot(&self.profile, &darkness) / contrast.max(LEAST_DEVIATION * count.sqrt())
     }
 }
@@ -834,7 +824,9 @@ fn correct(cells: &[Option<Match>], ecc: usize) -> Option<(Vec<usize>, usize)> {
         })
         .collect();
     swaps.sort_by(|a, b| a.0.total_cmp(&b.0));
-    for (_, set) in swaps.into_iter().take(48) {
+    // Beside many check codewords, one better codeword hardly counts.
+    let most = if ecc > 16 { 1 } else { 48 };
+    for (_, set) in swaps.into_iter().take(most) {
         let mut code = code.clone();
         for (_, &(_, i)) in unsure.iter().enumerate().filter(|(i, _)| set >> i & 1 == 1) {
             code[i] = cells[i].map_or(0, |m| m.other);
@@ -868,9 +860,12 @@ fn read_oriented(
     mirrored: bool,
     allowed: &mut usize,
 ) -> Option<Result<Detection, Quad>> {
+    if *allowed == 0 {
+        return None;
+    }
     let crop = Crop::new(gray, w, h, mirrored)?;
     let left = Indicators::new(&crop.indicators()?)?;
-    *allowed = allowed.checked_sub(1)?;
+    *allowed -= 1;
     let layout = crop.layout(&left)?;
     let rows = Rows::new(&crop, &layout, &left)?;
     let cells = read_cells(&crop, &layout, &rows);

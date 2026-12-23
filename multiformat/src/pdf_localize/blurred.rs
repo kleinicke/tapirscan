@@ -1,5 +1,5 @@
 //! Start guards whose one-module bars blur into a gray band.
-use crate::blur::{dot, phi};
+use crate::blur::{center, dot, phi};
 use crate::numeric::usize_f32;
 use std::sync::OnceLock;
 
@@ -26,15 +26,6 @@ pub(super) const CODEWORD_END: usize = 72;
 /// The distance of a place from the guard's outer edge in modules.
 fn place(i: usize) -> f32 {
     usize_f32(i) / 2. - 1.75
-}
-
-/// Moves `values` around their mean and gives their length.
-fn center(values: &mut [f32]) -> f32 {
-    let mean = values.iter().sum::<f32>() / usize_f32(values.len());
-    for value in &mut *values {
-        *value -= mean;
-    }
-    dot(values, values).sqrt()
 }
 
 /// The darkness of [`START_CODEWORD`] at the first `places`, around its mean and of length
