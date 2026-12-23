@@ -5,10 +5,11 @@
 //!
 //! Only bars carry information and the symbology has no check: the reader requires
 //! one narrow/wide bar model and one space width across the whole symbol, and quiet
-//! zones of at least seven narrow modules on both sides (a symbol cut by the image
-//! edge is not read).
+//! zones of at least seven narrow modules on both sides or the narrower margins of a
+//! trimmed or framed label (`linear::clear_margins`). A symbol cut by the image edge
+//! is not read.
 
-use crate::linear::{ITF_DIGITS, MIN_MODULE, Read, full_quiet_zones, wide_bits};
+use crate::linear::{ITF_DIGITS, MIN_MODULE, Read, after, clear_margins, side_quiet, wide_bits};
 
 /// Start bars: wide, wide, narrow.
 const START: [bool; 3] = [true, true, false];
@@ -63,8 +64,7 @@ pub(crate) fn decode(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
         // The stop's last bar is followed by the right quiet zone; inside the
         // symbol the run after the third bar is a narrow space.
         if !digits.is_empty()
-            && r.get(at + 5)
-                .is_some_and(|&q| q >= narrow_start * STOP_QUIET_RATIO)
+            && side_quiet(after(r, at + 5), narrow_start, STOP_QUIET_RATIO)
             && let Some(read) = finish(r, s, at, &digits)
         {
             return Some(read);
@@ -126,7 +126,7 @@ fn finish(r: &[f32], s: usize, stop: usize, digits: &[u8]) -> Option<Read> {
     {
         return None;
     }
-    if !full_quiet_zones(r, s, end, module, QUIET_MODULES) {
+    if !clear_margins(r, s, end, module, QUIET_MODULES) {
         return None;
     }
     // Bars must cluster around their class means, spaces around theirs.

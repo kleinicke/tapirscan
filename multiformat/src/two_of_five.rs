@@ -11,10 +11,10 @@
 //!   the IATA start and stop (those of Interleaved 2 of 5).
 //!
 //! As for Industrial 2 of 5, the whole symbol must fit one physical model and show
-//! quiet zones of at least seven narrow modules on both sides, or of three where a
-//! dark run of seven lies right beyond (a label trimmed close on a dark ground).
+//! quiet zones of at least seven narrow modules on both sides, or the narrower margins
+//! of a label trimmed close on a dark ground or of a frame (`linear::clear_margins`).
 
-use crate::linear::{ITF_DIGITS, MIN_MODULE, Read, label_quiet_zones, wide_bits};
+use crate::linear::{ITF_DIGITS, MIN_MODULE, Read, after, clear_margins, side_quiet, wide_bits};
 
 /// Element classes of the physical model.
 #[derive(Clone, Copy, PartialEq)]
@@ -75,7 +75,7 @@ fn finish(
     if long.is_some_and(|l| l < wide * 1.05 || l > narrow * 6.) {
         return None;
     }
-    if !label_quiet_zones(r, s, end, narrow, [3., 7.]) {
+    if !clear_margins(r, s, end, narrow, 7.) {
         return None;
     }
     // Every element within 0.4 of the wide-narrow difference of its class.
@@ -127,10 +127,7 @@ pub(crate) fn iata(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
     while digits.len() < 64 {
         // The stop (wide bar, narrow space, narrow bar) is followed by the right
         // quiet zone; inside the symbol the run after it is a narrow space.
-        if !digits.is_empty()
-            && r.get(at + 3).is_some_and(|&q| q >= unit * 2.5)
-            && r[at] > unit * 1.5
-        {
+        if !digits.is_empty() && side_quiet(after(r, at + 3), unit, 2.5) && r[at] > unit * 1.5 {
             let mut elements: Vec<(f32, Class)> =
                 r[s..s + 4].iter().map(|&w| (w, Class::Narrow)).collect();
             for (k, &d) in digits.iter().enumerate() {
@@ -184,10 +181,7 @@ pub(crate) fn matrix(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
     while digits.len() < 64 {
         // The stop (long bar and four narrow elements) is followed by the quiet
         // zone; a digit's fifth element is followed by a narrow space.
-        if !digits.is_empty()
-            && r.get(at + 5).is_some_and(|&q| q >= unit * 5.)
-            && r[at] > unit * 2.8
-        {
+        if !digits.is_empty() && side_quiet(after(r, at + 5), unit, 5.) && r[at] > unit * 2.8 {
             let mut elements: Vec<(f32, Class)> = vec![(r[s], Class::Long)];
             elements.extend(r[s + 1..s + 6].iter().map(|&w| (w, Class::Narrow)));
             for (k, &d) in digits.iter().enumerate() {
@@ -228,7 +222,7 @@ pub(crate) fn datalogic(r: &[f32], s: usize, limited: &mut bool) -> Option<Read>
     while digits.len() < 64 {
         // The stop (wide bar, narrow space, narrow bar) is followed by the quiet zone.
         if digits.len() >= DATALOGIC_DIGITS
-            && r.get(at + 3).is_some_and(|&q| q >= unit * 2.5)
+            && side_quiet(after(r, at + 3), unit, 2.5)
             && r[at] > unit * 1.5
         {
             let mut elements: Vec<(f32, Class)> =
@@ -280,7 +274,7 @@ fn matrix_digit(r: &[f32], first: usize, d: u8, elements: &mut Vec<(f32, Class)>
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use crate::linear::{DATALOGIC25, IATA25, INDUSTRIAL25, ITF, ITF_DIGITS, MATRIX25, decode};
 
     const ALL: [(u64, &str); 3] = [
@@ -314,7 +308,7 @@ mod tests {
         out
     }
 
-    fn runs(text: &str, mask: u64, module: f32, spread: f32) -> Vec<f32> {
+    pub(crate) fn runs(text: &str, mask: u64, module: f32, spread: f32) -> Vec<f32> {
         let mut out = vec![12. * module];
         for (i, &w) in modules(text, mask).iter().enumerate() {
             let s = if i % 2 == 0 { spread } else { -spread };

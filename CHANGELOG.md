@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Every mode reads Code 39, Codabar, Code 93 and Code 128 symbols on labels that are
+  trimmed or framed as close as one module beside the bars, and ITF, MSI Plessey and
+  2 of 5 symbols whose light margins are only a little wider than their widest spaces.
+  Dark ground, or the light beyond the frame, has to follow on both sides.
+- MSI Plessey and ITF symbols on strongly curved labels are read to their end; many were
+  reported without their last digits.
+- The Low engine no longer contains the older retail scanner, which it never ran. Its
+  results are unchanged.
 - EAN and UPC-A codes on curved, blurred or unevenly printed labels are read more
   often: the bars and gaps of all digits together show how much blur and ink changed
   their widths. One of the two light margins of a clear EAN-13 or UPC-A may be as

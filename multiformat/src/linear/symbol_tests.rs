@@ -246,3 +246,26 @@ fn code128_edge_matching_tolerates_ink_spread() {
             .all(|r| !r.decoded)
     );
 }
+
+#[test]
+fn reads_symbols_trimmed_or_framed_close() {
+    let digits = [104, 17, 18, 19, 20, 21];
+    for (format, symbol) in [
+        (CODE39, code39_runs(b"TIGHT1", 24.)),
+        (CODABAR, codabar_runs(b"A12345B", 24.)),
+        (CODE128, code128_runs(&digits, 2., 0.)),
+        (CODE93, code93_runs("TIGHT1", 2., 0.)),
+    ] {
+        let reads = |left: [f32; 3], right: [f32; 3]| {
+            let runs = [&left, &symbol[1..symbol.len() - 1], &right].concat();
+            decode(&runs, false, format).len()
+        };
+        // One light module on each side, then dark ground.
+        assert_eq!(reads([30., 20., 2.], [2., 20., 30.]), 1, "{format:b}");
+        // A line around the symbol, but not two different bars.
+        assert_eq!(reads([20., 4., 2.], [2., 4., 20.]), 1, "{format:b}");
+        assert_eq!(reads([20., 2., 2.], [4., 6., 20.]), 0, "{format:b}");
+        // Other bars beyond a light module.
+        assert_eq!(reads([4., 4., 2.], [2., 4., 4.]), 0, "{format:b}");
+    }
+}
