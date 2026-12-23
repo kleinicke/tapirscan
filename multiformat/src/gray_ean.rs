@@ -84,8 +84,10 @@ const LEAST_LEAD: f32 = 0.005;
 /// How much better than the read a number that fails the check may fit, in leads.
 const MAX_SHORT: f32 = 0.1;
 /// The misfit of the worst digit in leads and in misfits of the middle one from which on a
-/// covered or shifted stretch of the row, rather than noise, has chosen it.
+/// covered or shifted stretch of the row, rather than noise, has chosen it: sooner in a short
+/// symbol, whose other digits leave more numbers to choose from.
 const WORST: f32 = 0.7;
+const WORST_SHORT: f32 = 0.5;
 const WORST_OF_ALL: f32 = 8.;
 /// How much larger the residual of another number at the other placement kept must be.
 const RIVAL: f32 = 1.3;
@@ -976,7 +978,12 @@ impl Reader<'_> {
             .collect();
         misfits.sort_by(f32::total_cmp);
         let worst = misfits[misfits.len() - 1];
-        worst <= WORST * trial.lead || worst <= WORST_OF_ALL * misfits[misfits.len() / 2]
+        let most = if self.symbol == Symbol::Ean13 {
+            WORST
+        } else {
+            WORST_SHORT
+        };
+        worst <= most * trial.lead || worst <= WORST_OF_ALL * misfits[misfits.len() / 2]
     }
 
     /// Choose the digits that fit the state best.
@@ -1291,15 +1298,26 @@ mod tests {
 
     #[test]
     fn a_covered_symbol_reads_right_or_not_at_all() {
-        let whole = row(EAN13);
-        for from in (0..EAN13.len()).step_by(2) {
-            for (wide, level) in [(4, 40.), (8, 210.), (12, 40.), (16, 210.)] {
-                let mut row = whole.clone();
-                let covered = row.iter_mut().skip((BEFORE + from) * PITCH);
-                covered.take(wide * PITCH).for_each(|v| *v = level);
-                let read = text(Symbol::Ean13, &row);
-                assert!(read.is_none_or(|text| text == "4006381333931"));
+        for (symbol, modules, expected) in [
+            (Symbol::Ean13, EAN13, "4006381333931"),
+            (Symbol::Ean8, EAN8, "73513537"),
+            (Symbol::Upce, UPCE, "04252614"),
+        ] {
+            let whole = row(modules);
+            let mut found = 0;
+            for from in (0..modules.len()).step_by(2) {
+                for (wide, level) in [(1, 125.), (4, 40.), (8, 210.), (12, 40.), (16, 210.)] {
+                    let mut row = whole.clone();
+                    let covered = row.iter_mut().skip((BEFORE + from) * PITCH);
+                    covered.take(wide * PITCH).for_each(|v| *v = level);
+                    let inner = [BEFORE * PITCH, row.len() - BEFORE * PITCH].map(usize_f32);
+                    let read = read(symbol, &row, inner).map(|found| found.text);
+                    assert!(read.as_deref().is_none_or(|text| text == expected));
+                    found += usize::from(wide == 1 && read.is_some());
+                }
             }
+            // A thin line across the bars seldom hides the number.
+            assert!(4 * found > modules.len(), "{symbol:?}: {found}");
         }
     }
 
