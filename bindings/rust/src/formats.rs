@@ -29,7 +29,7 @@
 //! | **retail scan**: EAN-13/UPC-A in the rows of the boxes       |   | x |
 //! | unread retail boxes, and EAN-8/UPC-E: fitted to gray levels  |   | x |
 //! | `DataBar` on patches of bars, from their gray levels         | x | x |
-//! | unread frames: Micro QR again, averaged Data Matrix copies   |   | x |
+//! | unread frames: averaged Data Matrix copies                   |   | x |
 //! | sheets (8 linear reads): voting boxes beyond the first 24    | x | x |
 //! | **`recover_linear_regions`**, inside localized boxes         |   | x |
 //! | sheets: unread and further boxes with Low's budget per box   |   | x |
@@ -256,8 +256,11 @@ impl Scanner {
                     pixels, size, mask, effort, &reads, &extras,
                 ));
             }
-            if reads.is_empty() {
-                unread_frame_copies(image, mask, pixels, &mut extras);
+            if mask & DATA_MATRIX != 0
+                && reads.is_empty()
+                && extras.iter().all(|scan| scan.barcodes.is_empty())
+            {
+                data_matrix_averaged_copies(pixels, image, &mut extras);
             }
         }
         let had_extras = !extras.is_empty();
@@ -1185,29 +1188,6 @@ fn merge_extras(
         unfinished |= extra.unfinished;
     }
     unfinished
-}
-
-/// Adds what `scan_additional` left to a frame without a retail read: on frames up to
-/// full HD that nothing was read on, the second Micro QR scan, and then the averaged Data
-/// Matrix copies.
-/// `mask` is the one it was given and `pixels` the frame as one contiguous gray plane.
-fn unread_frame_copies(
-    image: Image<'_>,
-    mask: u64,
-    pixels: &[u8],
-    scans: &mut Vec<barcode_multiformat::Scan>,
-) {
-    let matrix = mask & !LINEAR_MASK;
-    if scans.iter().any(|scan| !scan.barcodes.is_empty()) {
-        return;
-    }
-    if matrix & MICRO_QR_CODE != 0 && !exceeds_full_hd(image.width, image.height) {
-        let request = Effort::Medium.request(MICRO_QR_CODE, 2);
-        scans.push(scan_reader(pixels, [image.width, image.height], request));
-    }
-    if matrix & DATA_MATRIX != 0 && scans.iter().all(|scan| scan.barcodes.is_empty()) {
-        data_matrix_averaged_copies(pixels, image, scans);
-    }
 }
 
 /// Large, blurred Data Matrix symbols span tens of pixels per module, far
