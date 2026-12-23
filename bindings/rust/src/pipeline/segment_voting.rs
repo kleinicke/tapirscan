@@ -15,7 +15,8 @@
     clippy::cast_possible_wrap,
     clippy::many_single_char_names
 )]
-use super::{Effort, Image, Proposal, Quad};
+use super::{Effort, Error, Image, Proposal, Quad};
+use barcode_multiformat::fast_profile::Sampler;
 
 /// Long side of the working raster; smaller images keep their resolution.
 const WORK: f64 = 768.;
@@ -762,8 +763,24 @@ fn fragment_unions(out: &[(Proposal, usize)]) -> Vec<(Proposal, usize)> {
     unions
 }
 
-pub(crate) fn localize(image: Image<'_>, effort: Effort) -> Localized {
-    localize_at(image, WORK, EDGE, effort)
+/// The boxes of the first vote over a frame, one for each symbol.
+pub(crate) fn localize(
+    image: Image<'_>,
+    effort: Effort,
+    sampler: &mut Sampler,
+) -> Result<Localized, Error> {
+    let Localized {
+        mut proposals,
+        mut more,
+    } = localize_at(image, WORK, EDGE, effort);
+    let first = proposals.len().max(MAX_PROPOSALS);
+    for boxes in [&mut proposals, &mut more] {
+        crate::fast_linear::split_stacks(image.view()?, boxes, sampler);
+    }
+    if proposals.len() > first {
+        more.splice(..0, proposals.drain(first..));
+    }
+    Ok(Localized { proposals, more })
 }
 
 /// The boxes of a vote that counts faint edges as well (see [`FAINT_EDGE`]).
@@ -920,7 +937,7 @@ mod tests {
 
     #[test]
     fn one_box_spans_a_bar_pattern_across_its_bars() {
-        let found = localize(image(&bars(200), 400, 200), Effort::Medium);
+        let found = localize_at(image(&bars(200), 400, 200), WORK, EDGE, Effort::Medium);
         assert_eq!(found.proposals.len(), 1);
         let q = found.proposals[0].polygon;
         let across = (q[1][0] - q[0][0]).hypot(q[1][1] - q[0][1]);
@@ -935,7 +952,7 @@ mod tests {
     fn faint_bars_are_found_by_the_vote_with_faint_edges() {
         let pixels = bars(9);
         let frame = image(&pixels, 400, 200);
-        assert!(localize(frame, Effort::Medium).proposals.is_empty());
+        assert!(localize_at(frame, WORK, EDGE, Effort::Medium).proposals.is_empty());
         assert_eq!(faint_boxes(frame).len(), 1);
     }
 
@@ -951,7 +968,7 @@ mod tests {
             }
             pixels[y * width + 325..][..4].fill(0);
         }
-        let found = localize(image(&pixels, width, height), Effort::Medium);
+        let found = localize_at(image(&pixels, width, height), WORK, EDGE, Effort::Medium);
         let right = found.proposals[0]
             .polygon
             .iter()
@@ -963,7 +980,7 @@ mod tests {
     #[test]
     fn blank_images_have_no_proposals() {
         let data = vec![200u8; 64 * 48];
-        let found = localize(image(&data, 64, 48), Effort::Medium);
+        let found = localize_at(image(&data, 64, 48), WORK, EDGE, Effort::Medium);
         assert!(found.proposals.is_empty(), "{:?}", found.proposals);
     }
 

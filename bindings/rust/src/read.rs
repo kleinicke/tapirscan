@@ -1,4 +1,4 @@
-//! Typed reader evidence shared by primary, retail, and additional readers.
+//! The typed evidence of a read that all readers share.
 use crate::{Error, Quad};
 use serde::{Deserialize, Serialize};
 
@@ -64,6 +64,11 @@ pub(crate) fn matrix_first(format: &str) -> bool {
             | "MicroPDF417"
             | "DotCode"
     )
+}
+
+/// Whether `format` is one of the EAN and UPC formats.
+pub(crate) fn is_retail(format: &str) -> bool {
+    matches!(format, "EAN13" | "UPCA" | "EAN8" | "UPCE")
 }
 
 impl Read {

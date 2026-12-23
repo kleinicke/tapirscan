@@ -2,7 +2,7 @@
 //! pixel-scale modules that thresholded runs miss.
 use super::{point, quad};
 use crate::{
-    Error, Image, ImageView, Quad,
+    Error, Image, ImageView, Proposal, Quad,
     geometry::{distance, lerp, overlap_quads},
     read::{Read, ReaderPayload},
 };
@@ -133,6 +133,19 @@ pub(crate) fn read_gray_retail(
         .collect()
 }
 
+/// The retail symbol of the selected formats that box `q` was already read as, from its gray
+/// levels.
+pub(super) fn reread(
+    im: ImageView<'_>,
+    q: Quad,
+    selected: u64,
+    sampler: &mut Sampler,
+) -> Option<Read> {
+    let q = along_bars(im, q, sampler)?;
+    let read = read_gray_symbol(im, q, selected, Some(0), sampler).ok()??;
+    crate::formats::requested(read, selected)
+}
+
 /// The retail symbol in box `q` made longer by [`stretched`].
 fn read_stretched(
     im: ImageView<'_>,
@@ -148,7 +161,7 @@ fn read_stretched(
 /// lie above each other in it.
 fn by_rows(im: ImageView<'_>, read: Read, selected: u64, sampler: &mut Sampler) -> Vec<Read> {
     let q = read.polygon;
-    let rows = bar_rows(im, q, sampler).into_iter();
+    let rows = bar_rows(im, q, 1., sampler).into_iter();
     let parts: Vec<Quad> = rows.map(|[from, to]| quad(q, 0., 1., from, to)).collect();
     if let [polygon] = parts[..] {
         return vec![Read { polygon, ..read }];
@@ -198,17 +211,19 @@ fn read_parts(
     }
 }
 
-/// The shares of the height of box `q` that rows with bars take, divided at blank rows.
-fn bar_rows(im: ImageView<'_>, q: Quad, sampler: &mut Sampler) -> Vec<[f64; 2]> {
+/// Most contrast of a blank row between symbols, as a share of the usual one.
+const BLANK: f32 = 0.35;
+
+/// The shares of the height of box `q` that rows with bars take, divided at blank rows; one row
+/// in `step` pixels is looked at.
+fn bar_rows(im: ImageView<'_>, q: Quad, step: f64, sampler: &mut Sampler) -> Vec<[f64; 2]> {
     /// The part of the rows looked at: a slightly tilted box crosses a gap within it.
     const PART: [f64; 2] = [0.3, 0.7];
-    /// Most contrast of a blank row, as a share of the usual one.
-    const BLANK: f32 = 0.35;
-    /// Fewest rows of a gap and of a symbol, in pixels.
+    /// Fewest rows of a gap and of a symbol.
     const GAP: usize = 2;
     const SYMBOL: usize = 8;
     let height = distance(q[0], q[3]);
-    let rows = f64_usize(height).min(1000);
+    let rows = f64_usize(height / step).min(1000);
     let contrasts: Vec<f32> = (0..rows)
         .map(|row| {
             let v = (usize_f64(row) + 0.5) / usize_f64(rows);
@@ -220,7 +235,7 @@ fn bar_rows(im: ImageView<'_>, q: Quad, sampler: &mut Sampler) -> Vec<[f64; 2]> 
         .collect();
     let mut sorted = contrasts.clone();
     sorted.sort_unstable_by(f32::total_cmp);
-    let Some(usual) = sorted.get(rows / 2) else {
+    let Some(usual) = sorted.get(rows * 4 / 5) else {
         return Vec::new();
     };
     let mut parts: Vec<[usize; 2]> = Vec::new();
@@ -237,6 +252,66 @@ fn bar_rows(im: ImageView<'_>, q: Quad, sampler: &mut Sampler) -> Vec<[f64; 2]> 
     parts.retain(|part| part[1] - part[0] >= SYMBOL);
     let share = |row: usize| usize_f64(row) / usize_f64(rows);
     parts.into_iter().map(|part| part.map(share)).collect()
+}
+
+/// Put the labels of a stack in place of each of the `boxes` that lies across them: with bars
+/// too thin for the raster of the vote, low labels one above the other look like the bars of a
+/// single symbol. The first labels of all stacks come before the second ones, and so on.
+pub(crate) fn split_stacks(im: ImageView<'_>, boxes: &mut Vec<Proposal>, sampler: &mut Sampler) {
+    let mut ranked: Vec<(usize, Proposal)> = Vec::new();
+    for p in &*boxes {
+        let labels = stacked(im, p.polygon, sampler).unwrap_or_else(|| vec![p.polygon]);
+        let labels = labels.into_iter().map(|polygon| Proposal { polygon, ..*p });
+        ranked.extend(labels.enumerate());
+    }
+    ranked.sort_by_key(|&(rank, _)| rank);
+    *boxes = ranked.into_iter().map(|(_, label)| label).collect();
+}
+
+/// The labels one above the other that box `q` lies across, or `None` if it does not.
+fn stacked(im: ImageView<'_>, mut q: Quad, sampler: &mut Sampler) -> Option<Vec<Quad>> {
+    /// Lines along the labels looked at first: the fewest that cross bars and blank rows, and
+    /// the fewest dark lines on bars.
+    const LINES: usize = 12;
+    const CROSSING: usize = 3;
+    const BLANKS: usize = 1;
+    const DARK: usize = 12;
+    /// Pixels between the rows that tell the labels apart.
+    const STEP: f64 = 3.;
+    /// Fewest labels of about the same height, also as a share of all, and by which share of
+    /// their height they may differ.
+    const LABELS: usize = 3;
+    const MOST: f64 = 0.6;
+    const UNLIKE: f64 = 0.2;
+    // Across the bars that the vote saw.
+    q.rotate_left(1);
+    let lines: Vec<_> = (0..LINES)
+        .map(|line| {
+            let v = (usize_f64(line) + 0.5) / usize_f64(LINES);
+            sampler.sample_limited(im, point(q, 0., v), point(q, 1., v), 2., 256);
+            let row = sampler.values();
+            let [low, high] = extremes(row);
+            (high - low, dark_lines(row, SWING * (high - low)).len())
+        })
+        .collect();
+    let most = lines.iter().map(|line| line.0).fold(0., f32::max);
+    let (blank, printed): (Vec<_>, Vec<_>) =
+        lines.into_iter().partition(|line| line.0 < BLANK * most);
+    let crossing = printed.iter().filter(|line| line.1 >= DARK).count();
+    if blank.len() < BLANKS || crossing < CROSSING {
+        return None;
+    }
+    let labels = bar_rows(im, q, STEP, sampler);
+    let mut heights: Vec<_> = labels.iter().map(|[from, to]| to - from).collect();
+    heights.sort_unstable_by(f64::total_cmp);
+    let usual = heights.get(heights.len() / 2)?;
+    let alike = heights.iter().filter(|h| (*h / usual - 1.).abs() < UNLIKE);
+    let alike = alike.count();
+    let is_stack = alike >= LABELS && usize_f64(alike) >= MOST * usize_f64(labels.len());
+    is_stack.then(|| {
+        let label = |[from, to]: [f64; 2]| quad(q, 0., 1., from, to);
+        labels.into_iter().map(label).collect()
+    })
 }
 
 /// Length of box `q` along its scan axis.
@@ -535,8 +610,10 @@ fn read_gray_symbol(
         (UPCE, Symbol::Upce, "UPCE"),
     ]
     .into_iter()
-    .filter(|(formats, symbol, _)| {
-        selected & formats != 0 && bars.is_none_or(|bars| bars <= symbol.bars() + SPARE_BARS)
+    .filter(|&(formats, symbol, _)| {
+        // A part of a long symbol can read as a short one: always look for the long one.
+        (symbol == Symbol::Ean13 || selected & formats != 0)
+            && bars.is_none_or(|bars| bars <= symbol.bars() + SPARE_BARS)
     })
     .find_map(|(_, symbol, format)| {
         let found = either_polarity(&row, inner, |row| gray_ean::read(symbol, row, inner))?;
@@ -546,7 +623,8 @@ fn read_gray_symbol(
             return None;
         }
         Some(gray_read(q, ends, found.text, format, SUPPORT))
-    }))
+    })
+    .filter(|read| selected & (EAN13 | UPCA) != 0 || read.format != "EAN13"))
 }
 
 /// The symbologies of the formats in `mask` that [`recover_gray_linear`] reads.

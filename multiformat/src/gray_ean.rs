@@ -381,6 +381,23 @@ fn set_c(v: usize) -> Modules {
     !set_a(v) & 0x7f
 }
 
+/// The modules of an EAN-13 symbol, 1 for a dark one.
+#[cfg(test)]
+pub(crate) fn encode(digits: &[u8; 13]) -> [f32; 95] {
+    let [first, drawn @ ..] = digits.map(usize::from);
+    let guards = Symbol::Ean13.guards().iter();
+    let mut modules: Modules = guards.map(|(start, _, bits)| bits << start).sum();
+    for (i, &v) in drawn.iter().enumerate() {
+        let bits = match i {
+            0..6 if PARITY[first] >> (5 - i) & 1 == 0 => set_a(v),
+            0..6 => set_b(v),
+            _ => set_c(v),
+        };
+        modules |= bits << Symbol::Ean13.digit(i);
+    }
+    std::array::from_fn(|i| f32::from(u8::from(modules >> i & 1 == 1)))
+}
+
 /// A blurred edge at the samples of the [`Edges::REACH`] modules before and after it.
 type Edge = [f32; 2 * Edges::REACH * SUB + SUB];
 

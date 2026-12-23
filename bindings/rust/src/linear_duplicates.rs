@@ -96,20 +96,22 @@ impl Evidence<'_> {
         /// Most samples of a row that may differ from row `a`: bars little wider than a pixel
         /// reach this limit, while paper, text or another symbol differ in about half.
         const DIFFERENT: u32 = 20;
+        // Rows too far apart cost nothing: a sheet can hold hundreds of equal labels.
+        let Some(mut rows) = between(a, b, 1.) else {
+            return false;
+        };
         let Some(reference) = self.bits(a) else {
             return false;
         };
         let (mut dark, mut light) = (reference, !reference);
         let least = [dark, light].map(|bits| 4.max(bits.count_ones().div_ceil(4)));
-        between(a, b, 1.).is_some_and(|mut rows| {
-            rows.all(|row| {
-                self.bits(row).is_some_and(|bits| {
-                    dark &= bits;
-                    light &= !bits;
-                    (reference ^ bits).count_ones() <= DIFFERENT
-                        && dark.count_ones() >= least[0]
-                        && light.count_ones() >= least[1]
-                })
+        rows.all(|row| {
+            self.bits(row).is_some_and(|bits| {
+                dark &= bits;
+                light &= !bits;
+                (reference ^ bits).count_ones() <= DIFFERENT
+                    && dark.count_ones() >= least[0]
+                    && light.count_ones() >= least[1]
             })
         })
     }

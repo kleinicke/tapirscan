@@ -17,10 +17,6 @@ use serde_json::{Value, json};
 /// only part of the symbol height shows sharply.
 const SUPPLEMENT_PROFILES: [usize; 2] = [3, 5];
 
-fn is_retail(format: &str) -> bool {
-    matches!(format, "EAN13" | "UPCA" | "EAN8" | "UPCE")
-}
-
 /// Attach supplements to the retail results of `scan`, a multiple-result scan under
 /// the `ignore` policy, then apply `policy` and the caller's single-result option.
 pub(super) fn apply(
@@ -35,7 +31,7 @@ pub(super) fn apply(
     // `ignore` only reaches here for a composite selection, for the rest below.
     let attach = policy != EanAddOnPolicy::Ignore;
     for barcode in scan.barcodes.iter_mut().filter(|_| attach) {
-        if is_retail(barcode.format.as_str()) {
+        if crate::read::is_retail(barcode.format.as_str()) {
             barcode.ean_add_on = barcode_multiformat::addon_profile::read(
                 pixel,
                 image.width,
@@ -50,7 +46,7 @@ pub(super) fn apply(
     let mut withheld = Vec::new();
     if policy == EanAddOnPolicy::Require {
         scan.barcodes.retain(|barcode| {
-            let keep = !is_retail(barcode.format.as_str()) || barcode.ean_add_on.is_some();
+            let keep = !crate::read::is_retail(barcode.format.as_str()) || barcode.ean_add_on.is_some();
             if !keep {
                 withheld.push((barcode.format, barcode.polygon));
             }

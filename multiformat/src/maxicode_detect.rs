@@ -534,11 +534,10 @@ fn refine(gray: &[u8], w: usize, h: usize, finder: &[f32; 6]) -> Option<[f32; 8]
     }
     Some(corrected(finder, &correction))
 }
-/// The symbol, `light` on dark or dark on light, read from gray samples under the
-/// refinement of `finder`. Symbols of six
-/// pixels per module or more are refined on a copy of their region averaged down to
-/// three to six pixels per module first: there the sharp module edges leave the spread
-/// flat around the module centers, with nothing for the steps to climb.
+/// The symbol, `light` on dark or dark on light, read from gray samples under the refinement of
+/// `finder`. Symbols of six pixels per module or more are refined on a copy of their region
+/// averaged down to three to six pixels per module first: there the sharp module edges leave
+/// the spread flat around the module centers, with nothing for the steps to climb.
 fn gray_read(
     gray: &[u8],
     w: usize,

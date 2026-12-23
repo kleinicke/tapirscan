@@ -204,7 +204,7 @@ fn fine_ring_and_stripe_frames_keep_few_retail_proposals() {
 fn texture_read_filter_falls_back_to_merged_detections() {
     use barcode_multiformat::numeric::{f64_usize, usize_f64};
     let digits = [4, 0, 0, 6, 3, 8, 1, 3, 3, 3, 9, 3, 1];
-    let bits = barcode_multiformat::ean::encode(&digits);
+    let bits = barcode_multiformat::gray_ean::encode(&digits);
     let data = frame(|x, y| {
         let module = (usize_f64(x) - 1200.) / 3.;
         if x < 900 {

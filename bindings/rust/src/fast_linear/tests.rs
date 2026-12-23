@@ -209,12 +209,17 @@ fn observation_join_respects_single_pixel_separator() {
     ));
 }
 
+/// The image of `bits` blurred by 0.7 modules, which leaves no decodable thresholded row.
+fn blurred(bits: &[u8]) -> (Vec<u8>, usize, usize) {
+    blurred_by(1.4, bits)
+}
+
 /// Gray levels, width and height of an image of a row of `bits` as modules, two pixels wide
-/// and blurred by 0.7 modules, which leaves no decodable thresholded row.
+/// and blurred by `sigma` pixels.
 // Blurred pixel values stay within 68..=188, so truncating them to u8 is exact enough.
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-fn blurred(bits: &[u8]) -> (Vec<u8>, usize, usize) {
-    let (scale, padding, sigma) = (2_usize, 40_usize, 1.4_f64);
+fn blurred_by(sigma: f64, bits: &[u8]) -> (Vec<u8>, usize, usize) {
+    let (scale, padding) = (2_usize, 40_usize);
     let width = bits.len() * scale + 2 * padding;
     let height = 120 + 2 * padding;
     let sharp: Vec<f64> = (0..width)
@@ -255,7 +260,10 @@ fn gray_image(data: &[u8], width: usize, height: usize) -> Image<'_> {
 
 /// The texts that Low reads from the symbol with modules `bits`.
 fn read_blurred(bits: &[u8], mask: u64) -> Vec<String> {
-    let (pixels, width, height) = blurred(bits);
+    read(blurred(bits), mask)
+}
+
+fn read((pixels, width, height): (Vec<u8>, usize, usize), mask: u64) -> Vec<String> {
     let image = gray_image(&pixels, width, height);
     let result = scan(&mut Scanner::default(), image, ScanOptions::default(), mask).unwrap();
     result.barcodes.into_iter().map(|read| read.text).collect()
@@ -275,6 +283,60 @@ fn blurred_boxes_are_read_from_their_gray_levels() {
     assert_eq!(read_blurred(&bars, mask), ["5039"]);
     bars.reverse();
     assert_eq!(read_blurred(&bars, mask), ["4315"]);
+}
+
+#[test]
+fn bars_whose_widths_show_another_number_are_read_from_their_gray_levels() {
+    // The widths of the bars at half their contrast agree on 7050595906112, 9765744494072
+    // and 7219182008121, whose check digits are right.
+    for (bits, text) in [
+        (
+            b"10100011010111001000110101110010001011011100101010111010011100101010000100010010001001001000101",
+            "7050595906778",
+        ),
+        (
+            b"10101110110000101011101101110110011101010000101010101110011101001011100111001010001001101100101",
+            "4767743494072",
+        ),
+        (
+            b"10100100110110011000101101100110110111001101101010111001011100101001000100010010010001000100101",
+            "7219182008787",
+        ),
+    ] {
+        assert_eq!(read(blurred_by(1.2, bits), RETAIL_MASK), [text]);
+    }
+}
+
+#[test]
+fn a_box_across_a_stack_of_labels_is_divided_into_them() {
+    const EAN8: &[u8] = b"1010001011010111101111010110111010101001110111001010001001011100101";
+    let (mut pixels, width, height) = blurred_by(1., EAN8);
+    let split = |pixels: &[u8]| {
+        let right = barcode_multiformat::numeric::usize_f64(width - 36);
+        // Its first side runs along the bars.
+        let mut boxes = vec![crate::Proposal {
+            polygon: [[36., 160.], [36., 40.], [right, 40.], [right, 160.]],
+            score: 1.,
+        }];
+        let view = crate::ImageView::new(pixels, width, height, 1, width).unwrap();
+        let mut sampler = barcode_multiformat::fast_profile::Sampler::default();
+        split_stacks(view, &mut boxes, &mut sampler);
+        boxes
+    };
+    assert_eq!(split(&pixels).len(), 1);
+    // Three labels of 32 rows, 12 rows apart.
+    for gap in [72, 116] {
+        pixels[gap * width..(gap + 12) * width].fill(188);
+    }
+    let labels = split(&pixels);
+    assert_eq!(labels.len(), 3);
+    for (label, top) in labels.iter().zip([40., 84., 128.]) {
+        let found = [label.polygon[0][1], label.polygon[3][1]];
+        assert!(
+            (found[0] - top).abs() < 4. && (found[1] - top - 32.).abs() < 4.,
+            "{found:?}"
+        );
+    }
 }
 
 #[test]
@@ -467,4 +529,42 @@ fn the_symbols_beside_a_read_one_are_read() {
         assert_eq!(reads[0].text, "96385074");
         assert_eq!(read(false).len(), 0);
     }
+}
+
+#[test]
+fn rows_of_a_label_in_perspective_confirm_one_read() {
+    // Bars that spread towards the bottom, so that every row starts further left.
+    let half = |y: usize| 80. + 0.4 * usize_f64(y);
+    let mut pixels = vec![220; 400 * 120];
+    for y in 0..120 {
+        for x in 0..400 {
+            let along = (usize_f64(x) - 200.) / half(y) * 40. + 40.;
+            if (0. ..80.).contains(&along) && along % 4. < 2. {
+                pixels[y * 400 + x] = 20;
+            }
+        }
+    }
+    let image = Image {
+        data: &pixels,
+        width: 400,
+        height: 120,
+        channels: 1,
+        stride: 400,
+    };
+    let quad = [[0., 0.], [400., 0.], [400., 100.], [0., 100.]];
+    let mut candidate = Candidate::new(image, image.view().unwrap(), quad, linear::CODE128);
+    candidate.remaining = 100_000;
+    for (row, v) in [(36, 0.36), (43, 0.43), (50, 0.5), (57, 0.57)] {
+        let read = linear::Read {
+            decoded: true,
+            format: "Code128",
+            text: "example".into(),
+            end: 40,
+            ..linear::Read::default()
+        };
+        let share = half(row) / 400.;
+        candidate.admit(read, 0.5 - share, 0.5 + share, v);
+    }
+    assert_eq!(candidate.observations.len(), 1);
+    assert_eq!(candidate.observations[0].read.support, 4);
 }

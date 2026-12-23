@@ -578,7 +578,7 @@ mod tests {
     #[test]
     fn printed_label_threshold_ignores_bright_exterior() {
         let digits = [5, 9, 0, 1, 2, 3, 4, 1, 2, 3, 4, 5, 7];
-        let bits = crate::ean::encode(&digits);
+        let bits = crate::gray_ean::encode(&digits);
         let mut row = vec![255; 600];
         row[30..570].fill(154);
         for (i, &bit) in bits.iter().enumerate() {
@@ -596,11 +596,9 @@ mod tests {
             [599., 1.],
         );
         sampler.threshold(false);
-        let decoded = (usize::from(!sampler.first_black)..sampler.runs.len().saturating_sub(59))
-            .step_by(2)
-            .filter_map(|i| crate::ean::decode(&sampler.runs[i..i + 59]))
-            .collect::<Vec<_>>();
-        assert_eq!(decoded, vec![digits]);
+        let reads = crate::linear::decode(&sampler.runs, sampler.first_black, crate::linear::EAN13);
+        assert_eq!(reads.len(), 1);
+        assert_eq!(reads[0].text, "5901234123457");
     }
     #[test]
     fn uniform_profiles_do_not_invent_bars() {

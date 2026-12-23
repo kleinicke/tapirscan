@@ -167,6 +167,87 @@ fn glare_across_the_bars_does_not_split_one_symbol() {
         "{ys:?}"
     );
 }
+/// Pixels with the same 192 pixels of bars from `left` in each of the `rows`.
+fn banded(width: usize, height: usize, left: usize, rows: impl Iterator<Item = usize>) -> Vec<u8> {
+    let mut pixels = vec![240; width * height];
+    for y in rows {
+        for x in (0..192).filter(|x| x / 3 % 3 == 0) {
+            pixels[y * width + left + x] = 20;
+        }
+    }
+    pixels
+}
+
+#[test]
+fn a_wide_faint_band_far_from_both_reads_does_not_split_one_symbol() {
+    let read = |y: f64| {
+        let digits = [4, 0, 0, 6, 3, 8, 1, 3, 3, 3, 9, 3, 1];
+        let polygon = [[60., y], [252., y], [252., y + 8.], [60., y + 8.]];
+        Read::ean13(digits, polygon, 7)
+    };
+    // The bars go on through the band with a fifth of their contrast, or not at all.
+    for (ink, count) in [(196, 1), (240, 2)] {
+        let mut pixels = banded(320, 640, 60, 20..620);
+        for pixel in &mut pixels[300 * 320..330 * 320] {
+            *pixel = if *pixel == 20 { ink } else { 240 };
+        }
+        let image = Image {
+            data: &pixels,
+            width: 320,
+            height: 640,
+            channels: 1,
+            stride: 320,
+        };
+        let reads = merge_output(vec![read(60.), read(560.)], image);
+        assert_eq!(reads.len(), count, "{ink}");
+    }
+}
+
+#[test]
+fn rows_with_half_of_the_bars_elsewhere_are_not_connected() {
+    let mut pixels = banded(320, 100, 60, 0..100);
+    // Another print between the rows: the bars of the left half are where the gaps were.
+    for row in pixels[40 * 320..60 * 320].chunks_mut(320) {
+        for pixel in &mut row[60..156] {
+            *pixel = if *pixel == 20 { 240 } else { 20 };
+        }
+    }
+    let image = Image {
+        data: &pixels,
+        width: 320,
+        height: 100,
+        channels: 1,
+        stride: 320,
+    };
+    let row = |y| [[60., y], [252., y]];
+    assert!(connect_fast(row(10.), row(30.), image, &mut 65536));
+    assert!(!connect_fast(row(10.), row(90.), image, &mut 65536));
+}
+
+#[test]
+fn every_label_of_a_dense_sheet_gets_its_whole_outline() {
+    let pixels = banded(212, 4820, 10, (10..4810).filter(|y| (y - 10) % 40 < 30));
+    let reads = (0..120_u8).map(|i| {
+        let y = 24. + 40. * f64::from(i);
+        let digits = std::array::from_fn(|k| [i / 100, i / 10 % 10, i % 10][k % 3]);
+        let polygon = [[10., y], [202., y], [202., y + 2.], [10., y + 2.]];
+        Read::ean13(digits, polygon, 7)
+    });
+    let image = Image {
+        data: &pixels,
+        width: 212,
+        height: 4820,
+        channels: 1,
+        stride: 212,
+    };
+    let reads = merge_output(reads.collect(), image);
+    assert_eq!(reads.len(), 120);
+    for read in reads {
+        let height = distance(read.polygon[0], read.polygon[3]);
+        assert!((26. ..=31.).contains(&height), "{height}");
+    }
+}
+
 #[test]
 fn equal_code93_labels_apart_stay_two() {
     let mut pixels = vec![255; 320 * 160];

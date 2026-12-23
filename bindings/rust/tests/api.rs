@@ -80,7 +80,7 @@ fn modes_left_out_of_the_build_fail_clearly() {
 #[test]
 fn all_modes_preserve_instances_and_inspection_parity() {
     assert_eq!(BITS.len(), 95);
-    for mode in compiled_modes() {
+    for &mode in compiled_modes() {
         let mut scanner = Scanner::new(ScannerOptions {
             mode,
             ..ScannerOptions::default()
@@ -623,7 +623,7 @@ fn code128_bits() -> String {
 #[test]
 fn first_hit_reads_a_linear_symbol_with_2d_formats_selected() {
     let (pixels, width, height) = bars_image(&code128_bits());
-    for mode in compiled_modes() {
+    for &mode in compiled_modes() {
         for parallel in [false, true] {
             let mut scanner = Scanner::new(ScannerOptions {
                 mode,
@@ -663,7 +663,7 @@ fn itf_bits(digits: &str) -> String {
 #[test]
 fn first_hit_reads_itf_with_2d_formats_selected() {
     let (pixels, width, height) = bars_image(&itf_bits("12345678"));
-    for mode in compiled_modes() {
+    for &mode in compiled_modes() {
         let mut scanner = Scanner::new(ScannerOptions {
             mode,
             formats: Format::Itf | Format::QrCode,
@@ -683,7 +683,7 @@ fn first_hit_reads_itf_with_2d_formats_selected() {
 #[test]
 fn first_hit_reads_code39_and_converts_pharmacy_numbers() {
     let (pixels, width, height) = bars_image(PZN_BITS);
-    for mode in compiled_modes() {
+    for &mode in compiled_modes() {
         for (formats, text) in [
             (Format::Code39 | Format::QrCode, "-02532876"),
             (Format::Pzn | Format::QrCode, "02532876"),
@@ -738,7 +738,7 @@ fn inverted_linear_symbols_are_read() {
             (&on_table, width),
             (&cropped, last + 1 - first),
         ] {
-            for mode in compiled_modes() {
+            for &mode in compiled_modes() {
                 let mut scanner = Scanner::new(ScannerOptions {
                     mode,
                     formats: format.into(),
@@ -758,7 +758,7 @@ fn inverted_symbols_are_read_above_each_other() {
     for pixel in &mut pixels {
         *pixel = 255 - *pixel;
     }
-    for mode in compiled_modes() {
+    for &mode in compiled_modes() {
         let mut scanner = Scanner::new(ScannerOptions {
             mode,
             formats: Format::Ean13 | Format::Code128,
@@ -861,7 +861,7 @@ fn msi_bits(text: &str) -> String {
 #[test]
 fn msi_plessey_is_read_in_every_mode_and_only_when_selected() {
     let (pixels, width, height) = bars_image(&msi_bits("80523442"));
-    for mode in compiled_modes() {
+    for &mode in compiled_modes() {
         let scan = |formats: Formats| {
             let mut scanner = Scanner::new(ScannerOptions {
                 mode,
@@ -922,7 +922,7 @@ fn industrial25_and_pharmacode_are_read_only_when_selected() {
         (pharmacode_bits(1234), Format::Pharmacode, "1234"),
     ] {
         let (pixels, width, height) = bars_image(&bits);
-        for mode in compiled_modes() {
+        for &mode in compiled_modes() {
             let scan = |formats: Formats| {
                 let mut scanner = Scanner::new(ScannerOptions {
                     mode,
@@ -1000,7 +1000,7 @@ fn two_of_five_bits(text: &str, format: Format) -> String {
 fn iata_matrix_and_datalogic_25_are_read_only_when_selected() {
     for format in [Format::Iata25, Format::Matrix25, Format::Datalogic25] {
         let (pixels, width, height) = bars_image(&two_of_five_bits("4711", format));
-        for mode in compiled_modes() {
+        for &mode in compiled_modes() {
             let scan = |formats: Formats| {
                 let mut scanner = Scanner::new(ScannerOptions {
                     mode,
@@ -1101,7 +1101,7 @@ fn databar_limited_and_micro_qr_are_read_with_their_presets() {
             Format::QrCode,
         ),
     ] {
-        for mode in compiled_modes() {
+        for &mode in compiled_modes() {
             let scan = |formats: Formats| {
                 let mut scanner = Scanner::new(ScannerOptions {
                     mode,
@@ -1173,7 +1173,7 @@ fn han_xin_is_read_only_when_selected() {
             }
         }
     }
-    for mode in compiled_modes() {
+    for &mode in compiled_modes() {
         let scan = |formats: Formats| {
             let mut scanner = Scanner::new(ScannerOptions {
                 mode,
@@ -1238,7 +1238,7 @@ fn dot_code_is_read_only_when_selected() {
             }
         }
     }
-    for mode in compiled_modes() {
+    for &mode in compiled_modes() {
         let scan = |formats: Formats| {
             let mut scanner = Scanner::new(ScannerOptions {
                 mode,
@@ -1267,7 +1267,7 @@ fn dot_code_is_read_only_when_selected() {
 #[test]
 fn every_mode_scans_a_strip_of_the_largest_side() {
     let pixels = vec![255_u8; 65_535 * 8];
-    for mode in compiled_modes() {
+    for &mode in compiled_modes() {
         let mut scanner = Scanner::new(ScannerOptions {
             mode,
             ..ScannerOptions::default()
@@ -1434,7 +1434,7 @@ fn read_texts(mode: Mode, pixels: &[u8], width: usize, height: usize) -> Vec<Str
 #[test]
 fn foreshortened_data_matrix_reads_in_every_mode() {
     let (pixels, width, height) = blurred_data_matrix([14, 8], 2, 1);
-    for mode in compiled_modes() {
+    for &mode in compiled_modes() {
         assert_eq!(
             read_texts(mode, &pixels, width, height),
             vec!["TAPIRSCAN-DM-42"],
@@ -1447,7 +1447,7 @@ fn foreshortened_data_matrix_reads_in_every_mode() {
 fn parallel_option_leaves_results_unchanged() {
     let (pixels, width, height) = fixture(true);
     let image = Image::gray(&pixels, width, height);
-    for mode in compiled_modes() {
+    for &mode in compiled_modes() {
         let reports: Vec<_> = [true, false]
             .into_iter()
             .map(|parallel| {
@@ -1527,7 +1527,7 @@ fn reused_scanners_match_fresh_scanners() {
         (Image::gray(&tiny, 360, 200), None),
         (Image::gray(&small, 500, 400), None),
     ];
-    for mode in compiled_modes() {
+    for &mode in compiled_modes() {
         for ean_add_on_policy in [EanAddOnPolicy::Ignore, EanAddOnPolicy::Read] {
             for formats in [Formats::RETAIL, Formats::ALL] {
                 let options = ScannerOptions {
@@ -1604,7 +1604,7 @@ fn supplement_policies_leave_other_formats_unchanged() {
             Format::Ean13 | Format::Upca | Format::Ean8 | Format::Upce
         )
     };
-    for mode in compiled_modes() {
+    for &mode in compiled_modes() {
         for formats in [
             Formats::RETAIL,
             Formats::ALL,
@@ -1640,7 +1640,7 @@ fn supplement_policies_leave_other_formats_unchanged() {
 fn first_hit_respects_required_supplements_and_other_requested_formats() {
     let (pixels, width, height) = retail_and_code39_frame();
     let image = Image::gray(&pixels, width, height);
-    for mode in compiled_modes() {
+    for &mode in compiled_modes() {
         let mut scanner = Scanner::new(ScannerOptions {
             mode,
             formats: Format::Ean13 | Format::Code39,
@@ -1687,7 +1687,7 @@ fn compact_scans_preserve_inspected_barcodes() {
         (&code32, Formats::from(Format::Code32)),
         (&pzn, Formats::from(Format::Pzn)),
     ];
-    for mode in compiled_modes() {
+    for &mode in compiled_modes() {
         for ean_add_on_policy in [
             EanAddOnPolicy::Ignore,
             EanAddOnPolicy::Read,

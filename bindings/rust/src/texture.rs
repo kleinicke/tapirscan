@@ -769,7 +769,7 @@ mod tests {
     /// An EAN-13 symbol (`4006381333931`) with 3-pixel modules and full quiet zones; returns
     /// the pixels and the symbol's polygon.
     pub(super) fn ean13() -> (Vec<u8>, usize, usize, Quad) {
-        let bits = barcode_multiformat::ean::encode(&[4, 0, 0, 6, 3, 8, 1, 3, 3, 3, 9, 3, 1]);
+        let bits = barcode_multiformat::gray_ean::encode(&[4, 0, 0, 6, 3, 8, 1, 3, 3, 3, 9, 3, 1]);
         let (width, height, left, top) = (400, 200, 50., 40.);
         let data = render(width, height, |x, y| {
             let module = ((x - left) / 3.).floor();
@@ -921,7 +921,7 @@ mod tests {
 
     /// Modules of the EAN-13 symbol `4006381333931` (1 for a bar).
     pub(super) fn ean_bits() -> [f32; 95] {
-        barcode_multiformat::ean::encode(&[4, 0, 0, 6, 3, 8, 1, 3, 3, 3, 9, 3, 1])
+        barcode_multiformat::gray_ean::encode(&[4, 0, 0, 6, 3, 8, 1, 3, 3, 3, 9, 3, 1])
     }
 
     /// Luminance of a symbol module.

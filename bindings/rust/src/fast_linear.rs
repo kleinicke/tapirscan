@@ -13,8 +13,9 @@ use barcode_multiformat::{
 
 mod gray;
 mod recovery;
-pub(crate) use gray::read_beside;
-pub(crate) use gray::{gray_symbologies, read_gray_retail, recover_gray_linear};
+pub(crate) use gray::{
+    gray_symbologies, read_beside, read_gray_retail, recover_gray_linear, split_stacks,
+};
 pub(crate) use recovery::{recover_proposals, recover_sheet};
 
 /// The formats that Low reads in their boxes alone, without a sweep of the image.
@@ -82,6 +83,8 @@ struct Observation {
     anchor: f64,
     min_span: f64,
     last_row: usize,
+    /// The ends of the last row, where it was read.
+    ends: [[f64; 2]; 2],
     seen_rows: u64,
     dense: bool,
 }
@@ -134,7 +137,8 @@ pub(crate) fn scan(
     let start = crate::timer::Timer::start();
     let im = image.view()?;
     // Localize by bar-segment voting: one box per symbol, low-resolution safe.
-    let voted = crate::segment_voting::localize(image, options.effort);
+    let sampler = &mut scanner.fast_profiles;
+    let voted = crate::segment_voting::localize(image, options.effort, sampler)?;
     let (mut proposals, sheet) = (voted.proposals, voted.more);
     let local_count = proposals.len();
     proposals.extend(full_frame_proposals(image));
@@ -375,7 +379,26 @@ impl<'a> Candidate<'a> {
         }
         budgets.continuity = self.remaining;
         let refined = self.refine(sampler, budgets);
+        self.check_blurred(sampler);
         self.append_confirmed(refined, reads, refined_reads);
+    }
+
+    /// Read retail symbols whose digits fit badly again, from their gray levels: at a certain
+    /// blur the widths of the bars show other digits, with a right check digit on many rows.
+    fn check_blurred(&mut self, sampler: &mut Sampler) {
+        /// Largest misfit of the digits of a symbol whose bars are clear.
+        const CLEAR: f64 = 0.1;
+        for o in &mut self.observations {
+            let clear = o.read.payload.error.is_none_or(|error| error <= CLEAR);
+            if clear || o.read.support < 2 || !crate::read::is_retail(&o.read.format) {
+                continue;
+            }
+            let q = quad(self.quad, o.left, o.right, 0., 1.);
+            if let Some(read) = gray::reread(self.im, q, self.mask, sampler) {
+                o.read.text = read.text;
+                o.read.format = read.format;
+            }
+        }
     }
 
     fn append_confirmed(
@@ -403,7 +426,7 @@ impl<'a> Candidate<'a> {
             o.read.polygon = quad(q, o.left, o.right, o.first, o.last);
             if recovery {
                 // Nearby confirmation must not outrank broad, original evidence.
-                o.read.support = required;
+                o.read.support = confirmation;
                 refined_reads.push(o.read);
             } else {
                 reads.push(o.read);
@@ -497,6 +520,7 @@ impl<'a> Candidate<'a> {
             index
         };
         let q = self.quad;
+        let ends = [point(q, l, v), point(q, r, v)];
         if let Some(old) = self.observations.iter_mut().find(|o| {
             o.read.text == found.text
                 && o.read.format == found.format
@@ -505,8 +529,8 @@ impl<'a> Candidate<'a> {
                 && (v - o.anchor).abs() <= ROW_GAP
                 && (o.last_row == row
                     || crate::linear_duplicates::connect_fast(
-                        [point(q, o.left, o.anchor), point(q, o.right, o.anchor)],
-                        [point(q, l, v), point(q, r, v)],
+                        o.ends,
+                        ends,
                         self.image,
                         &mut self.remaining,
                     ))
@@ -514,17 +538,18 @@ impl<'a> Candidate<'a> {
             if old.seen_rows & (1_u64 << row) == 0 {
                 old.seen_rows |= 1_u64 << row;
                 old.read.support += 1;
+                let misfit = &mut old.read.payload.error;
+                *misfit = misfit.map(|least| least.min(f64::from(found.error)));
                 old.dense |= self.dense;
                 old.first = old.first.min(v);
                 old.last = old.last.max(v);
                 old.anchor = v;
                 old.last_row = row;
+                old.ends = ends;
             }
             return;
         }
-        let left = point(q, l, v);
-        let right = point(q, r, v);
-        let width = (right[0] - left[0]).hypot(right[1] - left[1]);
+        let width = crate::geometry::distance(ends[0], ends[1]);
         // Two average run widths span roughly three narrow modules. This also
         // prevents subpixel rows from being treated as independent confirmations.
         let min_span =
@@ -537,6 +562,7 @@ impl<'a> Candidate<'a> {
             last: v,
             anchor: v,
             last_row: row,
+            ends,
             seen_rows: 1_u64 << row,
             dense: self.dense,
             read: Read {
@@ -651,7 +677,6 @@ fn decode_runs(
         let (from, to) = if reverse { (b, a) } else { (a, b) };
         let mut decoded =
             linear::decode(&sampler.runs, first, directed_mask(active_mask, from, to));
-        supplement_ean(&sampler.runs, first, active_mask, &mut decoded);
         let endpoints = if reverse { [b, a] } else { [a, b] };
         decoded.retain(|read| source_quiet(&sampler.runs, read, im, endpoints));
         if reverse {
@@ -710,43 +735,6 @@ fn source_quiet(
     let trailing = read.end < runs.len() && runs[read.end] >= 7. * module
         || read.end + 1 >= runs.len() && boundary(endpoints[1]);
     leading && trailing
-}
-
-fn supplement_ean(runs: &[f32], first_black: bool, mask: u64, out: &mut Vec<linear::Read>) {
-    if mask & (linear::EAN13 | linear::UPCA) == 0 {
-        return;
-    }
-    for start in (usize::from(!first_black)..runs.len().saturating_sub(59)).step_by(2) {
-        let end = start + 59;
-        if start == 0 || out.iter().any(|r| r.start < end && r.end > start) {
-            continue;
-        }
-        let widths = &runs[start..end];
-        let module = widths.iter().sum::<f32>() / 95.;
-        if runs[start - 1] < 5. * module || runs[end] < 5. * module {
-            continue;
-        }
-        if let Some(digits) = barcode_multiformat::ean::decode(widths) {
-            let mut text: String = digits.iter().map(|d| char::from(b'0' + d)).collect();
-            let format = if digits[0] == 0 && mask & linear::UPCA != 0 {
-                text.remove(0);
-                "UPCA"
-            } else if mask & linear::EAN13 != 0 {
-                "EAN13"
-            } else {
-                continue;
-            };
-            out.push(linear::Read {
-                decoded: true,
-                format,
-                text,
-                start,
-                end,
-                error: 0.,
-                ..linear::Read::default()
-            });
-        }
-    }
 }
 
 #[cfg(test)]

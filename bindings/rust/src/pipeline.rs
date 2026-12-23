@@ -27,6 +27,8 @@ pub(crate) struct Reads {
     pub short: Vec<Read>,
     /// The boxes whose gray levels were read.
     pub tried: Vec<Quad>,
+    /// The symbols of `long` as far as their bars reach.
+    whole: Vec<Read>,
 }
 
 /// Scan `image` for the retail formats among `selected`, but not the boxes under `coverage`.
@@ -38,7 +40,7 @@ pub(crate) fn scan(
     coverage: &[Quad],
     sampler: &mut Sampler,
 ) -> Result<Retail, Error> {
-    let (proposals, further) = localize(image)?;
+    let (proposals, further) = localize(image, sampler)?;
     let mut reads = Reads::default();
     let mut fine = None;
     reads.scan_rows(image, &proposals, coverage, sampler)?;
@@ -104,10 +106,9 @@ impl Reads {
 
     /// Add the EAN-13 reads of `found` with enough rows that belong to no symbol already read.
     fn admit(&mut self, image: Image<'_>, found: Vec<Read>) {
-        let mut known = super::linear_duplicates::merge_output(self.long.clone(), image);
         let on = |a: &Read, b: &Read| super::geometry::overlap_quads(&a.polygon, &b.polygon).0;
         for read in found {
-            let mut others = known.iter().chain(&self.long);
+            let mut others = self.whole.iter().chain(&self.long);
             if read.support < crate::read::FIRST_LINEAR_SUPPORT
                 || others.any(|old| {
                     let on = on(&read, old);
@@ -120,12 +121,12 @@ impl Reads {
             // are the same.
             let whole = super::linear_duplicates::merge_output(vec![read.clone()], image);
             if whole.iter().any(|new| {
-                let mut same = known.iter().filter(|old| old.text == new.text);
+                let mut same = self.whole.iter().filter(|old| old.text == new.text);
                 same.any(|old| on(new, old) > 0.)
             }) {
                 continue;
             }
-            known.extend(whole);
+            self.whole.extend(whole);
             self.long.push(read);
         }
     }
@@ -141,8 +142,7 @@ impl Reads {
         sampler: &mut Sampler,
     ) -> Result<(), Error> {
         let im = image.view()?;
-        let known = super::linear_duplicates::merge_output(self.long.clone(), image);
-        let known: Vec<Quad> = known.iter().map(|read| read.polygon).collect();
+        let known: Vec<Quad> = self.whole.iter().map(|read| read.polygon).collect();
         let earlier = self.long.len() + self.short.len();
         let most = if earlier == 0 {
             GRAY_MISSES
@@ -313,8 +313,11 @@ fn without_textures(mut proposals: Vec<Proposal>, image: Image<'_>) -> Vec<Propo
 
 /// The boxes of the bar-segment vote, one for each symbol, with the first one again sheared to
 /// follow its bars, and those beyond the proposal limit.
-fn localize(image: Image<'_>) -> Result<(Vec<Proposal>, Vec<Proposal>), Error> {
-    let voted = segment_voting::localize(image, Effort::Medium);
+fn localize(
+    image: Image<'_>,
+    sampler: &mut Sampler,
+) -> Result<(Vec<Proposal>, Vec<Proposal>), Error> {
+    let voted = segment_voting::localize(image, Effort::Medium, sampler)?;
     let mut proposals = without_textures(voted.proposals, image);
     let im = image.view()?;
     let sheared = proposals
