@@ -19,7 +19,7 @@ const PATIENCE: usize = if LOW { 1 } else { 2 };
 const SHEET_PATIENCE: usize = if LOW { 3 } else { 6 };
 /// How many times more blobs may fail in a row to read from their outlines.
 const OUTLINE_PATIENCE: usize = 2;
-/// Outlines on all reduced copies that may fail in a row to read.
+/// Outlines on a reduced copy that may fail in a row to read.
 const COPY_PATIENCE: usize = 3;
 /// Least short side of a reduced copy in pixels.
 const SMALLEST_COPY: usize = 32;
@@ -28,7 +28,7 @@ const SMALLEST_COPY: usize = 32;
 const OUTLINE_TRIES: usize = if LOW { 2 } else { 4 };
 
 /// Width, height and pixels of a reduced image.
-type Copy = (usize, usize, Vec<u8>);
+type Reduced = (usize, usize, Vec<u8>);
 
 /// Reads the textured blobs of the image that no read of `scans` covers in the `selected`
 /// formats, or only one of them with `stop_after_first`.
@@ -112,13 +112,7 @@ pub(super) fn read(
         }
     }
     if selected & DATA_MATRIX != 0 && (barcodes.is_empty() || !stop_after_first) {
-        read_larger(
-            &halved,
-            &mut outlined,
-            stop_after_first,
-            scans,
-            &mut barcodes,
-        );
+        read_larger(&halved, stop_after_first, scans, &mut barcodes);
     }
     found(barcodes)
 }
@@ -127,17 +121,17 @@ pub(super) fn read(
 /// borders are cut there, on copies of a quarter of its size and smaller, made from the
 /// `halved` one, or only one of them with `stop_after_first`.
 fn read_larger(
-    halved: &Copy,
-    outlined: &mut Reader,
+    halved: &Reduced,
     stop_after_first: bool,
     scans: &[Scan],
     barcodes: &mut Vec<Detection>,
 ) {
-    let mut failures = 0;
+    let mut outlined = Reader::default();
     let mut scale = 4.;
     let mut copy = super::halved_frame(&halved.2, halved.0, halved.1);
     while copy.0.min(copy.1) >= SMALLEST_COPY {
         let (width, height, pixels) = &copy;
+        let mut failures = 0;
         for blob in find(pixels, *width, *height, SHARP) {
             let quad = blob.quad.map(|point| point.map(|v| scale * v));
             if !blob.textured || is_read(&quad, scans, barcodes) {
@@ -153,7 +147,7 @@ fn read_larger(
             } else {
                 failures += 1;
                 if failures == COPY_PATIENCE {
-                    return;
+                    break;
                 }
             }
         }
@@ -183,7 +177,7 @@ fn is_read(quad: &[[f32; 2]; 4], scans: &[Scan], barcodes: &[Detection]) -> bool
 fn read_outlined(
     pixels: &[u8],
     size: [usize; 2],
-    (blobs, halved): (&[Blob], &LazyCell<Copy, impl FnOnce() -> Copy>),
+    (blobs, halved): (&[Blob], &LazyCell<Reduced, impl FnOnce() -> Reduced>),
     stop_after_first: bool,
     scans: &[Scan],
     barcodes: &mut Vec<Detection>,
