@@ -159,8 +159,7 @@ struct Pixel {
 }
 
 /// The pixels of a band and a little around it.
-pub(super) struct Patch<'a> {
-    frame: &'a Frame,
+pub(super) struct Patch {
     band: Band,
     unit: f32,
     pixels: Vec<Pixel>,
@@ -168,7 +167,7 @@ pub(super) struct Patch<'a> {
 
 #[derive(Clone)]
 struct Symbol<'a> {
-    patch: &'a Patch<'a>,
+    patch: &'a Patch,
     kind: Kind,
     bars: usize,
     /// The upper and lower parts of the bars, from 0 to 1.
@@ -187,8 +186,8 @@ struct Symbol<'a> {
 /// parts and all: the darkness and its changes with the place, the blur and the growth.
 type Stripes = [[f32; 4]; 3];
 
-impl<'a> Patch<'a> {
-    pub(super) fn new(frame: &'a Frame, band: Band) -> Self {
+impl Patch {
+    pub(super) fn new(frame: &Frame, band: Band) -> Self {
         let pad = band.height / 4. + 1.;
         let [along, over] = [band.length / 2. + 1.5 * pad, band.height / 2. + pad];
         let unit = band.length / 2.;
@@ -220,18 +219,13 @@ impl<'a> Patch<'a> {
                 }
             }
         }
-        Self {
-            frame,
-            band,
-            unit,
-            pixels,
-        }
+        Self { band, unit, pixels }
     }
 }
 
 impl<'a> Symbol<'a> {
     /// A symbol with the bars of `start`.
-    fn new(patch: &'a Patch<'a>, start: &Start) -> Option<Self> {
+    fn new(patch: &'a Patch, start: &Start) -> Option<Self> {
         let bars = start.states[0].len();
         // The line of places with equal divisors: exact at both ends and in the middle.
         let mut line = System::<3>::EMPTY;
@@ -602,33 +596,6 @@ impl<'a> Symbol<'a> {
         (area.abs() > 1e-6).then(|| point(patch.band.centre, patch.band.axis, u, v))
     }
 
-    /// Whether the symbol may go on `outwards` from the middle of an outer bar: the frame
-    /// ends there, or it is darker where more bars would be than above and than below them.
-    fn goes_on(&self, end: f32, outwards: f32) -> bool {
-        /// Darkness of faint bars, as a share of that of the others.
-        const FAINT: f32 = 0.1;
-        // The outer bar still darkens the first modules.
-        let frame = self.patch.frame;
-        let (mut beyond, mut own) = (0., 0.);
-        for i in 0..8_u8 {
-            let module = f32::from(i) / 2.;
-            let place = end + outwards * (3. + module);
-            let [Some(above), Some(bars), Some(below)] =
-                [-0.4, 0.5, 1.4].map(|height| self.point(place, height))
-            else {
-                return true;
-            };
-            if !frame.shows(bars, 0.) {
-                return true;
-            }
-            let [above, bars, below] = [above, bars, below].map(|at| frame.dark(at));
-            beyond += bars - above.max(below);
-            let middle = usize_f32(self.bars) + module;
-            own += self.light[0] * self.stripes(middle, self.soft()[0], false)[2][0];
-        }
-        beyond > FAINT * own
-    }
-
     /// The bars and the outline of the symbol, if that is a plausible one.
     fn row(&self) -> Option<Row> {
         let ends = [0., 2. * usize_f32(self.bars) - 1.];
@@ -638,8 +605,7 @@ impl<'a> Symbol<'a> {
             self.point(ends[1], 1.)?,
             self.point(ends[0], 1.)?,
         ];
-        let open = [(0.5, -1.), (ends[1] - 0.5, 1.)]
-            .map(|(bar, way)| self.patch.band.open || self.goes_on(bar, way));
+        let open = [self.patch.band.open; 2];
         let bar = |(up, down): (&f32, &f32)| match (*up > 0.5, *down > 0.5) {
             (true, true) => Bar::Full,
             (true, false) => Bar::Ascender,
@@ -665,7 +631,7 @@ impl<'a> Symbol<'a> {
 
 /// The bars that `starts` become when they are fitted to `patch`, of the fits that are sure
 /// the one that leaves the least.
-pub(super) fn row(patch: &Patch<'_>, starts: &[Start]) -> Option<Row> {
+pub(super) fn row(patch: &Patch, starts: &[Start]) -> Option<Row> {
     let fit = |start| {
         let mut symbol = Symbol::new(patch, start)?;
         symbol.settle().then_some(symbol)

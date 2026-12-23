@@ -17,6 +17,8 @@
 //! | linear sweep of every selected linear format                 | x |   |
 //! | sweep of `SWEPT` and Limited, plus a Code 128/39/ITF group   |   | x |
 //! | 2D reader groups; QR and MaxiCode apart from the other 2D    | x | x |
+//! | postal rows going on beyond an end: straight copies (16)     | x | x |
+//! | no postal code read: symbols fitted to gray levels           | x | x |
 //! | QR and MaxiCode reduced copies above Full HD (`cfg`)         | x | x |
 //! | enlarged QR thumbnails                                       | x | x |
 //! | pending matrix regions: crop retries (up to 32)              |   | x |

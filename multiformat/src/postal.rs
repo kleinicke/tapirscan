@@ -92,13 +92,21 @@ fn either(row: &Row, decode: fn(&[Bar]) -> Option<String>) -> Option<(String, Ro
     decode(&rotated.bars).map(|text| (text, rotated))
 }
 
-/// The first selected format that reads `row`: its name, the text and the row in its
-/// reading direction.
-fn read(row: &Row, selected: &[&Format]) -> Option<(&'static str, String, Row)> {
+/// The first selected format that reads `row` of the image: its name, the text and the row
+/// in its reading direction.
+fn read(
+    image: &[u8],
+    size: [usize; 2],
+    row: &Row,
+    selected: &[&Format],
+) -> Option<(&'static str, String, Row)> {
     let mut formats = selected
         .iter()
         .filter(|f| (f.bit & TWO_STATE != 0) == row.two_state);
-    formats.find_map(|f| (f.read)(row).map(|(text, row)| (f.name, text, row)))
+    let (format, (text, row)) = formats.find_map(|f| (f.read)(row).map(|read| (f, read)))?;
+    // KIX has no check character: there has to be blank paper beyond both ends.
+    let whole = format.bit != KIX || !postal_strip::goes_on(image, size, &row);
+    whole.then_some((format.name, text, row))
 }
 
 /// The postal formats of `mask` read in a threshold image, or from gray levels where
@@ -127,17 +135,26 @@ pub fn detect(
         let (rows, stopped) = four_state::rows(bits, width, height, mask & TWO_STATE != 0);
         limited |= stopped.is_some();
         early_stop |= stopped.is_some_and(|y| 2 * y < height);
+        consume(image, size, &rows, &selected, regions, &mut reads);
         // A row that goes on beyond an end may be a part of a symbol half in shadow.
-        let open = rows.iter().filter(|row| row.open != [false; 2]);
-        let copies = open.filter_map(|row| postal_strip::rows(image, size, row));
-        let longer = copies.take(MAX_COPIES).flatten().collect();
-        consume(rows, &selected, regions, &mut reads);
-        consume(longer, &selected, regions, &mut reads);
+        let mut copies = 0;
+        for row in rows.iter().filter(|row| row.open != [false; 2]) {
+            let known = |read: &Detection| {
+                read.support > row.bars.len() && regions::overlap(&read.polygon, &row.polygon) > 0.5
+            };
+            if copies == MAX_COPIES || reads.iter().any(known) {
+                continue;
+            }
+            if let Some(longer) = postal_strip::rows(image, size, row) {
+                copies += 1;
+                consume(image, size, &longer, &selected, regions, &mut reads);
+            }
+        }
     }
     if effort > 0 && reads.is_empty() {
-        let readable = |row: &Row| read(row, &selected).is_some();
+        let readable = |row: &Row| read(image, size, row, &selected).is_some();
         let rows = postal_gray::read(image, size, mask, readable);
-        consume(rows, &selected, regions, &mut reads);
+        consume(image, size, &rows, &selected, regions, &mut reads);
     }
     if effort > 0 && reads.is_empty() && early_stop {
         reads = read_reduced(image, size, effort, mask);
@@ -176,13 +193,15 @@ fn read_reduced(
 
 /// Reads of `rows` into `reads`, and regions for framed rows that fail.
 fn consume(
-    rows: Vec<Row>,
+    image: &[u8],
+    size: [usize; 2],
+    rows: &[Row],
     selected: &[&Format],
     regions: &mut regions::Regions,
     reads: &mut Vec<Detection>,
 ) {
     for row in rows {
-        let Some((format, text, row)) = read(&row, selected) else {
+        let Some((format, text, row)) = read(image, size, row, selected) else {
             if let Some(f) = selected.iter().find(|f| {
                 (f.bit & TWO_STATE != 0) == row.two_state
                     && f.framed
@@ -297,25 +316,71 @@ mod tests {
         assert_eq!(texts, ["2500GG30250"]);
     }
 
+    // zint --barcode=POSTNET -d 12345 --dump
+    const POSTNET_DUMP: [&str; 3] = [
+        "80 A0 88 28 20 88 82 22",
+        "AA AA AA AA AA AA AA AA",
+        "AA AA AA AA AA AA AA AA",
+    ];
+
+    /// `light` with a shadow over the percentage of its width from `from` on, whose edge
+    /// lies slanted across the bars.
+    fn shaded(light: &[u8], width: usize, from: usize) -> Vec<u8> {
+        let middle = light.len() / width / 8;
+        let shadow = |i: usize| i % width + i / width / 4 > width * from / 100 + middle;
+        let shaded = light.iter().enumerate();
+        shaded
+            .map(|(i, &g)| if shadow(i) { g / 5 * 2 } else { g })
+            .collect()
+    }
+
     #[test]
     fn symbols_half_in_shadow_read() {
-        // zint --barcode=POSTNET -d 12345 --dump
-        let (tall, all) = ("80 A0 88 28 20 88 82 22", "AA AA AA AA AA AA AA AA");
         let symbols = [
             (KIX, KIX_DUMP, "2500GG30250"),
-            (POSTNET, [tall, all, all], "123455"),
+            (POSTNET, POSTNET_DUMP, "123455"),
         ];
         for (bit, dump, text) in symbols {
             let (light, width, height) = render_on_paper(&zint_bars(dump), 4., 8., 1);
-            for share in [40, 50, 60] {
-                // The edge of the shadow lies slanted across the bars.
-                let shadow =
-                    |i: usize| i % width + i / width / 4 > width * share / 100 + height / 8;
-                let shaded = light.iter().enumerate();
-                let shaded = shaded.map(|(i, &g)| if shadow(i) { g / 5 * 2 } else { g });
-                let gray: Vec<u8> = shaded.collect();
-                assert_eq!(scan(&gray, width, height, 0, bit), [text], "{share}");
+            for from in [40, 50, 60] {
+                let gray = shaded(&light, width, from);
+                assert_eq!(scan(&gray, width, height, 0, bit), [text], "{from}");
             }
+        }
+    }
+
+    #[test]
+    fn copies_of_open_rows_are_limited() {
+        let (light, width, height) = render_on_paper(&zint_bars(POSTNET_DUMP), 4., 0., 1);
+        let symbol = shaded(&light, width, 50);
+        // Two rows of each symbol are open, and the first copy reads it.
+        let symbol = &symbol[(height / 2 - 40) * width..][..80 * width];
+        let sheet = symbol.repeat(MAX_COPIES + 2);
+        let reads = scan(&sheet, width, sheet.len() / width, 0, POSTNET);
+        assert_eq!(reads, ["123455"; MAX_COPIES]);
+    }
+
+    #[test]
+    fn parts_of_kix_symbols_do_not_read() {
+        let (mut light, width, height) = render_on_paper(&zint_bars(KIX_DUMP), 6., 0., 1);
+        // Upside down, so that the address ends at the left.
+        light.reverse();
+        let inked = |x: &usize| (0..height).any(|y| light[y * width + x] < 100);
+        let first = (0..width).find(inked).unwrap();
+        // The last character ends in the paper after its four bars.
+        for (end, from) in (first + 43..first + 48).flat_map(|x| [(x, 45), (x, 100)]) {
+            let hidden = |change: fn(u8) -> u8| -> Vec<u8> {
+                let pixels = light.iter().enumerate();
+                let pixels = pixels.map(|(i, &g)| if i % width < end { change(g) } else { g });
+                shaded(&pixels.collect::<Vec<u8>>(), width, from)
+            };
+            let faint = hidden(|g| g / 8 + 200);
+            assert_eq!(scan(&faint, width, height, 1, KIX), [""; 0], "faint");
+            let covered = hidden(|_| 20);
+            assert_eq!(scan(&covered, width, height, 1, KIX), [""; 0], "covered");
+            let rows = covered.chunks(width);
+            let cut: Vec<u8> = rows.flat_map(|row| &row[end..]).copied().collect();
+            assert_eq!(scan(&cut, width - end, height, 1, KIX), [""; 0], "cut");
         }
     }
 }

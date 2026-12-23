@@ -1,6 +1,7 @@
 //! A second look at a row of bars that goes on beyond an end, as where the edge of a cast
 //! shadow merges bars: a straight copy of the row and of what lies beyond that end, cut
 //! halfway between the paper and the ink right there.
+//! And a look at the paper beyond both ends of a row that nothing else shows to be whole.
 use crate::four_state::{self, Row};
 use crate::gray_sample::bilinear;
 use crate::numeric::{f32_usize, usize_f32};
@@ -15,8 +16,14 @@ const BARS: usize = 90;
 const QUIET: f32 = 3.;
 /// Paper above and below the bars, in shares of their height.
 const MARGIN: f32 = 0.4;
+/// Most samples across the bars; those of a row are at most 14 pitches tall.
+const MAX_HEIGHT: usize = 2 * 14 * PER_BAR;
 /// Light of the ink as a share of that of the paper from which on it is no print.
 const FAINT: f32 = 0.75;
+/// Light of the place of a faint bar as a share of that of the paper.
+const FAINT_BAR: f32 = 0.97;
+/// The same of a dark object. Shadows are lighter.
+const COVER: f32 = 0.35;
 
 /// The rows found in the copy around `row`, or `None` where that is too faint for bars.
 pub(crate) fn rows(gray: &[u8], [width, height]: [usize; 2], row: &Row) -> Option<Vec<Row>> {
@@ -41,11 +48,14 @@ pub(crate) fn rows(gray: &[u8], [width, height]: [usize; 2], row: &Row) -> Optio
     let tall = per_bar * length(at(0., 0.), at(0., 1.)) / length(at(-0.5, 0.5), at(0.5, 0.5));
     let across = f32_usize((before + count + after) * per_bar);
     let down = f32_usize((1. + 2. * MARGIN) * tall);
+    if down > MAX_HEIGHT {
+        return None;
+    }
     let bar_at = |x: f32| x / per_bar - before;
     let height_at = |y: f32| y / tall - MARGIN;
     let line = |y: f32| -> Vec<f32> {
         let bars = (0..across).map(|x| bar_at(usize_f32(x) + 0.5));
-        // Beyond the frame the row may go on.
+        // Dark beyond the frame, which looks like the edge of a label.
         bars.map(|bar| bilinear(gray, width, height, &to_image, bar, y).unwrap_or(0.))
             .collect()
     };
@@ -89,6 +99,39 @@ pub(crate) fn rows(gray: &[u8], [width, height]: [usize; 2], row: &Row) -> Optio
     Some(rows)
 }
 
+/// Whether `row` may go on beyond its start or its end: the frame ends before the next bar,
+/// the place of that bar is darker than the paper above and below it, or a dark object can
+/// cover it.
+pub(crate) fn goes_on(gray: &[u8], [width, height]: [usize; 2], row: &Row) -> bool {
+    // From bar numbers and shares of the height to the image.
+    let count = usize_f32(row.bars.len());
+    let corners = [[0., 0.], [count, 0.], [count, 1.], [0., 1.]];
+    let Some(to_image) = homography(corners, row.polygon) else {
+        return true;
+    };
+    [(0., -1.), (count, 1.)].iter().any(|&(end, outwards)| {
+        let light =
+            |bars: f32, y: f32| bilinear(gray, width, height, &to_image, end + outwards * bars, y);
+        // For the length of a bar.
+        let mean = |from: f32, middle: f32| {
+            let steps = (0..32_u8).map(|i| [i % 8, i / 8].map(f32::from));
+            let places = steps.map(|[i, k]| (from + 0.125 * i, middle - 0.09 + 0.06 * k));
+            let (sum, count) = places
+                .filter_map(|(bars, y)| light(bars, y))
+                .fold((0., 0.), |(sum, count), light| (sum + light, count + 1.));
+            (count > 0.).then(|| sum / count)
+        };
+        let paper = |from: f32| [-0.25, 1.25].map(|y| mean(from, y)).into_iter().flatten();
+        // Blur of the outer bar ends before the middle of the next one. Every bar crosses the
+        // middle.
+        let (next, own) = (paper(0.6).reduce(f32::min), paper(-1.5).reduce(f32::max));
+        match (next, own, mean(0.6, 0.5)) {
+            (Some(next), Some(own), Some(bar)) => bar < (FAINT_BAR * next).max(COVER * own),
+            _ => true,
+        }
+    })
+}
+
 /// The lightest within a bar's distance of each sample of `line`, and the paper there: the
 /// darkest of those within that distance, which leaves out bars but keeps the steps of a shadow.
 fn levels(line: &[f32]) -> [Vec<f32>; 2] {
@@ -121,6 +164,7 @@ fn extremes(line: &[f32], reach: usize, beats: impl Fn(f32, f32) -> bool) -> Vec
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::four_state::Bar;
 
     #[test]
     fn levels_leave_out_bars_but_keep_the_edge_of_a_shadow() {
@@ -130,5 +174,30 @@ mod tests {
         let line: Vec<f32> = (0..120).map(|x| ink(x) * paper(x)).collect();
         let expected: Vec<f32> = (0..120).map(paper).collect();
         assert_eq!(levels(&line)[1], expected);
+    }
+
+    #[test]
+    fn faint_and_very_tall_rows_have_no_copy() {
+        let size = [400, 240];
+        let row = |tall: f32| Row {
+            bars: vec![Bar::Full; 20],
+            polygon: [
+                [100., 20.],
+                [260., 20.],
+                [260., 20. + tall],
+                [100., 20. + tall],
+            ],
+            open: [false, true],
+            two_state: false,
+        };
+        let gray = |ink: u8| -> Vec<u8> {
+            let bar = |i: usize| (100..260).contains(&(i % 400)) && i % 8 < 4;
+            (0..400 * 240)
+                .map(|i| if bar(i) { ink } else { 200 })
+                .collect()
+        };
+        assert!(rows(&gray(140), size, &row(40.)).is_some());
+        assert!(rows(&gray(160), size, &row(40.)).is_none());
+        assert!(rows(&gray(140), size, &row(180.)).is_none());
     }
 }
