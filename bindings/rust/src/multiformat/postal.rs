@@ -237,7 +237,6 @@ fn consume(
 }
 
 #[cfg(test)]
-#[must_use]
 pub fn scan(gray: &[u8], width: usize, height: usize, effort: usize, mask: u64) -> Vec<String> {
     let mut images = binarization::Images::new(gray, width, height);
     let mut regions = regions::Regions::default();

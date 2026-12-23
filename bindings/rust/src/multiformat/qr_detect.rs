@@ -927,7 +927,6 @@ pub(crate) fn binarize_midrange(gray: &[u8], w: usize, h: usize) -> Vec<bool> {
 ///
 /// Panics if `gray` is shorter than `w * h` or if the dimensions overflow intermediate
 /// allocation/index calculations.
-#[must_use]
 pub fn binarize(gray: &[u8], w: usize, h: usize) -> Vec<bool> {
     let radius = 16;
     let mut out = vec![false; w * h];
@@ -1029,7 +1028,6 @@ pub fn binarize(gray: &[u8], w: usize, h: usize) -> Vec<bool> {
 fn distance(a: &Finder, b: &Finder) -> f32 {
     ((a.x - b.x).powi(2) + (a.y - b.y).powi(2)).sqrt()
 }
-#[must_use]
 pub fn homography(src: [[f32; 2]; 4], dst: [[f32; 2]; 4]) -> Option<[f32; 8]> {
     let mut equations = [[0.; 9]; 8];
     for i in 0..4 {
@@ -1062,7 +1060,6 @@ pub fn homography(src: [[f32; 2]; 4], dst: [[f32; 2]; 4]) -> Option<[f32; 8]> {
     }
     Some(std::array::from_fn(|i| equations[i][8]))
 }
-#[must_use]
 pub fn map(t: &[f32; 8], x: f32, y: f32) -> [f32; 2] {
     let z = t[6] * x + t[7] * y + 1.;
     [
@@ -1070,7 +1067,6 @@ pub fn map(t: &[f32; 8], x: f32, y: f32) -> [f32; 2] {
         (t[3] * x + t[4] * y + t[5]) / z,
     ]
 }
-#[must_use]
 pub fn sample(
     image: &[bool],
     w: usize,
@@ -1216,7 +1212,6 @@ pub struct Policy {
 }
 impl Policy {
     /// The policy of scanner `mode` 0 (Low) or 1 (Medium).
-    #[must_use]
     pub const fn for_mode(mode: usize) -> Self {
         if mode == 0 {
             // Low serves live camera frames, where the next frame is another chance, and
@@ -1251,7 +1246,6 @@ const STANDARD_MODES: usize = 4;
 const EXTENDED_MODES: usize = 6;
 impl Pass {
     /// The standard threshold modes under the full budget.
-    #[must_use]
     pub fn standard() -> Self {
         Self {
             modes: 0..STANDARD_MODES,

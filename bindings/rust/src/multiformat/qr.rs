@@ -118,7 +118,6 @@ pub fn plausible_image_header(
     }
     errors * 5 <= total * 2
 }
-#[must_use]
 pub fn alignment_positions(version: usize) -> Vec<usize> {
     if version == 1 {
         return vec![];
@@ -218,7 +217,6 @@ fn layout(version: usize) -> Vec<(u16, u8)> {
     bits
 }
 
-#[must_use]
 pub fn decode_matrix(matrix: &[bool], n: usize) -> Option<Payload> {
     if !(21..=177).contains(&n) || !(n - 17).is_multiple_of(4) || matrix.len() != n * n {
         return None;
@@ -504,7 +502,6 @@ fn parse_segments(data: &[u8], v: usize, rectangular: bool) -> Option<Payload> {
 
 /// Whether both format copies of a sampled grid lie within two bits of the same
 /// format word.
-#[must_use]
 pub fn format_copies_agree(matrix: &[bool], n: usize) -> bool {
     if n < 21 || matrix.len() != n * n {
         return false;
@@ -524,7 +521,6 @@ pub fn format_copies_agree(matrix: &[bool], n: usize) -> bool {
 
 /// Conservative localization evidence after payload failure: two agreeing BCH
 /// copies plus both timing tracks. This never manufactures a decoded value.
-#[must_use]
 pub fn localization_score(matrix: &[bool], n: usize) -> Option<f32> {
     if !format_copies_agree(matrix, n) {
         return None;

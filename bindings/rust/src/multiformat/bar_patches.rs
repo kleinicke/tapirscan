@@ -55,11 +55,9 @@ pub struct Patch {
 
 impl Patch {
     /// The place in the image of a place `u` across and `v` along the bars.
-    #[must_use]
     pub fn to_image(&self, [u, v]: [f32; 2]) -> [f32; 2] {
         [u * self.cos - v * self.sin, u * self.sin + v * self.cos]
     }
-    #[must_use]
     pub fn area(&self) -> f32 {
         (self.across[1] - self.across[0]) * (self.along[1] - self.along[0])
     }
@@ -202,7 +200,6 @@ fn joined(open: &mut [bool], columns: usize, seed: usize, near: &[[i8; 2]]) -> V
 
 /// The patches of parallel bars in the image, beside the symbols `known`, those with the
 /// strongest edges first.
-#[must_use]
 pub fn find(gray: &[u8], [w, h]: [usize; 2], known: &[[[f32; 2]; 4]]) -> Vec<Patch> {
     let (columns, rows) = (w.saturating_sub(1) / CELL, h.saturating_sub(2) / CELL);
     if columns < 2 || rows < 2 {

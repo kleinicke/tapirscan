@@ -50,7 +50,6 @@ const MIN_SPACE_TO_NARROW: f32 = 1.2;
 const MIN_PITCH_TO_DELTA: f32 = 1.2;
 
 /// The bars of `value`, from left to right, `true` for wide ones.
-#[must_use]
 pub fn bars(mut value: u32) -> Vec<bool> {
     let mut bars = Vec::new();
     while value > 0 {
@@ -64,7 +63,6 @@ pub fn bars(mut value: u32) -> Vec<bool> {
 
 /// The value of `bars`, unless there are too few or too many, all of one width, or a
 /// complete Industrial 2 of 5 symbol.
-#[must_use]
 pub fn value(bars: &[bool]) -> Option<u32> {
     let backwards: Vec<bool> = bars.iter().rev().copied().collect();
     let read = (MIN_BARS..=MAX_BARS).contains(&bars.len())

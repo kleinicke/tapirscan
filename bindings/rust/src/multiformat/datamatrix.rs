@@ -578,7 +578,6 @@ impl Placement<'_> {
 }
 /// Reads the grid `matrix`, or the mirror image of the square symbol on it, whose border
 /// looks the same. Returns whether it is mirrored.
-#[must_use]
 pub fn decode_grid(matrix: &[bool], w: usize, h: usize) -> Option<(Payload, bool)> {
     if let Some(read) = decode_matrix(matrix, w, h) {
         return Some((read, false));
@@ -591,7 +590,6 @@ pub fn decode_grid(matrix: &[bool], w: usize, h: usize) -> Option<(Payload, bool
         .collect();
     decode_matrix(&flipped, w, h).map(|read| (read, true))
 }
-#[must_use]
 pub fn decode_matrix(matrix: &[bool], w: usize, h: usize) -> Option<Payload> {
     let size = SIZES.iter().find(|s| s.w == w && s.h == h)?;
     if matrix.len() != w * h {

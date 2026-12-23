@@ -18,13 +18,11 @@ const TALL: [u8; 10] = [
 ];
 
 /// POSTNET text of `bars` in reading order, or `None`.
-#[must_use]
 pub fn decode_postnet(bars: &[Bar]) -> Option<String> {
     decode(bars, false, &[5, 9, 11])
 }
 
 /// PLANET text of `bars` in reading order, or `None`.
-#[must_use]
 pub fn decode_planet(bars: &[Bar]) -> Option<String> {
     decode(bars, true, &[11, 13])
 }

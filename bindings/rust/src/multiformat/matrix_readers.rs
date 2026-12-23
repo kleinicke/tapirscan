@@ -52,7 +52,6 @@ pub enum Reader {
 impl Reader {
     /// This reader restricted to the formats of `mask`, or `None` when it reads none
     /// of them.
-    #[must_use]
     pub const fn select(self, mask: u64) -> Option<Self> {
         let bit = match self {
             Self::QrCode(_) => {

@@ -99,7 +99,6 @@ pub fn decode(bytes: &[u8], eci: Option<usize>) -> Option<String> {
 }
 
 /// Text of a segment without an ECI, in the formats whose default is ISO 8859-1.
-#[must_use]
 pub fn decode_segment(bytes: &[u8], eci: Option<usize>) -> Option<String> {
     match eci {
         Some(_) => decode(bytes, eci),

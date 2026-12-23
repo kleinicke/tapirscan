@@ -5,7 +5,6 @@
 /// # Panics
 ///
 /// Panics if `gray` is shorter than `width * height`.
-#[must_use]
 pub fn sharpen(gray: &[u8], width: usize, height: usize) -> Vec<u8> {
     let mut horizontal = vec![0_u16; width * height];
     for y in 0..height {

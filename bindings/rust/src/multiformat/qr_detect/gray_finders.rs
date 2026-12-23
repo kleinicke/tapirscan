@@ -49,7 +49,6 @@ pub struct GrayFinder {
 
 impl GrayFinder {
     /// The middle of the pattern in the image.
-    #[must_use]
     pub fn center(&self) -> [f32; 2] {
         super::map(&self.grid, 3.5, 3.5)
     }
@@ -67,7 +66,6 @@ const FINDERS: usize = 1024;
 /// The finder patterns of an image, the clearest first. `copies` are
 /// the image and its copies at a half, a quarter and so on of its size, with their widths
 /// and heights.
-#[must_use]
 pub fn gray_finders(copies: &[(usize, usize, &[u8])]) -> Vec<GrayFinder> {
     let Some(&(width, height, halved)) = copies.get(1) else {
         return Vec::new();
@@ -122,7 +120,6 @@ pub struct FinderTriple {
 impl FinderTriple {
     /// Whether the patterns of the `other` group lie alike elsewhere in the image, to within two
     /// modules.
-    #[must_use]
     pub fn is_like(&self, other: &Self) -> bool {
         (1..3).all(|i| {
             let off = |axis: usize| {
@@ -136,7 +133,6 @@ impl FinderTriple {
 
 /// The groups of three `finders` that lie like those of a QR Code, small and square ones
 /// first.
-#[must_use]
 pub fn finder_triples(finders: &[GrayFinder]) -> Vec<FinderTriple> {
     let finders = &finders[..finders.len().min(COMPARED)];
     let modules: Vec<f32> = finders

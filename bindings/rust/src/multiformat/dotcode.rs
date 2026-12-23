@@ -52,7 +52,6 @@ const VALUES: [u8; 512] = {
 };
 
 /// Whether `width` columns and `height` rows form a symbol grid.
-#[must_use]
 pub fn valid_size(width: usize, height: usize) -> bool {
     SIZES.contains(&width)
         && SIZES.contains(&height)
@@ -85,7 +84,6 @@ fn corners(width: usize, height: usize) -> [[usize; 2]; 6] {
 }
 
 /// Grid indices (row-major) of the dot positions in stream order.
-#[must_use]
 pub fn positions(width: usize, height: usize) -> Vec<usize> {
     let corners = corners(width, height);
     let mut out = Vec::with_capacity(width * height / 2);
@@ -223,7 +221,6 @@ pub struct Read {
 /// Decode a grid of `width` columns and `height` rows. `dots` holds the
 /// darkness of every position, row-major, with the threshold at one half;
 /// positions with an odd sum of column and row are not read.
-#[must_use]
 pub fn decode_grid(dots: &[f32], width: usize, height: usize) -> Option<Read> {
     if !valid_size(width, height) || dots.len() != width * height {
         return None;

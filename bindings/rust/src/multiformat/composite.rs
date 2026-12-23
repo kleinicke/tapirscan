@@ -20,7 +20,6 @@ pub const COMPONENT_MARKER: usize = 920;
 
 /// The bit stream of CC-A data codewords: each group of up to seven
 /// codewords is a base-928 number of `10 * m - 1` bits.
-#[must_use]
 pub fn bits_from_base928(words: &[usize]) -> Option<Vec<bool>> {
     let mut out = Vec::with_capacity(words.len() * 10);
     for group in words.chunks(7) {
@@ -41,7 +40,6 @@ pub fn bits_from_base928(words: &[usize]) -> Option<Vec<bool>> {
 }
 
 /// The bit stream of CC-B and CC-C data bytes, most significant bit first.
-#[must_use]
 pub fn bits_from_bytes(bytes: &[u8]) -> Vec<bool> {
     bytes
         .iter()
@@ -52,7 +50,6 @@ pub fn bits_from_bytes(bytes: &[u8]) -> Vec<bool> {
 /// The element string of a component's bit stream, or `None` for an invalid
 /// stream. A separator returns the general field to numeric encodation, as ISO
 /// and GS1 specify.
-#[must_use]
 pub fn payload(data: &[bool]) -> Option<String> {
     let mut bits = Bits::new(data);
     if bits.take(1)? == 0 {
@@ -205,7 +202,6 @@ fn fields(text: &str) -> Option<bool> {
 
 /// The element string of a linear GS1 symbol's text, or `None` for formats
 /// that cannot carry a composite component.
-#[must_use]
 pub fn linear_element_string(format: &str, text: &str) -> Option<String> {
     let digits = |n: usize| text.len() == n && text.bytes().all(|b| b.is_ascii_digit());
     match format {
@@ -228,7 +224,6 @@ pub fn linear_element_string(format: &str, text: &str) -> Option<String> {
 /// The combined element string of a linear symbol's element string and its
 /// component's, with a GS between them unless the linear part ends in a field
 /// of predefined length.
-#[must_use]
 pub fn combine(linear: &str, component: &str) -> String {
     if ends_predefined(linear) {
         format!("{linear}{component}")

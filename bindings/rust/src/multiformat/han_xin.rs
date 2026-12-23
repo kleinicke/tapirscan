@@ -19,13 +19,11 @@ use crate::multiformat::reed_solomon;
 pub const VERSIONS: std::ops::RangeInclusive<usize> = 1..=84;
 
 /// Modules per side of `version`.
-#[must_use]
 pub const fn size(version: usize) -> usize {
     2 * version + 21
 }
 
 /// Version of a symbol with `size` modules per side, or `None`.
-#[must_use]
 pub const fn version(size: usize) -> Option<usize> {
     if size < 23 || size > 189 || size.is_multiple_of(2) {
         None
@@ -48,7 +46,6 @@ pub enum Module {
 }
 
 /// The function layout of `version`, row-major.
-#[must_use]
 pub fn layout(version: usize) -> Vec<Module> {
     let s = size(version);
     let mut grid = vec![Module::Data; s * s];
@@ -186,7 +183,6 @@ fn alignment(grid: &mut [Module], version: usize) {
 }
 
 /// Grid indices of the two copies of each function information bit.
-#[must_use]
 pub fn info_positions(s: usize) -> [[usize; 2]; 34] {
     let mut positions = [[0; 2]; 34];
     for i in 0..9 {
@@ -216,7 +212,6 @@ fn gf16_mul(a: u8, b: u8) -> u8 {
 }
 
 /// The 34 function information bits, first bit in bit 33.
-#[must_use]
 pub fn info_bits(version: usize, level: usize, mask: usize) -> u64 {
     let data = (version + 20) << 4 | level << 2 | mask;
     // Generator with roots a^1 to a^4, highest coefficient first.
@@ -250,7 +245,6 @@ pub fn info_bits(version: usize, level: usize, mask: usize) -> u64 {
 /// The error correction level (0 to 3) and mask (0 to 3) of `version` whose
 /// function information is nearest to `read` (both copies of each bit, first
 /// bit in bit 33), with the number of differing bits out of 68.
-#[must_use]
 pub fn nearest_info(version: usize, read: [u64; 2]) -> (usize, usize, u32) {
     let mut best = (0, 0, u32::MAX);
     for level in 0..4 {
@@ -301,7 +295,6 @@ pub(crate) fn decode_matrix(modules: &[bool], s: usize) -> Option<Payload> {
 }
 
 /// Decode the data of a matrix with known function information.
-#[must_use]
 pub fn decode_data(modules: &[bool], version: usize, level: usize, mask: usize) -> Option<Payload> {
     let s = size(version);
     let total = usize::from(TOTAL_CODEWORDS[version - 1]);

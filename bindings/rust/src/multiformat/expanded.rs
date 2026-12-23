@@ -293,7 +293,6 @@ fn known_gs1(text: &str) -> bool {
 fn linked(words: &[usize]) -> bool {
     words.first().is_some_and(|&w| w >> 11 & 1 == 1)
 }
-#[must_use]
 pub fn payload(words: &[usize]) -> Option<String> {
     let current = payload_mode(words, true);
     let legacy = payload_mode(words, false);
@@ -309,7 +308,6 @@ pub fn payload(words: &[usize]) -> Option<String> {
         _ => None,
     }
 }
-#[must_use]
 pub fn decode(r: &[f32], s: usize) -> Option<Read> {
     if s + 14 >= r.len() || pattern_error(&r[s + 9..], &FINDERS[0]) > 0.15 {
         return None;
@@ -580,7 +578,6 @@ impl Stacked {
             }
         }
     }
-    #[must_use]
     pub fn finish(self, step: f32) -> Vec<crate::multiformat::Detection> {
         let mut out = Vec::new();
         let mut attempts = 0;

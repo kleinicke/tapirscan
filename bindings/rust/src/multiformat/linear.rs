@@ -55,7 +55,6 @@ pub const UNCHECKED_OPT_IN_MASK: u64 = {
 };
 
 /// Whether `format` names an opt-in bar code with no check or only a weak one.
-#[must_use]
 pub fn is_unchecked_opt_in(format: &str) -> bool {
     UNCHECKED_OPT_IN.iter().any(|&(_, name)| name == format)
 }
@@ -68,7 +67,6 @@ pub fn is_unchecked_opt_in(format: &str) -> bool {
 /// symbols read along the 45-degree diagonal from bottom left to top right on the
 /// screen (their bars run from top left to bottom right), away from the upright and
 /// quarter-turn orientations.
-#[must_use]
 pub fn pharmacode_direction(dx: f64, dy: f64) -> bool {
     let along = dx + dy;
     along > 0. || (along >= 0. && dx > 0.)
@@ -498,7 +496,6 @@ fn either_digit(r: &[f32], wider: [f32; 2]) -> Option<((u8, f32), bool)> {
         (odd, even) => odd.or(even),
     }
 }
-#[must_use]
 pub fn checksum(d: &[u8]) -> bool {
     !d.is_empty()
         && d.iter()
@@ -886,7 +883,6 @@ fn ean_addon(r: &[f32], base_end: usize, module: f32, [bars, spaces]: [f32; 2]) 
     }
     None
 }
-#[must_use]
 pub fn expand_upce(d: &[u8]) -> Vec<u8> {
     if d.len() != 8 {
         return vec![];
@@ -1981,13 +1977,11 @@ fn unchecked_opt_in(r: &[f32], s: usize, mask: u64, limited: &mut bool) -> Optio
         .find_map(|(_, read)| read(r, s, limited))
 }
 
-#[must_use]
 pub fn decode(r: &[f32], first_black: bool, mask: u64) -> Vec<Read> {
     decode_impl(r, first_black, mask, false, &mut false)
 }
 /// `decoded: false` denotes a structurally parsed symbol with a failed checksum.
 /// The image scanner requires repeated spatial evidence before retaining it.
-#[must_use]
 pub(crate) fn decode_candidates(
     r: &[f32],
     first_black: bool,

@@ -41,7 +41,6 @@ fn address(text: &[u8]) -> bool {
 }
 
 /// The address encoded by `bars` read in the given order, or `None`.
-#[must_use]
 pub fn decode(bars: &[Bar]) -> Option<String> {
     if !bars.len().is_multiple_of(4) || !(MIN_CHARS..=MAX_CHARS).contains(&(bars.len() / 4)) {
         return None;
@@ -60,7 +59,6 @@ pub fn decode(bars: &[Bar]) -> Option<String> {
 
 /// The address and the row in its reading direction, when exactly one
 /// direction reads.
-#[must_use]
 pub fn read(row: &Row) -> Option<(String, Row)> {
     // KIX has no check character and a part of an address can be an address.
     if row.open != [false; 2] {

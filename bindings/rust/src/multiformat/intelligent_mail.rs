@@ -81,7 +81,6 @@ fn frame_check(bytes: &[u8; 13]) -> u16 {
 
 /// The tracking and routing digits of `bars` read in the given order, or
 /// `None` when they are not a valid symbol.
-#[must_use]
 pub fn decode(bars: &[Bar]) -> Option<String> {
     if !framed(bars) {
         return None;
@@ -148,7 +147,6 @@ pub fn decode(bars: &[Bar]) -> Option<String> {
 
 /// Whether `bars` have the length of a symbol. Intelligent Mail has no start
 /// or stop pattern.
-#[must_use]
 pub fn framed(bars: &[Bar]) -> bool {
     bars.len() == LENGTH
 }

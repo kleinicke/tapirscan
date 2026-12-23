@@ -37,7 +37,6 @@ pub enum Symbology {
 
 impl Symbology {
     /// Whether symbols carry a check character, which every read must pass.
-    #[must_use]
     pub fn has_check(self) -> bool {
         matches!(self, Self::Code128 | Self::Code93)
     }

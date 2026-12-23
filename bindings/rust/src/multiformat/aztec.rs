@@ -109,7 +109,6 @@ fn has_reserve(corrected: usize, ecc: usize) -> bool {
 }
 /// Aztec Rune: one byte, protected by five GF(16) parity words and the
 /// alternating-bit mask specified in ISO/IEC 24778 Annex A.
-#[must_use]
 pub fn decode_rune(matrix: &[bool], n: usize) -> Option<Payload> {
     if n != 11 {
         return None;
@@ -136,7 +135,6 @@ pub struct Mode {
     pub data_words: usize,
     pub reader_initialization: bool,
 }
-#[must_use]
 pub fn read_mode(matrix: &[bool], n: usize, compact: bool) -> Option<Mode> {
     mode_from_words(mode_words(matrix, n, compact)?, compact)
 }
@@ -174,7 +172,6 @@ fn mode_from_words(mut words: Vec<u16>, compact: bool) -> Option<Mode> {
         reader_initialization,
     })
 }
-#[must_use]
 pub fn decode_matrix(matrix: &[bool], n: usize) -> Option<Payload> {
     decode_matrix_impl(matrix, n, None)
 }

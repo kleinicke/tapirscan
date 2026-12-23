@@ -3,7 +3,6 @@
 use crate::multiformat::Detection;
 use serde::Serialize;
 type Quad = [[f32; 2]; 4];
-#[must_use]
 pub fn area(p: &[[f32; 2]]) -> f32 {
     if p.len() < 3 {
         return 0.;
@@ -17,7 +16,6 @@ pub fn area(p: &[[f32; 2]]) -> f32 {
         .sum::<f32>()
         / 2.
 }
-#[must_use]
 pub fn overlap(first: &Quad, second: &Quad) -> f32 {
     let first_area = area(first).abs();
     let second_area = area(second).abs();
@@ -128,7 +126,6 @@ impl Regions {
             self.limited = true;
         }
     }
-    #[must_use]
     pub fn finish(mut self, decoded: &[Detection]) -> (Vec<Region>, bool) {
         self.candidates.retain(|r| {
             !decoded

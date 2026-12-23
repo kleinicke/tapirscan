@@ -241,7 +241,6 @@ fn finder(r: &[f32], reverse: bool) -> Option<(usize, f32)> {
     let best = match_finder(r, &FINDERS, reverse)?;
     (best.1 < 0.15).then_some(best)
 }
-#[must_use]
 pub fn decode(runs: &[f32], s: usize) -> Option<Read> {
     if s + 45 > runs.len() {
         return None;
@@ -857,7 +856,6 @@ impl Stacked {
         let below = (b.top + b.bottom) - (a.top + a.bottom) > 0.;
         Some(below == a.reverse)
     }
-    #[must_use]
     pub fn finish(self, step: f32) -> Vec<crate::multiformat::Detection> {
         let mut out: Vec<crate::multiformat::Detection> = Vec::new();
         let paired = |side: usize| {

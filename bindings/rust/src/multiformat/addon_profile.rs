@@ -102,7 +102,6 @@ const LINE_FRACTIONS: [f32; 9] = [0.55, 0.7, 0.4, 0.85, 0.25, 0.62, 0.48, 0.78, 
 /// lines across the symbol height. Returns the supplement digits when confirmed: by the
 /// profiles or, where only bars beside the symbol fit a supplement's first digit or its
 /// own pattern fits no profile, by the run-length reader.
-#[must_use]
 pub fn read(
     pixel: impl Fn(usize, usize) -> f32,
     width: usize,

@@ -135,7 +135,6 @@ pub struct Detection {
 }
 impl Detection {
     /// The symbol of `format` with the corners `polygon` that holds the decoded `read`.
-    #[must_use]
     pub fn from_payload(
         format: &str,
         read: qr::Payload,
@@ -442,7 +441,6 @@ pub enum DetectorMode {
 impl DetectorMode {
     /// The scanner mode whose limits the readers other than Data Matrix take; both Data
     /// Matrix retries belong to Medium's.
-    #[must_use]
     pub const fn scanner(self) -> usize {
         match self {
             Self::Scanner(mode) => mode,

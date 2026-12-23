@@ -63,7 +63,6 @@ pub struct Crop {
 
 impl Crop {
     /// The place in the image of a point of the crop.
-    #[must_use]
     pub fn to_image(&self, [x, y]: Point) -> Point {
         let frame = usize_f32(PAPER);
         crate::multiformat::qr_detect::map(&self.to_image, x - frame, y - frame)
@@ -253,7 +252,6 @@ fn changes(gray: &[u8], w: usize, h: usize, quad: &[Point; 4]) -> Option<f32> {
 /// # Panics
 ///
 /// Panics if `gray` has fewer than `w * h` pixels.
-#[must_use]
 pub fn find(gray: &[u8], w: usize, h: usize) -> Vec<Blob> {
     let cells = cells(gray, w, h, TEXTURE);
     if !cells.textured.contains(&true) {
@@ -394,7 +392,6 @@ impl Blob {
     }
 
     /// The blob upright, enlarged and with paper around it.
-    #[must_use]
     pub fn crop(&self, gray: &[u8], w: usize, h: usize) -> Option<Crop> {
         let [n, m] = sides(&self.quad);
         let scale = if n.max(m) > TINY { 2. } else { 3. };

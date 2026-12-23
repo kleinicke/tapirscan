@@ -8,7 +8,6 @@ use crate::multiformat::{
     reed_solomon,
 };
 
-#[must_use]
 pub fn decode_matrix(matrix: &[bool]) -> Option<Payload> {
     decode_words(&mut codewords(matrix)?)
 }

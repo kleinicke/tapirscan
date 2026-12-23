@@ -99,7 +99,6 @@ fn postcode(destination: u64) -> Option<String> {
 /// The field string of `bars` read in the given order, or `None` when they are
 /// not a valid symbol. Up to two misread symbols are corrected, more when
 /// their parity shows them.
-#[must_use]
 pub fn decode(bars: &[Bar]) -> Option<String> {
     let layout = match bars.len() {
         66 => &C,

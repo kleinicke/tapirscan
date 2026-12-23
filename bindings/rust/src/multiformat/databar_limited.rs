@@ -163,7 +163,6 @@ fn character(r: &[f32]) -> Option<(u64, [u8; 14], f32)> {
 }
 
 /// `DataBar` Limited runs starting at the guard bar `r[s]`.
-#[must_use]
 pub fn decode(r: &[f32], s: usize) -> Option<Read> {
     if s + 45 > r.len() {
         return None;

@@ -250,7 +250,6 @@ impl Default for Reader {
 
 impl Reader {
     /// Reads a symbol of `formats` that fills the `blob` of `gray`, the image or a copy of it.
-    #[must_use]
     pub fn read(
         &mut self,
         gray: &[u8],
@@ -304,7 +303,6 @@ impl Reader {
     }
 
     /// Reads the QR Code with these finder patterns in `gray`.
-    #[must_use]
     pub fn read_between(
         &mut self,
         gray: &[u8],
@@ -320,7 +318,6 @@ impl Reader {
     }
 
     /// Reads the QR Code that fills the `quad` of `gray`, from any of its corners on.
-    #[must_use]
     pub fn read_within(
         &mut self,
         gray: &[u8],

@@ -796,7 +796,6 @@ fn cubic(gray: &[u8], w: usize, h: usize, [x, y]: [f32; 2]) -> u8 {
 }
 
 /// The part of the image in a quad, upright and at `scale` times its size.
-#[must_use]
 pub fn rectify(
     gray: &[u8],
     w: usize,

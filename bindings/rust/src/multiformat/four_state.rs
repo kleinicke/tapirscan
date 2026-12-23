@@ -26,7 +26,6 @@ pub enum Bar {
 }
 
 impl Bar {
-    #[must_use]
     pub const fn new(up: bool, down: bool) -> Self {
         match (up, down) {
             (false, false) => Self::Tracker,
@@ -35,16 +34,13 @@ impl Bar {
             (true, true) => Self::Full,
         }
     }
-    #[must_use]
     pub const fn up(self) -> bool {
         matches!(self, Self::Ascender | Self::Full)
     }
-    #[must_use]
     pub const fn down(self) -> bool {
         matches!(self, Self::Descender | Self::Full)
     }
     /// The state seen when the symbol is turned upside down.
-    #[must_use]
     pub const fn flipped(self) -> Self {
         Self::new(self.down(), self.up())
     }
@@ -66,7 +62,6 @@ pub struct Row {
 
 impl Row {
     /// The same row read upside down: reversed, with ascenders and descenders swapped.
-    #[must_use]
     pub fn rotated(&self) -> Self {
         let [a, b, c, d] = self.polygon;
         Self {
@@ -865,7 +860,6 @@ fn classify_along(
 /// Rows of evenly spaced bars in a threshold image (`true` is ink), with two-state rows
 /// when `two_state` is set. A work cap that stopped the search gives the row of the image
 /// that the component scan had reached.
-#[must_use]
 pub fn rows(
     bits: &[bool],
     width: usize,
@@ -918,7 +912,6 @@ pub struct Piece {
 }
 
 /// The components of `bits` twenty pixels long or more and at least four times as long as wide.
-#[must_use]
 pub fn long_pieces(bits: &[bool], width: usize, height: usize) -> Vec<Piece> {
     let (found, _) = blobs(bits, width, height, usize::MAX, 0., true);
     let long = found
@@ -939,7 +932,6 @@ pub mod testing {
     use super::Bar;
 
     /// Bars from Zint codes: 0 full, 1 ascender, 2 descender, 3 tracker.
-    #[must_use]
     pub fn from_codes(codes: &[u8]) -> Vec<Bar> {
         codes
             .iter()
@@ -948,7 +940,6 @@ pub mod testing {
     }
 
     /// Bars of a Zint 2.16 `--dump` of a four-state symbol: ascender, tracker and descender rows.
-    #[must_use]
     pub fn zint_bars(dump: [&str; 3]) -> Vec<Bar> {
         let bits = dump.map(|row| {
             row.chars()
@@ -972,7 +963,6 @@ pub mod testing {
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss
     )]
-    #[must_use]
     pub fn render(bars: &[Bar], module: f32, degrees: f32, blur: usize) -> (Vec<u8>, usize, usize) {
         let length = module * (2. * bars.len() as f32 + 8.);
         let size = (length * 1.2) as usize;
@@ -1015,7 +1005,6 @@ pub mod testing {
     }
 
     /// [`render`] in the middle of twice the area of paper, as on a mail piece.
-    #[must_use]
     pub fn render_on_paper(
         bars: &[Bar],
         module: f32,

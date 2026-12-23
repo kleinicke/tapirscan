@@ -5,7 +5,6 @@
 
 /// Length of the application identifier at the start of `text`, from its first
 /// two digits, or `None` when `text` does not start with a whole identifier.
-#[must_use]
 pub fn ai_length(text: &[u8]) -> Option<usize> {
     let length = match prefix(text)? {
         0..=4 | 10..=22 | 30 | 37 | 90..=99 => 2,
@@ -21,7 +20,6 @@ pub fn ai_length(text: &[u8]) -> Option<usize> {
 
 /// Data length of the identifier `ai` when it is predefined, so that no GS
 /// follows its element; `None` for variable length.
-#[must_use]
 pub fn predefined_length(ai: &[u8]) -> Option<usize> {
     Some(match prefix(ai)? {
         0 => 18,

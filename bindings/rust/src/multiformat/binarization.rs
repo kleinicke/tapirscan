@@ -111,7 +111,6 @@ pub(crate) fn has_two_directions(
     energy < 12. || f64_f32(f64::from(xx - yy)).hypot(f64_f32(f64::from(2 * xy))) < energy * 0.90
 }
 impl<'a> Images<'a> {
-    #[must_use]
     pub fn new(gray: &'a [u8], width: usize, height: usize) -> Self {
         Self {
             gray,
@@ -126,7 +125,6 @@ impl<'a> Images<'a> {
         }
     }
     /// The grayscale frame the thresholds derive from.
-    #[must_use]
     pub fn gray(&self) -> &'a [u8] {
         self.gray
     }
@@ -209,7 +207,6 @@ impl<'a> Images<'a> {
     ///
     /// Panics if `mode` is outside the eight cached slots. Local thresholding
     /// may also panic if the dimensions are inconsistent with the grayscale buffer.
-    #[must_use]
     pub fn get(&mut self, mode: usize) -> &[bool] {
         if self.cached[mode].is_none() {
             let image: Vec<bool> = if mode == 4 || mode == 6 {
@@ -308,7 +305,6 @@ impl<'a> Images<'a> {
 /// The Otsu cut of `histogram`: the first bin that maximizes the
 /// between-class variance with that bin in the lower class, or `None` when no
 /// split separates two nonempty classes.
-#[must_use]
 pub fn otsu_cut(histogram: &[usize]) -> Option<usize> {
     let cut = otsu_cut_or(histogram, histogram.iter().sum(), usize::MAX);
     (cut != usize::MAX).then_some(cut)

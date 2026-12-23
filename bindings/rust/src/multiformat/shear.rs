@@ -85,7 +85,6 @@ fn line(x: &[f64], y: &[f64], weights: &[f64]) -> Option<[f64; 2]> {
 // Sobel components come from byte luminance and are bounded by 1020.
 // Their squared norm cannot overflow/underflow: use hardware sqrt rather
 // than general-purpose scaled hypot. No coordinate norms are changed.
-#[must_use]
 #[expect(
     clippy::too_many_lines,
     reason = "Shared bounded envelope fit and validity gates."

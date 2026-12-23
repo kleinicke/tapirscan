@@ -21,14 +21,12 @@ fn detect(
 
 /// Scan QR; `effort` 1 adds the retries of unread frames.
 #[cfg(test)]
-#[must_use]
 pub fn scan_with_effort(image: &[u8], width: usize, height: usize, effort: usize) -> Scan {
     scan_impl(image, width, height, false, effort)
 }
 /// [`scan_with_effort`] with a threshold cache of the same `image` that other readers
 /// of the frame share. Thresholds are deterministic, so the scan equals one with a
 /// fresh cache.
-#[must_use]
 pub fn scan_with_images(
     image: &[u8],
     width: usize,
@@ -39,7 +37,6 @@ pub fn scan_with_images(
     scan_frame(image, width, height, false, effort, binary, false)
 }
 /// Retry the two additional foreground thresholds on an unresolved source image.
-#[must_use]
 pub fn scan_foreground(image: &[u8], width: usize, height: usize) -> Scan {
     scan_impl(image, width, height, true, 1)
 }
@@ -279,7 +276,6 @@ fn local_windows(
 /// # Panics
 ///
 /// Panics if the window does not lie within the frame or `factor` is 0.
-#[must_use]
 pub fn window_pixels(
     image: &[u8],
     width: usize,

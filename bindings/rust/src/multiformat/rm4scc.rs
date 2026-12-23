@@ -24,7 +24,6 @@ const fn half(bits: u8) -> Option<usize> {
 }
 
 /// Table index of four bars, or `None` when they break the two-up/two-down rule.
-#[must_use]
 pub fn character(bars: &[Bar]) -> Option<usize> {
     let (up, down) = bars.iter().fold((0, 0), |(up, down), bar| {
         (
@@ -45,7 +44,6 @@ fn check(values: &[usize]) -> usize {
 
 /// Whether `bars` have RM4SCC's start and stop bars and a whole number of
 /// characters, including the check character.
-#[must_use]
 pub fn framed(bars: &[Bar]) -> bool {
     bars.len() >= crate::multiformat::four_state::MIN_BARS
         && (bars.len() - 2).is_multiple_of(4)
@@ -55,7 +53,6 @@ pub fn framed(bars: &[Bar]) -> bool {
 
 /// The data characters of `bars` read in the given order, without the check
 /// character, or `None` when the bars are not a valid symbol.
-#[must_use]
 pub fn decode(bars: &[Bar]) -> Option<String> {
     if !framed(bars) {
         return None;

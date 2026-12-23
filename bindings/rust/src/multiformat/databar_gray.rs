@@ -583,7 +583,6 @@ fn is_known(known: &[[[f32; 2]; 4]], place: [f32; 2]) -> bool {
 
 /// Whether two reads are of one symbol: they have the same text and overlap or touch in the
 /// middle of their bars, as those of two slopes or patches do that each show a part of it.
-#[must_use]
 pub fn same_symbol(a: &Detection, b: &Detection) -> bool {
     let starts_in = |read: &Detection, other: &Detection| {
         let [from, to, ..] = read.polygon;
@@ -646,7 +645,6 @@ impl Rows<'_> {
 /// of the rows read off `left` and stops at zero. `slopes` are the drops of the rows of a
 /// symbol per pixel across its bars that are tried, since a tilted one is no rectangle: the
 /// later ones where finders of the earlier ones are left over.
-#[must_use]
 pub fn read(
     gray: &[u8],
     size: [usize; 2],

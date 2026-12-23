@@ -5,7 +5,6 @@ use crate::multiformat::qr_detect::map;
 /// Bilinear gray value of `gray` at the grid position (`x`, `y`) under the projective
 /// `transform`, or `None` off the frame. Pixels are areas centered at half-integer
 /// source coordinates; the last row and column extend to the frame edge.
-#[must_use]
 pub fn bilinear(
     gray: &[u8],
     width: usize,

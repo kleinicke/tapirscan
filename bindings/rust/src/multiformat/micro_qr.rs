@@ -27,7 +27,6 @@ const MASKS: [usize; 4] = [1, 4, 6, 7];
 const FORMAT_MASK: u16 = 0x4445;
 
 /// The 15-bit format word of `data` (symbol number << 2 | mask), masked.
-#[must_use]
 pub const fn format_word(data: u16) -> u16 {
     let mut remainder = data;
     let mut bit = 0;
@@ -48,14 +47,12 @@ const FORMAT_WORDS: [u16; 32] = {
 };
 
 /// Module (column, row) of format bit `i`, most significant first.
-#[must_use]
 pub const fn format_position(i: usize) -> (usize, usize) {
     if i < 8 { (i + 1, 8) } else { (8, 15 - i) }
 }
 
 /// Symbol number, mask and bit distance of the closest format word; `None` when
 /// two words are equally close.
-#[must_use]
 pub fn read_format(word: u16) -> Option<(usize, usize, u32)> {
     let mut best = (0, u32::MAX);
     let mut tied = false;
@@ -72,7 +69,6 @@ pub fn read_format(word: u16) -> Option<(usize, usize, u32)> {
 }
 
 /// Side length of symbol number `symbol`.
-#[must_use]
 pub fn size(symbol: usize) -> usize {
     9 + 2 * SYMBOLS[symbol].0
 }
@@ -211,7 +207,6 @@ fn padded(data: &[u8], data_bits: usize, mut at: usize) -> bool {
 
 /// Decode a sampled `n`×`n` Micro QR grid (row-major, true = dark) whose format
 /// bits name `symbol` and `mask`.
-#[must_use]
 pub fn decode_matrix(matrix: &[bool], n: usize, symbol: usize, mask: usize) -> Option<Payload> {
     let (version, data_count, ecc, data_bits) = *SYMBOLS.get(symbol)?;
     if n != size(symbol) || matrix.len() != n * n || mask > 3 {

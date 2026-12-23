@@ -143,7 +143,6 @@ impl Symbol {
             Self::Upce => 6,
         }
     }
-    #[must_use]
     pub fn modules(self) -> usize {
         match self {
             Self::Ean13 => 95,
@@ -151,7 +150,6 @@ impl Symbol {
             Self::Upce => 51,
         }
     }
-    #[must_use]
     pub fn bars(self) -> usize {
         match self {
             Self::Ean13 => 30,
@@ -234,7 +232,6 @@ pub struct Found {
 
 /// Read `symbol` from `profile` (gray levels, light high), sampled along its axis;
 /// `inner` holds the sample positions of the located box ends.
-#[must_use]
 pub fn read(symbol: Symbol, profile: &[f32], inner: [f32; 2]) -> Option<Found> {
     if inner[1] <= inner[0] {
         return None;

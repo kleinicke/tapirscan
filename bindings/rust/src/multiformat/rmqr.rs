@@ -169,7 +169,6 @@ fn correct(stream: &[u8], data_count: usize, block_count: usize) -> Option<(Vec<
 
 /// Decode an upright module grid without quiet zones. Dimensions and format
 /// information must agree; ambiguous format copies are rejected.
-#[must_use]
 pub fn decode_matrix(matrix: &[bool], width: usize, height: usize) -> Option<qr::Payload> {
     let version = (0..32).find(|&i| table::WIDTH[i] == width && table::HEIGHT[i] == height)?;
     if matrix.len() != width * height {

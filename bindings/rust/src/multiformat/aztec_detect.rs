@@ -39,7 +39,6 @@ impl Policy {
         adaptive: 50_000,
     };
     /// The policy of scanner mode `mode` (0 Low, 1 Medium).
-    #[must_use]
     pub const fn for_mode(mode: usize) -> Self {
         if mode == 0 { Self::LOW } else { Self::STANDARD }
     }
@@ -829,7 +828,6 @@ pub struct Search {
     policy: Policy,
 }
 impl Search {
-    #[must_use]
     pub fn new(policy: Policy) -> Self {
         Self {
             reads: Vec::new(),

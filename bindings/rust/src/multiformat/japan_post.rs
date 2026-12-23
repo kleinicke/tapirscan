@@ -45,7 +45,6 @@ const PAD: usize = 14;
 
 /// The data of `bars` read in the given order, or `None` when they are not a
 /// valid symbol.
-#[must_use]
 pub fn decode(bars: &[Bar]) -> Option<String> {
     if !framed(bars) {
         return None;
@@ -86,7 +85,6 @@ pub fn decode(bars: &[Bar]) -> Option<String> {
 }
 
 /// Whether `bars` have the length, start and stop of a symbol.
-#[must_use]
 pub fn framed(bars: &[Bar]) -> bool {
     bars.len() == LENGTH && bars[..2] == START && bars[LENGTH - 2..] == STOP
 }

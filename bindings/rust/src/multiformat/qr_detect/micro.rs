@@ -304,7 +304,6 @@ fn decode_finder(
 }
 
 /// The Micro QR symbol with the `finder` that the gray levels of an image show.
-#[must_use]
 pub fn decode_gray(
     gray: &[u8],
     [width, height]: [usize; 2],
