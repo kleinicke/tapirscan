@@ -128,6 +128,9 @@ fn asymmetry(offsets: &[usize], i: usize, pitch: f32) -> usize {
 /// periodic textures (checkerboards, stripes, noise) pass the row test at nearly
 /// every run.
 const CHECKS_PER_COLUMN: usize = 16;
+/// About the number of rows scanned, more than for other finders: a row must cross the small
+/// hole of the bullseye.
+const SCANNED_ROWS: usize = 700;
 /// The center and pitches of the bullseye whose row window has its hole at `[x, y]`,
 /// if its vertical and horizontal cross sections and oblique rays show the rings.
 fn crossed(
@@ -158,7 +161,7 @@ fn centers_with_rows(
     mut near: Option<&mut CenterIndex>,
 ) -> (Vec<Center>, bool) {
     let mut index = CenterIndex::new(w, h);
-    let step = crate::finder_budget::row_step(w, h);
+    let step = crate::finder_budget::step_for(SCANNED_ROWS, w, h);
     let mut offsets = Vec::new();
     let mut windows = Vec::new();
     let mut keys = Vec::new();
@@ -173,7 +176,7 @@ fn centers_with_rows(
     // than tall): there the checks per column shrink with the share of rows
     // scanned, so wide frames get the checks of a square frame of their area.
     let rows = h.div_ceil(step);
-    let charge = h.min(crate::finder_budget::SCANNED_ROWS).max(rows);
+    let charge = h.min(SCANNED_ROWS).max(rows);
     let share = CHECKS_PER_COLUMN / 2 * w;
     let mut available = share * rows;
     let mut limited = false;

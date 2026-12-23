@@ -12,13 +12,17 @@
 /// About the number of rows of a frame that the finders scan.
 pub(crate) const SCANNED_ROWS: usize = 600;
 
-/// Row step of the finder scans: about [`SCANNED_ROWS`] rows and at most about
-/// `2 * SCANNED_ROWS * sqrt(w * h)` row pixels. The second bound only applies to frames
+/// Row step of the finder scans (see [`step_for`]).
+pub(crate) fn row_step(w: usize, h: usize) -> usize {
+    step_for(SCANNED_ROWS, w, h)
+}
+
+/// Step that scans about `rows` rows and at most about `2 * rows * sqrt(w * h)` row pixels. The second bound only applies to frames
 /// more than four times wider than tall: without it, a 65535x520 frame scans every one of
 /// its rows and costs ten times as much as a square frame of the same area.
-pub(crate) fn row_step(w: usize, h: usize) -> usize {
-    (h / SCANNED_ROWS)
-        .max(w.saturating_mul(h).isqrt() / (2 * SCANNED_ROWS))
+pub(crate) fn step_for(rows: usize, w: usize, h: usize) -> usize {
+    (h / rows)
+        .max(w.saturating_mul(h).isqrt() / (2 * rows))
         .max(1)
 }
 
