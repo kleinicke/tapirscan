@@ -1,5 +1,6 @@
 //! Independent ECC200 matrix decoding. Dimensions and Utah placement follow
 //! ISO/IEC 16022. No external barcode decoder is linked.
+use crate::multiformat::bit_reader::BitReader;
 use crate::multiformat::qr::Payload;
 use crate::multiformat::{StructuredAppend, encoding, reed_solomon};
 #[derive(Clone, Copy, Debug)]
@@ -645,223 +646,147 @@ pub fn decode_matrix(matrix: &[bool], w: usize, h: usize) -> Option<Payload> {
         ..parse(&data)?
     })
 }
-#[expect(
-    clippy::too_many_lines,
-    reason = "The Data Matrix mode dispatcher shares cursor, upper-shift, ECI and payload state across the symbol encodings."
-)]
 /// The payload of the data codewords; the caller counts the corrections.
 fn parse(data: &[u8]) -> Option<Payload> {
-    let mut reader_initialization = false;
-    let mut structured_append = None;
-    let mut text = String::new();
+    let mut payload = Payload::default();
     let mut segment_start = 0;
-    let mut encoding = None;
-    let mut out = Vec::new();
-    let mut at = 0;
-    let mut upper = false;
-    let mut gs1 = false;
-    let mut trailer = false;
-    while at < data.len() {
-        let c = data[at];
-        at += 1;
+    let mut eci = None;
+    let mut upper = 0;
+    let mut trailer: &[u8] = &[];
+    let mut bits = BitReader::new(data);
+    while let Some(c) = bits.take(8) {
+        let first = bits.position() == 8;
+        let out = &mut payload.bytes;
         match c {
             1..=128 => {
-                out.push(c - 1 + if upper { 128 } else { 0 });
-                upper = false;
+                out.push((c - 1).to_le_bytes()[0] + upper);
+                upper = 0;
             }
             129 => break,
-            130..=229 => {
-                let n = c - 130;
-                out.extend([b'0' + n / 10, b'0' + n % 10]);
-            }
-            241 => {
-                let first = *data.get(at)? as usize;
-                at += 1;
-                let eci = if first <= 127 {
-                    first.checked_sub(1)?
-                } else if first <= 191 {
-                    let b = *data.get(at)? as usize;
-                    at += 1;
-                    (first - 128) * 254 + b + 126
-                } else {
-                    let b = *data.get(at)? as usize;
-                    let c = *data.get(at + 1)? as usize;
-                    at += 2;
-                    (first - 192) * 64516 + (b - 1) * 254 + c + 16382
+            130..=229 => out.extend(format!("{:02}", c - 130).as_bytes()),
+            230 | 238 | 239 => triplets(c, &mut bits, out)?,
+            231 => {
+                let length = match usize::from(unrandomized(&mut bits)?) {
+                    0 => bits.remaining() / 8,
+                    long @ 250.. => (long - 249) * 250 + usize::from(unrandomized(&mut bits)?),
+                    short => short,
                 };
-                text.push_str(&encoding::decode_segment(&out[segment_start..], encoding)?);
-                segment_start = out.len();
-                encoding = Some(eci);
-            }
-            232 => {
-                if out.is_empty() {
-                    gs1 = true;
-                } else {
-                    out.push(29);
+                for _ in 0..length {
+                    out.push(unrandomized(&mut bits)?);
                 }
             }
-            233 if at == 1 => {
-                let sequence = *data.get(at)? as usize;
-                let id1 = *data.get(at + 1)?;
-                let id2 = *data.get(at + 2)?;
-                at += 3;
-                let index = (sequence >> 4) + 1;
-                let count = 17 - (sequence & 15);
-                if !(2..=16).contains(&count)
-                    || index > count
-                    || !(1..=254).contains(&id1)
-                    || !(1..=254).contains(&id2)
+            232 if out.is_empty() => payload.gs1 = true,
+            232 => out.push(29),
+            233 if first => {
+                let index = bits.take(4)? + 1;
+                let count = 17 - bits.take(4)?;
+                let id = [bits.take(8)?, bits.take(8)?];
+                if !(index.max(2)..=16).contains(&count)
+                    || id.iter().any(|v| !(1..=254).contains(v))
                 {
                     return None;
                 }
-                structured_append = Some(StructuredAppend {
+                payload.structured_append = Some(StructuredAppend {
                     index,
                     count,
-                    id: Some(format!("{id1:03}{id2:03}")),
+                    id: Some(format!("{:03}{:03}", id[0], id[1])),
                     parity: None,
                 });
             }
-            234 if at == 1 => reader_initialization = true,
-            235 => upper = true,
+            234 if first => payload.reader_initialization = true,
+            235 => upper = 128,
             236 | 237 => {
-                out.extend(if c == 236 {
-                    b"[)>\x1e05\x1d"
-                } else {
-                    b"[)>\x1e06\x1d"
-                });
-                trailer = true;
-            }
-            230 | 239 | 238 => {
-                let mut shift = 0;
-                let mut shifted_upper = false;
-                while at < data.len() {
-                    if data[at] == 254 {
-                        at += 1;
-                        break;
-                    }
-                    if at + 1 >= data.len() {
-                        break;
-                    }
-                    let value = (data[at] as usize * 256 + data[at + 1] as usize).checked_sub(1)?;
-                    at += 2;
-                    let values = [value / 1600, value / 40 % 40, value % 40];
-                    for v in values {
-                        if c == 238 {
-                            out.push(match v {
-                                0 => 13,
-                                1 => b'*',
-                                2 => b'>',
-                                3 => b' ',
-                                4..=13 => b'0' + (v - 4).to_le_bytes()[0],
-                                14..=39 => b'A' + (v - 14).to_le_bytes()[0],
-                                _ => return None,
-                            });
-                            continue;
-                        }
-                        let decoded = match shift {
-                            0 => match v {
-                                0..=2 => {
-                                    shift = v + 1;
-                                    continue;
-                                }
-                                3 => b' ',
-                                4..=13 => b'0' + (v - 4).to_le_bytes()[0],
-                                14..=39 => {
-                                    (if c == 239 { b'a' } else { b'A' }) + (v - 14).to_le_bytes()[0]
-                                }
-                                _ => return None,
-                            },
-                            1 => (v).to_le_bytes()[0],
-                            2 => {
-                                if v == 27 {
-                                    out.push(29);
-                                    shift = 0;
-                                    continue;
-                                }
-                                if v == 30 {
-                                    shifted_upper = true;
-                                    shift = 0;
-                                    continue;
-                                }
-                                *b"!\"#$%&'()*+,-./:;<=>?@[\\]^_".get(v)?
-                            }
-                            3 => {
-                                if c == 239 {
-                                    *b"`ABCDEFGHIJKLMNOPQRSTUVWXYZ{|}~\x7f".get(v)?
-                                } else {
-                                    (v).to_le_bytes()[0] + 96
-                                }
-                            }
-                            _ => return None,
-                        };
-                        out.push(decoded.wrapping_add(if shifted_upper { 128 } else { 0 }));
-                        shifted_upper = false;
-                        shift = 0;
-                    }
-                }
-            }
-            231 => {
-                fn unrandom(value: u8, pos: usize) -> u8 {
-                    value.wrapping_sub(((149 * pos) % 255 + 1).to_le_bytes()[0])
-                }
-                let first = unrandom(*data.get(at)?, at + 1) as usize;
-                at += 1;
-                let length = if first == 0 {
-                    data.len() - at
-                } else if first <= 249 {
-                    first
-                } else {
-                    let second = unrandom(*data.get(at)?, at + 1) as usize;
-                    at += 1;
-                    (first - 249) * 250 + second
-                };
-                for _ in 0..length {
-                    out.push(unrandom(*data.get(at)?, at + 1));
-                    at += 1;
-                }
+                let format = if c == 236 { b'5' } else { b'6' };
+                out.extend([b'[', b')', b'>', 30, b'0', format, 29]);
+                trailer = &[30, 4];
             }
             240 => {
-                let mut bit = at * 8;
-                let mut unlatch = false;
-                while bit + 6 <= data.len() * 8 {
-                    let mut v = 0;
-                    for _ in 0..6 {
-                        v = (v << 1) | ((data[bit / 8] >> (7 - bit % 8)) & 1);
-                        bit += 1;
-                    }
-                    if v == 31 {
-                        unlatch = true;
-                        break;
-                    }
-                    out.push(if v & 32 == 0 { v | 64 } else { v });
-                    if bit % 8 == 0 && data.len() - bit / 8 <= 2 {
+                // EDIFACT: four characters in three codewords.
+                while let Some(v) = bits.take(6).filter(|&v| v != 31) {
+                    out.push((if v & 32 == 0 { v | 64 } else { v }).to_le_bytes()[0]);
+                    if bits.position().is_multiple_of(8) && bits.remaining() <= 16 {
                         break;
                     }
                 }
-                at = bit.div_ceil(8);
-                if !unlatch && at > data.len() {
-                    return None;
-                }
+                bits.take(bits.position().wrapping_neg() % 8)?;
             }
-            254 if at == data.len() => break,
+            241 => {
+                let segment = &out[segment_start..];
+                payload.text += &encoding::decode_segment(segment, eci)?;
+                segment_start = out.len();
+                eci = Some(match bits.take(8)? {
+                    short @ 0..=127 => short.checked_sub(1)?,
+                    first @ 128..=191 => (first - 128) * 254 + bits.take(8)? + 126,
+                    first => {
+                        let middle = bits.take(8)?.checked_sub(1)?;
+                        (first - 192) * 64516 + middle * 254 + bits.take(8)? + 16382
+                    }
+                });
+            }
+            254 if bits.remaining() == 0 => break,
             _ => return None,
         }
     }
-    if out.is_empty() || upper {
+    if payload.bytes.is_empty() || upper > 0 {
         return None;
     }
-    if trailer {
-        out.extend([30, 4]);
+    payload.bytes.extend(trailer);
+    payload.text += &encoding::decode_segment(&payload.bytes[segment_start..], eci)?;
+    Some(payload)
+}
+
+/// The next byte of a Base 256 segment.
+fn unrandomized(bits: &mut BitReader) -> Option<u8> {
+    let value = bits.take(8)?.to_le_bytes()[0];
+    let key = 149 * (bits.position() / 8) % 255 + 1;
+    Some(value.wrapping_sub(key.to_le_bytes()[0]))
+}
+
+/// Reads the triplets of a C40 (230), X12 (238) or Text (239) segment, two codewords each,
+/// up to the unlatch or the last codeword.
+fn triplets(kind: usize, bits: &mut BitReader, out: &mut Vec<u8>) -> Option<()> {
+    let letter = if kind == 239 { b'a' } else { b'A' };
+    let mut shift = 0;
+    let mut upper = 0;
+    while bits.remaining() >= 16 {
+        let first = bits.take(8)?;
+        if first == 254 {
+            break;
+        }
+        let value = (first * 256 + bits.take(8)?).checked_sub(1)?;
+        for v in [value / 1600, value / 40 % 40, value % 40] {
+            let byte = v.to_le_bytes()[0];
+            let decoded = match (shift, byte) {
+                (0, 0..=2) if kind == 238 => b"\r*>"[v],
+                (0, 0..=2) => {
+                    shift = v + 1;
+                    continue;
+                }
+                (0, 3) => b' ',
+                (0, 4..=13) => b'0' + byte - 4,
+                (0, 14..=39) => letter + byte - 14,
+                (0, _) => return None,
+                (1, _) => byte,
+                (2, 27) => {
+                    out.push(29);
+                    shift = 0;
+                    continue;
+                }
+                (2, 30) => {
+                    upper = 128;
+                    shift = 0;
+                    continue;
+                }
+                (2, _) => *b"!\"#$%&'()*+,-./:;<=>?@[\\]^_".get(v)?,
+                _ if kind == 239 => *b"`ABCDEFGHIJKLMNOPQRSTUVWXYZ{|}~\x7f".get(v)?,
+                _ => byte + 96,
+            };
+            out.push(decoded.wrapping_add(upper));
+            upper = 0;
+            shift = 0;
+        }
     }
-    text.push_str(&encoding::decode_segment(&out[segment_start..], encoding)?);
-    Some(Payload {
-        structured_append,
-        reader_initialization,
-        bytes: out,
-        text,
-        gs1,
-        ..Payload::default()
-    })
+    Some(())
 }
 
 #[cfg(test)]
