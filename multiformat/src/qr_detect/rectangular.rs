@@ -388,7 +388,6 @@ pub fn detect(
                             linked: false,
                             gs1: payload.gs1,
                             assembled_rows: false,
-                            addon: None,
                             codabar_start_stop: None,
                         });
                         break 'candidate;

@@ -117,8 +117,6 @@ pub struct Detection {
     /// The GS1 linkage flag of a `DataBar` symbol: a 2D component belongs to it.
     #[serde(skip)]
     pub linked: bool,
-    #[serde(rename = "eanAddOn", skip_serializing_if = "Option::is_none")]
-    pub addon: Option<String>,
     #[serde(rename = "codabarStartStop", skip_serializing_if = "Option::is_none")]
     pub codabar_start_stop: Option<&'static str>,
     pub format: String,
@@ -829,7 +827,6 @@ mod itf_fragment_tests {
             structured_append: None,
             reader_initialization: false,
             linked: false,
-            addon: None,
             codabar_start_stop: None,
             format: "ITF".into(),
             text: text.into(),

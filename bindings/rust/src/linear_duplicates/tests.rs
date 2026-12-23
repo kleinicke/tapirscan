@@ -62,7 +62,7 @@ fn contrast_shortcut_preserves_boundary_color_and_budget_semantics() {
 }
 
 #[test]
-fn continuous_bands_merge_but_separators_and_supplements_preserve_products() {
+fn continuous_bands_merge_but_separators_preserve_products() {
     let mut pixels = vec![255; 460 * 460];
     for y in 20..420 {
         for x in 60..252 {
@@ -92,10 +92,6 @@ fn continuous_bands_merge_but_separators_and_supplements_preserve_products() {
         )
     };
     assert_eq!(scan(&pixels, reads.clone()).len(), 1);
-    let mut supplements = reads.clone();
-    supplements[0].addon = Some("12".into());
-    supplements[1].addon = Some("34".into());
-    assert_eq!(scan(&pixels, supplements).len(), 2);
     pixels[200 * 460..202 * 460].fill(255);
     assert_eq!(scan(&pixels, reads).len(), 2);
 }
@@ -400,7 +396,6 @@ fn footprints_arbitrate_different_payloads_only_on_connected_source_bars() {
         assembled_rows: false,
         text: text.to_owned(),
         format: "EAN8".to_owned(),
-        addon: None,
         gs1: false,
         reader_initialization: false,
         support,
@@ -435,7 +430,6 @@ mod assembled_rows {
             assembled_rows,
             text: text.into(),
             format: "DataBarExpanded".into(),
-            addon: None,
             gs1: true,
             reader_initialization: false,
             support,
@@ -517,7 +511,6 @@ mod assembled_rows {
             structured_append: None,
             reader_initialization: false,
             linked: false,
-            addon: None,
             codabar_start_stop: None,
             format: "DataBarExpanded".into(),
             text: "a".into(),

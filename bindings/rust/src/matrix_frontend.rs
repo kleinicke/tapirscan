@@ -287,7 +287,6 @@ fn scan_with(
         if !distinct.iter().any(|r| {
             r.format == read.format
                 && r.text == read.text
-                && r.addon == read.addon
                 && r.structured_append == read.structured_append
                 && r.reader_initialization == read.reader_initialization
                 && regions::overlap(&r.polygon, &read.polygon) >= 0.65

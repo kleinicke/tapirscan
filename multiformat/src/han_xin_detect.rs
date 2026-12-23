@@ -764,7 +764,6 @@ pub fn detect(
                             structured_append: None,
                             reader_initialization: false,
                             linked: false,
-                            addon: None,
                             codabar_start_stop: None,
                             format: "HanXin".into(),
                             text: read.text,

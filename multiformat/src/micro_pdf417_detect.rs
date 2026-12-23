@@ -789,7 +789,6 @@ fn outlined(
         linked: false,
         gs1: payload.gs1,
         assembled_rows: true,
-        addon: None,
         codabar_start_stop: None,
     })
 }

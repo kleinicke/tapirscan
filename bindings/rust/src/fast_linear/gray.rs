@@ -58,7 +58,6 @@ fn gray_read(q: Quad, ends: [f64; 2], text: String, format: &str, support: u64) 
         axis: Some(0),
         candidate_indices: None,
         payload_bytes: None,
-        addon: None,
         codabar_start_stop: None,
         gs1: None,
         reader_initialization: None,

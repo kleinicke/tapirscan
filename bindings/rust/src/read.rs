@@ -17,8 +17,6 @@ pub(crate) struct Read {
     pub candidate_indices: Option<Vec<usize>>,
     #[serde(skip_serializing_if = "Option::is_none", rename = "bytes")]
     pub payload_bytes: Option<Vec<u8>>,
-    #[serde(skip_serializing_if = "Option::is_none", rename = "eanAddOn")]
-    pub addon: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none", rename = "codabarStartStop")]
     pub codabar_start_stop: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -100,7 +98,6 @@ impl Read {
             axis: Some(axis),
             candidate_indices: Some(candidates),
             payload_bytes: None,
-            addon: None,
             codabar_start_stop: None,
             gs1: None,
             reader_initialization: None,
@@ -129,7 +126,6 @@ impl Read {
             axis: Some(0),
             candidate_indices: Some(Vec::new()),
             payload_bytes: value.bytes,
-            addon: value.addon,
             codabar_start_stop: value.codabar_start_stop,
             gs1: Some(value.gs1),
             reader_initialization,
@@ -154,7 +150,7 @@ impl Read {
             polygon: self.polygon,
             support: self.support,
             payload_bytes: self.payload_bytes,
-            ean_add_on: self.addon,
+            ean_add_on: None,
             codabar_start_stop: self.codabar_start_stop.map(str::to_owned),
             gs1: self.gs1,
             reader_initialization: self.reader_initialization,

@@ -699,7 +699,6 @@ struct Read<T> {
     assembled_rows: bool,
     text: String,
     format: String,
-    addon: Option<String>,
     gs1: bool,
     reader_initialization: bool,
     support: u64,
@@ -737,7 +736,6 @@ impl<T> Read<T> {
     fn same_symbol(&self, other: &Self) -> bool {
         self.text == other.text
             && self.format == other.format
-            && self.addon == other.addon
             && self.gs1 == other.gs1
             && self.reader_initialization == other.reader_initialization
     }
@@ -930,8 +928,7 @@ fn trace_footprints<T>(
         for (j, owner) in &owners {
             let a = &reads[*j];
             let b = &reads[i];
-            let weaker =
-                a.addon == b.addon && a.support >= 3 && a.support >= b.support && !longer(b, a);
+            let weaker = a.support >= 3 && a.support >= b.support && !longer(b, a);
             if (a.same_symbol(b) || weaker) && owner.owns(b.polygon) {
                 if a.same_symbol(b) {
                     absorbed.push((*j, i));
@@ -946,12 +943,7 @@ fn trace_footprints<T>(
             // An interruption such as glare can split one symbol into two grown areas.
             let joined = owners.iter().position(|(j, owner)| {
                 let (a, b) = (&reads[*j], &reads[i]);
-                suppress_conflicts
-                    && a.same_symbol(b)
-                    && a.addon == b.addon
-                    && a.gs1 == b.gs1
-                    && a.reader_initialization == b.reader_initialization
-                    && owner.adjoins(&grown, &mut evidence)
+                suppress_conflicts && a.same_symbol(b) && owner.adjoins(&grown, &mut evidence)
             });
             if let Some(k) = joined {
                 owners[k].1.absorb(&grown);
@@ -1032,7 +1024,6 @@ fn wrap(value: crate::read::Read) -> Read<crate::read::Read> {
         assembled_rows: value.assembled_rows,
         text: value.text.clone(),
         format: value.format.clone(),
-        addon: value.addon.clone(),
         gs1: value.gs1.unwrap_or(false),
         reader_initialization: value.reader_initialization.unwrap_or(false),
         support: value.support,
@@ -1120,7 +1111,6 @@ pub(crate) fn merge_primary(reads: &mut Vec<crate::Barcode>, image: Image<'_>) {
                 .map(|d| char::from(b'0' + d))
                 .collect(),
             format: "EAN13".to_owned(),
-            addon: None,
             gs1: false,
             reader_initialization: false,
             support: u64::try_from(read.detection.support).unwrap_or(u64::MAX),

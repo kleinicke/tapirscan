@@ -689,7 +689,6 @@ impl Stacked {
                 structured_append: None,
                 reader_initialization: false,
                 linked: linked(&words),
-                addon: None,
                 codabar_start_stop: None,
                 format: "DataBarExpanded".into(),
                 text,

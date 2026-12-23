@@ -617,7 +617,6 @@ impl<'a> Candidate<'a> {
                 axis: Some(0),
                 candidate_indices: None,
                 payload_bytes: None,
-                addon: None,
                 codabar_start_stop: found.codabar_start_stop,
                 gs1: Some(found.gs1),
                 reader_initialization: found.reader_initialization.then_some(true),

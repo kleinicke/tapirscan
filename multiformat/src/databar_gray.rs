@@ -501,7 +501,6 @@ impl Symbols {
                 structured_append: None,
                 reader_initialization: false,
                 linked: direct.read.linked,
-                addon: None,
                 codabar_start_stop: None,
                 format: direct.read.format.into(),
                 text: direct.read.text,

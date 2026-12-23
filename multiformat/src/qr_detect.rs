@@ -491,7 +491,6 @@ fn detection(read: qr::Payload, polygon: [[f32; 2]; 4], support: usize) -> Detec
         structured_append: read.structured_append,
         reader_initialization: false,
         linked: false,
-        addon: None,
         codabar_start_stop: None,
         format: "QRCode".into(),
         text: read.text,

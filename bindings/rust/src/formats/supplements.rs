@@ -92,11 +92,8 @@ fn update_diagnostics(raw: &mut Value, barcodes: &[scanner_types::Barcode], elap
             if let Some(i) = found {
                 used[i] = true;
                 let mut read = read;
-                if let Some(object) = read.as_object_mut() {
-                    match &barcodes[i].ean_add_on {
-                        Some(addon) => object.insert("eanAddOn".into(), json!(addon)),
-                        None => object.remove("eanAddOn"),
-                    };
+                if let Some(addon) = &barcodes[i].ean_add_on {
+                    read["eanAddOn"] = json!(addon);
                 }
                 kept.push(read);
             }

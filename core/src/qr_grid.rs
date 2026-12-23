@@ -143,7 +143,6 @@ pub fn recover(
                             structured_append: payload.structured_append,
                             reader_initialization: payload.reader_initialization,
                             linked: false,
-                            addon: None,
                             codabar_start_stop: None,
                             format: "QRCode".into(),
                             text: payload.text,

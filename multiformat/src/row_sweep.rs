@@ -337,7 +337,6 @@ fn detections(
                 structured_append: None,
                 reader_initialization: g.reader_initialization,
                 linked: g.linked,
-                addon: None,
                 codabar_start_stop: g.codabar_start_stop,
                 format: g.format.into(),
                 text: g.text,

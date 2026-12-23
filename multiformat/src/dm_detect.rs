@@ -1807,7 +1807,6 @@ fn detection(read: crate::qr::Payload, polygon: [Point; 4], error: f32) -> Detec
         structured_append: read.structured_append,
         reader_initialization: read.reader_initialization,
         linked: false,
-        addon: None,
         codabar_start_stop: None,
         format: "DataMatrix".into(),
         text: read.text,

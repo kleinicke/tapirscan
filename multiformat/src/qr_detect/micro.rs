@@ -219,7 +219,6 @@ fn detection(read: crate::qr::Payload, n: usize, t: &[f32; 8], support: usize) -
         structured_append: None,
         reader_initialization: false,
         linked: false,
-        addon: None,
         format: "MicroQRCode".into(),
         text: read.text,
         polygon: [[0., 0.], [nf, 0.], [nf, nf], [0., nf]].map(|[x, y]| map(t, x, y)),

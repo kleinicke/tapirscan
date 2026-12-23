@@ -409,7 +409,6 @@ pub(crate) fn distinct(reads: &mut Vec<Detection>) {
         let same = |r: &Detection| {
             r.format == read.format
                 && r.text == read.text
-                && r.addon == read.addon
                 && r.structured_append == read.structured_append
                 && r.reader_initialization == read.reader_initialization
         };
@@ -443,7 +442,6 @@ mod tests {
             structured_append: None,
             reader_initialization: false,
             linked: false,
-            addon: None,
             codabar_start_stop: None,
             format: "EAN8".into(),
             text: "20013233".into(),

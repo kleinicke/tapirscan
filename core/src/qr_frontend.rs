@@ -499,7 +499,6 @@ fn scan_frame(
         if !distinct.iter().any(|prior| {
             prior.format == read.format
                 && prior.text == read.text
-                && prior.addon == read.addon
                 && prior.structured_append == read.structured_append
                 && prior.reader_initialization == read.reader_initialization
                 && barcode_multiformat::regions::overlap(&prior.polygon, &read.polygon) >= 0.65

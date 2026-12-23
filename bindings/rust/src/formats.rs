@@ -665,7 +665,6 @@ fn distinct(mut reads: Vec<Read>) -> Vec<Read> {
         if !result.iter().any(|other| {
             other.text == read.text
                 && other.format == read.format
-                && other.addon == read.addon
                 && other.structured_append == read.structured_append
                 && other.reader_initialization.unwrap_or(false)
                     == read.reader_initialization.unwrap_or(false)
@@ -2072,7 +2071,6 @@ mod matrix_budget_tests {
                     structured_append: None,
                     reader_initialization: false,
                     linked: false,
-                    addon: None,
                     codabar_start_stop: None,
                     format: "DataMatrix".into(),
                     text: "covering".into(),
