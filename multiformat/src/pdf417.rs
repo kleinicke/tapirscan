@@ -120,66 +120,20 @@ pub(crate) fn symbol(r: &[f32]) -> Option<(usize, usize)> {
     }
     Some((value, cluster))
 }
-/// Natural logarithm of the highest chance that the correction of a group with guessed
-/// cells is an accident, if the length in front is guessed too. In a damaged symbol it is
-/// mostly intact and says nothing: the chance is then up to 929 times as high, 1e-5.
-const MOST_CHANCE: f32 = -18.;
 /// Check codewords a decode with erasures must leave unused: spending every
 /// check codeword on erasures leaves nothing to confirm the result.
 const MIN_SPARE: usize = 2;
-/// Most localized proposals per scan that Medium re-reads by template matching.
+/// Most crops in a row that Medium re-reads by template matching without success.
 const GRID_REREADS: usize = 24;
-/// Most localized proposals per scan that touch the image border and are read again for
-/// the column count their indicators give.
-const BORDER_REREADS: usize = 2;
+/// Most such crops for Low, which re-reads only symbols that the image border may cut.
+const BORDER_REREADS: usize = 4;
 /// Area in pixels below which a localized proposal nothing read is read again from a
 /// crop at twice its size.
 const SMALL_AREA: f32 = 30_000.;
-/// Cells a symbol that runs to the image border may lose before its row is still read.
-const MAX_CLIPPED: usize = 2;
 /// Most lines of an upright crop that are read as rows, about.
 const MOST_SCANLINES: usize = 500;
 /// Most pixels of a module in the first crop of a proposal.
 const CROP_MODULE: f32 = 4.;
-/// Marks a codeword value chosen by nearest-pattern search rather than exact match.
-const GUESS: usize = 1024;
-/// Closest codeword of a known cluster for eight run widths that no codeword
-/// matches exactly (print gain, blur). The Reed-Solomon stage then treats a
-/// wrong guess as an error instead of every such cell as an erasure.
-fn nearest_symbol(r: &[f32], cluster: usize) -> Option<usize> {
-    if r.len() < 8 {
-        return None;
-    }
-    let module = r[..8].iter().sum::<f32>() / 17.;
-    if module < crate::linear::MIN_MODULE {
-        return None;
-    }
-    let mut best = (f32::INFINITY, 0);
-    for (value, &pattern) in CODES.get(cluster)?.iter().enumerate() {
-        let mut widths = [0f32; 8];
-        let (mut index, mut previous) = (0, true);
-        for bit in (0..17).rev().map(|shift| (pattern >> shift) & 1 == 1) {
-            if bit != previous {
-                index += 1;
-                previous = bit;
-            }
-            widths[index] += 1.;
-        }
-        for gain in [0f32, -0.3, 0.3, -0.6, 0.6] {
-            let error: f32 = (0..8)
-                .map(|i| {
-                    let adjusted = r[i] / module - gain * if i % 2 == 0 { 1. } else { -1. };
-                    (adjusted - widths[i]).powi(2)
-                })
-                .sum::<f32>()
-                + gain.abs() * 0.3;
-            if error < best.0 {
-                best = (error, value);
-            }
-        }
-    }
-    (best.0 < 1.5).then_some(best.1)
-}
 #[derive(Clone)]
 struct Row {
     left: Option<usize>,
@@ -245,53 +199,11 @@ pub(crate) fn left_indicator(gray: &[u8], mode: usize) -> Option<(usize, usize, 
         r[start..start + 16].iter().sum::<f32>() / 34.,
     ))
 }
-/// A symbol cut by the image border loses its last cells, right indicator and
-/// stop pattern: with the column count known, a row that shows all but a few of
-/// its cells is kept, the missing cells as erasures.
-fn clipped_row(
-    r: &[f32],
-    mut at: usize,
-    (left, cluster): (usize, usize),
-    count: usize,
-    mut values: Vec<Option<(usize, usize)>>,
-    ((x0, x1), y): ((usize, usize), f32),
-) -> Option<Row> {
-    if values.len() >= count || count - values.len() > MAX_CLIPPED {
-        return None;
-    }
-    while values.len() < count {
-        let cell = if at + 8 <= r.len() {
-            symbol(&r[at..])
-                .or_else(|| nearest_symbol(&r[at..], cluster).map(|v| (v + GUESS, cluster)))
-        } else {
-            None
-        };
-        values.push(cell);
-        at += 8;
-    }
-    Some(Row {
-        left: Some(left),
-        right: None,
-        cluster,
-        values: values
-            .iter()
-            .map(|v| v.and_then(|(value, c)| (c == cluster).then_some(value)))
-            .collect(),
-        x0: crate::numeric::usize_f32(x0),
-        x1: crate::numeric::usize_f32(x1),
-        y,
-    })
-}
-#[expect(
-    clippy::too_many_lines,
-    reason = "Row traversal keeps the guard walk, cell reads and the three row endings (stop pattern, Compact bar, image border) in one pass over the shared run state."
-)]
 fn read_row_reuse(
     bits: &[bool],
     gray: &[u8],
     reversed: bool,
     y: f32,
-    columns: Option<usize>,
     offsets: &mut Vec<usize>,
     refined: &mut Vec<f32>,
 ) -> Vec<Row> {
@@ -317,10 +229,7 @@ fn read_row_reuse(
         let mut at = s + 16;
         let mut values = Vec::new();
         while at + 9 <= r.len() && values.len() < 32 {
-            let mut val = symbol(&r[at..]);
-            if let (None, Some(_), Some((_, cluster))) = (val, columns, left_symbol) {
-                val = nearest_symbol(&r[at..], cluster).map(|value| (value + GUESS, cluster));
-            }
+            let val = symbol(&r[at..]);
             if at + 17 <= r.len()
                 && crate::linear::pattern_error(&r[at + 8..], &[7, 1, 1, 3, 1, 1, 1, 2, 1]) < 0.18
             {
@@ -347,26 +256,6 @@ fn read_row_reuse(
                 break;
             }
             values.push(val);
-            // A symbol whose column count is known from its other rows ends
-            // after that many cells, even when print damage hides the stop
-            // guard of this row.
-            if let (Some(count), Some((left, cluster))) = (columns, left_symbol)
-                && values.len() == count
-            {
-                out.push(Row {
-                    left: Some(left),
-                    right: None,
-                    cluster,
-                    values: values
-                        .iter()
-                        .map(|v| v.and_then(|(value, c)| (c == cluster).then_some(value)))
-                        .collect(),
-                    x0: crate::numeric::usize_f32(offsets[s]),
-                    x1: crate::numeric::usize_f32(offsets[at + 8]),
-                    y,
-                });
-                break;
-            }
             // Compact PDF417 ends after the data cells with a single-module
             // black bar. It has no right row indicator or full stop pattern.
             let module = r[at..at + 8].iter().sum::<f32>() / 17.;
@@ -389,19 +278,6 @@ fn read_row_reuse(
                 });
             }
             at += 8;
-        }
-        if let (Some(count), Some((left, cluster))) = (columns, left_symbol)
-            && at + 9 > r.len()
-        {
-            let extent = (offsets[s], offsets[offsets.len() - 1]);
-            out.extend(clipped_row(
-                r,
-                at,
-                (left, cluster),
-                count,
-                values,
-                (extent, y),
-            ));
         }
         s += 2;
     }
@@ -790,9 +666,11 @@ fn group_metadata(rows: &[Row]) -> Option<(usize, usize, usize)> {
         let (value, votes) = votes[kind].iter().enumerate().max_by_key(|(_, n)| **n)?;
         (*votes > 0).then_some(value)
     };
-    let upper = best(0)?;
-    let lower = best(1)?;
-    let cols = best(2)?;
+    metadata(best(0)?, best(1)?, best(2)?)
+}
+/// The rows, the data columns and the check codewords of a symbol, from what its indicators
+/// tell of the row count and the correction level.
+fn metadata(upper: usize, lower: usize, cols: usize) -> Option<(usize, usize, usize)> {
     let count = upper * 3 + lower % 3 + 1;
     let level = lower / 3;
     if !(3..=90).contains(&count) || !(1..=30).contains(&cols) || level > 8 || count * cols > 928 {
@@ -806,24 +684,15 @@ fn group_metadata(rows: &[Row]) -> Option<(usize, usize, usize)> {
 }
 fn decode_group(rows: &[Row]) -> Option<(DecodedPayload, usize)> {
     let (count, cols, ecc) = group_metadata(rows)?;
-    let mut guessed = false;
     let mut cells = vec![BTreeMap::<usize, usize>::new(); count * cols];
     for r in rows {
-        let Some(indicator) = r.left.or(r.right) else {
+        let Some(index) = row_index(r).filter(|&index| index < count && r.values.len() == cols)
+        else {
             continue;
         };
-        let index = indicator / 30 * 3 + r.cluster;
-        if index >= count
-            || r.values.len() != cols
-            || r.left.zip(r.right).is_some_and(|(l, r)| l / 30 != r / 30)
-        {
-            continue;
-        }
         for (i, v) in r.values.iter().enumerate() {
             if let Some(v) = v {
-                guessed |= *v >= GUESS;
-                let weight = if *v >= GUESS { 1 } else { 4 };
-                *cells[index * cols + i].entry(*v % GUESS).or_default() += weight;
+                *cells[index * cols + i].entry(*v).or_default() += 1;
             }
         }
     }
@@ -840,67 +709,39 @@ fn decode_group(rows: &[Row]) -> Option<(DecodedPayload, usize)> {
             }
         })
         .collect();
-    // Garbage can be corrected too: with one more codeword to choose per error, but
-    // against one equation per check codeword, and one for the length in front.
-    let length = cells.len();
-    let trusted = |corrected: usize, erased: usize| {
-        let errors = corrected.saturating_sub(erased);
-        if guessed {
-            let places: f32 = (0..errors)
-                .map(|i| {
-                    (crate::numeric::usize_f32(length - i) / crate::numeric::usize_f32(i + 1)).ln()
-                })
-                .sum();
-            let free = crate::numeric::usize_f32((ecc + 1).saturating_sub(errors + erased));
-            places - free * 929_f32.ln() <= MOST_CHANCE
-        } else {
-            erased == 0 || 2 * errors + erased + MIN_SPARE.min(ecc) <= ecc
-        }
-    };
-    let mut attempt = code.clone();
-    let mut corrected =
-        reed_prime::correct(&mut attempt, ecc, &erasures).filter(|&n| trusted(n, erasures.len()));
-    if corrected.is_some() {
-        code = attempt;
-    } else if guessed {
-        // Nearest-pattern guesses can be wrong. Erase the least certain cells
-        // too: an erasure costs one correction where an error costs two.
-        let mut order: Vec<usize> = (0..cells.len()).filter(|i| !erasures.contains(i)).collect();
-        let margin = |i: usize| {
-            let mut votes: Vec<usize> = cells[i].values().copied().collect();
-            votes.sort_unstable_by(|a, b| b.cmp(a));
-            votes[0] - votes.get(1).copied().unwrap_or(0)
-        };
-        order.sort_by_key(|&i| margin(i));
-        let room = ecc.saturating_sub(erasures.len());
-        for extra in (1..=12).map(|i| (room * i / 12).max(1)) {
-            if erasures.len() + extra > ecc {
-                break;
-            }
-            let mut all = erasures.clone();
-            all.extend(order.iter().take(extra));
-            let mut attempt = code.clone();
-            for &i in &all {
-                attempt[i] = 0;
-            }
-            if let Some(count) =
-                reed_prime::correct(&mut attempt, ecc, &all).filter(|&n| trusted(n, all.len()))
-            {
-                code = attempt;
-                corrected = Some(count);
-                break;
-            }
-        }
+    let corrected = reed_prime::correct(&mut code, ecc, &erasures)?;
+    let (errors, erased) = (corrected.saturating_sub(erasures.len()), erasures.len());
+    if erased > 0 && 2 * errors + erased + MIN_SPARE.min(ecc) > ecc {
+        return None;
     }
-    let corrected = corrected?;
     if code[0] != count * cols - ecc {
         return None;
     }
     let pp = parse_payload(&code);
     Some((pp?, corrected))
 }
-/// Reads the rows of an upright crop, from both ends, with `columns` data columns if known.
-fn read_rows(gray: &[u8], width: usize, height: usize, columns: Option<usize>) -> Vec<Detection> {
+/// The row of a symbol that a line shows by its indicators, which must agree.
+fn row_index(row: &Row) -> Option<usize> {
+    let indicator = row.left.or(row.right)?;
+    let agree = row.right.is_none_or(|right| right / 30 == indicator / 30);
+    agree.then_some(indicator / 30 * 3 + row.cluster)
+}
+
+/// From where to where the rows of a decoded group reach, with those that no line shows.
+fn symbol_height(group: &[Row]) -> Option<(f32, f32)> {
+    let (count, ..) = group_metadata(group)?;
+    let rows = group
+        .iter()
+        .filter_map(|row| Some((row_index(row)?, row.y)));
+    let points = rows.filter(|row| row.0 < count);
+    let fit = crate::pdf_localize::fit_line(points.map(|(i, y)| [y, crate::numeric::usize_f32(i)]));
+    let at = |row: f32| fit.intercept + fit.slope * row;
+    let ends = (at(-0.5), at(crate::numeric::usize_f32(count) - 0.5));
+    Some((ends.0.min(ends.1), ends.0.max(ends.1)))
+}
+
+/// Reads the rows of an upright crop, from both ends.
+fn read_rows(gray: &[u8], width: usize, height: usize) -> Vec<Detection> {
     let mut results: Vec<Detection> = Vec::new();
     for threshold in 0..2 {
         let mut groups: Vec<Vec<Row>> = Vec::new();
@@ -930,7 +771,6 @@ fn read_rows(gray: &[u8], width: usize, height: usize, columns: Option<usize>) -
                     row,
                     reversed,
                     crate::numeric::usize_f32(y),
-                    columns,
                     &mut run_offsets,
                     &mut refined_runs,
                 ) {
@@ -963,6 +803,7 @@ fn read_rows(gray: &[u8], width: usize, height: usize, columns: Option<usize>) -
             let x0 = group.iter().map(|r| r.x0).fold(f32::INFINITY, f32::min);
             let x1 = group.iter().map(|r| r.x1).fold(f32::NEG_INFINITY, f32::max);
             let (y0, y1) = (group[0].y, group[group.len() - 1].y);
+            let (y0, y1) = symbol_height(group).map_or((y0, y1), |(a, b)| (a.min(y0), b.max(y1)));
             if results.iter().any(|r| {
                 let [x, y] = r.polygon[0];
                 r.text == read.text && (x - x0).hypot(y - y0) < (x1 - x0) * 0.3
@@ -989,24 +830,6 @@ fn read_rows(gray: &[u8], width: usize, height: usize, columns: Option<usize>) -
     results
 }
 
-/// Column count voted by the left row indicators of an already rectified crop.
-fn crop_columns(gray: &[u8], w: usize, h: usize) -> Option<usize> {
-    let mut votes = [0usize; 30];
-    let step = (h / 100).max(1);
-    for y in (0..h).step_by(step) {
-        let line = &gray[y * w..(y + 1) * w];
-        let mirrored: Vec<u8> = line.iter().rev().copied().collect();
-        for line in [line, &mirrored] {
-            for mode in 0..2 {
-                if let Some((value, 2, _)) = left_indicator(line, mode) {
-                    votes[value % 30] += 1;
-                }
-            }
-        }
-    }
-    let (best, &count) = votes.iter().enumerate().max_by_key(|(_, count)| **count)?;
-    (count >= 3 && count * 2 > votes.iter().sum::<usize>()).then_some(best + 1)
-}
 /// Whether a quadrilateral reaches within a few pixels of the image border.
 fn touches_border(polygon: &[[f32; 2]; 4], w: usize, h: usize) -> bool {
     let margin = 8.;
@@ -1051,11 +874,13 @@ pub fn detect(
     (results, limited)
 }
 
-/// Localized proposals that may still be read in more costly ways.
-#[derive(Clone, Copy)]
+/// Crops that may still be read by template matching.
 struct Rereads {
-    grid: usize,
-    border: usize,
+    left: usize,
+    /// How many again after a read.
+    most: usize,
+    /// Only crops of proposals at the image border.
+    border: bool,
 }
 
 /// Read a localized proposal from an upright crop at `scale` times its size: laid out along
@@ -1076,24 +901,25 @@ fn read_proposal(
         let level = [left_top, moved(top), moved(bottom), left_bottom];
         crate::pdf_localize::rectify(gray, w, h, level, scale)
     });
-    let allowed = *rereads;
-    for (pixels, width, height, t) in level.into_iter().chain([crop]) {
-        let mut found = read_rows(&pixels, width, height, None);
-        // A symbol cut by the image border has no end bar or stop pattern for
-        // the strict reader.
-        if found.is_empty()
-            && allowed.border > 0
-            && touches_border(&polygon, w, h)
-            && let Some(columns) = crop_columns(&pixels, width, height)
-        {
-            rereads.border = allowed.border - 1;
-            // The guards localized a symbol the strict row reader could not
-            // finish: read each row for the column count its indicators give.
-            found = read_rows(&pixels, width, height, Some(columns));
-        }
-        if found.is_empty() && allowed.grid > 0 {
-            rereads.grid = allowed.grid - 1;
-            found = grid::read(&pixels, width, height);
+    let again = !rereads.border || touches_border(&polygon, w, h);
+    for (pixels, width, height, mut t) in level.into_iter().chain([crop]) {
+        let mut found = read_rows(&pixels, width, height);
+        if found.is_empty() && again {
+            let mut read = grid::read(&pixels, width, height, &mut rereads.left);
+            if let Some(Err(outline)) = read {
+                let outline = outline.map(|[x, y]| crate::qr_detect::map(&t, x, y));
+                read = crate::pdf_localize::rectify(gray, w, h, outline, scale).and_then(
+                    |(pixels, width, height, placed)| {
+                        t = placed;
+                        grid::read(&pixels, width, height, &mut rereads.left)
+                    },
+                );
+            }
+            if let Some(Ok(read)) = read {
+                found = vec![read];
+                // More symbols of a sheet are worth the same effort.
+                rereads.left = rereads.most;
+            }
         }
         if !found.is_empty() {
             for read in &mut found {
@@ -1115,9 +941,15 @@ fn detect_plain(
 ) -> (Vec<Detection>, bool) {
     let mut results: Vec<Detection> = Vec::new();
     let (proposals, mut limited) = crate::pdf_localize::proposals(gray, w, h);
+    let most = if mode == 0 {
+        BORDER_REREADS
+    } else {
+        GRID_REREADS
+    };
     let mut rereads = Rereads {
-        grid: if mode == 0 { 0 } else { GRID_REREADS },
-        border: BORDER_REREADS,
+        left: most,
+        most,
+        border: mode == 0,
     };
     for crate::pdf_localize::Proposal {
         quad: polygon,
@@ -1196,55 +1028,6 @@ fn drop_conflicting_corrections(results: &mut Vec<Detection>) {
 mod tests {
     use super::*;
     use crate::numeric::{f32_u8, f32_usize, usize_f32};
-
-    fn widths(pattern: u32) -> [f32; 8] {
-        let mut out = [0f32; 8];
-        let (mut index, mut previous) = (0, true);
-        for bit in (0..17).rev().map(|shift| (pattern >> shift) & 1 == 1) {
-            if bit != previous {
-                index += 1;
-                previous = bit;
-            }
-            out[index] += 1.;
-        }
-        out
-    }
-
-    #[test]
-    fn a_row_cut_by_the_image_border_keeps_its_visible_cells() {
-        // Cluster 0 values 7 and 300 are visible; the last of four cells is cut off.
-        let shown: Vec<f32> = [7, 300]
-            .iter()
-            .flat_map(|&value| widths(CODES[0][value]))
-            .collect();
-        let known = vec![Some((5, 0)), Some((7, 0))];
-        let row = clipped_row(&shown, 8, (3, 0), 4, known.clone(), ((1, 90), 4.))
-            .expect("one missing cell is within the limit");
-        assert_eq!(row.values, [Some(5), Some(7), Some(300), None]);
-        assert_eq!((row.left, row.right, row.y), (Some(3), None, 4.));
-        // Cells that are no longer visible at all stay erasures, up to the limit.
-        let row = clipped_row(&shown[..8], 8, (3, 0), 4, known.clone(), ((1, 90), 4.))
-            .expect("two missing cells are within the limit");
-        assert_eq!(row.values, [Some(5), Some(7), None, None]);
-        assert!(clipped_row(&[], 0, (3, 0), 5, known, ((1, 90), 4.)).is_none());
-    }
-
-    #[test]
-    fn nearest_symbol_recovers_codewords_through_print_gain() {
-        for (cluster, value) in [(0, 5), (1, 400), (2, 928)] {
-            let mut run = widths(CODES[cluster][value]);
-            for (i, width) in run.iter_mut().enumerate() {
-                // Ink spread: bars grow, spaces shrink, scale is 3 px/module.
-                *width = (*width + if i % 2 == 0 { 0.4 } else { -0.4 }) * 3.;
-            }
-            assert_eq!(nearest_symbol(&run, cluster), Some(value));
-        }
-    }
-
-    #[test]
-    fn nearest_symbol_rejects_runs_far_from_any_codeword() {
-        assert_eq!(nearest_symbol(&[2., 9., 2., 9., 2., 9., 2., 9.], 0), None);
-    }
 
     /// `pixels` turned and shrunk into the middle of a light image.
     fn turned(
@@ -1451,8 +1234,9 @@ mod tests {
 
     #[test]
     fn a_blurred_symbol_that_localizes_reads_after_sharpening() {
-        // Low matches no codewords against gray levels.
-        let (pixels, width, height) = grid::tests::render(true, 3., 2.);
+        // Low matches codewords against gray levels only at the image border.
+        let symbol = grid::tests::render(true, 3., 2.);
+        let (pixels, width, height) = shown(&symbol, symbol.1 + 60, 60);
         let mut regions = crate::regions::Regions::default();
         assert!(
             detect_plain(&pixels, width, height, &mut regions, 0)
@@ -1528,7 +1312,11 @@ mod tests {
         let size = (w, h + 24);
         let [right, bottom] = [w, h].map(usize_f32);
         let polygon = [[0., 0.], [right, 0.], [right, bottom], [0., bottom]];
-        let mut rereads = Rereads { grid: 1, border: 0 };
+        let mut rereads = Rereads {
+            left: 1,
+            most: 1,
+            border: false,
+        };
         let reads = read_proposal(&sloping, size, polygon, 1., &mut rereads).unwrap();
         assert_eq!(reads.len(), 1);
         assert_eq!(reads[0].text, grid::tests::TEXT);
@@ -1545,37 +1333,87 @@ mod tests {
         assert!((drift + 24.).abs() < 3., "{drift}");
         let [right, bottom] = [w, h].map(usize_f32);
         let polygon = [[0., 0.], [right, 0.], [right, bottom], [0., bottom]];
-        let mut rereads = Rereads { grid: 2, border: 0 };
+        let mut rereads = Rereads {
+            left: 2,
+            most: 2,
+            border: false,
+        };
         let reads = read_proposal(&pixels, (w, h), polygon, 1., &mut rereads).unwrap();
         assert_eq!(reads.len(), 1);
         assert_eq!(reads[0].text, grid::tests::TEXT);
-        assert_eq!(rereads.grid, 1);
     }
 
     #[test]
     fn a_row_without_indicators_does_not_hinder_the_others() {
-        let mut rows = grid::tests::guessed_rows();
+        let mut rows = grid::tests::symbol_rows();
         (rows[4].left, rows[4].right) = (None, None);
-        rows.extend(grid::tests::guessed_rows());
+        rows.extend(grid::tests::symbol_rows());
         let (payload, _) = decode_group(&rows).unwrap();
         assert_eq!(payload.text, grid::tests::TEXT);
     }
 
     #[test]
-    fn guessed_cells_are_corrected_only_where_chance_cannot_explain_it() {
-        // Four check codewords and one for the length.
-        for (wrong, read) in [(0, true), (1, true), (2, false)] {
-            let mut rows = grid::tests::guessed_rows();
-            for row in rows.iter_mut().take(wrong) {
-                row.values[1] = row.values[1].map(|v| GUESS + (v + 1) % 929);
-            }
-            let text = decode_group(&rows).map(|(payload, _)| payload.text);
-            assert_eq!(
-                text.as_deref(),
-                read.then_some(grid::tests::TEXT),
-                "{wrong}"
-            );
+    fn the_rows_that_some_lines_show_tell_the_height_of_the_symbol() {
+        // Lines on the rows 2 to 5 of 9, and one with indicators that disagree.
+        let mut rows = grid::tests::symbol_rows();
+        rows.truncate(7);
+        rows[6].right = Some(89);
+        for row in &mut rows {
+            row.y = 100. - 10. * row.y;
         }
+        let (top, bottom) = symbol_height(&rows[2..]).unwrap();
+        assert!((top - 15.).abs() < 0.1 && (bottom - 105.).abs() < 0.1);
+    }
+
+    /// The first `width` columns of a symbol, or more light ones, between `margin` light lines.
+    fn shown(
+        (pixels, w, _): &(Vec<u8>, usize, usize),
+        width: usize,
+        margin: usize,
+    ) -> (Vec<u8>, usize, usize) {
+        let blank = vec![255; margin * width];
+        let mut image = blank.clone();
+        for line in pixels.chunks(*w) {
+            image.extend_from_slice(&line[..width.min(*w)]);
+            image.resize(image.len().next_multiple_of(width), 255);
+        }
+        image.extend_from_slice(&blank);
+        let height = image.len() / width;
+        (image, width, height)
+    }
+
+    #[test]
+    fn low_reads_a_symbol_that_the_image_border_cuts() {
+        // The right indicator and the stop pattern are missing, or half the stop pattern.
+        let symbol = grid::tests::render(true, 3., 0.6);
+        for modules in [10 + 17 * 6, 10 + 17 * 7 + 9] {
+            let (pixels, w, h) = shown(&symbol, 3 * modules, 60);
+            let mut regions = crate::regions::Regions::default();
+            let (reads, _) = detect_plain(&pixels, w, h, &mut regions, 0);
+            assert_eq!(reads.len(), 1, "{modules}");
+            assert_eq!(reads[0].text, grid::tests::TEXT);
+        }
+    }
+
+    #[test]
+    fn a_crop_that_cuts_rows_off_is_laid_out_anew() {
+        let symbol = grid::tests::render(true, 3., 1.6);
+        let (pixels, w, h) = shown(&symbol, symbol.1, 20);
+        let right = usize_f32(w);
+        // Seven of nine rows of eight lines, which begin on line 28.
+        let polygon = [[0., 28.], [right, 28.], [right, 84.], [0., 84.]];
+        let mut rereads = Rereads {
+            left: 2,
+            most: 5,
+            border: false,
+        };
+        let reads = read_proposal(&pixels, (w, h), polygon, 1., &mut rereads).unwrap();
+        assert_eq!(reads.len(), 1);
+        assert_eq!(reads[0].text, grid::tests::TEXT);
+        let [[_, top], _, [_, bottom], _] = reads[0].polygon;
+        assert!((top - 28.).abs() < 3. && (bottom - 100.).abs() < 3.);
+        // A read allows as many more as before.
+        assert_eq!(rereads.left, 5);
     }
 
     #[test]
