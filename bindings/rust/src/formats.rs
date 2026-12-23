@@ -38,7 +38,7 @@
 //! | stripe boxes for unread or label frames (sparse search)      |   | x |
 //! | large batch frames: half-scale retail boxes                  |   | x |
 //! | nothing at all read: best boxes of votes with faint edges    |   |   |
-//! | and on a finer raster                                        |   | x |
+//! | and on a finer raster, more while they read                  |   | x |
 //! | deduplication; texture and fragments dropped; ranking        | x | x |
 //! | support-two long retail results: original-strip rival check  |   | x |
 use crate::format_registry::{ALL_FORMATS_MASK, LINEAR_MASK};
@@ -199,7 +199,7 @@ impl Scanner {
     fn scan_ean13(&mut self, image: Image<'_>, options: ScanOptions) -> Result<EngineScan, Error> {
         let result = self.scan_with_options(image, options)?;
         if result.barcodes().is_empty() {
-            let extra = self.look_again(image, EAN13)?;
+            let extra = self.look_again(image, options, EAN13)?;
             return primary_result(image, &result, extra);
         }
         primary_result(image, &result, Vec::new())
@@ -313,7 +313,7 @@ impl Scanner {
             }
         }
         if reads.is_empty() {
-            reads = self.look_again(image, mask)?;
+            reads = self.look_again(image, options, mask)?;
             unread = retain_unresolved(unread, &reads);
         }
         if had_extras {
@@ -2473,18 +2473,24 @@ mod upscale_tests {
 
 #[cfg(all(test, not(feature = "low")))]
 mod finer_localization_tests {
-    /// Code 39 `-02532876` at two pixels per module and 30 rows in a 3200x2400
-    /// frame: on the 768-pixel localization raster it is below the minimum
-    /// stripe-group size, but segment voting boxes it.
-    #[test]
-    fn a_small_linear_symbol_in_a_large_frame_reads() {
-        let bits = "1001011011010100101011011010100110110101011001010110110100110101011011001010101011001010110110100101101010100101101101011001101010100101101101";
-        let (width, height) = (3200, 2400);
+    /// Code 39 `-02532876`.
+    const CODE39: &str = "1001011011010100101011011010100110110101011001010110110100110101011011001010101011001010110110100101101010100101101101011001101010100101101101";
+
+    /// The texts of `format` in a frame of `width` by `height` pixels with symbols of the
+    /// modules `bits`, two pixels wide, in `rows` rows at `places`.
+    fn texts(
+        (format, bits): (u64, &str),
+        [width, height]: [usize; 2],
+        rows: usize,
+        places: &[[usize; 2]],
+    ) -> Vec<String> {
         let mut data = vec![255; width * height];
-        for y in 800..830 {
-            for (i, bit) in bits.bytes().enumerate() {
-                if bit == b'1' {
-                    data[y * width + 1066 + 2 * i..y * width + 1068 + 2 * i].fill(0);
+        for &[left, top] in places {
+            for y in top..top + rows {
+                for (i, bit) in bits.bytes().enumerate() {
+                    if bit == b'1' {
+                        data[y * width + left + 2 * i..][..2].fill(0);
+                    }
                 }
             }
         }
@@ -2498,15 +2504,36 @@ mod finer_localization_tests {
         let scan = crate::Scanner::default()
             .scan_formats_typed_with_addons(
                 image,
-                crate::ScanOptions {
-                    ..crate::ScanOptions::default()
-                },
-                32,
+                crate::ScanOptions::default(),
+                format,
                 super::EanAddOnPolicy::Ignore,
             )
             .unwrap();
-        let texts: Vec<_> = scan.barcodes.iter().map(|b| b.text.as_str()).collect();
-        assert_eq!(texts, ["-02532876"]);
+        scan.barcodes.into_iter().map(|b| b.text).collect()
+    }
+
+    /// On the 768-pixel localization raster the symbol is below the minimum stripe-group
+    /// size, but segment voting boxes it.
+    #[test]
+    fn a_small_linear_symbol_in_a_large_frame_reads() {
+        let code39 = (super::CODE39, CODE39);
+        let found = texts(code39, [3200, 2400], 30, &[[1066, 800]]);
+        assert_eq!(found, ["-02532876"]);
+    }
+
+    /// Symbols this low have boxes only on the finer raster of a frame left unread.
+    #[test]
+    fn all_symbols_of_a_sheet_that_the_first_boxes_miss_read() {
+        let places = [
+            [300, 300],
+            [1000, 300],
+            [300, 700],
+            [1000, 700],
+            [640, 1100],
+        ];
+        let code39 = (super::CODE39, CODE39);
+        let found = texts(code39, [1920, 1440], 14, &places);
+        assert_eq!(found, ["-02532876"; 5]);
     }
 }
 
