@@ -3,6 +3,7 @@ use crate::multiformat::numeric::{f32_usize, usize_f32};
 use std::sync::OnceLock;
 
 /// Sum of the products of `a` and `b`, added in eight lanes, which vectorizes.
+#[inline]
 pub(crate) fn dot(a: &[f32], b: &[f32]) -> f32 {
     let mut lanes = [0.; 8];
     let ((a_chunks, a_tail), (b_chunks, b_tail)) = (a.as_chunks::<8>(), b.as_chunks::<8>());
@@ -79,6 +80,7 @@ impl<const N: usize> System<N> {
         right: [0.; N],
     };
 
+    #[inline]
     pub(crate) fn add(&mut self, row: &[f32; N], rest: f32) {
         for (x, factor) in row.iter().enumerate() {
             self.right[x] += factor * rest;
