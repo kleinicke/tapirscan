@@ -1558,7 +1558,7 @@ fn unread_frame_copies(
 /// beyond what the module-scale localizer expects. Unread frames are retried
 /// on area-averaged copies, which also take the corner-refining search.
 /// They are read with the lean limits of `DetectorMode::AveragedDataMatrixCopy`, the finer
-/// ones only on full-sensor photos.
+/// one only on full-sensor photos.
 #[cfg(not(feature = "low"))]
 fn data_matrix_averaged_copies(
     pixels: &[u8],
@@ -1569,7 +1569,7 @@ fn data_matrix_averaged_copies(
     const PHOTO_PIXELS: usize = 10_000_000;
     let long = image.width.max(image.height);
     let copies: &[usize] = if image.width * image.height >= PHOTO_PIXELS {
-        &[320, 640, 1008]
+        &[320, 1008]
     } else {
         &[320]
     };
@@ -1828,6 +1828,10 @@ const LOCATED_QR_SCORE: f32 = 1.;
 /// symbols is read.
 #[cfg(not(feature = "low"))]
 const REGION_RETRIES: usize = 32;
+/// Copies of a Data Matrix region's crop. The detector has already read its unread
+/// candidates on plain crops of its own.
+#[cfg(not(feature = "low"))]
+const DATA_MATRIX_COPIES: &[CropCopy] = &[CropCopy::Sharpened, CropCopy::Doubled];
 /// Pixels that the crop retries of one frame's pending matrix regions share.
 #[cfg(not(feature = "low"))]
 const CROP_PIXELS: usize = 65_536;
@@ -1932,6 +1936,8 @@ fn matrix_crops(
             },
             copies: if is_fair {
                 &[CropCopy::Sharpened]
+            } else if hinted == DATA_MATRIX {
+                DATA_MATRIX_COPIES
             } else {
                 CropCopy::ALL
             },
@@ -2206,7 +2212,7 @@ mod matrix_budget_tests {
         assert_eq!(
             crops,
             [
-                ([10., 10.], CropCopy::ALL, COMPILED_MODE),
+                ([10., 10.], super::DATA_MATRIX_COPIES, COMPILED_MODE),
                 ([110., 10.], FAIR_COPIES, DetectorMode::FairDataMatrixCrop)
             ]
         );
