@@ -496,18 +496,14 @@ impl Symbols {
             let ([a, b, top], [d, c, bottom]) = (direct.first, direct.last);
             let (top, bottom) = (top - step / 2., bottom + step / 2.);
             Detection {
-                assembled_rows: false,
-                bytes: None,
-                structured_append: None,
-                reader_initialization: false,
                 linked: direct.read.linked,
-                codabar_start_stop: None,
                 format: direct.read.format.into(),
                 text: direct.read.text,
                 polygon: [[a, top], [b, top], [c, bottom], [d, bottom]],
                 support: direct.support,
                 error: direct.read.error,
                 gs1: true,
+                ..Detection::default()
             }
         });
         directs

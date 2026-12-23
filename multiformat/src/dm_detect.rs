@@ -1802,18 +1802,8 @@ fn fitting_grids(
 
 fn detection(read: crate::qr::Payload, polygon: [Point; 4], error: f32) -> Detection {
     Detection {
-        assembled_rows: false,
-        bytes: Some(read.bytes),
-        structured_append: read.structured_append,
-        reader_initialization: read.reader_initialization,
-        linked: false,
-        codabar_start_stop: None,
-        format: "DataMatrix".into(),
-        text: read.text,
-        polygon,
-        support: 1,
         error,
-        gs1: read.gs1,
+        ..Detection::from_payload("DataMatrix", read, polygon, 1)
     }
 }
 

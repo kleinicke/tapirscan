@@ -10,6 +10,7 @@
 //! 18030; Zint's encoder served as cross-check for the layout and test symbols.
 use crate::bit_reader::BitReader;
 use crate::han_xin_tables::{BLOCKS, BOTTOM_RIGHT, MODULE_K, MODULE_M, MODULE_R, SIDE, TOP_LEFT};
+use crate::qr::Payload;
 use crate::reed_solomon;
 
 /// Smallest and largest version.
@@ -276,18 +277,9 @@ fn masked(mask: usize, row: usize, column: usize) -> bool {
     }
 }
 
-/// A decoded symbol.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Read {
-    pub text: String,
-    pub bytes: Vec<u8>,
-    /// Corrected codewords.
-    pub corrected: usize,
-}
-
 /// Decode a square module matrix (`true` dark, row-major).
 #[cfg(test)]
-pub(crate) fn decode_matrix(modules: &[bool], s: usize) -> Option<Read> {
+pub(crate) fn decode_matrix(modules: &[bool], s: usize) -> Option<Payload> {
     let version = version(s)?;
     if modules.len() != s * s {
         return None;
@@ -308,7 +300,7 @@ pub(crate) fn decode_matrix(modules: &[bool], s: usize) -> Option<Read> {
 
 /// Decode the data of a matrix with known function information.
 #[must_use]
-pub fn decode_data(modules: &[bool], version: usize, level: usize, mask: usize) -> Option<Read> {
+pub fn decode_data(modules: &[bool], version: usize, level: usize, mask: usize) -> Option<Payload> {
     let s = size(version);
     let total = usize::from(TOTAL_CODEWORDS[version - 1]);
     let layout = layout(version);
@@ -353,10 +345,11 @@ pub fn decode_data(modules: &[bool], version: usize, level: usize, mask: usize) 
         }
     }
     let (text, bytes) = parse(&data)?;
-    Some(Read {
-        text,
+    Some(Payload {
         bytes,
+        text,
         corrected,
+        ..Payload::default()
     })
 }
 

@@ -437,18 +437,12 @@ mod tests {
     use super::*;
     fn read(top: f32, bottom: f32) -> Detection {
         Detection {
-            assembled_rows: false,
-            bytes: None,
-            structured_append: None,
-            reader_initialization: false,
-            linked: false,
-            codabar_start_stop: None,
             format: "EAN8".into(),
             text: "20013233".into(),
             polygon: [[20., top], [160., top], [160., bottom], [20., bottom]],
             support: 3,
             error: 0.,
-            gs1: false,
+            ..Detection::default()
         }
     }
     #[test]

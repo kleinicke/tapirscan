@@ -232,11 +232,9 @@ fn parse(data: &[u16]) -> Option<Payload> {
     }
     text.push_str(&crate::encoding::decode_segment(&pending, eci)?);
     Some(Payload {
+        structured_append,
         bytes,
         text,
-        corrected: 0,
-        gs1: false,
-        structured_append,
-        reader_initialization: false,
+        ..Payload::default()
     })
 }

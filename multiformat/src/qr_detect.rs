@@ -460,7 +460,7 @@ impl View<'_> {
     }
 }
 /// The corners of a symbol of `n` modules whose module coordinates `at` maps to pixels.
-fn outline(n: usize, at: impl Fn(f32, f32) -> [f32; 2]) -> [[f32; 2]; 4] {
+pub(crate) fn outline(n: usize, at: impl Fn(f32, f32) -> [f32; 2]) -> [[f32; 2]; 4] {
     let n = crate::numeric::usize_f32(n);
     [[0., 0.], [n, 0.], [n, n], [0., n]].map(|[x, y]| at(x, y))
 }
@@ -481,23 +481,6 @@ fn add_region(
 ) {
     if let Some(score) = likeness(bits, n) {
         regions.add("QRCode", polygon, score, support);
-    }
-}
-/// The QR Code `read` with the given corners.
-fn detection(read: qr::Payload, polygon: [[f32; 2]; 4], support: usize) -> Detection {
-    Detection {
-        assembled_rows: false,
-        bytes: Some(read.bytes),
-        structured_append: read.structured_append,
-        reader_initialization: false,
-        linked: false,
-        codabar_start_stop: None,
-        format: "QRCode".into(),
-        text: read.text,
-        polygon,
-        support,
-        error: crate::numeric::usize_f32(read.corrected),
-        gs1: read.gs1,
     }
 }
 /// Lower is more plausible: distance in modules, right-angle error and module spread.
@@ -1719,7 +1702,8 @@ pub fn detect_symbols(
                 }
             }
             if let Some((payload, polygon)) = read {
-                results.push(detection(payload, polygon, corners.support()));
+                let support = corners.support();
+                results.push(Detection::from_payload("QRCode", payload, polygon, support));
                 used.extend(finder_triple.map(Finder::clone));
             }
         }
@@ -1755,7 +1739,7 @@ pub fn detect_symbols(
             for ((payload, polygon), support) in reads {
                 let inside = |finder: &&Finder| micro::inside(&polygon, finder.x, finder.y);
                 used.extend(found.finders.iter().filter(inside).cloned());
-                results.push(detection(payload, polygon, support));
+                results.push(Detection::from_payload("QRCode", payload, polygon, support));
             }
         }
     }

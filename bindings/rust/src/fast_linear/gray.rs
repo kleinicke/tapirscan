@@ -50,22 +50,12 @@ fn samples(q: Quad, share: f64) -> usize {
 /// A gray read of the symbol between the shares `ends` of the length of box `q`.
 fn gray_read(q: Quad, ends: [f64; 2], text: String, format: &str, support: u64) -> Read {
     Read {
-        assembled_rows: false,
         text,
         format: format.into(),
         polygon: quad(q, ends[0], ends[1], 0., 1.),
         support,
         axis: Some(0),
-        candidate_indices: None,
-        payload_bytes: None,
-        codabar_start_stop: None,
-        gs1: None,
-        reader_initialization: None,
-        linked: false,
-        structured_append: None,
-        payload: ReaderPayload::default(),
-        rank: None,
-        sources: Vec::new(),
+        ..Read::default()
     }
 }
 

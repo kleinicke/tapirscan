@@ -236,10 +236,9 @@ pub fn decode(r: &[f32], s: usize) -> Option<Read> {
         start: s,
         end: s + 45,
         error: (left.2 + right.2 + check_error) / 3.,
-        codabar_start_stop: None,
         gs1: true,
-        reader_initialization: false,
         linked,
+        ..Read::default()
     })
 }
 

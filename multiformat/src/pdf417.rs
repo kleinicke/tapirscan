@@ -1,5 +1,5 @@
 //! Independent PDF417 row reader, metadata voting and payload compaction.
-use crate::{Detection, pdf417_tables::CODES, reed_prime};
+use crate::{Detection, pdf417_tables::CODES, qr::Payload, reed_prime};
 use std::{collections::BTreeMap, sync::OnceLock};
 
 mod drift;
@@ -385,56 +385,21 @@ fn payload(code: &[usize]) -> Option<Vec<u8>> {
     Some(parse_payload(code)?.text.into_bytes())
 }
 /// `MicroPDF417` omits the length descriptor and begins in byte compaction.
-pub(crate) fn micro_payload(words: &[usize]) -> Option<crate::qr::Payload> {
+pub(crate) fn micro_payload(words: &[usize]) -> Option<Payload> {
     let mut framed = Vec::with_capacity(words.len() + 2);
     framed.push(words.len() + 1);
     framed.extend_from_slice(words);
-    let payload = parse_payload_mode(&framed, 901)?;
-    Some(crate::qr::Payload {
-        bytes: payload.bytes,
-        text: payload.text,
-        corrected: 0,
-        gs1: payload.component,
-        reader_initialization: payload.reader_initialization,
-        structured_append: payload.structured_append,
-    })
+    parse_payload_mode(&framed, 901)
 }
-pub(crate) struct DecodedPayload {
-    pub(crate) bytes: Vec<u8>,
-    pub(crate) text: String,
-    pub(crate) reader_initialization: bool,
-    pub(crate) structured_append: Option<crate::StructuredAppend>,
-    /// Data after codeword 920: a GS1 Composite CC-B or CC-C component.
-    pub(crate) component: bool,
-}
-impl DecodedPayload {
-    /// The read as it is reported: as `format`, or as a composite component with
-    /// its element string, or `None` for a component whose bit stream does not
-    /// decode.
-    pub(crate) fn reported(self, format: &'static str) -> Option<Reported> {
-        let (format, text) = if self.component {
-            let text = crate::composite::component_text(&self.bytes)?;
-            ("GS1Composite", text)
-        } else {
-            (format, self.text)
-        };
-        Some(Reported {
-            format,
-            text,
-            gs1: self.component,
-            bytes: self.bytes,
-            reader_initialization: self.reader_initialization,
-            structured_append: self.structured_append,
-        })
+/// The format and payload that a symbol of `format` is reported with. Data after codeword
+/// 920 (`gs1`) are a GS1 Composite CC-B or CC-C component, reported with its element string;
+/// `None` if its bit stream does not decode.
+pub(crate) fn reported(format: &'static str, mut read: Payload) -> Option<(&'static str, Payload)> {
+    if !read.gs1 {
+        return Some((format, read));
     }
-}
-pub(crate) struct Reported {
-    pub(crate) format: &'static str,
-    pub(crate) text: String,
-    pub(crate) gs1: bool,
-    pub(crate) bytes: Vec<u8>,
-    pub(crate) reader_initialization: bool,
-    pub(crate) structured_append: Option<crate::StructuredAppend>,
+    read.text = crate::composite::component_text(&read.bytes)?;
+    Some(("GS1Composite", read))
 }
 /// Text-compaction codewords as ASCII, as used by the Macro PDF417 file id.
 fn text_codewords(values: &[usize]) -> Option<String> {
@@ -500,7 +465,7 @@ fn macro_block(
         }),
     ))
 }
-fn parse_payload(code: &[usize]) -> Option<DecodedPayload> {
+fn parse_payload(code: &[usize]) -> Option<Payload> {
     parse_payload_mode(code, 900)
 }
 
@@ -508,7 +473,7 @@ fn parse_payload(code: &[usize]) -> Option<DecodedPayload> {
     clippy::too_many_lines,
     reason = "PDF417 compaction modes share a payload cursor, ECI and macro state in one sequential dispatcher."
 )]
-fn parse_payload_mode(code: &[usize], initial_mode: usize) -> Option<DecodedPayload> {
+fn parse_payload_mode(code: &[usize], initial_mode: usize) -> Option<Payload> {
     let length = *code.first()?;
     if length < 2 || length > code.len() {
         return None;
@@ -641,12 +606,13 @@ fn parse_payload_mode(code: &[usize], initial_mode: usize) -> Option<DecodedPayl
             eci,
         )?);
     }
-    Some(DecodedPayload {
+    Some(Payload {
         bytes: out,
         text,
         reader_initialization,
         structured_append,
-        component,
+        gs1: component,
+        ..Payload::default()
     })
 }
 /// The rows, the data columns and the check codewords most indicators agree on.
@@ -682,7 +648,7 @@ pub(crate) fn metadata(upper: usize, lower: usize, cols: usize) -> Option<(usize
     }
     Some((count, cols, ecc))
 }
-fn decode_group(rows: &[Row]) -> Option<(DecodedPayload, usize)> {
+fn decode_group(rows: &[Row]) -> Option<Payload> {
     let (count, cols, ecc) = group_metadata(rows)?;
     let mut cells = vec![BTreeMap::<usize, usize>::new(); count * cols];
     for r in rows {
@@ -717,8 +683,10 @@ fn decode_group(rows: &[Row]) -> Option<(DecodedPayload, usize)> {
     if code[0] != count * cols - ecc {
         return None;
     }
-    let pp = parse_payload(&code);
-    Some((pp?, corrected))
+    Some(Payload {
+        corrected,
+        ..parse_payload(&code)?
+    })
 }
 /// The row of a symbol that a line shows by its indicators, which must agree.
 fn row_index(row: &Row) -> Option<usize> {
@@ -795,9 +763,8 @@ fn read_rows(gray: &[u8], width: usize, height: usize) -> Vec<Detection> {
             }
         }
         for group in groups.iter().filter(|group| group.len() >= 3) {
-            let Some((read, corrected)) = decode_group(group)
-                .and_then(|(read, corrected)| Some((read.reported("PDF417")?, corrected)))
-            else {
+            let read = decode_group(group).and_then(|read| reported("PDF417", read));
+            let Some((format, read)) = read else {
                 continue;
             };
             let x0 = group.iter().map(|r| r.x0).fold(f32::INFINITY, f32::min);
@@ -810,20 +777,8 @@ fn read_rows(gray: &[u8], width: usize, height: usize) -> Vec<Detection> {
             }) {
                 continue;
             }
-            results.push(Detection {
-                assembled_rows: false,
-                bytes: Some(read.bytes),
-                structured_append: read.structured_append,
-                reader_initialization: read.reader_initialization,
-                linked: false,
-                codabar_start_stop: None,
-                format: read.format.into(),
-                text: read.text,
-                polygon: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]],
-                support: group.len(),
-                error: crate::numeric::usize_f32(corrected),
-                gs1: read.gs1,
-            });
+            let polygon = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+            results.push(Detection::from_payload(format, read, polygon, group.len()));
         }
     }
     results
@@ -1098,18 +1053,12 @@ mod tests {
     #[test]
     fn conflicting_reads_keep_the_one_with_fewer_corrections() {
         let read = |text: &str, x: f32, error: f32| Detection {
-            assembled_rows: false,
-            bytes: None,
-            structured_append: None,
-            reader_initialization: false,
-            linked: false,
-            codabar_start_stop: None,
             format: "PDF417".into(),
             text: text.into(),
             polygon: [[x, 0.], [x + 100., 0.], [x + 100., 40.], [x, 40.]],
             support: 20,
             error,
-            gs1: false,
+            ..Detection::default()
         };
         let mut results = vec![
             read("right", 0., 0.),
@@ -1346,7 +1295,7 @@ mod tests {
         let mut rows = grid::tests::symbol_rows();
         (rows[4].left, rows[4].right) = (None, None);
         rows.extend(grid::tests::symbol_rows());
-        let (payload, _) = decode_group(&rows).unwrap();
+        let payload = decode_group(&rows).unwrap();
         assert_eq!(payload.text, grid::tests::TEXT);
     }
 

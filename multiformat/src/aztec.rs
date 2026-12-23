@@ -124,12 +124,10 @@ pub fn decode_rune(matrix: &[bool], n: usize) -> Option<Payload> {
     let value = (words[0] << 4) | words[1];
     let text = format!("{value:03}");
     Some(Payload {
-        structured_append: None,
-        reader_initialization: false,
         bytes: text.as_bytes().to_vec(),
         text,
         corrected,
-        gs1: false,
+        ..Payload::default()
     })
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -462,11 +460,10 @@ fn parse(bits: &[bool]) -> Option<Payload> {
     bytes.drain(..header);
     Some(Payload {
         structured_append,
-        reader_initialization: false,
         bytes,
         text,
-        corrected: 0,
         gs1,
+        ..Payload::default()
     })
 }
 

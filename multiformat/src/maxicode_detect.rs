@@ -914,20 +914,9 @@ fn detect_with(
                         read = gray_read(gray, w, h, &t);
                     }
                     if let Some(read) = read {
-                        results.push(Detection {
-                            assembled_rows: false,
-                            bytes: Some(read.bytes),
-                            structured_append: read.structured_append,
-                            reader_initialization: read.reader_initialization,
-                            linked: false,
-                            codabar_start_stop: None,
-                            format: "MaxiCode".into(),
-                            text: read.text,
-                            polygon,
-                            support: c.support,
-                            error: crate::numeric::usize_f32(read.corrected),
-                            gs1: false,
-                        });
+                        results.push(Detection::from_payload(
+                            "MaxiCode", read, polygon, c.support,
+                        ));
                         break 'shapes;
                     }
                 }

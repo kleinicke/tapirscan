@@ -753,43 +753,25 @@ fn outlined(
     let data = &words[..words.len() - ecc];
     // A CC-A carries its bit stream base 928; a `MicroPDF417` that starts with
     // codeword 920 is a CC-B and carries it as bytes.
-    let payload = if size.composite {
-        crate::qr::Payload {
+    let (format, payload) = if size.composite {
+        let payload = crate::qr::Payload {
             text: crate::composite::payload(&crate::composite::bits_from_base928(data)?)?,
-            bytes: Vec::new(),
-            corrected: 0,
             gs1: true,
-            reader_initialization: false,
-            structured_append: None,
-        }
+            ..crate::qr::Payload::default()
+        };
+        ("GS1Composite", payload)
     } else {
-        let mut payload = pdf417::micro_payload(data)?;
-        if payload.gs1 {
-            payload.text = crate::composite::component_text(&payload.bytes)?;
-        }
-        payload
+        pdf417::reported("MicroPDF417", pdf417::micro_payload(data)?)?
     };
     for (i, _) in group {
         used[i] = true;
     }
+    let read = Detection::from_payload(format, payload, polygon, points.len());
     Some(Detection {
-        format: if payload.gs1 {
-            "GS1Composite"
-        } else {
-            "MicroPDF417"
-        }
-        .into(),
-        bytes: (!payload.gs1).then_some(payload.bytes),
-        text: payload.text,
-        polygon,
-        support: points.len(),
-        error: f(corrected),
-        structured_append: payload.structured_append,
-        reader_initialization: payload.reader_initialization,
-        linked: false,
-        gs1: payload.gs1,
         assembled_rows: true,
-        codabar_start_stop: None,
+        bytes: read.bytes.filter(|_| !read.gs1),
+        error: f(corrected),
+        ..read
     })
 }
 /// The same row address on neighbouring scan lines.

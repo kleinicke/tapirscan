@@ -247,12 +247,10 @@ pub fn decode_matrix(matrix: &[bool], n: usize, symbol: usize, mask: usize) -> O
         return None;
     }
     Some(Payload {
-        structured_append: None,
-        reader_initialization: false,
         bytes,
         text,
         corrected,
-        gs1: false,
+        ..Payload::default()
     })
 }
 

@@ -224,18 +224,13 @@ fn consume(
             reads.remove(at);
         }
         reads.push(Detection {
-            assembled_rows: false,
             bytes: Some(text.clone().into_bytes()),
-            structured_append: None,
-            reader_initialization: false,
-            linked: false,
-            codabar_start_stop: None,
             format: format.into(),
             text,
             polygon: row.polygon,
             support,
             error: 0.,
-            gs1: false,
+            ..Detection::default()
         });
     }
 }

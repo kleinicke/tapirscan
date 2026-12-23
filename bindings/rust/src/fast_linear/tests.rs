@@ -128,15 +128,12 @@ fn nearby_confirmation_counts_distinct_rows_and_preserves_extent() {
     );
     let read = || linear::Read {
         decoded: true,
-        codabar_start_stop: None,
         format: "Code128",
         text: "example".into(),
         start: 0,
         end: 40,
         error: 0.,
-        gs1: false,
-        reader_initialization: false,
-        linked: false,
+        ..linear::Read::default()
     };
     let mut sampler = barcode_research_core::fast_profile::Sampler::default();
     let (mut budget, mut used, mut dense_budget, mut dense_used) = (100_000, 0, 100_000, 0);
@@ -171,15 +168,12 @@ fn truncated_proposal_is_not_a_cropped_image() {
     let image = ImageView::new(&pixels, 100, 60, 1, 100).unwrap();
     let read = linear::Read {
         decoded: true,
-        codabar_start_stop: None,
         format: "ITF",
         text: "0240".into(),
         start: 1,
         end: 8,
         error: 0.,
-        gs1: false,
-        reader_initialization: false,
-        linked: false,
+        ..linear::Read::default()
     };
     let mut runs = vec![0.5, 1., 1., 1., 1., 3., 1., 1., 0.5];
     assert!(!source_quiet(&runs, &read, image, [[20., 30.], [80., 30.]]));
@@ -459,15 +453,12 @@ fn speck_retries_stay_bounded_in_boxes_without_reads() {
     // Once a row decoded, the box keeps retrying.
     let read = linear::Read {
         decoded: true,
-        codabar_start_stop: None,
         format: "EAN8",
         text: "96385074".into(),
         start: 0,
         end: 43,
         error: 0.,
-        gs1: false,
-        reader_initialization: false,
-        linked: false,
+        ..linear::Read::default()
     };
     candidate.admit(read, 0., 1., 0, 0.5);
     assert!(despeckle(&mut candidate, &mut sampler));

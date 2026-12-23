@@ -332,9 +332,6 @@ fn detections(
         });
         if !duplicate {
             results.push(Detection {
-                assembled_rows: false,
-                bytes: None,
-                structured_append: None,
                 reader_initialization: g.reader_initialization,
                 linked: g.linked,
                 codabar_start_stop: g.codabar_start_stop,
@@ -344,6 +341,7 @@ fn detections(
                 support: g.support,
                 error: g.error,
                 gs1: g.gs1,
+                ..Detection::default()
             });
         }
     }

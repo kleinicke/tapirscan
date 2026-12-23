@@ -10,7 +10,7 @@
 //! interleaved Reed-Solomon codes. The dot patterns are the standard's constants
 //! as published in Zint's `backend/dotcode.c` (BSD-3-Clause), whose encoder
 //! served as cross-check for the layout and test symbols.
-use crate::{StructuredAppend, reed_prime};
+use crate::{StructuredAppend, qr::Payload, reed_prime};
 
 /// Fewest and most columns or rows.
 pub const SIZES: std::ops::RangeInclusive<usize> = 5..=200;
@@ -214,15 +214,8 @@ fn correct(words: &[Word], ecc: usize, out: &mut [usize]) -> Option<usize> {
 }
 
 /// A decoded symbol.
-#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Read {
-    pub text: String,
-    pub bytes: Vec<u8>,
-    pub gs1: bool,
-    pub reader_initialization: bool,
-    pub structured_append: Option<StructuredAppend>,
-    /// Corrected codewords.
-    pub corrected: usize,
+    pub payload: Payload,
     /// Check codewords.
     pub check_words: usize,
 }
@@ -279,10 +272,13 @@ pub fn decode_grid(dots: &[f32], width: usize, height: usize) -> Option<Read> {
         .enumerate()
         .map(|(j, &c)| (c + GF - j * weight % GF) % GF)
         .collect();
-    let mut read = parse(&message)?;
-    read.corrected = corrected;
-    read.check_words = ecc;
-    Some(read)
+    Some(Read {
+        payload: Payload {
+            corrected,
+            ..parse(&message)?
+        },
+        check_words: ecc,
+    })
 }
 
 /// The corrected codewords whose only difference from the dots as read is a
@@ -509,7 +505,7 @@ fn sequence_number(word: usize) -> Option<usize> {
 }
 
 /// The message of the unmasked data codewords.
-fn parse(words: &[usize]) -> Option<Read> {
+fn parse(words: &[usize]) -> Option<Payload> {
     // Structured append ends the message with index, count and FNC2.
     let mut structured_append = None;
     let mut body = words;
@@ -590,14 +586,13 @@ fn parse(words: &[usize]) -> Option<Read> {
     }
     message.flush_text()?;
     let gs1 = digits_first && !message.declared_eci && message.bytes.len() > 2;
-    Some(Read {
+    Some(Payload {
         gs1,
         reader_initialization,
         structured_append,
         text: message.text,
         bytes: message.bytes,
         corrected: 0,
-        check_words: 0,
     })
 }
 
@@ -622,8 +617,8 @@ pub(crate) mod tests {
             .collect()
     }
 
-    fn read<const N: usize>(symbol: (usize, [&str; N])) -> Read {
-        decode_grid(&grid(symbol), symbol.0, N).unwrap()
+    fn read<const N: usize>(symbol: (usize, [&str; N])) -> Payload {
+        decode_grid(&grid(symbol), symbol.0, N).unwrap().payload
     }
 
     /// `zint -d 'Tapirscan DotCode 2026'`
@@ -777,14 +772,14 @@ pub(crate) mod tests {
             }
             decode_grid(&dots, width, height)
         };
-        let read = damage(repairable.min(data / 2)).unwrap();
+        let read = damage(repairable.min(data / 2)).unwrap().payload;
         assert_eq!(read.text, "Tapirscan DotCode 2026");
         assert!(read.corrected > 0);
         let mut noise = clean.clone();
         for (i, &at) in order.iter().enumerate() {
             noise[at] = f32::from(u8::from(i * 7 % 13 < 6));
         }
-        assert_eq!(decode_grid(&noise, width, height), None);
+        assert!(decode_grid(&noise, width, height).is_none());
     }
 
     #[test]

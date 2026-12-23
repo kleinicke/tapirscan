@@ -95,7 +95,7 @@ pub struct StructuredAppend {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parity: Option<u8>,
 }
-#[derive(Clone, Serialize)]
+#[derive(Clone, Default, Serialize)]
 #[expect(
     clippy::struct_excessive_bools,
     reason = "Row assembly, reader-initialization, GS1 and linkage flags are independent read properties."
@@ -125,6 +125,29 @@ pub struct Detection {
     pub support: usize,
     pub error: f32,
     pub gs1: bool,
+}
+impl Detection {
+    /// The symbol of `format` with the corners `polygon` that holds the decoded `read`.
+    #[must_use]
+    pub fn from_payload(
+        format: &str,
+        read: qr::Payload,
+        polygon: [[f32; 2]; 4],
+        support: usize,
+    ) -> Self {
+        Self {
+            bytes: Some(read.bytes),
+            structured_append: read.structured_append,
+            reader_initialization: read.reader_initialization,
+            format: format.into(),
+            text: read.text,
+            polygon,
+            support,
+            error: numeric::usize_f32(read.corrected),
+            gs1: read.gs1,
+            ..Self::default()
+        }
+    }
 }
 #[derive(Serialize)]
 pub struct Scan {
@@ -822,18 +845,12 @@ mod itf_fragment_tests {
     #[test]
     fn a_nearby_thin_symbol_is_not_a_fragment_of_the_long_one() {
         let read = |text: &str, top, bottom, support| Detection {
-            assembled_rows: false,
-            bytes: None,
-            structured_append: None,
-            reader_initialization: false,
-            linked: false,
-            codabar_start_stop: None,
             format: "ITF".into(),
             text: text.into(),
             polygon: [[0., top], [100., top], [100., bottom], [0., bottom]],
             support,
             error: 0.,
-            gs1: false,
+            ..Detection::default()
         };
         let long = read("123456789012", 0., 120., 60);
         let mut adjacent = vec![long.clone(), read("345678", 122., 128., 3)];

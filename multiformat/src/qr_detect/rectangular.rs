@@ -376,20 +376,12 @@ pub fn detect(
                     {
                         let polygon = [[0., 0.], [f(cols), 0.], [f(cols), f(rows)], [0., f(rows)]]
                             .map(|[x, y]| map(&t, x, y));
-                        results.push(Detection {
-                            format: "RMQRCode".into(),
-                            text: payload.text,
-                            bytes: Some(payload.bytes),
+                        results.push(Detection::from_payload(
+                            "RMQRCode",
+                            payload,
                             polygon,
-                            support: finder.support,
-                            error: f(payload.corrected),
-                            structured_append: payload.structured_append,
-                            reader_initialization: false,
-                            linked: false,
-                            gs1: payload.gs1,
-                            assembled_rows: false,
-                            codabar_start_stop: None,
-                        });
+                            finder.support,
+                        ));
                         break 'candidate;
                     }
                 }

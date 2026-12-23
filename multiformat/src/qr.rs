@@ -3,12 +3,14 @@ use crate::bit_reader::BitReader;
 use crate::qr_tables::{BLOCKS, ECC};
 use crate::reed_solomon;
 
-#[derive(Debug)]
+/// The decoded data of a matrix or stacked symbol.
+#[derive(Debug, Default)]
 pub struct Payload {
     pub structured_append: Option<crate::StructuredAppend>,
     pub reader_initialization: bool,
     pub bytes: Vec<u8>,
     pub text: String,
+    /// Corrected codewords.
     pub corrected: usize,
     pub gs1: bool,
 }
@@ -492,11 +494,10 @@ fn parse_segments(data: &[u8], v: usize, rectangular: bool) -> Option<Payload> {
     }
     Some(Payload {
         structured_append,
-        reader_initialization: false,
         bytes: out,
         text,
-        corrected: 0,
         gs1,
+        ..Payload::default()
     })
 }
 

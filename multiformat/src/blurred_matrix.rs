@@ -340,19 +340,10 @@ fn read_on(
         }
         let modules: Vec<bool> = fit.modules.iter().map(|&dark| dark > 0.5).collect();
         if let Some(read) = layout.decode(&modules) {
+            let polygon = rectangle([0., 0., columns, rows]).map(|[x, y]| map(&grid, x, y));
             return Some(Detection {
-                assembled_rows: false,
-                bytes: Some(read.bytes),
-                structured_append: read.structured_append,
-                reader_initialization: read.reader_initialization,
-                linked: false,
-                codabar_start_stop: None,
-                format: layout.kind.format().1.into(),
-                text: read.text,
-                polygon: rectangle([0., 0., columns, rows]).map(|[x, y]| map(&grid, x, y)),
-                support: 1,
                 error: fit.left,
-                gs1: read.gs1,
+                ..Detection::from_payload(layout.kind.format().1, read, polygon, 1)
             });
         }
         grid = placed(frame, &grid, layout.size, &fit.picture)?;

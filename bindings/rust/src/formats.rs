@@ -2066,18 +2066,12 @@ mod matrix_budget_tests {
         let mut scan = barcode_multiformat::Scan {
             barcodes: covering
                 .map(|polygon| barcode_multiformat::Detection {
-                    assembled_rows: false,
-                    bytes: None,
-                    structured_append: None,
-                    reader_initialization: false,
-                    linked: false,
-                    codabar_start_stop: None,
                     format: "DataMatrix".into(),
                     text: "covering".into(),
                     polygon,
                     support: 1,
                     error: 0.,
-                    gs1: false,
+                    ..barcode_multiformat::Detection::default()
                 })
                 .into_iter()
                 .collect(),

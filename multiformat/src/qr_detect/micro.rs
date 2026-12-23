@@ -4,7 +4,7 @@
 //! modules rank the orientations, and the Micro QR decoder's Reed-Solomon check
 //! validates the sampled grid.
 use super::micro_gray;
-use super::{Finder, distance, map, outer, sample};
+use super::{Finder, distance, map, outer, outline, sample};
 use crate::gray_sample::Frame;
 use crate::{Detection, micro_qr};
 
@@ -212,21 +212,8 @@ fn candidate(image: &[bool], w: usize, h: usize, grid: [f32; 8]) -> Option<Candi
 
 /// The read of a symbol of side `n` sampled on the grid `t`.
 fn detection(read: crate::qr::Payload, n: usize, t: &[f32; 8], support: usize) -> Detection {
-    let nf = crate::numeric::usize_f32(n);
-    Detection {
-        assembled_rows: false,
-        bytes: Some(read.bytes),
-        structured_append: None,
-        reader_initialization: false,
-        linked: false,
-        format: "MicroQRCode".into(),
-        text: read.text,
-        polygon: [[0., 0.], [nf, 0.], [nf, nf], [0., nf]].map(|[x, y]| map(t, x, y)),
-        support,
-        error: crate::numeric::usize_f32(read.corrected),
-        codabar_start_stop: None,
-        gs1: false,
-    }
+    let polygon = outline(n, |x, y| map(t, x, y));
+    Detection::from_payload("MicroQRCode", read, polygon, support)
 }
 
 pub(super) fn inside(polygon: &[[f32; 2]; 4], x: f32, y: f32) -> bool {
@@ -291,9 +278,7 @@ fn decode_finder(
             if let Some(score) = c.localization
                 && region.is_none_or(|(best, _)| score > best)
             {
-                let nf = crate::numeric::usize_f32(n);
-                let polygon =
-                    [[0., 0.], [nf, 0.], [nf, nf], [0., nf]].map(|[x, y]| map(&c.transform, x, y));
+                let polygon = outline(n, |x, y| map(&c.transform, x, y));
                 region = Some((score, polygon));
             }
             let mut refined = None;

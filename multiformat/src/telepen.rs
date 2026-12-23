@@ -205,7 +205,6 @@ pub(crate) fn decode(
             let text = payload(&words, variant, legacy_numeric)?;
             return Some(Read {
                 decoded: true,
-                codabar_start_stop: None,
                 format: if legacy_numeric {
                     "TelepenNumeric"
                 } else {
@@ -215,9 +214,7 @@ pub(crate) fn decode(
                 start,
                 end: at + 11,
                 error: max_error,
-                gs1: false,
-                reader_initialization: false,
-                linked: false,
+                ..Read::default()
             });
         }
         if words.len() >= MAX_CODEWORDS {

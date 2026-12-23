@@ -260,20 +260,7 @@ pub(super) fn recover(
                             let [x, y] = warp(x, y, seed.grid.n, bend, axis, kind);
                             qr_detect::map(&seed.grid.t, x, y)
                         });
-                        return Some(Detection {
-                            assembled_rows: false,
-                            bytes: Some(read.bytes),
-                            structured_append: read.structured_append,
-                            reader_initialization: read.reader_initialization,
-                            linked: false,
-                            codabar_start_stop: None,
-                            format: "Aztec".into(),
-                            text: read.text,
-                            polygon,
-                            support,
-                            error: usize_f32(read.corrected),
-                            gs1: read.gs1,
-                        });
+                        return Some(Detection::from_payload("Aztec", read, polygon, support));
                     }
                 }
             }

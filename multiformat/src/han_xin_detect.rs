@@ -400,7 +400,7 @@ fn hypothesis(finders: &[Finder], chosen: [usize; 3], assigned: [usize; 3]) -> O
 
 /// A read with its module-to-image map, size, function information errors
 /// and the finders used.
-type Decoded = (han_xin::Read, [f32; 8], usize, u32, Vec<usize>);
+type Decoded = (crate::qr::Payload, [f32; 8], usize, u32, Vec<usize>);
 
 /// Decode the symbol of a hypothesis, trying neighbouring sizes.
 fn decode(
@@ -758,20 +758,7 @@ pub fn detect(
                         for &i in &decoded {
                             used[i] = true;
                         }
-                        results.push(Detection {
-                            assembled_rows: false,
-                            bytes: Some(read.bytes),
-                            structured_append: None,
-                            reader_initialization: false,
-                            linked: false,
-                            codabar_start_stop: None,
-                            format: "HanXin".into(),
-                            text: read.text,
-                            polygon,
-                            support,
-                            error: usize_f32(read.corrected),
-                            gs1: false,
-                        });
+                        results.push(Detection::from_payload("HanXin", read, polygon, support));
                         break 'roles;
                     }
                 }

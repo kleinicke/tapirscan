@@ -15,6 +15,7 @@ use crate::{
     numeric,
     pdf_localize::blurred,
     pdf417_tables::CODES,
+    qr::Payload,
     reed_prime,
 };
 use std::cell::OnceCell;
@@ -874,9 +875,11 @@ fn read_oriented(
         let turned = polygon.map(|[x, y]| [numeric::usize_f32(w) - x, y]);
         polygon = [1, 0, 3, 2].map(|corner| turned[corner]);
     }
-    let Some((read, corrected)) = correct(&cells, rows.checks).and_then(|(code, corrected)| {
-        Some((super::parse_payload(&code)?.reported("PDF417")?, corrected))
-    }) else {
+    let read = correct(&cells, rows.checks).and_then(|(code, corrected)| {
+        let read = super::parse_payload(&code)?;
+        super::reported("PDF417", Payload { corrected, ..read })
+    });
+    let Some((format, read)) = read else {
         let most = rows.height(0) * MISPLACED;
         let bottom = numeric::usize_f32(h);
         let cut = polygon.iter().any(|&[_, y]| y < -most || y > bottom + most);
@@ -886,20 +889,8 @@ fn read_oriented(
         }
         return cut.then_some(Err(polygon));
     };
-    Some(Ok(Detection {
-        assembled_rows: false,
-        bytes: Some(read.bytes),
-        structured_append: read.structured_append,
-        reader_initialization: read.reader_initialization,
-        linked: false,
-        codabar_start_stop: None,
-        format: read.format.into(),
-        text: read.text,
-        polygon,
-        support: rows.count * 2,
-        error: numeric::usize_f32(corrected),
-        gs1: read.gs1,
-    }))
+    let support = rows.count * 2;
+    Some(Ok(Detection::from_payload(format, read, polygon, support)))
 }
 
 /// Template-matched read of a rectified crop, in either row direction, or the corners in the

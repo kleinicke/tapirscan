@@ -507,17 +507,13 @@ mod assembled_rows {
     fn assembly_provenance_is_internal_and_survives_conversion() {
         let detection = barcode_multiformat::Detection {
             assembled_rows: true,
-            bytes: None,
-            structured_append: None,
-            reader_initialization: false,
-            linked: false,
-            codabar_start_stop: None,
             format: "DataBarExpanded".into(),
             text: "a".into(),
             polygon: [[0., 0.], [10., 0.], [10., 10.], [0., 10.]],
             support: 3,
             error: 0.,
             gs1: true,
+            ..barcode_multiformat::Detection::default()
         };
         assert!(
             serde_json::to_value(&detection)

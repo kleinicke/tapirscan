@@ -2,7 +2,7 @@
 use crate::{Error, Quad};
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Default, Serialize)]
 pub(crate) struct Read {
     /// The retained outline combines rows and cannot seed a single-profile ownership proof.
     #[serde(skip)]
@@ -90,22 +90,13 @@ impl Read {
         candidates: Vec<usize>,
     ) -> Self {
         Self {
-            assembled_rows: false,
             text: digits.iter().map(|d| char::from(b'0' + d)).collect(),
             format: "EAN13".into(),
             polygon,
             support: support as u64,
             axis: Some(axis),
             candidate_indices: Some(candidates),
-            payload_bytes: None,
-            codabar_start_stop: None,
-            gs1: None,
-            reader_initialization: None,
-            linked: false,
-            structured_append: None,
-            payload: ReaderPayload::default(),
-            rank: None,
-            sources: Vec::new(),
+            ..Self::default()
         }
     }
 
@@ -134,8 +125,7 @@ impl Read {
             payload: ReaderPayload {
                 error: Some(f64::from(value.error)),
             },
-            rank: None,
-            sources: Vec::new(),
+            ..Self::default()
         }
     }
 

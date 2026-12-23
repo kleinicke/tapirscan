@@ -348,30 +348,23 @@ fn code93(
             values.truncate(values.len().saturating_sub(2));
             if !valid {
                 return (retain_failed && weak == 0).then_some(Read {
-                    decoded: false,
-                    codabar_start_stop: None,
                     format: "Code93",
                     text: String::new(),
                     start: start_index,
                     end: at + 7,
                     error: err / crate::numeric::usize_f32(values.len() + 3),
-                    gs1: false,
-                    reader_initialization: false,
-                    linked: false,
+                    ..Read::default()
                 });
             }
             let out = code93_text(&values)?;
             return Some(Read {
                 decoded: true,
-                codabar_start_stop: None,
                 format: "Code93",
                 text: out,
                 start: start_index,
                 end: at + 7,
                 error: err / crate::numeric::usize_f32(values.len() + 3),
-                gs1: false,
-                reader_initialization: false,
-                linked: false,
+                ..Read::default()
             });
         }
         values.push(v);
@@ -381,7 +374,7 @@ fn code93(
     None
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Default, Clone)]
 #[expect(
     clippy::struct_excessive_bools,
     reason = "Decode, GS1, reader-initialization and linkage flags are independent read properties."
@@ -792,16 +785,12 @@ fn ean(r: &[f32], s: usize, mask: u64, retain_failed: bool) -> Option<Read> {
             continue;
         }
         let read = |format, text, error| Read {
-            decoded: false,
-            codabar_start_stop: None,
             format,
             text,
             start: s,
             end,
             error,
-            gs1: false,
-            reader_initialization: false,
-            linked: false,
+            ..Read::default()
         };
         let ink = guard_ink(&r[s..]);
         // The guard bars show how far the ink spread, unless the symbol is blurred or bent.
@@ -1436,15 +1425,12 @@ fn code39_with_gain(
             }
             return Some(Read {
                 decoded: true,
-                codabar_start_stop: None,
                 format: "Code39",
                 text: String::from_utf8(out).ok()?,
                 start: start_index,
                 end: at + 9,
                 error: err / (1. + crate::numeric::usize_f32((at - start_index) / 10)),
-                gs1: false,
-                reader_initialization: false,
-                linked: false,
+                ..Read::default()
             });
         }
         out.push(C39_ALPHABET[d]);
@@ -1520,15 +1506,12 @@ fn itf(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
             }
             return Some(Read {
                 decoded: true,
-                codabar_start_stop: None,
                 format: "ITF",
                 text: out.iter().map(|d| (b'0' + d) as char).collect(),
                 start: s,
                 end: at + 3,
                 error,
-                gs1: false,
-                reader_initialization: false,
-                linked: false,
+                ..Read::default()
             });
         }
         if at + 10 > r.len() {
@@ -1807,9 +1790,7 @@ fn codabar(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
                 start: s,
                 end: at + 7,
                 error: err / (1. + crate::numeric::usize_f32((at - s) / 8)),
-                gs1: false,
-                reader_initialization: false,
-                linked: false,
+                ..Read::default()
             });
         }
         out.push(CODA_ALPHABET[c]);
@@ -1977,15 +1958,12 @@ fn msi_finish(r: &[f32], s: usize, end: usize, digits: &[u8]) -> Option<Read> {
     }
     Some(Read {
         decoded: true,
-        codabar_start_stop: None,
         format: "MSIPlessey",
         text: digits.iter().map(|&d| char::from(b'0' + d)).collect(),
         start: s,
         end,
         error: deviation / total,
-        gs1: false,
-        reader_initialization: false,
-        linked: false,
+        ..Read::default()
     })
 }
 

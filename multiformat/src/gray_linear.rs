@@ -671,9 +671,7 @@ fn decode(symbology: Symbology, values: &[usize], stop: usize) -> Option<Read> {
         start: 0,
         end: 0,
         error: 0.,
-        gs1: false,
-        reader_initialization: false,
-        linked: false,
+        ..Read::default()
     })
 }
 

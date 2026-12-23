@@ -976,6 +976,8 @@ impl Search {
                 next_transform += 1;
                 if pending_rune.is_none() {
                     let rune_transform = centered(&base_transform, 11);
+                    let rune_outline =
+                        qr_detect::outline(11, |x, y| qr_detect::map(&rune_transform, x, y));
                     if let Some(grid) = qr_detect::sample(bits, w, h, 11, &rune_transform, 0.) {
                         for mirror in [false, true] {
                             for turn in 0..4 {
@@ -989,14 +991,7 @@ impl Search {
                                         + read.corrected * 3
                                         > 8
                                     {
-                                        regions.add(
-                                            "Aztec",
-                                            [[0., 0.], [11., 0.], [11., 11.], [0., 11.]].map(
-                                                |[x, y]| qr_detect::map(&rune_transform, x, y),
-                                            ),
-                                            0.5,
-                                            c.support,
-                                        );
+                                        regions.add("Aztec", rune_outline, 0.5, c.support);
                                         limited = true;
                                         continue;
                                     }
@@ -1044,33 +1039,17 @@ impl Search {
                                                     && other.corrected < read.corrected
                                             });
                                         if !gray_agree {
-                                            regions.add(
-                                                "Aztec",
-                                                [[0., 0.], [11., 0.], [11., 11.], [0., 11.]].map(
-                                                    |[x, y]| qr_detect::map(&rune_transform, x, y),
-                                                ),
-                                                0.5,
-                                                c.support,
-                                            );
+                                            regions.add("Aztec", rune_outline, 0.5, c.support);
                                             limited = true;
                                             continue;
                                         }
                                     }
-                                    pending_rune = Some(Detection {
-                                        assembled_rows: false,
-                                        bytes: Some(read.bytes),
-                                        structured_append: read.structured_append,
-                                        reader_initialization: read.reader_initialization,
-                                        linked: false,
-                                        codabar_start_stop: None,
-                                        format: "Aztec".into(),
-                                        text: read.text,
-                                        polygon: [[0., 0.], [11., 0.], [11., 11.], [0., 11.]]
-                                            .map(|[x, y]| qr_detect::map(&rune_transform, x, y)),
-                                        support: c.support,
-                                        error: crate::numeric::usize_f32(read.corrected),
-                                        gs1: false,
-                                    });
+                                    pending_rune = Some(Detection::from_payload(
+                                        "Aztec",
+                                        read,
+                                        rune_outline,
+                                        c.support,
+                                    ));
                                     if pending_rune.as_ref().is_some_and(|r| r.error == 0.) {
                                         results.push(pending_rune.take().expect("accepted Rune"));
                                         continue 'candidate;
@@ -1104,44 +1083,14 @@ impl Search {
                             let Some(grid) = qr_detect::sample(bits, w, h, n, &t, 0.) else {
                                 continue;
                             };
-                            regions.add(
-                                "Aztec",
-                                [
-                                    [0., 0.],
-                                    [crate::numeric::usize_f32(n), 0.],
-                                    [crate::numeric::usize_f32(n), crate::numeric::usize_f32(n)],
-                                    [0., crate::numeric::usize_f32(n)],
-                                ]
-                                .map(|[x, y]| qr_detect::map(&t, x, y)),
-                                1.,
-                                c.support,
-                            );
+                            let polygon = qr_detect::outline(n, |x, y| qr_detect::map(&t, x, y));
+                            regions.add("Aztec", polygon, 1., c.support);
                             if let Some(read) =
                                 aztec::decode_matrix(&rotate(&grid, n, turn, mirror), n)
                             {
-                                results.push(Detection {
-                                    assembled_rows: false,
-                                    bytes: Some(read.bytes),
-                                    structured_append: read.structured_append,
-                                    reader_initialization: read.reader_initialization,
-                                    linked: false,
-                                    codabar_start_stop: None,
-                                    format: "Aztec".into(),
-                                    text: read.text,
-                                    polygon: [
-                                        [0., 0.],
-                                        [crate::numeric::usize_f32(n), 0.],
-                                        [
-                                            crate::numeric::usize_f32(n),
-                                            crate::numeric::usize_f32(n),
-                                        ],
-                                        [0., crate::numeric::usize_f32(n)],
-                                    ]
-                                    .map(|[x, y]| qr_detect::map(&t, x, y)),
-                                    support: c.support,
-                                    error: crate::numeric::usize_f32(read.corrected),
-                                    gs1: read.gs1,
-                                });
+                                results.push(Detection::from_payload(
+                                    "Aztec", read, polygon, c.support,
+                                ));
                                 continue 'candidate;
                             }
                             if n <= 63 {
@@ -1181,26 +1130,8 @@ impl Search {
                     continue;
                 };
                 if let Some(read) = aztec::decode_matrix(&rotate(&grid, n, turn, mirror), n) {
-                    results.push(Detection {
-                        assembled_rows: false,
-                        bytes: Some(read.bytes),
-                        structured_append: read.structured_append,
-                        reader_initialization: read.reader_initialization,
-                        linked: false,
-                        codabar_start_stop: None,
-                        format: "Aztec".into(),
-                        text: read.text,
-                        polygon: [
-                            [0., 0.],
-                            [crate::numeric::usize_f32(n), 0.],
-                            [crate::numeric::usize_f32(n), crate::numeric::usize_f32(n)],
-                            [0., crate::numeric::usize_f32(n)],
-                        ]
-                        .map(|[x, y]| qr_detect::map(&t, x, y)),
-                        support: c.support,
-                        error: crate::numeric::usize_f32(read.corrected),
-                        gs1: read.gs1,
-                    });
+                    let polygon = qr_detect::outline(n, |x, y| qr_detect::map(&t, x, y));
+                    results.push(Detection::from_payload("Aztec", read, polygon, c.support));
                     continue 'candidate;
                 }
             }

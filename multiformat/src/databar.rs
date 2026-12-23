@@ -296,15 +296,14 @@ pub fn decode(runs: &[f32], s: usize) -> Option<Read> {
     let check = gtin_check(&digits);
     Some(Read {
         decoded: true,
-        codabar_start_stop: None,
         format: "DataBar",
         text: format!("01{digits}{check}"),
         start: s,
         end: s + 45,
         error: (le + re + chars.iter().map(|c| c.2).sum::<f32>()) / 6.,
         gs1: true,
-        reader_initialization: false,
         linked: value >= 10_000_000_000_000,
+        ..Read::default()
     })
 }
 #[cfg(test)]
@@ -914,17 +913,14 @@ impl Stacked {
                 }
                 out.push(crate::Detection {
                     assembled_rows: true,
-                    bytes: None,
-                    structured_append: None,
-                    reader_initialization: false,
                     linked: value >= 10_000_000_000_000,
-                    codabar_start_stop: None,
                     format: "DataBar".into(),
                     text,
                     polygon,
                     support: a.support + b.support,
                     error: f32::midpoint(a.half.error, b.half.error),
                     gs1: true,
+                    ..crate::Detection::default()
                 });
             }
         }

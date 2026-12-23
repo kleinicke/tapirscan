@@ -609,24 +609,19 @@ impl<'a> Candidate<'a> {
             seen_rows: 1_u64 << row,
             dense: self.dense,
             read: Read {
-                assembled_rows: false,
                 text: found.text,
                 format: found.format.into(),
                 polygon: q,
                 support: 1,
                 axis: Some(0),
-                candidate_indices: None,
-                payload_bytes: None,
                 codabar_start_stop: found.codabar_start_stop,
                 gs1: Some(found.gs1),
                 reader_initialization: found.reader_initialization.then_some(true),
                 linked: found.linked,
-                structured_append: None,
                 payload: ReaderPayload {
                     error: Some(f64::from(found.error)),
                 },
-                rank: None,
-                sources: Vec::new(),
+                ..Read::default()
             },
         });
     }
@@ -843,15 +838,12 @@ fn supplement_ean(runs: &[f32], first_black: bool, mask: u64, out: &mut Vec<line
             };
             out.push(linear::Read {
                 decoded: true,
-                codabar_start_stop: None,
                 format,
                 text,
                 start,
                 end,
                 error: 0.,
-                gs1: false,
-                reader_initialization: false,
-                linked: false,
+                ..linear::Read::default()
             });
         }
     }

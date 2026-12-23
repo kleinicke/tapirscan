@@ -369,15 +369,14 @@ pub fn decode(r: &[f32], s: usize) -> Option<Read> {
     }
     Some(Read {
         decoded: true,
-        codabar_start_stop: None,
         format: "DataBarExpanded",
         text: payload(&words)?,
         start: s,
         end,
         error: err / crate::numeric::usize_f32(symbols + blocks),
         gs1: true,
-        reader_initialization: false,
         linked: linked(&words),
+        ..Read::default()
     })
 }
 #[cfg(test)]
@@ -685,11 +684,7 @@ impl Stacked {
             let polygon = crate::databar::slanted_outline(&pieces, step);
             out.push(crate::Detection {
                 assembled_rows: true,
-                bytes: None,
-                structured_append: None,
-                reader_initialization: false,
                 linked: linked(&words),
-                codabar_start_stop: None,
                 format: "DataBarExpanded".into(),
                 text,
                 polygon,
@@ -697,6 +692,7 @@ impl Stacked {
                 error: path.iter().map(|&i| self.blocks[i].left.2).sum::<f32>()
                     / crate::numeric::usize_f32(path.len()),
                 gs1: true,
+                ..crate::Detection::default()
             });
             return;
         }

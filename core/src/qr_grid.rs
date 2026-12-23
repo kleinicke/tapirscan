@@ -137,20 +137,12 @@ pub fn recover(
                         continue;
                     }
                     if let Some(payload) = qr::decode_matrix(&matrix, size) {
-                        reads.push(Detection {
-                            assembled_rows: false,
-                            bytes: Some(payload.bytes),
-                            structured_append: payload.structured_append,
-                            reader_initialization: payload.reader_initialization,
-                            linked: false,
-                            codabar_start_stop: None,
-                            format: "QRCode".into(),
-                            text: payload.text,
-                            polygon: quad,
-                            support: region.support,
-                            error: usize_f32(payload.corrected),
-                            gs1: payload.gs1,
-                        });
+                        reads.push(Detection::from_payload(
+                            "QRCode",
+                            payload,
+                            quad,
+                            region.support,
+                        ));
                         break 'candidate;
                     }
                 }

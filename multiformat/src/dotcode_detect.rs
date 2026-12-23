@@ -763,7 +763,8 @@ fn edges(nodes: &[Node], axis: usize, [low, high]: [i32; 2]) -> [Vec<(i32, i32)>
 /// texture, so they must read without a correction and show the dots that a
 /// symbol has on more than half of its positions.
 fn plausible(read: &dotcode::Read, dots: usize, positions: usize) -> bool {
-    read.check_words > SMALL_CODE || read.corrected == 0 && 100 * dots >= SMALL_FILL * positions
+    read.check_words > SMALL_CODE
+        || read.payload.corrected == 0 && 100 * dots >= SMALL_FILL * positions
 }
 
 /// A decoded lattice: the read and the outline of the symbol.
@@ -939,22 +940,14 @@ pub fn detect(
             let Some((read, polygon)) = decode(&lattice, &samples, nodes) else {
                 continue;
             };
-            let share = usize_f32(read.corrected) / usize_f32(read.check_words.max(1));
+            let share = usize_f32(read.payload.corrected) / usize_f32(read.check_words.max(1));
             regions.add("DotCode", polygon, 1. - share.min(1.), nodes.len());
-            results.push(Detection {
-                assembled_rows: false,
-                bytes: Some(read.bytes),
-                structured_append: read.structured_append,
-                reader_initialization: read.reader_initialization,
-                linked: false,
-                codabar_start_stop: None,
-                format: "DotCode".into(),
-                text: read.text,
+            results.push(Detection::from_payload(
+                "DotCode",
+                read.payload,
                 polygon,
-                support: nodes.len(),
-                error: usize_f32(read.corrected),
-                gs1: read.gs1,
-            });
+                nodes.len(),
+            ));
         }
     }
     (results, limited)

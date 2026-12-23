@@ -866,8 +866,8 @@ fn parse(data: &[u8]) -> Option<Payload> {
         reader_initialization,
         bytes: out,
         text,
-        corrected: 0,
         gs1,
+        ..Payload::default()
     })
 }
 
