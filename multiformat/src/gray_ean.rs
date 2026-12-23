@@ -33,6 +33,8 @@ const CLEARER: f32 = 2.5;
 /// the contrast of the box.
 const CHANGES: RangeInclusive<f32> = 0.28..=1.15;
 const CHANGE: f32 = 0.05;
+/// Changes along the row of a label on dark ground, in shares of the edges of its symbol.
+const WHOLE: RangeInclusive<f32> = 0.8..=1.4;
 /// Light modules beyond both ends that count in the fit.
 const QUIET: usize = 3;
 /// The search for the ends of a symbol around those of a box, and around those of a part
@@ -230,11 +232,73 @@ pub fn read(symbol: Symbol, profile: &[f32], inner: [f32; 2]) -> Option<Found> {
     if inner[1] <= inner[0] {
         return None;
     }
-    search(symbol, profile, inner, BOX).or_else(|| {
-        parts(symbol, profile, inner)
-            .into_iter()
-            .find_map(|part| search(symbol, profile, part, PART))
-    })
+    search(symbol, profile, inner, BOX)
+        .or_else(|| {
+            parts(symbol, profile, inner)
+                .into_iter()
+                .find_map(|part| search(symbol, profile, part, PART))
+        })
+        .or_else(|| {
+            let row = on_wide_margins(symbol, profile, inner)?;
+            let edges = usize_f32(2 * symbol.bars());
+            let whole = WHOLE.contains(&(usize_f32(changes(&row, inner).len()) / edges));
+            let part = *parts(symbol, &row, inner).first()?;
+            whole.then(|| search(symbol, &row, part, PART)).flatten()
+        })
+}
+
+/// `profile` with the dark ground beside a label as light as the label, whose margin may end
+/// a module beyond the bars. `None` if both margins are wide.
+fn on_wide_margins(symbol: Symbol, profile: &[f32], inner: [f32; 2]) -> Option<Vec<f32>> {
+    /// Least width of the ground and most changes of level in it, in shares of the box and of
+    /// its contrast: no bar is as wide, and bars blurred together are not as even.
+    const GROUND: f32 = 0.12;
+    const EVEN: f32 = 0.3;
+    /// Share of the box beside the ground whose lightest level the margin has.
+    const BESIDE: f32 = 0.15;
+    let last = profile.len() - 1;
+    let width = inner[1] - inner[0];
+    let [low, high] =
+        extremes(&profile[f32_usize(inner[0]).min(last)..=f32_usize(inner[1]).min(last)]);
+    let light = |v: &f32| *v >= low + LIGHT * (high - low);
+    let [shortest, beside, enough] =
+        [GROUND, BESIDE, GAP / usize_f32(symbol.modules())].map(|share| f32_usize(share * width));
+    let middle = f32_usize(f32::midpoint(inner[0], inner[1])).min(last);
+    let mut row = profile.to_vec();
+    let mut narrow = false;
+    // One side, then the other in the reversed row.
+    for middle in [middle, last - middle] {
+        let mut to = 0;
+        let mut ground = None;
+        for run in row[..middle].chunk_by(|a, b| light(a) == light(b)) {
+            to += run.len();
+            // Without its blurred edges.
+            let edge = shortest / 8;
+            if !light(&run[0]) && run.len() >= shortest.max(1) {
+                let [low_run, high_run] = extremes(&run[edge..run.len() - edge]);
+                if high_run - low_run <= EVEN * (high - low) {
+                    ground = Some(to);
+                }
+            }
+        }
+        if let Some(from) = ground {
+            let margin = row[from..].iter().take_while(|v| light(v)).count();
+            narrow |= margin < enough;
+            let level = extremes(&row[from - 1..(from + beside).min(row.len())])[1];
+            // Up to the lightest place of the margin.
+            let place = (from..from + margin).max_by(|a, b| row[*a].total_cmp(&row[*b]));
+            row[..=place.unwrap_or(from)].fill(level);
+        }
+        row.reverse();
+    }
+    narrow.then_some(row)
+}
+
+/// The least and the largest of `values`.
+fn extremes(values: &[f32]) -> [f32; 2] {
+    values
+        .iter()
+        .fold([f32::MAX, f32::MIN], |r, &v| [r[0].min(v), r[1].max(v)])
 }
 
 /// The stretches of `profile` between two light gaps, those with the widest gaps first: the
@@ -243,9 +307,7 @@ fn parts(symbol: Symbol, profile: &[f32], inner: [f32; 2]) -> Vec<[f32; 2]> {
     let width = inner[1] - inner[0];
     let last = profile.len() - 1;
     let within = &profile[f32_usize(inner[0]).min(last)..=f32_usize(inner[1]).min(last)];
-    let (low, high) = within.iter().fold((f32::MAX, f32::MIN), |(low, high), v| {
-        (low.min(*v), high.max(*v))
-    });
+    let [low, high] = extremes(within);
     let margin = GAP / usize_f32(symbol.modules());
     let light = |v: &f32| *v >= low + LIGHT * (high - low);
     let mut gaps = Vec::new();
@@ -350,9 +412,7 @@ fn search(symbol: Symbol, profile: &[f32], inner: [f32; 2], search: Search) -> O
 fn changes(row: &[f32], inner: [f32; 2]) -> Vec<f32> {
     let end = |at: f32| f32_usize(at).min(row.len() - 1);
     let within = &row[end(inner[0])..=end(inner[1])];
-    let (low, high) = within.iter().fold((f32::MAX, f32::MIN), |(low, high), v| {
-        (low.min(*v), high.max(*v))
-    });
+    let [low, high] = extremes(within);
     let enough = CHANGE * (high - low);
     let mut changes = Vec::new();
     let (mut rising, mut extreme) = (true, row[0]);
@@ -1203,7 +1263,7 @@ impl Fit {
 
 #[cfg(test)]
 mod tests {
-    use super::{Symbol, read};
+    use super::{Symbol, on_wide_margins, read};
     use crate::numeric::usize_f32;
 
     const EAN13: &str = "10100011010100111010111101111010001001011001101010100001010000101000010111010010000101100110101";
@@ -1308,6 +1368,28 @@ mod tests {
             row.reverse();
             inner = [inner[1], inner[0]].map(|x| usize_f32(row.len()) - x);
         }
+    }
+
+    #[test]
+    fn a_label_with_narrow_margins_on_dark_ground_reads() {
+        // Every module twice, for less blur.
+        let twice = |modules: &str| modules.chars().flat_map(|m| [m; 2]).collect::<String>();
+        let (symbol, ground) = (twice(EAN13), "1".repeat(30));
+        let wide = "0".repeat(20);
+        for (left, right) in [("000", "000"), ("000", &wide), (&wide, "000")] {
+            let row = row(&format!("{ground}{left}{symbol}{right}{ground}"));
+            let before = BEFORE + ground.len();
+            let inner = [
+                before + left.len(),
+                row.len() / PITCH - before - right.len(),
+            ]
+            .map(|m| usize_f32(m * PITCH));
+            let found = read(Symbol::Ean13, &row, inner).map(|found| found.text);
+            assert_eq!(found.as_deref(), Some("4006381333931"));
+            assert!(on_wide_margins(Symbol::Ean13, &row, inner).is_some());
+        }
+        let inner = [BEFORE * PITCH, (BEFORE + EAN13.len()) * PITCH].map(usize_f32);
+        assert!(on_wide_margins(Symbol::Ean13, &row(EAN13), inner).is_none());
     }
 
     #[test]
