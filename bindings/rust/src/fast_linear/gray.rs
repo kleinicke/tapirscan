@@ -48,6 +48,57 @@ fn gray_read(q: Quad, ends: [f64; 2], text: String, format: &str, support: u64) 
     }
 }
 
+/// Whether light bars on dark ground may lie between the samples `inner` of the gray `row`:
+/// on either side, from just within them outwards, there is a blank strip as dark as the
+/// ground. To be `sure`, it is wide and almost as dark as the bars, and the first one.
+pub(super) fn dark_ground(row: &[f32], inner: [f32; 2], sure: bool) -> bool {
+    /// Share of the bars at either end that may already be their margin.
+    const WITHIN: f32 = 0.1;
+    /// Most contrast of a blank strip as a share of that of the bars.
+    const BLANK: f32 = 0.3;
+    // Width of a strip as a share of that of the bars, and how much of their contrast it may
+    // be lighter than the darkest bar.
+    let ([width, same], strips) = if sure {
+        ([0.05, 0.1], 1)
+    } else {
+        ([0.015, 0.3], usize::MAX)
+    };
+    let sample = |x: f32| f32_usize(x.max(0.)).min(row.len());
+    let [from, to] = inner.map(sample);
+    let bars = &row[from.min(to)..to];
+    let darkest = |v: &[f32]| v.iter().copied().fold(255., f32::min);
+    let contrast = |v: &[f32]| v.iter().copied().fold(0., f32::max) - darkest(v);
+    let ground = darkest(bars) + same * contrast(bars);
+    let most = BLANK * contrast(bars);
+    let length = inner[1] - inner[0];
+    let width = f32_usize(length * width).max(2);
+    let blank = |v: &&[f32]| contrast(v) < most;
+    let dark = |v: &[f32]| v.iter().sum::<f32>() < ground * usize_f32(width);
+    let left = row[..sample(inner[0] + WITHIN * length)].windows(width);
+    let right = row[sample(inner[1] - WITHIN * length)..].windows(width);
+    let step = width / 2;
+    left.rev()
+        .step_by(step)
+        .filter(blank)
+        .take(strips)
+        .any(dark)
+        && right.step_by(step).filter(blank).take(strips).any(dark)
+}
+
+/// What `read` finds in the gray `row` across a box between the samples `inner`, or in its
+/// negative on [`dark_ground`].
+fn either_polarity<T>(
+    row: &[f32],
+    inner: [f32; 2],
+    read: impl Fn(&[f32]) -> Option<T>,
+) -> Option<T> {
+    read(row).or_else(|| {
+        dark_ground(row, inner, true)
+            .then(|| read(&row.iter().map(|v| 255. - v).collect::<Vec<_>>()))
+            .flatten()
+    })
+}
+
 /// The retail symbol of the selected formats in box `q` (see [`gray_ean`]).
 pub(crate) fn read_gray_retail(
     im: ImageView<'_>,
@@ -87,7 +138,7 @@ pub(crate) fn read_gray_retail(
     .into_iter()
     .filter(|(formats, ..)| selected & formats != 0)
     .find_map(|(_, symbol, format)| {
-        let found = gray_ean::read(symbol, &row, inner)?;
+        let found = either_polarity(&row, inner, |row| gray_ean::read(symbol, row, inner))?;
         let ends = found.ends.map(share);
         Some(gray_read(q, ends, found.text, format, SUPPORT))
     })
@@ -245,7 +296,9 @@ fn read_gray_box(
         .iter()
         .copied()
         .filter(|symbology| agrees || symbology.has_check());
-    let found = gray_linear::read(symbologies, &sum, inner, px_per_sample)?;
+    let found = either_polarity(&sum, inner, |row| {
+        gray_linear::read(symbologies.clone(), row, inner, px_per_sample)
+    })?;
     let u = |x: f32| f64::from(x) / last * (1. + 2. * PAD) - PAD;
     let (mut left, mut right) = (u(found.ends[0]), u(found.ends[1]));
     let mut read = found.read;

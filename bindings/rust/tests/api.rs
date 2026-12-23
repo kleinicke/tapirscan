@@ -716,7 +716,7 @@ fn first_hit_reads_code39_and_converts_pharmacy_numbers() {
 }
 
 #[test]
-fn inverted_linear_symbols_are_read_from_medium_up() {
+fn inverted_linear_symbols_are_read() {
     let (retail, retail_width, retail_height) = fixture(false);
     let frames = [
         (Format::Ean13, (retail, retail_width, retail_height), TEXT),
@@ -728,37 +728,56 @@ fn inverted_linear_symbols_are_read_from_medium_up() {
         for pixel in &mut pixels {
             *pixel = 255 - *pixel;
         }
-        for mode in compiled_modes().into_iter().filter(|&m| m != Mode::Low) {
-            let mut scanner = Scanner::new(ScannerOptions {
-                mode,
-                formats: format.into(),
-                ..ScannerOptions::default()
-            });
-            let result = scanner.scan(Image::gray(&pixels, width, height)).unwrap();
-            let texts: Vec<_> = result.barcodes.iter().map(|b| b.text.as_str()).collect();
-            assert_eq!(texts, [text], "{format:?} {mode:?}");
+        // On wide dark ground, and on a dark label with a margin of 24 pixels, six or
+        // eight modules, that lies on a light table or fills the image.
+        let light = |x: usize| (0..height).any(|y| pixels[y * width + x] == 255);
+        let first = (0..width).find(|&x| light(x)).unwrap() - 24;
+        let last = (0..width).rfind(|&x| light(x)).unwrap() + 24;
+        let mut on_table = pixels.clone();
+        for row in on_table.chunks_mut(width) {
+            row[..first].fill(255);
+            row[last + 1..].fill(255);
+        }
+        let cropped: Vec<u8> = pixels
+            .chunks(width)
+            .flat_map(|row| &row[first..=last])
+            .copied()
+            .collect();
+        for (pixels, width) in [
+            (&pixels, width),
+            (&on_table, width),
+            (&cropped, last + 1 - first),
+        ] {
+            for mode in compiled_modes() {
+                let mut scanner = Scanner::new(ScannerOptions {
+                    mode,
+                    formats: format.into(),
+                    ..ScannerOptions::default()
+                });
+                let result = scanner.scan(Image::gray(pixels, width, height)).unwrap();
+                let texts: Vec<_> = result.barcodes.iter().map(|b| b.text.as_str()).collect();
+                assert_eq!(texts, [text], "{format:?} {mode:?} {width}");
+            }
         }
     }
 }
 
 #[test]
-fn inverted_retail_is_still_read_next_to_an_inverted_code128() {
+fn inverted_symbols_are_read_above_each_other() {
     let (mut pixels, width, height) = retail_above(&code128_bits());
     for pixel in &mut pixels {
         *pixel = 255 - *pixel;
     }
-    for mode in compiled_modes().into_iter().filter(|&m| m != Mode::Low) {
+    for mode in compiled_modes() {
         let mut scanner = Scanner::new(ScannerOptions {
             mode,
             formats: Format::Ean13 | Format::Code128,
             ..ScannerOptions::default()
         });
         let result = scanner.scan(Image::gray(&pixels, width, height)).unwrap();
-        assert!(
-            result.barcodes.iter().any(|b| b.format == Format::Ean13),
-            "{mode:?}: {:?}",
-            result.barcodes
-        );
+        let mut texts: Vec<_> = result.barcodes.iter().map(|b| b.text.as_str()).collect();
+        texts.sort_unstable();
+        assert_eq!(texts, [TEXT, "AB"], "{mode:?}");
     }
 }
 

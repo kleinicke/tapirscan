@@ -12,7 +12,6 @@
 //! | Low fast path for linear selections, its only retail reader  | x |   |
 //! | its two strongest unread boxes, from their gray levels       | x |   |
 //! | EAN-13 alone: primary retail scan before frame recovery      |   | x |
-//! | EAN-13 alone, nothing read: polarity probe                   |   | x |
 //! | **`scan_additional`**, the whole-image readers               |   |   |
 //! | linear sweep of every selected linear format                 | x |   |
 //! | sweep of `SWEPT` and Limited, plus a Code 128/39/ITF group   |   | x |
@@ -37,7 +36,6 @@
 //! | stripe boxes for unread or label frames (sparse search)      |   | x |
 //! | large batch frames: half-scale retail boxes                  |   | x |
 //! | short retail contrast hypothesis                             |   | x |
-//! | polarity probe: retail, Code 128/93, Code 39/ITF/Codabar/MSI |   | x |
 //! | Code 128/39/ITF/93 contrast retries (8 proposals)            |   | x |
 //! | nothing at all read: best boxes of votes with faint edges    |   |   |
 //! | and on a finer raster                                        |   | x |
@@ -213,15 +211,12 @@ impl Scanner {
         Ok(scan)
     }
 
-    /// EAN-13 alone: the primary scan, then the polarity probe of a frame it left unread.
+    /// EAN-13 alone: the primary scan, then another look at a frame it left unread.
     #[cfg(not(feature = "low"))]
     fn scan_ean13(&mut self, image: Image<'_>, options: ScanOptions) -> Result<EngineScan, Error> {
         let result = self.scan_with_options(image, options)?;
         if result.barcodes().is_empty() {
-            let mut extra = self.inverted_retail(image, &result.proposals)?;
-            if extra.is_empty() {
-                extra = self.look_again(image, EAN13)?;
-            }
+            let extra = self.look_again(image, EAN13)?;
             return primary_result(image, &result, extra);
         }
         primary_result(image, &result, Vec::new())

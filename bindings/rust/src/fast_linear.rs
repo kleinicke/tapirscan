@@ -9,7 +9,10 @@ use crate::{
 #[cfg(feature = "low")]
 use barcode_multiformat::formats::{COMMON_LINEAR_MASK, RETAIL_MASK};
 use barcode_multiformat::linear;
-use barcode_research_core::{fast_profile::Sampler, numeric::usize_f64};
+use barcode_research_core::{
+    fast_profile::Sampler,
+    numeric::{usize_f32, usize_f64},
+};
 
 mod gray;
 #[cfg(not(feature = "low"))]
@@ -170,7 +173,7 @@ pub(crate) fn scan(
                 image,
                 im,
                 q,
-                SourceProfile::Gray(0.),
+                0.,
                 mask & crate::format_registry::LINEAR_MASK,
                 continuity_budget,
             )
@@ -395,40 +398,14 @@ fn remove_decoded_regions(unread: &mut Vec<Region>, reads: &[Read]) {
     });
 }
 
-#[derive(Clone, Copy)]
-pub(crate) enum SourceProfile {
-    Gray(f32),
-    #[cfg(not(feature = "low"))]
-    Inverted,
-}
-impl SourceProfile {
-    fn contrast(self) -> f32 {
-        match self {
-            Self::Gray(strength) => strength,
-            #[cfg(not(feature = "low"))]
-            Self::Inverted => 0.,
-        }
-    }
-    fn inverted(self) -> bool {
-        #[cfg(not(feature = "low"))]
-        {
-            matches!(self, Self::Inverted)
-        }
-        #[cfg(feature = "low")]
-        {
-            let _ = self;
-            false
-        }
-    }
-}
-
 struct Candidate<'a> {
     image: Image<'a>,
     im: ImageView<'a>,
     quad: Quad,
     mask: u64,
     dense: bool,
-    profile: SourceProfile,
+    /// Strength of the contrast restored in a second round of thresholds, or 0 for none.
+    contrast: f32,
     restored: bool,
     localized: bool,
     remaining: usize,
@@ -445,7 +422,7 @@ impl<'a> Candidate<'a> {
         image: Image<'a>,
         im: ImageView<'a>,
         quad: Quad,
-        profile: SourceProfile,
+        contrast: f32,
         mask: u64,
         remaining: usize,
     ) -> Self {
@@ -455,7 +432,7 @@ impl<'a> Candidate<'a> {
             quad,
             mask,
             dense: false,
-            profile,
+            contrast,
             restored: false,
             localized: true,
             remaining,
@@ -475,14 +452,12 @@ impl<'a> Candidate<'a> {
         for mut o in self.observations {
             // ITF and ordinary Code39 lack mandatory payload checksums; enhanced
             // profiles require a fourth independent row before acceptance.
-            let required = if self.profile.inverted()
-                || (self.profile.contrast() > 0.
-                    && matches!(o.read.format.as_str(), "ITF" | "Code39"))
-            {
-                4
-            } else {
-                required_support(&o.read.format)
-            };
+            let required =
+                if self.contrast > 0. && matches!(o.read.format.as_str(), "ITF" | "Code39") {
+                    4
+                } else {
+                    required_support(&o.read.format)
+                };
             // Close recovery rows are more correlated than the original grid.
             // Require three confirmations even for checksum-protected formats.
             let confirmation = if recovery {
@@ -692,7 +667,10 @@ fn sample_line_density(
         return;
     };
 
-    let enhanced = candidate.profile.contrast() > 0.;
+    // The row goes on beyond both ends of the box by 0.15 of its length.
+    let ends = [0.15, 1.15].map(|end| end / 1.3 * usize_f32(sampler.samples));
+    let dark_ground = gray::dark_ground(sampler.values(), ends, false);
+    let enhanced = candidate.contrast > 0.;
     // Every threshold on the sampled profile, then for enhanced profiles every
     // threshold again on the restored one.
     let methods = if enhanced { 2 * THRESHOLDS } else { THRESHOLDS };
@@ -710,7 +688,7 @@ fn sample_line_density(
             break;
         }
         if method == THRESHOLDS {
-            sampler.restore_contrast(candidate.profile.contrast());
+            sampler.restore_contrast(candidate.contrast);
         }
         // Between local extrema, adaptive, and one level for the whole line.
         match method % THRESHOLDS {
@@ -718,8 +696,14 @@ fn sample_line_density(
             1 => sampler.adaptive_threshold(),
             _ => sampler.threshold(false),
         }
-        let (decoded, mut decoded_wide) =
+        let (mut decoded, mut decoded_wide) =
             decode_runs(candidate, sampler, [a, b], active_mask, row, v);
+        if !decoded && dark_ground {
+            sampler.first_black ^= true;
+            let mask = active_mask & !linear::DATABAR_LIMITED;
+            (decoded, decoded_wide) = decode_runs(candidate, sampler, [a, b], mask, row, v);
+            sampler.first_black ^= true;
+        }
         if !decoded && despeckle(candidate, sampler) {
             let (decoded, wide) = decode_runs(
                 candidate,
@@ -781,17 +765,12 @@ fn decode_runs(
         if reverse {
             sampler.runs.reverse();
         }
-        let first = candidate.profile.inverted()
-            ^ if reverse {
-                sampler.first_black ^ (sampler.runs.len().is_multiple_of(2))
-            } else {
-                sampler.first_black
-            };
+        let first = sampler.first_black ^ (reverse && sampler.runs.len().is_multiple_of(2));
         let (from, to) = if reverse { (b, a) } else { (a, b) };
         let mut decoded =
             linear::decode(&sampler.runs, first, directed_mask(active_mask, from, to));
         supplement_ean(&sampler.runs, first, active_mask, &mut decoded);
-        if candidate.profile.contrast() > 0. && decoded.is_empty() {
+        if candidate.contrast > 0. && decoded.is_empty() {
             supplement_ean8_visual(
                 &sampler.runs,
                 first,
@@ -802,7 +781,7 @@ fn decode_runs(
         let endpoints = if reverse { [b, a] } else { [a, b] };
         decoded.retain(|read| {
             source_quiet(&sampler.runs, read, im, endpoints)
-                && (candidate.profile.contrast() <= 0.
+                && (candidate.contrast <= 0.
                     || read.format != "UPCE"
                     || recovered_upce_quiet(&sampler.runs, read, im, endpoints))
         });

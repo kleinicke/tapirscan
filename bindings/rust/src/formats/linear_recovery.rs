@@ -7,7 +7,7 @@ use crate::format_registry::LINEAR_MASK;
 use crate::read::{Read, Region};
 use crate::{Error, Image, ScanOptions, Scanner, geometry::overlap_quads};
 use barcode_multiformat::formats::{
-    CODABAR, CODE39, CODE93, CODE128, DATA_BAR, DATA_BAR_EXPANDED, EAN8, EAN13, ITF, MSI_PLESSEY,
+    CODABAR, CODE39, CODE93, CODE128, DATA_BAR, DATA_BAR_EXPANDED, EAN8, ITF, MSI_PLESSEY,
     RETAIL_MASK, UPCE,
 };
 
@@ -168,29 +168,6 @@ const FIRST_PASS_LINEAR: u64 = PRIMARY_RETAIL
     | DATA_BAR
     | DATA_BAR_EXPANDED;
 
-/// The single read of the first proposals as light bars on a dark ground: none when they
-/// give several, which glare splitting one symbol can produce.
-fn polarity_probe(
-    image: Image<'_>,
-    proposals: &[crate::Proposal],
-    invertible: u64,
-    sampler: &mut barcode_research_core::fast_profile::Sampler,
-) -> Result<(Vec<Read>, Vec<Region>), Error> {
-    let selected: Vec<_> = proposals.iter().take(4).copied().collect();
-    let (extra, regions) = crate::fast_linear::recover_proposals_as(
-        image,
-        &selected,
-        invertible,
-        sampler,
-        crate::fast_linear::SourceProfile::Inverted,
-    )?;
-    let mut extra = crate::linear_duplicates::merge(extra, image);
-    if extra.len() != 1 || extra[0].support < 4 {
-        extra.clear();
-    }
-    Ok((extra, regions))
-}
-
 /// Read the linear formats of `mask` in `boxes` of a second vote, then from the gray levels of
 /// those still unread the formats other than EAN/UPC. Such boxes include unread 2D rows, in which MSI
 /// and short ITF, with a weak or no check digit, can read.
@@ -252,28 +229,6 @@ impl Scanner {
         });
         self.fast_profiles = profiles;
         reads
-    }
-
-    /// The polarity probe of [`Self::recover_linear_regions`] for an EAN-13 selection,
-    /// which the primary scan reads alone.
-    pub(super) fn inverted_retail(
-        &mut self,
-        image: Image<'_>,
-        proposals: &[crate::Proposal],
-    ) -> Result<Vec<Read>, Error> {
-        let mut profiles = std::mem::take(&mut self.fast_profiles);
-        let found = profiles.with_source_cache(
-            crate::ImageView::new(
-                image.data,
-                image.width,
-                image.height,
-                image.channels,
-                image.stride,
-            )?,
-            |sampler| polarity_probe(image, proposals, EAN13, sampler),
-        );
-        self.fast_profiles = profiles;
-        Ok(found?.0)
     }
 
     /// The matrix readers take most of the time of a mixed selection. Before them, a
@@ -506,7 +461,7 @@ impl Scanner {
                         &unresolved,
                         mask & SHORT_RETAIL,
                         sampler,
-                        crate::fast_linear::SourceProfile::Gray(1.5),
+                        1.5,
                     )?;
                     for r in extra {
                         // Preserve existing physical owners and require separate source rows.
@@ -519,24 +474,6 @@ impl Scanner {
                         }
                         reads.push(r);
                     }
-                    if options.include_regions {
-                        pending.extend(regions);
-                    }
-                }
-                // Polarity probe only for frames without an established owner. Multiple
-                // inverse claims remain deferred rather than risking glare-split duplicates.
-                // Retail goes first, so a Code 128 next to it cannot make its claim ambiguous;
-                // the formats without a mandatory check character go last.
-                for invertible in [
-                    mask & RETAIL_MASK,
-                    mask & (CODE128 | CODE93),
-                    mask & (CODE39 | ITF | CODABAR | MSI_PLESSEY),
-                ] {
-                    if !reads.is_empty() || invertible == 0 {
-                        continue;
-                    }
-                    let (extra, regions) = polarity_probe(image, proposals, invertible, sampler)?;
-                    reads.extend(extra);
                     if options.include_regions {
                         pending.extend(regions);
                     }
@@ -567,7 +504,7 @@ impl Scanner {
                         &unresolved,
                         recovery_mask,
                         sampler,
-                        crate::fast_linear::SourceProfile::Gray(2.),
+                        2.,
                     )?;
                     if !extra.is_empty() {
                         let (reconciled, deferred) = crate::recovery_admission::append_recovered(

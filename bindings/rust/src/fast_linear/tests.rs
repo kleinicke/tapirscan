@@ -123,7 +123,7 @@ fn nearby_confirmation_counts_distinct_rows_and_preserves_extent() {
         image,
         ImageView::new(&pixels, 100, 60, 1, 100).unwrap(),
         [[10., 10.], [90., 10.], [90., 50.], [10., 50.]],
-        SourceProfile::Gray(0.),
+        0.,
         linear::CODE128,
         100_000,
     );
@@ -391,7 +391,7 @@ fn speck_retries_stay_bounded_in_boxes_without_reads() {
         image,
         ImageView::new(&pixels, 10, 10, 1, 10).unwrap(),
         [[0., 0.], [9., 0.], [9., 9.], [0., 9.]],
-        SourceProfile::Gray(0.),
+        0.,
         linear::EAN8,
         0,
     );

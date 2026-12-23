@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Every mode reads linear codes printed light on dark; Low did not read them at all, and
+  Medium only one per photo without other reads. On 550 inverted test photos, Medium
+  reads 317 instead of 208 codes and Low 225 instead of 16, for 1 % more time on
+  ordinary photos.
+- Postal codes (POSTNET, PLANET, Intelligent Mail, Royal Mail, KIX, Mailmark, Australia
+  Post and Japan Post) are read when photographed at an angle or with the edge of a
+  shadow across them: 1,030 instead of 880 of 1,115 test codes. A KIX code whose end is
+  cut off, covered or too faint is far less often read as a shorter address.
+- Data Matrix takes about a third less computing time in Medium and a quarter less in Low,
+  and Low reads a few more symbols. With the default formats, Medium takes 7 % less.
 - Every mode reads Code 39, Codabar, Code 93 and Code 128 symbols on labels that are
   trimmed or framed as close as one module beside the bars, and ITF, MSI Plessey and
   2 of 5 symbols whose light margins are only a little wider than their widest spaces.

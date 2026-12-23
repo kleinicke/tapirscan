@@ -1,7 +1,7 @@
 //! Source-profile recovery for localized regions in Medium:
-//! contrast and polarity variants, and bridge decoding that proves separate recovered
+//! contrast variants, and bridge decoding that proves separate recovered
 //! bands belong to one physical symbol.
-use super::{Candidate, DENSITY, ROWS, SourceProfile, point, sample_line};
+use super::{Candidate, DENSITY, ROWS, point, sample_line};
 use crate::{
     Error, Image, ImageView, Quad,
     geometry::lerp,
@@ -17,7 +17,7 @@ pub(crate) fn recover_proposals(
     mask: u64,
     sampler: &mut barcode_research_core::fast_profile::Sampler,
 ) -> Result<(Vec<Read>, Vec<Region>), Error> {
-    recover_proposals_as(image, proposals, mask, sampler, SourceProfile::Gray(0.))
+    recover_proposals_as(image, proposals, mask, sampler, 0.)
 }
 
 /// [`recover_proposals`] for the boxes of a sheet of symbols, with the sample budgets of
@@ -35,14 +35,7 @@ pub(crate) fn recover_sheet(
         refinement: share(super::FAST_PATH_BUDGETS.refinement),
         dense: share(super::FAST_PATH_BUDGETS.dense),
     };
-    recover_variant(
-        image,
-        proposals,
-        mask,
-        sampler,
-        SourceProfile::Gray(0.),
-        budgets,
-    )
+    recover_variant(image, proposals, mask, sampler, 0., budgets)
 }
 
 /// Sample budgets of localized recovery: continuity rows, refinement rows and dense rows.
@@ -52,15 +45,15 @@ const RECOVERY_BUDGETS: super::Budgets = super::Budgets {
     dense: 32_768,
 };
 
-/// Recover localized regions from source profiles of one `profile` kind.
+/// Recover localized regions from source profiles, restored with `contrast` where it is not 0.
 pub(crate) fn recover_proposals_as(
     image: Image<'_>,
     proposals: &[crate::Proposal],
     mask: u64,
     sampler: &mut barcode_research_core::fast_profile::Sampler,
-    profile: SourceProfile,
+    contrast: f32,
 ) -> Result<(Vec<Read>, Vec<Region>), Error> {
-    recover_variant(image, proposals, mask, sampler, profile, RECOVERY_BUDGETS)
+    recover_variant(image, proposals, mask, sampler, contrast, RECOVERY_BUDGETS)
 }
 
 fn recover_variant(
@@ -68,10 +61,9 @@ fn recover_variant(
     proposals: &[crate::Proposal],
     mask: u64,
     sampler: &mut barcode_research_core::fast_profile::Sampler,
-    profile: SourceProfile,
+    contrast: f32,
     budgets: super::Budgets,
 ) -> Result<(Vec<Read>, Vec<Region>), Error> {
-    let contrast = profile.contrast();
     let im = ImageView::new(
         image.data,
         image.width,
@@ -92,7 +84,7 @@ fn recover_variant(
             image,
             im,
             proposal.polygon,
-            profile,
+            contrast,
             mask,
             continuity_budget,
         );
