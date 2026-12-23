@@ -17,7 +17,7 @@
 )]
 use super::{Effort, Image, Proposal, Quad};
 use crate::multiformat::fast_profile::Sampler;
-use crate::scanner::geometry::middle;
+use crate::scanner::geometry::{distance, lerp, middle, signed_area};
 
 /// Long side of the working raster; smaller images keep their resolution.
 const WORK: f64 = 768.;
@@ -34,6 +34,21 @@ const PARALLEL_DEGREES: f64 = 8.;
 const ALONG: f64 = 0.35;
 const GAP: f64 = 0.6;
 const MIN_SEGMENTS: usize = 6;
+/// Bars of less than [`LOW_BARS`] pixels leave shorter and wider segments, down to these. They
+/// are voted on their own, or the strokes of small print would join the usual symbols. As
+/// print has many, only every third one starts a cluster.
+const LOW_BARS: f64 = 16.;
+const LOW_MIN_LENGTH: f64 = 4.;
+const LOW_ELONGATION: f64 = 2.;
+const LOW_EVERY: usize = 3;
+/// A cluster of low bars grows over gaps of this many usual ones, wider than [`GAP`] allows. It
+/// is a symbol with this many segments, whose length is less than this many usual gaps (longer
+/// ones make a usual cluster), and whose rows of pixels correlate this well: those through the
+/// upper and lower part of a line of text differ.
+const LOW_GAP: f64 = 5.;
+const LOW_SEGMENTS: usize = 12;
+const LOW_LENGTH: f64 = 7.;
+const LOW_AGREEMENT: f32 = 0.9;
 /// Lines beside a symbol, such as the edge of its label or a finger, lie beyond a gap this
 /// many times the usual one. At most this share of a cluster is cut off as such.
 const BESIDE_GAP: f64 = 8.;
@@ -95,14 +110,24 @@ pub(crate) struct Localized {
     pub whole: Vec<Proposal>,
 }
 
+#[derive(Clone)]
 struct Segment {
     x: f64,
     y: f64,
     angle: f64,
     length: f64,
+    width: f64,
 }
 
-fn gray(image: Image<'_>, work: f64) -> (Vec<f32>, usize, usize, f64) {
+/// The voting raster: its gray levels, size and scale.
+struct Raster {
+    g: Vec<f32>,
+    w: usize,
+    h: usize,
+    s: f64,
+}
+
+fn gray(image: Image<'_>, work: f64) -> Raster {
     let long = image.width.max(image.height) as f64;
     let s = (work / long).min(1.);
     let w = ((image.width as f64 * s).round() as usize).max(3);
@@ -135,7 +160,7 @@ fn gray(image: Image<'_>, work: f64) -> (Vec<f32>, usize, usize, f64) {
                 }
             }
         }
-        return (g, w, h, s);
+        return Raster { g, w, h, s };
     }
     // Average a 2 x 2 sample grid per working cell: single point samples alias bars whose
     // modules shrink below one working pixel into short, misplaced segments. Four samples keep
@@ -161,7 +186,7 @@ fn gray(image: Image<'_>, work: f64) -> (Vec<f32>, usize, usize, f64) {
             _ => average_cells::<4>(r0, r1, &xs, cells),
         }
     }
-    (g, w, h, s)
+    Raster { g, w, h, s }
 }
 
 /// Average each cell's 2 x 2 luma samples, specialized per channel count.
@@ -280,7 +305,7 @@ fn segments(g: &[f32], w: usize, h: usize, edge: f32) -> Vec<Segment> {
             continue;
         }
         let [c, sx, sy, sxx, syy, sxy] = grow(&mut bin, w, seed, &mut stack).map(|v| v as f64);
-        if c < MIN_LENGTH {
+        if c < LOW_MIN_LENGTH {
             continue;
         }
         let (mx, my) = (sx / c, sy / c);
@@ -291,7 +316,7 @@ fn segments(g: &[f32], w: usize, h: usize, edge: f32) -> Vec<Segment> {
         let (l1, l2) = (tr / 2. + disc, (tr / 2. - disc).max(1e-6));
         let length = 4. * l1.sqrt();
         let width = 4. * l2.sqrt();
-        if length < MIN_LENGTH || length < ELONGATION * width {
+        if length < LOW_MIN_LENGTH || length < LOW_ELONGATION * width {
             continue;
         }
         let angle = (0.5 * (2. * vxy).atan2(vxx - vyy)).rem_euclid(std::f64::consts::PI);
@@ -300,6 +325,7 @@ fn segments(g: &[f32], w: usize, h: usize, edge: f32) -> Vec<Segment> {
             y: my,
             angle,
             length,
+            width,
         });
     }
     out
@@ -381,14 +407,30 @@ fn parallelogram(
     ])
 }
 
+/// The median distance between neighbours in `run`, sorted by position.
+fn usual_gap(run: &[(f64, usize)]) -> f64 {
+    let mut gaps: Vec<f64> = run.windows(2).map(|pair| pair[1].0 - pair[0].0).collect();
+    gaps.sort_by(f64::total_cmp);
+    gaps[gaps.len() / 2]
+}
+
+/// `lo..=hi` of `run`, sorted by position, with the neighbours less than `limit` apart.
+fn chain(run: &[(f64, usize)], mut lo: usize, mut hi: usize, limit: f64) -> (usize, usize) {
+    while lo > 0 && run[lo].0 - run[lo - 1].0 < limit {
+        lo -= 1;
+    }
+    while hi + 1 < run.len() && run[hi + 1].0 - run[hi].0 < limit {
+        hi += 1;
+    }
+    (lo, hi)
+}
+
 /// The part of `run[lo..=hi]`, sorted by position, without the lines beside the symbol.
 fn without_lines_beside(run: &[(f64, usize)], lo: usize, hi: usize) -> (usize, usize) {
     let count = hi - lo + 1;
     let most = count / BESIDE_SHARE;
     let gap = |i: usize| run[i + 1].0 - run[i].0;
-    let mut gaps: Vec<f64> = (lo..hi).map(gap).collect();
-    gaps.sort_by(f64::total_cmp);
-    let limit = BESIDE_GAP * gaps[gaps.len() / 2];
+    let limit = BESIDE_GAP * usual_gap(&run[lo..=hi]);
     let first = (lo..lo + most).rev().find(|&i| gap(i) > limit);
     let last = (hi - most..hi).find(|&i| gap(i) > limit);
     let (first, last) = (first.map_or(lo, |i| i + 1), last.unwrap_or(hi));
@@ -497,57 +539,33 @@ impl Grid {
     }
 }
 
-/// One cluster per symbol, grown from the longest unused segment; candidates are compared with
-/// the seed only, so segment lengths cannot drift along a chain.
-fn clusters(segs: &[Segment], w: usize, h: usize, s: f64, effort: Effort) -> Localized {
-    let n = segs.len();
-    let mut lens: Vec<f64> = segs.iter().map(|s| s.length).collect();
-    lens.sort_by(f64::total_cmp);
-    let cell = lens[n / 2].max(4.);
-    let grid = Grid::new(segs, w, h, cell);
-    let mut order: Vec<usize> = (0..n).collect();
-    order.sort_by(|&i, &j| segs[j].length.total_cmp(&segs[i].length));
-    let mut used = vec![false; n];
-    let mut out: Vec<(Proposal, usize)> = Vec::new();
-    let mut cand: Vec<(f64, usize)> = Vec::new();
-    for &i in &order {
-        if used[i] {
-            continue;
-        }
-        let a = &segs[i];
+impl Raster {
+    /// Whether the upper and lower part of box `q` show the same bars.
+    fn has_bars(&self, q: &Quad) -> bool {
+        let row = |v: f64| -> Vec<f32> {
+            let (from, to) = (lerp(q[0], q[3], v), lerp(q[1], q[2], v));
+            let count = (self.s * distance(from, to)).max(16.) as usize;
+            let pixel = |i: usize| {
+                let [x, y] = lerp(from, to, i as f64 / (count - 1) as f64)
+                    .map(|c| (self.s * c).max(0.) as usize);
+                self.g[y.min(self.h - 1) * self.w + x.min(self.w - 1)]
+            };
+            (0..count).map(pixel).collect()
+        };
+        crate::scanner::fast_linear::agreement(&row(0.3), &row(0.7)) >= LOW_AGREEMENT
+    }
+
+    /// The box around `run`, segments sorted by their position across the bars of seed `a`:
+    /// positive shoelace area, first edge across the bars, like the stripe proposals.
+    fn outline(&self, segs: &[Segment], a: &Segment, run: &[(f64, usize)]) -> Quad {
         let (va, ua) = (
             [a.angle.cos(), a.angle.sin()],
             [-a.angle.sin(), a.angle.cos()],
         );
-        grid.candidates(segs, &used, i, &mut cand);
-        if cand.len() < MIN_SEGMENTS {
-            continue;
-        }
-        cand.sort_by(|x, y| x.0.total_cmp(&y.0));
-        let Some(seed) = cand.iter().position(|c| c.1 == i) else {
-            continue;
-        };
-        let limit = GAP * a.length;
-        let mut lo = seed;
-        while lo > 0 && cand[lo].0 - cand[lo - 1].0 < limit {
-            lo -= 1;
-        }
-        let mut hi = seed;
-        while hi + 1 < cand.len() && cand[hi + 1].0 - cand[hi].0 < limit {
-            hi += 1;
-        }
-        if hi - lo + 1 < MIN_SEGMENTS {
-            continue;
-        }
-        for c in &cand[lo..=hi] {
-            used[c.1] = true;
-        }
-        if effort.is_medium() {
-            (lo, hi) = without_lines_beside(&cand, lo, hi);
-        }
-        let members: Vec<usize> = cand[lo..=hi].iter().map(|c| c.1).collect();
-        let pad = PAD * (cand[hi].0 - cand[lo].0);
-        let (u0, u1) = (cand[lo].0 - pad, cand[hi].0 + pad);
+        let members: Vec<usize> = run.iter().map(|c| c.1).collect();
+        let (first, last) = (run[0].0, run[run.len() - 1].0);
+        let pad = PAD * (last - first);
+        let (u0, u1) = (first - pad, last + pad);
         let mut pv: Vec<f64> = members
             .iter()
             .map(|&m| (segs[m].x - a.x) * va[0] + (segs[m].y - a.y) * va[1])
@@ -559,38 +577,81 @@ fn clusters(segs: &[Segment], w: usize, h: usize, s: f64, effort: Effort) -> Loc
         let l = ls[ls.len() / 2];
         let corner = |uu: f64, vv: f64| {
             [
-                (a.x + uu * ua[0] + vv * va[0]) / s,
-                (a.y + uu * ua[1] + vv * va[1]) / s,
+                (a.x + uu * ua[0] + vv * va[0]) / self.s,
+                (a.y + uu * ua[1] + vv * va[1]) / self.s,
             ]
         };
-        let mut polygon = [
-            corner(u0, vc - l / 2.),
-            corner(u1, vc - l / 2.),
-            corner(u1, vc + l / 2.),
-            corner(u0, vc + l / 2.),
-        ];
-        if let Some(q) = parallelogram(segs, &members, ua, va, l, s) {
-            polygon = q;
+        let q = parallelogram(segs, &members, ua, va, l, self.s).unwrap_or_else(|| {
+            [
+                corner(u0, vc - l / 2.),
+                corner(u1, vc - l / 2.),
+                corner(u1, vc + l / 2.),
+                corner(u0, vc + l / 2.),
+            ]
+        });
+        if signed_area(&q) < 0. {
+            [q[1], q[0], q[3], q[2]]
+        } else {
+            q
         }
-        // Match the stripe proposals: positive shoelace area, first edge across the bars.
-        let area: f64 = (0..4)
-            .map(|k| {
-                polygon[k][0] * polygon[(k + 1) % 4][1] - polygon[(k + 1) % 4][0] * polygon[k][1]
-            })
-            .sum();
-        if area < 0. {
-            polygon = [polygon[1], polygon[0], polygon[3], polygon[2]];
-        }
-        let score = 0.5 + 0.5 * (members.len() as f64 / FULL).min(1.);
-        out.push((Proposal { polygon, score }, members.len()));
     }
-    out.sort_by_key(|v| std::cmp::Reverse(v.1));
-    let mut out = merge_split(out);
-    let more = limit_boxes(&mut out, w as f64 * h as f64 / (s * s));
-    Localized {
-        proposals: out.into_iter().map(|(p, _)| p).collect(),
-        more,
-        whole: Vec::new(),
+
+    /// One cluster per symbol, grown from the longest unused segment; candidates are compared
+    /// with the seed only, so segment lengths cannot drift along a chain. `low` is for the
+    /// segments of low bars.
+    fn clusters(&self, segs: &[Segment], effort: Effort, low: bool) -> Vec<(Proposal, usize)> {
+        let n = segs.len();
+        if n < MIN_SEGMENTS {
+            return Vec::new();
+        }
+        let mut lens: Vec<f64> = segs.iter().map(|s| s.length).collect();
+        lens.sort_by(f64::total_cmp);
+        let cell = lens[n / 2].max(4.);
+        let grid = Grid::new(segs, self.w, self.h, cell);
+        let mut order: Vec<usize> = (0..n).collect();
+        order.sort_by(|&i, &j| segs[j].length.total_cmp(&segs[i].length));
+        let mut used = vec![false; n];
+        let mut out: Vec<(Proposal, usize)> = Vec::new();
+        let mut cand: Vec<(f64, usize)> = Vec::new();
+        for &i in order.iter().step_by(if low { LOW_EVERY } else { 1 }) {
+            if used[i] {
+                continue;
+            }
+            let a = &segs[i];
+            grid.candidates(segs, &used, i, &mut cand);
+            if cand.len() < MIN_SEGMENTS {
+                continue;
+            }
+            cand.sort_by(|x, y| x.0.total_cmp(&y.0));
+            let Some(seed) = cand.iter().position(|c| c.1 == i) else {
+                continue;
+            };
+            let (mut lo, mut hi) = chain(&cand, seed, seed, GAP * a.length);
+            if hi - lo + 1 < MIN_SEGMENTS {
+                continue;
+            }
+            let usual = usual_gap(&cand[lo..=hi]);
+            if low {
+                (lo, hi) = chain(&cand, lo, hi, LOW_GAP * usual);
+            }
+            for c in &cand[lo..=hi] {
+                used[c.1] = true;
+            }
+            if effort.is_medium() {
+                (lo, hi) = without_lines_beside(&cand, lo, hi);
+            }
+            let run = &cand[lo..=hi];
+            if low && (run.len() < LOW_SEGMENTS || a.length >= LOW_LENGTH * usual) {
+                continue;
+            }
+            let polygon = self.outline(segs, a, run);
+            if low && !self.has_bars(&polygon) {
+                continue;
+            }
+            let score = 0.5 + 0.5 * (run.len() as f64 / FULL).min(1.);
+            out.push((Proposal { polygon, score }, run.len()));
+        }
+        out
     }
 }
 
@@ -864,12 +925,24 @@ fn finer_boxes(image: Image<'_>, work: f64, reads: &[Quad], known: &[Proposal]) 
 }
 
 fn localize_at(image: Image<'_>, work: f64, edge: f32, effort: Effort) -> Localized {
-    let (g, w, h, s) = gray(image, work);
-    let segs = segments(&g, w, h, edge);
-    if segs.is_empty() {
-        return Localized::default();
+    let raster = gray(image, work);
+    let segs = segments(&raster.g, raster.w, raster.h, edge);
+    let part = |fits: fn(&&Segment) -> bool| segs.iter().filter(fits).cloned().collect::<Vec<_>>();
+    let usual = part(|s| s.length >= MIN_LENGTH && s.length >= ELONGATION * s.width);
+    let mut out = raster.clusters(&usual, effort, false);
+    // Faint segments are mostly those of texture.
+    if edge >= EDGE {
+        out.extend(raster.clusters(&part(|s| s.length < LOW_BARS), effort, true));
     }
-    clusters(&segs, w, h, s, effort)
+    out.sort_by_key(|v| std::cmp::Reverse(v.1));
+    let mut out = merge_split(out);
+    let frame = raster.w as f64 * raster.h as f64 / (raster.s * raster.s);
+    let more = limit_boxes(&mut out, frame);
+    Localized {
+        proposals: out.into_iter().map(|(p, _)| p).collect(),
+        more,
+        whole: Vec::new(),
+    }
 }
 
 #[cfg(test)]
@@ -926,6 +999,27 @@ mod tests {
         let centre_x = q.iter().map(|p| p[0]).sum::<f64>() / 4.;
         let centre_y = q.iter().map(|p| p[1]).sum::<f64>() / 4.;
         assert!((150. ..250.).contains(&centre_x) && (80. ..120.).contains(&centre_y));
+    }
+
+    #[test]
+    fn low_bars_have_a_box_but_small_print_has_none() {
+        let (width, height) = (400, 100);
+        // Bars and spaces of 1 to 4 modules of 3 pixels, `shift` pixels off in the lower half.
+        let boxes = |shift: usize| {
+            let mut pixels = vec![255u8; width * height];
+            for y in 40..50 {
+                let mut x = 60 + if y < 45 { 0 } else { shift };
+                for [bar, space] in [[1, 1], [2, 1], [1, 3], [4, 1], [1, 2], [2, 2]].repeat(5) {
+                    pixels[y * width + x..][..3 * bar].fill(0);
+                    x += 3 * (bar + space);
+                }
+            }
+            localize_at(image(&pixels, width, height), WORK, EDGE, Effort::Low).proposals
+        };
+        let found = boxes(0);
+        let whole = |p: &Proposal| p.polygon[0][0] < 63. && p.polygon[1][0] > 360.;
+        assert!(found.iter().any(whole), "{found:?}");
+        assert!(boxes(5).is_empty());
     }
 
     #[test]

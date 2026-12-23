@@ -14,7 +14,7 @@ use crate::scanner::{
 mod gray;
 mod recovery;
 pub(crate) use gray::{
-    gray_symbologies, read_beside, read_gray_retail, recover_gray_linear, split_stacks,
+    agreement, gray_symbologies, read_beside, read_gray_retail, recover_gray_linear, split_stacks,
 };
 pub(crate) use recovery::{recover_proposals, recover_sheet};
 

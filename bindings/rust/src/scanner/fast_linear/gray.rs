@@ -959,7 +959,7 @@ fn lengthened(im: Image<'_>, q: Quad, sampler: &mut Sampler) -> Option<(Quad, bo
 const MIN_AGREEMENT: f32 = 0.9;
 
 /// Pearson correlation of `upper` and `lower`.
-fn agreement(upper: &[f32], lower: &[f32]) -> f32 {
+pub(crate) fn agreement(upper: &[f32], lower: &[f32]) -> f32 {
     let count = usize_f32(upper.len().max(1));
     let mean = |v: &[f32]| v.iter().sum::<f32>() / count;
     let (mean_upper, mean_lower) = (mean(upper), mean(lower));
