@@ -452,133 +452,6 @@ impl Labeller {
     }
 }
 
-/// Append `spans`, at least one, to `runs` as one list and return its first and last entry.
-#[cfg(test)]
-fn push_run_list(runs: &mut Vec<Run>, spans: impl Iterator<Item = Span>) -> (usize, usize) {
-    let head = runs.len();
-    for span in spans {
-        let next = runs.len() + 1;
-        runs.push(Run { span, next });
-    }
-    runs.last_mut().expect("a component has a row").next = NO_RUN;
-    (head, runs.len() - 1)
-}
-
-// Flood-fill reference extractor; tests check the streaming labeller against it.
-#[cfg(test)]
-fn flood_fill_components(image: &[bool], w: usize, h: usize) -> Components {
-    flood_fill_components_impl(image, w, h, false)
-}
-
-#[cfg(test)]
-fn flood_fill_all_components(image: &[bool], w: usize, h: usize) -> Components {
-    flood_fill_components_impl(image, w, h, true)
-}
-
-#[cfg(test)]
-fn flood_fill_components_impl(image: &[bool], w: usize, h: usize, all: bool) -> Components {
-    let mut seen = vec![false; image.len()];
-    let mut components = Vec::new();
-    let mut runs: Vec<Run> = Vec::new();
-    let mut row_min = vec![w; h];
-    let mut row_max = vec![0; h];
-    // Reused across components: texture yields millions of tiny components.
-    let mut stack = Vec::new();
-    let mut touched_rows = Vec::new();
-    for origin in 0..image.len() {
-        if !image[origin] || seen[origin] {
-            continue;
-        }
-        stack.clear();
-        stack.push(origin);
-        touched_rows.clear();
-        let mut count = 0;
-        let (mut x0, mut x1, mut y0, mut y1) = (w, 0, h, 0);
-        // Scanline flood fill visits the same eight-connected components while
-        // marking contiguous spans instead of testing eight neighbors per pixel.
-        while let Some(i) = stack.pop() {
-            if seen[i] {
-                continue;
-            }
-            let x = i % w;
-            let y = i / w;
-            let row = y * w;
-            let mut left = x;
-            let mut right = x + 1;
-            while left > 0 && image[row + left - 1] && !seen[row + left - 1] {
-                left -= 1;
-            }
-            while right < w && image[row + right] && !seen[row + right] {
-                right += 1;
-            }
-            seen[row + left..row + right].fill(true);
-            count += right - left;
-            x0 = x0.min(left);
-            x1 = x1.max(right - 1);
-            y0 = y0.min(y);
-            y1 = y1.max(y);
-            if row_min[y] == w {
-                touched_rows.push(y);
-            }
-            row_min[y] = row_min[y].min(left);
-            row_max[y] = row_max[y].max(right - 1);
-            for adjacent in [y.checked_sub(1), (y + 1 < h).then_some(y + 1)]
-                .into_iter()
-                .flatten()
-            {
-                let neighbor = adjacent * w;
-                let mut at = left.saturating_sub(1);
-                let end = (right + 1).min(w);
-                while at < end {
-                    if image[neighbor + at] && !seen[neighbor + at] {
-                        stack.push(neighbor + at);
-                        at += 1;
-                        while at < end && image[neighbor + at] && !seen[neighbor + at] {
-                            at += 1;
-                        }
-                    } else {
-                        at += 1;
-                    }
-                }
-            }
-        }
-        let width = x1 - x0 + 1;
-        let height = y1 - y0 + 1;
-        let eligible = count >= 30
-            && width >= 9
-            && height >= 7
-            && crate::numeric::usize_f32(count) / crate::numeric::usize_f32(width * height) <= 0.92;
-        if eligible || all {
-            let (head, tail) = push_run_list(
-                &mut runs,
-                touched_rows.iter().map(|&y| Span {
-                    y,
-                    left: row_min[y],
-                    right: row_max[y] + 1,
-                }),
-            );
-            components.push(Component {
-                origin,
-                count,
-                x0,
-                x1,
-                y0,
-                y1,
-                head,
-                tail,
-            });
-        }
-        for &y in &touched_rows {
-            row_min[y] = w;
-            row_max[y] = 0;
-        }
-    }
-    Components {
-        list: components,
-        runs,
-    }
-}
-
 /// Background texture in large photos binarizes into long thin lines whose pixel
 /// counts outrank a small symbol; such sparse components rank after compact ones.
 fn component_is_sparse(component: &Component) -> bool {
@@ -741,15 +614,75 @@ mod component_fastpath_tests {
         signatures
     }
 
+    /// Append `spans`, at least one, to `runs` as one list and return its first and last entry.
+    fn push_run_list(runs: &mut Vec<Run>, spans: impl Iterator<Item = Span>) -> (usize, usize) {
+        let head = runs.len();
+        for span in spans {
+            let next = runs.len() + 1;
+            runs.push(Run { span, next });
+        }
+        runs.last_mut().expect("a component has a row").next = NO_RUN;
+        (head, runs.len() - 1)
+    }
+
+    /// The 8-connected components, or the eligible ones, found pixel by pixel.
+    fn flood_fill(image: &[bool], w: usize, h: usize, all: bool) -> Components {
+        let mut open = image.to_vec();
+        let (mut list, mut runs) = (Vec::new(), Vec::new());
+        for origin in 0..image.len() {
+            let mut stack = Vec::new();
+            if std::mem::take(&mut open[origin]) {
+                stack.push([origin % w, origin / w]);
+            }
+            let mut pixels = Vec::new();
+            while let Some([x, y]) = stack.pop() {
+                pixels.push([x, y]);
+                for y in y.saturating_sub(1)..(y + 2).min(h) {
+                    for x in x.saturating_sub(1)..(x + 2).min(w) {
+                        if std::mem::take(&mut open[y * w + x]) {
+                            stack.push([x, y]);
+                        }
+                    }
+                }
+            }
+            if pixels.is_empty() {
+                continue;
+            }
+            let bounds = |axis: usize| {
+                let along = pixels.iter().map(|pixel| pixel[axis]);
+                along.fold((usize::MAX, 0), |(lo, hi), at| (lo.min(at), hi.max(at)))
+            };
+            let ((x0, x1), (y0, y1)) = (bounds(0), bounds(1));
+            let spans = pixels.iter().map(|&[left, y]| Span {
+                y,
+                left,
+                right: left + 1,
+            });
+            let (head, tail) = push_run_list(&mut runs, spans);
+            list.push(Component {
+                origin,
+                count: pixels.len(),
+                x0,
+                x1,
+                y0,
+                y1,
+                head,
+                tail,
+            });
+        }
+        list.retain(|component| all || component_is_eligible(component));
+        Components { list, runs }
+    }
+
     fn assert_streaming_matches_flood_fill(image: &[bool], w: usize, h: usize) {
         assert_eq!(
             signatures(&fast_all_components(image, w, h)),
-            signatures(&flood_fill_all_components(image, w, h)),
+            signatures(&flood_fill(image, w, h, true)),
             "component count, bounds, row extremes, or hull changed"
         );
         assert_eq!(
             proposals_from_components(&fast_components(image, w, h)),
-            proposals_from_components(&flood_fill_components(image, w, h)),
+            proposals_from_components(&flood_fill(image, w, h, false)),
             "proposal order or geometry changed"
         );
         let inverse: Vec<bool> = image.iter().map(|&bit| !bit).collect();
