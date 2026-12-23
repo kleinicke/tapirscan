@@ -29,7 +29,22 @@ pub struct Image<'a> {
     pub channels: usize,
     pub stride: usize,
 }
-impl Image<'_> {
+impl<'a> Image<'a> {
+    /// The pixels as the core readers take them; both sides must be at least three pixels.
+    pub(crate) fn view(self) -> std::result::Result<ImageView<'a>, Error> {
+        let view = ImageView::new(
+            self.data,
+            self.width,
+            self.height,
+            self.channels,
+            self.stride,
+        )?;
+        if self.width < 3 || self.height < 3 {
+            return Err(Error::Parameters);
+        }
+        Ok(view)
+    }
+
     /// Luminance as a binary fraction: all weighted terms and their sum are exact integers below 65536.
     #[inline]
     pub(crate) fn fixed_luminance(self, offset: usize) -> f64 {

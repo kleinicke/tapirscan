@@ -23,15 +23,8 @@ fn half_scale_proposals(
     image: Image<'_>,
     known: &[barcode_research_core::oriented::Proposal],
 ) -> Result<Vec<barcode_research_core::oriented::Proposal>, Error> {
-    let view = crate::ImageView::new(
-        image.data,
-        image.width,
-        image.height,
-        image.channels,
-        image.stride,
-    )?;
     let side = barcode_research_core::numeric::usize_f64(image.width.max(image.height));
-    let candidates = localizer.detect_at(view, side * 0.5)?;
+    let candidates = localizer.detect_at(image.view()?, side * 0.5)?;
     let mut found: Vec<barcode_research_core::oriented::Proposal> = Vec::new();
     for proposal in candidates {
         // Only a proposal of similar extent was already tried: a large
@@ -86,13 +79,17 @@ fn separate_outlines<'a>(outlines: impl IntoIterator<Item = &'a crate::Quad>) ->
 /// Add those of `extra` that overlap no read before them.
 fn push_apart(reads: &mut Vec<Read>, extra: Vec<Read>) {
     for read in extra {
-        if !reads
-            .iter()
-            .any(|old| overlap_quads(&read.polygon, &old.polygon).0 > 0.)
-        {
+        if apart(reads, &read.polygon) {
             reads.push(read);
         }
     }
+}
+
+/// Whether no read overlaps the outline `polygon`.
+fn apart(reads: &[Read], polygon: &crate::Quad) -> bool {
+    !reads
+        .iter()
+        .any(|read| overlap_quads(&read.polygon, polygon).0 > 0.)
 }
 
 /// The fraction of quadrilateral `quad`'s area inside a `width` x `height` image.
@@ -149,10 +146,8 @@ fn inside_fraction(quad: &[[f64; 2]; 4], width: usize, height: usize) -> f64 {
     area(&polygon) / whole
 }
 /// Fewest digits of ITF read in the boxes of a finer vote.
-#[cfg(not(feature = "low"))]
 const FINE_ITF_DIGITS: usize = 8;
 /// Largest residual of MSI fitted to the gray levels of such a box.
-#[cfg(not(feature = "low"))]
 const FINE_MSI_RESIDUAL: f64 = 0.04;
 
 /// Linear formats for which one localized pass can end a first-hit scan.
@@ -179,7 +174,7 @@ fn read_boxes(
     let (mut reads, _) = crate::fast_linear::recover_proposals(image, boxes, mask, sampler)?;
     let gray = crate::fast_linear::gray_symbologies(mask);
     if !gray.is_empty() {
-        let rest = boxes.iter().filter(|p| unread_by(&reads, p));
+        let rest = boxes.iter().filter(|p| apart(&reads, &p.polygon));
         let known: Vec<_> = known.iter().chain(&reads).cloned().collect();
         let found = crate::fast_linear::recover_gray_linear(image, rest, &gray, &known, sampler)?;
         reads.extend(found.into_iter().filter(|read| {
@@ -189,12 +184,6 @@ fn read_boxes(
     }
     reads.retain(|read| read.format != "ITF" || read.text.len() >= FINE_ITF_DIGITS);
     Ok(reads)
-}
-
-fn unread_by(reads: &[Read], p: &crate::Proposal) -> bool {
-    !reads
-        .iter()
-        .any(|r| overlap_quads(&r.polygon, &p.polygon).0 > 0.)
 }
 
 impl Scanner {
@@ -216,7 +205,7 @@ impl Scanner {
         if mask == 0 {
             return Ok(Vec::new());
         }
-        let im = crate::pipeline::checked_image(image)?;
+        let im = image.view()?;
         let printed = |p: &crate::Proposal| !crate::texture::texture_proposal(image, &p.polygon);
         let mut profiles = std::mem::take(&mut self.fast_profiles);
         let reads = profiles.with_source_cache(im, |sampler| {
@@ -224,7 +213,7 @@ impl Scanner {
             for (vote, patience) in VOTES {
                 let mut misses = 0;
                 for best in vote(image).into_iter().filter(printed) {
-                    if !unread_by(&reads, &best) {
+                    if !apart(&reads, &best.polygon) {
                         continue;
                     }
                     let q = best.polygon;
@@ -266,23 +255,10 @@ impl Scanner {
         let start = crate::timer::Timer::start();
         let proposals = crate::segment_voting::localize(image).proposals;
         let mut profiles = std::mem::take(&mut self.fast_profiles);
-        let found = profiles.with_source_cache(
-            crate::ImageView::new(
-                image.data,
-                image.width,
-                image.height,
-                image.channels,
-                image.stride,
-            )?,
-            |sampler| {
-                crate::fast_linear::recover_proposals(
-                    image,
-                    &proposals,
-                    mask & FIRST_PASS_LINEAR,
-                    sampler,
-                )
-            },
-        );
+        let mask = mask & FIRST_PASS_LINEAR;
+        let found = profiles.with_source_cache(image.view()?, |sampler| {
+            crate::fast_linear::recover_proposals(image, &proposals, mask, sampler)
+        });
         self.fast_profiles = profiles;
         let (reads, mut regions) = found?;
         if !options.include_regions {
@@ -358,12 +334,7 @@ impl Scanner {
                         .iter()
                         .chain(further)
                         .copied()
-                        .filter(|p| {
-                            !reads
-                                .iter()
-                                .chain(found.iter())
-                                .any(|read| overlap_quads(&read.polygon, &p.polygon).0 > 0.)
-                        })
+                        .filter(|p| apart(reads, &p.polygon) && apart(&found, &p.polygon))
                         .collect();
                     if !sheet.is_empty() {
                         let (extra, _) = crate::fast_linear::recover_sheet(
@@ -391,14 +362,7 @@ impl Scanner {
                 if oriented_mask != 0
                     && (!linear_read || (label_sheet && (primary.is_none() || large)))
                 {
-                    let im = crate::ImageView::new(
-                        image.data,
-                        image.width,
-                        image.height,
-                        image.channels,
-                        image.stride,
-                    )?;
-                    let stripes = self.localizer.detect_sparse(im)?;
+                    let stripes = self.localizer.detect_sparse(image.view()?)?;
                     if !stripes.is_empty() {
                         let (extra, regions) = crate::fast_linear::recover_proposals(
                             image,
@@ -436,14 +400,7 @@ impl Scanner {
                         mask & RETAIL_MASK,
                         sampler,
                     )?;
-                    for read in extra {
-                        if !reads
-                            .iter()
-                            .any(|old| overlap_quads(&old.polygon, &read.polygon).0 > 0.)
-                        {
-                            reads.push(read);
-                        }
-                    }
+                    push_apart(reads, extra);
                 }
                 // Bars blurred together, or about one pixel wide, leave no edges to
                 // threshold: read them from the gray levels of the boxes still unread. The
@@ -463,7 +420,6 @@ impl Scanner {
                 // scan's when it voted again, with the first boxes' readers and then the gray
                 // readers. Retail symbols there are the primary scan's. A very large frame with
                 // several boxes and no linear read votes again too.
-                #[cfg(not(feature = "low"))]
                 {
                     let voted;
                     let fine = if let Some(boxes) =
@@ -486,7 +442,7 @@ impl Scanner {
                     };
                     let boxes: Vec<_> = fine
                         .iter()
-                        .filter(|p| unread_by(reads, p))
+                        .filter(|p| apart(reads, &p.polygon))
                         .copied()
                         .collect();
                     if !boxes.is_empty() && oriented_mask != 0 {

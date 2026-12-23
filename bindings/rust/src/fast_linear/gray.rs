@@ -586,13 +586,7 @@ pub(crate) fn recover_gray_linear<'a>(
     known: &[Read],
     sampler: &mut Sampler,
 ) -> Result<Vec<Read>, Error> {
-    let im = ImageView::new(
-        image.data,
-        image.width,
-        image.height,
-        image.channels,
-        image.stride,
-    )?;
+    let im = image.view()?;
     let mut reads: Vec<Read> = Vec::new();
     let taken = |reads: &[Read], q: &Quad, share: f64| {
         let mut all = known.iter().chain(reads);

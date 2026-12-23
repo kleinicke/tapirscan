@@ -121,10 +121,9 @@ fn nearby_confirmation_counts_distinct_rows_and_preserves_extent() {
     };
     let mut candidate = Candidate::new(
         image,
-        ImageView::new(&pixels, 100, 60, 1, 100).unwrap(),
+        image.view().unwrap(),
         [[10., 10.], [90., 10.], [90., 50.], [10., 50.]],
         linear::CODE128,
-        100_000,
     );
     let read = || linear::Read {
         decoded: true,
@@ -136,26 +135,16 @@ fn nearby_confirmation_counts_distinct_rows_and_preserves_extent() {
         ..linear::Read::default()
     };
     let mut sampler = barcode_research_core::fast_profile::Sampler::default();
-    let (mut budget, mut used, mut dense_budget, mut dense_used) = (100_000, 0, 100_000, 0);
-    assert_eq!(
-        candidate.refine(
-            &mut sampler,
-            &mut budget,
-            &mut used,
-            &mut dense_budget,
-            &mut dense_used
-        ),
-        0
-    );
-    assert_eq!((used, dense_used), (0, 0));
-    candidate.admit(read(), 0., 1., 6, 0.5);
-    candidate.admit(read(), 0., 1., 19, 0.5);
+    let mut budgets = FAST_PATH_BUDGETS;
+    assert_eq!(candidate.refine(&mut sampler, &mut budgets), 0);
+    candidate.admit(read(), 0., 1., 0.5);
+    candidate.admit(read(), 0., 1., 0.5);
     assert_eq!(candidate.observations[0].read.support, 1);
-    candidate.admit(read(), 0., 1., 6, 0.482);
-    candidate.admit(read(), 0., 1., 6, 0.518);
+    candidate.admit(read(), 0., 1., 0.482);
+    candidate.admit(read(), 0., 1., 0.518);
     assert_eq!(candidate.observations.len(), 1);
-    candidate.admit(read(), 0., 1., 6, 0.5);
-    candidate.admit(read(), 0., 1., 13, 0.482);
+    candidate.admit(read(), 0., 1., 0.5);
+    candidate.admit(read(), 0., 1., 0.482);
     let observation = &candidate.observations[0];
     assert_eq!(observation.read.support, 3);
     assert!((observation.first - 0.482).abs() < 1e-9);
@@ -430,10 +419,9 @@ fn speck_retries_stay_bounded_in_boxes_without_reads() {
     };
     let mut candidate = Candidate::new(
         image,
-        ImageView::new(&pixels, 10, 10, 1, 10).unwrap(),
+        image.view().unwrap(),
         [[0., 0.], [9., 0.], [9., 9.], [0., 9.]],
         linear::EAN8,
-        0,
     );
     let mut sampler = barcode_research_core::fast_profile::Sampler::default();
     set_runs(&mut sampler, true);
@@ -460,7 +448,7 @@ fn speck_retries_stay_bounded_in_boxes_without_reads() {
         error: 0.,
         ..linear::Read::default()
     };
-    candidate.admit(read, 0., 1., 0, 0.5);
+    candidate.admit(read, 0., 1., 0.5);
     assert!(despeckle(&mut candidate, &mut sampler));
 }
 

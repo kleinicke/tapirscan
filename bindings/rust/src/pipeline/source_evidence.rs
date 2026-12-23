@@ -1,5 +1,5 @@
 //! Evidence of the original pixels against a weakly supported read.
-use super::{Error, Image, Quad, checked_image};
+use super::{Error, Image, Quad};
 
 /// Visit source interpretations before the checksum can prefer a weaker visual reading.
 fn visit_row(
@@ -67,7 +67,7 @@ pub(crate) fn strong_invalid_rival(
     expected: [u8; 13],
     sampler: &mut barcode_research_core::fast_profile::Sampler,
 ) -> std::result::Result<bool, Error> {
-    let im = checked_image(image)?;
+    let im = image.view()?;
     let along = [0, 1].map(|i| (q[1][i] - q[0][i] + q[2][i] - q[3][i]) * 0.5);
     let across = [0, 1].map(|i| (q[3][i] - q[0][i] + q[2][i] - q[1][i]) * 0.5);
     let height = (along[0] * across[1] - along[1] * across[0]).abs() / along[0].hypot(along[1]);

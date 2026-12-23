@@ -48,7 +48,7 @@ pub(super) fn scan(
         consolidate,
         ..
     } = context;
-    let im = checked_image(image)?;
+    let im = image.view()?;
     let localization = localize(im, image);
     let candidates: Vec<_> = localization.proposals.iter().map(|p| p.polygon).collect();
     let policy = scan_policy(image, &localization.proposals, coverage);
@@ -291,7 +291,7 @@ fn recover_primary_proposals(
         .collect();
     unresolved.sort_by_key(|(i, _)| std::cmp::Reverse(scan.frame.candidates[*i].work.guard_pass));
     let proposals: Vec<_> = unresolved.into_iter().take(2).map(|(_, p)| *p).collect();
-    let (extra, _) = sampler.with_source_cache(checked_image(image)?, |sampler| {
+    let (extra, _) = sampler.with_source_cache(image.view()?, |sampler| {
         super::fast_linear::recover_proposals(image, &proposals, 1, sampler)
     })?;
     admit_primary_reads(image, scan, protected, extra)
@@ -324,7 +324,7 @@ fn recover_gray_retail(
     super::GrayRetail { short, tried }: &mut super::GrayRetail,
     sampler: &mut barcode_research_core::fast_profile::Sampler,
 ) -> std::result::Result<(), Error> {
-    let im = checked_image(image)?;
+    let im = image.view()?;
     let protected = protected_primary(image, &scan.frame.barcodes);
     let earlier = scan.frame.barcodes.len() + short.len();
     let most = if earlier == 0 {
@@ -389,7 +389,7 @@ fn read_neighbours(
 ) -> std::result::Result<(), Error> {
     /// Share of a place in one tried from which on it is the same.
     const TRIED: f64 = 0.65;
-    let im = checked_image(image)?;
+    let im = image.view()?;
     let primary = scan.frame.barcodes.iter().map(|b| b.detection.polygon);
     let mut places: Vec<Quad> = primary
         .chain(short.iter().map(|read| read.polygon))
@@ -478,7 +478,7 @@ fn scan_extra_boxes(
     policy: Policy,
     scan: &mut super::ScanResult,
 ) -> std::result::Result<(), Error> {
-    let im = checked_image(image)?;
+    let im = image.view()?;
     let policy = Policy {
         candidate_retry_mask: 0,
         ..policy
@@ -508,19 +508,6 @@ fn scan_extra_boxes(
         scan.frame.unfinished |= extra.frame.unfinished;
     }
     Ok(())
-}
-
-pub(crate) fn checked_image(image: Image<'_>) -> std::result::Result<ImageView<'_>, Error> {
-    if image.width < 3 || image.height < 3 {
-        return Err(Error::Parameters);
-    }
-    ImageView::new(
-        image.data,
-        image.width,
-        image.height,
-        image.channels,
-        image.stride,
-    )
 }
 
 fn finish_primary(scan: &mut super::ScanResult, image: Image<'_>, consolidate: bool) {

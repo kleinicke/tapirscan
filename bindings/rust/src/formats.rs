@@ -684,12 +684,17 @@ fn rank_reads(reads: &mut [Read]) {
 }
 
 fn retain_unresolved(mut unread: Vec<Region>, reads: &[Read]) -> Vec<Region> {
+    drop_decoded(&mut unread, reads);
+    distinct_regions(unread)
+}
+
+/// Drop the regions that a read covers.
+pub(crate) fn drop_decoded(unread: &mut Vec<Region>, reads: &[Read]) {
     unread.retain(|region| {
         !reads
             .iter()
             .any(|read| overlap_quads(&region.polygon, &read.polygon).1 >= 0.65)
     });
-    distinct_regions(unread)
 }
 
 fn distinct_regions(mut regions: Vec<Region>) -> Vec<Region> {
@@ -1014,18 +1019,7 @@ fn validate(image: Image<'_>, mask: u64) -> Result<(), Error> {
     {
         return Err(Error::Parameters);
     }
-    crate::ImageView::new(
-        image.data,
-        image.width,
-        image.height,
-        image.channels,
-        image.stride,
-    )?;
-    if image.width < 3 || image.height < 3 {
-        return Err(Error::Parameters);
-    }
-
-    Ok(())
+    image.view().map(drop)
 }
 
 pub(crate) fn contains_point(point: [f64; 2], quad: &crate::Quad) -> bool {

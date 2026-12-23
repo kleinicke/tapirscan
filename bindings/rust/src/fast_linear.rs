@@ -45,16 +45,31 @@ const SPECK_FRACTION: f32 = 0.2;
 /// Fruitless speck-free attempts after which Low stops retrying a box that no row decoded:
 /// noise specks split most rows of a symbol, so its retries succeed early.
 const SPECK_MISSES: usize = 6;
-const SAMPLE_LIMIT: usize = 4096;
 const ROW_GAP: f64 = 0.141;
 
-/// Source samples one pass over a list of proposals may spend: on continuity rows,
-/// on refinement rows near decoder evidence, and on dense confirmation rows.
+/// Source samples one pass over a list of proposals may still spend: on continuity rows,
+/// on refinement rows near decoder evidence, and on dense confirmation rows; and how many
+/// rows of the last two kinds it decoded.
 #[derive(Clone, Copy)]
 struct Budgets {
     continuity: usize,
     refinement: usize,
     dense: usize,
+    refinement_lines: usize,
+    dense_lines: usize,
+}
+
+impl Budgets {
+    /// The samples times `part / whole`.
+    fn share(self, part: usize, whole: usize) -> Self {
+        let share = |samples: usize| samples * part / whole;
+        Self {
+            continuity: share(self.continuity),
+            refinement: share(self.refinement),
+            dense: share(self.dense),
+            ..self
+        }
+    }
 }
 
 /// The budgets of Low's fast path.
@@ -62,6 +77,8 @@ const FAST_PATH_BUDGETS: Budgets = Budgets {
     continuity: 524_288,
     refinement: 131_072,
     dense: 131_072,
+    refinement_lines: 0,
+    dense_lines: 0,
 };
 
 struct Observation {
@@ -118,23 +135,13 @@ fn full_frame_proposals(image: Image<'_>) -> [crate::Proposal; 2] {
 }
 
 #[cfg(feature = "low")]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Keep the original Low scan stages and accounting in their established order."
-)]
 pub(crate) fn scan(
     scanner: &mut Scanner,
     image: Image<'_>,
     options: ScanOptions,
     mask: u64,
 ) -> Result<scanner_types::EngineScan, Error> {
-    let im = ImageView::new(
-        image.data,
-        image.width,
-        image.height,
-        image.channels,
-        image.stride,
-    )?;
+    let im = image.view()?;
     // Localize by bar-segment voting: one box per symbol, low-resolution safe.
     let voted = crate::segment_voting::localize(image);
     let (mut proposals, sheet) = (voted.proposals, voted.more);
@@ -150,11 +157,7 @@ pub(crate) fn scan(
     let mut refined_reads = Vec::new();
     let mut unread = Vec::new();
     let mut lines = 0;
-    let mut continuity_budget = FAST_PATH_BUDGETS.continuity;
-    let mut refinement_budget = FAST_PATH_BUDGETS.refinement;
-    let mut refinement_lines = 0;
-    let mut dense_budget = FAST_PATH_BUDGETS.dense;
-    let mut dense_lines = 0;
+    let mut budgets = FAST_PATH_BUDGETS;
     for (index, proposal) in proposals
         .iter()
         .take(local_count + 2 + sheet_count)
@@ -165,37 +168,19 @@ pub(crate) fn scan(
                 break;
             }
             sheet_scanned = true;
-            let share = |budget: usize| budget * sheet_count / local_count.max(24);
-            continuity_budget += share(FAST_PATH_BUDGETS.continuity);
-            refinement_budget += share(FAST_PATH_BUDGETS.refinement);
-            dense_budget += share(FAST_PATH_BUDGETS.dense);
+            let more = FAST_PATH_BUDGETS.share(sheet_count, local_count.max(24));
+            budgets.continuity += more.continuity;
+            budgets.refinement += more.refinement;
+            budgets.dense += more.dense;
         }
         let q = proposal.polygon;
-        let mut candidate = Candidate {
+        let candidate = Candidate {
             localized: proposal.score > 0.,
-            ..Candidate::new(
-                image,
-                im,
-                q,
-                mask & crate::format_registry::LINEAR_MASK,
-                continuity_budget,
-            )
+            ..Candidate::new(image, im, q, mask & crate::format_registry::LINEAR_MASK)
         };
-        for (row, &v) in ROWS.iter().enumerate() {
-            sample_line(&mut candidate, &mut scanner.fast_profiles, row, v);
-            lines += 1;
-        }
-        continuity_budget = candidate.remaining;
-        let refined_lines = candidate.refine(
-            &mut scanner.fast_profiles,
-            &mut refinement_budget,
-            &mut refinement_lines,
-            &mut dense_budget,
-            &mut dense_lines,
-        );
-        lines += refined_lines;
         let before = reads.len() + refined_reads.len();
-        candidate.append_confirmed(refined_lines > 0, &mut reads, &mut refined_reads);
+        let sampler = &mut scanner.fast_profiles;
+        lines += candidate.scan(sampler, &mut budgets, &mut reads, &mut refined_reads);
         if options.stop_after_first
             && reads.iter().any(|read| {
                 read.can_stop_early() && !crate::texture::texture_read(image, &read.polygon)
@@ -288,7 +273,7 @@ fn finalize_reads(
         image,
     ));
     if mask & !BOXES_ONLY != 0 {
-        remove_decoded_regions(unread, &reads);
+        crate::formats::drop_decoded(unread, &reads);
     }
     reads.sort_by_key(|r| std::cmp::Reverse(r.support));
     reads
@@ -393,15 +378,6 @@ fn diagnostics(
     raw
 }
 
-#[cfg(feature = "low")]
-fn remove_decoded_regions(unread: &mut Vec<Region>, reads: &[Read]) {
-    unread.retain(|region| {
-        !reads
-            .iter()
-            .any(|read| crate::geometry::overlap_quads(&region.polygon, &read.polygon).1 >= 0.65)
-    });
-}
-
 struct Candidate<'a> {
     image: Image<'a>,
     im: ImageView<'a>,
@@ -419,7 +395,7 @@ struct Candidate<'a> {
 
 impl<'a> Candidate<'a> {
     /// A localized box that nothing has sampled yet.
-    fn new(image: Image<'a>, im: ImageView<'a>, quad: Quad, mask: u64, remaining: usize) -> Self {
+    fn new(image: Image<'a>, im: ImageView<'a>, quad: Quad, mask: u64) -> Self {
         Self {
             image,
             im,
@@ -427,11 +403,31 @@ impl<'a> Candidate<'a> {
             mask,
             dense: false,
             localized: true,
-            remaining,
+            remaining: 0,
             observations: Vec::new(),
             row_positions: Vec::new(),
             speck_misses: 0,
         }
+    }
+
+    /// Decode the rows of the box, then more of them where some read, and add the confirmed
+    /// reads to `reads`, or to `refined_reads` if they took more rows. Returns how many rows
+    /// it decoded.
+    fn scan(
+        mut self,
+        sampler: &mut Sampler,
+        budgets: &mut Budgets,
+        reads: &mut Vec<Read>,
+        refined_reads: &mut Vec<Read>,
+    ) -> usize {
+        self.remaining = budgets.continuity;
+        for &v in ROWS {
+            sample_line(&mut self, sampler, v);
+        }
+        budgets.continuity = self.remaining;
+        let refined = self.refine(sampler, budgets);
+        self.append_confirmed(refined > 0, reads, refined_reads);
+        ROWS.len() + refined
     }
 
     fn append_confirmed(
@@ -467,14 +463,8 @@ impl<'a> Candidate<'a> {
         }
     }
 
-    fn refine(
-        &mut self,
-        sampler: &mut Sampler,
-        budget: &mut usize,
-        used: &mut usize,
-        dense_budget: &mut usize,
-        dense_used: &mut usize,
-    ) -> usize {
+    /// Decode more rows, and return how many, if some read but none often enough.
+    fn refine(&mut self, sampler: &mut Sampler, budgets: &mut Budgets) -> usize {
         if self
             .observations
             .iter()
@@ -482,7 +472,7 @@ impl<'a> Candidate<'a> {
         {
             return 0;
         }
-        let before = *used;
+        let before = budgets.refinement_lines + budgets.dense_lines;
         let top = point(self.quad, 0.5, 0.);
         let bottom = point(self.quad, 0.5, 1.);
         let height = (bottom[0] - top[0]).hypot(bottom[1] - top[1]);
@@ -503,36 +493,29 @@ impl<'a> Candidate<'a> {
             }
         }
         let mut retry_rows = Vec::new();
-        self.remaining = *budget;
+        self.remaining = budgets.refinement;
         for (anchor, delta) in anchors {
             for offset in [-delta, delta] {
-                if *used >= 32 {
+                if budgets.refinement_lines >= 32 {
                     break;
                 }
-                retry_rows.push((13 + *used, anchor + offset));
-                sample_line(self, sampler, 13 + *used, anchor + offset);
-                *used += 1;
+                retry_rows.push(anchor + offset);
+                sample_line(self, sampler, anchor + offset);
+                budgets.refinement_lines += 1;
             }
         }
-        *budget = self.remaining;
-        let dense_before = *dense_used;
+        budgets.refinement = self.remaining;
         if !retry_rows.is_empty()
             && !self
                 .observations
                 .iter()
                 .any(|o| o.read.support >= 3 && (o.last - o.first) * height >= o.min_span)
         {
-            self.remaining = *dense_budget;
+            self.remaining = budgets.dense;
             self.dense = true;
-            retry_rows.extend(
-                [
-                    0.08, 0.15, 0.22, 0.29, 0.36, 0.43, 0.5, 0.57, 0.64, 0.71, 0.78, 0.85, 0.92,
-                ]
-                .into_iter()
-                .enumerate(),
-            );
-            for (row, v) in retry_rows {
-                if *dense_used >= 32 {
+            retry_rows.extend(ROWS);
+            for v in retry_rows {
+                if budgets.dense_lines >= 32 {
                     break;
                 }
                 let a = point(self.quad, -0.15, v);
@@ -540,15 +523,15 @@ impl<'a> Candidate<'a> {
                 if (b[0] - a[0]).hypot(b[1] - a[1]) * 1.5 >= 4096. {
                     continue;
                 }
-                sample_line_density(self, sampler, row, v, true);
-                *dense_used += 1;
+                sample_line(self, sampler, v);
+                budgets.dense_lines += 1;
             }
-            *dense_budget = self.remaining;
+            budgets.dense = self.remaining;
         }
-        *used - before + *dense_used - dense_before
+        budgets.refinement_lines + budgets.dense_lines - before
     }
 
-    fn admit(&mut self, found: linear::Read, l: f64, r: f64, _row: usize, v: f64) {
+    fn admit(&mut self, found: linear::Read, l: f64, r: f64, v: f64) {
         // Recovery grids can assign different loop indices to the same physical
         // row. Give each source position one stable identity across all passes.
         let row = if let Some(index) = self
@@ -626,25 +609,21 @@ impl<'a> Candidate<'a> {
         });
     }
 }
-fn sample_line(candidate: &mut Candidate<'_>, sampler: &mut Sampler, row: usize, v: f64) {
-    sample_line_density(candidate, sampler, row, v, false);
-}
 /// The thresholds a sampled row is read with.
 const THRESHOLDS: usize = 3;
 
-fn sample_line_density(
-    candidate: &mut Candidate<'_>,
-    sampler: &mut Sampler,
-    row: usize,
-    v: f64,
-    dense: bool,
-) {
+/// Read the row at the share `v` of the height of a box.
+fn sample_line(candidate: &mut Candidate<'_>, sampler: &mut Sampler, v: f64) {
     if candidate.mask == 0 {
         return;
     }
-    let Some([a, b]) = sample_candidate_profile(candidate, sampler, v, dense) else {
+    let q = candidate.quad;
+    let (a, b) = (point(q, -0.15, v), point(q, 1.15, v));
+    let density = if candidate.dense { 3. } else { DENSITY };
+    sampler.sample_limited(candidate.im, a, b, density, 4096);
+    if !sampler.has_contrast() {
         return;
-    };
+    }
 
     // The row goes on beyond both ends of the box by 0.15 of its length.
     let ends = [0.15, 1.15].map(|end| end / 1.3 * usize_f32(sampler.samples));
@@ -657,11 +636,11 @@ fn sample_line_density(
             _ => sampler.threshold(false),
         }
         let (mut decoded, mut decoded_wide) =
-            decode_runs(candidate, sampler, [a, b], candidate.mask, row, v);
+            decode_runs(candidate, sampler, [a, b], candidate.mask, v);
         if !decoded && dark_ground {
             sampler.first_black ^= true;
             let mask = candidate.mask & !linear::DATABAR_LIMITED;
-            (decoded, decoded_wide) = decode_runs(candidate, sampler, [a, b], mask, row, v);
+            (decoded, decoded_wide) = decode_runs(candidate, sampler, [a, b], mask, v);
             sampler.first_black ^= true;
         }
         if !decoded && despeckle(candidate, sampler) {
@@ -670,7 +649,6 @@ fn sample_line_density(
                 sampler,
                 [a, b],
                 candidate.mask & !UNCHECKED_BARS,
-                row,
                 v,
             );
             decoded_wide |= wide;
@@ -714,7 +692,6 @@ fn decode_runs(
     sampler: &mut Sampler,
     [a, b]: [[f64; 2]; 2],
     active_mask: u64,
-    row: usize,
     v: f64,
 ) -> (bool, bool) {
     let im = candidate.im;
@@ -747,7 +724,7 @@ fn decode_runs(
             let l = -0.15 + 1.3 * f64::from(sampler.edges[start]) / usize_f64(sampler.samples - 1);
             let r = -0.15 + 1.3 * f64::from(sampler.edges[end]) / usize_f64(sampler.samples - 1);
             decoded_wide |= r - l >= 0.5;
-            candidate.admit(found, l, r, row, v);
+            candidate.admit(found, l, r, v);
         }
     }
     (decoded_any, decoded_wide)
@@ -761,29 +738,6 @@ fn directed_mask(mask: u64, from: [f64; 2], to: [f64; 2]) -> u64 {
     } else {
         mask & !linear::PHARMACODE
     }
-}
-
-fn sample_candidate_profile(
-    candidate: &Candidate<'_>,
-    sampler: &mut Sampler,
-    v: f64,
-    dense: bool,
-) -> Option<[[f64; 2]; 2]> {
-    let q = candidate.quad;
-    let im = candidate.im;
-    let a = point(q, -0.15, v);
-    let b = point(q, 1.15, v);
-    let (density, limit) = if dense {
-        (3., 4096)
-    } else {
-        (DENSITY, SAMPLE_LIMIT)
-    };
-    sampler.sample_limited(im, a, b, density, limit);
-    if !sampler.has_contrast() {
-        return None;
-    }
-
-    Some([a, b])
 }
 
 /// A proposal endpoint inside the image cannot stand in for a cropped image edge.
