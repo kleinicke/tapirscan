@@ -157,7 +157,9 @@ impl Reads {
             }
             self.tried.push(*quad);
             let parts = beside(quad, &known);
-            if parts.is_empty() {
+            let taken =
+                |read: &Read| super::geometry::overlap_quads(quad, &read.polygon).1 >= TAKEN;
+            if parts.is_empty() || long.iter().chain(&self.short).any(taken) {
                 continue;
             }
             let reads: Vec<_> = parts
@@ -260,6 +262,9 @@ pub(crate) fn same_box(a: &Quad, b: &Quad) -> bool {
 
 /// Share of a box that a read in it takes.
 const OWNED: f64 = 0.3;
+/// Share of a box that a gray read takes if the box is on the same symbol: one across two
+/// labels is read again.
+const TAKEN: f64 = 0.6;
 
 /// The parts of `quad` along its scan axis beside the `reads` in it that may hold another
 /// symbol; the whole one without reads.

@@ -43,3 +43,35 @@ fn a_box_is_open_beside_the_symbol_read_in_it() {
     assert_eq!(open(&[read(130., 280.)]), [[0., 130.], [280., 400.]]);
     assert_eq!(open(&[read(10., 390.)]).len(), 0);
 }
+
+#[test]
+fn a_box_that_reaches_into_a_read_label_still_reads_its_own() {
+    // Two equal EAN-8 labels above each other.
+    let bits = b"1010001011010111101111010110111010101001110111001010001001011100101";
+    let [width, height] = [301, 200];
+    let mut pixels = vec![255; width * height];
+    for y in (10..80).chain(90..190) {
+        for (module, bit) in bits.iter().enumerate() {
+            if *bit == b'1' {
+                pixels[y * width + 50 + module * 3..][..3].fill(0);
+            }
+        }
+    }
+    let image = Gray::new(&pixels, width, height);
+    let boxes = [[10., 80.], [25., 190.]].map(|[top, bottom]| Proposal {
+        polygon: [[50., top], [251., top], [251., bottom], [50., bottom]],
+        score: 1.,
+    });
+    let mut reads = Reads::default();
+    let formats = crate::multiformat::formats::EAN8;
+    let sampler = &mut Sampler::default();
+    reads.scan_gray(image, formats, &[], [&boxes, &[]], sampler);
+    let middle = |read: &Read| f64::midpoint(read.polygon[0][1], read.polygon[3][1]);
+    let mut found: Vec<_> = reads.short.iter().map(middle).collect();
+    found.sort_by(f64::total_cmp);
+    assert_eq!(found.len(), 2);
+    assert!(
+        (found[0] - 45.).abs() < 5. && (found[1] - 140.).abs() < 5.,
+        "{found:?}"
+    );
+}
