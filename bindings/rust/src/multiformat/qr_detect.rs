@@ -4,7 +4,9 @@ mod gray_finders;
 mod micro;
 mod micro_gray;
 use crate::multiformat::clusters::Clusters;
-use crate::multiformat::numeric::{f32_i32, f32_isize, f32_usize, f64_f32, i32_usize, usize_f32};
+use crate::multiformat::numeric::{
+    f32_i32, f32_isize, f32_usize, f64_f32, i32_usize, usize_f32, usize_u32,
+};
 use crate::multiformat::{
     Detection, binarization, component_geometry, count_finder_work, finder_budget, qr, qr_enhance,
     regions,
@@ -986,12 +988,7 @@ pub fn binarize(gray: &[u8], w: usize, h: usize) -> Vec<bool> {
                 total += u32::from(columns[right]);
                 right += 1;
             }
-            let area = (bottom - top) * (r - l);
-            #[expect(
-                clippy::cast_possible_truncation,
-                reason = "Both clamped window sides are at most 33 pixels; area is at most 1089."
-            )]
-            let area = area as u32;
+            let area = usize_u32((bottom - top) * (r - l));
             out[y * w + x] = (u32::from(gray[y * w + x]) + 5) * area < total;
         }
     }

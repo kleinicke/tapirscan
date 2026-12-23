@@ -26,11 +26,6 @@ struct Evidence<'a> {
 }
 impl Evidence<'_> {
     /// Luminance of the pixel at `p`, or `None` outside the image.
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "Checked against the image sides first."
-    )]
     fn pixel(&self, p: [f64; 2]) -> Option<f64> {
         let [x, y] = p.map(|v| (v + 0.5).floor());
         if !(0. ..usize_f64(self.image.width)).contains(&x)
@@ -38,7 +33,7 @@ impl Evidence<'_> {
         {
             return None;
         }
-        let at = y as usize * self.image.stride + x as usize * self.image.channels;
+        let at = f64_usize(y) * self.image.stride + f64_usize(x) * self.image.channels;
         Some(self.image.fixed_luminance(at))
     }
 

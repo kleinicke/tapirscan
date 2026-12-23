@@ -11,7 +11,7 @@
 use std::collections::{BinaryHeap, HashMap, HashSet};
 
 use crate::multiformat::gray_sample::between;
-use crate::multiformat::numeric::{f32_isize, usize_f32};
+use crate::multiformat::numeric::{f32_i32, f32_isize, f64_f32, usize_f32};
 use crate::multiformat::qr_detect::{homography, map};
 use crate::multiformat::{Detection, binarization, dotcode, regions, transition_offsets_into};
 
@@ -262,12 +262,7 @@ fn length(a: Point) -> f32 {
 fn neighbours(dots: &[Dot]) -> Vec<Vec<(f32, usize)>> {
     // One grid per octave of dot size, with cells as wide as the search radius.
     let reach = |octave: i32| 9. * 2f32.powi(octave + 1);
-    let octave = |size: f32| {
-        #[allow(clippy::cast_possible_truncation, reason = "the size is a few pixels")]
-        {
-            size.log2().floor() as i32
-        }
-    };
+    let octave = |size: f32| f32_i32(size.log2().floor());
     let cell = |p: Point, o: i32| {
         (
             o,
@@ -544,11 +539,7 @@ fn fit(points: &[(Point, Point)]) -> Option<[f32; 8]> {
             }
         }
     }
-    #[allow(
-        clippy::cast_possible_truncation,
-        reason = "normalized coefficients of order one"
-    )]
-    let h: [f32; 8] = std::array::from_fn(|i| (normal[i][8] / normal[i][i]) as f32);
+    let h: [f32; 8] = std::array::from_fn(|i| f64_f32(normal[i][8] / normal[i][i]));
     // Undo the normalization of both sides, through four image points.
     let unit: [Point; 4] = [[-1., -1.], [1., -1.], [1., 1.], [-1., 1.]];
     let source = unit.map(|p| along(from, p, [0.; 2], unit_from, 0.));

@@ -82,7 +82,7 @@ pub mod small_symbols;
 pub mod stripes;
 mod telepen;
 pub mod two_of_five;
-use crate::multiformat::numeric::usize_f32;
+use crate::multiformat::numeric::{usize_f32, usize_u32};
 use serde::Serialize;
 
 /// Largest accepted image side, in pixels.
@@ -141,7 +141,7 @@ impl Detection {
             text: read.text,
             polygon,
             support,
-            error: numeric::usize_f32(read.corrected),
+            error: usize_f32(read.corrected),
             gs1: read.gs1,
             ..Self::default()
         }
@@ -216,10 +216,6 @@ fn threshold_into(row: &[u8], mode: usize, bits: &mut Vec<bool>) {
         adaptive_threshold_into(row, radius, bits);
     }
 }
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "Private callers select only radii 24 or 64; window counts fit u32."
-)]
 fn adaptive_threshold_into(row: &[u8], radius: usize, bits: &mut Vec<bool>) {
     if row.is_empty() {
         return;
@@ -243,7 +239,7 @@ fn adaptive_threshold_into(row: &[u8], radius: usize, bits: &mut Vec<bool>) {
         return;
     }
     let mut sum: u32 = row[..=radius].iter().map(|&v| u32::from(v)).sum();
-    let mut count = (radius + 1) as u32;
+    let mut count = usize_u32(radius + 1);
     bits.push((u32::from(row[0]) + 3) * count < sum);
     for i in 1..=radius {
         sum += u32::from(row[i + radius]);
@@ -253,7 +249,7 @@ fn adaptive_threshold_into(row: &[u8], radius: usize, bits: &mut Vec<bool>) {
     // The interior compares each pixel with its full window. Prefix sums make the
     // windows independent of each other, so the comparison loop vectorizes. They wrap
     // on very long rows, but each window's difference stays exact: it is below 2^32.
-    let width = (radius * 2 + 1) as u32;
+    let width = usize_u32(radius * 2 + 1);
     PREFIX.with_borrow_mut(|prefix| {
         prefix.clear();
         prefix.reserve(row.len() + 1);
@@ -292,17 +288,11 @@ fn runs(bits: &[bool]) -> (Vec<f32>, Vec<usize>) {
     runs_into(bits, &mut widths, &mut offsets);
     (widths, offsets)
 }
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "Run widths intentionally retain the existing usize-to-f32 conversion semantics."
-)]
 fn runs_into(bits: &[bool], widths: &mut Vec<f32>, offsets: &mut Vec<usize>) {
     widths.clear();
     offsets.clear();
     transition_offsets_into(bits, offsets);
-    for pair in offsets.windows(2) {
-        widths.push((pair[1] - pair[0]) as f32);
-    }
+    widths.extend(offsets.windows(2).map(|pair| usize_f32(pair[1] - pair[0])));
 }
 
 // Reversing a binary row reverses its run lengths and reflects every boundary.

@@ -9,6 +9,7 @@
 //! texture or noise. A symbol to the right of or inside a textured band is
 //! still checked, and a row that fits is scanned exactly as without a budget.
 use crate::multiformat::binarization::RowOffsets;
+use crate::multiformat::numeric::usize_u32;
 use std::ops::Range;
 
 /// About the number of rows of a frame that the finders scan.
@@ -322,12 +323,7 @@ impl Starts {
 /// and WASM builds pick the same windows.
 fn phase(y: usize) -> usize {
     // Rows are below 2^32; the wrap is the hash, identical on every target.
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "row indices fit in 32 bits"
-    )]
-    let row = y as u32;
-    row.wrapping_mul(2_654_435_761) as usize
+    usize_u32(y).wrapping_mul(2_654_435_761) as usize
 }
 
 #[cfg(test)]

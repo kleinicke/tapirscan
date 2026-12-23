@@ -18,8 +18,9 @@ use crate::multiformat::composite::{combine, linear_element_string};
 use crate::multiformat::formats::{
     CODE128, DATA_BAR, DATA_BAR_EXPANDED, DATA_BAR_LIMITED, EAN8, EAN13, GS1_COMPOSITE, UPCA, UPCE,
 };
+use crate::multiformat::gray_sample::between;
 use crate::multiformat::matrix_readers::{self, Reader, Stacked};
-use crate::multiformat::numeric::{f64_f32, f64_usize, usize_f64};
+use crate::multiformat::numeric::{f32_u8, f64_f32, f64_usize, usize_f64};
 use crate::multiformat::{Detection, binarization};
 use crate::scanner::geometry::overlap_quads;
 use crate::scanner::{Effort, Image, read};
@@ -541,18 +542,8 @@ impl Copy {
                     out.push(255);
                     continue;
                 }
-                // In range, so the casts neither wrap nor truncate a sign.
-                #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-                let (column, row) = (x as usize, y as usize);
-                #[expect(clippy::cast_precision_loss)]
-                let (fx, fy) = (x - column as f32, y - row as f32);
-                let top = &source[row * width + column..];
-                let bottom = &source[(row + 1) * width + column..];
-                let upper = f32::from(top[0]) + (f32::from(top[1]) - f32::from(top[0])) * fx;
-                let lower =
-                    f32::from(bottom[0]) + (f32::from(bottom[1]) - f32::from(bottom[0])) * fx;
-                #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-                out.push((upper + (lower - upper) * fy + 0.5) as u8);
+                let level = between(source, width, height, [x, y]);
+                out.push(f32_u8(level + 0.5));
             }
         }
     }
