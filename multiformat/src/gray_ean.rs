@@ -8,13 +8,13 @@
 //! that passes the check, hardly any number that fails it to fit better, and no other
 //! placement to fit nearly as well with another number.
 use crate::blur::{System, bell, dot, interpolate, phi};
-use crate::linear::PARITY;
+use crate::linear::{PARITY, UPC_PARITY};
 use crate::numeric::{f32_usize, usize_f32};
 use std::ops::{Range, RangeInclusive};
 
 /// Samples per module.
 const SUB: usize = 2;
-/// Blurs tried for the guard bars, in modules, the others only where the first fits.
+/// Blurs tried for the guard bars, in modules, each only where the one before fits.
 const SIGMAS: [f32; 3] = [0.75, 0.45, 1.15];
 /// The most by which bars are wider or narrower than drawn, in modules.
 const GROWTH: f32 = 0.5;
@@ -41,6 +41,7 @@ const CHANGE: f32 = 0.05;
 const WHOLE: RangeInclusive<f32> = 0.8..=1.4;
 /// Light modules beyond both ends that count in the fit.
 const QUIET: usize = 3;
+const _: () = assert!(ASTRAY <= QUIET);
 /// The search for the ends of a symbol around those of a box, and around those of a part
 /// of it between two light gaps (see [`parts`]).
 const BOX: Search = Search {
@@ -75,6 +76,9 @@ const ASIDE: f32 = 0.03;
 /// one before.
 const ASTRAY: usize = 3;
 const STIFF: f32 = 0.028;
+/// The most of their cost in place that digits moved so may still have: thin bars seem to lie
+/// a little off, too.
+const WORTH: f32 = 0.9;
 /// Rounds of the refinement; each but the first halves the placements left, down to two.
 const ROUNDS: usize = 10;
 /// The largest residual before, after the first and after a later round that can still become
@@ -101,11 +105,10 @@ const MAX_SHORT: f32 = 0.1;
 /// The misfit of the worst digit in leads and in misfits of the middle one from which on a
 /// covered or shifted stretch of the row, rather than noise, has chosen it: sooner in a short
 /// symbol, whose other digits leave more numbers to choose from.
-const WORST: f32 = 0.7;
-const WORST_SHORT: f32 = 0.5;
-const WORST_OF_ALL: f32 = 3.;
-/// The largest misfit of the guard bars at either end of a UPC-E: the negative of one with
-/// narrow margins on dark ground, seen backwards, has the digits of another but not these.
+const WORST: [f32; 2] = [0.7, 5.];
+const WORST_SHORT: [f32; 2] = [0.5, 3.];
+/// The largest misfit of the guard bars of a short symbol, which parts of longer codes and the
+/// negative of a UPC-E have in part only.
 const ENDS: f32 = 0.055;
 /// How much larger the residual of another number at the other placement kept must be.
 const RIVAL: f32 = 1.3;
@@ -197,13 +200,13 @@ impl Symbol {
     fn text(self, number: Number) -> String {
         let count = self.count();
         let parity = number >> SETS;
-        let set = |parities: &[u8]| parities.iter().position(|&p| Number::from(p) == parity);
+        let is_drawn = |p: u8| Number::from(p) == parity;
         let mut digits: Vec<usize> = (0..count).rev().map(|i| digit(number, i)).collect();
         match self {
-            Self::Ean13 => digits.insert(0, set(&PARITY).unwrap_or(0)),
+            Self::Ean13 => digits.insert(0, PARITY.into_iter().position(is_drawn).unwrap_or(0)),
             Self::Ean8 => {}
             Self::Upce => {
-                let place = set(&UPCE_PARITY).unwrap_or(0);
+                let place = upce_parities().position(is_drawn).unwrap_or(0);
                 digits.insert(0, place / 10);
                 digits.push(place % 10);
             }
@@ -247,7 +250,9 @@ pub fn read(symbol: Symbol, profile: &[f32], inner: [f32; 2]) -> Option<Found> {
             let edges = usize_f32(2 * symbol.bars());
             let whole = WHOLE.contains(&(usize_f32(changes(&row, inner).len()) / edges));
             let part = *parts(symbol, &row, inner).first()?;
-            whole.then(|| search(symbol, &row, part, PART)).flatten()
+            // The ground painted light no longer tells the left half of an EAN-13.
+            let found = whole.then(|| search(symbol, &row, part, PART)).flatten()?;
+            (symbol != Symbol::Upce || found.text.starts_with('0')).then_some(found)
         })
 }
 
@@ -630,13 +635,14 @@ fn cheapest<'a>(digits: impl Iterator<Item = (&'a Costs, usize)>, spare: f32) ->
     sums
 }
 
-/// Digits of UPC-E in set B, the leftmost in the highest bit, for the check digits of
-/// number system 0, then for those of number system 1.
-const UPCE_PARITY: [u8; 20] = [
-    0b11_1000, 0b11_0100, 0b11_0010, 0b11_0001, 0b10_1100, 0b10_0110, 0b10_0011, 0b10_1010,
-    0b10_1001, 0b10_0101, 0b00_0111, 0b00_1011, 0b00_1101, 0b00_1110, 0b01_0011, 0b01_1001,
-    0b01_1100, 0b01_0101, 0b01_0110, 0b01_1010,
-];
+/// Digits of UPC-E in set B, the leftmost in the highest bit, for the check digits of number
+/// system 0, then for those of number system 1: the opposite ones.
+fn upce_parities() -> impl Iterator<Item = u8> {
+    [0, 63]
+        .into_iter()
+        .flat_map(|other| UPC_PARITY.map(|parity| parity ^ other))
+}
+
 /// Weights of the drawn digits in the check sum of the UPC-A number, by the last digit.
 fn upce_weights(last: usize) -> [usize; 6] {
     match last {
@@ -669,17 +675,15 @@ fn chosen<'a>(
 /// The two cheapest UPC-E numbers in the sets `a` and `b` whose sets match their check digit,
 /// and the least cost of any digits.
 fn upce(a: &[Costs], b: &[Costs]) -> (Two, f32) {
-    let mut order: Vec<(f32, usize)> = UPCE_PARITY
-        .into_iter()
-        .map(|parity| bound(chosen(parity, a, b)))
+    let mut order: Vec<(f32, usize, u8)> = upce_parities()
         .zip(0..)
+        .map(|(parity, k)| (bound(chosen(parity, a, b)), k, parity))
         .collect();
     order.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
     let free = order[0].0;
     let mut best = NONE;
-    for (bound, k) in order {
+    for (bound, k, parity) in order {
         let (system, check) = (k / 10, k % 10);
-        let parity = UPCE_PARITY[k];
         let sets = chosen(parity, a, b);
         let Some(ends) = sets.clone().nth(5) else {
             break;
@@ -727,32 +731,23 @@ impl Set {
     }
 }
 
-/// The cheapest shift of each part, neighbours of which cost [`STIFF`] to lie apart.
-fn cheapest_shifts(parts: &[Shifts]) -> Vec<usize> {
-    let mut sums = Shifts::default();
-    let mut origins = Vec::new();
+/// The least cost of all `parts`, neighbours of which cost [`STIFF`] to be shifted apart, and
+/// the shift of each, four bits long and the last one lowest.
+fn cheapest_shifts(parts: &[Shifts]) -> (f32, u64) {
+    let cheaper = |a: (f32, u64), b: (f32, u64)| if b.0 < a.0 { b } else { a };
+    let mut sums = [(0., 0); 2 * ASTRAY + 1];
     for costs in parts {
-        let before: [(f32, usize); 2 * ASTRAY + 1] = std::array::from_fn(|to| {
-            (0..sums.len())
-                .map(|from| {
-                    let turn = usize_f32(from.abs_diff(to));
-                    (sums[from] + STIFF * turn * turn, from)
-                })
-                .min_by(|a, b| a.0.total_cmp(&b.0))
-                .unwrap_or((0., to))
+        let before = sums;
+        sums = std::array::from_fn(|to| {
+            let turned = before.iter().enumerate().map(|(from, &(sum, shifts))| {
+                let turn = usize_f32(from.abs_diff(to));
+                (sum + STIFF * turn * turn, shifts)
+            });
+            let (sum, shifts) = turned.fold((f32::INFINITY, 0), cheaper);
+            (sum + costs[to], shifts << 4 | to as u64)
         });
-        sums = std::array::from_fn(|to| before[to].0 + costs[to]);
-        origins.push(before.map(|(_, from)| from));
     }
-    let last = (0..sums.len()).min_by(|a, b| sums[*a].total_cmp(&sums[*b]));
-    let mut shifts = Vec::new();
-    let mut shift = last.unwrap_or(ASTRAY);
-    for origin in origins.iter().rev() {
-        shifts.push(shift);
-        shift = origin[shift];
-    }
-    shifts.reverse();
-    shifts
+    sums.into_iter().fold((f32::INFINITY, 0), cheaper)
 }
 
 struct Reader<'a> {
@@ -1151,10 +1146,14 @@ impl Reader<'_> {
         }
         parts.sort_by(|a, b| a.0.total_cmp(&b.0));
         let (middles, costs): (Vec<f32>, Vec<Shifts>) = parts.into_iter().unzip();
+        let (cost, shifts) = cheapest_shifts(&costs);
+        if cost > WORTH * costs.iter().map(|costs| costs[ASTRAY]).sum::<f32>() {
+            return state;
+        }
         let modules = usize_f32(self.symbol.modules());
         let mut system = System::<4>::EMPTY;
-        for (middle, shift) in middles.into_iter().zip(cheapest_shifts(&costs)) {
-            let off = usize_f32(shift) - usize_f32(ASTRAY);
+        for (i, middle) in middles.into_iter().rev().enumerate() {
+            let off = (shifts >> (4 * i) & 15) as f32 - usize_f32(ASTRAY);
             system.add(&places(middle / modules), off);
         }
         let Some([left, right, tau, curve]) = system.solve(DAMPING, 1e-3) else {
@@ -1206,7 +1205,8 @@ impl Reader<'_> {
         dark.sum::<f32>() / count
     }
 
-    /// Whether no digit fits so much worse than the others that it may be another one.
+    /// Whether no digit fits so much worse than the others that it may be another one, and a
+    /// short symbol has its guard bars.
     fn fits_evenly(&self, trial: &Trial) -> bool {
         let drawn = self.draw(trial.number, trial.state);
         let seen = trial.fit.normalized(&trial.seen);
@@ -1215,8 +1215,9 @@ impl Reader<'_> {
             let pairs = seen[span.clone()].iter().zip(&drawn[span]);
             pairs.map(|(s, d)| (s - d) * (s - d)).sum::<f32>() / usize_f32(length * SUB)
         };
+        let short = self.symbol != Symbol::Ean13;
         let mut guards = self.symbol.guards().iter();
-        if self.symbol == Symbol::Upce && guards.any(|&(at, length, _)| misfit(at, length) > ENDS) {
+        if short && guards.any(|&(at, length, _)| misfit(at, length) > ENDS) {
             return false;
         }
         let mut misfits: Vec<f32> = (0..self.symbol.count())
@@ -1224,12 +1225,8 @@ impl Reader<'_> {
             .collect();
         misfits.sort_by(f32::total_cmp);
         let worst = misfits[misfits.len() - 1];
-        let most = if self.symbol == Symbol::Ean13 {
-            WORST
-        } else {
-            WORST_SHORT
-        };
-        worst <= most * trial.lead || worst <= WORST_OF_ALL * misfits[misfits.len() / 2]
+        let [leads, middles] = if short { WORST_SHORT } else { WORST };
+        worst <= leads * trial.lead || worst <= middles * misfits[misfits.len() / 2]
     }
 
     /// Choose the digits that fit the state best.
@@ -1432,7 +1429,7 @@ impl Fit {
 
 #[cfg(test)]
 mod tests {
-    use super::{Symbol, on_wide_margins, read};
+    use super::{Symbol, encode, on_wide_margins, read};
     use crate::numeric::usize_f32;
 
     const EAN13: &str = "10100011010100111010111101111010001001011001101010100001010000101000010111010010000101100110101";
@@ -1443,23 +1440,34 @@ mod tests {
     const PITCH: usize = 4;
     const BEFORE: usize = 12;
 
-    /// The gray levels of a symbol whose bars are blurred by a box of 1.75 modules, twice.
-    fn row(modules: &str) -> Vec<f32> {
-        let light = || std::iter::repeat_n(b'0', BEFORE);
-        let sharp: Vec<f32> = light()
-            .chain(modules.bytes())
-            .chain(light())
-            .flat_map(|m| [if m == b'1' { 40. } else { 210. }; PITCH])
-            .collect();
-        let blur = |row: &[f32]| -> Vec<f32> {
-            (0..row.len())
+    /// The samples of `modules`, whether each is dark.
+    fn drawn(modules: &str) -> Vec<bool> {
+        modules.bytes().flat_map(|m| [m == b'1'; PITCH]).collect()
+    }
+
+    /// The gray levels of a row blurred by boxes that reach as many samples to either side.
+    fn blurred(dark: &[bool], reaches: &[usize]) -> Vec<f32> {
+        let mut row: Vec<f32> = dark.iter().map(|&d| if d { 40. } else { 210. }).collect();
+        for reach in reaches {
+            row = (0..row.len())
                 .map(|i| {
-                    let around = &row[i.saturating_sub(3)..(i + 4).min(row.len())];
+                    let around = &row[i.saturating_sub(*reach)..(i + reach + 1).min(row.len())];
                     around.iter().sum::<f32>() / usize_f32(around.len())
                 })
-                .collect()
-        };
-        blur(&blur(&sharp))
+                .collect();
+        }
+        row
+    }
+
+    /// `modules` with light ground around them.
+    fn on_paper(modules: &str) -> String {
+        let light = "0".repeat(BEFORE);
+        format!("{light}{modules}{light}")
+    }
+
+    /// The gray levels of a symbol whose bars are blurred by a box of 1.75 modules, twice.
+    fn row(modules: &str) -> Vec<f32> {
+        blurred(&drawn(&on_paper(modules)), &[3, 3])
     }
 
     /// Reads a row from a box that cuts off a module at one end and has one more at the other.
@@ -1613,16 +1621,7 @@ mod tests {
 
     /// Reads a UPC-E whose bars are blurred by a box of 0.75 modules, from its exact ends.
     fn sharp_upce(modules: &str) -> Option<String> {
-        let sharp: Vec<f32> = modules
-            .bytes()
-            .flat_map(|m| [if m == b'1' { 40. } else { 210. }; PITCH])
-            .collect();
-        let row: Vec<f32> = (0..sharp.len())
-            .map(|i| {
-                let around = &sharp[i.saturating_sub(1)..(i + 2).min(sharp.len())];
-                around.iter().sum::<f32>() / usize_f32(around.len())
-            })
-            .collect();
+        let row = blurred(&drawn(modules), &[1]);
         let inner = [BEFORE * PITCH, row.len() - BEFORE * PITCH].map(usize_f32);
         read(Symbol::Upce, &row, inner).map(|found| found.text)
     }
@@ -1649,14 +1648,57 @@ mod tests {
 
     #[test]
     fn the_negative_of_a_upce_with_narrow_margins_does_not_read() {
-        // 00922968 and one module to either side, the dark modules light.
-        let modules = "01010100111000101100110110010011000101100001010101010";
+        // 07033582 and one module to either side, the dark modules light.
+        let modules = "01010010001010011101111010111101011100101101110101010";
         let negative: String = modules
             .bytes()
             .map(|m| if m == b'1' { '0' } else { '1' })
             .collect();
-        let light = "0".repeat(BEFORE);
+        let light = "0".repeat(BEFORE - 1);
         assert_eq!(sharp_upce(&format!("{light}{negative}{light}")), None);
+    }
+
+    #[test]
+    fn the_middle_of_an_ean13_whose_ends_fade_does_not_read_as_an_ean8() {
+        let modules: String = encode(&[8, 5, 6, 4, 4, 4, 1, 7, 7, 3, 8, 6, 9])
+            .map(|m| if m > 0. { '1' } else { '0' })
+            .into_iter()
+            .collect();
+        let mut row = blurred(&drawn(&on_paper(&modules)), &[1]);
+        let inner = [BEFORE + 20, BEFORE + modules.len() - 8].map(|m| usize_f32(m * PITCH));
+        // The bars fade away within eight modules beyond both ends.
+        for (i, v) in row.iter_mut().enumerate() {
+            let beyond = (inner[0] - usize_f32(i)).max(usize_f32(i) - inner[1]);
+            let left = 1. - beyond / usize_f32(8 * PITCH);
+            *v = 210. - (210. - *v) * left.clamp(0., 1.);
+        }
+        assert!(read(Symbol::Ean8, &row, inner).is_none());
+    }
+
+    #[test]
+    fn a_covered_upce_of_number_system_1_does_not_read_as_another() {
+        // 11865203 with a dark stretch over its middle.
+        let mut row = row("101001100101101110000101011100100110110001101010101");
+        let covered = row.iter_mut().skip((BEFORE + 25) * PITCH);
+        covered.take(4 * PITCH).for_each(|v| *v = 40.);
+        let read = text(Symbol::Upce, &row);
+        assert!(read.is_none_or(|text| text == "11865203"));
+    }
+
+    #[test]
+    fn thin_bars_read() {
+        let modules: String = encode(&[8, 0, 2, 6, 4, 8, 0, 3, 0, 9, 3, 8, 1])
+            .map(|m| if m > 0. { '1' } else { '0' })
+            .into_iter()
+            .collect();
+        // Every bar loses a quarter of a module at both ends.
+        let wide = drawn(&on_paper(&modules));
+        let mut thin = wide.clone();
+        for i in 1..wide.len() - 1 {
+            thin[i] = wide[i - 1] && wide[i] && wide[i + 1];
+        }
+        let read = text(Symbol::Ean13, &blurred(&thin, &[3, 3]));
+        assert_eq!(read.as_deref(), Some("8026480309381"));
     }
 
     #[test]
