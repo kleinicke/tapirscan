@@ -558,27 +558,28 @@ fn proposals_from_components(
         proposals.push(([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], None));
         // The corner between the timing sides is light in most sizes, or lost. The sides of the
         // hull that lead to it place it, or the other three corners under an affine view.
-        let inscribed = quad(polygon.clone());
-        if let Some((q, solid)) =
-            inscribed.and_then(|q| Some((q, l_border_admitted(image, w, h, q)?)))
-        {
-            for i in 0..4 {
-                let sides = [(i + 1) % 4, (i + 2) % 4];
-                if sides.iter().any(|&side| solid[side] < 18) {
-                    continue;
-                }
-                let l = std::array::from_fn(|k| if sides.contains(&k) { solid[k] } else { 0 });
-                let far = |a: Point, b: Point| (a[0] - b[0]).hypot(a[1] - b[1]);
-                let [next, opposite, before] = [1, 2, 3].map(|k| q[(i + k) % 4]);
-                let affine = [0, 1].map(|axis| next[axis] + before[axis] - opposite[axis]);
-                let tangent = tangent_corner(&polygon, &q, i);
-                let differs = tangent.is_none_or(|corner| far(corner, affine) >= SAME_CORNER);
-                for corner in [tangent, differs.then_some(affine)].into_iter().flatten() {
-                    if far(corner, q[i]) >= SAME_CORNER {
-                        let mut completed = q;
-                        completed[i] = corner;
-                        proposals.push((completed, Some(l)));
-                    }
+        let Some(q) = quad(polygon.clone()) else {
+            continue;
+        };
+        let Some(solid) = l_border_admitted(image, w, h, q) else {
+            continue;
+        };
+        for i in 0..4 {
+            let sides = [(i + 1) % 4, (i + 2) % 4];
+            if sides.iter().any(|&side| solid[side] < 18) {
+                continue;
+            }
+            let l = std::array::from_fn(|k| if sides.contains(&k) { solid[k] } else { 0 });
+            let far = |a: Point, b: Point| (a[0] - b[0]).hypot(a[1] - b[1]);
+            let [next, opposite, before] = [1, 2, 3].map(|k| q[(i + k) % 4]);
+            let affine = [0, 1].map(|axis| next[axis] + before[axis] - opposite[axis]);
+            let tangent = tangent_corner(&polygon, &q, i);
+            let differs = tangent.is_none_or(|corner| far(corner, affine) >= SAME_CORNER);
+            for corner in [tangent, differs.then_some(affine)].into_iter().flatten() {
+                if far(corner, q[i]) >= SAME_CORNER {
+                    let mut completed = q;
+                    completed[i] = corner;
+                    proposals.push((completed, Some(l)));
                 }
             }
         }
@@ -1097,7 +1098,8 @@ fn clock_track_is_flat(
     true
 }
 /// Direction from the middle of each side of `quad` toward its center, with its length;
-/// `None` when a side lies closer to the center than on the least symbol, so that no size fits.
+/// `None` when a side lies closer to the center than on the least symbol without its light
+/// corner, so that no size fits.
 fn l_border_insets(quad: [Point; 4]) -> Option<[([f32; 2], f32); 4]> {
     let center = quad
         .iter()
@@ -1110,7 +1112,7 @@ fn l_border_insets(quad: [Point; 4]) -> Option<[([f32; 2], f32); 4]> {
             center[1] - f32::midpoint(edge_start[1], edge_end[1]),
         ];
         let length = inward[0].hypot(inward[1]);
-        if length < LEAST_ROWS * MIN_MODULE / 2. {
+        if length < 0.4 * LEAST_ROWS * MIN_MODULE {
             return None;
         }
         *inset = (inward, length);
@@ -2559,7 +2561,7 @@ mod region_error_tests {
     #[test]
     fn an_outline_without_room_for_the_least_symbol_is_not_admitted() {
         let image = vec![true; 64 * 64];
-        for (height, room) in [(6., false), (7., true)] {
+        for (height, room) in [(5., false), (6., true)] {
             let quad = [[8., 8.], [56., 8.], [56., 8. + height], [8., 8. + height]];
             let admitted = l_border_admitted(&image, 64, 64, quad);
             assert_eq!(admitted.is_some(), room, "{height} pixels high");
