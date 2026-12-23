@@ -359,6 +359,7 @@ impl Scanner {
         stop_after_first: bool,
         result: &mut InspectionResult,
     ) -> Result<(), Error> {
+        use engine::scanner::formats::covers as read_covers;
         for alteration in copies::alterations(source.width, source.height) {
             if stop_after_first && !result.barcodes.is_empty() {
                 break;
@@ -374,8 +375,8 @@ impl Scanner {
                 let known = &mut result.barcodes;
                 known.retain(|cut| cut.text == barcode.text || !covers(&barcode, cut));
                 if !known.iter().any(|known| same_place(known, &barcode)) {
-                    let unread = |at: &Quad| inside_share(at, &barcode.polygon) < 0.65;
-                    result.undecoded.retain(|region| unread(&region.polygon));
+                    let read = |at: &Quad| read_covers(&barcode.polygon, at);
+                    result.undecoded.retain(|region| !read(&region.polygon));
                     known.push(barcode);
                 }
             }

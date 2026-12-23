@@ -554,7 +554,7 @@ fn retain_unresolved(mut unread: Vec<Region>, reads: &[Read]) -> Vec<Region> {
 
 /// Whether a read is that of a region: it covers most of it, or a good part around its middle,
 /// as in a box that holds the margins too. The middle one of three stacked labels does not.
-fn covers(read: &crate::Quad, region: &crate::Quad) -> bool {
+pub(crate) fn covers(read: &crate::Quad, region: &crate::Quad) -> bool {
     let share = overlap_quads(region, read).1;
     share >= 0.65
         || share >= 0.4
