@@ -1828,8 +1828,8 @@ const LOCATED_QR_SCORE: f32 = 1.;
 /// symbols is read.
 #[cfg(not(feature = "low"))]
 const REGION_RETRIES: usize = 32;
-/// Copies of a Data Matrix region's crop. The detector has already read its unread
-/// candidates on plain crops of its own.
+/// Copies of a Data Matrix region's crop. The plain crop is left out: on photos it reads
+/// only what other passes read too.
 #[cfg(not(feature = "low"))]
 const DATA_MATRIX_COPIES: &[CropCopy] = &[CropCopy::Sharpened, CropCopy::Doubled];
 /// Pixels that the crop retries of one frame's pending matrix regions share.

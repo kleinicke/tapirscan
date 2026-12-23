@@ -103,26 +103,21 @@ impl Frame<'_> {
         Some(light - dark)
     }
 
-    /// Whether the border of the grid `q` stands out: its [`Self::contrast`] is more
-    /// than `ratio` times the mean deviation of all its samples. Two clear levels reach 2.7.
-    fn stands_out(
-        &self,
-        q: &[Point; 4],
-        size: (usize, usize),
-        contrast: f32,
-        ratio: f32,
-    ) -> Option<bool> {
+    /// Whether the border of the grid `q` stands out: its [`Self::contrast`] is more than
+    /// 1.4 times the mean deviation of all its samples. Two clear levels reach 2.7, and 1.4
+    /// with nearly a fifth of the samples on the wrong one, the most that a grid may have.
+    fn stands_out(&self, q: &[Point; 4], size: (usize, usize), contrast: f32) -> Option<bool> {
         let transform = crate::dm_detect::rectangle_transform(size.0, size.1, *q)?;
         let mut values = Vec::with_capacity(6 * (size.0 + size.1));
         self.border_samples(&transform, size, |value, _| values.push(value))?;
         let count = usize_f32(values.len());
         let mean = values.iter().sum::<f32>() / count;
         let deviation = values.iter().map(|v| (v - mean).abs()).sum::<f32>() / count;
-        Some(contrast > ratio * deviation)
+        Some(contrast > 1.4 * deviation)
     }
 
     /// Coordinate descent on the four corners, maximizing the border contrast; `None` where
-    /// it hardly separates two levels at first or after one sweep.
+    /// it hardly separates two levels after one sweep.
     fn refine(&self, mut q: [Point; 4], size: (usize, usize)) -> Option<[Point; 4]> {
         let mut recent = crate::dm_detect::RecentQuads::new();
         let contrast = |q: &[Point; 4]| self.contrast(q, size);
@@ -130,9 +125,6 @@ impl Frame<'_> {
         let module = (q[1][0] - q[0][0]).hypot(q[1][1] - q[0][1]) / usize_f32(size.0);
         let mut step = (module * 0.5).max(0.5);
         let mut evaluations = 0;
-        if !self.stands_out(&q, size, best, 0.5)? {
-            return None;
-        }
         while step >= (module * 0.04).max(0.15) && evaluations < EVALUATION_LIMIT {
             let mut improved = false;
             for corner in 0..4 {
@@ -151,7 +143,7 @@ impl Frame<'_> {
                     }
                 }
             }
-            if evaluations == SWEEP && !self.stands_out(&q, size, best, 1.4)? {
+            if evaluations == SWEEP && !self.stands_out(&q, size, best)? {
                 return None;
             }
             if !improved {
@@ -540,7 +532,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_grid_off_the_symbol_is_given_up_before_its_descent() {
+    fn a_grid_off_the_symbol_is_given_up() {
         let (gray, side) = blurred_symbol(20, 4);
         let grid = |lo, hi| {
             let quad = [[lo, lo], [hi, lo], [hi, hi], [lo, hi]];
