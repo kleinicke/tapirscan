@@ -119,6 +119,15 @@ fn without_glare(
     glare.then_some(dark)
 }
 
+/// The mean of rows with two samples a pixel without the blur of taking them between the
+/// pixels, whose variance of a sixth of a pixel a twelfth of the second difference undoes.
+fn sharpened(row: &[f32]) -> Vec<f32> {
+    let at = |i: usize| row[i.min(row.len() - 1)];
+    (0..row.len())
+        .map(|i| row[i] + (2. * row[i] - at(i.saturating_sub(2)) - at(i + 2)) / 12.)
+        .collect()
+}
+
 /// Two samples for each pixel of `share` lengths of box `q`.
 fn samples(q: Quad, share: f64) -> usize {
     let middle = [lerp(q[0], q[3], 0.5), lerp(q[1], q[2], 0.5)];
@@ -851,6 +860,7 @@ fn read_gray_box(
         .zip(&lower)
         .map(|((a, b), c)| (a + b + c) * scale)
         .collect();
+    let sum = sharpened(&sum);
     let last = usize_f64(sum.len() - 1);
     let middle = lerp(q[0], q[3], 0.5);
     let end = lerp(q[1], q[2], 0.5);
@@ -980,7 +990,7 @@ pub(crate) fn agreement(upper: &[f32], lower: &[f32]) -> f32 {
 
 #[cfg(test)]
 mod side_by_side_tests {
-    use super::{side_by_side, stretched};
+    use super::{sharpened, side_by_side, stretched};
     use crate::{Image, multiformat::numeric::f32_u8};
 
     /// Symbols of 17 dark lines on light ground, in modules of four samples.
@@ -1007,6 +1017,26 @@ mod side_by_side_tests {
             }
         };
         dark.into_iter().enumerate().map(shade).collect()
+    }
+
+    #[test]
+    fn a_row_taken_between_pixels_regains_its_contrast() {
+        // Bars three pixels wide with two samples a pixel. Taken at every place between two
+        // pixels alike, the mean of the rows is blurred by [1, 10, 1] / 12.
+        let pixels = [200., 200., 200., 50., 50., 50.].repeat(6);
+        let blurred: Vec<f32> = (0..pixels.len())
+            .map(|i| {
+                let at = |i: usize| pixels[i.min(pixels.len() - 1)];
+                (at(i.saturating_sub(1)) + 10. * pixels[i] + at(i + 1)) / 12.
+            })
+            .flat_map(|pixel: f32| [pixel; 2])
+            .collect();
+        let off = |row: &[f32]| -> f32 {
+            let pixels = pixels.iter().flat_map(|pixel| [pixel; 2]);
+            row.iter().zip(pixels).map(|(a, b)| (a - b).abs()).sum()
+        };
+        assert!(off(&sharpened(&blurred)) < 0.5 * off(&blurred));
+        assert_eq!(sharpened(&[80.; 9]), [80.; 9]);
     }
 
     #[test]
