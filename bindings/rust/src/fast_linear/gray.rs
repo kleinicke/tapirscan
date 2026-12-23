@@ -335,7 +335,8 @@ struct Part {
 const SPARE_BARS: usize = 2;
 
 /// The parts of `row` that symbols side by side take: evenly spaced dark lines between gaps
-/// wider than any in a symbol. `None` for fewer than two.
+/// wider than any in a symbol, or than most if that makes more parts, all equally wide. `None`
+/// for fewer than two.
 fn side_by_side(row: &[f32]) -> Option<Vec<Part>> {
     /// Fewest bars of a symbol, with some blurred together: UPC-E has 17.
     const BARS: usize = 10;
@@ -344,25 +345,44 @@ fn side_by_side(row: &[f32]) -> Option<Vec<Part>> {
     /// Least distance of the bars beside a gap, in average distances: these are 3.5 modules, at
     /// most 6 in a symbol, and two quiet zones have 14.
     const GAP: f64 = 3.;
+    /// The same between equally wide parts, where the average may include blurred bars that
+    /// are not seen apart, and the least width of such a part as a share of the widest.
+    const EVEN_GAP: f64 = 2.;
+    const EVEN: f64 = 0.8;
     let [low, high] = extremes(row);
     let bars = dark_lines(row, SWING * (high - low));
-    let mut distances: Vec<usize> = bars.windows(2).map(|b| b[1] - b[0]).collect();
-    distances.sort_unstable();
-    let most = 2 * distances.get(distances.len() / 2)?;
-    distances.retain(|&d| d <= most);
-    let distance = usize_f64(distances.iter().sum()) / usize_f64(distances.len());
-    let parts: Vec<_> = bars
-        .chunk_by(|a, b| usize_f64(b - a) < GAP * distance)
-        .filter(|symbol| symbol.len() >= BARS)
-        .map(|symbol| {
-            let ends = [symbol[0], symbol[symbol.len() - 1]].map(usize_f64);
-            Part {
-                ends: [ends[0] - distance / 6., ends[1] + distance / 6.]
-                    .map(|x| x / usize_f64(row.len())),
-                bars: symbol.len(),
-            }
-        })
-        .collect();
+    let mut gaps: Vec<usize> = bars.windows(2).map(|b| b[1] - b[0]).collect();
+    gaps.sort_unstable();
+    let most = 2 * gaps.get(gaps.len() / 2)?;
+    let usual = &gaps[..gaps.partition_point(|&d| d <= most)];
+    let distance = usize_f64(usual.iter().sum()) / usize_f64(usual.len());
+    let split = |gap: f64| -> Vec<Part> {
+        bars.chunk_by(|a, b| usize_f64(b - a) < gap)
+            .filter(|symbol| symbol.len() >= BARS)
+            .map(|symbol| {
+                let ends = [symbol[0], symbol[symbol.len() - 1]].map(usize_f64);
+                Part {
+                    ends: [ends[0] - distance / 6., ends[1] + distance / 6.]
+                        .map(|x| x / usize_f64(row.len())),
+                    bars: symbol.len(),
+                }
+            })
+            .collect()
+    };
+    let even = |parts: &Vec<Part>| {
+        let widths = parts.iter().map(|part| part.ends[1] - part.ends[0]);
+        let widest = widths.clone().fold(0., f64::max);
+        widths.into_iter().all(|width| width >= EVEN * widest)
+    };
+    let parts = split(GAP * distance);
+    gaps.dedup();
+    let wide = gaps.partition_point(|&gap| usize_f64(gap) < EVEN_GAP * distance);
+    let more = gaps[wide..].iter().map(|&gap| split(usize_f64(gap)));
+    let parts = more
+        .filter(even)
+        .max_by_key(Vec::len)
+        .filter(|more| more.len() > parts.len())
+        .unwrap_or(parts);
     (parts.len() > 1).then_some(parts)
 }
 
@@ -689,13 +709,17 @@ fn agreement(upper: &[f32], lower: &[f32]) -> f32 {
 mod side_by_side_tests {
     use super::side_by_side;
 
-    /// Lines of the given widths in modules of four samples, dark first, on light ground.
+    /// Symbols of 17 dark lines on light ground, in modules of four samples.
     fn draw(symbols: usize, light: impl Fn(f32) -> f32) -> Vec<f32> {
-        const WIDTHS: [usize; 11] = [1, 1, 2, 3, 1, 1, 4, 1, 1, 2, 1];
+        lines(&[1, 1, 2, 3, 1, 1, 4, 1, 1, 2, 1].repeat(3), symbols, light)
+    }
+
+    /// Lines of the given widths, dark first, between margins of seven modules.
+    fn lines(widths: &[usize], symbols: usize, light: impl Fn(f32) -> f32) -> Vec<f32> {
         let mut dark = Vec::new();
         for _ in 0..symbols {
             dark.extend([false; 4 * 7]);
-            for (line, width) in WIDTHS.repeat(3).into_iter().enumerate() {
+            for (line, width) in widths.iter().enumerate() {
                 dark.extend(vec![line % 2 == 0; 4 * width]);
             }
             dark.extend([false; 4 * 7]);
@@ -726,5 +750,20 @@ mod side_by_side_tests {
                 assert!((from - left).abs() < 0.01 && (to - right).abs() < 0.01);
             }
         }
+    }
+    #[test]
+    fn symbols_whose_blurred_bars_merge_are_divided_where_the_parts_are_even() {
+        // Twelve bars six modules apart, and 16 modules between those of two symbols.
+        let mut merged = [2, 4].repeat(12);
+        merged.pop();
+        let parts = side_by_side(&lines(&merged, 3, |_| 40.)).unwrap();
+        assert_eq!(
+            parts.iter().map(|part| part.bars).collect::<Vec<_>>(),
+            [12; 3]
+        );
+        // The same gap between uneven parts, as within one symbol.
+        merged[21] = 14;
+        merged.extend([4, 2].repeat(18));
+        assert!(side_by_side(&lines(&merged, 1, |_| 40.)).is_none());
     }
 }
