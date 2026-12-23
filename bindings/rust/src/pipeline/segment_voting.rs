@@ -50,7 +50,7 @@ const MERGE_HEIGHT: f64 = 0.5;
 const MAX_PROPOSALS: usize = 24;
 /// Boxes kept beyond [`MAX_PROPOSALS`] for a sheet of symbols, scanned only once the first
 /// boxes read many of them.
-const SHEET_PROPOSALS: usize = 64;
+const SHEET_PROPOSALS: usize = 256;
 /// Boxes below this share of the frame need this many voting segments: small clusters of a few
 /// parallel strokes are mostly text, while even an 8-digit symbol has about 40 bar edges.
 const SMALL_BOX: f64 = 0.03;
@@ -78,6 +78,15 @@ const EMPTY_MIN_SIDE: f64 = 3000.;
 const EMPTY_MIN_BOXES: usize = 6;
 #[cfg(not(feature = "low"))]
 const EMPTY_WORK: f64 = 1536.;
+/// A frame of more than [`SHEET_MIN_SIDE`] pixels with [`SHEET_VALUES`] different reads is a
+/// sheet of symbols, of which the working raster joins those beside each other to one box or
+/// loses small ones: it is voted again at this share of its size.
+#[cfg(not(feature = "low"))]
+const SHEET_MIN_SIDE: f64 = 1536.;
+#[cfg(not(feature = "low"))]
+const SHEET_VALUES: usize = 6;
+#[cfg(not(feature = "low"))]
+const SHEET_WORK: f64 = 0.75;
 /// Edge limit and raster of the vote over a frame in which nothing was read: a third of
 /// [`EDGE`], a step of five gray levels, finds the bars of blurred symbols and of those in
 /// shade or glare. The first vote loses about as many symbols with it as it gains, in the
@@ -827,6 +836,23 @@ pub(crate) fn empty_frame_boxes(
         .then(|| finer_boxes(image, EMPTY_WORK, &[], proposals, further))
 }
 
+/// The boxes of the vote on a sheet (see [`SHEET_WORK`]), of which `reads` with as many
+/// different `values` are known, without the parts that these fill. None for other frames.
+#[cfg(not(feature = "low"))]
+pub(crate) fn sheet_boxes(image: Image<'_>, values: usize, reads: &[Quad]) -> Vec<Proposal> {
+    let long = image.width.max(image.height) as f64;
+    if long <= SHEET_MIN_SIDE || values < SHEET_VALUES {
+        return Vec::new();
+    }
+    let voted = localize_at(image, long * SHEET_WORK, EDGE);
+    let open = |p: Proposal| {
+        let parts = crate::geometry::open_parts(&p.polygon, reads).into_iter();
+        parts.map(move |polygon| Proposal { polygon, ..p })
+    };
+    let boxes = voted.proposals.into_iter().chain(voted.more);
+    boxes.flat_map(open).collect()
+}
+
 /// The boxes of a vote on a raster of `work` pixels that neither cross one of `reads` nor
 /// repeat one of `proposals` or `further`.
 #[cfg(not(feature = "low"))]
@@ -1036,6 +1062,42 @@ mod tests {
         assert!(fine_boxes(narrow, &[small], &[], &[]).is_none());
         // Without reads, only a frame of more than 3000 pixels is voted again.
         assert!(empty_frame_boxes(frame, &[elsewhere(); EMPTY_MIN_BOXES], &[]).is_none());
+    }
+
+    #[test]
+    #[cfg(not(feature = "low"))]
+    fn a_sheet_votes_again_without_the_parts_already_read() {
+        // Two rows of three codes, close enough together to share the boxes of a row.
+        let (width, height) = (1600, 800);
+        let mut data = vec![255u8; width * height];
+        let origins: Vec<_> = (0..6)
+            .map(|i| (300 + i % 3 * 190, 200 + i / 3 * 200))
+            .collect();
+        for &(x0, y0) in &origins {
+            for x in (0..160).filter(|x| x * 7 % 11 < 5) {
+                for y in y0..y0 + 60 {
+                    data[y * width + x0 + x] = 0;
+                }
+            }
+        }
+        let frame = image(&data, width, height);
+        let read = |&(x, y): &(usize, usize)| {
+            let [x, y] = [x, y].map(|v| v as f64);
+            [[x, y], [x + 160., y], [x + 160., y + 60.], [x, y + 60.]]
+        };
+        let reads: Vec<Quad> = origins.iter().map(read).collect();
+        assert!(sheet_boxes(frame, SHEET_VALUES - 1, &[]).is_empty());
+        let covering = |boxes: &[Proposal], quad: &Quad| {
+            let covers = |p: &&Proposal| crate::geometry::overlap_quads(quad, &p.polygon).1 > 0.8;
+            boxes.iter().filter(covers).count()
+        };
+        let boxes = sheet_boxes(frame, SHEET_VALUES, &reads[1..]);
+        assert_eq!(covering(&boxes, &reads[0]), 1, "{boxes:?}");
+        for read in &reads[1..] {
+            assert_eq!(covering(&boxes, read), 0, "{boxes:?}");
+        }
+        let narrow = image(&data[..1500 * height], 1500, height);
+        assert!(sheet_boxes(narrow, SHEET_VALUES, &[]).is_empty());
     }
 
     /// A box of the first vote in a corner without symbols.

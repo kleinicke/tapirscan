@@ -186,6 +186,14 @@ fn read_boxes(
     Ok(reads)
 }
 
+/// The number of different values among `reads`.
+fn values(reads: &[Read]) -> usize {
+    let mut values: Vec<_> = reads.iter().map(|r| (&r.format, &r.text)).collect();
+    values.sort_unstable();
+    values.dedup();
+    values.len()
+}
+
 impl Scanner {
     /// The last pass over a frame in which nothing at all was read: the best box of a vote that
     /// counts faint edges as well, then the best ones of a vote on a finer raster, which a
@@ -419,37 +427,29 @@ impl Scanner {
                 // Small reads in a large frame: decode the boxes of a finer vote, the primary
                 // scan's when it voted again, with the first boxes' readers and then the gray
                 // readers. Retail symbols there are the primary scan's. A very large frame with
-                // several boxes and no linear read votes again too.
-                {
-                    let voted;
-                    let fine = if let Some(boxes) =
-                        primary.and_then(|p| p.fine_proposals.as_deref())
-                    {
-                        boxes
-                    } else {
-                        let linear: Vec<_> = reads
-                            .iter()
-                            .filter(|r| is_linear_read(r))
-                            .map(|r| r.polygon)
-                            .collect();
-                        voted = if linear.is_empty() {
-                            crate::segment_voting::empty_frame_boxes(image, proposals, further)
+                // several boxes and no linear read votes again too, and so does a sheet.
+                if oriented_mask != 0 {
+                    use crate::segment_voting::{empty_frame_boxes, fine_boxes, sheet_boxes};
+                    let linear = reads.iter().filter(|read| is_linear_read(read));
+                    let linear: Vec<_> = linear.map(|read| read.polygon).collect();
+                    let mut boxes =
+                        if let Some(fine) = primary.and_then(|p| p.fine_proposals.clone()) {
+                            fine
+                        } else if linear.is_empty() {
+                            empty_frame_boxes(image, proposals, further).unwrap_or_default()
                         } else {
-                            crate::segment_voting::fine_boxes(image, &linear, proposals, further)
-                        }
-                        .unwrap_or_default();
-                        &voted
-                    };
-                    let boxes: Vec<_> = fine
-                        .iter()
-                        .filter(|p| apart(reads, &p.polygon))
-                        .copied()
-                        .collect();
-                    if !boxes.is_empty() && oriented_mask != 0 {
-                        push_apart(
-                            reads,
-                            read_boxes(image, &boxes, oriented_mask, reads, sampler)?,
-                        );
+                            fine_boxes(image, &linear, proposals, further).unwrap_or_default()
+                        };
+                    boxes.retain(|p| apart(reads, &p.polygon));
+                    if !boxes.is_empty() {
+                        let found = read_boxes(image, &boxes, oriented_mask, reads, sampler)?;
+                        push_apart(reads, found);
+                    }
+                    let known: Vec<_> = reads.iter().map(|read| read.polygon).collect();
+                    let boxes = sheet_boxes(image, values(reads), &known);
+                    if !boxes.is_empty() {
+                        let found = read_boxes(image, &boxes, oriented_mask, reads, sampler)?;
+                        push_apart(reads, found);
                     }
                 }
                 if options.include_regions {

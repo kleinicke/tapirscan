@@ -46,7 +46,7 @@ fn recover_within(
     let mut reads = Vec::new();
     let mut refined = Vec::new();
     let mut unread = Vec::new();
-    for proposal in proposals.iter().take(32) {
+    for proposal in proposals {
         let before = reads.len() + refined.len();
         let candidate = Candidate::new(image, im, proposal.polygon, mask);
         candidate.scan(sampler, &mut budgets, &mut reads, &mut refined);

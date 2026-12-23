@@ -56,6 +56,44 @@ pub(crate) fn adjacent_strips(a: &crate::Quad, b: &crate::Quad) -> bool {
     shared >= 0.5 * (a1 - a0).min(b1 - b0) && gap < 0.05 * la.max(lb)
 }
 
+/// What the `reads` on `quad` leave of it along its first side: the parts at least half as
+/// long as the shortest read, or all of it without one.
+#[cfg(not(feature = "low"))]
+pub(crate) fn open_parts(quad: &crate::Quad, reads: &[crate::Quad]) -> Vec<crate::Quad> {
+    let [origin, right, far, down] = *quad;
+    let u = [right[0] - origin[0], right[1] - origin[1]];
+    let v = [down[0] - origin[0], down[1] - origin[1]];
+    let turn = u[0] * v[1] - u[1] * v[0];
+    let along = |p: [f64; 2]| ((p[0] - origin[0]) * v[1] - (p[1] - origin[1]) * v[0]) / turn;
+    let mut taken: Vec<[f64; 2]> = reads
+        .iter()
+        .filter(|read| {
+            let (a, b) = overlap_quads(quad, read);
+            a.max(b) > 0.1
+        })
+        .map(|read| {
+            let ends = read.map(along);
+            let least = ends.into_iter().fold(f64::INFINITY, f64::min);
+            [least, ends.into_iter().fold(f64::NEG_INFINITY, f64::max)]
+        })
+        .collect();
+    let least = taken.iter().map(|[start, end]| (end - start) / 2.);
+    let least = least.fold(1., f64::min);
+    taken.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    taken.push([1., 1.]);
+    let mut from = 0.;
+    let mut parts = Vec::new();
+    for [start, end] in taken {
+        if start - from >= least {
+            let near = [from, start].map(|along| lerp(origin, right, along));
+            let away = [start, from].map(|along| lerp(down, far, along));
+            parts.push([near[0], near[1], away[0], away[1]]);
+        }
+        from = from.max(end);
+    }
+    parts
+}
+
 /// Same convex clipping and 0.65 reconciliation basis as the research host.
 pub(crate) fn overlap_quads(first_quad: &crate::Quad, second_quad: &crate::Quad) -> (f64, f64) {
     let first_area = signed_area(first_quad).abs();
@@ -100,4 +138,28 @@ pub(crate) fn overlap_quads(first_quad: &crate::Quad, second_quad: &crate::Quad)
         intersection / first_area.min(second_area),
         intersection / first_area,
     )
+}
+
+#[cfg(all(test, not(feature = "low")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_leave_the_open_parts_of_a_box() {
+        // A box turned by 90 degrees, 100 pixels long and 20 wide, and reads on it.
+        let part = |from: f64, to: f64| [[20., from], [20., to], [0., to], [0., from]];
+        let quad = part(0., 100.);
+        assert_eq!(open_parts(&quad, &[]), [quad]);
+        let beside = [[60., 0.], [60., 100.], [40., 100.], [40., 0.]];
+        assert_eq!(open_parts(&quad, &[beside]), [quad]);
+        let parts = open_parts(&quad, &[part(75., 85.), part(20., 40.)]);
+        assert_eq!(parts.len(), 3, "{parts:?}");
+        for (open, [from, to]) in parts.iter().zip([[0., 20.], [40., 75.], [85., 100.]]) {
+            for (a, b) in open.iter().zip(part(from, to)) {
+                assert!(distance(*a, b) < 1e-9, "{open:?}");
+            }
+        }
+        // What is left beside a read as long as the box is too short for another.
+        assert_eq!(open_parts(&quad, &[part(-5., 95.)]).len(), 0);
+    }
 }
