@@ -31,19 +31,20 @@ pub(crate) fn hull(mut points: Vec<Point>) -> Vec<Point> {
     result
 }
 pub(crate) fn quad(mut poly: Vec<Point>) -> Option<[Point; 4]> {
+    // Twice the area that each point adds to the polygon.
+    let area = |poly: &[Point], i: usize| {
+        let n = poly.len();
+        cross(poly[(i + n - 1) % n], poly[i], poly[(i + 1) % n]).abs()
+    };
+    let mut areas: Vec<f32> = (0..poly.len()).map(|i| area(&poly, i)).collect();
     while poly.len() > 4 {
-        let i = (0..poly.len()).min_by(|&a, &b| {
-            let area = |i: usize| {
-                cross(
-                    poly[(i + poly.len() - 1) % poly.len()],
-                    poly[i],
-                    poly[(i + 1) % poly.len()],
-                )
-                .abs()
-            };
-            area(a).total_cmp(&area(b))
-        })?;
+        let i = (0..poly.len()).min_by(|&a, &b| areas[a].total_cmp(&areas[b]))?;
         poly.remove(i);
+        areas.remove(i);
+        let n = poly.len();
+        for beside in [(i + n - 1) % n, i % n] {
+            areas[beside] = area(&poly, beside);
+        }
     }
     if poly.len() != 4 {
         return None;
@@ -1321,10 +1322,10 @@ pub(crate) fn rectangle_transform(cols: usize, rows: usize, q: [Point; 4]) -> Op
     ])
 }
 /// Most wrong samples among the first `seen` ones of a border that may have `limit` in
-/// all. A border that fits spreads its errors or has a blank or solid first clock track of
-/// `cols` modules, half of them wrong; most others are given up on that track.
-fn allowed_errors(seen: usize, cols: usize, limit: usize) -> usize {
-    limit.min((8 + seen * 3 / 10).max(4 + seen.min(cols) / 2))
+/// all. Half of the samples of a grid that does not fit are wrong, so most of these are given
+/// up on the first clock track.
+fn allowed_errors(seen: usize, limit: usize) -> usize {
+    limit.min(4 + seen * 3 / 10)
 }
 #[inline]
 fn border_sample(edge: usize, at: usize, cols: usize, rows: usize) -> (usize, usize, bool) {
@@ -1408,7 +1409,7 @@ fn edge_errors_by_four(
             | bit(u32x4_extract_lane::<2>(index)) << 2
             | bit(u32x4_extract_lane::<3>(index)) << 3;
         *errors += usize::try_from((bits ^ expected).count_ones()).expect("a count of four bits");
-        if *errors > allowed_errors(seen + 4 * group, cols, error_limit) {
+        if *errors > allowed_errors(seen + 4 * group, error_limit) {
             return None;
         }
         moving = f32x4_add(moving, f32x4_splat(4.));
@@ -1458,7 +1459,7 @@ fn border(
                     crate::numeric::usize_f32(y) + 0.5,
                 )? != expected,
             );
-            if at % 4 == 3 && errors > allowed_errors(seen + at + 1, cols, error_limit) {
+            if at % 4 == 3 && errors > allowed_errors(seen + at + 1, error_limit) {
                 return None;
             }
         }
@@ -1698,6 +1699,12 @@ const CROP_PASS: Retries = Retries {
 };
 /// Largest border error of a grid that is sampled.
 const BORDER_ERROR: f32 = 0.2;
+/// Largest border error of a grid that is also refined on the gray levels, and that of a
+/// grid of at most [`FEW_MODULES`] on a completed outline: chance reads of so few codewords
+/// pass their check.
+const GRAY_ERROR: f32 = 0.16;
+const CHANCE_ERROR: f32 = 0.1;
+const FEW_MODULES: usize = 144;
 /// Width-to-height ratios of a module on the outlines tried for a symbol size, and those
 /// of a camera's usual tilt; outside the latter, the outline is not widened, and three
 /// quarters of the border error pass.
@@ -1889,7 +1896,10 @@ fn detect_with_retries(
                 // The best grid, and the best one of another size.
                 let best = hypotheses.first().map(|h| (h.1.w, h.1.h));
                 let other = hypotheses.iter().find(|h| Some((h.1.w, h.1.h)) != best);
-                let kept = hypotheses.first().into_iter().chain(other);
+                let kept = hypotheses.first().into_iter().chain(other).filter(|h| {
+                    let chance = completed.is_some() && h.1.w * h.1.h <= FEW_MODULES;
+                    h.0 <= if chance { CHANCE_ERROR } else { GRAY_ERROR }
+                });
                 unread.extend(kept.map(|h| (h.0, h.1, h.3, mode >= 2)));
             }
         }
@@ -2611,7 +2621,7 @@ mod region_error_tests {
     }
 
     #[test]
-    fn a_border_fits_with_one_blank_or_solid_clock_track_but_not_with_two() {
+    fn a_border_fits_with_a_third_of_a_clock_track_blank_or_solid_but_not_with_two() {
         for modules in [12, 24, 48, 64] {
             let (image, side) = clean_border(modules);
             let end = crate::numeric::usize_f32(side);
@@ -2621,7 +2631,9 @@ mod region_error_tests {
             assert_eq!(fit(&image), Some(0.));
             for ink in [false, true] {
                 let mut top = image.clone();
-                top[4..4 * side].fill(ink);
+                for row in top.chunks_exact_mut(side).take(4) {
+                    row[4..side / 3].fill(ink);
+                }
                 assert!(fit(&top).is_some(), "{modules} modules, ink {ink}");
             }
             assert_eq!(fit(&vec![true; side * side]), None);
