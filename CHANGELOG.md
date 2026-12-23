@@ -15,6 +15,9 @@
   dark ground, and unevenly printed ITF-14 codes with a valid check digit are read more
   often. Strongly blurred EAN and UPC codes are checked against the gray levels of their
   bars, so that they no longer give a wrong number with a valid check digit.
+- EAN and UPC codes that are small, blurred, slightly distorted or photographed at an angle
+  are read more often in Medium and Low, because each digit may lie a little off its place.
+  The left half of an EAN-13 code is reported less often as a UPC-E code.
 - Dense sheets of labels take about half the time in Medium. Low reads more codes on them
   and no longer reports extra values beside neighbouring labels. MaxiCode symbols printed
   light on dark are read more often.

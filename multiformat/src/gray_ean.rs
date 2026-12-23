@@ -8,26 +8,30 @@
 //! that passes the check, hardly any number that fails it to fit better, and no other
 //! placement to fit nearly as well with another number.
 use crate::blur::{System, bell, dot, interpolate, phi};
+use crate::linear::PARITY;
 use crate::numeric::{f32_usize, usize_f32};
 use std::ops::{Range, RangeInclusive};
 
 /// Samples per module.
 const SUB: usize = 2;
-/// Blurs tried for the guard bars, in modules, the others only near a fit of the first.
+/// Blurs tried for the guard bars, in modules, the others only where the first fits.
 const SIGMAS: [f32; 3] = [0.75, 0.45, 1.15];
-const NEAR: f32 = 0.3;
 /// The most by which bars are wider or narrower than drawn, in modules.
 const GROWTH: f32 = 0.5;
 /// Parts of other codes and codes with wide or narrow bars imitate the short symbols: one
-/// that does not fit with a residual below this must fill its box and have less growth, and
-/// none is blurred more than this in a part of its box.
+/// must fit with a residual below this or have less growth, and in a part of its box both and
+/// no more blur than this.
 const CLOSE: f32 = 0.08;
-const SHORT_GROWTH: f32 = 0.3;
+const SHORT_GROWTH: f32 = 0.35;
 const SHORT_BLUR: f32 = 1.4;
 /// A symbol curved by more modules than this must lead this many times as clearly: hidden
-/// bars bend the fit towards other digits.
+/// bars bend the fit towards other digits. So must a UPC-E of number system 1, of which there
+/// are hardly any.
 const BENT: f32 = 1.;
-const CLEARER: f32 = 2.5;
+const CLEARER: f32 = 3.;
+/// The greatest darkness behind a UPC-E of number system 1, between that of the ground and of
+/// the bars.
+const SHADE: f32 = 0.1;
 /// Changes between light and dark along a symbol, in shares of its edges, most of which
 /// strong blur hides and to which noise adds, and the least change that counts, in shares of
 /// the contrast of the box.
@@ -55,31 +59,35 @@ const PARTS: usize = 2;
 const LENGTHS: RangeInclusive<f32> = 0.3..=1.5;
 const GAP: f32 = 7.;
 const LIGHT: f32 = 0.6;
-/// Placements refined, of the short symbols fewer because other codes imitate them, their
-/// least distance in modules, the largest residual of the guard bars, and that of those at the
-/// ends alone, which dark ground close to them raises.
+/// Placements of the guard bars tried, their least distance in modules, the largest residual
+/// of the guard bars, and how many of the placements are refined.
 const PLACEMENTS: usize = 12;
-const SHORT_PLACEMENTS: usize = 6;
-const APART: f32 = 0.8;
-const MAX_GUARDS: f32 = 0.5;
-const MAX_ENDS: f32 = 0.6;
-/// Samples by which the middle guard bars may lie off the middle of the ends in a symbol
+const APART: f32 = 2.;
+const MAX_GUARDS: f32 = 0.8;
+const REFINED: usize = 4;
+/// Modules by which the middle guard bars may lie off the middle of the ends in a symbol
 /// seen at an angle, and what each adds to the residual: without it, bars of the digits
 /// replace the true ones.
-const MIDDLE: usize = 8;
-const ASIDE: f32 = 0.015;
+const MIDDLE: usize = 4;
+const ASIDE: f32 = 0.03;
+/// Modules by which the digits may lie to either side of the places that a placement gives
+/// them, and what the square of each module costs by which a digit lies further off than the
+/// one before.
+const ASTRAY: usize = 3;
+const STIFF: f32 = 0.028;
 /// Rounds of the refinement; each but the first halves the placements left, down to two.
 const ROUNDS: usize = 10;
 /// The largest residual before, after the first and after a later round that can still become
 /// a read: of a symbol in its box and of one in a part of it, EAN-13 first.
 const HOPE: [[[f32; 3]; 2]; 2] = [
-    [[0.5, 0.35, RESIDUAL], [0.5, 0.35, 0.2]],
-    [[0.4, 0.25, 0.2], [0.4, 0.3, 0.1]],
+    [[0.47, 0.33, RESIDUAL], [0.42, 0.36, RESIDUAL]],
+    [[0.4, 0.27, 0.22], [0.4, 0.3, 0.1]],
 ];
 /// Steps of a refinement at most, and the share of the residual that one must save for
 /// the next.
 const STEPS: usize = 6;
 const LEAST_GAIN: f32 = 0.02;
+const DAMPING: f32 = 0.01;
 /// The most that the bars of a symbol on a cylinder lie outside their even places, about
 /// 2.5 times as many modules.
 const CURVE: f32 = 6.;
@@ -95,7 +103,10 @@ const MAX_SHORT: f32 = 0.1;
 /// symbol, whose other digits leave more numbers to choose from.
 const WORST: f32 = 0.7;
 const WORST_SHORT: f32 = 0.5;
-const WORST_OF_ALL: f32 = 8.;
+const WORST_OF_ALL: f32 = 3.;
+/// The largest misfit of the guard bars at either end of a UPC-E: the negative of one with
+/// narrow margins on dark ground, seen backwards, has the digits of another but not these.
+const ENDS: f32 = 0.055;
 /// How much larger the residual of another number at the other placement kept must be.
 const RIVAL: f32 = 1.3;
 
@@ -104,11 +115,6 @@ const RIVAL: f32 = 1.3;
 const SET_A: [u8; 10] = [
     0b000_1101, 0b001_1001, 0b001_0011, 0b011_1101, 0b010_0011, 0b011_0001, 0b010_1111, 0b011_1011,
     0b011_0111, 0b000_1011,
-];
-/// Digits of the left half in set B for each first digit, the leftmost in the highest bit.
-const PARITY: [u8; 10] = [
-    0b00_0000, 0b00_1011, 0b00_1101, 0b00_1110, 0b01_0011, 0b01_1001, 0b01_1100, 0b01_0101,
-    0b01_0110, 0b01_1010,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -124,14 +130,6 @@ impl Symbol {
         match self {
             Self::Ean13 | Self::Upce => 6,
             Self::Ean8 => 4,
-        }
-    }
-    /// Placements to try, and to refine. The guard bars of UPC-E alone hardly tell which fit.
-    fn placements(self) -> [usize; 2] {
-        match self {
-            Self::Ean13 => [PLACEMENTS; 2],
-            Self::Ean8 => [SHORT_PLACEMENTS; 2],
-            Self::Upce => [PLACEMENTS, SHORT_PLACEMENTS],
         }
     }
     /// Drawn digits.
@@ -170,6 +168,12 @@ impl Symbol {
             Self::Upce => &[(0, 3, 0b101), (45, 6, 0b10_1010)],
         }
     }
+    /// Whether the number is a UPC-E of number system 1. Its first digit is in set A, like
+    /// that of an EAN-13, whose left half and next bar look exactly like one.
+    fn like_a_half(self, number: Number) -> bool {
+        self == Self::Upce && number >> (SETS + 5) == 0
+    }
+
     /// Whether both halves repeat one digit, as evenly spaced lines seem to.
     fn even(self, number: Number) -> bool {
         let half = self.half();
@@ -339,24 +343,36 @@ fn search(symbol: Symbol, profile: &[f32], inner: [f32; 2], search: Search) -> O
     let backward: Vec<f32> = forward.iter().rev().copied().collect();
     let last = usize_f32(profile.len() - 1);
     let readers = [&forward, &backward].map(|dark| Reader { symbol, dark });
+    let templates = SIGMAS.map(|sigma| readers[0].template(sigma));
     let changes = changes(&forward, inner);
-    let forwards = readers[0].placements(inner, search, &changes);
+    let forwards = readers[0].placements(&templates, inner, search, &changes);
     // Only the guard bars of UPC-E tell the directions apart.
     let backwards = if symbol == Symbol::Upce {
         let changes: Vec<f32> = changes.iter().rev().map(|at| last - at).collect();
-        readers[1].placements([last - inner[1], last - inner[0]], search, &changes)
+        readers[1].placements(
+            &templates,
+            [last - inner[1], last - inner[0]],
+            search,
+            &changes,
+        )
     } else {
-        let mirrored = |s: &State| State {
+        let mirrored = |s: State| State {
             left: last - s.right,
             right: last - s.left,
             tau: -s.tau,
-            ..*s
+            ..s
         };
-        forwards.iter().map(mirrored).collect()
+        forwards
+            .iter()
+            .map(|&(s, template)| (mirrored(s), template))
+            .collect()
     };
     let mut trials: Vec<Trial> = Vec::new();
-    trials.extend(forwards.into_iter().map(|s| readers[0].trial(s, false)));
-    trials.extend(backwards.into_iter().map(|s| readers[1].trial(s, true)));
+    for (placements, reversed) in [(forwards, false), (backwards, true)] {
+        let trial =
+            |(state, template)| readers[usize::from(reversed)].trial(state, template, reversed);
+        trials.extend(placements.into_iter().map(trial));
+    }
     let hope = HOPE[usize::from(search.part)][usize::from(symbol != Symbol::Ean13)];
     // Keep the best trials; whether they can still become a read.
     let rank = |trials: &mut Vec<Trial>, kept: usize, round: usize| {
@@ -371,16 +387,14 @@ fn search(symbol: Symbol, profile: &[f32], inner: [f32; 2], search: Search) -> O
             readers[usize::from(trial.reversed)].decode(trial);
         }
     };
-    decode(&mut trials);
-    let [_, refined] = symbol.placements();
-    if !rank(&mut trials, refined, 0) {
+    if !rank(&mut trials, REFINED, 0) {
         return None;
     }
     for round in 0..ROUNDS {
         for trial in trials.iter_mut().filter(|t| !t.settled) {
             readers[usize::from(trial.reversed)].refine(trial);
         }
-        if !rank(&mut trials, (refined >> round).max(2), round + 1) {
+        if !rank(&mut trials, (REFINED >> round).max(2), round + 1) {
             return None;
         }
         decode(&mut trials);
@@ -389,7 +403,10 @@ fn search(symbol: Symbol, profile: &[f32], inner: [f32; 2], search: Search) -> O
         }
     }
     let best = trials.first().filter(|t| {
-        t.convinces(symbol, search.part) && readers[usize::from(t.reversed)].fits_evenly(t)
+        let reader = &readers[usize::from(t.reversed)];
+        t.convinces(symbol, search.part)
+            && reader.fits_evenly(t)
+            && (!symbol.like_a_half(t.number) || reader.shade_behind(t) < SHADE)
     })?;
     if trials
         .iter()
@@ -570,6 +587,8 @@ const SETS: u32 = 48;
 type Shape = [f32; 7 * SUB];
 /// Costs of the values 0 to 9 of a digit.
 type Costs = [f32; 10];
+/// Costs of each shift of a digit or of guard bars by up to [`ASTRAY`] modules.
+type Shifts = [f32; 2 * ASTRAY + 1];
 /// The two cheapest numbers.
 type Two = [(f32, Number); 2];
 const NONE: Two = [(f32::INFINITY, 0); 2];
@@ -666,6 +685,57 @@ fn upce(a: &[Costs], b: &[Costs]) -> Two {
     best
 }
 
+/// The digits of a set, drawn in the places `digits` of a symbol.
+struct Set {
+    digits: Range<usize>,
+    /// The first digit in each place.
+    first: Vec<Shape>,
+    /// What differs from the first digit, and its square. The digits of a set and its mirror
+    /// begin and end alike, so that this is the same everywhere.
+    shapes: [(Shape, f32); 10],
+}
+
+impl Set {
+    /// The costs of all digits in place `i` that begins with `seen`.
+    fn costs(&self, i: usize, seen: &[f32]) -> Costs {
+        let mut rest = self.first[i - self.digits.start];
+        rest.iter_mut().zip(seen).for_each(|(r, s)| *r = s - *r);
+        let own: f32 = rest.iter().map(|v| v * v).sum();
+        self.shapes.each_ref().map(|(shape, norm)| {
+            let product: f32 = shape.iter().zip(&rest).map(|(a, b)| a * b).sum();
+            (own - 2. * product + norm) / usize_f32(7 * SUB)
+        })
+    }
+}
+
+/// The cheapest shift of each part, neighbours of which cost [`STIFF`] to lie apart.
+fn cheapest_shifts(parts: &[Shifts]) -> Vec<usize> {
+    let mut sums = Shifts::default();
+    let mut origins = Vec::new();
+    for costs in parts {
+        let before: [(f32, usize); 2 * ASTRAY + 1] = std::array::from_fn(|to| {
+            (0..sums.len())
+                .map(|from| {
+                    let turn = usize_f32(from.abs_diff(to));
+                    (sums[from] + STIFF * turn * turn, from)
+                })
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+                .unwrap_or((0., to))
+        });
+        sums = std::array::from_fn(|to| before[to].0 + costs[to]);
+        origins.push(before.map(|(_, from)| from));
+    }
+    let last = (0..sums.len()).min_by(|a, b| sums[*a].total_cmp(&sums[*b]));
+    let mut shifts = Vec::new();
+    let mut shift = last.unwrap_or(ASTRAY);
+    for origin in origins.iter().rev() {
+        shifts.push(shift);
+        shift = origin[shift];
+    }
+    shifts.reverse();
+    shifts
+}
+
 struct Reader<'a> {
     symbol: Symbol,
     dark: &'a [f32],
@@ -701,12 +771,14 @@ impl Guards {
     }
 }
 
-/// The guard bars drawn with one blur, those at the ends alone and all.
+/// A symbol of unknown digits drawn with one blur: the guard bars, those at the ends alone
+/// and all, and the digits.
 struct Template {
     sigma: f32,
     drawn: Vec<f32>,
     ends: Guards,
     all: Guards,
+    sets: [Set; 3],
 }
 
 impl Template {
@@ -715,28 +787,17 @@ impl Template {
     /// badly or the symbol has no middle guard bars.
     fn fit(&self, ends: Seen, middle: Option<impl Fn(usize) -> Seen>) -> (f32, f32) {
         let alone = self.ends.residual(ends);
-        let Some(middle) = middle.filter(|_| alone < MAX_ENDS) else {
+        let Some(middle) = middle.filter(|_| alone < MAX_GUARDS) else {
             return (alone, 0.);
         };
-        let at = |place: usize| {
-            let off = usize_f32(place) - usize_f32(MIDDLE);
-            let residual = self.all.residual(add(ends, middle(place)));
-            (residual + ASIDE * off.abs(), off / usize_f32(SUB), place)
-        };
-        // Every second place, then the two beside the best of them.
-        let mut best = at(1);
-        for place in (3..2 * MIDDLE).step_by(2) {
-            let next = at(place);
-            if next.0 < best.0 {
-                best = next;
-            }
-        }
-        for next in [best.2 - 1, best.2 + 1].map(at) {
-            if next.0 < best.0 {
-                best = next;
-            }
-        }
-        (best.0, best.1)
+        (0..=2 * MIDDLE)
+            .map(|place| {
+                let off = usize_f32(place) - usize_f32(MIDDLE);
+                let residual = self.all.residual(add(ends, middle(place)));
+                (residual + ASIDE * off.abs(), off)
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .unwrap_or((alone, 0.))
     }
 }
 
@@ -761,14 +822,19 @@ impl Trial {
     /// clearly.
     fn convinces(&self, symbol: Symbol, part: bool) -> bool {
         let residual = self.fit.residual;
-        let clearer = if self.state.curve > BENT { CLEARER } else { 1. };
+        let doubtful = self.state.curve > BENT || symbol.like_a_half(self.number);
+        let clearer = if doubtful { CLEARER } else { 1. };
+        let close = residual < CLOSE;
+        let even = self.state.growth.abs() <= SHORT_GROWTH;
         residual < RESIDUAL
             && !symbol.even(self.number)
             && self.lead > clearer * symbol.least_lead(residual)
             && self.short <= MAX_SHORT * self.lead
-            && (symbol == Symbol::Ean13
-                || (!part || self.state.sigma <= SHORT_BLUR)
-                    && (residual < CLOSE || !part && self.state.growth.abs() <= SHORT_GROWTH))
+            && match (symbol, part) {
+                (Symbol::Ean13, _) => true,
+                (_, true) => close && even && self.state.sigma <= SHORT_BLUR,
+                (_, false) => close || even,
+            }
     }
 }
 
@@ -818,44 +884,43 @@ impl Reader<'_> {
         bits
     }
 
-    /// The two numbers that fit `seen`, in darkness from 0 to 1, best and pass the check,
-    /// and the least cost of any number; `context` are the modules around each digit.
-    fn numbers(&self, seen: &[f32], state: State, context: Modules) -> (Two, f32) {
-        let half = self.symbol.half();
-        let edges = Edges::new(state.sigma, state.growth);
-        // The digits of a set and its mirror begin and end alike, so that what differs from
-        // the first digit is the same everywhere.
-        let shapes = |set: fn(usize) -> Modules, first: Modules| -> [(Shape, f32); 10] {
-            let drawn = |bits: Modules| {
-                let mut drawn = [0.; 7 * SUB];
-                edges.draw(bits, QUIET, &mut drawn);
-                drawn
-            };
-            let base = drawn(first);
-            std::array::from_fn(|v| {
-                let mut shape = drawn(set(v));
-                shape.iter_mut().zip(base).for_each(|(v, b)| *v -= b);
-                (shape, shape.iter().map(|v| v * v).sum())
-            })
+    /// The digits of the sets A to C between those of `number`.
+    fn sets(&self, number: Number, sigma: f32, growth: f32) -> [Set; 3] {
+        let edges = Edges::new(sigma, growth);
+        let context = self.modules(number);
+        let drawn = |bits: Modules, from: usize| {
+            let mut drawn = [0.; 7 * SUB];
+            edges.draw(bits, QUIET + from, &mut drawn);
+            drawn
         };
-        let costs = |i: usize, first: Modules, shapes: &[(Shape, f32); 10]| -> Costs {
-            let at = self.symbol.digit(i);
-            let mut rest = [0.; 7 * SUB];
-            edges.draw(context & !(0x7f << at) | first << at, QUIET + at, &mut rest);
-            for (r, s) in rest.iter_mut().zip(&seen[(QUIET + at) * SUB..]) {
-                *r = s - *r;
+        let (half, count) = (self.symbol.half(), self.symbol.count());
+        let digits = [0..half, 0..half, half..count];
+        std::array::from_fn(|k| {
+            let (set, digits) = ([set_a, set_b, set_c][k], digits[k].clone());
+            let alone = drawn(set(0), 0);
+            let places = digits.clone().map(|i| self.symbol.digit(i));
+            Set {
+                first: places
+                    .map(|at| drawn(context & !(0x7f << at) | set(0) << at, at))
+                    .collect(),
+                shapes: std::array::from_fn(|v| {
+                    let mut shape = drawn(set(v), 0);
+                    shape.iter_mut().zip(alone).for_each(|(v, b)| *v -= b);
+                    (shape, shape.iter().map(|v| v * v).sum())
+                }),
+                digits,
             }
-            let own: f32 = rest.iter().map(|v| v * v).sum();
-            shapes.each_ref().map(|(shape, norm)| {
-                let product: f32 = shape.iter().zip(&rest).map(|(a, b)| a * b).sum();
-                (own - 2. * product + norm) / usize_f32(7 * SUB)
-            })
-        };
-        let left = |set: fn(usize) -> Modules| -> Vec<Costs> {
-            let shapes = shapes(set, set_a(0));
-            (0..half).map(|i| costs(i, set_a(0), &shapes)).collect()
-        };
-        let (a, b) = (left(set_a), left(set_b));
+        })
+    }
+
+    /// The two numbers of digits from `sets` that fit `seen`, in darkness from 0 to 1, best
+    /// and pass the check, and the least cost of any number.
+    fn numbers(&self, seen: &[f32], sets: &[Set; 3]) -> (Two, f32) {
+        let half = self.symbol.half();
+        let [a, b, c] = sets.each_ref().map(|set| -> Vec<Costs> {
+            let costs = |i| set.costs(i, &seen[(QUIET + self.symbol.digit(i)) * SUB..]);
+            set.digits.clone().map(costs).collect()
+        });
         if self.symbol == Symbol::Upce {
             let free = UPCE_PARITY
                 .map(|p| chosen(p, &a, &b).map(least).sum::<f32>())
@@ -863,10 +928,6 @@ impl Reader<'_> {
                 .fold(f32::INFINITY, f32::min);
             return (upce(&a, &b), free);
         }
-        let shapes = shapes(set_c, set_c(0));
-        let c: Vec<Costs> = (half..2 * half)
-            .map(|i| costs(i, set_c(0), &shapes))
-            .collect();
         let right = cheapest(c.iter().zip(WEIGHTS));
         let rest: f32 = c.iter().map(least).sum();
         // First digits, which only EAN-13 has, by the least cost of any digits with their sets.
@@ -914,8 +975,7 @@ impl Reader<'_> {
             .collect()
     }
 
-    /// The guard bars at `spans` drawn with the blur `sigma`.
-    fn template(&self, sigma: f32, spans: &[Range<usize>]) -> Template {
+    fn template(&self, sigma: f32) -> Template {
         let state = State {
             left: 0.,
             right: 0.,
@@ -926,23 +986,26 @@ impl Reader<'_> {
         };
         // Digits begin and end with a light and a dark module next to the guards.
         let drawn = self.draw(0, state);
+        let spans = self.spans();
         let ends = [spans[0].clone(), spans[spans.len() - 1].clone()];
         Template {
             sigma,
             ends: Guards::new(&drawn, &ends),
-            all: Guards::new(&drawn, spans),
+            all: Guards::new(&drawn, &spans),
             drawn,
+            sets: self.sets(0, sigma, 0.),
         }
     }
 
     /// Placements of the guard bars near the ends `inner`, best first, between which `changes`
     /// between light and dark are as many as in a symbol.
-    fn placements(
+    fn placements<'a>(
         &self,
+        templates: &'a [Template],
         inner: [f32; 2],
         Search { reach, least, .. }: Search,
         changes: &[f32],
-    ) -> Vec<State> {
+    ) -> Vec<(State, &'a Template)> {
         let bits = self.modules(0);
         let edges = usize_f32((bits ^ bits << 1).count_ones() as usize);
         let plausible = |left: f32, right: f32| {
@@ -954,11 +1017,10 @@ impl Reader<'_> {
         let spans = self.spans();
         let (first, last) = (&spans[0], &spans[spans.len() - 1]);
         let middle = spans[1..spans.len() - 1].first();
-        let templates = SIGMAS.map(|sigma| self.template(sigma, &spans));
         let mut all = Vec::new();
         let (mut row, mut sums) = (Vec::new(), Vec::new());
-        for k in 0..=f32_usize((1. + 2. * reach - least) * 2. * modules) {
-            let wide = width * (least + usize_f32(k) / (2. * modules));
+        for k in 0..=f32_usize((1. + 2. * reach - least) * modules) {
+            let wide = width * (least + usize_f32(k) / modules);
             let step = wide / (modules * usize_f32(SUB));
             // Left ends a sample apart, so that they share the samples.
             let from = (inner[0] - reach * width).max(inner[1] - reach * width - wide);
@@ -994,17 +1056,17 @@ impl Reader<'_> {
                     dot(&row[from..to], &drawn[span.clone()]),
                 ]
             };
-            for template in &templates {
+            for template in templates {
                 let drawn = &template.drawn;
                 for (shift, near) in near.iter_mut().enumerate().filter(|(_, near)| **near) {
                     let ends = [first, last].map(|span| seen(span, drawn, span.start + shift));
                     let middle = middle.map(|span| {
-                        let from = span.start + shift - MIDDLE;
-                        move |place| seen(span, drawn, from + place)
+                        let from = span.start + shift - MIDDLE * SUB;
+                        move |place| seen(span, drawn, from + place * SUB)
                     });
                     let (residual, tau) = template.fit(add(ends[0], ends[1]), middle);
-                    *near = residual < MAX_GUARDS + NEAR;
-                    if residual < MAX_GUARDS {
+                    *near = residual < MAX_GUARDS;
+                    if *near {
                         let state = State {
                             left: left(shift),
                             right: left(shift) + wide,
@@ -1013,23 +1075,28 @@ impl Reader<'_> {
                             sigma: template.sigma,
                             growth: 0.,
                         };
-                        all.push((residual, state));
+                        all.push((residual, state, template));
                     }
                 }
             }
         }
         all.sort_by(|a, b| a.0.total_cmp(&b.0));
         let apart = APART * width / modules;
-        let mut out: Vec<State> = Vec::new();
-        for (_, state) in all {
-            let near = |s: &State| {
+        // Other codes imitate EAN-8, and the guard bars of UPC-E alone hardly tell which fit.
+        let most = match self.symbol {
+            Symbol::Ean8 => PLACEMENTS / 2,
+            Symbol::Ean13 | Symbol::Upce => PLACEMENTS,
+        };
+        let mut out: Vec<(State, &Template)> = Vec::new();
+        for (_, state, template) in all {
+            let near = |(s, _): &(State, _)| {
                 (s.left - state.left).abs() <= apart
                     && (s.right - state.right).abs() <= apart
                     && (s.tau - state.tau).abs() <= 1.
             };
             if !out.iter().any(near) {
-                out.push(state);
-                if out.len() == self.symbol.placements()[0] {
+                out.push((state, template));
+                if out.len() == most {
                     break;
                 }
             }
@@ -1037,10 +1104,59 @@ impl Reader<'_> {
         out
     }
 
-    fn trial(&self, state: State, reversed: bool) -> Trial {
+    /// `state` moved to where the guard bars and each digit, whatever its value, fit best:
+    /// wide bars, waves and an angle move the digits off the places between the guard bars.
+    fn aligned(&self, state: State, template: &Template) -> State {
+        let Template { drawn, sets, .. } = template;
         let seen = self.observe(state);
-        let fit = Fit::levels(&self.draw(0, state), &seen, &self.spans());
-        Trial {
+        let normal = Fit::levels(drawn, &seen, &self.spans()).normalized(&seen);
+        // The middles of all parts of the symbol, and their costs at each shift.
+        let mut parts: Vec<(f32, Shifts)> = Vec::new();
+        let mut add = |at: usize, length: usize, cost: &dyn Fn(&[f32]) -> f32| {
+            let from = (QUIET + at - ASTRAY) * SUB;
+            let costs = std::array::from_fn(|shift| cost(&normal[from + shift * SUB..]));
+            parts.push((usize_f32(at) + usize_f32(length) / 2., costs));
+        };
+        for &(at, length, _) in self.symbol.guards() {
+            let drawn = &drawn[(QUIET + at) * SUB..][..length * SUB];
+            add(at, length, &|seen| {
+                let pairs = drawn.iter().zip(seen);
+                pairs.map(|(d, s)| (s - d) * (s - d)).sum::<f32>() / usize_f32(7 * SUB)
+            });
+        }
+        for i in 0..self.symbol.count() {
+            add(self.symbol.digit(i), 7, &|seen| {
+                let sets = sets.iter().filter(|set| set.digits.contains(&i));
+                let costs = sets.map(|set| least(&set.costs(i, seen)));
+                costs.fold(f32::INFINITY, f32::min)
+            });
+        }
+        parts.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let (middles, costs): (Vec<f32>, Vec<Shifts>) = parts.into_iter().unzip();
+        let modules = usize_f32(self.symbol.modules());
+        let mut system = System::<4>::EMPTY;
+        for (middle, shift) in middles.into_iter().zip(cheapest_shifts(&costs)) {
+            let off = usize_f32(shift) - usize_f32(ASTRAY);
+            system.add(&places(middle / modules), off);
+        }
+        let Some([left, right, tau, curve]) = system.solve(DAMPING, 1e-3) else {
+            return state;
+        };
+        let pitch = (state.right - state.left) / modules;
+        State {
+            left: state.left + left * pitch,
+            right: state.right + right * pitch,
+            tau: (state.tau + tau).clamp(-TAU, TAU),
+            curve: (state.curve + curve).clamp(0., CURVE),
+            ..state
+        }
+    }
+
+    fn trial(&self, state: State, template: &Template, reversed: bool) -> Trial {
+        let state = self.aligned(state, template);
+        let seen = self.observe(state);
+        let fit = Fit::levels(&template.drawn, &seen, &self.spans());
+        let mut trial = Trial {
             state,
             reversed,
             seen,
@@ -1049,20 +1165,44 @@ impl Reader<'_> {
             lead: 0.,
             short: 0.,
             settled: false,
-        }
+        };
+        self.choose(&mut trial, &template.sets);
+        trial
+    }
+
+    /// How dark the seven modules behind the symbol are, without the first, which is in the
+    /// blur of the last bar.
+    fn shade_behind(&self, trial: &Trial) -> f32 {
+        let State { left, right, .. } = trial.state;
+        let Fit {
+            gain, base, slope, ..
+        } = trial.fit;
+        let pitch = (right - left) / usize_f32(self.symbol.modules());
+        let end = (QUIET + self.symbol.modules()) * SUB;
+        let samples = end + SUB..end + 7 * SUB;
+        let count = usize_f32(samples.len());
+        let dark = samples.map(|i| {
+            let seen = interpolate(self.dark, left + place(i) * pitch);
+            (seen - base - slope * usize_f32(i)) / gain
+        });
+        dark.sum::<f32>() / count
     }
 
     /// Whether no digit fits so much worse than the others that it may be another one.
     fn fits_evenly(&self, trial: &Trial) -> bool {
         let drawn = self.draw(trial.number, trial.state);
         let seen = trial.fit.normalized(&trial.seen);
+        let misfit = |at: usize, length: usize| {
+            let span = (QUIET + at) * SUB..(QUIET + at + length) * SUB;
+            let pairs = seen[span.clone()].iter().zip(&drawn[span]);
+            pairs.map(|(s, d)| (s - d) * (s - d)).sum::<f32>() / usize_f32(length * SUB)
+        };
+        let mut guards = self.symbol.guards().iter();
+        if self.symbol == Symbol::Upce && guards.any(|&(at, length, _)| misfit(at, length) > ENDS) {
+            return false;
+        }
         let mut misfits: Vec<f32> = (0..self.symbol.count())
-            .map(|i| {
-                let from = (QUIET + self.symbol.digit(i)) * SUB;
-                let digit = from..from + 7 * SUB;
-                let pairs = seen[digit.clone()].iter().zip(&drawn[digit]);
-                pairs.map(|(s, d)| (s - d) * (s - d)).sum::<f32>() / usize_f32(7 * SUB)
-            })
+            .map(|i| misfit(self.symbol.digit(i), 7))
             .collect();
         misfits.sort_by(f32::total_cmp);
         let worst = misfits[misfits.len() - 1];
@@ -1076,9 +1216,14 @@ impl Reader<'_> {
 
     /// Choose the digits that fit the state best.
     fn decode(&self, trial: &mut Trial) {
-        let context = self.modules(trial.number);
+        let State { sigma, growth, .. } = trial.state;
+        self.choose(trial, &self.sets(trial.number, sigma, growth));
+    }
+
+    /// Choose them from the `sets` drawn for the state.
+    fn choose(&self, trial: &mut Trial, sets: &[Set; 3]) {
         let normal = trial.fit.normalized(&trial.seen);
-        let ([(cost, number), (next, _)], free) = self.numbers(&normal, trial.state, context);
+        let ([(cost, number), (next, _)], free) = self.numbers(&normal, sets);
         trial.lead = next - cost;
         trial.short = cost - free;
         trial.settled = number == trial.number;
@@ -1096,7 +1241,6 @@ impl Reader<'_> {
     fn step(&self, trial: &mut Trial) -> bool {
         /// Modules to either side over which the slope of the row is taken.
         const SIDE: f32 = 0.3;
-        const DAMPING: f32 = 0.01;
         let State { sigma, growth, .. } = trial.state;
         let modules = usize_f32(self.symbol.modules());
         let pitch = (trial.state.right - trial.state.left) / modules;
@@ -1123,18 +1267,18 @@ impl Reader<'_> {
         let mut system = System::<UNKNOWNS>::EMPTY;
         for (i, seen) in trial.seen.iter().enumerate() {
             let t = place(i) / modules;
-            let u = 2. * t - 1.;
             let rise = (after[i] - before[i]) / (2. * SIDE);
+            let [left, right, tau, curve] = places(t).map(|by| -by * rise);
             let row = [
-                (t - 1.) * rise,
-                -t * rise,
-                (u * u - 1.) * rise,
-                (u * u * u - u) * rise,
+                left,
+                right,
+                tau,
+                curve,
                 gain * blurred[i],
                 gain * grown[i],
                 gain * drawn[i],
                 gain,
-                gain * u,
+                gain * (2. * t - 1.),
             ];
             system.add(&row, seen - gain * drawn[i] - base - slope * usize_f32(i));
         }
@@ -1180,6 +1324,13 @@ impl Geometry {
         let t = module / self.modules;
         self.left + (self.right - self.left) * t * (1. + self.bend) / (1. + self.bend * t)
     }
+}
+
+/// How far the left and right end, `tau` and the curve, each a module more, move the place at
+/// a share `t` of the symbol.
+fn places(t: f32) -> [f32; 4] {
+    let u = 2. * t - 1.;
+    [1. - t, t, 1. - u * u, u - u * u * u]
 }
 
 /// Modules from the start of the symbol to sample `i`.
@@ -1334,18 +1485,21 @@ mod tests {
 
     #[test]
     fn a_symbol_seen_at_an_angle_reads_in_both_directions() {
-        for (symbol, modules, expected) in [
-            (Symbol::Ean13, EAN13, "4006381333931"),
-            (Symbol::Ean8, EAN8, "73513537"),
-            (Symbol::Upce, UPCE, "04252614"),
+        for (symbol, modules, expected, share) in [
+            (Symbol::Ean13, EAN13, "4006381333931", 0.15),
+            (Symbol::Ean13, EAN13, "4006381333931", 0.25),
+            (Symbol::Ean8, EAN8, "73513537", 0.15),
+            (Symbol::Ean8, EAN8, "73513537", 0.35),
+            (Symbol::Upce, UPCE, "04252614", 0.15),
+            (Symbol::Upce, UPCE, "04252614", 0.35),
         ] {
             let flat = row(modules);
             let last = usize_f32(flat.len() - 1);
-            // The far end of the row is drawn smaller than the near one.
+            // The far end of the row is drawn smaller than the near one, by this share.
             let mut row: Vec<f32> = (0..flat.len())
                 .map(|i| {
                     let t = usize_f32(i) / last;
-                    crate::blur::interpolate(&flat, last * t * 0.85 / (1. - 0.15 * t))
+                    crate::blur::interpolate(&flat, last * t * (1. - share) / (1. - share * t))
                 })
                 .collect();
             for _ in 0..2 {
@@ -1416,7 +1570,15 @@ mod tests {
             let whole = row(modules);
             let mut found = 0;
             for from in (0..modules.len()).step_by(2) {
-                for (wide, level) in [(1, 125.), (4, 40.), (8, 210.), (12, 40.), (16, 210.)] {
+                let covers = [
+                    (1, 125.),
+                    (4, 40.),
+                    (8, 210.),
+                    (12, 40.),
+                    (12, 125.),
+                    (16, 210.),
+                ];
+                for (wide, level) in covers {
                     let mut row = whole.clone();
                     let covered = row.iter_mut().skip((BEFORE + from) * PITCH);
                     covered.take(wide * PITCH).for_each(|v| *v = level);
@@ -1429,6 +1591,54 @@ mod tests {
             // A thin line across the bars seldom hides the number.
             assert!(4 * found > modules.len(), "{symbol:?}: {found}");
         }
+    }
+
+    /// Reads a UPC-E whose bars are blurred by a box of 0.75 modules, from its exact ends.
+    fn sharp_upce(modules: &str) -> Option<String> {
+        let sharp: Vec<f32> = modules
+            .bytes()
+            .flat_map(|m| [if m == b'1' { 40. } else { 210. }; PITCH])
+            .collect();
+        let row: Vec<f32> = (0..sharp.len())
+            .map(|i| {
+                let around = &sharp[i.saturating_sub(1)..(i + 2).min(sharp.len())];
+                around.iter().sum::<f32>() / usize_f32(around.len())
+            })
+            .collect();
+        let inner = [BEFORE * PITCH, row.len() - BEFORE * PITCH].map(usize_f32);
+        read(Symbol::Upce, &row, inner).map(|found| found.text)
+    }
+
+    #[test]
+    fn the_left_half_of_an_ean13_does_not_read_as_a_upce() {
+        let upce = "101010111100111010001101011001101111010011101010101";
+        let rest = "00111011011001100110111001011101001110010101";
+        assert_eq!(text(Symbol::Upce, &row(upce)).as_deref(), Some("16401347"));
+        let row = row(&format!("{upce}{rest}"));
+        assert_eq!(text(Symbol::Ean13, &row).as_deref(), Some("7640134521090"));
+        let half = [BEFORE, BEFORE + upce.len()].map(|m| usize_f32(m * PITCH));
+        assert!(read(Symbol::Upce, &row, half).is_none());
+    }
+
+    #[test]
+    fn a_strip_of_a_upce_does_not_read_as_another() {
+        // 06934071 with one light module before it on dark ground.
+        let modules = "101000010100101110111101001110100011010111011010101";
+        let (dark, light) = ("1".repeat(BEFORE - 1), "0".repeat(BEFORE));
+        let read = sharp_upce(&format!("{dark}0{modules}{light}"));
+        assert!(read.is_none_or(|text| text == "06934071"));
+    }
+
+    #[test]
+    fn the_negative_of_a_upce_with_narrow_margins_does_not_read() {
+        // 00922968 and one module to either side, the dark modules light.
+        let modules = "01010100111000101100110110010011000101100001010101010";
+        let negative: String = modules
+            .bytes()
+            .map(|m| if m == b'1' { '0' } else { '1' })
+            .collect();
+        let light = "0".repeat(BEFORE);
+        assert_eq!(sharp_upce(&format!("{light}{negative}{light}")), None);
     }
 
     #[test]
