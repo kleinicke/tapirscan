@@ -9,6 +9,10 @@
 - The Rust crate and the native library contain one engine that takes the mode as an
   option, instead of one engine per mode. The native library is 19 % smaller. Every build of
   the crate can scan in Low; the `mode-low` feature is still accepted.
+- EAN-13 and UPC-A codes under a spot of glare, EAN and UPC labels with narrow margins on
+  dark ground, and unevenly printed ITF-14 codes with a valid check digit are read more
+  often. Strongly blurred EAN and UPC codes are checked against the gray levels of their
+  bars, so that they no longer give a wrong number with a valid check digit.
 - Dense sheets of labels take about half the time in Medium. Low reads more codes on them
   and no longer reports extra values beside neighbouring labels. MaxiCode symbols printed
   light on dark are read more often.
