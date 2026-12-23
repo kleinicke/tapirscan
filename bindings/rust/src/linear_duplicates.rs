@@ -119,29 +119,38 @@ impl Evidence<'_> {
         false
     }
 
-    fn gap_free(&mut self, a: Quad, b: Quad) -> bool {
-        let al = line(a);
-        let bl = line(b);
+    /// Whether each row from the middle of `a` to the middle of `b`, half a pixel apart, has
+    /// contrast; `None` for reads on one row or far apart.
+    fn contrasts(&mut self, a: Quad, b: Quad) -> Option<impl Iterator<Item = bool>> {
+        let (al, bl) = (line(a), line(b));
         let count = (distance(al[0], bl[0]).max(distance(al[1], bl[1])) * 2.).ceil();
         if !(1.0..=768.).contains(&count) {
-            return false;
+            return None;
         }
         let steps = barcode_research_core::numeric::f64_usize(count);
-        for i in 0..=steps {
+        Some((0..=steps).map(move |i| {
             let f = barcode_research_core::numeric::usize_f64(i) / count;
-            let left = [
-                al[0][0] + (bl[0][0] - al[0][0]) * f,
-                al[0][1] + (bl[0][1] - al[0][1]) * f,
-            ];
-            let right = [
-                al[1][0] + (bl[1][0] - al[1][0]) * f,
-                al[1][1] + (bl[1][1] - al[1][1]) * f,
-            ];
-            if !self.has_contrast(left, right) {
-                return false;
-            }
-        }
-        true
+            let [left, right] = [0, 1].map(|k| crate::geometry::lerp(al[k], bl[k], f));
+            self.has_contrast(left, right)
+        }))
+    }
+    fn gap_free(&mut self, a: Quad, b: Quad) -> bool {
+        self.contrasts(a, b)
+            .is_some_and(|mut rows| rows.all(|contrast| contrast))
+    }
+    /// Whether `a` and `b` are adjacent strips of one symbol, not equal symbols with a blank
+    /// strip of at least two pixels between them.
+    fn strips(&mut self, a: Quad, b: Quad) -> bool {
+        const ROWS: usize = 4;
+        let mut blank = 0;
+        let mut divides = |contrast| {
+            blank = if contrast { 0 } else { blank + 1 };
+            blank == ROWS
+        };
+        crate::geometry::adjacent_strips(&a, &b)
+            && !self
+                .contrasts(a, b)
+                .is_some_and(|mut rows| rows.any(&mut divides))
     }
     fn fast_profile(&mut self, left: [f64; 2], right: [f64; 2], smooth: bool) -> Option<Profile> {
         if !smooth {
@@ -788,7 +797,7 @@ fn consolidate<T>(mut reads: Vec<Read<T>>, image: Image<'_>) -> Vec<Read<T>> {
                 if read.assembled_rows || other.assembled_rows {
                     continue;
                 }
-                if crate::geometry::adjacent_strips(&other.polygon, &read.polygon) {
+                if evidence.strips(other.polygon, read.polygon) {
                     other.absorb(&read);
                     merged = true;
                     break;
@@ -1061,6 +1070,17 @@ fn unwrap(mut read: Read<crate::read::Read>) -> crate::read::Read {
         .collect();
     read.payload.polygon = read.polygon;
     read.payload
+}
+
+/// Whether `a` and `b`, reads of the same text, are strips of one symbol: see
+/// [`crate::geometry::adjacent_strips`], without blank rows between them.
+#[cfg(feature = "low")]
+pub(crate) fn strips(a: Quad, b: Quad, image: Image<'_>) -> bool {
+    let mut evidence = Evidence {
+        image,
+        remaining: 32768,
+    };
+    evidence.strips(a, b)
 }
 
 /// Reuse the original pixel-continuity proof when joining fast observations.

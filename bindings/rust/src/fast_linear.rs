@@ -286,6 +286,7 @@ fn finalize_reads(
 ) -> Vec<Read> {
     let mut reads = drop_nested_short_retail(keep_one_per_symbol(
         crate::linear_duplicates::merge_fast(reads, image),
+        image,
     ));
     if mask & !BOXES_ONLY != 0 {
         remove_decoded_regions(unread, &reads);
@@ -326,7 +327,7 @@ fn drop_nested_short_retail(mut reads: Vec<Read>) -> Vec<Read> {
 /// the longer read's long side), keep the best supported when the two overlap or one is a
 /// fragment (less than half the other's short side). Separate equal symbols stay apart.
 #[cfg(feature = "low")]
-fn keep_one_per_symbol(mut reads: Vec<Read>) -> Vec<Read> {
+fn keep_one_per_symbol(mut reads: Vec<Read>, image: Image<'_>) -> Vec<Read> {
     let centre = |q: &crate::Quad| {
         [
             q.iter().map(|p| p[0]).sum::<f64>() / 4.,
@@ -350,7 +351,7 @@ fn keep_one_per_symbol(mut reads: Vec<Read>) -> Vec<Read> {
                 && (crate::geometry::overlap_quads(&k.polygon, &r.polygon).0 > 0.
                     || short(&r.polygon) < 0.5 * short(&k.polygon)
                     || short(&k.polygon) < 0.5 * short(&r.polygon)
-                    || crate::geometry::adjacent_strips(&k.polygon, &r.polygon))
+                    || crate::linear_duplicates::strips(k.polygon, r.polygon, image))
         });
         if !duplicate {
             kept.push(r);

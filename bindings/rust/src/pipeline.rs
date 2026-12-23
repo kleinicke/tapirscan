@@ -226,7 +226,43 @@ fn recovery_evidence(
 fn owned_box(p: &Proposal, protected: &[Barcode]) -> bool {
     protected
         .iter()
-        .any(|b| super::geometry::overlap_quads(&p.polygon, &b.detection.polygon).1 >= 0.3)
+        .any(|b| super::geometry::overlap_quads(&p.polygon, &b.detection.polygon).1 >= OWNED)
+}
+/// Share of a box that a read in it takes.
+const OWNED: f64 = 0.3;
+
+/// The parts of `quad` along its scan axis beside the `reads` in it that may hold another
+/// symbol; the whole one without reads.
+fn beside(quad: &Quad, reads: &[Barcode]) -> Vec<Quad> {
+    /// Least share of the box: UPC-E takes 0.32 of a box with an EAN-13 symbol.
+    const LEAST: f64 = 0.25;
+    let [a, b] = [1, 3].map(|k| [quad[k][0] - quad[0][0], quad[k][1] - quad[0][1]]);
+    let area = a[0] * b[1] - a[1] * b[0];
+    let share = |p: &[f64; 2]| ((p[0] - quad[0][0]) * b[1] - (p[1] - quad[0][1]) * b[0]) / area;
+    let mut open = vec![[0_f64, 1.]];
+    for read in reads {
+        if super::geometry::overlap_quads(quad, &read.detection.polygon).1 < OWNED {
+            continue;
+        }
+        let ends = read.detection.polygon.iter().map(share);
+        let [from, to] = ends.fold([f64::MAX, f64::MIN], |r, u| [r[0].min(u), r[1].max(u)]);
+        open = open
+            .into_iter()
+            .flat_map(|[left, right]| [[left, right.min(from)], [left.max(to), right]])
+            .filter(|part| part[1] - part[0] >= LEAST)
+            .collect();
+    }
+    let along = |i: usize, j: usize, u: f64| super::geometry::lerp(quad[i], quad[j], u);
+    open.into_iter()
+        .map(|[l, r]| {
+            [
+                along(0, 1, l),
+                along(0, 1, r),
+                along(3, 2, r),
+                along(3, 2, l),
+            ]
+        })
+        .collect()
 }
 
 /// Retry the two unread boxes with the most guard bars, their reads confirmed by several
@@ -297,14 +333,20 @@ fn recover_gray_retail(
             break;
         }
         if super::formats::covered(quad, coverage)
-            || owned_box(proposal, &protected)
             || tried.iter().any(|other| same(quad, other))
             || i >= first.len() && super::texture::texture_proposal(image, quad)
         {
             continue;
         }
         tried.push(*quad);
-        let reads = super::fast_linear::read_gray_retail(im, *quad, selected, sampler);
+        let parts = beside(quad, &protected);
+        if parts.is_empty() {
+            continue;
+        }
+        let reads: Vec<_> = parts
+            .into_iter()
+            .flat_map(|part| super::fast_linear::read_gray_retail(im, part, selected, sampler))
+            .collect();
         if reads.is_empty() {
             misses -= 1;
         } else {

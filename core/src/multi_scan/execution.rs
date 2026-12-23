@@ -278,11 +278,7 @@ impl CandidateScanner {
         }
     }
 }
-fn select_effort(
-    im: ImageView<'_>,
-    outputs: &mut [Candidate],
-    run: &mut Execution,
-) -> bool {
+fn select_effort(im: ImageView<'_>, outputs: &mut [Candidate], run: &mut Execution) -> bool {
     let policy = run.policy;
     let budget = &mut run.association;
     let discovery_reads = probe_discovery(im, outputs, policy, budget);

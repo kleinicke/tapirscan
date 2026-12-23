@@ -3,7 +3,7 @@
 use super::{point, quad};
 use crate::{
     Error, Image, ImageView, Quad,
-    geometry::{lerp, overlap_quads},
+    geometry::{distance, lerp, overlap_quads},
     read::{Read, ReaderPayload},
 };
 use barcode_multiformat::{
@@ -100,23 +100,128 @@ fn either_polarity<T>(
 }
 
 /// The retail symbols of the selected formats in box `q` (see [`gray_ean`]), which may hold
-/// several side by side.
+/// several beside and above each other.
 pub(crate) fn read_gray_retail(
     im: ImageView<'_>,
     q: Quad,
     selected: u64,
     sampler: &mut Sampler,
 ) -> Vec<Read> {
-    match read_gray_symbol(im, q, selected, true, sampler) {
+    let reads = match read_gray_symbol(im, q, selected, None, sampler) {
         Ok(read) => read.into_iter().collect(),
-        Err(parts) => parts
-            .into_iter()
-            .filter_map(|[from, to]| {
-                let part = quad(q, from, to, 0., 1.);
-                read_gray_symbol(im, part, selected, false, sampler).ok()?
-            })
-            .collect(),
+        Err(parts) => read_parts(im, q, &parts, selected, sampler),
+    };
+    reads
+        .into_iter()
+        .flat_map(|read| by_rows(im, read, selected, sampler))
+        .collect()
+}
+
+/// `read` with its outline cut to the rows that hold bars, or the reads of the symbols that
+/// lie above each other in it.
+fn by_rows(im: ImageView<'_>, read: Read, selected: u64, sampler: &mut Sampler) -> Vec<Read> {
+    let q = read.polygon;
+    let rows = bar_rows(im, q, sampler).into_iter();
+    let parts: Vec<Quad> = rows.map(|[from, to]| quad(q, 0., 1., from, to)).collect();
+    if let [polygon] = parts[..] {
+        return vec![Read { polygon, ..read }];
     }
+    let copies: Vec<Read> = parts
+        .into_iter()
+        .filter_map(|part| read_gray_symbol(im, part, selected, Some(0), sampler).ok()?)
+        .collect();
+    if copies.is_empty() {
+        vec![read]
+    } else {
+        copies
+    }
+}
+
+/// The reads of the `parts` of box `q` that [`side_by_side`] found. Blur and glare open such
+/// gaps in a long symbol too, and one half of it may look like a short symbol.
+fn read_parts(
+    im: ImageView<'_>,
+    q: Quad,
+    parts: &[Part],
+    selected: u64,
+    sampler: &mut Sampler,
+) -> Vec<Read> {
+    /// Least share of the parts that a symbol across them covers.
+    const ACROSS: f64 = 0.8;
+    let reads: Vec<Read> = parts
+        .iter()
+        .filter_map(|part| {
+            let [from, to] = part.ends;
+            let q = quad(q, from, to, 0., 1.);
+            read_gray_symbol(im, q, selected, Some(part.bars), sampler).ok()?
+        })
+        .collect();
+    let bars = parts.iter().map(|part| part.bars).sum();
+    if reads.len() == parts.len() || bars > Symbol::Ean13.bars() + SPARE_BARS {
+        return reads;
+    }
+    let [from, to] = [parts[0].ends[0], parts[parts.len() - 1].ends[1]];
+    let across = ACROSS * length(quad(q, from, to, 0., 1.));
+    match read_gray_symbol(im, q, EAN13 | UPCA, Some(bars), sampler) {
+        Ok(Some(whole)) if length(whole.polygon) > across => {
+            let wanted = selected & (EAN13 | UPCA) != 0;
+            wanted.then_some(whole).into_iter().collect()
+        }
+        _ => reads,
+    }
+}
+
+/// The shares of the height of box `q` that rows with bars take, divided at blank rows.
+fn bar_rows(im: ImageView<'_>, q: Quad, sampler: &mut Sampler) -> Vec<[f64; 2]> {
+    /// The part of the rows looked at: a slightly tilted box crosses a gap within it.
+    const PART: [f64; 2] = [0.3, 0.7];
+    /// Most contrast of a blank row, as a share of the usual one.
+    const BLANK: f32 = 0.35;
+    /// Fewest rows of a gap and of a symbol, in pixels.
+    const GAP: usize = 2;
+    const SYMBOL: usize = 8;
+    let height = distance(q[0], q[3]);
+    let rows = f64_usize(height).min(1000);
+    let contrasts: Vec<f32> = (0..rows)
+        .map(|row| {
+            let v = (usize_f64(row) + 0.5) / usize_f64(rows);
+            let [from, to] = PART.map(|u| point(q, u, v));
+            sampler.sample_limited(im, from, to, 1., 256);
+            let [low, high] = extremes(sampler.values());
+            high - low
+        })
+        .collect();
+    let mut sorted = contrasts.clone();
+    sorted.sort_unstable_by(f32::total_cmp);
+    let Some(usual) = sorted.get(rows / 2) else {
+        return Vec::new();
+    };
+    let mut parts: Vec<[usize; 2]> = Vec::new();
+    for (row, _) in contrasts
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| **c > BLANK * usual)
+    {
+        match parts.last_mut() {
+            Some(part) if row - part[1] < GAP => part[1] = row + 1,
+            _ => parts.push([row, row + 1]),
+        }
+    }
+    parts.retain(|part| part[1] - part[0] >= SYMBOL);
+    let share = |row: usize| usize_f64(row) / usize_f64(rows);
+    parts.into_iter().map(|part| part.map(share)).collect()
+}
+
+/// Length of box `q` along its scan axis.
+fn length(q: Quad) -> f64 {
+    distance(q[0], q[1])
+}
+
+/// The least and the largest of `values`.
+fn extremes(values: &[f32]) -> [f32; 2] {
+    values
+        .iter()
+        .fold([f32::MAX, f32::MIN], |r, &v| [r[0].min(v), r[1].max(v)])
 }
 
 /// The centers of the dark lines in `row`, each darker by `swing` than the light beside it.
@@ -141,9 +246,18 @@ fn dark_lines(row: &[f32], swing: f32) -> Vec<usize> {
     lines
 }
 
-/// The shares of `row` that symbols side by side take: evenly spaced dark lines between gaps
+/// Dark lines between two gaps: the shares of the row that they take, and how many are seen
+/// apart, which are at most the bars of the symbol.
+struct Part {
+    ends: [f64; 2],
+    bars: usize,
+}
+/// Dark lines that a part may have beyond the bars of its symbol.
+const SPARE_BARS: usize = 2;
+
+/// The parts of `row` that symbols side by side take: evenly spaced dark lines between gaps
 /// wider than any in a symbol. `None` for fewer than two.
-fn side_by_side(row: &[f32]) -> Option<Vec<[f64; 2]>> {
+fn side_by_side(row: &[f32]) -> Option<Vec<Part>> {
     /// Fewest bars of a symbol, with some blurred together: UPC-E has 17.
     const BARS: usize = 10;
     /// Share of the contrast that a bar needs, less than all of it under glare.
@@ -151,10 +265,8 @@ fn side_by_side(row: &[f32]) -> Option<Vec<[f64; 2]>> {
     /// Least distance of the bars beside a gap, in average distances: these are 3.5 modules, at
     /// most 6 in a symbol, and two quiet zones have 14.
     const GAP: f64 = 3.;
-    let range = row
-        .iter()
-        .fold([f32::MAX, f32::MIN], |r, &v| [r[0].min(v), r[1].max(v)]);
-    let bars = dark_lines(row, SWING * (range[1] - range[0]));
+    let [low, high] = extremes(row);
+    let bars = dark_lines(row, SWING * (high - low));
     let mut distances: Vec<usize> = bars.windows(2).map(|b| b[1] - b[0]).collect();
     distances.sort_unstable();
     let most = 2 * distances.get(distances.len() / 2)?;
@@ -165,21 +277,25 @@ fn side_by_side(row: &[f32]) -> Option<Vec<[f64; 2]>> {
         .filter(|symbol| symbol.len() >= BARS)
         .map(|symbol| {
             let ends = [symbol[0], symbol[symbol.len() - 1]].map(usize_f64);
-            [ends[0] - distance / 6., ends[1] + distance / 6.].map(|x| x / usize_f64(row.len()))
+            Part {
+                ends: [ends[0] - distance / 6., ends[1] + distance / 6.]
+                    .map(|x| x / usize_f64(row.len())),
+                bars: symbol.len(),
+            }
         })
         .collect();
     (parts.len() > 1).then_some(parts)
 }
 
-/// The retail symbol of the selected formats in box `q`, or where [`side_by_side`] sees
-/// several if they are to be `split`.
+/// The retail symbol of the selected formats in box `q`, which has at least about as many
+/// bars as are given, or the parts that [`side_by_side`] sees if the `bars` are not known.
 fn read_gray_symbol(
     im: ImageView<'_>,
     q: Quad,
     selected: u64,
-    split: bool,
+    bars: Option<usize>,
     sampler: &mut Sampler,
-) -> Result<Option<Read>, Vec<[f64; 2]>> {
+) -> Result<Option<Read>, Vec<Part>> {
     const ROWS: usize = 13;
     const PAD: f64 = 0.25;
     /// Samples of a row; more are averaged.
@@ -187,13 +303,15 @@ fn read_gray_symbol(
     /// The whole symbol fits rows averaged over most of its height, which counts as the
     /// three rows that a primary read needs.
     const SUPPORT: u64 = 3;
+    /// Least width of a module of a short symbol in pixels: texture imitates smaller ones.
+    const PITCH: f64 = 0.6;
     let mut sum = Vec::new();
     for row in 0..ROWS {
         let v = 0.2 + 0.6 * usize_f64(row) / usize_f64(ROWS - 1);
         sampler.sample_limited(im, point(q, -PAD, v), point(q, 1. + PAD, v), 2., 4096);
         add(&mut sum, sampler.values());
     }
-    if split {
+    if bars.is_none() {
         let last = usize_f64(sum.len() - 1);
         let at = |u: f64| f64_usize((u + PAD) / (1. + 2. * PAD) * last);
         if let Some(parts) = side_by_side(&sum[at(0.)..at(1.)]) {
@@ -217,10 +335,16 @@ fn read_gray_symbol(
         (UPCE, Symbol::Upce, "UPCE"),
     ]
     .into_iter()
-    .filter(|(formats, ..)| selected & formats != 0)
+    .filter(|(formats, symbol, _)| {
+        selected & formats != 0 && bars.is_none_or(|bars| bars <= symbol.bars() + SPARE_BARS)
+    })
     .find_map(|(_, symbol, format)| {
         let found = either_polarity(&row, inner, |row| gray_ean::read(symbol, row, inner))?;
         let ends = found.ends.map(share);
+        let pitch = (ends[1] - ends[0]).abs() * length(q) / usize_f64(symbol.modules());
+        if symbol != Symbol::Ean13 && pitch < PITCH {
+            return None;
+        }
         Some(gray_read(q, ends, found.text, format, SUPPORT))
     }))
 }
@@ -525,7 +649,9 @@ mod side_by_side_tests {
         for shade in [(|_| 40.) as fn(f32) -> f32, glare] {
             let parts = side_by_side(&draw(3, shade)).unwrap();
             assert_eq!(parts.len(), 3);
-            for (i, [from, to]) in (0_u32..).zip(parts) {
+            for (i, part) in (0_u32..).zip(parts) {
+                assert_eq!(part.bars, 17);
+                let [from, to] = part.ends;
                 let [left, right] = [7., 7. + 54.].map(|m| (f64::from(i) + m / 68.) / 3.);
                 assert!((from - left).abs() < 0.01 && (to - right).abs() < 0.01);
             }

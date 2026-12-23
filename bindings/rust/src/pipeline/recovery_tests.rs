@@ -44,3 +44,25 @@ fn optional_bands_keep_two_separated_copies_but_not_two_bands_of_one_copy() {
     assert_eq!(scan.frame.barcodes[0].detection.support, 6);
     assert_eq!(scan.frame.barcodes[1].detection.support, 4);
 }
+
+#[test]
+fn a_box_is_open_beside_the_symbol_read_in_it() {
+    let read = |left: f64, right: f64| Barcode {
+        detection: barcode_research_core::candidate_scanner::Detection {
+            digits: [0; 13],
+            polygon: [[left, 0.], [right, 0.], [right, 50.], [left, 50.]],
+            support: 3,
+            axis: 0,
+        },
+        candidate_indices: Vec::new(),
+    };
+    let quad = [[0., 0.], [400., 0.], [400., 50.], [0., 50.]];
+    let open = |reads: &[Barcode]| -> Vec<[f64; 2]> {
+        let parts = beside(&quad, reads).into_iter();
+        parts.map(|q| [q[0][0], q[1][0]]).collect()
+    };
+    assert_eq!(open(&[]), [[0., 400.]]);
+    assert_eq!(open(&[read(10., 250.)]), [[250., 400.]]);
+    assert_eq!(open(&[read(130., 280.)]), [[0., 130.], [280., 400.]]);
+    assert_eq!(open(&[read(10., 390.)]).len(), 0);
+}

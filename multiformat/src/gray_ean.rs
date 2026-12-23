@@ -107,11 +107,20 @@ impl Symbol {
             Self::Upce => 6,
         }
     }
-    fn modules(self) -> usize {
+    #[must_use]
+    pub fn modules(self) -> usize {
         match self {
             Self::Ean13 => 95,
             Self::Ean8 => 67,
             Self::Upce => 51,
+        }
+    }
+    #[must_use]
+    pub fn bars(self) -> usize {
+        match self {
+            Self::Ean13 => 30,
+            Self::Ean8 => 22,
+            Self::Upce => 17,
         }
     }
     /// First module of digit `i`.

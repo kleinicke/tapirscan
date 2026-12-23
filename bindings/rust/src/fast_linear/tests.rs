@@ -329,6 +329,36 @@ fn symbols_side_by_side_in_one_blurred_box_are_all_read() {
     }
 }
 
+#[test]
+fn equal_symbols_above_each_other_in_one_box_are_all_read() {
+    const EAN8: &[u8] = b"1010001011010111101111010110111010101001110111001010001001011100101";
+    let (mut pixels, width, height) = blurred(EAN8);
+    pixels[95 * width..105 * width].fill(188);
+    let right = barcode_research_core::numeric::usize_f64(width - 36);
+    let whole = [[36., 38.], [right, 38.], [right, 162.], [36., 162.]];
+    let image = gray_image(&pixels, width, height);
+    let view = crate::ImageView::new(&pixels, width, height, 1, width).unwrap();
+    let mut sampler = barcode_research_core::fast_profile::Sampler::default();
+    let reads = read_gray_retail(view, whole, RETAIL_MASK, &mut sampler);
+    assert_eq!(reads.len(), 2);
+    for (read, rows) in reads.iter().zip([[40., 95.], [105., 160.]]) {
+        assert_eq!(read.text, "96385074");
+        let found = [read.polygon[0][1], read.polygon[3][1]];
+        assert!((0..2).all(|i| (found[i] - rows[i]).abs() < 1.5));
+    }
+    // Only the blank rows keep them from being strips of one symbol.
+    assert_eq!(
+        crate::linear_duplicates::merge_output(reads.clone(), image).len(),
+        2
+    );
+    let (bars, ..) = blurred(EAN8);
+    let image = gray_image(&bars, width, height);
+    assert_eq!(
+        crate::linear_duplicates::merge_output(reads, image).len(),
+        1
+    );
+}
+
 /// A UPC-E or EAN-8 read centred inside an EAN-13 read is a fragment of that symbol;
 /// short reads beside it, and short reads without a longer one, stay.
 #[test]

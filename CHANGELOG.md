@@ -3,9 +3,11 @@
 ## Unreleased
 
 - Medium reads EAN-8 and UPC-E from the gray levels in the boxes around them, like
-  EAN-13, and divides boxes that hold several EAN or UPC symbols side by side. On the test
-  images it reads about 60 more codes. The older scan along slanted lines, its EAN-8 and
-  UPC-E reader and its supplement reader are gone, 2,600 lines in all.
+  EAN-13, and divides boxes that hold several EAN or UPC symbols. On the test images it
+  reads about 60 more codes. The older scan along slanted lines, its EAN-8 and UPC-E reader
+  and its supplement reader are gone, 2,400 lines in all.
+- Equal EAN and UPC labels stacked with a gap of a few pixels are counted one by one. Of 702
+  such EAN-13 labels, Medium now reads 701 instead of 624 and Low 702 instead of 586.
 - PDF417: reads more blurred, flat and closely packed symbols and symbols photographed at
   an angle, and no longer reports some symbols twice. On the test images, Medium reads
   743 instead of 661 of 1,156 symbols and Low 623 instead of 600, for the same time.
