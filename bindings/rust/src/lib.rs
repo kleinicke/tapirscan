@@ -96,8 +96,16 @@ pub struct Result {
     localization_work_limited: bool,
     scan: ScanResult,
     options: ScanOptions,
+    gray: GrayRetail,
+}
+/// What the primary scan read from the gray levels of the boxes beside its EAN-13 reads.
+#[cfg(not(feature = "low"))]
+#[derive(Default)]
+struct GrayRetail {
     /// The EAN-8 and UPC-E reads.
     short: Vec<read::Read>,
+    /// The boxes that were read.
+    tried: Vec<Quad>,
 }
 /// Detailed region evidence, inspected by the engine's own tests.
 #[cfg(all(test, not(feature = "low")))]

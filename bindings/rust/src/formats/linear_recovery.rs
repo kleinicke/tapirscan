@@ -200,12 +200,14 @@ fn unread_by(reads: &[Read], p: &crate::Proposal) -> bool {
 impl Scanner {
     /// The last pass over a frame in which nothing at all was read: the best box of a vote that
     /// counts faint edges as well, then the best ones of a vote on a finer raster, which a
-    /// sheet of small symbols needs. Either goes on while its boxes read.
+    /// sheet of small symbols needs. Either goes on while its boxes read. The gray levels of
+    /// the boxes `tried` read no retail symbol before.
     pub(super) fn look_again(
         &mut self,
         image: Image<'_>,
         options: ScanOptions,
         mask: u64,
+        tried: &[crate::Quad],
     ) -> Result<Vec<Read>, Error> {
         use crate::segment_voting::{closer_boxes, faint_boxes};
         type Vote = fn(Image<'_>) -> Vec<crate::Proposal>;
@@ -226,11 +228,11 @@ impl Scanner {
                         continue;
                     }
                     let q = best.polygon;
-                    let mut found: Vec<_> =
-                        crate::fast_linear::read_gray_retail(im, q, mask, sampler)
-                            .into_iter()
-                            .filter_map(|read| requested(read, mask))
-                            .collect();
+                    let mut found = Vec::new();
+                    if !tried.iter().any(|old| crate::pipeline::same_box(old, &q)) {
+                        let gray = crate::fast_linear::read_gray_retail(im, q, mask, sampler);
+                        found.extend(gray.into_iter().filter_map(|read| requested(read, mask)));
+                    }
                     if found.is_empty() {
                         found = read_boxes(image, &[best], mask, &reads, sampler)?;
                     }

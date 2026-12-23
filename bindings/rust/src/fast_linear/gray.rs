@@ -129,7 +129,9 @@ pub(crate) fn read_gray_retail(
     selected: u64,
     sampler: &mut Sampler,
 ) -> Vec<Read> {
-    let q = along_bars(im, q, sampler);
+    let Some(q) = along_bars(im, q, sampler) else {
+        return Vec::new();
+    };
     let reads = match read_gray_symbol(im, q, selected, None, sampler) {
         Ok(Some(read)) => vec![read],
         Ok(None) => read_stretched(im, q, selected, sampler)
@@ -264,10 +266,12 @@ fn extremes(values: &[f32]) -> [f32; 2] {
 /// Box `q` with its ends turned along the bars: a slant of a degree between them already
 /// blurs the average of its rows. Windows of a row from its upper part are found again in the
 /// row as far below the middle, each shifted a little more or less than the one before it, as
-/// perspective has it.
-fn along_bars(im: ImageView<'_>, q: Quad, sampler: &mut Sampler) -> Quad {
-    /// The rows compared, and each a little above and below to average with it.
-    const ROWS: [[f64; 3]; 2] = [[0.2, 0.25, 0.3], [0.7, 0.75, 0.8]];
+/// perspective has it. `None` if the rows differ, as beside or across a symbol.
+fn along_bars(im: ImageView<'_>, q: Quad, sampler: &mut Sampler) -> Option<Quad> {
+    /// How far the rows compared lie from the middle at most, in heights of the box, and in
+    /// lengths, for a slant of some ten degrees in a tall one; each is averaged with one a
+    /// little above and one below.
+    const APART: [f64; 2] = [0.25, 0.17];
     /// Samples of a row, and the most that a window shifts between them.
     const COUNT: usize = 512;
     const REACH: usize = 30;
@@ -275,7 +279,11 @@ fn along_bars(im: ImageView<'_>, q: Quad, sampler: &mut Sampler) -> Quad {
     /// Least mean correlation of the windows.
     const ALIKE: f32 = 0.6;
     const WIDTH: usize = (COUNT - 2 * REACH) / WINDOWS;
-    let [upper, lower] = ROWS.map(|rows| sum_rows(im, q, [0., 1.], rows, COUNT, sampler));
+    let apart = APART[0].min(APART[1] * length(q) / distance(q[0], q[3]).max(1.));
+    let [upper, lower] = [0.5 - apart, 0.5 + apart].map(|v| {
+        let rows = [v - 0.05, v, v + 0.05];
+        sum_rows(im, q, [0., 1.], rows, COUNT, sampler)
+    });
     let alike: [Vec<f32>; WINDOWS] = std::array::from_fn(|window| {
         let from = REACH + window * WIDTH;
         let shifted = lower[from - REACH..from + REACH + WIDTH].windows(WIDTH);
@@ -300,21 +308,20 @@ fn along_bars(im: ImageView<'_>, q: Quad, sampler: &mut Sampler) -> Quad {
             (sum, ends)
         })
         .max_by(|a, b| a.0.total_cmp(&b.0));
-    let Some((_, ends)) = best.filter(|(sum, _)| *sum >= ALIKE * usize_f32(WINDOWS)) else {
-        return q;
-    };
+    let (_, ends) = best.filter(|(sum, _)| *sum >= ALIKE * usize_f32(WINDOWS))?;
     // Half of the shift over the whole height, in shares of the length, carried on from the
     // middles of the outer windows to the ends of the box.
-    let [first, last] = ends.map(|at| (usize_f64(at) - usize_f64(REACH)) / usize_f64(COUNT));
+    let half = APART[0] / apart / usize_f64(COUNT);
+    let [first, last] = ends.map(|at| (usize_f64(at) - usize_f64(REACH)) * half);
     let middle = usize_f64(REACH + WIDTH / 2) / usize_f64(COUNT);
     let beyond = middle * (last - first) / (1. - 2. * middle);
     let [left, right] = [first - beyond, last + beyond];
-    [
+    Some([
         point(q, -left, 0.),
         point(q, 1. - right, 0.),
         point(q, 1. + right, 1.),
         point(q, left, 1.),
-    ]
+    ])
 }
 
 /// The centers of the dark lines in `row`, each darker by `swing` than the light beside it.
@@ -458,13 +465,13 @@ fn stretched(im: ImageView<'_>, q: Quad, sampler: &mut Sampler) -> Option<(Quad,
 }
 
 /// The retail symbols of the selected formats next to the one in box `q`, before its start or
-/// `after` its end, unless their place is `taken`.
+/// `after` its end, if their place is `free`.
 #[cfg(not(feature = "low"))]
 pub(crate) fn read_beside(
     im: ImageView<'_>,
     q: Quad,
     after: bool,
-    taken: impl Fn(&Quad) -> bool,
+    free: impl FnOnce(&Quad) -> bool,
     selected: u64,
     sampler: &mut Sampler,
 ) -> Vec<Read> {
@@ -484,10 +491,12 @@ pub(crate) fn read_beside(
         return Vec::new();
     };
     let q = quad(q, ends[0], ends[1], 0., 1.);
-    if taken(&q) {
+    if !free(&q) {
         return Vec::new();
     }
-    let q = along_bars(im, q, sampler);
+    let Some(q) = along_bars(im, q, sampler) else {
+        return Vec::new();
+    };
     match read_gray_symbol(im, q, selected, Some(bars), sampler) {
         Ok(Some(read)) => by_rows(im, read, selected, sampler),
         _ => Vec::new(),
@@ -671,7 +680,7 @@ fn read_gray_box(
 ) -> Option<(Read, [f64; 2])> {
     const ROWS: usize = 9;
     const PAD: f64 = 0.15;
-    let q = along_bars(im, q, sampler);
+    let q = along_bars(im, q, sampler)?;
     // Rows above the middle one, the middle one and those below, summed apart.
     let count = samples(q, 1. + 2. * PAD);
     let [upper, middle, lower] =

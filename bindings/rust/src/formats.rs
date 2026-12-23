@@ -199,7 +199,7 @@ impl Scanner {
     fn scan_ean13(&mut self, image: Image<'_>, options: ScanOptions) -> Result<EngineScan, Error> {
         let result = self.scan_with_options(image, options)?;
         if result.barcodes().is_empty() {
-            let extra = self.look_again(image, options, EAN13)?;
+            let extra = self.look_again(image, options, EAN13, &result.gray.tried)?;
             return primary_result(image, &result, extra);
         }
         primary_result(image, &result, Vec::new())
@@ -313,7 +313,8 @@ impl Scanner {
             }
         }
         if reads.is_empty() {
-            reads = self.look_again(image, options, mask)?;
+            let tried = primary.as_ref().map_or(&[][..], |p| &p.gray.tried);
+            reads = self.look_again(image, options, mask, tried)?;
             unread = retain_unresolved(unread, &reads);
         }
         if had_extras {
@@ -369,7 +370,7 @@ fn requested_primary(primary: Option<&crate::Result>, mask: u64) -> (Vec<Read>, 
         return (Vec::new(), Vec::new());
     };
     let reads = primary_reads(result).into_iter();
-    let reads = reads.chain(result.short.iter().cloned());
+    let reads = reads.chain(result.gray.short.iter().cloned());
     let reads: Vec<_> = reads.filter_map(|read| requested(read, mask)).collect();
     let unread = unread_regions(result, &reads);
     (reads, unread)

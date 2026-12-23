@@ -488,10 +488,10 @@ fn the_symbols_beside_a_read_one_are_read() {
     let place = [[left, 40.], [right, 40.], [right, 160.], [left, 160.]];
     for after in [false, true] {
         let mut read =
-            |taken| super::read_beside(view, place, after, |_| taken, RETAIL_MASK, &mut sampler);
-        let reads = read(false);
+            |free| super::read_beside(view, place, after, |_| free, RETAIL_MASK, &mut sampler);
+        let reads = read(true);
         assert_eq!(reads.len(), 1);
         assert_eq!(reads[0].text, "96385074");
-        assert_eq!(read(true).len(), 0);
+        assert_eq!(read(false).len(), 0);
     }
 }

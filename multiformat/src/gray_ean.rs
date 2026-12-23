@@ -46,11 +46,11 @@ const PART: Search = Search {
     least: 0.85,
     part: true,
 };
-/// Parts tried, their lengths in boxes, the least width of the gaps at their ends in
-/// parts, and how far the light gaps lie above the darkest level.
+/// Parts tried, their lengths in boxes, the least width of the gaps at their ends in modules,
+/// and how far the light gaps lie above the darkest level.
 const PARTS: usize = 2;
 const LENGTHS: RangeInclusive<f32> = 0.3..=1.5;
-const GAP: f32 = 0.045;
+const GAP: f32 = 7.;
 const LIGHT: f32 = 0.6;
 /// Placements refined, of the short symbols fewer because other codes imitate them, their
 /// least distance in modules, the largest residual of the guard bars, and that of those at the
@@ -67,8 +67,12 @@ const MIDDLE: usize = 8;
 const ASIDE: f32 = 0.015;
 /// Rounds of the refinement; each but the first halves the placements left, down to two.
 const ROUNDS: usize = 10;
-/// The largest residual before and after the first round that can still become a read.
-const HOPE: [f32; 2] = [0.5, 0.35];
+/// The largest residual before, after the first and after a later round that can still become
+/// a read: of a symbol in its box and of one in a part of it, EAN-13 first.
+const HOPE: [[[f32; 3]; 2]; 2] = [
+    [[0.5, 0.35, RESIDUAL], [0.5, 0.35, 0.2]],
+    [[0.4, 0.25, 0.2], [0.4, 0.3, 0.1]],
+];
 /// Steps of a refinement at most, and the share of the residual that one must save for
 /// the next.
 const STEPS: usize = 6;
@@ -226,7 +230,7 @@ pub fn read(symbol: Symbol, profile: &[f32], inner: [f32; 2]) -> Option<Found> {
         return None;
     }
     search(symbol, profile, inner, BOX).or_else(|| {
-        parts(profile, inner)
+        parts(symbol, profile, inner)
             .into_iter()
             .find_map(|part| search(symbol, profile, part, PART))
     })
@@ -234,13 +238,14 @@ pub fn read(symbol: Symbol, profile: &[f32], inner: [f32; 2]) -> Option<Found> {
 
 /// The stretches of `profile` between two light gaps, those with the widest gaps first: the
 /// box `inner` can hold an add-on or other print beside the symbol, or only part of it.
-fn parts(profile: &[f32], inner: [f32; 2]) -> Vec<[f32; 2]> {
+fn parts(symbol: Symbol, profile: &[f32], inner: [f32; 2]) -> Vec<[f32; 2]> {
     let width = inner[1] - inner[0];
     let last = profile.len() - 1;
     let within = &profile[f32_usize(inner[0]).min(last)..=f32_usize(inner[1]).min(last)];
     let (low, high) = within.iter().fold((f32::MAX, f32::MIN), |(low, high), v| {
         (low.min(*v), high.max(*v))
     });
+    let margin = GAP / usize_f32(symbol.modules());
     let light = |v: &f32| *v >= low + LIGHT * (high - low);
     let mut gaps = Vec::new();
     let mut from = 0;
@@ -255,7 +260,7 @@ fn parts(profile: &[f32], inner: [f32; 2]) -> Vec<[f32; 2]> {
         for right in &gaps[i + 1..] {
             let length = right[0] - left[1];
             let gap = (left[1] - left[0]).min(right[1] - right[0]) / length;
-            if LENGTHS.contains(&(length / width)) && gap >= GAP {
+            if LENGTHS.contains(&(length / width)) && gap >= margin {
                 found.push((gap, [left[1], right[0]]));
             }
         }
@@ -289,13 +294,14 @@ fn search(symbol: Symbol, profile: &[f32], inner: [f32; 2], search: Search) -> O
     let mut trials: Vec<Trial> = Vec::new();
     trials.extend(forwards.into_iter().map(|s| readers[0].trial(s, false)));
     trials.extend(backwards.into_iter().map(|s| readers[1].trial(s, true)));
-    let mut hopes = HOPE.into_iter().chain(std::iter::repeat(RESIDUAL));
+    let hope = HOPE[usize::from(search.part)][usize::from(symbol != Symbol::Ean13)];
     // Keep the best trials; whether they can still become a read.
-    let mut rank = |trials: &mut Vec<Trial>, kept: usize| {
+    let rank = |trials: &mut Vec<Trial>, kept: usize, round: usize| {
         trials.sort_by(|a, b| a.fit.residual.total_cmp(&b.fit.residual));
         trials.truncate(kept);
-        let hope = hopes.next().unwrap_or(RESIDUAL);
-        trials.first().is_some_and(|t| t.fit.residual <= hope)
+        trials
+            .first()
+            .is_some_and(|t| t.fit.residual <= hope[round.min(2)])
     };
     let decode = |trials: &mut [Trial]| {
         for trial in trials.iter_mut().filter(|t| !t.settled) {
@@ -304,14 +310,14 @@ fn search(symbol: Symbol, profile: &[f32], inner: [f32; 2], search: Search) -> O
     };
     decode(&mut trials);
     let [_, refined] = symbol.placements();
-    if !rank(&mut trials, refined) {
+    if !rank(&mut trials, refined, 0) {
         return None;
     }
     for round in 0..ROUNDS {
         for trial in trials.iter_mut().filter(|t| !t.settled) {
             readers[usize::from(trial.reversed)].refine(trial);
         }
-        if !rank(&mut trials, (refined >> round).max(2)) {
+        if !rank(&mut trials, (refined >> round).max(2), round + 1) {
             return None;
         }
         decode(&mut trials);
@@ -861,10 +867,9 @@ impl Reader<'_> {
     ) -> Vec<State> {
         let bits = self.modules(0);
         let edges = usize_f32((bits ^ bits << 1).count_ones() as usize);
-        let plausible = |s: &State| {
+        let plausible = |left: f32, right: f32| {
             let before = |end: f32| changes.partition_point(|at| *at < end);
-            let count = usize_f32(before(s.right) - before(s.left));
-            CHANGES.contains(&(count / edges))
+            CHANGES.contains(&(usize_f32(before(right) - before(left)) / edges))
         };
         let modules = usize_f32(self.symbol.modules());
         let width = inner[1] - inner[0];
@@ -884,6 +889,13 @@ impl Reader<'_> {
                 continue;
             }
             let shifts = f32_usize((to - from) / step) + 1;
+            let left = |shift: usize| from + usize_f32(shift) * step;
+            let mut near: Vec<bool> = (0..shifts)
+                .map(|shift| plausible(left(shift), left(shift) + wide))
+                .collect();
+            if !near.contains(&true) {
+                continue;
+            }
             row.clear();
             row.extend(
                 (0..self.samples() + shifts)
@@ -904,7 +916,6 @@ impl Reader<'_> {
                     dot(&row[from..to], &drawn[span.clone()]),
                 ]
             };
-            let mut near = vec![true; shifts];
             for template in &templates {
                 let drawn = &template.drawn;
                 for (shift, near) in near.iter_mut().enumerate().filter(|(_, near)| **near) {
@@ -916,10 +927,9 @@ impl Reader<'_> {
                     let (residual, tau) = template.fit(add(ends[0], ends[1]), middle);
                     *near = residual < MAX_GUARDS + NEAR;
                     if residual < MAX_GUARDS {
-                        let left = from + usize_f32(shift) * step;
                         let state = State {
-                            left,
-                            right: left + wide,
+                            left: left(shift),
+                            right: left(shift) + wide,
                             tau,
                             curve: 0.,
                             sigma: template.sigma,
@@ -939,7 +949,7 @@ impl Reader<'_> {
                     && (s.right - state.right).abs() <= apart
                     && (s.tau - state.tau).abs() <= 1.
             };
-            if !out.iter().any(near) && plausible(&state) {
+            if !out.iter().any(near) {
                 out.push(state);
                 if out.len() == self.symbol.placements()[0] {
                     break;

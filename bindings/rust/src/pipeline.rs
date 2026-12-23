@@ -74,7 +74,7 @@ pub(super) fn scan(
             localization_work_limited: localization.work_limited,
             scan,
             options,
-            short: Vec::new(),
+            gray: super::GrayRetail::default(),
         });
     }
     // A sheet of symbols read through many of its first boxes: scan its further boxes.
@@ -89,14 +89,14 @@ pub(super) fn scan(
             &mut scanner.fast_profiles,
         )?;
     }
-    let mut short = Vec::new();
+    let mut gray = super::GrayRetail::default();
     recover_gray_retail(
         image,
         context.selected,
         coverage,
         [&localization.proposals, &localization.sheet],
         &mut scan,
-        &mut short,
+        &mut gray,
         &mut scanner.fast_profiles,
     )?;
     // Small reads in a large frame: scan the boxes of a finer vote.
@@ -106,7 +106,7 @@ pub(super) fn scan(
             .barcodes
             .iter()
             .map(|b| b.detection.polygon)
-            .chain(short.iter().map(|r| r.polygon))
+            .chain(gray.short.iter().map(|r| r.polygon))
             .collect();
         segment_voting::fine_boxes(image, &reads, &localization.proposals, &localization.sheet)
     };
@@ -118,18 +118,19 @@ pub(super) fn scan(
             coverage,
             [&[], fine],
             &mut scan,
-            &mut short,
+            &mut gray,
             &mut scanner.fast_profiles,
         )?;
     }
     read_neighbours(
         image,
         context.selected,
+        coverage,
         &mut scan,
-        &mut short,
+        &mut gray.short,
         &mut scanner.fast_profiles,
     )?;
-    drop_short_ghosts(&scan, &mut short);
+    drop_short_ghosts(&scan, &mut gray.short);
     finish_primary(&mut scan, image, consolidate);
     Ok(Result {
         proposals: localization.proposals,
@@ -139,7 +140,7 @@ pub(super) fn scan(
         localization_work_limited: localization.work_limited,
         scan,
         options,
-        short,
+        gray,
     })
 }
 
@@ -304,6 +305,14 @@ const SAME_BOX: f64 = 0.06;
 /// Share of the smaller of two reads that they have in common if they are of one symbol.
 const SAME_SYMBOL: f64 = 0.3;
 
+/// Whether `a` and `b` are boxes on the same symbol, whichever way round.
+pub(crate) fn same_box(a: &Quad, b: &Quad) -> bool {
+    let near = SAME_BOX * super::geometry::distance(a[0], a[1]);
+    let close =
+        |turn: usize| (0..4).all(|k| super::geometry::distance(a[k], b[(k + turn) % 4]) < near);
+    close(0) || close(2)
+}
+
 /// Read the retail symbols in unread boxes from their gray levels, EAN-8 and UPC-E into
 /// `short`: in the `first` boxes and, on a sheet of symbols, in the `further` ones.
 fn recover_gray_retail(
@@ -312,18 +321,11 @@ fn recover_gray_retail(
     coverage: &[Quad],
     [first, further]: [&[Proposal]; 2],
     scan: &mut super::ScanResult,
-    short: &mut Vec<super::read::Read>,
+    super::GrayRetail { short, tried }: &mut super::GrayRetail,
     sampler: &mut barcode_research_core::fast_profile::Sampler,
 ) -> std::result::Result<(), Error> {
     let im = checked_image(image)?;
     let protected = protected_primary(image, &scan.frame.barcodes);
-    let same = |a: &Quad, b: &Quad| {
-        let distance = |p: [f64; 2], q: [f64; 2]| (p[0] - q[0]).hypot(p[1] - q[1]);
-        let near = SAME_BOX * distance(a[0], a[1]);
-        [0, 2]
-            .iter()
-            .any(|turn| (0..4).all(|k| distance(a[k], b[(k + turn) % 4]) < near))
-    };
     let earlier = scan.frame.barcodes.len() + short.len();
     let most = if earlier == 0 {
         GRAY_MISSES
@@ -331,7 +333,6 @@ fn recover_gray_retail(
         GRAY_MISSES_BESIDE
     };
     let mut misses = most;
-    let mut tried: Vec<Quad> = Vec::new();
     let mut primary = Vec::new();
     let mut found = 0;
     for (i, proposal) in first.iter().chain(further).enumerate() {
@@ -340,7 +341,7 @@ fn recover_gray_retail(
             break;
         }
         if super::formats::covered(quad, coverage)
-            || tried.iter().any(|other| same(quad, other))
+            || tried.iter().any(|other| same_box(quad, other))
             || i >= first.len() && super::texture::texture_proposal(image, quad)
         {
             continue;
@@ -381,10 +382,13 @@ fn recover_gray_retail(
 fn read_neighbours(
     image: Image<'_>,
     selected: u64,
+    coverage: &[Quad],
     scan: &mut super::ScanResult,
     short: &mut Vec<super::read::Read>,
     sampler: &mut barcode_research_core::fast_profile::Sampler,
 ) -> std::result::Result<(), Error> {
+    /// Share of a place in one tried from which on it is the same.
+    const TRIED: f64 = 0.65;
     let im = checked_image(image)?;
     let primary = scan.frame.barcodes.iter().map(|b| b.detection.polygon);
     let mut places: Vec<Quad> = primary
@@ -393,17 +397,32 @@ fn read_neighbours(
     if places.len() < crate::SHEET_READS {
         return Ok(());
     }
+    // A strip of a symbol leads to strips of those beside it, which another read of these may
+    // not touch: the highest places come first, and a strip counts as one as high as usual.
+    let height = |q: &Quad| super::geometry::distance(q[0], q[3]);
+    let mut open = places.clone();
+    open.sort_by(|a, b| height(a).total_cmp(&height(b)));
+    let usual = height(&open[open.len() / 2]);
+    let mut tried: Vec<Quad> = Vec::new();
     let mut found = Vec::new();
-    let mut next = 0;
-    while let Some(&place) = places.get(next) {
-        next += 1;
+    while let Some(place) = open.pop() {
         for after in [false, true] {
-            let taken = |q: &Quad| {
-                let same = |old| super::geometry::overlap_quads(old, q).0 >= SAME_SYMBOL;
-                places.iter().any(same)
+            let free = |q: &Quad| {
+                let grown = 0.5 * (1. - usual / height(q).max(1.)).min(0.);
+                let edge = |i: usize, j: usize| super::geometry::lerp(q[i], q[j], grown);
+                let high = [edge(0, 3), edge(1, 2), edge(2, 1), edge(3, 0)];
+                let on = |old: &Quad| super::geometry::overlap_quads(old, &high).0;
+                let free = !places.iter().any(|old| on(old) >= SAME_SYMBOL)
+                    && !tried.iter().any(|old| on(old) >= TRIED)
+                    && !super::formats::covered(q, coverage);
+                if free {
+                    tried.push(*q);
+                }
+                free
             };
-            let reads = super::fast_linear::read_beside(im, place, after, taken, selected, sampler);
+            let reads = super::fast_linear::read_beside(im, place, after, free, selected, sampler);
             places.extend(reads.iter().map(|read| read.polygon));
+            open.extend(reads.iter().map(|read| read.polygon));
             found.extend(reads);
         }
     }
