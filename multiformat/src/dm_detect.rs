@@ -458,9 +458,9 @@ fn component_is_eligible(component: &Component) -> bool {
             <= 0.92
 }
 
-/// The outline of a candidate, and the corner completed from the other three if one was:
-/// the corner between the clock tracks is a light module.
-type Proposal = ([Point; 4], Option<usize>);
+/// The outline of a candidate. If the corner between its clock tracks, a light module, was
+/// completed from the other three, the dark samples along the solid L away from it as well.
+type Proposal = ([Point; 4], Option<[usize; 4]>);
 /// Components of a threshold image whose outlines are tried.
 const COMPONENTS: usize = 100;
 /// Grids of a frame that are sampled.
@@ -500,7 +500,11 @@ fn tangent_corner(hull: &[Point], q: &[Point; 4], i: usize) -> Option<Point> {
         .then(|| [0, 1].map(|axis| start[axis] + along * first[axis]))
 }
 
-fn proposals_from_components(components: &Components) -> (Vec<Proposal>, bool) {
+fn proposals_from_components(
+    components: &Components,
+    image: &[bool],
+    (w, h): (usize, usize),
+) -> (Vec<Proposal>, bool) {
     // The final proposal order is compact before sparse components, then
     // descending component size, then origin (unique per component). The
     // hull test below only drops components, so building hulls and
@@ -554,8 +558,16 @@ fn proposals_from_components(components: &Components) -> (Vec<Proposal>, bool) {
         proposals.push(([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], None));
         // The corner between the timing sides is light in most sizes, or lost. The sides of the
         // hull that lead to it place it, or the other three corners under an affine view.
-        if let Some(q) = quad(polygon.clone()) {
+        let inscribed = quad(polygon.clone());
+        if let Some((q, solid)) =
+            inscribed.and_then(|q| Some((q, l_border_admitted(image, w, h, q)?)))
+        {
             for i in 0..4 {
+                let sides = [(i + 1) % 4, (i + 2) % 4];
+                if sides.iter().any(|&side| solid[side] < 18) {
+                    continue;
+                }
+                let l = std::array::from_fn(|k| if sides.contains(&k) { solid[k] } else { 0 });
                 let far = |a: Point, b: Point| (a[0] - b[0]).hypot(a[1] - b[1]);
                 let [next, opposite, before] = [1, 2, 3].map(|k| q[(i + k) % 4]);
                 let affine = [0, 1].map(|axis| next[axis] + before[axis] - opposite[axis]);
@@ -565,7 +577,7 @@ fn proposals_from_components(components: &Components) -> (Vec<Proposal>, bool) {
                     if far(corner, q[i]) >= SAME_CORNER {
                         let mut completed = q;
                         completed[i] = corner;
-                        proposals.push((completed, Some(i)));
+                        proposals.push((completed, Some(l)));
                     }
                 }
             }
@@ -668,8 +680,8 @@ mod component_fastpath_tests {
             "component count, bounds, row extremes, or hull changed"
         );
         assert_eq!(
-            proposals_from_components(&fast_components(image, w, h)),
-            proposals_from_components(&flood_fill(image, w, h, false)),
+            proposals_from_components(&fast_components(image, w, h), image, (w, h)),
+            proposals_from_components(&flood_fill(image, w, h, false), image, (w, h)),
             "proposal order or geometry changed"
         );
         let inverse: Vec<bool> = image.iter().map(|&bit| !bit).collect();
@@ -798,10 +810,11 @@ mod component_fastpath_tests {
                 }
             }
         }
-        let (proposals, limited) = proposals_from_components(&fast_components(&image, w, h));
+        let (proposals, limited) =
+            proposals_from_components(&fast_components(&image, w, h), &image, (w, h));
         assert!(!limited);
         assert!(
-            proposals.len() > 8 * (COMPONENTS - 1),
+            proposals.len() > 4 * (COMPONENTS - 1),
             "{}",
             proposals.len()
         );
@@ -1170,14 +1183,8 @@ fn l_border_edges(image: &[bool], w: usize, h: usize, quad: [Point; 4]) -> [usiz
 /// The edge counts of [`l_border_edges`] when two adjacent sides are mostly solid (at
 /// least 18 of 24 samples), else `None`. Every such pair holds one of the sides 0 and 2,
 /// so a quad with neither is rejected after those two; and when side 0 is not solid, side 2
-/// is measured only for whether it is. A quad whose corner `completed` had no ink has its
-/// L on the two sides away from that corner, and only those are measured.
-fn l_border_admitted(
-    image: &[bool],
-    w: usize,
-    h: usize,
-    (quad, completed): Proposal,
-) -> Option<[usize; 4]> {
+/// is measured only for whether it is.
+fn l_border_admitted(image: &[bool], w: usize, h: usize, quad: [Point; 4]) -> Option<[usize; 4]> {
     let insets = l_border_insets(quad)?;
     let fractions = l_border_fractions();
     let measure = |edge: usize, only_solid: bool| {
@@ -1192,15 +1199,6 @@ fn l_border_admitted(
         )
     };
     let mut solid = [0; 4];
-    if let Some(corner) = completed {
-        for edge in [(corner + 1) % 4, (corner + 2) % 4] {
-            solid[edge] = measure(edge, true);
-            if solid[edge] < 18 {
-                return None;
-            }
-        }
-        return Some(solid);
-    }
     solid[0] = measure(0, false);
     solid[2] = measure(2, solid[0] < 18);
     if solid[0] < 18 && solid[2] < 18 {
@@ -1758,7 +1756,7 @@ fn detect_with_retries(
             fast_components(binary_images.get(mode), w, h)
         };
         let image = binary_images.get(mode);
-        let (proposals, limited) = proposals_from_components(&components);
+        let (proposals, limited) = proposals_from_components(&components, image, (w, h));
         regions.limited |= limited;
         // Light-on-dark candidates (threshold modes 2 and 3) keep the clean bar.
         let region_limit = if mode < 2 {
@@ -1767,7 +1765,7 @@ fn detect_with_retries(
             CLEAN_BORDER
         };
         for (original, completed) in proposals {
-            let Some(solid) = l_border_admitted(image, w, h, (original, completed)) else {
+            let Some(solid) = completed.or_else(|| l_border_admitted(image, w, h, original)) else {
                 continue;
             };
             if near_result(&results, &original) {
@@ -2523,15 +2521,30 @@ mod region_error_tests {
     }
 
     #[test]
-    fn a_corner_without_ink_admits_only_the_l_away_from_it() {
-        let (image, side) = clean_border(12);
-        let quad = [[0., 0.], [48., 0.], [48., 48.], [0., 48.]];
-        let admitted = |completed| l_border_admitted(&image, side, side, (quad, completed));
-        // The L lies on the sides 2 and 3, which meet in corner 3, away from corner 1.
-        assert!(admitted(None).is_some());
-        assert!(admitted(Some(1)).is_some());
-        for corner in [0, 2, 3] {
-            assert_eq!(admitted(Some(corner)), None, "corner {corner}");
+    fn a_corner_is_completed_only_away_from_a_solid_l() {
+        // A frame with a solid left and bottom side, clock tracks on the other two and no
+        // ink where these meet; and its mirror image.
+        for mirror in [false, true] {
+            let image: Vec<bool> = (0..48 * 48)
+                .map(|i| (if mirror { 47 - i % 48 } else { i % 48 }, i / 48))
+                .map(|(x, y)| {
+                    let inside = (16..32).contains(&x) && (16..32).contains(&y);
+                    let light = (y < 8 && x / 8 % 2 == 1) || (x >= 40 && y / 8 % 2 == 0);
+                    !inside && !light
+                })
+                .collect();
+            let components = fast_components(&image, 48, 48);
+            let (proposals, _) = proposals_from_components(&components, &image, (48, 48));
+            let completed: Vec<_> = proposals
+                .iter()
+                .filter_map(|(quad, l)| Some((quad, (*l)?)))
+                .collect();
+            assert_ne!(completed, []);
+            for (quad, l) in completed {
+                let corner = (0..4).find(|i| [1, 2].iter().all(|k| l[(i + k) % 4] >= 18));
+                let [x, y] = quad[corner.expect("an L of two sides")];
+                assert!(y < 8. && (x < 24.) == mirror, "{quad:?}");
+            }
         }
     }
 
@@ -2540,7 +2553,7 @@ mod region_error_tests {
         let image = vec![true; 64 * 64];
         for (height, room) in [(6., false), (7., true)] {
             let quad = [[8., 8.], [56., 8.], [56., 8. + height], [8., 8. + height]];
-            let admitted = l_border_admitted(&image, 64, 64, (quad, None));
+            let admitted = l_border_admitted(&image, 64, 64, quad);
             assert_eq!(admitted.is_some(), room, "{height} pixels high");
         }
     }
