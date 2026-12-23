@@ -342,49 +342,34 @@ pub(crate) fn take_finder_work() -> usize {
 }
 /// The offsets where `bits` changes value, between a leading 0 and the length.
 ///
-/// Rows are read eight pixels at a time. A word that holds a change writes all
-/// eight positions without a branch per pixel and keeps the changed ones, so a
-/// textured row costs no mispredicted branches.
+/// Rows are read 64 pixels at a time as one word, and only its changes are visited.
 pub fn transition_offsets_into(bits: &[bool], offsets: &mut Vec<usize>) {
-    const BATCH: usize = 128;
     offsets.clear();
     offsets.push(0);
-    let Some((&first, tail)) = bits.split_first() else {
+    let (Some(&first), Some(&last)) = (bits.first(), bits.last()) else {
         return;
     };
+    let (blocks, rest) = bits.as_chunks::<64>();
+    // The rest is filled up with the last pixel, which adds no change.
+    let mut end = [last; 64];
+    end[..rest.len()].copy_from_slice(rest);
     let mut previous = u64::from(first);
-    let mut i = 1;
-    let mut batch = [0_usize; BATCH];
-    let mut filled = 0;
-    let (words, rest) = tail.as_chunks::<8>();
-    for word in words {
-        let word = u64::from_le_bytes(word.map(u8::from));
-        let transitions = word ^ (word << 8 | previous);
-        if transitions != 0 {
-            if filled > BATCH - 8 {
-                offsets.extend_from_slice(&batch[..filled]);
-                filled = 0;
-            }
-            let slot = &mut batch[filled..filled + 8];
-            let mut count = 0;
-            for j in 0..8 {
-                // `count` is at most `j`; the mask only removes the bounds check.
-                slot[count & 7] = i + j;
-                count += usize::from(transitions >> (8 * j) & 1 != 0);
-            }
-            filled += count;
+    for (i, block) in blocks.iter().chain([&end]).enumerate() {
+        let eights = block.as_chunks::<8>().0;
+        let word = eights.iter().rev().fold(0, |word, eight| {
+            // The product holds the lowest bits of the eight bytes in its top byte.
+            let eight = u64::from_le_bytes(eight.map(u8::from));
+            word << 8 | eight.wrapping_mul(0x0102_0408_1020_4080) >> 56
+        });
+        let mut changes = word ^ (word << 1 | previous);
+        previous = word >> 63;
+        if changes != 0 {
+            offsets.extend((0..changes.count_ones()).map(|_| {
+                let at = 64 * i + changes.trailing_zeros() as usize;
+                changes &= changes - 1;
+                at
+            }));
         }
-        previous = word >> 56;
-        i += 8;
-    }
-    offsets.extend_from_slice(&batch[..filled]);
-    let mut previous = previous != 0;
-    for &bit in rest {
-        if bit != previous {
-            offsets.push(i);
-        }
-        previous = bit;
-        i += 1;
     }
     offsets.push(bits.len());
 }
@@ -623,9 +608,8 @@ mod threshold_tests {
     #[test]
     fn transition_offsets_match_a_pixel_by_pixel_scan() {
         let mut seed = 99_u32;
-        // Lengths around the word size and the batch size; densities from flat to
-        // a change at every pixel.
-        for length in [0, 1, 2, 8, 9, 10, 16, 17, 63, 127, 129, 1025, 1033, 4100] {
+        // Lengths around the word size; densities from flat to a change at every pixel.
+        for length in [0, 1, 2, 8, 9, 63, 64, 65, 127, 128, 129, 1025, 4100] {
             for density in [0, 1, 20, 300, 700, 1000, 1001] {
                 let mut value = false;
                 let bits: Vec<bool> = (0..length)
