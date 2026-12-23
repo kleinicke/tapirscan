@@ -29,8 +29,9 @@ const SHORT_BLUR: f32 = 1.4;
 const BENT: f32 = 1.;
 const CLEARER: f32 = 2.5;
 /// Changes between light and dark along a symbol, in shares of its edges, most of which
-/// strong blur hides, and the least change that counts, in shares of the contrast of the box.
-const CHANGES: RangeInclusive<f32> = 0.28..=1.;
+/// strong blur hides and to which noise adds, and the least change that counts, in shares of
+/// the contrast of the box.
+const CHANGES: RangeInclusive<f32> = 0.28..=1.15;
 const CHANGE: f32 = 0.05;
 /// Light modules beyond both ends that count in the fit.
 const QUIET: usize = 3;

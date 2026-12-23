@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- EAN and UPC codes that are photographed at an angle, blurred, close to other print, only
+  partly inside the box found for them, or in the middle of a sheet of labels are read more
+  often, and partly covered ones give fewer wrong numbers. Codabar, Code 39, Code 93, MSI
+  Plessey and 2 of 5 codes are read more often when they are blurred or low in contrast. On
+  the test images, Medium reads 8,639 instead of 8,399 of 9,273 codes of all formats. The
+  retries with changed contrast are gone.
 - Data Matrix symbols that are tilted, or have a faint, damaged or touching border, are read
   more often, also beside many other shapes and on sheets: of 630 drawn symbols with such
   damage, Medium reads 416 instead of 342 and Low 407 instead of 333.
