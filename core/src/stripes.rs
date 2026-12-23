@@ -1,7 +1,7 @@
 //! Bounded component-preserving Scharr localizer.
 #![forbid(unsafe_code)]
 use crate::{
-    oriented::Proposal,
+    outline::Proposal,
     sampling::{Error, ImageView},
 };
 #[derive(Clone, Default)]

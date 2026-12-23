@@ -136,7 +136,7 @@ fn nearby_confirmation_counts_distinct_rows_and_preserves_extent() {
     };
     let mut sampler = barcode_research_core::fast_profile::Sampler::default();
     let mut budgets = FAST_PATH_BUDGETS;
-    assert_eq!(candidate.refine(&mut sampler, &mut budgets), 0);
+    assert!(!candidate.refine(&mut sampler, &mut budgets));
     candidate.admit(read(), 0., 1., 0.5);
     candidate.admit(read(), 0., 1., 0.5);
     assert_eq!(candidate.observations[0].read.support, 1);
@@ -366,13 +366,7 @@ fn equal_symbols_above_each_other_in_one_box_are_all_read() {
 #[test]
 fn short_retail_reads_inside_an_ean13_are_dropped() {
     let read = |format: &str, text: &str, polygon: crate::Quad| {
-        let mut read = Read::primary(
-            [4, 7, 5, 1, 0, 0, 4, 3, 2, 0, 5, 5, 2],
-            polygon,
-            6,
-            0,
-            Vec::new(),
-        );
+        let mut read = Read::ean13([4, 7, 5, 1, 0, 0, 4, 3, 2, 0, 5, 5, 2], polygon, 6);
         read.format = format.into();
         read.text = text.into();
         read

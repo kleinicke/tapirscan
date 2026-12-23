@@ -54,7 +54,6 @@ fn gray_read(q: Quad, ends: [f64; 2], text: String, format: &str, support: u64) 
         format: format.into(),
         polygon: quad(q, ends[0], ends[1], 0., 1.),
         support,
-        axis: Some(0),
         ..Read::default()
     }
 }

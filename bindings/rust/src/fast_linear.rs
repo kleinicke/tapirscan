@@ -141,6 +141,7 @@ pub(crate) fn scan(
     options: ScanOptions,
     mask: u64,
 ) -> Result<scanner_types::EngineScan, Error> {
+    let start = crate::timer::Timer::start();
     let im = image.view()?;
     // Localize by bar-segment voting: one box per symbol, low-resolution safe.
     let voted = crate::segment_voting::localize(image);
@@ -156,7 +157,6 @@ pub(crate) fn scan(
     let mut reads = Vec::new();
     let mut refined_reads = Vec::new();
     let mut unread = Vec::new();
-    let mut lines = 0;
     let mut budgets = FAST_PATH_BUDGETS;
     for (index, proposal) in proposals
         .iter()
@@ -180,7 +180,7 @@ pub(crate) fn scan(
         };
         let before = reads.len() + refined_reads.len();
         let sampler = &mut scanner.fast_profiles;
-        lines += candidate.scan(sampler, &mut budgets, &mut reads, &mut refined_reads);
+        candidate.scan(sampler, &mut budgets, &mut reads, &mut refined_reads);
         if options.stop_after_first
             && reads.iter().any(|read| {
                 read.can_stop_early() && !crate::texture::texture_read(image, &read.polygon)
@@ -218,13 +218,11 @@ pub(crate) fn scan(
         )?;
     }
     let reads = finalize_reads(reads, &mut unread, image, mask);
-    let raw = options.retain_diagnostics.then(|| {
-        let mut local_proposals = proposals[..local_count].to_vec();
-        let unscanned = if sheet_scanned { 0 } else { sheet_count };
-        local_proposals.extend_from_slice(&proposals[local_count + 2..proposals.len() - unscanned]);
-        diagnostics(image, options, &local_proposals, lines, &unread)
-    });
-    crate::formats::typed_result(image, reads, unread, true, raw)
+    let further = if sheet_scanned { sheet_count } else { 0 };
+    let mut boxes = proposals;
+    boxes.drain(local_count..local_count + 2);
+    boxes.truncate(local_count + further);
+    crate::formats::ranked_result(image, reads, unread, true, Some(&boxes), options, &start)
 }
 
 /// Read the strongest boxes that `reads` leave open from their gray levels: a retail symbol
@@ -268,14 +266,13 @@ fn finalize_reads(
     image: Image<'_>,
     mask: u64,
 ) -> Vec<Read> {
-    let mut reads = drop_nested_short_retail(keep_one_per_symbol(
+    let reads = drop_nested_short_retail(keep_one_per_symbol(
         crate::linear_duplicates::merge_output(reads, image),
         image,
     ));
     if mask & !BOXES_ONLY != 0 {
         crate::formats::drop_decoded(unread, &reads);
     }
-    reads.sort_by_key(|r| std::cmp::Reverse(r.support));
     reads
 }
 
@@ -344,40 +341,6 @@ fn keep_one_per_symbol(mut reads: Vec<Read>, image: Image<'_>) -> Vec<Read> {
     kept
 }
 
-#[cfg(feature = "low")]
-fn diagnostics(
-    image: Image<'_>,
-    options: ScanOptions,
-    proposals: &[crate::Proposal],
-    lines: usize,
-    unread: &[Region],
-) -> serde_json::Value {
-    let mut raw = serde_json::json!({
-        "schemaVersion": 2, "mode": "low", "policy": "low-fast",
-        "elapsedMs": 0.,
-        "localizationLimited": false, "lines": lines,
-        "scan": {"barcodes": [], "unfinished": true}
-    });
-    if options.include_regions {
-        raw["localization"] = serde_json::json!({
-            "proposals": proposals.iter().map(|p| serde_json::json!({
-                "polygon": p.polygon, "score": p.score, "text": ""
-            })).collect::<Vec<_>>(),
-            "omitted": null, "workLimited": false
-        });
-        raw["searchWindows"] = serde_json::json!([{
-            "kind": "full_frame_search", "candidateIndex": proposals.len(),
-            "polygon": [[0., 0.], [usize_f64(image.width), 0.],
-                [usize_f64(image.width), usize_f64(image.height)], [0., usize_f64(image.height)]]
-        }]);
-        raw["scan"]["regions"] = serde_json::json!(unread);
-        // Fast profiles do not produce the core reader's per-candidate diagnostics.
-        raw["scan"]["candidates"] = serde_json::json!([]);
-        raw["scan"]["candidateDetailsAvailable"] = serde_json::json!(false);
-    }
-    raw
-}
-
 struct Candidate<'a> {
     image: Image<'a>,
     im: ImageView<'a>,
@@ -411,23 +374,21 @@ impl<'a> Candidate<'a> {
     }
 
     /// Decode the rows of the box, then more of them where some read, and add the confirmed
-    /// reads to `reads`, or to `refined_reads` if they took more rows. Returns how many rows
-    /// it decoded.
+    /// reads to `reads`, or to `refined_reads` if they took more rows.
     fn scan(
         mut self,
         sampler: &mut Sampler,
         budgets: &mut Budgets,
         reads: &mut Vec<Read>,
         refined_reads: &mut Vec<Read>,
-    ) -> usize {
+    ) {
         self.remaining = budgets.continuity;
         for &v in ROWS {
             sample_line(&mut self, sampler, v);
         }
         budgets.continuity = self.remaining;
         let refined = self.refine(sampler, budgets);
-        self.append_confirmed(refined > 0, reads, refined_reads);
-        ROWS.len() + refined
+        self.append_confirmed(refined, reads, refined_reads);
     }
 
     fn append_confirmed(
@@ -463,14 +424,14 @@ impl<'a> Candidate<'a> {
         }
     }
 
-    /// Decode more rows, and return how many, if some read but none often enough.
-    fn refine(&mut self, sampler: &mut Sampler, budgets: &mut Budgets) -> usize {
+    /// Decode more rows if some read but none often enough; whether it did.
+    fn refine(&mut self, sampler: &mut Sampler, budgets: &mut Budgets) -> bool {
         if self
             .observations
             .iter()
             .any(|o| o.read.support >= required_support(&o.read.format))
         {
-            return 0;
+            return false;
         }
         let before = budgets.refinement_lines + budgets.dense_lines;
         let top = point(self.quad, 0.5, 0.);
@@ -528,7 +489,7 @@ impl<'a> Candidate<'a> {
             }
             budgets.dense = self.remaining;
         }
-        budgets.refinement_lines + budgets.dense_lines - before
+        budgets.refinement_lines + budgets.dense_lines > before
     }
 
     fn admit(&mut self, found: linear::Read, l: f64, r: f64, v: f64) {
@@ -596,7 +557,6 @@ impl<'a> Candidate<'a> {
                 format: found.format.into(),
                 polygon: q,
                 support: 1,
-                axis: Some(0),
                 codabar_start_stop: found.codabar_start_stop,
                 gs1: Some(found.gs1),
                 reader_initialization: found.reader_initialization.then_some(true),
@@ -780,9 +740,9 @@ fn supplement_ean(runs: &[f32], first_black: bool, mask: u64, out: &mut Vec<line
         if runs[start - 1] < 5. * module || runs[end] < 5. * module {
             continue;
         }
-        if let Some(e) = barcode_research_core::run_ean::decode_evidence(widths) {
-            let mut text: String = e.digits.iter().map(|d| char::from(b'0' + d)).collect();
-            let format = if e.digits[0] == 0 && mask & linear::UPCA != 0 {
+        if let Some(digits) = barcode_research_core::ean::decode(widths) {
+            let mut text: String = digits.iter().map(|d| char::from(b'0' + d)).collect();
+            let format = if digits[0] == 0 && mask & linear::UPCA != 0 {
                 text.remove(0);
                 "UPCA"
             } else if mask & linear::EAN13 != 0 {

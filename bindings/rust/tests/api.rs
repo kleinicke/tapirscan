@@ -329,8 +329,8 @@ fn format_operators_combine_in_either_order() {
     );
 }
 
-/// Every polygon in reduced-scan diagnostics lies in the supplied image, the raw
-/// read matches the public barcode and full-frame windows span the supplied size.
+/// Every polygon in reduced-scan diagnostics lies in the supplied image, and the raw
+/// read matches the public barcode.
 fn assert_diagnostics_in_source_coordinates(
     raw: &serde_json::Value,
     barcode: &tapirscan::Barcode,
@@ -342,7 +342,7 @@ fn assert_diagnostics_in_source_coordinates(
             serde_json::Value::Object(object) => {
                 for (key, item) in object {
                     match key.as_str() {
-                        "polygon" | "coverage" => out.push(item),
+                        "polygon" => out.push(item),
                         _ => polygons(item, out),
                     }
                 }
@@ -379,12 +379,6 @@ fn assert_diagnostics_in_source_coordinates(
             (a[0] - b[0]).abs() < 1e-6 && (a[1] - b[1]).abs() < 1e-6,
             "{a:?} {b:?}"
         );
-    }
-    for window in raw["searchWindows"].as_array().into_iter().flatten() {
-        if window["kind"] == "full_frame_search" {
-            let corners = points(&window["polygon"]);
-            assert_eq!(corners[2], [width, height], "{corners:?}");
-        }
     }
 }
 

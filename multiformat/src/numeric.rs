@@ -182,14 +182,6 @@ pub const fn f64_u8(value: f64) -> u8 {
     value as u8
 }
 
-/// Extract the low 32 bits of a word without changing wraparound semantics.
-#[inline]
-#[must_use]
-pub const fn usize_i32(value: usize) -> i32 {
-    let bytes = value.to_le_bytes();
-    i32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
-}
-
 /// Truncate an f64 toward zero and saturate to usize; NaN maps to zero.
 #[inline]
 #[must_use]
@@ -287,7 +279,6 @@ mod tests {
         assert_eq!(f64_u8(255.99), 255);
         assert_eq!(f64_u8(256.), 255);
         assert_eq!(f64_u8(f64::NAN), 0);
-        assert_eq!(usize_i32(0xffff_ffff), -1);
         assert_eq!(f64_i32(-3.99), -3);
     }
 }

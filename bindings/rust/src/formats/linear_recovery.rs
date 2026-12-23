@@ -21,11 +21,11 @@ const HALF_SCALE_PROPOSALS: usize = 32;
 fn half_scale_proposals(
     localizer: &mut barcode_research_core::stripes::Detector,
     image: Image<'_>,
-    known: &[barcode_research_core::oriented::Proposal],
-) -> Result<Vec<barcode_research_core::oriented::Proposal>, Error> {
+    known: &[crate::Proposal],
+) -> Result<Vec<crate::Proposal>, Error> {
     let side = barcode_research_core::numeric::usize_f64(image.width.max(image.height));
     let candidates = localizer.detect_at(image.view()?, side * 0.5)?;
-    let mut found: Vec<barcode_research_core::oriented::Proposal> = Vec::new();
+    let mut found: Vec<crate::Proposal> = Vec::new();
     for proposal in candidates {
         // Only a proposal of similar extent was already tried: a large
         // full-frame region does not cover the small symbols inside it.
@@ -284,44 +284,83 @@ impl Scanner {
         image: Image<'_>,
         options: ScanOptions,
         mask: u64,
-        primary: Option<&crate::Result>,
+        retail: Option<&crate::pipeline::Retail>,
         reads: &mut Vec<Read>,
         unread: &mut Vec<Region>,
     ) -> Result<(), Error> {
         let mut profiles = std::mem::take(&mut self.fast_profiles);
-        let result = profiles.with_source_cache(
-            crate::ImageView::new(
-                image.data,
-                image.width,
-                image.height,
-                image.channels,
-                image.stride,
-            )?,
-            |sampler| {
-                let localized;
-                let voted_further;
-                // The first boxes and voting's boxes beyond its limit: the primary scan's, or
-                // this pass's own segment voting, whose boxes follow rotated and warped bars.
-                let (proposals, further) = if let Some(primary) = primary {
-                    (
-                        primary.proposals.as_slice(),
-                        primary.further_proposals.as_slice(),
-                    )
-                } else {
-                    let voted = crate::segment_voting::localize(image);
-                    localized = voted.proposals;
-                    voted_further = voted.more;
-                    (localized.as_slice(), voted_further.as_slice())
-                };
-                // Every non-retail linear format reuses the localized boxes; Low does the same in
-                // its fast path. DataBar and DataBar Expanded gained most (Low reads them best).
-                let oriented_mask = mask & BOXED_LINEAR;
-                let (mut found, mut pending) = crate::fast_linear::recover_proposals(
-                    image,
-                    proposals,
-                    oriented_mask,
-                    sampler,
-                )?;
+        let result = profiles.with_source_cache(image.view()?, |sampler| {
+            let localized;
+            let voted_further;
+            // The first boxes and voting's boxes beyond its limit: the retail scan's, or
+            // this pass's own segment voting, whose boxes follow rotated and warped bars.
+            let (proposals, further) = if let Some(retail) = retail {
+                (retail.proposals.as_slice(), retail.further.as_slice())
+            } else {
+                let voted = crate::segment_voting::localize(image);
+                localized = voted.proposals;
+                voted_further = voted.more;
+                (localized.as_slice(), voted_further.as_slice())
+            };
+            // Every non-retail linear format reuses the localized boxes; Low does the same in
+            // its fast path. DataBar and DataBar Expanded gained most (Low reads them best).
+            let oriented_mask = mask & BOXED_LINEAR;
+            let (mut found, mut pending) =
+                crate::fast_linear::recover_proposals(image, proposals, oriented_mask, sampler)?;
+            if stops_here(image, reads, &found, options)? {
+                reads.append(&mut found);
+                if options.include_regions {
+                    unread.extend(pending);
+                }
+                return Ok(());
+            }
+            // A sheet of symbols read through many of its first boxes: decode the further
+            // segment-voting boxes that no read covers. Boxes of one symbol can each read
+            // it, so only reads apart from each other count.
+            let symbols = separate_outlines(found.iter().map(|read| &read.polygon));
+            let sheet_like = symbols >= crate::SHEET_READS
+                || (symbols >= crate::SHEET_READS / 2 && proposals.len() >= SHEET_BOXES);
+            if oriented_mask != 0 && sheet_like {
+                // The first boxes share the recovery budgets, which a sheet uses up:
+                // its unread first boxes and further boxes get Low's per box.
+                let sheet: Vec<_> = proposals
+                    .iter()
+                    .chain(further)
+                    .copied()
+                    .filter(|p| apart(reads, &p.polygon) && apart(&found, &p.polygon))
+                    .collect();
+                if !sheet.is_empty() {
+                    let (extra, _) =
+                        crate::fast_linear::recover_sheet(image, &sheet, oriented_mask, sampler)?;
+                    found.extend(extra);
+                }
+            }
+            // Segment voting (and the retail boxes, on its 768-pixel raster) can miss thin
+            // and partial symbols, such as rows of small labels on a large sheet. Frames
+            // without a linear read fall back to the sparse search's stripe boxes; reads of 2D
+            // formats do not stop it. Large label sheets carry many
+            // short Code 128 fields: one read there also takes the stripe boxes, with retail
+            // selected only on frames above twice that raster.
+            let linear_read = reads.iter().chain(found.iter()).any(is_linear_read);
+            let large = is_large_frame(image.width, image.height);
+            let label_sheet = is_label_sheet_sized(image.width, image.height)
+                && reads
+                    .iter()
+                    .chain(found.iter())
+                    .any(|read| read.format == "Code128");
+            if oriented_mask != 0 && (!linear_read || (label_sheet && (retail.is_none() || large)))
+            {
+                let stripes = self.localizer.detect_sparse(image.view()?)?;
+                if !stripes.is_empty() {
+                    let (extra, regions) = crate::fast_linear::recover_proposals(
+                        image,
+                        &stripes,
+                        oriented_mask,
+                        sampler,
+                    )?;
+                    found.extend(extra);
+                    pending.extend(regions);
+                }
                 if stops_here(image, reads, &found, options)? {
                     reads.append(&mut found);
                     if options.include_regions {
@@ -329,135 +368,73 @@ impl Scanner {
                     }
                     return Ok(());
                 }
-                // A sheet of symbols read through many of its first boxes: decode the further
-                // segment-voting boxes that no read covers. Boxes of one symbol can each read
-                // it, so only reads apart from each other count.
-                let symbols = separate_outlines(found.iter().map(|read| &read.polygon));
-                let sheet_like = symbols >= crate::SHEET_READS
-                    || (symbols >= crate::SHEET_READS / 2 && proposals.len() >= SHEET_BOXES);
-                if oriented_mask != 0 && sheet_like {
-                    // The first boxes share the recovery budgets, which a sheet uses up:
-                    // its unread first boxes and further boxes get Low's per box.
-                    let sheet: Vec<_> = proposals
-                        .iter()
-                        .chain(further)
-                        .copied()
-                        .filter(|p| apart(reads, &p.polygon) && apart(&found, &p.polygon))
-                        .collect();
-                    if !sheet.is_empty() {
-                        let (extra, _) = crate::fast_linear::recover_sheet(
-                            image,
-                            &sheet,
-                            oriented_mask,
-                            sampler,
-                        )?;
-                        found.extend(extra);
-                    }
+            }
+            reads.extend(found);
+            // Batch frames (shelves, cartons) of many EAN-13 or UPC-A symbols lose the
+            // smaller ones on the 768-pixel raster: once a large frame read eight, the
+            // boxes of one half-scale raster are decoded too.
+            if mask & PRIMARY_RETAIL != 0
+                && large
+                && reads
+                    .iter()
+                    .filter(|read| matches!(read.format.as_str(), "EAN13" | "UPCA"))
+                    .count()
+                    >= RETAIL_BATCH_READS
+            {
+                let boxes = half_scale_proposals(&mut self.localizer, image, proposals)?;
+                let (extra, _) = crate::fast_linear::recover_proposals(
+                    image,
+                    &boxes,
+                    mask & RETAIL_MASK,
+                    sampler,
+                )?;
+                push_apart(reads, extra);
+            }
+            // Bars blurred together, or about one pixel wide, leave no edges to
+            // threshold: read them from the gray levels of the boxes still unread. The
+            // long stripes of a textured ground (wood, corrugated board) form boxes
+            // reaching far beyond the image, which are left out.
+            let gray = crate::fast_linear::gray_symbologies(mask);
+            if !gray.is_empty() {
+                let boxes = proposals
+                    .iter()
+                    .filter(|p| inside_fraction(&p.polygon, image.width, image.height) >= 0.9);
+                let extra =
+                    crate::fast_linear::recover_gray_linear(image, boxes, &gray, reads, sampler)?;
+                push_apart(reads, crate::linear_duplicates::merge(extra, image));
+            }
+            // Small reads in a large frame: decode the boxes of a finer vote, the retail
+            // scan's when it voted again, with the first boxes' readers and then the gray
+            // readers. Retail symbols there are the retail scan's. A very large frame with
+            // several boxes and no linear read votes again too, and so does a sheet.
+            if oriented_mask != 0 {
+                use crate::segment_voting::{empty_frame_boxes, fine_boxes, sheet_boxes};
+                let linear = reads.iter().filter(|read| is_linear_read(read));
+                let linear: Vec<_> = linear.map(|read| read.polygon).collect();
+                let mut boxes = if let Some(fine) = retail.and_then(|retail| retail.fine.clone()) {
+                    fine
+                } else if linear.is_empty() {
+                    empty_frame_boxes(image, proposals, further).unwrap_or_default()
+                } else {
+                    fine_boxes(image, &linear, proposals, further).unwrap_or_default()
+                };
+                boxes.retain(|p| apart(reads, &p.polygon));
+                if !boxes.is_empty() {
+                    let found = read_boxes(image, &boxes, oriented_mask, reads, sampler)?;
+                    push_apart(reads, found);
                 }
-                // Segment voting (and the retail boxes, on its 768-pixel raster) can miss thin
-                // and partial symbols, such as rows of small labels on a large sheet. Frames
-                // without a linear read fall back to the sparse search's stripe boxes; reads of 2D
-                // formats do not stop it. Large label sheets carry many
-                // short Code 128 fields: one read there also takes the stripe boxes, with retail
-                // selected only on frames above twice that raster.
-                let linear_read = reads.iter().chain(found.iter()).any(is_linear_read);
-                let large = is_large_frame(image.width, image.height);
-                let label_sheet = is_label_sheet_sized(image.width, image.height)
-                    && reads
-                        .iter()
-                        .chain(found.iter())
-                        .any(|read| read.format == "Code128");
-                if oriented_mask != 0
-                    && (!linear_read || (label_sheet && (primary.is_none() || large)))
-                {
-                    let stripes = self.localizer.detect_sparse(image.view()?)?;
-                    if !stripes.is_empty() {
-                        let (extra, regions) = crate::fast_linear::recover_proposals(
-                            image,
-                            &stripes,
-                            oriented_mask,
-                            sampler,
-                        )?;
-                        found.extend(extra);
-                        pending.extend(regions);
-                    }
-                    if stops_here(image, reads, &found, options)? {
-                        reads.append(&mut found);
-                        if options.include_regions {
-                            unread.extend(pending);
-                        }
-                        return Ok(());
-                    }
+                let known: Vec<_> = reads.iter().map(|read| read.polygon).collect();
+                let boxes = sheet_boxes(image, values(reads), &known);
+                if !boxes.is_empty() {
+                    let found = read_boxes(image, &boxes, oriented_mask, reads, sampler)?;
+                    push_apart(reads, found);
                 }
-                reads.extend(found);
-                // Batch frames (shelves, cartons) of many EAN-13 or UPC-A symbols lose the
-                // smaller ones on the 768-pixel raster: once a large frame read eight, the
-                // boxes of one half-scale raster are decoded too.
-                if mask & PRIMARY_RETAIL != 0
-                    && large
-                    && reads
-                        .iter()
-                        .filter(|read| matches!(read.format.as_str(), "EAN13" | "UPCA"))
-                        .count()
-                        >= RETAIL_BATCH_READS
-                {
-                    let boxes = half_scale_proposals(&mut self.localizer, image, proposals)?;
-                    let (extra, _) = crate::fast_linear::recover_proposals(
-                        image,
-                        &boxes,
-                        mask & RETAIL_MASK,
-                        sampler,
-                    )?;
-                    push_apart(reads, extra);
-                }
-                // Bars blurred together, or about one pixel wide, leave no edges to
-                // threshold: read them from the gray levels of the boxes still unread. The
-                // long stripes of a textured ground (wood, corrugated board) form boxes
-                // reaching far beyond the image, which are left out.
-                let gray = crate::fast_linear::gray_symbologies(mask);
-                if !gray.is_empty() {
-                    let boxes = proposals
-                        .iter()
-                        .filter(|p| inside_fraction(&p.polygon, image.width, image.height) >= 0.9);
-                    let extra = crate::fast_linear::recover_gray_linear(
-                        image, boxes, &gray, reads, sampler,
-                    )?;
-                    push_apart(reads, crate::linear_duplicates::merge(extra, image));
-                }
-                // Small reads in a large frame: decode the boxes of a finer vote, the primary
-                // scan's when it voted again, with the first boxes' readers and then the gray
-                // readers. Retail symbols there are the primary scan's. A very large frame with
-                // several boxes and no linear read votes again too, and so does a sheet.
-                if oriented_mask != 0 {
-                    use crate::segment_voting::{empty_frame_boxes, fine_boxes, sheet_boxes};
-                    let linear = reads.iter().filter(|read| is_linear_read(read));
-                    let linear: Vec<_> = linear.map(|read| read.polygon).collect();
-                    let mut boxes =
-                        if let Some(fine) = primary.and_then(|p| p.fine_proposals.clone()) {
-                            fine
-                        } else if linear.is_empty() {
-                            empty_frame_boxes(image, proposals, further).unwrap_or_default()
-                        } else {
-                            fine_boxes(image, &linear, proposals, further).unwrap_or_default()
-                        };
-                    boxes.retain(|p| apart(reads, &p.polygon));
-                    if !boxes.is_empty() {
-                        let found = read_boxes(image, &boxes, oriented_mask, reads, sampler)?;
-                        push_apart(reads, found);
-                    }
-                    let known: Vec<_> = reads.iter().map(|read| read.polygon).collect();
-                    let boxes = sheet_boxes(image, values(reads), &known);
-                    if !boxes.is_empty() {
-                        let found = read_boxes(image, &boxes, oriented_mask, reads, sampler)?;
-                        push_apart(reads, found);
-                    }
-                }
-                if options.include_regions {
-                    unread.extend(pending);
-                }
-                Ok(())
-            },
-        );
+            }
+            if options.include_regions {
+                unread.extend(pending);
+            }
+            Ok(())
+        });
         self.fast_profiles = profiles;
         result
     }

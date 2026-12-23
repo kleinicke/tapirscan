@@ -767,7 +767,7 @@ fn join_fragments(a: &Proposal, b: &Proposal, max_gap: f64) -> Option<Proposal> 
         return None;
     }
     let (cos_angle, sin_angle) = (angle.cos(), angle.sin());
-    let bounds = |quad: crate::scan::Quad| {
+    let bounds = |quad: crate::outline::Quad| {
         let mut extents = [
             f64::INFINITY,
             f64::NEG_INFINITY,

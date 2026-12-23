@@ -670,7 +670,7 @@ fn options_select_mode_formats_and_diagnostics() {
         let (status, result) = scan(scanner, &image, &raw const options);
         assert_eq!(status, 0);
         assert_eq!(info(result).barcode_count, 1);
-        assert!(json(result).contains("\"searchWindows\""));
+        assert!(json(result).contains("\"localization\""));
         assert_eq!(tapirscan_result_destroy(result), 0);
         assert_eq!(tapirscan_scanner_destroy(scanner), 0);
     }

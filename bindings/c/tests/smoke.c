@@ -105,7 +105,7 @@ int main(void) {
     assert(tapirscan_result_copy_json(result, json, length) == TAPIRSCAN_BUFFER_TOO_SMALL);
     assert(tapirscan_result_copy_json(result, json, length + 1) == TAPIRSCAN_OK);
     assert(json[length] == 0);
-    assert(strstr((char *)json, "\"searchWindows\""));
+    assert(strstr((char *)json, "\"localization\""));
     free(json);
     assert(tapirscan_result_destroy(result) == TAPIRSCAN_OK);
     assert(tapirscan_result_info(result, &info) == TAPIRSCAN_INVALID_HANDLE);

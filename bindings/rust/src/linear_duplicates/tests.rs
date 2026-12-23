@@ -70,12 +70,10 @@ fn continuous_bands_merge_but_separators_preserve_products() {
         }
     }
     let read = |lo, hi| {
-        crate::read::Read::primary(
+        Read::ean13(
             [4, 0, 0, 6, 3, 8, 1, 3, 3, 3, 9, 3, 1],
             [[60., lo], [252., lo], [252., hi], [60., hi]],
             7,
-            0,
-            vec![],
         )
     };
     let reads = vec![read(30., 120.), read(280., 400.)];
@@ -108,7 +106,7 @@ fn strips_of_a_symbol_without_a_measured_area_are_one_read() {
     }
     let read = |polygon: Quad| {
         let digits = [4, 0, 0, 6, 3, 8, 1, 3, 3, 3, 9, 3, 1];
-        crate::read::Read::primary(digits, polygon, 7, 0, vec![])
+        Read::ean13(digits, polygon, 7)
     };
     let upper = [[60., 40.], [252., 40.], [252., 50.], [60., 50.]];
     let lower = [[60., 90.], [252., 90.], [252., 100.], [60., 100.]];
@@ -149,12 +147,10 @@ fn glare_across_the_bars_does_not_split_one_symbol() {
         }
     }
     let read = |lo, hi| {
-        crate::read::Read::primary(
+        Read::ean13(
             [4, 0, 0, 6, 3, 8, 1, 3, 3, 3, 9, 3, 1],
             [[60., lo], [252., lo], [252., hi], [60., hi]],
             7,
-            0,
-            vec![],
         )
     };
     let image = Image {
@@ -182,7 +178,7 @@ fn equal_code93_labels_apart_stay_two() {
     }
     let read = |top, bottom| {
         let polygon = [[40., top], [280., top], [280., bottom], [40., bottom]];
-        let mut read = crate::read::Read::primary([0; 13], polygon, 7, 0, vec![]);
+        let mut read = Read::ean13([0; 13], polygon, 7);
         read.format = "Code93".into();
         read.text = "SAME-CODE".into();
         read
@@ -252,19 +248,17 @@ fn weak_itf_requires_shared_bars_not_just_overlapping_retail_boxes() {
             }
         }
     }
-    let primary = crate::read::Read::primary(
+    let primary = Read::ean13(
         [4, 0, 0, 6, 3, 8, 1, 3, 3, 3, 9, 3, 1],
         [[60., 50.], [252., 50.], [252., 160.], [60., 160.]],
         7,
-        0,
-        vec![],
     );
     let mut weak = primary.clone();
     weak.format = "ITF".into();
     weak.text = "123456".into();
     weak.support = 2;
     weak.polygon = [[60., 70.], [252., 70.], [252., 180.], [60., 180.]];
-    let scan = |pixels: &[u8], weak: crate::read::Read| {
+    let scan = |pixels: &[u8], weak: Read| {
         merge(
             vec![primary.clone(), weak],
             Image {
@@ -304,12 +298,10 @@ fn itf_on_the_bars_of_a_code39_read_yields_to_it() {
             }
         }
     }
-    let mut code39 = crate::read::Read::primary(
+    let mut code39 = Read::ean13(
         [0; 13],
         [[60., 50.], [252., 50.], [252., 160.], [60., 160.]],
         5,
-        0,
-        vec![],
     );
     code39.format = "Code39".into();
     code39.text = "0CSSBD".into();
@@ -318,7 +310,7 @@ fn itf_on_the_bars_of_a_code39_read_yields_to_it() {
     itf.text = "123456".into();
     itf.support = 4;
     itf.polygon = [[60., 70.], [252., 70.], [252., 180.], [60., 180.]];
-    let scan = |pixels: &[u8], itf: crate::read::Read| {
+    let scan = |pixels: &[u8], itf: Read| {
         merge(
             vec![code39.clone(), itf],
             Image {
@@ -361,12 +353,10 @@ fn opt_in_bar_code_reads_of_one_symbol_merge() {
         "Datalogic25",
         "Pharmacode",
     ] {
-        let mut first = crate::read::Read::primary(
+        let mut first = Read::ean13(
             [0; 13],
             [[60., 50.], [252., 50.], [252., 140.], [60., 140.]],
             4,
-            0,
-            vec![],
         );
         first.format = format.into();
         first.text = "4711".into();
@@ -390,12 +380,9 @@ fn areas_arbitrate_different_payloads_only_on_connected_source_bars() {
         assembled_rows: false,
         text: text.to_owned(),
         format: "EAN8".to_owned(),
-        gs1: false,
-        reader_initialization: false,
         support,
         polygon: [[60., y - 2.], [252., y - 2.], [252., y + 2.], [60., y + 2.]],
-        merged: Vec::new(),
-        payload: (),
+        ..Read::default()
     };
     let scan = |p: &[u8]| {
         consolidate(
@@ -418,17 +405,15 @@ fn areas_arbitrate_different_payloads_only_on_connected_source_bars() {
 mod assembled_rows {
     use super::*;
 
-    fn read(assembled_rows: bool, text: &str, support: u64, polygon: Quad) -> Read<()> {
+    fn read(assembled_rows: bool, text: &str, support: u64, polygon: Quad) -> Read {
         Read {
             assembled_rows,
             text: text.into(),
             format: "DataBarExpanded".into(),
-            gs1: true,
-            reader_initialization: false,
+            gs1: Some(true),
             support,
             polygon,
-            merged: Vec::new(),
-            payload: (),
+            ..Read::default()
         }
     }
 
@@ -497,7 +482,7 @@ mod assembled_rows {
     }
 
     #[test]
-    fn assembly_provenance_is_internal_and_survives_conversion() {
+    fn assembly_provenance_is_internal() {
         let detection = barcode_multiformat::Detection {
             assembled_rows: true,
             format: "DataBarExpanded".into(),
@@ -514,7 +499,7 @@ mod assembled_rows {
                 .get("assembled_rows")
                 .is_none()
         );
-        let read = crate::read::Read::additional(detection);
+        let read = Read::additional(detection);
         assert!(read.assembled_rows);
         assert!(
             serde_json::to_value(&read)
@@ -522,6 +507,5 @@ mod assembled_rows {
                 .get("assembled_rows")
                 .is_none()
         );
-        assert!(unwrap(wrap(read)).assembled_rows);
     }
 }

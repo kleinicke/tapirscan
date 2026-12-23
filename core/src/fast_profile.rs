@@ -606,7 +606,7 @@ mod tests {
         sampler.threshold(false);
         let decoded = (usize::from(!sampler.first_black)..sampler.runs.len().saturating_sub(59))
             .step_by(2)
-            .filter_map(|i| crate::run_ean::decode(&sampler.runs[i..i + 59]))
+            .filter_map(|i| crate::ean::decode(&sampler.runs[i..i + 59]))
             .collect::<Vec<_>>();
         assert_eq!(decoded, vec![digits]);
     }

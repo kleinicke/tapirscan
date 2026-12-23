@@ -2,6 +2,7 @@
 use crate::{
     Image, Quad,
     geometry::{distance, lerp},
+    read::Read,
 };
 use barcode_research_core::numeric::{f64_usize, usize_f64};
 mod area;
@@ -188,25 +189,10 @@ fn between(a: Row, b: Row, density: f64) -> Option<impl Iterator<Item = Row>> {
     })
 }
 
-/// Algorithm inputs are typed; opaque payloads retain reader-specific evidence.
-struct Read<T> {
-    assembled_rows: bool,
-    text: String,
-    format: String,
-    gs1: bool,
-    reader_initialization: bool,
-    support: u64,
-    polygon: Quad,
-    /// Outlines of the reads of the same symbol merged into this one, and of theirs.
-    merged: Vec<Quad>,
-    payload: T,
-}
-
-impl<T> Read<T> {
+impl Read {
     /// Record that `other`, a read of the same symbol, was merged into this one.
-    fn absorb(&mut self, other: &Self) {
-        self.merged.push(other.polygon);
-        self.merged.extend_from_slice(&other.merged);
+    fn absorb(&mut self, other: Self) {
+        self.sources.extend(other.sources);
     }
 
     /// Whether the read is a bar code, whose bars show where the symbol ends.
@@ -235,20 +221,21 @@ impl<T> Read<T> {
     fn same_symbol(&self, other: &Self) -> bool {
         self.text == other.text
             && self.format == other.format
-            && self.gs1 == other.gs1
-            && self.reader_initialization == other.reader_initialization
+            && self.gs1.unwrap_or(false) == other.gs1.unwrap_or(false)
+            && self.reader_initialization.unwrap_or(false)
+                == other.reader_initialization.unwrap_or(false)
     }
 }
 
 /// Whether the bars of `a` go on beyond those that `b` was read from.
-fn longer<T>(a: &Read<T>, b: &Read<T>) -> bool {
+fn longer(a: &Read, b: &Read) -> bool {
     length(a.polygon) > 1.2 * length(b.polygon)
 }
 
 // An ITF or DataBar Limited interpretation, weak or of only part of the bars, may occupy bars
 // already established as a supported checksum-valid retail symbol, or an ITF one those of a
 // Code 39 symbol (whose nine-element characters fill the ten runs of an ITF digit pair).
-fn conflicts<T>(weak: &Read<T>, strong: &Read<T>) -> bool {
+fn conflicts(weak: &Read, strong: &Read) -> bool {
     let itf = weak.format == "ITF";
     if strong.support < 3 || !(itf || weak.format == "DataBarLimited") {
         return false;
@@ -263,9 +250,9 @@ fn conflicts<T>(weak: &Read<T>, strong: &Read<T>) -> bool {
 /// Merge the reads of one symbol whose outlines overlap, adjoin or cross the same bars into the
 /// best supported. This costs far less than an area for each and needs no measured end of the
 /// bars.
-fn merge_outlines<T>(mut reads: Vec<Read<T>>, evidence: &mut Evidence<'_>) -> Vec<Read<T>> {
+fn merge_outlines(mut reads: Vec<Read>, evidence: &mut Evidence<'_>) -> Vec<Read> {
     reads.sort_by_key(|b| std::cmp::Reverse(b.support));
-    let mut result: Vec<Read<T>> = Vec::new();
+    let mut result: Vec<Read> = Vec::new();
     for read in reads {
         let owner = result.iter_mut().find_map(|other| {
             let same = read.supported()
@@ -278,7 +265,7 @@ fn merge_outlines<T>(mut reads: Vec<Read<T>>, evidence: &mut Evidence<'_>) -> Ve
             same.then_some(other)
         });
         match owner {
-            Some(other) => other.absorb(&read),
+            Some(other) => other.absorb(read),
             None => result.push(read),
         }
     }
@@ -288,11 +275,7 @@ fn merge_outlines<T>(mut reads: Vec<Read<T>>, evidence: &mut Evidence<'_>) -> Ve
 /// Merge the reads on the area of one symbol and drop those that a stronger read there
 /// refutes. `reads` come in the order of their support; `geometry` replaces the outlines of
 /// the kept reads with the areas.
-fn merge_areas<T>(
-    mut reads: Vec<Read<T>>,
-    evidence: &mut Evidence<'_>,
-    geometry: bool,
-) -> Vec<Read<T>> {
+fn merge_areas(mut reads: Vec<Read>, evidence: &mut Evidence<'_>, geometry: bool) -> Vec<Read> {
     let mut owners: Vec<(usize, area::Area)> = Vec::new();
     let mut keep = vec![true; reads.len()];
     // (owner, read) pairs of the same symbol where the owner's area takes the read.
@@ -343,9 +326,8 @@ fn merge_areas<T>(
         owners.push((i, grown));
     }
     for (owner, read) in absorbed {
-        let (polygon, merged) = (reads[read].polygon, std::mem::take(&mut reads[read].merged));
-        reads[owner].merged.push(polygon);
-        reads[owner].merged.extend(merged);
+        let other = std::mem::take(&mut reads[read]);
+        reads[owner].absorb(other);
     }
     reads
         .into_iter()
@@ -354,68 +336,37 @@ fn merge_areas<T>(
         .collect()
 }
 
-/// One read for each symbol; see [`merge_outlines`] and [`merge_areas`].
-fn consolidate<T>(reads: Vec<Read<T>>, image: Image<'_>, geometry: bool) -> Vec<Read<T>> {
+/// One read for each symbol; see [`merge_outlines`] and [`merge_areas`]. The decoded outlines
+/// that make up a read become its sources.
+fn consolidate(mut reads: Vec<Read>, image: Image<'_>, geometry: bool) -> Vec<Read> {
+    for read in &mut reads {
+        read.sources.insert(0, read.polygon);
+    }
     // Each grown area samples about 25-200 thousand budget units (4 per sample).
     let mut evidence = Evidence {
         image,
         remaining: 65_536 * reads.len().max(32),
     };
-    let reads = merge_outlines(reads, &mut evidence);
-    merge_areas(reads, &mut evidence, geometry)
+    let mut reads = merge_areas(
+        merge_outlines(reads, &mut evidence),
+        &mut evidence,
+        geometry,
+    );
+    for read in &mut reads {
+        read.sources.retain(|q| *q != read.polygon);
+    }
+    reads
 }
 
 /// Consolidate intermediate reads; decoded outlines stay unchanged.
 #[cfg(any(not(feature = "low"), test))]
-pub(crate) fn merge(reads: Vec<crate::read::Read>, image: Image<'_>) -> Vec<crate::read::Read> {
-    merge_reads(reads, image, false)
+pub(crate) fn merge(reads: Vec<Read>, image: Image<'_>) -> Vec<Read> {
+    consolidate(reads, image, false)
 }
 
 /// Consolidate the reads returned to the caller, with outlines grown to the symbol areas.
-pub(crate) fn merge_output(
-    reads: Vec<crate::read::Read>,
-    image: Image<'_>,
-) -> Vec<crate::read::Read> {
-    merge_reads(reads, image, true)
-}
-
-fn merge_reads(
-    reads: Vec<crate::read::Read>,
-    image: Image<'_>,
-    geometry: bool,
-) -> Vec<crate::read::Read> {
-    let reads = reads.into_iter().map(wrap).collect();
-    consolidate(reads, image, geometry)
-        .into_iter()
-        .map(unwrap)
-        .collect()
-}
-
-/// A typed read prepared for consolidation; the outlines merged into it earlier stay merged.
-fn wrap(value: crate::read::Read) -> Read<crate::read::Read> {
-    Read {
-        assembled_rows: value.assembled_rows,
-        text: value.text.clone(),
-        format: value.format.clone(),
-        gs1: value.gs1.unwrap_or(false),
-        reader_initialization: value.reader_initialization.unwrap_or(false),
-        support: value.support,
-        polygon: value.polygon,
-        merged: value.sources.clone(),
-        payload: value,
-    }
-}
-
-/// The typed read with its consolidated outline. The outline it entered with and those
-/// merged into it become its sources.
-fn unwrap(mut read: Read<crate::read::Read>) -> crate::read::Read {
-    let original = read.payload.polygon;
-    read.payload.sources = std::iter::once(original)
-        .chain(read.merged)
-        .filter(|q| *q != read.polygon)
-        .collect();
-    read.payload.polygon = read.polygon;
-    read.payload
+pub(crate) fn merge_output(reads: Vec<Read>, image: Image<'_>) -> Vec<Read> {
+    consolidate(reads, image, true)
 }
 
 /// Whether `a` and `b`, reads of the same text, are strips of one symbol: see
@@ -438,39 +389,6 @@ pub(crate) fn connect_fast(a: Row, b: Row, image: Image<'_>, remaining: &mut usi
     let connected = evidence.connected(a, b);
     *remaining = evidence.remaining;
     connected
-}
-
-#[cfg(not(feature = "low"))]
-pub(crate) fn merge_primary(reads: &mut Vec<crate::Barcode>, image: Image<'_>) {
-    if reads.is_empty() {
-        return;
-    }
-    let typed = std::mem::take(reads)
-        .into_iter()
-        .map(|read| Read {
-            assembled_rows: false,
-            text: read
-                .detection
-                .digits
-                .iter()
-                .map(|d| char::from(b'0' + d))
-                .collect(),
-            format: "EAN13".to_owned(),
-            gs1: false,
-            reader_initialization: false,
-            support: u64::try_from(read.detection.support).unwrap_or(u64::MAX),
-            polygon: read.detection.polygon,
-            merged: Vec::new(),
-            payload: read,
-        })
-        .collect();
-    *reads = consolidate(typed, image, true)
-        .into_iter()
-        .map(|mut read| {
-            read.payload.detection.polygon = read.polygon;
-            read.payload
-        })
-        .collect();
 }
 
 #[cfg(test)]

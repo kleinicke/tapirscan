@@ -11,9 +11,7 @@ from typing_extensions import override
 
 # Imported at runtime so typing.get_type_hints() and Pydantic can resolve fields.
 from .content import Content  # noqa: TC001
-
-# Imported at runtime so typing.get_type_hints() and Pydantic can resolve fields.
-from .formats import BarcodeFormat
+from .formats import BarcodeFormat  # noqa: TC001
 
 SCHEMA_VERSION = 2
 
@@ -221,8 +219,9 @@ class Regions:
     proposals: tuple[Proposal, ...] | None
     """Localization proposals; None when the reader does not expose them."""
     search_windows: tuple[SearchWindow, ...] | None
-    """Attempted search areas; None when the reader does not expose them."""
+    """Always None: no reader reports its search areas any more."""
     candidates: tuple[Candidate, ...]
+    """Always empty: no reader reports each attempted region any more."""
     omitted: int | None
     """Number of omitted proposals; None when the reader does not count them."""
     work_limited: bool
@@ -332,28 +331,6 @@ def _polygon(points: list[list[float]]) -> tuple[Point, ...]:
     return tuple(Point(x, y) for x, y in points)
 
 
-def _barcode(value: dict[str, Any]) -> Barcode:
-    append = value.get("structuredAppend")
-    composite = value.get("composite")
-    return Barcode(
-        value["text"],
-        _polygon(value["polygon"]),
-        BarcodeFormat(value.get("format", "EAN13")),
-        value.get("support", 0),
-        value.get("gs1"),
-        value.get("readerInitialization"),
-        StructuredAppend(**append) if append is not None else None,
-        value.get("eanAddOn"),
-        bytes(value["bytes"]) if "bytes" in value else None,
-        codabar_start_stop=value.get("codabarStartStop"),
-        composite=Composite(
-            BarcodeFormat(composite["linearFormat"]), composite["linearLength"]
-        )
-        if composite is not None
-        else None,
-    )
-
-
 def _diagnostics(raw: bytes, undecoded: tuple[UndecodedRegion, ...]) -> Diagnostics:
     """Build diagnostic evidence from the engine report.
 
@@ -376,37 +353,14 @@ def _diagnostics(raw: bytes, undecoded: tuple[UndecodedRegion, ...]) -> Diagnost
             )
             if "localization" in value
             else None,
-            tuple(
-                SearchWindow(_polygon(w["polygon"]), w["candidateIndex"], w["kind"])
-                for w in value.get("searchWindows", [])
-            )
-            if "searchWindows" in value
-            else None,
-            tuple(
-                Candidate(
-                    c["candidate_index"],
-                    _polygon(c["coverage"]),
-                    tuple(_barcode(d) for d in c["detections"]),
-                    c["unfinished"],
-                    c["error"],
-                    c["error_detail"],
-                    c["ms"],
-                )
-                for c in frame.get("candidates", [])
-            ),
+            None,
+            (),
             loc["omitted"],
             loc["workLimited"],
             undecoded,
         )
     return Diagnostics(
         regions,
-        tuple(
-            BarcodeEvidence(
-                b["support"],
-                b.get("axis", 0),
-                tuple(b.get("candidate_indices", ())),
-            )
-            for b in frame["barcodes"]
-        ),
+        tuple(BarcodeEvidence(b["support"], 0, ()) for b in frame["barcodes"]),
         raw,
     )

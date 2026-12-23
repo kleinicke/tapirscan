@@ -40,9 +40,6 @@ for (const mode of ["low", "medium", "high"]) {
       assert.deepEqual(result.undecoded, result.diagnostics.regions.undecoded);
       assert.ok(result.diagnostics.scan.barcodes.some((b) => b.text === text));
       assert.ok(result.diagnostics.scan.barcodes.every((b) => b.text === text));
-      // Medium searches the full frame only on unread barcode evidence.
-      assert.ok(Array.isArray(result.diagnostics.searchWindows));
-      assert.ok(result.diagnostics.searchWindows.length <= 1);
       const raw = join(temp, "image.gray");
       await writeFile(raw, image.data);
       const binary = fileURLToPath(
@@ -68,7 +65,6 @@ for (const mode of ["low", "medium", "high"]) {
       ).debug.scan;
       assert.deepEqual(native.barcodes, result.diagnostics.scan.barcodes);
       assert.equal(native.unfinished, result.diagnostics.scan.unfinished);
-      assert.equal(native.candidates.length, result.diagnostics.scan.candidates.length);
       assert.throws(() => scanner.inspect({ ...image, data: new Uint8Array(1) }));
       const blank = scanner.inspect({
         ...image,
@@ -430,7 +426,6 @@ test("EAN evidence stays available when creation enables additional formats", as
   try {
     const result = scanner.inspect(fixture().image, {});
     assert.equal(result.diagnostics.regions.proposals, null);
-    assert.equal(result.diagnostics.regions.searchWindows, null);
     assert.ok(Array.isArray(result.diagnostics.regions.undecoded));
   } finally {
     scanner.dispose();

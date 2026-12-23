@@ -317,8 +317,8 @@ test("images above the working size decode in bands with the same result", async
       const compactBlob = await scanner.scan(blob);
       const strip = ({ elapsedMs: _elapsed, diagnostics: _diagnostics, ...rest }) => rest;
       // Diagnostic regions share the source coordinates of barcodes and undecoded regions.
-      const { proposals, searchWindows } = fromBlob.diagnostics.regions;
-      const points = [...proposals, ...searchWindows].flatMap(({ polygon }) => polygon);
+      const { proposals } = fromBlob.diagnostics.regions;
+      const points = proposals.flatMap(({ polygon }) => polygon);
       return {
         megapixels: (large.width * large.height) / 2 ** 20,
         same: JSON.stringify(strip(fromBlob)) === JSON.stringify(strip(fromPixels)),
@@ -332,9 +332,6 @@ test("images above the working size decode in bands with the same result", async
         inside: points.every(
           ([x, y]) => x >= -1 && y >= -1 && x <= large.width + 1 && y <= large.height + 1,
         ),
-        fullFrame: searchWindows
-          .filter(({ kind }) => kind === "full_frame_search")
-          .every(({ polygon }) => polygon[2][0] === large.width && polygon[2][1] === large.height),
         values: fromBlob.values,
       };
     } finally {
@@ -349,7 +346,6 @@ test("images above the working size decode in bands with the same result", async
   assert.ok(outcome.sameRegions, "banded Blob decoding changed the diagnostic regions");
   assert.ok(outcome.proposals > 0, "expected localization proposals");
   assert.ok(outcome.inside, "diagnostic regions outside the source image");
-  assert.ok(outcome.fullFrame, "full-frame search window does not span the source image");
 });
 
 test("browser worker and one-shot entry forward the first-hit option", async () => {

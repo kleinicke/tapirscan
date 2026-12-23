@@ -503,7 +503,7 @@ fn restore_diagnostic_geometry(value: &mut serde_json::Value, [x, y]: [f64; 2]) 
         Value::Object(object) => {
             for (key, item) in object.iter_mut() {
                 match key.as_str() {
-                    "polygon" | "coverage" => {
+                    "polygon" => {
                         for point in item.as_array_mut().into_iter().flatten() {
                             if let Some([px, py]) = point.as_array_mut().map(Vec::as_mut_slice) {
                                 scale(px, x);

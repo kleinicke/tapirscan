@@ -33,7 +33,6 @@ from tapirscan import Barcode, BarcodeFormat, PixelImage, Scanner, StructuredApp
 from tapirscan._content_registry import CONTENT_KINDS
 from tapirscan._images import image_bytes
 from tapirscan._library import bind, check, library_path, load
-from tapirscan.results import _diagnostics
 
 decode = barcode.inspect
 
@@ -503,21 +502,11 @@ class Images(unittest.TestCase):
         if result.diagnostics is None or result.diagnostics.regions is None:
             self.fail("Region evidence was requested")
         regions = result.diagnostics.regions
-        if not regions.proposals or regions.search_windows is None:
+        if not regions.proposals:
             self.fail("Localization evidence was requested")
-        polygons = [
-            *(p.polygon for p in regions.proposals),
-            *(w.polygon for w in regions.search_windows),
-            *(c.polygon for c in regions.candidates),
-        ]
-        for point in (point for polygon in polygons for point in polygon):
+        for point in (point for p in regions.proposals for point in p.polygon):
             self.assertTrue(-1 <= point.x <= width + 1, point)
             self.assertTrue(-1 <= point.y <= height + 1, point)
-        for window in regions.search_windows:
-            if window.kind == "full_frame_search":
-                self.assertEqual(
-                    (window.polygon[2].x, window.polygon[2].y), (width, height)
-                )
         scanned = result.diagnostics.to_raw_dict()["scannedImageSize"]
         self.assertIsInstance(scanned, list)
         self.assertLess(typing.cast("list[int]", scanned)[0], width)
@@ -589,42 +578,6 @@ class Images(unittest.TestCase):
         self.assertEqual(exported["values"], [TEXT])
         with self.assertRaises(FrozenInstanceError):
             report.barcodes[0].text = "changed"  # ty: ignore[invalid-assignment]
-
-    def test_search_window_evidence(self) -> None:
-        """Preserve absent, empty and populated search evidence."""
-        raw = decode(
-            PixelImage(RAW, width=W, height=H), library_dir=LIBS
-        ).diagnostics.to_raw_dict()
-        window = {
-            "kind": "full_frame_search",
-            "polygon": [[0, 0], [W, 0], [W, H], [0, H]],
-            "candidateIndex": 7,
-        }
-        for windows in (None, [], [window]):
-            with self.subTest(windows=windows):
-                if windows is None:
-                    raw.pop("searchWindows", None)
-                else:
-                    raw["searchWindows"] = windows
-                regions = _diagnostics(json.dumps(raw).encode(), ()).regions
-                if regions is None:
-                    self.fail("Region evidence was requested")
-                if windows is None:
-                    self.assertIsNone(regions.search_windows)
-                else:
-                    if regions.search_windows is None:
-                        self.fail("Search evidence was dropped")
-                    self.assertEqual(
-                        [
-                            {
-                                "kind": item.kind,
-                                "polygon": [list(point) for point in item.polygon],
-                                "candidateIndex": item.candidate_index,
-                            }
-                            for item in regions.search_windows
-                        ],
-                        windows,
-                    )
 
     def test_numpy(self) -> None:
         """Verify numpy."""
@@ -746,8 +699,7 @@ class Images(unittest.TestCase):
             )
         if result.diagnostics is None or result.diagnostics.regions is None:
             self.fail("Region evidence was requested")
-        # Medium searches the full frame only on unread barcode evidence.
-        self.assertIsNotNone(result.diagnostics.regions.search_windows)
+        self.assertIsNotNone(result.diagnostics.regions.proposals)
 
     def test_scan_returns_only_barcodes(self) -> None:
         """Ordinary results own values and geometry without inspection evidence."""
@@ -790,25 +742,6 @@ class Images(unittest.TestCase):
         if regions is None:
             self.fail("Region evidence was requested")
         self.assertTrue(regions.proposals)
-        self.assertTrue(regions.candidates)
-        if regions.search_windows is None:
-            self.fail("Search windows were requested")
-        self.assertEqual(
-            [
-                {
-                    "kind": window.kind,
-                    "polygon": [list(point) for point in window.polygon],
-                    "candidateIndex": window.candidate_index,
-                }
-                for window in regions.search_windows
-            ],
-            details.diagnostics.to_raw_dict()["searchWindows"],
-        )
-        self.assertTrue(any(c.detections for c in regions.candidates))
-        for candidate in regions.candidates:
-            self.assertEqual(len(candidate.polygon), 4)
-            for detection in candidate.detections:
-                self.assertEqual(detection.text, TEXT)
 
         with self.assertRaises(FrozenInstanceError):
             result.barcodes[0].text = "changed"  # ty: ignore[invalid-assignment]

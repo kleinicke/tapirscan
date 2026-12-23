@@ -7,19 +7,12 @@ mod linear_duplicates;
 #[cfg(not(feature = "low"))]
 mod pipeline;
 mod read;
-#[cfg(not(feature = "low"))]
-mod result;
 #[path = "pipeline/segment_voting.rs"]
 mod segment_voting;
 mod texture;
 mod timer;
 pub use barcode_research_core::sampling::{Error, ImageView};
-#[cfg(not(feature = "low"))]
-pub use barcode_research_core::{
-    frame::Barcode,
-    region_scan::{RegionScanner, ScanResult},
-};
-pub use barcode_research_core::{oriented::Proposal, scan::Quad};
+pub use barcode_research_core::outline::{Proposal, Quad};
 
 #[derive(Clone, Copy)]
 pub struct Image<'a> {
@@ -97,100 +90,12 @@ impl Default for ScanOptions {
         }
     }
 }
-/// The primary retail scan of one frame, which only Medium runs.
-#[cfg(not(feature = "low"))]
-pub struct Result {
-    proposals: Vec<Proposal>,
-    /// Segment-voting boxes beyond the proposal limit, which localized linear recovery
-    /// decodes on a sheet of symbols.
-    further_proposals: Vec<Proposal>,
-    /// Boxes of the finer vote over a frame with small reads, when it ran; linear recovery
-    /// decodes them too.
-    fine_proposals: Option<Vec<Proposal>>,
-    localization_omitted: usize,
-    localization_work_limited: bool,
-    scan: ScanResult,
-    options: ScanOptions,
-    gray: GrayRetail,
-}
-/// What the primary scan read from the gray levels of the boxes beside its EAN-13 reads.
-#[cfg(not(feature = "low"))]
-#[derive(Default)]
-struct GrayRetail {
-    /// The EAN-8 and UPC-E reads.
-    short: Vec<read::Read>,
-    /// The boxes that were read.
-    tried: Vec<Quad>,
-}
-/// Detailed region evidence, inspected by the engine's own tests.
-#[cfg(all(test, not(feature = "low")))]
-pub struct Regions<'a> {
-    pub proposals: &'a [Proposal],
-    pub frame: &'a barcode_research_core::frame::Frame,
-}
 #[derive(Default)]
 pub struct Scanner {
-    #[cfg(not(feature = "low"))]
-    regions: RegionScanner,
     #[cfg(not(feature = "low"))]
     localizer: barcode_research_core::stripes::Detector,
     additional_gray: Vec<u8>,
     fast_profiles: barcode_research_core::fast_profile::Sampler,
-}
-#[cfg(not(feature = "low"))]
-impl Scanner {
-    /// Scanning effort is independent of output options: every candidate is attempted.
-    ///
-    /// # Errors
-    /// Returns an error for invalid image geometry, layout, or scanner work parameters.
-    pub fn scan_with_options(
-        &mut self,
-        image: Image<'_>,
-        options: ScanOptions,
-    ) -> std::result::Result<Result, Error> {
-        pipeline::scan(
-            self,
-            image,
-            pipeline::ScanContext {
-                options,
-                consolidate: true,
-                selected: crate::formats::PRIMARY_RETAIL,
-            },
-            &[],
-        )
-    }
-}
-#[cfg(not(feature = "low"))]
-impl Result {
-    #[must_use]
-    pub fn barcodes(&self) -> &[Barcode] {
-        &self.scan.frame.barcodes
-    }
-    #[must_use]
-    pub fn unfinished(&self) -> bool {
-        self.scan.frame.unfinished
-    }
-    #[cfg(test)]
-    #[must_use]
-    pub fn regions(&self) -> Option<Regions<'_>> {
-        self.options.include_regions.then_some(Regions {
-            proposals: &self.proposals,
-            frame: &self.scan.frame,
-        })
-    }
-    /// Serialize JSON schema 2, omitting region evidence unless requested.
-    ///
-    /// # Panics
-    /// Panics if `mode` is not a supported effort mode, or elapsed time is negative/non-finite.
-    #[cfg(test)]
-    #[must_use]
-    pub fn to_json(&self, mode: &str, elapsed_ms: f64) -> String {
-        serde_json::to_string(
-            &result::value(self, mode, elapsed_ms)
-                .expect("mode and elapsed time must satisfy the documented contract"),
-        )
-        .expect("schema values are JSON serializable")
-    }
 }
 #[cfg(test)]
 mod tests {
@@ -215,55 +120,6 @@ mod tests {
                 }
             }
         }
-    }
-
-    #[test]
-    #[cfg(not(feature = "low"))]
-    fn defaults_and_optional_regions() {
-        let mut scanner = Scanner::default();
-        let data = vec![255; 64 * 64];
-        let image = || Image {
-            data: &data,
-            width: 64,
-            height: 64,
-            channels: 1,
-            stride: 64,
-        };
-        let compact = scanner
-            .scan_with_options(image(), ScanOptions::default())
-            .unwrap();
-        assert!(compact.barcodes().is_empty());
-        assert!(compact.regions().is_none());
-        assert!(!compact.to_json("medium", 0.).contains("\"candidates\""));
-        let detailed = scanner
-            .scan_with_options(
-                image(),
-                ScanOptions {
-                    stop_after_first: false,
-                    include_regions: true,
-                    retain_diagnostics: true,
-                    parallel: true,
-                },
-            )
-            .unwrap();
-        let regions = detailed.regions().unwrap();
-        assert_eq!(regions.frame.candidates.len(), regions.proposals.len());
-        assert!(detailed.barcodes().is_empty());
-        assert!(detailed.to_json("medium", 0.).contains("\"searchWindows\""));
-        assert!(
-            scanner
-                .scan_with_options(
-                    Image {
-                        data: &[],
-                        width: 64,
-                        height: 64,
-                        channels: 1,
-                        stride: 64
-                    },
-                    ScanOptions::default()
-                )
-                .is_err()
-        );
     }
 }
 

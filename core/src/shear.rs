@@ -1,7 +1,10 @@
 //! Bounded image-evidence envelope fit for sheared barcode reading regions.
 //! No decoder, expected text, or ground-truth geometry enters this module.
 #![forbid(unsafe_code)]
-use crate::{oriented::Proposal, sampling::ImageView, scan::Quad};
+use crate::{
+    outline::{Proposal, Quad, is_convex},
+    sampling::ImageView,
+};
 #[inline]
 fn luminance(im: ImageView<'_>, x: usize, y: usize) -> f64 {
     let i = y * im.stride + x * im.channels;
@@ -92,7 +95,9 @@ fn line(x: &[f64], y: &[f64], weights: &[f64]) -> Option<[f64; 2]> {
     reason = "Shared bounded envelope fit and validity gates."
 )]
 pub fn refine(im: ImageView<'_>, quad: Quad) -> Option<Proposal> {
-    crate::scan::transform(quad).ok()?;
+    if !is_convex(&quad) {
+        return None;
+    }
     let horizontal_edge = [quad[1][0] - quad[0][0], quad[1][1] - quad[0][1]];
     let vertical_edge = [quad[3][0] - quad[0][0], quad[3][1] - quad[0][1]];
     let length = horizontal_edge[0].hypot(horizontal_edge[1]);
@@ -225,7 +230,9 @@ pub fn refine(im: ImageView<'_>, quad: Quad) -> Option<Proposal> {
         point(b, hi[0] * b + hi[1]),
         point(a, hi[0] * a + hi[1]),
     ];
-    crate::scan::transform(polygon).ok()?;
+    if !is_convex(&polygon) {
+        return None;
+    }
     let score = (xx - yy).hypot(2. * xy) / (xx + yy + 1e-6);
     Some(Proposal { polygon, score })
 }

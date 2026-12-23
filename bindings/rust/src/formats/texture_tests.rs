@@ -116,32 +116,24 @@ fn periodic_textures_give_no_linear_reads() {
     assert!(found.is_empty(), "zone plate: {found:?}");
 }
 
+/// The boxes that the retail scan of a frame without a symbol keeps.
+#[cfg(not(feature = "low"))]
+fn retail_boxes(image: Image<'_>) -> usize {
+    let mut sampler = barcode_research_core::fast_profile::Sampler::default();
+    let found = crate::pipeline::scan(image, RETAIL_MASK, false, &[], &mut sampler).unwrap();
+    assert_eq!((found.reads.long.len(), found.reads.short.len()), (0, 0));
+    found.proposals.len()
+}
+
 /// Ring boxes once drove every retail retry and crop recovery (about 8 times the work
 /// of a photo); none of them may reach decoding.
 #[cfg(not(feature = "low"))]
 #[test]
 fn ring_frames_keep_no_retail_proposals() {
     for period in [10., 16.] {
-        let data = rings(period);
-        let result = crate::Scanner::default()
-            .scan_with_options(
-                image(&data),
-                crate::ScanOptions {
-                    include_regions: true,
-                    ..crate::ScanOptions::default()
-                },
-            )
-            .unwrap();
-        let regions = result.regions().unwrap();
-        // 10-pixel rings kept 29 to 35 proposals with 2,500 to 6,300 decoding paths before.
-        let paths: usize = regions.frame.candidates.iter().map(|c| c.work.paths).sum();
-        assert!(
-            regions.proposals.len() <= 2,
-            "{} proposals",
-            regions.proposals.len()
-        );
-        assert!(paths <= 400, "{paths} decoding paths");
-        assert!(result.barcodes().is_empty());
+        // 10-pixel rings kept 29 to 35 boxes before.
+        let boxes = retail_boxes(image(&rings(period)));
+        assert!(boxes <= 2, "{period}-pixel rings: {boxes} boxes");
     }
 }
 
@@ -186,29 +178,12 @@ fn random_bar_frames_keep_no_retail_proposals() {
         channels: 1,
         stride: width,
     };
-    let result = crate::Scanner::default()
-        .scan_with_options(
-            image,
-            crate::ScanOptions {
-                include_regions: true,
-                ..crate::ScanOptions::default()
-            },
-        )
-        .unwrap();
-    let regions = result.regions().unwrap();
-    let paths: usize = regions.frame.candidates.iter().map(|c| c.work.paths).sum();
-    assert!(
-        regions.proposals.len() <= 2,
-        "{} proposals",
-        regions.proposals.len()
-    );
-    assert!(paths <= 600, "{paths} decoding paths");
-    assert!(result.barcodes().is_empty());
+    let boxes = retail_boxes(image);
+    assert!(boxes <= 2, "{boxes} boxes");
 }
 
 /// Pixel quantization hides the repetition of 3- and 4-pixel rings and of 3-pixel stripes
-/// at 7 degrees from run widths; boxes along such stripes follow their moire. A scanner
-/// that keeps them spends hundreds of decoding paths.
+/// at 7 degrees from run widths; boxes along such stripes follow their moire.
 #[cfg(not(feature = "low"))]
 #[test]
 fn fine_ring_and_stripe_frames_keep_few_retail_proposals() {
@@ -226,24 +201,8 @@ fn fine_ring_and_stripe_frames_keep_few_retail_proposals() {
         ("4-pixel rings", rings(4.)),
         ("stripes", stripes),
     ] {
-        let result = crate::Scanner::default()
-            .scan_with_options(
-                image(&data),
-                crate::ScanOptions {
-                    include_regions: true,
-                    ..crate::ScanOptions::default()
-                },
-            )
-            .unwrap();
-        let regions = result.regions().unwrap();
-        let paths: usize = regions.frame.candidates.iter().map(|c| c.work.paths).sum();
-        assert!(
-            regions.proposals.len() <= 3,
-            "{name}: {} proposals",
-            regions.proposals.len()
-        );
-        assert!(paths <= 720, "{name}: {paths} decoding paths");
-        assert!(result.barcodes().is_empty(), "{name}");
+        let boxes = retail_boxes(image(&data));
+        assert!(boxes <= 3, "{name}: {boxes} boxes");
     }
 }
 
@@ -274,7 +233,7 @@ fn texture_read_filter_falls_back_to_merged_detections() {
     let symbol = [[1200., 300.], [1485., 300.], [1485., 420.], [1200., 420.]];
     let band = [[134., 137.], [490., 320.], [490., 327.], [134., 143.]];
     let read = |sources: Vec<crate::Quad>| {
-        let mut read = Read::primary(digits, band, 4, 0, Vec::new());
+        let mut read = Read::ean13(digits, band, 4);
         read.sources = sources;
         read
     };

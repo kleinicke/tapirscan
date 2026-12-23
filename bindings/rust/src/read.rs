@@ -11,10 +11,6 @@ pub(crate) struct Read {
     pub format: String,
     pub polygon: Quad,
     pub support: u64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub axis: Option<usize>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub candidate_indices: Option<Vec<usize>>,
     #[serde(skip_serializing_if = "Option::is_none", rename = "bytes")]
     pub payload_bytes: Option<Vec<u8>>,
     #[serde(skip_serializing_if = "Option::is_none", rename = "codabarStartStop")]
@@ -50,7 +46,7 @@ pub(crate) struct ReaderPayload {
 
 /// A short run of agreeing rows can still be a fragment of a stronger neighboring read.
 /// Defer the early return until a checked long linear symbol has three supporting rows.
-pub(crate) const FIRST_LINEAR_SUPPORT: usize = 3;
+pub(crate) const FIRST_LINEAR_SUPPORT: u64 = 3;
 
 /// Code 39 has no required checksum, so ending a scan on it takes more agreeing rows.
 const FIRST_CODE39_SUPPORT: u64 = 6;
@@ -76,26 +72,18 @@ impl Read {
             || (matches!(
                 self.format.as_str(),
                 "EAN13" | "UPCA" | "EAN8" | "Code128" | "Code93" | "DataBar" | "DataBarExpanded"
-            ) && self.support >= FIRST_LINEAR_SUPPORT as u64)
+            ) && self.support >= FIRST_LINEAR_SUPPORT)
             || (matches!(self.format.as_str(), "Code39" | "ITF" | "Codabar")
                 && self.support >= FIRST_CODE39_SUPPORT)
     }
 
-    #[cfg(any(test, not(feature = "low")))]
-    pub fn primary(
-        digits: [u8; 13],
-        polygon: Quad,
-        support: usize,
-        axis: usize,
-        candidates: Vec<usize>,
-    ) -> Self {
+    #[cfg(test)]
+    pub fn ean13(digits: [u8; 13], polygon: Quad, support: u64) -> Self {
         Self {
             text: digits.iter().map(|d| char::from(b'0' + d)).collect(),
             format: "EAN13".into(),
             polygon,
-            support: support as u64,
-            axis: Some(axis),
-            candidate_indices: Some(candidates),
+            support,
             ..Self::default()
         }
     }
@@ -114,8 +102,6 @@ impl Read {
             format: value.format,
             polygon: value.polygon.map(|point| point.map(f64::from)),
             support: value.support as u64,
-            axis: Some(0),
-            candidate_indices: Some(Vec::new()),
             payload_bytes: value.bytes,
             codabar_start_stop: value.codabar_start_stop,
             gs1: Some(value.gs1),
@@ -214,7 +200,7 @@ mod tests {
 
     #[test]
     fn code39_needs_more_rows_than_checked_formats_to_end_a_scan() {
-        let mut read = Read::primary([0; 13], [[0.0; 2]; 4], 0, 0, Vec::new());
+        let mut read = Read::ean13([0; 13], [[0.0; 2]; 4], 0);
         read.format = "Code39".into();
         read.support = FIRST_CODE39_SUPPORT - 1;
         assert!(!read.can_stop_early());
@@ -226,7 +212,7 @@ mod tests {
     fn malformed_geometry_retains_the_legacy_error_contract() {
         for coordinate in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
             let polygon = [[coordinate, 0.0]; 4];
-            let read = Read::primary([0; 13], polygon, 1, 0, Vec::new());
+            let read = Read::ean13([0; 13], polygon, 1);
             let legacy = serde_json::to_value(&read).unwrap();
             assert!(serde_json::from_value::<scanner_types::Barcode>(legacy).is_err());
             assert!(matches!(read.into_public(), Err(crate::Error::OutputShape)));

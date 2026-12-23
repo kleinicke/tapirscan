@@ -44,9 +44,8 @@ export interface ScanOptions {
   formats?: FormatSelection;
 }
 interface RawDiagnostics {
-  scan: { barcodes: RawDiagnosticBarcode[]; unfinished: boolean; candidates?: unknown[] };
+  scan: { barcodes: RawDiagnosticBarcode[]; unfinished: boolean };
   localization?: { proposals: { polygon: Quad; score?: number; text?: string }[] };
-  searchWindows?: { kind: string; polygon: number[][]; candidateIndex: number }[];
   [key: string]: unknown;
 }
 interface RawDiagnosticBarcode {
@@ -55,7 +54,6 @@ interface RawDiagnosticBarcode {
   polygon: Quad;
   support: number;
   bytes?: number[];
-  candidate_indices?: number[];
   gs1?: boolean;
   readerInitialization?: boolean;
   structuredAppend?: StructuredAppend;
@@ -71,7 +69,8 @@ export interface UndecodedRegion {
 }
 export interface RegionEvidence {
   readonly proposals: ReadonlyDeep<NonNullable<RawDiagnostics["localization"]>["proposals"]> | null;
-  readonly searchWindows: ReadonlyDeep<NonNullable<RawDiagnostics["searchWindows"]>> | null;
+  /** Always null: no reader reports its search areas any more. */
+  readonly searchWindows: null;
   readonly undecoded: readonly UndecodedRegion[];
 }
 export type Diagnostics = ReadonlyDeep<RawDiagnostics> & { readonly regions: RegionEvidence };
@@ -269,7 +268,7 @@ function publicResult(raw: WireResult, elapsedMs: number): InspectionResult {
   }));
   const regions = {
     proposals: raw.debug.localization?.proposals ?? null,
-    searchWindows: raw.debug.searchWindows ?? null,
+    searchWindows: null,
     undecoded,
   };
   return freeze({

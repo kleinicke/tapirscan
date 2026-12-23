@@ -36,7 +36,7 @@ LIBS = ROOT / "build/native"
 MODES = ("low", "medium", "high")
 EAN13 = 1
 # Engine evidence compared across languages; timing fields are excluded.
-EVIDENCE = ("scan", "localization", "searchWindows")
+EVIDENCE = ("scan", "localization")
 
 
 def assert_wasm_parity(
