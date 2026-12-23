@@ -5,7 +5,7 @@ use super::{Thresholds, centre_inside, matrix_retries, scan_reader_with};
 use crate::{Effort, ScanOptions};
 use barcode_multiformat::blurred_matrix::Reader;
 use barcode_multiformat::formats::{AZTEC, DATA_MATRIX, MAXI_CODE, MICRO_QR_CODE, QR_CODE};
-use barcode_multiformat::qr_detect::{decode_gray, finder_triples, gray_finders};
+use barcode_multiformat::qr_detect::{FinderTriple, decode_gray, finder_triples, gray_finders};
 use barcode_multiformat::regions::area;
 use barcode_multiformat::small_symbols::find;
 use barcode_multiformat::{Detection, Scan};
@@ -26,7 +26,10 @@ const SMALLEST_COPY: usize = 32;
 /// Finder patterns found by their gray levels, or groups of three for QR, that may fail in a
 /// row to read in Low and in Medium: on test photos the symbol's own are nearly always the
 /// clearest.
-const FINDER_PATIENCE: [usize; 2] = [4, 8];
+const FINDER_PATIENCE: [usize; 2] = [6, 8];
+/// Groups of three of about the same size and turn that may fail to read: on a sheet the
+/// finder patterns of neighbours lie alike all over.
+const ALIKE: usize = 2;
 /// Most regions of unread QR Codes that are read from their gray levels.
 const REGIONS: usize = 8;
 
@@ -153,9 +156,11 @@ fn read_finders(
     let mut reader = Reader::default();
     if selected & QR_CODE != 0 {
         let mut failures = 0;
+        let mut failed: Vec<FinderTriple> = Vec::new();
         for triple in finder_triples(&finders) {
             let read = |&center: &[f32; 2]| is_read(&[center; 4], &[], &barcodes);
-            if triple.centers.iter().any(read) {
+            let alike = |other: &&FinderTriple| triple.is_like(other);
+            if triple.centers.iter().any(read) || failed.iter().filter(alike).count() == ALIKE {
                 continue;
             }
             if let Some(read) = reader.read_between(pixels, size, &triple) {
@@ -166,16 +171,19 @@ fn read_finders(
                 failures = 0;
             } else {
                 failures += 1;
-                // Between the many symbols of a sheet lie more false ones.
-                if failures == patience + barcodes.len() {
+                if failures == patience {
                     break;
                 }
+                failed.push(triple);
             }
         }
         let regions = scans.iter().flat_map(|scan| &scan.regions);
-        let regions = regions.filter(|region| region.format == "QRCode");
-        for region in regions.take(REGIONS) {
-            if is_read(&region.polygon, scans, &barcodes) {
+        let unread = regions.filter(|region| {
+            region.format == "QRCode" && !is_read(&region.polygon, scans, &barcodes)
+        });
+        let unread: Vec<_> = unread.take(REGIONS).collect();
+        for region in unread {
+            if is_read(&region.polygon, &[], &barcodes) {
                 continue;
             }
             barcodes.extend(reader.read_within(pixels, size, &region.polygon));
@@ -359,7 +367,18 @@ mod tests {
     /// The symbol `rows` with modules of `size` pixels, blurred by a Gaussian of `sigma`
     /// pixels and turned by half a radian around `centre`.
     fn photo(rows: &[&str], size: f32, sigma: f32, centre: [f32; 2]) -> Vec<u8> {
-        let (sin, cos) = 0.5_f32.sin_cos();
+        turned(rows, size, sigma, centre, (0.5, SIDE))
+    }
+
+    /// The same turned by `angle` radians on a square image of this `width`.
+    fn turned(
+        rows: &[&str],
+        size: f32,
+        sigma: f32,
+        centre: [f32; 2],
+        (angle, width): (f32, usize),
+    ) -> Vec<u8> {
+        let (sin, cos) = angle.sin_cos();
         let columns = usize_f32(rows[0].len());
         let module = |x: f32, y: f32| {
             let [x, y] = [x - centre[0], y - centre[1]];
@@ -371,9 +390,9 @@ mod tests {
         };
         // Six equal shares of the Gaussian.
         let part = |i: usize| [-1.38, -0.67, -0.21, 0.21, 0.67, 1.38][i] * sigma + 0.5;
-        (0..SIDE * SIDE)
+        (0..width * width)
             .map(|i| {
-                let (x, y) = (usize_f32(i % SIDE), usize_f32(i / SIDE));
+                let (x, y) = (usize_f32(i % width), usize_f32(i / width));
                 let dark = (0..36).filter(|k| module(x + part(k % 6), y + part(k / 6)));
                 f32_u8(220. - 170. * usize_f32(dark.count()) / 36.)
             })
@@ -409,6 +428,28 @@ mod tests {
         assert!(again.barcodes.is_empty());
         let others = read(&pixels, [SIDE; 2], !QR_CODE, ALL, &[]);
         assert!(others.barcodes.is_empty());
+    }
+
+    #[test]
+    fn every_blurred_code_of_a_sheet_reads() {
+        const SHEET: usize = 320;
+        let gap = "0".repeat(4);
+        let four = |row: &&str| [*row; 4].join(&gap);
+        let mut rows: Vec<String> = QR.iter().map(four).collect();
+        rows.extend(std::iter::repeat_n("0".repeat(rows[0].len()), gap.len()));
+        let mut sheet: Vec<&str> = rows
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .repeat(4);
+        sheet.truncate(rows[0].len());
+        let pixels = turned(&sheet, 3., 2., [160.; 2], (0., SHEET));
+        for effort in [Effort::Low, Effort::Medium] {
+            let options = ScanOptions { effort, ..ALL };
+            let scan = read(&pixels, [SHEET; 2], QR_CODE, options, &[]);
+            assert_eq!(scan.barcodes.len(), 16);
+            assert!(scan.barcodes.iter().all(|read| read.text == "TAPIRSCAN"));
+        }
     }
 
     #[test]

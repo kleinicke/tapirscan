@@ -301,7 +301,7 @@ pub fn find(gray: &[u8], w: usize, h: usize) -> Vec<Blob> {
             let mut pairs = size.iter().zip(*other);
             pairs.all(|(size, other)| (other - size).abs() <= 0.12 * size)
         };
-        blob.on_sheet = sizes.iter().filter(alike).count() >= SHEET;
+        blob.on_sheet = sizes.iter().filter(alike).nth(SHEET - 1).is_some();
         blob.textured |= blob.on_sheet;
     }
     blobs.sort_by(|a, b| {

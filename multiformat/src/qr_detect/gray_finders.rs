@@ -18,7 +18,7 @@ const REACH: isize = 4;
 /// Distance in pixels at which the surroundings of a core are compared with it, and how
 /// far their sums of 3 x 3 pixels lie apart at least.
 const BESIDE: usize = 3;
-const STANDS_OUT: u16 = 81;
+const STANDS_OUT: u16 = 54;
 /// Places of a row compared together.
 const GROUP: usize = 16;
 /// Radii in modules of circles that lie, however the pattern is turned, in its light ring,
@@ -55,10 +55,16 @@ impl GrayFinder {
     }
 }
 
-/// Copies of an image searched, itself included.
+/// Copies of an image searched, itself included, and the ones of these searched in the textured
+/// cells of the halved copy only: large blurred modules leave no texture there.
 const COPIES: usize = 5;
+const TEXTURED: usize = 2;
+/// Cells along a side from which on their texture counts: it takes neighbors to show.
+const LEAST_CELLS: usize = 3;
+/// Most patterns returned.
+const FINDERS: usize = 1024;
 
-/// The finder patterns in the textured parts of an image, the clearest first. `copies` are
+/// The finder patterns of an image, the clearest first. `copies` are
 /// the image and its copies at a half, a quarter and so on of its size, with their widths
 /// and heights.
 #[must_use]
@@ -66,18 +72,18 @@ pub fn gray_finders(copies: &[(usize, usize, &[u8])]) -> Vec<GrayFinder> {
     let Some(&(width, height, halved)) = copies.get(1) else {
         return Vec::new();
     };
-    let cells = cells(halved, width, height, TEXTURE);
+    let is_small = width.min(height) < LEAST_CELLS * CELL;
+    let cells = (!is_small).then(|| cells(halved, width, height, TEXTURE));
     let mut found = Vec::new();
-    if cells.textured.contains(&true) {
-        let beside_edge = Pictures::new(PATCH);
-        for (level, &(width, height, gray)) in copies.iter().take(COPIES).enumerate() {
-            let levels = Frame {
-                gray,
-                width,
-                height,
-            };
-            search(&levels, 1 << level, &cells, &beside_edge, &mut found);
-        }
+    let beside_edge = Pictures::new(PATCH);
+    for (level, &(width, height, gray)) in copies.iter().take(COPIES).enumerate() {
+        let levels = Frame {
+            gray,
+            width,
+            height,
+        };
+        let cells = cells.as_ref().filter(|_| level < TEXTURED);
+        search(&levels, 1 << level, cells, &beside_edge, &mut found);
     }
     found.sort_by(|a, b| b.likeness.total_cmp(&a.likeness));
     // One pattern may be found on two copies and at two extremes.
@@ -90,6 +96,9 @@ pub fn gray_finders(copies: &[(usize, usize, &[u8])]) -> Vec<GrayFinder> {
         };
         if distinct.iter().all(apart) {
             distinct.push(finder);
+            if distinct.len() == FINDERS {
+                break;
+            }
         }
     }
     distinct
@@ -108,6 +117,21 @@ pub struct FinderTriple {
     pub centers: [[f32; 2]; 3],
     /// Pixels per module.
     pub module: f32,
+}
+
+impl FinderTriple {
+    /// Whether the patterns of the `other` group lie alike elsewhere in the image, to within two
+    /// modules.
+    #[must_use]
+    pub fn is_like(&self, other: &Self) -> bool {
+        (1..3).all(|i| {
+            let off = |axis: usize| {
+                let from = |group: &Self| group.centers[i][axis] - group.centers[0][axis];
+                from(self) - from(other)
+            };
+            off(0).hypot(off(1)) < 2. * self.module
+        })
+    }
 }
 
 /// The groups of three `finders` that lie like those of a QR Code, small and square ones
@@ -157,11 +181,11 @@ pub fn finder_triples(finders: &[GrayFinder]) -> Vec<FinderTriple> {
 const TEXTURE: u32 = 50;
 
 /// Adds the patterns on `levels`, an image `scale` times smaller than the scanned one, in
-/// the textured `cells` of the halved copy. `beside_edge` are the pictures for [`patch`].
+/// the textured `cells` of the halved copy, if given. `beside_edge` are the pictures for [`patch`].
 fn search(
     levels: &Frame<'_>,
     scale: usize,
-    cells: &Cells,
+    cells: Option<&Cells>,
     beside_edge: &Pictures,
     found: &mut Vec<GrayFinder>,
 ) {
@@ -213,11 +237,11 @@ fn patch(levels: &Frame<'_>, [x, y]: [usize; 2]) -> [u8; PATCH * PATCH] {
     patch
 }
 
-/// Calls `found` for the extremes of `levels` in the textured `cells`.
+/// Calls `found` for the extremes of `levels` in the textured `cells`, or everywhere.
 fn visit(
     levels: &Frame<'_>,
     scale: usize,
-    cells: &Cells,
+    cells: Option<&Cells>,
     mut found: impl FnMut([f32; 2], f32, f32),
 ) {
     let cell = 2 * CELL / scale;
@@ -225,6 +249,18 @@ fn visit(
     let edge = BESIDE + 1;
     let [across, down] = [levels.width, levels.height].map(|side| side.saturating_sub(edge));
     let mut sums = Vec::new();
+    let Some(cells) = cells else {
+        if edge < down && edge < across {
+            extremes(
+                levels,
+                &(edge..down),
+                &(edge..across),
+                &mut sums,
+                &mut found,
+            );
+        }
+        return;
+    };
     let lines = cells.textured.len() / cells.columns;
     // The last cells go on to the edge.
     let end_of = |cell_end: usize, count: usize, edge: usize| {
@@ -627,11 +663,13 @@ mod tests {
     fn found(gray: &[u8]) -> Vec<GrayFinder> {
         let half = halved(gray, SIDE);
         let quarter = halved(&half, SIDE / 2);
+        let eighth = halved(&quarter, SIDE / 4);
         let copy = |side: usize, gray| (side, side, gray);
         gray_finders(&[
             copy(SIDE, gray),
             copy(SIDE / 2, &half),
             copy(SIDE / 4, &quarter),
+            copy(SIDE / 8, &eighth),
         ])
     }
 
@@ -644,6 +682,7 @@ mod tests {
             (3., 0., [200., 60.], 1.8),
             (4.5, 1.2, [60., 200.], 2.7),
             (8., 0.5, [160., 90.], 4.),
+            (16., 0., [150., 200.], 11.),
         ] {
             let finders = found(&photo(module, turn, middle, levels, blur));
             let Some(finder) = finders.first() else {
@@ -675,6 +714,21 @@ mod tests {
             let off = [x + usize_f32(left) - 81.6, y + usize_f32(top) - 78.4];
             assert!(off[0].hypot(off[1]) < 1.5, "{off:?}");
         }
+    }
+
+    #[test]
+    fn the_finder_of_a_tightly_cropped_tiny_symbol_is_found() {
+        // The place of a Micro QR symbol of 11 modules and its quiet zone.
+        const CROP: usize = 20;
+        let gray = photo(1.3, 0., [77.2, 77.2], [40., 210.], 0.4);
+        let crop: Vec<u8> = (70..70 + CROP)
+            .flat_map(|y| &gray[y * SIDE + 70..][..CROP])
+            .copied()
+            .collect();
+        let half = halved(&crop, CROP);
+        let finders = gray_finders(&[(CROP, CROP, &crop), (CROP / 2, CROP / 2, &half)]);
+        let [x, y] = finders[0].center();
+        assert!((x - 7.2).hypot(y - 7.2) < 1., "{x} {y}");
     }
 
     #[test]

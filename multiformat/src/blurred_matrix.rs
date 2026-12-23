@@ -47,7 +47,7 @@ const FITS: usize = 10;
 /// the rest at most.
 const WORK: usize = 60_000;
 /// The same for QR Codes read between finder patterns or within a region.
-const QR_WORK: usize = 1_300_000;
+const QR_WORK: usize = 300_000;
 /// Largest share of the contrast that the modules may leave unexplained.
 const UNEXPLAINED: f32 = 0.15;
 /// The distance of finder patterns over its measure in modules.
