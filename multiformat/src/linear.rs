@@ -636,51 +636,52 @@ fn ean_digits(r: &[f32], s: usize, count: usize) -> impl Iterator<Item = &[f32]>
 const BLURS: [f32; 5] = [0., 0.1, 0.2, 0.3, 0.4];
 /// Largest mean misfit of the digits of a blurred symbol.
 const BLURRED_MISFIT: f32 = 0.13;
-/// How many modules wider than they should be the bars and the spaces of an EAN-13 or
-/// UPC-A symbol are, so that all of its digits fit best. Blur squeezes the widths of the
+/// How many modules wider than they should be the bars and the spaces of an EAN symbol of
+/// `count` digits are, so that all of its digits fit best. Blur squeezes the widths of the
 /// runs together, as if all were wider. Spreading ink widens the bars alone, but keeps the
 /// distances between edges of one kind: they show each digit, except that 1 and 7, and 2
-/// and 8, differ in the widths of their bars only.
-fn ean_widening(r: &[f32], s: usize) -> [f32; 2] {
-    let left = left_digits(12);
+/// and 8, have the same ones.
+fn ean_widening(r: &[f32], s: usize, count: usize) -> [f32; 2] {
+    let left = left_digits(count);
     let patterns = |i: usize| {
-        let even = i < left;
+        let even = count == 12 && i < left;
         let odd = DIGITS.iter().map(|p| p.map(f32::from)).enumerate();
         odd.flat_map(move |(digit, [a, b, c, d])| {
             let even = even.then_some((digit, [d, c, b, a]));
             std::iter::once((digit, [a, b, c, d])).chain(even)
         })
     };
+    let side = |i: usize| if i < left { -1. } else { 1. };
     let fit = |blur: f32| {
         let scale = 1. - blur * 4. / 7.;
-        let sharp: Vec<[f32; 4]> = ean_digits(r, s, 12)
-            .map(|r| {
+        let sharp = || {
+            ean_digits(r, s, count).enumerate().map(|(i, r)| {
                 let module = r.iter().sum::<f32>() / 7.;
-                std::array::from_fn(|i| (r[i] / module - blur) / scale)
+                let runs: [f32; 4] = std::array::from_fn(|k| (r[k] / module - blur) / scale);
+                (i, runs)
             })
-            .collect();
-        let side = |i: usize| if i < left { -1. } else { 1. };
-        let mut spreads: Vec<f32> = sharp
-            .iter()
-            .enumerate()
-            .filter_map(|(i, r)| {
-                let misfit = |p: &[f32; 4]| {
-                    (r[0] + r[1] - p[0] - p[1]).abs() + (r[1] + r[2] - p[1] - p[2]).abs()
-                };
-                let p = patterns(i)
-                    .filter(|(digit, _)| ![1, 2, 7, 8].contains(digit))
-                    .map(|(_, p)| p)
-                    .min_by(|a, b| misfit(a).total_cmp(&misfit(b)))?;
-                (misfit(&p) < 0.5).then(|| side(i) * (r[0] + r[2] - p[0] - p[2]) / 2.)
-            })
-            .collect();
-        spreads.sort_unstable_by(f32::total_cmp);
-        let spread = if spreads.len() > 3 {
-            spreads[spreads.len() / 2]
+        };
+        let (mut spreads, mut known) = ([0.; 12], 0);
+        for (i, r) in sharp() {
+            let misfit = |p: &[f32; 4]| {
+                (r[0] + r[1] - p[0] - p[1]).abs() + (r[1] + r[2] - p[1] - p[2]).abs()
+            };
+            let telling = patterns(i).filter(|(digit, _)| ![1, 2, 7, 8].contains(digit));
+            let best = telling
+                .map(|(_, p)| p)
+                .min_by(|a, b| misfit(a).total_cmp(&misfit(b)));
+            if let Some(p) = best.filter(|p| misfit(p) < 0.5) {
+                spreads[known] = side(i) * (r[0] + r[2] - p[0] - p[2]) / 2.;
+                known += 1;
+            }
+        }
+        spreads[..known].sort_unstable_by(f32::total_cmp);
+        let spread = if known > count / 4 {
+            spreads[known / 2]
         } else {
             0.
         };
-        let misfits = sharp.iter().enumerate().map(|(i, r)| {
+        let misfits = sharp().map(|(i, r)| {
             let wider = [side(i) * spread, -side(i) * spread];
             let misfit = |p: [f32; 4]| (0..4).map(|k| (r[k] - p[k] - wider[k % 2]).abs()).sum();
             patterns(i).map(|(_, p)| misfit(p)).fold(f32::MAX, f32::min)
@@ -751,17 +752,21 @@ fn ean_text(
         error / crate::numeric::usize_f32(count),
     ))
 }
-/// The modules of light that EAN and UPC symbols need on both sides, and those of EAN-13
-/// and UPC-A, whose many digits tell them from other codes: on one side, and on the other.
+/// The modules of light that EAN and UPC symbols need on both sides.
 const EAN_QUIET: f32 = 4.;
+/// The modules of light on the narrower and on the wider side that are enough for EAN-13
+/// and UPC-A: their many digits tell them from other codes.
 const UNEVEN_QUIET: [f32; 2] = [2.4, 6.];
-fn ean_quiet(r: &[f32], s: usize, end: usize, count: usize, module: f32) -> bool {
-    quiet(r, s, end, module, EAN_QUIET)
-        || (count == 12 && r.len() > end && {
-            let stop = r[end - 3..end].iter().sum::<f32>() / 3.;
-            let zones = [r[s - 1] / module, r[end] / stop];
-            zones[0].min(zones[1]) >= UNEVEN_QUIET[0] && zones[0].max(zones[1]) >= UNEVEN_QUIET[1]
-        })
+/// Largest mean misfit of the digits of such a symbol. Parts of ITF and Code 128 symbols
+/// that begin or end at a wide space fit worse.
+const NARROW_MISFIT: f32 = 0.1;
+/// Whether an EAN-13 or UPC-A symbol in runs `s..end` has one narrow and one wide margin.
+fn uneven_quiet(r: &[f32], s: usize, end: usize, module: f32) -> bool {
+    r.get(end).is_some_and(|after| {
+        let stop = r[end - 3..end].iter().sum::<f32>() / 3.;
+        let zones = [r[s - 1] / module, after / stop];
+        zones[0].min(zones[1]) >= UNEVEN_QUIET[0] && zones[0].max(zones[1]) >= UNEVEN_QUIET[1]
+    })
 }
 fn ean(r: &[f32], s: usize, mask: u64, policy: AddOn, retain_failed: bool) -> Option<Read> {
     let module = r.get(s..s + 3)?.iter().sum::<f32>() / 3.;
@@ -776,9 +781,11 @@ fn ean(r: &[f32], s: usize, mask: u64, policy: AddOn, retain_failed: bool) -> Op
     let mut failed = None;
     for (count, formats) in [(12, EAN13 | UPCA), (8, EAN8), (6, UPCE)] {
         let end = s + if count == 6 { 33 } else { count * 4 + 11 };
-        if mask & formats == 0
-            || end > r.len()
-            || !ean_quiet(r, s, end, count, module)
+        if mask & formats == 0 || end > r.len() {
+            continue;
+        }
+        let narrow = !quiet(r, s, end, module, EAN_QUIET);
+        if narrow && !(count == 12 && uneven_quiet(r, s, end, module))
             || !ean_guards(r, s, end, count)
         {
             continue;
@@ -799,17 +806,16 @@ fn ean(r: &[f32], s: usize, mask: u64, policy: AddOn, retain_failed: bool) -> Op
         let black = f32::midpoint(r[s], r[s + 2]);
         let ink = ((black - r[s + 1]) / (black + r[s + 1])).clamp(-0.45, 0.45);
         // The guard bars show how far the ink spread, unless the symbol is blurred or bent.
-        // Short symbols have too few digits to show it.
         for again in [false, true] {
             let wider = match (again, count) {
                 (false, _) => [ink, -ink],
-                (true, 12) => ean_widening(r, s),
-                (true, _) => [0.; 2],
+                (true, 6) => [0.; 2],
+                (true, _) => ean_widening(r, s, count),
             };
             let Some((format, digits, valid, error)) = ean_text(r, s, count, mask, wider) else {
                 continue;
             };
-            if again && count == 12 && error > BLURRED_MISFIT {
+            if narrow && error > NARROW_MISFIT || again && count != 6 && error > BLURRED_MISFIT {
                 continue;
             }
             let addon = if valid && policy != AddOn::Ignore {
@@ -837,7 +843,7 @@ fn ean(r: &[f32], s: usize, mask: u64, policy: AddOn, retain_failed: bool) -> Op
 }
 fn ean_addon(r: &[f32], base_end: usize, module: f32, [bars, spaces]: [f32; 2]) -> Option<String> {
     let gap = *r.get(base_end)?;
-    if !(module * 4.0..=module * 30.0).contains(&gap) {
+    if !(module * UNEVEN_QUIET[0]..=module * 30.).contains(&gap) {
         return None;
     }
     let s = base_end + 1;
@@ -2572,6 +2578,83 @@ mod tests {
         }
     }
     #[test]
+    fn blurred_ean8_symbols_are_read() {
+        for (left, right, text) in [
+            ([5, 5, 1, 2], [3, 4, 5, 7], "55123457"),
+            ([9, 6, 3, 8], [5, 0, 7, 4], "96385074"),
+        ] {
+            for blur in [0., 0.15, 0.3] {
+                for ink in [-0.2, 0., 0.2] {
+                    let mut runs = printed(&ean8_runs(left, right), blur, ink);
+                    runs[1..4].fill(1.);
+                    assert_eq!(
+                        ean_reads(&runs, EAN8),
+                        Some(("EAN8", text.to_owned(), true)),
+                        "blur {blur}, ink {ink}"
+                    );
+                }
+            }
+        }
+    }
+    #[test]
+    fn upce_symbols_of_both_number_systems_are_read() {
+        let symbol = |digits: [usize; 6], parity: u8| {
+            let digits = digits.into_iter().enumerate();
+            let left: Vec<_> = digits
+                .map(|(i, digit)| (digit, parity & (1 << (5 - i)) != 0))
+                .collect();
+            ean_runs(&left, &[])
+        };
+        for (parity, text) in [
+            (UPC_PARITY[7], "04210007"),
+            (UPC_PARITY[4] ^ 63, "14210004"),
+        ] {
+            let runs = symbol([4, 2, 1, 0, 0, 0], parity);
+            assert_eq!(
+                ean_reads(&runs, UPCE),
+                Some(("UPCE", text.to_owned(), true))
+            );
+        }
+        // With a wrong check digit, six digits may be the first half of an EAN-13 unless
+        // a wide margin follows them.
+        let mut wrong = symbol([4, 2, 1, 0, 0, 1], UPC_PARITY[7]);
+        let unread = Some(("UPCE", String::new(), false));
+        assert_eq!(ean_reads(&wrong, UPCE), unread);
+        *wrong.last_mut().unwrap() = 6.;
+        assert_eq!(ean_reads(&wrong, UPCE), None);
+    }
+    #[test]
+    fn add_ons_are_read_behind_a_narrow_gap_and_after_blur() {
+        let symbol = ean13_runs("4006381333931");
+        // The add-on 12: guard, even or odd digits by its value modulo four, separator.
+        let mut addon = vec![1., 1., 2.];
+        addon.extend(DIGITS[1].map(f32::from));
+        addon.extend([1., 1.]);
+        addon.extend(DIGITS[2].map(f32::from));
+        for (gap, blur) in [(9., 0.), (3., 0.), (9., 0.25)] {
+            let mut runs = symbol.clone();
+            *runs.last_mut().unwrap() = gap;
+            runs.extend(&addon);
+            runs.push(10.);
+            let mut runs = printed(&runs, blur, 0.);
+            if blur > 0. {
+                runs[1..4].fill(1.);
+            }
+            let read = ean(&runs, 1, EAN13, AddOn::Require, false).expect("a read");
+            assert_eq!(read.addon.as_deref(), Some("12"), "gap {gap}, blur {blur}");
+        }
+        assert!(ean(&symbol, 1, EAN13, AddOn::Require, false).is_none());
+    }
+    #[test]
+    fn a_margin_cut_by_the_edge_of_the_image_is_enough_beside_a_full_one() {
+        for (before, after, read) in [(0.6, 10., true), (10., 0.6, true), (0.4, 10., false)] {
+            let mut runs = ean13_runs("4006381333931");
+            runs[0] = before;
+            *runs.last_mut().unwrap() = after;
+            assert_eq!(ean_reads(&runs, EAN13).is_some(), read, "{before}, {after}");
+        }
+    }
+    #[test]
     fn only_long_ean_symbols_may_have_one_narrow_quiet_zone() {
         let long = ean13_runs("4006381333931");
         let short = ean8_runs([5, 5, 1, 2], [3, 4, 5, 7]);
@@ -2625,6 +2708,22 @@ mod itf_tests {
         ]);
         runs.push(12. * module);
         runs
+    }
+
+    #[test]
+    fn clean_itf_is_not_read_as_an_ean13_from_one_of_its_wide_spaces() {
+        for (text, module, ratio) in [
+            ("99651152967570", 4., 2.5),
+            ("84685162268592", 4., 2.5),
+            ("23786164658523", 4., 2.5),
+            ("29376134698549", 2., 2.5),
+            ("12582159558533", 4., 3.),
+        ] {
+            let runs = itf_runs(text, module, ratio, 0.);
+            let reads = decode(&runs, false, EAN13 | UPCA | ITF);
+            let found: Vec<_> = reads.iter().map(|r| (r.format, r.text.as_str())).collect();
+            assert_eq!(found, [("ITF", text)]);
+        }
     }
 
     #[test]
