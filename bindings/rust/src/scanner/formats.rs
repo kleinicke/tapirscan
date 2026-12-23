@@ -1068,7 +1068,7 @@ fn reported_regions(regions: Vec<regions::Region>) -> impl Iterator<Item = Regio
         .filter(|region| !fair_data_matrix(region))
         .map(|region| Region {
             format: region.format,
-            text: region.text,
+            text: String::new(),
             polygon: region.polygon.map(|point| point.map(f64::from)),
             support: region.support as u64,
             localization_score: Some(f64::from(region.localization_score)),
@@ -1490,7 +1490,6 @@ mod matrix_budget_tests {
         let pending = |format: &str| Scan {
             regions: vec![regions::Region {
                 format: format.into(),
-                text: String::new(),
                 polygon: [[50., 50.], [90., 50.], [90., 90.], [50., 90.]],
                 localization_score: 1.,
                 support: 1,
@@ -1536,7 +1535,6 @@ mod matrix_budget_tests {
         }
         let region = |format: &str, polygon, localization_score| regions::Region {
             format: format.into(),
-            text: String::new(),
             polygon,
             localization_score,
             support: 1,
@@ -1658,7 +1656,6 @@ mod matrix_budget_tests {
     fn square(x: f32, side: f32, score: f32) -> regions::Region {
         regions::Region {
             format: "DataMatrix".into(),
-            text: String::new(),
             polygon: [
                 [x, 10.],
                 [x + side, 10.],
@@ -1754,7 +1751,6 @@ mod matrix_budget_tests {
         let pending = |score: f32| Scan {
             regions: vec![regions::Region {
                 format: "QRCode".into(),
-                text: String::new(),
                 polygon: [[400., 400.], [640., 400.], [640., 640.], [400., 640.]],
                 localization_score: score,
                 support: 4,
@@ -1773,7 +1769,6 @@ mod matrix_budget_tests {
     fn only_the_first_located_qr_region_gets_the_larger_crop() {
         let region = |[x, y]: [f32; 2], side: f32| regions::Region {
             format: "QRCode".into(),
-            text: String::new(),
             polygon: [[x, y], [x + side, y], [x + side, y + side], [x, y + side]],
             localization_score: 1.,
             support: 4,
@@ -1841,7 +1836,6 @@ mod matrix_budget_tests {
             regions: [region, flat]
                 .map(|polygon| regions::Region {
                     format: "QRCode".into(),
-                    text: String::new(),
                     polygon,
                     localization_score: score,
                     support: 4,
@@ -1885,7 +1879,6 @@ mod pending_recovery_tests {
         let pending = |score: f32| Scan {
             regions: vec![regions::Region {
                 format: "QRCode".into(),
-                text: String::new(),
                 polygon: [[0., 0.], [999., 0.], [999., 999.], [0., 999.]],
                 localization_score: score,
                 support: 1,

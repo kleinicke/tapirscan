@@ -103,29 +103,20 @@ pub struct StructuredAppend {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parity: Option<u8>,
 }
-#[derive(Clone, Default, Serialize)]
+#[derive(Clone, Default)]
 #[expect(
     clippy::struct_excessive_bools,
     reason = "Row assembly, reader-initialization, GS1 and linkage flags are independent read properties."
 )]
 pub struct Detection {
     /// The outline combines decoded rows, rather than one continuous barcode profile.
-    #[serde(skip)]
     pub assembled_rows: bool,
     /// Decoded payload bytes before character-set interpretation, when available.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub bytes: Option<Vec<u8>>,
-    #[serde(rename = "structuredAppend", skip_serializing_if = "Option::is_none")]
     pub structured_append: Option<StructuredAppend>,
-    #[serde(
-        rename = "readerInitialization",
-        skip_serializing_if = "std::ops::Not::not"
-    )]
     pub reader_initialization: bool,
     /// The GS1 linkage flag of a `DataBar` symbol: a 2D component belongs to it.
-    #[serde(skip)]
     pub linked: bool,
-    #[serde(rename = "codabarStartStop", skip_serializing_if = "Option::is_none")]
     pub codabar_start_stop: Option<&'static str>,
     pub format: String,
     pub text: String,

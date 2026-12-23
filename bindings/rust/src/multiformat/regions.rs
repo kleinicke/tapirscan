@@ -1,7 +1,6 @@
 //! Localized candidates survive payload failure. Scores describe geometry/template
 //! agreement and are not calibrated probabilities of a correct decode.
 use crate::multiformat::{Detection, numeric::f64_f32, outline::overlap_quads};
-use serde::Serialize;
 type Quad = [[f32; 2]; 4];
 pub fn area(p: &[[f32; 2]]) -> f32 {
     if p.len() < 3 {
@@ -61,12 +60,10 @@ pub(crate) fn inside(quad: &Quad, [x, y]: [f32; 2]) -> bool {
     });
     sides.iter().all(|&s| s >= 0.) || sides.iter().all(|&s| s <= 0.)
 }
-#[derive(Clone, Serialize)]
+#[derive(Clone)]
 pub struct Region {
     pub format: String,
-    pub text: String,
     pub polygon: Quad,
-    #[serde(rename = "localizationScore")]
     pub localization_score: f32,
     pub support: usize,
 }
@@ -95,7 +92,6 @@ impl Regions {
         }
         let region = Region {
             format: format.into(),
-            text: String::new(),
             polygon,
             localization_score: score,
             support,

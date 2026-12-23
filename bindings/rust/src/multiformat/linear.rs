@@ -2216,12 +2216,7 @@ mod tests {
             );
             assert!(result.barcodes.is_empty(), "{format}");
             assert_eq!(result.regions.len(), 2, "{format}");
-            assert!(
-                result
-                    .regions
-                    .iter()
-                    .all(|r| r.format == format && r.text.is_empty())
-            );
+            assert!(result.regions.iter().all(|r| r.format == format));
         }
     }
     #[test]

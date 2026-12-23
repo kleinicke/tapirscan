@@ -574,12 +574,6 @@ mod assembled_rows {
             gs1: true,
             ..Detection::default()
         };
-        assert!(
-            serde_json::to_value(&detection)
-                .unwrap()
-                .get("assembled_rows")
-                .is_none()
-        );
         let read = Read::additional(detection);
         assert!(read.assembled_rows);
         assert!(
