@@ -624,25 +624,10 @@ mod reuse_tests {
             assert_eq!(result.len(), 2);
             for (c, q) in result.iter().zip(qs) {
                 assert_eq!(c.coverage, q);
-                #[cfg(feature = "mode-low")]
-                {
-                    assert!(
-                        (5..=10).contains(&c.work.discovery_paths),
-                        "both normalized axes and at least five native module-axis rows"
-                    );
-                }
-                #[cfg(feature = "mode-low")]
-                {
-                    assert!(matches!(c.work.paths - c.work.retry_paths, 3 | 6));
-                }
-                #[cfg(not(feature = "mode-low"))]
-                {
-                    assert_eq!(c.work.discovery_paths, 10);
-                }
-                #[cfg(not(feature = "mode-low"))]
-                {
-                    assert_eq!(c.work.paths, c.work.retry_paths + 6);
-                }
+                assert_eq!(c.work.discovery_paths, 10);
+
+                assert_eq!(c.work.paths, c.work.retry_paths + 6);
+
                 assert!(
                     c.detections
                         .iter()
@@ -965,17 +950,8 @@ mod stacked_extension_regressions {
                     .scan_scaled(im, &qs, policy)
                     .unwrap();
                 for c in result {
-                    #[cfg(feature = "mode-low")]
-                    {
-                        assert!(
-                            (5..=10).contains(&c.work.discovery_paths),
-                            "both normalized axes and at least five native module-axis rows"
-                        );
-                    }
-                    #[cfg(not(feature = "mode-low"))]
-                    {
-                        assert_eq!(c.work.discovery_paths, 10);
-                    }
+                    assert_eq!(c.work.discovery_paths, 10);
+
                     for (digits, sign) in [(A, -1.), (second, 1.)] {
                         if !c.detections.iter().any(|d| {
                             d.digits == digits

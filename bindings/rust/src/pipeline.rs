@@ -1,14 +1,11 @@
-use super::{Error, Image, ImageView, Proposal, Quad, Result, ScanOptions, Scanner};
-#[cfg(not(feature = "low"))]
+use super::{
+    Error, Image, ImageView, Proposal, Quad, Result, ScanOptions, Scanner, segment_voting,
+};
 use barcode_research_core::frame::Barcode;
 use barcode_research_core::multi_scan::Policy;
 
-#[cfg(not(feature = "low"))]
 mod retry_mask;
-pub(crate) mod segment_voting;
-#[cfg(not(feature = "low"))]
 mod source_evidence;
-#[cfg(not(feature = "low"))]
 pub(crate) use source_evidence::strong_invalid_rival;
 
 struct Localization {
@@ -17,12 +14,10 @@ struct Localization {
     work_limited: bool,
     /// Segment-voting boxes beyond the proposal limit; on a sheet of symbols, those that
     /// are no texture are scanned.
-    #[cfg(not(feature = "low"))]
     sheet: Vec<Proposal>,
 }
 
 /// Further boxes scanned together.
-#[cfg(not(feature = "low"))]
 const SHEET_BATCH: usize = 24;
 
 /// Per-scan decisions, never stored on Scanner.
@@ -33,13 +28,11 @@ pub(crate) struct ScanContext {
     pub shared_retail: bool,
     /// The selected formats. Medium's profile retries read only EAN-13 and UPC-A, so a
     /// selection without them skips those.
-    #[cfg(not(feature = "low"))]
     pub selected: u64,
 }
 
 impl ScanContext {
     /// Whether EAN-13 or UPC-A is selected.
-    #[cfg(not(feature = "low"))]
     fn primary_selected(self) -> bool {
         self.selected & crate::formats::PRIMARY_RETAIL != 0
     }
@@ -51,8 +44,6 @@ pub(super) fn scan(
     context: ScanContext,
     coverage: &[Quad],
 ) -> std::result::Result<Result, Error> {
-    #[cfg(feature = "low")]
-    let _ = coverage;
     checked_image(image)?;
     if context.shared_retail && image.channels == 1 {
         let mut packed = std::mem::take(&mut scanner.retail_rgba);
@@ -92,30 +83,15 @@ fn scan_prepared(
         ..
     } = context;
     let im = checked_image(image)?;
-    #[cfg(feature = "low")]
-    let localization = localize(scanner.localizer.detect(im)?, image);
-    #[cfg(not(feature = "low"))]
     let localization = localize(im, image);
-    let mut candidates: Vec<_> = localization.proposals.iter().map(|p| p.polygon).collect();
-    // Low also scans the whole frame as one box.
-    let search_window = if cfg!(feature = "low") {
-        Some(frame_box(image)?)
-    } else {
-        None
-    };
-    candidates.extend(search_window);
+    let candidates: Vec<_> = localization.proposals.iter().map(|p| p.polygon).collect();
     let policy = scan_policy(image, &localization.proposals, coverage);
 
-    #[cfg(not(feature = "low"))]
     scanner
         .regions
         .retail_configure(if shared_retail { 15 } else { 1 })?;
-    #[cfg(feature = "low")]
-    let _ = shared_retail;
     let mut scan = scanner.regions.scan(im, &candidates, policy)?;
-    #[cfg(not(feature = "low"))]
     let mut retail = finish_retail(&mut scan, &mut scanner.regions, im);
-    #[cfg(not(feature = "low"))]
     if options.stop_after_first
         && scan.frame.barcodes.iter().any(|b| {
             let detection = &b.detection;
@@ -133,18 +109,15 @@ fn scan_prepared(
         return Ok(Result {
             proposals: localization.proposals,
             further_proposals: localization.sheet,
-            #[cfg(not(feature = "low"))]
             fine_proposals: None,
             localization_omitted: localization.omitted,
             localization_work_limited: localization.work_limited,
-            search_window,
             scan,
             options,
             retail,
         });
     }
     // A sheet of symbols read through many of its first boxes: scan its further boxes.
-    #[cfg(not(feature = "low"))]
     if scan.frame.barcodes.len() + retail.len() >= crate::SHEET_READS {
         let sheet: Vec<Quad> = localization
             .sheet
@@ -163,9 +136,6 @@ fn scan_prepared(
             )?);
         }
     }
-    #[cfg(feature = "low")]
-    let retail = Vec::new();
-    #[cfg(not(feature = "low"))]
     if context.primary_selected() {
         let short: Vec<Quad> = retail.iter().map(|r| r.polygon).collect();
         recover_primary_proposals(
@@ -176,7 +146,6 @@ fn scan_prepared(
             &mut scanner.fast_profiles,
         )?;
     }
-    #[cfg(not(feature = "low"))]
     retail.extend(recover_gray_retail(
         image,
         context.selected,
@@ -187,7 +156,6 @@ fn scan_prepared(
         &mut scanner.fast_profiles,
     )?);
     // Small reads in a large frame: scan the boxes of a finer vote.
-    #[cfg(not(feature = "low"))]
     let fine_proposals = {
         let reads: Vec<Quad> = scan
             .frame
@@ -198,7 +166,6 @@ fn scan_prepared(
             .collect();
         segment_voting::fine_boxes(image, &reads, &localization.proposals, &localization.sheet)
     };
-    #[cfg(not(feature = "low"))]
     if let Some(boxes) = &fine_proposals {
         let boxes: Vec<Quad> = boxes
             .iter()
@@ -216,27 +183,21 @@ fn scan_prepared(
             )?);
         }
     }
-    #[cfg(not(feature = "low"))]
     drop_short_ghosts(&scan, &mut retail);
-    #[cfg(not(feature = "low"))]
     merge_cross_list_duplicates(&scan, &mut retail);
     finish_primary(&mut scan, image, consolidate);
     Ok(Result {
         proposals: localization.proposals,
-        #[cfg(not(feature = "low"))]
         further_proposals: localization.sheet,
-        #[cfg(not(feature = "low"))]
         fine_proposals,
         localization_omitted: localization.omitted,
         localization_work_limited: localization.work_limited,
-        search_window,
         scan,
         options,
         retail,
     })
 }
 
-#[cfg(not(feature = "low"))]
 fn protected_primary(image: Image<'_>, reads: &[Barcode]) -> Vec<Barcode> {
     let mut protected = reads
         .iter()
@@ -249,7 +210,6 @@ fn protected_primary(image: Image<'_>, reads: &[Barcode]) -> Vec<Barcode> {
     protected
 }
 
-#[cfg(not(feature = "low"))]
 fn admit_primary_reads(
     image: Image<'_>,
     scan: &mut super::ScanResult,
@@ -311,7 +271,6 @@ fn admit_primary_reads(
 }
 
 /// Whether a box that read nothing shows signs of a retail symbol.
-#[cfg(not(feature = "low"))]
 fn recovery_evidence(
     proposal: &Proposal,
     candidate: Option<&barcode_research_core::candidate_scanner::Candidate>,
@@ -326,7 +285,6 @@ fn recovery_evidence(
 }
 
 /// Whether a box is mostly covered by a read: its bars are no unresolved EAN-13/UPC-A.
-#[cfg(not(feature = "low"))]
 fn owned_box(p: &Proposal, protected: &[Barcode], short: &[Quad]) -> bool {
     protected
         .iter()
@@ -337,7 +295,6 @@ fn owned_box(p: &Proposal, protected: &[Barcode], short: &[Quad]) -> bool {
 
 /// Retry the two unread boxes with the most guard bars, their reads confirmed by several
 /// rows. `short` holds the frame's EAN-8 and UPC-E reads, whose boxes are not retried.
-#[cfg(not(feature = "low"))]
 fn recover_primary_proposals(
     image: Image<'_>,
     proposals: &[Proposal],
@@ -363,16 +320,12 @@ fn recover_primary_proposals(
 
 /// Boxes read from their gray levels in a frame without a read and beside other reads, and
 /// the distance between the corners of two boxes on the same symbol, in box lengths.
-#[cfg(not(feature = "low"))]
 const GRAY_BOXES: usize = 6;
-#[cfg(not(feature = "low"))]
 const GRAY_BOXES_BESIDE: usize = 3;
-#[cfg(not(feature = "low"))]
 const SAME_BOX: f64 = 0.06;
 
 /// Read the retail symbols in the first unread boxes from their gray levels. `short` holds
 /// the frame's EAN-8 and UPC-E reads; returns the new ones.
-#[cfg(not(feature = "low"))]
 fn recover_gray_retail(
     image: Image<'_>,
     selected: u64,
@@ -427,19 +380,8 @@ fn without_textures(mut proposals: Vec<Proposal>, image: Image<'_>) -> Vec<Propo
     proposals
 }
 
-#[cfg(feature = "low")]
-fn localize(found: barcode_research_core::stripes::Result, image: Image<'_>) -> Localization {
-    let proposals = without_textures(found.proposals, image);
-    Localization {
-        omitted: found.omitted + proposals.len(),
-        work_limited: found.limited || !proposals.is_empty(),
-        proposals,
-    }
-}
-
 /// Medium localizes by bar-segment voting: one box per symbol. It also tries the first
 /// box sheared to follow its bars, which needs no texture test.
-#[cfg(not(feature = "low"))]
 fn localize(im: ImageView<'_>, image: Image<'_>) -> Localization {
     let voted = segment_voting::localize(image);
     let mut proposals = without_textures(voted.proposals, image);
@@ -456,20 +398,9 @@ fn localize(im: ImageView<'_>, image: Image<'_>) -> Localization {
     }
 }
 
-/// The whole frame as a box.
-fn frame_box(image: Image<'_>) -> std::result::Result<Quad, Error> {
-    let right = f64::from(u32::try_from(image.width - 1).map_err(|_| Error::Parameters)?);
-    let bottom = f64::from(u32::try_from(image.height - 1).map_err(|_| Error::Parameters)?);
-    Ok([[0., 0.], [right, 0.], [right, bottom], [0., bottom]])
-}
-
 fn scan_policy(image: Image<'_>, proposals: &[Proposal], coverage: &[Quad]) -> Policy {
-    #[cfg(feature = "low")]
-    let _ = (image, proposals, coverage);
-    #[cfg(not(feature = "low"))]
     let retry_mask = retry_mask::retry_mask(image, proposals);
     Policy {
-        #[cfg(not(feature = "low"))]
         candidate_retry_mask: super::formats::uncovered_mask(proposals, coverage, retry_mask),
         transition_cleanup: true,
         source_identity: true,
@@ -481,7 +412,6 @@ fn scan_policy(image: Image<'_>, proposals: &[Proposal], coverage: &[Quad]) -> P
 
 /// Scan `boxes` after the first candidates, without per-box retries, and append the
 /// results to `scan`.
-#[cfg(not(feature = "low"))]
 fn scan_extra_boxes(
     scanner: &mut Scanner,
     im: ImageView<'_>,
@@ -518,7 +448,6 @@ fn scan_extra_boxes(
     Ok(retail)
 }
 
-#[cfg(not(feature = "low"))]
 fn finish_retail(
     scan: &mut super::ScanResult,
     regions: &mut super::RegionScanner,
@@ -573,11 +502,10 @@ fn finish_primary(scan: &mut super::ScanResult, image: Image<'_>, consolidate: b
 #[cfg(test)]
 mod tests;
 
-#[cfg(all(test, not(feature = "low")))]
+#[cfg(test)]
 mod recovery_tests;
 
 /// Drop UPC-E/EAN-8 reads centred inside an EAN-13/UPC-A read: part-symbol ghosts.
-#[cfg(not(feature = "low"))]
 fn drop_short_ghosts(scan: &super::ScanResult, retail: &mut Vec<super::read::Read>) {
     let long: Vec<Quad> = scan
         .frame
@@ -607,7 +535,6 @@ fn drop_short_ghosts(scan: &super::ScanResult, retail: &mut Vec<super::read::Rea
 /// read or a better-supported retail read with the same payload (UPC-A as EAN-13) lies within
 /// half the longer read's long side and the two overlap or one is a fragment (less than half the
 /// other's short side). Separate equal symbols stay apart.
-#[cfg(not(feature = "low"))]
 fn merge_cross_list_duplicates(scan: &super::ScanResult, retail: &mut Vec<super::read::Read>) {
     let centre = |q: &Quad| {
         [

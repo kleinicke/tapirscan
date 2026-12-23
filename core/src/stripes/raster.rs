@@ -6,7 +6,6 @@ pub(super) struct Raster {
     pub width: usize,
     pub height: usize,
     pub scale: f64,
-    pub sparse: bool,
     pub gray: Vec<f32>,
     pub gx: Vec<f32>,
     pub gy: Vec<f32>,
@@ -29,12 +28,10 @@ impl Raster {
         self.gray.resize(length, 0.);
         self.gx.resize(length, 0.);
         self.gy.resize(length, 0.);
-        // Sparse sampling and image borders leave cells unwritten; clear old gradients.
+        // Image borders leave cells unwritten; clear old gradients.
         self.gx.fill(0.);
         self.gy.fill(0.);
         let conditioned = self.sample(im);
-        self.sparse =
-            cfg!(feature = "mode-low") && self.width.max(self.height) > 512 && !conditioned;
         self.gradients(conditioned);
         Ok(())
     }
@@ -97,21 +94,8 @@ impl Raster {
         let gray = &self.gray;
         let (gx, gy, tiles) = (&mut self.gx, &mut self.gy, &mut self.tiles);
 
-        let sparse = cfg!(feature = "mode-low") && self.sparse;
-
-        let weight = if sparse { 4. } else { 1. };
         for y in 1..working_height - 1 {
-            // Sparse rows visit a row-dependent quarter lattice, two columns per
-            // 8-pixel block, in ascending x. Tile sums accumulate in this order.
-
-            let [a, bin_index] = [[0usize, 3], [1, 6], [4, 7], [2, 5]][(4 - (y + y / 2) % 4) % 4];
-
-            let mut x = if sparse {
-                if a == 0 { bin_index } else { a }
-            } else {
-                1
-            };
-            while x < working_width - 1 {
+            for x in 1..working_width - 1 {
                 let i = y * working_width + x;
                 // Unconditioned samples are exact multiples of 1/256. Every Scharr
                 // intermediate fits within 20 significant bits, so f32 is exact.
@@ -147,16 +131,9 @@ impl Raster {
                 gx[i] = crate::numeric::f64_f32(dx);
                 gy[i] = crate::numeric::f64_f32(dy);
                 let tile = &mut tiles[y / 8 * tw + x / 8];
-                tile.xx += dx * dx * weight;
-                tile.xy += dx * dy * weight;
-                tile.yy += dy * dy * weight;
-                x += if !sparse {
-                    1
-                } else if x % 8 == a {
-                    bin_index - a
-                } else {
-                    8 + a - bin_index
-                };
+                tile.xx += dx * dx;
+                tile.xy += dx * dy;
+                tile.yy += dy * dy;
             }
         }
 

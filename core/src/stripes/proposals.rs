@@ -46,12 +46,7 @@ fn fit_group(
     }
     let mut angle = 0.5 * (2. * xy).atan2(xx - yy);
     let edges = collect_edges(queue, raster, angle);
-    let weight = if cfg!(feature = "mode-low") && raster.sparse {
-        4.
-    } else {
-        1.
-    };
-    if crate::numeric::usize_f64(edges.len()) * weight < 80. {
+    if edges.len() < 80 {
         return;
     }
     angle = projection_angle(&edges, angle, working_width, working_height);
@@ -77,7 +72,6 @@ fn fit_group(
                 along,
                 v0,
                 score: 0.99f64.min(tensor_magnitude(xx, xy, yy) / (xx + yy + 1.)),
-                weight,
                 original: group_index < base_count,
                 rescue_tall,
             },
@@ -123,7 +117,6 @@ struct Projection<'a> {
     along: f64,
     v0: f64,
     score: f64,
-    weight: f64,
     original: bool,
     rescue_tall: bool,
 }
@@ -138,7 +131,6 @@ fn append_bands(projection: &Projection<'_>, fitted: &mut Fitted, bands: &mut Ve
         along,
         v0,
         score,
-        weight,
         original,
         rescue_tall,
     } = *projection;
@@ -149,7 +141,7 @@ fn append_bands(projection: &Projection<'_>, fitted: &mut Fitted, bands: &mut Ve
     let bin_count = smooth.len();
     let peak = smooth.iter().copied().fold(0f64, f64::max);
 
-    let threshold = (peak * 0.55).max(12. / weight);
+    let threshold = (peak * 0.55).max(12.);
 
     let mut start = 0;
     let mut admitted = 0;
@@ -249,17 +241,8 @@ fn collect_edges(queue: &[usize], raster: &Raster, angle: f64) -> Vec<Edge> {
                     });
                 }
             };
-            if cfg!(feature = "mode-low") && raster.sparse {
-                let [a, b] = [[0usize, 3], [1, 6], [4, 7], [2, 5]][(4 - (y + y / 2) % 4) % 4];
-                for x in [tx * 8 + a, tx * 8 + b] {
-                    if x >= 1 && x < width - 1 {
-                        visit(x);
-                    }
-                }
-            } else {
-                for x in (tx * 8).max(1)..((tx + 1) * 8).min(width - 1) {
-                    visit(x);
-                }
+            for x in (tx * 8).max(1)..((tx + 1) * 8).min(width - 1) {
+                visit(x);
             }
         }
     }
@@ -267,83 +250,18 @@ fn collect_edges(queue: &[usize], raster: &Raster, angle: f64) -> Vec<Edge> {
 }
 fn projection_angle(
     edges: &[Edge],
-    mut angle: f64,
+    initial: f64,
     working_width: usize,
     working_height: usize,
 ) -> f64 {
-    #[cfg(feature = "mode-low")]
-    let mut best = f64::NEG_INFINITY;
-    let initial = angle;
     let offset =
         crate::numeric::usize_f64(working_width).hypot(crate::numeric::usize_f64(working_height));
     let mut bins = vec![0f32; crate::numeric::f64_usize((offset * 4.).ceil()) + 8];
-    #[cfg(feature = "mode-low")]
-    let (mut clear_start, mut clear_end) = (0, 0);
-
-    // Coarse-to-fine search over the same +/-5 degree envelope.
-    // Coarse samples are 1 degree apart; refine the winning cell at 0.5 degrees.
-    #[cfg(feature = "mode-low")]
-    let mut best_step = 0;
-    #[cfg(feature = "mode-low")]
-    for pass in 0..3 {
-        let steps: Vec<i32> = if pass == 0 {
-            vec![-4, -2, 0, 2, 4]
-        } else if pass == 1 {
-            if best_step == -4 {
-                vec![-10, -8, -6]
-            } else if best_step == 4 {
-                vec![6, 8, 10]
-            } else {
-                vec![]
-            }
-        } else {
-            [best_step - 1, best_step + 1]
-                .into_iter()
-                .filter(|sin_angle| (-10..=10).contains(sin_angle))
-                .collect()
-        };
-        for step in steps {
-            let a = initial + f64::from(step) * std::f64::consts::PI / 360.;
-            let (cos_angle, sin_angle) = (a.cos(), a.sin());
-            bins[clear_start..clear_end].fill(0.);
-            let (mut lo, mut hi) = (bins.len(), 0);
-            for e in edges.iter().step_by(edges.len().div_ceil(2048).max(1)) {
-                let p = (e.x * cos_angle + e.y * sin_angle + offset) * 2.;
-                let bin_index = crate::numeric::f64_isize(p.floor());
-                let f = p - crate::numeric::isize_f64(bin_index);
-                if bin_index >= 0 && ((bin_index).cast_unsigned() + 1) < bins.len() {
-                    let bin_index = (bin_index).cast_unsigned();
-                    lo = lo.min(bin_index);
-                    hi = hi.max(bin_index + 2);
-                    bins[bin_index] =
-                        crate::numeric::f64_f32(f64::from(bins[bin_index]) + e.weight * (1. - f));
-                    bins[bin_index + 1] =
-                        crate::numeric::f64_f32(f64::from(bins[bin_index + 1]) + e.weight * f);
-                }
-            }
-            clear_start = lo;
-            clear_end = hi;
-            let mut score = 0.;
-            for &bin_index in &bins[lo..hi] {
-                score += f64::from(bin_index) * f64::from(bin_index);
-            }
-            if score > best {
-                best = score;
-                angle = a;
-                best_step = step;
-            }
-        }
-    }
-    #[cfg(not(feature = "mode-low"))]
-    {
-        angle = exhaustive_angle(edges, initial, offset, &mut bins);
-    }
-    angle
+    exhaustive_angle(edges, initial, offset, &mut bins)
 }
 
 /// Evaluate all 21 half-degree angles in one pass over the edges. Each angle keeps its own
 /// bins and the edge order of per-angle loops, so scores match a loop per angle bit for bit.
-#[cfg(not(feature = "mode-low"))]
 fn exhaustive_angle(edges: &[Edge], initial: f64, offset: f64, bins: &mut Vec<f32>) -> f64 {
     let mut best = f64::NEG_INFINITY;
     let mut angle = initial;

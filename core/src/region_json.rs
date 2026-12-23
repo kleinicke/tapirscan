@@ -87,12 +87,6 @@ fn work(w: &Work) -> String {
         w.forward_blur_accepted_windows,
         w.forward_blur_conflicts
     );
-    #[cfg(feature = "mode-low")]
-    let _ = write!(
-        s,
-        ",\"max_run_count\":{},\"structural_retry_skipped\":{}",
-        w.max_run_count, w.structural_retry_skipped
-    );
 
     let _ = write!(
         s,

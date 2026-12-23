@@ -1,8 +1,7 @@
 //! Interpret sampled profiles and collect accepted observations.
-use super::{CandidateScanner, Observation, Work, profile, run_ean};
+use super::{CandidateScanner, Observation, Work, profile};
 
 impl CandidateScanner {
-    #[cfg(not(feature = "mode-low"))]
     fn cached_profile_decode(
         &mut self,
     ) -> (
@@ -40,9 +39,7 @@ impl CandidateScanner {
 
     pub(super) fn profile_decode(&mut self, work: &mut Work) -> Option<crate::run_profile::Read> {
         self.blur_rejected_intervals.clear();
-        if self.signal.len() != 512
-            && !(cfg!(not(feature = "mode-low")) && (76..=384).contains(&self.signal.len()))
-        {
+        if self.signal.len() != 512 && !(76..=384).contains(&self.signal.len()) {
             return None;
         }
 
@@ -51,16 +48,7 @@ impl CandidateScanner {
         // intervals and conflicts for the fixed512 and native-length paths.
 
         let result = {
-            let (result, trace) = {
-                #[cfg(not(feature = "mode-low"))]
-                {
-                    self.cached_profile_decode()
-                }
-                #[cfg(feature = "mode-low")]
-                {
-                    profile::decode_with_blur_trace(&self.signal)
-                }
-            };
+            let (result, trace) = self.cached_profile_decode();
             work.profile_boundary_pairs += trace.boundary_pairs;
             work.profile_digit_hypotheses += trace.digit_hypotheses;
             work.forward_blur_calls += 1;
@@ -134,7 +122,7 @@ impl CandidateScanner {
         if crate::multi_profile::sample_runs(&self.signal, 64, &mut runs).is_err() {
             return false;
         }
-        let Some((high, missing)) = run_ean::partial_extension(&runs, n) else {
+        let Some((high, missing)) = crate::partial_symbol::partial_extension(&runs, n) else {
             return false;
         };
         let step = (hi - lo) / crate::numeric::usize_f64(n);
@@ -188,10 +176,6 @@ impl CandidateScanner {
             (observations.len(), Vec::new(), false, Vec::new());
         crate::multi_profile::sample_runs(&self.signal, 64, &mut self.runs)
             .expect("validated sampled profile");
-        #[cfg(feature = "mode-low")]
-        if !work.structural_discovery_complete {
-            work.max_run_count = work.max_run_count.max(self.runs.len());
-        }
 
         let mut short_accepted;
 
@@ -342,15 +326,11 @@ impl CandidateScanner {
         // pixels only; their competing values still veto overlapping evidence.
         // Profiles up to 384 samples take the bounded extra threshold attempts;
         // fixed 512-sample profiles never do, and longer native profiles only
-        // in Medium and while they are still unresolved.
+        // while they are still unresolved.
         let length_allowed = match self.signal.len() {
             76..=384 => true,
             512 => false,
-            385..=1536 => {
-                cfg!(not(feature = "mode-low"))
-                    && reads.symbols.is_empty()
-                    && work.medium_threshold_profiles < 8
-            }
+            385..=1536 => reads.symbols.is_empty() && work.medium_threshold_profiles < 8,
             _ => false,
         };
         if cleanup && length_allowed && (45..61).contains(&self.runs.len()) {
@@ -389,16 +369,14 @@ impl CandidateScanner {
         work.conflicts += reads.ambiguous_intervals;
         work.truncated_paths += usize::from(reads.truncated);
 
-        let extra_profile_allowed = cfg!(feature = "mode-low")
-            || self.signal.len() == 512
+        let extra_profile_allowed = self.signal.len() == 512
             || (self.signal.len() <= 384
                 && reads.symbols.is_empty()
                 && (30..=85).contains(&self.runs.len()));
-        // Medium limits the extra native-length fit to unresolved short profiles
+        // The extra native-length fit is limited to unresolved short profiles
         // with barcode-like transition counts; fixed 512-sample profiles always
         // take it. Run ambiguity still vetoes the single-result fallback.
-        if (self.signal.len() == 512
-            || (cfg!(not(feature = "mode-low")) && (76..=384).contains(&self.signal.len())))
+        if (self.signal.len() == 512 || (76..=384).contains(&self.signal.len()))
             && reads.ambiguous_intervals == 0
             && extra_profile_allowed
             && let Some(p) = self.profile_decode(work)
@@ -421,8 +399,7 @@ impl CandidateScanner {
                 reads.symbols.push(p);
             }
         }
-        if (self.signal.len() == 512
-            || (cfg!(not(feature = "mode-low")) && (76..=384).contains(&self.signal.len())))
+        if (self.signal.len() == 512 || (76..=384).contains(&self.signal.len()))
             && reads.ambiguous_intervals == 0
             && extra_profile_allowed
         {
@@ -454,8 +431,7 @@ impl CandidateScanner {
             let n = crate::numeric::usize_f64(self.signal.len());
             // Native soft-only recovery uses the existing strict four-row
             // consensus gate, also used by short-quiet/retail recovery evidence.
-            let weak_native = cfg!(not(feature = "mode-low"))
-                && self.signal.len() != 512
+            let weak_native = self.signal.len() != 512
                 && soft_reads
                     .iter()
                     .any(|p| p.digits == r.digits && p.left < r.right && r.left < p.right);
@@ -493,7 +469,7 @@ impl CandidateScanner {
     }
 }
 
-#[cfg(all(test, not(feature = "mode-low")))]
+#[cfg(test)]
 mod cache_tests {
     use super::*;
 

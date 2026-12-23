@@ -5,13 +5,22 @@ mod fast_sparse;
 mod format_registry;
 mod geometry;
 mod linear_duplicates;
+#[cfg(not(feature = "low"))]
 mod pipeline;
 mod read;
+#[cfg(not(feature = "low"))]
 mod result;
+#[path = "pipeline/segment_voting.rs"]
+mod segment_voting;
 mod texture;
 mod timer;
-pub use barcode_research_core::region_scan::{Error, ImageView, RegionScanner, ScanResult};
-pub use barcode_research_core::{frame::Barcode, oriented::Proposal, scan::Quad};
+pub use barcode_research_core::sampling::{Error, ImageView};
+#[cfg(not(feature = "low"))]
+pub use barcode_research_core::{
+    frame::Barcode,
+    region_scan::{RegionScanner, ScanResult},
+};
+pub use barcode_research_core::{oriented::Proposal, scan::Quad};
 
 #[derive(Clone, Copy)]
 pub struct Image<'a> {
@@ -74,38 +83,40 @@ impl Default for ScanOptions {
         }
     }
 }
+/// The primary retail scan of one frame, which only Medium runs.
+#[cfg(not(feature = "low"))]
 pub struct Result {
     proposals: Vec<Proposal>,
     /// Segment-voting boxes beyond the proposal limit, which localized linear recovery
     /// decodes on a sheet of symbols.
-    #[cfg(not(feature = "low"))]
     further_proposals: Vec<Proposal>,
     /// Boxes of the finer vote over a frame with small reads, when it ran; linear recovery
     /// decodes them too.
-    #[cfg(not(feature = "low"))]
     fine_proposals: Option<Vec<Proposal>>,
     localization_omitted: usize,
     localization_work_limited: bool,
-    /// Full-frame search window, when it was scanned.
-    search_window: Option<Quad>,
     scan: ScanResult,
     options: ScanOptions,
     retail: Vec<read::Read>,
 }
 /// Detailed region evidence, inspected by the engine's own tests.
-#[cfg(test)]
+#[cfg(all(test, not(feature = "low")))]
 pub struct Regions<'a> {
     pub proposals: &'a [Proposal],
     pub frame: &'a barcode_research_core::frame::Frame,
 }
 #[derive(Default)]
 pub struct Scanner {
+    #[cfg(not(feature = "low"))]
     regions: RegionScanner,
+    #[cfg(not(feature = "low"))]
     localizer: barcode_research_core::stripes::Detector,
     additional_gray: Vec<u8>,
     fast_profiles: barcode_research_core::fast_profile::Sampler,
+    #[cfg(not(feature = "low"))]
     retail_rgba: Vec<u8>,
 }
+#[cfg(not(feature = "low"))]
 impl Scanner {
     /// Scanning effort is independent of output options: every candidate is attempted.
     ///
@@ -123,13 +134,13 @@ impl Scanner {
                 options,
                 consolidate: true,
                 shared_retail: false,
-                #[cfg(not(feature = "low"))]
                 selected: crate::formats::PRIMARY_RETAIL,
             },
             &[],
         )
     }
 }
+#[cfg(not(feature = "low"))]
 impl Result {
     #[must_use]
     pub fn barcodes(&self) -> &[Barcode] {
@@ -187,6 +198,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(feature = "low"))]
     fn defaults_and_optional_regions() {
         let mut scanner = Scanner::default();
         let data = vec![255; 64 * 64];
@@ -215,14 +227,7 @@ mod tests {
             )
             .unwrap();
         let regions = detailed.regions().unwrap();
-        // The full-frame window is a candidate exactly when it was searched, and only then
-        // reported. Medium searches it only on barcode evidence, which a blank frame lacks.
-        let window = usize::from(detailed.search_window.is_some());
-        assert_eq!(
-            regions.frame.candidates.len(),
-            regions.proposals.len() + window
-        );
-        assert_eq!(window, usize::from(LOW_FAST_PATH));
+        assert_eq!(regions.frame.candidates.len(), regions.proposals.len());
         assert!(detailed.barcodes().is_empty());
         assert!(detailed.to_json("medium", 0.).contains("\"searchWindows\""));
         assert!(
@@ -242,8 +247,8 @@ mod tests {
     }
 }
 
-// Low uses fast_linear for eligible selections; add-ons use the primary pipeline.
-// Medium must never inherit the bounded Low policy.
+// Low reads every selection with a linear format in fast_linear, add-ons included, and has
+// no primary retail scan. Medium must never inherit the bounded Low policy.
 pub(crate) const LOW_FAST_PATH: bool = cfg!(feature = "low");
 
 /// The compiled engine: 0 for Low, 1 for Medium.

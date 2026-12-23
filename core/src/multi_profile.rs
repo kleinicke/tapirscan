@@ -361,7 +361,7 @@ fn decode_positions_mode<T: Position>(
             guard_pass += 1;
         }
         if guard_bias {
-            let Some(corrected) = crate::run_ean::guard_bias_widths(&widths) else {
+            let Some(corrected) = crate::guard_bias::guard_bias_widths(&widths) else {
                 continue;
             };
             bias_model_pass += 1;

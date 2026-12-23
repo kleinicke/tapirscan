@@ -83,6 +83,7 @@ impl Read {
                 && self.support >= FIRST_CODE39_SUPPORT)
     }
 
+    #[cfg(any(test, not(feature = "low")))]
     pub fn primary(
         digits: [u8; 13],
         polygon: Quad,

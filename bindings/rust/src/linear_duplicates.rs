@@ -1096,6 +1096,7 @@ pub(crate) fn merge_fast(
     reads.into_iter().map(unwrap).collect()
 }
 
+#[cfg(not(feature = "low"))]
 pub(crate) fn merge_primary(reads: &mut Vec<crate::Barcode>, image: Image<'_>) {
     if reads.is_empty() {
         return;

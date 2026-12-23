@@ -1,7 +1,5 @@
 //! Public Low oriented linear fast path. Deliberately bounded, always reports deferred work.
 #[cfg(feature = "low")]
-use crate::pipeline::checked_image;
-#[cfg(feature = "low")]
 use crate::{Error, ScanOptions, Scanner, read::Region};
 use crate::{
     Image, ImageView, Quad,
@@ -131,7 +129,7 @@ pub(crate) fn scan(
         image.stride,
     )?;
     // Localize by bar-segment voting: one box per symbol, low-resolution safe.
-    let voted = crate::pipeline::segment_voting::localize(image);
+    let voted = crate::segment_voting::localize(image);
     let (mut proposals, sheet) = (voted.proposals, voted.more);
     let local_count = proposals.len();
     proposals.extend(full_frame_proposals(image));
@@ -219,7 +217,14 @@ pub(crate) fn scan(
     }
     if !options.stop_after_first || reads.is_empty() {
         let boxes = &proposals[..local_count];
-        recover_gray(image, boxes, mask, &mut scanner.fast_profiles, &mut reads)?;
+        recover_gray(
+            image,
+            im,
+            boxes,
+            mask,
+            &mut scanner.fast_profiles,
+            &mut reads,
+        )?;
     }
     let reads = finalize_reads(reads, &mut unread, image, mask);
     let raw = options.retain_diagnostics.then(|| {
@@ -236,6 +241,7 @@ pub(crate) fn scan(
 #[cfg(feature = "low")]
 fn recover_gray(
     image: Image<'_>,
+    im: ImageView<'_>,
     boxes: &[crate::Proposal],
     mask: u64,
     sampler: &mut Sampler,
@@ -244,7 +250,6 @@ fn recover_gray(
     const BOXES: usize = 2;
     let linear = |read: &Read| !crate::read::matrix_first(&read.format);
     if mask & RETAIL_MASK != 0 && !reads.iter().any(linear) {
-        let im = checked_image(image)?;
         let mut strongest = boxes.iter().take(BOXES);
         reads.extend(
             strongest
@@ -977,7 +982,7 @@ fn supplement_ean8_visual(runs: &[f32], first_black: bool, mask: u64, out: &mut 
         }
         attempts += 1;
         if let Some((digits, cost, _)) =
-            barcode_research_core::multi_profile::retail_short::source_ean8_evidence(widths)
+            barcode_research_core::short_widths::source_ean8_evidence(widths)
         {
             out.push(linear::Read {
                 decoded: true,

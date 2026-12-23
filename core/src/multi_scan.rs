@@ -23,7 +23,6 @@ use plan::{project_claim, projected_interval};
 )]
 #[derive(Clone, Copy, Debug)]
 pub struct Policy {
-    #[cfg(not(feature = "mode-low"))]
     /// Deep-retry selection; initial discovery remains enabled for every candidate.
     pub candidate_retry_mask: u64,
     pub max_retry_paths_per_candidate: usize,
@@ -39,7 +38,6 @@ pub struct Policy {
 impl Default for Policy {
     fn default() -> Self {
         Self {
-            #[cfg(not(feature = "mode-low"))]
             candidate_retry_mask: u64::MAX,
             max_retry_paths_per_candidate: 512,
             max_retry_paths_per_frame: 8192,
@@ -308,9 +306,6 @@ mod tests {
         let a =
             scaled_plan_allowance(m.0, Policy::default(), &mut dense, None, false, 65536).unwrap();
         let mut scaled = Work::default();
-        #[cfg(feature = "mode-low")]
-        let b = scaled_plan(m.0, Policy::default(), &mut scaled, Some(2000.)).unwrap();
-        #[cfg(not(feature = "mode-low"))]
         let b = scaled_plan(m.0, Policy::default(), &mut scaled, Some(2_000.)).unwrap();
 
         assert!(b.len() > 10);
@@ -666,171 +661,6 @@ mod tile_completion_tests {
     }
 }
 
-/// No retries for a candidate whose discovery rows have too few runs for a symbol: lossy,
-/// as those rows may all have missed it. `retry_paths_pending` keeps counting the rows.
-#[cfg(feature = "mode-low")]
-fn defer_structurally_weak_retries(c: &mut Candidate, paths: Vec<Segment>) -> Vec<Segment> {
-    let weak = matches!(c.work.discovery_paths, 5 | 10)
-        && c.work.accepted_paths == 0
-        && c.work.max_run_count < 30;
-    if !weak {
-        return paths;
-    }
-    c.work.structural_retry_skipped += paths.len();
-    Vec::new()
-}
-#[cfg(all(test, feature = "mode-low"))]
-mod structural_retry_tests {
-    use super::*;
-    fn quad(x: f64, y: f64, w: f64, h: f64) -> Quad {
-        [[x, y], [x + w, y], [x + w, y + h], [x, y + h]]
-    }
-    fn candidate() -> Candidate {
-        Candidate {
-            index: 0,
-            coverage: quad(0., 0., 1000., 240.),
-            observations: vec![],
-            detections: vec![],
-            work: Work::default(),
-            ms: 0.,
-            error: false,
-        }
-    }
-    fn segment() -> Segment {
-        Segment {
-            axis: 0,
-            fraction: 0.2,
-            lo: 0.,
-            hi: 1.,
-            samples: 1000,
-            sample_cap: false,
-            unresolved: false,
-        }
-    }
-    #[test]
-    fn structural_skips_are_pending_after_every_candidates_discovery() {
-        let pixels = vec![255; 1000 * 240];
-        let im = ImageView::new(&pixels, 1000, 240, 1, 1000).unwrap();
-        let qs = [
-            quad(0., 0., 1000., 240.),
-            quad(20., 20., 960., 200.),
-            quad(40., 40., 920., 160.),
-        ];
-        let result = CandidateScanner::default()
-            .scan_scaled(im, &qs, Policy::default())
-            .unwrap();
-        assert_eq!(result.len(), qs.len());
-        for (c, q) in result.iter().zip(qs) {
-            assert_eq!(c.coverage, q);
-            #[cfg(feature = "mode-low")]
-            {
-                assert!(matches!(c.work.discovery_paths, 5 | 10));
-            }
-            #[cfg(feature = "mode-low")]
-            {
-                assert!(matches!(c.work.paths, 8 | 16));
-            }
-            #[cfg(feature = "mode-low")]
-            {
-                assert_eq!(c.work.retry_paths, c.work.discovery_paths);
-            }
-            #[cfg(not(feature = "mode-low"))]
-            {
-                assert_eq!(c.work.discovery_paths, 10);
-            }
-            #[cfg(not(feature = "mode-low"))]
-            {
-                assert_eq!(c.work.paths, 20);
-            }
-            #[cfg(not(feature = "mode-low"))]
-            {
-                assert_eq!(c.work.retry_paths, 10);
-            }
-            assert_eq!(c.work.accepted_paths, 0);
-            assert_eq!(c.work.max_run_count, 0);
-            assert!(c.work.structural_retry_skipped > 0);
-            assert!(c.work.retry_paths_pending >= c.work.structural_retry_skipped);
-            assert!(c.work.structural_discovery_complete);
-        }
-        let json = crate::region_json::candidate_json(&result);
-        assert_eq!(json.matches("\"unfinished\":true").count(), qs.len());
-        assert!(json.contains("\"max_run_count\":0"));
-        assert!(json.contains("\"structural_retry_skipped\":"));
-    }
-    #[test]
-    fn structural_boundary_supported_and_incomplete_discovery_are_not_suppressed() {
-        for (discovery, accepted, runs, skip) in [
-            (10, 0, 29, true),
-            (10, 0, 30, false),
-            (10, 1, 0, false),
-            (9, 0, 0, false),
-        ] {
-            let mut c = candidate();
-            c.work.discovery_paths = discovery;
-            c.work.accepted_paths = accepted;
-            c.work.max_run_count = runs;
-            c.work.retry_paths_pending = 7;
-            let p = defer_structurally_weak_retries(&mut c, vec![segment(), segment()]);
-            assert_eq!(p.len(), if skip { 0 } else { 2 });
-            assert_eq!(c.work.structural_retry_skipped, if skip { 2 } else { 0 });
-            assert_eq!(c.work.retry_paths_pending, 7);
-        }
-    }
-    #[test]
-    fn structural_retains_equal_and_different_supported_symbols() {
-        let a = [5, 9, 0, 1, 2, 3, 4, 1, 2, 3, 4, 5, 7];
-        let b = [4, 0, 0, 6, 3, 8, 1, 3, 3, 3, 9, 3, 1];
-        for second in [a, b] {
-            let mut pixels = vec![255; 1000 * 240];
-            for (left, digits) in [(50, a), (550, second)] {
-                let bits = crate::ean::encode(&digits);
-                for y in 40..200 {
-                    for x in 0..380 {
-                        if bits[x / 4] > 0.5 {
-                            pixels[y * 1000 + left + x] = 0;
-                        }
-                    }
-                }
-            }
-            let im = ImageView::new(&pixels, 1000, 240, 1, 1000).unwrap();
-            let qs = [quad(0., 0., 1000., 240.), quad(0., 20., 1000., 200.)];
-            let result = CandidateScanner::default()
-                .scan_scaled(
-                    im,
-                    &qs,
-                    Policy {
-                        transition_cleanup: true,
-                        interior_normalization: true,
-                        guard_bias: true,
-                        ..Policy::default()
-                    },
-                )
-                .unwrap();
-            for c in result {
-                #[cfg(feature = "mode-low")]
-                {
-                    assert!(matches!(c.work.discovery_paths, 5 | 10));
-                }
-                #[cfg(not(feature = "mode-low"))]
-                {
-                    assert_eq!(c.work.discovery_paths, 10);
-                }
-                assert!(c.work.accepted_paths > 0);
-                assert_eq!(c.work.structural_retry_skipped, 0);
-                assert!(
-                    c.detections
-                        .iter()
-                        .any(|d| d.digits == a && d.polygon.iter().all(|p| p[0] < 500.))
-                );
-                assert!(
-                    c.detections
-                        .iter()
-                        .any(|d| d.digits == second && d.polygon.iter().all(|p| p[0] > 500.))
-                );
-            }
-        }
-    }
-}
 #[cfg(test)]
 mod unresolved_256_tests {
     use super::*;
@@ -901,7 +731,6 @@ mod adaptive_multi_tests {
         assert!(multiple_initial([&a, &c].into_iter()));
     }
 }
-#[cfg(not(feature = "mode-low"))]
 #[cfg(test)]
 mod candidate_retry_mask_tests {
     use super::*;
@@ -957,7 +786,6 @@ mod candidate_retry_mask_tests {
             .scan_scaled(image, &[quad], Policy::default())
             .unwrap();
         assert_eq!(candidates[63].work.retry_paths, control[0].work.retry_paths);
-        #[cfg(not(feature = "mode-low"))]
         assert!(candidates[63].work.retry_paths > 10);
     }
 }

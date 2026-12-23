@@ -94,7 +94,6 @@ fn decode_impl(
 ) -> Result<Option<Read>, Error> {
     decode_impl_length(p, precheck, prune, false, trace)
 }
-#[cfg(not(feature = "mode-low"))]
 pub(crate) fn decode_native_with_blur_trace(p: &[f32]) -> (Result<Option<Read>, Error>, BlurTrace) {
     let mut trace = BlurTrace::default();
     let result = decode_impl_length(p, true, true, true, &mut trace);
@@ -522,7 +521,7 @@ mod forward_blur_tests {
     }
 }
 
-#[cfg(all(test, not(feature = "mode-low")))]
+#[cfg(test)]
 mod native_soft_tests {
     use super::*;
     #[test]
@@ -572,7 +571,6 @@ mod native_soft_tests {
             decode_native_with_blur_trace(&[0.; 75]).0,
             Err(Error::Length)
         ));
-        #[cfg(not(feature = "mode-low"))]
         assert!(matches!(
             decode_native_with_blur_trace(&[0.; 385]).0,
             Err(Error::Length)

@@ -252,10 +252,9 @@ impl Collector {
             });
         }
     }
-    /// Medium: EAN-8 and UPC-E reads the rows collected so far already assemble into, for
+    /// EAN-8 and UPC-E reads the rows collected so far already assemble into, for
     /// effort selection only. A small probe budget per box, separate from the frame's and the
     /// final assembly's; a truncated box contributes nothing.
-    #[cfg(not(feature = "mode-low"))]
     pub(crate) fn probe(&self, im: ImageView<'_>) -> Vec<crate::candidate_scanner::Detection> {
         let mut reads = Vec::new();
         for (q, obs) in &self.groups {

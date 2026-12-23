@@ -6,7 +6,7 @@ use sampling::interior_bounds;
 mod association;
 mod decoding;
 use crate::{
-    profile, run_ean,
+    profile,
     sampling::{Error, ImageView, Path, Sampler},
     scan::{self, Quad},
 };
@@ -41,12 +41,6 @@ pub struct Work {
     pub extrema_decoder_calls: usize,
 
     pub redundant_decode_calls_avoided: usize,
-    #[cfg(feature = "mode-low")]
-    pub max_run_count: usize,
-    #[cfg(feature = "mode-low")]
-    pub structural_retry_skipped: usize,
-    #[cfg(feature = "mode-low")]
-    pub(crate) structural_discovery_complete: bool,
 
     pub continuity_cache_hits: usize,
 
@@ -198,7 +192,6 @@ pub(crate) fn point(
 }
 pub(crate) use crate::geometry::distance;
 
-#[cfg(not(feature = "mode-low"))]
 struct CachedProfile {
     signal: Vec<f32>,
     result: Result<Option<profile::Read>, profile::Error>,
@@ -207,7 +200,6 @@ struct CachedProfile {
 
 #[derive(Default)]
 pub struct CandidateScanner {
-    #[cfg(not(feature = "mode-low"))]
     profile_cache: [Option<CachedProfile>; 2],
     pub(crate) retail: crate::retail_pipeline::Collector,
 
@@ -223,7 +215,7 @@ pub struct CandidateScanner {
 impl CandidateScanner {
     #[cfg(test)]
     pub(crate) fn scan(&mut self, im: ImageView<'_>, candidates: &[Quad]) -> Vec<Candidate> {
-        self.scan_with_budget(im, candidates, &mut AssociationBudget::default(), false)
+        self.scan_with_budget(im, candidates, &mut AssociationBudget::default())
     }
     /// Read one fixed row of a candidate into `out`.
     fn scan_row(
@@ -316,14 +308,12 @@ impl CandidateScanner {
         }
         outputs
     }
-    /// The fixed rows of every candidate. `module_axis` reads only the first axis of
-    /// a candidate that is not the whole frame.
+    /// The fixed rows of every candidate.
     pub(crate) fn scan_with_budget(
         &mut self,
         im: ImageView<'_>,
         candidates: &[Quad],
         budget: &mut AssociationBudget,
-        module_axis: bool,
     ) -> Vec<Candidate> {
         candidates
             .iter()
@@ -343,23 +333,7 @@ impl CandidateScanner {
                     out.error = true;
                     return out;
                 };
-                let full = !module_axis
-                    || coverage
-                        .iter()
-                        .zip([
-                            [0., 0.],
-                            [crate::numeric::usize_f64(im.width - 1), 0.],
-                            [
-                                crate::numeric::usize_f64(im.width - 1),
-                                crate::numeric::usize_f64(im.height - 1),
-                            ],
-                            [0., crate::numeric::usize_f64(im.height - 1)],
-                        ])
-                        .all(|(a, b)| (a[0] - b[0]).abs() <= 1. && (a[1] - b[1]).abs() <= 1.);
                 for axis in 0..2 {
-                    if module_axis && axis == 1 && !full {
-                        continue;
-                    }
                     for fraction in DISCOVERY_ROWS {
                         self.scan_row(im, m, axis, fraction, &mut out);
                     }
@@ -395,33 +369,8 @@ fn dense_rows() -> [f64; 21] {
 #[cfg(test)]
 const FIVE_ROWS: [f64; 5] = [0.2, 0.35, 0.5, 0.65, 0.8];
 #[cfg(test)]
-mod tests;
-#[cfg(all(test, feature = "mode-low"))]
-mod structural_run_count_tests {
-    use super::*;
-    #[test]
-    fn structural_max_uses_raw_runs_and_freezes_after_discovery() {
-        let mut ex = CandidateScanner::default();
-        let mut work = Work::default();
-        let mut observations = vec![];
-        for period in [16, 8, 32] {
-            ex.signal = (0..512)
-                .map(|i| if (i / period) % 2 == 0 { 0. } else { 1. })
-                .collect();
-            let mut raw = Vec::new();
-            crate::multi_profile::sample_runs(&ex.signal, 64, &mut raw).unwrap();
-            let expected = work.max_run_count.max(raw.len());
-            ex.collect_policy(0, 0.5, 0., 1., &mut work, &mut observations, true, true);
-            assert_eq!(work.max_run_count, expected);
-        }
-        let frozen = work.max_run_count;
-        work.structural_discovery_complete = true;
-        ex.signal = (0..512).map(|i| if i % 2 == 0 { 0. } else { 1. }).collect();
-        ex.collect_policy(0, 0.5, 0., 1., &mut work, &mut observations, true, true);
-        assert_eq!(work.max_run_count, frozen);
-    }
-}
-#[cfg(test)]
 mod folded_boundary_confirmation_tests;
 #[cfg(test)]
 mod redundant_collection_test;
+#[cfg(test)]
+mod tests;

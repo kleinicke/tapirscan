@@ -63,7 +63,6 @@ fn stops_here(
     image: Image<'_>,
     reads: &[Read],
     found: &[Read],
-    primary: Option<&crate::Result>,
     options: ScanOptions,
 ) -> Result<bool, Error> {
     if !options.stop_after_first || !reads.iter().chain(found).any(Read::can_stop_early) {
@@ -71,7 +70,7 @@ fn stops_here(
     }
     let all: Vec<_> = reads.iter().chain(found).cloned().collect();
     let start = crate::timer::Timer::start();
-    Ok(first_result(image, &all, &[], primary, options, &start)?.is_some())
+    Ok(first_result(image, &all, &[], None, options, &start)?.is_some())
 }
 
 /// Outlines that do not overlap an earlier one of them: the physical symbols of reads,
@@ -224,7 +223,7 @@ impl Scanner {
     /// The last pass over a frame in which nothing at all was read: the best box of a vote that
     /// counts faint edges as well, then the best ones of a vote on a finer raster.
     pub(super) fn look_again(&mut self, image: Image<'_>, mask: u64) -> Result<Vec<Read>, Error> {
-        use crate::pipeline::segment_voting::{closer_boxes, faint_boxes};
+        use crate::segment_voting::{closer_boxes, faint_boxes};
         type Vote = fn(Image<'_>) -> Vec<crate::Proposal>;
         const VOTES: [(Vote, usize); 2] = [(faint_boxes, 1), (closer_boxes, 3)];
         let mask = mask & (RETAIL_MASK | BOXED_LINEAR);
@@ -289,7 +288,7 @@ impl Scanner {
             return Ok(None);
         }
         let start = crate::timer::Timer::start();
-        let proposals = crate::pipeline::segment_voting::localize(image).proposals;
+        let proposals = crate::segment_voting::localize(image).proposals;
         let mut profiles = std::mem::take(&mut self.fast_profiles);
         let found = profiles.with_source_cache(
             crate::ImageView::new(
@@ -350,7 +349,7 @@ impl Scanner {
                         primary.further_proposals.as_slice(),
                     )
                 } else {
-                    let voted = crate::pipeline::segment_voting::localize(image);
+                    let voted = crate::segment_voting::localize(image);
                     localized = voted.proposals;
                     voted_further = voted.more;
                     (localized.as_slice(), voted_further.as_slice())
@@ -387,7 +386,7 @@ impl Scanner {
                     oriented_mask,
                     sampler,
                 )?;
-                if stops_here(image, reads, &found, primary, options)? {
+                if stops_here(image, reads, &found, options)? {
                     reads.append(&mut found);
                     if options.include_regions {
                         unread.extend(pending);
@@ -458,7 +457,7 @@ impl Scanner {
                         found.extend(extra);
                         pending.extend(regions);
                     }
-                    if stops_here(image, reads, &found, primary, options)? {
+                    if stops_here(image, reads, &found, options)? {
                         reads.append(&mut found);
                         if options.include_regions {
                             unread.extend(pending);
@@ -611,27 +610,24 @@ impl Scanner {
                 #[cfg(not(feature = "low"))]
                 {
                     let voted;
-                    let fine =
-                        if let Some(boxes) = primary.and_then(|p| p.fine_proposals.as_deref()) {
-                            boxes
+                    let fine = if let Some(boxes) =
+                        primary.and_then(|p| p.fine_proposals.as_deref())
+                    {
+                        boxes
+                    } else {
+                        let linear: Vec<_> = reads
+                            .iter()
+                            .filter(|r| is_linear_read(r))
+                            .map(|r| r.polygon)
+                            .collect();
+                        voted = if linear.is_empty() {
+                            crate::segment_voting::empty_frame_boxes(image, proposals, further)
                         } else {
-                            let linear: Vec<_> = reads
-                                .iter()
-                                .filter(|r| is_linear_read(r))
-                                .map(|r| r.polygon)
-                                .collect();
-                            voted = if linear.is_empty() {
-                                crate::pipeline::segment_voting::empty_frame_boxes(
-                                    image, proposals, further,
-                                )
-                            } else {
-                                crate::pipeline::segment_voting::fine_boxes(
-                                    image, &linear, proposals, further,
-                                )
-                            }
-                            .unwrap_or_default();
-                            &voted
-                        };
+                            crate::segment_voting::fine_boxes(image, &linear, proposals, further)
+                        }
+                        .unwrap_or_default();
+                        &voted
+                    };
                     let boxes: Vec<_> = fine
                         .iter()
                         .filter(|p| unread_by(reads, p))

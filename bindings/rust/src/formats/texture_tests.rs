@@ -29,6 +29,7 @@ fn checkerboard(cell: usize) -> Vec<u8> {
     })
 }
 
+#[cfg(not(feature = "low"))]
 fn rings(period: f64) -> Vec<u8> {
     use barcode_research_core::numeric::usize_f64;
     frame(|x, y| {
@@ -117,6 +118,7 @@ fn periodic_textures_give_no_linear_reads() {
 
 /// Ring boxes once drove every retail retry and crop recovery (about 8 times the work
 /// of a photo); none of them may reach decoding.
+#[cfg(not(feature = "low"))]
 #[test]
 fn ring_frames_keep_no_retail_proposals() {
     for period in [10., 16.] {
@@ -143,6 +145,7 @@ fn ring_frames_keep_no_retail_proposals() {
     }
 }
 
+#[cfg(not(feature = "low"))]
 /// Bars 1 to 4 pixels wide, drawn anew every 8 rows (a deterministic generator).
 fn random_bars(width: usize, height: usize) -> Vec<u8> {
     let mut state = 0x9E37_79B9_7F4A_7C15_u64;
@@ -171,6 +174,7 @@ fn random_bars(width: usize, height: usize) -> Vec<u8> {
 
 /// Random bar patterns must keep no retail proposals: decoding them is expensive
 /// and risks a false EAN-8 read.
+#[cfg(not(feature = "low"))]
 #[test]
 fn random_bar_frames_keep_no_retail_proposals() {
     let (width, height) = (960, 960);
@@ -205,6 +209,7 @@ fn random_bar_frames_keep_no_retail_proposals() {
 /// Pixel quantization hides the repetition of 3- and 4-pixel rings and of 3-pixel stripes
 /// at 7 degrees from run widths; boxes along such stripes follow their moire. A scanner
 /// that keeps them spends hundreds of decoding paths.
+#[cfg(not(feature = "low"))]
 #[test]
 fn fine_ring_and_stripe_frames_keep_few_retail_proposals() {
     use barcode_research_core::numeric::usize_f64;

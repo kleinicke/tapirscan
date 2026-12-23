@@ -555,19 +555,7 @@ fn source_association_budget_is_shared_across_candidates() {
         )
         .unwrap();
     assert!(frame.unfinished);
-    #[cfg(feature = "mode-low")]
-    {
-        assert!(
-            frame
-                .candidates
-                .iter()
-                .all(|c| matches!(c.work.paths, 3 | 6))
-        );
-    }
-    #[cfg(not(feature = "mode-low"))]
-    {
-        assert!(frame.candidates.iter().all(|c| c.work.paths == 6));
-    }
+    assert!(frame.candidates.iter().all(|c| c.work.paths == 6));
 
     assert!(
         frame

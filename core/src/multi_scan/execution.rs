@@ -1,6 +1,4 @@
 //! Ordered retry execution over one explicit frame budget.
-#[cfg(feature = "mode-low")]
-use super::defer_structurally_weak_retries;
 use super::multiple_initial;
 use super::plan::{
     scaled_plan_density, supported_scale_width, supported_scale_width_checked, unresolved_plan,
@@ -74,10 +72,6 @@ impl CandidateScanner {
         let mut run = Execution::new(policy);
         let mut outputs = self.initial_pass(im, candidates, &mut run.association);
         self.discover(im, &mut outputs, &mut run);
-        #[cfg(feature = "mode-low")]
-        for c in &mut outputs {
-            c.work.structural_discovery_complete = true;
-        }
         let verified = claims(im, &mut outputs, &mut run.reuse);
         let refresh = select_effort(im, &mut outputs, &mut run, &self.retail);
         let plans = prepare_retries(&mut outputs, &mut run, &verified);
@@ -86,11 +80,9 @@ impl CandidateScanner {
         let confirmation = prepare_confirmation(&mut outputs, &mut run, &plans, &verified);
         self.execute_confirmation(im, &mut outputs, &mut run, &plans, &confirmation);
         assemble(im, &mut outputs, &mut run, &plans);
-        #[cfg(not(feature = "mode-low"))]
         Self::recover_low_resolution(im, &mut outputs, &mut run);
         Ok(outputs)
     }
-    #[cfg(not(feature = "mode-low"))]
     fn recover_low_resolution(im: ImageView<'_>, outputs: &mut [Candidate], run: &mut Execution) {
         let mut remaining = crate::lowres::MAX_ATTEMPTS;
         for c in outputs {
@@ -122,7 +114,7 @@ impl CandidateScanner {
         candidates: &[Quad],
         budget: &mut candidate_scanner::AssociationBudget,
     ) -> Vec<Candidate> {
-        self.scan_with_budget(im, candidates, budget, cfg!(feature = "mode-low"))
+        self.scan_with_budget(im, candidates, budget)
     }
     fn discover(&mut self, im: ImageView<'_>, outputs: &mut [Candidate], run: &mut Execution) {
         // Round-robin discovery completes before selecting effort.
@@ -141,30 +133,6 @@ impl CandidateScanner {
     ) {
         let policy = run.policy;
         let used = &mut run.used;
-        // Low's window over the whole frame keeps both axes and skips the costly retries.
-        let full = cfg!(feature = "mode-low")
-            && c.coverage
-                .iter()
-                .zip([
-                    [0., 0.],
-                    [crate::numeric::usize_f64(im.width - 1), 0.],
-                    [
-                        crate::numeric::usize_f64(im.width - 1),
-                        crate::numeric::usize_f64(im.height - 1),
-                    ],
-                    [0., crate::numeric::usize_f64(im.height - 1)],
-                ])
-                .all(|(a, b)| (a[0] - b[0]).abs() <= 1. && (a[1] - b[1]).abs() <= 1.);
-
-        // Localizer quads identify the module axis. Fixed discovery still covers
-        // both axes; retain both native axes for full frames or contrary evidence.
-        if cfg!(feature = "mode-low")
-            && i % 2 == 1
-            && !full
-            && !c.observations.iter().any(|o| o.axis == 1 && !o.ambiguous)
-        {
-            return;
-        }
         if *used >= policy.max_retry_paths_per_frame
             || c.work.retry_paths >= policy.max_retry_paths_per_candidate
         {
@@ -183,8 +151,8 @@ impl CandidateScanner {
             m.0,
             segment,
             c,
-            policy.transition_cleanup && !full,
-            policy.interior_normalization && !full,
+            policy.transition_cleanup,
+            policy.interior_normalization,
             policy.guard_bias,
         );
         *used += 1;
@@ -231,7 +199,7 @@ impl CandidateScanner {
             // Refresh effort only after every candidate has received the same
             // retry prefix. Strict assembly selects effort; final assembly still
             // determines returned reads. Association work shares the frame budget.
-            if cfg!(not(feature = "mode-low")) && refresh && matches!(step, 31 | 95) {
+            if refresh && matches!(step, 31 | 95) {
                 for (candidate, plan) in outputs.iter_mut().zip(plans) {
                     if candidate.work.selected_retry_limit <= 128
                         || candidate.observations.len() < 4
@@ -288,17 +256,8 @@ impl CandidateScanner {
                 if *used >= policy.max_retry_paths_per_frame {
                     break;
                 }
-                #[cfg(feature = "mode-low")]
-                {
-                    if c.work.retry_paths >= policy.max_retry_paths_per_candidate {
-                        continue;
-                    }
-                }
-                #[cfg(not(feature = "mode-low"))]
-                {
-                    if c.work.retry_paths >= c.work.selected_retry_limit {
-                        continue;
-                    }
+                if c.work.retry_paths >= c.work.selected_retry_limit {
+                    continue;
                 }
 
                 let (Some((m, _)), Some(s)) = (p, extra.get(step)) else {
@@ -327,11 +286,7 @@ fn select_effort(
 ) -> bool {
     let policy = run.policy;
     let budget = &mut run.association;
-    #[cfg(feature = "mode-low")]
-    let (discovery_reads, _) = (probe_discovery(im, outputs, policy, budget), retail);
-    #[cfg(not(feature = "mode-low"))]
     let mut discovery_reads = probe_discovery(im, outputs, policy, budget);
-    #[cfg(not(feature = "mode-low"))]
     add_short_reads(im, outputs, &mut discovery_reads, retail);
     let strong = outputs
         .iter()
@@ -354,35 +309,16 @@ fn select_effort(
     } else if strong {
         16
     } else {
-        #[cfg(feature = "mode-low")]
-        {
-            64
-        }
-        #[cfg(not(feature = "mode-low"))]
-        {
-            512
-        }
+        512
     };
     let policy = Policy {
         max_retry_paths_per_candidate: policy.max_retry_paths_per_candidate.min(cap),
         ..policy
     };
     for c in outputs.iter_mut() {
-        #[cfg(feature = "mode-low")]
-        {
-            c.work.selected_retry_limit = if confident && !multiple {
-                c.work
-                    .discovery_paths
-                    .min(policy.max_retry_paths_per_candidate)
-            } else {
-                policy.max_retry_paths_per_candidate
-            };
-        }
-        #[cfg(not(feature = "mode-low"))]
         let dimensions = u32::try_from(im.width.saturating_sub(1))
             .ok()
             .zip(u32::try_from(im.height.saturating_sub(1)).ok());
-        #[cfg(not(feature = "mode-low"))]
         let broad = dimensions.is_some_and(|(width, height)| {
             let (right, bottom) = (f64::from(width), f64::from(height));
             let full = [[0., 0.], [right, 0.], [right, bottom], [0., bottom]];
@@ -392,23 +328,19 @@ fn select_effort(
                 .zip(full.iter().flatten())
                 .all(|(a, b)| (a - b).abs() <= f64::EPSILON)
         });
-        #[cfg(not(feature = "mode-low"))]
-        {
-            c.work.selected_retry_limit = if !multiple && !strong && !broad {
-                let evidence_cap = if c.work.guard_pass > 0 { 512 } else { 64 };
-                policy.max_retry_paths_per_candidate.min(evidence_cap)
-            } else {
-                policy.max_retry_paths_per_candidate
-            };
-        }
+        c.work.selected_retry_limit = if !multiple && !strong && !broad {
+            let evidence_cap = if c.work.guard_pass > 0 { 512 } else { 64 };
+            policy.max_retry_paths_per_candidate.min(evidence_cap)
+        } else {
+            policy.max_retry_paths_per_candidate
+        };
     }
     run.policy = policy;
     !multiple && !strong
 }
-/// Medium also counts the EAN-8 and UPC-E reads the shared retail rows already assemble,
+/// Also count the EAN-8 and UPC-E reads the shared retail rows already assemble,
 /// unless a primary read is already confident or they show further symbols: they may lower
 /// the frame's effort, never raise it.
-#[cfg(not(feature = "mode-low"))]
 fn add_short_reads(
     im: ImageView<'_>,
     outputs: &[Candidate],
@@ -438,7 +370,6 @@ fn prepare_retries(
     let reuse_budget = &mut run.reuse;
     let mut plans = Vec::with_capacity(outputs.len());
     for c in outputs.iter_mut() {
-        #[cfg(not(feature = "mode-low"))]
         let policy = Policy {
             max_retry_paths_per_candidate: c.work.selected_retry_limit,
             ..policy
@@ -449,16 +380,6 @@ fn prepare_retries(
                     let width = supported_scale_width(m.0, c);
                     c.work.scale_hint_used = usize::from(width.is_some());
                     let reserve = confirmation_reserve(policy.max_retry_paths_per_candidate);
-                    #[cfg(feature = "mode-low")]
-                    let remaining = Policy {
-                        max_retry_paths_per_candidate: c
-                            .work
-                            .selected_retry_limit
-                            .saturating_sub(c.work.retry_paths)
-                            .saturating_sub(reserve),
-                        ..policy
-                    };
-                    #[cfg(not(feature = "mode-low"))]
                     let remaining = Policy {
                         max_retry_paths_per_candidate: policy
                             .max_retry_paths_per_candidate
@@ -490,9 +411,6 @@ fn prepare_retries(
                     }
 
                     let p = reuse_plan(m.0, p, claims, reuse_budget, &mut c.work);
-                    #[cfg(feature = "mode-low")]
-                    let p = defer_structurally_weak_retries(c, p);
-                    #[cfg(not(feature = "mode-low"))]
                     let p = if policy.candidate_retry_mask & (1_u64 << c.index) == 0
                         && c.work.accepted_paths == 0
                     {
@@ -676,9 +594,6 @@ fn probe_discovery(
             let Ok(m) = scan::transform(c.coverage) else {
                 continue;
             };
-            #[cfg(feature = "mode-low")]
-            let checks = probe_checks.min(2000);
-            #[cfg(not(feature = "mode-low"))]
             let checks = probe_checks.min(2_000);
 
             let pixels = probe_pixels.min(32768);

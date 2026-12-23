@@ -52,9 +52,6 @@ pub struct Result {
 
 // For finite Scharr gradients, max(|dx|,|dy|) <= hypot <= |dx|+|dy|.
 // These one-sided bounds only reject edges the exact norm test below rejects.
-// Low computes the norm directly (image gradients cannot overflow or underflow);
-// Medium uses `hypot`. The forms differ in the last bit, so each mode keeps its own to
-// keep borderline decisions stable.
 fn edge_weight(dx: f64, dy: f64, ax: f64, ay: f64) -> Option<f64> {
     let (x, y) = (dx.abs(), dy.abs());
     if x + y <= 18. {
@@ -64,24 +61,12 @@ fn edge_weight(dx: f64, dy: f64, ax: f64, ay: f64) -> Option<f64> {
     if projection <= 0.85 * x.max(y) {
         return None;
     }
-    #[cfg(feature = "mode-low")]
-    let weight = (dx * dx + dy * dy).sqrt();
-    #[cfg(not(feature = "mode-low"))]
     let weight = dx.hypot(dy);
 
     (weight > 18. && projection > 0.85 * weight).then_some(weight)
 }
-// Each mode keeps its own evaluation (direct square root or `hypot`); the forms
-// differ in the last bit and can change borderline decisions.
 fn tensor_magnitude(xx: f64, xy: f64, yy: f64) -> f64 {
-    #[cfg(feature = "mode-low")]
-    {
-        ((xx - yy) * (xx - yy) + 4. * xy * xy).sqrt()
-    }
-    #[cfg(not(feature = "mode-low"))]
-    {
-        (xx - yy).hypot(2. * xy)
-    }
+    (xx - yy).hypot(2. * xy)
 }
 fn distance(a: f64, b: f64) -> f64 {
     // Undirected stripe axes repeat every pi. Avoid sin/cos/atan2 in the

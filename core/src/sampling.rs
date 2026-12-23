@@ -144,6 +144,7 @@ impl<'a> ImageView<'a> {
         )
     }
 
+    #[cfg(any(test, not(feature = "mode-low")))]
     #[expect(
         clippy::inline_always,
         reason = "Inlining these inner pixel operations is measurably faster; validate any change with paired end-to-end timing."

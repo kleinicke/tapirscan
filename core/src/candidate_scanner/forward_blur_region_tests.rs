@@ -35,17 +35,8 @@ fn scan_scaled_many_reaches_blur_and_retains_native_discovery() {
     assert_eq!(result.len(), 1);
     let c = &result[0];
     assert_eq!(c.coverage, q);
-    #[cfg(feature = "mode-low")]
-    {
-        assert!(
-            (5..=10).contains(&c.work.discovery_paths),
-            "both normalized axes and at least five native module-axis rows"
-        );
-    }
-    #[cfg(not(feature = "mode-low"))]
-    {
-        assert_eq!(c.work.discovery_paths, 10);
-    }
+    assert_eq!(c.work.discovery_paths, 10);
+
     assert!(c.work.forward_blur_calls > 0);
     assert!(c.work.forward_blur_windows > 0);
     assert!(c.work.forward_blur_accepted_windows > 0);

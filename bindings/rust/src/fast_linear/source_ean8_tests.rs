@@ -28,7 +28,7 @@ fn accepts_observed_ean8_without_synthesizing_quiet_space() {
 }
 #[test]
 fn rejects_invalid_profile_values_and_incomplete_symbols() {
-    use barcode_research_core::multi_profile::retail_short::source_ean8_evidence;
+    use barcode_research_core::short_widths::source_ean8_evidence;
     let valid = WIDTHS.map(|width| f32::from(width) * 2.);
     assert_eq!(
         source_ean8_evidence(&valid).unwrap().0,
