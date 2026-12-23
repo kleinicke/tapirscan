@@ -438,7 +438,7 @@ mod tests {
             for x in 200..1080 {
                 let u = (f64::from(u32::try_from(x).unwrap()) - 640.) / scale + 640.;
                 if (240. ..1008.).contains(&u)
-                    && (barcode_research_core::numeric::f64_usize(u - 240.) / 12).is_multiple_of(3)
+                    && (barcode_multiformat::numeric::f64_usize(u - 240.) / 12).is_multiple_of(3)
                 {
                     pixels[y * width + x] = 20;
                 }

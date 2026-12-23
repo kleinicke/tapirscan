@@ -1,7 +1,7 @@
 //! The retail scan of Medium: EAN-13 (with UPC-A) in the rows of the boxes of the bar-segment
 //! vote, then EAN-13, EAN-8 and UPC-E in the gray levels of those that stay unread.
 use super::{Error, Image, Proposal, Quad, read::Read, segment_voting};
-use barcode_research_core::fast_profile::Sampler;
+use barcode_multiformat::fast_profile::Sampler;
 
 /// Boxes scanned together.
 const BATCH: usize = 24;
@@ -319,7 +319,7 @@ fn localize(image: Image<'_>) -> Result<(Vec<Proposal>, Vec<Proposal>), Error> {
     let im = image.view()?;
     let sheared = proposals
         .first()
-        .and_then(|p| barcode_research_core::shear::refine(im, p.polygon));
+        .and_then(|p| barcode_multiformat::shear::refine(im, p.polygon));
     proposals.extend(sheared);
     Ok((proposals, voted.more))
 }

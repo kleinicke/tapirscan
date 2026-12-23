@@ -1,7 +1,7 @@
 //! Bounded original-gray QR resampling around an existing qualified region.
-use barcode_multiformat::gray_sample::bilinear;
-use barcode_multiformat::numeric::usize_f32;
-use barcode_multiformat::{Detection, Scan, qr, qr_detect};
+use crate::gray_sample::bilinear;
+use crate::numeric::usize_f32;
+use crate::{Detection, Scan, qr, qr_detect};
 type Quad = [[f32; 2]; 4];
 const OFFSETS: [(f32, f32); 3] = [(0., 0.), (-0.15, -0.15), (0.15, 0.15)];
 

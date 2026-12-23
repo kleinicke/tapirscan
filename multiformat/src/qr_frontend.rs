@@ -1,22 +1,22 @@
-//! QR-only production frontend: the shared multiformat detector under this
-//! mode's [`Policy`], plus block-threshold, evidence and finder-pair window
+//! The QR-only reader: the shared detector under the [`Policy`] of an effort, 0 for Low
+//! and 1 for Medium, plus block-threshold, evidence and finder-pair window
 //! retries and halved copies of unread frames with large finders. The multi-format groups
 //! use the same detector and policy without the window retry.
-use barcode_multiformat::numeric::{f32_usize, usize_f32};
-use barcode_multiformat::qr_detect::{self, FULL_BUDGET, Pass, Policy, Symbols};
-use barcode_multiformat::{Detection, Scan, binarization};
+use crate::numeric::{f32_usize, usize_f32};
+use crate::qr_detect::{self, FULL_BUDGET, Pass, Policy, Symbols};
+use crate::{Detection, Scan, binarization};
 
-/// This mode's QR detection choices.
-const POLICY: Policy = Policy::for_mode(if cfg!(feature = "mode-low") { 0 } else { 1 });
-/// Run one detection pass under this mode's policy.
+/// Run one detection pass under the policy of `effort`.
 fn detect(
     width: usize,
     height: usize,
-    regions: &mut barcode_multiformat::regions::Regions,
+    regions: &mut crate::regions::Regions,
     binary: &mut binarization::Images<'_>,
+    effort: usize,
     pass: Pass,
 ) -> (Vec<Detection>, bool) {
-    qr_detect::detect_with(width, height, regions, binary, POLICY, pass)
+    let policy = Policy::for_mode(effort);
+    qr_detect::detect_with(width, height, regions, binary, policy, pass)
 }
 
 /// Scan QR; `effort` 1 adds the retries of unread frames.
@@ -41,7 +41,7 @@ pub fn scan_with_images(
 /// Retry the two additional foreground thresholds on an unresolved source image.
 #[must_use]
 pub fn scan_foreground(image: &[u8], width: usize, height: usize) -> Scan {
-    scan_impl(image, width, height, true, 0)
+    scan_impl(image, width, height, true, 1)
 }
 /// Decode attempts for each block-threshold pass.
 const HYBRID_BUDGET: usize = 200;
@@ -50,9 +50,9 @@ fn scan_impl(image: &[u8], width: usize, height: usize, foreground: bool, effort
     scan_frame(image, width, height, foreground, effort, &mut binary, false)
 }
 
-/// Windows around unread finder pairs searched again per frame. Low serves live
-/// frames, where the next frame is the retry.
-const WINDOWS: usize = if cfg!(feature = "mode-low") { 0 } else { 3 };
+/// Windows around unread finder pairs searched again per frame. Low takes none: it
+/// serves live frames, where the next frame is the retry.
+const WINDOWS: usize = 3;
 /// Longest side in pixels of the image a window is scanned in. It bounds the cost
 /// of a window: a larger window is scanned on an area-averaged copy reduced by an
 /// integer factor to fit.
@@ -83,8 +83,6 @@ const WINDOW_MODES: std::ops::Range<usize> = 0..2;
 /// symbol from a dark surround. On the development sets the inverse and upper-contrast
 /// modes read nothing further in windows.
 const WINDOW_FOREGROUND: std::ops::Range<usize> = 4..6;
-/// Windows run at Medium's effort in every mode: the window is the retry.
-const WINDOW_EFFORT: usize = 1;
 /// Cell size in pixels of the finder counts that rank pairs.
 const COUNT_CELL: usize = 16;
 
@@ -325,9 +323,9 @@ fn scan_window(image: &[u8], width: usize, window: [usize; 4]) -> Vec<Detection>
     let factor = (x1 - x0).max(y1 - y0).div_ceil(WINDOW_MAX).max(1);
     let (crop, w, h) = window_pixels(image, width, window, factor);
     let mut binary = binarization::Images::new(&crop, w, h);
-    let mut reads = scan_frame(&crop, w, h, false, WINDOW_EFFORT, &mut binary, true).barcodes;
+    let mut reads = scan_frame(&crop, w, h, false, 1, &mut binary, true).barcodes;
     if reads.is_empty() {
-        reads = scan_frame(&crop, w, h, true, 0, &mut binary, true).barcodes;
+        reads = scan_frame(&crop, w, h, true, 1, &mut binary, true).barcodes;
     }
     map_back(&mut reads, factor, [x0, y0]);
     reads
@@ -372,7 +370,7 @@ fn unread_passes(
     width: usize,
     height: usize,
     effort: usize,
-    regions: &mut barcode_multiformat::regions::Regions,
+    regions: &mut crate::regions::Regions,
 ) -> Vec<Detection> {
     let mut reads = Vec::new();
     if effort >= 1 && !regions.candidates.is_empty() {
@@ -382,7 +380,7 @@ fn unread_passes(
                 modes,
                 budget: HYBRID_BUDGET,
             };
-            reads.extend(detect(width, height, regions, &mut hybrid, pass).0);
+            reads.extend(detect(width, height, regions, &mut hybrid, effort, pass).0);
         }
     }
     if reads.is_empty()
@@ -431,8 +429,8 @@ fn large_triple(finders: &[[f32; 4]]) -> bool {
 fn scan_half(image: &[u8], width: usize, height: usize) -> Vec<Detection> {
     let (copy, w, h) = window_pixels(image, width, [0, 0, width, height], 2);
     let mut binary = binarization::Images::new(&copy, w, h);
-    let mut regions = barcode_multiformat::regions::Regions::default();
-    let (mut reads, _) = detect(w, h, &mut regions, &mut binary, Pass::standard());
+    let mut regions = crate::regions::Regions::default();
+    let (mut reads, _) = detect(w, h, &mut regions, &mut binary, 1, Pass::standard());
     map_back(&mut reads, 2, [0, 0]);
     reads
 }
@@ -454,7 +452,7 @@ fn scan_frame(
             lines: 0,
         };
     }
-    let mut regions = barcode_multiformat::regions::Regions::default();
+    let mut regions = crate::regions::Regions::default();
     // The foreground retry tries only the additional foreground splits; the
     // base threshold passes remain owned by the caller.
     let pass = match (foreground, window) {
@@ -472,7 +470,7 @@ fn scan_frame(
             budget: WINDOW_BUDGET,
         },
     };
-    let (mut reads, limited) = detect(width, height, &mut regions, binary, pass);
+    let (mut reads, limited) = detect(width, height, &mut regions, binary, effort, pass);
     if !foreground && !window && reads.is_empty() {
         let extra = unread_passes(image, width, height, effort, &mut regions);
         reads.extend(extra);
@@ -485,11 +483,11 @@ fn scan_frame(
             &mut reads,
             &regions,
             binary,
-            POLICY,
+            Policy::for_mode(effort),
             Symbols::QR,
         );
     }
-    if !window && !foreground && !reads.is_empty() {
+    if effort >= 1 && !window && !foreground && !reads.is_empty() {
         let further = further_symbols(image, width, height, &regions.qr_finders, &reads);
         reads.extend(further);
     }
@@ -501,7 +499,7 @@ fn scan_frame(
                 && prior.text == read.text
                 && prior.structured_append == read.structured_append
                 && prior.reader_initialization == read.reader_initialization
-                && barcode_multiformat::regions::overlap(&prior.polygon, &read.polygon) >= 0.65
+                && crate::regions::overlap(&prior.polygon, &read.polygon) >= 0.65
         }) {
             distinct.push(read);
         }

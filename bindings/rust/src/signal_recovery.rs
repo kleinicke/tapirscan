@@ -121,7 +121,7 @@ pub(crate) fn crop_bounds(
 }
 
 /// Scan `window` of the frame averaged down by the integer factor that fits the QR
-/// frontend's [`WINDOW_MAX`](barcode_research_core::qr_frontend::WINDOW_MAX) (at least
+/// frontend's [`WINDOW_MAX`](barcode_multiformat::qr_frontend::WINDOW_MAX) (at least
 /// 2), with polygons in frame coordinates. A large symbol whose grid was located but
 /// whose data did not decode reads from a coarser grid that blur and module noise affect
 /// less.
@@ -134,10 +134,10 @@ pub(crate) fn reduced_retry(
     let [x0, y0, x1, y1] = window;
     let factor = (x1 - x0)
         .max(y1 - y0)
-        .div_ceil(barcode_research_core::qr_frontend::WINDOW_MAX)
+        .div_ceil(barcode_multiformat::qr_frontend::WINDOW_MAX)
         .max(2);
     let (small, w, h) =
-        barcode_research_core::qr_frontend::window_pixels(pixels, width, window, factor);
+        barcode_multiformat::qr_frontend::window_pixels(pixels, width, window, factor);
     let mut retry = crate::formats::scan_reader(&small, w, h, mask, 1);
     map_back(
         &mut retry,

@@ -16,9 +16,8 @@ class Boundary(unittest.TestCase):
             root = Path(directory)
             for name in (
                 "docs/DEVELOPMENT.md",
-                "core/src/subpixel.rs",
-                "core/src/candidate_scanner.rs",
-                "core/src/lowres.rs",
+                "multiformat/src/sampling.rs",
+                "bindings/rust/src/pipeline.rs",
             ):
                 path = root / name
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -30,7 +29,7 @@ class Boundary(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             for name in (
-                "historical/core/src/lib.rs",
+                "historical/multiformat/src/lib.rs",
                 "docs/RECOVERY_20260928.md",
             ):
                 path = root / name

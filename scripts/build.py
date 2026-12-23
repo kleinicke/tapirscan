@@ -1,12 +1,8 @@
-#!/usr/bin/env python3
-"""Build a selected mode directly from the maintained production core."""
+"""The repository root, compiled modes and toolchain that the build scripts share."""
 
-import argparse
 import json
-import os
 import re
 import subprocess
-import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -50,46 +46,3 @@ def wasm_flags() -> list[str]:
             f"/rustc/{commit}/library"
         ),
     ]
-
-
-def main() -> None:
-    """Test the selected maintained production core."""
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=MODES)
-    parser.add_argument("--prepare-only", action="store_true")
-    args = parser.parse_args()
-    subprocess.run(
-        [sys.executable, str(ROOT / "scripts/verify_sources.py")],
-        check=True,
-    )
-    if args.prepare_only:
-        print(
-            f"Production {args.mode}: {ROOT / 'core/src'} "
-            "(no patches or preparation needed)"
-        )
-        return
-    env = dict(
-        os.environ,
-        CARGO_TARGET_DIR=str(ROOT / "build/core-target"),
-        RUSTUP_TOOLCHAIN=rust_toolchain(),
-    )
-    env.pop("RUSTFLAGS", None)
-    subprocess.run(
-        [
-            "cargo",
-            "test",
-            "--offline",
-            "--manifest-path",
-            str(ROOT / "core/Cargo.toml"),
-            "--all-targets",
-            "--no-default-features",
-            "--features",
-            f"mode-{args.mode}",
-        ],
-        env=env,
-        check=True,
-    )
-
-
-if __name__ == "__main__":
-    main()

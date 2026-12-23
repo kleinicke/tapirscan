@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 use std::fmt;
 
-pub use barcode_multiformat::MAX_IMAGE_BYTES;
+use crate::MAX_IMAGE_BYTES;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
     Dimensions,
@@ -93,7 +93,7 @@ impl<'a> ImageView<'a> {
 /// Bilinear samples of one image that keep the gray levels of the last footprint for the next.
 /// Pixels are converted to gray before interpolation, and rows are blended horizontally before
 /// vertically: changing either order changes rounding and can flip borderline decisions
-/// (core/README.md, Numerical rules).
+///.
 pub(crate) struct BilinearCursor<'a> {
     image: ImageView<'a>,
     key: [usize; 4],

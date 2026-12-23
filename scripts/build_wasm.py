@@ -34,7 +34,6 @@ def source_files() -> dict[str, str]:
     """Hash the Rust, build-script and configuration inputs of the WASM files."""
     paths: set[str] = set()
     for folder in (
-        "core/src",
         "multiformat",
         "bindings/rust",
         "bindings/wasm",
@@ -45,8 +44,6 @@ def source_files() -> dict[str, str]:
         )
     paths.update(
         [
-            "core/Cargo.toml",
-            "core/Cargo.lock",
             "scripts/build.py",
             "scripts/prepare_rust.py",
             "scripts/build_wasm.py",

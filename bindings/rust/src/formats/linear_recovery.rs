@@ -19,11 +19,11 @@ const HALF_SCALE_PROPOSALS: usize = 32;
 /// The strongest stripe proposals from one half-scale raster that no full-frame proposal
 /// (`known`) covers.
 fn half_scale_proposals(
-    localizer: &mut barcode_research_core::stripes::Detector,
+    localizer: &mut barcode_multiformat::stripes::Detector,
     image: Image<'_>,
     known: &[crate::Proposal],
 ) -> Result<Vec<crate::Proposal>, Error> {
-    let side = barcode_research_core::numeric::usize_f64(image.width.max(image.height));
+    let side = barcode_multiformat::numeric::usize_f64(image.width.max(image.height));
     let candidates = localizer.detect_at(image.view()?, side * 0.5)?;
     let mut found: Vec<crate::Proposal> = Vec::new();
     for proposal in candidates {
@@ -169,7 +169,7 @@ fn read_boxes(
     boxes: &[crate::Proposal],
     mask: u64,
     known: &[Read],
-    sampler: &mut barcode_research_core::fast_profile::Sampler,
+    sampler: &mut barcode_multiformat::fast_profile::Sampler,
 ) -> Result<Vec<Read>, Error> {
     let (mut reads, _) = crate::fast_linear::recover_proposals(image, boxes, mask, sampler)?;
     let gray = crate::fast_linear::gray_symbologies(mask);

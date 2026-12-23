@@ -6,6 +6,7 @@ use crate::{
     geometry::{distance, lerp, overlap_quads},
     read::{Read, ReaderPayload},
 };
+use barcode_multiformat::{fast_profile::Sampler, numeric::usize_f64};
 use barcode_multiformat::{
     formats::{
         CODABAR, CODE39, CODE93, CODE128, DATALOGIC25, EAN8, EAN13, IATA25, INDUSTRIAL25, ITF,
@@ -17,7 +18,6 @@ use barcode_multiformat::{
     numeric::{f32_usize, f64_f32, f64_usize, usize_f32},
     pharmacode,
 };
-use barcode_research_core::{fast_profile::Sampler, numeric::usize_f64};
 
 /// The sum of `rows` across box `q` between the shares `ends` of its length, each sampled
 /// `count` times.

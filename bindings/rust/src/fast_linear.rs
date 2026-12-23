@@ -9,7 +9,7 @@ use crate::{
 #[cfg(feature = "low")]
 use barcode_multiformat::formats::{CODE39, CODE128, ITF, RETAIL_MASK};
 use barcode_multiformat::linear;
-use barcode_research_core::{
+use barcode_multiformat::{
     fast_profile::Sampler,
     numeric::{usize_f32, usize_f64},
 };
@@ -628,7 +628,7 @@ fn sample_line(candidate: &mut Candidate<'_>, sampler: &mut Sampler, v: f64) {
 /// blurred, oversampled profile ([`Sampler::remove_specks`], checked formats only); earlier
 /// reads are unchanged. A box that no row decoded stops after a few fruitless attempts.
 ///
-/// [`Sampler::remove_specks`]: barcode_research_core::fast_profile::Sampler::remove_specks
+/// [`Sampler::remove_specks`]: barcode_multiformat::fast_profile::Sampler::remove_specks
 fn despeckle(candidate: &mut Candidate<'_>, sampler: &mut Sampler) -> bool {
     if !cfg!(feature = "low")
         || !candidate.localized
@@ -740,7 +740,7 @@ fn supplement_ean(runs: &[f32], first_black: bool, mask: u64, out: &mut Vec<line
         if runs[start - 1] < 5. * module || runs[end] < 5. * module {
             continue;
         }
-        if let Some(digits) = barcode_research_core::ean::decode(widths) {
+        if let Some(digits) = barcode_multiformat::ean::decode(widths) {
             let mut text: String = digits.iter().map(|d| char::from(b'0' + d)).collect();
             let format = if digits[0] == 0 && mask & linear::UPCA != 0 {
                 text.remove(0);

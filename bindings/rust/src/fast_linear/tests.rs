@@ -134,7 +134,7 @@ fn nearby_confirmation_counts_distinct_rows_and_preserves_extent() {
         error: 0.,
         ..linear::Read::default()
     };
-    let mut sampler = barcode_research_core::fast_profile::Sampler::default();
+    let mut sampler = barcode_multiformat::fast_profile::Sampler::default();
     let mut budgets = FAST_PATH_BUDGETS;
     assert!(!candidate.refine(&mut sampler, &mut budgets));
     candidate.admit(read(), 0., 1., 0.5);
@@ -286,10 +286,10 @@ fn an_upright_box_around_slanted_bars_is_turned_along_them() {
         row.rotate_right(y / 8);
     }
     let [left, right, bottom] =
-        [40, width - 24, height - 40].map(barcode_research_core::numeric::usize_f64);
+        [40, width - 24, height - 40].map(barcode_multiformat::numeric::usize_f64);
     let upright = [[left, 40.], [right, 40.], [right, bottom], [left, bottom]];
     let view = crate::ImageView::new(&pixels, width, height, 1, width).unwrap();
-    let mut sampler = barcode_research_core::fast_profile::Sampler::default();
+    let mut sampler = barcode_multiformat::fast_profile::Sampler::default();
     let reads = read_gray_retail(view, upright, RETAIL_MASK, &mut sampler);
     assert_eq!(reads.len(), 1);
     assert_eq!(reads[0].text, "4002575076905");
@@ -308,7 +308,7 @@ fn symbols_side_by_side_in_one_blurred_box_are_all_read() {
         let bits = symbols.join(&"0".repeat(20));
         let (mut pixels, width, height) = blurred(bits.as_bytes());
         let [right, bottom] =
-            [width - 36, height - 40].map(barcode_research_core::numeric::usize_f64);
+            [width - 36, height - 40].map(barcode_multiformat::numeric::usize_f64);
         let boxed = crate::Proposal {
             polygon: [[36., 40.], [right, 40.], [right, bottom], [36., bottom]],
             score: 1.,
@@ -319,7 +319,7 @@ fn symbols_side_by_side_in_one_blurred_box_are_all_read() {
                 [&boxed],
                 &gray_symbologies(BOXES_ONLY),
                 &[],
-                &mut barcode_research_core::fast_profile::Sampler::default(),
+                &mut barcode_multiformat::fast_profile::Sampler::default(),
             )
             .unwrap();
             let mut texts: Vec<_> = reads.iter().map(|read| read.text.as_str()).collect();
@@ -336,11 +336,11 @@ fn equal_symbols_above_each_other_in_one_box_are_all_read() {
     const EAN8: &[u8] = b"1010001011010111101111010110111010101001110111001010001001011100101";
     let (mut pixels, width, height) = blurred(EAN8);
     pixels[95 * width..105 * width].fill(188);
-    let right = barcode_research_core::numeric::usize_f64(width - 36);
+    let right = barcode_multiformat::numeric::usize_f64(width - 36);
     let whole = [[36., 38.], [right, 38.], [right, 162.], [36., 162.]];
     let image = gray_image(&pixels, width, height);
     let view = crate::ImageView::new(&pixels, width, height, 1, width).unwrap();
-    let mut sampler = barcode_research_core::fast_profile::Sampler::default();
+    let mut sampler = barcode_multiformat::fast_profile::Sampler::default();
     let reads = read_gray_retail(view, whole, RETAIL_MASK, &mut sampler);
     assert_eq!(reads.len(), 2);
     for (read, rows) in reads.iter().zip([[40., 95.], [105., 160.]]) {
@@ -387,7 +387,7 @@ fn short_retail_reads_inside_an_ean13_are_dropped() {
     assert_eq!(alone.len(), 1);
 }
 
-fn set_runs(sampler: &mut barcode_research_core::fast_profile::Sampler, speck: bool) {
+fn set_runs(sampler: &mut barcode_multiformat::fast_profile::Sampler, speck: bool) {
     let mut runs = vec![10_f32; 24];
     if speck {
         runs.splice(5..6, [4.75, 0.5, 4.75]);
@@ -417,7 +417,7 @@ fn speck_retries_stay_bounded_in_boxes_without_reads() {
         [[0., 0.], [9., 0.], [9., 9.], [0., 9.]],
         linear::EAN8,
     );
-    let mut sampler = barcode_research_core::fast_profile::Sampler::default();
+    let mut sampler = barcode_multiformat::fast_profile::Sampler::default();
     set_runs(&mut sampler, true);
     assert!(despeckle(&mut candidate, &mut sampler));
     sampler.restore_specks();
@@ -455,7 +455,7 @@ fn the_symbols_beside_a_read_one_are_read() {
     let bits = [EAN8, ean13, EAN8].join(&"0".repeat(16));
     let (pixels, width, height) = blurred(bits.as_bytes());
     let view = crate::ImageView::new(&pixels, width, height, 1, width).unwrap();
-    let mut sampler = barcode_research_core::fast_profile::Sampler::default();
+    let mut sampler = barcode_multiformat::fast_profile::Sampler::default();
     // The EAN-13 in the middle, two pixels per module.
     let [left, right] = [67. + 16., 67. + 16. + 95.].map(|module| 40. + 2. * module);
     let place = [[left, 40.], [right, 40.], [right, 160.], [left, 160.]];

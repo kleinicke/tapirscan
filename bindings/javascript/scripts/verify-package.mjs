@@ -8,7 +8,6 @@ const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 // Mirrors scripts/build_wasm.py source_files(); the packaging test compares both.
 const folders = [
-  "core/src",
   "multiformat",
   "bindings/rust",
   "bindings/wasm",
@@ -16,8 +15,6 @@ const folders = [
 ];
 const suffixes = [".rs", ".toml", ".in", ".lock"];
 const files = [
-  "core/Cargo.toml",
-  "core/Cargo.lock",
   "scripts/build.py",
   "scripts/prepare_rust.py",
   "scripts/build_wasm.py",

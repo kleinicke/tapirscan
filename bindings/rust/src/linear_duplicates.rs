@@ -4,7 +4,7 @@ use crate::{
     geometry::{distance, lerp},
     read::Read,
 };
-use barcode_research_core::numeric::{f64_usize, usize_f64};
+use barcode_multiformat::numeric::{f64_usize, usize_f64};
 mod area;
 
 /// The ends of a row across the bars.

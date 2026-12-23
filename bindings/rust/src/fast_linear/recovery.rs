@@ -4,7 +4,7 @@ use crate::{
     Error, Image,
     read::{Read, Region},
 };
-use barcode_research_core::fast_profile::Sampler;
+use barcode_multiformat::fast_profile::Sampler;
 
 /// Read the symbols of `mask` in boxes with a quarter of the sample budgets of Low's fast path,
 /// and return the boxes that read nothing.

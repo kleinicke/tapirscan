@@ -10,7 +10,6 @@ pub struct Proposal {
 }
 
 /// Whether `quad` is a convex quadrilateral with an area, in either winding direction.
-#[cfg(any(test, not(feature = "mode-low")))]
 pub(crate) fn is_convex(quad: &Quad) -> bool {
     let mut sign = 0.;
     (0..4).all(|i| {

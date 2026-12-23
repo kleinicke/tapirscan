@@ -23,10 +23,6 @@ if sys.platform == "win32":
 else:
     import fcntl
 
-# Low uses only part of the core modules it shares with Medium, whose copy uses all
-# of them. That copy, the single multiformat copy and the engine modules are linted
-# normally.
-LIBRARY_LINTS = {"low": "#[allow(dead_code, unused_imports)]\n"}
 # Seconds between attempts to take the package lock, and between the messages
 # that say a build is waiting for it.
 POLL_INTERVAL = 0.5
@@ -77,10 +73,6 @@ def copy_module(
         target = destination / ("mod.rs" if relative == "lib.rs" else relative)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text, encoding="utf-8")
-    fixtures = source.parent / "fixtures"
-    if fixtures.exists():
-        shutil.copytree(fixtures, destination.parent / "fixtures", dirs_exist_ok=True)
-
     return cast("dict[str, bool]", result["flags"])
 
 
@@ -148,16 +140,6 @@ def assemble(destination: Path) -> None:
     flags = {}
     for mode in MODES:
         name = mode.replace("-", "_")
-        features = {f"mode-{mode}"}
-        core = f"core_{name}"
-        flags.update(
-            copy_module(
-                ROOT / "core/src",
-                generated / core,
-                Module(core, features, {"barcode_multiformat": "multiformat"}),
-                rewriter=rewriter,
-            )
-        )
         flags.update(
             copy_module(
                 binding / "src",
@@ -166,7 +148,6 @@ def assemble(destination: Path) -> None:
                     name,
                     {mode},
                     {
-                        "barcode_research_core": core,
                         "barcode_multiformat": "multiformat",
                         "scanner_types": "crate::types",
                         "scanner_timer": "crate::timer",
@@ -176,12 +157,7 @@ def assemble(destination: Path) -> None:
             )
         )
         gate = f"#[cfg(tapirscan_mode_{name})]"
-        modules.extend(
-            [
-                f"{gate}\n{LIBRARY_LINTS.get(name, '')}pub(crate) mod {core};",
-                f"{gate}\npub(crate) mod {name};",
-            ]
-        )
+        modules.append(f"{gate}\npub(crate) mod {name};")
     flags.update(
         copy_module(
             ROOT / "multiformat/src",
@@ -190,7 +166,11 @@ def assemble(destination: Path) -> None:
             rewriter=rewriter,
         )
     )
-    modules.append("pub(crate) mod multiformat;")
+    # Low alone uses only part of the readers.
+    modules.append(
+        "#[cfg_attr(not(tapirscan_mode_medium), allow(dead_code))]\n"
+        "pub(crate) mod multiformat;"
+    )
     (generated / "mod.rs").write_text("\n".join(modules) + "\n", encoding="utf-8")
     entries = [
         f'    ("{name}", {str(enabled).lower()}),'
@@ -241,7 +221,6 @@ def assemble(destination: Path) -> None:
                 binding / "tests",
                 binding / "examples",
                 ROOT / "multiformat/src",
-                ROOT / "core/src",
             ]
             for p in sorted(folder.rglob("*.rs"))
         },

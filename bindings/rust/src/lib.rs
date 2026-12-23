@@ -11,8 +11,8 @@ mod read;
 mod segment_voting;
 mod texture;
 mod timer;
-pub use barcode_research_core::sampling::{Error, ImageView};
-pub use barcode_research_core::outline::{Proposal, Quad};
+pub use barcode_multiformat::outline::{Proposal, Quad};
+pub use barcode_multiformat::sampling::{Error, ImageView};
 
 #[derive(Clone, Copy)]
 pub struct Image<'a> {
@@ -54,7 +54,7 @@ impl<'a> Image<'a> {
     /// Edge-clamped bilinear [`Self::fixed_luminance`] at the source position (`x`, `y`).
     #[inline]
     pub(crate) fn bilinear_luminance(self, x: f64, y: f64) -> f64 {
-        use barcode_research_core::numeric::{f64_usize, usize_f64};
+        use barcode_multiformat::numeric::{f64_usize, usize_f64};
         let x = x.clamp(0., usize_f64(self.width - 1));
         let y = y.clamp(0., usize_f64(self.height - 1));
         let (x0, y0) = (f64_usize(x), f64_usize(y));
@@ -93,9 +93,9 @@ impl Default for ScanOptions {
 #[derive(Default)]
 pub struct Scanner {
     #[cfg(not(feature = "low"))]
-    localizer: barcode_research_core::stripes::Detector,
+    localizer: barcode_multiformat::stripes::Detector,
     additional_gray: Vec<u8>,
-    fast_profiles: barcode_research_core::fast_profile::Sampler,
+    fast_profiles: barcode_multiformat::fast_profile::Sampler,
 }
 #[cfg(test)]
 mod tests {

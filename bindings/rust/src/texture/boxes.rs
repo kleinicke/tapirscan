@@ -2,7 +2,7 @@
 //! and linear recovery passes. Only Medium runs it.
 use super::{Axis, FAN_WINDOWS, MAX_SAMPLES, STEP, correlation, measurable, norm, runs};
 use crate::{Image, Quad};
-use barcode_research_core::numeric::{f64_isize, f64_usize, isize_f64, usize_f64};
+use barcode_multiformat::numeric::{f64_isize, f64_usize, isize_f64, usize_f64};
 
 /// Share of runs whose width is repeated by the next run of the same color, within a
 /// quarter of the larger width or within `jitter` for narrow runs whose edges pixel

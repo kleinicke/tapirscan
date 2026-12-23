@@ -31,7 +31,7 @@ fn checkerboard(cell: usize) -> Vec<u8> {
 
 #[cfg(not(feature = "low"))]
 fn rings(period: f64) -> Vec<u8> {
-    use barcode_research_core::numeric::usize_f64;
+    use barcode_multiformat::numeric::usize_f64;
     frame(|x, y| {
         let r = (usize_f64(x) - 960.).hypot(usize_f64(y) - 540.);
         if (r / period).fract() < 0.5 { 0 } else { 255 }
@@ -108,7 +108,7 @@ fn periodic_textures_give_no_linear_reads() {
         assert!(found.is_empty(), "{cell}-pixel checkerboard: {found:?}");
     }
     let zone = frame(|x, y| {
-        use barcode_research_core::numeric::{f64_u8, usize_f64};
+        use barcode_multiformat::numeric::{f64_u8, usize_f64};
         let r2 = (usize_f64(x) - 960.).powi(2) + (usize_f64(y) - 540.).powi(2);
         f64_u8(127.5 + 127.5 * (r2 / 2000.).cos())
     });
@@ -119,7 +119,7 @@ fn periodic_textures_give_no_linear_reads() {
 /// The boxes that the retail scan of a frame without a symbol keeps.
 #[cfg(not(feature = "low"))]
 fn retail_boxes(image: Image<'_>) -> usize {
-    let mut sampler = barcode_research_core::fast_profile::Sampler::default();
+    let mut sampler = barcode_multiformat::fast_profile::Sampler::default();
     let found = crate::pipeline::scan(image, RETAIL_MASK, false, &[], &mut sampler).unwrap();
     assert_eq!((found.reads.long.len(), found.reads.short.len()), (0, 0));
     found.proposals.len()
@@ -187,7 +187,7 @@ fn random_bar_frames_keep_no_retail_proposals() {
 #[cfg(not(feature = "low"))]
 #[test]
 fn fine_ring_and_stripe_frames_keep_few_retail_proposals() {
-    use barcode_research_core::numeric::usize_f64;
+    use barcode_multiformat::numeric::usize_f64;
     let (sin, cos) = 7_f64.to_radians().sin_cos();
     let stripes = frame(|x, y| {
         if ((usize_f64(x) * cos + usize_f64(y) * sin) / 3.).fract() < 0.5 {
@@ -210,9 +210,9 @@ fn fine_ring_and_stripe_frames_keep_few_retail_proposals() {
 /// detection merged into it that covers the symbol keeps the read and its outline.
 #[test]
 fn texture_read_filter_falls_back_to_merged_detections() {
-    use barcode_research_core::numeric::{f64_usize, usize_f64};
+    use barcode_multiformat::numeric::{f64_usize, usize_f64};
     let digits = [4, 0, 0, 6, 3, 8, 1, 3, 3, 3, 9, 3, 1];
-    let bits = barcode_research_core::ean::encode(&digits);
+    let bits = barcode_multiformat::ean::encode(&digits);
     let data = frame(|x, y| {
         let module = (usize_f64(x) - 1200.) / 3.;
         if x < 900 {

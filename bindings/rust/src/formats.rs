@@ -1224,7 +1224,7 @@ fn scan_additional(
                 .into_iter()
                 .chain(grid_retries.iter().flat_map(|r| &r.barcodes))
                 .collect();
-            Some(barcode_research_core::qr_grid::recover(
+            Some(barcode_multiformat::qr_grid::recover(
                 pixels,
                 image.width,
                 image.height,
@@ -1252,7 +1252,7 @@ fn scan_additional(
     if qr_foreground_wanted(mask, matrix, image.width * image.height, &scans)
         && pixels.iter().any(|&value| value != 0 && value != 255)
     {
-        scans.push(barcode_research_core::qr_frontend::scan_foreground(
+        scans.push(barcode_multiformat::qr_frontend::scan_foreground(
             pixels,
             image.width,
             image.height,
@@ -2230,7 +2230,7 @@ fn scan_reader_with(
     if mask & AZTEC != 0 && mask & !MATRIX_MASK == 0 {
         crate::matrix_frontend::scan(pixels, width, height, mask, effort, binary_images)
     } else if mask == QR_CODE {
-        barcode_research_core::qr_frontend::scan_with_images(
+        barcode_multiformat::qr_frontend::scan_with_images(
             pixels,
             width,
             height,

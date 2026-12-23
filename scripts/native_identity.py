@@ -6,7 +6,6 @@ import re
 from pathlib import Path
 
 SOURCE_ROOTS = (
-    "core/src",
     "multiformat/src",
     "bindings/rust/src",
     "bindings/rust/api",
@@ -14,8 +13,6 @@ SOURCE_ROOTS = (
     "tools/package-source/src",
 )
 SOURCE_FILES = (
-    "core/Cargo.toml",
-    "core/Cargo.lock",
     "multiformat/Cargo.toml",
     "multiformat/Cargo.lock",
     "bindings/rust/Cargo.toml",

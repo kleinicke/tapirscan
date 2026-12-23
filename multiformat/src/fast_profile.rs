@@ -4,20 +4,12 @@ use crate::{
     sampling::ImageView,
 };
 
-// Image-derived profiles are finite nonnegative values, which Medium compares directly.
+// Image-derived profiles are finite nonnegative values, which compare directly.
 fn minimum(a: f32, b: f32) -> f32 {
-    if cfg!(not(feature = "mode-low")) {
-        if a < b { a } else { b }
-    } else {
-        a.min(b)
-    }
+    if a < b { a } else { b }
 }
 fn maximum(a: f32, b: f32) -> f32 {
-    if cfg!(not(feature = "mode-low")) {
-        if a > b { a } else { b }
-    } else {
-        a.max(b)
-    }
+    if a > b { a } else { b }
 }
 
 #[derive(Default)]

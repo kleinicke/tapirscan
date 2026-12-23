@@ -120,12 +120,12 @@ class NativeIdentityTests(unittest.TestCase):
 
     def test_inventory_addition_deletion_and_content_change(self) -> None:
         """Require a rebuild after source files are added, removed or modified."""
-        path = self.root / "core/src/new.rs"
+        path = self.root / "multiformat/src/new.rs"
         path.write_text("// added\n")
         self.reject()
         path.unlink()
         identity.verify(self.root, self.library)
-        path = self.root / "core/src/lib.rs"
+        path = self.root / "multiformat/src/lib.rs"
         original = path.read_bytes()
         path.unlink()
         self.reject()
@@ -166,7 +166,7 @@ class NativeIdentityTests(unittest.TestCase):
     def test_source_change_during_build(self) -> None:
         """Refuse to record an artifact when inputs changed during compilation."""
         before = identity.source_identity(self.root)
-        (self.root / "core/src/lib.rs").write_text("// changed during build\n")
+        (self.root / "multiformat/src/lib.rs").write_text("// changed during build\n")
         with self.assertRaisesRegex(ValueError, "changed during build"):
             identity.record(
                 self.root,
