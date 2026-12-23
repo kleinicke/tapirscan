@@ -19,10 +19,32 @@ use barcode_multiformat::{
 };
 use barcode_research_core::{fast_profile::Sampler, numeric::usize_f64};
 
-/// Add a sampled row to the sum of the rows before it.
-fn add(sum: &mut Vec<f32>, row: &[f32]) {
-    sum.resize(row.len(), 0.);
-    sum.iter_mut().zip(row).for_each(|(s, v)| *s += v);
+/// The sum of `rows` across box `q` between the shares `ends` of its length, each sampled
+/// `count` times.
+fn sum_rows(
+    im: ImageView<'_>,
+    q: Quad,
+    ends: [f64; 2],
+    rows: impl IntoIterator<Item = f64>,
+    count: usize,
+    sampler: &mut Sampler,
+) -> Vec<f32> {
+    let mut sum = vec![0.; count];
+    for v in rows {
+        let [from, to] = ends.map(|u| point(q, u, v));
+        let density = (usize_f64(count) - 0.5) / distance(from, to);
+        sampler.sample_limited(im, from, to, density, count);
+        sum.iter_mut()
+            .zip(sampler.values())
+            .for_each(|(s, v)| *s += v);
+    }
+    sum
+}
+
+/// Two samples for each pixel of `share` lengths of box `q`.
+fn samples(q: Quad, share: f64) -> usize {
+    let middle = [lerp(q[0], q[3], 0.5), lerp(q[1], q[2], 0.5)];
+    f64_usize(2. * share * distance(middle[0], middle[1])).clamp(32, 4096)
 }
 
 /// A gray read of the symbol between the shares `ends` of the length of box `q`.
@@ -107,6 +129,7 @@ pub(crate) fn read_gray_retail(
     selected: u64,
     sampler: &mut Sampler,
 ) -> Vec<Read> {
+    let q = along_bars(im, q, sampler);
     let reads = match read_gray_symbol(im, q, selected, None, sampler) {
         Ok(read) => read.into_iter().collect(),
         Err(parts) => read_parts(im, q, &parts, selected, sampler),
@@ -224,6 +247,62 @@ fn extremes(values: &[f32]) -> [f32; 2] {
         .fold([f32::MAX, f32::MIN], |r, &v| [r[0].min(v), r[1].max(v)])
 }
 
+/// Box `q` with its ends turned along the bars: a slant of a degree between them already
+/// blurs the average of its rows. Windows of a row from its upper part are found again in the
+/// row as far below the middle, each shifted a little more or less than the one before it, as
+/// perspective has it.
+fn along_bars(im: ImageView<'_>, q: Quad, sampler: &mut Sampler) -> Quad {
+    /// The rows compared, and each a little above and below to average with it.
+    const ROWS: [[f64; 3]; 2] = [[0.2, 0.25, 0.3], [0.7, 0.75, 0.8]];
+    /// Samples of a row, and the most that a window shifts between them.
+    const COUNT: usize = 512;
+    const REACH: usize = 30;
+    const WINDOWS: usize = 4;
+    /// Least mean correlation of the windows.
+    const ALIKE: f32 = 0.6;
+    const WIDTH: usize = (COUNT - 2 * REACH) / WINDOWS;
+    let [upper, lower] = ROWS.map(|rows| sum_rows(im, q, [0., 1.], rows, COUNT, sampler));
+    let alike: [Vec<f32>; WINDOWS] = std::array::from_fn(|window| {
+        let from = REACH + window * WIDTH;
+        let shifted = lower[from - REACH..from + REACH + WIDTH].windows(WIDTH);
+        shifted
+            .map(|lower| agreement(&upper[from..from + WIDTH], lower))
+            .collect()
+    });
+    // The shifts of the first and the last window, and between them those of the others.
+    let shifts = 0..=2 * REACH;
+    let best = shifts
+        .clone()
+        .flat_map(|first| shifts.clone().map(move |last| [first, last]))
+        .map(|ends| {
+            let sum: f32 = alike
+                .iter()
+                .enumerate()
+                .map(|(i, alike)| {
+                    let last = WINDOWS - 1;
+                    alike[(ends[0] * (last - i) + ends[1] * i + last / 2) / last]
+                })
+                .sum();
+            (sum, ends)
+        })
+        .max_by(|a, b| a.0.total_cmp(&b.0));
+    let Some((_, ends)) = best.filter(|(sum, _)| *sum >= ALIKE * usize_f32(WINDOWS)) else {
+        return q;
+    };
+    // Half of the shift over the whole height, in shares of the length, carried on from the
+    // middles of the outer windows to the ends of the box.
+    let [first, last] = ends.map(|at| (usize_f64(at) - usize_f64(REACH)) / usize_f64(COUNT));
+    let middle = usize_f64(REACH + WIDTH / 2) / usize_f64(COUNT);
+    let beyond = middle * (last - first) / (1. - 2. * middle);
+    let [left, right] = [first - beyond, last + beyond];
+    [
+        point(q, -left, 0.),
+        point(q, 1. - right, 0.),
+        point(q, 1. + right, 1.),
+        point(q, left, 1.),
+    ]
+}
+
 /// The centers of the dark lines in `row`, each darker by `swing` than the light beside it.
 fn dark_lines(row: &[f32], swing: f32) -> Vec<usize> {
     let mut lines = Vec::new();
@@ -305,12 +384,9 @@ fn read_gray_symbol(
     const SUPPORT: u64 = 3;
     /// Least width of a module of a short symbol in pixels: texture imitates smaller ones.
     const PITCH: f64 = 0.6;
-    let mut sum = Vec::new();
-    for row in 0..ROWS {
-        let v = 0.2 + 0.6 * usize_f64(row) / usize_f64(ROWS - 1);
-        sampler.sample_limited(im, point(q, -PAD, v), point(q, 1. + PAD, v), 2., 4096);
-        add(&mut sum, sampler.values());
-    }
+    let rows = (0..ROWS).map(|row| 0.2 + 0.6 * usize_f64(row) / usize_f64(ROWS - 1));
+    let count = samples(q, 1. + 2. * PAD);
+    let sum = sum_rows(im, q, [-PAD, 1. + PAD], rows, count, sampler);
     if bars.is_none() {
         let last = usize_f64(sum.len() - 1);
         let at = |u: f64| f64_usize((u + PAD) / (1. + 2. * PAD) * last);
@@ -467,24 +543,19 @@ fn read_gray_box(
 ) -> Option<(Read, [f64; 2])> {
     const ROWS: usize = 9;
     const PAD: f64 = 0.15;
+    let q = along_bars(im, q, sampler);
     // Rows above the middle one, the middle one and those below, summed apart.
-    let mut halves: [Vec<f32>; 3] = Default::default();
-    for row in 0..ROWS {
-        let v = 0.25 + 0.5 * usize_f64(row) / usize_f64(ROWS - 1);
-        sampler.sample_limited(im, point(q, -PAD, v), point(q, 1. + PAD, v), 2., 4096);
-        let half = &mut halves[match row.cmp(&(ROWS / 2)) {
-            std::cmp::Ordering::Less => 0,
-            std::cmp::Ordering::Equal => 1,
-            std::cmp::Ordering::Greater => 2,
-        }];
-        add(half, sampler.values());
-    }
-    let [upper, middle, lower] = &halves;
+    let count = samples(q, 1. + 2. * PAD);
+    let [upper, middle, lower] =
+        [0..ROWS / 2, ROWS / 2..ROWS / 2 + 1, ROWS / 2 + 1..ROWS].map(|rows| {
+            let rows = rows.map(|row| 0.25 + 0.5 * usize_f64(row) / usize_f64(ROWS - 1));
+            sum_rows(im, q, [-PAD, 1. + PAD], rows, count, sampler)
+        });
     let scale = 1. / usize_f32(ROWS);
     let sum: Vec<f32> = upper
         .iter()
-        .zip(middle)
-        .zip(lower)
+        .zip(&middle)
+        .zip(&lower)
         .map(|((a, b), c)| (a + b + c) * scale)
         .collect();
     let last = usize_f64(sum.len() - 1);
@@ -495,7 +566,9 @@ fn read_gray_box(
     // Bars run across the box: without a check character, require the upper
     // and lower rows to agree, as they do not in other textures.
     let inner = [at(0.), at(1.)];
-    let agrees = agreement(upper, lower, inner) >= MIN_AGREEMENT;
+    let to = f32_usize(inner[1]).min(upper.len().min(lower.len()));
+    let from = f32_usize(inner[0].max(0.)).min(to);
+    let agrees = agreement(&upper[from..to], &lower[from..to]) >= MIN_AGREEMENT;
     let px_per_sample = f64_f32(length / last);
     let symbologies = symbologies
         .iter()
@@ -592,11 +665,8 @@ fn lengthened(im: ImageView<'_>, q: Quad, sampler: &mut Sampler) -> Option<(Quad
 /// Correlation of the upper and lower rows of a box that unchecked gray reads need.
 const MIN_AGREEMENT: f32 = 0.9;
 
-/// Pearson correlation of `upper` and `lower` over the samples from `inner[0]` to `inner[1]`.
-fn agreement(upper: &[f32], lower: &[f32], inner: [f32; 2]) -> f32 {
-    let to = f32_usize(inner[1]).min(upper.len().min(lower.len()));
-    let from = f32_usize(inner[0].max(0.)).min(to);
-    let (upper, lower) = (&upper[from..to], &lower[from..to]);
+/// Pearson correlation of `upper` and `lower`.
+fn agreement(upper: &[f32], lower: &[f32]) -> f32 {
     let count = usize_f32(upper.len().max(1));
     let mean = |v: &[f32]| v.iter().sum::<f32>() / count;
     let (mean_upper, mean_lower) = (mean(upper), mean(lower));

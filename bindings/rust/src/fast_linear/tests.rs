@@ -295,6 +295,26 @@ fn blurred_boxes_are_read_from_their_gray_levels() {
 }
 
 #[test]
+fn an_upright_box_around_slanted_bars_is_turned_along_them() {
+    let ean13 = b"10100011010100111001001101100010010001011100101010111001010001001010000111010011100101001110101";
+    let (mut pixels, width, height) = blurred(ean13);
+    // One pixel to the side every eight rows, seven degrees.
+    for (y, row) in pixels.chunks_exact_mut(width).enumerate() {
+        row.rotate_right(y / 8);
+    }
+    let [left, right, bottom] =
+        [40, width - 24, height - 40].map(barcode_research_core::numeric::usize_f64);
+    let upright = [[left, 40.], [right, 40.], [right, bottom], [left, bottom]];
+    let view = crate::ImageView::new(&pixels, width, height, 1, width).unwrap();
+    let mut sampler = barcode_research_core::fast_profile::Sampler::default();
+    let reads = read_gray_retail(view, upright, RETAIL_MASK, &mut sampler);
+    assert_eq!(reads.len(), 1);
+    assert_eq!(reads[0].text, "4002575076905");
+    let [top, _, _, bottom] = reads[0].polygon;
+    assert!((bottom[0] - top[0] - 15.).abs() < 2.);
+}
+
+#[test]
 fn symbols_side_by_side_in_one_blurred_box_are_all_read() {
     let long = "11010010000101000110001001110011010001011000110011100101000100011011001011100100111011001100011101011";
     let short = "1101001000011100010110111011011101110110100011101001100110010000101100011101011";
