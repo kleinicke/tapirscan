@@ -1969,8 +1969,7 @@ fn msi_finish(r: &[f32], s: usize, end: usize, digits: &[u8]) -> Option<Read> {
     })
 }
 
-/// The first read at `s` of the selected opt-in bar codes with no check or only a
-/// weak one; each needs the left quiet zone.
+/// The first read at `s` of the selected opt-in bar codes with no check or only a weak one.
 fn unchecked_opt_in(r: &[f32], s: usize, mask: u64, limited: &mut bool) -> Option<Read> {
     type Reader = fn(&[f32], usize, &mut bool) -> Option<Read>;
     const READERS: [(u64, Reader); 8] = [
@@ -2035,8 +2034,8 @@ fn decode_impl(
     while s + minimum_runs <= r.len() {
         // GS1 DataBar has no required quiet zone; its finder and checksum
         // validate starts even when the first white guard touches the image edge.
-        // The first bar or the first space is a module wide.
-        let quiet = s > 0 && (s == 1 || side_quiet(before(r, s), r[s].min(r[s + 1]), 2.));
+        // The first bar is a module wide, or two.
+        let quiet = s > 0 && (s == 1 || side_quiet(before(r, s), r[s], 2.));
         let mut found = None;
         let mut failed = None;
         let mut accepted = |read: Option<Read>| {
@@ -2083,11 +2082,11 @@ fn decode_impl(
         if quiet && found.is_none() && mask & (TELEPEN | TELEPEN_NUMERIC) != 0 {
             found = crate::telepen::decode(r, s, mask & TELEPEN_NUMERIC != 0, limited);
         }
-        if quiet && found.is_none() {
+        if s > 0 && found.is_none() {
+            // These start with a wide bar and check their own quiet zone.
+            let wide_start = MSI_PLESSEY | INDUSTRIAL25 | MATRIX25;
+            let mask = if quiet { mask } else { mask & wide_start };
             found = unchecked_opt_in(r, s, mask, limited);
-        } else if s > 0 && found.is_none() && mask & MSI_PLESSEY != 0 {
-            // MSI starts with a two-module bar and checks its own quiet zone.
-            found = msi(r, s, limited);
         }
         if let Some(read) = found {
             s = read.end;

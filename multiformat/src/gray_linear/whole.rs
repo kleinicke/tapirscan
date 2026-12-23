@@ -89,13 +89,16 @@ fn share(module: f32, count: usize) -> f32 {
     ((module + usize_f32(QUIET)) * usize_f32(SUB) - 0.5) / usize_f32(count - 1)
 }
 
-/// The largest residual and the least lead of a read.
-fn limits(symbology: Symbology, short: bool) -> (f32, f32) {
+/// The largest residual and the least lead of a read of so many characters.
+fn limits(symbology: Symbology, characters: usize) -> (f32, f32) {
+    let short = characters < 5;
+    let least = if characters < 7 { 10. } else { 6. };
     match symbology {
         Symbology::Code128 | Symbology::Code93 if short => (0.06, 3.),
         Symbology::Code128 | Symbology::Code93 => (0.15, 3.),
-        Symbology::Code39 | Symbology::Codabar => (0.2, 10.),
-        Symbology::Itf | Symbology::Msi => (0.13, 10.),
+        Symbology::Code39 | Symbology::Codabar => (0.2, least),
+        Symbology::Itf => (0.13, least),
+        Symbology::Msi => (0.155, least),
         Symbology::Pharmacode => (0.025, 0.),
         _ => (0.07, 30.),
     }
@@ -138,7 +141,7 @@ impl<'a> Whole<'a> {
 
     /// The read and the ends of the symbol fitted, if that leaves no doubt.
     pub(super) fn read(mut self, symbology: Symbology) -> Option<(Read, [f32; 2])> {
-        let lead = self.refine(limits(symbology, false).0)?;
+        let lead = self.refine(limits(symbology, usize::MAX).0)?;
         let mut read = decode(symbology, &self.values, self.stop)?;
         read.error = self.light.residual;
         self.convinces(symbology, lead, &read)
@@ -158,7 +161,7 @@ impl<'a> Whole<'a> {
                 && beside.modules >= 1.5;
         }
         let short = short(symbology, read);
-        let (residual, least) = limits(symbology, read.text.len() < 5);
+        let (residual, least) = limits(symbology, read.text.len());
         let widest = if symbology == Symbology::Msi {
             2.5
         } else {
