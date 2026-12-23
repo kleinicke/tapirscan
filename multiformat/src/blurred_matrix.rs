@@ -6,6 +6,8 @@
 //! symbols of every size that fit into it, the printed one has its borders, timing or
 //! finder modules where the image is dark; they tell the size and place the grid, and
 //! [`fit`] finds the modules between them.
+//!
+//! On a reduced copy of an image, larger symbols whose borders are cut look the same.
 use crate::aztec_detect::rotate;
 use crate::formats::{AZTEC, DATA_MATRIX, QR_CODE};
 use crate::gray_sample::Frame;
@@ -15,6 +17,7 @@ use crate::qr::Payload;
 use crate::qr_detect::{homography, map};
 use crate::small_symbols::Blob;
 use crate::{Detection, aztec, datamatrix, qr};
+use std::cell::OnceCell;
 
 type Point = [f32; 2];
 type Grid = [f32; 8];
@@ -33,16 +36,14 @@ const READ: usize = 2;
 const BLUR: f32 = 0.5;
 /// Steps that place the grid by the shared modules alone.
 const STEPS: usize = 2;
-/// Least correlation of the shared modules with the image, in an outline and once they are
-/// placed.
+/// Least correlation of the shared modules with the image in an outline.
 const ROUGH_LIKENESS: f32 = 0.2;
-const LIKENESS: f32 = 0.85;
 /// Fits of the modules of a symbol. Its error correction decides on those that the fits
 /// leave between dark and light.
 const FITS: usize = 10;
 /// Modules that the fits of unread symbols in an image may take. Every layout takes half of
 /// the rest at most.
-pub const WORK: usize = 60_000;
+const WORK: usize = 60_000;
 /// Largest share of the contrast that the modules may leave unexplained.
 const UNEXPLAINED: f32 = 0.15;
 
@@ -62,6 +63,15 @@ impl Kind {
             Kind::DataMatrix(_) => (DATA_MATRIX, "DataMatrix"),
             Kind::CompactAztec | Kind::FullAztec => (AZTEC, "Aztec"),
             Kind::Qr => (QR_CODE, "QRCode"),
+        }
+    }
+
+    /// Least correlation of the shared modules with the image once they are placed. More print
+    /// looks like the border of a Data Matrix symbol than like finder patterns.
+    fn likeness(self) -> f32 {
+        match self {
+            Kind::DataMatrix(_) => 0.9,
+            Kind::CompactAztec | Kind::FullAztec | Kind::Qr => 0.85,
         }
     }
 }
@@ -212,65 +222,86 @@ fn line(frame: &Frame<'_>, grid: &Grid, picture: &[Center]) -> Line {
     Line::through(levels.iter().copied())
 }
 
-/// Reads a symbol of `formats` that fills the `blob` of the image `gray`. `work` is what is
-/// left of [`WORK`].
-#[must_use]
-pub fn read(
-    gray: &[u8],
-    [width, height]: [usize; 2],
-    blob: &Blob,
-    formats: u64,
-    work: &mut usize,
-) -> Option<Detection> {
-    let frame = &Frame {
-        gray,
-        width,
-        height,
-    };
-    let outlines = blob.outlines(frame);
-    let fits = |size: [usize; 2], quad: &[Point; 4]| {
-        let side = |i: usize| (quad[i][0] - quad[0][0]).hypot(quad[i][1] - quad[0][1]);
-        let [x, y] = [side(1) / usize_f32(size[0]), side(3) / usize_f32(size[1])];
-        MODULES.contains(&x) && MODULES.contains(&y) && x.max(y) < LONGEST * x.min(y)
-    };
-    let quads = |turn: usize| {
-        let turned = move |quad: &[Point; 4]| std::array::from_fn(|i| quad[(turn + i) % 4]);
-        outlines.iter().map(turned)
-    };
-    let layouts: Vec<Layout> = symbols()
-        .filter(|(kind, _)| formats & kind.format().0 != 0)
-        .filter(|&(_, size)| (0..2).any(|turn| quads(turn).any(|quad| fits(size, &quad))))
-        .map(|(kind, size)| Layout::new(kind, size))
-        .collect();
-    let mut found = Vec::new();
-    for layout in &layouts {
-        let turns = match layout.kind {
-            Kind::CompactAztec | Kind::FullAztec => 1,
-            Kind::DataMatrix(_) | Kind::Qr => 4,
-        };
-        let shared = &layout.picture[..layout.shared];
-        for turn in 0..turns {
-            let rated = quads(turn)
-                .filter(|quad| fits(layout.size, quad))
-                .filter_map(|quad| homography(layout.corners(), quad))
-                .map(|grid| (line(frame, &grid, shared).likeness, layout, grid));
-            let best = rated.max_by(|a, b| a.0.total_cmp(&b.0));
-            found.extend(best.filter(|best| best.0 > ROUGH_LIKENESS));
+/// Reads the symbols of an image from their outlines.
+pub struct Reader {
+    /// What is left of [`WORK`].
+    work: usize,
+    /// All symbols. Their modules are laid out for the first outline that they fit.
+    layouts: Vec<(Kind, [usize; 2], OnceCell<Layout>)>,
+}
+
+impl Default for Reader {
+    fn default() -> Self {
+        let layouts = symbols().map(|(kind, size)| (kind, size, OnceCell::new()));
+        Self {
+            work: WORK,
+            layouts: layouts.collect(),
         }
     }
-    found.sort_by(|a, b| b.0.total_cmp(&a.0));
-    found.truncate(TRIED);
-    for (likeness, layout, grid) in &mut found {
-        *likeness = aligned(frame, layout, grid);
+}
+
+impl Reader {
+    /// Reads a symbol of `formats` that fills the `blob` of `gray`, the image or a copy of it.
+    #[must_use]
+    pub fn read(
+        &mut self,
+        gray: &[u8],
+        [width, height]: [usize; 2],
+        blob: &Blob,
+        formats: u64,
+    ) -> Option<Detection> {
+        let frame = &Frame {
+            gray,
+            width,
+            height,
+        };
+        let outlines = blob.outlines(frame);
+        let fits = |size: [usize; 2], quad: &[Point; 4]| {
+            let side = |i: usize| (quad[i][0] - quad[0][0]).hypot(quad[i][1] - quad[0][1]);
+            let [x, y] = [side(1) / usize_f32(size[0]), side(3) / usize_f32(size[1])];
+            MODULES.contains(&x) && MODULES.contains(&y) && x.max(y) < LONGEST * x.min(y)
+        };
+        let quads = |turn: usize| {
+            let turned = move |quad: &[Point; 4]| std::array::from_fn(|i| quad[(turn + i) % 4]);
+            outlines.iter().map(turned)
+        };
+        let layouts = self
+            .layouts
+            .iter()
+            .filter(|(kind, _, _)| formats & kind.format().0 != 0)
+            .filter(|&&(_, size, _)| (0..2).any(|turn| quads(turn).any(|quad| fits(size, &quad))))
+            .map(|(kind, size, layout)| layout.get_or_init(|| Layout::new(*kind, *size)));
+        let mut found = Vec::new();
+        for layout in layouts {
+            let turns = match layout.kind {
+                Kind::CompactAztec | Kind::FullAztec => 1,
+                Kind::DataMatrix(_) | Kind::Qr => 4,
+            };
+            let shared = &layout.picture[..layout.shared];
+            for turn in 0..turns {
+                let rated = quads(turn)
+                    .filter(|quad| fits(layout.size, quad))
+                    .filter_map(|quad| homography(layout.corners(), quad))
+                    .map(|grid| (line(frame, &grid, shared).likeness, layout, grid));
+                let best = rated.max_by(|a, b| a.0.total_cmp(&b.0));
+                found.extend(best.filter(|best| best.0 > ROUGH_LIKENESS));
+            }
+        }
+        found.sort_by(|a, b| b.0.total_cmp(&a.0));
+        found.truncate(TRIED);
+        for (likeness, layout, grid) in &mut found {
+            *likeness = aligned(frame, layout, grid);
+        }
+        found.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let is_alike = |found: &&(f32, &Layout, Grid)| found.0 >= found.1.kind.likeness();
+        let mut alike = found.iter().take(READ).filter(is_alike);
+        let mut left = self.work;
+        let read = alike.find_map(|&(_, layout, grid)| read_on(frame, layout, grid, &mut left));
+        if read.is_none() {
+            self.work = left;
+        }
+        read
     }
-    found.sort_by(|a, b| b.0.total_cmp(&a.0));
-    let mut alike = found.iter().take(READ).filter(|found| found.0 >= LIKENESS);
-    let mut left = *work;
-    let read = alike.find_map(|&(_, layout, grid)| read_on(frame, layout, grid, &mut left));
-    if read.is_none() {
-        *work = left;
-    }
-    read
 }
 
 /// Moves the `grid` to where the image looks most like the shared modules and tells how much
@@ -390,7 +421,7 @@ mod tests {
         let blobs = find(pixels, SIDE, SIDE, SHARP);
         let blobs = blobs.iter().filter(|blob| blob.textured);
         blobs
-            .map(|blob| read(pixels, [SIDE; 2], blob, formats, &mut { WORK }))
+            .map(|blob| Reader::default().read(pixels, [SIDE; 2], blob, formats))
             .collect()
     }
 
@@ -452,11 +483,15 @@ mod tests {
 
     #[test]
     fn only_unread_symbols_take_from_the_work_left() {
-        let read = |rows: &[&str], mut work: usize| {
+        let read = |rows: &[&str], work: usize| {
             let pixels = photo(rows, 1.6, 0.4, 0.4);
             let blob = &find(&pixels, SIDE, SIDE, SHARP)[0];
-            let read = read(&pixels, [SIDE; 2], blob, DATA_MATRIX, &mut work);
-            (read.is_some(), work)
+            let mut reader = Reader {
+                work,
+                ..Reader::default()
+            };
+            let read = reader.read(&pixels, [SIDE; 2], blob, DATA_MATRIX);
+            (read.is_some(), reader.work)
         };
         assert_eq!(read(&SQUARE, WORK), (true, WORK));
         // Half of it is one module short of the symbol.

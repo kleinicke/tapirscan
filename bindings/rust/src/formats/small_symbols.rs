@@ -1,14 +1,15 @@
 //! Small 2D symbols that the readers cannot locate, read from their outlines or on enlarged
-//! upright crops.
+//! upright crops, and larger Data Matrix symbols read from their outlines on reduced copies.
 #[cfg(not(feature = "low"))]
 use super::matrix_retries;
 use super::{COMPILED_MODE, LOW, Thresholds, centre_inside, scan_reader_with};
-use barcode_multiformat::blurred_matrix;
+use barcode_multiformat::blurred_matrix::Reader;
 use barcode_multiformat::formats::{AZTEC, DATA_MATRIX, MAXI_CODE, MICRO_QR_CODE, QR_CODE};
 use barcode_multiformat::qr_detect::decode_outlined;
 use barcode_multiformat::regions::area;
 use barcode_multiformat::small_symbols::{BLURRED, Blob, SHARP, find};
 use barcode_multiformat::{Detection, Scan};
+use std::cell::LazyCell;
 
 /// The formats read here, in the order they are tried.
 const FORMATS: [u64; 5] = [QR_CODE, DATA_MATRIX, AZTEC, MICRO_QR_CODE, MAXI_CODE];
@@ -18,9 +19,16 @@ const PATIENCE: usize = if LOW { 1 } else { 2 };
 const SHEET_PATIENCE: usize = if LOW { 3 } else { 6 };
 /// How many times more blobs may fail in a row to read from their outlines.
 const OUTLINE_PATIENCE: usize = 2;
+/// Outlines on all reduced copies that may fail in a row to read.
+const COPY_PATIENCE: usize = 3;
+/// Least short side of a reduced copy in pixels.
+const SMALLEST_COPY: usize = 32;
 /// Outlines that look like a Micro QR symbol and may fail to read: in test photos at most
 /// one does before the symbol is read.
 const OUTLINE_TRIES: usize = if LOW { 2 } else { 4 };
+
+/// Width, height and pixels of a reduced image.
+type Copy = (usize, usize, Vec<u8>);
 
 /// Reads the textured blobs of the image that no read of `scans` covers in the `selected`
 /// formats, or only one of them with `stop_after_first`.
@@ -42,13 +50,15 @@ pub(super) fn read(
     } else {
         find(pixels, width, height, SHARP)
     };
+    let halved = LazyCell::new(|| super::halved_frame(pixels, width, height));
     if selected & MICRO_QR_CODE != 0 {
-        read_outlined(pixels, size, &blobs, stop_after_first, scans, &mut barcodes);
+        let blobs = (&blobs[..], &halved);
+        read_outlined(pixels, size, blobs, stop_after_first, scans, &mut barcodes);
         if stop_after_first && !barcodes.is_empty() {
             return found(barcodes);
         }
     }
-    let (mut failures, mut work) = (0, blurred_matrix::WORK);
+    let (mut failures, mut outlined) = (0, Reader::default());
     for blob in blobs {
         let patience = if blob.on_sheet {
             SHEET_PATIENCE
@@ -61,7 +71,7 @@ pub(super) fn read(
         {
             continue;
         }
-        if let Some(read) = blurred_matrix::read(pixels, size, &blob, selected, &mut work) {
+        if let Some(read) = outlined.read(pixels, size, &blob, selected) {
             let is_alone = area(&read.polygon).abs() > 0.5 * area(&blob.quad).abs();
             barcodes.push(read);
             failures = 0;
@@ -101,7 +111,55 @@ pub(super) fn read(
             break;
         }
     }
+    if selected & DATA_MATRIX != 0 && (barcodes.is_empty() || !stop_after_first) {
+        read_larger(
+            &halved,
+            &mut outlined,
+            stop_after_first,
+            scans,
+            &mut barcodes,
+        );
+    }
     found(barcodes)
+}
+
+/// Reads the Data Matrix symbols that are too large for an outline on the image, or whose
+/// borders are cut there, on copies of a quarter of its size and smaller, made from the
+/// `halved` one, or only one of them with `stop_after_first`.
+fn read_larger(
+    halved: &Copy,
+    outlined: &mut Reader,
+    stop_after_first: bool,
+    scans: &[Scan],
+    barcodes: &mut Vec<Detection>,
+) {
+    let mut failures = 0;
+    let mut scale = 4.;
+    let mut copy = super::halved_frame(&halved.2, halved.0, halved.1);
+    while copy.0.min(copy.1) >= SMALLEST_COPY {
+        let (width, height, pixels) = &copy;
+        for blob in find(pixels, *width, *height, SHARP) {
+            let quad = blob.quad.map(|point| point.map(|v| scale * v));
+            if !blob.textured || is_read(&quad, scans, barcodes) {
+                continue;
+            }
+            if let Some(mut read) = outlined.read(pixels, [*width, *height], &blob, DATA_MATRIX) {
+                read.polygon = read.polygon.map(|point| point.map(|v| scale * v));
+                barcodes.push(read);
+                if stop_after_first {
+                    return;
+                }
+                failures = 0;
+            } else {
+                failures += 1;
+                if failures == COPY_PATIENCE {
+                    return;
+                }
+            }
+        }
+        copy = super::halved_frame(pixels, *width, *height);
+        scale *= 2.;
+    }
 }
 
 fn found(barcodes: Vec<Detection>) -> Scan {
@@ -120,19 +178,19 @@ fn is_read(quad: &[[f32; 2]; 4], scans: &[Scan], barcodes: &[Detection]) -> bool
 }
 
 /// Reads the Micro QR symbols whose finder blurs away from their outlines: those of the
-/// `blobs`, and of the ones that stand out on a copy of half the size, or only one of them
-/// with `stop_after_first`.
+/// `blobs`, and of the ones that stand out on the `halved` image, or only one of them with
+/// `stop_after_first`.
 fn read_outlined(
     pixels: &[u8],
     size: [usize; 2],
-    blobs: &[Blob],
+    (blobs, halved): (&[Blob], &LazyCell<Copy, impl FnOnce() -> Copy>),
     stop_after_first: bool,
     scans: &[Scan],
     barcodes: &mut Vec<Detection>,
 ) {
     let blurred = || {
-        let (width, height, smaller) = super::halved_frame(pixels, size[0], size[1]);
-        let quads = find(&smaller, width, height, BLURRED);
+        let (width, height, smaller) = &**halved;
+        let quads = find(smaller, *width, *height, BLURRED);
         let quads = quads.iter().filter_map(Blob::square);
         let quads = quads.map(|quad| quad.map(|point| point.map(|v| 2. * v)));
         quads.collect::<Vec<_>>()
@@ -199,6 +257,26 @@ mod tests {
         "110111011111100",
         "010111111010111",
         "111110110000001",
+    ];
+
+    /// "TAPIRSCAN-DM-42".
+    const MATRIX: [&str; 16] = [
+        "1010101010101010",
+        "1111010001001111",
+        "1110010101000000",
+        "1000010100110011",
+        "1001010101000100",
+        "1100101100010011",
+        "1010010111010010",
+        "1100110110100101",
+        "1000000011001000",
+        "1100110000010111",
+        "1110100010011000",
+        "1100011100110001",
+        "1010110111001110",
+        "1111100111000101",
+        "1011000000100010",
+        "1111111111111111",
     ];
 
     /// The symbol `rows` with modules of `size` pixels, blurred by a Gaussian of `sigma`
@@ -282,5 +360,35 @@ mod tests {
             let scan = read(&pixels, [SIDE; 2], MICRO_QR_CODE, stop_after_first, &[]);
             assert_eq!(scan.barcodes.len(), count);
         }
+    }
+
+    #[test]
+    fn symbols_cut_by_a_line_read_on_a_reduced_copy() {
+        // Two of them side by side, each with a light line across it.
+        let mut photo = photo(&MATRIX, 5., 0.8, [80., 78.]);
+        for (i, pixel) in photo.iter_mut().enumerate() {
+            let (x, y) = (i % SIDE, i / SIDE);
+            if (330..344).contains(&(3 * x + y)) {
+                *pixel = 220;
+            }
+        }
+        let pair: Vec<u8> = photo.chunks(SIDE).flat_map(|row| row.repeat(2)).collect();
+        let size = [2 * SIDE, SIDE];
+        let direct = scan_reader(&pair, size[0], size[1], DATA_MATRIX, 1);
+        assert!(direct.barcodes.is_empty());
+        for (stop_after_first, count) in [(true, 1), (false, 2)] {
+            let scan = read(&pair, size, DATA_MATRIX, stop_after_first, &[]);
+            assert_eq!(scan.barcodes.len(), count);
+            for read in &scan.barcodes {
+                assert_eq!(read.text, "TAPIRSCAN-DM-42");
+                let place = |axis: usize| read.polygon.iter().map(|p| p[axis] / 4.).sum::<f32>();
+                let [x, y] = [place(0) % usize_f32(SIDE), place(1)];
+                assert!((x - 80.).abs() < 2. && (y - 78.).abs() < 2., "{x} {y}");
+            }
+            let again = read(&pair, size, DATA_MATRIX, false, &[scan]);
+            assert_eq!(again.barcodes.len(), 2 - count);
+        }
+        let others = read(&pair, size, !DATA_MATRIX, false, &[]);
+        assert!(others.barcodes.is_empty());
     }
 }
