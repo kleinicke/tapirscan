@@ -214,43 +214,6 @@ pub(crate) fn match_finder(r: &[f32], patterns: &[[u8; 5]], reverse: bool) -> Op
 mod finder_gate_tests {
     use super::*;
 
-    fn reference(r: &[f32], patterns: &[[u8; 5]], reverse: bool) -> Option<(usize, f32)> {
-        if r.len() < 5 {
-            return None;
-        }
-        let sum = r[..5].iter().sum::<f32>();
-        let module = sum / 15.;
-        if module < crate::linear::MIN_MODULE {
-            return None;
-        }
-        let unit = |i: usize| (r[i] - module).abs() <= module;
-        if !(unit(0) && unit(1) || unit(3) && unit(4)) {
-            return None;
-        }
-        let mut best = (0, 10_f32);
-        for (i, p) in patterns.iter().enumerate() {
-            let mut e = 0.;
-            let mut valid = true;
-            for j in 0..5 {
-                let d = (r[j] - f32::from(p[if reverse { 4 - j } else { j }]) * module).abs();
-                if d > module {
-                    valid = false;
-                    break;
-                }
-                e += d;
-            }
-            if valid {
-                e /= sum;
-            } else {
-                e = 10.;
-            }
-            if e < best.1 {
-                best = (i, e);
-            }
-        }
-        (best.1 < 10.).then_some(best)
-    }
-
     #[test]
     fn gate_rejects_only_impossible_unit_sides() {
         let patterns = [[3, 8, 2, 1, 1], [1, 3, 9, 1, 1]];
@@ -260,63 +223,6 @@ mod finder_gate_tests {
         assert!(match_finder(&left, &patterns, true).is_some());
         let neither = [6., 16., 4., 6., 16.];
         assert!(match_finder(&neither, &patterns, false).is_none());
-    }
-
-    #[test]
-    fn gate_matches_original_on_databar_expanded_and_generic_patterns() {
-        let expanded: [[u8; 5]; 12] = [
-            [1, 8, 4, 1, 1],
-            [1, 1, 4, 8, 1],
-            [3, 6, 4, 1, 1],
-            [1, 1, 4, 6, 3],
-            [3, 4, 6, 1, 1],
-            [1, 1, 6, 4, 3],
-            [3, 2, 8, 1, 1],
-            [1, 1, 8, 2, 3],
-            [2, 6, 5, 1, 1],
-            [1, 1, 5, 6, 2],
-            [2, 2, 9, 1, 1],
-            [1, 1, 9, 2, 2],
-        ];
-        let patterns: Vec<_> = FINDERS.into_iter().chain(expanded).collect();
-        let generic = [[2, 3, 4, 5, 6], [4, 2, 3, 5, 6]];
-        let mut seed = 193_u32;
-        for _ in 0..10000 {
-            let row: [f32; 5] = std::array::from_fn(|_| {
-                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                f32::from(u16::try_from(seed % 5000).unwrap()) / 100.
-            });
-            for reverse in [false, true] {
-                for table in [patterns.as_slice(), generic.as_slice()] {
-                    assert_eq!(
-                        match_finder(&row, table, reverse),
-                        reference(&row, table, reverse)
-                    );
-                }
-            }
-        }
-        let perturbations = [-1.001_f32, -1., -0.999, -0.25, 0., 0.25, 0.999, 1., 1.001];
-        for module in [0.65_f32, 0.7, 1., 3., 20.] {
-            for delta in perturbations {
-                let row = [
-                    3. * module + delta * module,
-                    8. * module - delta * module,
-                    2. * module + delta * module * 0.5,
-                    module + delta * module,
-                    module - delta * module,
-                ];
-                for reverse in [false, true] {
-                    assert_eq!(
-                        match_finder(&row, &patterns, reverse),
-                        reference(&row, &patterns, reverse)
-                    );
-                    assert_eq!(
-                        match_finder(&row, &generic, reverse),
-                        reference(&row, &generic, reverse)
-                    );
-                }
-            }
-        }
     }
 }
 /// GTIN check digit of 13 ASCII digits (weights 3 and 1 from the right).

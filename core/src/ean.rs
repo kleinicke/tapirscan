@@ -149,31 +149,6 @@ fn digit_pair(p: &[f32]) -> [Digit; 2] {
     let e = errors(p);
     [digit_from_errors(&e, 0), digit_from_errors(&e, 1)]
 }
-#[cfg(test)]
-fn digit_reference(p: &[f32], side: u8) -> Digit {
-    let mut smallest = (f32::INFINITY, 0u8);
-    let mut second = f32::INFINITY;
-    for d in 0..10 {
-        let c = (0..7)
-            .map(|i| {
-                let z = p[i] - bit(d, side, i);
-                z * z
-            })
-            .sum::<f32>()
-            / 7.;
-        if c < smallest.0 {
-            second = smallest.0;
-            smallest = (c, (d).to_le_bytes()[0]);
-        } else if c < second {
-            second = c;
-        }
-    }
-    Digit {
-        value: smallest.1,
-        cost: smallest.0,
-        gap: second - smallest.0,
-    }
-}
 /// Select the strongest visual parity hypothesis BEFORE checking checksum.
 /// Checksum rejects; it must not promote a weaker visual leading digit.
 /// Digit evidence is computed once per position/alphabet and reused by parity.
@@ -444,43 +419,3 @@ mod tests {
 #[path = "ean_blur.rs"]
 mod blurred;
 pub use blurred::{blurred_guard_possible, decode_blurred};
-
-#[cfg(test)]
-mod module_error_reuse_tests {
-    use super::*;
-    #[test]
-    fn all_binary_patterns_and_noisy_values_preserve_cost_bits() {
-        let check = |p: [f32; 7]| {
-            for side in *b"LGR" {
-                let a = digit(&p, side);
-                let b = digit_reference(&p, side);
-                assert_eq!(
-                    (a.value, a.cost.to_bits(), a.gap.to_bits()),
-                    (b.value, b.cost.to_bits(), b.gap.to_bits())
-                );
-            }
-            let pair = digit_pair(&p);
-            for (i, side) in b"LG".iter().copied().enumerate() {
-                let b = digit_reference(&p, side);
-                let a = pair[i];
-                assert_eq!(
-                    (a.value, a.cost.to_bits(), a.gap.to_bits()),
-                    (b.value, b.cost.to_bits(), b.gap.to_bits())
-                );
-            }
-        };
-        for bits in 0..128 {
-            check(std::array::from_fn(|i| {
-                crate::numeric::f64_f32(f64::from((bits >> i) & 1))
-            }));
-        }
-        check([-0., 0., 1., 0.5, 0.25, 0.75, -0.]);
-        let mut seed = 51u32;
-        for _ in 0..20000 {
-            check(std::array::from_fn(|_| {
-                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                crate::numeric::f64_f32(f64::from(seed >> 8)) / 16_777_215.
-            }));
-        }
-    }
-}

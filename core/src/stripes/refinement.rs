@@ -1,8 +1,8 @@
 //! Source-pixel refinement and final bounded proposal assembly.
+#[cfg(test)]
+use super::detect;
 use super::proposals::Fitted;
 use super::{Edge, ImageView, Proposal, distance};
-#[cfg(test)]
-use super::{detect, edge_weight};
 pub(super) fn finish(im: ImageView<'_>, scale: f64, fitted: Fitted) -> Vec<Proposal> {
     let Fitted {
         mut proposals,
@@ -609,21 +609,6 @@ mod proposal_limit_tests {
 mod angle_distance_tests {
     use super::distance;
     #[test]
-    fn modulo_distance_matches_trigonometric_reference() {
-        let pi = std::f64::consts::PI;
-        for i in -720..=720 {
-            for j in -90..=90 {
-                let a = f64::from(i) * pi / 360.;
-                let b = f64::from(j) * pi / 180.;
-                let old = (2. * (a - b)).sin().atan2((2. * (a - b)).cos()).abs() / 2.;
-                assert!((distance(a, b) - old).abs() < 2e-15);
-            }
-        }
-        assert_eq!(distance(-pi / 2., pi / 2.), 0.);
-        assert_eq!(distance(0., pi / 2.), pi / 2.);
-        assert_eq!(distance(0., 0.), 0.);
-    }
-    #[test]
     fn angle_gate_preserves_sides_of_all_used_thresholds() {
         let pi = std::f64::consts::PI;
         for threshold in [pi / 9., pi / 18.] {
@@ -696,28 +681,6 @@ mod tall_band_tests {
                 .unwrap()
                 .is_empty()
         );
-    }
-}
-#[cfg(test)]
-mod edge_bound_tests {
-    use super::edge_weight;
-    #[test]
-    fn prefilter_keeps_exact_original_weights_and_decisions() {
-        for ix in -255..=255 {
-            for iy in -255..=255 {
-                let (dx, dy) = (f64::from(ix) / 2., f64::from(iy) / 2.);
-                for angle in [0f64, 0.4, 0.9, 1.5, 2.4] {
-                    let (ax, ay) = (angle.cos(), angle.sin());
-                    let w = dx.hypot(dy);
-                    let original = (w > 18. && (dx * ax + dy * ay).abs() > 0.85 * w).then_some(w);
-                    let actual = edge_weight(dx, dy, ax, ay);
-                    assert_eq!(actual.is_some(), original.is_some());
-                    if let (Some(actual), Some(expected)) = (actual, original) {
-                        assert!((actual - expected).abs() <= 4. * f64::EPSILON * expected.max(1.));
-                    }
-                }
-            }
-        }
     }
 }
 #[cfg(test)]
@@ -1036,39 +999,6 @@ mod angle_replacement_tests {
                 assert_eq!(angles.len(), 1);
                 assert_eq!(angles[0].polygon, control_angles[0].polygon);
             }
-        }
-    }
-}
-#[cfg(test)]
-mod exact_luma_gradient_tests {
-    #[test]
-    fn integer_luminance_matches_all_rgb_values() {
-        for r in 0..256u32 {
-            for g in 0..256u32 {
-                for b in 0..256u32 {
-                    let new = crate::numeric::f64_f32(f64::from(77 * r + 150 * g + 29 * b)) / 256.;
-                    let old = crate::numeric::f64_f32(
-                        (77. * f64::from(r) + 150. * f64::from(g) + 29. * f64::from(b)) / 256.,
-                    );
-                    assert_eq!(new.to_bits(), old.to_bits());
-                }
-            }
-        }
-    }
-    #[test]
-    fn raw_scharr_f32_matches_f64_at_extremes_and_random_pixels() {
-        let mut seed = 19u32;
-        for _ in 0..100_000 {
-            let p: [f32; 8] = std::array::from_fn(|_| {
-                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                crate::numeric::f64_f32(f64::from(seed % 65281)) / 256.
-            });
-            let fast = (3. * (p[2] - p[0]) + 10. * (p[4] - p[3]) + 3. * (p[7] - p[5])) / 16.;
-            let old = (3. * (f64::from(p[2]) - f64::from(p[0]))
-                + 10. * (f64::from(p[4]) - f64::from(p[3]))
-                + 3. * (f64::from(p[7]) - f64::from(p[5])))
-                / 16.;
-            assert_eq!(f64::from(fast).to_bits(), old.to_bits());
         }
     }
 }

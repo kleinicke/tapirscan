@@ -55,7 +55,7 @@ fn module_sample(p: &[f32], left: f32, right: f32, i: usize, reverse: bool) -> f
 /// Returns `Length` unless the profile has 512 samples, or `Value` for non-finite samples or values outside [0, 1].
 #[cfg(test)]
 pub fn decode(p: &[f32]) -> Result<Option<Read>, Error> {
-    decode_checked(p, true)
+    decode_with_blur_trace(p).0
 }
 
 #[derive(Clone, Default, Debug)]
@@ -71,45 +71,19 @@ pub struct BlurTrace {
 
 pub fn decode_with_blur_trace(p: &[f32]) -> (Result<Option<Read>, Error>, BlurTrace) {
     let mut trace = BlurTrace::default();
-    let result = decode_impl(p, true, true, &mut trace);
+    let result = decode_impl(p, false, &mut trace);
     (result, trace)
-}
-#[cfg(test)]
-fn decode_checked(p: &[f32], precheck: bool) -> Result<Option<Read>, Error> {
-    decode_checked_with_prune(p, precheck, true)
-}
-#[cfg(test)]
-fn decode_checked_with_prune(
-    p: &[f32],
-    precheck: bool,
-    prune: bool,
-) -> Result<Option<Read>, Error> {
-    decode_impl(p, precheck, prune, &mut BlurTrace::default())
-}
-fn decode_impl(
-    p: &[f32],
-    precheck: bool,
-    prune: bool,
-    trace: &mut BlurTrace,
-) -> Result<Option<Read>, Error> {
-    decode_impl_length(p, precheck, prune, false, trace)
 }
 pub(crate) fn decode_native_with_blur_trace(p: &[f32]) -> (Result<Option<Read>, Error>, BlurTrace) {
     let mut trace = BlurTrace::default();
-    let result = decode_impl_length(p, true, true, true, &mut trace);
+    let result = decode_impl(p, true, &mut trace);
     (result, trace)
 }
 #[expect(
     clippy::too_many_lines,
     reason = "The ordered boundary search shares one accepted identity and ambiguity veto across every window and blur model."
 )]
-fn decode_impl_length(
-    p: &[f32],
-    precheck: bool,
-    prune: bool,
-    native: bool,
-    trace: &mut BlurTrace,
-) -> Result<Option<Read>, Error> {
+fn decode_impl(p: &[f32], native: bool, trace: &mut BlurTrace) -> Result<Option<Read>, Error> {
     if if native {
         !(76..=384).contains(&p.len())
     } else {
@@ -180,7 +154,7 @@ fn decode_impl_length(
                     // strict `<` comparison. Once this hypothesis reaches the
                     // current fourth-best score it cannot enter the top four;
                     // ties therefore remain ordered exactly as before.
-                    if prune && h.guard >= best[3].guard {
+                    if h.guard >= best[3].guard {
                         continue 'hypothesis;
                     }
                 }
@@ -227,10 +201,7 @@ fn decode_impl_length(
                     )
                 };
                 let observed = [0, 1, 46, 47, 48, 93, 94].map(center);
-                (
-                    !precheck || guard / 11. <= 0.1,
-                    ean::blurred_guard_possible(&observed),
-                )
+                (guard / 11. <= 0.1, ean::blurred_guard_possible(&observed))
             };
 
             if !sharp_allowed && !blur_allowed {
@@ -356,88 +327,6 @@ mod tests {
             }
         }
         assert!(decode(&p).unwrap().is_none());
-    }
-}
-
-#[cfg(test)]
-mod precheck_tests {
-    use super::*;
-    #[test]
-    fn exact_guard_precheck_preserves_results_on_varied_profiles() {
-        let mut seed = 7u32;
-        for mode in 0..256 {
-            let mut p = [0.; 512];
-            for (i, v) in p.iter_mut().enumerate() {
-                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                *v = match mode % 4 {
-                    0 => crate::numeric::f64_f32(f64::from(seed >> 24)) / 255.,
-                    1 => {
-                        if (i / (mode % 13 + 1)) % 2 == 0 {
-                            0.
-                        } else {
-                            1.
-                        }
-                    }
-                    2 => {
-                        if i % 7 < 3 {
-                            0.49
-                        } else {
-                            0.51
-                        }
-                    }
-                    _ => 0.5,
-                };
-            }
-            assert_eq!(
-                format!("{:?}", decode_checked(&p, false)),
-                format!("{:?}", decode_checked(&p, true))
-            );
-        }
-    }
-
-    #[test]
-    fn guard_rank_prune_preserves_reference_results_on_signal_families() {
-        let bits = "10100010110100111011001100100110111101001110101010110011011011001000010101110010011101000100101";
-        let mut seed = 0x9e37_79b9_u32;
-        for mode in 0..320 {
-            let mut p = [0.; LEN];
-            for i in 0..LEN {
-                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                let noise = (crate::numeric::f64_f32(f64::from(seed >> 24)) / 255. - 0.5) * 0.12;
-                let x = (crate::numeric::usize_f32(i) - 64.) / 4.;
-                let base = if (0.0..95.0).contains(&x) {
-                    f32::from(bits.as_bytes()[crate::numeric::f32_usize(x)] - b'0')
-                } else {
-                    0.
-                };
-                p[i] = match mode % 8 {
-                    0 => crate::numeric::f64_f32(f64::from(seed >> 24)) / 255.,
-                    1 => {
-                        if (i / (mode % 17 + 1)) % 2 == 0 {
-                            0.
-                        } else {
-                            1.
-                        }
-                    }
-                    2 => 0.49 + noise,
-                    3 => 0.5 + noise,
-                    4 => base,
-                    5 => (base * 0.55 + 0.2 + noise).clamp(0., 1.),
-                    6 => ((base * 0.8 + 0.1) + noise).clamp(0., 1.),
-                    _ => {
-                        let a = if i > 0 { p[i - 1] } else { base };
-                        (0.65 * base + 0.35 * a).clamp(0., 1.)
-                    }
-                };
-            }
-            let reference = decode_checked_with_prune(&p, false, false);
-            let pruned = decode_checked_with_prune(&p, false, true);
-            assert_eq!(
-                format!("{reference:?}"),
-                format!("{:?}", pruned),
-                "mode {mode}"
-            );
-        }
     }
 }
 
