@@ -87,6 +87,8 @@ const QUIET_MODULES: f32 = 3.5;
 const MIN_CONTRAST_RATIO: f32 = 0.6;
 /// Profiles that must agree on the supplement value.
 const MIN_AGREEING_PROFILES: usize = 2;
+/// Rows across the symbol height that the run-length reader takes.
+const RUN_ROWS: usize = 24;
 /// Lines across the symbol height, as fractions from its top edge: near the middle
 /// first. The supplement is shorter than the main bars; its digits are printed above.
 const LINE_FRACTIONS: [f32; 9] = [0.55, 0.7, 0.4, 0.85, 0.25, 0.62, 0.48, 0.78, 0.32];
@@ -96,12 +98,11 @@ const LINE_FRACTIONS: [f32; 9] = [0.55, 0.7, 0.4, 0.85, 0.25, 0.62, 0.48, 0.78, 
 /// `pixel(x, y)` returns the gray value of a pixel of the `width` x `height` image.
 /// `polygon` is the main symbol's outline in reading order (start guard edge first);
 /// `format` and `text` its decoded value (`EAN13`, `UPCA`, `EAN8` or `UPCE`). `profiles` bounds the scan
-/// lines across the symbol height. Returns the supplement digits when confirmed, and
-/// whether a supplement may be printed although no value was confirmed: bars beside
-/// the symbol fit a supplement's first digit on some profile, or the main pattern
-/// itself did not fit a profile with bars beside it.
+/// lines across the symbol height. Returns the supplement digits when confirmed: by the
+/// profiles or, where only bars beside the symbol fit a supplement's first digit or its
+/// own pattern fits no profile, by the run-length reader.
 #[must_use]
-pub fn read_with_evidence(
+pub fn read(
     pixel: impl Fn(usize, usize) -> f32,
     width: usize,
     height: usize,
@@ -109,21 +110,16 @@ pub fn read_with_evidence(
     format: &str,
     text: &str,
     profiles: usize,
-) -> (Option<String>, bool) {
-    const NONE: (Option<String>, bool) = (None, false);
-    let Some((bars, span)) = main_pattern(format, text) else {
-        return NONE;
-    };
+) -> Option<String> {
+    let (bars, span) = main_pattern(format, text)?;
     if width < 8 || height < 8 {
-        return NONE;
+        return None;
     }
     let mut model = MainModel::new(bars, span);
     let normal = bar_normal(&pixel, width, height, polygon);
     // Outlines start at the start guard; a reversed outline fits the main pattern
     // only when read the other way.
-    let Some(mut geometry) = Geometry::new(polygon, normal, span) else {
-        return NONE;
-    };
+    let mut geometry = Geometry::new(polygon, normal, span)?;
     let mut values: Vec<(String, usize)> = Vec::new();
     let mut previous: Option<MainFit> = None;
     let mut lines = 0;
@@ -146,19 +142,17 @@ pub fn read_with_evidence(
             };
             (profile, fit)
         } else {
-            let Some(reversed) = Geometry::new(
+            let reversed = Geometry::new(
                 &[polygon[1], polygon[0], polygon[3], polygon[2]],
                 normal,
                 span,
-            ) else {
-                return NONE;
-            };
+            )?;
             let mut best: Option<(Profile, MainFit, Geometry)> = None;
             let profiles = [geometry, reversed].map(|g| g.profile(&pixel, width, height, fraction));
             // Plain paper after the symbol, read either way, holds no supplement:
             // most frames end here before any fitting.
             if !profiles.iter().flatten().any(Profile::ink_beyond) {
-                return NONE;
+                return None;
             }
             for (candidate, profile) in [geometry, reversed].into_iter().zip(profiles) {
                 let Some(profile) = profile else {
@@ -182,7 +176,7 @@ pub fn read_with_evidence(
             // Bars beside a symbol whose pattern does not fit (glare, a curved
             // surface): no value, but no reason to rule a supplement out either.
             let Some((profile, fit, chosen)) = best else {
-                return (None, true);
+                return read_runs(&pixel, width, height, &geometry, format, text);
             };
             geometry = chosen;
             (profile, fit)
@@ -191,24 +185,76 @@ pub fn read_with_evidence(
         let line = Line::new(&profile, fit, &model.bars);
         // Nothing but paper beside the first profile's symbol: no supplement.
         if values.is_empty() && lines == 0 && !ink_beyond(&line) {
-            return NONE;
+            return None;
         }
         lines += 1;
         let (decoded, hopeful) = decode_supplement(&line);
         promising |= hopeful;
         if let Some(value) = decoded {
-            if let Some(entry) = values.iter_mut().find(|(v, _)| *v == value) {
-                entry.1 += 1;
-            } else {
-                values.push((value, 1));
-            }
+            count_value(&mut values, value);
         }
     }
-    let value = match values.as_slice() {
+    agreed(&values).or_else(|| {
+        promising
+            .then(|| read_runs(&pixel, width, height, &geometry, format, text))
+            .flatten()
+    })
+}
+
+/// Count a line that reads `value`.
+fn count_value(values: &mut Vec<(String, usize)>, value: String) {
+    if let Some((_, count)) = values.iter_mut().find(|(known, _)| *known == value) {
+        *count += 1;
+    } else {
+        values.push((value, 1));
+    }
+}
+
+/// The value that enough lines read and no line contradicts.
+fn agreed(values: &[(String, usize)]) -> Option<String> {
+    match values {
         [(value, count)] if *count >= MIN_AGREEING_PROFILES => Some(value.clone()),
         _ => None,
-    };
-    (value, promising)
+    }
+}
+
+/// Read the main symbol and its supplement by their run lengths, on rows that go on beyond
+/// both ends of the symbol.
+fn read_runs(
+    pixel: &impl Fn(usize, usize) -> f32,
+    width: usize,
+    height: usize,
+    symbol: &Geometry,
+    format: &str,
+    text: &str,
+) -> Option<String> {
+    let reach = TRAILING_MODULES * symbol.length / symbol.span;
+    let mut values = Vec::new();
+    let (mut bits, mut offsets, mut runs) = (Vec::new(), Vec::new(), Vec::new());
+    for i in 0..RUN_ROWS {
+        let fraction = (crate::numeric::usize_f32(i) + 0.5) / crate::numeric::usize_f32(RUN_ROWS);
+        let cross = symbol.top + (symbol.bottom - symbol.top) * fraction;
+        let row: Vec<u8> = (0..crate::numeric::f32_usize(symbol.length + 2. * reach))
+            .filter_map(|i| {
+                let [x, y] = symbol.at(crate::numeric::usize_f32(i) - reach, cross);
+                bilinear(pixel, width, height, x, y).map(crate::numeric::f32_u8)
+            })
+            .collect();
+        let value = (0..2).find_map(|mode| {
+            crate::threshold_into(&row, mode, &mut bits);
+            crate::run_offsets_into(&bits, &mut offsets);
+            crate::refine_run_offsets_into(&offsets, &row, false, &mut runs);
+            [bits.first(), bits.last()].into_iter().find_map(|dark| {
+                let value = crate::linear::supplement(&runs, *dark?, format, text);
+                runs.reverse();
+                value
+            })
+        });
+        if let Some(value) = value {
+            count_value(&mut values, value);
+        }
+    }
+    agreed(&values)
 }
 
 fn digits(text: &str) -> Option<Vec<u8>> {
@@ -390,6 +436,11 @@ impl Geometry {
         })
     }
 
+    /// The image point `along` pixels after the symbol's start, `across` from the origin.
+    fn at(&self, along: f32, across: f32) -> [f32; 2] {
+        [0, 1].map(|k| self.origin[k] + self.along[k] * along + self.across[k] * across)
+    }
+
     /// Profile of ink darkness along the symbol axis at `fraction` of its height.
     fn profile(
         &self,
@@ -415,8 +466,7 @@ impl Geometry {
             let sample: Option<f32> = [cross - spread, cross, cross + spread]
                 .into_iter()
                 .map(|c| {
-                    let x = self.origin[0] + self.along[0] * a + self.across[0] * c;
-                    let y = self.origin[1] + self.along[1] * a + self.across[1] * c;
+                    let [x, y] = self.at(a, c);
                     bilinear(pixel, width, height, x, y)
                 })
                 .sum();
@@ -1601,7 +1651,7 @@ mod tests {
 
         fn read(&self) -> Option<String> {
             let (image, width, height, polygon) = self.render();
-            read_with_evidence(
+            read(
                 |x, y| f32::from(image[y * width + x]),
                 width,
                 height,
@@ -1610,7 +1660,6 @@ mod tests {
                 self.text,
                 5,
             )
-            .0
         }
     }
 
@@ -1749,7 +1798,7 @@ mod tests {
                 [f32::MAX, 42.],
             ],
         ] {
-            let read = read_with_evidence(
+            let read = read(
                 |x, y| f32::from(image[y * width + x]),
                 width,
                 height,
@@ -1758,7 +1807,7 @@ mod tests {
                 SCENE.text,
                 5,
             );
-            assert_eq!(read, (None, false));
+            assert_eq!(read, None);
         }
     }
 

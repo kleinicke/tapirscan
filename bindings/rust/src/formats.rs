@@ -13,8 +13,8 @@
 //! | its two strongest unread boxes, from their gray levels       | x |   |
 //! | EAN-13 alone: primary retail scan before frame recovery      |   | x |
 //! | **`scan_additional`**, the whole-image readers               |   |   |
-//! | linear sweep of every selected linear format                 | x |   |
-//! | sweep of `SWEPT` and Limited, plus a Code 128/39/ITF group   |   | x |
+//! | rows and columns of the frame, for the linear formats        | x |   |
+//! | rows and columns: DataBar, Code 128/39 (large frames), ITF   |   | x |
 //! | 2D reader groups; QR and MaxiCode apart from the other 2D    | x | x |
 //! | postal rows going on beyond an end: straight copies (16)     | x | x |
 //! | no postal code read: symbols fitted to gray levels           | x | x |
@@ -26,8 +26,8 @@
 //! | blobs: small QR, Aztec and Data Matrix from their outlines   | x | x |
 //! | their enlarged crops: these, Micro QR and MaxiCode           | x | x |
 //! | QR foreground thresholds, then sharpened (mixed: small only) |   | x |
-//! | **primary retail scan** (EAN-13/UPC-A and EAN-8/UPC-E)       |   | x |
-//! | unread retail boxes: whole symbols fitted to gray levels     |   | x |
+//! | **primary retail scan** (EAN-13/UPC-A)                       |   | x |
+//! | unread retail boxes, and EAN-8/UPC-E: fitted to gray levels  |   | x |
 //! | `DataBar` on patches of bars, from their gray levels         | x | x |
 //! | unread frames: Micro QR again, averaged Data Matrix copies   |   | x |
 //! | sheets (8 linear reads): voting boxes beyond the first 24    | x | x |
@@ -42,7 +42,7 @@
 //! | and on a finer raster                                        |   | x |
 //! | deduplication; texture and fragments dropped; ranking        | x | x |
 //! | support-two long retail results: original-strip rival check  |   | x |
-use crate::format_registry::{ALL_FORMATS_MASK, ENGINE_OPT_IN_MASK, LINEAR_MASK};
+use crate::format_registry::{ALL_FORMATS_MASK, LINEAR_MASK};
 use crate::read::{Read, Region};
 #[cfg(not(feature = "low"))]
 use crate::signal_recovery::CropCopy;
@@ -50,13 +50,10 @@ use crate::{Error, Image, MODE, ScanOptions, Scanner, geometry::overlap_quads};
 use barcode_multiformat::binarization::Images as Thresholds;
 use barcode_multiformat::formats::{
     AZTEC, CODE39, CODE128, DATA_BAR, DATA_BAR_EXPANDED, DATA_MATRIX, EAN8, EAN13, GS1_COMPOSITE,
-    ITF, MATRIX_MASK, MAXI_CODE, MICRO_QR_CODE, QR_CODE, RETAIL_MASK, TELEPEN, UPCA, UPCE,
+    ITF, MATRIX_MASK, MAXI_CODE, MICRO_QR_CODE, QR_CODE, RETAIL_MASK, UPCA, UPCE,
 };
 #[cfg(not(feature = "low"))]
-use barcode_multiformat::formats::{
-    CODABAR, CODE93, DATA_BAR_LIMITED, MICRO_PDF417, RMQR_CODE, TELEPEN_NUMERIC,
-};
-use barcode_multiformat::linear::AddOn;
+use barcode_multiformat::formats::{MICRO_PDF417, RMQR_CODE};
 use barcode_multiformat::pharmacode;
 use barcode_multiformat::{DetectorMode, MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE};
 use scanner_types::EngineScan;
@@ -67,14 +64,9 @@ pub(crate) const PRIMARY_RETAIL: u64 = EAN13 | UPCA;
 /// EAN-8 and UPC-E, the short retail formats.
 #[cfg(not(feature = "low"))]
 pub(crate) const SHORT_RETAIL: u64 = EAN8 | UPCE;
-/// Code 128, Code 39, ITF, Codabar, Code 93, Telepen and `DataBar` Limited: the linear
-/// formats other than retail, `DataBar` and `DataBar` Expanded, read in localized boxes.
-#[cfg(not(feature = "low"))]
-const NON_RETAIL_LINEAR: u64 =
-    CODE128 | CODE39 | ITF | CODABAR | CODE93 | DATA_BAR_LIMITED | TELEPEN | TELEPEN_NUMERIC;
 /// Every linear format other than EAN/UPC that is read in localized boxes.
 #[cfg(not(feature = "low"))]
-const BOXED_LINEAR: u64 = NON_RETAIL_LINEAR | DATA_BAR | DATA_BAR_EXPANDED | ENGINE_OPT_IN_MASK;
+const BOXED_LINEAR: u64 = LINEAR_MASK & !RETAIL_MASK;
 
 mod bar_patches;
 mod composite;
@@ -88,9 +80,7 @@ mod supplements;
 /// The detector limits of the compiled mode.
 pub(crate) const COMPILED_MODE: DetectorMode = DetectorMode::Scanner(crate::MODE_ID as usize);
 
-/// Whether this is the Low engine: one bounded pass for live frames. Its linear sweep
-/// reads every selected format; Medium sweeps only the formats that localized recovery
-/// cannot read, and reads EAN-8 and UPC-E in the primary retail scan.
+/// Whether this is the Low engine: one bounded pass for live frames.
 const LOW: bool = crate::LOW_FAST_PATH;
 /// Frames whose long side exceeds twice the 768-pixel localization raster count
 /// as large: small symbols there fall below the localizer's minimum group size.
@@ -122,12 +112,6 @@ fn is_large_frame(width: usize, height: usize) -> bool {
 #[cfg(not(feature = "low"))]
 fn is_label_sheet_sized(width: usize, height: usize) -> bool {
     width.min(height) > LABEL_SHEET_SHORT_SIDE
-}
-
-/// Whether EAN-8 and UPC-E move from the sweep into the primary retail scan.
-#[cfg(not(feature = "low"))]
-fn shares_short_retail(mask: u64) -> bool {
-    mask & SHORT_RETAIL != 0
 }
 
 /// Whether the frame's long side exceeds [`REDUCED_COPY_SIDE`].
@@ -175,7 +159,7 @@ impl Scanner {
                 composite::locate(image, &mut scan, &mut self.additional_gray)?;
             }
             composite::pair(&mut scan, mask, options.include_regions);
-            supplements::apply(image, options, addons, &mut scan, &mut self.additional_gray)?;
+            supplements::apply(image, options, addons, &mut scan);
             Ok(scan)
         })
     }
@@ -238,7 +222,6 @@ impl Scanner {
         let (extras, _) = scan_additional(
             image,
             mask,
-            false,
             options.stop_after_first,
             &mut self.additional_gray,
         )?;
@@ -275,18 +258,15 @@ impl Scanner {
             return Ok(first);
         }
         let start = crate::timer::Timer::start();
-        let shared_retail = shares_short_retail(mask);
-        let additional_mask = mask & !(if shared_retail { SHORT_RETAIL } else { 0 });
         let (extras, coverage) = scan_additional(
             image,
-            additional_mask,
-            mask & RETAIL_MASK != 0,
+            mask,
             options.stop_after_first,
             &mut self.additional_gray,
         )?;
         let matrix_hit = options.stop_after_first && has_verified_matrix(&extras);
-        let primary = if !matrix_hit && (shared_retail || mask & PRIMARY_RETAIL != 0) {
-            Some(self.scan_primary(image, options, &coverage, shared_retail, mask)?)
+        let primary = if !matrix_hit && mask & RETAIL_MASK != 0 {
+            Some(self.scan_primary(image, options, &coverage, mask)?)
         } else {
             None
         };
@@ -303,7 +283,7 @@ impl Scanner {
                 extras.extend(bar_patches::read(pixels, size, mask, &reads, &extras));
             }
             if reads.is_empty() {
-                unread_frame_copies(image, additional_mask, pixels, &mut extras);
+                unread_frame_copies(image, mask, pixels, &mut extras);
             }
             extras
         };
@@ -368,7 +348,6 @@ impl Scanner {
         image: Image<'_>,
         options: ScanOptions,
         coverage: &[crate::Quad],
-        shared_retail: bool,
         mask: u64,
     ) -> Result<crate::Result, Error> {
         crate::pipeline::scan(
@@ -377,18 +356,11 @@ impl Scanner {
             crate::pipeline::ScanContext {
                 options,
                 consolidate: false,
-                shared_retail,
                 selected: mask,
             },
             coverage,
         )
     }
-}
-
-/// The formats swept over the whole image when no retail format is selected. Code 39 joins
-/// on large frames, where localized boxes miss small labels.
-fn swept_without_retail(large: bool) -> u64 {
-    ITF | CODE128 | if large { CODE39 } else { 0 }
 }
 
 fn has_verified_matrix(scans: &[barcode_multiformat::Scan]) -> bool {
@@ -404,7 +376,7 @@ fn requested_primary(primary: Option<&crate::Result>, mask: u64) -> (Vec<Read>, 
         return (Vec::new(), Vec::new());
     };
     let reads = primary_reads(result).into_iter();
-    let reads = reads.chain(result.retail.iter().cloned());
+    let reads = reads.chain(result.short.iter().cloned());
     let reads: Vec<_> = reads.filter_map(|read| requested(read, mask)).collect();
     let unread = unread_regions(result, &reads);
     (reads, unread)
@@ -1078,6 +1050,14 @@ pub(crate) fn contains_point(point: [f64; 2], quad: &crate::Quad) -> bool {
     area.abs() > 1e-6 && !(positive && negative)
 }
 
+/// Whether one of `coverage` contains all of `polygon`.
+#[cfg(not(feature = "low"))]
+pub(crate) fn covered(polygon: &crate::Quad, coverage: &[crate::Quad]) -> bool {
+    coverage
+        .iter()
+        .any(|quad| polygon.iter().all(|point| contains_point(*point, quad)))
+}
+
 #[cfg(not(feature = "low"))]
 pub(crate) fn uncovered_mask(
     proposals: &[crate::Proposal],
@@ -1088,12 +1068,7 @@ pub(crate) fn uncovered_mask(
         .iter()
         .enumerate()
         .fold(initial, |mask, (i, proposal)| {
-            if coverage.iter().any(|quad| {
-                proposal
-                    .polygon
-                    .iter()
-                    .all(|point| contains_point(*point, quad))
-            }) {
+            if covered(&proposal.polygon, coverage) {
                 mask & !(1_u64 << i)
             } else {
                 mask
@@ -1125,7 +1100,6 @@ pub(crate) fn fast_additional(
     let (mut scans, _) = scan_additional(
         image,
         mask,
-        mask & RETAIL_MASK != 0,
         options.stop_after_first,
         &mut scanner.additional_gray,
     )?;
@@ -1151,11 +1125,6 @@ pub(crate) fn fast_additional(
     Ok((reads, distinct_regions(unread)))
 }
 
-/// Linear formats that Medium and above read only with the whole-image sweep:
-/// GS1 `DataBar` (stacked rows), `DataBar` Expanded and the opt-in linear formats with their
-/// own reader. Telepen is read by localized recovery like the other non-retail linear formats.
-const SWEPT: u64 = DATA_BAR | DATA_BAR_EXPANDED | (ENGINE_OPT_IN_MASK & !TELEPEN);
-
 /// Run the linear reader before primary discovery so strong reads can guide deep retries.
 #[expect(
     clippy::too_many_lines,
@@ -1164,72 +1133,49 @@ const SWEPT: u64 = DATA_BAR | DATA_BAR_EXPANDED | (ENGINE_OPT_IN_MASK & !TELEPEN
 fn scan_additional(
     image: Image<'_>,
     mask: u64,
-    retail: bool,
     stop_after_first: bool,
     gray: &mut Vec<u8>,
 ) -> Result<(Vec<barcode_multiformat::Scan>, Vec<crate::Quad>), Error> {
-    let enabled = mask & !PRIMARY_RETAIL;
-    if enabled == 0 {
+    let matrix = mask & !LINEAR_MASK;
+    // Low sweeps the image for every linear format that is not read in its boxes alone.
+    // Medium reads them in localized boxes. It sweeps every image for `DataBar`, whose
+    // stacked rows no box shows, large frames for Code 128 and Code 39, as the many small
+    // fields of label photos vanish on the 768-pixel localization raster, and with no retail
+    // format selected every frame for ITF and Code 128.
+    let swept = mask
+        & if LOW {
+            LINEAR_MASK & !PRIMARY_RETAIL
+        } else {
+            let large = is_large_frame(image.width, image.height);
+            let retail = mask & RETAIL_MASK != 0;
+            DATA_BAR
+                | DATA_BAR_EXPANDED
+                | (if large { CODE128 | CODE39 } else { 0 })
+                | (if retail { 0 } else { CODE128 | ITF })
+        };
+    // Localized recovery runs on the original image. Only the readers here and the caller's
+    // `DataBar` patches use the grayscale copy.
+    let whole_image = swept | matrix;
+    if whole_image == 0 {
         return Ok((Vec::new(), Vec::new()));
     }
-    // Localized linear recovery reads the other linear formats inside segment-voting boxes. The
-    // whole-image sweep stays for DataBar (stacked rows) and, outside Medium's shared retail
-    // scan, EAN-8 and UPC-E; for the rest it only added wrong reads and time. DataBar
-    // Limited is swept too: a symbol only ten modules tall shrinks to a few pixels on the
-    // 768-pixel localization raster of a large photo, and so does its box. Low keeps the
-    // full sweep.
-    let swept = if LOW {
-        LINEAR_MASK
-    } else {
-        SWEPT | barcode_multiformat::formats::DATA_BAR_LIMITED
-    };
-    let linear = enabled & LINEAR_MASK & swept;
-    let matrix = enabled & !LINEAR_MASK;
-    // Retail boxes come from a 768-pixel localization raster, on which the many small fields
-    // of large label photos vanish. With retail selected, Medium therefore sweeps frames above
-    // twice that raster for Code 128 and Code 39; ITF is left to localized recovery, which
-    // reads it at a fraction of the cost. `swept_without_retail` lists the sweep without retail.
-    let large = is_large_frame(image.width, image.height);
-    let preserved = if LOW {
-        0
-    } else {
-        enabled
-            & if !retail {
-                swept_without_retail(large)
-            } else if large {
-                CODE128 | CODE39
-            } else {
-                0
-            }
-    };
-    // Localized recovery runs separately on the original image. When no
-    // whole-image reader is selected, its grayscale copy would be unused.
-    if linear | preserved | matrix == 0 {
-        return Ok((Vec::new(), Vec::new()));
-    }
-    let qr_effort = usize::from(!LOW);
     let pixels = if image.channels == 1 && image.stride == image.width {
         &image.data[..image.width * image.height]
     } else {
         gray_image(image, gray)?;
         gray.as_slice()
     };
+    let qr_effort = usize::from(!LOW);
     let mut scans = Vec::new();
     let mut coverage = Vec::new();
     // QR and MaxiCode selected with other 2D formats are reader groups of their
     // own, so they get the reader and recoveries of a single-format selection.
-    // Whether a selection is QR-only or Data Matrix-only decides the 2D recoveries. Where
-    // Medium moves EAN-8 and UPC-E to the primary retail scan, they do not count, with
-    // or without add-ons.
-    #[cfg(not(feature = "low"))]
-    let two_d_mask = mask & !SHORT_RETAIL;
     let qr_apart = matrix & QR_CODE != 0 && matrix != QR_CODE;
     let maxi_apart = matrix & MAXI_CODE != 0 && matrix != MAXI_CODE;
     let matrix_rest =
         matrix & !(if qr_apart { QR_CODE } else { 0 } | if maxi_apart { MAXI_CODE } else { 0 });
     let groups: Vec<(u64, usize)> = [
-        (linear & !preserved, 0),
-        (preserved, 0),
+        (swept, 0),
         (
             matrix_rest,
             if matrix_rest & !(QR_CODE | MICRO_QR_CODE) == 0 {
@@ -1261,7 +1207,6 @@ fn scan_additional(
             pixels,
             [image.width, image.height],
             selected,
-            AddOn::Ignore,
             level,
             COMPILED_MODE,
             &mut binary_images,
@@ -1285,7 +1230,6 @@ fn scan_additional(
                 &smaller,
                 [width, height],
                 selected,
-                AddOn::Ignore,
                 level,
                 COMPILED_MODE,
                 &mut Thresholds::new(&smaller, width, height),
@@ -1364,10 +1308,8 @@ fn scan_additional(
                 scan.barcodes
                     .iter()
                     .filter(|b| {
-                        let checked = matches!(b.format.as_str(), "EAN8" | "UPCE" | "Code128")
-                            && b.support >= 3
-                            && b.error <= 0.08;
-                        let unchecked = matches!(b.format.as_str(), "Code39" | "ITF")
+                        let checked = b.format == "Code128" && b.support >= 3 && b.error <= 0.08;
+                        let unchecked = b.format == "Code39"
                             && b.support >= 8
                             && b.error <= 0.035
                             && b.text.len() >= 8;
@@ -1465,7 +1407,7 @@ fn scan_additional(
     ));
     // Foreground thresholds for unresolved QR frames.
     #[cfg(not(feature = "low"))]
-    if qr_foreground_wanted(two_d_mask, matrix, image.width * image.height, &scans)
+    if qr_foreground_wanted(mask, matrix, image.width * image.height, &scans)
         && pixels.iter().any(|&value| value != 0 && value != 255)
     {
         scans.push(barcode_research_core::qr_frontend::scan_foreground(
@@ -1524,7 +1466,7 @@ fn unread_frame_copies(
     pixels: &[u8],
     scans: &mut Vec<barcode_multiformat::Scan>,
 ) {
-    let matrix = mask & !PRIMARY_RETAIL & !LINEAR_MASK;
+    let matrix = mask & !LINEAR_MASK;
     if scans.iter().any(|scan| !scan.barcodes.is_empty()) {
         return;
     }
@@ -1591,7 +1533,8 @@ fn qr_foreground_wanted(
     pixel_count: usize,
     scans: &[barcode_multiformat::Scan],
 ) -> bool {
-    let selected = mask == QR_CODE || (matrix & QR_CODE != 0 && pixel_count <= SMALL_FRAME_PIXELS);
+    let selected = mask & !SHORT_RETAIL == QR_CODE
+        || (matrix & QR_CODE != 0 && pixel_count <= SMALL_FRAME_PIXELS);
     selected
         && pixel_count <= QR_RECOVERY_MAX_PIXELS
         && !scans.iter().any(has_qr_read)
@@ -1615,22 +1558,12 @@ fn medium_retries(
     pixels: &[u8],
     [width, height]: [usize; 2],
     matrix: u64,
-    selected: u64,
+    mask: u64,
     level: usize,
     scan: &barcode_multiformat::Scan,
 ) -> Vec<barcode_multiformat::Scan> {
     // Retries belong to single-format reader groups, such as the QR group of an
     // EAN-13 and QR selection; groups of several formats keep their first pass.
-    let mask = selected;
-    // Large label photos carry many short Code 128 fields. Once the sweep read one, a sweep
-    // with twice the lines and diagonal angles finds the others; retail photos rarely pay.
-    if mask & CODE128 != 0
-        && mask & RETAIL_MASK == 0
-        && is_label_sheet_sized(width, height)
-        && scan.barcodes.iter().any(|b| b.format == "Code128")
-    {
-        return vec![scan_reader(pixels, width, height, mask, 1)];
-    }
     if !scan.barcodes.is_empty() {
         return Vec::new();
     }
@@ -2456,29 +2389,8 @@ pub(crate) fn scan_reader_with_mode(
         pixels,
         [width, height],
         mask,
-        AddOn::Ignore,
         effort,
         mode,
-        &mut binary_images,
-    )
-}
-
-/// [`scan_reader`] that attaches confirmed EAN/UPC add-ons to retail reads.
-pub(crate) fn scan_reader_add_ons(
-    pixels: &[u8],
-    width: usize,
-    height: usize,
-    mask: u64,
-    effort: usize,
-) -> barcode_multiformat::Scan {
-    let mut binary_images = Thresholds::new(pixels, width, height);
-    scan_reader_with(
-        pixels,
-        [width, height],
-        mask,
-        AddOn::Read,
-        effort,
-        COMPILED_MODE,
         &mut binary_images,
     )
 }
@@ -2489,14 +2401,13 @@ fn scan_reader_with(
     pixels: &[u8],
     [width, height]: [usize; 2],
     mask: u64,
-    add_on: AddOn,
     effort: usize,
     mode: DetectorMode,
     binary_images: &mut Thresholds<'_>,
 ) -> barcode_multiformat::Scan {
-    if add_on == AddOn::Ignore && mask & AZTEC != 0 && mask & !MATRIX_MASK == 0 {
+    if mask & AZTEC != 0 && mask & !MATRIX_MASK == 0 {
         crate::matrix_frontend::scan(pixels, width, height, mask, effort, binary_images)
-    } else if add_on == AddOn::Ignore && mask == QR_CODE {
+    } else if mask == QR_CODE {
         barcode_research_core::qr_frontend::scan_with_images(
             pixels,
             width,
@@ -2509,12 +2420,7 @@ fn scan_reader_with(
             pixels,
             width,
             height,
-            barcode_multiformat::Request {
-                mask,
-                add_on,
-                effort,
-                mode,
-            },
+            barcode_multiformat::Request { mask, effort, mode },
             binary_images,
         )
     }

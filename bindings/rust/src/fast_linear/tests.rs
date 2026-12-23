@@ -129,7 +129,6 @@ fn nearby_confirmation_counts_distinct_rows_and_preserves_extent() {
     );
     let read = || linear::Read {
         decoded: true,
-        addon: None,
         codabar_start_stop: None,
         format: "Code128",
         text: "example".into(),
@@ -173,7 +172,6 @@ fn truncated_proposal_is_not_a_cropped_image() {
     let image = ImageView::new(&pixels, 100, 60, 1, 100).unwrap();
     let read = linear::Read {
         decoded: true,
-        addon: None,
         codabar_start_stop: None,
         format: "ITF",
         text: "0240".into(),
@@ -288,7 +286,7 @@ fn blurred_boxes_are_read_from_their_gray_levels() {
     assert_eq!(read_blurred(ean13, RETAIL_MASK), ["4002575076905"]);
     // Start B, six characters, check character, stop.
     let code128 = b"11010010000101000110001001110011010001011000110011100101000100011011001011100100111011001100011101011";
-    assert_eq!(read_blurred(code128, COMMON_LINEAR_MASK), ["A1B2C3"]);
+    assert_eq!(read_blurred(code128, BOXES_ONLY), ["A1B2C3"]);
     // Without a start or stop, the value is that from left to right.
     let mut bars = *b"10010011100111001110010011100111001001001001";
     let mask = barcode_multiformat::formats::PHARMACODE;
@@ -317,7 +315,7 @@ fn symbols_side_by_side_in_one_blurred_box_are_all_read() {
             let reads = recover_gray_linear(
                 gray_image(&pixels, width, height),
                 [&boxed],
-                &gray_symbologies(COMMON_LINEAR_MASK),
+                &gray_symbologies(BOXES_ONLY),
                 &[],
                 &mut barcode_research_core::fast_profile::Sampler::default(),
             )
@@ -416,7 +414,6 @@ fn speck_retries_stay_bounded_in_boxes_without_reads() {
     // Once a row decoded, the box keeps retrying.
     let read = linear::Read {
         decoded: true,
-        addon: None,
         codabar_start_stop: None,
         format: "EAN8",
         text: "96385074".into(),

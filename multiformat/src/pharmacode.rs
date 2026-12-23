@@ -180,7 +180,6 @@ fn fit(r: &[f32], s: usize, end: usize) -> Option<Read> {
     }
     Some(Read {
         decoded: true,
-        addon: None,
         codabar_start_stop: None,
         format: "Pharmacode",
         text: value.to_string(),

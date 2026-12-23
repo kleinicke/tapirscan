@@ -99,13 +99,87 @@ fn either_polarity<T>(
     })
 }
 
-/// The retail symbol of the selected formats in box `q` (see [`gray_ean`]).
+/// The retail symbols of the selected formats in box `q` (see [`gray_ean`]), which may hold
+/// several side by side.
 pub(crate) fn read_gray_retail(
     im: ImageView<'_>,
     q: Quad,
     selected: u64,
     sampler: &mut Sampler,
-) -> Option<Read> {
+) -> Vec<Read> {
+    match read_gray_symbol(im, q, selected, true, sampler) {
+        Ok(read) => read.into_iter().collect(),
+        Err(parts) => parts
+            .into_iter()
+            .filter_map(|[from, to]| {
+                let part = quad(q, from, to, 0., 1.);
+                read_gray_symbol(im, part, selected, false, sampler).ok()?
+            })
+            .collect(),
+    }
+}
+
+/// The centers of the dark lines in `row`, each darker by `swing` than the light beside it.
+fn dark_lines(row: &[f32], swing: f32) -> Vec<usize> {
+    let mut lines = Vec::new();
+    let (mut extreme, mut dark) = (0, true);
+    for (i, &value) in row.iter().enumerate() {
+        let beyond = if dark {
+            row[extreme] - value
+        } else {
+            value - row[extreme]
+        };
+        if beyond > 0. {
+            extreme = i;
+        } else if -beyond > swing {
+            if dark {
+                lines.push(extreme);
+            }
+            (extreme, dark) = (i, !dark);
+        }
+    }
+    lines
+}
+
+/// The shares of `row` that symbols side by side take: evenly spaced dark lines between gaps
+/// wider than any in a symbol. `None` for fewer than two.
+fn side_by_side(row: &[f32]) -> Option<Vec<[f64; 2]>> {
+    /// Fewest bars of a symbol, with some blurred together: UPC-E has 17.
+    const BARS: usize = 10;
+    /// Share of the contrast that a bar needs, less than all of it under glare.
+    const SWING: f32 = 0.15;
+    /// Least distance of the bars beside a gap, in average distances: these are 3.5 modules, at
+    /// most 6 in a symbol, and two quiet zones have 14.
+    const GAP: f64 = 3.;
+    let range = row
+        .iter()
+        .fold([f32::MAX, f32::MIN], |r, &v| [r[0].min(v), r[1].max(v)]);
+    let bars = dark_lines(row, SWING * (range[1] - range[0]));
+    let mut distances: Vec<usize> = bars.windows(2).map(|b| b[1] - b[0]).collect();
+    distances.sort_unstable();
+    let most = 2 * distances.get(distances.len() / 2)?;
+    distances.retain(|&d| d <= most);
+    let distance = usize_f64(distances.iter().sum()) / usize_f64(distances.len());
+    let parts: Vec<_> = bars
+        .chunk_by(|a, b| usize_f64(b - a) < GAP * distance)
+        .filter(|symbol| symbol.len() >= BARS)
+        .map(|symbol| {
+            let ends = [symbol[0], symbol[symbol.len() - 1]].map(usize_f64);
+            [ends[0] - distance / 6., ends[1] + distance / 6.].map(|x| x / usize_f64(row.len()))
+        })
+        .collect();
+    (parts.len() > 1).then_some(parts)
+}
+
+/// The retail symbol of the selected formats in box `q`, or where [`side_by_side`] sees
+/// several if they are to be `split`.
+fn read_gray_symbol(
+    im: ImageView<'_>,
+    q: Quad,
+    selected: u64,
+    split: bool,
+    sampler: &mut Sampler,
+) -> Result<Option<Read>, Vec<[f64; 2]>> {
     const ROWS: usize = 13;
     const PAD: f64 = 0.25;
     /// Samples of a row; more are averaged.
@@ -119,6 +193,13 @@ pub(crate) fn read_gray_retail(
         sampler.sample_limited(im, point(q, -PAD, v), point(q, 1. + PAD, v), 2., 4096);
         add(&mut sum, sampler.values());
     }
+    if split {
+        let last = usize_f64(sum.len() - 1);
+        let at = |u: f64| f64_usize((u + PAD) / (1. + 2. * PAD) * last);
+        if let Some(parts) = side_by_side(&sum[at(0.)..at(1.)]) {
+            return Err(parts);
+        }
+    }
     let group = sum.len().div_ceil(SAMPLES);
     let scale = 1. / usize_f32(ROWS * group);
     let row: Vec<f32> = sum
@@ -130,7 +211,7 @@ pub(crate) fn read_gray_retail(
     let at = |u: f64| f64_f32(((u + PAD) / (1. + 2. * PAD) * last + 0.5) / group - 0.5);
     let share = |x: f32| ((f64::from(x) + 0.5) * group - 0.5) / last * (1. + 2. * PAD) - PAD;
     let inner = [at(0.), at(1.)];
-    [
+    Ok([
         (EAN13 | UPCA, Symbol::Ean13, "EAN13"),
         (EAN8, Symbol::Ean8, "EAN8"),
         (UPCE, Symbol::Upce, "UPCE"),
@@ -141,7 +222,7 @@ pub(crate) fn read_gray_retail(
         let found = either_polarity(&row, inner, |row| gray_ean::read(symbol, row, inner))?;
         let ends = found.ends.map(share);
         Some(gray_read(q, ends, found.text, format, SUPPORT))
-    })
+    }))
 }
 
 /// The symbologies of the formats in `mask` that [`recover_gray_linear`] reads.
@@ -407,5 +488,47 @@ fn agreement(upper: &[f32], lower: &[f32], inner: [f32; 2]) -> f32 {
         cross / energy.sqrt()
     } else {
         0.
+    }
+}
+
+#[cfg(test)]
+mod side_by_side_tests {
+    use super::side_by_side;
+
+    /// Lines of the given widths in modules of four samples, dark first, on light ground.
+    fn draw(symbols: usize, light: impl Fn(f32) -> f32) -> Vec<f32> {
+        const WIDTHS: [usize; 11] = [1, 1, 2, 3, 1, 1, 4, 1, 1, 2, 1];
+        let mut dark = Vec::new();
+        for _ in 0..symbols {
+            dark.extend([false; 4 * 7]);
+            for (line, width) in WIDTHS.repeat(3).into_iter().enumerate() {
+                dark.extend(vec![line % 2 == 0; 4 * width]);
+            }
+            dark.extend([false; 4 * 7]);
+        }
+        let last = super::usize_f32(dark.len() - 1);
+        let shade = |(i, dark)| {
+            if dark {
+                light(super::usize_f32(i) / last)
+            } else {
+                220.
+            }
+        };
+        dark.into_iter().enumerate().map(shade).collect()
+    }
+
+    #[test]
+    fn a_row_of_symbols_is_divided_at_its_gaps() {
+        assert!(side_by_side(&draw(1, |_| 40.)).is_none());
+        // The bars of the middle symbol are washed out by glare.
+        let glare = |x: f32| 40. + 130. * (1. - (3. * (2. * x - 1.)).abs()).max(0.);
+        for shade in [(|_| 40.) as fn(f32) -> f32, glare] {
+            let parts = side_by_side(&draw(3, shade)).unwrap();
+            assert_eq!(parts.len(), 3);
+            for (i, [from, to]) in (0_u32..).zip(parts) {
+                let [left, right] = [7., 7. + 54.].map(|m| (f64::from(i) + m / 68.) / 3.);
+                assert!((from - left).abs() < 0.01 && (to - right).abs() < 0.01);
+            }
+        }
     }
 }

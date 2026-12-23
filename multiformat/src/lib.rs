@@ -68,11 +68,10 @@ pub mod reed_prime;
 pub mod reed_solomon;
 pub mod regions;
 mod resample;
-mod retail_gray;
-pub mod retail_profile;
 pub mod rm4scc;
 pub mod rmqr;
 mod rmqr_tables;
+mod row_sweep;
 pub mod small_symbols;
 mod telepen;
 pub mod two_of_five;
@@ -84,20 +83,6 @@ pub const MAX_IMAGE_SIDE: usize = 65_535;
 pub const MAX_IMAGE_PIXELS: usize = 256 * 1024 * 1024;
 /// Largest accepted pixel-buffer layout, in bytes: 1 GiB.
 pub const MAX_IMAGE_BYTES: usize = 1024 * 1024 * 1024;
-/// EAN/UPC, Code 128, Code 39 and ITF: the formats the nested-threshold row pass reads.
-const NESTED_PASS_FORMATS: u64 = formats::COMMON_LINEAR_MASK;
-
-// Threshold passes of one scanline, in order. Effort 0 takes only the global (Otsu)
-// threshold; higher efforts add the adaptive threshold. There, axial lines with
-// EAN-8 add three retail-only passes: retail profile runs,
-// then the sharpened row under the global and the adaptive threshold. A nested
-// threshold of the dark range follows last for the common linear formats.
-/// Global (Otsu) threshold of the row.
-const GLOBAL_PASS: usize = 0;
-/// Retail profile runs; the first retail-only pass.
-const RETAIL_PROFILE_PASS: usize = 2;
-/// The sharpened row under the global, then the adaptive threshold.
-const SHARPENED_PASS: usize = 3;
 
 /// One symbol in a structured-append sequence; index is one-based. Assembly is
 /// deliberately left to callers because distinct frames can contain repeats.
@@ -150,31 +135,6 @@ pub struct Scan {
     pub unfinished: bool,
     pub lines: usize,
 }
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "Profile, decode, GS1, reader-initialization and linkage flags are independent read properties."
-)]
-struct Group {
-    profile_only: bool,
-    decoded: bool,
-    addon: Option<String>,
-    addon_support: usize,
-    codabar_start_stop: Option<&'static str>,
-    format: String,
-    text: String,
-    angle: f32,
-    lo: f32,
-    hi: f32,
-    top: f32,
-    bottom: f32,
-    support: usize,
-    error: f32,
-    gs1: bool,
-    reader_initialization: bool,
-    linked: bool,
-    last_line: usize,
-}
-
 fn histogram(row: &[u8]) -> [usize; 256] {
     let mut hist = [0usize; 256];
     if row.len() >= 512 {
@@ -209,23 +169,6 @@ fn threshold(row: &[u8], mode: usize) -> Vec<bool> {
     let mut bits = Vec::with_capacity(row.len());
     threshold_into(row, mode, &mut bits);
     bits
-}
-fn nested_threshold_into(row: &[u8], upper: u8, bits: &mut Vec<bool>) {
-    bits.clear();
-    bits.reserve(row.len());
-    {
-        let mut hist = [0usize; 256];
-        for &v in row {
-            if v <= upper {
-                hist[v as usize] += 1;
-            }
-        }
-        let count: usize = hist.iter().sum();
-        let cut = binarization::otsu_cut_or(&hist, count, 128);
-        // The cut is a histogram bin; comparing bytes lets the loop vectorize.
-        let cut = u8::try_from(cut).expect("histogram has 256 bins");
-        bits.extend(row.iter().map(|&v| v <= cut));
-    }
 }
 fn threshold_into(row: &[u8], mode: usize, bits: &mut Vec<bool>) {
     bits.clear();
@@ -458,38 +401,6 @@ fn refine_run_offsets_into(offsets: &[usize], row: &[u8], reverse: bool, widths:
     }
     widths.push(crate::numeric::usize_f32(row.len()) - last_edge);
 }
-fn direction_agrees(image: &[u8], width: usize, height: usize, group: &Group) -> bool {
-    let cos_angle = group.angle.cos();
-    let sin_angle = group.angle.sin();
-    let mut xx = 0f64;
-    let mut yy = 0f64;
-    let mut xy = 0f64;
-    for j in 0_u8..5 {
-        for i in 0_u8..64 {
-            let along = group.lo + (group.hi - group.lo) * (f32::from(i) + 0.5) / 64.;
-            let cross = group.top + (group.bottom - group.top) * (f32::from(j) + 0.5) / 5.;
-            let x = crate::numeric::f32_isize((along * cos_angle - cross * sin_angle).round());
-            let y = crate::numeric::f32_isize((along * sin_angle + cross * cos_angle).round());
-            if x < 1 || y < 1 || x >= (width).cast_signed() - 1 || y >= (height).cast_signed() - 1 {
-                continue;
-            }
-            let at = (y).cast_unsigned() * width + (x).cast_unsigned();
-            let dx = f64::from(image[at + 1]) - f64::from(image[at - 1]);
-            let dy = f64::from(image[at + width]) - f64::from(image[at - width]);
-            xx += dx * dx;
-            yy += dy * dy;
-            xy += dx * dy;
-        }
-    }
-    let anisotropy = (xx - yy).hypot(2. * xy);
-    if anisotropy < (xx + yy) * 0.35 || anisotropy < 100. {
-        return true;
-    }
-    let agreement = ((xx - yy) * f64::from((2. * group.angle).cos())
-        + 2. * xy * f64::from((2. * group.angle).sin()))
-        / anisotropy;
-    agreement >= 0.55
-}
 /// Whose retry limits the detectors of a scan take.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DetectorMode {
@@ -527,11 +438,7 @@ impl DetectorMode {
     }
 }
 
-/// Scan a row-major grayscale image for the formats selected by `mask`.
-///
-/// Effort 0 uses axial scanlines; 1 adds diagonal and adaptive-threshold retries.
-/// `effort` also serves as the mode of [`scan_for_mode`]. Invalid dimensions or a short image buffer return an empty
-/// scan. Results include qualified unread regions.
+/// [`scan_for_mode`] with `effort` as its mode.
 #[cfg(test)]
 fn scan(image: &[u8], width: usize, height: usize, mask: u64, effort: usize) -> Scan {
     scan_for_mode(
@@ -556,12 +463,7 @@ fn scan_for_mode(
     mode: DetectorMode,
 ) -> Scan {
     let mut binary_images = binarization::Images::new(image, width, height);
-    let request = Request {
-        mask,
-        add_on: linear::AddOn::Ignore,
-        effort,
-        mode,
-    };
+    let request = Request { mask, effort, mode };
     scan_with_images(image, width, height, request, &mut binary_images)
 }
 
@@ -569,7 +471,6 @@ fn scan_for_mode(
 #[derive(Clone, Copy)]
 pub struct Request {
     pub mask: u64,
-    pub add_on: linear::AddOn,
     pub effort: usize,
     pub mode: DetectorMode,
 }
@@ -577,10 +478,6 @@ pub struct Request {
 /// Scan a row-major grayscale image as `request` asks, with a threshold cache of the
 /// same `image` that other readers of the frame share. Thresholds are
 /// deterministic, so the scan equals one with a fresh cache.
-#[expect(
-    clippy::too_many_lines,
-    reason = "The scanner orchestrator keeps reader order, deduplication and aggregate unfinished-work accounting in one transaction."
-)]
 pub fn scan_with_images(
     image: &[u8],
     width: usize,
@@ -588,12 +485,7 @@ pub fn scan_with_images(
     request: Request,
     binary_images: &mut binarization::Images<'_>,
 ) -> Scan {
-    let Request {
-        mask,
-        add_on,
-        effort,
-        mode,
-    } = request;
+    let Request { mask, effort, mode } = request;
     if width == 0 || height == 0 || width.checked_mul(height).is_none_or(|n| n > image.len()) {
         return Scan {
             barcodes: vec![],
@@ -631,524 +523,7 @@ pub fn scan_with_images(
             lines: 0,
         };
     }
-    // Exact constant-background exclusion: all pixels outside this rectangle
-    // equal image[0]. Skip only lines whose rounded sample positions cannot
-    // intersect it. No threshold, format, successful read or annotation gates it.
-    let background = image[0];
-    let mut active = [width, height, 0usize, 0usize];
-    for (y, row) in image[..width * height].chunks_exact(width).enumerate() {
-        if let Some(left) = row.iter().position(|&value| value != background) {
-            let right = row
-                .iter()
-                .rposition(|&value| value != background)
-                .unwrap_or(left);
-            active[0] = active[0].min(left);
-            active[1] = active[1].min(y);
-            active[2] = active[2].max(right);
-            active[3] = active[3].max(y);
-        }
-    }
-    // Effort 1 without retail formats: twice as many lines on large frames keep short
-    // fields of label photos between two lines.
-    let dense = effort > 0 && mask & formats::RETAIL_MASK == 0;
-    let step = crate::numeric::usize_f32(
-        (width.min(height) / if effort > 0 { 120 } else { 64 })
-            .clamp(2, if dense { 8 } else { 16 }),
-    );
-    let angles: &[f32] = if effort > 0 {
-        &[0., 90., 45., -45.]
-    } else {
-        &[0., 90.]
-    };
-    let mut groups: Vec<Group> = Vec::new();
-    let mut databar_stacked = databar::Stacked::default();
-    let mut expanded_stacked = expanded::Stacked::default();
-    let mut row = Vec::new();
-    let mut bits = Vec::new();
-    let mut previous_bits = Vec::new();
-    let mut refined = Vec::new();
-    let mut offsets = Vec::new();
-    let mut integer_runs = Vec::new();
-    let mut dummy_integer_offsets = Vec::new();
-    let mut cached_row = Vec::new();
-    let mut cached_reads: Vec<(usize, linear::Read, usize, usize)> = Vec::new();
-    let mut line_id = 0;
-    let mut along_points = Vec::new();
-    for &deg in angles {
-        cached_row.clear();
-        cached_reads.clear();
-        let angle = deg.to_radians();
-        #[expect(
-            clippy::float_cmp,
-            reason = "Preset angles are exact constants; equality selects axial fast paths."
-        )]
-        let (cos_angle, sin_angle) = if deg == 0. {
-            (1., 0.)
-        } else if deg == 90. {
-            (0., 1.)
-        } else {
-            (angle.cos(), angle.sin())
-        };
-        let corners = [
-            [0., 0.],
-            [crate::numeric::usize_f32(width) - 1., 0.],
-            [
-                crate::numeric::usize_f32(width) - 1.,
-                crate::numeric::usize_f32(height) - 1.,
-            ],
-            [0., crate::numeric::usize_f32(height) - 1.],
-        ];
-        let mut amin = f32::INFINITY;
-        let mut amax = f32::NEG_INFINITY;
-        let mut bmin = f32::INFINITY;
-        let mut bmax = f32::NEG_INFINITY;
-        for [x, y] in corners {
-            amin = amin.min(x * cos_angle + y * sin_angle);
-            amax = amax.max(x * cos_angle + y * sin_angle);
-            bmin = bmin.min(-x * sin_angle + y * cos_angle);
-            bmax = bmax.max(-x * sin_angle + y * cos_angle);
-        }
-        // These products depend only on the angle and along-line index. Share
-        // them across scanlines with the per-sample f32 operation order.
-        along_points.clear();
-        #[expect(
-            clippy::float_cmp,
-            reason = "Fixed preset axes have exact unit components."
-        )]
-        if cos_angle != 1. && sin_angle != 1. {
-            along_points.extend(
-                (0..=crate::numeric::f32_usize((amax - amin).ceil())).map(|i| {
-                    let along = amin + crate::numeric::usize_f32(i);
-                    [along * cos_angle, along * sin_angle]
-                }),
-            );
-        }
-        let (mut active_min, mut active_max) = (f32::INFINITY, f32::NEG_INFINITY);
-        if active[0] < width {
-            for x in [active[0], active[2]] {
-                for y in [active[1], active[3]] {
-                    let projected = -crate::numeric::usize_f32(x) * sin_angle
-                        + crate::numeric::usize_f32(y) * cos_angle;
-                    active_min = active_min.min(projected - 2.);
-                    active_max = active_max.max(projected + 2.);
-                }
-            }
-        }
-        let mut b = bmin + (step * 0.5).min((bmax - bmin) * 0.5);
-        while b <= bmax {
-            if b < active_min || b > active_max {
-                line_id += 1;
-                b += step;
-                continue;
-            }
-            row.clear();
-            bits.clear();
-            previous_bits.clear();
-            refined.clear();
-            offsets.clear();
-            integer_runs.clear();
-            dummy_integer_offsets.clear();
-            let mut start = amin;
-            #[expect(
-                clippy::float_cmp,
-                reason = "Preset angles are exact constants; equality selects axial fast paths."
-            )]
-            if deg == 0. {
-                let y = crate::numeric::f32_usize(b.round());
-                row.extend_from_slice(&image[y * width..(y + 1) * width]);
-            } else if deg == 90. {
-                let x = crate::numeric::f32_usize((-b).round());
-                row.extend((0..height).map(|y| image[y * width + x]));
-            } else {
-                // Intersect this scanline with the image before sampling. A
-                // one-pixel conservative margin plus the per-sample rounded
-                // coordinate checks keep the sampled row grid unchanged.
-                let mut lo = amin;
-                let mut hi = amax;
-                for (coefficient, offset, extent) in [
-                    (cos_angle, -b * sin_angle, width),
-                    (sin_angle, b * cos_angle, height),
-                ] {
-                    if coefficient.abs() > 1e-6 {
-                        let a = (-0.5 - offset) / coefficient;
-                        let z = (crate::numeric::usize_f32(extent) - 0.5 - offset) / coefficient;
-                        lo = lo.max(a.min(z));
-                        hi = hi.min(a.max(z));
-                    }
-                }
-                let first =
-                    ((crate::numeric::f32_isize((lo - amin).floor()) - 1).max(0)).cast_unsigned();
-                let last =
-                    ((crate::numeric::f32_isize((hi - amin).ceil()) + 1).max(0)).cast_unsigned();
-                let offset_x = b * sin_angle;
-                let offset_y = b * cos_angle;
-                let point = |i: usize| {
-                    let [along_x, along_y] = along_points[i];
-                    [
-                        crate::numeric::f32_isize((along_x - offset_x).round()),
-                        crate::numeric::f32_isize((along_y + offset_y).round()),
-                    ]
-                };
-                let valid = |i| {
-                    let [x, y] = point(i);
-                    x >= 0 && y >= 0 && x.cast_unsigned() < width && y.cast_unsigned() < height
-                };
-                let mut end = last.saturating_add(1).min(along_points.len());
-                let mut first = first.min(end);
-                while first < end && !valid(first) {
-                    first += 1;
-                }
-                while first < end && !valid(end - 1) {
-                    end -= 1;
-                }
-                if first < end {
-                    start = amin + crate::numeric::usize_f32(first);
-                    row.resize(end - first, background);
-                    let mut inner_lo = lo;
-                    let mut inner_hi = hi;
-                    for (coefficient, offset, low, high) in [
-                        (cos_angle, -offset_x, active[0], active[2]),
-                        (sin_angle, offset_y, active[1], active[3]),
-                    ] {
-                        let a = (crate::numeric::usize_f32(low) - 0.5 - offset) / coefficient;
-                        let z = (crate::numeric::usize_f32(high) + 0.5 - offset) / coefficient;
-                        inner_lo = inner_lo.max(a.min(z));
-                        inner_hi = inner_hi.min(a.max(z));
-                    }
-                    // Account conservatively for clipping arithmetic; pixels
-                    // beyond the exact active rectangle all equal background.
-                    let margin = 2. + 8. * f32::EPSILON * (amin.abs() + amax.abs());
-                    let inner_first =
-                        crate::numeric::f32_usize((inner_lo - amin - margin).floor().max(0.))
-                            .max(first);
-                    let inner_end =
-                        crate::numeric::f32_usize((inner_hi - amin + margin).ceil().max(0.))
-                            .saturating_add(1)
-                            .min(end);
-                    for i in inner_first..inner_end {
-                        let [x, y] = point(i);
-                        row[i - first] = image[y.cast_unsigned() * width + x.cast_unsigned()];
-                    }
-                }
-            }
-            line_id += 1;
-            if row.len() >= 40 && row.iter().any(|&v| v != row[0]) {
-                let reusable = mask & (linear::DATABAR | linear::DATABAR_EXPANDED) == 0;
-                if !reusable || row != cached_row {
-                    cached_reads.clear();
-                    let mut sharpened_row = None;
-                    let ordinary_passes = if effort == 0 {
-                        1
-                    } else if mask & linear::EAN8 != 0
-                        && (deg.abs() < 0.01 || (deg - 90.).abs() < 0.01)
-                    {
-                        5
-                    } else {
-                        2
-                    };
-                    let mut nested_upper = None;
-                    let passes = if effort > 0 && mask & NESTED_PASS_FORMATS != 0 {
-                        ordinary_passes + 1
-                    } else {
-                        ordinary_passes
-                    };
-                    for pass in 0..passes {
-                        let nested = pass == ordinary_passes;
-                        if nested {
-                            let Some(upper) = nested_upper else {
-                                continue;
-                            };
-                            nested_threshold_into(&row, upper, &mut bits);
-                            run_offsets_into(&bits, &mut offsets);
-                            refine_run_offsets_into(&offsets, &row, false, &mut refined);
-                        } else if pass == RETAIL_PROFILE_PASS {
-                            let (profile_bits, profile_r, profile_offsets) =
-                                retail_profile::runs(&row);
-                            bits = profile_bits;
-                            refined = profile_r;
-                            offsets = profile_offsets;
-                        } else if pass >= SHARPENED_PASS {
-                            let sharpened = sharpened_row
-                                .get_or_insert_with(|| retail_profile::sharpen_row(&row));
-                            threshold_into(sharpened, pass - SHARPENED_PASS, &mut bits);
-                            run_offsets_into(&bits, &mut offsets);
-                            refine_run_offsets_into(&offsets, sharpened, false, &mut refined);
-                        } else {
-                            threshold_into(&row, pass, &mut bits);
-                            // Refinement is unnecessary when the exact existing
-                            // duplicate-threshold check would discard this pass.
-                            if bits == previous_bits {
-                                continue;
-                            }
-                            run_offsets_into(&bits, &mut offsets);
-                            refine_run_offsets_into(&offsets, &row, false, &mut refined);
-                        }
-                        if pass == GLOBAL_PASS && refined.len() < 16 {
-                            let mut lower = 255;
-                            let mut upper = 0;
-                            for (&value, &black) in row.iter().zip(&bits) {
-                                if black {
-                                    lower = lower.min(value);
-                                    upper = upper.max(value);
-                                }
-                            }
-                            if upper.saturating_sub(lower) >= 6 {
-                                nested_upper = Some(upper);
-                            }
-                        }
-                        let mask = if nested {
-                            mask & NESTED_PASS_FORMATS
-                        } else if pass >= RETAIL_PROFILE_PASS {
-                            mask & linear::EAN8
-                        } else {
-                            mask
-                        };
-                        if mask & linear::CODABAR != 0 {
-                            runs_into(&bits, &mut integer_runs, &mut dummy_integer_offsets);
-                        } else {
-                            integer_runs.clear();
-                        }
-                        for reverse in [false, true] {
-                            if reverse {
-                                refined.reverse();
-                                offsets.reverse();
-                                for offset in &mut offsets {
-                                    *offset = row.len() - *offset;
-                                }
-                                integer_runs.reverse();
-                            }
-                            let Some(&first_black) =
-                                (if reverse { bits.last() } else { bits.first() })
-                            else {
-                                continue;
-                            };
-                            if mask & linear::DATABAR != 0 {
-                                databar_stacked.observe(databar::ScanLine {
-                                    runs: &refined,
-                                    offsets: &offsets,
-                                    first_black,
-                                    reverse,
-                                    length: row.len(),
-                                    start,
-                                    cross: b,
-                                    angle,
-                                    line: line_id,
-                                    step,
-                                });
-                            }
-                            if mask & linear::DATABAR_EXPANDED != 0 {
-                                expanded_stacked.observe(databar::ScanLine {
-                                    runs: &refined,
-                                    offsets: &offsets,
-                                    first_black,
-                                    reverse,
-                                    length: row.len(),
-                                    start,
-                                    cross: b,
-                                    angle,
-                                    line: line_id,
-                                    step,
-                                });
-                            }
-                            let forward = linear::pharmacode_direction(
-                                f64::from(cos_angle),
-                                f64::from(sin_angle),
-                            );
-                            let mut reads = linear::decode_candidates(
-                                &refined,
-                                first_black,
-                                if forward == reverse {
-                                    mask & !linear::PHARMACODE
-                                } else {
-                                    mask
-                                },
-                                add_on,
-                                &mut regions.limited,
-                            );
-                            if mask & linear::CODABAR != 0 {
-                                reads.extend(linear::decode_candidates(
-                                    &integer_runs,
-                                    first_black,
-                                    linear::CODABAR,
-                                    linear::AddOn::Ignore,
-                                    &mut regions.limited,
-                                ));
-                            }
-                            for mut read in reads {
-                                if pass == RETAIL_PROFILE_PASS
-                                    && !read.decoded
-                                    && read.format == "EAN8"
-                                    && let Some((text, error)) =
-                                        retail_gray::decode(&row, &refined, read.start, reverse)
-                                {
-                                    read.text = text;
-                                    read.decoded = true;
-                                    read.error = error;
-                                }
-                                let (left, right) = if reverse {
-                                    (
-                                        row.len() - offsets[read.end],
-                                        row.len() - offsets[read.start],
-                                    )
-                                } else {
-                                    (offsets[read.start], offsets[read.end])
-                                };
-                                // Nested reads count as ordinary-pass reads.
-                                cached_reads.push((
-                                    if nested { GLOBAL_PASS } else { pass },
-                                    read,
-                                    left,
-                                    right,
-                                ));
-                            }
-                        }
-                        std::mem::swap(&mut bits, &mut previous_bits);
-                    }
-                    if reusable {
-                        cached_row.clone_from(&row);
-                    }
-                }
-                for &(pass, ref read, left, right) in &cached_reads {
-                    let lo = start + crate::numeric::usize_f32(left);
-                    let hi = start + crate::numeric::usize_f32(right);
-                    let length = hi - lo;
-                    if let Some(g) = groups.iter_mut().find(|g| {
-                        g.format == read.format
-                            && g.decoded == read.decoded
-                            && g.text == read.text
-                            && g.reader_initialization == read.reader_initialization
-                            && g.linked == read.linked
-                            && (g.addon.is_none() || read.addon.is_none() || g.addon == read.addon)
-                            && (g.angle - angle).abs() < 0.01
-                            && (g.lo - lo).abs() < length * 0.25
-                            && (g.hi - hi).abs() < length * 0.25
-                            && b - g.bottom <= step * 3.
-                    }) {
-                        g.profile_only &= pass >= RETAIL_PROFILE_PASS;
-                        // Rows of one symbol share its start/stop letters; the first read keeps them.
-                        if g.last_line != line_id {
-                            g.support += 1;
-                            if read.addon.is_some() {
-                                g.addon.clone_from(&read.addon);
-                                g.addon_support += 1;
-                            }
-                            g.last_line = line_id;
-                            g.bottom = b;
-                            g.lo = g.lo.min(lo);
-                            g.hi = g.hi.max(hi);
-                            g.error = g.error.min(read.error);
-                        }
-                    } else {
-                        groups.push(Group {
-                            profile_only: pass >= RETAIL_PROFILE_PASS,
-                            decoded: read.decoded,
-                            addon_support: usize::from(read.addon.is_some()),
-                            addon: read.addon.clone(),
-                            codabar_start_stop: read.codabar_start_stop,
-                            format: read.format.into(),
-                            text: read.text.clone(),
-                            angle,
-                            lo,
-                            hi,
-                            top: b,
-                            bottom: b,
-                            support: 1,
-                            error: read.error,
-                            gs1: read.gs1,
-                            reader_initialization: read.reader_initialization,
-                            linked: read.linked,
-                            last_line: line_id,
-                        });
-                    }
-                }
-            }
-            b += step;
-        }
-    }
-    let mut results: Vec<Detection> = Vec::new();
-    groups.sort_by_key(|g| std::cmp::Reverse(g.support));
-    for g in groups {
-        if g.profile_only && g.error > 0.14 {
-            continue;
-        }
-        if g.support < 2 && width.min(height) > 4 {
-            continue;
-        }
-        // The unchecked opt-in bar codes and MSI Plessey, whose check digit is
-        // optional, need a third agreeing line, as in the localized recovery.
-        if g.support < 3 && (linear::is_unchecked_opt_in(&g.format) || g.format == "MSIPlessey") {
-            continue;
-        }
-        if !g.decoded && (g.support < 3 || g.error > 0.08) {
-            continue;
-        }
-        let addon_confirmed = g.addon_support >= if width.min(height) > 4 { 2 } else { 1 };
-        if g.decoded
-            && add_on == linear::AddOn::Require
-            && matches!(g.format.as_str(), "EAN13" | "UPCA" | "EAN8" | "UPCE")
-            && !addon_confirmed
-        {
-            continue;
-        }
-        // A scanline crossing bar ends can accidentally satisfy another
-        // symbology's guards/checksum. Require agreement with the actual bar
-        // gradient for every linear read, not just checkless ITF.
-        if !direction_agrees(image, width, height, &g) {
-            continue;
-        }
-        let cos_angle = g.angle.cos();
-        let sin_angle = g.angle.sin();
-        let top = g.top - step * 0.5;
-        let bottom = g.bottom + step * 0.5;
-        let polygon = [[g.lo, top], [g.hi, top], [g.hi, bottom], [g.lo, bottom]]
-            .map(|[a, b]| [a * cos_angle - b * sin_angle, a * sin_angle + b * cos_angle]);
-        let polygon = if g.format == "EAN8" {
-            linear_geometry::refine_retail(image, width, height, polygon)
-        } else {
-            linear_geometry::refine(image, width, height, polygon)
-        };
-        if !g.decoded {
-            regions.add(&g.format, polygon, 1. - g.error, g.support);
-            continue;
-        }
-        let center = polygon
-            .iter()
-            .fold([0., 0.], |p, q| [p[0] + q[0] / 4., p[1] + q[1] / 4.]);
-        let duplicate = results.iter().any(|r| {
-            if r.format != g.format || r.text != g.text {
-                return false;
-            }
-            let xs = r.polygon.map(|p| p[0]);
-            let ys = r.polygon.map(|p| p[1]);
-            center[0] >= xs.iter().copied().fold(f32::INFINITY, f32::min) - step
-                && center[0] <= xs.iter().copied().fold(f32::NEG_INFINITY, f32::max) + step
-                && center[1] >= ys.iter().copied().fold(f32::INFINITY, f32::min) - step
-                && center[1] <= ys.iter().copied().fold(f32::NEG_INFINITY, f32::max) + step
-        });
-        if !duplicate {
-            results.push(Detection {
-                assembled_rows: false,
-                bytes: None,
-                structured_append: None,
-                reader_initialization: g.reader_initialization,
-                linked: g.linked,
-                addon: if addon_confirmed { g.addon } else { None },
-                codabar_start_stop: g.codabar_start_stop,
-                format: g.format,
-                text: g.text,
-                polygon,
-                support: g.support,
-                error: g.error,
-                gs1: g.gs1,
-            });
-        }
-    }
-    let (mut stacked, limited) = databar_stacked.finish(step);
-    results.append(&mut stacked);
-    matrix_unfinished |= limited;
-    let (mut expanded, limited) = expanded_stacked.finish(step);
-    results.append(&mut expanded);
-    matrix_unfinished |= limited;
+    let (mut results, lines) = row_sweep::read(image, [width, height], mask, &mut regions);
     results.append(&mut matrix_results);
     linear_geometry::distinct(&mut results);
     suppress_itf_fragments(&mut results);
@@ -1157,7 +532,7 @@ pub fn scan_with_images(
         barcodes: results,
         regions,
         unfinished: matrix_unfinished || limited,
-        lines: line_id,
+        lines,
     }
 }
 
@@ -1336,129 +711,6 @@ mod threshold_tests {
 }
 
 #[cfg(test)]
-mod adaptive_split_tests {
-    use super::{threshold, threshold_into};
-
-    fn reference(row: &[u8], radius: usize) -> Vec<bool> {
-        let mut sum: u32 = row.iter().take(radius + 1).map(|&v| u32::from(v)).sum();
-        let mut count: u32 = row.iter().take(radius + 1).map(|_| 1).sum();
-        row.iter()
-            .enumerate()
-            .map(|(i, &v)| {
-                if i > radius {
-                    sum -= u32::from(row[i - radius - 1]);
-                    count -= 1;
-                }
-                if i > 0 && i + radius < row.len() {
-                    sum += u32::from(row[i + radius]);
-                    count += 1;
-                }
-                (u32::from(v) + 3) * count < sum
-            })
-            .collect()
-    }
-
-    #[test]
-    fn split_adaptive_windows_match_reference_with_reused_shrinking_output() {
-        let mut state = 0x0050_0515_u32;
-        let mut output = Vec::new();
-        for radius in [24_usize, 64] {
-            for length in [
-                0,
-                1,
-                radius,
-                radius + 1,
-                radius * 2,
-                radius * 2 + 1,
-                radius * 2 + 2,
-                radius * 2 + 3,
-                257,
-                4097,
-            ] {
-                for kind in 0..3 {
-                    let row: Vec<u8> = (0..length)
-                        .map(|i| match kind {
-                            0 => 0,
-                            1 => 255,
-                            _ => {
-                                state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                                state.to_be_bytes()[0].wrapping_add(i.to_le_bytes()[0])
-                            }
-                        })
-                        .collect();
-                    let expected = reference(&row, radius);
-                    threshold_into(&row, radius / 40 + 1, &mut output);
-                    assert_eq!(output, expected);
-                    assert_eq!(threshold(&row, radius / 40 + 1), expected);
-                }
-            }
-        }
-    }
-}
-
-#[cfg(test)]
-mod packed_run_tests {
-    use super::{run_offsets_into, runs_into};
-
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "Scalar reference intentionally mirrors production usize-to-f32 run-width conversion."
-    )]
-    fn reference(bits: &[bool]) -> (Vec<f32>, Vec<usize>) {
-        let mut widths = Vec::new();
-        let mut offsets = vec![0];
-        if bits.is_empty() {
-            return (widths, offsets);
-        }
-        let mut at = 0;
-        for i in 1..bits.len() {
-            if bits[i] != bits[at] {
-                widths.push((i - at) as f32);
-                offsets.push(i);
-                at = i;
-            }
-        }
-        widths.push((bits.len() - at) as f32);
-        offsets.push(bits.len());
-        (widths, offsets)
-    }
-
-    #[test]
-    fn packed_transitions_match_scalar_reference_at_boundaries() {
-        let mut state = 0x0050_0516_u32;
-        for length in [
-            0, 1, 2, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 257, 4097,
-        ] {
-            for kind in 0..4 {
-                let bits: Vec<bool> = (0..length)
-                    .map(|i| match kind {
-                        0 => false,
-                        1 => i % 2 == 0,
-                        2 => i % 17 < 8,
-                        _ => {
-                            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                            state & 1 != 0
-                        }
-                    })
-                    .collect();
-                let expected = reference(&bits);
-                let mut widths = Vec::new();
-                let mut offsets = Vec::new();
-                runs_into(&bits, &mut widths, &mut offsets);
-                assert_eq!((widths, offsets.clone()), expected);
-                run_offsets_into(&bits, &mut offsets);
-                let expected_offsets = if bits.is_empty() {
-                    vec![0, 0]
-                } else {
-                    expected.1.clone()
-                };
-                assert_eq!(offsets, expected_offsets);
-            }
-        }
-    }
-}
-
-#[cfg(test)]
 mod qr_speed_regressions {
     #[test]
     fn histogram_lanes_match_scalar_counts_across_admission_and_tail_boundaries() {
@@ -1595,74 +847,4 @@ mod itf_fragment_tests {
         assert_eq!(contained.len(), 1);
         assert_eq!(contained[0].text, "123456789012");
     }
-}
-
-/// Bounded access to the unchanged EAN8 blurred-intensity matcher.
-/// # Panics
-/// Internal run boundaries must remain consistent with their cumulative edges.
-#[must_use]
-#[allow(
-    dead_code,
-    reason = "Only the Medium engine of the assembled library uses it."
-)]
-pub fn recovery_gray(row: &[u8], limit: usize) -> (Vec<(String, f64, f64, f32)>, usize) {
-    if !(64..=4096).contains(&row.len()) || limit == 0 {
-        return (Vec::new(), 0);
-    }
-    let (bits, mut widths, _) = retail_profile::runs(row);
-    if bits.is_empty() || !(45..=512).contains(&widths.len()) {
-        return (Vec::new(), 0);
-    }
-    let mut edges = vec![0f64];
-    for w in &widths {
-        edges.push(edges.last().unwrap() + f64::from(*w));
-    }
-    let mut out = Vec::new();
-    let mut calls = 0;
-    let mut limited = false;
-    for reverse in [false, true] {
-        if reverse {
-            widths.reverse();
-        }
-        let dark = if reverse {
-            *bits.last().unwrap()
-        } else {
-            bits[0]
-        };
-        for mut read in linear::decode_candidates(
-            &widths,
-            dark,
-            linear::EAN8,
-            linear::AddOn::Ignore,
-            &mut limited,
-        ) {
-            if !read.decoded {
-                if calls >= limit {
-                    break;
-                }
-                calls += 1;
-                if let Some((text, error)) = retail_gray::decode(row, &widths, read.start, reverse)
-                {
-                    read.text = text;
-                    read.error = error;
-                    read.decoded = true;
-                }
-            }
-            let (a, b) = if reverse {
-                (widths.len() - read.end, widths.len() - read.start)
-            } else {
-                (read.start, read.end)
-            };
-            if read.decoded
-                && read.error <= 0.14
-                && read.text.len() == 8
-                && a < b
-                && b < edges.len()
-                && out.len() < 64
-            {
-                out.push((read.text, edges[a] - 0.5, edges[b] - 0.5, read.error));
-            }
-        }
-    }
-    (out, calls)
 }

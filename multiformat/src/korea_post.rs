@@ -106,7 +106,6 @@ pub(crate) fn decode(r: &[f32], s: usize) -> Option<Read> {
         .collect();
     Some(Read {
         decoded: true,
-        addon: None,
         format: "KoreaPost",
         text,
         start: s,

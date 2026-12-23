@@ -1,7 +1,7 @@
 //! Bounded multi-symbol run decoding. Separate source intervals are separate
 //! observations, even when they contain equal text. No image-wide early exit.
 #![forbid(unsafe_code)]
-use crate::{SHORT_RETAIL, profile::Error, run_profile::Read};
+use crate::{profile::Error, run_profile::Read};
 #[derive(Clone, Debug)]
 pub struct Reads {
     pub(crate) run_visual: Vec<crate::invalid_visual::RunVisual>,
@@ -559,66 +559,3 @@ pub(crate) use extrema_runs::decode_extrema;
 pub(crate) use extrema_runs::{ExtremaScratch, decode_extrema_validated};
 #[cfg(test)]
 mod folded_boundary_tests;
-pub(crate) fn short_from_existing(
-    runs: &LocalRuns,
-    mask: u64,
-    max_symbols: usize,
-    ean13: &Reads,
-    starts: &mut Vec<usize>,
-) -> retail_short::ShortReads {
-    let mut out = retail_short::ShortReads::default();
-    if mask & SHORT_RETAIL != 0 {
-        let fractional_covered = retail_short::fully_covered(&runs.fractional, ean13);
-        let integer_covered = retail_short::fully_covered(&runs.integer, ean13);
-        if fractional_covered && integer_covered {
-            return out;
-        }
-        // Both edge models have exactly the same topology. Fractional edges
-        // lie within adjacent samples, so a >=5.5-sample quiet run must have
-        // an integer width >=4. Collect admissible starts once, without pruning
-        // any window that the existing acceptance gates could admit.
-        starts.clear();
-        starts.extend(
-            (1..runs.integer.len()).filter(|&i| {
-                runs.integer[i].2 && runs.integer[i - 1].1 - runs.integer[i - 1].0 >= 1
-            }),
-        );
-        if !fractional_covered {
-            retail_short::decode_selected_runs(
-                &runs.fractional,
-                starts,
-                mask,
-                max_symbols,
-                ean13,
-                &mut out,
-            );
-        }
-
-        let same = runs.identical_models;
-
-        if !same && !integer_covered {
-            retail_short::decode_selected_runs(
-                &runs.integer,
-                starts,
-                mask,
-                max_symbols,
-                ean13,
-                &mut out,
-            );
-        }
-    }
-    out
-}
-pub(crate) fn short_from_extrema(
-    scratch: &ExtremaScratch,
-    mask: u64,
-    max_symbols: usize,
-    primary: &Reads,
-    out: &mut retail_short::ShortReads,
-) {
-    if mask & SHORT_RETAIL != 0 && !scratch.capped && !scratch.ambiguous {
-        retail_short::decode_runs(&scratch.runs, mask, max_symbols, primary, out);
-    }
-}
-#[path = "retail_short.rs"]
-pub mod retail_short;

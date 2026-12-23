@@ -205,7 +205,6 @@ pub(crate) fn decode(
             let text = payload(&words, variant, legacy_numeric)?;
             return Some(Read {
                 decoded: true,
-                addon: None,
                 codabar_start_stop: None,
                 format: if legacy_numeric {
                     "TelepenNumeric"

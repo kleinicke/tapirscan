@@ -223,12 +223,6 @@ impl CandidateScanner {
             }
         }
         let raw = crate::multi_profile::decode_runs(&self.runs, 64);
-        self.retail
-            .raw(&self.runs, &raw, axis, fraction, lo, hi, self.signal.len());
-        if !cleanup || self.retail.peak_retry {
-            self.retail
-                .peaks(&self.signal, &raw, axis, fraction, lo, hi);
-        }
         let mut reads = if cleanup {
             let (clean, cw) =
                 crate::transition::decode_clustered_reusing(&self.signal, 64, &raw, &self.runs);
@@ -309,15 +303,6 @@ impl CandidateScanner {
                 work.extrema_ambiguous += usize::from(e.ambiguous);
                 work.extrema_decoder_calls += e.decoder_calls;
             }
-            self.retail.local(
-                &self.local_scratch,
-                &local,
-                axis,
-                fraction,
-                lo,
-                hi,
-                self.signal.len(),
-            );
             reads = crate::transition::merge_reads(reads, local, 64);
         }
 

@@ -201,8 +201,6 @@ struct CachedProfile {
 #[derive(Default)]
 pub struct CandidateScanner {
     profile_cache: [Option<CachedProfile>; 2],
-    pub(crate) retail: crate::retail_pipeline::Collector,
-
     blur_rejected_intervals: Vec<(f64, f64)>,
     fixed: Sampler,
     signal: Vec<f32>,
@@ -319,7 +317,6 @@ impl CandidateScanner {
             .iter()
             .enumerate()
             .map(|(index, &coverage)| {
-                self.retail.coverage(coverage);
                 let mut out = Candidate {
                     index,
                     coverage,

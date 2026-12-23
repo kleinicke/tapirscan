@@ -369,7 +369,6 @@ pub fn decode(r: &[f32], s: usize) -> Option<Read> {
     }
     Some(Read {
         decoded: true,
-        addon: None,
         codabar_start_stop: None,
         format: "DataBarExpanded",
         text: payload(&words)?,
@@ -476,7 +475,6 @@ struct Block {
     last: [f32; 2],
     top: f32,
     bottom: f32,
-    angle: f32,
     reverse: bool,
     support: usize,
     line: usize,
@@ -504,8 +502,8 @@ fn row_gap(previous: &Block, b: &Block) -> f32 {
         at(b, 0) - at(previous, 1)
     }
 }
-/// Assembled symbols kept from one frame before [`Stacked::finish`] reports its
-/// work limit: the support-ranked duplicate filter that follows compares every pair.
+/// Most symbols assembled from one patch: the support-ranked duplicate filter that follows
+/// compares every pair.
 const MAX_ASSEMBLED: usize = 256;
 #[derive(Default)]
 pub struct Stacked {
@@ -552,7 +550,6 @@ impl Stacked {
                     && b.left.0 == left.0
                     && b.right.map(|p| p.0) == right.map(|p| p.0)
                     && b.reverse == line.reverse
-                    && (b.angle - line.angle).abs() < 0.01
                     && (b.lo - lo).abs() < (hi - lo) * 0.2
                     && (b.hi - hi).abs() < (hi - lo) * 0.2
                     && line.cross - b.bottom <= line.step * 3.
@@ -577,7 +574,6 @@ impl Stacked {
                     last: [lo, hi],
                     top: line.cross,
                     bottom: line.cross,
-                    angle: line.angle,
                     reverse: line.reverse,
                     support: 1,
                     line: line.line,
@@ -586,7 +582,7 @@ impl Stacked {
         }
     }
     #[must_use]
-    pub fn finish(self, step: f32) -> (Vec<crate::Detection>, bool) {
+    pub fn finish(self, step: f32) -> Vec<crate::Detection> {
         let mut out = Vec::new();
         let mut attempts = 0;
         for (i, root) in self
@@ -606,8 +602,7 @@ impl Stacked {
                 break;
             }
         }
-        let limited = attempts >= 10000 || self.blocks.len() >= 2048 || out.len() >= MAX_ASSEMBLED;
-        (out, limited)
+        out
     }
     #[expect(
         clippy::too_many_lines,
@@ -687,10 +682,7 @@ impl Stacked {
             {
                 return;
             }
-            let c = root.angle.cos();
-            let s = root.angle.sin();
-            let polygon = crate::databar::slanted_outline(&pieces, step)
-                .map(|[x, y]| [x * c - y * s, x * s + y * c]);
+            let polygon = crate::databar::slanted_outline(&pieces, step);
             out.push(crate::Detection {
                 assembled_rows: true,
                 bytes: None,
@@ -726,7 +718,6 @@ impl Stacked {
             if b.finder != sequence[path.len()]
                 || b.support < 2
                 || path.contains(&i)
-                || (b.angle - root.angle).abs() > 0.01
                 || !(0.65..=1.5).contains(&(b.module / root.module))
             {
                 continue;
@@ -832,7 +823,6 @@ pub(crate) mod stacked_instance_tests {
             last: [lo, lo + 49.],
             top,
             bottom: top + 34.,
-            angle: 0.,
             reverse,
             support: 3,
             line: 0,
@@ -846,7 +836,7 @@ pub(crate) mod stacked_instance_tests {
                 block(3, character(0), second[0], 37., reverse),
                 block(8, character(0), second[1], 37., reverse),
             ];
-            Stacked { blocks }.finish(1.).0.len()
+            Stacked { blocks }.finish(1.).len()
         };
         // The second row is printed mirrored, so it runs from right to left.
         assert_eq!(reads([49., 0.], true), 1);
@@ -880,7 +870,6 @@ pub(crate) mod stacked_instance_tests {
                     last,
                     top: first_line,
                     bottom: last_line,
-                    angle: 0.,
                     reverse,
                     support: 3,
                     line: 0,
@@ -894,7 +883,7 @@ pub(crate) mod stacked_instance_tests {
                 block(3, character(0), 49., 37., true),
                 block(8, character(0), 0., 37., true),
             ];
-            Stacked { blocks }.finish(1.).0
+            Stacked { blocks }.finish(1.)
         };
         for degrees in [-12., -6., 0., 6., 12.] {
             let read = reads(degrees);
@@ -953,7 +942,6 @@ pub(crate) mod stacked_instance_tests {
             last: [lo, lo + 49.],
             top,
             bottom: top + 34.,
-            angle: 0.,
             reverse: false,
             support: 3,
             line: 0,
@@ -970,11 +958,10 @@ pub(crate) mod stacked_instance_tests {
                 block(3, character(0), character(0), 141., 37.),
             ],
         };
-        let (mut reads, limited) = Stacked {
+        let mut reads = Stacked {
             blocks: stacked.blocks.clone(),
         }
         .finish(1.);
-        assert!(!limited);
         // Competing paths must reach the final support-ranked polygon filter.
         crate::linear_geometry::distinct(&mut reads);
         assert_eq!(reads.len(), 2);
@@ -994,8 +981,7 @@ pub(crate) mod stacked_instance_tests {
         // Copies of a lower row multiply the paths: assembly stops at its cap.
         let mut blocks = stacked.blocks[..2].to_vec();
         blocks.extend((0..300).map(|_| block(3, character(0), character(0), 1., 37.)));
-        let (reads, limited) = Stacked { blocks }.finish(1.);
-        assert!(limited);
+        let reads = Stacked { blocks }.finish(1.);
         assert_eq!(reads.len(), MAX_ASSEMBLED);
     }
 }

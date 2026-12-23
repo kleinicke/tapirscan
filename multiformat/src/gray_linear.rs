@@ -637,7 +637,6 @@ fn decode(symbology: Symbology, values: &[usize], stop: usize) -> Option<Read> {
     };
     Some(Read {
         decoded: true,
-        addon: None,
         codabar_start_stop: (symbology == Symbology::Codabar)
             .then(|| crate::linear::CODA_START_STOP[(values[0] - 16) * 4 + stop]),
         format,

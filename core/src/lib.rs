@@ -45,8 +45,6 @@ pub mod region_json;
 #[cfg(not(feature = "mode-low"))]
 pub mod region_scan;
 #[cfg(not(feature = "mode-low"))]
-pub(crate) mod retail_pipeline;
-#[cfg(not(feature = "mode-low"))]
 pub mod run_profile;
 #[cfg(not(feature = "mode-low"))]
 pub mod shear;
@@ -54,8 +52,3 @@ pub mod shear;
 pub mod stripes;
 #[cfg(not(feature = "mode-low"))]
 pub mod transition;
-
-/// The short retail formats, EAN-8 and UPC-E, read by their own retail stages.
-#[cfg(not(feature = "mode-low"))]
-pub(crate) const SHORT_RETAIL: u64 =
-    barcode_multiformat::formats::EAN8 | barcode_multiformat::formats::UPCE;

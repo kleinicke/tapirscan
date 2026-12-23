@@ -165,8 +165,6 @@ def rust_registry_source(registry: dict[str, Any]) -> str:
 
 pub const LINEAR_MASK: u64 = {mask(registry, linear):_};
 pub const ALL_FORMATS_MASK: u64 = {mask(registry, linear + matrix):_};
-/// Opt-in linear formats with their own reader, read only when selected.
-pub const ENGINE_OPT_IN_MASK: u64 = {mask(registry, registry["engineLinearOptIn"]):_};
 """
 
 
@@ -192,8 +190,6 @@ def rust_bits_source(registry: dict[str, Any]) -> str:
 
 /// EAN-13, UPC-A, EAN-8 and UPC-E.
 pub const RETAIL_MASK: u64 = {mask(registry, presets["retail"]):_};
-/// Retail formats plus Code 128, Code 39 and ITF.
-pub const COMMON_LINEAR_MASK: u64 = {mask(registry, presets["common1D"]):_};
 /// The 2D preset plus the opt-in formats read on the frame rather than along
 /// scanlines: `MicroPDF417`, the postal codes, Han Xin and GS1 Composite.
 pub const MATRIX_MASK: u64 = {mask(registry, matrix):_};

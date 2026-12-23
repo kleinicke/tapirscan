@@ -135,7 +135,6 @@ impl CandidateScanner {
         interior: bool,
         guard_bias: bool,
     ) {
-        self.retail.coverage(c.coverage);
         c.work.paths += 1;
         c.work.retry_paths += 1;
         c.work.capped_paths += usize::from(s.sample_cap);

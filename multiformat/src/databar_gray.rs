@@ -450,7 +450,6 @@ impl Symbols {
                 length,
                 start: row.start,
                 cross,
-                angle: 0.,
                 line,
                 step: ROW * SCALE,
             };
@@ -459,10 +458,7 @@ impl Symbols {
             } else {
                 self.expanded.observe(scan);
             }
-            let ignore = linear::AddOn::Ignore;
-            for read in
-                linear::decode_candidates(&runs, first_black, row.format, ignore, &mut false)
-            {
+            for read in linear::decode_candidates(&runs, first_black, row.format, &mut false) {
                 let [lo, hi] = [read.start, read.end].map(|i| usize_f32(offsets[i]));
                 let [lo, hi] = if reverse {
                     [usize_f32(length) - hi, usize_f32(length) - lo]
@@ -516,9 +512,9 @@ impl Symbols {
             }
         });
         directs
-            .chain(self.omni.finish(step).0)
+            .chain(self.omni.finish(step))
             // Without a tolerance: rows this dense tell stacked blocks from those side by side.
-            .chain(self.expanded.finish(0.).0)
+            .chain(self.expanded.finish(0.))
             .collect()
     }
 }

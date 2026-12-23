@@ -101,7 +101,6 @@ fn finish(
     }
     Some(Read {
         decoded: true,
-        addon: None,
         format,
         text: digits.iter().map(|&d| char::from(b'0' + d)).collect(),
         start: s,

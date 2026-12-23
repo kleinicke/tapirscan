@@ -112,16 +112,6 @@ impl Read {
         }
     }
 
-    #[cfg(not(feature = "low"))]
-    pub fn retail(digits: [u8; 13], polygon: Quad, support: usize) -> Self {
-        let mut read = Self::primary(digits, polygon, support, 0, Vec::new());
-        read.text = digits[5..].iter().map(|d| char::from(b'0' + d)).collect();
-        read.format = if digits[0] == 14 { "EAN8" } else { "UPCE" }.into();
-        read.axis = None;
-        read.candidate_indices = None;
-        read
-    }
-
     pub fn additional(value: barcode_multiformat::Detection) -> Self {
         // These readers determine the flag; for the others false only means "not reported".
         let reader_initialization = match value.format.as_str() {

@@ -25,7 +25,6 @@ const SHEET_BATCH: usize = 24;
 pub(crate) struct ScanContext {
     pub options: ScanOptions,
     pub consolidate: bool,
-    pub shared_retail: bool,
     /// The selected formats. Medium's profile retries read only EAN-13 and UPC-A, so a
     /// selection without them skips those.
     pub selected: u64,
@@ -44,42 +43,9 @@ pub(super) fn scan(
     context: ScanContext,
     coverage: &[Quad],
 ) -> std::result::Result<Result, Error> {
-    checked_image(image)?;
-    if context.shared_retail && image.channels == 1 {
-        let mut packed = std::mem::take(&mut scanner.retail_rgba);
-        retail_pixels(image, &mut packed);
-        let result = scan_prepared(
-            scanner,
-            Image {
-                data: &packed,
-                width: image.width,
-                height: image.height,
-                channels: 4,
-                stride: image.width * 4,
-            },
-            context,
-            coverage,
-        );
-        scanner.retail_rgba = packed;
-        return result;
-    }
-    scan_prepared(scanner, image, context, coverage)
-}
-
-#[expect(
-    clippy::too_many_lines,
-    reason = "Keep the ordered scan stages together."
-)]
-fn scan_prepared(
-    scanner: &mut Scanner,
-    image: Image<'_>,
-    context: ScanContext,
-    coverage: &[Quad],
-) -> std::result::Result<Result, Error> {
     let ScanContext {
         options,
         consolidate,
-        shared_retail,
         ..
     } = context;
     let im = checked_image(image)?;
@@ -87,11 +53,7 @@ fn scan_prepared(
     let candidates: Vec<_> = localization.proposals.iter().map(|p| p.polygon).collect();
     let policy = scan_policy(image, &localization.proposals, coverage);
 
-    scanner
-        .regions
-        .retail_configure(if shared_retail { 15 } else { 1 })?;
     let mut scan = scanner.regions.scan(im, &candidates, policy)?;
-    let mut retail = finish_retail(&mut scan, &mut scanner.regions, im);
     if options.stop_after_first
         && scan.frame.barcodes.iter().any(|b| {
             let detection = &b.detection;
@@ -103,8 +65,6 @@ fn scan_prepared(
                 && !super::texture::texture_read(image, &detection.polygon)
         })
     {
-        drop_short_ghosts(&scan, &mut retail);
-        merge_cross_list_duplicates(&scan, &mut retail);
         finish_primary(&mut scan, image, consolidate);
         return Ok(Result {
             proposals: localization.proposals,
@@ -114,47 +74,31 @@ fn scan_prepared(
             localization_work_limited: localization.work_limited,
             scan,
             options,
-            retail,
+            short: Vec::new(),
         });
     }
     // A sheet of symbols read through many of its first boxes: scan its further boxes.
-    if scan.frame.barcodes.len() + retail.len() >= crate::SHEET_READS {
-        let sheet: Vec<Quad> = localization
-            .sheet
-            .iter()
-            .map(|p| p.polygon)
-            .filter(|q| !super::texture::texture_proposal(image, q))
-            .collect();
-        for batch in sheet.chunks(SHEET_BATCH) {
-            retail.extend(scan_extra_boxes(
-                scanner,
-                im,
-                batch,
-                policy,
-                shared_retail,
-                &mut scan,
-            )?);
-        }
+    if scan.frame.barcodes.len() >= crate::SHEET_READS {
+        scan_extra_boxes(scanner, image, &localization.sheet, policy, &mut scan)?;
     }
     if context.primary_selected() {
-        let short: Vec<Quad> = retail.iter().map(|r| r.polygon).collect();
         recover_primary_proposals(
             image,
             &localization.proposals,
-            &short,
             &mut scan,
             &mut scanner.fast_profiles,
         )?;
     }
-    retail.extend(recover_gray_retail(
+    let mut short = Vec::new();
+    recover_gray_retail(
         image,
         context.selected,
         coverage,
-        &localization.proposals,
-        &retail,
+        [&localization.proposals, &localization.sheet],
         &mut scan,
+        &mut short,
         &mut scanner.fast_profiles,
-    )?);
+    )?;
     // Small reads in a large frame: scan the boxes of a finer vote.
     let fine_proposals = {
         let reads: Vec<Quad> = scan
@@ -162,29 +106,23 @@ fn scan_prepared(
             .barcodes
             .iter()
             .map(|b| b.detection.polygon)
-            .chain(retail.iter().map(|r| r.polygon))
+            .chain(short.iter().map(|r| r.polygon))
             .collect();
         segment_voting::fine_boxes(image, &reads, &localization.proposals, &localization.sheet)
     };
-    if let Some(boxes) = &fine_proposals {
-        let boxes: Vec<Quad> = boxes
-            .iter()
-            .map(|p| p.polygon)
-            .filter(|q| !super::texture::texture_proposal(image, q))
-            .collect();
-        for batch in boxes.chunks(SHEET_BATCH) {
-            retail.extend(scan_extra_boxes(
-                scanner,
-                im,
-                batch,
-                policy,
-                shared_retail,
-                &mut scan,
-            )?);
-        }
+    if let Some(fine) = &fine_proposals {
+        scan_extra_boxes(scanner, image, fine, policy, &mut scan)?;
+        recover_gray_retail(
+            image,
+            context.selected,
+            coverage,
+            [&[], fine],
+            &mut scan,
+            &mut short,
+            &mut scanner.fast_profiles,
+        )?;
     }
-    drop_short_ghosts(&scan, &mut retail);
-    merge_cross_list_duplicates(&scan, &mut retail);
+    drop_short_ghosts(&scan, &mut short);
     finish_primary(&mut scan, image, consolidate);
     Ok(Result {
         proposals: localization.proposals,
@@ -194,7 +132,7 @@ fn scan_prepared(
         localization_work_limited: localization.work_limited,
         scan,
         options,
-        retail,
+        short,
     })
 }
 
@@ -285,20 +223,17 @@ fn recovery_evidence(
 }
 
 /// Whether a box is mostly covered by a read: its bars are no unresolved EAN-13/UPC-A.
-fn owned_box(p: &Proposal, protected: &[Barcode], short: &[Quad]) -> bool {
+fn owned_box(p: &Proposal, protected: &[Barcode]) -> bool {
     protected
         .iter()
-        .map(|b| &b.detection.polygon)
-        .chain(short)
-        .any(|q| super::geometry::overlap_quads(&p.polygon, q).1 >= 0.3)
+        .any(|b| super::geometry::overlap_quads(&p.polygon, &b.detection.polygon).1 >= 0.3)
 }
 
 /// Retry the two unread boxes with the most guard bars, their reads confirmed by several
-/// rows. `short` holds the frame's EAN-8 and UPC-E reads, whose boxes are not retried.
+/// rows.
 fn recover_primary_proposals(
     image: Image<'_>,
     proposals: &[Proposal],
-    short: &[Quad],
     scan: &mut super::ScanResult,
     sampler: &mut barcode_research_core::fast_profile::Sampler,
 ) -> std::result::Result<(), Error> {
@@ -307,7 +242,7 @@ fn recover_primary_proposals(
         .iter()
         .enumerate()
         .filter(|(i, p)| {
-            recovery_evidence(p, scan.frame.candidates.get(*i)) && !owned_box(p, &protected, short)
+            recovery_evidence(p, scan.frame.candidates.get(*i)) && !owned_box(p, &protected)
         })
         .collect();
     unresolved.sort_by_key(|(i, _)| std::cmp::Reverse(scan.frame.candidates[*i].work.guard_pass));
@@ -318,28 +253,27 @@ fn recover_primary_proposals(
     admit_primary_reads(image, scan, protected, extra)
 }
 
-/// Boxes read from their gray levels in a frame without a read and beside other reads, and
-/// the distance between the corners of two boxes on the same symbol, in box lengths.
-const GRAY_BOXES: usize = 6;
-const GRAY_BOXES_BESIDE: usize = 3;
+/// Boxes whose gray levels may read nothing in a frame without a read and beside other reads,
+/// and the distance between the corners of two boxes on the same symbol, in box lengths.
+const GRAY_MISSES: usize = 6;
+const GRAY_MISSES_BESIDE: usize = 3;
 const SAME_BOX: f64 = 0.06;
+/// Share of the smaller of two reads that they have in common if they are of one symbol.
+const SAME_SYMBOL: f64 = 0.3;
 
-/// Read the retail symbols in the first unread boxes from their gray levels. `short` holds
-/// the frame's EAN-8 and UPC-E reads; returns the new ones.
+/// Read the retail symbols in unread boxes from their gray levels, EAN-8 and UPC-E into
+/// `short`: in the `first` boxes and, on a sheet of symbols, in the `further` ones.
 fn recover_gray_retail(
     image: Image<'_>,
     selected: u64,
     coverage: &[Quad],
-    proposals: &[Proposal],
-    short: &[super::read::Read],
+    [first, further]: [&[Proposal]; 2],
     scan: &mut super::ScanResult,
+    short: &mut Vec<super::read::Read>,
     sampler: &mut barcode_research_core::fast_profile::Sampler,
-) -> std::result::Result<Vec<super::read::Read>, Error> {
+) -> std::result::Result<(), Error> {
     let im = checked_image(image)?;
     let protected = protected_primary(image, &scan.frame.barcodes);
-    let short: Vec<Quad> = short.iter().map(|r| r.polygon).collect();
-    let blank = protected.is_empty() && short.is_empty();
-    let uncovered = super::formats::uncovered_mask(proposals, coverage, u64::MAX);
     let same = |a: &Quad, b: &Quad| {
         let distance = |p: [f64; 2], q: [f64; 2]| (p[0] - q[0]).hypot(p[1] - q[1]);
         let near = SAME_BOX * distance(a[0], a[1]);
@@ -347,30 +281,50 @@ fn recover_gray_retail(
             .iter()
             .any(|turn| (0..4).all(|k| distance(a[k], b[(k + turn) % 4]) < near))
     };
-    let most = if blank { GRAY_BOXES } else { GRAY_BOXES_BESIDE };
+    let earlier = scan.frame.barcodes.len() + short.len();
+    let most = if earlier == 0 {
+        GRAY_MISSES
+    } else {
+        GRAY_MISSES_BESIDE
+    };
+    let mut misses = most;
     let mut tried: Vec<Quad> = Vec::new();
-    let mut reads = Vec::new();
-    for (i, proposal) in proposals.iter().enumerate() {
-        if uncovered >> i & 1 == 0
-            || owned_box(proposal, &protected, &short)
-            || tried.iter().any(|other| same(&proposal.polygon, other))
+    let mut primary = Vec::new();
+    let mut found = 0;
+    for (i, proposal) in first.iter().chain(further).enumerate() {
+        let quad = &proposal.polygon;
+        if i >= first.len() && earlier + found < crate::SHEET_READS || misses == 0 {
+            break;
+        }
+        if super::formats::covered(quad, coverage)
+            || owned_box(proposal, &protected)
+            || tried.iter().any(|other| same(quad, other))
+            || i >= first.len() && super::texture::texture_proposal(image, quad)
         {
             continue;
         }
-        reads.extend(super::fast_linear::read_gray_retail(
-            im,
-            proposal.polygon,
-            selected,
-            sampler,
-        ));
-        tried.push(proposal.polygon);
-        if tried.len() == most {
-            break;
+        tried.push(*quad);
+        let reads = super::fast_linear::read_gray_retail(im, *quad, selected, sampler);
+        if reads.is_empty() {
+            misses -= 1;
+        } else {
+            misses = most;
+        }
+        found += reads.len();
+        for read in reads {
+            if read.format == "EAN13" {
+                primary.push(read);
+            } else if !short
+                .iter()
+                .map(|r| &r.polygon)
+                .chain(protected.iter().map(|b| &b.detection.polygon))
+                .any(|old| super::geometry::overlap_quads(old, &read.polygon).0 >= SAME_SYMBOL)
+            {
+                short.push(read);
+            }
         }
     }
-    let (primary, short) = reads.into_iter().partition(|read| read.format == "EAN13");
-    admit_primary_reads(image, scan, protected, primary)?;
-    Ok(short)
+    admit_primary_reads(image, scan, protected, primary)
 }
 
 /// Drop the boxes on stripes, rings, random bar patterns and similar textures, which can
@@ -410,74 +364,45 @@ fn scan_policy(image: Image<'_>, proposals: &[Proposal], coverage: &[Quad]) -> P
     }
 }
 
-/// Scan `boxes` after the first candidates, without per-box retries, and append the
-/// results to `scan`.
+/// Scan the boxes of `proposals` that are not on textures after the first candidates,
+/// without per-box retries, and append the results to `scan`.
 fn scan_extra_boxes(
     scanner: &mut Scanner,
-    im: ImageView<'_>,
-    boxes: &[Quad],
+    image: Image<'_>,
+    proposals: &[Proposal],
     policy: Policy,
-    shared_retail: bool,
     scan: &mut super::ScanResult,
-) -> std::result::Result<Vec<super::read::Read>, Error> {
-    let index = scan.frame.candidates.len();
+) -> std::result::Result<(), Error> {
+    let im = checked_image(image)?;
     let policy = Policy {
         candidate_retry_mask: 0,
         ..policy
     };
-    scanner
-        .regions
-        .retail_configure(if shared_retail { 15 } else { 1 })?;
-    let mut extra = scanner.regions.scan(im, boxes, policy)?;
-    let retail = finish_retail(&mut extra, &mut scanner.regions, im);
-    for mut candidate in extra.frame.candidates {
-        candidate.index += index;
-        scan.frame.candidates.push(candidate);
-    }
-    for mut barcode in extra.frame.barcodes {
-        for i in &mut barcode.candidate_indices {
-            *i += index;
+    let boxes: Vec<Quad> = proposals
+        .iter()
+        .map(|p| p.polygon)
+        .filter(|q| !super::texture::texture_proposal(image, q))
+        .collect();
+    for batch in boxes.chunks(SHEET_BATCH) {
+        let index = scan.frame.candidates.len();
+        let extra = scanner.regions.scan(im, batch, policy)?;
+        for mut candidate in extra.frame.candidates {
+            candidate.index += index;
+            scan.frame.candidates.push(candidate);
         }
-        scan.frame.barcodes.push(barcode);
-    }
-    for mut error in extra.errors {
-        error.candidate_index += index;
-        scan.errors.push(error);
-    }
-    scan.frame.unfinished |= extra.frame.unfinished;
-    Ok(retail)
-}
-
-fn finish_retail(
-    scan: &mut super::ScanResult,
-    regions: &mut super::RegionScanner,
-    im: ImageView<'_>,
-) -> Vec<super::read::Read> {
-    let Some(retail) = regions.retail_finish_typed(im, &scan.frame) else {
-        return Vec::new();
-    };
-    scan.frame.unfinished |= retail.unfinished;
-    retail
-        .detections
-        .into_iter()
-        .map(|d| super::read::Read::retail(d.digits, d.polygon, d.support))
-        .collect()
-}
-
-fn retail_pixels(image: Image<'_>, pixels: &mut Vec<u8>) {
-    // Grayscale keeps RGB interpolation and color-profile eligibility.
-    // Color inputs already provide identical channel-aware samples without packing.
-    pixels.resize(image.width * image.height * 4, 255);
-    let rows = image
-        .data
-        .chunks(image.stride)
-        .zip(pixels.chunks_exact_mut(image.width * 4));
-    for (source, target) in rows {
-        let target = target.as_chunks_mut::<4>().0;
-        for (&gray, out) in source[..image.width].iter().zip(target) {
-            *out = [gray, gray, gray, 255];
+        for mut barcode in extra.frame.barcodes {
+            for i in &mut barcode.candidate_indices {
+                *i += index;
+            }
+            scan.frame.barcodes.push(barcode);
         }
+        for mut error in extra.errors {
+            error.candidate_index += index;
+            scan.errors.push(error);
+        }
+        scan.frame.unfinished |= extra.frame.unfinished;
     }
+    Ok(())
 }
 
 pub(crate) fn checked_image(image: Image<'_>) -> std::result::Result<ImageView<'_>, Error> {
@@ -499,111 +424,14 @@ fn finish_primary(scan: &mut super::ScanResult, image: Image<'_>, consolidate: b
     }
 }
 
-#[cfg(test)]
-mod tests;
+/// Drop UPC-E/EAN-8 reads centred inside an EAN-13/UPC-A read: part-symbol ghosts.
+fn drop_short_ghosts(scan: &super::ScanResult, short: &mut Vec<super::read::Read>) {
+    short.retain(|r| {
+        let center = [0, 1].map(|k| r.polygon.iter().map(|p| p[k]).sum::<f64>() / 4.);
+        let mut long = scan.frame.barcodes.iter();
+        !long.any(|b| super::formats::contains_point(center, &b.detection.polygon))
+    });
+}
 
 #[cfg(test)]
 mod recovery_tests;
-
-/// Drop UPC-E/EAN-8 reads centred inside an EAN-13/UPC-A read: part-symbol ghosts.
-fn drop_short_ghosts(scan: &super::ScanResult, retail: &mut Vec<super::read::Read>) {
-    let long: Vec<Quad> = scan
-        .frame
-        .barcodes
-        .iter()
-        .map(|b| b.detection.polygon)
-        .chain(
-            retail
-                .iter()
-                .filter(|r| matches!(r.format.as_str(), "EAN13" | "UPCA"))
-                .map(|r| r.polygon),
-        )
-        .collect();
-    retail.retain(|r| {
-        if !matches!(r.format.as_str(), "UPCE" | "EAN8") {
-            return true;
-        }
-        let c = [
-            r.polygon.iter().map(|p| p[0]).sum::<f64>() / 4.,
-            r.polygon.iter().map(|p| p[1]).sum::<f64>() / 4.,
-        ];
-        !long.iter().any(|q| super::formats::contains_point(c, q))
-    });
-}
-
-/// One read per symbol across the primary and retail lists: drop a retail read when a primary
-/// read or a better-supported retail read with the same payload (UPC-A as EAN-13) lies within
-/// half the longer read's long side and the two overlap or one is a fragment (less than half the
-/// other's short side). Separate equal symbols stay apart.
-fn merge_cross_list_duplicates(scan: &super::ScanResult, retail: &mut Vec<super::read::Read>) {
-    let centre = |q: &Quad| {
-        [
-            q.iter().map(|p| p[0]).sum::<f64>() / 4.,
-            q.iter().map(|p| p[1]).sum::<f64>() / 4.,
-        ]
-    };
-    let side =
-        |q: &Quad, k: usize| (q[k][0] - q[(k + 1) % 4][0]).hypot(q[k][1] - q[(k + 1) % 4][1]);
-    let long = |q: &Quad| (0..4).map(|k| side(q, k)).fold(0., f64::max);
-    let short = |q: &Quad| (0..4).map(|k| side(q, k)).fold(f64::INFINITY, f64::min);
-    let same_symbol = |a: &Quad, b: &Quad| {
-        super::geometry::overlap_quads(a, b).0 > 0.
-            || short(a) < 0.5 * short(b)
-            || short(b) < 0.5 * short(a)
-            || super::geometry::adjacent_strips(a, b)
-    };
-    let normalized = |t: &str| {
-        if t.len() == 12 {
-            format!("0{t}")
-        } else {
-            t.to_string()
-        }
-    };
-    let primary: Vec<(String, [f64; 2], f64, Quad)> = scan
-        .frame
-        .barcodes
-        .iter()
-        .map(|b| {
-            let text = b
-                .detection
-                .digits
-                .iter()
-                .map(|d| char::from(b'0' + d))
-                .collect();
-            (
-                text,
-                centre(&b.detection.polygon),
-                long(&b.detection.polygon),
-                b.detection.polygon,
-            )
-        })
-        .collect();
-    let mut order: Vec<usize> = (0..retail.len()).collect();
-    order.sort_by(|&a, &b| retail[b].support.cmp(&retail[a].support));
-    let mut keep = vec![true; retail.len()];
-    let mut kept: Vec<usize> = Vec::new();
-    for &i in &order {
-        let text = normalized(&retail[i].text);
-        let (c, l) = (centre(&retail[i].polygon), long(&retail[i].polygon));
-        let near = |c2: [f64; 2], l2: f64| (c[0] - c2[0]).hypot(c[1] - c2[1]) < 0.5 * l.max(l2);
-        let q = retail[i].polygon;
-        let duplicate = primary
-            .iter()
-            .any(|(t, pc, pl, pq)| *t == text && near(*pc, *pl) && same_symbol(pq, &q))
-            || kept.iter().any(|&k| {
-                normalized(&retail[k].text) == text
-                    && near(centre(&retail[k].polygon), long(&retail[k].polygon))
-                    && same_symbol(&retail[k].polygon, &q)
-            });
-        if duplicate {
-            keep[i] = false;
-        } else {
-            kept.push(i);
-        }
-    }
-    let mut index = 0;
-    retail.retain(|_| {
-        index += 1;
-        keep[index - 1]
-    });
-}

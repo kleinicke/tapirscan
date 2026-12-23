@@ -38,7 +38,7 @@ pub(crate) fn phi(z: f32) -> f32 {
     static TABLE: OnceLock<Vec<f32>> = OnceLock::new();
     let table = TABLE.get_or_init(|| {
         (0..=640_usize)
-            .map(|i| crate::retail_gray::normal_cdf(usize_f32(i) / 64. - 5.))
+            .map(|i| normal_cdf(usize_f32(i) / 64. - 5.))
             .collect()
     });
     if z <= -5. {
@@ -51,6 +51,15 @@ pub(crate) fn phi(z: f32) -> f32 {
     let i = f32_usize(at).min(639);
     let t = at - usize_f32(i);
     table[i] * (1. - t) + table[i + 1] * t
+}
+
+/// The standard normal distribution function by Simpson's rule.
+fn normal_cdf(x: f32) -> f32 {
+    let step = x / 16.;
+    let inner: f32 = (1_u8..16)
+        .map(|i| bell(step * f32::from(i)) * if i % 2 == 0 { 2. } else { 4. })
+        .sum();
+    0.5 + (bell(0.) + inner + bell(x)) * step / 3.
 }
 
 /// Density of the normal distribution.

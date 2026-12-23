@@ -1,5 +1,5 @@
 //! Profile sampling and normalization. Scratch storage belongs to `CandidateScanner`.
-use super::{CandidateScanner, Error, ImageView, Quad, Work, distance, point, scan};
+use super::{CandidateScanner, Error, ImageView, Work};
 
 pub(super) fn interior_bounds(n: usize, lo: f64, hi: f64) -> (usize, usize) {
     let lower = |upper: bool| {
@@ -20,75 +20,6 @@ pub(super) fn interior_bounds(n: usize, lo: f64, hi: f64) -> (usize, usize) {
     (lower(false), lower(true))
 }
 impl CandidateScanner {
-    /// The normalized profile of one row at source resolution, `None` without contrast.
-    /// # Errors
-    /// Returns `Path` for an invalid axis or sampling interval and `Geometry` for invalid quadrilaterals or projections; propagates sampling errors.
-    pub(crate) fn source_profile(
-        &mut self,
-        im: ImageView<'_>,
-        q: Quad,
-        axis: usize,
-        fraction: f64,
-    ) -> Result<Option<Vec<f32>>, Error> {
-        if axis > 1 || !fraction.is_finite() || !(0.0..=1.0).contains(&fraction) {
-            return Err(Error::Path);
-        }
-        let m = scan::transform(q)?;
-        if self.native_sample(im, m.0, axis, fraction, &mut Work::default())? {
-            Ok(Some(self.signal.clone()))
-        } else {
-            Ok(None)
-        }
-    }
-
-    pub(super) fn native_sample(
-        &mut self,
-        im: ImageView<'_>,
-        matrix: [f64; 9],
-        axis: usize,
-        fraction: f64,
-        work: &mut Work,
-    ) -> Result<bool, Error> {
-        let a = point(matrix, axis, -0.15, fraction)?;
-        let b = point(matrix, axis, 1.15, fraction)?;
-        let denominator = |u: f64| {
-            if axis == 0 {
-                matrix[6] * u + matrix[7] * fraction + matrix[8]
-            } else {
-                matrix[6] * fraction + matrix[7] * u + matrix[8]
-            }
-        };
-        if denominator(-0.15) * denominator(1.15) <= 0. {
-            return Err(Error::Geometry);
-        }
-        let requested = crate::numeric::f64_usize(distance(a, b).ceil());
-        let count = requested.clamp(64, 4096);
-        work.capped_paths += usize::from(requested > 4096);
-        work.samples += count;
-        self.signal.resize(count, 0.);
-        for (i, v) in self.signal.iter_mut().enumerate() {
-            let [x, y] = point(
-                matrix,
-                axis,
-                -0.15
-                    + 1.3 * (crate::numeric::usize_f64(i) + 0.5) / crate::numeric::usize_f64(count),
-                fraction,
-            )?;
-            *v = im.bilinear(x, y);
-        }
-        self.sorted.clear();
-        self.sorted.extend_from_slice(&self.signal);
-        let (lo, hi) = crate::sampling::contrast_bounds(&mut self.sorted);
-        let (lo, hi) = (f64::from(lo), f64::from(hi));
-        if hi - lo < 8. {
-            return Ok(false);
-        }
-        for v in &mut self.signal {
-            *v = crate::numeric::f64_f32(((hi - f64::from(*v)) / (hi - lo)).clamp(0., 1.));
-        }
-        Ok(true)
-    }
-
     /// Fine discovery may contain a small symbol occupying <5% dark pixels.
     /// Only after percentile contrast fails, retain the full observed intensity
     /// range. Structural guards, visual digit evidence and consensus still apply.

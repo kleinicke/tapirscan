@@ -7,7 +7,7 @@ use crate::{
     read::{Read, ReaderPayload},
 };
 #[cfg(feature = "low")]
-use barcode_multiformat::formats::{COMMON_LINEAR_MASK, RETAIL_MASK};
+use barcode_multiformat::formats::{CODE39, CODE128, ITF, RETAIL_MASK};
 use barcode_multiformat::linear;
 use barcode_research_core::{
     fast_profile::Sampler,
@@ -22,6 +22,10 @@ pub(crate) use gray::{gray_symbologies, read_gray_retail, recover_gray_linear};
 pub(crate) use recovery::{
     append_recovered, recover_proposals, recover_proposals_as, recover_sheet,
 };
+
+/// The formats that Low reads in their boxes alone, without a sweep of the image.
+#[cfg(feature = "low")]
+const BOXES_ONLY: u64 = RETAIL_MASK | CODE128 | CODE39 | ITF;
 
 #[cfg(feature = "low")]
 pub(crate) fn enabled(mask: u64) -> bool {
@@ -212,7 +216,7 @@ pub(crate) fn scan(
     if accepted_first {
         reads.retain(Read::can_stop_early);
     }
-    if !accepted_first && mask & !COMMON_LINEAR_MASK != 0 {
+    if !accepted_first && mask & !BOXES_ONLY != 0 {
         let (additional, regions) =
             crate::formats::fast_additional(scanner, image, options, mask, &reads)?;
         reads.extend(additional);
@@ -253,12 +257,12 @@ fn recover_gray(
     const BOXES: usize = 2;
     let linear = |read: &Read| !crate::read::matrix_first(&read.format);
     if mask & RETAIL_MASK != 0 && !reads.iter().any(linear) {
-        let mut strongest = boxes.iter().take(BOXES);
-        reads.extend(
-            strongest
-                .find_map(|b| read_gray_retail(im, b.polygon, mask, sampler))
-                .and_then(|read| crate::formats::requested(read, mask)),
-        );
+        let strongest = boxes.iter().take(BOXES);
+        let found = strongest
+            .map(|b| read_gray_retail(im, b.polygon, mask, sampler))
+            .find(|found| !found.is_empty());
+        let found = found.into_iter().flatten();
+        reads.extend(found.filter_map(|read| crate::formats::requested(read, mask)));
     }
     let symbologies = gray_symbologies(mask);
     if !symbologies.is_empty() {
@@ -283,7 +287,7 @@ fn finalize_reads(
     let mut reads = drop_nested_short_retail(keep_one_per_symbol(
         crate::linear_duplicates::merge_fast(reads, image),
     ));
-    if mask & !COMMON_LINEAR_MASK != 0 {
+    if mask & !BOXES_ONLY != 0 {
         remove_decoded_regions(unread, &reads);
     }
     reads.sort_by_key(|r| std::cmp::Reverse(r.support));
@@ -917,7 +921,6 @@ fn supplement_ean(runs: &[f32], first_black: bool, mask: u64, out: &mut Vec<line
             };
             out.push(linear::Read {
                 decoded: true,
-                addon: None,
                 codabar_start_stop: None,
                 format,
                 text,
@@ -965,7 +968,6 @@ fn supplement_ean8_visual(runs: &[f32], first_black: bool, mask: u64, out: &mut 
         {
             out.push(linear::Read {
                 decoded: true,
-                addon: None,
                 codabar_start_stop: None,
                 format: "EAN8",
                 text: digits.iter().map(|d| char::from(b'0' + d)).collect(),

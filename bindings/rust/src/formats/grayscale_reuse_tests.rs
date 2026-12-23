@@ -155,7 +155,6 @@ fn reader_groups_read_alike_with_a_shared_threshold_cache() {
                         &image,
                         [width, height],
                         mask,
-                        barcode_multiformat::linear::AddOn::Ignore,
                         1,
                         super::COMPILED_MODE,
                         &mut shared
@@ -187,8 +186,7 @@ fn localized_only_selections_leave_shared_grayscale_untouched() {
         };
         let mut gray = vec![23, 41, 79];
         for mask in [CODE39, CODABAR, EAN13 | ITF] {
-            let (scans, coverage) =
-                scan_additional(image, mask, mask & EAN13 != 0, false, &mut gray).unwrap();
+            let (scans, coverage) = scan_additional(image, mask, false, &mut gray).unwrap();
             assert!(scans.is_empty());
             assert_eq!(coverage, [] as [crate::Quad; 0]);
             assert_eq!(gray, [23, 41, 79]);

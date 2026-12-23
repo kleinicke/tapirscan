@@ -95,8 +95,6 @@ pub const DATALOGIC25: u64 = 35_184_372_088_832;
 
 /// EAN-13, UPC-A, EAN-8 and UPC-E.
 pub const RETAIL_MASK: u64 = 15;
-/// Retail formats plus Code 128, Code 39 and ITF.
-pub const COMMON_LINEAR_MASK: u64 = 127;
 /// The 2D preset plus the opt-in formats read on the frame rather than along
 /// scanlines: `MicroPDF417`, the postal codes, Han Xin and GS1 Composite.
 pub const MATRIX_MASK: u64 = 31_884_780_379_648;

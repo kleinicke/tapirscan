@@ -390,7 +390,6 @@ pub fn decode(runs: &[f32], s: usize) -> Option<Read> {
     let check = gtin_check(&digits);
     Some(Read {
         decoded: true,
-        addon: None,
         codabar_start_stop: None,
         format: "DataBar",
         text: format!("01{digits}{check}"),
@@ -507,7 +506,6 @@ pub(crate) mod tests {
                 last: [0., 100.],
                 top,
                 bottom: top + 4.,
-                angle: 0.,
                 support: rows,
                 line: 0,
                 reverse: false,
@@ -516,7 +514,7 @@ pub(crate) mod tests {
             let stacked = Stacked {
                 groups: vec![group(half(0, 0, 1.), 0.), group(half(1, 1, slope), 10.)],
             };
-            stacked.finish(1.).0.len()
+            stacked.finish(1.).len()
         };
         assert_eq!(reads(WEAK_SUPPORT, 1.), 1);
         assert_eq!(reads(WEAK_SUPPORT, 1.2), 0);
@@ -542,13 +540,12 @@ pub(crate) mod tests {
                 last: [0., 100.],
                 top,
                 bottom: top + 60.,
-                angle: 0.,
                 support: 9,
                 line: 0,
                 reverse: false,
             };
             let groups = vec![half(0, 0.), half(1, 60. + gap)];
-            Stacked { groups }.finish(1.).0.len()
+            Stacked { groups }.finish(1.).len()
         };
         assert_eq!(reads(6.), 1);
         assert_eq!(reads(70.), 0);
@@ -572,7 +569,6 @@ pub(crate) mod tests {
             last: [0., 100.],
             top,
             bottom: top + 4.,
-            angle: 0.,
             support: 3,
             line: 0,
             reverse,
@@ -583,7 +579,6 @@ pub(crate) mod tests {
             groups.extend(rights.iter().map(|&right| group(1, right, reverse)));
             Stacked { groups }
                 .finish(1.)
-                .0
                 .iter()
                 .map(|d| d.polygon[0][1])
                 .collect::<Vec<_>>()
@@ -604,7 +599,7 @@ pub(crate) mod tests {
             group(0, 1010., false),
             group(1, 1000., false),
         ];
-        let tops = Stacked { groups }.finish(1.).0;
+        let tops = Stacked { groups }.finish(1.);
         assert_eq!(
             tops.iter().map(|d| d.polygon[0][1]).collect::<Vec<_>>(),
             [-0.5]
@@ -634,7 +629,6 @@ pub(crate) mod tests {
                 last: at(top + 40.),
                 top,
                 bottom: top + 40.,
-                angle: 0.,
                 support: 9,
                 line: 0,
                 reverse: false,
@@ -643,7 +637,7 @@ pub(crate) mod tests {
         // Unshifted, the rows overlap along the lines by less than three quarters.
         let groups = vec![group(0, 0.), group(1, 85.)];
         assert!(groups[0].hi - groups[1].lo < 0.75 * (groups[0].hi - groups[0].lo));
-        let reads = Stacked { groups }.finish(2.).0;
+        let reads = Stacked { groups }.finish(2.);
         assert_eq!(reads.len(), 1);
         let p = reads[0].polygon;
         for i in 0..4 {
@@ -757,7 +751,6 @@ struct HalfGroup {
     last: [f32; 2],
     top: f32,
     bottom: f32,
-    angle: f32,
     support: usize,
     line: usize,
     /// Read right to left: the symbol lies upside down along the scan angle.
@@ -871,7 +864,6 @@ pub struct ScanLine<'a> {
     pub length: usize,
     pub start: f32,
     pub cross: f32,
-    pub angle: f32,
     pub line: usize,
     pub step: f32,
 }
@@ -894,7 +886,6 @@ impl Stacked {
                 g.half.side == h.side
                     && g.half.value == h.value
                     && g.half.finder == h.finder
-                    && (g.angle - line.angle).abs() < 0.01
                     && g.reverse == line.reverse
                     && (g.lo - lo).abs() < (hi - lo) * 0.2
                     && (g.hi - hi).abs() < (hi - lo) * 0.2
@@ -917,7 +908,6 @@ impl Stacked {
                     last: [lo, hi],
                     top: line.cross,
                     bottom: line.cross,
-                    angle: line.angle,
                     support: 1,
                     line: line.line,
                     reverse: line.reverse,
@@ -939,8 +929,7 @@ impl Stacked {
         let shift = (a.top + a.bottom - b.top - b.bottom) / 2. * slant;
         let overlap = a.hi.min(b.hi + shift) - a.lo.max(b.lo + shift);
         let gap = (a.top.max(b.top) - a.bottom.min(b.bottom)).max(0.);
-        if (a.angle - b.angle).abs() > 0.01
-            || a.reverse != b.reverse
+        if a.reverse != b.reverse
             || overlap < width * 0.75
             || ((a.hi - a.lo) / (b.hi - b.lo) - 1.).abs() > 0.25
             || gap > width / 2. + 2. * step
@@ -966,9 +955,8 @@ impl Stacked {
         Some(below == a.reverse)
     }
     #[must_use]
-    pub fn finish(self, step: f32) -> (Vec<crate::Detection>, bool) {
+    pub fn finish(self, step: f32) -> Vec<crate::Detection> {
         let mut out: Vec<crate::Detection> = Vec::new();
-        let limited = self.groups.len() >= 4096;
         let paired = |side: usize| {
             self.groups
                 .iter()
@@ -991,16 +979,13 @@ impl Stacked {
                 let digits = format!("{:013}", value % 10_000_000_000_000);
                 let check = gtin_check(&digits);
                 let text = format!("01{digits}{check}");
-                let c = a.angle.cos();
-                let s = a.angle.sin();
                 let polygon = slanted_outline(
                     &[
                         (a.first, a.last, a.top, a.bottom),
                         (b.first, b.last, b.top, b.bottom),
                     ],
                     step,
-                )
-                .map(|[x, y]| [x * c - y * s, x * s + y * c]);
+                );
                 let center = polygon
                     .iter()
                     .fold([0., 0.], |m, p| [m[0] + p[0] / 4., m[1] + p[1] / 4.]);
@@ -1038,6 +1023,6 @@ impl Stacked {
                 });
             }
         }
-        (out, limited)
+        out
     }
 }

@@ -1,7 +1,6 @@
 //! Safe independent supplied-region scanner. Localization is a caller provider.
 //! Confidence is uncalibrated. Work exhaustion is retained in the frame result.
 #![forbid(unsafe_code)]
-use crate::SHORT_RETAIL;
 #[cfg(test)]
 use crate::frame::Barcode;
 pub use crate::{
@@ -10,7 +9,6 @@ pub use crate::{
     sampling::{Error, ImageView},
     scan::Quad,
 };
-use barcode_multiformat::formats::{EAN13, RETAIL_MASK};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CandidateFailure {
     InvalidGeometry,
@@ -45,31 +43,6 @@ pub struct RegionScanner {
     pub(crate) engine: crate::candidate_scanner::CandidateScanner,
 }
 impl RegionScanner {
-    /// Configure shared retail evidence; bit 1 keeps the primary reader enabled.
-    /// # Errors
-    /// Rejects unsupported family bits.
-    pub fn retail_configure(&mut self, mask: u64) -> Result<(), Error> {
-        if mask & EAN13 == 0 || mask & !RETAIL_MASK != 0 {
-            return Err(Error::Parameters);
-        }
-        self.engine.retail.mask = mask;
-        self.engine.retail.use_raw = mask & SHORT_RETAIL != 0;
-        self.engine.retail.use_peaks = mask & SHORT_RETAIL != 0;
-        self.engine.retail.peak_retry = mask & SHORT_RETAIL != 0;
-        self.engine.retail.reset();
-        Ok(())
-    }
-    pub fn retail_finish_typed(
-        &mut self,
-        image: ImageView<'_>,
-        frame: &Frame,
-    ) -> Option<crate::retail_pipeline::RetailResult> {
-        if self.engine.retail.mask & SHORT_RETAIL == 0 {
-            return None;
-        }
-        self.engine.retail.set_primary(frame);
-        Some(self.engine.retail.finish_typed(image))
-    }
     /// Always attempts every supplied candidate's cheap pass before retries.
     /// Input is borrowed for this call; output owns its polygons/observations.
     /// More than64candidates or invalid policies fail explicitly, never truncate

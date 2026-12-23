@@ -151,7 +151,6 @@ fn finish(r: &[f32], s: usize, end: usize, values: &[usize]) -> Option<Read> {
     }
     Some(Read {
         decoded: true,
-        addon: None,
         format: "Code11",
         text: values.iter().map(|&v| char::from(ALPHABET[v])).collect(),
         start: s,
@@ -312,21 +311,15 @@ mod tests {
 
     #[test]
     fn reads_rendered_symbols() {
-        for (text, module, degrees, effort) in [
-            ("123-4552", 2., 0., 0),
-            ("123-4552", 3., 25., 1),
-            ("123-4552", 3., 25., 2),
-            ("0123456789-06", 2., 180., 0),
-            ("9843", 2.5, 90., 0),
+        for (text, module, degrees) in [
+            ("123-4552", 2., 0.),
+            ("0123456789-06", 2., 180.),
+            ("9843", 2.5, 90.),
         ] {
             let (gray, width, height) = render(text, module, degrees);
-            let scan = crate::scan(&gray, width, height, CODE11, effort);
+            let scan = crate::scan(&gray, width, height, CODE11, 0);
             let texts: Vec<&str> = scan.barcodes.iter().map(|d| d.text.as_str()).collect();
-            assert_eq!(
-                texts,
-                [text],
-                "{text} module {module} angle {degrees} effort {effort}"
-            );
+            assert_eq!(texts, [text], "{text} module {module} angle {degrees}");
             let others = crate::scan(
                 &gray,
                 width,

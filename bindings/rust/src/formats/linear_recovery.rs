@@ -8,7 +8,7 @@ use crate::read::{Read, Region};
 use crate::{Error, Image, ScanOptions, Scanner, geometry::overlap_quads};
 use barcode_multiformat::formats::{
     CODABAR, CODE39, CODE93, CODE128, DATA_BAR, DATA_BAR_EXPANDED, EAN8, ITF, MSI_PLESSEY,
-    RETAIL_MASK, UPCE,
+    RETAIL_MASK,
 };
 
 /// EAN-13/UPC-A reads that mark a large frame as a batch frame (shelf, carton).
@@ -53,10 +53,6 @@ fn half_scale_proposals(
 /// Boxes that, with half of [`crate::SHEET_READS`] read from them, also mark a sheet: rotated
 /// symbols spend the shared recovery budgets before eight of them are read.
 const SHEET_BOXES: usize = 16;
-
-/// Rows that a UPC-E read of the broadened localized recovery needs: a row through an
-/// EAN-13 can decode as a short UPC-E.
-const UPCE_HYPOTHESIS_SUPPORT: u64 = 3;
 
 /// Whether a first-hit scan already has a read that survives the final checks.
 fn stops_here(
@@ -214,12 +210,14 @@ impl Scanner {
             for (vote, count) in VOTES {
                 for best in vote(image).into_iter().filter(printed).take(count) {
                     let q = best.polygon;
-                    let retail = crate::fast_linear::read_gray_retail(im, q, mask, sampler)
-                        .and_then(|read| requested(read, mask));
-                    let reads = match retail {
-                        Some(read) => vec![read],
-                        None => read_boxes(image, &[best], mask, &[], sampler)?,
-                    };
+                    let mut reads: Vec<_> =
+                        crate::fast_linear::read_gray_retail(im, q, mask, sampler)
+                            .into_iter()
+                            .filter_map(|read| requested(read, mask))
+                            .collect();
+                    if reads.is_empty() {
+                        reads = read_boxes(image, &[best], mask, &[], sampler)?;
+                    }
                     if !reads.is_empty() {
                         return Ok(reads);
                     }
@@ -309,32 +307,9 @@ impl Scanner {
                     voted_further = voted.more;
                     (localized.as_slice(), voted_further.as_slice())
                 };
-                // A broad mask can turn a short UPC-E interpretation of EAN-13 into a
-                // false extra read. UPC-E selected without EAN-13 and UPC-A decodes the
-                // boxes as when it is selected alone, so adding a 2D or other format keeps
-                // its reads; the established Medium readers keep their broad behavior.
-                let selected_rare = if mask == DATA_BAR_EXPANDED {
-                    mask
-                } else if mask & UPCE != 0 && mask & PRIMARY_RETAIL == 0 {
-                    UPCE
-                } else {
-                    0
-                };
                 // Every non-retail linear format reuses the localized boxes; Low does the same in
                 // its fast path. DataBar and DataBar Expanded gained most (Low reads them best).
-                let oriented_mask = mask & BOXED_LINEAR | selected_rare;
-                // Low's fast path reads UPC-E in the localized boxes with any selection; the
-                // primary scan misses rotated ones. Where the boxes are decoded for other
-                // linear formats anyway and the primary scan read no linear symbol, they are
-                // also decoded for UPC-E, and such reads need `UPCE_HYPOTHESIS_SUPPORT` rows.
-                let upce_hypothesis = mask & UPCE != 0
-                    && oriented_mask & !UPCE != 0
-                    && !reads.iter().any(is_linear_read);
-                let oriented_mask = if upce_hypothesis {
-                    oriented_mask | UPCE
-                } else {
-                    oriented_mask
-                };
+                let oriented_mask = mask & BOXED_LINEAR;
                 let (mut found, mut pending) = crate::fast_linear::recover_proposals(
                     image,
                     proposals,
@@ -419,11 +394,6 @@ impl Scanner {
                         }
                         return Ok(deferred_reads);
                     }
-                }
-                if upce_hypothesis {
-                    found.retain(|read| {
-                        read.format != "UPCE" || read.support >= UPCE_HYPOTHESIS_SUPPORT
-                    });
                 }
                 reads.extend(found);
                 // Batch frames (shelves, cartons) of many EAN-13 or UPC-A symbols lose the
@@ -570,9 +540,11 @@ impl Scanner {
                         .filter(|p| unread_by(reads, p))
                         .copied()
                         .collect();
-                    let fine_mask = oriented_mask & !UPCE;
-                    if !boxes.is_empty() && fine_mask != 0 {
-                        push_apart(reads, read_boxes(image, &boxes, fine_mask, reads, sampler)?);
+                    if !boxes.is_empty() && oriented_mask != 0 {
+                        push_apart(
+                            reads,
+                            read_boxes(image, &boxes, oriented_mask, reads, sampler)?,
+                        );
                     }
                 }
                 if options.include_regions {

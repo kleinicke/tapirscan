@@ -305,20 +305,6 @@ fn interior_normalization_ignores_padding_and_preserves_quiet_values() {
     assert!(!ex.normalize_interior(-0.15, 1.15, &mut w));
 }
 #[test]
-fn copied_fixed_sampler_is_identical_and_native_changes_only_length() {
-    let (p, qs) = fixture(0);
-    let im = ImageView::new(&p, 1000, 240, 1, 1000).unwrap();
-    let m = scan::transform(qs[0]).unwrap();
-    let mut a = Sampler::default();
-    let old = a.sample(im, m, Path::default()).unwrap().unwrap().to_vec();
-    let mut ex = CandidateScanner::default();
-    let mut work = Work::default();
-    assert!(ex.native_sample(im, m.0, 0, 0.5, &mut work).unwrap());
-    assert_eq!(ex.signal.len(), 494);
-    let reference = a.sample(im, m, Path::default()).unwrap().unwrap();
-    assert_eq!(old, reference);
-}
-#[test]
 fn blank_noise_invalid_and_checksum_are_not_reads() {
     let mut ex = CandidateScanner::default();
     let q = [[[20., 10.], [400., 10.], [400., 230.], [20., 230.]]];

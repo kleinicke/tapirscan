@@ -231,7 +231,6 @@ pub fn decode(r: &[f32], s: usize) -> Option<Read> {
     let check = crate::databar::gtin_check(&digits);
     Some(Read {
         decoded: true,
-        addon: None,
         format: "DataBarLimited",
         text: format!("01{digits}{check}"),
         start: s,

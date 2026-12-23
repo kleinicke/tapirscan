@@ -73,7 +73,7 @@ impl CandidateScanner {
         let mut outputs = self.initial_pass(im, candidates, &mut run.association);
         self.discover(im, &mut outputs, &mut run);
         let verified = claims(im, &mut outputs, &mut run.reuse);
-        let refresh = select_effort(im, &mut outputs, &mut run, &self.retail);
+        let refresh = select_effort(im, &mut outputs, &mut run);
         let plans = prepare_retries(&mut outputs, &mut run, &verified);
         self.execute_retries(im, &mut outputs, &mut run, &plans, refresh);
         let verified = claims(im, &mut outputs, &mut run.reuse);
@@ -282,12 +282,10 @@ fn select_effort(
     im: ImageView<'_>,
     outputs: &mut [Candidate],
     run: &mut Execution,
-    retail: &crate::retail_pipeline::Collector,
 ) -> bool {
     let policy = run.policy;
     let budget = &mut run.association;
-    let mut discovery_reads = probe_discovery(im, outputs, policy, budget);
-    add_short_reads(im, outputs, &mut discovery_reads, retail);
+    let discovery_reads = probe_discovery(im, outputs, policy, budget);
     let strong = outputs
         .iter()
         .any(|c| c.detections.iter().any(|d| d.support >= 2))
@@ -337,29 +335,6 @@ fn select_effort(
     }
     run.policy = policy;
     !multiple && !strong
-}
-/// Also count the EAN-8 and UPC-E reads the shared retail rows already assemble,
-/// unless a primary read is already confident or they show further symbols: they may lower
-/// the frame's effort, never raise it.
-fn add_short_reads(
-    im: ImageView<'_>,
-    outputs: &[Candidate],
-    discovery_reads: &mut Vec<candidate_scanner::Detection>,
-    retail: &crate::retail_pipeline::Collector,
-) {
-    let initial = || {
-        outputs
-            .iter()
-            .flat_map(|c| c.detections.iter())
-            .chain(discovery_reads.iter())
-    };
-    if initial().any(|d| d.support >= 4) {
-        return;
-    }
-    let short = retail.probe(im);
-    if !multiple_initial(initial().chain(&short)) {
-        discovery_reads.extend(short);
-    }
 }
 fn prepare_retries(
     outputs: &mut [Candidate],

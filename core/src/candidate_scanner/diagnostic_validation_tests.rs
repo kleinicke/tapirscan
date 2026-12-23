@@ -1,16 +1,5 @@
 use super::*;
 #[test]
-fn profile_export_rejects_invalid_paths() {
-    let pixels = vec![255; 64 * 64];
-    let im = ImageView::new(&pixels, 64, 64, 1, 64).unwrap();
-    let q = [[0., 0.], [64., 0.], [64., 64.], [0., 64.]];
-    let mut e = CandidateScanner::default();
-    for (axis, f) in [(2, 0.5), (0, f64::NAN), (0, -0.01), (1, 1.01)] {
-        assert!(e.source_profile(im, q, axis, f).is_err());
-    }
-}
-
-#[test]
 fn segment_sampling_rejects_invalid_paths() {
     let pixels = [0; 100];
     let im = ImageView::new(&pixels, 10, 10, 1, 10).unwrap();

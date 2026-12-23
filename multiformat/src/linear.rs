@@ -59,18 +59,6 @@ pub fn is_unchecked_opt_in(format: &str) -> bool {
     UNCHECKED_OPT_IN.iter().any(|&(_, name)| name == format)
 }
 
-/// EAN/UPC add-on (supplement) policy, passed beside the format mask.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum AddOn {
-    /// Report retail symbols without looking for an add-on.
-    #[default]
-    Ignore,
-    /// Attach a confirmed add-on when one follows the symbol.
-    Read,
-    /// Report retail symbols only with a confirmed add-on.
-    Require,
-}
-
 /// Whether runs sampled along image direction `(dx, dy)` (y downward) are in
 /// Pharmacode reading order. A Pharmacode value depends on the reading direction, which
 /// the symbol does not show, so the image defines it: along the diagonal half-plane
@@ -361,7 +349,6 @@ fn code93(
             if !valid {
                 return (retain_failed && weak == 0).then_some(Read {
                     decoded: false,
-                    addon: None,
                     codabar_start_stop: None,
                     format: "Code93",
                     text: String::new(),
@@ -376,7 +363,6 @@ fn code93(
             let out = code93_text(&values)?;
             return Some(Read {
                 decoded: true,
-                addon: None,
                 codabar_start_stop: None,
                 format: "Code93",
                 text: out,
@@ -402,7 +388,6 @@ fn code93(
 )]
 pub struct Read {
     pub decoded: bool,
-    pub addon: Option<String>,
     /// Codabar start and stop characters (A to D), which `text` omits.
     pub codabar_start_stop: Option<&'static str>,
     pub format: &'static str,
@@ -784,7 +769,7 @@ fn uneven_quiet(r: &[f32], s: usize, end: usize, module: f32) -> bool {
         zones[0].min(zones[1]) >= UNEVEN_QUIET[0] && zones[0].max(zones[1]) >= UNEVEN_QUIET[1]
     })
 }
-fn ean(r: &[f32], s: usize, mask: u64, policy: AddOn, retain_failed: bool) -> Option<Read> {
+fn ean(r: &[f32], s: usize, mask: u64, retain_failed: bool) -> Option<Read> {
     let module = r.get(s..s + 3)?.iter().sum::<f32>() / 3.;
     let long = mask & (EAN13 | UPCA) != 0;
     let least = if long { UNEVEN_QUIET[0] } else { EAN_QUIET };
@@ -806,9 +791,8 @@ fn ean(r: &[f32], s: usize, mask: u64, policy: AddOn, retain_failed: bool) -> Op
         {
             continue;
         }
-        let read = |format, text, addon, error| Read {
+        let read = |format, text, error| Read {
             decoded: false,
-            addon,
             codabar_start_stop: None,
             format,
             text,
@@ -819,8 +803,7 @@ fn ean(r: &[f32], s: usize, mask: u64, policy: AddOn, retain_failed: bool) -> Op
             reader_initialization: false,
             linked: false,
         };
-        let black = f32::midpoint(r[s], r[s + 2]);
-        let ink = ((black - r[s + 1]) / (black + r[s + 1])).clamp(-0.45, 0.45);
+        let ink = guard_ink(&r[s..]);
         // The guard bars show how far the ink spread, unless the symbol is blurred or bent.
         for again in [false, true] {
             let wider = match (again, count) {
@@ -834,16 +817,11 @@ fn ean(r: &[f32], s: usize, mask: u64, policy: AddOn, retain_failed: bool) -> Op
             if narrow && error > NARROW_MISFIT || again && count != 6 && error > BLURRED_MISFIT {
                 continue;
             }
-            let addon = if valid && policy != AddOn::Ignore {
-                ean_addon(r, end, module, wider)
-            } else {
-                None
-            };
-            if valid && (policy != AddOn::Require || addon.is_some()) {
+            if valid {
                 let text = digits.iter().map(|d| char::from(b'0' + d)).collect();
                 return Some(Read {
                     decoded: true,
-                    ..read(format, text, addon, error)
+                    ..read(format, text, error)
                 });
             }
             // The left half of EAN13 can mimic UPC-E without checksum
@@ -851,11 +829,36 @@ fn ean(r: &[f32], s: usize, mask: u64, policy: AddOn, retain_failed: bool) -> Op
             // unread UPC-E candidate from the continuing EAN13 data bars.
             let unambiguous = valid || count != 6 || r.get(end).is_some_and(|&v| v >= module * 7.);
             if retain_failed && failed.is_none() && unambiguous {
-                failed = Some(read(format, String::new(), None, error));
+                failed = Some(read(format, String::new(), error));
             }
         }
     }
     failed
+}
+/// The supplement beside the `format` symbol that reads `text` on a row.
+pub(crate) fn supplement(r: &[f32], first_black: bool, format: &str, text: &str) -> Option<String> {
+    let mask = match format {
+        "EAN13" => EAN13,
+        "UPCA" => UPCA,
+        "EAN8" => EAN8,
+        _ => UPCE,
+    };
+    let main = (usize::from(!first_black)..r.len())
+        .step_by(2)
+        .filter_map(|s| ean(r, s, mask, false))
+        .find(|read| read.text == text)?;
+    let (start, end) = (main.start, main.end);
+    let module = r[start..start + 3].iter().sum::<f32>() / 3.;
+    let ink = guard_ink(&r[start..]);
+    let blurred = (format != "UPCE").then(|| ean_widening(r, start, (end - start - 11) / 4));
+    [[ink, -ink], blurred.unwrap_or_default()]
+        .into_iter()
+        .find_map(|wider| ean_addon(r, end, module, wider))
+}
+/// How much wider than a module the ink makes the bars of the guard that starts `r`.
+fn guard_ink(r: &[f32]) -> f32 {
+    let black = f32::midpoint(r[0], r[2]);
+    ((black - r[1]) / (black + r[1])).clamp(-0.45, 0.45)
 }
 fn ean_addon(r: &[f32], base_end: usize, module: f32, [bars, spaces]: [f32; 2]) -> Option<String> {
     let gap = *r.get(base_end)?;
@@ -1081,7 +1084,6 @@ fn code128(r: &[f32], s: usize, retain_failed: bool, limited: &mut bool) -> Opti
             };
             return Some(Read {
                 decoded: valid,
-                addon: None,
                 codabar_start_stop: None,
                 format: "Code128",
                 text,
@@ -1113,7 +1115,6 @@ pub(crate) fn code128_read(values: &[usize], error: f32) -> Option<Read> {
     } = c128_text(values)?;
     Some(Read {
         decoded: true,
-        addon: None,
         codabar_start_stop: None,
         format: "Code128",
         text,
@@ -1435,7 +1436,6 @@ fn code39_with_gain(
             }
             return Some(Read {
                 decoded: true,
-                addon: None,
                 codabar_start_stop: None,
                 format: "Code39",
                 text: String::from_utf8(out).ok()?,
@@ -1520,7 +1520,6 @@ fn itf(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
             }
             return Some(Read {
                 decoded: true,
-                addon: None,
                 codabar_start_stop: None,
                 format: "ITF",
                 text: out.iter().map(|d| (b'0' + d) as char).collect(),
@@ -1802,7 +1801,6 @@ fn codabar(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
             }
             return Some(Read {
                 decoded: true,
-                addon: None,
                 codabar_start_stop: Some(CODA_START_STOP[(first - 16) * 4 + c - 16]),
                 format: "Codabar",
                 text: String::from_utf8(out).ok()?,
@@ -1979,7 +1977,6 @@ fn msi_finish(r: &[f32], s: usize, end: usize, digits: &[u8]) -> Option<Read> {
     }
     Some(Read {
         decoded: true,
-        addon: None,
         codabar_start_stop: None,
         format: "MSIPlessey",
         text: digits.iter().map(|&d| char::from(b'0' + d)).collect(),
@@ -2013,7 +2010,7 @@ fn unchecked_opt_in(r: &[f32], s: usize, mask: u64, limited: &mut bool) -> Optio
 
 #[must_use]
 pub fn decode(r: &[f32], first_black: bool, mask: u64) -> Vec<Read> {
-    decode_impl(r, first_black, mask, AddOn::Ignore, false, &mut false)
+    decode_impl(r, first_black, mask, false, &mut false)
 }
 /// `decoded: false` denotes a structurally parsed symbol with a failed checksum.
 /// The image scanner requires repeated spatial evidence before retaining it.
@@ -2022,16 +2019,14 @@ pub(crate) fn decode_candidates(
     r: &[f32],
     first_black: bool,
     mask: u64,
-    add_on: AddOn,
     limited: &mut bool,
 ) -> Vec<Read> {
-    decode_impl(r, first_black, mask, add_on, true, limited)
+    decode_impl(r, first_black, mask, true, limited)
 }
 fn decode_impl(
     r: &[f32],
     first_black: bool,
     mask: u64,
-    add_on: AddOn,
     retain_failed: bool,
     limited: &mut bool,
 ) -> Vec<Read> {
@@ -2073,7 +2068,7 @@ fn decode_impl(
             }
         };
         if plain && mask & crate::formats::RETAIL_MASK != 0 {
-            found = accepted(ean(r, s, mask, add_on, retain_failed));
+            found = accepted(ean(r, s, mask, retain_failed));
         }
         if found.is_none() && mask & CODE128 != 0 {
             found = accepted(code128(r, s, retain_failed, limited));
@@ -2281,8 +2276,6 @@ mod tests {
             ean.extend(DIGITS[digit].map(usize::from));
         }
         ean.extend([1, 1, 1, 10]);
-        let mut ean_required = ean.clone();
-        ean_required[37..41].copy_from_slice(&DIGITS[0].map(usize::from));
         let mut code128 = vec![10];
         let mut upce = vec![10, 1, 1, 1];
         for (i, digit) in [4, 2, 1, 0, 0, 0].into_iter().enumerate() {
@@ -2302,12 +2295,11 @@ mod tests {
             code93.extend(c93_pattern(C93[value]).map(usize::from));
         }
         code93.extend([1, 10]);
-        for (runs, mask, add_on, format) in [
-            (ean, EAN8, AddOn::Ignore, "EAN8"),
-            (ean_required, EAN8, AddOn::Require, "EAN8"),
-            (upce, UPCE, AddOn::Ignore, "UPCE"),
-            (code128, CODE128, AddOn::Ignore, "Code128"),
-            (code93, CODE93, AddOn::Ignore, "Code93"),
+        for (runs, mask, format) in [
+            (ean, EAN8, "EAN8"),
+            (upce, UPCE, "UPCE"),
+            (code128, CODE128, "Code128"),
+            (code93, CODE93, "Code93"),
         ] {
             assert!(
                 decode_impl(
@@ -2317,7 +2309,6 @@ mod tests {
                         .collect::<Vec<_>>(),
                     false,
                     mask,
-                    add_on,
                     false,
                     &mut false
                 )
@@ -2331,7 +2322,6 @@ mod tests {
                 h,
                 crate::Request {
                     mask,
-                    add_on,
                     effort: 1,
                     mode: crate::DetectorMode::Scanner(1),
                 },
@@ -2659,7 +2649,7 @@ mod tests {
         runs.iter().enumerate().map(run).collect()
     }
     fn ean_reads(runs: &[f32], mask: u64) -> Option<(&'static str, String, bool)> {
-        ean(runs, 1, mask, AddOn::Ignore, true).map(|r| (r.format, r.text, r.decoded))
+        ean(runs, 1, mask, true).map(|r| (r.format, r.text, r.decoded))
     }
 
     #[test]
@@ -2705,7 +2695,7 @@ mod tests {
             ean_reads(&invalid, EAN8),
             Some(("EAN8", String::new(), false))
         );
-        assert!(ean(&invalid, 1, EAN8, AddOn::Ignore, false).is_none());
+        assert!(ean(&invalid, 1, EAN8, false).is_none());
     }
     #[test]
     fn blurred_ean13_symbols_are_read_whatever_their_guard_bars_show() {
@@ -2789,10 +2779,10 @@ mod tests {
             if blur > 0. {
                 runs[1..4].fill(1.);
             }
-            let read = ean(&runs, 1, EAN13, AddOn::Require, false).expect("a read");
-            assert_eq!(read.addon.as_deref(), Some("12"), "gap {gap}, blur {blur}");
+            let read = supplement(&runs, false, "EAN13", "4006381333931");
+            assert_eq!(read.as_deref(), Some("12"), "gap {gap}, blur {blur}");
         }
-        assert!(ean(&symbol, 1, EAN13, AddOn::Require, false).is_none());
+        assert!(supplement(&symbol, false, "EAN13", "4006381333931").is_none());
     }
     #[test]
     fn a_margin_cut_by_the_edge_of_the_image_is_enough_beside_a_full_one() {
@@ -2823,7 +2813,7 @@ mod tests {
                 // Neither zone may be cut off by the end of the runs.
                 runs.splice(0..0, [5., 5.]);
                 runs.push(5.);
-                let found = ean(&runs, 3, mask, AddOn::Ignore, false).is_some();
+                let found = ean(&runs, 3, mask, false).is_some();
                 assert_eq!(found, read, "{before} and {after} modules");
             }
         }

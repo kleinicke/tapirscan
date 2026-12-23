@@ -96,7 +96,8 @@ pub struct Result {
     localization_work_limited: bool,
     scan: ScanResult,
     options: ScanOptions,
-    retail: Vec<read::Read>,
+    /// The EAN-8 and UPC-E reads.
+    short: Vec<read::Read>,
 }
 /// Detailed region evidence, inspected by the engine's own tests.
 #[cfg(all(test, not(feature = "low")))]
@@ -112,8 +113,6 @@ pub struct Scanner {
     localizer: barcode_research_core::stripes::Detector,
     additional_gray: Vec<u8>,
     fast_profiles: barcode_research_core::fast_profile::Sampler,
-    #[cfg(not(feature = "low"))]
-    retail_rgba: Vec<u8>,
 }
 #[cfg(not(feature = "low"))]
 impl Scanner {
@@ -132,7 +131,6 @@ impl Scanner {
             pipeline::ScanContext {
                 options,
                 consolidate: true,
-                shared_retail: false,
                 selected: crate::formats::PRIMARY_RETAIL,
             },
             &[],
