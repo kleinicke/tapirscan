@@ -1,4 +1,4 @@
-// Strict checks for maintained release bindings; core and multiformat have a separate Rust audit.
+// Strict checks for maintained release bindings; multiformat has a separate Rust audit.
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";

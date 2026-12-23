@@ -10,7 +10,6 @@ RESEARCH_ROOTS = (
     "retained",
     "runs",
     "datasets",
-    "core/experiments",
 )
 
 

@@ -15,7 +15,6 @@ export default [
       "**/target/**",
       "sources/**",
       "datasets/**",
-      "core/**",
       "**/experimental-built/**",
       "**/public/**",
     ],

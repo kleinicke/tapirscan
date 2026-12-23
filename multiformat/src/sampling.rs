@@ -92,8 +92,7 @@ impl<'a> ImageView<'a> {
 
 /// Bilinear samples of one image that keep the gray levels of the last footprint for the next.
 /// Pixels are converted to gray before interpolation, and rows are blended horizontally before
-/// vertically: changing either order changes rounding and can flip borderline decisions
-///.
+/// vertically: changing either order changes rounding and can flip borderline decisions.
 pub(crate) struct BilinearCursor<'a> {
     image: ImageView<'a>,
     key: [usize; 4],
@@ -181,7 +180,7 @@ impl<'a> BilinearCursor<'a> {
 
 /// # Errors
 /// Rejects zero/oversized dimensions, unsupported channel counts, short strides and size overflow.
-pub fn image_len(
+fn image_len(
     width: usize,
     height: usize,
     channels: usize,

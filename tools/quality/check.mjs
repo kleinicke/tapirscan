@@ -1,23 +1,11 @@
-import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { root } from "./format.mjs";
 import { rustToolchain } from "./environment.mjs";
 const mode = process.argv[2] ?? "js";
-const release = fs.existsSync(path.join(root, "bindings/javascript/tsconfig.json"));
 const commands = [];
 if (mode === "rust") {
-  const matrix = release
-    ? [
-        ["multiformat/Cargo.toml", null],
-        ["tools/package-source/Cargo.toml", null],
-      ]
-    : [
-        ["rust/barcode-core/Cargo.toml", "fast"],
-        ["rust/barcode-core/Cargo.toml", "quality"],
-        ["rust/decoder-sprint/Cargo.toml", null],
-      ];
-  for (const [manifest, feature] of matrix)
+  for (const manifest of ["multiformat/Cargo.toml", "tools/package-source/Cargo.toml"])
     commands.push([
       "rustup",
       [
@@ -29,7 +17,6 @@ if (mode === "rust") {
         "--manifest-path",
         manifest,
         "--all-targets",
-        ...(feature ? ["--no-default-features", "--features", feature] : []),
         "--",
         "-D",
         "warnings",
@@ -48,15 +35,11 @@ if (mode === "rust") {
       "tools/quality/node_modules/eslint/bin/eslint.js",
       "--config",
       "tools/quality/eslint.config.mjs",
-      ...(release
-        ? [
-            "bindings/javascript/src",
-            "bindings/javascript/test",
-            "bindings/javascript/examples",
-            "scripts/*.mjs",
-            "tools/quality",
-          ]
-        : ["js", "nxing-js", "tools/quality"]),
+      "bindings/javascript/src",
+      "bindings/javascript/test",
+      "bindings/javascript/examples",
+      "scripts/*.mjs",
+      "tools/quality",
     ],
   ]);
   commands.push([
@@ -65,11 +48,10 @@ if (mode === "rust") {
       "tools/quality/node_modules/typescript/bin/tsc",
       "--noEmit",
       "-p",
-      release ? "bindings/javascript/tsconfig.json" : "tsconfig.quality.json",
+      "bindings/javascript/tsconfig.json",
     ],
   ]);
-  if (release)
-    commands.push([
+  commands.push([
       process.execPath,
       [
         "tools/quality/node_modules/typescript/bin/tsc",

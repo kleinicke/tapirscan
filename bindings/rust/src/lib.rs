@@ -25,7 +25,7 @@ pub struct Image<'a> {
     pub stride: usize,
 }
 impl<'a> Image<'a> {
-    /// The pixels as the core readers take them; both sides must be at least three pixels.
+    /// The pixels as the readers take them; both sides must be at least three pixels.
     pub(crate) fn view(self) -> std::result::Result<ImageView<'a>, Error> {
         let view = ImageView::new(
             self.data,

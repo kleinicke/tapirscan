@@ -147,14 +147,7 @@ def assemble(destination: Path) -> None:
         "pub(crate) mod multiformat;\npub(crate) mod scanner;\n", encoding="utf-8"
     )
     provenance = {
-        "adaptations": [
-            "crate paths relocated into private modules",
-            "C exports use Rust symbol mangling",
-            (
-                "edge-weight test preserves exact decisions with "
-                "4-epsilon relative weight tolerance across libm implementations"
-            ),
-        ],
+        "adaptations": ["crate paths relocated into private modules"],
         "sourceHashes": {
             str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest()
             for folder in [

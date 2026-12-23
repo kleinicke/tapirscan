@@ -194,21 +194,6 @@ pub const fn f64_usize(value: f64) -> usize {
     value as usize
 }
 
-/// Truncate an f64 toward zero and saturate to i32; NaN maps to zero.
-#[inline]
-#[allow(
-    dead_code,
-    reason = "Tests of the crates built on this one convert with it."
-)]
-#[must_use]
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "Sampling uses Rust float-to-integer saturation and truncation; negatives, infinities and NaN retain their established conversion behavior."
-)]
-pub const fn f64_i32(value: f64) -> i32 {
-    value as i32
-}
-
 /// Truncate a floating-point sample coordinate to an i64 (saturating; NaN becomes zero).
 #[inline]
 #[must_use]
@@ -218,21 +203,6 @@ pub const fn f64_i32(value: f64) -> i32 {
 )]
 pub const fn f64_i64(value: f64) -> i64 {
     value as i64
-}
-
-/// Round a u64 coordinate or count to the nearest f32.
-#[inline]
-#[allow(
-    dead_code,
-    reason = "Tests of the crates built on this one convert with it."
-)]
-#[must_use]
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "Scanner geometry and scores intentionally round integer coordinates; preserving the existing IEEE conversion avoids changing sampling."
-)]
-pub const fn u64_f32(value: u64) -> f32 {
-    value as f32
 }
 
 #[cfg(test)]
@@ -279,6 +249,5 @@ mod tests {
         assert_eq!(f64_u8(255.99), 255);
         assert_eq!(f64_u8(256.), 255);
         assert_eq!(f64_u8(f64::NAN), 0);
-        assert_eq!(f64_i32(-3.99), -3);
     }
 }
