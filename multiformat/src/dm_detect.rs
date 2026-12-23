@@ -600,12 +600,10 @@ fn component_is_eligible(component: &Component) -> bool {
 /// The outline of a candidate, and the corner completed from the other three if one was:
 /// the corner between the clock tracks is a light module.
 type Proposal = ([Point; 4], Option<usize>);
-/// Base proposals (about four per component) a frame's candidate list gathers.
-const BASE_PROPOSALS: usize = 100;
-/// The candidate list of a frame that read [`DENSE_READS`] symbols from a full list.
-const DENSE_BASE_PROPOSALS: usize = 400;
-/// Reads that mark a frame as a sheet of symbols whose candidate list may grow.
-const DENSE_READS: usize = 8;
+/// Components of a threshold image whose outlines are tried.
+const COMPONENTS: usize = 100;
+/// Grids of a frame that are sampled.
+const ATTEMPTS: usize = 1600;
 /// Share of its bounding box below which a component ranks after all fuller ones.
 const SPARSE_FILL: f32 = 0.03;
 /// Distance in pixels below which two places of a corner count as one.
@@ -641,7 +639,7 @@ fn tangent_corner(hull: &[Point], q: &[Point; 4], i: usize) -> Option<Point> {
         .then(|| [0, 1].map(|axis| start[axis] + along * first[axis]))
 }
 
-fn proposals_from_components(components: &Components, base_limit: usize) -> (Vec<Proposal>, bool) {
+fn proposals_from_components(components: &Components) -> (Vec<Proposal>, bool) {
     // The final proposal order is compact before sparse components, then
     // descending component size, then origin (unique per component). The
     // hull test below only drops components, so building hulls and
@@ -659,7 +657,7 @@ fn proposals_from_components(components: &Components, base_limit: usize) -> (Vec
             .then(a.origin.cmp(&b.origin))
     });
     let mut proposals = Vec::new();
-    let mut base_count = 0;
+    let mut taken = 0;
     let mut limited = false;
     for component in eligible_components {
         let polygon = components.hull(component);
@@ -679,8 +677,12 @@ fn proposals_from_components(components: &Components, base_limit: usize) -> (Vec
         {
             continue;
         }
+        if taken == COMPONENTS {
+            limited = true;
+            break;
+        }
+        taken += 1;
         let &Component { x0, x1, y0, y1, .. } = component;
-        let before = proposals.len();
         if let Some(q) = rotated_rectangle(&polygon) {
             proposals.push((q, None));
         }
@@ -689,8 +691,7 @@ fn proposals_from_components(components: &Components, base_limit: usize) -> (Vec
         }
         let [x0, x1, y0, y1] = [x0, x1 + 1, y0, y1 + 1].map(crate::numeric::usize_f32);
         proposals.push(([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], None));
-        base_count += proposals.len() - before;
-        // The corner between the timing sides is light in many sizes, or lost. The sides of the
+        // The corner between the timing sides is light in most sizes, or lost. The sides of the
         // hull that lead to it place it, or the other three corners under an affine view.
         if let Some(q) = quad(polygon.clone()) {
             for i in 0..4 {
@@ -708,12 +709,7 @@ fn proposals_from_components(components: &Components, base_limit: usize) -> (Vec
                 }
             }
         }
-        if base_count > base_limit {
-            break;
-        }
     }
-    limited |= base_count > base_limit || proposals.len() > 2 * base_limit;
-    proposals.truncate(2 * base_limit);
     (proposals, limited)
 }
 
@@ -751,8 +747,8 @@ mod component_fastpath_tests {
             "component count, bounds, row extremes, or hull changed"
         );
         assert_eq!(
-            proposals_from_components(&fast_components(image, w, h), BASE_PROPOSALS),
-            proposals_from_components(&flood_fill_components(image, w, h), BASE_PROPOSALS),
+            proposals_from_components(&fast_components(image, w, h)),
+            proposals_from_components(&flood_fill_components(image, w, h)),
             "proposal order or geometry changed"
         );
         let inverse: Vec<bool> = image.iter().map(|&bit| !bit).collect();
@@ -858,6 +854,44 @@ mod component_fastpath_tests {
 
     fn paint(image: &mut [bool], w: usize, x: usize, y: usize) {
         image[y * w + x] = true;
+    }
+
+    #[test]
+    fn a_small_outline_behind_larger_ones_with_lost_corners_is_proposed() {
+        let (w, h) = (700, 60 * COMPONENTS.div_ceil(10));
+        let mut image = vec![false; w * h];
+        // Each outline lacks a corner, in a different way for each side beside it.
+        for k in 0..COMPONENTS {
+            let size = if k + 1 == COMPONENTS { 20 } else { 40 };
+            let [left, top] = [70 * (k % 10) + 5, 60 * (k / 10) + 5];
+            for i in 0..size {
+                for t in 0..3 {
+                    paint(&mut image, w, left + t, top + i);
+                    paint(&mut image, w, left + i, top + size - 1 - t);
+                    if i < size * 2 / 3 {
+                        paint(&mut image, w, left + i, top + t + i / 8);
+                    }
+                    if i > size / 2 {
+                        paint(&mut image, w, left + size - 1 - t - (size - i) / 9, top + i);
+                    }
+                }
+            }
+        }
+        let (proposals, limited) = proposals_from_components(&fast_components(&image, w, h));
+        assert!(!limited);
+        assert!(
+            proposals.len() > 8 * (COMPONENTS - 1),
+            "{}",
+            proposals.len()
+        );
+        let last = [
+            70 * ((COMPONENTS - 1) % 10) + 15,
+            60 * ((COMPONENTS - 1) / 10) + 15,
+        ];
+        let last = last.map(crate::numeric::usize_f32);
+        let around =
+            |quad: &[Point; 4]| (0..4).all(|i| cross(quad[i], quad[(i + 1) % 4], last) > 0.);
+        assert!(proposals.iter().any(|(quad, _)| around(quad)));
     }
 
     #[test]
@@ -1794,82 +1828,69 @@ fn detect_with_retries(
     let mut unread: Vec<(f32, datamatrix::Size, [Point; 4], bool)> = Vec::new();
     // Modes 2 and 3 invert modes 0 and 1; their components come with those.
     let mut inverses: [Option<Components>; 2] = [None, None];
-    // A sheet of symbols reads most of its first candidate list: the list then grows,
-    // and the proposals already tried are skipped.
-    let mut tried = [0_usize; 4];
-    let mut full = false;
-    for base_limit in [BASE_PROPOSALS, DENSE_BASE_PROPOSALS] {
-        if base_limit == DENSE_BASE_PROPOSALS && !(full && results.len() >= DENSE_READS) {
-            break;
+    for mode in 0..retries.thresholds {
+        if binary_images.is_duplicate(mode) {
+            continue;
         }
-        for mode in 0..retries.thresholds {
-            if binary_images.is_duplicate(mode) {
+        let labelled = mode.checked_sub(2).and_then(|mode| inverses[mode].take());
+        let components = if let Some(inverse) = labelled {
+            inverse
+        } else if mode + 2 < retries.thresholds {
+            let [direct, inverse] = fast_component_pair(binary_images.get_with_runs(mode), w, h);
+            inverses[mode] = Some(inverse);
+            direct
+        } else {
+            fast_components(binary_images.get(mode), w, h)
+        };
+        let image = binary_images.get(mode);
+        let (proposals, limited) = proposals_from_components(&components);
+        regions.limited |= limited;
+        // Light-on-dark candidates (threshold modes 2 and 3) keep the clean bar.
+        let region_limit = if mode < 2 {
+            retries.region_error
+        } else {
+            CLEAN_BORDER
+        };
+        for (original, completed) in proposals {
+            let Some(solid) = l_border_admitted(image, w, h, (original, completed)) else {
+                continue;
+            };
+            if near_result(&results, &original) {
                 continue;
             }
-            let labelled = mode.checked_sub(2).and_then(|mode| inverses[mode].take());
-            let components = if let Some(inverse) = labelled {
-                inverse
-            } else if mode + 2 < retries.thresholds {
-                let [direct, inverse] =
-                    fast_component_pair(binary_images.get_with_runs(mode), w, h);
-                inverses[mode] = Some(inverse);
-                direct
-            } else {
-                fast_components(binary_images.get(mode), w, h)
-            };
-            let image = binary_images.get(mode);
-            let (proposals, limited) = proposals_from_components(&components, base_limit);
-            regions.limited |= limited;
-            full |= limited;
-            // Light-on-dark candidates (threshold modes 2 and 3) keep the clean bar.
-            let region_limit = if mode < 2 {
-                retries.region_error
-            } else {
-                CLEAN_BORDER
-            };
-            let skip = std::mem::replace(&mut tried[mode], proposals.len());
-            for (original, completed) in proposals.into_iter().skip(skip) {
-                let Some(solid) = l_border_admitted(image, w, h, (original, completed)) else {
-                    continue;
-                };
-                if near_result(&results, &original) {
-                    continue;
+            let mut hypotheses = Vec::new();
+            for q in orientations(image, (w, h), original, solid) {
+                fitting_grids(image, (w, h), q, &mut hypotheses);
+            }
+            hypotheses.sort_by(|a, b| a.0.total_cmp(&b.0));
+            if refine {
+                refine_hypotheses(image, w, h, &mut hypotheses, &mut refinements);
+            }
+            regions.limited |= hypotheses.len() > DECODE_LIMIT;
+            let before = results.len();
+            for &(score, size, t, polygon) in hypotheses.iter().take(DECODE_LIMIT) {
+                attempts += 1;
+                if attempts > ATTEMPTS {
+                    return (results, true);
                 }
-                let mut hypotheses = Vec::new();
-                for q in orientations(image, (w, h), original, solid) {
-                    fitting_grids(image, (w, h), q, &mut hypotheses);
-                }
-                hypotheses.sort_by(|a, b| a.0.total_cmp(&b.0));
-                if refine {
-                    refine_hypotheses(image, w, h, &mut hypotheses, &mut refinements);
-                }
-                regions.limited |= hypotheses.len() > DECODE_LIMIT;
-                let before = results.len();
-                for &(score, size, t, polygon) in hypotheses.iter().take(DECODE_LIMIT) {
-                    attempts += 1;
-                    if attempts > 800 {
-                        return (results, true);
+                if sample_grid(image, [w, h], &t, [size.w, size.h], &mut matrix) {
+                    if score <= region_limit {
+                        regions.add("DataMatrix", polygon, 1. - score, 1);
                     }
-                    if sample_grid(image, [w, h], &t, [size.w, size.h], &mut matrix) {
-                        if score <= region_limit {
-                            regions.add("DataMatrix", polygon, 1. - score, 1);
-                        }
-                        if let Some((read, flipped)) =
-                            datamatrix::decode_grid(&matrix, size.w, size.h)
-                        {
-                            let polygon = if flipped { mirrored(polygon) } else { polygon };
-                            results.push(detection(read, polygon, score));
-                            break;
-                        }
+                    if let Some((read, flipped)) = datamatrix::decode_grid(&matrix, size.w, size.h)
+                    {
+                        let polygon = if flipped { mirrored(polygon) } else { polygon };
+                        results.push(detection(read, polygon, score));
+                        break;
                     }
                 }
-                if results.len() == before {
-                    // The best grid, and the best one of another size.
-                    let best = hypotheses.first().map(|h| (h.1.w, h.1.h));
-                    let other = hypotheses.iter().find(|h| Some((h.1.w, h.1.h)) != best);
-                    let kept = hypotheses.first().into_iter().chain(other);
-                    unread.extend(kept.map(|h| (h.0, h.1, h.3, mode >= 2)));
-                }
+            }
+            if results.len() == before {
+                // The best grid, and the best one of another size.
+                let best = hypotheses.first().map(|h| (h.1.w, h.1.h));
+                let other = hypotheses.iter().find(|h| Some((h.1.w, h.1.h)) != best);
+                let kept = hypotheses.first().into_iter().chain(other);
+                unread.extend(kept.map(|h| (h.0, h.1, h.3, mode >= 2)));
             }
         }
     }
