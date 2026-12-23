@@ -13,6 +13,8 @@ from test_bindings import LIBS, ROOT, PixelImage, Scanner, run
 
 PAIR_ANGLE = 43
 FIXTURE_ARG_COUNT = 3
+# Pixels by which the math libraries of two platforms may move a corner.
+TOLERANCE = 0.001
 
 
 def make_fixtures(destination: Path) -> list[dict[str, Any]]:
@@ -41,16 +43,13 @@ def make_fixtures(destination: Path) -> list[dict[str, Any]]:
     return manifest
 
 
-def normalized_reads(value: dict[str, Any]) -> list[dict[str, Any]]:
-    """Allow only tiny native/libm coordinate rounding; values/support stay exact."""
-    return [
-        {
-            "text": b["text"],
-            "support": b["support"],
-            "polygon": [[round(n, 5) for n in point] for point in b["polygon"]],
-        }
-        for b in value["scan"]["barcodes"]
-    ]
+def reads_of(value: dict[str, Any]) -> tuple[list[tuple[str, int]], list[float]]:
+    """Texts with their support, and all corner coordinates in one row."""
+    barcodes = value["scan"]["barcodes"]
+    return (
+        [(b["text"], b["support"]) for b in barcodes],
+        [n for b in barcodes for point in b["polygon"] for n in point],
+    )
 
 
 class Detail(unittest.TestCase):
@@ -88,8 +87,11 @@ class Detail(unittest.TestCase):
                                 path,
                                 1,
                             )["debug"]
-                            expected = normalized_reads(native)
-                            self.assertEqual(expected, normalized_reads(wasm))
+                            expected, corners = reads_of(native)
+                            found, places = reads_of(wasm)
+                            self.assertEqual(expected, found)
+                            for corner, place in zip(corners, places, strict=True):
+                                self.assertAlmostEqual(corner, place, delta=TOLERANCE)
                             reads += len(expected)
             self.assertGreater(reads, 0, "Fixtures must contain readable symbols")
 
