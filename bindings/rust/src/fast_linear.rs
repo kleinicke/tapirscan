@@ -284,7 +284,7 @@ fn finalize_reads(
     mask: u64,
 ) -> Vec<Read> {
     let mut reads = drop_nested_short_retail(keep_one_per_symbol(
-        crate::linear_duplicates::merge_fast(reads, image),
+        crate::linear_duplicates::merge_output(reads, image),
         image,
     ));
     if mask & !BOXES_ONLY != 0 {
@@ -574,8 +574,8 @@ impl<'a> Candidate<'a> {
                 && (v - o.anchor).abs() <= ROW_GAP
                 && (o.last_row == row
                     || crate::linear_duplicates::connect_fast(
-                        quad(q, o.left, o.right, o.anchor - 0.001, o.anchor + 0.001),
-                        quad(q, l, r, v - 0.001, v + 0.001),
+                        [point(q, o.left, o.anchor), point(q, o.right, o.anchor)],
+                        [point(q, l, v), point(q, r, v)],
                         self.image,
                         &mut self.remaining,
                     ))

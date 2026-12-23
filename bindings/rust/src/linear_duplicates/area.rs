@@ -5,21 +5,13 @@
 //! perspective and slightly bent labels), and a few dark probe bars are followed at half-pixel
 //! resolution between rows so a one-pixel separator ends the area exactly. The grown polygon
 //! decides which other reads lie on the same physical symbol.
-use super::{Evidence, distance, line};
-use crate::Quad;
+use super::{Evidence, distance, f64_usize, lerp, levels, line, usize_f64};
+use crate::{Quad, geometry::signed_area};
 
 const SAMPLES: usize = 256;
 const BLOCKS: usize = 8;
 const BLOCK: usize = SAMPLES / BLOCKS;
 type Row = [f64; SAMPLES];
-
-fn index_f64(index: usize) -> f64 {
-    f64::from(u16::try_from(index).expect("profile index is bounded by 256"))
-}
-
-fn lerp(a: [f64; 2], b: [f64; 2], t: f64) -> [f64; 2] {
-    [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
-}
 
 fn offset(p: [f64; 2], d: [f64; 2], amount: f64) -> [f64; 2] {
     [p[0] + d[0] * amount, p[1] + d[1] * amount]
@@ -37,7 +29,7 @@ impl Scan {
         lerp(
             self.a,
             self.b,
-            (index_f64(index) + 0.5) / index_f64(SAMPLES),
+            (usize_f64(index) + 0.5) / usize_f64(SAMPLES),
         )
     }
 
@@ -63,7 +55,7 @@ fn centered(row: &Row) -> Row {
     for (index, value) in result.iter_mut().enumerate() {
         let low = index.saturating_sub(8);
         let high = (index + 9).min(SAMPLES);
-        *value = row[index] - row[low..high].iter().sum::<f64>() / index_f64(high - low);
+        *value = row[index] - row[low..high].iter().sum::<f64>() / usize_f64(high - low);
     }
     result
 }
@@ -93,7 +85,7 @@ fn agreement(reference: &Row, row: &Row) -> (usize, f64) {
         }
         total += best;
     }
-    (good, total / index_f64(BLOCKS))
+    (good, total / usize_f64(BLOCKS))
 }
 
 /// Darkest sample of each block and its threshold halfway (55%) towards the local paper level.
@@ -141,7 +133,7 @@ fn grow_side(evidence: &mut Evidence<'_>, seed: Scan, row: &Row, normal: [f64; 2
     let length = distance(seed.a, seed.b);
     let step = (length / 48.).clamp(1., 16.);
     let (mut current, mut raw, mut reference) = (seed, *row, centered(row));
-    for _ in 0..barcode_research_core::numeric::f64_usize((2.5 * length / step).ceil()) {
+    for _ in 0..f64_usize((2.5 * length / step).ceil()) {
         let axis = [
             (current.b[0] - current.a[0]) / length,
             (current.b[1] - current.a[1]) / length,
@@ -210,11 +202,7 @@ pub(super) fn grow(evidence: &mut Evidence<'_>, quad: Quad) -> Option<Area> {
         b: seed[1],
     };
     let row = scan.profile(evidence)?;
-    let (low, high) = row
-        .iter()
-        .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), &v| {
-            (l.min(v), h.max(v))
-        });
+    let (low, high) = levels(&row);
     if high - low < 20. {
         return None;
     }
@@ -244,9 +232,9 @@ impl Area {
 
     /// Whether `other`, grown from a read of the same payload, continues this symbol across an
     /// interruption such as glare: scan axes within 8 degrees (skewed reads), symbol start and end
-    /// within 4% of the length along the scan axis, areas less than 6% of the length apart across
-    /// the bars, and the middle of the gap still carrying the bar pattern of the facing edge (at
-    /// least 10% of its energy and three of eight blocks agreeing).
+    /// within 4% of the length along the scan axis, and the gap still carrying the bar pattern of
+    /// the facing edge: on every row, or, if the areas are less than 6% of the length apart across
+    /// the bars, in its middle (at least 10% of the energy and three of eight blocks agreeing).
     pub(super) fn adjoins(&self, other: &Self, evidence: &mut Evidence<'_>) -> bool {
         if (self.axis[0] * other.axis[1] - self.axis[1] * other.axis[0]).abs()
             > 8_f64.to_radians().sin()
@@ -268,19 +256,10 @@ impl Area {
             return false;
         }
         // Closest corners: a skewed read grows a slanted edge.
-        let span = |q: &Quad| {
-            q.iter()
-                .map(|&p| self.depth(&Scan { a: p, b: p }))
-                .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), d| {
-                    (l.min(d), h.max(d))
-                })
-        };
+        let span = |q: &Quad| levels(&q.map(|p| self.depth(&Scan { a: p, b: p })));
         let ((a0, a1), (b0, b1)) = (span(&self.polygon), span(&other.polygon));
         let below = b0 >= a1;
         let gap = if below { b0 - a1 } else { a0 - b1 };
-        if gap >= 0.06 * self.length.max(other.length) {
-            return false;
-        }
         if gap <= 0. {
             return true;
         }
@@ -292,10 +271,15 @@ impl Area {
             (self.top, -1.)
         };
         let normal = [-self.axis[1] * sign, self.axis[0] * sign];
-        let middle = Scan {
-            a: offset(near.a, normal, gap * 0.5),
-            b: offset(near.b, normal, gap * 0.5),
+        let moved = |by| Scan {
+            a: offset(near.a, normal, by),
+            b: offset(near.b, normal, by),
         };
+        if gap >= 0.06 * self.length.max(other.length) {
+            let far = moved(gap);
+            return evidence.connected([near.a, near.b], [far.a, far.b]);
+        }
+        let middle = moved(gap * 0.5);
         let (Some(reference), Some(row)) = (near.profile(evidence), middle.profile(evidence))
         else {
             return false;
@@ -330,10 +314,7 @@ impl Area {
             return false;
         }
         let q = self.polygon;
-        let winding = (0..4)
-            .map(|k| q[k][0] * q[(k + 1) % 4][1] - q[(k + 1) % 4][0] * q[k][1])
-            .sum::<f64>()
-            .signum();
+        let winding = signed_area(&q).signum();
         let margin = 0.02 * self.length;
         let inside = |p: [f64; 2]| {
             (0..4).all(|k| {

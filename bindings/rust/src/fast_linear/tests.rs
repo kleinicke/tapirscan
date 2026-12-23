@@ -203,8 +203,8 @@ fn observation_join_respects_single_pixel_separator() {
             }
         }
     }
-    let q = [[10., 10.], [90., 10.], [90., 11.], [10., 11.]];
-    let r = [[10., 40.], [90., 40.], [90., 41.], [10., 41.]];
+    let q = [[10., 10.], [90., 10.]];
+    let r = [[10., 40.], [90., 40.]];
     assert!(crate::linear_duplicates::connect_fast(
         q,
         r,

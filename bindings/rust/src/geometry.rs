@@ -7,7 +7,7 @@ pub(crate) fn distance(a: [f64; 2], b: [f64; 2]) -> f64 {
     (a[0] - b[0]).hypot(a[1] - b[1])
 }
 
-fn signed_area(points: &[[f64; 2]]) -> f64 {
+pub(crate) fn signed_area(points: &[[f64; 2]]) -> f64 {
     if points.is_empty() {
         return 0.0;
     }

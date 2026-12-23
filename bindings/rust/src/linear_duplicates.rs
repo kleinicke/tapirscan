@@ -1,372 +1,152 @@
 //! Bounded source-pixel evidence for consolidating bands of one linear symbol.
-use crate::{Image, Quad, geometry::distance};
+use crate::{
+    Image, Quad,
+    geometry::{distance, lerp},
+};
+use barcode_research_core::numeric::{f64_usize, usize_f64};
 mod area;
-mod footprint;
 
-/// Longest distance, in pixels along the bar, that a trace may need.
-const TRACE_DISTANCE: f64 = 384.;
-/// Steps one trace may take.
-const TRACE_STEPS: usize = 768;
-/// Sample budget of the ownership pass over unresolved results.
-const OWNED_PASS_BUDGET: usize = 32_768;
+/// The ends of a row across the bars.
+type Row = [[f64; 2]; 2];
 
 fn midpoint(a: [f64; 2], b: [f64; 2]) -> [f64; 2] {
     [a[0].midpoint(b[0]), a[1].midpoint(b[1])]
 }
-fn line(q: Quad) -> [[f64; 2]; 2] {
+fn line(q: Quad) -> Row {
     [midpoint(q[0], q[3]), midpoint(q[1], q[2])]
 }
 /// Length along the bars' row.
 fn length(q: Quad) -> f64 {
     let [a, b] = line(q);
-    crate::geometry::distance(a, b)
-}
-struct Profile {
-    bits: u64,
-    dark: u64,
-    light: u64,
+    distance(a, b)
 }
 struct Evidence<'a> {
     image: Image<'a>,
     remaining: usize,
 }
 impl Evidence<'_> {
-    // Coordinates are checked against validated image dimensions before conversion.
-    #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    fn profile(&mut self, left: [f64; 2], right: [f64; 2]) -> Option<Profile> {
-        if self.remaining < 64 {
-            return None;
-        }
-        self.remaining -= 64;
-        let mut values = [0.; 64];
-        let (mut lo, mut hi) = (255_f64, 0_f64);
-        for (i, value) in values.iter_mut().enumerate() {
-            let f = (f64::from(u32::try_from(i).ok()?) + 0.5) / 64.;
-            // Match Math.round, including negative half-integers.
-            let x = (left[0] + (right[0] - left[0]) * f + 0.5).floor();
-            let y = (left[1] + (right[1] - left[1]) * f + 0.5).floor();
-            let width = f64::from(u32::try_from(self.image.width).ok()?);
-            let height = f64::from(u32::try_from(self.image.height).ok()?);
-            if x < 0. || y < 0. || x >= width || y >= height {
-                return None;
-            }
-            let offset = y as usize * self.image.stride + x as usize * self.image.channels;
-            *value = self.image.fixed_luminance(offset);
-            (lo, hi) = (lo.min(*value), hi.max(*value));
-        }
-        if hi - lo < 24. {
-            return None;
-        }
-        let threshold = lo.midpoint(hi);
-        let mut result = Profile {
-            bits: 0,
-            dark: 0,
-            light: 0,
-        };
-        for (i, value) in values.iter().enumerate() {
-            if *value < threshold {
-                result.bits |= 1 << i;
-            }
-            if *value < lo + (hi - lo) * 0.25 {
-                result.dark |= 1 << i;
-            }
-            if *value > lo + (hi - lo) * 0.75 {
-                result.light |= 1 << i;
-            }
-        }
-        Some(result)
-    }
-
-    // Gap checks only need contrast, not the thresholded profile. For an interior
-    // segment, later samples cannot invalidate contrast already found. Charge the
-    // original 64-sample budget so this optimization never changes search limits.
-    #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    fn has_contrast(&mut self, left: [f64; 2], right: [f64; 2]) -> bool {
-        let (Ok(width), Ok(height)) = (
-            u32::try_from(self.image.width),
-            u32::try_from(self.image.height),
-        ) else {
-            return self.profile(left, right).is_some();
-        };
-        let interior = |p: [f64; 2]| {
-            p[0].is_finite()
-                && p[1].is_finite()
-                && p[0] >= 0.
-                && p[1] >= 0.
-                && p[0] < f64::from(width.saturating_sub(1))
-                && p[1] < f64::from(height.saturating_sub(1))
-        };
-        if !interior(left) || !interior(right) {
-            return self.profile(left, right).is_some();
-        }
-        if self.remaining < 64 {
-            return false;
-        }
-        self.remaining -= 64;
-        let (mut lo, mut hi) = (255_f64, 0_f64);
-        for i in 0..64 {
-            let f = (f64::from(i) + 0.5) / 64.;
-            let x = (left[0] + (right[0] - left[0]) * f + 0.5).floor() as usize;
-            let y = (left[1] + (right[1] - left[1]) * f + 0.5).floor() as usize;
-            let offset = y * self.image.stride + x * self.image.channels;
-            let value = self.image.fixed_luminance(offset);
-            lo = lo.min(value);
-            hi = hi.max(value);
-            if hi - lo >= 24. {
-                return true;
-            }
-        }
-        false
-    }
-
-    /// Whether each row from the middle of `a` to the middle of `b`, half a pixel apart, has
-    /// contrast; `None` for reads on one row or far apart.
-    fn contrasts(&mut self, a: Quad, b: Quad) -> Option<impl Iterator<Item = bool>> {
-        let (al, bl) = (line(a), line(b));
-        let count = (distance(al[0], bl[0]).max(distance(al[1], bl[1])) * 2.).ceil();
-        if !(1.0..=768.).contains(&count) {
-            return None;
-        }
-        let steps = barcode_research_core::numeric::f64_usize(count);
-        Some((0..=steps).map(move |i| {
-            let f = barcode_research_core::numeric::usize_f64(i) / count;
-            let [left, right] = [0, 1].map(|k| crate::geometry::lerp(al[k], bl[k], f));
-            self.has_contrast(left, right)
-        }))
-    }
-    fn gap_free(&mut self, a: Quad, b: Quad) -> bool {
-        self.contrasts(a, b)
-            .is_some_and(|mut rows| rows.all(|contrast| contrast))
-    }
-    /// Whether `a` and `b` are adjacent strips of one symbol, not equal symbols with a blank
-    /// strip of at least two pixels between them.
-    fn strips(&mut self, a: Quad, b: Quad) -> bool {
-        const ROWS: usize = 4;
-        let mut blank = 0;
-        let mut divides = |contrast| {
-            blank = if contrast { 0 } else { blank + 1 };
-            blank == ROWS
-        };
-        crate::geometry::adjacent_strips(&a, &b)
-            && !self
-                .contrasts(a, b)
-                .is_some_and(|mut rows| rows.any(&mut divides))
-    }
-    fn fast_profile(&mut self, left: [f64; 2], right: [f64; 2], smooth: bool) -> Option<Profile> {
-        if !smooth {
-            return self.profile(left, right);
-        }
-        let mut values = [0.; 64];
-        let (mut lo, mut hi) = (255_f64, 0_f64);
-        for (i, v) in values.iter_mut().enumerate() {
-            let f = (f64::from(u32::try_from(i).ok()?) + 0.5) / 64.;
-            *v = self.smooth([
-                left[0] + (right[0] - left[0]) * f,
-                left[1] + (right[1] - left[1]) * f,
-            ])?;
-            lo = lo.min(*v);
-            hi = hi.max(*v);
-        }
-        if hi - lo < 24. {
-            return None;
-        }
-        let mut result = Profile {
-            bits: 0,
-            dark: 0,
-            light: 0,
-        };
-        for (i, &v) in values.iter().enumerate() {
-            if v < lo.midpoint(hi) {
-                result.bits |= 1 << i;
-            }
-            if v < lo + (hi - lo) * 0.25 {
-                result.dark |= 1 << i;
-            }
-            if v > lo + (hi - lo) * 0.75 {
-                result.light |= 1 << i;
-            }
-        }
-        Some(result)
-    }
-    fn connected(&mut self, a: Quad, b: Quad) -> Option<Quad> {
-        self.connected_sampling(a, b, false)
-    }
-    fn connected_sampling(&mut self, a: Quad, mut b: Quad, smooth: bool) -> Option<Quad> {
-        if !a.iter().chain(&b).flatten().all(|v| v.is_finite()) {
-            return None;
-        }
-        let al = line(a);
-        let bl = line(b);
-        let ax = al[1][0] - al[0][0];
-        let ay = al[1][1] - al[0][1];
-        let mut bx = bl[1][0] - bl[0][0];
-        let mut by = bl[1][1] - bl[0][1];
-        let aw = ax.hypot(ay);
-        let bw = bx.hypot(by);
-        if aw < 24. || !(0.9..=1.1).contains(&(bw / aw)) {
-            return None;
-        }
-        if ax * bx + ay * by < 0. {
-            b = [b[2], b[3], b[0], b[1]];
-            bx = -bx;
-            by = -by;
-        }
-        if (ax * bx + ay * by) / (aw * bw) < 0.996 {
-            return None;
-        }
-        let ac = midpoint(al[0], al[1]);
-        let bl = line(b);
-        let bc = midpoint(bl[0], bl[1]);
-        if ((bc[0] - ac[0]) * ax + (bc[1] - ac[1]) * ay).abs() / aw > aw * 0.06 {
-            return None;
-        }
-        let steps = distance(bl[0], al[0]).max(distance(bl[1], al[1])).ceil();
-        if !(1.0..=384.0).contains(&steps) {
-            return None;
-        }
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "Checked finite integer step count in 1..=384."
-        )]
-        let steps = steps as u32;
-        if usize::try_from(steps + 2).ok()? * 64 > self.remaining {
-            return None;
-        }
-        let reference = self.fast_profile(al[0], al[1], smooth)?.bits;
-        let (mut dark, mut light) = (reference, !reference);
-        let minimum_dark = 4.max(dark.count_ones().div_ceil(4));
-        let minimum_light = 4.max(light.count_ones().div_ceil(4));
-        for step in 1..=steps {
-            let f = f64::from(step) / f64::from(steps);
-            let left = [
-                al[0][0] + (bl[0][0] - al[0][0]) * f,
-                al[0][1] + (bl[0][1] - al[0][1]) * f,
-            ];
-            let right = [
-                al[1][0] + (bl[1][0] - al[1][0]) * f,
-                al[1][1] + (bl[1][1] - al[1][1]) * f,
-            ];
-            let sample = self.fast_profile(left, right, smooth)?.bits;
-            if (reference ^ sample).count_ones() > 12 {
-                return None;
-            }
-            dark &= sample;
-            light &= !sample;
-            if dark.count_ones() < minimum_dark || light.count_ones() < minimum_light {
-                return None;
-            }
-        }
-        let along = |p: [f64; 2]| (-ay * p[0] + ax * p[1]) / aw;
-        let top = if along(midpoint(a[0], a[1])) < along(midpoint(b[0], b[1])) {
-            a
-        } else {
-            b
-        };
-        let bottom = if along(midpoint(a[2], a[3])) > along(midpoint(b[2], b[3])) {
-            a
-        } else {
-            b
-        };
-        Some([top[0], top[1], bottom[2], bottom[3]])
-    }
-    fn connected_warped(&mut self, a: Quad, mut b: Quad) -> Option<Quad> {
-        if !a.iter().chain(&b).flatten().all(|v| v.is_finite()) {
-            return None;
-        }
-        let al = line(a);
-        let bl = line(b);
-        let ax = al[1][0] - al[0][0];
-        let ay = al[1][1] - al[0][1];
-        let mut bx = bl[1][0] - bl[0][0];
-        let mut by = bl[1][1] - bl[0][1];
-        let aw = ax.hypot(ay);
-        let bw = bx.hypot(by);
-        if aw < 24. || !(0.7..=1.3).contains(&(bw / aw)) {
-            return None;
-        }
-        if ax * bx + ay * by < 0. {
-            b = [b[2], b[3], b[0], b[1]];
-            bx = -bx;
-            by = -by;
-        }
-        if (ax * bx + ay * by) / (aw * bw) < 0.8 {
-            return None;
-        }
-        let ac = midpoint(al[0], al[1]);
-        let bl = line(b);
-        let bc = midpoint(bl[0], bl[1]);
-        if ((bc[0] - ac[0]) * ax + (bc[1] - ac[1]) * ay).abs() / aw > aw * 0.12 {
-            return None;
-        }
-        let steps = (2. * distance(bl[0], al[0]).max(distance(bl[1], al[1]))).ceil();
-        if !(1.0..=384.0).contains(&steps) {
-            return None;
-        }
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "Checked finite integer step count in 1..=384."
-        )]
-        let steps = steps as u32;
-        if usize::try_from(steps + 2).ok()? * 64 > self.remaining {
-            return None;
-        }
-        let reference = self.profile(al[0], al[1])?;
-        let (mut dark, mut light) = (reference.dark, reference.light);
-        let minimum_dark = 4.max(dark.count_ones().div_ceil(4));
-        let minimum_light = 4.max(light.count_ones().div_ceil(4));
-        for step in 1..=steps {
-            let f = f64::from(step) / f64::from(steps);
-            let left = [
-                al[0][0] + (bl[0][0] - al[0][0]) * f,
-                al[0][1] + (bl[0][1] - al[0][1]) * f,
-            ];
-            let right = [
-                al[1][0] + (bl[1][0] - al[1][0]) * f,
-                al[1][1] + (bl[1][1] - al[1][1]) * f,
-            ];
-            let sample = self.profile(left, right)?;
-            let disagreement = (reference.bits ^ sample.bits).count_ones();
-            if disagreement > 20 {
-                return None;
-            }
-            dark &= sample.dark;
-            light &= sample.light;
-            if dark.count_ones() < minimum_dark || light.count_ones() < minimum_light {
-                return None;
-            }
-        }
-        {
-            // Persistent ink and paper must be distributed across the symbol.
-            if (0..4).any(|i| {
-                (dark >> (16 * i)).trailing_zeros() >= 16
-                    || (light >> (16 * i)).trailing_zeros() >= 16
-            }) {
-                return None;
-            }
-            let area = |q: Quad| {
-                (0..4)
-                    .map(|i| q[i][0] * q[(i + 1) % 4][1] - q[(i + 1) % 4][0] * q[i][1])
-                    .sum::<f64>()
-                    .abs()
-            };
-            Some(if area(a) >= area(b) { a } else { b })
-        }
-    }
+    /// Luminance of the pixel at `p`, or `None` outside the image.
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
-        reason = "Finite source coordinates are bounds checked before indexing."
+        reason = "Checked against the image sides first."
     )]
-    fn smooth(&mut self, p: [f64; 2]) -> Option<f64> {
-        if self.remaining < 4 || !p.iter().all(|v| v.is_finite()) {
+    fn pixel(&self, p: [f64; 2]) -> Option<f64> {
+        let [x, y] = p.map(|v| (v + 0.5).floor());
+        if !(0. ..usize_f64(self.image.width)).contains(&x)
+            || !(0. ..usize_f64(self.image.height)).contains(&y)
+        {
             return None;
         }
-        self.remaining -= 4;
-        let width = f64::from(u32::try_from(self.image.width).ok()?);
-        let height = f64::from(u32::try_from(self.image.height).ok()?);
-        if p[0] < 0. || p[1] < 0. || p[0] >= width - 1. || p[1] >= height - 1. {
+        let at = y as usize * self.image.stride + x as usize * self.image.channels;
+        Some(self.image.fixed_luminance(at))
+    }
+
+    /// The samples of the row darker than the middle of its levels, as bits, or `None` for a
+    /// row without contrast or outside the image.
+    fn bits(&mut self, row: Row) -> Option<u64> {
+        self.remaining = self.remaining.checked_sub(PROFILE)?;
+        let mut values = [0.; PROFILE];
+        for (i, value) in values.iter_mut().enumerate() {
+            *value = self.pixel(sample(row, i))?;
+        }
+        let (lo, hi) = levels(&values);
+        let dark = |&i: &usize| values[i] < lo.midpoint(hi);
+        (hi - lo >= LEAST_CONTRAST).then(|| {
+            let samples = (0..PROFILE).filter(dark);
+            samples.fold(0, |bits, i| bits | 1 << i)
+        })
+    }
+
+    /// Whether [`Self::bits`] has a value, at the same cost to the budget.
+    fn has_contrast(&mut self, row: Row) -> bool {
+        let Some(remaining) = self.remaining.checked_sub(PROFILE) else {
+            return false;
+        };
+        self.remaining = remaining;
+        let (mut lo, mut hi) = (255_f64, 0_f64);
+        [0, PROFILE - 1]
+            .iter()
+            .all(|&end| self.pixel(sample(row, end)).is_some())
+            && (0..PROFILE)
+                .filter_map(|i| self.pixel(sample(row, i)))
+                .any(|value| {
+                    (lo, hi) = (lo.min(value), hi.max(value));
+                    hi - lo >= LEAST_CONTRAST
+                })
+    }
+
+    /// Whether `a` and `b` are adjacent strips of one symbol, not equal symbols with a blank
+    /// strip of at least two pixels between them.
+    fn strips(&mut self, a: Quad, b: Quad) -> bool {
+        const BLANK_ROWS: usize = 4;
+        let mut blank = 0;
+        crate::geometry::adjacent_strips(&a, &b)
+            && !between(line(a), line(b), 2.).is_some_and(|mut rows| {
+                rows.any(|row| {
+                    blank = if self.has_contrast(row) { 0 } else { blank + 1 };
+                    blank == BLANK_ROWS
+                })
+            })
+    }
+
+    /// Whether most samples stay dark or light on all rows from `a` to `b`.
+    fn connected(&mut self, a: Row, b: Row) -> bool {
+        /// Most samples of a row that may differ from row `a`: bars little wider than a pixel
+        /// reach this limit, while paper, text or another symbol differ in about half.
+        const DIFFERENT: u32 = 20;
+        let Some(reference) = self.bits(a) else {
+            return false;
+        };
+        let (mut dark, mut light) = (reference, !reference);
+        let least = [dark, light].map(|bits| 4.max(bits.count_ones().div_ceil(4)));
+        between(a, b, 1.).is_some_and(|mut rows| {
+            rows.all(|row| {
+                self.bits(row).is_some_and(|bits| {
+                    dark &= bits;
+                    light &= !bits;
+                    (reference ^ bits).count_ones() <= DIFFERENT
+                        && dark.count_ones() >= least[0]
+                        && light.count_ones() >= least[1]
+                })
+            })
+        })
+    }
+
+    /// Extend `a` to `b` if the same bars run through both, from whichever end each was read.
+    fn join(&mut self, a: &mut Quad, b: Quad) -> bool {
+        let towards = |from: Row, to: Row| {
+            let [from, to] = [from, to].map(|[p, q]| [q[0] - p[0], q[1] - p[1]]);
+            from[0] * to[0] + from[1] * to[1] > 0.
+        };
+        let turned = [b[2], b[3], b[0], b[1]];
+        let b = if towards(line(*a), line(b)) {
+            b
+        } else {
+            turned
+        };
+        let connected = self.connected(line(*a), line(b));
+        if connected {
+            let middle = |q: Quad| midpoint(line(q)[0], line(q)[1]);
+            let down = [midpoint(a[0], a[1]), midpoint(a[2], a[3])];
+            let below = towards(down, [middle(*a), middle(b)]);
+            let [top, bottom] = if below { [*a, b] } else { [b, *a] };
+            *a = [top[0], top[1], bottom[2], bottom[3]];
+        }
+        connected
+    }
+
+    /// Luminance at `p` between four pixels, or `None` outside the image.
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "Checked against the image sides first."
+    )]
+    fn smooth(&mut self, p: [f64; 2]) -> Option<f64> {
+        self.remaining = self.remaining.checked_sub(4)?;
+        let [right, bottom] =
+            [self.image.width, self.image.height].map(|side| usize_f64(side) - 1.);
+        if !(0. ..right).contains(&p[0]) || !(0. ..bottom).contains(&p[1]) {
             return None;
         }
         let (x, y) = (p[0].floor() as usize, p[1].floor() as usize);
@@ -380,321 +160,35 @@ impl Evidence<'_> {
                 + (gray(x, y + 1) * (1. - fx) + gray(x + 1, y + 1) * fx) * fy,
         )
     }
-
-    fn trace_bar(
-        &mut self,
-        from: [f64; 2],
-        target: [f64; 2],
-        normal: [f64; 2],
-        width: f64,
-        cut: f64,
-        endpoint_tolerance: f64,
-    ) -> bool {
-        let length = distance(from, target);
-        if !(1.0..=96.).contains(&length) {
-            return false;
-        }
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "Bounded positive path length at most 96 pixels."
-        )]
-        // Half-pixel steps still inspect one-pixel white separators. Spend the
-        // saved samples on light borders that widen or narrow along a fold.
-        let steps = (length * 2.).ceil() as u32;
-        let delta = [
-            (target[0] - from[0]) / f64::from(steps),
-            (target[1] - from[1]) / f64::from(steps),
-        ];
-        let mut point = from;
-        for _ in 0..steps {
-            let predicted = [point[0] + delta[0], point[1] + delta[1]];
-            let Some(mut value) = self.smooth(predicted) else {
-                return false;
-            };
-            point = predicted;
-            for shift in [-0.25, 0.25] {
-                let q = [
-                    predicted[0] + shift * normal[0],
-                    predicted[1] + shift * normal[1],
-                ];
-                let Some(v) = self.smooth(q) else {
-                    return false;
-                };
-                if v < value {
-                    value = v;
-                    point = q;
-                }
-            }
-            if value >= cut {
-                return false;
-            }
-            for sign in [-1., 1.] {
-                let mut bracketed = false;
-                for factor in [0.5, 0.8, 1.1] {
-                    let radius = sign * (width * factor + 0.7);
-                    let Some(paper) =
-                        self.smooth([point[0] + radius * normal[0], point[1] + radius * normal[1]])
-                    else {
-                        return false;
-                    };
-                    if paper - value >= 24. {
-                        bracketed = true;
-                        break;
-                    }
-                }
-                if !bracketed {
-                    return false;
-                }
-            }
-        }
-        // Folded labels need not map equal box fractions onto exact bar centers.
-        // Endpoint slack never skips the continuous ink and light-border checks.
-        distance(point, target) <= (width * 0.75).max(1.5).max(endpoint_tolerance)
-    }
-
-    fn connected_traces(&mut self, a: Quad, mut b: Quad) -> Option<Quad> {
-        let al = line(a);
-        let mut bl = line(b);
-        let av = [al[1][0] - al[0][0], al[1][1] - al[0][1]];
-        let mut bv = [bl[1][0] - bl[0][0], bl[1][1] - bl[0][1]];
-        let aw = av[0].hypot(av[1]);
-        let bw = bv[0].hypot(bv[1]);
-        if aw < 48. || !(0.7..=1.3).contains(&(bw / aw)) {
-            return None;
-        }
-        if av[0] * bv[0] + av[1] * bv[1] < 0. {
-            b = [b[2], b[3], b[0], b[1]];
-            bl = line(b);
-            bv = [-bv[0], -bv[1]];
-        }
-        if (av[0] * bv[0] + av[1] * bv[1]) / (aw * bw) < 0.8 {
-            return None;
-        }
-        let normal = [av[0] / aw, av[1] / aw];
-        let ac = midpoint(al[0], al[1]);
-        let bc = midpoint(bl[0], bl[1]);
-        if ((bc[0] - ac[0]) * normal[0] + (bc[1] - ac[1]) * normal[1]).abs() > aw * 0.08 {
-            return None;
-        }
-        let mut values = [0.; 256];
-        let (mut low, mut high) = (255_f64, 0_f64);
-        for (i, v) in values.iter_mut().enumerate() {
-            let f = (f64::from(u32::try_from(i).ok()?) + 0.5) / 256.;
-            *v = self.smooth([al[0][0] + f * av[0], al[0][1] + f * av[1]])?;
-            low = low.min(*v);
-            high = high.max(*v);
-        }
-        if high - low < 48. {
-            return None;
-        }
-        let threshold = low.midpoint(high);
-        let cut = low.midpoint(high);
-        let mut bars = Vec::new();
-        let mut i = 1usize;
-        while i < 255 {
-            if values[i] >= threshold || values[i - 1] < threshold {
-                i += 1;
-                continue;
-            }
-            let start = i;
-            while i < 255 && values[i] < threshold {
-                i += 1;
-            }
-            let width = f64::from(u32::try_from(i - start).ok()?) * aw / 256.;
-            if i < 255 && (0.8..=aw * 0.07).contains(&width) {
-                bars.push((
-                    (f64::from(u32::try_from(start + i).ok()?) * 0.5) / 256.,
-                    width,
-                ));
-            }
-        }
-        if bars.len() < 8 {
-            return None;
-        }
-        let mut matched = Vec::new();
-        for index in 0..8 {
-            let (f, width) = bars[index * (bars.len() - 1) / 7];
-            let from = [al[0][0] + f * av[0], al[0][1] + f * av[1]];
-            let to = [bl[0][0] + f * bv[0], bl[0][1] + f * bv[1]];
-            if self.trace_bar(from, to, normal, width, cut, aw * 0.08) {
-                matched.push(f);
-            }
-        }
-        if matched.len() < 6 || matched.last()? - matched.first()? < 0.6 {
-            return None;
-        }
-        let area = |q: Quad| {
-            (0..4)
-                .map(|i| q[i][0] * q[(i + 1) % 4][1] - q[(i + 1) % 4][0] * q[i][1])
-                .sum::<f64>()
-                .abs()
-        };
-        Some(if area(a) >= area(b) { a } else { b })
-    }
-    // Prove ownership by following a source bar to the other decoding line.
-    // Equal fractions in two warped boxes need not identify the same bar.
-    fn trace_to_line(
-        &mut self,
-        from: [f64; 2],
-        target: [[f64; 2]; 2],
-        normal: [f64; 2],
-        width: f64,
-        cut: f64,
-    ) -> bool {
-        let v = [target[1][0] - target[0][0], target[1][1] - target[0][1]];
-        let length = v[0].hypot(v[1]);
-        if length < 24. {
-            return false;
-        }
-        let signed =
-            |p: [f64; 2]| ((p[0] - target[0][0]) * v[1] - (p[1] - target[0][1]) * v[0]) / length;
-        let start = signed(from);
-        let tangent = [-normal[1], normal[0]];
-        let rate = (tangent[0] * v[1] - tangent[1] * v[0]) / length;
-        if rate.abs() < 0.8 || (start / rate).abs() > TRACE_DISTANCE {
-            return false;
-        }
-        let direction = -(start / rate).signum();
-        let mut point = from;
-        for _ in 0..TRACE_STEPS {
-            let d = signed(point);
-            if d.abs() <= 0.5 || d * start < 0. {
-                let f = ((point[0] - target[0][0]) * v[0] + (point[1] - target[0][1]) * v[1])
-                    / (length * length);
-                return (0.0..=1.0).contains(&f);
-            }
-            let predicted = [
-                point[0] + 0.5 * direction * tangent[0],
-                point[1] + 0.5 * direction * tangent[1],
-            ];
-            let Some(mut value) = self.smooth(predicted) else {
-                return false;
-            };
-            point = predicted;
-            for shift in [-0.5, 0.5] {
-                let q = [
-                    predicted[0] + shift * normal[0],
-                    predicted[1] + shift * normal[1],
-                ];
-                let Some(v) = self.smooth(q) else {
-                    return false;
-                };
-                if v < value {
-                    value = v;
-                    point = q;
-                }
-            }
-            if value >= cut {
-                return false;
-            }
-            for sign in [-1., 1.] {
-                let mut bracketed = false;
-                for factor in [0.5, 0.8, 1.1] {
-                    let radius = sign * (width * factor + 0.7);
-                    let Some(paper) =
-                        self.smooth([point[0] + radius * normal[0], point[1] + radius * normal[1]])
-                    else {
-                        return false;
-                    };
-                    if paper - value >= 24. {
-                        bracketed = true;
-                        break;
-                    }
-                }
-                if !bracketed {
-                    return false;
-                }
-            }
-        }
-        false
-    }
-
-    fn owned_bars(&mut self, a: Quad, mut b: Quad, partial: bool) -> Option<Quad> {
-        let al = line(a);
-        let mut bl = line(b);
-        let av = [al[1][0] - al[0][0], al[1][1] - al[0][1]];
-        let mut bv = [bl[1][0] - bl[0][0], bl[1][1] - bl[0][1]];
-        let aw = av[0].hypot(av[1]);
-        let bw = bv[0].hypot(bv[1]);
-        if aw < 48. || !(if partial { 0.4..=2.5 } else { 0.7..=1.3 }).contains(&(bw / aw)) {
-            return None;
-        }
-        if av[0] * bv[0] + av[1] * bv[1] < 0. {
-            b = [b[2], b[3], b[0], b[1]];
-            bl = line(b);
-            bv = [-bv[0], -bv[1]];
-        }
-        if (av[0] * bv[0] + av[1] * bv[1]) / (aw * bw) < 0.8 {
-            return None;
-        }
-        let normal = [av[0] / aw, av[1] / aw];
-        let ac = midpoint(al[0], al[1]);
-        let bc = midpoint(bl[0], bl[1]);
-        if !partial && ((bc[0] - ac[0]) * normal[0] + (bc[1] - ac[1]) * normal[1]).abs() > aw * 0.12
-        {
-            return None;
-        }
-        let mut values = [0.; 256];
-        let (mut low, mut high) = (255_f64, 0_f64);
-        for (i, v) in values.iter_mut().enumerate() {
-            let f = (f64::from(u32::try_from(i).ok()?) + 0.5) / 256.;
-            *v = self.smooth([al[0][0] + f * av[0], al[0][1] + f * av[1]])?;
-            low = low.min(*v);
-            high = high.max(*v);
-        }
-        if high - low < 48. {
-            return None;
-        }
-        let threshold = low.midpoint(high);
-        let cut = low.midpoint(high);
-        let mut bars = Vec::new();
-        let mut i = 1usize;
-        while i < values.len() - 1 {
-            if values[i] >= threshold || values[i - 1] < threshold {
-                i += 1;
-                continue;
-            }
-            let start = i;
-            while i < values.len() - 1 && values[i] < threshold {
-                i += 1;
-            }
-            let width = f64::from(u32::try_from(i - start).ok()?) * aw / 256.;
-            if i < values.len() - 1 && (0.8..=aw * 0.07).contains(&width) {
-                bars.push((
-                    (f64::from(u32::try_from(start + i).ok()?) * 0.5) / 256.,
-                    width,
-                ));
-            }
-        }
-        if bars.len() < 8 {
-            return None;
-        }
-        let mut matched = Vec::new();
-        for index in 0..8 {
-            let (f, width) = bars[index * (bars.len() - 1) / 7];
-            let from = [al[0][0] + f * av[0], al[0][1] + f * av[1]];
-            if self.trace_to_line(from, bl, normal, width, cut) {
-                matched.push(f);
-            }
-        }
-        if matched.len() < 6 || matched.last()? - matched.first()? < 0.6 {
-            return None;
-        }
-        let area = |q: Quad| {
-            (0..4)
-                .map(|i| q[i][0] * q[(i + 1) % 4][1] - q[(i + 1) % 4][0] * q[i][1])
-                .sum::<f64>()
-                .abs()
-        };
-        Some(if area(a) >= area(b) { a } else { b })
-    }
 }
+
+/// Samples of a row, one for each bit of [`Evidence::bits`].
+const PROFILE: usize = 64;
+/// Least difference between the levels of ink and paper.
+const LEAST_CONTRAST: f64 = 24.;
+
+/// Sample `i` of [`PROFILE`] along `row`.
+fn sample(row: Row, i: usize) -> [f64; 2] {
+    lerp(row[0], row[1], (usize_f64(i) + 0.5) / usize_f64(PROFILE))
+}
+
+/// The least and the greatest of `values`.
+fn levels(values: &[f64]) -> (f64, f64) {
+    let start = (f64::INFINITY, f64::NEG_INFINITY);
+    let levels = values.iter();
+    levels.fold(start, |(lo, hi), &v| (lo.min(v), hi.max(v)))
+}
+
+/// The rows from `a` to `b`, `density` for each pixel between them; `None` for one row or rows
+/// far apart.
+fn between(a: Row, b: Row, density: f64) -> Option<impl Iterator<Item = Row>> {
+    let count = (distance(a[0], b[0]).max(distance(a[1], b[1])) * density).ceil();
+    (1.0..=384. * density).contains(&count).then(|| {
+        (0..=f64_usize(count)).map(move |i| [0, 1].map(|k| lerp(a[k], b[k], usize_f64(i) / count)))
+    })
+}
+
 /// Algorithm inputs are typed; opaque payloads retain reader-specific evidence.
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "Payload flags, geometry changes and an opt-in ownership proof are independent conditions."
-)]
 struct Read<T> {
     assembled_rows: bool,
     text: String,
@@ -703,36 +197,41 @@ struct Read<T> {
     reader_initialization: bool,
     support: u64,
     polygon: Quad,
-    geometry_changed: bool,
     /// Outlines of the reads of the same symbol merged into this one, and of theirs.
     merged: Vec<Quad>,
     payload: T,
 }
+
 impl<T> Read<T> {
     /// Record that `other`, a read of the same symbol, was merged into this one.
     fn absorb(&mut self, other: &Self) {
         self.merged.push(other.polygon);
         self.merged.extend_from_slice(&other.merged);
     }
+
+    /// Whether the read is a bar code, whose bars show where the symbol ends.
     fn supported(&self) -> bool {
         !self.text.is_empty()
             && (matches!(
                 self.format.as_str(),
-                "EAN13" | "UPCA" | "EAN8" | "UPCE" | "Code128" | "Code39" | "Code93" | "ITF"
-            )
-                // Every mode localizes these from shared boxes as well as the full-image scan.
-                || matches!(
-                    self.format.as_str(),
-                    "Codabar"
-                        | "Telepen"
-                        | "TelepenNumeric"
-                        | "DataBar"
-                        | "DataBarExpanded"
-                        | "DataBarLimited"
-                        | "MSIPlessey"
-                )
-                || barcode_multiformat::linear::is_unchecked_opt_in(&self.format))
+                "EAN13"
+                    | "UPCA"
+                    | "EAN8"
+                    | "UPCE"
+                    | "Code128"
+                    | "Code39"
+                    | "Code93"
+                    | "ITF"
+                    | "Codabar"
+                    | "Telepen"
+                    | "TelepenNumeric"
+                    | "DataBar"
+                    | "DataBarExpanded"
+                    | "DataBarLimited"
+                    | "MSIPlessey"
+            ) || barcode_multiformat::linear::is_unchecked_opt_in(&self.format))
     }
+
     fn same_symbol(&self, other: &Self) -> bool {
         self.text == other.text
             && self.format == other.format
@@ -749,8 +248,6 @@ fn longer<T>(a: &Read<T>, b: &Read<T>) -> bool {
 // An ITF or DataBar Limited interpretation, weak or of only part of the bars, may occupy bars
 // already established as a supported checksum-valid retail symbol, or an ITF one those of a
 // Code 39 symbol (whose nine-element characters fill the ten runs of an ITF digit pair).
-// Geometry only admits the proof; distributed source-bar continuity must establish the
-// shared physical region.
 fn conflicts<T>(weak: &Read<T>, strong: &Read<T>) -> bool {
     let itf = weak.format == "ITF";
     if strong.support < 3 || !(itf || weak.format == "DataBarLimited") {
@@ -763,226 +260,92 @@ fn conflicts<T>(weak: &Read<T>, strong: &Read<T>) -> bool {
     }
 }
 
-fn consolidate<T>(mut reads: Vec<Read<T>>, image: Image<'_>) -> Vec<Read<T>> {
-    if !reads.iter().enumerate().any(|(i, a)| {
-        a.supported()
-            && reads[..i].iter().any(|b| {
-                (a.text == b.text && a.format == b.format) || conflicts(a, b) || conflicts(b, a)
-            })
-    }) {
-        return reads;
-    }
+/// Merge the reads of one symbol whose outlines overlap, adjoin or cross the same bars into the
+/// best supported. This costs far less than an area for each and needs no measured end of the
+/// bars.
+fn merge_outlines<T>(mut reads: Vec<Read<T>>, evidence: &mut Evidence<'_>) -> Vec<Read<T>> {
     reads.sort_by_key(|b| std::cmp::Reverse(b.support));
-    let mut evidence = Evidence {
-        image,
-        remaining: 32768,
-    };
     let mut result: Vec<Read<T>> = Vec::new();
     for read in reads {
-        let mut merged = false;
-        if read.supported() && evidence.remaining >= 192 {
-            for other in &mut result {
-                if !read.same_symbol(other) {
-                    continue;
-                }
-                if crate::geometry::overlap_quads(&other.polygon, &read.polygon).0 >= 0.65 {
-                    other.absorb(&read);
-                    merged = true;
-                    break;
-                }
-                if read.assembled_rows || other.assembled_rows {
-                    continue;
-                }
-                if evidence.strips(other.polygon, read.polygon) {
-                    other.absorb(&read);
-                    merged = true;
-                    break;
-                }
-                if let Some(polygon) = evidence.connected(other.polygon, read.polygon) {
-                    other.absorb(&read);
-                    other.polygon = polygon;
-                    other.geometry_changed = true;
-                    merged = true;
-                    break;
-                }
-            }
-        }
-        if !merged {
-            result.push(read);
+        let owner = result.iter_mut().find_map(|other| {
+            let same = read.supported()
+                && read.same_symbol(other)
+                && (crate::geometry::overlap_quads(&other.polygon, &read.polygon).0 >= 0.65
+                    || !read.assembled_rows
+                        && !other.assembled_rows
+                        && (evidence.strips(other.polygon, read.polygon)
+                            || evidence.join(&mut other.polygon, read.polygon)));
+            same.then_some(other)
+        });
+        match owner {
+            Some(other) => other.absorb(&read),
+            None => result.push(read),
         }
     }
-    let mut extended: Vec<Read<T>> = Vec::new();
-    for read in result {
-        let mut merged = false;
-        if read.supported() {
-            for other in &mut extended {
-                if !read.same_symbol(other) || read.assembled_rows || other.assembled_rows {
-                    continue;
-                }
-                if let Some(polygon) = evidence
-                    .connected_warped(other.polygon, read.polygon)
-                    .or_else(|| evidence.connected_traces(other.polygon, read.polygon))
-                {
-                    other.absorb(&read);
-                    other.polygon = polygon;
-                    other.geometry_changed = true;
-                    merged = true;
-                    break;
-                }
-            }
-        }
-        if !merged {
-            extended.push(read);
-        }
-    }
-    consolidate_owned(extended, image)
+    result
 }
 
-fn consolidate_owned<T>(extended: Vec<Read<T>>, image: Image<'_>) -> Vec<Read<T>> {
-    // Only unresolved results enter this separately bounded ownership pass; the
-    // earlier proofs keep their own budget.
-    let mut evidence = Evidence {
-        image,
-        remaining: OWNED_PASS_BUDGET,
-    };
-    let mut owned: Vec<Read<T>> = Vec::new();
-    for read in extended {
-        let mut merged = false;
-        if read.supported() {
-            for other in &mut owned {
-                if read.same_symbol(other)
-                    && !read.assembled_rows
-                    && !other.assembled_rows
-                    && let Some(polygon) = evidence
-                        .owned_bars(other.polygon, read.polygon, false)
-                        .or_else(|| {
-                            if cfg!(feature = "low") {
-                                None
-                            } else {
-                                evidence.owned_bars(read.polygon, other.polygon, false)
-                            }
-                        })
-                {
-                    other.absorb(&read);
-                    other.polygon = polygon;
-                    other.geometry_changed = true;
-                    merged = true;
-                    break;
-                }
-            }
-        }
-        if !merged {
-            owned.push(read);
-        }
-    }
-    let mut keep = vec![true; owned.len()];
-    for (i, weak) in owned.iter().enumerate() {
-        for strong in &owned {
-            if conflicts(weak, strong)
-                && !weak.assembled_rows
-                && !strong.assembled_rows
-                && crate::geometry::overlap_quads(&weak.polygon, &strong.polygon).0 >= 0.65
-                && evidence
-                    .owned_bars(weak.polygon, strong.polygon, true)
-                    .is_some()
-            {
-                keep[i] = false;
-                break;
-            }
-        }
-    }
-    owned
-        .into_iter()
-        .zip(keep)
-        .filter_map(|(read, keep)| keep.then_some(read))
-        .collect()
-}
-
-/// Suppress reads owned by grown symbol areas; `geometry` also replaces kept outlines with them.
-fn complete_footprints<T>(reads: Vec<Read<T>>, image: Image<'_>, geometry: bool) -> Vec<Read<T>> {
-    trace_footprints(reads, image, true, geometry)
-}
-
-fn trace_footprints<T>(
+/// Merge the reads on the area of one symbol and drop those that a stronger read there
+/// refutes. `reads` come in the order of their support; `geometry` replaces the outlines of
+/// the kept reads with the areas.
+fn merge_areas<T>(
     mut reads: Vec<Read<T>>,
-    image: Image<'_>,
-    suppress_conflicts: bool,
+    evidence: &mut Evidence<'_>,
     geometry: bool,
 ) -> Vec<Read<T>> {
-    // Each grown area samples about 25-200 thousand budget units (4 per sample).
-    let mut evidence = Evidence {
-        image,
-        remaining: 2_097_152,
-    };
     let mut owners: Vec<(usize, area::Area)> = Vec::new();
-    let mut measured = vec![false; reads.len()];
     let mut keep = vec![true; reads.len()];
-    let mut order: Vec<usize> = (0..reads.len()).collect();
     // (owner, read) pairs of the same symbol where the owner's area takes the read.
     let mut absorbed: Vec<(usize, usize)> = Vec::new();
-    order.sort_by_key(|&i| std::cmp::Reverse(reads[i].support));
-    for i in order {
-        if !reads[i].supported() || reads[i].assembled_rows {
+    for i in 0..reads.len() {
+        let read = &reads[i];
+        if !read.supported() || read.assembled_rows {
             continue;
         }
-        for (j, owner) in &owners {
-            let a = &reads[*j];
-            let b = &reads[i];
-            let weaker = a.support >= 3 && a.support >= b.support && !longer(b, a);
-            if (a.same_symbol(b) || weaker) && owner.owns(b.polygon) {
-                if a.same_symbol(b) {
-                    absorbed.push((*j, i));
-                }
-                keep[i] = false;
-                break;
+        let owner = owners.iter().find(|(j, area)| {
+            let owner = &reads[*j];
+            let refuted = conflicts(read, owner)
+                || owner.support >= 3 && !longer(read, owner) && !conflicts(owner, read);
+            (owner.same_symbol(read) || refuted) && area.owns(read.polygon)
+        });
+        if let Some((j, _)) = owner {
+            if reads[*j].same_symbol(read) {
+                absorbed.push((*j, i));
             }
+            keep[i] = false;
+            continue;
         }
-        if keep[i]
-            && let Some(grown) = area::grow(&mut evidence, reads[i].polygon)
-        {
-            // An interruption such as glare can split one symbol into two grown areas.
-            let joined = owners.iter().position(|(j, owner)| {
-                let (a, b) = (&reads[*j], &reads[i]);
-                suppress_conflicts && a.same_symbol(b) && owner.adjoins(&grown, &mut evidence)
-            });
-            if let Some(k) = joined {
-                owners[k].1.absorb(&grown);
-                let j = owners[k].0;
-                absorbed.push((j, i));
-                if geometry {
-                    reads[j].polygon = owners[k].1.polygon;
-                }
-                keep[i] = false;
-                continue;
-            }
-            // Intermediate merges keep decoded outlines: later admission samples along them.
+        let Some(grown) = area::grow(evidence, read.polygon) else {
+            continue;
+        };
+        // An interruption such as glare can split one symbol into two grown areas.
+        let joined = owners
+            .iter_mut()
+            .find(|(j, area)| reads[*j].same_symbol(read) && area.adjoins(&grown, evidence));
+        if let Some((j, area)) = joined {
+            area.absorb(&grown);
+            absorbed.push((*j, i));
             if geometry {
-                reads[i].polygon = grown.polygon;
-                reads[i].geometry_changed = true;
+                reads[*j].polygon = area.polygon;
             }
-            if suppress_conflicts {
-                owners.push((i, grown));
-            }
-            measured[i] = true;
+            keep[i] = false;
+            continue;
         }
+        // A read of part of the bars can have more rows than the read that refutes it.
+        owners.retain(|(j, _)| {
+            keep[*j] = !(conflicts(&reads[*j], read) && grown.owns(reads[*j].polygon));
+            keep[*j]
+        });
+        // Intermediate merges keep decoded outlines: later admission samples along them.
+        if geometry {
+            reads[i].polygon = grown.polygon;
+        }
+        owners.push((i, grown));
     }
     for (owner, read) in absorbed {
         let (polygon, merged) = (reads[read].polygon, std::mem::take(&mut reads[read].merged));
         reads[owner].merged.push(polygon);
         reads[owner].merged.extend(merged);
-    }
-    // Display recovery follows strict ownership and never suppresses a read.
-    for (index, read) in reads.iter_mut().enumerate() {
-        if geometry
-            && keep[index]
-            && !measured[index]
-            && read.supported()
-            && !read.assembled_rows
-            && let Some(polygon) = footprint::display(&mut evidence, read.polygon)
-        {
-            read.polygon = polygon;
-            read.geometry_changed = true;
-        }
     }
     reads
         .into_iter()
@@ -991,7 +354,17 @@ fn trace_footprints<T>(
         .collect()
 }
 
-/// Reconcile typed evidence while preserving reader metadata and stable ties.
+/// One read for each symbol; see [`merge_outlines`] and [`merge_areas`].
+fn consolidate<T>(reads: Vec<Read<T>>, image: Image<'_>, geometry: bool) -> Vec<Read<T>> {
+    // Each grown area samples about 25-200 thousand budget units (4 per sample).
+    let mut evidence = Evidence {
+        image,
+        remaining: 65_536 * reads.len().max(32),
+    };
+    let reads = merge_outlines(reads, &mut evidence);
+    merge_areas(reads, &mut evidence, geometry)
+}
+
 /// Consolidate intermediate reads; decoded outlines stay unchanged.
 #[cfg(any(not(feature = "low"), test))]
 pub(crate) fn merge(reads: Vec<crate::read::Read>, image: Image<'_>) -> Vec<crate::read::Read> {
@@ -1012,7 +385,7 @@ fn merge_reads(
     geometry: bool,
 ) -> Vec<crate::read::Read> {
     let reads = reads.into_iter().map(wrap).collect();
-    complete_footprints(consolidate(reads, image), image, geometry)
+    consolidate(reads, image, geometry)
         .into_iter()
         .map(unwrap)
         .collect()
@@ -1028,7 +401,6 @@ fn wrap(value: crate::read::Read) -> Read<crate::read::Read> {
         reader_initialization: value.reader_initialization.unwrap_or(false),
         support: value.support,
         polygon: value.polygon,
-        geometry_changed: false,
         merged: value.sources.clone(),
         payload: value,
     }
@@ -1057,42 +429,15 @@ pub(crate) fn strips(a: Quad, b: Quad, image: Image<'_>) -> bool {
     evidence.strips(a, b)
 }
 
-/// Reuse the original pixel-continuity proof when joining fast observations.
-pub(crate) fn connect_fast(a: Quad, b: Quad, image: Image<'_>, remaining: &mut usize) -> bool {
+/// Whether the rows `a` and `b` of one box cross the same bars without a gap between them.
+pub(crate) fn connect_fast(a: Row, b: Row, image: Image<'_>, remaining: &mut usize) -> bool {
     let mut evidence = Evidence {
         image,
         remaining: *remaining,
     };
-    let connected = evidence.gap_free(a, b)
-        && evidence
-            .connected(a, b)
-            .or_else(|| evidence.connected_sampling(a, b, true))
-            .or_else(|| evidence.connected_traces(a, b))
-            .is_some();
+    let connected = evidence.connected(a, b);
     *remaining = evidence.remaining;
     connected
-}
-
-#[cfg(feature = "low")]
-pub(crate) fn merge_fast(
-    reads: Vec<crate::read::Read>,
-    image: Image<'_>,
-) -> Vec<crate::read::Read> {
-    let reads = reads.into_iter().map(wrap).collect();
-    let reads = consolidate(reads, image);
-    let ambiguous = reads
-        .iter()
-        .enumerate()
-        .any(|(i, a)| reads[..i].iter().any(|b| a.same_symbol(b)));
-    // Extend every accepted outline, but retain the original conflict policy.
-    // A display footprint must not suppress another distinct valid payload.
-    let reads = trace_footprints(reads, image, ambiguous, true);
-    let reads = if ambiguous {
-        consolidate(reads, image)
-    } else {
-        reads
-    };
-    reads.into_iter().map(unwrap).collect()
 }
 
 #[cfg(not(feature = "low"))]
@@ -1115,12 +460,11 @@ pub(crate) fn merge_primary(reads: &mut Vec<crate::Barcode>, image: Image<'_>) {
             reader_initialization: false,
             support: u64::try_from(read.detection.support).unwrap_or(u64::MAX),
             polygon: read.detection.polygon,
-            geometry_changed: false,
             merged: Vec::new(),
             payload: read,
         })
         .collect();
-    *reads = complete_footprints(consolidate(typed, image), image, true)
+    *reads = consolidate(typed, image, true)
         .into_iter()
         .map(|mut read| {
             read.payload.detection.polygon = read.polygon;

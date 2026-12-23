@@ -50,8 +50,8 @@ fn contrast_shortcut_preserves_boundary_color_and_budget_semantics() {
                             remaining: budget,
                         };
                         assert_eq!(
-                            candidate.has_contrast(left, right),
-                            reference.profile(left, right).is_some()
+                            candidate.has_contrast([left, right]),
+                            reference.bits([left, right]).is_some()
                         );
                         assert_eq!(candidate.remaining, reference.remaining);
                     }
@@ -95,6 +95,44 @@ fn continuous_bands_merge_but_separators_preserve_products() {
     pixels[200 * 460..202 * 460].fill(255);
     assert_eq!(scan(&pixels, reads).len(), 2);
 }
+
+#[test]
+fn strips_of_a_symbol_without_a_measured_area_are_one_read() {
+    // Bars that run out of the image have no measured end.
+    let mut pixels = vec![220; 320 * 200];
+    for (at, pixel) in pixels.iter_mut().enumerate() {
+        let x = at % 320;
+        if (60..252).contains(&x) && (x - 60) / 3 % 3 == 0 {
+            *pixel = 20;
+        }
+    }
+    let read = |polygon: Quad| {
+        let digits = [4, 0, 0, 6, 3, 8, 1, 3, 3, 3, 9, 3, 1];
+        crate::read::Read::primary(digits, polygon, 7, 0, vec![])
+    };
+    let upper = [[60., 40.], [252., 40.], [252., 50.], [60., 50.]];
+    let lower = [[60., 90.], [252., 90.], [252., 100.], [60., 100.]];
+    // The same strip, read from its other end.
+    let turned = [lower[2], lower[3], lower[0], lower[1]];
+    let merged = |pixels: &[u8], polygons: [Quad; 2]| {
+        let image = Image {
+            data: pixels,
+            width: 320,
+            height: 200,
+            channels: 1,
+            stride: 320,
+        };
+        let reads = merge_output(polygons.map(read).to_vec(), image);
+        reads.iter().map(|read| read.polygon).collect::<Vec<_>>()
+    };
+    let whole = [upper[0], upper[1], lower[2], lower[3]];
+    assert_eq!(merged(&pixels, [upper, lower]), [whole]);
+    assert_eq!(merged(&pixels, [lower, upper]), [whole]);
+    assert_eq!(merged(&pixels, [upper, turned]), [whole]);
+    pixels[70 * 320..72 * 320].fill(220);
+    assert_eq!(merged(&pixels, [upper, lower]).len(), 2);
+}
+
 #[test]
 fn glare_across_the_bars_does_not_split_one_symbol() {
     // Bars stay faintly visible under a wide glare band, unlike a printed separator.
@@ -165,87 +203,43 @@ fn equal_code93_labels_apart_stay_two() {
 }
 
 #[test]
-fn crossing_bands_share_ink_but_an_oblique_separator_breaks_the_proof() {
-    let mut pixels = vec![255; 320 * 260];
-    for y in 20..240 {
-        for x in 60..252 {
-            pixels[y * 320 + x] = if (x - 60) / 3 % 3 == 0 { 20 } else { 220 };
-        }
-    }
-    let a = [[60., 125.], [252., 125.], [252., 140.], [60., 140.]];
-    let b = [[60., 75.], [252., 155.], [252., 180.], [60., 100.]];
-    let proof = |pixels: &[u8], a, b| {
-        Evidence {
-            image: Image {
-                data: pixels,
-                width: 320,
-                height: 260,
-                channels: 1,
-                stride: 320,
-            },
-            remaining: 32768,
-        }
-        .connected_warped(a, b)
-    };
-    assert!(proof(&pixels, a, b).is_some());
-    assert!(proof(&pixels, b, a).is_some());
-    let trace = |pixels: &[u8], a, b| {
-        Evidence {
-            image: Image {
-                data: pixels,
-                width: 320,
-                height: 260,
-                channels: 1,
-                stride: 320,
-            },
-            remaining: 32768,
-        }
-        .connected_traces(a, b)
-    };
-    assert!(trace(&pixels, a, b).is_some());
-    let near_upper = [[60., 50.], [252., 50.], [252., 70.], [60., 70.]];
-    let near_lower = [[60., 120.], [252., 120.], [252., 140.], [60., 140.]];
-    assert!(trace(&pixels, near_upper, near_lower).is_some());
-    // Two disjoint equal-value labels separated by an oblique one-pixel gap.
-    let upper = [[60., 30.], [252., 55.], [252., 95.], [60., 70.]];
-    let lower = [[60., 165.], [252., 185.], [252., 225.], [60., 205.]];
-    assert!(proof(&pixels, upper, lower).is_some());
-    for x in 60..252 {
-        let y = 110 + (x - 60) / 8;
-        pixels[y * 320 + x] = 255;
-    }
-    assert!(proof(&pixels, upper, lower).is_none());
-    assert!(trace(&pixels, near_upper, near_lower).is_none());
-}
-#[test]
-fn changing_bar_width_keeps_continuity_but_white_cuts_break_it() {
-    let mut pixels = vec![220; 320 * 180];
-    for y in 30_usize..160 {
-        let width = (5 + y.saturating_sub(70) / 20).min(7);
-        for x in 40..280 {
-            if (x - 40) % 12 < width {
-                pixels[y * 320 + x] = 20;
+fn rows_connect_along_their_bars_but_not_across_a_white_cut() {
+    // Straight bars, bars that widen towards the bottom, and slanted ones.
+    for (widening, slant) in [(0, 0), (1, 0), (0, 5)] {
+        let mut pixels = vec![220; 320 * 180];
+        for y in 30_usize..160 {
+            let width = 5 + widening * (y.saturating_sub(70) / 20).min(2);
+            let shift = slant * y / 20;
+            for x in 40..280 {
+                if (x - 40) % 12 < width {
+                    pixels[y * 320 + x + shift] = 20;
+                }
             }
         }
-    }
-    let a = [[40., 77.], [280., 77.], [280., 83.], [40., 83.]];
-    let b = [[40., 125.], [280., 125.], [280., 131.], [40., 131.]];
-    let proof = |pixels: &[u8]| {
-        Evidence {
-            image: Image {
+        let row = |y| {
+            let [y, shift] = [y, slant * y / 20].map(usize_f64);
+            [[40. + shift, y], [280. + shift, y]]
+        };
+        let connect = |pixels: &[u8]| {
+            let image = Image {
                 data: pixels,
                 width: 320,
                 height: 180,
                 channels: 1,
                 stride: 320,
-            },
-            remaining: 32768,
+            };
+            connect_fast(row(80), row(128), image, &mut 65536)
+        };
+        assert!(connect(&pixels), "{widening} {slant}");
+        // One white row, level or slanted, separates two symbols.
+        for fall in [0, 16] {
+            let mut cut = pixels.clone();
+            for x in 0..320 {
+                cut[(100 + fall * x / 320) * 320 + x] = 255;
+            }
+            assert!(!connect(&cut), "{widening} {slant} {fall}");
         }
-        .connected_traces(a, b)
-    };
-    assert!(proof(&pixels).is_some());
-    pixels[100 * 320..101 * 320].fill(255);
-    assert!(proof(&pixels).is_none());
+    }
 }
 
 #[test]
@@ -285,7 +279,7 @@ fn weak_itf_requires_shared_bars_not_just_overlapping_retail_boxes() {
     assert_eq!(scan(&pixels, weak.clone()).len(), 1);
     let mut supported = weak.clone();
     supported.support = 3;
-    // The full measured footprint proves this stronger alias uses the same bars.
+    // The grown area proves that this stronger alias uses the same bars.
     assert_eq!(scan(&pixels, supported).len(), 1);
     // Part of the bars reads as a different symbol, however many rows agree on it.
     for format in ["ITF", "DataBarLimited"] {
@@ -383,7 +377,7 @@ fn opt_in_bar_code_reads_of_one_symbol_merge() {
     }
 }
 #[test]
-fn footprints_arbitrate_different_payloads_only_on_connected_source_bars() {
+fn areas_arbitrate_different_payloads_only_on_connected_source_bars() {
     let mut pixels = vec![240; 320 * 260];
     for y in 20..240 {
         for x in 60..252 {
@@ -400,12 +394,11 @@ fn footprints_arbitrate_different_payloads_only_on_connected_source_bars() {
         reader_initialization: false,
         support,
         polygon: [[60., y - 2.], [252., y - 2.], [252., y + 2.], [60., y + 2.]],
-        geometry_changed: false,
         merged: Vec::new(),
         payload: (),
     };
     let scan = |p: &[u8]| {
-        complete_footprints(
+        consolidate(
             vec![make("42267638", 70., 7), make("12345670", 180., 3)],
             Image {
                 data: p,
@@ -434,7 +427,6 @@ mod assembled_rows {
             reader_initialization: false,
             support,
             polygon,
-            geometry_changed: false,
             merged: Vec::new(),
             payload: (),
         }
@@ -466,9 +458,9 @@ mod assembled_rows {
     fn assembly_outline_does_not_collapse_to_midpoint_profile() {
         let pixels = pixels(120, 130);
         let quad = [[60., 20.], [252., 20.], [252., 230.], [60., 230.]];
-        let assembled = complete_footprints(vec![read(true, "a", 6, quad)], image(&pixels), true);
+        let assembled = consolidate(vec![read(true, "a", 6, quad)], image(&pixels), true);
         assert_eq!(assembled[0].polygon, quad);
-        let direct = complete_footprints(vec![read(false, "a", 6, quad)], image(&pixels), true);
+        let direct = consolidate(vec![read(false, "a", 6, quad)], image(&pixels), true);
         assert_ne!(direct[0].polygon, quad);
     }
 
@@ -478,7 +470,7 @@ mod assembled_rows {
         let first = [[60., 58.], [252., 58.], [252., 62.], [60., 62.]];
         let second = [[60., 148.], [252., 148.], [252., 152.], [60., 152.]];
         for (owner, target, count) in [(false, false, 1), (true, false, 2), (false, true, 2)] {
-            let reads = complete_footprints(
+            let reads = consolidate(
                 vec![read(owner, "a", 10, first), read(target, "b", 3, second)],
                 image(&pixels),
                 true,
@@ -495,6 +487,7 @@ mod assembled_rows {
             let reads = consolidate(
                 vec![read(!winner, "a", 3, quad), read(winner, "a", 10, quad)],
                 image(&pixels),
+                false,
             );
             assert_eq!(reads.len(), 1);
             assert_eq!(reads[0].assembled_rows, winner);
