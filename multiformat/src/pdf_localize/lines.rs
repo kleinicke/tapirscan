@@ -68,14 +68,25 @@ impl<'a> Lines<'a> {
         });
         let start = ends[0][0].max(ends[1][0]);
         let end = ends[0][1].min(ends[1][1]);
+        if start >= end {
+            return 0;
+        }
         let whole = |v: u64| usize::try_from(v >> 32).unwrap_or(usize::MAX);
-        let [mut x, mut y] = [0, 1].map(|axis| (first[axis] + start * step[axis]).cast_unsigned());
-        row.extend((start..end).map(|_| {
-            let value = self.gray[whole(y) * w + whole(x)];
-            x = x.wrapping_add_signed(step[0]);
-            y = y.wrapping_add_signed(step[1]);
-            value
-        }));
+        let place = |i: i64| [0, 1].map(|axis| (first[axis] + i * step[axis]).cast_unsigned());
+        let ([mut x, mut y], last) = (place(start), place(end - 1));
+        if whole(x) == whole(last[0]) && step[1] == 1 << 32 {
+            let column = whole(y) * w + whole(x)..=whole(last[1]) * w + whole(x);
+            row.extend(self.gray[column].iter().step_by(w));
+        } else {
+            // In registers: the compiler cannot tell the written bytes from an array.
+            let (gray, [across, down]) = (self.gray, step);
+            row.extend((start..end).map(move |_| {
+                let value = gray[whole(y) * w + whole(x)];
+                x = x.wrapping_add_signed(across);
+                y = y.wrapping_add_signed(down);
+                value
+            }));
+        }
         usize::try_from(start).unwrap_or(0)
     }
 }
