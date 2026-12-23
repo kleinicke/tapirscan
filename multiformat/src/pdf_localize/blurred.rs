@@ -180,11 +180,11 @@ pub(crate) fn start(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     /// Gray levels of bars and spaces `modules` wide, three pixels per module, blurred.
-    fn row(modules: &[u8], blur: f32) -> Vec<u8> {
+    pub fn row(modules: &[u8], blur: f32) -> Vec<u8> {
         let mut edges = vec![0.];
         for &width in modules {
             edges.push(edges[edges.len() - 1] + f32::from(width));

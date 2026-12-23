@@ -339,8 +339,8 @@ impl Probe {
 /// Room for a row, its dark pixels, and its runs with their places.
 type Buffers = (Vec<u8>, Vec<bool>, Vec<f32>, Vec<usize>);
 
-/// The start guards on row `y` of `lines`, in both directions, the blurred ones at the row's
-/// global threshold only.
+/// The start guards on row `y` of `lines`, in both directions, the blurred ones at the local
+/// threshold only if the global one shows no guards: it may part a label from its ground.
 fn probe(lines: &lines::Lines, y: usize, (row, bits, runs, offsets): &mut Buffers) -> Vec<Probe> {
     let start = crate::numeric::usize_f32(lines.sample(y, row));
     let mut found = Vec::new();
@@ -351,6 +351,7 @@ fn probe(lines: &lines::Lines, y: usize, (row, bits, runs, offsets): &mut Buffer
     for mode in 0..2 {
         crate::threshold_into(row, mode, bits);
         crate::runs_into(bits, runs, offsets);
+        let none = found.is_empty();
         for reversed in [false, true] {
             if reversed {
                 crate::reverse_runs(runs, offsets, width);
@@ -365,7 +366,7 @@ fn probe(lines: &lines::Lines, y: usize, (row, bits, runs, offsets): &mut Buffer
                     // A loose module estimate: only ratios and a tolerance use it.
                     let module = runs[s..s + 8].iter().sum::<f32>() / 15.;
                     (crate::numeric::usize_f32(offsets[s]), module, 1)
-                } else if mode == 0
+                } else if (mode == 0 || none)
                     && let Some((left, module)) =
                         blurred_start(row, offsets, s, reversed, blurred::CLEAR)
                 {
@@ -919,6 +920,19 @@ mod guard_tests {
         // Print gain the other way still matches.
         let gained = [83., 7., 13., 7., 13., 7., 13., 27.];
         assert_eq!(match_guard(&gained, true), Some(false));
+    }
+
+    #[test]
+    fn a_blurred_guard_is_found_on_a_label_darker_than_its_ground() {
+        // The global threshold parts the gray label from the white around it.
+        let symbol = blurred::tests::row(&[6, 8, 1, 1, 1, 1, 1, 1, 3, 2, 3, 2, 4], 0.9);
+        let mut row = vec![250; 400];
+        row.extend(symbol.iter().map(|v| v / 2 + 40));
+        row.resize(800, 250);
+        let lines = lines::Lines::new(&row, [row.len(), 1], 0.);
+        let guards = probe(&lines, 0, &mut Buffers::default());
+        let at_edge = |guard: &Probe| !guard.reversed && (guard.edge - 418.).abs() < 1.;
+        assert!(guards.iter().any(at_edge));
     }
 
     #[test]
