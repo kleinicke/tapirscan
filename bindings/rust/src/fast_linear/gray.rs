@@ -131,13 +131,27 @@ pub(crate) fn read_gray_retail(
 ) -> Vec<Read> {
     let q = along_bars(im, q, sampler);
     let reads = match read_gray_symbol(im, q, selected, None, sampler) {
-        Ok(read) => read.into_iter().collect(),
+        Ok(Some(read)) => vec![read],
+        Ok(None) => read_stretched(im, q, selected, sampler)
+            .into_iter()
+            .collect(),
         Err(parts) => read_parts(im, q, &parts, selected, sampler),
     };
     reads
         .into_iter()
         .flat_map(|read| by_rows(im, read, selected, sampler))
         .collect()
+}
+
+/// The retail symbol in box `q` made longer by [`stretched`].
+fn read_stretched(
+    im: ImageView<'_>,
+    q: Quad,
+    selected: u64,
+    sampler: &mut Sampler,
+) -> Option<Read> {
+    let (longer, bars) = stretched(im, q, sampler).filter(|&(_, bars)| bars >= BARS)?;
+    read_gray_symbol(im, longer, selected, Some(bars), sampler).ok()?
 }
 
 /// `read` with its outline cut to the rows that hold bars, or the reads of the symbols that
@@ -334,28 +348,34 @@ struct Part {
 /// Dark lines that a part may have beyond the bars of its symbol.
 const SPARE_BARS: usize = 2;
 
-/// The parts of `row` that symbols side by side take: evenly spaced dark lines between gaps
-/// wider than any in a symbol, or than most if that makes more parts, all equally wide. `None`
-/// for fewer than two.
-fn side_by_side(row: &[f32]) -> Option<Vec<Part>> {
-    /// Fewest bars of a symbol, with some blurred together: UPC-E has 17.
-    const BARS: usize = 10;
-    /// Share of the contrast that a bar needs, less than all of it under glare.
-    const SWING: f32 = 0.15;
-    /// Least distance of the bars beside a gap, in average distances: these are 3.5 modules, at
-    /// most 6 in a symbol, and two quiet zones have 14.
-    const GAP: f64 = 3.;
-    /// The same between equally wide parts, where the average may include blurred bars that
-    /// are not seen apart, and the least width of such a part as a share of the widest.
-    const EVEN_GAP: f64 = 2.;
-    const EVEN: f64 = 0.8;
-    let [low, high] = extremes(row);
-    let bars = dark_lines(row, SWING * (high - low));
+/// Share of the contrast that a bar needs, less than all of it under glare.
+const SWING: f32 = 0.15;
+/// Fewest bars of a retail symbol, with some blurred together: UPC-E has 17.
+const BARS: usize = 10;
+/// Least distance of the bars beside a gap, in average distances: these are 3.5 modules, at
+/// most 6 in a symbol, and two quiet zones have 14.
+const GAP: f64 = 3.;
+
+/// The average distance of `bars`, without the gaps beside symbols.
+fn usual_distance(bars: &[usize]) -> Option<f64> {
     let mut gaps: Vec<usize> = bars.windows(2).map(|b| b[1] - b[0]).collect();
     gaps.sort_unstable();
     let most = 2 * gaps.get(gaps.len() / 2)?;
     let usual = &gaps[..gaps.partition_point(|&d| d <= most)];
-    let distance = usize_f64(usual.iter().sum()) / usize_f64(usual.len());
+    Some(usize_f64(usual.iter().sum()) / usize_f64(usual.len()))
+}
+
+/// The parts of `row` that symbols side by side take: evenly spaced dark lines between gaps
+/// wider than any in a symbol, or than most if that makes more parts, all equally wide. `None`
+/// for fewer than two.
+fn side_by_side(row: &[f32]) -> Option<Vec<Part>> {
+    /// The least gap between equally wide parts, where the average may include blurred bars
+    /// that are not seen apart, and the least width of such a part as a share of the widest.
+    const EVEN_GAP: f64 = 2.;
+    const EVEN: f64 = 0.8;
+    let [low, high] = extremes(row);
+    let bars = dark_lines(row, SWING * (high - low));
+    let distance = usual_distance(&bars)?;
     let split = |gap: f64| -> Vec<Part> {
         bars.chunk_by(|a, b| usize_f64(b - a) < gap)
             .filter(|symbol| symbol.len() >= BARS)
@@ -375,6 +395,8 @@ fn side_by_side(row: &[f32]) -> Option<Vec<Part>> {
         widths.into_iter().all(|width| width >= EVEN * widest)
     };
     let parts = split(GAP * distance);
+    let mut gaps: Vec<usize> = bars.windows(2).map(|b| b[1] - b[0]).collect();
+    gaps.sort_unstable();
     gaps.dedup();
     let wide = gaps.partition_point(|&gap| usize_f64(gap) < EVEN_GAP * distance);
     let more = gaps[wide..].iter().map(|&gap| split(usize_f64(gap)));
@@ -384,6 +406,34 @@ fn side_by_side(row: &[f32]) -> Option<Vec<Part>> {
         .filter(|more| more.len() > parts.len())
         .unwrap_or(parts);
     (parts.len() > 1).then_some(parts)
+}
+
+/// Box `q` stretched over the bars that go on beyond its ends, up to a gap on either side, and
+/// their number: a symbol about a pixel per module, or close to others, is often located only
+/// in part. `None` if it barely grows.
+fn stretched(im: ImageView<'_>, q: Quad, sampler: &mut Sampler) -> Option<(Quad, usize)> {
+    const ROWS: [f64; 5] = [0.3, 0.4, 0.5, 0.6, 0.7];
+    /// Box lengths looked at beyond either end.
+    const REACH: f64 = 1.5;
+    /// Least growth at an end, in lengths of the box.
+    const GROWTH: f64 = 0.05;
+    let total = 1. + 2. * REACH;
+    let count = samples(q, total);
+    let last = usize_f64(count - 1);
+    let row = sum_rows(im, q, [-REACH, 1. + REACH], ROWS, count, sampler);
+    let [from, middle, to] = [0., 0.5, 1.].map(|u| f64_usize((u + REACH) / total * last));
+    let [low, high] = extremes(&row[from..=to]);
+    let bars = dark_lines(&row, SWING * (high - low));
+    let within = bars.partition_point(|&bar| bar < from)..bars.partition_point(|&bar| bar <= to);
+    let distance = usual_distance(&bars[within])?;
+    let symbol = bars
+        .chunk_by(|a, b| usize_f64(b - a) < GAP * distance)
+        .find(|symbol| symbol[symbol.len() - 1] >= middle)?;
+    let ends = [symbol[0], symbol[symbol.len() - 1]].map(usize_f64);
+    let [from, to] =
+        [ends[0] - distance / 6., ends[1] + distance / 6.].map(|x| x / last * total - REACH);
+    let grown = from < 0.5 && (from < -GROWTH || to > 1. + GROWTH);
+    grown.then(|| (quad(q, from, to, 0., 1.), symbol.len()))
 }
 
 /// The retail symbol of the selected formats in box `q`, which has at least about as many
@@ -707,7 +757,7 @@ fn agreement(upper: &[f32], lower: &[f32]) -> f32 {
 
 #[cfg(test)]
 mod side_by_side_tests {
-    use super::side_by_side;
+    use super::{side_by_side, stretched};
 
     /// Symbols of 17 dark lines on light ground, in modules of four samples.
     fn draw(symbols: usize, light: impl Fn(f32) -> f32) -> Vec<f32> {
@@ -765,5 +815,27 @@ mod side_by_side_tests {
         merged[21] = 14;
         merged.extend([4, 2].repeat(18));
         assert!(side_by_side(&lines(&merged, 1, |_| 40.)).is_none());
+    }
+    #[test]
+    fn a_box_on_part_of_a_symbol_is_stretched_to_the_gaps_beside_it() {
+        let row: Vec<u8> = draw(3, |_| 40.)
+            .into_iter()
+            .map(barcode_multiformat::numeric::f32_u8)
+            .collect();
+        let (width, height) = (row.len(), 40);
+        let pixels = row.repeat(height);
+        let im = super::ImageView::new(&pixels, width, height, 1, width).unwrap();
+        let part = |from: f64, to: f64| {
+            [[from, 5.], [to, 5.], [to, 35.], [from, 35.]].map(|[module, y]| [4. * module, y])
+        };
+        let mut sampler = super::Sampler::default();
+        // The middle one of three symbols of 54 modules, with 14 between them.
+        let whole = part(75., 129.);
+        let (longer, bars) = stretched(im, part(93., 117.), &mut sampler).unwrap();
+        assert_eq!(bars, 17);
+        for (a, b) in longer.iter().zip(whole) {
+            assert!(super::distance(*a, b) < 4., "{longer:?}");
+        }
+        assert!(stretched(im, whole, &mut sampler).is_none());
     }
 }
