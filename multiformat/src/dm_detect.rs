@@ -1039,7 +1039,8 @@ mod grid_sampling_tests {
 /// Whether the binary image just inside one open side of a candidate is a flat line.
 /// A clock track alternates along its whole length, so it shows at least five
 /// transitions at one of several depths; solid blocks, rules and blank areas do not.
-/// A side that leaves the frame is not called flat, so nothing is rejected on a guess.
+/// A side that leaves the frame is not called flat, so nothing is rejected on a guess. Nor is
+/// the short side of a tiny rectangular symbol, whose eight modules run into each other.
 fn clock_track_is_flat(
     image: &[bool],
     (width, height): (usize, usize),
@@ -1051,6 +1052,9 @@ fn clock_track_is_flat(
     const STEPS: usize = 160;
     let along = [end[0] - start[0], end[1] - start[1]];
     let length = along[0].hypot(along[1]);
+    if length < 12. && toward[0].hypot(toward[1]) > 1.8 * length {
+        return false;
+    }
     let direction = [along[0] / length, along[1] / length];
     // Component of the direction to the opposite side that is perpendicular to the side.
     let dot = toward[0] * direction[0] + toward[1] * direction[1];
@@ -2053,11 +2057,15 @@ mod geometry_tests {
             }
         }
         assert!(!flat(&image));
-        // A short side has room for a clock track of small modules only.
-        for (module, blank) in [(1, false), (4, true)] {
+        // A short side has room for a clock track of small modules only, and may be blurred
+        // if it belongs to a rectangular symbol.
+        for (module, depth, blank) in [(1, 9., false), (4, 9., true), (4, 24., false)] {
             let image: Vec<bool> = (0..w * h).map(|i| i % w / module % 2 == 0).collect();
-            let short = clock_track_is_flat(&image, (w, h), [8., 8.], [17., 8.], [8., 56.]);
-            assert_eq!(short, blank, "modules of {module} pixels");
+            let short = clock_track_is_flat(&image, (w, h), [8., 8.], [17., 8.], [0., depth]);
+            assert_eq!(
+                short, blank,
+                "modules of {module} pixels, {depth} pixels to the other side"
+            );
         }
         // A side that leaves the frame is never called flat.
         assert!(!clock_track_is_flat(
