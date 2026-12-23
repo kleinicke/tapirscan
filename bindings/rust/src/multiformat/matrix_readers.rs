@@ -4,7 +4,7 @@ use crate::multiformat::formats::{
     PDF417, QR_CODE, RMQR_CODE,
 };
 use crate::multiformat::{
-    Detection, DetectorMode, aztec_detect, binarization, dm_detect, dotcode_detect, han_xin_detect,
+    Detection, Request, aztec_detect, binarization, dm_detect, dotcode_detect, han_xin_detect,
     maxicode_detect, micro_pdf417_detect, pdf417, postal, qr_detect, regions,
 };
 
@@ -119,13 +119,42 @@ pub const ORDER: [Reader; 10] = [
     Reader::DotCode,
 ];
 
+/// The readers of the formats in `mask`, in [`ORDER`].
+pub fn selected(mask: u64) -> Vec<Reader> {
+    let readers = ORDER.into_iter();
+    readers.filter_map(|reader| reader.select(mask)).collect()
+}
+
+/// The reads of matrix readers, whether one stopped at a work limit, and their regions.
+pub type Run = (Vec<Detection>, bool, regions::Regions);
+
+/// Run `readers` one after another, only up to the first that reads something if `stop_on_read`.
+pub fn read_all(
+    readers: &[Reader],
+    image: &[u8],
+    size: [usize; 2],
+    request: Request,
+    stop_on_read: bool,
+    binary_images: &mut binarization::Images<'_>,
+) -> Run {
+    let (mut reads, mut limited, mut regions) = Run::default();
+    for &reader in readers {
+        let (mut found, stopped) = read(reader, image, size, request, &mut regions, binary_images);
+        reads.append(&mut found);
+        limited |= stopped;
+        if stop_on_read && !reads.is_empty() {
+            break;
+        }
+    }
+    (reads, limited, regions)
+}
+
 /// Run exactly one reader using the caller's region accumulator and threshold cache.
 pub fn read(
     reader: Reader,
     image: &[u8],
     [width, height]: [usize; 2],
-    effort: usize,
-    mode: DetectorMode,
+    Request { effort, mode, .. }: Request,
     regions: &mut regions::Regions,
     binary_images: &mut binarization::Images<'_>,
 ) -> (Vec<Detection>, bool) {

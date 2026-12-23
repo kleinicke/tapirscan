@@ -176,13 +176,13 @@ impl Line {
 }
 
 /// Read `image` along its rows and columns with the linear readers of `mask`. Unread
-/// symbols go to `regions`. Returns the reads and the number of lines.
+/// symbols go to `regions`.
 pub(crate) fn read(
     image: &[u8],
     [width, height]: [usize; 2],
     mask: u64,
     regions: &mut Regions,
-) -> (Vec<Detection>, usize) {
+) -> Vec<Detection> {
     let step = usize_f32((width.min(height) / 64).clamp(2, 16));
     let mut groups: Vec<Group> = Vec::new();
     let mut line = Line::default();
@@ -225,7 +225,7 @@ pub(crate) fn read(
     }
     let mut reads = detections(groups, image, [width, height], step, regions);
     reads.append(&mut assembled);
-    (reads, lines)
+    reads
 }
 
 /// Join `read` on the line `cross` to the group of the same symbol, or start one.

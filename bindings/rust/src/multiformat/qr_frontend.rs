@@ -19,14 +19,16 @@ fn detect(
     qr_detect::detect_with(width, height, regions, binary, policy, pass)
 }
 
-/// Scan QR; `effort` 1 adds the retries of unread frames.
+/// [`scan_with_images`] with its own thresholds.
 #[cfg(test)]
 pub fn scan_with_effort(image: &[u8], width: usize, height: usize, effort: usize) -> Scan {
-    scan_impl(image, width, height, false, effort)
+    let mut binary = binarization::Images::new(image, width, height);
+    scan_with_images(image, width, height, effort, &mut binary)
 }
-/// [`scan_with_effort`] with a threshold cache of the same `image` that other readers
-/// of the frame share. Thresholds are deterministic, so the scan equals one with a
-/// fresh cache.
+
+/// Scan QR with a threshold cache of the same `image` that other readers of the frame
+/// share; `effort` 1 adds the retries of unread frames. Thresholds are deterministic, so
+/// the scan equals one with a fresh cache.
 pub fn scan_with_images(
     image: &[u8],
     width: usize,
@@ -34,15 +36,46 @@ pub fn scan_with_images(
     effort: usize,
     binary: &mut binarization::Images<'_>,
 ) -> Scan {
-    scan_frame(image, width, height, false, effort, binary, false)
+    if width == 0 || height == 0 || width.checked_mul(height).is_none_or(|n| n > image.len()) {
+        return Scan::default();
+    }
+    let mut regions = regions::Regions::default();
+    let pass = Pass::standard();
+    let (mut reads, limited) = detect(width, height, &mut regions, binary, effort, pass);
+    if reads.is_empty()
+        && effort >= 1
+        && width.max(height) <= FULL_HD_SIDE
+        && large_triple(&unread_finders(&regions.qr_finders, &[]))
+    {
+        reads = scan_half(image, width, height);
+    }
+    // Low retries a frame that read nothing but holds QR evidence.
+    qr_detect::evidence_retry(
+        image,
+        [width, height],
+        &mut reads,
+        &regions,
+        binary,
+        Policy::for_mode(effort),
+        Symbols::QR,
+    );
+    if effort >= 1 && !reads.is_empty() {
+        let further = further_symbols(image, width, height, &regions.qr_finders, &reads);
+        reads.extend(further);
+    }
+    Scan::of(reads, regions, limited)
 }
+
 /// Retry the two additional foreground thresholds on an unresolved source image.
 pub fn scan_foreground(image: &[u8], width: usize, height: usize) -> Scan {
-    scan_impl(image, width, height, true, 1)
-}
-fn scan_impl(image: &[u8], width: usize, height: usize, foreground: bool, effort: usize) -> Scan {
     let mut binary = binarization::Images::new(image, width, height);
-    scan_frame(image, width, height, foreground, effort, &mut binary, false)
+    let mut regions = regions::Regions::default();
+    let pass = Pass {
+        modes: 4..8,
+        budget: FULL_BUDGET,
+    };
+    let (reads, limited) = detect(width, height, &mut regions, &mut binary, 1, pass);
+    Scan::of(reads, regions, limited)
 }
 
 /// Windows around unread finder pairs searched again per frame. Low takes none: it
@@ -303,9 +336,16 @@ fn scan_window(image: &[u8], width: usize, window: [usize; 4]) -> Vec<Detection>
     let factor = (x1 - x0).max(y1 - y0).div_ceil(WINDOW_MAX).max(1);
     let (crop, w, h) = window_pixels(image, width, window, factor);
     let mut binary = binarization::Images::new(&crop, w, h);
-    let mut reads = scan_frame(&crop, w, h, false, 1, &mut binary, true).barcodes;
+    let mut read = |modes| {
+        let budget = WINDOW_BUDGET;
+        let pass = Pass { modes, budget };
+        let mut regions = regions::Regions::default();
+        let (reads, limited) = detect(w, h, &mut regions, &mut binary, 1, pass);
+        Scan::of(reads, regions, limited).barcodes
+    };
+    let mut reads = read(WINDOW_MODES);
     if reads.is_empty() {
-        reads = scan_frame(&crop, w, h, true, 1, &mut binary, true).barcodes;
+        reads = read(WINDOW_FOREGROUND);
     }
     map_back(&mut reads, factor, [x0, y0]);
     reads
@@ -376,89 +416,6 @@ fn scan_half(image: &[u8], width: usize, height: usize) -> Vec<Detection> {
     let (mut reads, _) = detect(w, h, &mut regions, &mut binary, 1, Pass::standard());
     map_back(&mut reads, 2, [0, 0]);
     reads
-}
-
-fn scan_frame(
-    image: &[u8],
-    width: usize,
-    height: usize,
-    foreground: bool,
-    effort: usize,
-    binary: &mut binarization::Images<'_>,
-    window: bool,
-) -> Scan {
-    if width == 0 || height == 0 || width.checked_mul(height).is_none_or(|n| n > image.len()) {
-        return Scan {
-            barcodes: vec![],
-            regions: vec![],
-            unfinished: false,
-            lines: 0,
-        };
-    }
-    let mut regions = regions::Regions::default();
-    // The foreground retry tries only the additional foreground splits; the
-    // base threshold passes remain owned by the caller.
-    let pass = match (foreground, window) {
-        (true, false) => Pass {
-            modes: 4..8,
-            budget: FULL_BUDGET,
-        },
-        (false, false) => Pass::standard(),
-        (true, true) => Pass {
-            modes: WINDOW_FOREGROUND,
-            budget: WINDOW_BUDGET,
-        },
-        (false, true) => Pass {
-            modes: WINDOW_MODES,
-            budget: WINDOW_BUDGET,
-        },
-    };
-    let (mut reads, limited) = detect(width, height, &mut regions, binary, effort, pass);
-    if !foreground
-        && !window
-        && reads.is_empty()
-        && effort >= 1
-        && width.max(height) <= FULL_HD_SIDE
-        && large_triple(&unread_finders(&regions.qr_finders, &[]))
-    {
-        reads = scan_half(image, width, height);
-    }
-    // Low retries a frame that read nothing but holds QR evidence.
-    if !foreground && !window {
-        qr_detect::evidence_retry(
-            image,
-            [width, height],
-            &mut reads,
-            &regions,
-            binary,
-            Policy::for_mode(effort),
-            Symbols::QR,
-        );
-    }
-    if effort >= 1 && !window && !foreground && !reads.is_empty() {
-        let further = further_symbols(image, width, height, &regions.qr_finders, &reads);
-        reads.extend(further);
-    }
-    reads.sort_by_key(|r| std::cmp::Reverse(r.support));
-    let mut distinct: Vec<Detection> = Vec::new();
-    for read in reads {
-        if !distinct.iter().any(|prior| {
-            prior.format == read.format
-                && prior.text == read.text
-                && prior.structured_append == read.structured_append
-                && prior.reader_initialization == read.reader_initialization
-                && regions::overlap(&prior.polygon, &read.polygon) >= 0.65
-        }) {
-            distinct.push(read);
-        }
-    }
-    let (regions, region_limited) = regions.finish(&distinct);
-    Scan {
-        barcodes: distinct,
-        regions,
-        unfinished: limited || region_limited,
-        lines: 0,
-    }
 }
 
 #[cfg(test)]

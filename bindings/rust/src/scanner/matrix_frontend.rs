@@ -1,116 +1,71 @@
-//! Matrix reader orchestration with shared baseline thresholds and bounded Aztec recovery.
-//! Reader order and non-Aztec policies mirror `barcode_multiformat::scan_with_images`.
-use crate::multiformat::matrix_readers::{self, Reader};
-use crate::multiformat::{Detection, Request, Scan, binarization, regions};
+//! Runs the matrix readers, and groups of formats, on threads of their own where that is allowed.
+use crate::multiformat::matrix_readers::{self, Reader, Run};
+use crate::multiformat::{Request, Scan, binarization, regions};
 /// Stack for reader threads, sized like a typical main-thread stack.
-#[cfg(not(target_family = "wasm"))]
 const READER_STACK: usize = 8 << 20;
 
-/// One matrix reader's reads, work flag and recorded regions.
-type ReaderRun = (Vec<Detection>, bool, regions::Regions);
-
-/// The matrix readers selected by `mask`, in their fixed result order.
-fn readers(mask: u64) -> Vec<Reader> {
-    matrix_readers::ORDER
-        .into_iter()
-        .filter_map(|reader| reader.select(mask))
-        .collect()
+/// The results of `work` for `items`, in their order. The last item runs on this thread, like
+/// those whose own thread cannot start.
+fn on_threads<I: Copy + Send, T: Send>(items: &[I], work: &(impl Fn(I) -> T + Sync)) -> Vec<T> {
+    let Some((&last, rest)) = items.split_last() else {
+        return Vec::new();
+    };
+    std::thread::scope(|scope| {
+        let start = |&item| {
+            let thread = std::thread::Builder::new().stack_size(READER_STACK);
+            thread
+                .spawn_scoped(scope, move || work(item))
+                .map_err(|_| item)
+        };
+        let pending: Vec<_> = rest.iter().map(start).collect();
+        let tail = work(last);
+        let finish = |handle: Result<std::thread::ScopedJoinHandle<'_, T>, I>| match handle {
+            Ok(handle) => handle.join().expect("reader thread panicked"),
+            Err(item) => work(item),
+        };
+        let mut results: Vec<T> = pending.into_iter().map(finish).collect();
+        results.push(tail);
+        results
+    })
 }
 
-/// Run one matrix reader with the shared regions and binarization cache.
-fn run_reader(
-    reader: Reader,
-    image: &[u8],
-    size: [usize; 2],
-    Request { effort, mode, .. }: Request,
-    regions: &mut regions::Regions,
-    binary_images: &mut binarization::Images<'_>,
-) -> (Vec<Detection>, bool) {
-    matrix_readers::read(reader, image, size, effort, mode, regions, binary_images)
-}
-
-/// Run the readers concurrently, each with private regions and binarization.
+/// Run several readers concurrently, each with private regions and binarization.
 ///
 /// Readers only add regions, merging within their own format, and PDF417 reads
 /// back only PDF417 regions. Concatenating the private regions in reader order
 /// therefore equals the shared sequence, unless the shared 256-region cap would
 /// have dropped one; that case returns `None` and the caller runs sequentially.
-#[cfg(not(target_family = "wasm"))]
 fn parallel_readers(
     readers: &[Reader],
     image: &[u8],
-    [width, height]: [usize; 2],
+    size: [usize; 2],
     request: Request,
-) -> Option<(Vec<ReaderRun>, regions::Regions)> {
+) -> Option<Run> {
     // The base thresholds every grid reader starts from are computed once and
     // shared read-only (cloning the cache shares the images); binarization is
     // deterministic, so each reader sees what a fresh cache would compute.
-    let mut shared = binarization::Images::new(image, width, height);
-    if readers
-        .iter()
-        .any(|&reader| !matches!(reader, Reader::Pdf417(_)))
-    {
-        // A second thresholding thread pays off from about one megapixel.
-        if width * height >= 1 << 20 {
-            shared.prefill_parallel();
-        } else {
-            for mode in 0..4 {
-                let _ = shared.get(mode);
-            }
+    let mut shared = binarization::Images::new(image, size[0], size[1]);
+    // A second thresholding thread pays off from about one megapixel.
+    if size[0] * size[1] >= 1 << 20 {
+        shared.prefill_parallel();
+    } else {
+        for mode in 0..4 {
+            let _ = shared.get(mode);
         }
-        let _ = shared.is_duplicate(1);
     }
-    let shared = &shared;
-    let run = |reader: Reader| {
-        let mut regions = regions::Regions::default();
-        let mut binary_images = if matches!(reader, Reader::Pdf417(_)) {
-            binarization::Images::new(image, width, height)
-        } else {
-            shared.clone()
-        };
-        let (reads, limited) = run_reader(
-            reader,
-            image,
-            [width, height],
-            request,
-            &mut regions,
-            &mut binary_images,
-        );
-        (reads, limited, regions)
-    };
-    let runs: Vec<ReaderRun> = std::thread::scope(|scope| {
-        // A reader whose thread cannot start runs here instead; its private regions
-        // keep the result identical either way.
-        let pending: Vec<_> = readers
-            .iter()
-            .map(|&reader| {
-                std::thread::Builder::new()
-                    .stack_size(READER_STACK)
-                    .spawn_scoped(scope, move || run(reader))
-                    .map_err(|_| reader)
-            })
-            .collect();
-        pending
-            .into_iter()
-            .map(|handle| match handle {
-                Ok(handle) => handle.join().expect("matrix reader thread panicked"),
-                Err(reader) => run(reader),
-            })
-            .collect()
+    let _ = shared.is_duplicate(1);
+    let runs = on_threads(readers, &|reader| {
+        let binary_images = &mut shared.clone();
+        matrix_readers::read_all(&[reader], image, size, request, false, binary_images)
     });
-    let total: usize = runs
-        .iter()
-        .map(|(_, _, regions)| regions.candidates.len())
-        .sum();
-    if total > regions::MAX_CANDIDATES {
-        return None;
-    }
-    let mut merged = regions::Regions::default();
-    for (_, _, regions) in &runs {
+    let (mut reads, mut limited, mut merged) = Run::default();
+    for (mut found, stopped, regions) in runs {
+        reads.append(&mut found);
+        limited |= stopped;
         merged.limited |= regions.limited;
-        merged.candidates.extend(regions.candidates.iter().cloned());
+        merged.candidates.extend(regions.candidates);
     }
-    Some((runs, merged))
+    (merged.candidates.len() <= regions::MAX_CANDIDATES).then_some((reads, limited, merged))
 }
 
 thread_local! {
@@ -134,7 +89,7 @@ pub(crate) fn stopping_on_read<T>(body: impl FnOnce() -> T) -> T {
 /// Run `body` with threading allowed or not for scans started on this thread.
 ///
 /// The scanner's `parallel` option reaches the deeply nested reader calls through
-/// this setting; threads spawned for readers inherit it explicitly.
+/// this setting, which is on for the threads spawned here.
 pub(crate) fn with_parallel<T>(allowed: bool, body: impl FnOnce() -> T) -> T {
     struct Restore(bool);
     impl Drop for Restore {
@@ -146,18 +101,14 @@ pub(crate) fn with_parallel<T>(allowed: bool, body: impl FnOnce() -> T) -> T {
     body()
 }
 
-/// Whether several matrix readers run on separate threads: when the scan allows
-/// it and the host has more than one core.
-fn parallel_enabled() -> bool {
+/// Whether several matrix readers, and the groups of [`concurrent`], run on separate
+/// threads: when the scan allows it and the host has more than one core.
+pub(crate) fn parallel_enabled() -> bool {
     static MULTI_CORE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    PARALLEL.with(std::cell::Cell::get)
+    cfg!(not(target_family = "wasm"))
+        && PARALLEL.with(std::cell::Cell::get)
         && *MULTI_CORE
             .get_or_init(|| std::thread::available_parallelism().is_ok_and(|cores| cores.get() > 1))
-}
-
-/// Whether [`concurrent`] runs reader groups on threads of their own.
-pub(crate) fn runs_concurrently() -> bool {
-    cfg!(not(target_family = "wasm")) && parallel_enabled()
 }
 
 /// Run `scan` for each format group, concurrently on multi-core hosts. Groups are
@@ -166,38 +117,13 @@ pub(crate) fn concurrent(
     groups: &[(u64, usize)],
     scan: &(dyn Fn(u64, usize) -> Scan + Sync),
 ) -> Vec<Scan> {
-    #[cfg(not(target_family = "wasm"))]
-    if let Some((&(last, last_level), rest)) = groups.split_last()
-        && !rest.is_empty()
-        && parallel_enabled()
-    {
-        return std::thread::scope(|scope| {
-            // The last group runs here; callers put their heaviest group last.
-            let pending: Vec<_> = rest
-                .iter()
-                .map(|&(selected, level)| {
-                    std::thread::Builder::new()
-                        .stack_size(READER_STACK)
-                        .spawn_scoped(scope, move || with_parallel(true, || scan(selected, level)))
-                        .map_err(|_| (selected, level))
-                })
-                .collect();
-            let tail = scan(last, last_level);
-            let mut scans: Vec<Scan> = pending
-                .into_iter()
-                .map(|handle| match handle {
-                    Ok(handle) => handle.join().expect("format group thread panicked"),
-                    Err((selected, level)) => scan(selected, level),
-                })
-                .collect();
-            scans.push(tail);
-            scans
-        });
+    let scan = |(selected, level)| scan(selected, level);
+    if parallel_enabled() {
+        // Callers put their heaviest group last.
+        on_threads(groups, &scan)
+    } else {
+        groups.iter().copied().map(scan).collect()
     }
-    groups
-        .iter()
-        .map(|&(selected, level)| scan(selected, level))
-        .collect()
 }
 
 /// Scan the matrix readers of `request`. On one thread they use `binary_images`, a threshold
@@ -218,66 +144,24 @@ fn scan_with(
     allow_parallel: bool,
     binary_images: &mut binarization::Images<'_>,
 ) -> Scan {
-    let readers = readers(request.mask);
-    let mut matrix_results = Vec::new();
-    let mut matrix_unfinished = false;
-    #[cfg(not(target_family = "wasm"))]
+    let readers = matrix_readers::selected(request.mask);
     let parallel = if readers.len() > 1 && allow_parallel {
         parallel_readers(&readers, image, size, request)
     } else {
         None
     };
-    #[cfg(target_family = "wasm")]
-    let parallel: Option<(Vec<ReaderRun>, regions::Regions)> = {
-        let _ = allow_parallel;
-        None
-    };
-    let regions = if let Some((runs, merged)) = parallel {
-        for (mut reads, limited, _) in runs {
-            matrix_results.append(&mut reads);
-            matrix_unfinished |= limited;
-        }
-        merged
-    } else {
-        let mut regions = regions::Regions::default();
-        for reader in readers {
-            let (mut reads, limited) =
-                run_reader(reader, image, size, request, &mut regions, binary_images);
-            matrix_results.append(&mut reads);
-            matrix_unfinished |= limited;
-            if !matrix_results.is_empty() && STOP_ON_READ.with(std::cell::Cell::get) {
-                break;
-            }
-        }
-        regions
-    };
-    matrix_results.sort_by_key(|r| std::cmp::Reverse(r.support));
-    let mut distinct: Vec<Detection> = Vec::new();
-    for read in matrix_results {
-        if !distinct.iter().any(|r| {
-            r.format == read.format
-                && r.text == read.text
-                && r.structured_append == read.structured_append
-                && r.reader_initialization == read.reader_initialization
-                && regions::overlap(&r.polygon, &read.polygon) >= 0.65
-        }) {
-            distinct.push(read);
-        }
-    }
-    let matrix_results = distinct;
-    let (regions, limited) = regions.finish(&matrix_results);
-    Scan {
-        barcodes: matrix_results,
-        regions,
-        unfinished: matrix_unfinished || limited,
-        lines: 0,
-    }
+    let (reads, limited, regions) = parallel.unwrap_or_else(|| {
+        let stop_on_read = STOP_ON_READ.with(std::cell::Cell::get);
+        matrix_readers::read_all(&readers, image, size, request, stop_on_read, binary_images)
+    });
+    Scan::of(reads, regions, limited)
 }
-#[cfg(all(test, not(target_family = "wasm")))]
+
+#[cfg(test)]
 mod tests {
     use super::{concurrent, scan_with};
     use crate::multiformat::formats::{AZTEC, DATA_MATRIX, MAXI_CODE, PDF417, QR_CODE};
-    use crate::multiformat::{Scan, binarization};
+    use crate::multiformat::{Detection, Scan, binarization};
     use crate::scanner::Effort;
 
     fn report(scan: &Scan) -> String {
@@ -300,15 +184,19 @@ mod tests {
     #[test]
     fn concurrent_groups_keep_their_order() {
         let scan = |selected: u64, level: usize| Scan {
-            barcodes: Vec::new(),
-            regions: Vec::new(),
-            unfinished: selected % 2 == 1,
-            lines: usize::try_from(selected).unwrap() * 10 + level,
+            barcodes: vec![Detection {
+                text: format!("{selected} {level}"),
+                ..Detection::default()
+            }],
+            ..Scan::default()
+        };
+        let texts = |groups: &[(u64, usize)]| -> Vec<_> {
+            let scans = concurrent(groups, &scan).into_iter();
+            scans.map(|mut scan| scan.barcodes.remove(0).text).collect()
         };
         let groups = [(7, 1), (2, 0), (5, 3)];
-        let lines: Vec<_> = concurrent(&groups, &scan).iter().map(|s| s.lines).collect();
-        assert_eq!(lines, [71, 20, 53]);
-        assert_eq!(concurrent(&groups[..1], &scan)[0].lines, 71);
+        assert_eq!(texts(&groups), ["7 1", "2 0", "5 3"]);
+        assert_eq!(texts(&groups[..1]), ["7 1"]);
         assert!(concurrent(&[], &scan).is_empty());
     }
 

@@ -64,9 +64,7 @@ pub(super) fn read(
     }
     (!barcodes.is_empty()).then_some(Scan {
         barcodes,
-        regions: Vec::new(),
-        unfinished: false,
-        lines: 0,
+        ..Scan::default()
     })
 }
 
@@ -116,9 +114,7 @@ mod tests {
         let read = |known: &[Detection]| {
             let known = Scan {
                 barcodes: known.to_vec(),
-                regions: Vec::new(),
-                unfinished: false,
-                lines: 0,
+                ..Scan::default()
             };
             super::read(&gray, size, u64::MAX, Effort::Medium, &[], &[known])
         };

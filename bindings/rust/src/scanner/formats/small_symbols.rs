@@ -267,9 +267,7 @@ fn read_larger(
 fn found(barcodes: Vec<Detection>) -> Scan {
     Scan {
         barcodes,
-        regions: Vec::new(),
-        unfinished: false,
-        lines: 0,
+        ..Scan::default()
     }
 }
 

@@ -974,7 +974,7 @@ fn scan_additional(
     };
     // One thread skips the remaining groups after a matrix read; concurrent groups have
     // all started by then.
-    let mut first_scans = if stop_after_first && !matrix_frontend::runs_concurrently() {
+    let mut first_scans = if stop_after_first && !matrix_frontend::parallel_enabled() {
         // Only a matrix read ends this loop, so the 2D groups run before the linear
         // ones, which lead the list, and QR Code, the most common, runs first.
         let linear_groups = groups.partition_point(|&(selected, _)| selected & LINEAR_MASK != 0);
@@ -1478,12 +1478,7 @@ mod matrix_budget_tests {
     use crate::scanner::signal_recovery;
     #[test]
     fn no_pending_candidates_do_not_invent_work() {
-        let mut scan = Scan {
-            barcodes: Vec::new(),
-            regions: Vec::new(),
-            unfinished: false,
-            lines: 0,
-        };
+        let mut scan = Scan::default();
         assert!(
             matrix_retries(&[255; 64], [8, 8], QR_CODE | DATA_MATRIX, &mut scan, &[]).is_empty()
         );
@@ -1493,7 +1488,6 @@ mod matrix_budget_tests {
     #[test]
     fn micro_qr_and_maxicode_regions_are_cropped() {
         let pending = |format: &str| Scan {
-            barcodes: Vec::new(),
             regions: vec![regions::Region {
                 format: format.into(),
                 text: String::new(),
@@ -1501,8 +1495,7 @@ mod matrix_budget_tests {
                 localization_score: 1.,
                 support: 1,
             }],
-            unfinished: false,
-            lines: 0,
+            ..Scan::default()
         };
         let pixels = vec![255; 200 * 200];
         // Three crop methods, none of which reads the blank crop.
@@ -1559,13 +1552,11 @@ mod matrix_budget_tests {
         let end = usize_f32(100 + 4 * rows.len());
         let symbol = [[100., 100.], [end, 100.], [end, end], [100., end]];
         let mut scan = Scan {
-            barcodes: Vec::new(),
             regions: vec![
                 region("DataMatrix", fair, 0.9),
                 region(format, symbol, score),
             ],
-            unfinished: false,
-            lines: 0,
+            ..Scan::default()
         };
         matrix_retries(&pixels, [width, height], mask, &mut scan, &[])
             .into_iter()
@@ -1651,8 +1642,7 @@ mod matrix_budget_tests {
                 .into_iter()
                 .collect(),
             regions,
-            unfinished: false,
-            lines: 0,
+            ..Scan::default()
         };
         let mut crops = Vec::new();
         let pixels = vec![255; width * 300];
@@ -1718,10 +1708,8 @@ mod matrix_budget_tests {
         );
         // A fair candidate alone leaves no listed recovery pending.
         let mut scan = Scan {
-            barcodes: Vec::new(),
             regions: vec![square(10., 20., 0.9)],
-            unfinished: false,
-            lines: 0,
+            ..Scan::default()
         };
         let pixels = vec![255; 160 * 300];
         super::matrix_crops(
@@ -1764,7 +1752,6 @@ mod matrix_budget_tests {
     fn a_located_qr_region_gets_a_larger_crop() {
         // A 240-pixel square region needs a 352 x 352 crop (123,904 pixels).
         let pending = |score: f32| Scan {
-            barcodes: Vec::new(),
             regions: vec![regions::Region {
                 format: "QRCode".into(),
                 text: String::new(),
@@ -1772,8 +1759,7 @@ mod matrix_budget_tests {
                 localization_score: score,
                 support: 4,
             }],
-            unfinished: false,
-            lines: 0,
+            ..Scan::default()
         };
         let pixels = vec![200; 1000 * 1000];
         let retries =
@@ -1793,14 +1779,12 @@ mod matrix_budget_tests {
             support: 4,
         };
         let mut scan = Scan {
-            barcodes: Vec::new(),
             regions: vec![
                 region([100., 100.], 240.),
                 region([500., 500.], 240.),
                 region([100., 800.], 40.),
             ],
-            unfinished: false,
-            lines: 0,
+            ..Scan::default()
         };
         let pixels = vec![200; 1000 * 1000];
         let retries = matrix_retries(&pixels, [1000, 1000], QR_CODE, &mut scan, &[]);
@@ -1854,7 +1838,6 @@ mod matrix_budget_tests {
         // The detector's region lies inside the read's outline.
         let region = [[304., 304.], [884., 304.], [884., 884.], [304., 884.]];
         let pending = |score: f32| Scan {
-            barcodes: Vec::new(),
             regions: [region, flat]
                 .map(|polygon| regions::Region {
                     format: "QRCode".into(),
@@ -1864,8 +1847,7 @@ mod matrix_budget_tests {
                     support: 4,
                 })
                 .to_vec(),
-            unfinished: false,
-            lines: 0,
+            ..Scan::default()
         };
         let retries = matrix_retries(&pixels, [width, height], QR_CODE, &mut pending(1.), &[]);
         // One reduced retry per frame: the flat region beside the code gets none.
@@ -1901,7 +1883,6 @@ mod pending_recovery_tests {
     #[test]
     fn oversized_pending_qr_remains_unfinished_without_a_retry() {
         let pending = |score: f32| Scan {
-            barcodes: Vec::new(),
             regions: vec![regions::Region {
                 format: "QRCode".into(),
                 text: String::new(),
@@ -1909,8 +1890,7 @@ mod pending_recovery_tests {
                 localization_score: score,
                 support: 1,
             }],
-            unfinished: false,
-            lines: 0,
+            ..Scan::default()
         };
         let pixels = vec![255; 1_000_000];
         let mut scan = pending(0.95);

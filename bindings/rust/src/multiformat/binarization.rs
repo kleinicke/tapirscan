@@ -236,7 +236,6 @@ impl<'a> Images<'a> {
     /// # Panics
     ///
     /// Panics if the threshold thread panics.
-    #[cfg(not(target_family = "wasm"))]
     pub fn prefill_parallel(&mut self) {
         if self.cached[..4].iter().all(Option::is_some) {
             return;

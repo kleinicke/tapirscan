@@ -20,7 +20,7 @@ use crate::multiformat::formats::{
 };
 use crate::multiformat::matrix_readers::{self, Reader, Stacked};
 use crate::multiformat::numeric::{f64_f32, f64_usize, usize_f64};
-use crate::multiformat::{Detection, binarization, regions};
+use crate::multiformat::{Detection, binarization};
 use crate::scanner::geometry::overlap_quads;
 use crate::scanner::{Effort, Image, read};
 use crate::types::{Barcode, Composite, EngineScan, Format, UndecodedRegion};
@@ -591,26 +591,12 @@ fn components(
         plain: false,
         composite: true,
     };
-    let mut regions = regions::Regions::default();
-    let mut reads = Vec::new();
-    for reader in [Reader::MicroPdf417(ONLY), Reader::Pdf417(ONLY)] {
-        if !wide && reader == Reader::Pdf417(ONLY) {
-            continue;
-        }
-        // The PDF417 reader thresholds for itself, as it does in a frame scan.
-        let mut binary_images = binarization::Images::new(pixels, width, height);
-        let (found, _) = matrix_readers::read(
-            reader,
-            pixels,
-            [width, height],
-            1,
-            effort.detector(),
-            &mut regions,
-            &mut binary_images,
-        );
-        reads.extend(found);
-    }
-    reads
+    let readers = [Reader::MicroPdf417(ONLY), Reader::Pdf417(ONLY)];
+    let readers = &readers[..if wide { 2 } else { 1 }];
+    let request = effort.request(GS1_COMPOSITE, 1);
+    let mut binary_images = binarization::Images::new(pixels, width, height);
+    let size = [width, height];
+    matrix_readers::read_all(readers, pixels, size, request, false, &mut binary_images).0
 }
 
 /// Add the components beside the linear reads of `scan` that can carry one,

@@ -156,12 +156,25 @@ impl Detection {
         }
     }
 }
-#[derive(Serialize)]
+/// What a scan of a frame found.
+#[derive(Default)]
 pub struct Scan {
     pub barcodes: Vec<Detection>,
     pub regions: Vec<regions::Region>,
     pub unfinished: bool,
-    pub lines: usize,
+}
+impl Scan {
+    /// The distinct ones of `reads`, strongest first, and the regions that none of them covers.
+    pub fn of(mut reads: Vec<Detection>, regions: regions::Regions, limited: bool) -> Self {
+        linear_geometry::distinct(&mut reads);
+        suppress_itf_fragments(&mut reads);
+        let (regions, too_many) = regions.finish(&reads);
+        Self {
+            barcodes: reads,
+            regions,
+            unfinished: limited || too_many,
+        }
+    }
 }
 fn histogram(row: &[u8]) -> [usize; 256] {
     let mut hist = [0usize; 256];
@@ -497,55 +510,17 @@ pub fn scan_with_images(
     request: Request,
     binary_images: &mut binarization::Images<'_>,
 ) -> Scan {
-    let Request { mask, effort, mode } = request;
     if width == 0 || height == 0 || width.checked_mul(height).is_none_or(|n| n > image.len()) {
-        return Scan {
-            barcodes: vec![],
-            regions: vec![],
-            unfinished: false,
-            lines: 0,
-        };
+        return Scan::default();
     }
-    let mut regions = regions::Regions::default();
-    let mut matrix_results = Vec::new();
-    let mut matrix_unfinished = false;
-    for reader in matrix_readers::ORDER
-        .into_iter()
-        .filter_map(|reader| reader.select(mask))
-    {
-        let (mut reads, limited) = matrix_readers::read(
-            reader,
-            image,
-            [width, height],
-            effort,
-            mode,
-            &mut regions,
-            binary_images,
-        );
-        matrix_results.append(&mut reads);
-        matrix_unfinished |= limited;
+    let (size, mask) = ([width, height], request.mask);
+    let readers = matrix_readers::selected(mask);
+    let (mut reads, limited, mut regions) =
+        matrix_readers::read_all(&readers, image, size, request, false, binary_images);
+    if mask & formats::ENGINE_LINEAR_MASK != 0 {
+        reads.splice(..0, row_sweep::read(image, size, mask, &mut regions));
     }
-    if mask & formats::ENGINE_LINEAR_MASK == 0 {
-        linear_geometry::distinct(&mut matrix_results);
-        let (regions, limited) = regions.finish(&matrix_results);
-        return Scan {
-            barcodes: matrix_results,
-            regions,
-            unfinished: matrix_unfinished || limited,
-            lines: 0,
-        };
-    }
-    let (mut results, lines) = row_sweep::read(image, [width, height], mask, &mut regions);
-    results.append(&mut matrix_results);
-    linear_geometry::distinct(&mut results);
-    suppress_itf_fragments(&mut results);
-    let (regions, limited) = regions.finish(&results);
-    Scan {
-        barcodes: results,
-        regions,
-        unfinished: matrix_unfinished || limited,
-        lines,
-    }
+    Scan::of(reads, regions, limited)
 }
 
 #[cfg(test)]
