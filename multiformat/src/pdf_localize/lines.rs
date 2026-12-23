@@ -52,7 +52,7 @@ impl<'a> Lines<'a> {
     /// the first.
     pub fn sample(&self, y: usize, row: &mut Vec<u8>) -> usize {
         row.clear();
-        let [w, h] = self.size;
+        let w = self.size[0];
         if self.sin == 0. && [self.width, self.height] == self.size {
             row.extend_from_slice(&self.gray[y * w..(y + 1) * w]);
             return 0;
@@ -68,11 +68,14 @@ impl<'a> Lines<'a> {
         });
         let start = ends[0][0].max(ends[1][0]);
         let end = ends[0][1].min(ends[1][1]);
-        let pixel = |i: i64, axis: usize| {
-            usize::try_from((first[axis] + i * step[axis]) >> 32).expect("a place in the image")
-        };
-        debug_assert!(start >= end || pixel(end - 1, 0) < w && pixel(end - 1, 1) < h);
-        row.extend((start..end).map(|i| self.gray[pixel(i, 1) * w + pixel(i, 0)]));
+        let whole = |v: u64| usize::try_from(v >> 32).unwrap_or(usize::MAX);
+        let [mut x, mut y] = [0, 1].map(|axis| (first[axis] + start * step[axis]).cast_unsigned());
+        row.extend((start..end).map(|_| {
+            let value = self.gray[whole(y) * w + whole(x)];
+            x = x.wrapping_add_signed(step[0]);
+            y = y.wrapping_add_signed(step[1]);
+            value
+        }));
         usize::try_from(start).unwrap_or(0)
     }
 }
