@@ -2,7 +2,7 @@
 //! upright crops.
 #[cfg(not(feature = "low"))]
 use super::matrix_retries;
-use super::{LOW, centre_inside, scan_reader};
+use super::{COMPILED_MODE, LOW, Thresholds, centre_inside, scan_reader_with};
 use barcode_multiformat::blurred_matrix;
 use barcode_multiformat::formats::{AZTEC, DATA_MATRIX, MAXI_CODE, MICRO_QR_CODE, QR_CODE};
 use barcode_multiformat::qr_detect::decode_outlined;
@@ -81,8 +81,9 @@ pub(super) fn read(
         let Some(crop) = blob.crop(pixels, width, height) else {
             continue;
         };
+        let mut images = Thresholds::new(&crop.pixels, crop.width, crop.height);
         for index in 0..formats.len() {
-            let mut reads = read_crop(&crop.pixels, [crop.width, crop.height], formats[index]);
+            let mut reads = read_crop(&mut images, [crop.width, crop.height], formats[index]);
             for read in &mut reads {
                 read.polygon = read.polygon.map(|point| crop.to_image(point));
             }
@@ -148,14 +149,15 @@ fn read_outlined(
     }
 }
 
-/// The symbols of one format on a crop.
-fn read_crop(pixels: &[u8], [width, height]: [usize; 2], format: u64) -> Vec<Detection> {
+/// The symbols of one format on a crop of the given `size`.
+fn read_crop(images: &mut Thresholds<'_>, size: [usize; 2], format: u64) -> Vec<Detection> {
+    let pixels = images.gray();
     crate::matrix_frontend::with_parallel(false, || {
-        let scan = scan_reader(pixels, width, height, format, 1);
+        let scan = scan_reader_with(pixels, size, format, 1, COMPILED_MODE, images);
         #[cfg(not(feature = "low"))]
         let scan = {
             let mut scan = scan;
-            let retries = matrix_retries(pixels, [width, height], format, &mut scan, &[]);
+            let retries = matrix_retries(pixels, size, format, &mut scan, &[]);
             let more = retries.into_iter().flat_map(|retry| retry.barcodes);
             scan.barcodes.extend(more);
             scan
@@ -174,6 +176,7 @@ fn is_rune(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::formats::scan_reader;
     use crate::formats::upscale_tests::QR;
     use barcode_multiformat::numeric::{f32_u8, f32_usize, usize_f32};
 
