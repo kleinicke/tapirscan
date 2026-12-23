@@ -360,6 +360,32 @@ fn an_upright_box_around_slanted_bars_is_turned_along_them() {
 }
 
 #[test]
+fn a_symbol_under_a_spot_of_glare_is_read() {
+    let ean13 = b"10100011010100111001001101100010010001011100101010111001010001001010000111010011100101001110101";
+    let (pixels, width, height) = blurred(ean13);
+    let [right, bottom] = [width - 40, height - 40].map(barcode_multiformat::numeric::usize_f64);
+    let q = [[40., 40.], [right, 40.], [right, bottom], [40., bottom]];
+    for (rows, bars, halved) in [
+        (82..118, 90..114, 1),
+        // The mean of all rows looks like 4002575076967.
+        (40..100, 188..224, 2),
+    ] {
+        let mut pixels = pixels.clone();
+        // Little of the contrast is left where the spot covers some bars.
+        for y in rows {
+            for v in &mut pixels[y * width..][bars.clone()] {
+                (0..halved).for_each(|_| *v = v.midpoint(250));
+            }
+        }
+        let view = crate::ImageView::new(&pixels, width, height, 1, width).unwrap();
+        let mut sampler = barcode_multiformat::fast_profile::Sampler::default();
+        let reads = read_gray_retail(view, q, RETAIL_MASK, &mut sampler);
+        assert_eq!(reads.len(), 1);
+        assert_eq!(reads[0].text, "4002575076905");
+    }
+}
+
+#[test]
 fn symbols_side_by_side_in_one_blurred_box_are_all_read() {
     let long = "11010010000101000110001001110011010001011000110011100101000100011011001011100100111011001100011101011";
     let short = "1101001000011100010110111011011101110110100011101001100110010000101100011101011";

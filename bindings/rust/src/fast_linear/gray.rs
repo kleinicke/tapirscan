@@ -18,6 +18,11 @@ use barcode_multiformat::{
     numeric::{f32_usize, f64_f32, f64_usize, usize_f32},
     pharmacode,
 };
+use std::ops::{Range, RangeInclusive};
+
+fn add(sum: &mut [f32], row: &[f32]) {
+    sum.iter_mut().zip(row).for_each(|(s, v)| *s += v);
+}
 
 /// The sum of `rows` across box `q` between the shares `ends` of its length, each sampled
 /// `count` times.
@@ -30,15 +35,88 @@ fn sum_rows(
     sampler: &mut Sampler,
 ) -> Vec<f32> {
     let mut sum = vec![0.; count];
+    sample_rows(im, q, ends, rows, count, sampler, |row| add(&mut sum, row));
+    sum
+}
+
+/// Give `each` of `rows` across box `q` between the shares `ends` of its length, each sampled
+/// `count` times.
+fn sample_rows(
+    im: ImageView<'_>,
+    q: Quad,
+    ends: [f64; 2],
+    rows: impl IntoIterator<Item = f64>,
+    count: usize,
+    sampler: &mut Sampler,
+    mut each: impl FnMut(&[f32]),
+) {
     for v in rows {
         let [from, to] = ends.map(|u| point(q, u, v));
         let density = (usize_f64(count) - 0.5) / distance(from, to);
         sampler.sample_limited(im, from, to, density, count);
-        sum.iter_mut()
-            .zip(sampler.values())
-            .for_each(|(s, v)| *s += v);
+        each(sampler.values());
     }
-    sum
+}
+
+/// The mean of the darkest of `rows` at each place, which glare across the bars leaves, if
+/// the `mean` of all shows bars under glare between the samples `inner`: `None` if the two
+/// differ evenly, as by noise, or show other bars, as in texture.
+fn without_glare(
+    rows: impl Iterator<Item = Vec<f32>>,
+    mean: &[f32],
+    inner: Range<usize>,
+) -> Option<Vec<f32>> {
+    /// The darkest rows at a place.
+    const DARKEST: usize = 4;
+    /// Parts of the box compared, and the least mean difference in one of them, in shares of
+    /// the contrast and of that in a usual part.
+    const PARTS: usize = 8;
+    const GLARE: f32 = 0.1;
+    const UNEVEN: f32 = 2.;
+    /// Least correlation of the two in the parts that differ least, and the dark lines in either.
+    const ALIKE: f32 = 0.99;
+    const LINES: RangeInclusive<usize> = 12..=33;
+    let lined = |row: &[f32]| {
+        let [low, high] = extremes(row);
+        LINES.contains(&dark_lines(row, SWING * (high - low)).len())
+    };
+    let all = mean.get(inner.clone()).filter(|all| lined(all))?;
+    let mut least = vec![vec![255_f32; mean.len()]; DARKEST];
+    for mut row in rows {
+        for least in &mut least {
+            for (least, level) in least.iter_mut().zip(&mut row) {
+                (*least, *level) = (least.min(*level), least.max(*level));
+            }
+        }
+    }
+    let mut dark = vec![0.; mean.len()];
+    for row in &least {
+        add(&mut dark, row);
+    }
+    for level in &mut dark {
+        *level /= usize_f32(DARKEST);
+    }
+    let left = &dark[inner];
+    let part = all.len().div_ceil(PARTS);
+    let mut parts: Vec<_> = all
+        .chunks(part)
+        .zip(left.chunks(part))
+        .map(|(all, left)| {
+            let difference = all.iter().sum::<f32>() - left.iter().sum::<f32>();
+            (difference / usize_f32(all.len()), all, left)
+        })
+        .collect();
+    parts.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+    let clear = parts.get(..PARTS / 2)?;
+    let (usual, most) = (clear.last()?.0, parts.last()?.0);
+    let [low, high] = extremes(all);
+    let glare = most >= (GLARE * (high - low)).max(UNEVEN * usual)
+        && agreement(
+            &clear.iter().flat_map(|c| c.1).copied().collect::<Vec<_>>(),
+            &clear.iter().flat_map(|c| c.2).copied().collect::<Vec<_>>(),
+        ) >= ALIKE
+        && lined(left);
+    glare.then_some(dark)
 }
 
 /// Two samples for each pixel of `share` lengths of box `q`.
@@ -585,7 +663,18 @@ fn read_gray_symbol(
     const PITCH: f64 = 0.6;
     let rows = (0..ROWS).map(|row| 0.2 + 0.6 * usize_f64(row) / usize_f64(ROWS - 1));
     let count = samples(q, 1. + 2. * PAD);
-    let sum = sum_rows(im, q, [-PAD, 1. + PAD], rows, count, sampler);
+    let group = count.div_ceil(SAMPLES);
+    let grouped = |row: &[f32], scale: f32| -> Vec<f32> {
+        row.chunks_exact(group)
+            .map(|samples| samples.iter().sum::<f32>() * scale / usize_f32(group))
+            .collect()
+    };
+    let mut sum = vec![0.; count];
+    let mut apart = Vec::with_capacity(ROWS * count);
+    sample_rows(im, q, [-PAD, 1. + PAD], rows, count, sampler, |row| {
+        add(&mut sum, row);
+        apart.extend_from_slice(row);
+    });
     if bars.is_none() {
         let last = usize_f64(sum.len() - 1);
         let at = |u: f64| f64_usize((u + PAD) / (1. + 2. * PAD) * last);
@@ -593,38 +682,46 @@ fn read_gray_symbol(
             return Err(parts);
         }
     }
-    let group = sum.len().div_ceil(SAMPLES);
-    let scale = 1. / usize_f32(ROWS * group);
-    let row: Vec<f32> = sum
-        .chunks_exact(group)
-        .map(|samples| samples.iter().sum::<f32>() * scale)
-        .collect();
+    let row = grouped(&sum, 1. / usize_f32(ROWS));
     // Samples of the averaged row at a share of the box length, and back.
     let (last, group) = (usize_f64(sum.len() - 1), usize_f64(group));
     let at = |u: f64| f64_f32(((u + PAD) / (1. + 2. * PAD) * last + 0.5) / group - 0.5);
     let share = |x: f32| ((f64::from(x) + 0.5) * group - 0.5) / last * (1. + 2. * PAD) - PAD;
     let inner = [at(0.), at(1.)];
-    Ok([
-        (EAN13 | UPCA, Symbol::Ean13, "EAN13"),
-        (EAN8, Symbol::Ean8, "EAN8"),
-        (UPCE, Symbol::Upce, "UPCE"),
-    ]
-    .into_iter()
-    .filter(|&(formats, symbol, _)| {
-        // A part of a long symbol can read as a short one: always look for the long one.
-        (symbol == Symbol::Ean13 || selected & formats != 0)
-            && bars.is_none_or(|bars| bars <= symbol.bars() + SPARE_BARS)
-    })
-    .find_map(|(_, symbol, format)| {
-        let found = either_polarity(&row, inner, |row| gray_ean::read(symbol, row, inner))?;
-        let ends = found.ends.map(share);
-        let pitch = (ends[1] - ends[0]).abs() * length(q) / usize_f64(symbol.modules());
-        if symbol != Symbol::Ean13 && pitch < PITCH {
-            return None;
-        }
-        Some(gray_read(q, ends, found.text, format, SUPPORT))
-    })
-    .filter(|read| selected & (EAN13 | UPCA) != 0 || read.format != "EAN13"))
+    let read = |row: &[f32], selected: u64| {
+        [
+            (EAN13 | UPCA, Symbol::Ean13, "EAN13"),
+            (EAN8, Symbol::Ean8, "EAN8"),
+            (UPCE, Symbol::Upce, "UPCE"),
+        ]
+        .into_iter()
+        .filter(|&(formats, symbol, _)| {
+            // A part of a long symbol can read as a short one: always look for the long one.
+            (symbol == Symbol::Ean13 || selected & formats != 0)
+                && bars.is_none_or(|bars| bars <= symbol.bars() + SPARE_BARS)
+        })
+        .find_map(|(formats, symbol, format)| {
+            let found = either_polarity(row, inner, |row| gray_ean::read(symbol, row, inner))?;
+            let ends = found.ends.map(share);
+            let pitch = (ends[1] - ends[0]).abs() * length(q) / usize_f64(symbol.modules());
+            if symbol != Symbol::Ean13 && pitch < PITCH {
+                return None;
+            }
+            let read = gray_read(q, ends, found.text, format, SUPPORT);
+            Some((formats, read))
+        })
+        .filter(|(formats, _)| selected & formats != 0)
+        .map(|(_, read)| read)
+    };
+    // Bars under glare can look like those of another number. Texture that is dark only in some
+    // rows imitates the short symbols.
+    let long = Some(selected & (EAN13 | UPCA)).filter(|long| *long != 0);
+    let found = long.and_then(|long| {
+        let within = f32_usize(inner[0].max(0.))..f32_usize(inner[1]);
+        let rows = apart.chunks(count).map(|row| grouped(row, 1.));
+        read(&without_glare(rows, &row, within)?, long)
+    });
+    Ok(found.or_else(|| read(&row, selected)))
 }
 
 /// The symbologies of the formats in `mask` that [`recover_gray_linear`] reads.
