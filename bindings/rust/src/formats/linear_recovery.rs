@@ -1,14 +1,13 @@
 //! Ordered, bounded recovery of linear symbols inside localized source regions.
 use super::{
-    BOXED_LINEAR, PRIMARY_RETAIL, first_result, is_label_sheet_sized,
-    is_large_frame, is_linear_read, requested,
+    BOXED_LINEAR, PRIMARY_RETAIL, first_result, is_label_sheet_sized, is_large_frame,
+    is_linear_read, requested,
 };
 use crate::format_registry::LINEAR_MASK;
 use crate::read::{Read, Region};
 use crate::{Error, Image, ScanOptions, Scanner, geometry::overlap_quads};
 use barcode_multiformat::formats::{
-    CODABAR, CODE39, CODE93, CODE128, DATA_BAR, DATA_BAR_EXPANDED, EAN8, ITF, MSI_PLESSEY,
-    RETAIL_MASK,
+    CODABAR, CODE39, CODE93, CODE128, DATA_BAR, DATA_BAR_EXPANDED, EAN8, ITF, RETAIL_MASK,
 };
 
 /// EAN-13/UPC-A reads that mark a large frame as a batch frame (shelf, carton).
@@ -152,6 +151,9 @@ fn inside_fraction(quad: &[[f64; 2]; 4], width: usize, height: usize) -> f64 {
 /// Fewest digits of ITF read in the boxes of a finer vote.
 #[cfg(not(feature = "low"))]
 const FINE_ITF_DIGITS: usize = 8;
+/// Largest residual of MSI fitted to the gray levels of such a box.
+#[cfg(not(feature = "low"))]
+const FINE_MSI_RESIDUAL: f64 = 0.04;
 
 /// Linear formats for which one localized pass can end a first-hit scan.
 const FIRST_PASS_LINEAR: u64 = PRIMARY_RETAIL
@@ -166,7 +168,7 @@ const FIRST_PASS_LINEAR: u64 = PRIMARY_RETAIL
 
 /// Read the linear formats of `mask` in `boxes` of a second vote, then from the gray levels of
 /// those still unread the formats other than EAN/UPC. Such boxes include unread 2D rows, in which MSI
-/// and short ITF, with a weak or no check digit, can read.
+/// and short ITF, with a weak or no check digit, can read: MSI needs a close fit.
 fn read_boxes(
     image: Image<'_>,
     boxes: &[crate::Proposal],
@@ -175,12 +177,15 @@ fn read_boxes(
     sampler: &mut barcode_research_core::fast_profile::Sampler,
 ) -> Result<Vec<Read>, Error> {
     let (mut reads, _) = crate::fast_linear::recover_proposals(image, boxes, mask, sampler)?;
-    let gray = crate::fast_linear::gray_symbologies(mask & !MSI_PLESSEY);
+    let gray = crate::fast_linear::gray_symbologies(mask);
     if !gray.is_empty() {
         let rest = boxes.iter().filter(|p| unread_by(&reads, p));
         let known: Vec<_> = known.iter().chain(&reads).cloned().collect();
         let found = crate::fast_linear::recover_gray_linear(image, rest, &gray, &known, sampler)?;
-        reads.extend(found);
+        reads.extend(found.into_iter().filter(|read| {
+            read.format != "MSIPlessey"
+                || (read.payload.error).is_some_and(|error| error <= FINE_MSI_RESIDUAL)
+        }));
     }
     reads.retain(|read| read.format != "ITF" || read.text.len() >= FINE_ITF_DIGITS);
     Ok(reads)

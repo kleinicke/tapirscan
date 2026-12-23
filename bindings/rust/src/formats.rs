@@ -2477,9 +2477,10 @@ mod finer_localization_tests {
     const CODE39: &str = "1001011011010100101011011010100110110101011001010110110100110101011011001010101011001010110110100101101010100101101101011001101010100101101101";
 
     /// The texts of `format` in a frame of `width` by `height` pixels with symbols of the
-    /// modules `bits`, two pixels wide, in `rows` rows at `places`.
+    /// modules `bits`, two pixels wide and averaged over `blur` pixels, in `rows` rows at
+    /// `places`.
     fn texts(
-        (format, bits): (u64, &str),
+        (format, bits, blur): (u64, &str, usize),
         [width, height]: [usize; 2],
         rows: usize,
         places: &[[usize; 2]],
@@ -2487,10 +2488,13 @@ mod finer_localization_tests {
         let mut data = vec![255; width * height];
         for &[left, top] in places {
             for y in top..top + rows {
-                for (i, bit) in bits.bytes().enumerate() {
-                    if bit == b'1' {
-                        data[y * width + left + 2 * i..][..2].fill(0);
-                    }
+                for x in 0..2 * bits.len() + blur {
+                    let bar = |from: &usize| bits.as_bytes().get(from / 2) == Some(&b'1');
+                    let dark = (0..blur)
+                        .filter_map(|d| x.checked_sub(d))
+                        .filter(bar)
+                        .count();
+                    data[y * width + left + x] -= u8::try_from(255 * dark / blur).unwrap();
                 }
             }
         }
@@ -2516,7 +2520,7 @@ mod finer_localization_tests {
     /// size, but segment voting boxes it.
     #[test]
     fn a_small_linear_symbol_in_a_large_frame_reads() {
-        let code39 = (super::CODE39, CODE39);
+        let code39 = (super::CODE39, CODE39, 1);
         let found = texts(code39, [3200, 2400], 30, &[[1066, 800]]);
         assert_eq!(found, ["-02532876"]);
     }
@@ -2531,9 +2535,18 @@ mod finer_localization_tests {
             [1000, 700],
             [640, 1100],
         ];
-        let code39 = (super::CODE39, CODE39);
+        let code39 = (super::CODE39, CODE39, 1);
         let found = texts(code39, [1920, 1440], 14, &places);
         assert_eq!(found, ["-02532876"; 5]);
+    }
+
+    /// Only the gray levels of the finer boxes show the narrow bars.
+    #[test]
+    fn a_small_blurred_msi_symbol_in_a_large_frame_reads() {
+        let bits = "1101001101001101001001001001001001101001001101001101101001001001001001101101001101101101001001101001001001101101001101101101001";
+        let msi = (barcode_multiformat::formats::MSI_PLESSEY, bits, 5);
+        let found = texts(msi, [1920, 1440], 18, &[[640, 1100]]);
+        assert_eq!(found, ["5025837237"]);
     }
 }
 
