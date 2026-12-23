@@ -4,7 +4,7 @@
 //! modules rank the orientations, and the Micro QR decoder's Reed-Solomon check
 //! validates the sampled grid.
 use super::micro_gray::{self, Frame};
-use super::{Finder, distance, map, sample, single};
+use super::{Finder, distance, map, outer, sample};
 use crate::{Detection, micro_qr};
 
 /// Grid decodes per detection pass.
@@ -267,7 +267,7 @@ fn decode_finder(
         let mut candidates: Vec<Candidate> = Vec::new();
         for rotation in 0..4 {
             for mirror in [false, true] {
-                let frame = single::frame(quad, rotation, mirror, span);
+                let frame = outer::frame(quad, rotation, mirror, span);
                 // The best similarity correction of this orientation.
                 if let Some(best) = TURNS
                     .iter()
@@ -330,7 +330,7 @@ fn decode_finder(
         // The outer ring gives a longer orientation and scale baseline.
         if !tried_outer {
             tried_outer = true;
-            if let Some(outer) = single::outer_quad(image, w, h, finder) {
+            if let Some(outer) = outer::quad(image, w, h, finder) {
                 quads.push((outer, 7.));
                 widest = (outer, 7.);
             }
@@ -341,7 +341,7 @@ fn decode_finder(
     // comes out smaller than its runs say: only a finder shrunk so is read in gray,
     // at the module of its runs.
     let (quad, span) = widest;
-    let frame = single::frame(quad, 0, false, span);
+    let frame = outer::frame(quad, 0, false, span);
     let quad_module = frame[0].hypot(frame[1]).midpoint(frame[2].hypot(frame[3]));
     let shrinkage = quad_module / finder.module;
     let t = transform(&frame, shrinkage.recip(), 0.);

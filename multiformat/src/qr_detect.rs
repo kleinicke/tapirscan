@@ -1,16 +1,15 @@
 //! Project-owned QR finder grouping, projective grid estimation and sampling.
 //! Mode-dependent choices arrive as a [`Policy`]: this crate has no mode features.
-mod alignment_cached;
 mod finder_index;
-mod grid;
 mod micro;
 mod micro_gray;
 pub use micro::decode_outlined;
 pub mod rectangular;
 use crate::{Detection, qr};
-mod partial;
-mod ring;
-mod single;
+mod missing;
+mod outer;
+mod surface;
+use surface::Found;
 #[derive(Clone, Debug)]
 pub(crate) struct Finder {
     x: f32,
@@ -332,34 +331,18 @@ fn transpose_if_mirrored(matrix: &[bool], n: usize, mirror: bool) -> std::borrow
     }
 }
 
-/// Resample module centers in gray and threshold each module against the mean of
-/// its 7x7 module neighborhood, which follows shadows across the symbol; then
-/// decode.
-fn gray_decode(
-    gray: &[u8],
-    [width, height]: [usize; 2],
-    n: usize,
-    transform: &[f32; 8],
-    hard: &[bool],
-) -> Option<qr::Payload> {
-    let mut values = Vec::with_capacity(n * n);
-    for y in 0..n {
-        for x in 0..n {
-            let point = map(
-                transform,
-                crate::numeric::usize_f32(x) + 0.5,
-                crate::numeric::usize_f32(y) + 0.5,
-            );
-            let xx = crate::numeric::f32_isize(point[0].floor());
-            let yy = crate::numeric::f32_isize(point[1].floor());
-            if xx < 0 || yy < 0 || xx >= width.cast_signed() || yy >= height.cast_signed() {
-                return None;
-            }
-            values.push(i32::from(
-                gray[yy.cast_unsigned() * width + xx.cast_unsigned()],
-            ));
-        }
-    }
+/// The `n` x `n` modules at `places` in the frame read in gray: each against the mean of
+/// its 7x7 module neighborhood, which follows shadows across the symbol, in the polarity
+/// of the threshold image's modules `hard`. Modules without a place are light.
+fn gray_bits(gray: &[u8], n: usize, places: &[Option<usize>], hard: &[bool]) -> Vec<bool> {
+    let level = |&place: &usize| i32::from(gray[place]);
+    let inside = places.iter().flatten();
+    let count = i32::try_from(inside.clone().count()).expect("a symbol has few modules");
+    let mean = inside.map(level).sum::<i32>() / count.max(1);
+    let values: Vec<i32> = places
+        .iter()
+        .map(|place| place.as_ref().map_or(mean, level))
+        .collect();
     // Module-space integral image for the neighborhood means.
     let mut sum = vec![0_i32; (n + 1) * (n + 1)];
     for y in 0..n {
@@ -379,7 +362,7 @@ fn gray_decode(
                 (x + radius + 1).min(n),
                 (y + radius + 1).min(n),
             );
-            let area = i32::try_from((x1 - x0) * (y1 - y0)).ok()?;
+            let area = i32::try_from((x1 - x0) * (y1 - y0)).expect("at most 7 x 7");
             let total = sum[y1 * (n + 1) + x1] - sum[y0 * (n + 1) + x1] - sum[y1 * (n + 1) + x0]
                 + sum[y0 * (n + 1) + x0];
             let value = values[y * n + x] * area;
@@ -392,13 +375,130 @@ fn gray_decode(
             *bit = !*bit;
         }
     }
-    for mirror in [false, true] {
-        let matrix = transpose_if_mirrored(&bits, n, mirror);
-        if let Some(read) = qr::decode_matrix(&matrix, n) {
-            return Some(read);
-        }
+    for (bit, place) in bits.iter_mut().zip(places) {
+        *bit &= place.is_some();
     }
-    None
+    bits
+}
+/// A threshold image and the gray frame it came from.
+#[derive(Clone, Copy)]
+struct View<'a> {
+    image: &'a [bool],
+    gray: &'a [u8],
+    size: [usize; 2],
+}
+/// What a grid of modules laid over a [`View`] holds.
+enum Grid {
+    /// No QR symbol: the format information or the timing patterns do not fit.
+    Empty,
+    /// The sampled modules of what looks like a symbol but does not decode, and whether
+    /// its timing patterns are mostly right.
+    Unread {
+        bits: Vec<bool>,
+        clean: bool,
+    },
+    Read(qr::Payload),
+}
+/// Wrong timing modules, in percent, up to which a grid lies close to a symbol's: false
+/// triples whose header fits by chance rarely stay below.
+const CLEAN_TIMING: usize = 30;
+/// Up to one of this many modules of a symbol may lie outside the frame.
+const MAX_CUT: usize = 4;
+impl View<'_> {
+    /// The index of the pixel under `point`, or `None` outside the frame.
+    fn place(&self, point: [f32; 2]) -> Option<usize> {
+        if !point[0].is_finite() || !point[1].is_finite() {
+            return None;
+        }
+        let [x, y] = point.map(|v| crate::numeric::f32_isize(v.floor()).cast_unsigned());
+        let [w, h] = self.size;
+        (x < w && y < h).then(|| y * w + x)
+    }
+    fn pixel(&self, point: [f32; 2]) -> Option<bool> {
+        self.place(point).map(|place| self.image[place])
+    }
+    /// Decodes the `n` x `n` grid whose module coordinates `at` maps to pixels, in both
+    /// orientations: from the threshold image, then, if its timing patterns are mostly
+    /// right, from gray levels. Modules outside the frame count as light, like the quiet
+    /// zone: error correction repairs a symbol that the frame cuts.
+    fn read(&self, n: usize, at: impl Fn(f32, f32) -> [f32; 2]) -> Grid {
+        let place = |x: usize, y: usize| {
+            self.place(at(
+                crate::numeric::usize_f32(x) + 0.5,
+                crate::numeric::usize_f32(y) + 0.5,
+            ))
+        };
+        let dark = |place: Option<usize>| place.is_some_and(|i| self.image[i]);
+        if !qr::plausible_image_header(n, |x, y| Some(dark(place(x, y)))) {
+            return Grid::Empty;
+        }
+        let places: Vec<Option<usize>> = (0..n * n).map(|i| place(i % n, i / n)).collect();
+        if places.iter().flatten().count() * MAX_CUT < n * n * (MAX_CUT - 1) {
+            return Grid::Empty;
+        }
+        let bits: Vec<bool> = places.iter().map(|&place| dark(place)).collect();
+        let decode = |bits: &[bool]| {
+            [false, true]
+                .into_iter()
+                .find_map(|mirror| qr::decode_matrix(&transpose_if_mirrored(bits, n, mirror), n))
+        };
+        if let Some(read) = decode(&bits) {
+            return Grid::Read(read);
+        }
+        let errors: usize = (8..n - 8)
+            .map(|i| {
+                usize::from(bits[6 * n + i] != i.is_multiple_of(2))
+                    + usize::from(bits[i * n + 6] != i.is_multiple_of(2))
+            })
+            .sum();
+        let clean = errors * 100 <= CLEAN_TIMING * 2 * (n - 16);
+        if clean && let Some(read) = decode(&gray_bits(self.gray, n, &places, &bits)) {
+            return Grid::Read(read);
+        }
+        Grid::Unread { bits, clean }
+    }
+}
+/// The corners of a symbol of `n` modules whose module coordinates `at` maps to pixels.
+fn outline(n: usize, at: impl Fn(f32, f32) -> [f32; 2]) -> [[f32; 2]; 4] {
+    let n = crate::numeric::usize_f32(n);
+    [[0., 0.], [n, 0.], [n, n], [0., n]].map(|[x, y]| at(x, y))
+}
+/// How much the unread grid `bits` looks like a QR Code, if it does.
+fn likeness(bits: &[bool], n: usize) -> Option<f32> {
+    [false, true]
+        .into_iter()
+        .filter_map(|mirror| qr::localization_score(&transpose_if_mirrored(bits, n, mirror), n))
+        .max_by(f32::total_cmp)
+}
+/// Keeps the unread grid `bits` as a region if it looks like a QR Code.
+fn add_region(
+    regions: &mut crate::regions::Regions,
+    bits: &[bool],
+    n: usize,
+    polygon: [[f32; 2]; 4],
+    support: usize,
+) {
+    if let Some(score) = likeness(bits, n) {
+        regions.add("QRCode", polygon, score, support);
+    }
+}
+/// The QR Code `read` with the given corners.
+fn detection(read: qr::Payload, polygon: [[f32; 2]; 4], support: usize) -> Detection {
+    Detection {
+        assembled_rows: false,
+        bytes: Some(read.bytes),
+        structured_append: read.structured_append,
+        reader_initialization: false,
+        linked: false,
+        addon: None,
+        codabar_start_stop: None,
+        format: "QRCode".into(),
+        text: read.text,
+        polygon,
+        support,
+        error: crate::numeric::usize_f32(read.corrected),
+        gs1: read.gs1,
+    }
 }
 /// Lower is more plausible: distance in modules, right-angle error and module spread.
 fn triple_score(finders: &[Finder], triple: [usize; 3]) -> f32 {
@@ -523,44 +623,6 @@ fn local_triples(finders: &[Finder]) -> impl Iterator<Item = [usize; 3]> + use<>
         .take(FALLBACK_TRIPLES);
     out.into_iter().chain(fallback)
 }
-// Keep scanline and component centers as separate hypotheses: damaged inner
-// squares and distorted scanline crossings fail on different images.
-fn component_center(finder: &Finder) -> Option<[f32; 2]> {
-    let quad = finder.quad?;
-    let first_diagonal = [quad[2][0] - quad[0][0], quad[2][1] - quad[0][1]];
-    let second_diagonal = [quad[3][0] - quad[1][0], quad[3][1] - quad[1][1]];
-    let determinant =
-        first_diagonal[0] * second_diagonal[1] - first_diagonal[1] * second_diagonal[0];
-    if determinant.abs() < 1e-6 {
-        return None;
-    }
-    let delta = [quad[1][0] - quad[0][0], quad[1][1] - quad[0][1]];
-    let t = (delta[0] * second_diagonal[1] - delta[1] * second_diagonal[0]) / determinant;
-    let center = [
-        quad[0][0] + t * first_diagonal[0],
-        quad[0][1] + t * first_diagonal[1],
-    ];
-    ((0. ..=1.).contains(&t)
-        && (center[0] - finder.x).hypot(center[1] - finder.y) <= finder.module * 1.2)
-        .then_some(center)
-}
-fn component_affine(tl: &Finder, tr: &Finder, bl: &Finder, n: f32) -> Option<[f32; 8]> {
-    let tl = component_center(tl)?;
-    let tr = component_center(tr)?;
-    let bl = component_center(bl)?;
-    let ex = [(tr[0] - tl[0]) / (n - 7.), (tr[1] - tl[1]) / (n - 7.)];
-    let ey = [(bl[0] - tl[0]) / (n - 7.), (bl[1] - tl[1]) / (n - 7.)];
-    Some([
-        ex[0],
-        ey[0],
-        tl[0] - 3.5 * (ex[0] + ey[0]),
-        ex[1],
-        ey[1],
-        tl[1] - 3.5 * (ex[1] + ey[1]),
-        0.,
-        0.,
-    ])
-}
 fn central_quad(bits: &[bool], w: usize, h: usize, finder: &Finder) -> Option<[[f32; 2]; 4]> {
     let x = crate::numeric::f32_isize(finder.x.floor());
     let y = crate::numeric::f32_isize(finder.y.floor());
@@ -590,48 +652,6 @@ fn central_quad(bits: &[bool], w: usize, h: usize, finder: &Finder) -> Option<[[
         [4., finder.module * finder.module * 20.],
     )
 }
-fn least_squares_homography(pairs: &[([f32; 2], [f32; 2])]) -> Option<[f32; 8]> {
-    let mut normal = [[0f64; 9]; 8];
-    for &(src, dst) in pairs {
-        let [x, y] = src.map(f64::from);
-        let [u, v] = dst.map(f64::from);
-        for row in [
-            [x, y, 1., 0., 0., 0., -u * x, -u * y, u],
-            [0., 0., 0., x, y, 1., -v * x, -v * y, v],
-        ] {
-            for i in 0..8 {
-                for j in 0..9 {
-                    normal[i][j] += row[i] * row[j];
-                }
-            }
-        }
-    }
-    for col in 0..8 {
-        let pivot =
-            (col..8).max_by(|&i, &j| normal[i][col].abs().total_cmp(&normal[j][col].abs()))?;
-        if normal[pivot][col].abs() < 1e-9 {
-            return None;
-        }
-        normal.swap(pivot, col);
-        let d = normal[col][col];
-        for value in &mut normal[col][col..] {
-            *value /= d;
-        }
-        let pivot_row = normal[col];
-        for (i, row) in normal.iter_mut().enumerate() {
-            if i == col {
-                continue;
-            }
-            let d = row[col];
-            for (value, &coefficient) in row[col..].iter_mut().zip(&pivot_row[col..]) {
-                *value -= d * coefficient;
-            }
-        }
-    }
-    Some(std::array::from_fn(|i| {
-        crate::numeric::f64_f32(normal[i][8])
-    }))
-}
 /// A triple as top-left, top-right and bottom-left finders with `corner` as the
 /// top-left one, if its sides are of similar length (within a factor 2.5) and near
 /// right angles.
@@ -653,6 +673,128 @@ fn oriented(triple: [&Finder; 3], corner: usize) -> Option<[&Finder; 3]> {
         None
     } else {
         Some([tl, tr, bl])
+    }
+}
+/// The finders of a threshold image and their frames, each measured when it is first
+/// needed.
+struct Framed {
+    finders: Vec<Finder>,
+    frames: Vec<std::cell::OnceCell<Option<surface::Frame>>>,
+}
+impl Framed {
+    fn new(finders: Vec<Finder>) -> Self {
+        let frames = vec![std::cell::OnceCell::new(); finders.len()];
+        Self { finders, frames }
+    }
+    /// The frame of finder `index`; `view` is the image they were found in.
+    fn frame(&self, view: &View<'_>, index: usize) -> Option<surface::Frame> {
+        *self.frames[index].get_or_init(|| surface::Frame::of(view, &self.finders[index]))
+    }
+}
+/// Modules per side of the versions near `version`, the nearest first.
+fn sizes(version: i32) -> impl Iterator<Item = usize> {
+    [0, -1, 1, -2, 2]
+        .into_iter()
+        .map(move |delta| version + delta)
+        .filter(|version| (1..=40).contains(version))
+        .map(|version| 17 + 4 * crate::numeric::i32_usize(version))
+}
+/// Whether one of the finders `used` by reads is `finder`, in this threshold image or an
+/// earlier one.
+fn claimed(finder: &Finder, used: &[Finder]) -> bool {
+    used.iter()
+        .any(|q| distance(finder, q) < finder.module.min(q.module) * 2.)
+}
+/// Three finders in the corners of a possible symbol.
+struct Corners<'a> {
+    tl: &'a Finder,
+    tr: &'a Finder,
+    bl: &'a Finder,
+    /// Module width along the symbol's axes, in pixels.
+    module: f32,
+    /// The version that the finders' distance fits best.
+    version: i32,
+}
+impl<'a> Corners<'a> {
+    /// The roles of a triple's finders, unless its shape fits no symbol.
+    fn of(triple: [&'a Finder; 3]) -> Option<Self> {
+        let distances = [
+            distance(triple[1], triple[2]),
+            distance(triple[0], triple[2]),
+            distance(triple[0], triple[1]),
+        ];
+        let longest = (0..3).max_by(|&i, &j| distances[i].total_cmp(&distances[j]))?;
+        // A corner taken from the finders' axes that fails the side and angle
+        // checks falls back to the one opposite the longest side.
+        let corner = top_left(triple, longest);
+        let [tl, tr, bl] = oriented(triple, corner)
+            .or_else(|| oriented(triple, longest).filter(|_| corner != longest))?;
+        let dx = distance(tl, tr);
+        let dy = distance(tl, bl);
+        // Axis-aligned cross sections through a rotated square
+        // overestimate module width (sqrt(2) at 45 degrees).
+        let rotation_scale = f32::midpoint(
+            (tr.x - tl.x).abs().max((tr.y - tl.y).abs()) / dx,
+            (bl.x - tl.x).abs().max((bl.y - tl.y).abs()) / dy,
+        );
+        let module = (tl.module + tr.module + bl.module) / 3. * rotation_scale;
+        // Finder separation is measured along the symbol axes;
+        // use the rotation-corrected module width here too.
+        if dx < module * 10. || dy < module * 10. {
+            return None;
+        }
+        let version = (f32::midpoint(dx, dy) / module + 7. - 17.) / 4.;
+        (0. ..=42.).contains(&version).then(|| Self {
+            tl,
+            tr,
+            bl,
+            module,
+            version: crate::numeric::f32_i32(version.round()),
+        })
+    }
+    /// The grid of a flat symbol of `n` modules through the finder centres, if all three
+    /// finder patterns fit it.
+    fn flat(&self, view: &View<'_>, n: usize) -> Option<[f32; 8]> {
+        let span = crate::numeric::usize_f32(n) - 7.;
+        let Self { tl, tr, bl, .. } = self;
+        let ex = [(tr.x - tl.x) / span, (tr.y - tl.y) / span];
+        let ey = [(bl.x - tl.x) / span, (bl.y - tl.y) / span];
+        let [w, h] = view.size;
+        [tl, tr, bl]
+            .iter()
+            .all(|finder| finder_grid_valid(view.image, w, h, [finder.x, finder.y], ex, ey))
+            .then(|| {
+                [
+                    ex[0],
+                    ey[0],
+                    tl.x - 3.5 * (ex[0] + ey[0]),
+                    ex[1],
+                    ey[1],
+                    tl.y - 3.5 * (ex[1] + ey[1]),
+                    0.,
+                    0.,
+                ]
+            })
+    }
+    /// Whether the symbol would lie on one that is already read.
+    fn overlap(&self, results: &[Detection]) -> bool {
+        let center = [
+            f32::midpoint(self.tr.x, self.bl.x),
+            f32::midpoint(self.tr.y, self.bl.y),
+        ];
+        results.iter().any(|r| {
+            r.polygon
+                .iter()
+                .fold([0., 0.], |a, p| [a[0] + p[0] / 4., a[1] + p[1] / 4.])
+                .iter()
+                .zip(center)
+                .map(|(&x, y)| (x - y).powi(2))
+                .sum::<f32>()
+                < self.module.powi(2) * 36.
+        })
+    }
+    fn support(&self) -> usize {
+        self.tl.support.min(self.tr.support).min(self.bl.support)
     }
 }
 /// The two axes of a finder's central square, each the sum of two opposite edges
@@ -715,33 +857,6 @@ fn top_left(triple: [&Finder; 3], longest: usize) -> usize {
         .filter(|&(_, a)| a >= AXES_ALIGNMENT && a >= kept + AXES_MARGIN)
         .max_by(|a, b| a.1.total_cmp(&b.1))
         .map_or(longest, |(i, _)| i)
-}
-fn finder_homography(tl: &Finder, tr: &Finder, bl: &Finder, n: f32) -> Option<[f32; 8]> {
-    let ex = [(tr.x - tl.x) / (n - 7.), (tr.y - tl.y) / (n - 7.)];
-    let ey = [(bl.x - tl.x) / (n - 7.), (bl.y - tl.y) / (n - 7.)];
-    let corners = [[-1.5, -1.5], [1.5, -1.5], [1.5, 1.5], [-1.5, 1.5]];
-    let mut pairs = Vec::new();
-    for (f, center) in [(tl, [3.5, 3.5]), (tr, [n - 3.5, 3.5]), (bl, [3.5, n - 3.5])] {
-        let q = f.quad?;
-        let rotation = (0..4).min_by(|&a, &b| {
-            let score = |rotation: usize| {
-                corners
-                    .iter()
-                    .enumerate()
-                    .map(|(i, &[x, y])| {
-                        let p = q[(rotation + i) % 4];
-                        (p[0] - f.x - x * ex[0] - y * ey[0]).powi(2)
-                            + (p[1] - f.y - x * ex[1] - y * ey[1]).powi(2)
-                    })
-                    .sum::<f32>()
-            };
-            score(a).total_cmp(&score(b))
-        })?;
-        for (i, [x, y]) in corners.into_iter().enumerate() {
-            pairs.push(([center[0] + x, center[1] + y], q[(rotation + i) % 4]));
-        }
-    }
-    least_squares_homography(&pairs)
 }
 /// Dark where a pixel lies in the lower half of the brightness range around it.
 ///
@@ -1021,16 +1136,6 @@ pub fn homography(src: [[f32; 2]; 4], dst: [[f32; 2]; 4]) -> Option<[f32; 8]> {
     }
     Some(std::array::from_fn(|i| equations[i][8]))
 }
-/// The binary pixel under `point`, or `None` outside the image.
-fn pixel(image: &[bool], width: usize, height: usize, point: [f32; 2]) -> Option<bool> {
-    if !point[0].is_finite() || !point[1].is_finite() {
-        return None;
-    }
-    let x = crate::numeric::f32_isize(point[0].floor());
-    let y = crate::numeric::f32_isize(point[1].floor());
-    (x >= 0 && y >= 0 && x < width.cast_signed() && y < height.cast_signed())
-        .then(|| image[y.cast_unsigned() * width + x.cast_unsigned()])
-}
 #[must_use]
 pub fn map(t: &[f32; 8], x: f32, y: f32) -> [f32; 2] {
     let z = t[6] * x + t[7] * y + 1.;
@@ -1039,17 +1144,6 @@ pub fn map(t: &[f32; 8], x: f32, y: f32) -> [f32; 2] {
         (t[3] * x + t[4] * y + t[5]) / z,
     ]
 }
-fn alignment(
-    image: &[bool],
-    w: usize,
-    h: usize,
-    guess: [f32; 2],
-    ex: [f32; 2],
-    ey: [f32; 2],
-) -> Vec<[f32; 2]> {
-    alignment_cached::search(image, w, h, guess, ex, ey)
-}
-
 #[must_use]
 pub fn sample(
     image: &[bool],
@@ -1157,12 +1251,13 @@ fn finder_grid_valid(
     }
     true
 }
-/// Alignment-grid retries of a bounded pass (budget below [`FULL_BUDGET`]).
-const BOUNDED_GRID_RETRIES: usize = 2;
-/// Decode attempts of a complete detection; reaching it starts partial recovery.
+/// Decode attempts of the flat grids of a complete detection.
 pub const FULL_BUDGET: usize = 1200;
 /// Attempts each read adds to [`FULL_BUDGET`], so frames without reads keep its bound.
 const ATTEMPTS_PER_READ: usize = 24;
+/// Triples whose finder patterns fit no flat grid that cost as much as an attempt, as long as
+/// nothing is read.
+const MISFITS_PER_ATTEMPT: usize = 8;
 /// Attempts a pass gains when its base thresholds use up the budget before the
 /// foreground split it tries next.
 const FOREGROUND_ALLOWANCE: usize = 300;
@@ -1187,21 +1282,11 @@ pub struct Policy {
     /// early, so this skips the long tail of accidental triples; images without
     /// any read keep the full attempt budget.
     pub patience: usize,
-    /// Alignment searches per detection pass. Plausible but false triples on
-    /// textured frames reach this costly stage.
-    pub alignment_budget: usize,
-    /// Search for an alignment pattern and resample in gray only where an affine fit from
-    /// the finders reads intact format information. Triples of texture that pass the
-    /// cheaper header check rarely do, so frames without QR keep their cost.
-    pub intact_format_only: bool,
     /// Finders of the standard threshold modes recorded in
     /// [`crate::regions::Regions::qr_finders`] for the QR frontend's window retry.
     pub recorded_finders: usize,
     /// Whether [`evidence_retry`] also retries QR Code evidence, not only Micro QR's.
     pub qr_evidence_retry: bool,
-    /// Piecewise alignment-grid samplings per detection pass, for version 7 and
-    /// larger candidates whose header passed but whose single grid did not decode.
-    pub grid_budget: usize,
 }
 impl Policy {
     /// The policy of scanner `mode` 0 (Low) or 1 (Medium).
@@ -1212,24 +1297,15 @@ impl Policy {
             // has no window retry.
             Self {
                 patience: 50,
-                alignment_budget: 150,
-                intact_format_only: true,
                 recorded_finders: 0,
                 qr_evidence_retry: true,
-                grid_budget: 2,
             }
         } else {
             Self {
                 patience: SEVERAL_PATIENCE,
-                // Small enough that checking the format bits first would save nothing.
-                alignment_budget: 25,
-                intact_format_only: false,
                 recorded_finders: crate::regions::MAX_QR_FINDERS,
                 // The facade runs its own foreground and sharpened recoveries.
                 qr_evidence_retry: false,
-                // The false triples in the data area of a large symbol rank among the
-                // true one.
-                grid_budget: 16,
             }
         }
     }
@@ -1239,8 +1315,8 @@ impl Policy {
 pub struct Pass {
     /// Threshold modes of [`crate::binarization::Images`], in search order.
     pub modes: std::ops::Range<usize>,
-    /// Decode attempts. A budget below [`FULL_BUDGET`] ends the pass without
-    /// partial recovery or a work-limited flag.
+    /// Decode attempts. A budget below [`FULL_BUDGET`] ends the pass at once and
+    /// without a work-limited flag.
     pub budget: usize,
 }
 /// Threshold modes of a standard pass: the global, local and their inverses.
@@ -1369,32 +1445,6 @@ fn further_symbols_likely(reads: usize, starved: bool, finders: &[Finder]) -> bo
     }
     group >= 12 && group * 20 >= modules.len() * 17
 }
-/// Sampling offsets, in modules, of the three grids tried for every transform.
-const GRID_OFFSETS: [f32; 3] = [0., -0.2, 0.2];
-/// Whether any of the transforms reads intact format information.
-fn format_intact_under(
-    image: &[bool],
-    [w, h]: [usize; 2],
-    n: usize,
-    transforms: &[[f32; 8]],
-) -> bool {
-    transforms.iter().any(|t| {
-        GRID_OFFSETS.into_iter().any(|offset| {
-            let read = |x: usize, y: usize| {
-                let p = map(
-                    t,
-                    crate::numeric::usize_f32(x) + 0.5 + offset,
-                    crate::numeric::usize_f32(y) + 0.5 + offset,
-                );
-                let xx = crate::numeric::f32_isize(p[0].floor());
-                let yy = crate::numeric::f32_isize(p[1].floor());
-                (xx >= 0 && yy >= 0 && xx < w.cast_signed() && yy < h.cast_signed())
-                    .then(|| image[yy.cast_unsigned() * w + xx.cast_unsigned()])
-            };
-            qr::format_intact(n, read)
-        })
-    })
-}
 /// Detect QR symbols in the threshold modes of `pass` under `policy`.
 ///
 /// # Panics
@@ -1447,24 +1497,17 @@ pub fn detect_symbols(
     let mut results: Vec<Detection> = Vec::new();
     let mut attempts = 0;
     let mut header_rejects = 0_usize;
-    let mut align_calls = 0_usize;
-    let mut grid_calls = 0_usize;
-    // Bounded extra passes (windows, block thresholds, evidence) of the same frame
-    // share its candidates: they take few grid retries.
-    let grid_budget = if budget < FULL_BUDGET {
-        policy.grid_budget.min(BOUNDED_GRID_RETRIES)
-    } else {
-        policy.grid_budget
-    };
-    let mut single_attempts = 0;
-    let mut single_alignments = 0;
-    let mut single_limited = false;
+    let mut misfits = 0_usize;
+    let mut surface_work = 0;
+    // The finders of symbols whose surfaces did not decode either.
+    let mut unread: Vec<Finder> = Vec::new();
+    let mut exhausted = false;
     let mut micro_budget = micro::Budget::default();
     let mut micro_renewed = false;
     let mut micro_limited = false;
     let mut used: Vec<Finder> = Vec::new();
     let mut prior_count = 0;
-    let mut partial_modes: Vec<(usize, Vec<Finder>)> = Vec::new();
+    let mut searched: Vec<(usize, Framed)> = Vec::new();
     // A standard pass that stopped with work left and likely holds more symbols,
     // such as a sheet or a crop of one, continues with its foreground split: it
     // separates the symbols from a dark surround that the frame-wide thresholds
@@ -1494,9 +1537,9 @@ pub fn detect_symbols(
         }
         if mode >= standard_end
             && !(regions.limited
-                && partial_modes
-                    .iter()
-                    .any(|(_, finders)| further_symbols_likely(results.len(), starved, finders)))
+                && searched.iter().any(|(_, found)| {
+                    further_symbols_likely(results.len(), starved, &found.finders)
+                }))
         {
             break;
         }
@@ -1526,14 +1569,15 @@ pub fn detect_symbols(
         let gray = binary_images.gray();
         let (mut finders, capped) = (*binary_images.finders(mode)).clone();
         let image = binary_images.get(mode);
+        let view = View {
+            image,
+            gray,
+            size: [w, h],
+        };
         if settled {
             let unclaimed = finders
                 .iter()
-                .filter(|p| {
-                    !used
-                        .iter()
-                        .any(|q| distance(p, q) < p.module.min(q.module) * 2.)
-                })
+                .filter(|finder| !claimed(finder, &used))
                 .count();
             if unclaimed < if symbols.micro { 1 } else { 3 } {
                 continue;
@@ -1551,31 +1595,17 @@ pub fn detect_symbols(
                     .map(|f| [f.x, f.y, f.module, crate::numeric::usize_f32(f.support)]),
             );
         }
-        if symbols.qr {
-            single_limited |= single::recover(
-                image,
-                w,
-                h,
-                &finders,
-                &mut results,
-                &mut used,
-                &mut single_attempts,
-                &mut single_alignments,
-            );
-        }
         // Already decoded patterns cannot form another physical QR symbol.
         // Removing them also exposes distant corners of a large remaining code
         // after surrounding small symbols were decoded on an earlier pass.
-        finders.retain(|p| {
-            !used
-                .iter()
-                .any(|q| distance(p, q) < p.module.min(q.module) * 2.)
-        });
+        finders.retain(|finder| !claimed(finder, &used));
         // Dense scenes skip the exhaustive fallback beyond the local triples.
         regions.limited |= finders.len() > 80;
+        let found = Framed::new(finders);
+        let finders = &found.finders;
         // Micro QR alone needs no finder triples.
         let triples = if symbols.qr { finders.as_slice() } else { &[] };
-        'triples: for [a, b, c] in local_triples(triples) {
+        'triples: for indices in local_triples(triples) {
             if results.len() > read_count {
                 read_count = results.len();
                 last_read = attempts;
@@ -1590,420 +1620,143 @@ pub fn detect_symbols(
                 regions.limited = true;
                 break;
             }
-            let finder_triple = [&finders[a], &finders[b], &finders[c]];
+            let finder_triple = indices.map(|i| &finders[i]);
             // A decoded symbol owns its three finder patterns. Reusing those
             // physical patterns creates duplicate or cross-symbol triples.
-            if finder_triple.iter().any(|p| {
-                used.iter()
-                    .any(|q| distance(p, q) < p.module.min(q.module) * 2.)
-            }) {
+            if finder_triple.iter().any(|finder| claimed(finder, &used)) {
                 continue;
             }
-            let distances = [
-                distance(finder_triple[1], finder_triple[2]),
-                distance(finder_triple[0], finder_triple[2]),
-                distance(finder_triple[0], finder_triple[1]),
-            ];
-            let longest = (0..3)
-                .max_by(|&i, &j| distances[i].total_cmp(&distances[j]))
-                .unwrap();
-            // A corner taken from the finders' axes that fails the side and angle
-            // checks falls back to the one opposite the longest side.
-            let corner = top_left(finder_triple, longest);
-            let Some([tl, tr, bl]) = oriented(finder_triple, corner)
-                .or_else(|| oriented(finder_triple, longest).filter(|_| corner != longest))
-            else {
+            let Some(corners) = Corners::of(finder_triple) else {
                 continue;
             };
-            let dx = distance(tl, tr);
-            let dy = distance(tl, bl);
-            // Axis-aligned cross sections through a rotated square
-            // overestimate module width (sqrt(2) at 45 degrees).
-            let rotation_scale = f32::midpoint(
-                (tr.x - tl.x).abs().max((tr.y - tl.y).abs()) / dx,
-                (bl.x - tl.x).abs().max((bl.y - tl.y).abs()) / dy,
-            );
-            let module = (tl.module + tr.module + bl.module) / 3. * rotation_scale;
-            // Finder separation is measured along the symbol axes;
-            // use the rotation-corrected module width here too.
-            if dx < module * 10. || dy < module * 10. {
+            if corners.overlap(&results) {
                 continue;
             }
-            let estimate = (f32::midpoint(dx, dy) / module + 7. - 17.) / 4.;
-            if !(0. ..=42.).contains(&estimate) {
-                continue;
-            }
-            let center = [f32::midpoint(tr.x, bl.x), f32::midpoint(tr.y, bl.y)];
-            if results.iter().any(|r| {
-                r.polygon
-                    .iter()
-                    .fold([0., 0.], |a, p| [a[0] + p[0] / 4., a[1] + p[1] / 4.])
-                    .iter()
-                    .zip(center)
-                    .map(|(&x, y)| (x - y).powi(2))
-                    .sum::<f32>()
-                    < module.powi(2) * 36.
-            }) {
-                continue;
-            }
-            let nearest = crate::numeric::f32_isize(estimate.round());
-            // The first version whose header passed seeds the grid retry below.
-            let mut triple_seed: Option<(usize, [f32; 8])> = None;
-            let reads_before = results.len();
-            'versions: for delta in [0, -1, 1, -2, 2] {
-                let version = nearest + delta;
-                if !(1..=40).contains(&version) {
+            let mut read = None;
+            let mut fits = false;
+            for n in sizes(corners.version) {
+                let Some(t) = corners.flat(&view, n) else {
                     continue;
+                };
+                fits = true;
+                attempts += 1;
+                if attempts > budget && budget < FULL_BUDGET {
+                    // A bounded extra pass stops quietly.
+                    return (results, false);
                 }
-                let n = 17 + (version).cast_unsigned() * 4;
-                let nf = crate::numeric::usize_f32(n);
-                let ex = [(tr.x - tl.x) / (nf - 7.), (tr.y - tl.y) / (nf - 7.)];
-                let ey = [(bl.x - tl.x) / (nf - 7.), (bl.y - tl.y) / (nf - 7.)];
-                let affine_valid = finder_triple
-                    .iter()
-                    .all(|finder| finder_grid_valid(image, w, h, [finder.x, finder.y], ex, ey));
-                let br = [tr.x + bl.x - tl.x, tr.y + bl.y - tl.y];
-                let mut any_valid = affine_valid;
-                // The latest transform whose header passed for this version: the
-                // later stages, through an alignment pattern, fit a large symbol best.
-                let mut grid_seed: Option<[f32; 8]> = None;
-                // Preserve transform and offset order while avoiding unused geometric fits.
-                let mut early: Vec<[f32; 8]> = Vec::new();
-                for stage in 0..4 {
-                    let mut transforms = Vec::new();
-                    if stage == 0 && affine_valid {
-                        let Some(affine) = homography(
-                            [
-                                [3.5, 3.5],
-                                [nf - 3.5, 3.5],
-                                [nf - 3.5, nf - 3.5],
-                                [3.5, nf - 3.5],
-                            ],
-                            [[tl.x, tl.y], [tr.x, tr.y], br, [bl.x, bl.y]],
-                        ) else {
-                            continue 'versions;
-                        };
-                        transforms.push(affine);
+                // A sheet of many symbols needs attempts for each of them:
+                // the full budget grows with every read.
+                let allowance = if starved { FOREGROUND_ALLOWANCE } else { 0 };
+                if attempts > budget + allowance + results.len() * ATTEMPTS_PER_READ {
+                    if !starved
+                        && mode < STANDARD_MODES
+                        && foreground_follows
+                        && further_symbols_likely(results.len(), true, finders)
+                    {
+                        starved = true;
+                        regions.limited = true;
+                    } else {
+                        exhausted = true;
                     }
-                    if stage == 1 {
-                        let fitted = finder_homography(tl, tr, bl, nf);
-                        let fitted_valid = fitted.is_some_and(|t| {
-                            [
-                                (tl, [3.5, 3.5]),
-                                (tr, [nf - 3.5, 3.5]),
-                                (bl, [3.5, nf - 3.5]),
-                            ]
-                            .iter()
-                            .all(|(_, [x, y])| {
-                                let p = map(&t, *x, *y);
-                                let px = map(&t, *x + 1., *y);
-                                let py = map(&t, *x, *y + 1.);
-                                finder_grid_valid(
-                                    image,
-                                    w,
-                                    h,
-                                    p,
-                                    [px[0] - p[0], px[1] - p[1]],
-                                    [py[0] - p[0], py[1] - p[1]],
-                                )
-                            })
-                        });
-                        any_valid |= fitted_valid;
-                        if fitted_valid && let Some(t) = fitted {
-                            transforms.push(t);
+                    break 'triples;
+                }
+                let at = |x, y| map(&t, x, y);
+                match view.read(n, at) {
+                    Grid::Empty => {
+                        // A header rejection samples a few dozen modules. Once a
+                        // symbol is read it costs a quarter attempt, so the false
+                        // triples between the symbols of a dense sheet do not
+                        // exhaust patience; frames without a read keep the budget.
+                        header_rejects += usize::from(!results.is_empty());
+                        if !header_rejects.is_multiple_of(4) {
+                            attempts -= 1;
                         }
                     }
-                    if stage == 2 {
-                        let centered = component_affine(tl, tr, bl, nf).filter(|t| {
-                            [[3.5, 3.5], [nf - 3.5, 3.5], [3.5, nf - 3.5]]
-                                .iter()
-                                .all(|&[x, y]| {
-                                    finder_grid_valid(
-                                        image,
-                                        w,
-                                        h,
-                                        map(t, x, y),
-                                        [t[0], t[3]],
-                                        [t[1], t[4]],
-                                    )
-                                })
-                        });
-                        any_valid |= centered.is_some();
-                        if let Some(t) = centered {
-                            transforms.push(t);
+                    Grid::Unread { bits, .. } => {
+                        add_region(regions, &bits, n, outline(n, at), corners.support());
+                        if policy.qr_evidence_retry && !regions.near_qr {
+                            regions.near_qr = [false, true].into_iter().any(|mirror| {
+                                let bits = transpose_if_mirrored(&bits, n, mirror);
+                                qr::format_copies_agree(&bits, n)
+                            });
                         }
                     }
-                    if stage == 3 && !any_valid {
+                    Grid::Read(payload) => {
+                        read = Some((payload, outline(n, at)));
                         break;
                     }
-                    if stage < 3 {
-                        early.extend_from_slice(&transforms);
-                    }
-                    if stage == 3
-                        && version > 1
-                        && align_calls < policy.alignment_budget
-                        && (!policy.intact_format_only
-                            || format_intact_under(image, [w, h], n, &early))
-                    {
-                        align_calls += 1;
-                        let guess = [br[0] - 3. * (ex[0] + ey[0]), br[1] - 3. * (ex[1] + ey[1])];
-                        for align in alignment(image, w, h, guess, ex, ey) {
-                            if let Some(t) = homography(
-                                [
-                                    [3.5, 3.5],
-                                    [nf - 3.5, 3.5],
-                                    [nf - 6.5, nf - 6.5],
-                                    [3.5, nf - 3.5],
-                                ],
-                                [[tl.x, tl.y], [tr.x, tr.y], align, [bl.x, bl.y]],
-                            ) {
-                                transforms.push(t);
-                            }
-                        }
-                    }
-                    for t in transforms {
-                        let mut samples: Vec<Vec<bool>> = Vec::new();
-                        for (offset_index, offset) in GRID_OFFSETS.into_iter().enumerate() {
-                            attempts += 1;
-                            if attempts > budget && budget < FULL_BUDGET {
-                                // A bounded extra pass stops quietly.
-                                return (results, false);
-                            }
-                            // A sheet of many symbols needs attempts for each of them:
-                            // the full budget grows with every read.
-                            let allowance = if starved { FOREGROUND_ALLOWANCE } else { 0 };
-                            if attempts > budget + allowance + results.len() * ATTEMPTS_PER_READ {
-                                if !starved
-                                    && mode < STANDARD_MODES
-                                    && foreground_follows
-                                    && further_symbols_likely(results.len(), true, &finders)
-                                {
-                                    starved = true;
-                                    regions.limited = true;
-                                    break 'triples;
-                                }
-                                partial::recover(
-                                    image,
-                                    w,
-                                    h,
-                                    &finders,
-                                    &mut results,
-                                    &mut used,
-                                    regions,
-                                );
-                                for (previous_mode, previous_finders) in partial_modes {
-                                    partial::recover(
-                                        binary_images.get(previous_mode),
-                                        w,
-                                        h,
-                                        &previous_finders,
-                                        &mut results,
-                                        &mut used,
-                                        regions,
-                                    );
-                                }
-                                return (results, true);
-                            }
-                            if !qr::plausible_image_header(n, |x, y| {
-                                let p = map(
-                                    &t,
-                                    crate::numeric::usize_f32(x) + 0.5 + offset,
-                                    crate::numeric::usize_f32(y) + 0.5 + offset,
-                                );
-                                let xx = crate::numeric::f32_isize(p[0].floor());
-                                let yy = crate::numeric::f32_isize(p[1].floor());
-                                (xx >= 0
-                                    && yy >= 0
-                                    && xx < (w).cast_signed()
-                                    && yy < (h).cast_signed())
-                                .then(|| image[(yy).cast_unsigned() * w + (xx).cast_unsigned()])
-                            }) {
-                                // A header rejection samples a few dozen modules. Once a
-                                // symbol is read it costs a quarter attempt, so the false
-                                // triples between the symbols of a dense sheet do not
-                                // exhaust patience; frames without a read keep the budget.
-                                header_rejects += usize::from(!results.is_empty());
-                                if !header_rejects.is_multiple_of(4) {
-                                    attempts -= 1;
-                                }
-                                continue;
-                            }
-                            if offset_index == 0 {
-                                grid_seed = Some(t);
-                            }
-                            let Some(matrix) = sample(image, w, h, n, &t, offset) else {
-                                continue;
-                            };
-                            for mirror in [false, true] {
-                                let matrix = transpose_if_mirrored(&matrix, n, mirror);
-                                if let Some(read) = qr::decode_matrix(&matrix, n) {
-                                    used.extend(finder_triple.iter().map(|p| (*p).clone()));
-                                    results.push(Detection {
-                                        assembled_rows: false,
-                                        bytes: Some(read.bytes),
-                                        structured_append: read.structured_append,
-                                        reader_initialization: false,
-                                        linked: false,
-                                        addon: None,
-                                        codabar_start_stop: None,
-                                        format: "QRCode".into(),
-                                        text: read.text,
-                                        polygon: [[0., 0.], [nf, 0.], [nf, nf], [0., nf]]
-                                            .map(|[x, y]| map(&t, x, y)),
-                                        support: tl.support.min(tr.support).min(bl.support),
-                                        error: crate::numeric::usize_f32(read.corrected),
-                                        gs1: read.gs1,
-                                    });
-                                    break 'versions;
-                                }
-                                if let Some(score) = qr::localization_score(&matrix, n) {
-                                    regions.add(
-                                        "QRCode",
-                                        [[0., 0.], [nf, 0.], [nf, nf], [0., nf]]
-                                            .map(|[x, y]| map(&t, x, y)),
-                                        score,
-                                        tl.support.min(tr.support).min(bl.support),
-                                    );
-                                } else if policy.qr_evidence_retry && !regions.near_qr {
-                                    regions.near_qr = qr::format_copies_agree(&matrix, n);
-                                }
-                            }
-                            samples.push(matrix);
-                        }
-                        // Modules on which the offset samplings disagree are
-                        // uncertain; their codewords become erasures.
-                        if samples.len() >= 2 {
-                            let majority: Vec<bool> = (0..n * n)
-                                .map(|i| {
-                                    samples.iter().filter(|m| m[i]).count() * 2 > samples.len()
-                                })
-                                .collect();
-                            let uncertain: Vec<bool> = (0..n * n)
-                                .map(|i| samples.iter().any(|m| m[i] != samples[0][i]))
-                                .collect();
-                            // Without uncertain modules this repeats the hard decode.
-                            let mirrors: &[bool] = if uncertain.contains(&true) {
-                                &[false, true]
-                            } else {
-                                &[]
-                            };
-                            for &mirror in mirrors {
-                                if let Some(read) = qr::decode_matrix_soft(
-                                    &transpose_if_mirrored(&majority, n, mirror),
-                                    n,
-                                    &transpose_if_mirrored(&uncertain, n, mirror),
-                                ) {
-                                    used.extend(finder_triple.iter().map(|p| (*p).clone()));
-                                    results.push(Detection {
-                                        assembled_rows: false,
-                                        bytes: Some(read.bytes),
-                                        structured_append: read.structured_append,
-                                        reader_initialization: false,
-                                        linked: false,
-                                        addon: None,
-                                        codabar_start_stop: None,
-                                        format: "QRCode".into(),
-                                        text: read.text,
-                                        polygon: [[0., 0.], [nf, 0.], [nf, nf], [0., nf]]
-                                            .map(|[x, y]| map(&t, x, y)),
-                                        support: tl.support.min(tr.support).min(bl.support),
-                                        error: crate::numeric::usize_f32(read.corrected),
-                                        gs1: read.gs1,
-                                    });
-                                    break 'versions;
-                                }
-                            }
-                        }
-                        if !samples.is_empty()
-                            && (!policy.intact_format_only
-                                || qr::format_intact(n, |x, y| Some(samples[0][y * n + x])))
-                            && let Some(read) = gray_decode(gray, [w, h], n, &t, &samples[0])
-                        {
-                            used.extend(finder_triple.iter().map(|p| (*p).clone()));
-                            results.push(Detection {
-                                assembled_rows: false,
-                                bytes: Some(read.bytes),
-                                structured_append: read.structured_append,
-                                reader_initialization: false,
-                                linked: false,
-                                addon: None,
-                                codabar_start_stop: None,
-                                format: "QRCode".into(),
-                                text: read.text,
-                                polygon: [[0., 0.], [nf, 0.], [nf, nf], [0., nf]]
-                                    .map(|[x, y]| map(&t, x, y)),
-                                support: tl.support.min(tr.support).min(bl.support),
-                                error: crate::numeric::usize_f32(read.corrected),
-                                gs1: read.gs1,
-                            });
-                            break 'versions;
-                        }
-                    }
-                }
-                if triple_seed.is_none() {
-                    triple_seed = grid_seed.map(|t| (version.cast_unsigned(), t));
                 }
             }
-            // A large candidate whose header passed but no version decoded is
-            // sampled once more cell by cell, at the version its own version
-            // information gives.
-            if results.len() == reads_before
-                && grid_calls < grid_budget
-                && let Some((candidate, t)) = triple_seed
-                && let Some(version) = grid::read_version(image, [w, h], candidate, &t)
-                    .or((candidate >= grid::MIN_VERSION).then_some(candidate))
+            if !fits && results.is_empty() {
+                misfits += 1;
+                attempts += usize::from(misfits.is_multiple_of(MISFITS_PER_ATTEMPT));
+            }
+            if read.is_none()
+                && surface_work < surface::WORK
+                && !finder_triple.iter().all(|finder| claimed(finder, &unread))
             {
-                grid_calls += 1;
-                if let Some((read, polygon)) = grid::recover(image, [w, h], candidate, version, &t)
+                let frame = |finder: &Finder| {
+                    let index = indices
+                        .into_iter()
+                        .find(|&i| std::ptr::eq(&raw const finders[i], finder))?;
+                    found.frame(&view, index)
+                };
+                if let (Some(tl), Some(tr), Some(bl)) =
+                    (frame(corners.tl), frame(corners.tr), frame(corners.bl))
                 {
-                    used.extend(finder_triple.iter().map(|p| (*p).clone()));
-                    results.push(Detection {
-                        assembled_rows: false,
-                        bytes: Some(read.bytes),
-                        structured_append: read.structured_append,
-                        reader_initialization: false,
-                        linked: false,
-                        addon: None,
-                        codabar_start_stop: None,
-                        format: "QRCode".into(),
-                        text: read.text,
-                        polygon,
-                        support: tl.support.min(tr.support).min(bl.support),
-                        error: crate::numeric::usize_f32(read.corrected),
-                        gs1: read.gs1,
-                    });
+                    let way = |to: &surface::Frame| [0, 1].map(|i| to.centre[i] - tl.centre[i]);
+                    let (ex, ey) = (way(&tr), way(&bl));
+                    let frames = [tl, tr, bl].map(|frame| Some(frame.along(ex, ey)));
+                    for n in sizes(corners.version) {
+                        match surface::recover(&view, n, &frames, &mut surface_work) {
+                            Found::Read(found) => read = Some(found),
+                            Found::Unread => unread.extend(finder_triple.map(Finder::clone)),
+                            Found::Nothing => continue,
+                        }
+                        break;
+                    }
                 }
+            }
+            if let Some((payload, polygon)) = read {
+                results.push(detection(payload, polygon, corners.support()));
+                used.extend(finder_triple.map(Finder::clone));
             }
         }
-        if symbols.micro {
+        if symbols.micro && !exhausted {
             micro_limited |= micro::recover(
                 image,
                 gray,
                 w,
                 h,
-                &finders,
+                finders,
                 &mut results,
                 &mut used,
                 &mut micro_budget,
                 regions,
             );
         }
-        partial_modes.push((mode, finders));
+        searched.push((mode, found));
+        if exhausted {
+            break;
+        }
     }
-    let mut limited = single_limited || starved || micro_limited;
-    if !symbols.qr {
-        partial_modes.clear();
-    }
-    for (mode, finders) in partial_modes {
-        limited |= partial::recover(
-            binary_images.get(mode),
-            w,
-            h,
-            &finders,
-            &mut results,
-            &mut used,
-            regions,
-        );
+    let mut limited = starved || exhausted || micro_limited || surface_work >= surface::WORK;
+    if symbols.qr {
+        for (mode, found) in &searched {
+            let view = View {
+                gray: binary_images.gray(),
+                image: binary_images.get(*mode),
+                size: [w, h],
+            };
+            let work = &mut surface_work;
+            let (reads, more) = missing::recover(&view, found, regions, &used, &mut unread, work);
+            limited |= more;
+            for ((payload, polygon), support) in reads {
+                let inside = |finder: &&Finder| micro::inside(&polygon, finder.x, finder.y);
+                used.extend(found.finders.iter().filter(inside).cloned());
+                results.push(detection(payload, polygon, support));
+            }
+        }
     }
     (results, limited)
 }
@@ -2156,8 +1909,8 @@ mod corner_tests {
     }
 }
 #[cfg(test)]
-mod gray_decode_tests {
-    use super::gray_decode;
+mod gray_bits_tests {
+    use super::{gray_bits, transpose_if_mirrored};
 
     #[test]
     fn module_space_thresholds_read_a_symbol_under_an_illumination_gradient() {
@@ -2206,14 +1959,13 @@ mod gray_decode_tests {
                 u8::try_from(value * light / 100).unwrap()
             })
             .collect();
-        let offset = crate::numeric::usize_f32(margin * scale);
-        let step = crate::numeric::usize_f32(scale);
-        let t = [step, 0., offset, 0., step, offset, 0., 0.];
-        // A single global cut turns the dim light modules dark.
-        let global: Vec<bool> = (0..n * n)
-            .map(|i| gray[((i / n + margin) * scale + 3) * w + (i % n + margin) * scale + 3] < 128)
+        let places: Vec<usize> = (0..n * n)
+            .map(|i| ((i / n + margin) * scale + 3) * w + (i % n + margin) * scale + 3)
             .collect();
+        // A single global cut turns the dim light modules dark.
+        let global: Vec<bool> = places.iter().map(|&place| gray[place] < 128).collect();
         assert!(crate::qr::decode_matrix(&global, n).is_none());
+        let places: Vec<_> = places.into_iter().map(Some).collect();
         // A light-on-dark symbol: the inverted threshold image marks its light
         // modules, and the polarity check follows that.
         let inverted_gray: Vec<u8> = gray.iter().map(|v| 255 - v).collect();
@@ -2224,10 +1976,11 @@ mod gray_decode_tests {
             (&inverted_gray, &bits),
             (&mirrored_gray, &mirrored_bits),
         ] {
-            assert_eq!(
-                gray_decode(gray, [w, w], n, &t, bits).map(|r| r.text),
-                Some("TAPIRSCAN".into())
-            );
+            let gray_bits = gray_bits(gray, n, &places, bits);
+            let read = [false, true].into_iter().find_map(|mirror| {
+                crate::qr::decode_matrix(&transpose_if_mirrored(&gray_bits, n, mirror), n)
+            });
+            assert_eq!(read.map(|r| r.text), Some("TAPIRSCAN".into()));
         }
     }
 }
@@ -2426,110 +2179,6 @@ mod limit_tests {
             let (finders, limited) = super::finders(&bits, width, height);
             assert_eq!(finders.len(), 512);
             assert_eq!(limited, count > 512);
-        }
-    }
-}
-
-#[cfg(test)]
-fn alignment_reference(
-    image: &[bool],
-    w: usize,
-    h: usize,
-    guess: [f32; 2],
-    ex: [f32; 2],
-    ey: [f32; 2],
-) -> Vec<[f32; 2]> {
-    let module = f32::midpoint(ex[0].hypot(ex[1]), ey[0].hypot(ey[1]));
-    let range = crate::numeric::f32_isize((module * 8.).ceil());
-    let step = crate::numeric::f32_usize((module * 0.4).round().max(1.));
-    let mut candidates = Vec::new();
-    for dy in (-range..=range).step_by(step) {
-        'locations: for dx in (-range..=range).step_by(step) {
-            let center = [
-                guess[0] + crate::numeric::isize_f32(dx),
-                guess[1] + crate::numeric::isize_f32(dy),
-            ];
-            let mut e = 0;
-            for y in -2i32..=2 {
-                for x in -2i32..=2 {
-                    let xx = crate::numeric::f32_isize(
-                        (center[0]
-                            + crate::numeric::f64_f32(f64::from(x)) * ex[0]
-                            + crate::numeric::f64_f32(f64::from(y)) * ey[0])
-                            .floor(),
-                    );
-                    let yy = crate::numeric::f32_isize(
-                        (center[1]
-                            + crate::numeric::f64_f32(f64::from(x)) * ex[1]
-                            + crate::numeric::f64_f32(f64::from(y)) * ey[1])
-                            .floor(),
-                    );
-                    let expect = x.abs().max(y.abs()) != 1;
-                    if xx < 0
-                        || yy < 0
-                        || xx >= (w).cast_signed()
-                        || yy >= (h).cast_signed()
-                        || image[(yy).cast_unsigned() * w + (xx).cast_unsigned()] != expect
-                    {
-                        e += 1;
-                        if e > 3 {
-                            continue 'locations;
-                        }
-                    }
-                }
-            }
-            if e <= 3 {
-                let d = crate::numeric::isize_f32(dx * dx + dy * dy) / module.powi(2);
-                candidates.push((
-                    crate::numeric::f64_f32(f64::from(e)) * 3. + d * 0.04,
-                    center,
-                ));
-            }
-        }
-    }
-    candidates.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let mut out: Vec<[f32; 2]> = Vec::new();
-    for (_, p) in candidates {
-        if out
-            .iter()
-            .all(|q| (p[0] - q[0]).hypot(p[1] - q[1]) > module)
-        {
-            out.push(p);
-        }
-        if out.len() == 4 {
-            break;
-        }
-    }
-    out
-}
-#[cfg(test)]
-mod alignment_cache_tests {
-    #[test]
-    fn sampling_tables_preserve_exact_ranked_centers() {
-        let mut state = 0x1357_9bdf_u32;
-        for kind in 0..240 {
-            let bits: Vec<_> = (0..33 * 29)
-                .map(|_| {
-                    state ^= state << 13;
-                    state ^= state >> 17;
-                    state ^= state << 5;
-                    match kind {
-                        0 => false,
-                        1 => true,
-                        _ => state & 1 != 0,
-                    }
-                })
-                .collect();
-            for (guess, ex, ey) in [
-                ([16.5, 14.5], [1., 0.], [0., 1.]),
-                ([2.5, 3.1], [2.1, 0.3], [-0.2, 1.7]),
-                ([31.2, 27.8], [3.2, -0.5], [0.4, 2.8]),
-            ] {
-                assert_eq!(
-                    super::alignment(&bits, 33, 29, guess, ex, ey),
-                    super::alignment_reference(&bits, 33, 29, guess, ex, ey)
-                );
-            }
         }
     }
 }

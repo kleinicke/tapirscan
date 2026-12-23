@@ -1,5 +1,5 @@
 //! Bounded rMQR finder search with format-first rejection and timing refinement.
-use super::{map, single};
+use super::{map, outer};
 use crate::{Detection, numeric::usize_f32 as f, rmqr, rmqr_tables as tables};
 
 type Transform = [f32; 8];
@@ -325,16 +325,13 @@ pub fn detect(
                 continue;
             }
             let mut candidates = Vec::new();
-            for (quad, span) in [
-                (finder.quad, 3.),
-                (single::outer_quad(image, w, h, finder), 7.),
-            ] {
+            for (quad, span) in [(finder.quad, 3.), (outer::quad(image, w, h, finder), 7.)] {
                 let Some(quad) = quad else {
                     continue;
                 };
                 for rotation in 0..4 {
                     for mirror in [false, true] {
-                        let frame = single::frame(quad, rotation, mirror, span);
+                        let frame = outer::frame(quad, rotation, mirror, span);
                         for scale in [1., 0.96, 1.04] {
                             for angle in [0., -0.04, 0.04] {
                                 let t = transform(frame, scale, angle);

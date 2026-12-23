@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- QR codes on curved, bent or creased surfaces, seen at a steep angle, with a covered
+  finder pattern or cut by the edge of the image are read more often in every mode, at
+  slightly less computing time. On photos that were not used for tuning, Medium reads
+  1,820 instead of 1,746 of 2,254 QR codes, and Low 1,805 instead of 1,713.
 - Every mode reads linear codes printed light on dark; Low did not read them at all, and
   Medium only one per photo without other reads. On 550 inverted test photos, Medium
   reads 317 instead of 208 codes and Low 225 instead of 16, for 1 % more time on

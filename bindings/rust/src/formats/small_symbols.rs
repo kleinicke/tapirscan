@@ -199,7 +199,7 @@ mod tests {
 
     #[test]
     fn a_symbol_too_small_for_its_finder_patterns_reads_once() {
-        let pixels = photo(&QR, 1.2, 0.3, [70., 90.]);
+        let pixels = photo(&QR, 1.25, 0.5, [70., 90.]);
         let direct = scan_reader(&pixels, SIDE, SIDE, QR_CODE, 1);
         assert!(direct.barcodes.is_empty());
         let scan = read(&pixels, [SIDE; 2], QR_CODE | AZTEC, false, &[direct]);
