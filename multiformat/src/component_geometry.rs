@@ -1,117 +1,141 @@
 //! Bounded connected-component geometry shared by matrix finder detectors.
 type Quad = [[f32; 2]; 4];
-fn outline(
-    bits: &[bool],
+/// The four-connected components of a window `[left, top, right, bottom]` of a threshold
+/// image, each traced once however many places in it are looked up.
+pub(crate) struct Components<'a> {
+    bits: &'a [bool],
     width: usize,
-    start_coord: [usize; 2],
-    bounds: [usize; 4],
-    count_range: [f32; 2],
-) -> Option<Vec<[f32; 2]>> {
-    let [left, top, right, bottom] = bounds;
-    let [x, y] = start_coord;
-    if x <= left || y <= top || x + 1 >= right || y + 1 >= bottom {
-        return None;
-    }
-    let span = right - left;
-    let height = bottom - top;
-    let color = bits[y * width + x];
-    let mut seen = vec![false; span * height];
-    let mut stack = vec![(x, y)];
-    let mut row_min = vec![right; height];
-    let mut row_max = vec![left; height];
-    let mut count = 0;
-    while let Some((x, y)) = stack.pop() {
-        let row = (y - top) * span;
-        if seen[row + x - left] {
-            continue;
+    window: [usize; 4],
+    /// Components with more pixels are not traced to their end.
+    most: f32,
+    /// The number of the component traced at each pixel of the window, from 1.
+    labels: Vec<u8>,
+    /// The pixels and the hull of each component that lies inside the window.
+    traced: Vec<Option<(usize, Vec<[f32; 2]>)>>,
+}
+
+impl<'a> Components<'a> {
+    pub(crate) fn new(bits: &'a [bool], width: usize, window: [usize; 4], most: f32) -> Self {
+        let [left, top, right, bottom] = window;
+        Self {
+            bits,
+            width,
+            window,
+            most,
+            labels: vec![0; (right - left) * (bottom - top)],
+            traced: Vec::new(),
         }
+    }
+
+    /// The number, the pixels and the hull of the component at `[x, y]`, unless it reaches
+    /// the border of the window or is too large.
+    pub(crate) fn at(&mut self, [x, y]: [usize; 2]) -> Option<(u8, usize, &[[f32; 2]])> {
+        let [left, top, right, bottom] = self.window;
         if x <= left || y <= top || x + 1 >= right || y + 1 >= bottom {
             return None;
         }
-        let mut a = x;
-        let mut b = x + 1;
-        while a > left && bits[y * width + a - 1] == color && !seen[row + a - 1 - left] {
-            a -= 1;
+        let mut label = self.labels[(y - top) * (right - left) + x - left];
+        if label == 0 {
+            label = u8::try_from(self.traced.len() + 1).ok()?;
+            let traced = self.trace([x, y], label);
+            self.traced.push(traced);
         }
-        while b < right && bits[y * width + b] == color && !seen[row + b - left] {
-            b += 1;
-        }
-        if a == left || b == right {
-            return None;
-        }
-        seen[row + a - left..row + b - left].fill(true);
-        count += b - a;
-        if crate::numeric::usize_f32(count) > count_range[1] {
-            return None;
-        }
-        row_min[y - top] = row_min[y - top].min(a);
-        row_max[y - top] = row_max[y - top].max(b - 1);
-        // Four-connected component: adjacent rows overlap this span exactly.
-        for yy in [y - 1, y + 1] {
-            let mut xx = a;
-            while xx < b {
-                let at = (yy - top) * span + xx - left;
-                if bits[yy * width + xx] == color && !seen[at] {
-                    stack.push((xx, yy));
-                    xx += 1;
-                    while xx < b
-                        && bits[yy * width + xx] == color
-                        && !seen[(yy - top) * span + xx - left]
-                    {
+        let (count, hull) = self.traced[usize::from(label) - 1].as_ref()?;
+        Some((label, *count, hull))
+    }
+
+    fn trace(&mut self, [x, y]: [usize; 2], label: u8) -> Option<(usize, Vec<[f32; 2]>)> {
+        let (bits, width, labels) = (self.bits, self.width, &mut self.labels);
+        let [left, top, right, bottom] = self.window;
+        let span = right - left;
+        let height = bottom - top;
+        let color = bits[y * width + x];
+        let mut stack = vec![(x, y)];
+        let mut row_min = vec![right; height];
+        let mut row_max = vec![left; height];
+        let mut count = 0;
+        while let Some((x, y)) = stack.pop() {
+            let row = (y - top) * span;
+            match labels[row + x - left] {
+                0 => {}
+                other if other == label => continue,
+                // The rest of a component whose tracing ended early.
+                _ => return None,
+            }
+            if x <= left || y <= top || x + 1 >= right || y + 1 >= bottom {
+                return None;
+            }
+            // Runs are labelled whole.
+            let mut a = x;
+            let mut b = x + 1;
+            while a > left && bits[y * width + a - 1] == color {
+                a -= 1;
+            }
+            while b < right && bits[y * width + b] == color {
+                b += 1;
+            }
+            if a == left || b == right {
+                return None;
+            }
+            labels[row + a - left..row + b - left].fill(label);
+            count += b - a;
+            if crate::numeric::usize_f32(count) > self.most {
+                return None;
+            }
+            row_min[y - top] = row_min[y - top].min(a);
+            row_max[y - top] = row_max[y - top].max(b - 1);
+            // Four-connected component: adjacent rows overlap this span exactly.
+            for yy in [y - 1, y + 1] {
+                let row = (yy - top) * span;
+                let open =
+                    |x: usize| bits[yy * width + x] == color && labels[row + x - left] != label;
+                let mut xx = a;
+                while xx < b {
+                    if open(xx) {
+                        stack.push((xx, yy));
+                        xx += 1;
+                        while xx < b && open(xx) {
+                            xx += 1;
+                        }
+                    } else {
                         xx += 1;
                     }
-                } else {
-                    xx += 1;
                 }
             }
         }
-    }
-    if crate::numeric::usize_f32(count) < count_range[0] {
-        return None;
-    }
-    // Row endpoints preserve the convex hull of the complete pixel squares.
-    let mut boundary = Vec::new();
-    for (y, (&a, &b)) in row_min.iter().zip(&row_max).enumerate() {
-        if a == right {
-            continue;
+        // Row endpoints preserve the convex hull of the complete pixel squares.
+        let mut boundary = Vec::new();
+        for (y, (&a, &b)) in row_min.iter().zip(&row_max).enumerate() {
+            if a == right {
+                continue;
+            }
+            let y = crate::numeric::usize_f32(y + top);
+            boundary.extend([
+                [crate::numeric::usize_f32(a), y],
+                [crate::numeric::usize_f32(b) + 1., y],
+                [crate::numeric::usize_f32(b) + 1., y + 1.],
+                [crate::numeric::usize_f32(a), y + 1.],
+            ]);
         }
-        let y = crate::numeric::usize_f32(y + top);
-        boundary.extend([
-            [crate::numeric::usize_f32(a), y],
-            [crate::numeric::usize_f32(b) + 1., y],
-            [crate::numeric::usize_f32(b) + 1., y + 1.],
-            [crate::numeric::usize_f32(a), y + 1.],
-        ]);
+        Some((count, crate::dm_detect::hull(boundary)))
     }
-    Some(crate::dm_detect::hull(boundary))
 }
 
+/// The quadrilateral of the component at `seed`, if it lies inside `window` and the number
+/// of its pixels in `count_range`.
 pub(crate) fn quad(
     bits: &[bool],
     width: usize,
     seed: [usize; 2],
-    bounds: [usize; 4],
-    count_range: [f32; 2],
+    window: [usize; 4],
+    [least, most]: [f32; 2],
 ) -> Option<Quad> {
-    crate::dm_detect::quad(outline(bits, width, seed, bounds, count_range)?)
-}
-/// The quadrilaterals of the component at `seed`: its hull reduced to four
-/// vertices and the enclosing quadrilateral of supporting hull edges.
-pub fn quads(
-    bits: &[bool],
-    width: usize,
-    seed: [usize; 2],
-    bounds: [usize; 4],
-    count_range: [f32; 2],
-    limited: &mut bool,
-) -> Option<Vec<Quad>> {
-    let hull = outline(bits, width, seed, bounds, count_range)?;
-    Some(
-        crate::dm_detect::quad(hull.clone())
-            .into_iter()
-            .chain(crate::dm_detect::enclosing_quad(&hull, 0., limited))
-            .collect(),
-    )
+    let mut components = Components::new(bits, width, window, most);
+    let (_, count, hull) = components.at(seed)?;
+    if crate::numeric::usize_f32(count) < least {
+        return None;
+    }
+    crate::dm_detect::quad(hull.to_vec())
 }
 
 #[cfg(test)]
@@ -150,15 +174,17 @@ mod tests {
                     })
                     .collect();
                 let hull = crate::dm_detect::hull(boundary);
-                for limits in [[0., 2000.], [5., 30.], [30., 200.]] {
-                    let expected = if (limits[0]..=limits[1])
-                        .contains(&crate::numeric::usize_f32(pixels.len()))
-                    {
-                        Some(hull.clone())
-                    } else {
-                        None
-                    };
-                    assert_eq!(outline(&bits, w, [15, 15], [0, 0, w, w], limits), expected);
+                for most in [2000., 200., 30.] {
+                    let mut components = Components::new(&bits, w, [0, 0, w, w], most);
+                    let inside = crate::numeric::usize_f32(pixels.len()) <= most;
+                    let expected = inside.then_some((1, pixels.len(), hull.as_slice()));
+                    // Every other pixel of the component finds the first trace again, also
+                    // the part that a component too large was not traced to.
+                    for &(x, y) in &pixels {
+                        let found = components.at([x, y]);
+                        assert_eq!(found.is_some(), inside);
+                        assert!(found.is_none() || found == expected);
+                    }
                 }
             }
         }

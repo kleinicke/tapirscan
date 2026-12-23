@@ -259,9 +259,9 @@ pub(crate) mod tests {
     #[test]
     fn small_symbol_reads_only_on_the_enlarged_window() {
         let side = 160;
-        // Modules of 1.3 pixels leave the grid samplers unable to read the symbol
+        // Modules of 1.35 pixels leave the grid samplers unable to read the symbol
         // although its bullseye is found.
-        let (gray, center) = frame(1.3, side);
+        let (gray, center) = frame(1.35, side);
         for policy in POLICIES {
             assert!(read(&gray, side, policy, 0).is_empty());
             let retried = read(&gray, side, policy, 1);

@@ -669,63 +669,88 @@ fn centered(t: &[f32; 8], n: usize) -> [f32; 8] {
         t[7] / d,
     ]
 }
-fn ring_quads(
+/// The grids that match the bullseye among those whose rings 2, 3 or 5 are outlined by a
+/// component around the center, all grids of ring 2, and whether an outline was cut short. A
+/// connected ring supplies projective geometry even when a square, uniform-scale template
+/// cannot fit a perspective view.
+fn ring_transforms(
     bits: &[bool],
-    size: [usize; 2],
+    [w, h]: [usize; 2],
     center: &Center,
-    theta: f32,
-    module: f32,
-    ring: usize,
-    limited: &mut bool,
-) -> Option<Vec<[f32; 8]>> {
-    let [w, h] = size;
-    let x = crate::numeric::f32_isize(
-        (center.x + theta.cos() * crate::numeric::usize_f32(ring) * module).floor(),
-    );
-    let y = crate::numeric::f32_isize(
-        (center.y + theta.sin() * crate::numeric::usize_f32(ring) * module).floor(),
-    );
-    let color = ring.is_multiple_of(2);
-    if x < 0
-        || y < 0
-        || x >= (w).cast_signed()
-        || y >= (h).cast_signed()
-        || bits[(y).cast_unsigned() * w + (x).cast_unsigned()] != color
-    {
-        return None;
+) -> ([Vec<[f32; 8]>; 2], bool) {
+    /// Least and most of the expected number of pixels of a ring.
+    const AREA: [f32; 2] = [0.5, 1.75];
+    const LARGEST: f32 = 1.2;
+    /// Places in modules at which two grids are compared.
+    const CORNERS: [[f32; 2]; 4] = [[-4., -4.], [4., -4.], [4., 4.], [-4., 4.]];
+    let mut limited = false;
+    let mut transforms: Vec<[f32; 8]> = Vec::new();
+    let mut outlined = Vec::new();
+    // Ring 5 and one more, at the largest scale.
+    let radius = center.module * LARGEST * 7. + 2.;
+    let near = |v: f32, end: usize| crate::numeric::f32_usize(v.max(0.)).min(end);
+    let window = [
+        near((center.x - radius).floor(), w),
+        near((center.y - radius).floor(), h),
+        near((center.x + radius).ceil(), w),
+        near((center.y + radius).ceil(), h),
+    ];
+    let expected = |ring: f32, module: f32| 8. * ring * module * module;
+    let most = expected(5., center.module * LARGEST) * AREA[1];
+    let mut components = crate::component_geometry::Components::new(bits, w, window, most);
+    let mut tried = Vec::new();
+    for degrees in [0_f32, 30., 60.] {
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        for scale in [1., 0.8, LARGEST] {
+            let module = center.module * cos.max(sin) * scale;
+            for ring in [3_u8, 5, 2] {
+                let along = f32::from(ring) * module;
+                let place = [center.x + cos * along, center.y + sin * along];
+                if place[0] >= crate::numeric::usize_f32(w)
+                    || place[1] >= crate::numeric::usize_f32(h)
+                {
+                    continue;
+                }
+                let seed = place.map(crate::numeric::f32_usize);
+                if bits[seed[1] * w + seed[0]] != ring.is_multiple_of(2) {
+                    continue;
+                }
+                let Some((number, count, hull)) = components.at(seed) else {
+                    continue;
+                };
+                let share = crate::numeric::usize_f32(count) / expected(f32::from(ring), module);
+                if !(AREA[0]..=AREA[1]).contains(&share) || tried.contains(&(number, ring)) {
+                    continue;
+                }
+                tried.push((number, ring));
+                let half = f32::from(ring) + 0.5;
+                let square = [[-half, -half], [half, -half], [half, half], [-half, half]];
+                let inscribed = crate::dm_detect::quad(hull.to_vec());
+                let enclosing = crate::dm_detect::enclosing_quad(hull, 0., &mut limited);
+                for quad in inscribed.into_iter().chain(enclosing) {
+                    let Some(grid) = qr_detect::homography(square, quad) else {
+                        continue;
+                    };
+                    let same = |previous: &[f32; 8]| {
+                        CORNERS.iter().all(|&[x, y]| {
+                            let [here, there] =
+                                [&grid, previous].map(|grid| qr_detect::map(grid, x, y));
+                            (here[0] - there[0]).hypot(here[1] - there[1]) < module * 0.3
+                        })
+                    };
+                    if ring == 2 {
+                        outlined.push(grid);
+                    }
+                    if template_error(bits, w, h, &centered(&grid, 9), 8) <= 8
+                        && !transforms.iter().any(same)
+                    {
+                        transforms.push(grid);
+                    }
+                }
+            }
+        }
     }
-    let radius =
-        crate::numeric::f32_isize((module * crate::numeric::usize_f32(ring + 2)).ceil()) + 2;
-    let left = (crate::numeric::f32_isize(center.x.floor()) - radius).max(0);
-    let top = (crate::numeric::f32_isize(center.y.floor()) - radius).max(0);
-    let right = (crate::numeric::f32_isize(center.x.ceil()) + radius).min((w).cast_signed());
-    let bottom = (crate::numeric::f32_isize(center.y.ceil()) + radius).min((h).cast_signed());
-    let expected_area = module * module * 8. * crate::numeric::usize_f32(ring);
-    let quads = crate::component_geometry::quads(
-        bits,
-        w,
-        [(x).cast_unsigned(), (y).cast_unsigned()],
-        [
-            (left).cast_unsigned(),
-            (top).cast_unsigned(),
-            (right).cast_unsigned(),
-            (bottom).cast_unsigned(),
-        ],
-        [expected_area * 0.5, expected_area * 1.75],
-        limited,
-    )?;
-    let half = crate::numeric::usize_f32(ring) + 0.5;
-    Some(
-        quads
-            .into_iter()
-            .filter_map(|quad| {
-                qr_detect::homography(
-                    [[-half, -half], [half, -half], [half, half], [-half, half]],
-                    quad,
-                )
-            })
-            .collect(),
-    )
+    ([transforms, outlined], limited)
 }
 // Full Aztec symbols have alternating reference tracks every sixteen modules.
 // These tracks constrain sampling away from the small central finder, where a
@@ -958,36 +983,8 @@ impl Search {
             }) {
                 continue;
             }
-            // A connected inner ring supplies projective geometry even when a
-            // square, uniform-scale template cannot fit a perspective view.
-            let mut transforms = Vec::new();
-            for degrees in [0_f32, 30., 60.] {
-                let theta = degrees.to_radians();
-                for scale in [1., 0.8, 1.2] {
-                    let module = c.module * theta.cos().abs().max(theta.sin().abs()) * scale;
-                    for ring in [3, 5, 2] {
-                        for t in ring_quads(bits, [w, h], &c, theta, module, ring, &mut limited)
-                            .into_iter()
-                            .flatten()
-                        {
-                            let error = template_error(bits, w, h, &centered(&t, 9), 8);
-                            if error <= 8
-                                && !transforms.iter().any(|previous: &[f32; 8]| {
-                                    [[-4., -4.], [4., -4.], [4., 4.], [-4., 4.]].iter().all(
-                                        |&[x, y]| {
-                                            let a = qr_detect::map(previous, x, y);
-                                            let b = qr_detect::map(&t, x, y);
-                                            (a[0] - b[0]).hypot(a[1] - b[1]) < module * 0.3
-                                        },
-                                    )
-                                })
-                            {
-                                transforms.push(t);
-                            }
-                        }
-                    }
-                }
-            }
+            let ([mut transforms, mut outlined], cut_short) = ring_transforms(bits, [w, h], &c);
+            limited |= cut_short;
             let mut grids = Vec::new();
             for degrees in (0..90).step_by(3) {
                 let theta = crate::numeric::f64_f32(f64::from(degrees)).to_radians();
@@ -1003,12 +1000,9 @@ impl Search {
             limited |= grids.len() > 12;
             for (_, theta, module) in grids.into_iter().take(12) {
                 transforms.push(transform(&c, theta, module, 0));
-                for t in ring_quads(bits, [w, h], &c, theta, module, 2, &mut limited)
-                    .into_iter()
-                    .flatten()
-                {
-                    transforms.push(t);
-                }
+                // Where a square template finds rings, the outline of ring 2 may place the
+                // symbol better than it matches the other rings.
+                transforms.append(&mut outlined);
             }
             let original_transforms = transforms.len();
             for scale in [0.975, 1.025, 0.95, 1.05, 0.92, 1.08] {
