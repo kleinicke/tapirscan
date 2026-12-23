@@ -7,7 +7,6 @@
 //! four-bit codeword. Symbols with little error correction must also show the
 //! standard pad codewords, which keeps random grids from passing as M1/M2 reads.
 use crate::multiformat::bit_reader::BitReader;
-use crate::multiformat::numeric::usize_u32;
 use crate::multiformat::qr::Payload;
 use crate::multiformat::{encoding, qr, reed_solomon};
 
@@ -54,18 +53,9 @@ pub const fn format_position(i: usize) -> (usize, usize) {
 /// Symbol number, mask and bit distance of the closest format word; `None` when
 /// two words are equally close.
 pub fn read_format(word: u16) -> Option<(usize, usize, u32)> {
-    let mut best = (0, u32::MAX);
-    let mut tied = false;
-    for (data, &code) in FORMAT_WORDS.iter().enumerate() {
-        let e = (word ^ code).count_ones();
-        if e < best.1 {
-            best = (data, e);
-            tied = false;
-        } else if e == best.1 {
-            tied = true;
-        }
-    }
-    (!tied).then_some((best.0 >> 2, best.0 & 3, best.1))
+    let distances = FORMAT_WORDS.iter().map(|code| (word ^ code).count_ones());
+    let (data, errors) = qr::nearest(distances)?;
+    Some((data >> 2, data & 3, errors))
 }
 
 /// Side length of symbol number `symbol`.
@@ -100,7 +90,6 @@ fn layout(n: usize) -> Vec<(usize, usize)> {
 /// Segments of the corrected data stream; returns bytes, text and the bit
 /// position after the terminator.
 fn parse(data: &[u8], version: usize, data_bits: usize) -> Option<(Vec<u8>, String, usize)> {
-    const ALPHANUMERIC: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:";
     let mut bits = BitReader::with_end(data, data_bits);
     let terminator = 2 * version + 1;
     let mut bytes = Vec::new();
@@ -124,56 +113,11 @@ fn parse(data: &[u8], version: usize, data_bits: usize) -> Option<(Vec<u8>, Stri
             _ => return None,
         };
         let count = bits.take(count_bits)?;
-        let mut segment = Vec::new();
-        match mode {
-            0 => {
-                let mut left = count;
-                while left > 0 {
-                    let n = left.min(3);
-                    let x = bits.take([0, 4, 7, 10][n])?;
-                    if x >= 10usize.pow(usize_u32(n)) {
-                        return None;
-                    }
-                    segment.extend(format!("{x:0n$}").as_bytes());
-                    left -= n;
-                }
-            }
-            1 => {
-                let mut left = count;
-                while left >= 2 {
-                    let x = bits.take(11)?;
-                    if x >= 2025 {
-                        return None;
-                    }
-                    segment.extend([ALPHANUMERIC[x / 45], ALPHANUMERIC[x % 45]]);
-                    left -= 2;
-                }
-                if left == 1 {
-                    segment.push(*ALPHANUMERIC.get(bits.take(6)?)?);
-                }
-            }
-            2 => {
-                for _ in 0..count {
-                    segment.push(bits.take(8)?.to_le_bytes()[0]);
-                }
-            }
-            _ => {
-                for _ in 0..count {
-                    let x = bits.take(13)?;
-                    let a = (x / 192) * 256 + x % 192;
-                    let value = a + if a < 0x1f00 { 0x8140 } else { 0xc140 };
-                    segment.extend([(value >> 8).to_le_bytes()[0], value.to_le_bytes()[0]]);
-                }
-            }
-        }
+        let mode = [1, 2, 4, 8][mode];
+        let segment = qr::segment(&mut bits, mode, count)?;
         // Micro QR has no ECI. Shift JIS is not guessed for byte data: it has a
         // kanji mode for it.
-        let eci = match mode {
-            0 | 1 => Some(3),
-            2 => None,
-            _ => Some(20),
-        };
-        text.push_str(&encoding::decode_segment(&segment, eci)?);
+        text.push_str(&encoding::decode_segment(&segment, qr::own_encoding(mode))?);
         bytes.extend(segment);
     }
     if bytes.is_empty() {

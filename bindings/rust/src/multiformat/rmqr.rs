@@ -39,20 +39,10 @@ fn format(matrix: &[bool], w: usize, h: usize) -> Option<usize> {
             let (x, y) = format_position(bit, w, h, copy == 1);
             value | (u32::from(matrix[y * w + x]) << bit)
         });
-        let mut best = (0, 19);
-        let mut tied = false;
-        for (index, &code) in codes.iter().enumerate() {
-            let error = (word ^ code).count_ones();
-            if error < best.1 {
-                best = (index, error);
-                tied = false;
-            } else if error == best.1 {
-                tied = true;
-            }
-        }
-        if best.1 <= 3 && !tied {
-            decoded[copy] = Some(best.0);
-        }
+        let distances = codes.iter().map(|&code| (word ^ code).count_ones());
+        decoded[copy] = qr::nearest(distances)
+            .filter(|best| best.1 <= 3)
+            .map(|best| best.0);
     }
     match decoded {
         [Some(a), Some(b)] if a == b => Some(a),
@@ -180,7 +170,7 @@ pub fn decode_matrix(matrix: &[bool], width: usize, height: usize) -> Option<qr:
     }
     let stream = codewords(matrix, width, height, table::TOTAL_CODEWORDS[version])?;
     let (data, corrected) = correct(&stream, table::DATA_CODEWORDS[info], table::BLOCKS[info])?;
-    let mut payload = qr::parse_rmqr(&data, version)?;
+    let mut payload = qr::parse(&data, version, true)?;
     payload.corrected = corrected;
     Some(payload)
 }

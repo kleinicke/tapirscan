@@ -222,36 +222,21 @@ pub fn decode_matrix(matrix: &[bool], n: usize) -> Option<Payload> {
         return None;
     }
     let version = (n - 17) / 4;
-    let (a, b) = format_coordinates(n);
-    let read = |p: &[(usize, usize)]| {
-        p.iter().enumerate().fold(0u16, |s, (i, &(x, y))| {
-            s | (u16::from(matrix[y * n + x]) << i)
-        })
-    };
-    let fa = read(&a);
-    let fb = read(&b);
-    let mut best = (0, 16);
-    let mut tied = false;
-    for data in 0..32 {
-        let code = format_code(data);
-        let e = (fa ^ code).count_ones().min((fb ^ code).count_ones());
-        if e < best.1 {
-            best = (data, e);
-            tied = false;
-        } else if e == best.1 {
-            tied = true;
-        }
-    }
-    if best.1 > 3 || tied {
+    let copies = format_copies(matrix, n);
+    let (format, errors) = nearest((0..32).map(|data| {
+        let [a, b] = copies.map(|copy| (copy ^ format_code(data)).count_ones());
+        a.min(b)
+    }))?;
+    if errors > 3 {
         return None;
     }
-    let level = match best.0 >> 3 {
+    let level = match format >> 3 {
         1 => 0,
         0 => 1,
         3 => 2,
         _ => 3,
     };
-    let mask = (best.0 & 7) as usize;
+    let mask = format & 7;
     let layout = LAYOUTS[version - 1].get_or_init(|| layout(version));
     let code: Vec<u8> = layout
         .as_chunks::<8>()
@@ -299,205 +284,175 @@ pub fn decode_matrix(matrix: &[bool], n: usize) -> Option<Payload> {
     }
     Some(Payload {
         corrected,
-        ..parse(&data, version)?
+        ..parse(&data, version, false)?
     })
 }
-fn text_segment(bytes: &[u8], eci: Option<usize>) -> Option<String> {
-    encoding::decode(bytes, eci)
-}
-pub(crate) fn parse_rmqr(data: &[u8], version: usize) -> Option<Payload> {
-    parse_segments(data, version, true)
-}
-fn parse(data: &[u8], version: usize) -> Option<Payload> {
-    parse_segments(data, version, false)
-}
-#[expect(
-    clippy::too_many_lines,
-    reason = "The QR segment dispatcher shares version-dependent lengths, ECI, FNC1 and structured-append state."
-)]
-/// The payload of the data codewords; the caller counts the corrections.
-fn parse_segments(data: &[u8], v: usize, rectangular: bool) -> Option<Payload> {
-    let mut structured_append = None;
-    let mut bits = BitReader::new(data);
+/// The bytes of a segment of `count` characters: numeric (mode 1), alphanumeric (2), bytes
+/// (4), kanji (8) or hanzi (13).
+pub(crate) fn segment(bits: &mut BitReader, mode: usize, count: usize) -> Option<Vec<u8>> {
+    const ALPHANUMERIC: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:";
     let mut out = Vec::new();
-    let mut text = String::new();
-    let mut gs1 = false;
+    match mode {
+        1 => {
+            for at in (0..count).step_by(3) {
+                let n = (count - at).min(3);
+                let x = bits.take([0, 4, 7, 10][n])?;
+                if x >= 10usize.pow(usize_u32(n)) {
+                    return None;
+                }
+                out.extend(format!("{x:0n$}").as_bytes());
+            }
+        }
+        2 => {
+            for _ in 0..count / 2 {
+                let x = bits.take(11)?;
+                out.extend([*ALPHANUMERIC.get(x / 45)?, ALPHANUMERIC[x % 45]]);
+            }
+            if count % 2 == 1 {
+                out.push(*ALPHANUMERIC.get(bits.take(6)?)?);
+            }
+        }
+        4 => {
+            for _ in 0..count {
+                out.push(bits.take(8)?.to_le_bytes()[0]);
+            }
+        }
+        _ => {
+            for _ in 0..count {
+                let x = bits.take(13)?;
+                let value = if mode == 8 {
+                    let a = (x / 192) * 256 + x % 192;
+                    a + if a < 0x1f00 { 0x8140 } else { 0xc140 }
+                } else {
+                    let a = (x / 96) * 256 + x % 96;
+                    a + if a < 0x3bf { 0xa1a1 } else { 0xa6a1 }
+                };
+                out.extend([(value >> 8).to_le_bytes()[0], value.to_le_bytes()[0]]);
+            }
+        }
+    }
+    Some(out)
+}
+/// The character set (ECI) of the modes that name one themselves.
+pub(crate) fn own_encoding(mode: usize) -> Option<usize> {
+    match mode {
+        1 | 2 => Some(3),
+        8 => Some(20),
+        13 => Some(29),
+        _ => None,
+    }
+}
+/// The length of the character counts in the mode's segments.
+fn count_bits(mode: usize, version: usize, rectangular: bool) -> Option<usize> {
+    let kind = [1, 2, 4, 8].iter().position(|&kind| kind == mode);
+    if rectangular {
+        use crate::multiformat::rmqr_tables as t;
+        let counts = [
+            &t::NUMERIC_CCI,
+            &t::ALPHANUM_CCI,
+            &t::BYTE_CCI,
+            &t::KANJI_CCI,
+        ];
+        return counts[kind?].get(version).copied();
+    }
+    let size = usize::from(version > 9) + usize::from(version > 26);
+    let counts = [[10, 12, 14], [9, 11, 13], [8, 16, 16], [8, 10, 12]];
+    let hanzi = (mode == 13).then_some(3);
+    Some(counts[kind.or(hanzi)?][size])
+}
+/// The payload of the data codewords; the caller counts the corrections.
+pub(crate) fn parse(data: &[u8], version: usize, rectangular: bool) -> Option<Payload> {
+    let mut payload = Payload::default();
+    let mut bits = BitReader::new(data);
     let mut eci = None;
     let mode_bits = if rectangular { 3 } else { 4 };
     while bits.remaining() >= mode_bits {
-        let raw_mode = bits.take(mode_bits)?;
-        let mode = if rectangular {
-            match raw_mode {
-                3 => 4,
-                4 => 8,
-                6 => 9,
-                other => other,
-            }
-        } else {
-            raw_mode
+        let mode = match (rectangular, bits.take(mode_bits)?) {
+            (true, 3) => 4,
+            (true, 4) => 8,
+            (true, 6) => 9,
+            (_, mode) => mode,
         };
-        if mode == 0 {
-            break;
-        }
-        if mode == 5 {
-            gs1 = true;
-            continue;
-        }
-        if mode == 9 {
-            gs1 = true;
-            bits.take(8)?;
-            continue;
-        }
-        if mode == 3 {
-            if structured_append.is_some() || !out.is_empty() {
-                return None;
-            }
-            let index = bits.take(4)? + 1;
-            let count = bits.take(4)? + 1;
-            let parity = (bits.take(8)?).to_le_bytes()[0];
-            if index > count {
-                return None;
-            }
-            structured_append = Some(StructuredAppend {
-                index,
-                count,
-                parity: Some(parity),
-                id: None,
-            });
-            continue;
-        }
-        if mode == 7 {
-            let b = bits.take(8)?;
-            eci = Some(if b & 0x80 == 0 {
-                b
-            } else if b & 0xC0 == 0x80 {
-                ((b & 0x3F) << 8) | bits.take(8)?
-            } else if b & 0xE0 == 0xC0 {
-                ((b & 0x1F) << 16) | bits.take(16)?
-            } else {
-                return None;
-            });
-            continue;
-        }
-        if mode == 13 && bits.take(4)? != 1 {
-            return None;
-        }
-        let group = if v <= 9 {
-            0
-        } else if v <= 26 {
-            1
-        } else {
-            2
-        };
-        let size = if rectangular {
-            use crate::multiformat::rmqr_tables as t;
-            let counts = match mode {
-                1 => &t::NUMERIC_CCI,
-                2 => &t::ALPHANUM_CCI,
-                4 => &t::BYTE_CCI,
-                8 => &t::KANJI_CCI,
-                _ => return None,
-            };
-            *counts.get(v)?
-        } else {
-            match mode {
-                1 => [10, 12, 14][group],
-                2 => [9, 11, 13][group],
-                4 => [8, 16, 16][group],
-                8 | 13 => [8, 10, 12][group],
-                _ => return None,
-            }
-        };
-        let count = bits.take(size)?;
-        let mut segment = Vec::new();
-        let mut segment_eci = eci;
         match mode {
-            1 => {
-                let mut left = count;
-                while left > 0 {
-                    let n = left.min(3);
-                    let x = bits.take([0, 4, 7, 10][n])?;
-                    if x >= 10usize.pow(usize_u32(n)) {
-                        return None;
+            0 => break,
+            3 => {
+                if payload.structured_append.is_some() || !payload.bytes.is_empty() {
+                    return None;
+                }
+                let index = bits.take(4)? + 1;
+                let count = bits.take(4)? + 1;
+                let parity = Some(bits.take(8)?.to_le_bytes()[0]);
+                if index > count {
+                    return None;
+                }
+                payload.structured_append = Some(StructuredAppend {
+                    index,
+                    count,
+                    parity,
+                    id: None,
+                });
+            }
+            5 => payload.gs1 = true,
+            7 => {
+                let first = bits.take(8)?;
+                eci = Some(match first.to_le_bytes()[0].leading_ones() {
+                    0 => first,
+                    1 => (first & 0x3F) << 8 | bits.take(8)?,
+                    2 => (first & 0x1F) << 16 | bits.take(16)?,
+                    _ => return None,
+                });
+            }
+            9 => {
+                payload.gs1 = true;
+                bits.take(8)?;
+            }
+            _ => {
+                if mode == 13 && bits.take(4)? != 1 {
+                    return None;
+                }
+                let count = bits.take(count_bits(mode, version, rectangular)?)?;
+                let mut segment = segment(&mut bits, mode, count)?;
+                if payload.gs1 && mode == 2 {
+                    // A percent sign is the separator, a pair of them the sign itself.
+                    let mut rest = segment.iter().peekable();
+                    let mut separated = Vec::new();
+                    while let Some(&byte) = rest.next() {
+                        let sign = byte != b'%' || rest.next_if_eq(&&b'%').is_some();
+                        separated.push(if sign { byte } else { 29 });
                     }
-                    segment.extend(format!("{x:0n$}").as_bytes());
-                    left -= n;
+                    segment = separated;
                 }
+                let text = encoding::decode(&segment, own_encoding(mode).or(eci))?;
+                payload.text.push_str(&text);
+                payload.bytes.extend(segment);
             }
-            2 => {
-                const ALPH: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:";
-                let mut left = count;
-                while left >= 2 {
-                    let x = bits.take(11)?;
-                    if x >= 2025 {
-                        return None;
-                    }
-                    segment.extend([ALPH[x / 45], ALPH[x % 45]]);
-                    left -= 2;
-                }
-                if left == 1 {
-                    segment.push(*ALPH.get(bits.take(6)?)?);
-                }
-                if gs1 {
-                    let mut transformed = Vec::new();
-                    let mut i = 0;
-                    while i < segment.len() {
-                        if segment[i] == b'%' {
-                            if segment.get(i + 1) == Some(&b'%') {
-                                transformed.push(b'%');
-                                i += 2;
-                                continue;
-                            }
-                            transformed.push(29);
-                        } else {
-                            transformed.push(segment[i]);
-                        }
-                        i += 1;
-                    }
-                    segment = transformed;
-                }
-            }
-            4 => {
-                for _ in 0..count {
-                    segment.push((bits.take(8)?).to_le_bytes()[0]);
-                }
-            }
-            8 | 13 => {
-                for _ in 0..count {
-                    let x = bits.take(13)?;
-                    let value = if mode == 8 {
-                        let a = (x / 192) * 256 + x % 192;
-                        a + if a < 0x1f00 { 0x8140 } else { 0xc140 }
-                    } else {
-                        let a = (x / 96) * 256 + x % 96;
-                        a + if a < 0x3bf { 0xa1a1 } else { 0xa6a1 }
-                    };
-                    segment.extend([(value >> 8).to_le_bytes()[0], (value).to_le_bytes()[0]]);
-                }
-                segment_eci = Some(if mode == 8 { 20 } else { 29 });
-            }
-            _ => return None,
         }
-        text.push_str(&text_segment(
-            &segment,
-            if matches!(mode, 1 | 2) {
-                Some(3)
-            } else {
-                segment_eci
-            },
-        )?);
-        out.extend(segment);
     }
-    if out.is_empty() {
-        return None;
-    }
-    Some(Payload {
-        structured_append,
-        bytes: out,
-        text,
-        gs1,
-        ..Payload::default()
+    (!payload.bytes.is_empty()).then_some(payload)
+}
+
+/// The two copies of the format word of a sampled grid.
+fn format_copies(matrix: &[bool], n: usize) -> [u16; 2] {
+    let (a, b) = format_coordinates(n);
+    [a, b].map(|copy| {
+        let bits = copy.iter().map(|&(x, y)| u16::from(matrix[y * n + x]));
+        bits.enumerate().fold(0, |word, (i, bit)| word | bit << i)
     })
+}
+
+/// The place and the distance of the least of `distances`; none if two are equally small.
+pub(crate) fn nearest(distances: impl Iterator<Item = u32>) -> Option<(usize, u32)> {
+    let mut best = None;
+    let mut least = u32::MAX;
+    for (place, distance) in distances.enumerate() {
+        if distance < least {
+            least = distance;
+            best = Some((place, distance));
+        } else if distance == least {
+            best = None;
+        }
+    }
+    best
 }
 
 /// Whether both format copies of a sampled grid lie within two bits of the same
@@ -506,13 +461,7 @@ pub fn format_copies_agree(matrix: &[bool], n: usize) -> bool {
     if n < 21 || matrix.len() != n * n {
         return false;
     }
-    let (a, b) = format_coordinates(n);
-    let read = |p: &[(usize, usize)]| {
-        p.iter().enumerate().fold(0u16, |v, (i, &(x, y))| {
-            v | (u16::from(matrix[y * n + x]) << i)
-        })
-    };
-    let (a, b) = (read(&a), read(&b));
+    let [a, b] = format_copies(matrix, n);
     (0..32).any(|d| {
         let c = format_code(d);
         (a ^ c).count_ones() <= 2 && (b ^ c).count_ones() <= 2
@@ -566,7 +515,7 @@ mod structured_tests {
                     .fold(0_u8, |v, (i, &b)| v | (b << (7 - i)))
             })
             .collect();
-        let read = parse(&bytes, 1).unwrap();
+        let read = parse(&bytes, 1, false).unwrap();
         assert_eq!(read.text, "3456");
         assert_eq!(
             read.structured_append,

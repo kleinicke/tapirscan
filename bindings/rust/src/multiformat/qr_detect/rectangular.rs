@@ -1,7 +1,7 @@
 //! Bounded rMQR finder search with format-first rejection and timing refinement.
 use super::{map, outer};
 use crate::multiformat::numeric::{f32_usize, usize_f32 as f};
-use crate::multiformat::{Detection, binarization, regions, rmqr, rmqr_tables as tables};
+use crate::multiformat::{Detection, binarization, qr, regions, rmqr, rmqr_tables as tables};
 
 type Transform = [f32; 8];
 fn module(image: &[bool], size: [usize; 2], t: &Transform, x: usize, y: usize) -> Option<bool> {
@@ -42,14 +42,9 @@ fn header(image: &[bool], size: [usize; 2], t: &Transform) -> Option<usize> {
         let (x, y) = rmqr::left_format_position(bit);
         word |= u32::from(module(image, size, t, x, y)?) << bit;
     }
-    let mut best = (usize::MAX, 19);
-    for (i, &value) in tables::FORMAT_INFO_LEFT.iter().enumerate() {
-        let distance = (word ^ value).count_ones();
-        if distance < best.1 {
-            best = (i, distance);
-        }
-    }
-    (best.1 <= 1).then_some(best.0)
+    let codes = tables::FORMAT_INFO_LEFT.iter();
+    let (format, errors) = qr::nearest(codes.map(|code| (word ^ code).count_ones()))?;
+    (errors <= 1).then_some(format)
 }
 /// Timing columns, from the finder's side, before which a candidate frame is judged: a
 /// frame taken from the finder alone drifts by several modules over the far columns
