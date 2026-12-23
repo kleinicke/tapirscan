@@ -7,7 +7,7 @@ use crate::formats::{
 use crate::four_state::{self, Bar, Row};
 use crate::{
     Detection, australia_post, binarization, intelligent_mail, japan_post, kix, mailmark,
-    postal_gray, postnet, regions, rm4scc,
+    postal_gray, postal_strip, postnet, regions, rm4scc,
 };
 
 /// Every postal format read by this module.
@@ -127,7 +127,12 @@ pub fn detect(
         let (rows, stopped) = four_state::rows(bits, width, height, mask & TWO_STATE != 0);
         limited |= stopped.is_some();
         early_stop |= stopped.is_some_and(|y| 2 * y < height);
+        // A row that goes on beyond an end may be a part of a symbol half in shadow.
+        let open = rows.iter().filter(|row| row.open != [false; 2]);
+        let copies = open.filter_map(|row| postal_strip::rows(image, size, row));
+        let longer = copies.take(MAX_COPIES).flatten().collect();
         consume(rows, &selected, regions, &mut reads);
+        consume(longer, &selected, regions, &mut reads);
     }
     if effort > 0 && reads.is_empty() {
         let readable = |row: &Row| read(row, &selected).is_some();
@@ -139,6 +144,9 @@ pub fn detect(
     }
     (reads, limited)
 }
+
+/// Most straight copies of a threshold image's rows that are searched for longer ones.
+const MAX_COPIES: usize = 16;
 
 /// Shortest side of a frame's half-size copy.
 const REDUCED_MIN_SIDE: usize = 600;
@@ -287,5 +295,27 @@ mod tests {
         let reads = read_reduced(&gray, [width, height], 1, KIX);
         let texts: Vec<&str> = reads.iter().map(|r| r.text.as_str()).collect();
         assert_eq!(texts, ["2500GG30250"]);
+    }
+
+    #[test]
+    fn symbols_half_in_shadow_read() {
+        // zint --barcode=POSTNET -d 12345 --dump
+        let (tall, all) = ("80 A0 88 28 20 88 82 22", "AA AA AA AA AA AA AA AA");
+        let symbols = [
+            (KIX, KIX_DUMP, "2500GG30250"),
+            (POSTNET, [tall, all, all], "123455"),
+        ];
+        for (bit, dump, text) in symbols {
+            let (light, width, height) = render_on_paper(&zint_bars(dump), 4., 8., 1);
+            for share in [40, 50, 60] {
+                // The edge of the shadow lies slanted across the bars.
+                let shadow =
+                    |i: usize| i % width + i / width / 4 > width * share / 100 + height / 8;
+                let shaded = light.iter().enumerate();
+                let shaded = shaded.map(|(i, &g)| if shadow(i) { g / 5 * 2 } else { g });
+                let gray: Vec<u8> = shaded.collect();
+                assert_eq!(scan(&gray, width, height, 0, bit), [text], "{share}");
+            }
+        }
     }
 }

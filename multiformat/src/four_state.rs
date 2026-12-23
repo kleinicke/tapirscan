@@ -56,9 +56,9 @@ pub struct Row {
     pub bars: Vec<Bar>,
     /// Start-up, end-up, end-down and start-down corners in image coordinates.
     pub polygon: [[f32; 2]; 4],
-    /// Ink or the image border lies where the next bar beyond an end would be:
-    /// the row may be a part of a longer one.
-    pub open: bool,
+    /// Ink or the image border lies where the next bar beyond the start and the end would
+    /// be: the row may be a part of a longer one.
+    pub open: [bool; 2],
     /// The bars have two heights aligned on one side (POSTNET, PLANET): tall
     /// bars are [`Bar::Full`] and short ones extend to the aligned side only.
     pub two_state: bool,
@@ -72,7 +72,7 @@ impl Row {
         Self {
             bars: self.bars.iter().rev().map(|bar| bar.flipped()).collect(),
             polygon: [c, d, a, b],
-            open: self.open,
+            open: [self.open[1], self.open[0]],
             two_state: self.two_state,
         }
     }
@@ -853,7 +853,7 @@ fn classify_along(
     let last = usize_f64(members.len() - 1);
     Some(Row {
         bars,
-        open: continues(0., -1.) || continues(last, 1.),
+        open: [continues(0., -1.), continues(last, 1.)],
         two_state,
         polygon: [
             point(-0.5, top),
@@ -1101,7 +1101,7 @@ mod tests {
             assert_eq!(rows.len(), 1);
             let row = &rows[0];
             assert!(row.bars == bars || row.rotated().bars == bars);
-            assert_eq!((row.two_state, row.open), (two_state, false));
+            assert_eq!((row.two_state, row.open), (two_state, [false; 2]));
         }
     }
 

@@ -63,7 +63,7 @@ pub fn decode(bars: &[Bar]) -> Option<String> {
 #[must_use]
 pub fn read(row: &Row) -> Option<(String, Row)> {
     // KIX has no check character and a part of an address can be an address.
-    if row.open {
+    if row.open != [false; 2] {
         return None;
     }
     let rotated = row.rotated();
@@ -102,7 +102,7 @@ mod tests {
         let row = Row {
             bars: bars.iter().rev().map(|b| b.flipped()).collect(),
             polygon: [[0.; 2]; 4],
-            open: false,
+            open: [false; 2],
             two_state: false,
         };
         assert_eq!(read(&row).map(|r| r.0).as_deref(), Some("1231FZ13XHS"));

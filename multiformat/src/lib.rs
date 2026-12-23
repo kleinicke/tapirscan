@@ -56,6 +56,7 @@ pub mod pdf_localize;
 pub mod pharmacode;
 pub mod postal;
 mod postal_gray;
+mod postal_strip;
 mod postal_tables;
 pub mod postnet;
 pub mod qr;

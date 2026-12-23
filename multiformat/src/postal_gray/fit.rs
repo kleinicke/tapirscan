@@ -638,8 +638,8 @@ impl<'a> Symbol<'a> {
             self.point(ends[1], 1.)?,
             self.point(ends[0], 1.)?,
         ];
-        let open =
-            self.patch.band.open || self.goes_on(0.5, -1.) || self.goes_on(ends[1] - 0.5, 1.);
+        let open = [(0.5, -1.), (ends[1] - 0.5, 1.)]
+            .map(|(bar, way)| self.patch.band.open || self.goes_on(bar, way));
         let bar = |(up, down): (&f32, &f32)| match (*up > 0.5, *down > 0.5) {
             (true, true) => Bar::Full,
             (true, false) => Bar::Ascender,
