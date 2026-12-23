@@ -32,9 +32,9 @@ const BINS: usize = 36;
 const FEWEST: usize = 2;
 const CELLS: usize = 14;
 /// Cells between two that are joined: the wide elements of a code leave some empty.
-const REACH: i8 = 2;
+const REACH: i8 = 3;
 /// Least part of its rectangle that the cells of a patch fill, and the part below which they
-/// are those of several codes side by side: only neighbours along the bars are joined then.
+/// are those of several codes side by side: only neighbours across the bars are joined then.
 const FILLED: f32 = 0.25;
 const WHOLE: f32 = 0.4;
 /// Least extent of a patch across the bars in pixels.
@@ -244,7 +244,7 @@ pub fn find(gray: &[u8], [w, h]: [usize; 2], known: &[[[f32; 2]; 4]]) -> Vec<Pat
             .clone()
             .flat_map(|dy| steps.clone().map(move |dx| [dx, dy]))
             .collect();
-        // Those to cells beside each other along the bars come first.
+        // Those to cells beside each other across the bars come first.
         let apart = |[dx, dy]: &[i8; 2]| (f32::from(*dy) * cos - f32::from(*dx) * sin).abs() > 1.;
         near.sort_by_key(apart);
         let beside = &near[..near.partition_point(|step| !apart(step))];
@@ -305,6 +305,8 @@ fn patch(
     // A few cells show the direction less well than the rest of the image does.
     let prior = 8.;
     let angle = 0.5 * (double[1] + prior * common[1]).atan2(double[0] + prior * common[0]);
+    // The steps of narrow bars on the raster of pixels turn it towards the nearest axis.
+    let angle = angle + 0.05 * (4. * angle).sin();
     let (sin, cos) = angle.sin_cos();
     let mut bounds = [[f32::INFINITY, f32::NEG_INFINITY]; 2];
     for &cell in members {
@@ -360,8 +362,7 @@ mod tests {
             assert_eq!(patches.len(), 1, "{degrees}: {patches:?}");
             let patch = &patches[0];
             let across = patch.cos * cos + patch.sin * sin;
-            // Bars two pixels wide seem to lie up to four degrees nearer to the axes.
-            assert!(across.abs() > 0.997, "{degrees}: {patch:?}");
+            assert!(across.abs() > 0.9995, "{degrees}: {patch:?}");
             assert!((140. ..175.).contains(&(patch.across[1] - patch.across[0])));
             assert!((40. ..70.).contains(&(patch.along[1] - patch.along[0])));
         }

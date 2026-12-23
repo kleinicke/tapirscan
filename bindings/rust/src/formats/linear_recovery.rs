@@ -145,8 +145,9 @@ fn inside_fraction(quad: &[[f64; 2]; 4], width: usize, height: usize) -> f64 {
     }
     area(&polygon) / whole
 }
-/// Fewest digits of ITF read in the boxes of a finer vote.
+/// Fewest digits of ITF read in the boxes of a finer vote, and in those of a sheet's.
 const FINE_ITF_DIGITS: usize = 8;
+const SHEET_ITF_DIGITS: usize = 6;
 /// Largest residual of MSI fitted to the gray levels of such a box.
 const FINE_MSI_RESIDUAL: f64 = 0.04;
 
@@ -163,11 +164,13 @@ const FIRST_PASS_LINEAR: u64 = PRIMARY_RETAIL
 
 /// Read the linear formats of `mask` in `boxes` of a second vote, then from the gray levels of
 /// those still unread the formats other than EAN/UPC. Such boxes include unread 2D rows, in which MSI
-/// and short ITF, with a weak or no check digit, can read: MSI needs a close fit.
+/// and short ITF, with a weak or no check digit, can read: MSI needs a close fit and ITF
+/// `itf_digits`.
 fn read_boxes(
     image: Image<'_>,
     boxes: &[crate::Proposal],
     mask: u64,
+    itf_digits: usize,
     known: &[Read],
     sampler: &mut barcode_multiformat::fast_profile::Sampler,
 ) -> Result<Vec<Read>, Error> {
@@ -182,7 +185,7 @@ fn read_boxes(
                 || (read.payload.error).is_some_and(|error| error <= FINE_MSI_RESIDUAL)
         }));
     }
-    reads.retain(|read| read.format != "ITF" || read.text.len() >= FINE_ITF_DIGITS);
+    reads.retain(|read| read.format != "ITF" || read.text.len() >= itf_digits);
     Ok(reads)
 }
 
@@ -194,7 +197,47 @@ fn values(reads: &[Read]) -> usize {
     values.len()
 }
 
+/// Whether a part of a longer symbol often reads as such a short or weakly checked value.
+fn is_weak(read: &Read) -> bool {
+    match read.format.as_str() {
+        "ITF" => read.text.len() < FINE_ITF_DIGITS,
+        "Codabar" | "Code39" => read.text.len() < 5,
+        "UPCE" | "EAN8" | "MSIPlessey" | "Pharmacode" | "Industrial25" | "IATA25" | "Matrix25"
+        | "Datalogic25" | "TelepenNumeric" | "Code11" => true,
+        _ => false,
+    }
+}
+
 impl Scanner {
+    /// The last pass over a sheet, with many different `reads`: add those in the boxes of a
+    /// finer vote. A weak read does not hide what lies on the same bars.
+    pub(super) fn look_at_sheet(
+        &mut self,
+        image: Image<'_>,
+        mask: u64,
+        reads: &mut Vec<Read>,
+    ) -> Result<(), Error> {
+        let mask = mask & BOXED_LINEAR;
+        if mask == 0 {
+            return Ok(());
+        }
+        let mut known: Vec<_> = reads.iter().filter(|r| !is_weak(r)).cloned().collect();
+        let outlines: Vec<_> = known.iter().map(|read| read.polygon).collect();
+        let boxes = crate::segment_voting::sheet_boxes(image, values(reads), &outlines);
+        if boxes.is_empty() {
+            return Ok(());
+        }
+        let mut profiles = std::mem::take(&mut self.fast_profiles);
+        let found = profiles.with_source_cache(image.view()?, |sampler| {
+            read_boxes(image, &boxes, mask, SHEET_ITF_DIGITS, &known, sampler)
+        });
+        self.fast_profiles = profiles;
+        let firm = known.len();
+        push_apart(&mut known, found?);
+        reads.extend(known.drain(firm..));
+        Ok(())
+    }
+
     /// The last pass over a frame in which nothing at all was read: the best box of a vote that
     /// counts faint edges as well, then the best ones of a vote on a finer raster, which a
     /// sheet of small symbols needs. Either goes on while its boxes read. The gray levels of
@@ -231,7 +274,7 @@ impl Scanner {
                         found.extend(gray.into_iter().filter_map(|read| requested(read, mask)));
                     }
                     if found.is_empty() {
-                        found = read_boxes(image, &[best], mask, &reads, sampler)?;
+                        found = read_boxes(image, &[best], mask, FINE_ITF_DIGITS, &reads, sampler)?;
                     }
                     misses = if found.is_empty() { misses + 1 } else { 0 };
                     push_apart(&mut reads, found);
@@ -261,11 +304,11 @@ impl Scanner {
             return Ok(None);
         }
         let start = crate::timer::Timer::start();
-        let proposals = crate::segment_voting::localize(image, options.effort).proposals;
         let mut profiles = std::mem::take(&mut self.fast_profiles);
         let mask = mask & FIRST_PASS_LINEAR;
         let found = profiles.with_source_cache(image.view()?, |sampler| {
-            crate::fast_linear::recover_proposals(image, &proposals, mask, sampler)
+            let voted = crate::segment_voting::localize(image, options.effort, sampler)?;
+            crate::fast_linear::recover_proposals(image, &voted.proposals, mask, sampler)
         });
         self.fast_profiles = profiles;
         let (reads, mut regions) = found?;
@@ -297,7 +340,7 @@ impl Scanner {
             let (proposals, further) = if let Some(retail) = retail {
                 (retail.proposals.as_slice(), retail.further.as_slice())
             } else {
-                let voted = crate::segment_voting::localize(image, options.effort);
+                let voted = crate::segment_voting::localize(image, options.effort, sampler)?;
                 localized = voted.proposals;
                 voted_further = voted.more;
                 (localized.as_slice(), voted_further.as_slice())
@@ -406,9 +449,9 @@ impl Scanner {
             // Small reads in a large frame: decode the boxes of a finer vote, the retail
             // scan's when it voted again, with the first boxes' readers and then the gray
             // readers. Retail symbols there are the retail scan's. A very large frame with
-            // several boxes and no linear read votes again too, and so does a sheet.
+            // several boxes and no linear read votes again too.
             if oriented_mask != 0 {
-                use crate::segment_voting::{empty_frame_boxes, fine_boxes, sheet_boxes};
+                use crate::segment_voting::{empty_frame_boxes, fine_boxes};
                 let linear = reads.iter().filter(|read| is_linear_read(read));
                 let linear: Vec<_> = linear.map(|read| read.polygon).collect();
                 let mut boxes = if let Some(fine) = retail.and_then(|retail| retail.fine.clone()) {
@@ -420,13 +463,8 @@ impl Scanner {
                 };
                 boxes.retain(|p| apart(reads, &p.polygon));
                 if !boxes.is_empty() {
-                    let found = read_boxes(image, &boxes, oriented_mask, reads, sampler)?;
-                    push_apart(reads, found);
-                }
-                let known: Vec<_> = reads.iter().map(|read| read.polygon).collect();
-                let boxes = sheet_boxes(image, values(reads), &known);
-                if !boxes.is_empty() {
-                    let found = read_boxes(image, &boxes, oriented_mask, reads, sampler)?;
+                    let mask = oriented_mask;
+                    let found = read_boxes(image, &boxes, mask, FINE_ITF_DIGITS, reads, sampler)?;
                     push_apart(reads, found);
                 }
             }

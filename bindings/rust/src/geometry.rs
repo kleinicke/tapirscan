@@ -57,7 +57,8 @@ pub(crate) fn adjacent_strips(a: &crate::Quad, b: &crate::Quad) -> bool {
 }
 
 /// What the `reads` on `quad` leave of it along its first side: the parts at least half as
-/// long as the shortest read, or all of it without one.
+/// long as the shortest read, or all of it without one. An end of `quad` may cut a symbol, so
+/// a part goes on a quarter of the shortest read beyond it.
 pub(crate) fn open_parts(quad: &crate::Quad, reads: &[crate::Quad]) -> Vec<crate::Quad> {
     let [origin, right, far, down] = *quad;
     let u = [right[0] - origin[0], right[1] - origin[1]];
@@ -80,10 +81,13 @@ pub(crate) fn open_parts(quad: &crate::Quad, reads: &[crate::Quad]) -> Vec<crate
     let least = least.fold(1., f64::min);
     taken.sort_by(|a, b| a[0].total_cmp(&b[0]));
     taken.push([1., 1.]);
+    let more = if taken.len() > 1 { least / 2. } else { 0. };
     let mut from = 0.;
     let mut parts = Vec::new();
     for [start, end] in taken {
         if start - from >= least {
+            let from = if from <= 0. { -more } else { from };
+            let start = if start >= 1. { 1. + more } else { start };
             let near = [from, start].map(|along| lerp(origin, right, along));
             let away = [start, from].map(|along| lerp(down, far, along));
             parts.push([near[0], near[1], away[0], away[1]]);
@@ -153,7 +157,8 @@ mod tests {
         assert_eq!(open_parts(&quad, &[beside]), [quad]);
         let parts = open_parts(&quad, &[part(75., 85.), part(20., 40.)]);
         assert_eq!(parts.len(), 3, "{parts:?}");
-        for (open, [from, to]) in parts.iter().zip([[0., 20.], [40., 75.], [85., 100.]]) {
+        // Those at its ends go on for a quarter of the shorter read.
+        for (open, [from, to]) in parts.iter().zip([[-2.5, 20.], [40., 75.], [85., 102.5]]) {
             for (a, b) in open.iter().zip(part(from, to)) {
                 assert!(distance(*a, b) < 1e-9, "{open:?}");
             }

@@ -8,7 +8,7 @@ use barcode_multiformat::{Detection, Scan, bar_patches};
 
 /// Patches that may fail beyond those that read, in Low and in Medium: in ordinary photos
 /// most are print.
-const PATIENCE: [usize; 2] = [1, 3];
+const PATIENCE: [usize; 2] = [3, 6];
 /// Pixels of the failing patches and of the rows read again on them in one image.
 const PIXELS: f32 = 2.5e6;
 /// Drops of the rows of a symbol per pixel across its bars that are tried in Low and in Medium.

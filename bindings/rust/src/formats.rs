@@ -57,10 +57,10 @@ use barcode_multiformat::{DetectorMode, MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE, Reques
 use scanner_types::EngineScan;
 use serde_json::json;
 
-/// EAN-13 and UPC-A, the formats of the primary retail scanner path.
+/// EAN-13 and UPC-A, the long retail formats.
 pub(crate) const PRIMARY_RETAIL: u64 = EAN13 | UPCA;
 /// EAN-8 and UPC-E, the short retail formats.
-pub(crate) const SHORT_RETAIL: u64 = EAN8 | UPCE;
+const SHORT_RETAIL: u64 = EAN8 | UPCE;
 /// Every linear format other than EAN/UPC that is read in localized boxes.
 const BOXED_LINEAR: u64 = LINEAR_MASK & !RETAIL_MASK;
 
@@ -290,6 +290,7 @@ impl Scanner {
             reads = self.look_again(image, options, mask, tried)?;
             unread = retain_unresolved(unread, &reads);
         }
+        self.look_at_sheet(image, mask, &mut reads)?;
         if had_extras {
             reads = distinct(reads);
             unread = retain_unresolved(unread, &reads);
