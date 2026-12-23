@@ -322,6 +322,22 @@ fn a_box_over_a_part_of_a_symbol_reads_nothing() {
 }
 
 #[test]
+fn an_uneven_itf_symbol_with_thin_bars_reads_with_a_check_digit() {
+    for (text, reads) in [("00062639369651", true), ("00062639369655", false)] {
+        let mut widths = printed(Symbology::Itf, text, 2.7, 0);
+        for (i, width) in widths.iter_mut().enumerate() {
+            *width += if i % 2 == 0 { -0.34 } else { 0.34 };
+        }
+        let (mut gray, ends) = row(&widths, 1.6, 0.6);
+        for (i, level) in gray.iter_mut().enumerate() {
+            *level += 20. * (usize_f32(i) * 1.7).sin();
+        }
+        let found = read([Symbology::Itf], &gray, ends, 1.).map(|found| found.read.text);
+        assert_eq!(found.as_deref(), reads.then_some(text));
+    }
+}
+
+#[test]
 fn symbols_under_glare_or_shading_read() {
     // Glare lightens the bars near one end above the paper elsewhere, and shading
     // darkens the spaces near the other end below the bars elsewhere.

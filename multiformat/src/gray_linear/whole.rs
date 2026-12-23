@@ -104,6 +104,13 @@ fn limits(symbology: Symbology, characters: usize) -> (f32, f32) {
     }
 }
 
+/// Whether `text` is a GTIN of fourteen digits with its check digit, and not all zeros.
+fn is_gtin14(text: &str) -> bool {
+    text.len() == 14
+        && text.bytes().any(|digit| digit != b'0')
+        && text[13..].parse() == Ok(crate::databar::gtin_check(&text[..13]))
+}
+
 impl<'a> Whole<'a> {
     pub(super) fn new(code: &'static Code, row: &'a Row, path: &super::Path) -> Option<Self> {
         /// Bends drawn towards zero, as few characters say little about them.
@@ -171,7 +178,10 @@ impl<'a> Whole<'a> {
         // What does not fit closely may be a part of a longer symbol or other print: its bars
         // seem much wider or narrower than drawn, or it is dark beside it.
         let doubtful = self.light.residual > 0.04;
-        let growth = if doubtful { 0.25 } else { MAX_GROWTH };
+        // The check digit of fourteen digits of ITF speaks for thin bars and uneven ends.
+        let itf14 = symbology == Symbology::Itf && is_gtin14(&read.text);
+        let growth = if doubtful && !itf14 { 0.25 } else { MAX_GROWTH };
+        let uneven = if itf14 { 0.3 } else { 0.15 };
         if self.light.residual > residual
             || lead < least
             || self.sigma > MAX_SIGMA
@@ -183,7 +193,7 @@ impl<'a> Whole<'a> {
         // In a part of a symbol another character is in place of the start or the stop, which
         // the whole hardly shows.
         if (doubtful || !symbology.has_check())
-            && self.end_residual() > (2.5 * self.light.residual).max(0.15)
+            && self.end_residual() > (2.5 * self.light.residual).max(uneven)
         {
             return false;
         }
