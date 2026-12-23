@@ -1,4 +1,4 @@
-use super::{Code, Found, Symbology, read, width};
+use super::{Code, Symbology, read, width};
 use crate::multiformat::blur::phi;
 use crate::multiformat::numeric::{f32_usize, usize_f32};
 
@@ -110,7 +110,8 @@ fn row(widths: &[f32], pitch: f32, blur: f32) -> (Vec<f32>, [f32; 2]) {
 
 /// Read `gray` and check the text, and the ends to a module.
 fn check(symbology: Symbology, gray: &[f32], ends: [f32; 2], pitch: f32, text: &str) {
-    let Found { read, ends: found } = read([symbology], gray, ends, 1.).expect(text);
+    let found = read([symbology], gray, ends, 1.).expect(text);
+    let (read, found) = (found.read, found.ends);
     assert_eq!(read.text, text);
     for (found, end) in found.iter().zip(ends) {
         assert!(((found - end).abs() - 3.).abs() < pitch, "{found} {end}");
@@ -399,6 +400,10 @@ fn short_symbols_without_a_check_must_be_clear() {
         let band = f32_usize(ends[1])..f32_usize(ends[1] + 5.);
         gray[band].iter_mut().for_each(|v| *v -= 90.);
         assert!(read([symbology], &gray, ends, 1.).is_none(), "{text}");
+        // The dark ground around a label.
+        let (mut gray, ends) = row(&widths, 2.5, 0.5);
+        gray[f32_usize(ends[1] + 5.)..].fill(60.);
+        check(symbology, &gray, ends, 2.5, text);
         let (gray, ends) = row(&widths, 2.5, 1.3);
         assert!(read([symbology], &gray, ends, 1.).is_none(), "{text}");
     }

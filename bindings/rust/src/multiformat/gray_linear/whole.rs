@@ -160,7 +160,7 @@ impl<'a> Whole<'a> {
             // Without start, stop and check, only the exact shape speaks for it.
             let few = self.edges().len() < 2 * FEW_BARS;
             let (residual, reach) = if few { (0.012, 6.) } else { (0.025, 2.6) };
-            let beside = self.beside(reach);
+            let beside = self.beside(reach, reach);
             return self.light.residual <= residual
                 && self.sigma <= 1.1
                 && self.growth.abs() <= 0.2
@@ -208,7 +208,7 @@ impl<'a> Whole<'a> {
         } else {
             (2.6, 0.45)
         };
-        let beside = self.beside(reach);
+        let beside = self.beside(reach, 2.6);
         if beside.modules < 1.5 || (doubtful || !symbology.has_check()) && beside.dark > dark {
             return false;
         }
@@ -468,37 +468,51 @@ impl<'a> Whole<'a> {
         (0..shapes.count).map(sample).collect()
     }
 
-    fn beside(&self, reach: f32) -> Beside {
+    /// What lies up to `reach` modules beside the symbol, without the dark ground around a label
+    /// that begins at least `margin` modules from the bars.
+    fn beside(&self, reach: f32, margin: f32) -> Beside {
+        /// Modules of dark ground, more than any element has.
+        const GROUND: usize = 6;
         let modules = self.modules();
-        let last = usize_f32(self.row.len() - 1);
         let mut beside = Beside {
             dark: 0.,
             modules: f32::INFINITY,
         };
         for (end, side) in [(0., -1.), (modules, 1.)] {
+            let dark = |distance: f32| self.dark(modules, end + side * distance);
             let mut inside = 0.;
             // Blurred bars reach about this far.
             let mut distance = (0.75 + 1.5 * self.sigma).min(2.);
-            while distance < reach {
-                let places =
-                    [-0.375, -0.125, 0.125, 0.375].map(|part| end + side * (distance + part));
-                if places
-                    .iter()
-                    .any(|&m| !(0. ..=last).contains(&self.at(modules, m)))
-                {
+            while distance < reach
+                && let Some(value) = dark(distance)
+            {
+                inside = distance;
+                let ground = |i| dark(distance + usize_f32(i)).is_some_and(|value| value > 0.5);
+                if value > 0.3 && distance >= margin && (1..=GROUND).all(ground) {
                     break;
                 }
-                let dark = places.map(|m| {
-                    let (gain, base) = self.light.at(share(m, self.seen.len()));
-                    (self.row.at(self.level, self.at(modules, m)) - base) / gain
-                });
-                beside.dark = beside.dark.max(dark.iter().sum::<f32>() / 4.);
-                inside = distance;
+                beside.dark = beside.dark.max(value);
                 distance += 0.5;
             }
             beside.modules = beside.modules.min(inside);
         }
         beside
+    }
+
+    /// The mean darkness of `module` of a symbol `modules` wide or of one beside it, if the row
+    /// reaches that far.
+    fn dark(&self, modules: f32, module: f32) -> Option<f32> {
+        let last = usize_f32(self.row.len() - 1);
+        let mut sum = 0.;
+        for part in [-0.375, -0.125, 0.125, 0.375] {
+            let place = self.at(modules, module + part);
+            if !(0. ..=last).contains(&place) {
+                return None;
+            }
+            let (gain, base) = self.light.at(share(module + part, self.seen.len()));
+            sum += (self.row.at(self.level, place) - base) / gain;
+        }
+        Some(sum / 4.)
     }
 }
 
