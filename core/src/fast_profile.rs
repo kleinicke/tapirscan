@@ -44,7 +44,6 @@ pub struct Sampler {
     source_cache: Vec<SourceCacheEntry>,
     values: Vec<f32>,
     /// Reused copy of `values` for contrast hypotheses.
-    restore_scratch: Vec<f32>,
     positions: Vec<f64>,
     envelope: Vec<[f32; 4]>,
     widths: Vec<f32>,
@@ -203,23 +202,6 @@ impl Sampler {
             self.source_cache_used += 1;
             self.cache_current = Some(index);
         }
-    }
-    /// Restore a bounded profile contrast hypothesis without changing source positions.
-    pub fn restore_contrast(&mut self, strength: f32) {
-        self.cache_current = None;
-        let mut original = std::mem::take(&mut self.restore_scratch);
-        original.clone_from(&self.values);
-        let n = original.len();
-        for i in 0..n {
-            let blurred = (original[i.saturating_sub(2)]
-                + original[i.saturating_sub(1)] * 4.
-                + original[i] * 6.
-                + original[(i + 1).min(n - 1)] * 4.
-                + original[(i + 2).min(n - 1)])
-                / 16.;
-            self.values[i] = (original[i] + strength * (original[i] - blurred)).clamp(0., 255.);
-        }
-        self.restore_scratch = original;
     }
     /// No threshold method can create transitions below eight gray levels.
     /// Gray levels of the last sampled line.
@@ -630,25 +612,6 @@ mod tests {
         assert_eq!(decoded, vec![digits]);
     }
     #[test]
-    fn contrast_restoration_preserves_source_coordinates_and_flat_profiles() {
-        let pixels = [127; 300];
-        let mut sampler = Sampler::default();
-        sampler.sample(
-            ImageView::new(&pixels, 100, 3, 1, 100).unwrap(),
-            [0., 1.],
-            [99., 1.],
-        );
-        let positions = sampler.positions.clone();
-        let values = sampler.values.clone();
-        let count = sampler.samples;
-        sampler.restore_contrast(2.);
-        assert_eq!(sampler.positions, positions);
-        assert_eq!(sampler.samples, count);
-        assert_eq!(sampler.values, values);
-        sampler.threshold(true);
-        assert!(sampler.runs.len() <= 2);
-    }
-    #[test]
     fn uniform_profiles_do_not_invent_bars() {
         for value in [0, 127, 255] {
             let image = vec![value; 300];
@@ -763,7 +726,7 @@ mod scoped_source_cache_tests {
                     cached.sample_limited(image, a, b, 1.5, 1536);
                     plain.sample_limited(image, a, b, 1.5, 1536);
                     // Adaptive threshold reads the previous run widths. Both histories
-                    // include reversed runs and changes in source-restoration policy.
+                    // include reversed runs.
                     for local in [true, false] {
                         cached.threshold(local);
                         plain.threshold(local);
@@ -774,11 +737,6 @@ mod scoped_source_cache_tests {
                         plain.adaptive_threshold();
                         compare(cached, &plain);
                     }
-                    cached.restore_contrast(1.5);
-                    plain.restore_contrast(1.5);
-                    cached.threshold(true);
-                    plain.threshold(true);
-                    compare(cached, &plain);
                 }
             }
         });

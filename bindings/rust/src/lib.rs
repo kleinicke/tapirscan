@@ -259,7 +259,4 @@ pub mod formats;
 #[cfg(not(feature = "low"))]
 mod signal_recovery;
 
-#[cfg(not(feature = "low"))]
-use fast_linear as recovery_admission;
-
 mod matrix_frontend;

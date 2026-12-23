@@ -37,8 +37,6 @@
 //! | other linear formats in retail boxes                         |   | x |
 //! | stripe boxes for unread or label frames (sparse search)      |   | x |
 //! | large batch frames: half-scale retail boxes                  |   | x |
-//! | short retail contrast hypothesis                             |   | x |
-//! | Code 128/39/ITF/93 contrast retries (8 proposals)            |   | x |
 //! | nothing at all read: best boxes of votes with faint edges    |   |   |
 //! | and on a finer raster                                        |   | x |
 //! | deduplication; texture and fragments dropped; ranking        | x | x |
@@ -296,11 +294,10 @@ impl Scanner {
         if let Some(first) = first_result(image, &reads, &unread, raw.as_ref(), options, &start)? {
             return Ok(first);
         }
-        let mut deferred_reads = Vec::new();
         // Every selection with a linear format, including DataBar and DataBar Expanded
         // together or next to 2D formats, decodes the localized boxes.
         if mask & (RETAIL_MASK | BOXED_LINEAR) != 0 {
-            deferred_reads = self.recover_linear_regions(
+            self.recover_linear_regions(
                 image,
                 options,
                 mask,
@@ -322,11 +319,6 @@ impl Scanner {
         if had_extras {
             reads = distinct(reads);
             unread = retain_unresolved(unread, &reads);
-        }
-        // Deferred physical-instance claims must survive the generic overlap
-        // cleanup: an existing read was not sufficient proof of their identity.
-        if options.include_regions {
-            unread.extend(deferred_reads);
         }
         reads = crate::linear_duplicates::merge_output(reads, image);
         ranked_result(

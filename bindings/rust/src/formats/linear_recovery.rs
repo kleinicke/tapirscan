@@ -1,6 +1,6 @@
 //! Ordered, bounded recovery of linear symbols inside localized source regions.
 use super::{
-    BOXED_LINEAR, PRIMARY_RETAIL, SHORT_RETAIL, contains_point, first_result, is_label_sheet_sized,
+    BOXED_LINEAR, PRIMARY_RETAIL, first_result, is_label_sheet_sized,
     is_large_frame, is_linear_read, requested,
 };
 use crate::format_registry::LINEAR_MASK;
@@ -280,7 +280,7 @@ impl Scanner {
         primary: Option<&crate::Result>,
         reads: &mut Vec<Read>,
         unread: &mut Vec<Region>,
-    ) -> Result<Vec<Region>, Error> {
+    ) -> Result<(), Error> {
         let mut profiles = std::mem::take(&mut self.fast_profiles);
         let result = profiles.with_source_cache(
             crate::ImageView::new(
@@ -291,7 +291,6 @@ impl Scanner {
                 image.stride,
             )?,
             |sampler| {
-                let mut deferred_reads = Vec::new();
                 let localized;
                 let voted_further;
                 // The first boxes and voting's boxes beyond its limit: the primary scan's, or
@@ -321,7 +320,7 @@ impl Scanner {
                     if options.include_regions {
                         unread.extend(pending);
                     }
-                    return Ok(deferred_reads);
+                    return Ok(());
                 }
                 // A sheet of symbols read through many of its first boxes: decode the further
                 // segment-voting boxes that no read covers. Boxes of one symbol can each read
@@ -392,7 +391,7 @@ impl Scanner {
                         if options.include_regions {
                             unread.extend(pending);
                         }
-                        return Ok(deferred_reads);
+                        return Ok(());
                     }
                 }
                 reads.extend(found);
@@ -421,79 +420,6 @@ impl Scanner {
                         {
                             reads.push(read);
                         }
-                    }
-                }
-                // Independent short-code source hypothesis, bounded to unresolved proposals.
-                if reads.is_empty() && mask & SHORT_RETAIL != 0 {
-                    let unresolved: Vec<_> = proposals.iter().take(4).copied().collect();
-                    let (extra, regions) = crate::fast_linear::recover_proposals_as(
-                        image,
-                        &unresolved,
-                        mask & SHORT_RETAIL,
-                        sampler,
-                        1.5,
-                    )?;
-                    for r in extra {
-                        // Preserve existing physical owners and require separate source rows.
-                        if r.support < 4
-                            || reads
-                                .iter()
-                                .any(|old| overlap_quads(&r.polygon, &old.polygon).0 > 0.)
-                        {
-                            continue;
-                        }
-                        reads.push(r);
-                    }
-                    if options.include_regions {
-                        pending.extend(regions);
-                    }
-                }
-                // Reuse the existing source proposals and gray-profile sampler. A
-                // decoded region only suppresses a retry when it contains every corner
-                // of that proposal; one read never ends scanning of the whole image.
-                // MSI's and Codabar's narrow elements blur like Code 39's; their two-width
-                // models guard the restored profiles.
-                let recovery_mask =
-                    mask & (CODE128 | CODE39 | ITF | CODE93 | MSI_PLESSEY | CODABAR);
-                if recovery_mask != 0 {
-                    let unresolved: Vec<_> = proposals
-                        .iter()
-                        .filter(|proposal| {
-                            !reads.iter().any(|read| {
-                                proposal
-                                    .polygon
-                                    .iter()
-                                    .all(|point| contains_point(*point, &read.polygon))
-                            })
-                        })
-                        .take(8)
-                        .copied()
-                        .collect();
-                    let (extra, regions) = crate::fast_linear::recover_proposals_as(
-                        image,
-                        &unresolved,
-                        recovery_mask,
-                        sampler,
-                        2.,
-                    )?;
-                    if !extra.is_empty() {
-                        let (reconciled, deferred) = crate::recovery_admission::append_recovered(
-                            std::mem::take(reads),
-                            extra,
-                            image,
-                            sampler,
-                            2.,
-                        );
-                        *reads = reconciled;
-                        deferred_reads.extend(deferred);
-                        *reads = crate::linear_duplicates::merge_selected(
-                            std::mem::take(reads),
-                            image,
-                            recovery_mask & CODE93 != 0,
-                        );
-                    }
-                    if options.include_regions {
-                        pending.extend(regions);
                     }
                 }
                 // Bars blurred together, or about one pixel wide, leave no edges to
@@ -550,7 +476,7 @@ impl Scanner {
                 if options.include_regions {
                     unread.extend(pending);
                 }
-                Ok(deferred_reads)
+                Ok(())
             },
         );
         self.fast_profiles = profiles;

@@ -139,48 +139,6 @@ fn glare_across_the_bars_does_not_split_one_symbol() {
     );
 }
 #[test]
-fn selected_code93_ownership_preserves_separate_equal_labels() {
-    let mut pixels = vec![255; 320 * 160];
-    for y in 10..150 {
-        for x in 40..280 {
-            pixels[y * 320 + x] = if (x - 40) / 3 % 3 == 0 { 20 } else { 220 };
-        }
-    }
-    let read = |top, bottom| {
-        let mut r = crate::read::Read::primary(
-            [0; 13],
-            [[40., top], [280., top], [280., bottom], [40., bottom]],
-            7,
-            0,
-            vec![],
-        );
-        r.format = "Code93".into();
-        r.text = "SAME-CODE".into();
-        r
-    };
-    let reads = vec![read(20., 50.), read(110., 140.)];
-    let scan = |pixels: &[u8], enabled| {
-        merge_selected(
-            reads.clone(),
-            Image {
-                data: pixels,
-                width: 320,
-                height: 160,
-                channels: 1,
-                stride: 320,
-            },
-            enabled,
-        )
-    };
-    if !crate::LOW_FAST_PATH {
-        assert_eq!(scan(&pixels, false).len(), 2);
-    }
-    assert_eq!(scan(&pixels, true).len(), 1);
-    pixels[79 * 320..81 * 320].fill(255);
-    assert_eq!(scan(&pixels, true).len(), 2);
-}
-
-#[test]
 fn crossing_bands_share_ink_but_an_oblique_separator_breaks_the_proof() {
     let mut pixels = vec![255; 320 * 260];
     for y in 20..240 {
@@ -418,7 +376,6 @@ fn footprints_arbitrate_different_payloads_only_on_connected_source_bars() {
         support,
         polygon: [[60., y - 2.], [252., y - 2.], [252., y + 2.], [60., y + 2.]],
         geometry_changed: false,
-        allow_code93: false,
         merged: Vec::new(),
         payload: (),
     };
@@ -454,7 +411,6 @@ mod assembled_rows {
             support,
             polygon,
             geometry_changed: false,
-            allow_code93: false,
             merged: Vec::new(),
             payload: (),
         }
@@ -554,6 +510,6 @@ mod assembled_rows {
                 .get("assembled_rows")
                 .is_none()
         );
-        assert!(unwrap(wrap(read, false)).assembled_rows);
+        assert!(unwrap(wrap(read)).assembled_rows);
     }
 }

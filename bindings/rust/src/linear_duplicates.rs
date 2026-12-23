@@ -705,7 +705,6 @@ struct Read<T> {
     support: u64,
     polygon: Quad,
     geometry_changed: bool,
-    allow_code93: bool,
     /// Outlines of the reads of the same symbol merged into this one, and of theirs.
     merged: Vec<Quad>,
     payload: T,
@@ -720,8 +719,8 @@ impl<T> Read<T> {
         !self.text.is_empty()
             && (matches!(
                 self.format.as_str(),
-                "EAN13" | "UPCA" | "EAN8" | "UPCE" | "Code128" | "Code39" | "ITF"
-            ) || (self.allow_code93 && self.format == "Code93")
+                "EAN13" | "UPCA" | "EAN8" | "UPCE" | "Code128" | "Code39" | "Code93" | "ITF"
+            )
                 // Every mode localizes these from shared boxes as well as the full-image scan.
                 || matches!(
                     self.format.as_str(),
@@ -733,8 +732,7 @@ impl<T> Read<T> {
                         | "DataBarLimited"
                         | "MSIPlessey"
                 )
-                || barcode_multiformat::linear::is_unchecked_opt_in(&self.format)
-                || (crate::LOW_FAST_PATH && self.format == "Code93"))
+                || barcode_multiformat::linear::is_unchecked_opt_in(&self.format))
     }
     fn same_symbol(&self, other: &Self) -> bool {
         self.text == other.text
@@ -1005,7 +1003,7 @@ fn trace_footprints<T>(
 /// Consolidate intermediate reads; decoded outlines stay unchanged.
 #[cfg(any(not(feature = "low"), test))]
 pub(crate) fn merge(reads: Vec<crate::read::Read>, image: Image<'_>) -> Vec<crate::read::Read> {
-    merge_reads(reads, image, false, false)
+    merge_reads(reads, image, false)
 }
 
 /// Consolidate the reads returned to the caller, with outlines grown to the symbol areas.
@@ -1013,29 +1011,15 @@ pub(crate) fn merge_output(
     reads: Vec<crate::read::Read>,
     image: Image<'_>,
 ) -> Vec<crate::read::Read> {
-    merge_reads(reads, image, false, true)
-}
-
-/// Extend source ownership proof for Code93 when a recovery path adds evidence.
-#[cfg(any(not(feature = "low"), test))]
-pub(crate) fn merge_selected(
-    reads: Vec<crate::read::Read>,
-    image: Image<'_>,
-    allow_code93: bool,
-) -> Vec<crate::read::Read> {
-    merge_reads(reads, image, allow_code93, false)
+    merge_reads(reads, image, true)
 }
 
 fn merge_reads(
     reads: Vec<crate::read::Read>,
     image: Image<'_>,
-    allow_code93: bool,
     geometry: bool,
 ) -> Vec<crate::read::Read> {
-    let reads = reads
-        .into_iter()
-        .map(|read| wrap(read, allow_code93))
-        .collect();
+    let reads = reads.into_iter().map(wrap).collect();
     complete_footprints(consolidate(reads, image), image, geometry)
         .into_iter()
         .map(unwrap)
@@ -1043,7 +1027,7 @@ fn merge_reads(
 }
 
 /// A typed read prepared for consolidation; the outlines merged into it earlier stay merged.
-fn wrap(value: crate::read::Read, allow_code93: bool) -> Read<crate::read::Read> {
+fn wrap(value: crate::read::Read) -> Read<crate::read::Read> {
     Read {
         assembled_rows: value.assembled_rows,
         text: value.text.clone(),
@@ -1054,7 +1038,6 @@ fn wrap(value: crate::read::Read, allow_code93: bool) -> Read<crate::read::Read>
         support: value.support,
         polygon: value.polygon,
         geometry_changed: false,
-        allow_code93,
         merged: value.sources.clone(),
         payload: value,
     }
@@ -1104,7 +1087,7 @@ pub(crate) fn merge_fast(
     reads: Vec<crate::read::Read>,
     image: Image<'_>,
 ) -> Vec<crate::read::Read> {
-    let reads = reads.into_iter().map(|read| wrap(read, false)).collect();
+    let reads = reads.into_iter().map(wrap).collect();
     let reads = consolidate(reads, image);
     let ambiguous = reads
         .iter()
@@ -1143,7 +1126,6 @@ pub(crate) fn merge_primary(reads: &mut Vec<crate::Barcode>, image: Image<'_>) {
             support: u64::try_from(read.detection.support).unwrap_or(u64::MAX),
             polygon: read.detection.polygon,
             geometry_changed: false,
-            allow_code93: false,
             merged: Vec::new(),
             payload: read,
         })

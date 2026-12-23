@@ -10,7 +10,6 @@ pub mod qr_grid;
 pub mod run_ean;
 pub mod sampling;
 pub mod scan;
-pub mod short_widths;
 
 // The find-all retail scanner with its localizer and physical-instance
 // reconciliation. Only Medium runs it.

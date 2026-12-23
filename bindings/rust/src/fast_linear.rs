@@ -19,9 +19,7 @@ mod gray;
 mod recovery;
 pub(crate) use gray::{gray_symbologies, read_gray_retail, recover_gray_linear};
 #[cfg(not(feature = "low"))]
-pub(crate) use recovery::{
-    append_recovered, recover_proposals, recover_proposals_as, recover_sheet,
-};
+pub(crate) use recovery::{recover_proposals, recover_sheet};
 
 /// The formats that Low reads in their boxes alone, without a sweep of the image.
 #[cfg(feature = "low")]
@@ -177,7 +175,6 @@ pub(crate) fn scan(
                 image,
                 im,
                 q,
-                0.,
                 mask & crate::format_registry::LINEAR_MASK,
                 continuity_budget,
             )
@@ -409,9 +406,6 @@ struct Candidate<'a> {
     quad: Quad,
     mask: u64,
     dense: bool,
-    /// Strength of the contrast restored in a second round of thresholds, or 0 for none.
-    contrast: f32,
-    restored: bool,
     localized: bool,
     remaining: usize,
     observations: Vec<Observation>,
@@ -423,22 +417,13 @@ struct Candidate<'a> {
 
 impl<'a> Candidate<'a> {
     /// A localized box that nothing has sampled yet.
-    fn new(
-        image: Image<'a>,
-        im: ImageView<'a>,
-        quad: Quad,
-        contrast: f32,
-        mask: u64,
-        remaining: usize,
-    ) -> Self {
+    fn new(image: Image<'a>, im: ImageView<'a>, quad: Quad, mask: u64, remaining: usize) -> Self {
         Self {
             image,
             im,
             quad,
             mask,
             dense: false,
-            contrast,
-            restored: false,
             localized: true,
             remaining,
             observations: Vec::new(),
@@ -455,14 +440,7 @@ impl<'a> Candidate<'a> {
     ) {
         let q = self.quad;
         for mut o in self.observations {
-            // ITF and ordinary Code39 lack mandatory payload checksums; enhanced
-            // profiles require a fourth independent row before acceptance.
-            let required =
-                if self.contrast > 0. && matches!(o.read.format.as_str(), "ITF" | "Code39") {
-                    4
-                } else {
-                    required_support(&o.read.format)
-                };
+            let required = required_support(&o.read.format);
             // Close recovery rows are more correlated than the original grid.
             // Require three confirmations even for checksum-protected formats.
             let confirmation = if recovery {
@@ -675,37 +653,18 @@ fn sample_line_density(
     // The row goes on beyond both ends of the box by 0.15 of its length.
     let ends = [0.15, 1.15].map(|end| end / 1.3 * usize_f32(sampler.samples));
     let dark_ground = gray::dark_ground(sampler.values(), ends, false);
-    let enhanced = candidate.contrast > 0.;
-    // Every threshold on the sampled profile, then for enhanced profiles every
-    // threshold again on the restored one.
-    let methods = if enhanced { 2 * THRESHOLDS } else { THRESHOLDS };
-    for method in 0..methods {
-        candidate.restored = method >= THRESHOLDS;
-        // Code39 has no mandatory checksum. Restored narrow bars can turn H
-        // into B consistently across rows, so only original profiles may add it
-        // and the other bar codes without a check.
-        let active_mask = if candidate.restored {
-            candidate.mask & !UNCHECKED_BARS
-        } else {
-            candidate.mask
-        };
-        if active_mask == 0 {
-            break;
-        }
-        if method == THRESHOLDS {
-            sampler.restore_contrast(candidate.contrast);
-        }
+    for method in 0..THRESHOLDS {
         // Between local extrema, adaptive, and one level for the whole line.
-        match method % THRESHOLDS {
+        match method {
             0 => sampler.threshold(true),
             1 => sampler.adaptive_threshold(),
             _ => sampler.threshold(false),
         }
         let (mut decoded, mut decoded_wide) =
-            decode_runs(candidate, sampler, [a, b], active_mask, row, v);
+            decode_runs(candidate, sampler, [a, b], candidate.mask, row, v);
         if !decoded && dark_ground {
             sampler.first_black ^= true;
-            let mask = active_mask & !linear::DATABAR_LIMITED;
+            let mask = candidate.mask & !linear::DATABAR_LIMITED;
             (decoded, decoded_wide) = decode_runs(candidate, sampler, [a, b], mask, row, v);
             sampler.first_black ^= true;
         }
@@ -714,7 +673,7 @@ fn sample_line_density(
                 candidate,
                 sampler,
                 [a, b],
-                active_mask & !UNCHECKED_BARS,
+                candidate.mask & !UNCHECKED_BARS,
                 row,
                 v,
             );
@@ -739,7 +698,6 @@ fn sample_line_density(
 fn despeckle(candidate: &mut Candidate<'_>, sampler: &mut Sampler) -> bool {
     if !cfg!(feature = "low")
         || !candidate.localized
-        || candidate.restored
         || (candidate.observations.is_empty() && candidate.speck_misses >= SPECK_MISSES)
     {
         return false;
@@ -775,21 +733,8 @@ fn decode_runs(
         let mut decoded =
             linear::decode(&sampler.runs, first, directed_mask(active_mask, from, to));
         supplement_ean(&sampler.runs, first, active_mask, &mut decoded);
-        if candidate.contrast > 0. && decoded.is_empty() {
-            supplement_ean8_visual(
-                &sampler.runs,
-                first,
-                active_mask & linear::EAN8,
-                &mut decoded,
-            );
-        }
         let endpoints = if reverse { [b, a] } else { [a, b] };
-        decoded.retain(|read| {
-            source_quiet(&sampler.runs, read, im, endpoints)
-                && (candidate.contrast <= 0.
-                    || read.format != "UPCE"
-                    || recovered_upce_quiet(&sampler.runs, read, im, endpoints))
-        });
+        decoded.retain(|read| source_quiet(&sampler.runs, read, im, endpoints));
         if reverse {
             sampler.runs.reverse();
         }
@@ -871,31 +816,6 @@ fn source_quiet(
     leading && trailing
 }
 
-// Additional restored short-code evidence must have actual quiet space.
-// Only a real image edge permits the decoder's cropped-margin exception.
-fn recovered_upce_quiet(
-    runs: &[f32],
-    read: &linear::Read,
-    image: ImageView<'_>,
-    endpoints: [[f64; 2]; 2],
-) -> bool {
-    let Some(guard) = runs.get(read.start..read.start + 3) else {
-        return false;
-    };
-    let module = guard.iter().sum::<f32>() / 3.;
-    let boundary = |point: [f64; 2]| {
-        point[0] <= 0.
-            || point[1] <= 0.
-            || point[0] >= usize_f64(image.width - 1)
-            || point[1] >= usize_f64(image.height - 1)
-    };
-    let leading = read.start > 0 && runs[read.start - 1] >= 7.0 * module
-        || read.start == 1 && boundary(endpoints[0]);
-    let trailing = read.end < runs.len() && runs[read.end] >= 7.0 * module
-        || read.end + 1 >= runs.len() && boundary(endpoints[1]);
-    leading && trailing
-}
-
 fn supplement_ean(runs: &[f32], first_black: bool, mask: u64, out: &mut Vec<linear::Read>) {
     if mask & (linear::EAN13 | linear::UPCA) == 0 {
         return;
@@ -936,58 +856,5 @@ fn supplement_ean(runs: &[f32], first_black: bool, mask: u64, out: &mut Vec<line
     }
 }
 
-fn supplement_ean8_visual(runs: &[f32], first_black: bool, mask: u64, out: &mut Vec<linear::Read>) {
-    if mask & linear::EAN8 == 0 {
-        return;
-    }
-    let mut attempts = 0;
-    for start in (usize::from(!first_black)..runs.len().saturating_sub(43)).step_by(2) {
-        let end = start + 43;
-        if start == 0 || out.iter().any(|r| r.start < end && r.end > start) {
-            continue;
-        }
-        // Conservative consequences of the unchanged minimum module and guard gates.
-        let exterior = runs[start - 1].min(runs[end]);
-        if exterior < 4. * 0.79 {
-            continue;
-        }
-        let widths = &runs[start..end];
-        let guard = widths[..3].iter().copied().fold(0_f32, f32::max);
-        if exterior < 4. * guard / 1.66 {
-            continue;
-        }
-        let module = widths.iter().sum::<f32>() / 67.;
-        if exterior < 4. * module {
-            continue;
-        }
-        if attempts >= 16 {
-            break;
-        }
-        attempts += 1;
-        if let Some((digits, cost, _)) =
-            barcode_research_core::short_widths::source_ean8_evidence(widths)
-        {
-            out.push(linear::Read {
-                decoded: true,
-                codabar_start_stop: None,
-                format: "EAN8",
-                text: digits.iter().map(|d| char::from(b'0' + d)).collect(),
-                start,
-                end,
-                error: cost,
-                gs1: false,
-                reader_initialization: false,
-                linked: false,
-            });
-        }
-    }
-}
-
 #[cfg(all(test, feature = "low"))]
 mod tests;
-
-#[cfg(test)]
-mod restored_quiet_tests;
-
-#[cfg(test)]
-mod source_ean8_tests;
