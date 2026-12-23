@@ -486,20 +486,11 @@ fn corrected(finder: &[f32; 6], correction: &[f32; 8]) -> [f32; 8] {
     let [m3, m4, m5] = row(finder[3], finder[4], finder[5]);
     [m0, m1, m2, m3, m4, m5, gx, gy]
 }
-/// Variance of the gray samples at the data module centers within `radius` modules
-/// under `map`, or `None` off the frame. Samples that hit module centers rather than
-/// their edges spread most.
-fn spread(gray: &[u8], w: usize, h: usize, map: &[f32; 8], radius: f32) -> Option<f64> {
+/// Variance of the gray samples at the module centers `cells` under `map`, or `None` off
+/// the frame. Samples that hit module centers rather than their edges spread most.
+fn spread(gray: &[u8], w: usize, h: usize, map: &[f32; 8], cells: &[[f32; 2]]) -> Option<f64> {
     let (mut count, mut sum, mut squares) = (0f64, 0f64, 0f64);
-    for (i, _) in GRID
-        .iter()
-        .enumerate()
-        .filter(|&(_, &position)| position != 0)
-    {
-        let [u, v] = cell(i / 30, i % 30);
-        if u.hypot(v) > radius {
-            continue;
-        }
+    for &[u, v] in cells {
         let value = f64::from(crate::gray_sample::bilinear(gray, w, h, map, u, v)?);
         count += 1.;
         sum += value;
@@ -513,9 +504,17 @@ fn spread(gray: &[u8], w: usize, h: usize, map: &[f32; 8], radius: f32) -> Optio
 fn refine(gray: &[u8], w: usize, h: usize, finder: &[f32; 6]) -> Option<[f32; 8]> {
     let mut correction = [0f32; 8];
     let mut evaluations = 0;
+    let data = GRID
+        .iter()
+        .enumerate()
+        .filter(|(_, position)| **position != 0);
+    let mut cells: Vec<[f32; 2]> = data.map(|(i, _)| cell(i / 30, i % 30)).collect();
+    // The modules near the bullseye first.
+    cells.sort_by(|a, b| a[0].hypot(a[1]).total_cmp(&b[0].hypot(b[1])));
     for (radius, divisor) in REFINE_LEVELS {
+        let cells = &cells[..cells.partition_point(|[u, v]| u.hypot(*v) <= radius)];
         let steps = REFINE_STEPS.map(|step| step / divisor);
-        let mut best = spread(gray, w, h, &corrected(finder, &correction), radius)?;
+        let mut best = spread(gray, w, h, &corrected(finder, &correction), cells)?;
         let mut improved = true;
         while improved && evaluations < REFINE_EVALUATIONS {
             improved = false;
@@ -524,7 +523,7 @@ fn refine(gray: &[u8], w: usize, h: usize, finder: &[f32; 6]) -> Option<[f32; 8]
                     let mut trial = correction;
                     trial[k] += sign * step;
                     evaluations += 1;
-                    if let Some(value) = spread(gray, w, h, &corrected(finder, &trial), radius)
+                    if let Some(value) = spread(gray, w, h, &corrected(finder, &trial), cells)
                         .filter(|&value| value > best)
                     {
                         (best, correction, improved) = (value, trial, true);
@@ -535,14 +534,21 @@ fn refine(gray: &[u8], w: usize, h: usize, finder: &[f32; 6]) -> Option<[f32; 8]
     }
     Some(corrected(finder, &correction))
 }
-/// The symbol read from gray samples under the refinement of `finder`. Symbols of six
+/// The symbol, `light` on dark or dark on light, read from gray samples under the
+/// refinement of `finder`. Symbols of six
 /// pixels per module or more are refined on a copy of their region averaged down to
 /// three to six pixels per module first: there the sharp module edges leave the spread
 /// flat around the module centers, with nothing for the steps to climb.
-fn gray_read(gray: &[u8], w: usize, h: usize, finder: &[f32; 6]) -> Option<crate::qr::Payload> {
+fn gray_read(
+    gray: &[u8],
+    w: usize,
+    h: usize,
+    finder: &[f32; 6],
+    light: bool,
+) -> Option<crate::qr::Payload> {
     let read = |gray: &[u8], w: usize, h: usize, finder: &[f32; 6]| {
         refine(gray, w, h, finder)
-            .and_then(|map| gray_matrix(gray, w, h, &map))
+            .and_then(|map| gray_matrix(gray, w, h, &map, light))
             .and_then(|matrix| maxicode::decode_matrix(&matrix))
     };
     let factor = crate::numeric::f32_usize(finder[0].hypot(finder[3]) / 3.);
@@ -610,10 +616,10 @@ fn averaged_region(
     ];
     Some((patch, width, height, origin))
 }
-/// The module matrix under the projective `map` from gray samples: a module is dark
-/// below the mean of a symbol-wide cut and its six neighbors' mean, as blur pulls a
-/// lone module toward its neighbors.
-fn gray_matrix(gray: &[u8], w: usize, h: usize, map: &[f32; 8]) -> Option<Vec<bool>> {
+/// The module matrix under the projective `map` from gray samples: a module is set below
+/// (`light`: above) the mean of a symbol-wide cut and its six neighbors' mean, as blur
+/// pulls a lone module toward its neighbors.
+fn gray_matrix(gray: &[u8], w: usize, h: usize, map: &[f32; 8], light: bool) -> Option<Vec<bool>> {
     let samples = (0..990)
         .map(|i| {
             let [u, v] = cell(i / 30, i % 30);
@@ -649,7 +655,7 @@ fn gray_matrix(gray: &[u8], w: usize, h: usize, map: &[f32; 8]) -> Option<Vec<bo
                     .flatten()
                     .fold((0f32, 0f32), |(sum, count), v| (sum + v, count + 1.));
                 let local = if count > 0. { sum / count } else { cut };
-                samples[i] < f32::midpoint(cut, local)
+                (samples[i] < f32::midpoint(cut, local)) != light
             })
             .collect(),
     )
@@ -826,6 +832,16 @@ fn enlarged_reads(gray: &[u8], w: usize, h: usize, window: [usize; 4]) -> Vec<De
     }
     reads
 }
+/// The corners in the frame of the symbol whose finder lies as `t` maps it.
+fn outline(t: &[f32; 6]) -> [[f32; 2]; 4] {
+    [
+        [-14.5, -14.433_757],
+        [15.5, -14.433_757],
+        [15.5, 14.433_757],
+        [-14.5, 14.433_757],
+    ]
+    .map(|[x, y]| point(t, x, y))
+}
 /// [`detect`] without the enlarged retries; records the small bullseye windows that
 /// failed the cross checks in `near`.
 fn detect_with(
@@ -886,36 +902,41 @@ fn detect_with(
                 }
                 candidates.sort_by_key(|c| c.0);
                 limited |= candidates.len() > 32;
-                for (error, t) in candidates.into_iter().take(32) {
-                    let polygon = [
-                        [-14.5, -14.433_757],
-                        [15.5, -14.433_757],
-                        [15.5, 14.433_757],
-                        [-14.5, 14.433_757],
-                    ]
-                    .map(|[x, y]| point(&t, x, y));
-                    if error <= 2 {
-                        regions.add(
-                            "MaxiCode",
-                            polygon,
-                            1. - crate::numeric::usize_f32(error)
-                                / crate::numeric::usize_f32(template.len()),
-                            c.support,
-                        );
-                    }
-                    let affine = sample(bits, w, h, &t, [0., 0.]);
-                    let mut read = maxicode::decode_matrix(&affine);
-                    if read.is_none() && error <= 2 && maxicode::primary_corrects(&affine) {
-                        read = perspective_grid().find_map(|tilt| {
-                            maxicode::decode_matrix(&sample(bits, w, h, &t, tilt))
-                        });
-                    }
-                    if read.is_none() && error <= 2 && refined.admit(&c, &t) {
-                        read = gray_read(gray, w, h, &t);
-                    }
+                candidates.truncate(32);
+                for &(error, t) in candidates.iter().filter(|c| c.0 <= 2) {
+                    regions.add(
+                        "MaxiCode",
+                        outline(&t),
+                        1. - crate::numeric::usize_f32(error)
+                            / crate::numeric::usize_f32(template.len()),
+                        c.support,
+                    );
+                }
+                // Every start as the finder has it before the first one is refined.
+                for (refine, &(error, t)) in [false, true]
+                    .into_iter()
+                    .flat_map(|refine| candidates.iter().map(move |c| (refine, c)))
+                {
+                    let read = if !refine {
+                        maxicode::decode_matrix(&sample(bits, w, h, &t, [0., 0.]))
+                    } else if error <= 2 && refined.admit(&c, &t) {
+                        gray_read(gray, w, h, &t, mode >= 2).or_else(|| {
+                            if !maxicode::primary_corrects(&sample(bits, w, h, &t, [0., 0.])) {
+                                return None;
+                            }
+                            perspective_grid().find_map(|tilt| {
+                                maxicode::decode_matrix(&sample(bits, w, h, &t, tilt))
+                            })
+                        })
+                    } else {
+                        None
+                    };
                     if let Some(read) = read {
                         results.push(Detection::from_payload(
-                            "MaxiCode", read, polygon, c.support,
+                            "MaxiCode",
+                            read,
+                            outline(&t),
+                            c.support,
                         ));
                         break 'shapes;
                     }
@@ -973,6 +994,24 @@ mod bounded_work_tests {
         let shape = ellipse(&bits, 200, 200, &center).expect("fitted");
         for (got, want) in shape.iter().zip([xx, xy, yy].map(|v| v * 5.)) {
             assert!((got - want).abs() < 0.15, "{shape:?}");
+        }
+    }
+    #[test]
+    fn light_symbols_have_the_matrix_of_dark_ones() {
+        let (w, h) = (240, 240);
+        let modules: Vec<bool> = (0..990).map(|i| i * i % 7 < 3).collect();
+        let mut dark = vec![230u8; w * h];
+        for (i, _) in modules.iter().enumerate().filter(|(_, set)| **set) {
+            let [x, y] = cell(i / 30, i % 30).map(|v| crate::numeric::f32_usize(v * 6. + 120.));
+            for row in y - 2..=y + 2 {
+                dark[row * w + x - 2..=row * w + x + 2].fill(20);
+            }
+        }
+        let light: Vec<u8> = dark.iter().map(|v| 255 - v).collect();
+        let map = [6., 0., 120., 0., 6., 120., 0., 0.];
+        for (gray, is_light) in [(&dark, false), (&light, true)] {
+            let read = gray_matrix(gray, w, h, &map, is_light);
+            assert_eq!(read.as_ref(), Some(&modules));
         }
     }
     #[test]
