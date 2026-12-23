@@ -27,7 +27,6 @@ pub enum Error {
     BufferLength,
     Geometry,
     Path,
-    Allocation,
     OutputShape,
     Parameters,
 }

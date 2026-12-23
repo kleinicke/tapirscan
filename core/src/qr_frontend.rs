@@ -19,12 +19,6 @@ fn detect(
     qr_detect::detect_with(width, height, regions, binary, POLICY, pass)
 }
 
-/// Scan QR at effort 0.
-#[cfg(test)]
-#[must_use]
-pub fn scan(image: &[u8], width: usize, height: usize) -> Scan {
-    scan_impl(image, width, height, false, 0)
-}
 /// Scan QR; `effort` 1 adds the retries of unread frames.
 #[cfg(test)]
 #[must_use]

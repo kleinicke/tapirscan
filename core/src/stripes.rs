@@ -43,6 +43,7 @@ struct Edge {
     y: f64,
     weight: f64,
 }
+#[allow(dead_code, reason = "Only tests read the work counters.")]
 pub struct Result {
     pub proposals: Vec<Proposal>,
     pub omitted: usize,
@@ -126,6 +127,7 @@ impl Detector {
     /// Detect the primary grid while retaining scratch storage for the next frame.
     /// # Errors
     /// Rejects unsupported image dimensions.
+    #[cfg(test)]
     pub fn detect(&mut self, im: ImageView<'_>) -> std::result::Result<Result, Error> {
         self.detect_at(im, 768.)
     }

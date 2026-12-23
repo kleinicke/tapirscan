@@ -23,9 +23,10 @@ if sys.platform == "win32":
 else:
     import fcntl
 
-# Each mode's engine uses only part of its copy of the core crate. The single
-# multiformat copy and the engine modules are linted normally.
-LIBRARY_LINTS = "#[allow(dead_code, unused_imports)]"
+# Low uses only part of the core modules it shares with Medium, whose copy uses all
+# of them. That copy, the single multiformat copy and the engine modules are linted
+# normally.
+LIBRARY_LINTS = {"low": "#[allow(dead_code, unused_imports)]\n"}
 # Seconds between attempts to take the package lock, and between the messages
 # that say a build is waiting for it.
 POLL_INTERVAL = 0.5
@@ -177,7 +178,7 @@ def assemble(destination: Path) -> None:
         gate = f"#[cfg(tapirscan_mode_{name})]"
         modules.extend(
             [
-                f"{gate}\n{LIBRARY_LINTS}\npub(crate) mod {core};",
+                f"{gate}\n{LIBRARY_LINTS.get(name, '')}pub(crate) mod {core};",
                 f"{gate}\npub(crate) mod {name};",
             ]
         )
