@@ -70,7 +70,7 @@ const NEAR_START: f32 = 0.42;
 /// Largest cost of the elements that many start patterns share, and how many places of
 /// those are tried.
 const SHARED: f32 = 0.2;
-const SHARED_KEPT: usize = 48;
+const SHARED_KEPT: usize = 24;
 /// Light modules before a start further on in the box than its first fifth.
 const CLEAR: f32 = 5.;
 /// Starts followed in either direction.
@@ -304,6 +304,30 @@ impl Code {
         (self.shared, self.least) = (start.len(), 4);
     }
 
+    /// The edges of the character after another as modules after its start, each with its
+    /// share of all characters, as far as blur reaches back.
+    fn next(&self, ratio: f32) -> Vec<(f32, f32)> {
+        const REACH: f32 = 5.;
+        let data = &self.patterns[self.data.clone()];
+        let share = 1. / usize_f32(data.len());
+        let mut edges: Vec<(f32, f32)> = Vec::new();
+        for pattern in data {
+            let (mut at, mut sign) = (0., share);
+            for e in pattern {
+                match edges.iter_mut().find(|edge| (edge.0 - at).abs() < 0.01) {
+                    Some(edge) => edge.1 += sign,
+                    None => edges.push((at, sign)),
+                }
+                at += e.narrow + e.wide * ratio;
+                sign = -sign;
+                if at > REACH {
+                    break;
+                }
+            }
+        }
+        edges
+    }
+
     fn bank(&self, ratio: f32, sigma: f32) -> Bank {
         let quiet = usize_f32(QUIET);
         let lead = quiet + spread(&self.patterns[self.starts.start], ratio, sigma);
@@ -313,10 +337,11 @@ impl Code {
                 .map(|p| width(p, ratio));
             widths.fold(f32::INFINITY, f32::min)
         };
-        let next = narrowest(&self.data) + 1.;
+        let length = narrowest(&self.data) + 1.;
+        let next = self.next(ratio);
         let start = |p: &Pattern| {
             let length = quiet + narrowest(&self.starts) + 0.5;
-            Template::new(p, ratio, sigma, lead, length, true)
+            Template::new(p, ratio, sigma, lead, length, &next)
         };
         Bank {
             ratio,
@@ -325,7 +350,7 @@ impl Code {
             shared: (self.shared > 0).then(|| {
                 let elements = &self.patterns[self.starts.start][..self.shared];
                 let length = quiet + width(elements, ratio) + 0.7;
-                Template::new(elements, ratio, sigma, lead, length, true)
+                Template::new(elements, ratio, sigma, lead, length, &[(0., 1.)])
             }),
             starts: self.patterns[self.starts.clone()]
                 .iter()
@@ -333,14 +358,14 @@ impl Code {
                 .collect(),
             data: self.patterns[self.data.clone()]
                 .iter()
-                .map(|p| Template::new(p, ratio, sigma, 0.5, next, true))
+                .map(|p| Template::new(p, ratio, sigma, 0.5, length, &next))
                 .collect(),
             stops: self
                 .stops
                 .iter()
                 .map(|p| {
                     let length = 0.5 + width(p, ratio) + quiet;
-                    Template::new(p, ratio, sigma, 0.5, length, false)
+                    Template::new(p, ratio, sigma, 0.5, length, &[])
                 })
                 .collect(),
         }
@@ -382,15 +407,15 @@ struct Template {
 }
 
 impl Template {
-    /// `length` modules from `before` modules before the pattern on; a bar follows it if
-    /// `next`.
+    /// `length` modules from `before` modules before the pattern on; `next` holds the edges
+    /// that follow it, as modules after its end and their share.
     fn new(
         pattern: &[Element],
         ratio: f32,
         sigma: f32,
         before: f32,
         length: f32,
-        next: bool,
+        next: &[(f32, f32)],
     ) -> Self {
         let n = f32_usize((length * usize_f32(SUB)).round());
         let mut end = 0.;
@@ -401,10 +426,12 @@ impl Template {
             end += e.narrow + e.wide * ratio;
             sign = -sign;
         }
-        // All patterns followed by a bar end in a space.
-        if next || sign < 0. {
+        // Patterns followed by another end in a space.
+        if sign < 0. {
             edges.push((end, sign));
         }
+        let own = edges.len();
+        edges.extend(next.iter().map(|&(at, share)| (end + at, share)));
         let sum = |edges: &[(f32, f32)], at: f32, of: &dyn Fn(f32) -> f32| -> f32 {
             edges
                 .iter()
@@ -420,13 +447,12 @@ impl Template {
         let norm = centre(&mut shape).sqrt().max(1e-6);
         centre(&mut slope);
         shape.iter_mut().chain(&mut slope).for_each(|v| *v /= norm);
-        let own = &edges[..edges.len() - usize::from(next)];
         Self {
             width: end,
             shape,
             slope,
             norm,
-            tail: from_fn(|i| sum(own, end + place(i) - 0.5, &phi)),
+            tail: from_fn(|i| sum(&edges[..own], end + place(i) - 0.5, &phi)),
         }
     }
 }
@@ -464,11 +490,12 @@ impl Row {
         }
         Self(levels)
     }
-    /// The level for samples of modules `pitch` samples wide.
+    /// The level for samples of modules `pitch` samples wide, about as blurred as the
+    /// sharpest templates even where the symbol is not.
     fn level(&self, pitch: f32) -> usize {
         let mut step = pitch / usize_f32(SUB);
         let mut level = 0;
-        while step >= 1.8 && level + 1 < self.0.len() {
+        while step >= 1.3 && level + 1 < self.0.len() {
             step /= 2.;
             level += 1;
         }
@@ -786,6 +813,8 @@ impl Follower<'_> {
 
     /// The best start patterns of the box.
     fn starts(&mut self, inner: [f32; 2], px: f32) -> Vec<Start> {
+        /// Module widths tried around that of the shared elements.
+        const NEAR: [f32; 3] = [0.95, 1., 1.05];
         let code = self.code;
         let length = inner[1] - inner[0];
         let narrowest = width(&code.patterns[code.starts.start], code.ratios[0]);
@@ -810,16 +839,32 @@ impl Follower<'_> {
         }
         if code.shared > 0 {
             for start in apart(std::mem::take(&mut found), SHARED_KEPT) {
-                // So few elements leave the module width open.
-                for turn in [1. / PITCH_RATIO, 1., PITCH_RATIO] {
-                    let pitch = start.pitch * turn;
+                let Some((left, pitch)) = self.shared_place(start) else {
+                    continue;
+                };
+                for share in NEAR {
+                    let pitch = pitch * share;
                     self.level = self.row.level(pitch);
-                    self.compare_starts(start.left, pitch, &mut found);
+                    self.compare_starts(left, pitch, &mut found);
                 }
             }
         }
         found.retain(|start| start.cost < START);
         apart(found, STARTS)
+    }
+
+    /// The first edge and module width of the shared elements of `start` by least squares.
+    fn shared_place(&mut self, start: Start) -> Option<(f32, f32)> {
+        self.level = self.row.level(start.pitch);
+        let bank = &self.code.banks[start.bank];
+        let shared = std::slice::from_ref(bank.shared.as_ref()?);
+        let before = bank.lead - usize_f32(QUIET);
+        let place = Place::new(&Start {
+            left: start.left + before * start.pitch,
+            ..start
+        });
+        let place = self.fit(shared, bank.lead, &place, None, &[0.])?.place;
+        Some((place.at - before * place.pitch, place.pitch))
     }
 
     /// The elements that all start patterns share at one place.
@@ -832,12 +877,12 @@ impl Follower<'_> {
             .iter()
             .filter_map(shared)
             .map(|t| best(std::slice::from_ref(t), &self.seen, energy).0);
-        let cost = costs.fold(1., f32::min);
+        let (bank, cost) = costs.enumerate().min_by(|a, b| a.1.total_cmp(&b.1))?;
         (cost < SHARED).then_some(Start {
             cost,
             left,
             pitch,
-            bank: 0,
+            bank,
         })
     }
 
@@ -1043,9 +1088,10 @@ impl Follower<'_> {
     }
 }
 
-/// The best `count` starts that differ in place or module width.
+/// The best `count` starts that differ in place or module width. Wide ones count for more: a
+/// single edge of the print looks like a blurred start of narrow modules.
 fn apart(mut found: Vec<Start>, count: usize) -> Vec<Start> {
-    found.sort_by(|a, b| a.cost.total_cmp(&b.cost));
+    found.sort_by(|a, b| (a.cost / a.pitch).total_cmp(&(b.cost / b.pitch)));
     let mut kept: Vec<Start> = Vec::new();
     for s in found {
         let like = |k: &Start| {

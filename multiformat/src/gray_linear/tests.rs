@@ -174,10 +174,36 @@ fn wide_elements_of_two_to_three_modules_read() {
 fn characters_blurred_into_their_neighbours_read_as_a_whole() {
     for (symbology, text, blur) in [
         (Symbology::Code128, "small 1px code", 1.2),
-        (Symbology::Code93, "TAPIR-93", 0.9),
+        (Symbology::Code93, "TAPIR-93", 1.2),
+        (Symbology::Codabar, "31117013206375", 1.2),
+        (Symbology::Msi, "5025837237", 1.1),
     ] {
-        let (gray, ends) = row(&printed(symbology, text, 0., 0), 2.2, blur);
+        let (gray, ends) = row(&printed(symbology, text, 2., 0), 2.2, blur);
         check(symbology, &gray, ends, 2.2, text);
+    }
+}
+
+#[test]
+fn sharp_symbols_read() {
+    for (symbology, text) in [
+        (Symbology::Code128, "Tapir-128"),
+        (Symbology::Code93, "TAPIR-93"),
+        (Symbology::Code39, "X9FIWQ6E4"),
+        (Symbology::Itf, "143980490277"),
+        (Symbology::Codabar, "31117013206375"),
+        (Symbology::Msi, "5025837237"),
+        (Symbology::Industrial25, "4711082"),
+        (Symbology::Iata25, "0471108223"),
+    ] {
+        for ratio in [2., 3.] {
+            for pitch in [3., 6.] {
+                let (gray, ends) = row(&printed(symbology, text, ratio, 0), pitch, 0.2);
+                check(symbology, &gray, ends, pitch, text);
+            }
+            if symbology == Symbology::Msi {
+                break;
+            }
+        }
     }
 }
 
