@@ -7,6 +7,7 @@ pub mod binarization;
 mod bit_reader;
 mod blur;
 pub mod blurred_matrix;
+mod clusters;
 pub mod code11;
 pub mod component_geometry;
 pub mod composite;

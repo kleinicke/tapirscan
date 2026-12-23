@@ -1,5 +1,6 @@
 //! `MaxiCode` circular finder localization and affine hexagonal-grid sampling.
 
+use crate::multiformat::clusters::{Clusters, distance};
 use crate::multiformat::maxicode_tables::MARKERS;
 use crate::multiformat::numeric::{f32_usize, f64_f32, usize_f32};
 use crate::multiformat::{Detection, maxicode, maxicode_tables::GRID};
@@ -159,9 +160,9 @@ fn centers_with_rows(
     w: usize,
     h: usize,
     row_cache: &crate::multiformat::binarization::RowOffsets,
-    mut near: Option<&mut CenterIndex>,
+    mut near: Option<&mut Clusters<4>>,
 ) -> (Vec<Center>, bool) {
-    let mut index = CenterIndex::new(w, h);
+    let mut found = Clusters::new(w, h);
     let step = crate::multiformat::finder_budget::step_for(SCANNED_ROWS, w, h);
     let mut offsets = Vec::new();
     let mut windows = Vec::new();
@@ -241,16 +242,31 @@ fn centers_with_rows(
         for &(i, pitch) in &windows {
             let x = usize::midpoint(offsets[i + 5], offsets[i + 6]);
             if let Some((cx, cy, sx, sy)) = crossed(bits, w, h, [x, y], pitch) {
-                index.insert(cx, cy, sx, sy);
+                insert(&mut found, [cx, cy, sx, sy]);
             } else if let Some(near) = near.as_deref_mut().filter(|_| pitch < SMALL_PITCH) {
                 let [px, py] = [x, y].map(usize_f32);
-                near.insert(px, py, pitch * 4., pitch * 4.);
+                insert(near, [px, py, pitch * 4., pitch * 4.]);
             }
         }
     }
-    let mut out = index.centers;
-    out.sort_by_key(|c| std::cmp::Reverse(c.support));
-    (out, limited)
+    (by_support(found), limited)
+}
+/// Adds a center with its horizontal and vertical pitch.
+fn insert(found: &mut Clusters<4>, center: [f32; 4]) {
+    let radius = center[2].min(center[3]) * 1.2;
+    found.insert(center, radius, |old| distance(old, &center) < radius);
+}
+fn by_support(found: Clusters<4>) -> Vec<Center> {
+    let center = |([x, y, sx, sy], support): ([f32; 4], usize)| Center {
+        x,
+        y,
+        sx,
+        sy,
+        support,
+    };
+    let mut centers: Vec<Center> = found.means.into_iter().map(center).collect();
+    centers.sort_by_key(|c| std::cmp::Reverse(c.support));
+    centers
 }
 /// Count ring mismatches along 16 oblique rays, stopping once more than 16 are
 /// found: callers reject such centers, and periodic textures pass the row and
@@ -289,78 +305,6 @@ fn oblique_errors(
         }
     }
     errors
-}
-/// Clusters centers exactly like a first-match linear search over insertion order,
-/// but only compares centers in the 32-pixel cells within the match radius.
-/// Tiled ring textures produce thousands of distinct centers.
-struct CenterIndex {
-    centers: Vec<Center>,
-    cells: Vec<Vec<usize>>,
-    columns: usize,
-    rows: usize,
-}
-impl CenterIndex {
-    fn new(w: usize, h: usize) -> Self {
-        let columns = w.div_ceil(32).max(1);
-        let rows = h.div_ceil(32).max(1);
-        Self {
-            centers: Vec::new(),
-            cells: vec![Vec::new(); columns * rows],
-            columns,
-            rows,
-        }
-    }
-    fn cell(&self, x: f32, y: f32) -> usize {
-        let column = (f32_usize(x.max(0.)) / 32).min(self.columns - 1);
-        let row = (f32_usize(y.max(0.)) / 32).min(self.rows - 1);
-        row * self.columns + column
-    }
-    fn insert(&mut self, cx: f32, cy: f32, sx: f32, sy: f32) {
-        let radius = sx.min(sy) * 1.2;
-        let first = self.cell(cx - radius, cy - radius);
-        let last = self.cell(cx + radius, cy + radius);
-        let mut matched: Option<usize> = None;
-        for row in first / self.columns..=last / self.columns {
-            for column in first % self.columns..=last % self.columns {
-                for &index in &self.cells[row * self.columns + column] {
-                    if matched.is_some_and(|old| old <= index) {
-                        continue;
-                    }
-                    let (dx, dy) = (self.centers[index].x - cx, self.centers[index].y - cy);
-                    // hypot is at least max(|dx|, |dy|): the bound rejects only what
-                    // hypot rejects.
-                    if dx.abs() < radius && dy.abs() < radius && dx.hypot(dy) < radius {
-                        matched = Some(index);
-                    }
-                }
-            }
-        }
-        let Some(index) = matched else {
-            let cell = self.cell(cx, cy);
-            self.cells[cell].push(self.centers.len());
-            self.centers.push(Center {
-                x: cx,
-                y: cy,
-                sx,
-                sy,
-                support: 1,
-            });
-            return;
-        };
-        let before = self.cell(self.centers[index].x, self.centers[index].y);
-        let old = &mut self.centers[index];
-        let count = usize_f32(old.support);
-        old.x = (old.x * count + cx) / (count + 1.);
-        old.y = (old.y * count + cy) / (count + 1.);
-        old.sx = (old.sx * count + sx) / (count + 1.);
-        old.sy = (old.sy * count + sy) / (count + 1.);
-        old.support += 1;
-        let after = self.cell(self.centers[index].x, self.centers[index].y);
-        if before != after {
-            self.cells[before].retain(|&other| other != index);
-            self.cells[after].push(index);
-        }
-    }
 }
 fn point(t: &[f32; 6], x: f32, y: f32) -> [f32; 2] {
     [t[0] * x + t[1] * y + t[2], t[3] * x + t[4] * y + t[5]]
@@ -758,10 +702,10 @@ pub fn detect(
     images: &mut crate::multiformat::binarization::Images<'_>,
     mode: usize,
 ) -> (Vec<Detection>, bool) {
-    let mut near = (mode > 0).then(|| CenterIndex::new(w, h));
+    let mut near = (mode > 0).then(|| Clusters::new(w, h));
     let (mut results, limited) = detect_with(w, h, regions, images, near.as_mut());
     if let Some(near) = near {
-        for window in enlarged_windows(near.centers, &results, w, h) {
+        for window in enlarged_windows(&by_support(near), &results, w, h) {
             results.extend(enlarged_reads(images.gray(), w, h, window));
         }
     }
@@ -779,18 +723,9 @@ const ENLARGED_SUPPORT: usize = 8;
 /// Crops around the strongest clusters of small bullseye windows that failed the cross
 /// checks, away from `results`: each reaches the 15 modules (about 19 ring pitches)
 /// that the symbol spans around its bullseye, with a margin.
-fn enlarged_windows(
-    mut near: Vec<Center>,
-    results: &[Detection],
-    w: usize,
-    h: usize,
-) -> Vec<[usize; 4]> {
-    near.sort_by_key(|c| std::cmp::Reverse(c.support));
+fn enlarged_windows(near: &[Center], results: &[Detection], w: usize, h: usize) -> Vec<[usize; 4]> {
     let mut windows: Vec<[usize; 4]> = Vec::new();
-    for c in near
-        .into_iter()
-        .take_while(|c| c.support >= ENLARGED_SUPPORT)
-    {
+    for c in near.iter().take_while(|c| c.support >= ENLARGED_SUPPORT) {
         let reach = c.sx / 4. * 24.;
         let covered = |[x, y]: [f32; 2]| (x - c.x).abs() < reach && (y - c.y).abs() < reach;
         if windows.len() == ENLARGED_WINDOWS
@@ -851,7 +786,7 @@ fn detect_with(
     h: usize,
     regions: &mut crate::multiformat::regions::Regions,
     images: &mut crate::multiformat::binarization::Images<'_>,
-    mut near: Option<&mut CenterIndex>,
+    mut near: Option<&mut Clusters<4>>,
 ) -> (Vec<Detection>, bool) {
     let mut results: Vec<Detection> = Vec::new();
     let mut limited = false;
@@ -1087,47 +1022,6 @@ mod bounded_work_tests {
                     centers.len()
                 );
             }
-        }
-    }
-    #[test]
-    fn indexed_clusters_match_first_match_linear_search() {
-        let mut indexed = CenterIndex::new(320, 180);
-        let mut expected: Vec<Center> = Vec::new();
-        let mut seed = 52_711_u32;
-        for _ in 0..5000 {
-            let mut random = || {
-                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                f64_f32(f64::from(seed)) / f64_f32(f64::from(u32::MAX))
-            };
-            let (cx, cy) = (random() * 320., random() * 180.);
-            let (sx, sy) = (random() * 8. + 1., random() * 8. + 1.);
-            indexed.insert(cx, cy, sx, sy);
-            if let Some(old) = expected
-                .iter_mut()
-                .find(|p| (p.x - cx).hypot(p.y - cy) < sx.min(sy) * 1.2)
-            {
-                let count = usize_f32(old.support);
-                old.x = (old.x * count + cx) / (count + 1.);
-                old.y = (old.y * count + cy) / (count + 1.);
-                old.sx = (old.sx * count + sx) / (count + 1.);
-                old.sy = (old.sy * count + sy) / (count + 1.);
-                old.support += 1;
-            } else {
-                expected.push(Center {
-                    x: cx,
-                    y: cy,
-                    sx,
-                    sy,
-                    support: 1,
-                });
-            }
-        }
-        assert_eq!(indexed.centers.len(), expected.len());
-        for (a, b) in indexed.centers.iter().zip(expected) {
-            assert_eq!(
-                (a.x, a.y, a.sx, a.sy, a.support),
-                (b.x, b.y, b.sx, b.sy, b.support)
-            );
         }
     }
 }

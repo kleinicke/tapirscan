@@ -1,6 +1,5 @@
 //! Project-owned QR finder grouping, projective grid estimation and sampling.
 //! Mode-dependent choices arrive as a [`Policy`]: this crate has no mode features.
-mod finder_index;
 mod gray_finders;
 mod micro;
 mod micro_gray;
@@ -8,7 +7,8 @@ use crate::multiformat::numeric::{f32_i32, f32_isize, f32_usize, f64_f32, i32_us
 pub use gray_finders::{FinderTriple, finder_triples, gray_finders};
 pub use micro::decode_gray;
 pub mod rectangular;
-use crate::multiformat::{Detection, qr};
+use crate::multiformat::clusters::Clusters;
+use crate::multiformat::{Detection, finder_budget, qr};
 mod missing;
 mod outer;
 mod surface;
@@ -123,13 +123,13 @@ pub(crate) fn finders_with_rows(
     h: usize,
     row_cache: &crate::multiformat::binarization::RowOffsets,
 ) -> (Vec<Finder>, bool) {
-    let mut found = finder_index::Index::new(w, h);
-    let step = crate::multiformat::finder_budget::row_step(w, h);
+    let mut found = Clusters::new(w, h);
+    let step = finder_budget::row_step(w, h);
     let mut offsets = Vec::new();
     let mut windows = Vec::new();
     let mut keys = Vec::new();
     let mut starts = Vec::new();
-    let mut plans = crate::multiformat::finder_budget::Rows::default();
+    let mut plans = finder_budget::Rows::default();
     // Cross checks are budgeted per scanned pixel. Half of the budget is available
     // from the start and each row adds its share of the other half; unused checks
     // carry over, so a textured band cannot exhaust the rows below it.
@@ -148,7 +148,7 @@ pub(crate) fn finders_with_rows(
         let short = plan.is_some();
         cut |= plan == Some(true);
         windows.clear();
-        crate::multiformat::finder_budget::for_each_start(plan, &starts, first_dark, end, |i| {
+        finder_budget::for_each_start(plan, &starts, first_dark, end, |i| {
             let widths: [usize; 5] =
                 std::array::from_fn(|run| offsets[i + run + 1] - offsets[i + run]);
             if let Some(m) = ratio(&widths) {
@@ -157,18 +157,12 @@ pub(crate) fn finders_with_rows(
         });
         if windows.len() > allowed {
             cut = true;
-            let phase = crate::multiformat::finder_budget::phase(y);
-            crate::multiformat::finder_budget::thin(
-                &mut windows,
-                allowed,
-                phase,
-                &mut keys,
-                |&(i, m)| {
-                    let widths: [usize; 5] =
-                        std::array::from_fn(|run| offsets[i + run + 1] - offsets[i + run]);
-                    ratio_error(&widths, m)
-                },
-            );
+            let phase = finder_budget::phase(y);
+            finder_budget::thin(&mut windows, allowed, phase, &mut keys, |&(i, m)| {
+                let widths: [usize; 5] =
+                    std::array::from_fn(|run| offsets[i + run + 1] - offsets[i + run]);
+                ratio_error(&widths, m)
+            });
         }
         // A short row spends its whole allowance, also what skipped texture windows
         // leave over: banked, it would pay for checking the texture of later rows.
@@ -190,14 +184,24 @@ pub(crate) fn finders_with_rows(
                 continue;
             };
             let module = f32::midpoint(mx, my);
-            found.insert(cx, cy, module);
+            insert_finder(&mut found, [cx, cy, module]);
         }
     }
     if step > 1 {
         support_small_finders(image, w, h, step, &mut found);
     }
-    let mut found = found.into_centers();
-    found.retain(|f| f.support >= 2);
+    let mut found: Vec<Finder> = found
+        .means
+        .into_iter()
+        .filter(|&(_, support)| support >= 2)
+        .map(|([x, y, module], support)| Finder {
+            x,
+            y,
+            module,
+            support,
+            quad: None,
+        })
+        .collect();
     found.sort_by_key(|f| std::cmp::Reverse(f.support));
     // Check directions in support order and stop after one finder more than are
     // kept: periodic textures produce tens of thousands of candidates, and beyond
@@ -226,6 +230,12 @@ pub(crate) fn finders_with_rows(
     found.retain(|f| isolated_finder_valid(image, w, h, f));
     (found, limited)
 }
+/// Adds a finder measured at a place with its module to those `found`.
+fn insert_finder(found: &mut Clusters<3>, finder: [f32; 3]) {
+    let module = finder[2];
+    let same = |old: &[f32; 3]| old[2] / module > 0.4 && old[2] / module < 2.5;
+    found.insert(finder, module * 2., same);
+}
 /// Single-row finders checked again on the skipped rows around them: at most four
 /// times the finders kept, which bounds the extra cross checks per pass.
 const MAX_SUPPORT_RECHECKS: usize = 4 * MAX_FINDERS;
@@ -237,23 +247,17 @@ const MAX_SUPPORT_RECHECKS: usize = 4 * MAX_FINDERS;
 /// below a module of one row step, not only where the band is shorter than two.
 /// A real center band passes on most rows through it; bold text that passes on a
 /// few rows of a taller band, which the wider limit would admit, is left out.
-fn support_small_finders(
-    image: &[bool],
-    w: usize,
-    h: usize,
-    step: usize,
-    found: &mut finder_index::Index,
-) {
+fn support_small_finders(image: &[bool], w: usize, h: usize, step: usize, found: &mut Clusters<3>) {
     let step_f = usize_f32(step);
-    let single: Vec<(f32, f32, f32)> = found
-        .centers()
+    let single: Vec<[f32; 3]> = found
+        .means
         .iter()
-        .filter(|f| f.support == 1 && f.module < step_f)
+        .filter(|&&([_, _, module], support)| support == 1 && module < step_f)
         .take(MAX_SUPPORT_RECHECKS)
-        .map(|f| (f.x, f.y, f.module))
+        .map(|&(finder, _)| finder)
         .collect();
     let mut hits = Vec::new();
-    for (x, y, module) in single {
+    for [x, y, module] in single {
         let row = f32_usize(y.max(0.));
         let x = f32_usize(x.max(0.)).min(w - 1);
         hits.clear();
@@ -271,7 +275,7 @@ fn support_small_finders(
             let Some((cy, my)) = cross(image, w, h, column, yy, true, mx) else {
                 continue;
             };
-            hits.push((cx, cy, f32::midpoint(mx, my)));
+            hits.push([cx, cy, f32::midpoint(mx, my)]);
         }
         // The center band of a real finder crosses several skipped rows; a lone
         // extra hit is as likely a speck of texture that also passes one row.
@@ -282,8 +286,8 @@ fn support_small_finders(
         // band is shortened by rotation and blur, and most of its rows must pass.
         let in_band = 3. * module < 2. * step_f;
         if hits.len() >= 2 && (in_band || 2 * hits.len() >= checked) {
-            for &(cx, cy, m) in &hits {
-                found.insert(cx, cy, m);
+            for &hit in &hits {
+                insert_finder(found, hit);
             }
         }
     }

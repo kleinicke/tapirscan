@@ -3,9 +3,9 @@
 //! One detector serves every caller. Mode-dependent recovery arrives as a
 //! [`Policy`], since this crate has no mode features: Low selects
 //! [`Policy::LOW`], Medium [`Policy::STANDARD`].
+use crate::multiformat::clusters::{Clusters, distance};
 use crate::multiformat::numeric::{f32_isize, f32_usize, f64_f32, isize_f32, usize_f32};
 use crate::multiformat::{Detection, aztec, binarization, qr_detect};
-mod center_index;
 mod curves;
 mod refinement;
 pub(crate) mod upscale;
@@ -52,6 +52,9 @@ struct Center {
     /// Whether every row window that found this center lay inside a texture.
     texture: bool,
 }
+/// Centers by place and module; the fourth value is the share of their row windows that lay
+/// outside textures.
+type Measured = Clusters<4>;
 fn cross(
     bits: &[bool],
     w: usize,
@@ -148,8 +151,8 @@ fn centers_from_runs(
     skipped: bool,
     wide: bool,
 ) -> (Vec<Center>, bool) {
-    let mut found = center_index::Index::new(w, h);
-    let mut refined = center_index::Index::new(w, h);
+    let mut found = Measured::new(w, h);
+    let mut refined = Measured::new(w, h);
     let step = crate::multiformat::finder_budget::row_step(w, h);
     let mut offsets = Vec::new();
     let mut windows = Vec::new();
@@ -230,7 +233,7 @@ fn centers_from_runs(
             available = available.saturating_sub(checks * 2 * PIXELS_PER_CHECK);
         }
     }
-    let mut found = merge_refined(found.centers, refined.centers, w, h);
+    let mut found = merge_refined(found, refined);
     found.sort_by_key(|c| std::cmp::Reverse(c.support));
     if limited || found.len() > MAX_FITTED {
         // Texture centers can outnumber the proposals that are fitted: rank the
@@ -272,37 +275,24 @@ fn thin_windows(
     }
 }
 /// `found` followed by the `refined` centers that duplicate none of them.
-fn merge_refined(mut found: Vec<Center>, refined: Vec<Center>, w: usize, h: usize) -> Vec<Center> {
-    // Bucket kept centers in cells: a duplicate lies within `radius` on both
-    // axes, so only the cells spanning that box can hold one.
-    let columns = w.div_ceil(center_index::CELL).max(1);
-    let rows = h.div_ceil(center_index::CELL).max(1);
-    let cell = |v: f32, n: usize| (f32_usize(v.max(0.)) / center_index::CELL).min(n - 1);
-    let mut cells: Vec<Vec<usize>> = vec![Vec::new(); columns * rows];
-    for (i, c) in found.iter().enumerate() {
-        cells[cell(c.y, rows) * columns + cell(c.x, columns)].push(i);
-    }
-    for c in refined {
-        let radius = c.module * 0.2;
-        let duplicate = (cell(c.y - radius, rows)..=cell(c.y + radius, rows)).any(|row| {
-            (cell(c.x - radius, columns)..=cell(c.x + radius, columns)).any(|column| {
-                cells[row * columns + column].iter().any(|&i| {
-                    let old = &found[i];
-                    let (dx, dy) = (old.x - c.x, old.y - c.y);
-                    // hypot is at least the larger coordinate difference.
-                    dx.abs() < radius
-                        && dy.abs() < radius
-                        && (old.module / c.module - 1.).abs() < 0.05
-                        && dx.hypot(dy) < radius
-                })
-            })
+fn merge_refined(mut found: Measured, refined: Measured) -> Vec<Center> {
+    for (center, support) in refined.means {
+        let (module, radius) = (center[2], center[2] * 0.2);
+        let duplicate = found.find(&center, radius, |old| {
+            (old[2] / module - 1.).abs() < 0.05 && distance(old, &center) < radius
         });
-        if !duplicate {
-            cells[cell(c.y, rows) * columns + cell(c.x, columns)].push(found.len());
-            found.push(c);
+        if duplicate.is_none() {
+            found.push(center, support);
         }
     }
-    found
+    let center = |([x, y, module, outside], support): ([f32; 4], usize)| Center {
+        x,
+        y,
+        module,
+        support,
+        texture: outside == 0.,
+    };
+    found.means.into_iter().map(center).collect()
 }
 /// The module of the seven runs after run `i` of those that begin at `offsets`, if a bullseye
 /// can show them: equal ones on a row through its center or, with `beside`, on a row one
@@ -329,18 +319,22 @@ fn insert_center(
     run: [usize; 2],
     [cy, module, my]: [f32; 3],
     texture: bool,
-    [found, refined]: [&mut center_index::Index; 2],
+    [found, refined]: [&mut Measured; 2],
 ) {
+    let insert = |found: &mut Measured, [x, y, module]: [f32; 3], radius: f32| {
+        let values = [x, y, module, f32::from(!texture)];
+        found.insert(values, radius, |old| distance(old, &values) < radius);
+    };
     let [from, to] = run.map(usize_f32);
     let half = f32::midpoint(my, module);
-    found.insert(from + (to - from) * 0.5, cy, half, module * 1.5, texture);
+    insert(found, [from + (to - from) * 0.5, cy, half], module * 1.5);
     let x = usize::midpoint(run[0], run[1]);
     let y = f32_usize(cy.floor().min(usize_f32(h - 1)));
     if let Some((cx, mx)) = cross(bits, w, h, x, y, false, my)
         && (0.6..=1.7).contains(&(mx / my))
     {
         let module = f32::midpoint(mx, my);
-        refined.insert(cx, cy, module, module * 1.5, texture);
+        insert(refined, [cx, cy, module], module * 1.5);
     }
 }
 /// Centers found from the windows of row `y` that cross a bullseye one module beside its
@@ -352,7 +346,7 @@ fn beside_centers(
     y: usize,
     offsets: &[usize],
     windows: std::ops::Range<usize>,
-    [found, refined]: [&mut center_index::Index; 2],
+    [found, refined]: [&mut Measured; 2],
 ) -> usize {
     let mut checks = 0;
     for i in (windows.start + 1..windows.end).step_by(2) {
