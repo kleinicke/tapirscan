@@ -309,7 +309,9 @@ fn code93(
     limited: &mut bool,
 ) -> Option<Read> {
     let module = runs[start_index..start_index + 6].iter().sum::<f32>() / 9.;
+    // The fifth element of the start pattern is four modules wide.
     if start_index == 0
+        || runs[start_index + 4] < module * 3.
         || (start_index != 1 && !side_quiet(before(runs, start_index), module, C93_QUIET_MODULES))
     {
         return None;
@@ -993,7 +995,12 @@ fn c128_stop(r: &[f32], spread: bool) -> bool {
 }
 fn code128(r: &[f32], s: usize, retain_failed: bool, limited: &mut bool) -> Option<Read> {
     let module = r[s..s + 6].iter().sum::<f32>() / 11.;
-    if s == 0 || (s != 1 && !side_quiet(before(r, s), module, 2.5)) {
+    // All start patterns begin with two modules, one and one.
+    if s == 0
+        || r[s] < module
+        || r[s + 1].max(r[s + 2]) > module * 2.
+        || (s != 1 && !side_quiet(before(r, s), module, 2.5))
+    {
         return None;
     }
     let (best, second) = c128_ranked(&r[s..], 103, 106)?;
@@ -1453,6 +1460,10 @@ fn code39_with_gain(
 /// often print less than the specified 10; wide elements inside a symbol are at most 3.
 const ITF_QUIET_MODULES: f32 = 4.;
 fn itf(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
+    let module = r[s..s + 4].iter().sum::<f32>() / 4.;
+    if s == 0 || (s != 1 && !side_quiet(before(r, s), module, 2.5)) {
+        return None;
+    }
     // Ink spread widens every bar and narrows every space (or the reverse). Digits are
     // unaffected (each holds only bars or only spaces), so only the guards need the
     // bias, measured on the start pattern when it fails the plain check.
@@ -1468,10 +1479,6 @@ fn itf(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
     } else {
         0.
     };
-    let module = r[s..s + 4].iter().sum::<f32>() / 4.;
-    if s == 0 || (s != 1 && !side_quiet(before(r, s), module, 2.5)) {
-        return None;
-    }
     let stop = |at: usize| {
         let guard = [r[at] - bias, r[at + 1] + bias, r[at + 2] - bias];
         error(&guard, &[3, 1, 1]) < 0.18 || error(&guard, &[2, 1, 1]) < 0.18
@@ -1733,12 +1740,16 @@ fn codabar_one(r: &[f32]) -> Option<(usize, f32)> {
 const CODABAR_QUIET_MODULES: f32 = 3.5;
 fn codabar(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
     let one = codabar_one;
-    let (first, mut err) = one(&r[s..])?;
-    if first < 16 {
+    let module = r[s..s + 7].iter().copied().fold(f32::INFINITY, f32::min);
+    // The start patterns have a narrow first and a wide fourth element.
+    if s == 0
+        || r[s] >= r[s + 3]
+        || (s != 1 && !side_quiet(before(r, s), module, CODABAR_QUIET_MODULES))
+    {
         return None;
     }
-    let module = r[s..s + 7].iter().copied().fold(f32::INFINITY, f32::min);
-    if s == 0 || (s != 1 && !side_quiet(before(r, s), module, CODABAR_QUIET_MODULES)) {
+    let (first, mut err) = one(&r[s..])?;
+    if first < 16 {
         return None;
     }
     let mut at = s + 8;
@@ -2035,7 +2046,8 @@ fn decode_impl(
         // GS1 DataBar has no required quiet zone; its finder and checksum
         // validate starts even when the first white guard touches the image edge.
         // The first bar is a module wide, or two.
-        let quiet = s > 0 && (s == 1 || side_quiet(before(r, s), r[s], 2.));
+        let plain = s > 0 && (s == 1 || r[s - 1] >= r[s] * 2.);
+        let quiet = plain || s > 0 && side_quiet(before(r, s), r[s], 2.);
         let mut found = None;
         let mut failed = None;
         let mut accepted = |read: Option<Read>| {
@@ -2048,14 +2060,10 @@ fn decode_impl(
                 read
             }
         };
-        if quiet && mask & crate::formats::RETAIL_MASK != 0 {
+        if plain && mask & crate::formats::RETAIL_MASK != 0 {
             found = accepted(ean(r, s, mask, add_on, retain_failed));
         }
-        if found.is_none()
-            && mask & CODE128 != 0
-            && s > 0
-            && (quiet || side_quiet(before(r, s), r[s..s + 6].iter().sum::<f32>() / 11., 2.5))
-        {
+        if found.is_none() && mask & CODE128 != 0 {
             found = accepted(code128(r, s, retain_failed, limited));
         }
         if (quiet || s == 0) && found.is_none() && mask & CODE39 != 0 {
