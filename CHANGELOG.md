@@ -30,6 +30,9 @@
 - Finding 2D codes takes less work, because the readers share the rows, components and
   thresholds they look at. With the default formats, Medium needs 5 % and Low 7 % less
   computing time.
+- Looking for Data Matrix, PDF417 and Micro QR where there are none takes less work: with the
+  default formats, Medium needs about 8 % and Low 9 % fewer instructions, with PDF417 alone
+  20 % and with Data Matrix alone 15 % fewer. The number of codes read stays the same.
 - Medium reads EAN-8 and UPC-E from the gray levels in the boxes around them, like
   EAN-13, and divides boxes that hold several EAN or UPC symbols. On the test images it
   reads about 60 more codes. The older scan along slanted lines, its EAN-8 and UPC-E reader
