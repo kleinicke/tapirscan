@@ -87,58 +87,45 @@ pub(crate) fn enclosing_quad(
             ]
         })
         .collect();
-    // The same ordered edge pair appears in many four-edge combinations.
-    // Cache its exact intersection and half-plane violations once. Keep both
-    // directions: reversing the floating-point arithmetic need not be bitwise identical.
-    let mut intersections = [[None; 12]; 12];
-    let mut violations = [[0_u16; 12]; 12];
+    // Many four-edge combinations share an edge pair: look up its corner and the lines that
+    // the corner lies inside of. Whether it lies on its own two lines is up to rounding.
+    // Keep both directions: reversing the arithmetic need not be bitwise identical.
+    let mut corners = [[([0.; 2], 0_u16); 12]; 12];
     for (i, p) in lines.iter().enumerate() {
         for (j, q) in lines.iter().enumerate() {
-            if i == j {
-                continue;
-            }
             let denominator = p[0] * q[1] - q[0] * p[1];
-            if denominator.abs() < 1e-5 {
+            if i == j || denominator.abs() < 1e-5 {
                 continue;
             }
             let point = [
                 (p[2] * q[1] - q[2] * p[1]) / denominator,
                 (p[0] * q[2] - q[0] * p[2]) / denominator,
             ];
-            intersections[i][j] = Some(point);
-            for (k, l) in lines.iter().enumerate() {
-                if l[0] * point[0] + l[1] * point[1] < l[2] - 0.02 {
-                    violations[i][j] |= 1 << k;
-                }
-            }
+            let inside = lines
+                .iter()
+                .enumerate()
+                .map(|(k, l)| u16::from(l[0] * point[0] + l[1] * point[1] >= l[2] - 0.02) << k);
+            corners[i][j] = (point, inside.sum());
         }
     }
+    let after =
+        |i: usize, allowed: u16| (i + 1..lines.len()).filter(move |k| allowed >> k & 1 == 1);
     let mut best = None;
     let mut best_area = f32::INFINITY;
     for a in 0..lines.len() {
         for b in a + 1..lines.len() {
-            for c in b + 1..lines.len() {
-                for d in c + 1..lines.len() {
-                    let selected = [a, b, c, d];
-                    let selected_mask = (1 << a) | (1 << b) | (1 << c) | (1 << d);
-                    let mut quad = [[0.; 2]; 4];
-                    let mut valid = true;
-                    for i in 0..4 {
-                        let p = selected[i];
-                        let q = selected[(i + 1) % 4];
-                        let Some(point) = intersections[p][q] else {
-                            valid = false;
-                            break;
-                        };
-                        if violations[p][q] & selected_mask != 0 {
-                            valid = false;
-                            break;
-                        }
-                        quad[i] = point;
-                    }
-                    if !valid {
+            let (first, in_first) = corners[a][b];
+            for c in after(b, in_first) {
+                let (second, in_second) = corners[b][c];
+                if in_second >> a & 1 == 0 {
+                    continue;
+                }
+                for d in after(c, in_first & in_second) {
+                    let ((third, in_third), (fourth, in_fourth)) = (corners[c][d], corners[d][a]);
+                    if in_third >> a & in_third >> b & in_fourth >> b & in_fourth >> c & 1 == 0 {
                         continue;
                     }
+                    let quad = [first, second, third, fourth];
                     let area = (0..4)
                         .map(|i| {
                             let p = quad[i];
@@ -2178,7 +2165,8 @@ fn enclosing_quad_reference(poly: &[Point], pixel_margin: f32) -> Option<[Point;
                             (p[2] * q[1] - q[2] * p[1]) / denominator,
                             (p[0] * q[2] - q[0] * p[2]) / denominator,
                         ];
-                        if selected
+                        let others = [selected[(i + 2) % 4], selected[(i + 3) % 4]];
+                        if others
                             .iter()
                             .any(|l| l[0] * quad[i][0] + l[1] * quad[i][1] < l[2] - 0.02)
                         {
