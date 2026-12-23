@@ -5,6 +5,7 @@
 use crate::multiformat::databar_tables::{OMNI_FINDERS as FINDERS, OMNI_WEIGHTS as WEIGHTS};
 use crate::multiformat::linear::{Read, pattern_error};
 use crate::multiformat::numeric::{f32_u8, usize_f32};
+use crate::multiformat::{Detection, linear};
 use std::sync::OnceLock;
 const GROUPS: [(usize, usize, usize, usize, usize); 9] = [
     (0, 1, 12, 4, 8),
@@ -100,7 +101,7 @@ pub(crate) fn lookup_character(
         return None;
     }
     let module = r[..8].iter().sum::<f32>() / usize_f32(units);
-    if module < crate::multiformat::linear::MIN_MODULE {
+    if module < linear::MIN_MODULE {
         return None;
     }
     let mut widths: [u8; 8] =
@@ -170,7 +171,7 @@ pub(crate) fn match_finder(r: &[f32], patterns: &[[u8; 5]], reverse: bool) -> Op
     }
     let sum = r[..5].iter().sum::<f32>();
     let module = sum / 15.;
-    if module < crate::multiformat::linear::MIN_MODULE {
+    if module < linear::MIN_MODULE {
         return None;
     }
     let unit = |i: usize| (r[i] - module).abs() <= module;
@@ -856,8 +857,8 @@ impl Stacked {
         let below = (b.top + b.bottom) - (a.top + a.bottom) > 0.;
         Some(below == a.reverse)
     }
-    pub fn finish(self, step: f32) -> Vec<crate::multiformat::Detection> {
-        let mut out: Vec<crate::multiformat::Detection> = Vec::new();
+    pub fn finish(self, step: f32) -> Vec<Detection> {
+        let mut out: Vec<Detection> = Vec::new();
         let paired = |side: usize| {
             self.groups
                 .iter()
@@ -907,7 +908,7 @@ impl Stacked {
                 }) {
                     continue;
                 }
-                out.push(crate::multiformat::Detection {
+                out.push(Detection {
                     assembled_rows: true,
                     linked: value >= 10_000_000_000_000,
                     format: "DataBar".into(),
@@ -916,7 +917,7 @@ impl Stacked {
                     support: a.support + b.support,
                     error: f32::midpoint(a.half.error, b.half.error),
                     gs1: true,
-                    ..crate::multiformat::Detection::default()
+                    ..Detection::default()
                 });
             }
         }

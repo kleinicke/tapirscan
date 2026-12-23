@@ -12,10 +12,10 @@
 //! half with no bar right beyond them. A bar sequence that is a complete Industrial 2
 //! of 5 symbol is left to that format. The image scan needs three agreeing lines.
 
+use crate::multiformat::industrial25;
+use crate::multiformat::linear::{MIN_MODULE, Read, full_quiet_zones, level};
 use crate::multiformat::numeric::usize_f32;
 use std::ops::RangeInclusive;
-
-use crate::multiformat::linear::{MIN_MODULE, Read, full_quiet_zones, level};
 
 /// Fewest bars read: shorter groups of two bar widths are too common in other prints.
 pub(crate) const MIN_BARS: usize = 5;
@@ -68,8 +68,8 @@ pub fn value(bars: &[bool]) -> Option<u32> {
     let read = (MIN_BARS..=MAX_BARS).contains(&bars.len())
         && bars.contains(&true)
         && bars.contains(&false)
-        && !crate::multiformat::industrial25::bar_pattern(bars)
-        && !crate::multiformat::industrial25::bar_pattern(&backwards);
+        && !industrial25::bar_pattern(bars)
+        && !industrial25::bar_pattern(&backwards);
     read.then(|| {
         bars.iter()
             .fold(0, |v, &wide| v * 2 + if wide { 2 } else { 1 })
@@ -204,6 +204,7 @@ fn bar_beyond(r: &[f32], [s, end]: [usize; 2], space: f32, widths: &RangeInclusi
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use crate::multiformat::industrial25;
     use crate::multiformat::linear::{INDUSTRIAL25, PHARMACODE, decode};
 
     /// Runs of a Pharmacode symbol (narrow 1, wide 3, space 2 modules) with ink spread.
@@ -286,7 +287,7 @@ pub(crate) mod tests {
             let d = decode(&runs, false, PHARMACODE);
             assert!(d.is_empty(), "{d:?} {runs:?}");
         }
-        let industrial = crate::multiformat::industrial25::tests::runs("1234", 2., 3., 0.);
+        let industrial = industrial25::tests::runs("1234", 2., 3., 0.);
         assert!(decode(&industrial, false, PHARMACODE).is_empty());
         assert_eq!(
             decode(&industrial, false, PHARMACODE | INDUSTRIAL25).len(),

@@ -74,6 +74,7 @@ pub(super) fn read(
 mod tests {
     use super::*;
     use crate::multiformat::numeric::{f32_u8, usize_f32};
+    use crate::scanner::{ScanOptions, Scanner, formats};
 
     /// Elements in modules of a `DataBar` symbol, from a bar on.
     const SYMBOL: &str = "111124241319112125121112111243119313231321111";
@@ -148,12 +149,12 @@ mod tests {
                 channels,
                 stride,
             };
-            let options = crate::scanner::ScanOptions::default();
-            let scan = crate::scanner::Scanner::default().scan_formats_typed_with_addons(
+            let options = ScanOptions::default();
+            let scan = Scanner::default().scan_formats_typed_with_addons(
                 image,
                 options,
                 DATA_BAR,
-                crate::scanner::formats::EanAddOnPolicy::Ignore,
+                formats::EanAddOnPolicy::Ignore,
             );
             let texts: Vec<_> = scan.barcodes.iter().map(|read| &read.text).collect();
             assert_eq!(

@@ -3,33 +3,37 @@
 
 use crate::multiformat::linear_tables::{C39, C93, C128, CODA};
 use crate::multiformat::numeric::usize_f32;
+use crate::multiformat::{
+    code11, databar, databar_limited, expanded, formats, industrial25, korea_post, pharmacode,
+    telepen, two_of_five,
+};
 
 // Format bits as the linear decoders name them; the values come from the
 // generated `crate::formats`.
-pub const EAN13: u64 = crate::multiformat::formats::EAN13;
-pub const UPCA: u64 = crate::multiformat::formats::UPCA;
-pub const EAN8: u64 = crate::multiformat::formats::EAN8;
-pub const UPCE: u64 = crate::multiformat::formats::UPCE;
-pub const CODE128: u64 = crate::multiformat::formats::CODE128;
-pub const CODE39: u64 = crate::multiformat::formats::CODE39;
-pub const ITF: u64 = crate::multiformat::formats::ITF;
-pub const CODABAR: u64 = crate::multiformat::formats::CODABAR;
-pub const CODE93: u64 = crate::multiformat::formats::CODE93;
-pub const DATABAR: u64 = crate::multiformat::formats::DATA_BAR;
-pub const DATABAR_EXPANDED: u64 = crate::multiformat::formats::DATA_BAR_EXPANDED;
-pub const DATABAR_LIMITED: u64 = crate::multiformat::formats::DATA_BAR_LIMITED;
-pub const MSI_PLESSEY: u64 = crate::multiformat::formats::MSI_PLESSEY;
-pub const INDUSTRIAL25: u64 = crate::multiformat::formats::INDUSTRIAL25;
-pub const IATA25: u64 = crate::multiformat::formats::IATA25;
-pub const MATRIX25: u64 = crate::multiformat::formats::MATRIX25;
-pub const DATALOGIC25: u64 = crate::multiformat::formats::DATALOGIC25;
-pub const TELEPEN: u64 = crate::multiformat::formats::TELEPEN;
-pub const TELEPEN_NUMERIC: u64 = crate::multiformat::formats::TELEPEN_NUMERIC;
+pub const EAN13: u64 = formats::EAN13;
+pub const UPCA: u64 = formats::UPCA;
+pub const EAN8: u64 = formats::EAN8;
+pub const UPCE: u64 = formats::UPCE;
+pub const CODE128: u64 = formats::CODE128;
+pub const CODE39: u64 = formats::CODE39;
+pub const ITF: u64 = formats::ITF;
+pub const CODABAR: u64 = formats::CODABAR;
+pub const CODE93: u64 = formats::CODE93;
+pub const DATABAR: u64 = formats::DATA_BAR;
+pub const DATABAR_EXPANDED: u64 = formats::DATA_BAR_EXPANDED;
+pub const DATABAR_LIMITED: u64 = formats::DATA_BAR_LIMITED;
+pub const MSI_PLESSEY: u64 = formats::MSI_PLESSEY;
+pub const INDUSTRIAL25: u64 = formats::INDUSTRIAL25;
+pub const IATA25: u64 = formats::IATA25;
+pub const MATRIX25: u64 = formats::MATRIX25;
+pub const DATALOGIC25: u64 = formats::DATALOGIC25;
+pub const TELEPEN: u64 = formats::TELEPEN;
+pub const TELEPEN_NUMERIC: u64 = formats::TELEPEN_NUMERIC;
 /// Pharmacode has no start or stop: callers select it only for runs in the image's
 /// reading direction (see [`pharmacode_direction`]).
-pub const PHARMACODE: u64 = crate::multiformat::formats::PHARMACODE;
-pub const CODE11: u64 = crate::multiformat::formats::CODE11;
-pub const KOREA_POST: u64 = crate::multiformat::formats::KOREA_POST;
+pub const PHARMACODE: u64 = formats::PHARMACODE;
+pub const CODE11: u64 = formats::CODE11;
+pub const KOREA_POST: u64 = formats::KOREA_POST;
 
 /// The opt-in bar codes with no check or only a weak one. Their reads need a
 /// third agreeing line.
@@ -1959,17 +1963,13 @@ fn unchecked_opt_in(r: &[f32], s: usize, mask: u64, limited: &mut bool) -> Optio
     type Reader = fn(&[f32], usize, &mut bool) -> Option<Read>;
     const READERS: [(u64, Reader); 8] = [
         (MSI_PLESSEY, msi),
-        (INDUSTRIAL25, crate::multiformat::industrial25::decode),
-        (IATA25, crate::multiformat::two_of_five::iata),
-        (MATRIX25, crate::multiformat::two_of_five::matrix),
-        (DATALOGIC25, crate::multiformat::two_of_five::datalogic),
-        (CODE11, crate::multiformat::code11::decode),
-        (KOREA_POST, |r, s, _| {
-            crate::multiformat::korea_post::decode(r, s)
-        }),
-        (PHARMACODE, |r, s, _| {
-            crate::multiformat::pharmacode::decode(r, s)
-        }),
+        (INDUSTRIAL25, industrial25::decode),
+        (IATA25, two_of_five::iata),
+        (MATRIX25, two_of_five::matrix),
+        (DATALOGIC25, two_of_five::datalogic),
+        (CODE11, code11::decode),
+        (KOREA_POST, |r, s, _| korea_post::decode(r, s)),
+        (PHARMACODE, |r, s, _| pharmacode::decode(r, s)),
     ];
     READERS
         .iter()
@@ -2009,7 +2009,7 @@ fn decode_impl(
         }
     } else if mask & PHARMACODE != 0 {
         // The shortest Pharmacode: its bars and the spaces between them.
-        crate::multiformat::pharmacode::MIN_BARS * 2 - 1
+        pharmacode::MIN_BARS * 2 - 1
     } else if mask & MSI_PLESSEY != 0 {
         // A one-digit MSI Plessey symbol: start, four bits, stop and the quiet zone.
         14
@@ -2034,7 +2034,7 @@ fn decode_impl(
                 read
             }
         };
-        if plain && mask & crate::multiformat::formats::RETAIL_MASK != 0 {
+        if plain && mask & formats::RETAIL_MASK != 0 {
             found = accepted(ean(r, s, mask, retain_failed));
         }
         if found.is_none() && mask & CODE128 != 0 {
@@ -2047,13 +2047,13 @@ fn decode_impl(
             found = accepted(code93(r, s, retain_failed, limited));
         }
         if found.is_none() && mask & DATABAR_EXPANDED != 0 {
-            found = crate::multiformat::expanded::decode(r, s);
+            found = expanded::decode(r, s);
         }
         if found.is_none() && mask & DATABAR != 0 {
-            found = crate::multiformat::databar::decode(r, s);
+            found = databar::decode(r, s);
         }
         if found.is_none() && mask & DATABAR_LIMITED != 0 {
-            found = crate::multiformat::databar_limited::decode(r, s);
+            found = databar_limited::decode(r, s);
         }
         if quiet && found.is_none() && mask & ITF != 0 {
             found = itf(r, s, limited);
@@ -2062,7 +2062,7 @@ fn decode_impl(
             found = codabar(r, s, limited);
         }
         if quiet && found.is_none() && mask & (TELEPEN | TELEPEN_NUMERIC) != 0 {
-            found = crate::multiformat::telepen::decode(r, s, mask & TELEPEN_NUMERIC != 0, limited);
+            found = telepen::decode(r, s, mask & TELEPEN_NUMERIC != 0, limited);
         }
         if s > 0 && found.is_none() {
             // These start with a wide bar and check their own quiet zone.
@@ -2089,6 +2089,7 @@ fn decode_impl(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::multiformat::{DetectorMode, Request, binarization, scan, scan_with_images};
 
     #[test]
     fn code39_cropped_quiet_zones_keep_guards_and_interior_checks() {
@@ -2128,7 +2129,7 @@ mod tests {
             }
             runs.extend([2, 3, 3, 1, 1, 1, 2, 10]);
             let (image, w, h) = checksum_scene(&runs);
-            let result = crate::multiformat::scan(&image, w, h, CODE128, 0);
+            let result = scan(&image, w, h, CODE128, 0);
             assert_eq!(result.unfinished, count == 256);
             if count < 256 {
                 assert_eq!(result.barcodes.len(), 2);
@@ -2201,15 +2202,15 @@ mod tests {
                 .is_empty()
             );
             let (image, w, h) = checksum_scene(&runs);
-            let mut images = crate::multiformat::binarization::Images::new(&image, w, h);
-            let result = crate::multiformat::scan_with_images(
+            let mut images = binarization::Images::new(&image, w, h);
+            let result = scan_with_images(
                 &image,
                 w,
                 h,
-                crate::multiformat::Request {
+                Request {
                     mask,
                     effort: 1,
-                    mode: crate::multiformat::DetectorMode::Scanner(1),
+                    mode: DetectorMode::Scanner(1),
                 },
                 &mut images,
             );
@@ -2418,14 +2419,14 @@ mod tests {
         for text in ["8", "38"] {
             for end in [2., 1.5, 1., 0.6] {
                 let runs = stretched(&two_of_five::tests::runs(text, IATA25, 3., 0.), end);
-                let reads = decode(&runs, false, crate::multiformat::formats::PHARMACODE);
+                let reads = decode(&runs, false, formats::PHARMACODE);
                 assert!(reads.is_empty(), "{text} {end}");
             }
         }
         for value in [1234, 12345, 131_069] {
             for end in [1.5, 0.6] {
                 let runs = stretched(&pharmacode::tests::runs(value, 3., 0.), end);
-                let reads = decode(&runs, false, crate::multiformat::formats::PHARMACODE);
+                let reads = decode(&runs, false, formats::PHARMACODE);
                 assert_eq!(reads.len(), 1, "{value} {end}");
                 assert_eq!(reads[0].text, value.to_string());
             }
@@ -2440,8 +2441,8 @@ mod tests {
             for runs in [
                 msi_runs(text, 3., 0.),
                 itf_tests::itf_runs(text, 3., 2.2, 0.),
-                crate::multiformat::industrial25::tests::runs(text, 3., 2.5, 0.),
-                crate::multiformat::two_of_five::tests::runs(text, IATA25, 3., 0.),
+                industrial25::tests::runs(text, 3., 2.5, 0.),
+                two_of_five::tests::runs(text, IATA25, 3., 0.),
             ] {
                 // Something dark ends at a space on either side.
                 for start in (2..runs.len() / 2).step_by(2) {

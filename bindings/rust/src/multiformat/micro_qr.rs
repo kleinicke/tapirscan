@@ -9,7 +9,7 @@
 use crate::multiformat::bit_reader::BitReader;
 use crate::multiformat::numeric::usize_u32;
 use crate::multiformat::qr::Payload;
-use crate::multiformat::reed_solomon;
+use crate::multiformat::{encoding, qr, reed_solomon};
 
 /// (version, data codewords, error correction codewords, data bits) per symbol number.
 const SYMBOLS: [(usize, usize, usize, usize); 8] = [
@@ -173,9 +173,7 @@ fn parse(data: &[u8], version: usize, data_bits: usize) -> Option<(Vec<u8>, Stri
             2 => None,
             _ => Some(20),
         };
-        text.push_str(&crate::multiformat::encoding::decode_segment(
-            &segment, eci,
-        )?);
+        text.push_str(&encoding::decode_segment(&segment, eci)?);
         bytes.extend(segment);
     }
     if bytes.is_empty() {
@@ -213,9 +211,9 @@ pub fn decode_matrix(matrix: &[bool], n: usize, symbol: usize, mask: usize) -> O
         return None;
     }
     let mut stream = Vec::with_capacity(data_count + ecc);
-    let mut cells = layout(n).into_iter().map(|(x, y)| {
-        matrix[y * n + x] ^ crate::multiformat::qr::masked_pattern(MASKS[mask], x, y)
-    });
+    let mut cells = layout(n)
+        .into_iter()
+        .map(|(x, y)| matrix[y * n + x] ^ qr::masked_pattern(MASKS[mask], x, y));
     let half = data_bits % 8 != 0;
     for i in 0..data_count + ecc {
         let width = if half && i == data_count - 1 { 4 } else { 8 };

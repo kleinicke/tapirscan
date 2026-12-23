@@ -14,6 +14,7 @@
 use crate::multiformat::bit_reader::Bits;
 use crate::multiformat::expanded::{general, general_from};
 use crate::multiformat::gs1::{ai_length, predefined_length};
+use crate::multiformat::linear;
 
 /// Codeword that marks a PDF417 or `MicroPDF417` symbol as a CC-B or CC-C.
 pub const COMPONENT_MARKER: usize = 920;
@@ -210,7 +211,7 @@ pub fn linear_element_string(format: &str, text: &str) -> Option<String> {
         "EAN8" if digits(8) => Some(format!("01000000{text}")),
         "UPCE" if digits(8) => {
             let d: Vec<u8> = text.bytes().map(|b| b - b'0').collect();
-            let upca: String = crate::multiformat::linear::expand_upce(&d)
+            let upca: String = linear::expand_upce(&d)
                 .iter()
                 .map(|&d| char::from(b'0' + d))
                 .collect();
@@ -235,6 +236,7 @@ pub fn combine(linear: &str, component: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::multiformat::pdf417;
 
     /// CC-A data codewords (error correction removed) of Zint symbols
     /// `zint --barcode=EANX_CC --mode=1 --primary=331234567890 -d DATA`.
@@ -362,9 +364,7 @@ mod tests {
             523, 775, 238, 306, 139, 510, 26, 27, 610, 352, 885, 316, 221, 383, 123, 782, 732, 33,
             8,
         ];
-        let bytes = crate::multiformat::pdf417::micro_payload(&data)
-            .unwrap()
-            .bytes;
+        let bytes = pdf417::micro_payload(&data).unwrap().bytes;
         let expected = format!(
             "10ABC123\u{1d}21{}\u{1d}91{}",
             "X".repeat(20),

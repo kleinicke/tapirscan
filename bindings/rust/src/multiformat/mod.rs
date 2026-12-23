@@ -585,8 +585,7 @@ mod image_safety_tests {
                 &pixels,
                 w,
                 h,
-                crate::multiformat::formats::ENGINE_LINEAR_MASK
-                    | crate::multiformat::formats::MATRIX_MASK,
+                super::formats::ENGINE_LINEAR_MASK | super::formats::MATRIX_MASK,
                 1,
             );
             assert!(
@@ -750,7 +749,7 @@ mod qr_speed_regressions {
         let height = 33;
         let image = vec![255_u8; width * height];
         // The full row prefix exceeds u32; every 33x33 local sum still fits.
-        let threshold = crate::multiformat::qr_detect::binarize(&image, width, height);
+        let threshold = super::qr_detect::binarize(&image, width, height);
         assert_eq!(threshold.len(), image.len());
         assert!(threshold.iter().all(|&bit| !bit));
     }

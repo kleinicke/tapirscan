@@ -5,8 +5,10 @@
 //! timing) still differ: the grid is tuned to tell them apart as clearly as possible,
 //! first on the finder and then on ever larger symbols. The other modules are those whose
 //! blurred picture explains the gray levels.
-use crate::multiformat::numeric::isize_f32;
-use crate::multiformat::{gray_sample::Frame, micro_qr, module_fit::Fit, numeric::usize_f32};
+use crate::multiformat::gray_sample::Frame;
+use crate::multiformat::module_fit::Fit;
+use crate::multiformat::numeric::{isize_f32, usize_f32};
+use crate::multiformat::{micro_qr, module_fit, qr};
 
 /// Largest number of separations measured on one refinement.
 const EVALUATION_LIMIT: usize = 300;
@@ -159,7 +161,7 @@ fn quarter_turn(grid: &[f32; 8]) -> [f32; 8] {
 pub(super) fn decode_blurred(
     frame: &Frame<'_>,
     transform: &[f32; 8],
-) -> Option<(crate::multiformat::qr::Payload, [f32; 8], usize)> {
+) -> Option<(qr::Payload, [f32; 8], usize)> {
     let (grid, n) = symbol_at(frame, transform)?;
     read_fitted(frame, grid, n)
 }
@@ -207,7 +209,7 @@ fn fitted(
         let (x, y) = (center(x), center(y));
         frame.at(grid, x, y)
     };
-    crate::multiformat::module_fit::fit([n; 2], level, fixed, before, decided)
+    module_fit::fit([n; 2], level, fixed, before, decided)
 }
 
 /// Read the symbol of side `n` near `grid` from the modules that explain its gray levels.
@@ -216,7 +218,7 @@ fn read_fitted(
     frame: &Frame<'_>,
     mut grid: [f32; 8],
     n: usize,
-) -> Option<(crate::multiformat::qr::Payload, [f32; 8], usize)> {
+) -> Option<(qr::Payload, [f32; 8], usize)> {
     let mut before: Option<Fit> = None;
     for round in 0..FITS {
         let decided = round >= OPEN_FITS;
@@ -245,7 +247,7 @@ fn read_fitted(
                 return read;
             }
         }
-        grid = crate::multiformat::module_fit::placed(frame, &grid, [n; 2], &fit.picture)?;
+        grid = module_fit::placed(frame, &grid, [n; 2], &fit.picture)?;
         before = Some(fit);
     }
     None

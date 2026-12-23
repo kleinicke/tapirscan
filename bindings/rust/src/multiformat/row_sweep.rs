@@ -2,7 +2,10 @@
 
 use crate::multiformat::numeric::{f32_isize, f32_usize, usize_f32};
 use crate::multiformat::regions::Regions;
-use crate::multiformat::{Detection, databar, expanded, linear, linear_geometry};
+use crate::multiformat::{
+    Detection, databar, expanded, linear, linear_geometry, refine_run_offsets_into, reverse_runs,
+    run_offsets_into, runs_into, threshold_into,
+};
 
 /// Equal reads on neighbouring lines.
 #[expect(
@@ -117,17 +120,12 @@ impl Line {
         limited: &mut bool,
     ) -> Vec<(linear::Read, usize, usize)> {
         let length = self.row.len();
-        crate::multiformat::threshold_into(&self.row, 0, &mut self.bits);
-        crate::multiformat::run_offsets_into(&self.bits, &mut self.offsets);
-        crate::multiformat::refine_run_offsets_into(
-            &self.offsets,
-            &self.row,
-            false,
-            &mut self.refined,
-        );
+        threshold_into(&self.row, 0, &mut self.bits);
+        run_offsets_into(&self.bits, &mut self.offsets);
+        refine_run_offsets_into(&self.offsets, &self.row, false, &mut self.refined);
         let codabar = mask & linear::CODABAR;
         if codabar != 0 {
-            crate::multiformat::runs_into(&self.bits, &mut self.whole, &mut self.whole_offsets);
+            runs_into(&self.bits, &mut self.whole, &mut self.whole_offsets);
         }
         let mut found = Vec::new();
         for reverse in [false, true] {
@@ -137,7 +135,7 @@ impl Line {
                 // A Pharmacode value depends on the reading direction.
                 selected &= !linear::PHARMACODE;
                 first_black = self.bits[length - 1];
-                crate::multiformat::reverse_runs(&mut self.refined, &mut self.offsets, length);
+                reverse_runs(&mut self.refined, &mut self.offsets, length);
                 self.whole.reverse();
             }
             stacked.observe(

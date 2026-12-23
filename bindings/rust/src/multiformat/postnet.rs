@@ -63,6 +63,7 @@ mod tests {
     use super::*;
     use crate::multiformat::formats::{PLANET, POSTNET};
     use crate::multiformat::four_state::testing::{render, render_on_paper};
+    use crate::multiformat::postal;
 
     /// Bars of a Zint 2.16 `--dump` of POSTNET or PLANET: tall row, then all bars.
     fn zint_bars(dump: [&str; 2]) -> Vec<Bar> {
@@ -140,13 +141,10 @@ mod tests {
                 [(1., 10., 1), (1.25, 35., 2), (1.5, 0., 2), (1.25, 10., 0)]
             {
                 let (gray, width, height) = render_on_paper(&bars, module, degrees, blur);
-                let scan = |mask| crate::multiformat::postal::scan(&gray, width, height, 1, mask);
+                let scan = |mask| postal::scan(&gray, width, height, 1, mask);
                 let label = format!("{text} module {module} angle {degrees} blur {blur}");
                 assert_eq!(scan(bit), [text], "{label}");
-                assert!(
-                    scan(crate::multiformat::postal::MASK & !bit).is_empty(),
-                    "{label}"
-                );
+                assert!(scan(postal::MASK & !bit).is_empty(), "{label}");
             }
         }
     }
@@ -168,15 +166,11 @@ mod tests {
                 (4., 20., 1, 1),
             ] {
                 let (gray, width, height) = render(&bars, module, degrees, blur);
-                let scan =
-                    |mask| crate::multiformat::postal::scan(&gray, width, height, effort, mask);
+                let scan = |mask| postal::scan(&gray, width, height, effort, mask);
                 let label = format!("{text} module {module} angle {degrees} blur {blur}");
                 assert_eq!(scan(bit), [text], "{label}");
-                assert_eq!(scan(crate::multiformat::postal::MASK), [text], "{label}");
-                assert!(
-                    scan(crate::multiformat::postal::MASK & !bit).is_empty(),
-                    "{label}"
-                );
+                assert_eq!(scan(postal::MASK), [text], "{label}");
+                assert!(scan(postal::MASK & !bit).is_empty(), "{label}");
             }
         }
     }

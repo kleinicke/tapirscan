@@ -117,6 +117,7 @@ pub fn framed(bars: &[Bar]) -> bool {
 mod tests {
     use super::*;
     use crate::multiformat::four_state::testing::{render, zint_bars};
+    use crate::multiformat::{formats, postal};
 
     fn symbols() -> [([&'static str; 3], &'static str); 5] {
         [
@@ -198,13 +199,7 @@ mod tests {
         for (module, degrees, blur, effort) in [(3., 0., 0, 0), (3., 170., 0, 0), (3., 0., 2, 2)] {
             let (gray, width, height) = render(&bars, module, degrees, blur);
             assert_eq!(
-                crate::multiformat::postal::scan(
-                    &gray,
-                    width,
-                    height,
-                    effort,
-                    crate::multiformat::formats::AUSTRALIA_POST
-                ),
+                postal::scan(&gray, width, height, effort, formats::AUSTRALIA_POST),
                 [text]
             );
         }

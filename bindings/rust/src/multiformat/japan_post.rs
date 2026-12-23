@@ -93,6 +93,7 @@ pub fn framed(bars: &[Bar]) -> bool {
 mod tests {
     use super::*;
     use crate::multiformat::four_state::testing::{from_codes, render, zint_bars};
+    use crate::multiformat::{formats, postal};
 
     const DUMP: [&str; 3] = [
         "8A 22 A2 08 22 28 A2 28 28 8A 08 8A 08 82 08 22 88",
@@ -169,13 +170,7 @@ mod tests {
         for (module, degrees, blur, effort) in [(3., 0., 0, 0), (3., 160., 0, 0), (3., 0., 2, 2)] {
             let (gray, width, height) = render(&bars, module, degrees, blur);
             assert_eq!(
-                crate::multiformat::postal::scan(
-                    &gray,
-                    width,
-                    height,
-                    effort,
-                    crate::multiformat::formats::JAPAN_POST
-                ),
+                postal::scan(&gray, width, height, effort, formats::JAPAN_POST),
                 ["15400233-16-4-205"]
             );
         }

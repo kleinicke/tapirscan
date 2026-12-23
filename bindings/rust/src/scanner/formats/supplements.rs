@@ -7,8 +7,9 @@
 //! under `require`, withholds retail results without one.
 
 use super::EanAddOnPolicy;
+use crate::multiformat::addon_profile;
 use crate::multiformat::numeric::f64_f32;
-use crate::scanner::{Image, ScanOptions};
+use crate::scanner::{Image, Quad, ScanOptions, read};
 use crate::types::{EngineScan, UndecodedRegion};
 use serde_json::{Value, json};
 
@@ -31,8 +32,8 @@ pub(super) fn apply(
     // `ignore` only reaches here for a composite selection, for the rest below.
     let attach = policy != EanAddOnPolicy::Ignore;
     for barcode in scan.barcodes.iter_mut().filter(|_| attach) {
-        if crate::scanner::read::is_retail(barcode.format.as_str()) {
-            barcode.ean_add_on = crate::multiformat::addon_profile::read(
+        if read::is_retail(barcode.format.as_str()) {
+            barcode.ean_add_on = addon_profile::read(
                 pixel,
                 image.width,
                 image.height,
@@ -46,8 +47,7 @@ pub(super) fn apply(
     let mut withheld = Vec::new();
     if policy == EanAddOnPolicy::Require {
         scan.barcodes.retain(|barcode| {
-            let keep = !crate::scanner::read::is_retail(barcode.format.as_str())
-                || barcode.ean_add_on.is_some();
+            let keep = !read::is_retail(barcode.format.as_str()) || barcode.ean_add_on.is_some();
             if !keep {
                 withheld.push((barcode.format, barcode.polygon));
             }
@@ -79,8 +79,7 @@ fn update_diagnostics(raw: &mut Value, barcodes: &[crate::types::Barcode], elaps
         let mut kept = Vec::new();
         let mut used = vec![false; barcodes.len()];
         for read in reads.drain(..) {
-            let polygon =
-                <crate::scanner::Quad as serde::Deserialize>::deserialize(&read["polygon"]).ok();
+            let polygon = <Quad as serde::Deserialize>::deserialize(&read["polygon"]).ok();
             let found = barcodes.iter().enumerate().position(|(i, b)| {
                 !used[i]
                     && read["format"].as_str() == Some(b.format.as_str())

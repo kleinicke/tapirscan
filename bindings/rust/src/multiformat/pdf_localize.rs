@@ -2,6 +2,7 @@
 //! Fit the repeated start/stop guards across rows, then rectify their bar axes.
 use crate::multiformat::linear::pattern_error;
 use crate::multiformat::numeric::{f32_u8, f32_usize, usize_f32};
+use crate::multiformat::{qr_detect, regions, resample, reverse_runs, runs_into, threshold_into};
 
 pub(crate) mod blurred;
 mod lines;
@@ -342,12 +343,12 @@ fn probe(lines: &lines::Lines, y: usize, (row, bits, runs, offsets): &mut Buffer
     }
     let width = row.len();
     for mode in 0..2 {
-        crate::multiformat::threshold_into(row, mode, bits);
-        crate::multiformat::runs_into(bits, runs, offsets);
+        threshold_into(row, mode, bits);
+        runs_into(bits, runs, offsets);
         let none = found.is_empty();
         for reversed in [false, true] {
             if reversed {
-                crate::multiformat::reverse_runs(runs, offsets, width);
+                reverse_runs(runs, offsets, width);
             }
             let first_black = bits[if reversed { width - 1 } else { 0 }];
             for s in (usize::from(!first_black)..runs.len()).step_by(2) {
@@ -500,14 +501,14 @@ pub fn proposals(gray: &[u8], w: usize, h: usize) -> (Vec<Proposal>, bool) {
                     });
                 }
                 if !same_row {
-                    crate::multiformat::threshold_into(&row, mode, &mut previous_bits[mode]);
+                    threshold_into(&row, mode, &mut previous_bits[mode]);
                 }
                 let bits = &previous_bits[mode];
                 let (runs, offsets) = &mut run_buffers[mode];
-                crate::multiformat::runs_into(bits, runs, offsets);
+                runs_into(bits, runs, offsets);
                 for reversed in [false, true] {
                     if reversed {
-                        crate::multiformat::reverse_runs(runs, offsets, width);
+                        reverse_runs(runs, offsets, width);
                     }
                     let first_black = bits[if reversed { width - 1 } else { 0 }];
                     for s in (usize::from(!first_black)..runs.len()).step_by(2) {
@@ -676,7 +677,7 @@ pub fn proposals(gray: &[u8], w: usize, h: usize) -> (Vec<Proposal>, bool) {
                     ];
                     paired = true;
                     if out.iter().flatten().any(|p| {
-                        crate::multiformat::regions::overlap(&p.quad, &quad) > 0.7
+                        regions::overlap(&p.quad, &quad) > 0.7
                             && (!patient || same_extent(&p.quad, &quad))
                     }) {
                         continue;
@@ -719,7 +720,7 @@ pub fn proposals(gray: &[u8], w: usize, h: usize) -> (Vec<Proposal>, bool) {
                             sine < 0.025
                                 && (length / other_length - 1.).abs() < 0.03
                                 && same_extent(p, &q)
-                                && crate::multiformat::regions::overlap(p, &q) > 0.7
+                                && regions::overlap(p, &q) > 0.7
                         }) {
                             continue;
                         }
@@ -775,7 +776,7 @@ fn linear(gray: &[u8], w: usize, h: usize, [x, y]: [f32; 2]) -> u8 {
 /// Unlike [`linear`] it keeps the contrast of modules little wider than a pixel.
 fn cubic(gray: &[u8], w: usize, h: usize, [x, y]: [f32; 2]) -> u8 {
     let place = |v: f32| {
-        let weights = crate::multiformat::resample::cubic_weights(v - v.floor());
+        let weights = resample::cubic_weights(v - v.floor());
         (f32_usize(v.floor()), weights)
     };
     let ((x0, across), (y0, down)) = (place(x), place(y));
@@ -809,7 +810,7 @@ pub fn rectify(
     if width < 30 || height < 8 || width.checked_mul(height)? > 8 * 1024 * 1024 {
         return None;
     }
-    let t = crate::multiformat::qr_detect::homography(
+    let t = qr_detect::homography(
         [
             [0., 0.],
             [usize_f32(width), 0.],
@@ -821,8 +822,7 @@ pub fn rectify(
     let mut pixels = vec![255; width * height];
     for y in 0..height {
         for x in 0..width {
-            let [xx, yy] =
-                crate::multiformat::qr_detect::map(&t, usize_f32(x) + 0.5, usize_f32(y) + 0.5);
+            let [xx, yy] = qr_detect::map(&t, usize_f32(x) + 0.5, usize_f32(y) + 0.5);
             if xx < 0. || yy < 0. || xx > usize_f32(w) - 1. || yy > usize_f32(h) - 1. {
                 continue;
             }

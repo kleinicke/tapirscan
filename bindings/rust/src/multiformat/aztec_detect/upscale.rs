@@ -6,7 +6,7 @@
 //! window around each such candidate, resampled with Catmull-Rom weights, and
 //! accepts a read only when its center coincides with the candidate.
 use super::{Center, Search, binarization, detect};
-use crate::multiformat::{Detection, numeric, regions};
+use crate::multiformat::{Detection, numeric, regions, resample};
 
 /// Most unresolved bullseye candidates a search remembers.
 pub(super) const MAX_UNRESOLVED: usize = 32;
@@ -127,7 +127,7 @@ impl Search {
                 continue;
             }
             *pixels -= cost;
-            let (larger, out_width, out_height) = crate::multiformat::resample::enlarge(
+            let (larger, out_width, out_height) = resample::enlarge(
                 gray,
                 width,
                 height,
@@ -311,7 +311,7 @@ pub(crate) mod tests {
             .collect();
         for factor in [2, 3] {
             let (larger, out_width, out_height) =
-                crate::multiformat::resample::enlarge(&gray, width, height, [5, 4, 20, 10], factor);
+                resample::enlarge(&gray, width, height, [5, 4, 20, 10], factor);
             assert_eq!((out_width, out_height), (20 * factor, 10 * factor));
             // Away from the borders a linear ramp is reproduced exactly: the
             // enlarged pixel x sits at source x0 + (x + 0.5) / factor - 0.5.

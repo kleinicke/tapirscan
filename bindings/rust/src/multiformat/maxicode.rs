@@ -1,12 +1,9 @@
 //! Independent `MaxiCode` module extraction, GF(64) correction and payload parser.
 //! The standard placement/character constants are attributed separately.
+use crate::multiformat::maxicode_tables::{CHARS, GRID};
 use crate::multiformat::numeric::usize_u16;
-use crate::multiformat::{
-    StructuredAppend,
-    maxicode_tables::{CHARS, GRID},
-    qr::Payload,
-    reed_solomon,
-};
+use crate::multiformat::qr::Payload;
+use crate::multiformat::{StructuredAppend, encoding, reed_solomon};
 
 pub fn decode_matrix(matrix: &[bool]) -> Option<Payload> {
     decode_words(&mut codewords(matrix)?)
@@ -156,9 +153,7 @@ fn parse(data: &[u16]) -> Option<Payload> {
         }
         match code {
             27 => {
-                text.push_str(&crate::multiformat::encoding::decode_segment(
-                    &pending, eci,
-                )?);
+                text.push_str(&encoding::decode_segment(&pending, eci)?);
                 pending.clear();
                 let first = *data.get(index)? as usize;
                 index += 1;
@@ -232,9 +227,7 @@ fn parse(data: &[u16]) -> Option<Payload> {
     if shift.is_some() {
         return None;
     }
-    text.push_str(&crate::multiformat::encoding::decode_segment(
-        &pending, eci,
-    )?);
+    text.push_str(&encoding::decode_segment(&pending, eci)?);
     Some(Payload {
         structured_append,
         bytes,

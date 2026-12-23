@@ -1,6 +1,7 @@
 //! The outer ring of a finder pattern and frames from its rings, for the symbols with one
 //! full finder: Micro QR and rMQR.
 use super::Finder;
+use crate::multiformat::component_geometry;
 
 /// The frame of the finder `quad`, `span` modules wide, with its corners turned by
 /// `rotation` and mirrored: the pixel steps of one module along both axes and the centre.
@@ -53,7 +54,7 @@ pub(super) fn quad(image: &[bool], w: usize, h: usize, finder: &Finder) -> Optio
         if !image[seed[1] * w + seed[0]] {
             continue;
         }
-        if let Some(quad) = crate::multiformat::component_geometry::quad(
+        if let Some(quad) = component_geometry::quad(
             image,
             w,
             seed,

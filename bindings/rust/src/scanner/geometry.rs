@@ -1,3 +1,4 @@
+use crate::scanner::Quad;
 pub(crate) fn lerp(a: [f64; 2], b: [f64; 2], t: f64) -> [f64; 2] {
     [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
 }
@@ -26,8 +27,8 @@ pub(crate) fn signed_area(points: &[[f64; 2]]) -> f64 {
 /// (longest edges within 5 degrees), sharing at least half the shorter read along that axis and
 /// less than 5% of the longer read's length apart across the bars. Separately printed equal
 /// symbols sit further apart than that.
-pub(crate) fn adjacent_strips(a: &crate::scanner::Quad, b: &crate::scanner::Quad) -> bool {
-    let axis = |q: &crate::scanner::Quad| {
+pub(crate) fn adjacent_strips(a: &Quad, b: &Quad) -> bool {
+    let axis = |q: &Quad| {
         (0..4)
             .map(|k| [q[(k + 1) % 4][0] - q[k][0], q[(k + 1) % 4][1] - q[k][1]])
             .max_by(|x, y| x[0].hypot(x[1]).total_cmp(&y[0].hypot(y[1])))
@@ -42,7 +43,7 @@ pub(crate) fn adjacent_strips(a: &crate::scanner::Quad, b: &crate::scanner::Quad
         return false;
     }
     let (u, n) = ([ea[0] / la, ea[1] / la], [-ea[1] / la, ea[0] / la]);
-    let span = |q: &crate::scanner::Quad, d: [f64; 2]| {
+    let span = |q: &Quad, d: [f64; 2]| {
         q.iter()
             .map(|p| p[0] * d[0] + p[1] * d[1])
             .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| {
@@ -59,10 +60,7 @@ pub(crate) fn adjacent_strips(a: &crate::scanner::Quad, b: &crate::scanner::Quad
 /// What the `reads` on `quad` leave of it along its first side: the parts at least half as
 /// long as the shortest read, or all of it without one. An end of `quad` may cut a symbol, so
 /// a part goes on a quarter of the shortest read beyond it.
-pub(crate) fn open_parts(
-    quad: &crate::scanner::Quad,
-    reads: &[crate::scanner::Quad],
-) -> Vec<crate::scanner::Quad> {
+pub(crate) fn open_parts(quad: &Quad, reads: &[Quad]) -> Vec<Quad> {
     let [origin, right, far, down] = *quad;
     let u = [right[0] - origin[0], right[1] - origin[1]];
     let v = [down[0] - origin[0], down[1] - origin[1]];
@@ -101,15 +99,12 @@ pub(crate) fn open_parts(
 }
 
 /// The mean of the corners.
-pub(crate) fn middle(q: &crate::scanner::Quad) -> [f64; 2] {
+pub(crate) fn middle(q: &Quad) -> [f64; 2] {
     [0, 1].map(|axis| q.iter().map(|p| p[axis]).sum::<f64>() / 4.)
 }
 
 /// Same convex clipping and 0.65 reconciliation basis as the research host.
-pub(crate) fn overlap_quads(
-    first_quad: &crate::scanner::Quad,
-    second_quad: &crate::scanner::Quad,
-) -> (f64, f64) {
+pub(crate) fn overlap_quads(first_quad: &Quad, second_quad: &Quad) -> (f64, f64) {
     let first_area = signed_area(first_quad).abs();
     let second_area = signed_area(second_quad).abs();
     if first_area.min(second_area) < 1e-6 {

@@ -18,6 +18,7 @@
 use super::{Effort, Image, Proposal, Quad};
 use crate::multiformat::fast_profile::Sampler;
 use crate::scanner::geometry::{distance, lerp, middle, signed_area};
+use crate::scanner::{fast_linear, geometry};
 
 /// Long side of the working raster; smaller images keep their resolution.
 const WORK: f64 = 768.;
@@ -826,9 +827,7 @@ pub(crate) fn localize(image: Image<'_>, effort: Effort, sampler: &mut Sampler) 
     let first = proposals.len().max(MAX_PROPOSALS);
     let mut whole = Vec::new();
     for boxes in [&mut proposals, &mut more] {
-        whole.extend(crate::scanner::fast_linear::split_stacks(
-            image, boxes, sampler,
-        ));
+        whole.extend(fast_linear::split_stacks(image, boxes, sampler));
     }
     if proposals.len() > first {
         more.splice(..0, proposals.drain(first..));
@@ -901,7 +900,7 @@ pub(crate) fn sheet_boxes(image: Image<'_>, values: usize, reads: &[Quad]) -> Ve
     }
     let voted = localize_at(image, long * SHEET_WORK, EDGE, Effort::Medium);
     let open = |p: Proposal| {
-        let parts = crate::scanner::geometry::open_parts(&p.polygon, reads).into_iter();
+        let parts = geometry::open_parts(&p.polygon, reads).into_iter();
         parts.map(move |polygon| Proposal { polygon, ..p })
     };
     let boxes = voted.proposals.into_iter().chain(voted.more);
@@ -1155,8 +1154,7 @@ mod tests {
         let reads: Vec<Quad> = origins.iter().map(read).collect();
         assert!(sheet_boxes(frame, SHEET_VALUES - 1, &[]).is_empty());
         let covering = |boxes: &[Proposal], quad: &Quad| {
-            let covers =
-                |p: &&Proposal| crate::scanner::geometry::overlap_quads(quad, &p.polygon).1 > 0.8;
+            let covers = |p: &&Proposal| geometry::overlap_quads(quad, &p.polygon).1 > 0.8;
             boxes.iter().filter(covers).count()
         };
         let boxes = sheet_boxes(frame, SHEET_VALUES, &reads[1..]);

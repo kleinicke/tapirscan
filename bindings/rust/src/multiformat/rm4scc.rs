@@ -5,6 +5,7 @@
 //! two of its four bars extend upwards (the row) and two downwards (the column).
 //! The check character's row and column are the sums of the data rows and
 //! columns modulo 6. The reported text omits the check character.
+use crate::multiformat::four_state;
 use crate::multiformat::four_state::Bar;
 
 pub const CHARSET: &[u8; 36] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
@@ -45,7 +46,7 @@ fn check(values: &[usize]) -> usize {
 /// Whether `bars` have RM4SCC's start and stop bars and a whole number of
 /// characters, including the check character.
 pub fn framed(bars: &[Bar]) -> bool {
-    bars.len() >= crate::multiformat::four_state::MIN_BARS
+    bars.len() >= four_state::MIN_BARS
         && (bars.len() - 2).is_multiple_of(4)
         && bars[0] == Bar::Ascender
         && bars[bars.len() - 1] == Bar::Full
@@ -71,6 +72,7 @@ pub fn decode(bars: &[Bar]) -> Option<String> {
 mod tests {
     use super::*;
     use crate::multiformat::four_state::testing::{render, render_on_paper, zint_bars};
+    use crate::multiformat::{formats, postal};
 
     fn encode(text: &str) -> Vec<Bar> {
         const PATTERNS: [u8; 6] = [0b0011, 0b0101, 0b0110, 0b1001, 0b1010, 0b1100];
@@ -93,13 +95,7 @@ mod tests {
     }
 
     fn scan(gray: &[u8], width: usize, height: usize, effort: usize) -> Vec<String> {
-        crate::multiformat::postal::scan(
-            gray,
-            width,
-            height,
-            effort,
-            crate::multiformat::formats::RM4SCC,
-        )
+        postal::scan(gray, width, height, effort, formats::RM4SCC)
     }
 
     #[test]

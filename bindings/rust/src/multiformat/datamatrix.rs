@@ -1,6 +1,7 @@
 //! Independent ECC200 matrix decoding. Dimensions and Utah placement follow
 //! ISO/IEC 16022. No external barcode decoder is linked.
-use crate::multiformat::{qr::Payload, reed_solomon};
+use crate::multiformat::qr::Payload;
+use crate::multiformat::{StructuredAppend, encoding, reed_solomon};
 #[derive(Clone, Copy, Debug)]
 pub struct Size {
     pub h: usize,
@@ -688,10 +689,7 @@ fn parse(data: &[u8]) -> Option<Payload> {
                     at += 2;
                     (first - 192) * 64516 + (b - 1) * 254 + c + 16382
                 };
-                text.push_str(&crate::multiformat::encoding::decode_segment(
-                    &out[segment_start..],
-                    encoding,
-                )?);
+                text.push_str(&encoding::decode_segment(&out[segment_start..], encoding)?);
                 segment_start = out.len();
                 encoding = Some(eci);
             }
@@ -716,7 +714,7 @@ fn parse(data: &[u8]) -> Option<Payload> {
                 {
                     return None;
                 }
-                structured_append = Some(crate::multiformat::StructuredAppend {
+                structured_append = Some(StructuredAppend {
                     index,
                     count,
                     id: Some(format!("{id1:03}{id2:03}")),
@@ -855,10 +853,7 @@ fn parse(data: &[u8]) -> Option<Payload> {
     if trailer {
         out.extend([30, 4]);
     }
-    text.push_str(&crate::multiformat::encoding::decode_segment(
-        &out[segment_start..],
-        encoding,
-    )?);
+    text.push_str(&encoding::decode_segment(&out[segment_start..], encoding)?);
     Some(Payload {
         structured_append,
         reader_initialization,
@@ -885,7 +880,7 @@ mod metadata_tests {
         assert_eq!(read.text, "AB");
         assert_eq!(
             read.structured_append,
-            Some(crate::multiformat::StructuredAppend {
+            Some(StructuredAppend {
                 index: 4,
                 count: 7,
                 id: Some("001001".into()),

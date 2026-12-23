@@ -14,6 +14,7 @@ mod signal_recovery;
 mod texture;
 use crate::Image;
 pub use crate::multiformat::outline::{Proposal, Quad};
+use crate::multiformat::{DetectorMode, Request, fast_profile, stripes};
 
 /// How much work a scan may take. High is a Medium scan of the image and of altered copies.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -36,13 +37,13 @@ impl Effort {
     }
 
     /// The detector limits of the 2D readers.
-    pub(crate) const fn detector(self) -> crate::multiformat::DetectorMode {
-        crate::multiformat::DetectorMode::Scanner(self.is_medium() as usize)
+    pub(crate) const fn detector(self) -> DetectorMode {
+        DetectorMode::Scanner(self.is_medium() as usize)
     }
 
     /// A scan with the 2D readers of `mask` at the reader effort `level`.
-    pub(crate) const fn request(self, mask: u64, level: usize) -> crate::multiformat::Request {
-        crate::multiformat::Request {
+    pub(crate) const fn request(self, mask: u64, level: usize) -> Request {
+        Request {
             mask,
             effort: level,
             mode: self.detector(),
@@ -83,7 +84,7 @@ pub(crate) const SHEET_READS: usize = 8;
 
 #[derive(Default)]
 pub struct Scanner {
-    localizer: crate::multiformat::stripes::Detector,
+    localizer: stripes::Detector,
     additional_gray: Vec<u8>,
-    fast_profiles: crate::multiformat::fast_profile::Sampler,
+    fast_profiles: fast_profile::Sampler,
 }

@@ -7,9 +7,14 @@ use crate::multiformat::formats::{
     CODABAR, CODE39, CODE93, CODE128, DATA_BAR, DATA_BAR_EXPANDED, EAN8, ITF, RETAIL_MASK,
 };
 use crate::multiformat::numeric::usize_f64;
+use crate::multiformat::{fast_profile, stripes};
 use crate::scanner::format_registry::LINEAR_MASK;
+use crate::scanner::geometry::overlap_quads;
 use crate::scanner::read::{Read, Region};
-use crate::scanner::{Image, ScanOptions, Scanner, geometry::overlap_quads};
+use crate::scanner::{
+    Image, Proposal, Quad, SHEET_READS, ScanOptions, Scanner, fast_linear, linear_duplicates,
+    pipeline, segment_voting, texture,
+};
 
 /// EAN-13/UPC-A reads that mark a large frame as a batch frame (shelf, carton).
 const RETAIL_BATCH_READS: usize = 8;
@@ -20,13 +25,13 @@ const HALF_SCALE_PROPOSALS: usize = 32;
 /// The strongest stripe proposals from one half-scale raster that no full-frame proposal
 /// (`known`) covers.
 fn half_scale_proposals(
-    localizer: &mut crate::multiformat::stripes::Detector,
+    localizer: &mut stripes::Detector,
     image: Image<'_>,
-    known: &[crate::scanner::Proposal],
-) -> Vec<crate::scanner::Proposal> {
+    known: &[Proposal],
+) -> Vec<Proposal> {
     let side = usize_f64(image.width.max(image.height));
     let candidates = localizer.detect_at(image, side * 0.5);
-    let mut found: Vec<crate::scanner::Proposal> = Vec::new();
+    let mut found: Vec<Proposal> = Vec::new();
     for proposal in candidates {
         // Only a proposal of similar extent was already tried: a large
         // full-frame region does not cover the small symbols inside it.
@@ -59,8 +64,8 @@ fn stops_here(image: Image<'_>, reads: &[Read], found: &[Read], options: ScanOpt
 
 /// Outlines that do not overlap an earlier one of them: the physical symbols of reads,
 /// where several boxes of one symbol can each read it.
-fn separate_outlines<'a>(outlines: impl IntoIterator<Item = &'a crate::scanner::Quad>) -> usize {
-    let mut kept: Vec<&crate::scanner::Quad> = Vec::new();
+fn separate_outlines<'a>(outlines: impl IntoIterator<Item = &'a Quad>) -> usize {
+    let mut kept: Vec<&Quad> = Vec::new();
     for outline in outlines {
         if !kept
             .iter()
@@ -82,7 +87,7 @@ fn push_apart(reads: &mut Vec<Read>, extra: Vec<Read>) {
 }
 
 /// Whether no read overlaps the outline `polygon`.
-fn apart(reads: &[Read], polygon: &crate::scanner::Quad) -> bool {
+fn apart(reads: &[Read], polygon: &Quad) -> bool {
     !reads
         .iter()
         .any(|read| overlap_quads(&read.polygon, polygon).0 > 0.)
@@ -161,20 +166,18 @@ const FIRST_PASS_LINEAR: u64 = PRIMARY_RETAIL
 /// `itf_digits`.
 fn read_boxes(
     image: Image<'_>,
-    boxes: &[crate::scanner::Proposal],
+    boxes: &[Proposal],
     mask: u64,
     itf_digits: usize,
     known: &[Read],
-    sampler: &mut crate::multiformat::fast_profile::Sampler,
+    sampler: &mut fast_profile::Sampler,
 ) -> Vec<Read> {
-    let (mut reads, _) =
-        crate::scanner::fast_linear::recover_proposals(image, boxes, mask, sampler);
-    let gray = crate::scanner::fast_linear::gray_symbologies(mask);
+    let (mut reads, _) = fast_linear::recover_proposals(image, boxes, mask, sampler);
+    let gray = fast_linear::gray_symbologies(mask);
     if !gray.is_empty() {
         let rest = boxes.iter().filter(|p| apart(&reads, &p.polygon));
         let known: Vec<_> = known.iter().chain(&reads).cloned().collect();
-        let found =
-            crate::scanner::fast_linear::recover_gray_linear(image, rest, &gray, &known, sampler);
+        let found = fast_linear::recover_gray_linear(image, rest, &gray, &known, sampler);
         reads.extend(found.into_iter().filter(|read| {
             read.format != "MSIPlessey"
                 || (read.payload.error).is_some_and(|error| error <= FINE_MSI_RESIDUAL)
@@ -213,7 +216,7 @@ impl Scanner {
         }
         let mut known: Vec<_> = reads.iter().filter(|r| !is_weak(r)).cloned().collect();
         let outlines: Vec<_> = known.iter().map(|read| read.polygon).collect();
-        let boxes = crate::scanner::segment_voting::sheet_boxes(image, values(reads), &outlines);
+        let boxes = segment_voting::sheet_boxes(image, values(reads), &outlines);
         if boxes.is_empty() {
             return;
         }
@@ -236,18 +239,16 @@ impl Scanner {
         image: Image<'_>,
         options: ScanOptions,
         mask: u64,
-        tried: &[crate::scanner::Quad],
+        tried: &[Quad],
     ) -> Vec<Read> {
         use crate::scanner::segment_voting::{closer_boxes, faint_boxes};
-        type Vote = fn(Image<'_>) -> Vec<crate::scanner::Proposal>;
+        type Vote = fn(Image<'_>) -> Vec<Proposal>;
         const VOTES: [(Vote, usize); 2] = [(faint_boxes, 1), (closer_boxes, 3)];
         let mask = mask & (RETAIL_MASK | BOXED_LINEAR);
         if mask == 0 {
             return Vec::new();
         }
-        let printed = |p: &crate::scanner::Proposal| {
-            !crate::scanner::texture::texture_proposal(image, &p.polygon)
-        };
+        let printed = |p: &Proposal| !texture::texture_proposal(image, &p.polygon);
         let mut profiles = std::mem::take(&mut self.fast_profiles);
         let reads = profiles.with_source_cache(image, |sampler| {
             let mut reads = Vec::new();
@@ -259,12 +260,8 @@ impl Scanner {
                     }
                     let q = best.polygon;
                     let mut found = Vec::new();
-                    if !tried
-                        .iter()
-                        .any(|old| crate::scanner::pipeline::same_box(old, &q))
-                    {
-                        let gray =
-                            crate::scanner::fast_linear::read_gray_retail(image, q, mask, sampler);
+                    if !tried.iter().any(|old| pipeline::same_box(old, &q)) {
+                        let gray = fast_linear::read_gray_retail(image, q, mask, sampler);
                         found.extend(gray.into_iter().filter_map(|read| requested(read, mask)));
                     }
                     if found.is_empty() {
@@ -301,8 +298,8 @@ impl Scanner {
         let mut profiles = std::mem::take(&mut self.fast_profiles);
         let mask = mask & FIRST_PASS_LINEAR;
         let found = profiles.with_source_cache(image, |sampler| {
-            let voted = crate::scanner::segment_voting::localize(image, options.effort, sampler);
-            crate::scanner::fast_linear::recover_proposals(image, &voted.proposals, mask, sampler)
+            let voted = segment_voting::localize(image, options.effort, sampler);
+            fast_linear::recover_proposals(image, &voted.proposals, mask, sampler)
         });
         self.fast_profiles = profiles;
         let (reads, mut regions) = found;
@@ -321,7 +318,7 @@ impl Scanner {
         image: Image<'_>,
         options: ScanOptions,
         mask: u64,
-        retail: Option<&crate::scanner::pipeline::Retail>,
+        retail: Option<&pipeline::Retail>,
         reads: &mut Vec<Read>,
         unread: &mut Vec<Region>,
     ) {
@@ -333,19 +330,15 @@ impl Scanner {
             let boxes = if let Some(retail) = retail {
                 &retail.boxes
             } else {
-                voted = crate::scanner::segment_voting::localize(image, options.effort, sampler);
+                voted = segment_voting::localize(image, options.effort, sampler);
                 &voted
             };
             let proposals = &boxes.proposals;
             // Every non-retail linear format reuses the localized boxes; Low does the same in
             // its fast path. DataBar and DataBar Expanded gained most (Low reads them best).
             let oriented_mask = mask & BOXED_LINEAR;
-            let (mut found, mut pending) = crate::scanner::fast_linear::recover_proposals(
-                image,
-                proposals,
-                oriented_mask,
-                sampler,
-            );
+            let (mut found, mut pending) =
+                fast_linear::recover_proposals(image, proposals, oriented_mask, sampler);
             if stops_here(image, reads, &found, options) {
                 reads.append(&mut found);
                 if options.include_regions {
@@ -357,8 +350,8 @@ impl Scanner {
             // segment-voting boxes that no read covers. Boxes of one symbol can each read
             // it, so only reads apart from each other count.
             let symbols = separate_outlines(found.iter().map(|read| &read.polygon));
-            let sheet_like = symbols >= crate::scanner::SHEET_READS
-                || (symbols >= crate::scanner::SHEET_READS / 2 && proposals.len() >= SHEET_BOXES);
+            let sheet_like = symbols >= SHEET_READS
+                || (symbols >= SHEET_READS / 2 && proposals.len() >= SHEET_BOXES);
             if oriented_mask != 0 && sheet_like {
                 // The first boxes share the recovery budgets, which a sheet uses up:
                 // its unread first boxes and further boxes get Low's per box.
@@ -369,12 +362,8 @@ impl Scanner {
                     .filter(|p| apart(reads, &p.polygon) && apart(&found, &p.polygon))
                     .collect();
                 if !sheet.is_empty() {
-                    let (extra, _) = crate::scanner::fast_linear::recover_sheet(
-                        image,
-                        &sheet,
-                        oriented_mask,
-                        sampler,
-                    );
+                    let (extra, _) =
+                        fast_linear::recover_sheet(image, &sheet, oriented_mask, sampler);
                     found.extend(extra);
                 }
             }
@@ -395,12 +384,8 @@ impl Scanner {
             {
                 let stripes = self.localizer.detect_sparse(image);
                 if !stripes.is_empty() {
-                    let (extra, regions) = crate::scanner::fast_linear::recover_proposals(
-                        image,
-                        &stripes,
-                        oriented_mask,
-                        sampler,
-                    );
+                    let (extra, regions) =
+                        fast_linear::recover_proposals(image, &stripes, oriented_mask, sampler);
                     found.extend(extra);
                     pending.extend(regions);
                 }
@@ -425,30 +410,21 @@ impl Scanner {
                     >= RETAIL_BATCH_READS
             {
                 let boxes = half_scale_proposals(&mut self.localizer, image, proposals);
-                let (extra, _) = crate::scanner::fast_linear::recover_proposals(
-                    image,
-                    &boxes,
-                    mask & RETAIL_MASK,
-                    sampler,
-                );
+                let (extra, _) =
+                    fast_linear::recover_proposals(image, &boxes, mask & RETAIL_MASK, sampler);
                 push_apart(reads, extra);
             }
             // Bars blurred together, or about one pixel wide, leave no edges to
             // threshold: read them from the gray levels of the boxes still unread. The
             // long stripes of a textured ground (wood, corrugated board) form boxes
             // reaching far beyond the image, which are left out.
-            let gray = crate::scanner::fast_linear::gray_symbologies(mask);
+            let gray = fast_linear::gray_symbologies(mask);
             if !gray.is_empty() {
                 let boxes = proposals
                     .iter()
                     .filter(|p| inside_fraction(&p.polygon, image.width, image.height) >= 0.9);
-                let extra = crate::scanner::fast_linear::recover_gray_linear(
-                    image, boxes, &gray, reads, sampler,
-                );
-                push_apart(
-                    reads,
-                    crate::scanner::linear_duplicates::merge(extra, image),
-                );
+                let extra = fast_linear::recover_gray_linear(image, boxes, &gray, reads, sampler);
+                push_apart(reads, linear_duplicates::merge(extra, image));
             }
             // Small reads in a large frame: decode the boxes of a finer vote, the retail
             // scan's when it voted again, with the first boxes' readers and then the gray

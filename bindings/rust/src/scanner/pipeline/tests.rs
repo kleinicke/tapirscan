@@ -1,9 +1,10 @@
 use super::*;
+use crate::multiformat::gray_ean;
 
 #[test]
 fn optional_bands_keep_two_separated_copies_but_not_two_bands_of_one_copy() {
     let digits = [5, 9, 0, 1, 2, 3, 4, 1, 2, 3, 4, 5, 7];
-    let bits = crate::multiformat::gray_ean::encode(&digits);
+    let bits = gray_ean::encode(&digits);
     let width = 400;
     let height = 100;
     let mut pixels = vec![255; width * height];

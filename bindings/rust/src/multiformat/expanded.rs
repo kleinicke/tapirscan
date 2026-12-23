@@ -1,15 +1,14 @@
 //! Independent GS1 `DataBar Expanded` (single-row) decoder and GS1 bit parser.
 
 use crate::multiformat::bit_reader::Bits;
+use crate::multiformat::databar::{Pattern, compositions, key, lookup_character, match_finder};
 use crate::multiformat::databar_tables::{
     EXPANDED_FINDERS as FINDERS, EXPANDED_SEQUENCES as SEQUENCES,
 };
+use crate::multiformat::gs1::element;
+use crate::multiformat::linear::{Read, pattern_error};
 use crate::multiformat::numeric::usize_f32;
-use crate::multiformat::{
-    databar::{Pattern, compositions, key, lookup_character, match_finder},
-    gs1::element,
-    linear::{Read, pattern_error},
-};
+use crate::multiformat::{Detection, databar};
 use std::fmt::Write as _;
 use std::sync::OnceLock;
 pub(crate) fn table() -> &'static Vec<Pattern> {
@@ -481,7 +480,7 @@ struct Block {
 }
 impl Block {
     fn slant(&self) -> f32 {
-        crate::multiformat::databar::slant(self.first, self.last, self.top, self.bottom)
+        databar::slant(self.first, self.last, self.top, self.bottom)
     }
 }
 
@@ -510,7 +509,7 @@ pub struct Stacked {
     blocks: Vec<Block>,
 }
 impl Stacked {
-    pub fn observe(&mut self, line: crate::multiformat::databar::ScanLine<'_>) {
+    pub fn observe(&mut self, line: databar::ScanLine<'_>) {
         let r = line.runs;
         for k in 0..r.len().saturating_sub(12) {
             let Some((finder, e)) = match_finder(&r[k + 8..], &FINDERS, false) else {
@@ -578,7 +577,7 @@ impl Stacked {
             }
         }
     }
-    pub fn finish(self, step: f32) -> Vec<crate::multiformat::Detection> {
+    pub fn finish(self, step: f32) -> Vec<Detection> {
         let mut out = Vec::new();
         let mut attempts = 0;
         for (i, root) in self
@@ -610,7 +609,7 @@ impl Stacked {
         symbols: usize,
         path: &mut Vec<usize>,
         attempts: &mut usize,
-        out: &mut Vec<crate::multiformat::Detection>,
+        out: &mut Vec<Detection>,
         step: f32,
     ) {
         *attempts += 1;
@@ -661,10 +660,10 @@ impl Stacked {
             // across them, but at one place along the bars: the middles of
             // the first and the last block lie within a line of each other
             // along the bars, or the blocks themselves overlap there.
-            let slant = crate::multiformat::databar::pooled_slant(&pieces);
+            let slant = databar::pooled_slant(&pieces);
             let norm = slant.hypot(1.);
             let [first, last] = [pieces[0], pieces[pieces.len() - 1]];
-            let middles = |(start, end, top, bottom): crate::multiformat::databar::Piece| {
+            let middles = |(start, end, top, bottom): databar::Piece| {
                 let along =
                     |ends: [f32; 2], y: f32| (slant * f32::midpoint(ends[0], ends[1]) + y) / norm;
                 let [from, to] = [along(start, top), along(end, bottom)];
@@ -672,14 +671,14 @@ impl Stacked {
             };
             let [first_middle, last_middle] = [middles(first), middles(last)];
             let [first_bounds, last_bounds] =
-                [first, last].map(|piece| crate::multiformat::databar::bar_bounds(&piece, slant));
+                [first, last].map(|piece| databar::bar_bounds(&piece, slant));
             if first_middle[0].max(last_middle[0]) <= first_middle[1].min(last_middle[1]) + step
                 || first_bounds[2].max(last_bounds[2]) < first_bounds[3].min(last_bounds[3])
             {
                 return;
             }
-            let polygon = crate::multiformat::databar::slanted_outline(&pieces, step);
-            out.push(crate::multiformat::Detection {
+            let polygon = databar::slanted_outline(&pieces, step);
+            out.push(Detection {
                 assembled_rows: true,
                 linked: linked(&words),
                 format: "DataBarExpanded".into(),
@@ -689,7 +688,7 @@ impl Stacked {
                 error: path.iter().map(|&i| self.blocks[i].left.2).sum::<f32>()
                     / usize_f32(path.len()),
                 gs1: true,
-                ..crate::multiformat::Detection::default()
+                ..Detection::default()
             });
             return;
         }
@@ -764,6 +763,7 @@ impl Stacked {
 #[cfg(test)]
 pub(crate) mod stacked_instance_tests {
     use super::*;
+    use crate::multiformat::linear_geometry;
 
     fn character(value: usize) -> (usize, [u8; 8], f32) {
         let p = table().iter().find(|p| p.value == value).unwrap();
@@ -955,7 +955,7 @@ pub(crate) mod stacked_instance_tests {
         }
         .finish(1.);
         // Competing paths must reach the final support-ranked polygon filter.
-        crate::multiformat::linear_geometry::distinct(&mut reads);
+        linear_geometry::distinct(&mut reads);
         assert_eq!(reads.len(), 2);
         for (read, left) in reads.iter().zip([0., 140.]) {
             assert_eq!(read.text, "01900000000000033103000000");

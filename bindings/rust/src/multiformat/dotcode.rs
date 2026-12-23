@@ -10,7 +10,8 @@
 //! interleaved Reed-Solomon codes. The dot patterns are the standard's constants
 //! as published in Zint's `backend/dotcode.c` (BSD-3-Clause), whose encoder
 //! served as cross-check for the layout and test symbols.
-use crate::multiformat::{StructuredAppend, qr::Payload, reed_prime};
+use crate::multiformat::qr::Payload;
+use crate::multiformat::{StructuredAppend, encoding, reed_prime};
 
 /// Fewest and most columns or rows.
 pub const SIZES: std::ops::RangeInclusive<usize> = 5..=200;
@@ -378,11 +379,10 @@ impl Message<'_> {
 
     fn flush_text(&mut self) -> Option<()> {
         if self.segment < self.bytes.len() {
-            self.text
-                .push_str(&crate::multiformat::encoding::decode_segment(
-                    &self.bytes[self.segment..],
-                    self.declared_eci.then_some(self.eci),
-                )?);
+            self.text.push_str(&encoding::decode_segment(
+                &self.bytes[self.segment..],
+                self.declared_eci.then_some(self.eci),
+            )?);
             self.segment = self.bytes.len();
         }
         Some(())

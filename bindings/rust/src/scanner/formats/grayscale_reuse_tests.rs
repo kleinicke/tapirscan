@@ -1,4 +1,6 @@
 use super::{Image, gray_image};
+use crate::multiformat::Scan;
+use crate::scanner::Quad;
 #[test]
 fn specialized_luminance_matches_scalar_pixels_and_short_final_rows() {
     for channels in [1, 3, 4] {
@@ -114,7 +116,7 @@ fn color_then_padded_gray_reuses_storage_without_stale_pixels() {
 fn reader_groups_read_alike_with_a_shared_threshold_cache() {
     use super::{Effort, Thresholds, scan_reader, scan_reader_with};
     use crate::multiformat::formats::{AZTEC, DATA_MATRIX, MAXI_CODE, PDF417, QR_CODE};
-    let report = |scan: &crate::multiformat::Scan| {
+    let report = |scan: &Scan| {
         format!(
             "{:?}",
             (
@@ -179,7 +181,7 @@ fn localized_only_selections_leave_shared_grayscale_untouched() {
             let options = super::ScanOptions::default();
             let (scans, coverage) = scan_additional(image, options, mask, &mut gray);
             assert!(scans.is_empty());
-            assert_eq!(coverage, [] as [crate::scanner::Quad; 0]);
+            assert_eq!(coverage, [] as [Quad; 0]);
             assert_eq!(gray, [23, 41, 79]);
         }
     }

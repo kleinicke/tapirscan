@@ -9,6 +9,7 @@ use crate::multiformat::dm_detect::{fast_all_components, rotated_rectangle};
 use crate::multiformat::gray_sample::Frame;
 use crate::multiformat::module_fit::rectangle;
 use crate::multiformat::numeric::{f32_usize, usize_f32};
+use crate::multiformat::pdf_localize;
 use crate::multiformat::qr_detect::{homography, map};
 
 type Point = [f32; 2];
@@ -65,7 +66,7 @@ impl Crop {
     /// The place in the image of a point of the crop.
     pub fn to_image(&self, [x, y]: Point) -> Point {
         let frame = usize_f32(PAPER);
-        crate::multiformat::qr_detect::map(&self.to_image, x - frame, y - frame)
+        map(&self.to_image, x - frame, y - frame)
     }
 }
 
@@ -395,8 +396,7 @@ impl Blob {
     pub fn crop(&self, gray: &[u8], w: usize, h: usize) -> Option<Crop> {
         let [n, m] = sides(&self.quad);
         let scale = if n.max(m) > TINY { 2. } else { 3. };
-        let (inner, n, m, to_image) =
-            crate::multiformat::pdf_localize::rectify(gray, w, h, self.quad, scale)?;
+        let (inner, n, m, to_image) = pdf_localize::rectify(gray, w, h, self.quad, scale)?;
         let mut sorted = inner.clone();
         let paper = *sorted.select_nth_unstable(inner.len() * 95 / 100).1;
         let (width, height) = (n + 2 * PAPER, m + 2 * PAPER);

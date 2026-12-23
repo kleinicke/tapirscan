@@ -6,6 +6,8 @@ use super::{
     segment_voting::{self, Localized},
 };
 use crate::multiformat::fast_profile::Sampler;
+use crate::multiformat::{formats, shear};
+use crate::scanner::{SHEET_READS, read};
 
 /// Boxes scanned together.
 const BATCH: usize = 24;
@@ -52,7 +54,7 @@ pub(crate) fn scan(
     };
     if !(first && reads.long.iter().any(ends)) {
         // A sheet of symbols read through many of its first boxes: scan its further boxes.
-        if reads.long.len() >= crate::scanner::SHEET_READS {
+        if reads.long.len() >= SHEET_READS {
             let boxes = without_textures(boxes.more.clone(), image);
             reads.scan_rows(image, &boxes, coverage, sampler);
         }
@@ -89,12 +91,7 @@ impl Reads {
         let boxes: Vec<_> = boxes.iter().filter(open).copied().collect();
         for batch in boxes.chunks(BATCH) {
             let (reads, _) = sampler.with_source_cache(image, |sampler| {
-                super::fast_linear::recover_proposals(
-                    image,
-                    batch,
-                    crate::multiformat::formats::EAN13,
-                    sampler,
-                )
+                super::fast_linear::recover_proposals(image, batch, formats::EAN13, sampler)
             });
             self.admit(image, reads);
         }
@@ -105,7 +102,7 @@ impl Reads {
         let on = |a: &Read, b: &Read| super::geometry::overlap_quads(&a.polygon, &b.polygon).0;
         for read in found {
             let mut others = self.whole.iter().chain(&self.long);
-            if read.support < crate::scanner::read::FIRST_LINEAR_SUPPORT
+            if read.support < read::FIRST_LINEAR_SUPPORT
                 || others.any(|old| {
                     let on = on(&read, old);
                     on >= 0.65 || on > 0. && old.text == read.text
@@ -149,7 +146,7 @@ impl Reads {
         let mut found = 0;
         for (i, proposal) in first.iter().chain(further).enumerate() {
             let quad = &proposal.polygon;
-            if i >= first.len() && earlier + found < crate::scanner::SHEET_READS || misses == 0 {
+            if i >= first.len() && earlier + found < SHEET_READS || misses == 0 {
                 break;
             }
             if super::formats::covered(quad, coverage)
@@ -197,7 +194,7 @@ impl Reads {
         /// Share of a place in one tried from which on it is the same.
         const TRIED: f64 = 0.65;
         let mut places = self.outlines();
-        if places.len() < crate::scanner::SHEET_READS {
+        if places.len() < SHEET_READS {
             return;
         }
         // A strip of a symbol leads to strips of those beside it, which another read of these may
@@ -311,7 +308,7 @@ fn localize(image: Image<'_>, sampler: &mut Sampler) -> Localized {
     let mut boxes = segment_voting::localize(image, Effort::Medium, sampler);
     boxes.proposals = without_textures(boxes.proposals, image);
     let first = boxes.proposals.first();
-    let sheared = first.and_then(|p| crate::multiformat::shear::refine(image, p.polygon));
+    let sheared = first.and_then(|p| shear::refine(image, p.polygon));
     boxes.proposals.extend(sheared);
     boxes
 }

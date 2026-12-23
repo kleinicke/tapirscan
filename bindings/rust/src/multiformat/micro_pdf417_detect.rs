@@ -1,8 +1,9 @@
 //! Row-address-driven `MicroPDF417` discovery. Rows vote by physical position;
 //! error correction assembles missing cells without inventing observed addresses.
-use crate::multiformat::numeric::f32_usize;
+use crate::multiformat::numeric::{f32_usize, usize_f32 as f};
 use crate::multiformat::{
-    Detection, micro_pdf417_tables as t, numeric::usize_f32 as f, pdf417, reed_prime,
+    Detection, binarization, composite, micro_pdf417_tables as t, pdf417, qr, reed_prime, regions,
+    transition_offsets_into,
 };
 
 const MAX_OBSERVATIONS: usize = 8192;
@@ -525,7 +526,7 @@ impl Receding {
 fn assemble(
     rows: &[Row],
     transform: impl Fn(f32, f32) -> [f32; 2],
-    regions: &mut crate::multiformat::regions::Regions,
+    regions: &mut regions::Regions,
     limited: &mut bool,
 ) -> Vec<Detection> {
     let mut result = Vec::new();
@@ -757,12 +758,10 @@ fn outlined(
     // A CC-A carries its bit stream base 928; a `MicroPDF417` that starts with
     // codeword 920 is a CC-B and carries it as bytes.
     let (format, payload) = if size.composite {
-        let payload = crate::multiformat::qr::Payload {
-            text: crate::multiformat::composite::payload(
-                &crate::multiformat::composite::bits_from_base928(data)?,
-            )?,
+        let payload = qr::Payload {
+            text: composite::payload(&composite::bits_from_base928(data)?)?,
             gs1: true,
-            ..crate::multiformat::qr::Payload::default()
+            ..qr::Payload::default()
         };
         ("GS1Composite", payload)
     } else {
@@ -1004,7 +1003,7 @@ impl Sampler {
                     let step = f(i) - module * 4.;
                     bar(from[0] + direction[0] * step, from[1] + direction[1] * step)
                 }));
-                crate::multiformat::transition_offsets_into(&self.line, &mut self.edges);
+                transition_offsets_into(&self.line, &mut self.edges);
                 self.runs.clear();
                 self.runs
                     .extend(self.edges.windows(2).map(|pair| pair[1] - pair[0]));
@@ -1052,7 +1051,7 @@ fn rescue(
     bar: &dyn Fn(f32, f32) -> bool,
     map: &dyn Fn(f32, f32) -> [f32; 2],
     known: &dyn Fn(&[[f32; 2]; 4]) -> bool,
-    regions: &mut crate::multiformat::regions::Regions,
+    regions: &mut regions::Regions,
     limited: &mut bool,
 ) -> Vec<Detection> {
     let mut result = Vec::new();
@@ -1087,9 +1086,9 @@ fn rescue(
             ]
             .map(|[x, y]| map(x, y));
             if known(&outline)
-                || result.iter().any(|read: &Detection| {
-                    crate::multiformat::regions::overlap(&outline, &read.polygon) > 0.5
-                })
+                || result
+                    .iter()
+                    .any(|read: &Detection| regions::overlap(&outline, &read.polygon) > 0.5)
             {
                 continue;
             }
@@ -1444,10 +1443,10 @@ fn unique(mut found: Vec<(usize, Detection)>) -> Vec<Detection> {
     found.sort_by_key(|&(key, _)| key);
     let mut results: Vec<Detection> = Vec::new();
     for (_, read) in found {
-        if !results.iter().any(|r| {
-            r.text == read.text
-                && crate::multiformat::regions::overlap(&r.polygon, &read.polygon) > 0.6
-        }) {
+        if !results
+            .iter()
+            .any(|r| r.text == read.text && regions::overlap(&r.polygon, &read.polygon) > 0.6)
+        {
             results.push(read);
         }
     }
@@ -1463,8 +1462,8 @@ const BARE_HITS: usize = 16;
 pub fn detect(
     gray: &[u8],
     size: [usize; 2],
-    images: &mut crate::multiformat::binarization::Images<'_>,
-    regions: &mut crate::multiformat::regions::Regions,
+    images: &mut binarization::Images<'_>,
+    regions: &mut regions::Regions,
     composite: bool,
 ) -> (Vec<Detection>, bool) {
     let [w, h] = size;
@@ -1502,9 +1501,9 @@ pub fn detect(
                     && image[f32_usize(y) * w + f32_usize(x)] == (k % 2 == 0)
             };
             let known = |outline: &[[f32; 2]; 4]| {
-                found.iter().any(|(_, read)| {
-                    crate::multiformat::regions::overlap(outline, &read.polygon) > 0.5
-                })
+                found
+                    .iter()
+                    .any(|(_, read)| regions::overlap(outline, &read.polygon) > 0.5)
             };
             let reads = rescue(
                 &mut hits,
@@ -1555,7 +1554,7 @@ pub fn detect(
             for y in (0..extent[1]).step_by(step) {
                 let offset = [(f(y) + low[1]) * sin, (f(y) + low[1]) * cos];
                 oblique_line(image, size, &columns, offset, &mut line);
-                crate::multiformat::transition_offsets_into(&line, &mut edges);
+                transition_offsets_into(&line, &mut edges);
                 scanner.line(&edges, line[0], [f(y), f(extent[1] - 1 - y)]);
             }
             bare[index] = scanner.hits.iter().map(Vec::len).sum::<usize>() < BARE_HITS;
@@ -1699,10 +1698,10 @@ mod tests {
         let mut scanner = Scanner::default();
         let mut edges = Vec::new();
         for (y, line) in image.chunks_exact(w).enumerate() {
-            crate::multiformat::transition_offsets_into(line, &mut edges);
+            transition_offsets_into(line, &mut edges);
             scanner.line(&edges, line[0], [f(y), f(h - 1 - y)]);
         }
-        let mut regions = crate::multiformat::regions::Regions::default();
+        let mut regions = regions::Regions::default();
         let mut limited = false;
         let direct = assemble(&scanner.lists[0], |x, y| [x, y], &mut regions, &mut limited);
         assert!(direct.is_empty());
@@ -1752,10 +1751,10 @@ mod tests {
         };
         let mut edges = Vec::new();
         for (y, line) in image.chunks_exact(w).enumerate() {
-            crate::multiformat::transition_offsets_into(line, &mut edges);
+            transition_offsets_into(line, &mut edges);
             scanner.line(&edges, line[0], [f(y), f(h - 1 - y)]);
         }
-        let mut regions = crate::multiformat::regions::Regions::default();
+        let mut regions = regions::Regions::default();
         let mut limited = false;
         let direct = assemble(&scanner.lists[0], |x, y| [x, y], &mut regions, &mut limited);
         assert!(direct.is_empty());
@@ -1800,7 +1799,7 @@ mod tests {
                 }
             }
         }
-        let mut regions = crate::multiformat::regions::Regions::default();
+        let mut regions = regions::Regions::default();
         let mut limited = false;
         let reads = assemble(&observations, |x, y| [x, y], &mut regions, &mut limited);
         assert_eq!(reads.len(), 2);
@@ -1836,7 +1835,7 @@ mod tests {
                 });
             }
         }
-        let mut regions = crate::multiformat::regions::Regions::default();
+        let mut regions = regions::Regions::default();
         let mut used = vec![false; observations.len()];
         let (_, level) = symbol(&observations, 0, false, &|x, y| [x, y], &mut used);
         assert!(level.is_none());

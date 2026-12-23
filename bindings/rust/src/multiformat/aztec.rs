@@ -1,6 +1,7 @@
 //! Independent Aztec compact/full matrix decoder, including mode-message ECC.
 use crate::multiformat::bit_reader::Bits;
-use crate::multiformat::{qr::Payload, reed_solomon};
+use crate::multiformat::qr::Payload;
+use crate::multiformat::{StructuredAppend, encoding, reed_solomon};
 fn value(bits: &[bool]) -> u16 {
     bits.iter().fold(0, |v, &b| (v << 1) | u16::from(b))
 }
@@ -427,7 +428,7 @@ fn parse(bits: &[bool]) -> Option<Payload> {
         let mut at = 0;
         let id = if bytes.first() == Some(&b' ') {
             let end = bytes[1..].iter().position(|&b| b == b' ')? + 1;
-            let id = crate::multiformat::encoding::decode_segment(&bytes[1..end], None)?;
+            let id = encoding::decode_segment(&bytes[1..end], None)?;
             at = end + 1;
             Some(id)
         } else {
@@ -439,7 +440,7 @@ fn parse(bits: &[bool]) -> Option<Payload> {
             return None;
         }
         header = at + 2;
-        Some(crate::multiformat::StructuredAppend {
+        Some(StructuredAppend {
             index: (index - b'A' + 1) as usize,
             count: (count - b'A' + 1) as usize,
             id,
@@ -452,7 +453,7 @@ fn parse(bits: &[bool]) -> Option<Payload> {
     for (i, &(start, eci)) in segments.iter().enumerate() {
         let end = segments.get(i + 1).map_or(bytes.len(), |next| next.0);
         let segment = &bytes[start.max(header)..end.max(header)];
-        text.push_str(&crate::multiformat::encoding::decode_segment(segment, eci)?);
+        text.push_str(&encoding::decode_segment(segment, eci)?);
     }
     bytes.drain(..header);
     Some(Payload {
@@ -557,7 +558,7 @@ mod tests {
         assert_eq!(read.text, "3456");
         assert_eq!(
             read.structured_append,
-            Some(crate::multiformat::StructuredAppend {
+            Some(StructuredAppend {
                 index: 4,
                 count: 7,
                 id: Some("Z1.txt".into()),

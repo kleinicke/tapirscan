@@ -18,7 +18,7 @@ use crate::multiformat::numeric::{isize_f32, usize_f32};
 use crate::multiformat::qr::Payload;
 use crate::multiformat::qr_detect::{FinderTriple, homography, map};
 use crate::multiformat::small_symbols::Blob;
-use crate::multiformat::{Detection, aztec, datamatrix, qr};
+use crate::multiformat::{Detection, aztec, blur, datamatrix, qr};
 use std::cell::OnceCell;
 
 type Point = [f32; 2];
@@ -173,7 +173,7 @@ impl Layout {
         let weights = weights(BLUR);
         let darkness = |[x, y]: [usize; 2]| -> f32 {
             let rows = weights.iter().zip(plane[y * stride + x..].chunks(stride));
-            rows.map(|(share, row)| share * crate::multiformat::blur::dot(&weights, &row[..5]))
+            rows.map(|(share, row)| share * blur::dot(&weights, &row[..5]))
                 .sum()
         };
         let picture = centers

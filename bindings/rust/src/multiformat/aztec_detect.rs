@@ -5,7 +5,10 @@
 //! [`Policy::LOW`], Medium [`Policy::STANDARD`].
 use crate::multiformat::clusters::{Clusters, distance};
 use crate::multiformat::numeric::{f32_isize, f32_usize, f64_f32, isize_f32, usize_f32};
-use crate::multiformat::{Detection, aztec, binarization, qr_detect};
+use crate::multiformat::{
+    Detection, aztec, binarization, component_geometry, count_finder_work, dm_detect,
+    finder_budget, qr_detect, regions,
+};
 mod curves;
 mod refinement;
 pub(crate) mod upscale;
@@ -69,7 +72,7 @@ fn cross(
     }
     let limit = if vertical { h } else { w };
     let pixel = |at: usize| {
-        crate::multiformat::count_finder_work(1);
+        count_finder_work(1);
         if vertical {
             bits[at * w + x]
         } else {
@@ -153,13 +156,13 @@ fn centers_from_runs(
 ) -> (Vec<Center>, bool) {
     let mut found = Measured::new(w, h);
     let mut refined = Measured::new(w, h);
-    let step = crate::multiformat::finder_budget::row_step(w, h);
+    let step = finder_budget::row_step(w, h);
     let mut offsets = Vec::new();
     let mut windows = Vec::new();
     let mut keys = Vec::new();
-    let mut streaks = crate::multiformat::finder_budget::Streaks::default();
+    let mut streaks = finder_budget::Streaks::default();
     let mut starts = Vec::new();
-    let mut plans = crate::multiformat::finder_budget::Rows::default();
+    let mut plans = finder_budget::Rows::default();
     // Cross checks are budgeted per scanned pixel. Half of the budget is available
     // from the start and each row adds its share of the other half; unused checks
     // carry over, so a textured band cannot exhaust the rows below it.
@@ -179,7 +182,7 @@ fn centers_from_runs(
         let short = plan.is_some();
         limited |= plan == Some(true);
         windows.clear();
-        crate::multiformat::finder_budget::for_each_start(plan, &starts, first_dark, end, |i| {
+        finder_budget::for_each_start(plan, &starts, first_dark, end, |i| {
             if let Some(module) = bullseye_runs(&offsets, i, false) {
                 windows.push((i, module));
             }
@@ -211,7 +214,7 @@ fn centers_from_runs(
             let texture = if measured {
                 streaks.is_texture(i + 1, i + 7)
             } else {
-                crate::multiformat::finder_budget::inside_texture(&offsets, i + 1, i + 7)
+                finder_budget::inside_texture(&offsets, i + 1, i + 7)
             };
             let run = [offsets[i + 4], offsets[i + 5]];
             insert_center(
@@ -251,25 +254,20 @@ fn thin_windows(
     allowed: usize,
     y: usize,
     offsets: &[usize],
-    streaks: &mut crate::multiformat::finder_budget::Streaks,
+    streaks: &mut finder_budget::Streaks,
     keys: &mut Vec<usize>,
 ) -> bool {
-    let phase = crate::multiformat::finder_budget::phase(y);
+    let phase = finder_budget::phase(y);
     if windows.len() > 32 {
         streaks.fill(offsets);
         let streaks = &*streaks;
-        crate::multiformat::finder_budget::thin(windows, allowed, phase, keys, |&(i, _)| {
+        finder_budget::thin(windows, allowed, phase, keys, |&(i, _)| {
             streaks.around(i + 1, i + 7)
         });
         true
     } else {
-        crate::multiformat::finder_budget::thin(windows, allowed, phase, keys, |&(i, _)| {
-            crate::multiformat::finder_budget::around(
-                offsets,
-                i + 1,
-                i + 7,
-                crate::multiformat::finder_budget::STREAK_CAP,
-            )
+        finder_budget::thin(windows, allowed, phase, keys, |&(i, _)| {
+            finder_budget::around(offsets, i + 1, i + 7, finder_budget::STREAK_CAP)
         });
         false
     }
@@ -369,7 +367,7 @@ fn beside_centers(
         if my / module < 0.6 || my / module > 1.7 {
             continue;
         }
-        let texture = crate::multiformat::finder_budget::inside_texture(offsets, i + 1, i + 7);
+        let texture = finder_budget::inside_texture(offsets, i + 1, i + 7);
         let run = [offsets[i + 4], offsets[i + 5]];
         insert_center(
             bits,
@@ -400,7 +398,7 @@ fn has_oblique_rings(bits: &[bool], w: usize, h: usize, center: &Center, require
                 if x < 0 || y < 0 || x >= (w).cast_signed() || y >= (h).cast_signed() {
                     break;
                 }
-                crate::multiformat::count_finder_work(1);
+                count_finder_work(1);
                 let bit = bits[y.cast_unsigned() * w + x.cast_unsigned()];
                 if previous.is_some_and(|p| p != bit) {
                     transitions += 1;
@@ -459,7 +457,7 @@ fn template_error(bits: &[bool], w: usize, h: usize, t: &[f32; 8], limit: usize)
             if px < 0. || py < 0. || px >= usize_f32(w) || py >= usize_f32(h) {
                 return 81;
             }
-            crate::multiformat::count_finder_work(1);
+            count_finder_work(1);
             let ring = (x - 4).abs().max((y - 4).abs());
             errors += usize::from(bits[f32_usize(py) * w + f32_usize(px)] != (ring % 2 == 0));
             if errors > limit {
@@ -622,8 +620,7 @@ fn ring_transforms(
     ];
     let expected = |ring: f32, module: f32| 8. * ring * module * module;
     let most = expected(5., center.module * LARGEST) * AREA[1];
-    let mut components =
-        crate::multiformat::component_geometry::Components::new(bits, w, window, most);
+    let mut components = component_geometry::Components::new(bits, w, window, most);
     let mut tried = Vec::new();
     for degrees in [0_f32, 30., 60.] {
         let (sin, cos) = degrees.to_radians().sin_cos();
@@ -649,9 +646,8 @@ fn ring_transforms(
                 tried.push((number, ring));
                 let half = f32::from(ring) + 0.5;
                 let square = [[-half, -half], [half, -half], [half, half], [-half, half]];
-                let inscribed = crate::multiformat::dm_detect::quad(hull.to_vec());
-                let enclosing =
-                    crate::multiformat::dm_detect::enclosing_quad(hull, 0., &mut limited);
+                let inscribed = dm_detect::quad(hull.to_vec());
+                let enclosing = dm_detect::enclosing_quad(hull, 0., &mut limited);
                 for quad in inscribed.into_iter().chain(enclosing) {
                     let Some(grid) = qr_detect::homography(square, quad) else {
                         continue;
@@ -840,7 +836,7 @@ impl Search {
         [w, h]: [usize; 2],
         mode: usize,
         skipped: bool,
-        regions: &mut crate::multiformat::regions::Regions,
+        regions: &mut regions::Regions,
     ) {
         if images.is_duplicate(mode) {
             return;
@@ -867,7 +863,7 @@ impl Search {
     fn threshold_candidates(
         &mut self,
         input: Threshold<'_>,
-        regions: &mut crate::multiformat::regions::Regions,
+        regions: &mut regions::Regions,
         candidates: Vec<Center>,
     ) {
         let Threshold {
@@ -1151,7 +1147,7 @@ impl Search {
 pub fn detect(
     w: usize,
     h: usize,
-    regions: &mut crate::multiformat::regions::Regions,
+    regions: &mut regions::Regions,
     gray: &[u8],
     images: &mut binarization::Images<'_>,
     policy: Policy,
@@ -1164,7 +1160,7 @@ pub fn detect(
     // A bullseye's equal runs show only on rows through its one-module center, which a
     // row step above one module crosses or misses by phase. A sheet that read several
     // symbols also searches the rows between.
-    if crate::multiformat::finder_budget::row_step(w, h) > 1 && search.reads.len() >= SHEET_READS {
+    if finder_budget::row_step(w, h) > 1 && search.reads.len() >= SHEET_READS {
         for mode in 0..4 {
             search.threshold(images, [w, h], mode, true, regions);
         }
@@ -1183,6 +1179,7 @@ pub fn detect(
 #[cfg(test)]
 mod bounded_work_tests {
     use super::*;
+    use crate::multiformat::take_finder_work;
     /// Whether a texture pixel is dark.
     type Texture = fn(usize, usize) -> bool;
     fn pattern(w: usize, h: usize, dark: impl Fn(usize, usize) -> bool) -> Vec<bool> {
@@ -1280,9 +1277,9 @@ mod bounded_work_tests {
             ),
         ] {
             let (proposals, _) = centers_with_rows(&bits, w, h);
-            crate::multiformat::take_finder_work();
+            take_finder_work();
             let _ = select_candidates(&bits, w, h, proposals);
-            let work = crate::multiformat::take_finder_work();
+            let work = take_finder_work();
             // Verifying and fitting every proposal reads 26 and 42 million pixels on
             // the dot grid and the tilted stripes.
             assert!(work < 32 * w * h, "{name}: {work} pixel reads");
@@ -1368,7 +1365,7 @@ pub(crate) mod reference_grid_tests {
             let (reads, _) = detect(
                 side,
                 side,
-                &mut crate::multiformat::regions::Regions::default(),
+                &mut regions::Regions::default(),
                 &gray,
                 &mut images,
                 policy,
@@ -1395,7 +1392,7 @@ mod split_tests {
             let mut images = binarization::Images::new(&gray, side, 2 * side);
             assert!(images.has_split(mode));
             let mut search = Search::new(Policy::LOW);
-            let regions = &mut crate::multiformat::regions::Regions::default();
+            let regions = &mut regions::Regions::default();
             search.threshold(&mut images, [side, 2 * side], mode, false, regions);
             assert_eq!(search.reads.len(), 1, "mode {mode}");
             assert_eq!(search.reads[0].text, text());

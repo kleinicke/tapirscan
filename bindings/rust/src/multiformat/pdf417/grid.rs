@@ -9,14 +9,13 @@
 //! blurred bar pattern, against the mean of its row's middle lines. The check
 //! codewords decide between the best and second best matches.
 use super::{accepted_start, metadata};
+use crate::multiformat::blur::{System, center, dot, interpolate, phi};
+use crate::multiformat::pdf_localize::blurred;
+use crate::multiformat::pdf417_tables::CODES;
+use crate::multiformat::qr::Payload;
 use crate::multiformat::{
-    Detection,
-    blur::{System, center, dot, interpolate, phi},
-    numeric,
-    pdf_localize::blurred,
-    pdf417_tables::CODES,
-    qr::Payload,
-    reed_prime,
+    Detection, linear, numeric, pdf_localize, reed_prime, refine_run_offsets_into, run_offsets,
+    threshold,
 };
 use std::cell::OnceCell;
 
@@ -65,19 +64,16 @@ const MOST_CHANCE: f32 = -18.;
 
 /// Left edge and module width of the first start guard on a line.
 fn start_guard(pixels: &[u8]) -> Option<(f32, f32)> {
-    let bits = crate::multiformat::threshold(pixels, 0);
-    let offsets = crate::multiformat::run_offsets(&bits);
+    let bits = threshold(pixels, 0);
+    let offsets = run_offsets(&bits);
     let mut widths = Vec::new();
-    crate::multiformat::refine_run_offsets_into(&offsets, pixels, false, &mut widths);
+    refine_run_offsets_into(&offsets, pixels, false, &mut widths);
     let first = usize::from(!bits[0]);
     let exact = (first..widths.len().saturating_sub(9))
         .step_by(2)
         .find(|&s| {
             accepted_start(&offsets, s, pixels, false)
-                && crate::multiformat::linear::pattern_error(
-                    &widths[s..],
-                    &[8, 1, 1, 1, 1, 1, 1, 3],
-                ) <= 0.18
+                && linear::pattern_error(&widths[s..], &[8, 1, 1, 1, 1, 1, 1, 3]) <= 0.18
         })
         .map(|s| {
             let left = widths[..s].iter().sum::<f32>();
@@ -249,9 +245,8 @@ impl Edge {
     /// without the points more than `tolerance` away from the first fit.
     fn fit(points: &[(usize, f32)], tolerance: f32) -> Option<Self> {
         let line = |points: &[(usize, f32)]| {
-            let fit = crate::multiformat::pdf_localize::fit_line(
-                points.iter().map(|&(y, x)| [x, numeric::usize_f32(y)]),
-            );
+            let fit =
+                pdf_localize::fit_line(points.iter().map(|&(y, x)| [x, numeric::usize_f32(y)]));
             Self(fit.intercept, fit.slope)
         };
         if points.len() < MIN_LINES {
@@ -1007,7 +1002,8 @@ pub(super) mod tests {
     use crate::multiformat::blur::phi;
     use crate::multiformat::numeric::{f32_u8, f32_usize, usize_f32};
     use crate::multiformat::pdf417::Row;
-    use crate::multiformat::{pdf417_tables::CODES, reed_prime};
+    use crate::multiformat::pdf417_tables::CODES;
+    use crate::multiformat::reed_prime;
 
     const ROWS: usize = 9;
     const COLUMNS: usize = 4;

@@ -1,7 +1,7 @@
 //! Reusable bounded source-resolution profiles for linear scanning.
 use crate::Image;
-use crate::multiformat::numeric::{f32_usize, f64_isize, usize_f32};
-use crate::multiformat::numeric::{f64_f32, usize_f64};
+use crate::multiformat::numeric::{f32_usize, f64_f32, f64_isize, usize_f32, usize_f64};
+use crate::multiformat::sampling;
 
 // Image-derived profiles are finite nonnegative values, which compare directly.
 fn minimum(a: f32, b: f32) -> f32 {
@@ -125,7 +125,7 @@ impl Sampler {
             .clamp(32, isize::try_from(limit).unwrap_or(4096))
             .cast_unsigned();
         self.values.clear();
-        let mut cursor = crate::multiformat::sampling::BilinearCursor::new(image);
+        let mut cursor = sampling::BilinearCursor::new(image);
         if self.positions.len() != self.samples {
             self.positions.clear();
             self.positions
@@ -452,6 +452,7 @@ impl Sampler {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::multiformat::{gray_ean, linear};
     #[test]
     fn cached_positions_preserve_profiles_when_lengths_repeat_or_change() {
         let data: Vec<u8> = (0..257 * 131 * 3)
@@ -573,7 +574,7 @@ mod tests {
     #[test]
     fn printed_label_threshold_ignores_bright_exterior() {
         let digits = [5, 9, 0, 1, 2, 3, 4, 1, 2, 3, 4, 5, 7];
-        let bits = crate::multiformat::gray_ean::encode(&digits);
+        let bits = gray_ean::encode(&digits);
         let mut row = vec![255; 600];
         row[30..570].fill(154);
         for (i, &bit) in bits.iter().enumerate() {
@@ -587,11 +588,7 @@ mod tests {
         let mut sampler = Sampler::default();
         sampler.sample(Image::gray(&image, 600, 3), [0., 1.], [599., 1.]);
         sampler.threshold(false);
-        let reads = crate::multiformat::linear::decode(
-            &sampler.runs,
-            sampler.first_black,
-            crate::multiformat::linear::EAN13,
-        );
+        let reads = linear::decode(&sampler.runs, sampler.first_black, linear::EAN13);
         assert_eq!(reads.len(), 1);
         assert_eq!(reads[0].text, "5901234123457");
     }

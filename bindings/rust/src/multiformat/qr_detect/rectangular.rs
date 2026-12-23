@@ -1,7 +1,7 @@
 //! Bounded rMQR finder search with format-first rejection and timing refinement.
 use super::{map, outer};
-use crate::multiformat::numeric::f32_usize;
-use crate::multiformat::{Detection, numeric::usize_f32 as f, rmqr, rmqr_tables as tables};
+use crate::multiformat::numeric::{f32_usize, usize_f32 as f};
+use crate::multiformat::{Detection, binarization, regions, rmqr, rmqr_tables as tables};
 
 type Transform = [f32; 8];
 fn module(image: &[bool], size: [usize; 2], t: &Transform, x: usize, y: usize) -> Option<bool> {
@@ -301,8 +301,8 @@ fn gray_grid(gray: &[u8], size: [usize; 2], t: &Transform, version: usize) -> Op
 /// Find rectangular symbols independently of QR triples; every attempt is bounded.
 pub fn detect(
     size: [usize; 2],
-    images: &mut crate::multiformat::binarization::Images<'_>,
-    regions: &mut crate::multiformat::regions::Regions,
+    images: &mut binarization::Images<'_>,
+    regions: &mut regions::Regions,
 ) -> (Vec<Detection>, bool) {
     let [w, h] = size;
     let mut results: Vec<Detection> = Vec::new();

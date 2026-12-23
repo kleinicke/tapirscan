@@ -2,6 +2,7 @@
 //! PDF417, which has none, and symbols whose stop guard blur or print gain hides.
 use super::{Fit, Quad, START_MODULES, blurred, fit_line};
 use crate::multiformat::numeric::{f32_isize, f32_usize, usize_f32};
+use crate::multiformat::pdf417;
 
 /// Lines across the guard whose gray levels are averaged.
 const PROFILE_LINES: usize = 24;
@@ -253,8 +254,7 @@ impl<'a, F: Fn(f32, f32) -> [f32; 2]> GuardRows<'a, F> {
                 })
                 .collect();
             if let Some((value, cluster, module)) =
-                crate::multiformat::pdf417::left_indicator(&row, 0)
-                    .or_else(|| crate::multiformat::pdf417::left_indicator(&row, 1))
+                pdf417::left_indicator(&row, 0).or_else(|| pdf417::left_indicator(&row, 1))
             {
                 votes[cluster][value % 30] += 1;
                 modules.push(module);
@@ -269,7 +269,7 @@ impl<'a, F: Fn(f32, f32) -> [f32; 2]> GuardRows<'a, F> {
             metadata[i] = value;
         }
         let columns = metadata[2] + 1;
-        crate::multiformat::pdf417::metadata(metadata[0], metadata[1], columns)?;
+        pdf417::metadata(metadata[0], metadata[1], columns)?;
         // Keep an extra module beyond the two-module quiet zone so resampling and
         // reversed scanline edge rounding cannot shorten it below the reader gate.
         modules.sort_by(f32::total_cmp);

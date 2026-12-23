@@ -15,6 +15,7 @@
 use crate::multiformat::databar_tables::LIMITED_CHECKS as CHECKS;
 use crate::multiformat::linear::{Read, pattern_error};
 use crate::multiformat::numeric::{f32_u8, usize_f32};
+use crate::multiformat::{databar, linear};
 
 /// Value offset of a symbol linked to a GS1 Composite 2D component.
 const LINKAGE: u64 = 2_015_133_531_096;
@@ -99,7 +100,7 @@ fn width_rank(widths: [u8; 7], widest: u8, no_narrow: bool) -> u64 {
 /// elements furthest from their rounded width.
 fn widths<const N: usize>(r: &[f32], units: usize, widest: u8) -> Option<[u8; N]> {
     let module = r[..N].iter().sum::<f32>() / usize_f32(units);
-    if module < crate::multiformat::linear::MIN_MODULE {
+    if module < linear::MIN_MODULE {
         return None;
     }
     let mut out: [u8; N] =
@@ -227,7 +228,7 @@ pub fn decode(r: &[f32], s: usize) -> Option<Read> {
         return None;
     }
     let digits = format!("{value:013}");
-    let check = crate::multiformat::databar::gtin_check(&digits);
+    let check = databar::gtin_check(&digits);
     Some(Read {
         decoded: true,
         format: "DataBarLimited",
@@ -296,7 +297,7 @@ mod tests {
             assert_eq!(widths.len(), 45);
             for scale in [1., 2.5, 3.] {
                 let found = read(&widths, scale).expect(digits);
-                let check = crate::multiformat::databar::gtin_check(digits);
+                let check = databar::gtin_check(digits);
                 assert_eq!(found.text, format!("01{digits}{check}"));
                 assert_eq!(found.format, "DataBarLimited");
             }
@@ -322,7 +323,7 @@ mod tests {
             ),
         ] {
             let found = read(&runs(widths), 2.).expect(digits);
-            let check = crate::multiformat::databar::gtin_check(digits);
+            let check = databar::gtin_check(digits);
             assert_eq!(found.text, format!("01{digits}{check}"));
         }
     }

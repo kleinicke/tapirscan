@@ -1,6 +1,8 @@
 //! Bounded source contrast recovery for selected matrix readers.
 
 use crate::multiformat::numeric::{f32_usize, usize_f32};
+use crate::multiformat::{DetectorMode, Request, Scan, qr_enhance, qr_frontend, regions};
+use crate::scanner::{Effort, formats};
 
 /// A copy of a crop that the retries of pending matrix regions read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,14 +22,14 @@ impl CropCopy {
 /// (`formats::scan_reader`) and the copies, in order.
 pub(crate) struct CropReader {
     pub mask: u64,
-    pub mode: crate::multiformat::DetectorMode,
+    pub mode: DetectorMode,
     pub copies: &'static [CropCopy],
 }
 
 /// The crop window of `region` in a `width` x `height` frame (`crop_bounds`), unless it
 /// is thinner than 3 pixels, larger than 262,144 pixels or than `budget`.
 pub(crate) fn crop_window(
-    region: &crate::multiformat::regions::Region,
+    region: &regions::Region,
     [width, height]: [usize; 2],
     budget: usize,
 ) -> Option<[usize; 4]> {
@@ -42,9 +44,9 @@ pub(crate) fn region_retries(
     pixels: &[u8],
     width: usize,
     [x0, y0, x1, y1]: [usize; 4],
-    region: &crate::multiformat::regions::Region,
+    region: &regions::Region,
     reader: &CropReader,
-) -> Vec<crate::multiformat::Scan> {
+) -> Vec<Scan> {
     let (w, h) = (x1 - x0, y1 - y0);
     let mut crop = Vec::with_capacity(w * h);
     for y in y0..y1 {
@@ -54,16 +56,15 @@ pub(crate) fn region_retries(
     for &copy in reader.copies {
         let (image, scale) = match copy {
             CropCopy::Plain => (crop.clone(), 1),
-            CropCopy::Sharpened => (crate::multiformat::qr_enhance::sharpen(&crop, w, h), 1),
+            CropCopy::Sharpened => (qr_enhance::sharpen(&crop, w, h), 1),
             CropCopy::Doubled => (double(&crop, w, h), 2),
         };
-        let request = crate::multiformat::Request {
+        let request = Request {
             mask: reader.mask,
             effort: 1,
             mode: reader.mode,
         };
-        let mut retry =
-            crate::scanner::formats::scan_reader(&image, [w * scale, h * scale], request);
+        let mut retry = formats::scan_reader(&image, [w * scale, h * scale], request);
         retry.barcodes.retain(|r| {
             !(reader.mask == crate::multiformat::formats::AZTEC
                 && r.text.len() == 3
@@ -86,7 +87,7 @@ pub(crate) fn region_retries(
 /// The crop of `region` in a `width` x `height` frame: its bounding box grown by a fifth
 /// of its longer side plus 8 pixels, clamped to the frame, as `[x0, y0, x1, y1]`.
 pub(crate) fn crop_bounds(
-    region: &crate::multiformat::regions::Region,
+    region: &regions::Region,
     width: usize,
     height: usize,
 ) -> Option<[usize; 4]> {
@@ -121,21 +122,15 @@ pub(crate) fn crop_bounds(
 /// 2), with polygons in frame coordinates. A large symbol whose grid was located but
 /// whose data did not decode reads from a coarser grid that blur and module noise affect
 /// less.
-pub(crate) fn reduced_retry(
-    pixels: &[u8],
-    width: usize,
-    window: [usize; 4],
-    mask: u64,
-) -> crate::multiformat::Scan {
+pub(crate) fn reduced_retry(pixels: &[u8], width: usize, window: [usize; 4], mask: u64) -> Scan {
     let [x0, y0, x1, y1] = window;
     let factor = (x1 - x0)
         .max(y1 - y0)
-        .div_ceil(crate::multiformat::qr_frontend::WINDOW_MAX)
+        .div_ceil(qr_frontend::WINDOW_MAX)
         .max(2);
-    let (small, w, h) =
-        crate::multiformat::qr_frontend::window_pixels(pixels, width, window, factor);
-    let request = crate::scanner::Effort::Medium.request(mask, 1);
-    let mut retry = crate::scanner::formats::scan_reader(&small, [w, h], request);
+    let (small, w, h) = qr_frontend::window_pixels(pixels, width, window, factor);
+    let request = Effort::Medium.request(mask, 1);
+    let mut retry = formats::scan_reader(&small, [w, h], request);
     map_back(&mut retry, usize_f32(factor), x0, y0);
     retry.unfinished = true;
     retry
@@ -143,7 +138,7 @@ pub(crate) fn reduced_retry(
 
 /// Multiply the polygons of a scan of a scaled crop by `scale` and shift them by `(x0, y0)`
 /// into frame coordinates.
-fn map_back(scan: &mut crate::multiformat::Scan, scale: f32, x0: usize, y0: usize) {
+fn map_back(scan: &mut Scan, scale: f32, x0: usize, y0: usize) {
     let (dx, dy) = (usize_f32(x0), usize_f32(y0));
     for polygon in scan
         .barcodes
@@ -188,7 +183,7 @@ pub(crate) fn covered(region: [[f32; 2]; 4], decoded: [[f32; 2]; 4]) -> bool {
     let quad = decoded.map(|p| p.map(f64::from));
     region
         .into_iter()
-        .all(|p| crate::scanner::formats::contains_point(p.map(f64::from), &quad))
+        .all(|p| formats::contains_point(p.map(f64::from), &quad))
 }
 
 #[cfg(test)]

@@ -8,7 +8,7 @@ use super::micro_gray;
 use super::{Finder, distance, map, outer, outline, sample};
 use crate::multiformat::gray_sample::Frame;
 use crate::multiformat::numeric::{f32_isize, usize_f32};
-use crate::multiformat::{Detection, micro_qr};
+use crate::multiformat::{Detection, micro_qr, qr, regions};
 
 /// Grid decodes per detection pass.
 const ATTEMPTS: usize = 64;
@@ -204,12 +204,7 @@ fn candidate(image: &[bool], w: usize, h: usize, grid: [f32; 8]) -> Option<Candi
 }
 
 /// The read of a symbol of side `n` sampled on the grid `t`.
-fn detection(
-    read: crate::multiformat::qr::Payload,
-    n: usize,
-    t: &[f32; 8],
-    support: usize,
-) -> Detection {
+fn detection(read: qr::Payload, n: usize, t: &[f32; 8], support: usize) -> Detection {
     let polygon = outline(n, |x, y| map(t, x, y));
     Detection::from_payload("MicroQRCode", read, polygon, support)
 }
@@ -227,7 +222,7 @@ fn decode_finder(
     finder: &Finder,
     budget: &mut Budget,
     limited: &mut bool,
-    regions: &mut crate::multiformat::regions::Regions,
+    regions: &mut regions::Regions,
 ) -> Option<Detection> {
     let mut quads = vec![(finder.quad?, 3.)];
     let mut region: Option<(f32, [[f32; 2]; 4])> = None;
@@ -334,7 +329,7 @@ pub(super) fn recover(
     results: &mut Vec<Detection>,
     used: &mut Vec<Finder>,
     budget: &mut Budget,
-    regions: &mut crate::multiformat::regions::Regions,
+    regions: &mut regions::Regions,
 ) -> bool {
     let mut limited = false;
     for finder in finders {
@@ -361,6 +356,7 @@ pub(super) fn recover(
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::{Budget, SCORED_QUADS, recover};
+    use crate::multiformat::regions;
 
     /// A frame of `count` isolated finder patterns with two-pixel modules.
     fn finder_grid(count: usize) -> (Vec<bool>, usize, usize) {
@@ -397,7 +393,7 @@ mod tests {
             &mut results,
             &mut Vec::new(),
             &mut budget,
-            &mut crate::multiformat::regions::Regions::default(),
+            &mut regions::Regions::default(),
         );
         assert!(results.is_empty());
         (limited, budget, with_quads)

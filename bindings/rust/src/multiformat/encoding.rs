@@ -1,5 +1,6 @@
 //! ECI character-set conversion only; `encoding_rs` supplies text codecs, not
 //! barcode decoding, localization, bit parsing or error correction.
+use crate::multiformat::encoding_tables;
 pub fn decode(bytes: &[u8], eci: Option<usize>) -> Option<String> {
     let encoding = match eci {
         Some(0 | 2) => {
@@ -9,7 +10,7 @@ pub fn decode(bytes: &[u8], eci: Option<usize>) -> Option<String> {
                     char::from_u32(if b < 128 {
                         u32::from(b)
                     } else {
-                        u32::from(crate::multiformat::encoding_tables::CP437[b as usize - 128])
+                        u32::from(encoding_tables::CP437[b as usize - 128])
                     })
                 })
                 .collect();

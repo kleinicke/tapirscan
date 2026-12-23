@@ -18,10 +18,10 @@
 //! The blur kernel is a cubic B-spline (close to a Gaussian); its integral is a
 //! piecewise polynomial, so results do not depend on platform `exp` implementations.
 
-use crate::multiformat::numeric::{f32_u8, f32_usize, usize_f32};
-use std::cmp::Ordering;
-
 use crate::multiformat::linear::{DIGITS, PARITY, UPC_PARITY, supplement_parity};
+use crate::multiformat::numeric::{f32_u8, f32_usize, usize_f32};
+use crate::multiformat::{linear, refine_run_offsets_into, run_offsets_into, threshold_into};
+use std::cmp::Ordering;
 
 /// Whether `value > limit`; false for NaN.
 fn exceeds(value: f32, limit: f32) -> bool {
@@ -241,11 +241,11 @@ fn read_runs(
             })
             .collect();
         let value = (0..2).find_map(|mode| {
-            crate::multiformat::threshold_into(&row, mode, &mut bits);
-            crate::multiformat::run_offsets_into(&bits, &mut offsets);
-            crate::multiformat::refine_run_offsets_into(&offsets, &row, false, &mut runs);
+            threshold_into(&row, mode, &mut bits);
+            run_offsets_into(&bits, &mut offsets);
+            refine_run_offsets_into(&offsets, &row, false, &mut runs);
             [bits.first(), bits.last()].into_iter().find_map(|dark| {
-                let value = crate::multiformat::linear::supplement(&runs, *dark?, format, text);
+                let value = linear::supplement(&runs, *dark?, format, text);
                 runs.reverse();
                 value
             })

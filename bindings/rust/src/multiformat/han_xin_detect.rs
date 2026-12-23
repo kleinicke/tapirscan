@@ -8,10 +8,9 @@
 //! differ in where their block sits and where their L points, so any three
 //! assign roles, fix the module grid and the symbol size, and the function
 //! information decides between neighbouring sizes.
-use crate::multiformat::han_xin;
 use crate::multiformat::numeric::{f32_isize, f32_usize, usize_f32};
 use crate::multiformat::qr_detect::{homography, map};
-use crate::multiformat::{Detection, binarization, regions};
+use crate::multiformat::{Detection, binarization, han_xin, qr, regions, transition_offsets_into};
 
 /// Finders kept per binary image.
 const MAX_FINDERS: usize = 24;
@@ -400,13 +399,7 @@ fn hypothesis(finders: &[Finder], chosen: [usize; 3], assigned: [usize; 3]) -> O
 
 /// A read with its module-to-image map, size, function information errors
 /// and the finders used.
-type Decoded = (
-    crate::multiformat::qr::Payload,
-    [f32; 8],
-    usize,
-    u32,
-    Vec<usize>,
-);
+type Decoded = (qr::Payload, [f32; 8], usize, u32, Vec<usize>);
 
 /// Decode the symbol of a hypothesis, trying neighbouring sizes.
 fn decode(
@@ -647,7 +640,7 @@ fn finders(bits: &[bool], [width, height]: [usize; 2]) -> (Vec<Finder>, bool) {
     let bits = &bits[..width * height];
     for (y, row) in bits.chunks_exact(width).enumerate() {
         let fy = usize_f32(y) + 0.5;
-        crate::multiformat::transition_offsets_into(row, &mut offsets);
+        transition_offsets_into(row, &mut offsets);
         scan_line(&offsets, row[0], |x| [x, fy], &mut proposals);
     }
     let mut strip = vec![false; STRIP.min(width) * height];
@@ -660,7 +653,7 @@ fn finders(bits: &[bool], [width, height]: [usize; 2]) -> (Vec<Finder>, bool) {
         }
         for (column, line) in strip.chunks_exact(height).take(columns).enumerate() {
             let fx = usize_f32(left + column) + 0.5;
-            crate::multiformat::transition_offsets_into(line, &mut offsets);
+            transition_offsets_into(line, &mut offsets);
             scan_line(&offsets, line[0], |y| [fx, y], &mut proposals);
         }
     }

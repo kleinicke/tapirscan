@@ -277,9 +277,10 @@ fn scan_with(
 mod tests {
     use super::{concurrent, scan_with};
     use crate::multiformat::formats::{AZTEC, DATA_MATRIX, MAXI_CODE, PDF417, QR_CODE};
+    use crate::multiformat::{Scan, binarization};
     use crate::scanner::Effort;
 
-    fn report(scan: &crate::multiformat::Scan) -> String {
+    fn report(scan: &Scan) -> String {
         format!(
             "{:?}",
             (
@@ -298,7 +299,7 @@ mod tests {
 
     #[test]
     fn concurrent_groups_keep_their_order() {
-        let scan = |selected: u64, level: usize| crate::multiformat::Scan {
+        let scan = |selected: u64, level: usize| Scan {
             barcodes: Vec::new(),
             regions: Vec::new(),
             unfinished: selected % 2 == 1,
@@ -330,7 +331,7 @@ mod tests {
             images.push(image);
         }
         for image in &images {
-            let fresh = || crate::multiformat::binarization::Images::new(image, width, height);
+            let fresh = || binarization::Images::new(image, width, height);
             for effort in [Effort::Low, Effort::Medium] {
                 for mask in [
                     QR_CODE | DATA_MATRIX,

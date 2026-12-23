@@ -1,14 +1,13 @@
 //! Public Low oriented linear fast path. Deliberately bounded, always reports deferred work.
+use crate::multiformat::fast_profile::Sampler;
 use crate::multiformat::formats::{CODE39, CODE128, ITF, RETAIL_MASK};
 use crate::multiformat::linear;
-use crate::multiformat::{
-    fast_profile::Sampler,
-    numeric::{usize_f32, usize_f64},
-};
+use crate::multiformat::numeric::{usize_f32, usize_f64};
+use crate::scanner::geometry::{lerp, middle};
+use crate::scanner::read::{Read, ReaderPayload, Region};
 use crate::scanner::{
-    Image, Quad, ScanOptions, Scanner,
-    geometry::{lerp, middle},
-    read::{Read, ReaderPayload, Region},
+    Image, Proposal, Quad, SHEET_READS, ScanOptions, Scanner, format_registry, formats, geometry,
+    linear_duplicates, read, segment_voting, texture,
 };
 
 mod gray;
@@ -22,7 +21,7 @@ pub(crate) use recovery::{recover_proposals, recover_sheet};
 const BOXES_ONLY: u64 = RETAIL_MASK | CODE128 | CODE39 | ITF;
 
 pub(crate) fn enabled(mask: u64) -> bool {
-    mask & crate::scanner::format_registry::LINEAR_MASK != 0
+    mask & format_registry::LINEAR_MASK != 0
 }
 
 // Scan-row positions, as fractions of the box height.
@@ -112,16 +111,16 @@ fn quad(base: Quad, left: f64, right: f64, top: f64, bottom: f64) -> Quad {
     ]
 }
 
-fn full_frame_proposals(image: Image<'_>) -> [crate::scanner::Proposal; 2] {
+fn full_frame_proposals(image: Image<'_>) -> [Proposal; 2] {
     // Sparse horizontal and vertical discovery remains available even without a proposal.
     let w = usize_f64(image.width - 1);
     let h = usize_f64(image.height - 1);
     [
-        crate::scanner::Proposal {
+        Proposal {
             polygon: [[0., 0.], [w, 0.], [w, h], [0., h]],
             score: 0.,
         },
-        crate::scanner::Proposal {
+        Proposal {
             polygon: [[0., h], [0., 0.], [w, 0.], [w, h]],
             score: 0.,
         },
@@ -137,7 +136,7 @@ pub(crate) fn scan(
     let start = crate::timer::Timer::start();
     // Localize by bar-segment voting: one box per symbol, low-resolution safe.
     let sampler = &mut scanner.fast_profiles;
-    let voted = crate::scanner::segment_voting::localize(image, options.effort, sampler);
+    let voted = segment_voting::localize(image, options.effort, sampler);
     let (mut proposals, sheet) = (voted.proposals, voted.more);
     let local_count = proposals.len();
     proposals.extend(full_frame_proposals(image));
@@ -157,7 +156,7 @@ pub(crate) fn scan(
         .enumerate()
     {
         if index == local_count + 2 {
-            if reads.len() + refined_reads.len() < crate::scanner::SHEET_READS {
+            if reads.len() + refined_reads.len() < SHEET_READS {
                 break;
             }
             sheet_scanned = true;
@@ -169,20 +168,15 @@ pub(crate) fn scan(
         let q = proposal.polygon;
         let candidate = Candidate {
             despeckled: proposal.score > 0.,
-            ..Candidate::new(
-                image,
-                q,
-                mask & crate::scanner::format_registry::LINEAR_MASK,
-            )
+            ..Candidate::new(image, q, mask & format_registry::LINEAR_MASK)
         };
         let before = reads.len() + refined_reads.len();
         let sampler = &mut scanner.fast_profiles;
         candidate.scan(sampler, &mut budgets, &mut reads, &mut refined_reads);
         if options.stop_after_first
-            && reads.iter().any(|read| {
-                read.can_stop_early()
-                    && !crate::scanner::texture::texture_read(image, &read.polygon)
-            })
+            && reads
+                .iter()
+                .any(|read| read.can_stop_early() && !texture::texture_read(image, &read.polygon))
         {
             accepted_first = true;
             break;
@@ -199,8 +193,7 @@ pub(crate) fn scan(
         reads.retain(Read::can_stop_early);
     }
     if !accepted_first && mask & !BOXES_ONLY != 0 {
-        let (additional, regions) =
-            crate::scanner::formats::fast_additional(scanner, image, options, mask, &reads);
+        let (additional, regions) = formats::fast_additional(scanner, image, options, mask, &reads);
         reads.extend(additional);
         unread.extend(regions);
     }
@@ -209,50 +202,40 @@ pub(crate) fn scan(
         recover_gray(image, boxes, mask, &mut scanner.fast_profiles, &mut reads);
     }
     let reads = drop_nested_short_retail(keep_one_per_symbol(
-        crate::scanner::linear_duplicates::merge_output(reads, image),
+        linear_duplicates::merge_output(reads, image),
         image,
     ));
     let further = if sheet_scanned { sheet_count } else { 0 };
     let mut boxes = proposals;
     boxes.drain(local_count..local_count + 2);
     boxes.truncate(local_count + further);
-    crate::scanner::formats::ranked_result(
-        image,
-        reads,
-        unread,
-        true,
-        Some(&boxes),
-        options,
-        &start,
-    )
+    formats::ranked_result(image, reads, unread, true, Some(&boxes), options, &start)
 }
 
 /// Read the strongest boxes that `reads` leave open from their gray levels: a retail symbol
 /// in a frame without a linear read, then the other linear symbols.
 fn recover_gray(
     image: Image<'_>,
-    boxes: &[crate::scanner::Proposal],
+    boxes: &[Proposal],
     mask: u64,
     sampler: &mut Sampler,
     reads: &mut Vec<Read>,
 ) {
     const BOXES: usize = 2;
-    let linear = |read: &Read| !crate::scanner::read::matrix_first(&read.format);
+    let linear = |read: &Read| !read::matrix_first(&read.format);
     if mask & RETAIL_MASK != 0 && !reads.iter().any(linear) {
         let strongest = boxes.iter().take(BOXES);
         let found = strongest
             .map(|b| read_gray_retail(image, b.polygon, mask, sampler))
             .find(|found| !found.is_empty());
         let found = found.into_iter().flatten();
-        reads.extend(found.filter_map(|read| crate::scanner::formats::requested(read, mask)));
+        reads.extend(found.filter_map(|read| formats::requested(read, mask)));
     }
     let symbologies = gray_symbologies(mask);
     if !symbologies.is_empty() {
-        let open = |b: &&crate::scanner::Proposal| {
+        let open = |b: &&Proposal| {
             let mut reads = reads.iter();
-            !reads.any(|read| {
-                crate::scanner::geometry::overlap_quads(&read.polygon, &b.polygon).0 > 0.
-            })
+            !reads.any(|read| geometry::overlap_quads(&read.polygon, &b.polygon).0 > 0.)
         };
         let open = boxes.iter().filter(open).take(BOXES);
         let found = recover_gray_linear(image, open, &symbologies, reads, sampler);
@@ -264,7 +247,7 @@ fn recover_gray(
 /// read is a fragment of that symbol (its six or eight modules match part of the longer code)
 /// and is dropped. Broad selections add such fragments from the full-image linear sweep.
 fn drop_nested_short_retail(mut reads: Vec<Read>) -> Vec<Read> {
-    let long: Vec<crate::scanner::Quad> = reads
+    let long: Vec<Quad> = reads
         .iter()
         .filter(|r| matches!(r.format.as_str(), "EAN13" | "UPCA"))
         .map(|r| r.polygon)
@@ -277,9 +260,7 @@ fn drop_nested_short_retail(mut reads: Vec<Read>) -> Vec<Read> {
             return true;
         }
         let centre = middle(&r.polygon);
-        !long
-            .iter()
-            .any(|q| crate::scanner::formats::contains_point(centre, q))
+        !long.iter().any(|q| formats::contains_point(centre, q))
     });
     reads
 }
@@ -288,11 +269,10 @@ fn drop_nested_short_retail(mut reads: Vec<Read>) -> Vec<Read> {
 /// the longer read's long side), keep the best supported when the two overlap or one is a
 /// fragment (less than half the other's short side). Separate equal symbols stay apart.
 fn keep_one_per_symbol(mut reads: Vec<Read>, image: Image<'_>) -> Vec<Read> {
-    let side = |q: &crate::scanner::Quad, k: usize| {
-        (q[k][0] - q[(k + 1) % 4][0]).hypot(q[k][1] - q[(k + 1) % 4][1])
-    };
-    let long = |q: &crate::scanner::Quad| (0..4).map(|k| side(q, k)).fold(0., f64::max);
-    let short = |q: &crate::scanner::Quad| (0..4).map(|k| side(q, k)).fold(f64::INFINITY, f64::min);
+    let side =
+        |q: &Quad, k: usize| (q[k][0] - q[(k + 1) % 4][0]).hypot(q[k][1] - q[(k + 1) % 4][1]);
+    let long = |q: &Quad| (0..4).map(|k| side(q, k)).fold(0., f64::max);
+    let short = |q: &Quad| (0..4).map(|k| side(q, k)).fold(f64::INFINITY, f64::min);
     reads.sort_by_key(|r| std::cmp::Reverse(r.support));
     let mut kept: Vec<Read> = Vec::new();
     for r in reads {
@@ -302,10 +282,10 @@ fn keep_one_per_symbol(mut reads: Vec<Read>, image: Image<'_>) -> Vec<Read> {
             k.text == r.text
                 && k.format == r.format
                 && (c[0] - c2[0]).hypot(c[1] - c2[1]) < 0.5 * l.max(long(&k.polygon))
-                && (crate::scanner::geometry::overlap_quads(&k.polygon, &r.polygon).0 > 0.
+                && (geometry::overlap_quads(&k.polygon, &r.polygon).0 > 0.
                     || short(&r.polygon) < 0.5 * short(&k.polygon)
                     || short(&k.polygon) < 0.5 * short(&r.polygon)
-                    || crate::scanner::linear_duplicates::strips(k.polygon, r.polygon, image))
+                    || linear_duplicates::strips(k.polygon, r.polygon, image))
         });
         if !duplicate {
             kept.push(r);
@@ -371,7 +351,7 @@ impl<'a> Candidate<'a> {
         const CLEAR: f64 = 0.1;
         for o in &mut self.observations {
             let clear = o.read.payload.error.is_none_or(|error| error <= CLEAR);
-            if clear || o.read.support < 2 || !crate::scanner::read::is_retail(&o.read.format) {
+            if clear || o.read.support < 2 || !read::is_retail(&o.read.format) {
                 continue;
             }
             let q = quad(self.quad, o.left, o.right, 0., 1.);
@@ -509,7 +489,7 @@ impl<'a> Candidate<'a> {
                 && (o.right - r).abs() < 0.06
                 && (v - o.anchor).abs() <= ROW_GAP
                 && (o.last_row == row
-                    || crate::scanner::linear_duplicates::connect_fast(
+                    || linear_duplicates::connect_fast(
                         o.ends,
                         ends,
                         self.image,
@@ -530,7 +510,7 @@ impl<'a> Candidate<'a> {
             }
             return;
         }
-        let width = crate::scanner::geometry::distance(ends[0], ends[1]);
+        let width = geometry::distance(ends[0], ends[1]);
         // Two average run widths span roughly three narrow modules. This also
         // prevents subpixel rows from being treated as independent confirmations.
         let min_span =

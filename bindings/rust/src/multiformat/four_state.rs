@@ -9,6 +9,7 @@
 //! sides. The postal format decoders interpret the bar states.
 use crate::multiformat::blur::System;
 use crate::multiformat::numeric::{f64_f32, f64_usize, usize_f64};
+use crate::multiformat::transition_offsets_into;
 use std::array::from_fn;
 use std::collections::VecDeque;
 
@@ -249,7 +250,7 @@ fn blobs(
         let sorted = pending.len();
         if y < height {
             let row = &bits[y * width..(y + 1) * width];
-            crate::multiformat::transition_offsets_into(row, &mut offsets);
+            transition_offsets_into(row, &mut offsets);
             // Runs alternate from the first pixel; the ink ones start here.
             let first = usize::from(!row.first().is_some_and(|&ink| ink));
             let mut j = 0;

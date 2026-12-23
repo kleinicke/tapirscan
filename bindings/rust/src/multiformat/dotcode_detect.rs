@@ -12,7 +12,7 @@ use std::collections::{BinaryHeap, HashMap, HashSet};
 
 use crate::multiformat::numeric::{f32_isize, usize_f32};
 use crate::multiformat::qr_detect::{homography, map};
-use crate::multiformat::{Detection, binarization, dotcode, regions};
+use crate::multiformat::{Detection, binarization, dotcode, regions, transition_offsets_into};
 
 /// Dot-like components examined per binary image.
 const MAX_DOTS: usize = 40_000;
@@ -86,7 +86,7 @@ fn dots(bits: &[bool], [width, height]: [usize; 2]) -> (Vec<Dot>, bool) {
     let (mut above, mut here): (Vec<Run>, Vec<Run>) = (Vec::new(), Vec::new());
     let mut offsets = Vec::new();
     for (y, row) in bits.chunks_exact(width).take(height).enumerate() {
-        crate::multiformat::transition_offsets_into(row, &mut offsets);
+        transition_offsets_into(row, &mut offsets);
         here.clear();
         let mut next = 0;
         for (k, pair) in offsets.windows(2).enumerate() {

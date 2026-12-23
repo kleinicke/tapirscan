@@ -166,6 +166,7 @@ pub fn decode(bars: &[Bar]) -> Option<String> {
 mod tests {
     use super::*;
     use crate::multiformat::four_state::testing::{render, zint_bars};
+    use crate::multiformat::postal;
 
     // zint --dump --barcode=MAILMARK_4S -d 1100000000000XY11
     const INTERNATIONAL: [&str; 3] = [
@@ -187,13 +188,7 @@ mod tests {
     ];
 
     fn scan(gray: &[u8], width: usize, height: usize, effort: usize) -> Vec<String> {
-        crate::multiformat::postal::scan(
-            gray,
-            width,
-            height,
-            effort,
-            crate::multiformat::postal::MASK,
-        )
+        postal::scan(gray, width, height, effort, postal::MASK)
     }
 
     #[test]

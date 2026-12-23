@@ -1,7 +1,7 @@
 //! Refine an already decoded linear symbol using bar direction and cross-row
 //! texture continuity. This never creates a payload or merges by text alone.
-use crate::multiformat::Detection;
 use crate::multiformat::numeric::{f32_isize, f32_usize, f64_f32, usize_f32};
+use crate::multiformat::{Detection, regions};
 type Quad = [[f32; 2]; 4];
 fn pixel(image: &[u8], width: usize, height: usize, x: f32, y: f32) -> Option<f32> {
     if x < 0. || y < 0. || x >= usize_f32(width - 1) || y >= usize_f32(height - 1) {
@@ -380,8 +380,7 @@ fn join_partial(first_detection: &Detection, second_detection: &Detection) -> Op
     let second = project(&second_detection.polygon);
     let along_overlap = first[1].min(second[1]) - first[0].max(second[0]);
     if along_overlap < (first[1] - first[0]).max(second[1] - second[0]) * 0.95
-        || crate::multiformat::regions::overlap(&first_detection.polygon, &second_detection.polygon)
-            < 0.4
+        || regions::overlap(&first_detection.polygon, &second_detection.polygon) < 0.4
     {
         return None;
     }
@@ -404,9 +403,10 @@ pub(crate) fn distinct(reads: &mut Vec<Detection>) {
                 && r.structured_append == read.structured_append
                 && r.reader_initialization == read.reader_initialization
         };
-        if result.iter().any(|r| {
-            same(r) && crate::multiformat::regions::overlap(&r.polygon, &read.polygon) >= 0.65
-        }) {
+        if result
+            .iter()
+            .any(|r| same(r) && regions::overlap(&r.polygon, &read.polygon) >= 0.65)
+        {
             continue;
         }
         if let Some((index, quad)) = result
@@ -558,6 +558,6 @@ mod tests {
         );
         assert!((first[0][1] - 20.).abs() < 3. && (first[2][1] - 60.).abs() < 3.);
         assert!((second[0][1] - 95.).abs() < 3. && (second[2][1] - 140.).abs() < 3.);
-        assert!(crate::multiformat::regions::overlap(&first, &second) < 0.01);
+        assert!(regions::overlap(&first, &second) < 0.01);
     }
 }

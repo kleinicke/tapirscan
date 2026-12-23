@@ -134,7 +134,7 @@ fn nearby_confirmation_counts_distinct_rows_and_preserves_extent() {
         error: 0.,
         ..linear::Read::default()
     };
-    let mut sampler = crate::multiformat::fast_profile::Sampler::default();
+    let mut sampler = Sampler::default();
     let mut budgets = FAST_PATH_BUDGETS;
     assert!(!candidate.refine(&mut sampler, &mut budgets));
     candidate.admit(read(), 0., 1., 0.5);
@@ -194,14 +194,14 @@ fn observation_join_respects_single_pixel_separator() {
     }
     let q = [[10., 10.], [90., 10.]];
     let r = [[10., 40.], [90., 40.]];
-    assert!(crate::scanner::linear_duplicates::connect_fast(
+    assert!(linear_duplicates::connect_fast(
         q,
         r,
         image(&pixels),
         &mut 100_000
     ));
     pixels[25 * 100..26 * 100].fill(255);
-    assert!(!crate::scanner::linear_duplicates::connect_fast(
+    assert!(!linear_duplicates::connect_fast(
         q,
         r,
         image(&pixels),
@@ -314,13 +314,13 @@ fn a_box_across_a_stack_of_labels_is_divided_into_them() {
     let split = |pixels: &[u8]| {
         let right = usize_f64(width - 36);
         // Its first side runs along the bars.
-        let across = crate::scanner::Proposal {
+        let across = Proposal {
             polygon: [[36., 160.], [36., 40.], [right, 40.], [right, 160.]],
             score: 1.,
         };
         let mut boxes = vec![across; 2];
         let view = Image::gray(pixels, width, height);
-        let mut sampler = crate::multiformat::fast_profile::Sampler::default();
+        let mut sampler = Sampler::default();
         let whole = split_stacks(view, &mut boxes, &mut sampler);
         (boxes, whole.len())
     };
@@ -352,7 +352,7 @@ fn an_upright_box_around_slanted_bars_is_turned_along_them() {
     let [left, right, bottom] = [40, width - 24, height - 40].map(usize_f64);
     let upright = [[left, 40.], [right, 40.], [right, bottom], [left, bottom]];
     let view = Image::gray(&pixels, width, height);
-    let mut sampler = crate::multiformat::fast_profile::Sampler::default();
+    let mut sampler = Sampler::default();
     let reads = read_gray_retail(view, upright, RETAIL_MASK, &mut sampler);
     assert_eq!(reads.len(), 1);
     assert_eq!(reads[0].text, "4002575076905");
@@ -379,7 +379,7 @@ fn a_symbol_under_a_spot_of_glare_is_read() {
             }
         }
         let view = Image::gray(&pixels, width, height);
-        let mut sampler = crate::multiformat::fast_profile::Sampler::default();
+        let mut sampler = Sampler::default();
         let reads = read_gray_retail(view, q, RETAIL_MASK, &mut sampler);
         assert_eq!(reads.len(), 1);
         assert_eq!(reads[0].text, "4002575076905");
@@ -397,7 +397,7 @@ fn symbols_side_by_side_in_one_blurred_box_are_all_read() {
         let bits = symbols.join(&"0".repeat(20));
         let (mut pixels, width, height) = blurred(bits.as_bytes());
         let [right, bottom] = [width - 36, height - 40].map(usize_f64);
-        let boxed = crate::scanner::Proposal {
+        let boxed = Proposal {
             polygon: [[36., 40.], [right, 40.], [right, bottom], [36., bottom]],
             score: 1.,
         };
@@ -407,7 +407,7 @@ fn symbols_side_by_side_in_one_blurred_box_are_all_read() {
                 [&boxed],
                 &gray_symbologies(BOXES_ONLY),
                 &[],
-                &mut crate::multiformat::fast_profile::Sampler::default(),
+                &mut Sampler::default(),
             );
             let mut texts: Vec<_> = reads.iter().map(|read| read.text.as_str()).collect();
             texts.sort_unstable();
@@ -427,7 +427,7 @@ fn equal_symbols_above_each_other_in_one_box_are_all_read() {
     let whole = [[36., 38.], [right, 38.], [right, 162.], [36., 162.]];
     let image = gray_image(&pixels, width, height);
     let view = Image::gray(&pixels, width, height);
-    let mut sampler = crate::multiformat::fast_profile::Sampler::default();
+    let mut sampler = Sampler::default();
     let reads = read_gray_retail(view, whole, RETAIL_MASK, &mut sampler);
     assert_eq!(reads.len(), 2);
     for (read, rows) in reads.iter().zip([[40., 95.], [105., 160.]]) {
@@ -437,22 +437,19 @@ fn equal_symbols_above_each_other_in_one_box_are_all_read() {
     }
     // Only the blank rows keep them from being strips of one symbol.
     assert_eq!(
-        crate::scanner::linear_duplicates::merge_output(reads.clone(), image).len(),
+        linear_duplicates::merge_output(reads.clone(), image).len(),
         2
     );
     let (bars, ..) = blurred(EAN8);
     let image = gray_image(&bars, width, height);
-    assert_eq!(
-        crate::scanner::linear_duplicates::merge_output(reads, image).len(),
-        1
-    );
+    assert_eq!(linear_duplicates::merge_output(reads, image).len(), 1);
 }
 
 /// A UPC-E or EAN-8 read centred inside an EAN-13 read is a fragment of that symbol;
 /// short reads beside it, and short reads without a longer one, stay.
 #[test]
 fn short_retail_reads_inside_an_ean13_are_dropped() {
-    let read = |format: &str, text: &str, polygon: crate::scanner::Quad| {
+    let read = |format: &str, text: &str, polygon: Quad| {
         let mut read = Read::ean13([4, 7, 5, 1, 0, 0, 4, 3, 2, 0, 5, 5, 2], polygon, 6);
         read.format = format.into();
         read.text = text.into();
@@ -474,7 +471,7 @@ fn short_retail_reads_inside_an_ean13_are_dropped() {
     assert_eq!(alone.len(), 1);
 }
 
-fn set_runs(sampler: &mut crate::multiformat::fast_profile::Sampler, speck: bool) {
+fn set_runs(sampler: &mut Sampler, speck: bool) {
     let mut runs = vec![10_f32; 24];
     if speck {
         runs.splice(5..6, [4.75, 0.5, 4.75]);
@@ -504,7 +501,7 @@ fn speck_retries_stay_bounded_in_boxes_without_reads() {
         linear::EAN8,
     );
     candidate.despeckled = true;
-    let mut sampler = crate::multiformat::fast_profile::Sampler::default();
+    let mut sampler = Sampler::default();
     set_runs(&mut sampler, true);
     assert!(despeckle(&mut candidate, &mut sampler));
     sampler.restore_specks();
@@ -541,7 +538,7 @@ fn the_symbols_beside_a_read_one_are_read() {
     let bits = [EAN8, ean13, EAN8].join(&"0".repeat(16));
     let (pixels, width, height) = blurred(bits.as_bytes());
     let view = Image::gray(&pixels, width, height);
-    let mut sampler = crate::multiformat::fast_profile::Sampler::default();
+    let mut sampler = Sampler::default();
     // The EAN-13 in the middle, two pixels per module.
     let [left, right] = [67. + 16., 67. + 16. + 95.].map(|module| 40. + 2. * module);
     let place = [[left, 40.], [right, 40.], [right, 160.], [left, 160.]];

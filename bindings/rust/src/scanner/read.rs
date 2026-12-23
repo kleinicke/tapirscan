@@ -1,5 +1,7 @@
 //! The typed evidence of a read that all readers share.
-use crate::{Format, scanner::Quad};
+use crate::Format;
+use crate::multiformat::{Detection, StructuredAppend};
+use crate::scanner::Quad;
 use serde::Serialize;
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -26,7 +28,7 @@ pub(crate) struct Read {
     #[serde(skip)]
     pub linked: bool,
     #[serde(skip_serializing_if = "Option::is_none", rename = "structuredAppend")]
-    pub structured_append: Option<crate::multiformat::StructuredAppend>,
+    pub structured_append: Option<StructuredAppend>,
     /// Reader-specific diagnostics do not participate in acceptance or ranking.
     #[serde(flatten)]
     pub payload: ReaderPayload,
@@ -93,7 +95,7 @@ impl Read {
         }
     }
 
-    pub fn additional(value: crate::multiformat::Detection) -> Self {
+    pub fn additional(value: Detection) -> Self {
         // These readers determine the flag; for the others false only means "not reported".
         let reader_initialization = match value.format.as_str() {
             "DataMatrix" | "PDF417" | "MicroPDF417" | "Aztec" | "MaxiCode" => {

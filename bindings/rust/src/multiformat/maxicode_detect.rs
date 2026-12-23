@@ -1,9 +1,12 @@
 //! `MaxiCode` circular finder localization and affine hexagonal-grid sampling.
 
 use crate::multiformat::clusters::{Clusters, distance};
-use crate::multiformat::maxicode_tables::MARKERS;
+use crate::multiformat::maxicode_tables::{GRID, MARKERS};
 use crate::multiformat::numeric::{f32_usize, f64_f32, usize_f32};
-use crate::multiformat::{Detection, maxicode, maxicode_tables::GRID};
+use crate::multiformat::{
+    Detection, binarization, count_finder_work, finder_budget, gray_sample, maxicode, qr, regions,
+    resample,
+};
 #[derive(Clone)]
 struct Center {
     x: f32,
@@ -31,7 +34,7 @@ fn cross(
     let at = if vertical { y } else { x };
     let limit = if vertical { h } else { w };
     let get = |i: usize| {
-        crate::multiformat::count_finder_work(1);
+        count_finder_work(1);
         if vertical {
             bits[i * w + x]
         } else {
@@ -159,16 +162,16 @@ fn centers_with_rows(
     bits: &[bool],
     w: usize,
     h: usize,
-    row_cache: &crate::multiformat::binarization::RowOffsets,
+    row_cache: &binarization::RowOffsets,
     mut near: Option<&mut Clusters<4>>,
 ) -> (Vec<Center>, bool) {
     let mut found = Clusters::new(w, h);
-    let step = crate::multiformat::finder_budget::step_for(SCANNED_ROWS, w, h);
+    let step = finder_budget::step_for(SCANNED_ROWS, w, h);
     let mut offsets = Vec::new();
     let mut windows = Vec::new();
     let mut keys = Vec::new();
     let mut starts = Vec::new();
-    let mut plans = crate::multiformat::finder_budget::Rows::default();
+    let mut plans = finder_budget::Rows::default();
     // Half of the budget is available from the start, for dense rows such as a
     // linear barcode near the top. Each scanned row adds an equal share of the
     // other half and unused checks carry over, so a textured band cannot exhaust
@@ -195,7 +198,7 @@ fn centers_with_rows(
         let short = plan.is_some();
         limited |= plan == Some(true);
         windows.clear();
-        crate::multiformat::finder_budget::for_each_start(plan, &starts, first_dark, end, |i| {
+        finder_budget::for_each_start(plan, &starts, first_dark, end, |i| {
             // The pitch is at most a ninth of the window, and no ring wider than 1.37 pitches.
             let widest = usize_f32(offsets[i + 11] - offsets[i]) / 6.5;
             if (1..10).any(|k| k != 5 && width(i + k) > widest) {
@@ -224,17 +227,10 @@ fn centers_with_rows(
         });
         if windows.len() > allowed {
             limited = true;
-            let phase = crate::multiformat::finder_budget::phase(y);
-            crate::multiformat::finder_budget::thin(
-                &mut windows,
-                allowed,
-                phase,
-                &mut keys,
-                |&(i, pitch)| {
-                    crate::multiformat::finder_budget::around(&offsets, i, i + 10, 8)
-                        + asymmetry(&offsets, i, pitch)
-                },
-            );
+            let phase = finder_budget::phase(y);
+            finder_budget::thin(&mut windows, allowed, phase, &mut keys, |&(i, pitch)| {
+                finder_budget::around(&offsets, i, i + 10, 8) + asymmetry(&offsets, i, pitch)
+            });
         }
         // A short row spends its whole allowance, also what skipped texture windows
         // leave over: banked, it would pay for checking the texture of later rows.
@@ -288,7 +284,7 @@ fn oblique_errors(
             } else {
                 holes * 0.25 + (f64_f32(f64::from(ring)) - 0.5) * (4.5 - holes * 0.25) / 5.
             };
-            crate::multiformat::count_finder_work(1);
+            count_finder_work(1);
             if pixel(
                 bits,
                 w,
@@ -442,9 +438,7 @@ fn corrected(finder: &[f32; 6], correction: &[f32; 8]) -> [f32; 8] {
 fn spread(gray: &[u8], w: usize, h: usize, map: &[f32; 8], cells: &[[f32; 2]]) -> Option<f64> {
     let (mut count, mut sum, mut squares) = (0f64, 0f64, 0f64);
     for &[u, v] in cells {
-        let value = f64::from(crate::multiformat::gray_sample::bilinear(
-            gray, w, h, map, u, v,
-        )?);
+        let value = f64::from(gray_sample::bilinear(gray, w, h, map, u, v)?);
         count += 1.;
         sum += value;
         squares += value * value;
@@ -497,7 +491,7 @@ fn gray_read(
     h: usize,
     finder: &[f32; 6],
     light: bool,
-) -> Option<crate::multiformat::qr::Payload> {
+) -> Option<qr::Payload> {
     let read = |gray: &[u8], w: usize, h: usize, finder: &[f32; 6]| {
         refine(gray, w, h, finder)
             .and_then(|map| gray_matrix(gray, w, h, &map, light))
@@ -572,7 +566,7 @@ fn gray_matrix(gray: &[u8], w: usize, h: usize, map: &[f32; 8], light: bool) -> 
     let samples = (0..990)
         .map(|i| {
             let [u, v] = cell(i / 30, i % 30);
-            crate::multiformat::gray_sample::bilinear(gray, w, h, map, u, v)
+            gray_sample::bilinear(gray, w, h, map, u, v)
         })
         .collect::<Option<Vec<f32>>>()?;
     let mut sorted = samples.clone();
@@ -698,8 +692,8 @@ fn solve3(a: [f64; 9], b: [f64; 3]) -> Option<[f64; 3]> {
 pub fn detect(
     w: usize,
     h: usize,
-    regions: &mut crate::multiformat::regions::Regions,
-    images: &mut crate::multiformat::binarization::Images<'_>,
+    regions: &mut regions::Regions,
+    images: &mut binarization::Images<'_>,
     mode: usize,
 ) -> (Vec<Detection>, bool) {
     let mut near = (mode > 0).then(|| Clusters::new(w, h));
@@ -755,10 +749,9 @@ fn enlarged_windows(near: &[Center], results: &[Detection], w: usize, h: usize) 
 /// mapped back to frame coordinates.
 fn enlarged_reads(gray: &[u8], w: usize, h: usize, window: [usize; 4]) -> Vec<Detection> {
     let [x0, y0, x1, y1] = window;
-    let (large, width, height) =
-        crate::multiformat::resample::enlarge(gray, w, h, [x0, y0, x1 - x0, y1 - y0], ENLARGE);
-    let mut regions = crate::multiformat::regions::Regions::default();
-    let mut images = crate::multiformat::binarization::Images::new(&large, width, height);
+    let (large, width, height) = resample::enlarge(gray, w, h, [x0, y0, x1 - x0, y1 - y0], ENLARGE);
+    let mut regions = regions::Regions::default();
+    let mut images = binarization::Images::new(&large, width, height);
     let (mut reads, _) = detect_with(width, height, &mut regions, &mut images, None);
     let scale = usize_f32(ENLARGE);
     let origin = [x0, y0].map(usize_f32);
@@ -784,8 +777,8 @@ fn outline(t: &[f32; 6]) -> [[f32; 2]; 4] {
 fn detect_with(
     w: usize,
     h: usize,
-    regions: &mut crate::multiformat::regions::Regions,
-    images: &mut crate::multiformat::binarization::Images<'_>,
+    regions: &mut regions::Regions,
+    images: &mut binarization::Images<'_>,
     mut near: Option<&mut Clusters<4>>,
 ) -> (Vec<Detection>, bool) {
     let mut results: Vec<Detection> = Vec::new();
@@ -886,8 +879,9 @@ fn detect_with(
 #[cfg(test)]
 mod bounded_work_tests {
     use super::*;
+    use crate::multiformat::take_finder_work;
     fn centers(bits: &[bool], w: usize, h: usize) -> (Vec<Center>, bool) {
-        let rows = crate::multiformat::binarization::RowOffsets::new(bits, w, h);
+        let rows = binarization::RowOffsets::new(bits, w, h);
         centers_with_rows(bits, w, h, &rows, None)
     }
     /// Whether a texture pixel is dark.
@@ -971,9 +965,9 @@ mod bounded_work_tests {
             ),
             ("tiled bullseyes", rings),
         ] {
-            crate::multiformat::take_finder_work();
+            take_finder_work();
             let _ = centers(&bits, w, h);
-            let work = crate::multiformat::take_finder_work();
+            let work = take_finder_work();
             // Hole walks that follow a column read about 20 million pixels on the
             // stripes; checking every run of the checkerboard about 9 million.
             assert!(work < 8 * w * h, "{name}: {work} pixel reads");

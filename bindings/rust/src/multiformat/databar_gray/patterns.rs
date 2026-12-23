@@ -1,5 +1,6 @@
 //! The finders and characters of GS1 `DataBar`, drawn as the camera blurs them.
 use crate::multiformat::blur::{dot, phi};
+use crate::multiformat::databar;
 use crate::multiformat::databar::Pattern;
 use crate::multiformat::databar_tables::{EXPANDED_FINDERS, OMNI_FINDERS};
 use crate::multiformat::numeric::usize_f32;
@@ -198,8 +199,8 @@ fn omni() -> &'static Family {
     static FAMILY: OnceLock<Family> = OnceLock::new();
     FAMILY.get_or_init(|| Family {
         finders: finders(&OMNI_FINDERS),
-        outer: characters(16, &crate::multiformat::databar::tables()[0]),
-        inner: characters(15, &crate::multiformat::databar::tables()[1]),
+        outer: characters(16, &databar::tables()[0]),
+        inner: characters(15, &databar::tables()[1]),
     })
 }
 fn expanded() -> &'static Family {

@@ -4,13 +4,13 @@
 //! policy without the window retry.
 use crate::multiformat::numeric::{f32_usize, usize_f32};
 use crate::multiformat::qr_detect::{self, FULL_BUDGET, Pass, Policy, Symbols};
-use crate::multiformat::{Detection, Scan, binarization};
+use crate::multiformat::{Detection, Scan, binarization, regions};
 
 /// Run one detection pass under the policy of `effort`.
 fn detect(
     width: usize,
     height: usize,
-    regions: &mut crate::multiformat::regions::Regions,
+    regions: &mut regions::Regions,
     binary: &mut binarization::Images<'_>,
     effort: usize,
     pass: Pass,
@@ -386,7 +386,7 @@ fn large_triple(finders: &[[f32; 4]]) -> bool {
 fn scan_half(image: &[u8], width: usize, height: usize) -> Vec<Detection> {
     let (copy, w, h) = window_pixels(image, width, [0, 0, width, height], 2);
     let mut binary = binarization::Images::new(&copy, w, h);
-    let mut regions = crate::multiformat::regions::Regions::default();
+    let mut regions = regions::Regions::default();
     let (mut reads, _) = detect(w, h, &mut regions, &mut binary, 1, Pass::standard());
     map_back(&mut reads, 2, [0, 0]);
     reads
@@ -409,7 +409,7 @@ fn scan_frame(
             lines: 0,
         };
     }
-    let mut regions = crate::multiformat::regions::Regions::default();
+    let mut regions = regions::Regions::default();
     // The foreground retry tries only the additional foreground splits; the
     // base threshold passes remain owned by the caller.
     let pass = match (foreground, window) {
@@ -461,7 +461,7 @@ fn scan_frame(
                 && prior.text == read.text
                 && prior.structured_append == read.structured_append
                 && prior.reader_initialization == read.reader_initialization
-                && crate::multiformat::regions::overlap(&prior.polygon, &read.polygon) >= 0.65
+                && regions::overlap(&prior.polygon, &read.polygon) >= 0.65
         }) {
             distinct.push(read);
         }

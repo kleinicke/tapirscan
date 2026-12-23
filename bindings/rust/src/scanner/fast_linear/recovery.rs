@@ -1,16 +1,14 @@
 //! Source-profile recovery for localized regions in Medium.
 use super::{Budgets, Candidate, FAST_PATH_BUDGETS};
 use crate::multiformat::fast_profile::Sampler;
-use crate::scanner::{
-    Image,
-    read::{Read, Region},
-};
+use crate::scanner::read::{Read, Region};
+use crate::scanner::{Image, Proposal};
 
 /// Read the symbols of `mask` in boxes with a quarter of the sample budgets of Low's fast path,
 /// and return the boxes that read nothing.
 pub(crate) fn recover_proposals(
     image: Image<'_>,
-    proposals: &[crate::scanner::Proposal],
+    proposals: &[Proposal],
     mask: u64,
     sampler: &mut Sampler,
 ) -> (Vec<Read>, Vec<Region>) {
@@ -27,7 +25,7 @@ pub(crate) fn recover_proposals(
 /// Low's fast path for every 24 boxes: the sheet's symbols share them.
 pub(crate) fn recover_sheet(
     image: Image<'_>,
-    proposals: &[crate::scanner::Proposal],
+    proposals: &[Proposal],
     mask: u64,
     sampler: &mut Sampler,
 ) -> (Vec<Read>, Vec<Region>) {
@@ -37,7 +35,7 @@ pub(crate) fn recover_sheet(
 
 fn recover_within(
     image: Image<'_>,
-    proposals: &[crate::scanner::Proposal],
+    proposals: &[Proposal],
     mask: u64,
     sampler: &mut Sampler,
     mut budgets: Budgets,

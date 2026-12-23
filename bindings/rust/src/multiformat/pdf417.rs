@@ -1,6 +1,12 @@
 //! Independent PDF417 row reader, metadata voting and payload compaction.
 use crate::multiformat::numeric::{f32_usize, usize_f32};
-use crate::multiformat::{Detection, pdf417_tables::CODES, qr::Payload, reed_prime};
+use crate::multiformat::pdf417_tables::CODES;
+use crate::multiformat::qr::Payload;
+use crate::multiformat::{
+    Detection, StructuredAppend, composite, encoding, linear, pdf_localize, qr_detect, qr_enhance,
+    reed_prime, refine_run_offsets, refine_run_offsets_into, refined_edge, regions, run_offsets,
+    run_offsets_into, threshold, threshold_into,
+};
 use std::{collections::BTreeMap, sync::OnceLock};
 
 mod drift;
@@ -52,7 +58,7 @@ fn quantized_symbol(r: &[f32]) -> Option<(usize, usize, f32)> {
         return None;
     }
     let module = r[..8].iter().sum::<f32>() / 17.;
-    if module < crate::multiformat::linear::MIN_MODULE {
+    if module < linear::MIN_MODULE {
         return None;
     }
     let mut widths: [usize; 8] =
@@ -89,11 +95,7 @@ fn quantized_symbol(r: &[f32]) -> Option<(usize, usize, f32)> {
     }
     let (value, cluster) = lookup(pattern)?;
     let pattern: [u8; 8] = widths.map(|v| (v).to_le_bytes()[0]);
-    Some((
-        value,
-        cluster,
-        crate::multiformat::linear::pattern_error(r, &pattern),
-    ))
+    Some((value, cluster, linear::pattern_error(r, &pattern)))
 }
 pub(crate) fn symbol(r: &[f32]) -> Option<(usize, usize)> {
     if r.len() < 8 {
@@ -174,25 +176,24 @@ fn accepted_start(offsets: &[usize], start: usize, gray: &[u8], reverse: bool) -
     if !possible_start(offsets, start) {
         return false;
     }
-    let mut previous = crate::multiformat::refined_edge(offsets[start], gray, reverse);
+    let mut previous = refined_edge(offsets[start], gray, reverse);
     let widths: [f32; 8] = std::array::from_fn(|i| {
-        let edge = crate::multiformat::refined_edge(offsets[start + i + 1], gray, reverse);
+        let edge = refined_edge(offsets[start + i + 1], gray, reverse);
         let width = edge - previous;
         previous = edge;
         width
     });
-    crate::multiformat::linear::pattern_error(&widths, &[8, 1, 1, 1, 1, 1, 1, 3]) <= 0.18
+    linear::pattern_error(&widths, &[8, 1, 1, 1, 1, 1, 1, 3]) <= 0.18
 }
 pub(crate) fn left_indicator(gray: &[u8], mode: usize) -> Option<(usize, usize, f32)> {
-    let bits = crate::multiformat::threshold(gray, mode);
+    let bits = threshold(gray, mode);
     let start = usize::from(!bits[0]);
-    let offsets = crate::multiformat::run_offsets(&bits);
+    let offsets = run_offsets(&bits);
     if !accepted_start(&offsets, start, gray, false) {
         return None;
     }
-    let (r, _) = crate::multiformat::refine_run_offsets(offsets, gray, false);
-    if r.len() < start + 16
-        || crate::multiformat::linear::pattern_error(&r[start..], &[8, 1, 1, 1, 1, 1, 1, 3]) > 0.18
+    let (r, _) = refine_run_offsets(offsets, gray, false);
+    if r.len() < start + 16 || linear::pattern_error(&r[start..], &[8, 1, 1, 1, 1, 1, 1, 3]) > 0.18
     {
         return None;
     }
@@ -211,7 +212,7 @@ fn read_row_reuse(
     offsets: &mut Vec<usize>,
     refined: &mut Vec<f32>,
 ) -> Vec<Row> {
-    crate::multiformat::run_offsets_into(bits, offsets);
+    run_offsets_into(bits, offsets);
     let first = usize::from(!bits[0]);
     let runs = offsets.len().saturating_sub(1);
     if !(first..runs.saturating_sub(24))
@@ -220,12 +221,12 @@ fn read_row_reuse(
     {
         return Vec::new();
     }
-    crate::multiformat::refine_run_offsets_into(offsets, gray, reversed, refined);
+    refine_run_offsets_into(offsets, gray, reversed, refined);
     let r = refined.as_slice();
     let mut out = Vec::new();
     let mut s = usize::from(!bits[0]);
     while s + 25 <= r.len() {
-        if crate::multiformat::linear::pattern_error(&r[s..], &[8, 1, 1, 1, 1, 1, 1, 3]) > 0.18 {
+        if linear::pattern_error(&r[s..], &[8, 1, 1, 1, 1, 1, 1, 3]) > 0.18 {
             s += 2;
             continue;
         }
@@ -235,10 +236,7 @@ fn read_row_reuse(
         while at + 9 <= r.len() && values.len() < 32 {
             let val = symbol(&r[at..]);
             if at + 17 <= r.len()
-                && crate::multiformat::linear::pattern_error(
-                    &r[at + 8..],
-                    &[7, 1, 1, 3, 1, 1, 1, 2, 1],
-                ) < 0.18
+                && linear::pattern_error(&r[at + 8..], &[7, 1, 1, 3, 1, 1, 1, 2, 1]) < 0.18
             {
                 if let Some((_, cluster)) = left_symbol.or(val)
                     && !values.is_empty()
@@ -405,7 +403,7 @@ pub(crate) fn reported(format: &'static str, mut read: Payload) -> Option<(&'sta
     if !read.gs1 {
         return Some((format, read));
     }
-    read.text = crate::multiformat::composite::component_text(&read.bytes)?;
+    read.text = composite::component_text(&read.bytes)?;
     Some(("GS1Composite", read))
 }
 /// Text-compaction codewords as ASCII, as used by the Macro PDF417 file id.
@@ -425,7 +423,7 @@ fn macro_block(
     code: &[usize],
     mut at: usize,
     end: usize,
-) -> Option<(usize, Option<crate::multiformat::StructuredAppend>)> {
+) -> Option<(usize, Option<StructuredAppend>)> {
     let digits = numeric(&[*code.get(at)?, *code.get(at + 1)?])?;
     at += 2;
     if digits.len() != 5 || at > end {
@@ -464,7 +462,7 @@ fn macro_block(
     let count = count.or(last.then_some(index + 1));
     Some((
         at,
-        count.map(|count| crate::multiformat::StructuredAppend {
+        count.map(|count| StructuredAppend {
             index: index + 1,
             count,
             id: Some(id),
@@ -580,10 +578,7 @@ fn parse_payload_mode(code: &[usize], initial_mode: usize) -> Option<Payload> {
             925..=927 => {
                 // Unknown character sets matter only when bytes follow them.
                 if out.len() > segment_start {
-                    text.push_str(&crate::multiformat::encoding::decode_segment(
-                        &out[segment_start..],
-                        eci,
-                    )?);
+                    text.push_str(&encoding::decode_segment(&out[segment_start..], eci)?);
                 }
                 segment_start = out.len();
                 let first = *code.get(at)?;
@@ -600,7 +595,7 @@ fn parse_payload_mode(code: &[usize], initial_mode: usize) -> Option<Payload> {
                 structured_append = sequence;
             }
             921 if at == 2 => reader_initialization = true,
-            crate::multiformat::composite::COMPONENT_MARKER if at == 2 => component = true,
+            composite::COMPONENT_MARKER if at == 2 => component = true,
             _ => return None,
         }
     }
@@ -608,10 +603,7 @@ fn parse_payload_mode(code: &[usize], initial_mode: usize) -> Option<Payload> {
         return None;
     }
     if out.len() > segment_start {
-        text.push_str(&crate::multiformat::encoding::decode_segment(
-            &out[segment_start..],
-            eci,
-        )?);
+        text.push_str(&encoding::decode_segment(&out[segment_start..], eci)?);
     }
     Some(Payload {
         bytes: out,
@@ -709,7 +701,7 @@ fn symbol_height(group: &[Row]) -> Option<(f32, f32)> {
         .iter()
         .filter_map(|row| Some((row_index(row)?, row.y)));
     let points = rows.filter(|row| row.0 < count);
-    let fit = crate::multiformat::pdf_localize::fit_line(points.map(|(i, y)| [y, usize_f32(i)]));
+    let fit = pdf_localize::fit_line(points.map(|(i, y)| [y, usize_f32(i)]));
     let at = |row: f32| fit.intercept + fit.slope * row;
     let ends = (at(-0.5), at(usize_f32(count) - 0.5));
     Some((ends.0.min(ends.1), ends.0.max(ends.1)))
@@ -734,7 +726,7 @@ fn read_rows(gray: &[u8], width: usize, height: usize) -> Vec<Detection> {
                 // The loop over both directions leaves the bits reversed.
                 bits.reverse();
             } else {
-                crate::multiformat::threshold_into(row, threshold, &mut bits);
+                threshold_into(row, threshold, &mut bits);
                 previous = row;
             }
             for reversed in [false, true] {
@@ -808,10 +800,10 @@ pub fn detect(
     gray: &[u8],
     w: usize,
     h: usize,
-    regions: &mut crate::multiformat::regions::Regions,
+    regions: &mut regions::Regions,
     mode: usize,
 ) -> (Vec<Detection>, bool) {
-    let localized = |regions: &crate::multiformat::regions::Regions| {
+    let localized = |regions: &regions::Regions| {
         regions
             .candidates
             .iter()
@@ -823,18 +815,10 @@ pub fn detect(
     // Blur in which the guards are still found but that merges the narrow runs of
     // every codeword: read the frame again after sharpening. Its regions stay those of
     // the plain pass.
-    if results.is_empty()
-        && localized(regions) > before
-        && w * h <= crate::multiformat::qr_detect::SHARPEN_MAX_PIXELS
-    {
-        let sharp = crate::multiformat::qr_enhance::sharpen(gray, w, h);
-        let (sharp_results, sharp_limited) = detect_plain(
-            &sharp,
-            w,
-            h,
-            &mut crate::multiformat::regions::Regions::default(),
-            mode,
-        );
+    if results.is_empty() && localized(regions) > before && w * h <= qr_detect::SHARPEN_MAX_PIXELS {
+        let sharp = qr_enhance::sharpen(gray, w, h);
+        let (sharp_results, sharp_limited) =
+            detect_plain(&sharp, w, h, &mut regions::Regions::default(), mode);
         return (sharp_results, limited || sharp_limited);
     }
     (results, limited)
@@ -857,14 +841,14 @@ fn read_proposal(
     mut rereads: Option<&mut Rereads>,
 ) -> Option<Vec<Detection>> {
     let open = touches_border(&polygon, w, h);
-    let crop = crate::multiformat::pdf_localize::rectify(gray, w, h, polygon, scale)?;
+    let crop = pdf_localize::rectify(gray, w, h, polygon, scale)?;
     let level = drift::measure(&crop.0, crop.1, crop.2).and_then(|drift| {
         // The right edge of the crop moves with the rows.
         let [left_top, top, bottom, left_bottom] = polygon;
         let share = drift / usize_f32(crop.2);
         let moved = |corner: [f32; 2]| [0, 1].map(|i| corner[i] + (bottom[i] - top[i]) * share);
         let level = [left_top, moved(top), moved(bottom), left_bottom];
-        crate::multiformat::pdf_localize::rectify(gray, w, h, level, scale)
+        pdf_localize::rectify(gray, w, h, level, scale)
     });
     for (pixels, width, height, mut t) in level.into_iter().chain([crop]) {
         let mut found = read_rows(&pixels, width, height);
@@ -873,12 +857,13 @@ fn read_proposal(
         {
             let mut read = grid::read(&pixels, width, height, open, &mut rereads.left);
             if let Some(Err(outline)) = read {
-                let outline = outline.map(|[x, y]| crate::multiformat::qr_detect::map(&t, x, y));
-                read = crate::multiformat::pdf_localize::rectify(gray, w, h, outline, scale)
-                    .and_then(|(pixels, width, height, placed)| {
+                let outline = outline.map(|[x, y]| qr_detect::map(&t, x, y));
+                read = pdf_localize::rectify(gray, w, h, outline, scale).and_then(
+                    |(pixels, width, height, placed)| {
                         t = placed;
                         grid::read(&pixels, width, height, open, &mut rereads.left)
-                    });
+                    },
+                );
             }
             if let Some(Ok(read)) = read {
                 found = vec![read];
@@ -888,9 +873,7 @@ fn read_proposal(
         }
         if !found.is_empty() {
             for read in &mut found {
-                read.polygon = read
-                    .polygon
-                    .map(|p| crate::multiformat::qr_detect::map(&t, p[0], p[1]));
+                read.polygon = read.polygon.map(|p| qr_detect::map(&t, p[0], p[1]));
             }
             return Some(found);
         }
@@ -903,18 +886,18 @@ fn detect_plain(
     gray: &[u8],
     w: usize,
     h: usize,
-    regions: &mut crate::multiformat::regions::Regions,
+    regions: &mut regions::Regions,
     mode: usize,
 ) -> (Vec<Detection>, bool) {
     let mut results: Vec<Detection> = Vec::new();
-    let (proposals, mut limited) = crate::multiformat::pdf_localize::proposals(gray, w, h);
+    let (proposals, mut limited) = pdf_localize::proposals(gray, w, h);
     let most = if mode == 0 {
         BORDER_REREADS
     } else {
         GRID_REREADS
     };
     let mut rereads = Rereads { left: most, most };
-    for crate::multiformat::pdf_localize::Proposal {
+    for pdf_localize::Proposal {
         quad: polygon,
         support,
         module,
@@ -922,10 +905,10 @@ fn detect_plain(
     {
         // The crop of a larger proposal can span several symbols of a sheet: only a read
         // of about the proposal's size covers it.
-        let area = crate::multiformat::regions::area(&polygon).abs();
+        let area = regions::area(&polygon).abs();
         if results.iter().any(|d| {
-            crate::multiformat::regions::overlap(&d.polygon, &polygon) > 0.7
-                && crate::multiformat::regions::area(&d.polygon).abs() <= area * 2.
+            regions::overlap(&d.polygon, &polygon) > 0.7
+                && regions::area(&d.polygon).abs() <= area * 2.
         }) {
             continue;
         }
@@ -952,16 +935,13 @@ fn detect_plain(
         }
         for read in found {
             let same = results.iter_mut().find(|d| {
-                d.text == read.text
-                    && crate::multiformat::regions::overlap(&d.polygon, &read.polygon) > 0.65
+                d.text == read.text && regions::overlap(&d.polygon, &read.polygon) > 0.65
             });
             match same {
                 // A read from a crop of several symbols of a sheet can outline its neighbours
                 // too; a smaller crop gives the symbol its own outline.
                 Some(d) => {
-                    if crate::multiformat::regions::area(&read.polygon).abs()
-                        < crate::multiformat::regions::area(&d.polygon).abs() * 0.5
-                    {
+                    if regions::area(&read.polygon).abs() < regions::area(&d.polygon).abs() * 0.5 {
                         d.polygon = read.polygon;
                     }
                 }
@@ -984,7 +964,7 @@ fn drop_conflicting_corrections(results: &mut Vec<Detection>) {
                 || !results.iter().any(|other| {
                     other.text != read.text
                         && other.error < read.error
-                        && crate::multiformat::regions::overlap(&other.polygon, &read.polygon) > 0.5
+                        && regions::overlap(&other.polygon, &read.polygon) > 0.5
                 })
         })
         .collect();
@@ -996,6 +976,7 @@ fn drop_conflicting_corrections(results: &mut Vec<Detection>) {
 mod tests {
     use super::*;
     use crate::multiformat::numeric::{f32_u8, f32_usize, usize_f32};
+    use crate::multiformat::refined_runs;
 
     /// `pixels` turned and shrunk into the middle of a light image.
     fn turned(
@@ -1034,7 +1015,7 @@ mod tests {
         let symbol = grid::tests::render(false, 4.8, 1.);
         for degrees in [0., 5., -8.] {
             let (image, w, h) = turned(&symbol, 4., degrees);
-            let mut regions = crate::multiformat::regions::Regions::default();
+            let mut regions = regions::Regions::default();
             let (reads, _) = detect_plain(&image, w, h, &mut regions, 0);
             assert_eq!(reads.len(), 1, "{degrees} degrees");
             assert_eq!(reads[0].text, grid::tests::TEXT);
@@ -1152,11 +1133,9 @@ mod tests {
                 if reverse {
                     gray.reverse();
                 }
-                let (refined, offsets) = crate::multiformat::refined_runs(&bits, &gray, reverse);
-                let expected = crate::multiformat::linear::pattern_error(
-                    &refined[1..],
-                    &[8, 1, 1, 1, 1, 1, 1, 3],
-                ) <= 0.18;
+                let (refined, offsets) = refined_runs(&bits, &gray, reverse);
+                let expected =
+                    linear::pattern_error(&refined[1..], &[8, 1, 1, 1, 1, 1, 1, 3]) <= 0.18;
                 assert_eq!(accepted_start(&offsets, 1, &gray, reverse), expected);
                 if expected {
                     accepted += 1;
@@ -1200,13 +1179,13 @@ mod tests {
         // Low matches codewords against gray levels only at the image border.
         let symbol = grid::tests::render(true, 3., 2.);
         let (pixels, width, height) = shown(&symbol, symbol.1 + 60, 60);
-        let mut regions = crate::multiformat::regions::Regions::default();
+        let mut regions = regions::Regions::default();
         assert!(
             detect_plain(&pixels, width, height, &mut regions, 0)
                 .0
                 .is_empty()
         );
-        let mut regions = crate::multiformat::regions::Regions::default();
+        let mut regions = regions::Regions::default();
         let (reads, _) = detect(&pixels, width, height, &mut regions, 0);
         assert_eq!(reads.len(), 1);
         assert_eq!(reads[0].text, grid::tests::TEXT);
@@ -1215,7 +1194,7 @@ mod tests {
     #[test]
     fn a_symbol_without_visible_narrow_bars_is_located_by_its_guard_and_reads() {
         let (pixels, width, height) = grid::tests::render(true, 4., 3.);
-        let mut regions = crate::multiformat::regions::Regions::default();
+        let mut regions = regions::Regions::default();
         let (reads, _) = detect_plain(&pixels, width, height, &mut regions, 1);
         assert_eq!(reads.len(), 1);
         assert_eq!(reads[0].text, grid::tests::TEXT);
@@ -1234,7 +1213,7 @@ mod tests {
                     level.saturating_sub((state >> 26) as u8)
                 })
                 .collect();
-            let mut regions = crate::multiformat::regions::Regions::default();
+            let mut regions = regions::Regions::default();
             let (reads, _) = detect_plain(&pixels, width, height, &mut regions, 1);
             assert_eq!(reads.len(), 1, "{scale}");
             assert_eq!(reads[0].text, grid::tests::TEXT);
@@ -1254,7 +1233,7 @@ mod tests {
             .map(|i| at(i / height, height - 1 - i % height))
             .collect();
         for (pixels, width, height) in [(level, width, height), (turned, height, width)] {
-            let mut regions = crate::multiformat::regions::Regions::default();
+            let mut regions = regions::Regions::default();
             let (reads, _) = detect_plain(&pixels, width, height, &mut regions, 1);
             assert_eq!(reads.len(), 1, "{width} by {height}");
             assert_eq!(reads[0].text, grid::tests::TEXT);
@@ -1343,7 +1322,7 @@ mod tests {
         let symbol = grid::tests::render(true, 3., 0.6);
         for modules in [10 + 17 * 6, 10 + 17 * 7 + 9] {
             let (pixels, w, h) = shown(&symbol, 3 * modules, 60);
-            let mut regions = crate::multiformat::regions::Regions::default();
+            let mut regions = regions::Regions::default();
             let (reads, _) = detect_plain(&pixels, w, h, &mut regions, 0);
             assert_eq!(reads.len(), 1, "{modules}");
             assert_eq!(reads[0].text, grid::tests::TEXT);
@@ -1375,7 +1354,7 @@ mod tests {
         for y in 1200..1212 {
             let mut pixels = vec![255; w * 2400];
             pixels[y * w..][..lines.len() * w].copy_from_slice(&lines.concat());
-            let (found, _) = crate::multiformat::pdf_localize::proposals(&pixels, w, 2400);
+            let (found, _) = pdf_localize::proposals(&pixels, w, 2400);
             assert!(!found.is_empty(), "line {y}");
         }
     }
@@ -1394,7 +1373,7 @@ mod tests {
         for y in h - 8..h {
             pixels[y * w..][stop.clone()].copy_from_slice(&line[stop.clone()]);
         }
-        let (found, _) = crate::multiformat::pdf_localize::proposals(&pixels, w, h + 60);
+        let (found, _) = pdf_localize::proposals(&pixels, w, h + 60);
         let [_, _, [_, bottom], _] = found[0].quad;
         assert!((70. ..95.).contains(&bottom), "{bottom}");
     }
@@ -1411,7 +1390,7 @@ mod tests {
                 }
             }
         }
-        let (found, _) = crate::multiformat::pdf_localize::proposals(&pixels, width, height + 40);
+        let (found, _) = pdf_localize::proposals(&pixels, width, height + 40);
         assert!(found.iter().any(|p| {
             let side = |[x, y]: [f32; 2], [to, below]: [f32; 2]| (x - to).hypot(y - below);
             let (left, right) = (side(p.quad[0], p.quad[3]), side(p.quad[1], p.quad[2]));
@@ -1439,7 +1418,7 @@ mod tests {
                     }
                 })
                 .collect();
-            let (found, _) = crate::multiformat::pdf_localize::proposals(&pixels, width, tall);
+            let (found, _) = pdf_localize::proposals(&pixels, width, tall);
             assert!(
                 found.iter().any(|p| {
                     let [left, right] = [[0, 3], [1, 2]].map(|[a, b]| {
@@ -1460,7 +1439,7 @@ mod tests {
         for line in pixels.chunks_mut(width).skip(36).take(12) {
             line[..90].fill(30);
         }
-        let (boxes, _) = crate::multiformat::pdf_localize::proposals(&pixels, width, height);
+        let (boxes, _) = pdf_localize::proposals(&pixels, width, height);
         let tallest = boxes
             .iter()
             .map(|p| p.quad)
@@ -1481,7 +1460,7 @@ mod tests {
                 *to = level.min(paper);
             }
         }
-        let (found, _) = crate::multiformat::pdf_localize::proposals(&pixels, size.0, size.1);
+        let (found, _) = pdf_localize::proposals(&pixels, size.0, size.1);
         found
             .iter()
             .map(|p| p.quad)

@@ -166,6 +166,7 @@ mod tests {
     use super::*;
     use crate::multiformat::linear::{CODE11, decode as decode_runs};
     use crate::multiformat::numeric::f32_usize;
+    use crate::multiformat::{formats, scan};
 
     /// Module widths of `text` (with its check digits), bars first, wide = 2.
     fn modules(text: &str) -> Vec<u8> {
@@ -312,14 +313,14 @@ mod tests {
             ("9843", 2.5, 90.),
         ] {
             let (gray, width, height) = render(text, module, degrees);
-            let scan = crate::multiformat::scan(&gray, width, height, CODE11, 0);
-            let texts: Vec<&str> = scan.barcodes.iter().map(|d| d.text.as_str()).collect();
+            let read = scan(&gray, width, height, CODE11, 0);
+            let texts: Vec<&str> = read.barcodes.iter().map(|d| d.text.as_str()).collect();
             assert_eq!(texts, [text], "{text} module {module} angle {degrees}");
-            let others = crate::multiformat::scan(
+            let others = scan(
                 &gray,
                 width,
                 height,
-                crate::multiformat::formats::ENGINE_LINEAR_MASK & !CODE11,
+                formats::ENGINE_LINEAR_MASK & !CODE11,
                 0,
             );
             assert!(others.barcodes.is_empty(), "{text} read as another format");

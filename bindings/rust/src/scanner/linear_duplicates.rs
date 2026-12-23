@@ -1,10 +1,9 @@
 //! Bounded source-pixel evidence for consolidating bands of one linear symbol.
+use crate::multiformat::linear;
 use crate::multiformat::numeric::{f64_usize, usize_f64};
-use crate::scanner::{
-    Image, Quad,
-    geometry::{distance, lerp},
-    read::Read,
-};
+use crate::scanner::geometry::{distance, lerp};
+use crate::scanner::read::Read;
+use crate::scanner::{Image, Quad, geometry};
 mod area;
 
 /// The ends of a row across the bars.
@@ -82,7 +81,7 @@ impl Evidence<'_> {
     fn strips(&mut self, a: Quad, b: Quad) -> bool {
         const BLANK_ROWS: usize = 4;
         let mut blank = 0;
-        crate::scanner::geometry::adjacent_strips(&a, &b)
+        geometry::adjacent_strips(&a, &b)
             && !between(line(a), line(b), 2.).is_some_and(|mut rows| {
                 rows.any(|row| {
                     blank = if self.has_contrast(row) { 0 } else { blank + 1 };
@@ -217,7 +216,7 @@ impl Read {
                     | "DataBarExpanded"
                     | "DataBarLimited"
                     | "MSIPlessey"
-            ) || crate::multiformat::linear::is_unchecked_opt_in(&self.format))
+            ) || linear::is_unchecked_opt_in(&self.format))
     }
 
     fn same_symbol(&self, other: &Self) -> bool {
@@ -259,8 +258,7 @@ fn merge_outlines(mut reads: Vec<Read>, evidence: &mut Evidence<'_>) -> Vec<Read
         let owner = result.iter_mut().find_map(|other| {
             let same = read.supported()
                 && read.same_symbol(other)
-                && (crate::scanner::geometry::overlap_quads(&other.polygon, &read.polygon).0
-                    >= 0.65
+                && (geometry::overlap_quads(&other.polygon, &read.polygon).0 >= 0.65
                     || !read.assembled_rows
                         && !other.assembled_rows
                         && (evidence.strips(other.polygon, read.polygon)

@@ -18,16 +18,14 @@ use crate::multiformat::composite::{combine, linear_element_string};
 use crate::multiformat::formats::{
     CODE128, DATA_BAR, DATA_BAR_EXPANDED, DATA_BAR_LIMITED, EAN8, EAN13, GS1_COMPOSITE, UPCA, UPCE,
 };
-use crate::multiformat::numeric::{f64_f32, f64_usize, usize_f64};
-use crate::types::Format;
-use crate::types::{Barcode, Composite, EngineScan, UndecodedRegion};
-
 use crate::multiformat::matrix_readers::{self, Reader, Stacked};
+use crate::multiformat::numeric::{f64_f32, f64_usize, usize_f64};
 use crate::multiformat::{Detection, binarization, regions};
+use crate::scanner::geometry::overlap_quads;
+use crate::scanner::{Effort, Image, read};
+use crate::types::{Barcode, Composite, EngineScan, Format, UndecodedRegion};
 
 use super::gray_image;
-use crate::scanner::geometry::overlap_quads;
-use crate::scanner::{Effort, Image};
 
 /// Linear formats that carry a composite component.
 pub(super) const LINEAR: u64 =
@@ -635,7 +633,7 @@ pub(super) fn locate(image: Image<'_>, effort: Effort, scan: &mut EngineScan, gr
     let mut found: Vec<Barcode> = Vec::new();
     let mut add = |reads: Vec<Detection>, place: &dyn Fn([f64; 2]) -> [f64; 2]| {
         for detection in reads {
-            let mut read = crate::scanner::read::Read::additional(detection);
+            let mut read = read::Read::additional(detection);
             read.polygon = read.polygon.map(place);
             let barcode = read.into_public();
             // Neighbouring linear reads search overlapping space.

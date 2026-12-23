@@ -155,6 +155,7 @@ pub fn framed(bars: &[Bar]) -> bool {
 mod tests {
     use super::*;
     use crate::multiformat::four_state::testing::{render, render_on_paper, zint_bars};
+    use crate::multiformat::{formats, postal};
 
     const TRACKER: &str = "AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA 8";
 
@@ -238,13 +239,7 @@ mod tests {
         for (module, degrees, blur, effort) in [(3., 0., 0, 0), (3., 190., 0, 0), (3., 0., 2, 2)] {
             let (gray, width, height) = render(&bars, module, degrees, blur);
             assert_eq!(
-                crate::multiformat::postal::scan(
-                    &gray,
-                    width,
-                    height,
-                    effort,
-                    crate::multiformat::formats::INTELLIGENT_MAIL
-                ),
+                postal::scan(&gray, width, height, effort, formats::INTELLIGENT_MAIL),
                 [text]
             );
         }
@@ -262,13 +257,7 @@ mod tests {
         ] {
             let (gray, width, height) = render_on_paper(&bars, module, degrees, blur);
             assert_eq!(
-                crate::multiformat::postal::scan(
-                    &gray,
-                    width,
-                    height,
-                    1,
-                    crate::multiformat::formats::INTELLIGENT_MAIL
-                ),
+                postal::scan(&gray, width, height, 1, formats::INTELLIGENT_MAIL),
                 [text],
                 "module {module} angle {degrees} blur {blur}"
             );

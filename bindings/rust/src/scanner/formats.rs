@@ -48,14 +48,19 @@ use crate::multiformat::formats::{
     UPCA, UPCE,
 };
 use crate::multiformat::numeric::{f32_u8, f32_usize, usize_f32};
-use crate::multiformat::pharmacode;
-use crate::multiformat::{DetectorMode, Request};
+use crate::multiformat::{
+    DetectorMode, Request, Scan, dm_detect, linear, pharmacode, qr_frontend, regions,
+    scan_with_images,
+};
 use crate::scanner::format_registry::LINEAR_MASK;
 use crate::scanner::geometry::{middle, overlap_quads};
 use crate::scanner::pipeline::Retail;
 use crate::scanner::read::{Read, Region};
 use crate::scanner::signal_recovery::CropCopy;
-use crate::scanner::{Effort, Image, ScanOptions, Scanner};
+use crate::scanner::{
+    Effort, Image, Proposal, Quad, ScanOptions, Scanner, fast_linear, linear_duplicates,
+    matrix_frontend, pipeline, read, signal_recovery, texture,
+};
 use crate::types::EngineScan;
 use serde_json::json;
 
@@ -126,7 +131,7 @@ impl Scanner {
         mask: u64,
         addons: EanAddOnPolicy,
     ) -> EngineScan {
-        crate::scanner::matrix_frontend::with_parallel(options.parallel, || {
+        matrix_frontend::with_parallel(options.parallel, || {
             let paired = mask & GS1_COMPOSITE != 0;
             if addons == EanAddOnPolicy::Ignore && !paired {
                 return self.scan_formats_inner(image, options, mask);
@@ -152,7 +157,7 @@ impl Scanner {
     fn scan_ean13(&mut self, image: Image<'_>, options: ScanOptions) -> EngineScan {
         let start = crate::timer::Timer::start();
         let Retail { boxes, reads, .. } = self.scan_retail(image, options, &[], EAN13);
-        let mut found = crate::scanner::linear_duplicates::merge_output(reads.long, image);
+        let mut found = linear_duplicates::merge_output(reads.long, image);
         if found.is_empty() {
             found = self.look_again(image, options, EAN13, &reads.tried);
         }
@@ -183,8 +188,8 @@ impl Scanner {
 
     /// The fast path reads every selection with a linear format, the 2D readers the others.
     fn scan_low(&mut self, image: Image<'_>, options: ScanOptions, mask: u64) -> EngineScan {
-        if crate::scanner::fast_linear::enabled(mask) {
-            return crate::scanner::fast_linear::scan(self, image, options, mask);
+        if fast_linear::enabled(mask) {
+            return fast_linear::scan(self, image, options, mask);
         }
         let start = crate::timer::Timer::start();
         let (extras, _) = scan_additional(image, options, mask, &mut self.additional_gray);
@@ -195,7 +200,7 @@ impl Scanner {
         }
         ranked_result(
             image,
-            crate::scanner::linear_duplicates::merge_output(distinct(reads), image),
+            linear_duplicates::merge_output(distinct(reads), image),
             unread,
             unfinished,
             None,
@@ -282,7 +287,7 @@ impl Scanner {
         if had_extras {
             reads = distinct(reads);
         }
-        reads = crate::scanner::linear_duplicates::merge_output(reads, image);
+        reads = linear_duplicates::merge_output(reads, image);
         ranked_result(image, reads, unread, unfinished, boxes, options, &start)
     }
 
@@ -291,19 +296,19 @@ impl Scanner {
         &mut self,
         image: Image<'_>,
         options: ScanOptions,
-        coverage: &[crate::scanner::Quad],
+        coverage: &[Quad],
         mask: u64,
     ) -> Retail {
         let sampler = &mut self.fast_profiles;
-        crate::scanner::pipeline::scan(image, mask, options.stop_after_first, coverage, sampler)
+        pipeline::scan(image, mask, options.stop_after_first, coverage, sampler)
     }
 }
 
-fn has_verified_matrix(scans: &[crate::multiformat::Scan]) -> bool {
+fn has_verified_matrix(scans: &[Scan]) -> bool {
     scans
         .iter()
         .flat_map(|scan| &scan.barcodes)
-        .any(|read| crate::scanner::read::matrix_first(&read.format))
+        .any(|read| read::matrix_first(&read.format))
 }
 
 /// The result of a first-hit scan, once a read can end it. It passes the same duplicate,
@@ -312,14 +317,14 @@ fn first_result(
     image: Image<'_>,
     reads: &[Read],
     unread: &[Region],
-    boxes: Option<&[crate::scanner::Proposal]>,
+    boxes: Option<&[Proposal]>,
     options: ScanOptions,
     start: &crate::timer::Timer,
 ) -> Option<EngineScan> {
     if !options.stop_after_first || !reads.iter().any(Read::can_stop_early) {
         return None;
     }
-    let mut candidates = crate::scanner::linear_duplicates::merge_output(reads.to_vec(), image);
+    let mut candidates = linear_duplicates::merge_output(reads.to_vec(), image);
     candidates.retain(Read::can_stop_early);
     let unread = unread.to_vec();
     let result = ranked_result(image, candidates, unread, true, boxes, options, start);
@@ -334,7 +339,7 @@ pub(crate) fn ranked_result(
     mut reads: Vec<Read>,
     unread: Vec<Region>,
     unfinished: bool,
-    boxes: Option<&[crate::scanner::Proposal]>,
+    boxes: Option<&[Proposal]>,
     options: ScanOptions,
     start: &crate::timer::Timer,
 ) -> EngineScan {
@@ -370,11 +375,7 @@ pub(crate) fn ranked_result(
 /// lies within `long`'s extent along that axis and within `across` of its length across
 /// it. A read outline covers only the rows that decoded; a fragment from other rows of
 /// the same bars can lie beside it.
-fn along_same_bars(
-    long: &crate::scanner::Quad,
-    short: &crate::scanner::Quad,
-    across_limit: f64,
-) -> bool {
+fn along_same_bars(long: &Quad, short: &Quad, across_limit: f64) -> bool {
     let axis = [long[1][0] - long[0][0], long[1][1] - long[0][1]];
     let length = axis[0].hypot(axis[1]);
     let short_axis = [short[1][0] - short[0][0], short[1][1] - short[0][1]];
@@ -435,7 +436,7 @@ fn drop_unchecked_fragments(reads: &mut Vec<Read>) {
     // best-ranked one.
     let mut kept: Vec<Read> = Vec::with_capacity(reads.len());
     for read in reads.drain(..) {
-        let duplicate = crate::multiformat::linear::is_unchecked_opt_in(&read.format)
+        let duplicate = linear::is_unchecked_opt_in(&read.format)
             && kept.iter().any(|other| {
                 other.format == read.format
                     && other.text == read.text
@@ -487,9 +488,9 @@ fn drop_texture_reads(reads: &mut Vec<Read>, image: Image<'_>) {
             "EAN8" => 67.,
             _ => 0.,
         };
-        let texture = |q: &crate::scanner::Quad| {
-            crate::scanner::texture::texture_read(image, q)
-                || (modules > 0. && crate::scanner::texture::uneven_bars(image, q, modules))
+        let texture = |q: &Quad| {
+            texture::texture_read(image, q)
+                || (modules > 0. && texture::uneven_bars(image, q, modules))
         };
         if !is_linear_read(read) || !texture(&read.polygon) {
             return true;
@@ -508,7 +509,7 @@ fn drop_unprinted(reads: &mut Vec<Read>, image: Image<'_>) {
     drop_unchecked_fragments(reads);
     reads.retain(|read| {
         read.format != "Pharmacode"
-            || !crate::scanner::texture::goes_on(image, &read.polygon, &pharmacode_bars(read))
+            || !texture::goes_on(image, &read.polygon, &pharmacode_bars(read))
     });
 }
 
@@ -549,7 +550,7 @@ fn retain_unresolved(mut unread: Vec<Region>, reads: &[Read]) -> Vec<Region> {
 
 /// Whether a read is that of a region: it covers most of it, or a good part around its middle,
 /// as in a box that holds the margins too. The middle one of three stacked labels does not.
-pub(crate) fn covers(read: &crate::scanner::Quad, region: &crate::scanner::Quad) -> bool {
+pub(crate) fn covers(read: &Quad, region: &Quad) -> bool {
     let share = overlap_quads(region, read).1;
     share >= 0.65
         || share >= 0.4
@@ -573,7 +574,7 @@ fn distinct_regions(mut regions: Vec<Region>) -> Vec<Region> {
 }
 
 /// The boxes of the retail scan as regions to report, if they are asked for.
-fn unread_boxes(options: ScanOptions, boxes: &[crate::scanner::Proposal]) -> Vec<Region> {
+fn unread_boxes(options: ScanOptions, boxes: &[Proposal]) -> Vec<Region> {
     let boxes = boxes.iter().filter(|_| options.include_regions);
     boxes.map(|b| Region::unknown(b.polygon)).collect()
 }
@@ -628,7 +629,7 @@ fn upscaled_qr_retry(
     [width, height]: [usize; 2],
     factor: usize,
     request: Request,
-) -> crate::multiformat::Scan {
+) -> Scan {
     let (out_width, out_height) = (width * factor, height * factor);
     let f = usize_f32(factor);
     let source = |out: usize, limit: usize| {
@@ -676,7 +677,7 @@ fn scaled_matrix_retry(
     [width, height]: [usize; 2],
     target_long: usize,
     request: Request,
-) -> crate::multiformat::Scan {
+) -> Scan {
     // u64 keeps the products exact where usize is 32 bits (WASM).
     let scale = |value: usize, numerator: usize, denominator: usize| {
         usize::try_from(value as u64 * numerator as u64 / denominator as u64).unwrap_or(usize::MAX)
@@ -728,7 +729,7 @@ fn centre_inside(inner: &[[f32; 2]; 4], outer: &[[f32; 2]; 4]) -> bool {
 
 /// Map the polygons of a scan of a `[out_width, out_height]` copy to `[width, height]`.
 fn scale_polygons(
-    scan: &mut crate::multiformat::Scan,
+    scan: &mut Scan,
     [out_width, out_height]: [usize; 2],
     [width, height]: [usize; 2],
 ) {
@@ -748,12 +749,7 @@ fn scale_polygons(
 }
 
 /// Scan a reduced copy and map its polygons back to source coordinates.
-fn scaled_scan(
-    smaller: &[u8],
-    out_size: [usize; 2],
-    size: [usize; 2],
-    request: Request,
-) -> crate::multiformat::Scan {
+fn scaled_scan(smaller: &[u8], out_size: [usize; 2], size: [usize; 2], request: Request) -> Scan {
     let mut scan = scan_reader(smaller, out_size, request);
     scale_polygons(&mut scan, out_size, size);
     scan.unfinished = true;
@@ -789,7 +785,7 @@ fn averaged_pixels(
     (out, smaller)
 }
 
-pub(crate) fn contains_point(point: [f64; 2], quad: &crate::scanner::Quad) -> bool {
+pub(crate) fn contains_point(point: [f64; 2], quad: &Quad) -> bool {
     if !point.iter().all(|v| v.is_finite()) || !quad.iter().flatten().all(|v| v.is_finite()) {
         return false;
     }
@@ -805,7 +801,7 @@ pub(crate) fn contains_point(point: [f64; 2], quad: &crate::scanner::Quad) -> bo
 }
 
 /// Whether one of `coverage` contains all of `polygon`.
-pub(crate) fn covered(polygon: &crate::scanner::Quad, coverage: &[crate::scanner::Quad]) -> bool {
+pub(crate) fn covered(polygon: &Quad, coverage: &[Quad]) -> bool {
     coverage
         .iter()
         .any(|quad| polygon.iter().all(|point| contains_point(*point, quad)))
@@ -859,7 +855,7 @@ fn scan_additional(
     options: ScanOptions,
     mask: u64,
     gray: &mut Vec<u8>,
-) -> (Vec<crate::multiformat::Scan>, Vec<crate::scanner::Quad>) {
+) -> (Vec<Scan>, Vec<Quad>) {
     let ScanOptions {
         effort,
         stop_after_first,
@@ -927,8 +923,7 @@ fn scan_additional(
     // starts its own. Thresholds are deterministic, so every group reads the same.
     let thresholds =
         std::sync::Mutex::new(Some(Thresholds::new(pixels, image.width, image.height)));
-    let matrix_read =
-        |scan: &crate::multiformat::Scan| has_verified_matrix(std::slice::from_ref(scan));
+    let matrix_read = |scan: &Scan| has_verified_matrix(std::slice::from_ref(scan));
     let full_scan = |selected: u64, level: usize| {
         let taken = thresholds.lock().ok().and_then(|mut shared| shared.take());
         let mut binary_images =
@@ -979,9 +974,7 @@ fn scan_additional(
     };
     // One thread skips the remaining groups after a matrix read; concurrent groups have
     // all started by then.
-    let mut first_scans = if stop_after_first
-        && !crate::scanner::matrix_frontend::runs_concurrently()
-    {
+    let mut first_scans = if stop_after_first && !matrix_frontend::runs_concurrently() {
         // Only a matrix read ends this loop, so the 2D groups run before the linear
         // ones, which lead the list, and QR Code, the most common, runs first.
         let linear_groups = groups.partition_point(|&(selected, _)| selected & LINEAR_MASK != 0);
@@ -997,12 +990,10 @@ fn scan_additional(
         if let Some(qr) = order.iter().position(|&i| groups[i].0 == QR_CODE) {
             order[..=qr].rotate_right(1);
         }
-        let mut completed: Vec<Option<crate::multiformat::Scan>> =
-            groups.iter().map(|_| None).collect();
+        let mut completed: Vec<Option<Scan>> = groups.iter().map(|_| None).collect();
         for index in order {
             let (selected, level) = groups[index];
-            let scan =
-                crate::scanner::matrix_frontend::stopping_on_read(|| first_scan(selected, level));
+            let scan = matrix_frontend::stopping_on_read(|| first_scan(selected, level));
             if matrix_read(&scan) {
                 // A decoded matrix symbol needs no linear texture or fragment checks.
                 return (vec![scan], coverage);
@@ -1011,7 +1002,7 @@ fn scan_additional(
         }
         completed.into_iter().flatten().collect()
     } else {
-        crate::scanner::matrix_frontend::concurrent(&groups, &first_scan)
+        matrix_frontend::concurrent(&groups, &first_scan)
     };
     if stop_after_first {
         // The sequential loop above tries QR Code first, so prefer it here too.
@@ -1060,7 +1051,7 @@ fn scan_additional(
         && qr_foreground_wanted(mask, matrix, image.width * image.height, &scans)
         && pixels.iter().any(|&value| value != 0 && value != 255)
     {
-        scans.push(crate::multiformat::qr_frontend::scan_foreground(
+        scans.push(qr_frontend::scan_foreground(
             pixels,
             image.width,
             image.height,
@@ -1071,9 +1062,7 @@ fn scan_additional(
 
 /// The unread regions of a scan as results list them. A Data Matrix candidate with only a
 /// fair border is retried on its crop but not listed: it is often texture.
-fn reported_regions(
-    regions: Vec<crate::multiformat::regions::Region>,
-) -> impl Iterator<Item = Region> {
+fn reported_regions(regions: Vec<regions::Region>) -> impl Iterator<Item = Region> {
     regions
         .into_iter()
         .filter(|region| !fair_data_matrix(region))
@@ -1089,7 +1078,7 @@ fn reported_regions(
 /// Appends the reads of the 2D readers and the linear sweep, and their unread regions
 /// where requested. Returns whether one of the scans was unfinished.
 fn merge_extras(
-    extras: Vec<crate::multiformat::Scan>,
+    extras: Vec<Scan>,
     include_regions: bool,
     reads: &mut Vec<Read>,
     unread: &mut Vec<Region>,
@@ -1110,11 +1099,7 @@ fn merge_extras(
 /// on area-averaged copies, which also take the corner-refining search.
 /// They are read with the lean limits of `DetectorMode::AveragedDataMatrixCopy`, the finer
 /// one only on full-sensor photos.
-fn data_matrix_averaged_copies(
-    pixels: &[u8],
-    image: Image<'_>,
-    scans: &mut Vec<crate::multiformat::Scan>,
-) {
+fn data_matrix_averaged_copies(pixels: &[u8], image: Image<'_>, scans: &mut Vec<Scan>) {
     /// Pixel count from which a frame counts as a full-sensor photo, above 4K video.
     const PHOTO_PIXELS: usize = 10_000_000;
     let long = image.width.max(image.height);
@@ -1146,12 +1131,7 @@ fn data_matrix_averaged_copies(
 /// Full-HD-sized inputs. QR-only selections always take this fixed-cost pass, mixed
 /// selections only on small frames without a QR region, so Medium stays fast on camera
 /// frames without QR. Reads of other formats do not stop it.
-fn qr_foreground_wanted(
-    mask: u64,
-    matrix: u64,
-    pixel_count: usize,
-    scans: &[crate::multiformat::Scan],
-) -> bool {
+fn qr_foreground_wanted(mask: u64, matrix: u64, pixel_count: usize, scans: &[Scan]) -> bool {
     let selected = mask & !SHORT_RETAIL == QR_CODE
         || (matrix & QR_CODE != 0 && pixel_count <= SMALL_FRAME_PIXELS);
     selected
@@ -1161,12 +1141,12 @@ fn qr_foreground_wanted(
 }
 
 /// Whether a scan read a QR symbol.
-fn has_qr_read(scan: &crate::multiformat::Scan) -> bool {
+fn has_qr_read(scan: &Scan) -> bool {
     scan.barcodes.iter().any(|read| read.format == "QRCode")
 }
 
 /// Whether a scan left a QR candidate region.
-fn has_qr_region(scan: &crate::multiformat::Scan) -> bool {
+fn has_qr_region(scan: &Scan) -> bool {
     scan.regions.iter().any(|region| region.format == "QRCode")
 }
 
@@ -1179,8 +1159,8 @@ fn reduced_copies(
     effort: Effort,
     matrix: u64,
     request: Request,
-    scan: &crate::multiformat::Scan,
-) -> Vec<crate::multiformat::Scan> {
+    scan: &Scan,
+) -> Vec<Scan> {
     let mut retries = Vec::new();
     if !scan.barcodes.is_empty() || !exceeds_full_hd(size[0], size[1]) {
         return retries;
@@ -1229,9 +1209,10 @@ mod containment_tests {
 #[cfg(test)]
 mod fragment_tests {
     use super::drop_unchecked_fragments;
+    use crate::scanner::Quad;
     use crate::scanner::read::Read;
 
-    fn read(format: &str, text: &str, polygon: crate::scanner::Quad) -> Read {
+    fn read(format: &str, text: &str, polygon: Quad) -> Read {
         let mut read = Read::ean13([0; 13], polygon, 3);
         read.format = format.into();
         read.text = text.into();
@@ -1356,9 +1337,8 @@ const CROP_PIXELS: usize = 65_536;
 /// patterns read without error, larger than what is left of [`CROP_PIXELS`].
 const LOCATED_CROP_PIXELS: usize = 131_072;
 /// Whether `region` is a Data Matrix candidate whose border is only fair, not clean.
-fn fair_data_matrix(region: &crate::multiformat::regions::Region) -> bool {
-    region.format == "DataMatrix"
-        && region.localization_score < crate::multiformat::dm_detect::CLEAN_REGION_SCORE
+fn fair_data_matrix(region: &regions::Region) -> bool {
+    region.format == "DataMatrix" && region.localization_score < dm_detect::CLEAN_REGION_SCORE
 }
 
 /// Localized crop retries of pending matrix regions under one pixel allowance for the
@@ -1370,11 +1350,11 @@ fn matrix_retries(
     pixels: &[u8],
     [width, height]: [usize; 2],
     mask: u64,
-    scan: &mut crate::multiformat::Scan,
-    earlier: &[crate::multiformat::Scan],
-) -> Vec<crate::multiformat::Scan> {
+    scan: &mut Scan,
+    earlier: &[Scan],
+) -> Vec<Scan> {
     let retry_crop = |region: &_, reader: &_, window| {
-        crate::scanner::signal_recovery::region_retries(pixels, width, window, region, reader)
+        signal_recovery::region_retries(pixels, width, window, region, reader)
     };
     matrix_crops(pixels, [width, height], mask, scan, earlier, retry_crop)
 }
@@ -1385,20 +1365,16 @@ fn matrix_crops(
     pixels: &[u8],
     [width, height]: [usize; 2],
     mask: u64,
-    scan: &mut crate::multiformat::Scan,
-    earlier: &[crate::multiformat::Scan],
-    mut retry_crop: impl FnMut(
-        &crate::multiformat::regions::Region,
-        &crate::scanner::signal_recovery::CropReader,
-        [usize; 4],
-    ) -> Vec<crate::multiformat::Scan>,
-) -> Vec<crate::multiformat::Scan> {
+    scan: &mut Scan,
+    earlier: &[Scan],
+    mut retry_crop: impl FnMut(&regions::Region, &signal_recovery::CropReader, [usize; 4]) -> Vec<Scan>,
+) -> Vec<Scan> {
     let mut crop_budget = CROP_PIXELS;
     let mut reduced = 1;
     let mut located_crop = LOCATED_CROP_PIXELS;
     // Texture with a fair border fails every copy, each a whole scan.
     let mut fair_crops = 1;
-    let mut retries: Vec<crate::multiformat::Scan> = Vec::new();
+    let mut retries: Vec<Scan> = Vec::new();
     // Pending recovery remains unfinished even when its shared allowance or
     // crop size cap prevents a retry, including candidates beyond those retried.
     scan.unfinished |= scan.regions.iter().any(|region| {
@@ -1407,7 +1383,7 @@ fn matrix_crops(
             && !fair_data_matrix(region)
             && !scan.barcodes.iter().any(|read| {
                 read.format == region.format
-                    && crate::scanner::signal_recovery::covered(region.polygon, read.polygon)
+                    && signal_recovery::covered(region.polygon, read.polygon)
             })
     });
     // Fair Data Matrix borders, often texture, queue after the other regions, best first.
@@ -1430,8 +1406,7 @@ fn matrix_crops(
             .iter()
             .chain(earlier.iter().chain(&retries).flat_map(|s| &s.barcodes))
             .any(|r| {
-                r.format == region.format
-                    && crate::scanner::signal_recovery::covered(region.polygon, r.polygon)
+                r.format == region.format && signal_recovery::covered(region.polygon, r.polygon)
             })
         {
             continue;
@@ -1440,7 +1415,7 @@ fn matrix_crops(
         if is_fair && fair_crops == 0 {
             continue;
         }
-        let reader = crate::scanner::signal_recovery::CropReader {
+        let reader = signal_recovery::CropReader {
             mask: hinted,
             mode: if is_fair {
                 DetectorMode::FairDataMatrixCrop
@@ -1460,13 +1435,13 @@ fn matrix_crops(
         // on a reduced copy; the first one too large for what the shared allowance has left
         // takes its own larger crop, so it does not use up what the other regions share.
         let located = hinted == QR_CODE && region.localization_score >= LOCATED_QR_SCORE;
-        let crop = crate::scanner::signal_recovery::crop_bounds(region, width, height);
+        let crop = signal_recovery::crop_bounds(region, width, height);
         if located && let Some(window @ [x0, y0, x1, y1]) = crop {
             let area = (x1 - x0) * (y1 - y0);
             if area > LOCATED_CROP_PIXELS {
                 if reduced > 0 {
                     reduced -= 1;
-                    retries.push(crate::scanner::signal_recovery::reduced_retry(
+                    retries.push(signal_recovery::reduced_retry(
                         pixels, width, window, hinted,
                     ));
                 }
@@ -1474,16 +1449,14 @@ fn matrix_crops(
             }
             if area > crop_budget && area <= located_crop {
                 located_crop = 0;
-                let window =
-                    crate::scanner::signal_recovery::crop_window(region, [width, height], area);
+                let window = signal_recovery::crop_window(region, [width, height], area);
                 if let Some(window) = window {
                     retries.extend(retry_crop(region, &reader, window));
                 }
                 continue;
             }
         }
-        let window =
-            crate::scanner::signal_recovery::crop_window(region, [width, height], crop_budget);
+        let window = signal_recovery::crop_window(region, [width, height], crop_budget);
         if let Some(window @ [x0, y0, x1, y1]) = window {
             crop_budget -= (x1 - x0) * (y1 - y0);
             // A fair region takes the frame's slot only when its crop runs.
@@ -1501,9 +1474,11 @@ mod matrix_budget_tests {
         QR_CODE, RMQR_CODE, matrix_retries,
     };
     use crate::multiformat::numeric::usize_f32;
+    use crate::multiformat::{Detection, Scan, regions};
+    use crate::scanner::signal_recovery;
     #[test]
     fn no_pending_candidates_do_not_invent_work() {
-        let mut scan = crate::multiformat::Scan {
+        let mut scan = Scan {
             barcodes: Vec::new(),
             regions: Vec::new(),
             unfinished: false,
@@ -1517,9 +1492,9 @@ mod matrix_budget_tests {
 
     #[test]
     fn micro_qr_and_maxicode_regions_are_cropped() {
-        let pending = |format: &str| crate::multiformat::Scan {
+        let pending = |format: &str| Scan {
             barcodes: Vec::new(),
-            regions: vec![crate::multiformat::regions::Region {
+            regions: vec![regions::Region {
                 format: format.into(),
                 text: String::new(),
                 polygon: [[50., 50.], [90., 50.], [90., 90.], [50., 90.]],
@@ -1566,14 +1541,13 @@ mod matrix_budget_tests {
                 }
             }
         }
-        let region =
-            |format: &str, polygon, localization_score| crate::multiformat::regions::Region {
-                format: format.into(),
-                text: String::new(),
-                polygon,
-                localization_score,
-                support: 1,
-            };
+        let region = |format: &str, polygon, localization_score| regions::Region {
+            format: format.into(),
+            text: String::new(),
+            polygon,
+            localization_score,
+            support: 1,
+        };
         let budget = usize_f32(super::CROP_PIXELS);
         let side = ((budget - 5000.).sqrt() - 17.) / 1.4;
         let fair = [
@@ -1584,7 +1558,7 @@ mod matrix_budget_tests {
         ];
         let end = usize_f32(100 + 4 * rows.len());
         let symbol = [[100., 100.], [end, 100.], [end, end], [100., end]];
-        let mut scan = crate::multiformat::Scan {
+        let mut scan = Scan {
             barcodes: Vec::new(),
             regions: vec![
                 region("DataMatrix", fair, 0.9),
@@ -1660,19 +1634,19 @@ mod matrix_budget_tests {
     /// The crops `matrix_crops` plans for `regions` (read: `covering`) in a `width` x 300
     /// frame: each region's first corner, copies and detector mode.
     fn planned(
-        regions: Vec<crate::multiformat::regions::Region>,
+        regions: Vec<regions::Region>,
         covering: Option<[[f32; 2]; 4]>,
         width: usize,
     ) -> Vec<([f32; 2], &'static [CropCopy], DetectorMode)> {
-        let mut scan = crate::multiformat::Scan {
+        let mut scan = Scan {
             barcodes: covering
-                .map(|polygon| crate::multiformat::Detection {
+                .map(|polygon| Detection {
                     format: "DataMatrix".into(),
                     text: "covering".into(),
                     polygon,
                     support: 1,
                     error: 0.,
-                    ..crate::multiformat::Detection::default()
+                    ..Detection::default()
                 })
                 .into_iter()
                 .collect(),
@@ -1682,9 +1656,7 @@ mod matrix_budget_tests {
         };
         let mut crops = Vec::new();
         let pixels = vec![255; width * 300];
-        let record = |region: &crate::multiformat::regions::Region,
-                      reader: &crate::scanner::signal_recovery::CropReader,
-                      _| {
+        let record = |region: &regions::Region, reader: &signal_recovery::CropReader, _| {
             crops.push((region.polygon[0], reader.copies, reader.mode));
             Vec::new()
         };
@@ -1693,8 +1665,8 @@ mod matrix_budget_tests {
     }
 
     /// A Data Matrix region with corner (`x`, 10), side `side` and `score`.
-    fn square(x: f32, side: f32, score: f32) -> crate::multiformat::regions::Region {
-        crate::multiformat::regions::Region {
+    fn square(x: f32, side: f32, score: f32) -> regions::Region {
+        regions::Region {
             format: "DataMatrix".into(),
             text: String::new(),
             polygon: [
@@ -1745,7 +1717,7 @@ mod matrix_budget_tests {
             [("DataMatrix".to_owned(), 10.), ("QRCode".to_owned(), 110.)]
         );
         // A fair candidate alone leaves no listed recovery pending.
-        let mut scan = crate::multiformat::Scan {
+        let mut scan = Scan {
             barcodes: Vec::new(),
             regions: vec![square(10., 20., 0.9)],
             unfinished: false,
@@ -1791,9 +1763,9 @@ mod matrix_budget_tests {
     #[test]
     fn a_located_qr_region_gets_a_larger_crop() {
         // A 240-pixel square region needs a 352 x 352 crop (123,904 pixels).
-        let pending = |score: f32| crate::multiformat::Scan {
+        let pending = |score: f32| Scan {
             barcodes: Vec::new(),
-            regions: vec![crate::multiformat::regions::Region {
+            regions: vec![regions::Region {
                 format: "QRCode".into(),
                 text: String::new(),
                 polygon: [[400., 400.], [640., 400.], [640., 640.], [400., 640.]],
@@ -1813,14 +1785,14 @@ mod matrix_budget_tests {
 
     #[test]
     fn only_the_first_located_qr_region_gets_the_larger_crop() {
-        let region = |[x, y]: [f32; 2], side: f32| crate::multiformat::regions::Region {
+        let region = |[x, y]: [f32; 2], side: f32| regions::Region {
             format: "QRCode".into(),
             text: String::new(),
             polygon: [[x, y], [x + side, y], [x + side, y + side], [x, y + side]],
             localization_score: 1.,
             support: 4,
         };
-        let mut scan = crate::multiformat::Scan {
+        let mut scan = Scan {
             barcodes: Vec::new(),
             regions: vec![
                 region([100., 100.], 240.),
@@ -1881,10 +1853,10 @@ mod matrix_budget_tests {
         let flat = [[950., 50.], [1350., 50.], [1350., 1250.], [950., 1250.]];
         // The detector's region lies inside the read's outline.
         let region = [[304., 304.], [884., 304.], [884., 884.], [304., 884.]];
-        let pending = |score: f32| crate::multiformat::Scan {
+        let pending = |score: f32| Scan {
             barcodes: Vec::new(),
             regions: [region, flat]
-                .map(|polygon| crate::multiformat::regions::Region {
+                .map(|polygon| regions::Region {
                     format: "QRCode".into(),
                     text: String::new(),
                     polygon,
@@ -1925,11 +1897,12 @@ mod matrix_budget_tests {
 #[cfg(test)]
 mod pending_recovery_tests {
     use super::QR_CODE;
+    use crate::multiformat::{Scan, regions};
     #[test]
     fn oversized_pending_qr_remains_unfinished_without_a_retry() {
-        let pending = |score: f32| crate::multiformat::Scan {
+        let pending = |score: f32| Scan {
             barcodes: Vec::new(),
-            regions: vec![crate::multiformat::regions::Region {
+            regions: vec![regions::Region {
                 format: "QRCode".into(),
                 text: String::new(),
                 polygon: [[0., 0.], [999., 0.], [999., 999.], [0., 999.]],
@@ -1954,11 +1927,7 @@ mod pending_recovery_tests {
 }
 
 /// Scan `pixels` with the readers that `request` selects.
-pub(crate) fn scan_reader(
-    pixels: &[u8],
-    size: [usize; 2],
-    request: Request,
-) -> crate::multiformat::Scan {
+pub(crate) fn scan_reader(pixels: &[u8], size: [usize; 2], request: Request) -> Scan {
     let mut binary_images = Thresholds::new(pixels, size[0], size[1]);
     scan_reader_with(pixels, size, request, &mut binary_images)
 }
@@ -1970,26 +1939,21 @@ fn scan_reader_with(
     size: [usize; 2],
     request: Request,
     binary_images: &mut Thresholds<'_>,
-) -> crate::multiformat::Scan {
+) -> Scan {
     let ([width, height], mask) = (size, request.mask);
     if mask & AZTEC != 0 && mask & !MATRIX_MASK == 0 {
-        crate::scanner::matrix_frontend::scan(pixels, size, request, binary_images)
+        matrix_frontend::scan(pixels, size, request, binary_images)
     } else if mask == QR_CODE {
-        crate::multiformat::qr_frontend::scan_with_images(
-            pixels,
-            width,
-            height,
-            request.effort,
-            binary_images,
-        )
+        qr_frontend::scan_with_images(pixels, width, height, request.effort, binary_images)
     } else {
-        crate::multiformat::scan_with_images(pixels, width, height, request, binary_images)
+        scan_with_images(pixels, width, height, request, binary_images)
     }
 }
 
 #[cfg(test)]
 mod upscale_tests {
     use crate::multiformat::numeric::usize_f32;
+    use crate::scanner::Effort;
 
     /// Version 1-M "TAPIRSCAN".
     pub(super) const QR: [&str; 21] = [
@@ -2034,7 +1998,7 @@ mod upscale_tests {
             &pixels,
             [side; 2],
             3,
-            crate::scanner::Effort::Low.request(super::QR_CODE, 0),
+            Effort::Low.request(super::QR_CODE, 0),
         );
         let read = scan.barcodes.first().expect("enlarged copy reads");
         assert_eq!(read.text, "TAPIRSCAN");
@@ -2048,6 +2012,8 @@ mod upscale_tests {
 
 #[cfg(test)]
 mod finer_localization_tests {
+    use crate::multiformat::formats;
+    use crate::scanner::{ScanOptions, Scanner};
     /// Code 39 `-02532876`.
     const CODE39: &str = "1001011011010100101011011010100110110101011001010110110100110101011011001010101011001010110110100101101010100101101101011001101010100101101101";
 
@@ -2080,9 +2046,9 @@ mod finer_localization_tests {
             channels: 1,
             stride: width,
         };
-        let scan = crate::scanner::Scanner::default().scan_formats_typed_with_addons(
+        let scan = Scanner::default().scan_formats_typed_with_addons(
             image,
-            crate::scanner::ScanOptions::default(),
+            ScanOptions::default(),
             format,
             super::EanAddOnPolicy::Ignore,
         );
@@ -2117,7 +2083,7 @@ mod finer_localization_tests {
     #[test]
     fn a_small_blurred_msi_symbol_in_a_large_frame_reads() {
         let bits = "1101001101001101001001001001001001101001001101001101101001001001001001101101001101101101001001101001001001101101001101101101001";
-        let msi = (crate::multiformat::formats::MSI_PLESSEY, bits, 5);
+        let msi = (formats::MSI_PLESSEY, bits, 5);
         let found = texts(msi, [1920, 1440], 18, &[[640, 1100]]);
         assert_eq!(found, ["5025837237"]);
     }

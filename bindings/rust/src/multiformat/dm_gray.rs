@@ -4,9 +4,10 @@
 //! merge the dark L with neighboring modules in the binary image. The gray values of the
 //! border modules still separate: the corners are tuned to maximize that separation and the
 //! interior is classified against a threshold learned from the border.
-use crate::multiformat::{
-    datamatrix, dm_detect::mirrored, gray_sample::bilinear, numeric::usize_f32,
-};
+use crate::multiformat::dm_detect::mirrored;
+use crate::multiformat::gray_sample::bilinear;
+use crate::multiformat::numeric::usize_f32;
+use crate::multiformat::{datamatrix, dm_detect, qr};
 
 type Point = [f32; 2];
 
@@ -100,7 +101,7 @@ impl Frame<'_> {
 
     /// Light minus dark border level of the grid `q` for a symbol of `size` modules.
     fn contrast(&self, q: &[Point; 4], size: (usize, usize)) -> Option<f32> {
-        let transform = crate::multiformat::dm_detect::rectangle_transform(size.0, size.1, *q)?;
+        let transform = dm_detect::rectangle_transform(size.0, size.1, *q)?;
         let (dark, light) = self.border_means(&transform, size)?;
         Some(light - dark)
     }
@@ -109,7 +110,7 @@ impl Frame<'_> {
     /// 1.4 times the mean deviation of all its samples. Two clear levels reach 2.7, and 1.4
     /// with nearly a fifth of the samples on the wrong one, the most that a grid may have.
     fn stands_out(&self, q: &[Point; 4], size: (usize, usize), contrast: f32) -> Option<bool> {
-        let transform = crate::multiformat::dm_detect::rectangle_transform(size.0, size.1, *q)?;
+        let transform = dm_detect::rectangle_transform(size.0, size.1, *q)?;
         let mut values = Vec::with_capacity(6 * (size.0 + size.1));
         self.border_samples(&transform, size, |value, _| values.push(value))?;
         let count = usize_f32(values.len());
@@ -121,7 +122,7 @@ impl Frame<'_> {
     /// Coordinate descent on the four corners, maximizing the border contrast; `None` where
     /// it hardly separates two levels after one sweep.
     fn refine(&self, mut q: [Point; 4], size: (usize, usize)) -> Option<[Point; 4]> {
-        let mut recent = crate::multiformat::dm_detect::RecentQuads::new();
+        let mut recent = dm_detect::RecentQuads::new();
         let contrast = |q: &[Point; 4]| self.contrast(q, size);
         let mut best = recent.value(&q, contrast)?;
         let module = (q[1][0] - q[0][0]).hypot(q[1][1] - q[0][1]) / usize_f32(size.0);
@@ -388,9 +389,9 @@ pub(crate) fn refine(
 impl Refined<'_> {
     /// Classifies the modules from their gray values and decodes them; also returns the
     /// outline of the symbol.
-    pub(crate) fn decode(&self) -> Option<(crate::multiformat::qr::Payload, [Point; 4])> {
+    pub(crate) fn decode(&self) -> Option<(qr::Payload, [Point; 4])> {
         let (w, h) = (self.size.w, self.size.h);
-        let transform = crate::multiformat::dm_detect::rectangle_transform(w, h, self.quad)?;
+        let transform = dm_detect::rectangle_transform(w, h, self.quad)?;
         let (dark, light) = self.frame.border_means(&transform, (w, h))?;
         if light - dark < 24. {
             return None;
@@ -559,8 +560,7 @@ pub(crate) mod tests {
         let (gray, side) = blurred_symbol(module, 20);
         let (lo, hi) = (usize_f32(3 * module), usize_f32(19 * module));
         let candidate = [[lo, lo], [hi, lo], [hi, hi], [lo, hi]];
-        let reads =
-            crate::multiformat::dm_detect::crop_retries_for(&gray, (side, side), &[candidate], &[]);
+        let reads = dm_detect::crop_retries_for(&gray, (side, side), &[candidate], &[]);
         assert_eq!(reads.len(), 1);
         assert_eq!(reads[0].text, "TAPIRSCAN-DM-42");
         let centre = reads[0]
@@ -570,15 +570,7 @@ pub(crate) mod tests {
         assert!((centre[0] - usize_f32(11 * module)).abs() < usize_f32(module));
         assert!((centre[1] - usize_f32(11 * module)).abs() < usize_f32(module));
         // A read symbol is not retried.
-        assert!(
-            crate::multiformat::dm_detect::crop_retries_for(
-                &gray,
-                (side, side),
-                &[candidate],
-                &reads
-            )
-            .is_empty()
-        );
+        assert!(dm_detect::crop_retries_for(&gray, (side, side), &[candidate], &reads).is_empty());
     }
 
     #[test]
@@ -587,8 +579,7 @@ pub(crate) mod tests {
         let (gray, side) = blurred_symbol(module, 0);
         let (lo, hi) = (usize_f32(3 * module), usize_f32(19 * module));
         let candidate = [[lo, lo], [hi, lo], [hi, hi], [lo, hi]];
-        let reads =
-            crate::multiformat::dm_detect::crop_retries_for(&gray, (side, side), &[candidate], &[]);
+        let reads = dm_detect::crop_retries_for(&gray, (side, side), &[candidate], &[]);
         assert_eq!(reads.len(), 1);
         assert_eq!(reads[0].text, "TAPIRSCAN-DM-42");
         let centre = reads[0]

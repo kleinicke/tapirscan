@@ -13,7 +13,7 @@ use crate::multiformat::han_xin_tables::{
     BLOCKS, BOTTOM_RIGHT, MODULE_K, MODULE_M, MODULE_R, SIDE, TOP_LEFT,
 };
 use crate::multiformat::qr::Payload;
-use crate::multiformat::reed_solomon;
+use crate::multiformat::{encoding, reed_solomon};
 
 /// Smallest and largest version.
 pub const VERSIONS: std::ops::RangeInclusive<usize> = 1..=84;
@@ -352,13 +352,12 @@ pub fn decode_data(modules: &[bool], version: usize, level: usize, mask: usize) 
 /// modes), UTF-8 or GB 18030 for byte data, or Latin-1.
 fn segment_text(bytes: &[u8], eci: Option<usize>, chinese: bool) -> Option<String> {
     if eci.is_some() {
-        return crate::multiformat::encoding::decode(bytes, eci);
+        return encoding::decode(bytes, eci);
     }
     if !chinese && let Ok(text) = std::str::from_utf8(bytes) {
         return Some(text.to_owned());
     }
-    crate::multiformat::encoding::decode(bytes, Some(32))
-        .or_else(|| crate::multiformat::encoding::decode(bytes, Some(3)))
+    encoding::decode(bytes, Some(32)).or_else(|| encoding::decode(bytes, Some(3)))
 }
 
 fn push_digits(bytes: &mut Vec<u8>, value: usize, digits: usize) -> Option<()> {

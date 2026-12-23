@@ -1,4 +1,5 @@
 use super::*;
+use crate::multiformat::{fast_profile, gray_ean};
 
 const WIDTH: usize = 1920;
 const HEIGHT: usize = 1080;
@@ -38,11 +39,11 @@ fn rings(period: f64) -> Vec<u8> {
 }
 
 fn texts(data: &[u8], mask: u64) -> Vec<String> {
-    crate::scanner::Scanner::default()
+    Scanner::default()
         .scan_formats_typed_with_addons(
             image(data),
-            crate::scanner::ScanOptions {
-                ..crate::scanner::ScanOptions::default()
+            ScanOptions {
+                ..ScanOptions::default()
             },
             mask,
             EanAddOnPolicy::Ignore,
@@ -65,11 +66,11 @@ fn no_region_is_left_on_a_symbol_that_was_read() {
             230
         }
     });
-    let options = crate::scanner::ScanOptions {
+    let options = ScanOptions {
         include_regions: true,
-        ..crate::scanner::ScanOptions::default()
+        ..ScanOptions::default()
     };
-    let scan = crate::scanner::Scanner::default().scan_formats_typed_with_addons(
+    let scan = Scanner::default().scan_formats_typed_with_addons(
         image(&data),
         options,
         EAN13 | UPCA,
@@ -117,8 +118,8 @@ fn periodic_textures_give_no_linear_reads() {
 
 /// The boxes that the retail scan of a frame without a symbol keeps.
 fn retail_boxes(image: Image<'_>) -> usize {
-    let mut sampler = crate::multiformat::fast_profile::Sampler::default();
-    let found = crate::scanner::pipeline::scan(image, RETAIL_MASK, false, &[], &mut sampler);
+    let mut sampler = fast_profile::Sampler::default();
+    let found = pipeline::scan(image, RETAIL_MASK, false, &[], &mut sampler);
     assert_eq!((found.reads.long.len(), found.reads.short.len()), (0, 0));
     found.boxes.proposals.len()
 }
@@ -206,7 +207,7 @@ fn fine_ring_and_stripe_frames_keep_few_retail_proposals() {
 fn texture_read_filter_falls_back_to_merged_detections() {
     use crate::multiformat::numeric::{f64_usize, usize_f64};
     let digits = [4, 0, 0, 6, 3, 8, 1, 3, 3, 3, 9, 3, 1];
-    let bits = crate::multiformat::gray_ean::encode(&digits);
+    let bits = gray_ean::encode(&digits);
     let data = frame(|x, y| {
         let module = (usize_f64(x) - 1200.) / 3.;
         if x < 900 {
@@ -226,7 +227,7 @@ fn texture_read_filter_falls_back_to_merged_detections() {
     });
     let symbol = [[1200., 300.], [1485., 300.], [1485., 420.], [1200., 420.]];
     let band = [[134., 137.], [490., 320.], [490., 327.], [134., 143.]];
-    let read = |sources: Vec<crate::scanner::Quad>| {
+    let read = |sources: Vec<Quad>| {
         let mut read = Read::ean13(digits, band, 4);
         read.sources = sources;
         read

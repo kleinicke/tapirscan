@@ -2,12 +2,12 @@
 use crate::multiformat::bit_reader::BitReader;
 use crate::multiformat::numeric::{usize_f32, usize_u16, usize_u32};
 use crate::multiformat::qr_tables::{BLOCKS, ECC};
-use crate::multiformat::reed_solomon;
+use crate::multiformat::{StructuredAppend, encoding, reed_solomon};
 
 /// The decoded data of a matrix or stacked symbol.
 #[derive(Debug, Default)]
 pub struct Payload {
-    pub structured_append: Option<crate::multiformat::StructuredAppend>,
+    pub structured_append: Option<StructuredAppend>,
     pub reader_initialization: bool,
     pub bytes: Vec<u8>,
     pub text: String,
@@ -303,7 +303,7 @@ pub fn decode_matrix(matrix: &[bool], n: usize) -> Option<Payload> {
     })
 }
 fn text_segment(bytes: &[u8], eci: Option<usize>) -> Option<String> {
-    crate::multiformat::encoding::decode(bytes, eci)
+    encoding::decode(bytes, eci)
 }
 pub(crate) fn parse_rmqr(data: &[u8], version: usize) -> Option<Payload> {
     parse_segments(data, version, true)
@@ -358,7 +358,7 @@ fn parse_segments(data: &[u8], v: usize, rectangular: bool) -> Option<Payload> {
             if index > count {
                 return None;
             }
-            structured_append = Some(crate::multiformat::StructuredAppend {
+            structured_append = Some(StructuredAppend {
                 index,
                 count,
                 parity: Some(parity),
@@ -570,7 +570,7 @@ mod structured_tests {
         assert_eq!(read.text, "3456");
         assert_eq!(
             read.structured_append,
-            Some(crate::multiformat::StructuredAppend {
+            Some(StructuredAppend {
                 index: 4,
                 count: 7,
                 id: None,

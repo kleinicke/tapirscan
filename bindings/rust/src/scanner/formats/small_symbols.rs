@@ -8,7 +8,7 @@ use crate::multiformat::qr_detect::{FinderTriple, decode_gray, finder_triples, g
 use crate::multiformat::regions::area;
 use crate::multiformat::small_symbols::find;
 use crate::multiformat::{Detection, Scan};
-use crate::scanner::{Effort, ScanOptions};
+use crate::scanner::{Effort, ScanOptions, matrix_frontend};
 
 /// The formats read here, in the order they are tried.
 const FORMATS: [u64; 5] = [QR_CODE, DATA_MATRIX, AZTEC, MICRO_QR_CODE, MAXI_CODE];
@@ -287,7 +287,7 @@ fn read_crop(
     effort: Effort,
 ) -> Vec<Detection> {
     let pixels = images.gray();
-    crate::scanner::matrix_frontend::with_parallel(false, || {
+    matrix_frontend::with_parallel(false, || {
         let mut scan = scan_reader_with(pixels, size, effort.request(format, 1), images);
         if effort.is_medium() {
             let retries = matrix_retries(pixels, size, format, &mut scan, &[]);

@@ -3,14 +3,17 @@
 mod gray_finders;
 mod micro;
 mod micro_gray;
+use crate::multiformat::clusters::Clusters;
 use crate::multiformat::numeric::{f32_i32, f32_isize, f32_usize, f64_f32, i32_usize, usize_f32};
+use crate::multiformat::{
+    Detection, binarization, component_geometry, count_finder_work, finder_budget, qr, qr_enhance,
+    regions,
+};
 pub use gray_finders::{FinderTriple, finder_triples, gray_finders};
 pub use micro::decode_gray;
-pub mod rectangular;
-use crate::multiformat::clusters::Clusters;
-use crate::multiformat::{Detection, finder_budget, qr};
 mod missing;
 mod outer;
+pub mod rectangular;
 mod surface;
 use surface::Found;
 #[derive(Clone, Debug)]
@@ -56,7 +59,7 @@ fn cross(
     let limit = if vertical { h } else { w };
     let at = if vertical { y } else { x };
     let pixel = |i: usize| {
-        crate::multiformat::count_finder_work(1);
+        count_finder_work(1);
         if vertical {
             image[i * w + x]
         } else {
@@ -110,18 +113,13 @@ const MAX_FINDERS: usize = 512;
 const PIXELS_PER_CHECK: usize = 16;
 #[cfg(test)]
 fn finders(image: &[bool], w: usize, h: usize) -> (Vec<Finder>, bool) {
-    finders_with_rows(
-        image,
-        w,
-        h,
-        &crate::multiformat::binarization::RowOffsets::new(image, w, h),
-    )
+    finders_with_rows(image, w, h, &binarization::RowOffsets::new(image, w, h))
 }
 pub(crate) fn finders_with_rows(
     image: &[bool],
     w: usize,
     h: usize,
-    row_cache: &crate::multiformat::binarization::RowOffsets,
+    row_cache: &binarization::RowOffsets,
 ) -> (Vec<Finder>, bool) {
     let mut found = Clusters::new(w, h);
     let step = finder_budget::row_step(w, h);
@@ -211,14 +209,7 @@ pub(crate) fn finders_with_rows(
         if verified > MAX_FINDERS {
             return false;
         }
-        let kept = crate::multiformat::binarization::has_two_directions(
-            image,
-            w,
-            h,
-            f.x,
-            f.y,
-            f.module * 4.,
-        );
+        let kept = binarization::has_two_directions(image, w, h, f.x, f.y, f.module * 4.);
         verified += usize::from(kept);
         kept
     });
@@ -486,7 +477,7 @@ fn likeness(bits: &[bool], n: usize) -> Option<f32> {
 }
 /// Keeps the unread grid `bits` as a region if it looks like a QR Code.
 fn add_region(
-    regions: &mut crate::multiformat::regions::Regions,
+    regions: &mut regions::Regions,
     bits: &[bool],
     n: usize,
     polygon: [[f32; 2]; 4],
@@ -635,7 +626,7 @@ fn central_quad(bits: &[bool], w: usize, h: usize, finder: &Finder) -> Option<[[
     let top = (y - radius).max(0);
     let right = (x + radius + 1).min((w).cast_signed());
     let bottom = (y + radius + 1).min((h).cast_signed());
-    crate::multiformat::component_geometry::quad(
+    component_geometry::quad(
         bits,
         w,
         [(x).cast_unsigned(), (y).cast_unsigned()],
@@ -1228,7 +1219,7 @@ impl Policy {
         } else {
             Self {
                 patience: SEVERAL_PATIENCE,
-                recorded_finders: crate::multiformat::regions::MAX_QR_FINDERS,
+                recorded_finders: regions::MAX_QR_FINDERS,
                 // The facade runs its own foreground and sharpened recoveries.
                 evidence_retry: false,
             }
@@ -1265,8 +1256,8 @@ impl Pass {
 pub fn detect_group(
     image: &[u8],
     [w, h]: [usize; 2],
-    regions: &mut crate::multiformat::regions::Regions,
-    binary_images: &mut crate::multiformat::binarization::Images<'_>,
+    regions: &mut regions::Regions,
+    binary_images: &mut binarization::Images<'_>,
     policy: Policy,
     symbols: Symbols,
 ) -> (Vec<Detection>, bool) {
@@ -1302,8 +1293,8 @@ pub fn evidence_retry(
     image: &[u8],
     [w, h]: [usize; 2],
     reads: &mut Vec<Detection>,
-    regions: &crate::multiformat::regions::Regions,
-    binary_images: &mut crate::multiformat::binarization::Images<'_>,
+    regions: &regions::Regions,
+    binary_images: &mut binarization::Images<'_>,
     policy: Policy,
     symbols: Symbols,
 ) {
@@ -1317,7 +1308,7 @@ pub fn evidence_retry(
     // The frame's undecoded regions and work flag stay those of its standard pass:
     // the retry's other geometry would displace the regions that later
     // recoveries resample.
-    let mut scratch = crate::multiformat::regions::Regions::default();
+    let mut scratch = regions::Regions::default();
     let foreground = Pass {
         modes: STANDARD_MODES..EXTENDED_MODES,
         budget: EVIDENCE_BUDGET,
@@ -1333,8 +1324,8 @@ pub fn evidence_retry(
     )
     .0;
     if reads.is_empty() && w * h <= SHARPEN_MAX_PIXELS {
-        let enhanced = crate::multiformat::qr_enhance::sharpen(image, w, h);
-        let mut recovery = crate::multiformat::binarization::Images::new(&enhanced, w, h);
+        let enhanced = qr_enhance::sharpen(image, w, h);
+        let mut recovery = binarization::Images::new(&enhanced, w, h);
         let pass = Pass {
             budget: EVIDENCE_BUDGET,
             ..Pass::standard()
@@ -1374,8 +1365,8 @@ fn further_symbols_likely(reads: usize, starved: bool, finders: &[Finder]) -> bo
 pub fn detect_with(
     w: usize,
     h: usize,
-    regions: &mut crate::multiformat::regions::Regions,
-    binary_images: &mut crate::multiformat::binarization::Images<'_>,
+    regions: &mut regions::Regions,
+    binary_images: &mut binarization::Images<'_>,
     policy: Policy,
     pass: Pass,
 ) -> (Vec<Detection>, bool) {
@@ -1409,8 +1400,8 @@ impl Symbols {
 pub fn detect_symbols(
     w: usize,
     h: usize,
-    regions: &mut crate::multiformat::regions::Regions,
-    binary_images: &mut crate::multiformat::binarization::Images<'_>,
+    regions: &mut regions::Regions,
+    binary_images: &mut binarization::Images<'_>,
     policy: Policy,
     Pass { modes, budget }: Pass,
     symbols: Symbols,
@@ -1832,6 +1823,7 @@ mod corner_tests {
 #[cfg(test)]
 mod gray_bits_tests {
     use super::{gray_bits, transpose_if_mirrored};
+    use crate::multiformat::qr;
 
     #[test]
     fn module_space_thresholds_read_a_symbol_under_an_illumination_gradient() {
@@ -1885,7 +1877,7 @@ mod gray_bits_tests {
             .collect();
         // A single global cut turns the dim light modules dark.
         let global: Vec<bool> = places.iter().map(|&place| gray[place] < 128).collect();
-        assert!(crate::multiformat::qr::decode_matrix(&global, n).is_none());
+        assert!(qr::decode_matrix(&global, n).is_none());
         let places: Vec<_> = places.into_iter().map(Some).collect();
         // A light-on-dark symbol: the inverted threshold image marks its light
         // modules, and the polarity check follows that.
@@ -1899,10 +1891,7 @@ mod gray_bits_tests {
         ] {
             let gray_bits = gray_bits(gray, n, &places, bits);
             let read = [false, true].into_iter().find_map(|mirror| {
-                crate::multiformat::qr::decode_matrix(
-                    &transpose_if_mirrored(&gray_bits, n, mirror),
-                    n,
-                )
+                qr::decode_matrix(&transpose_if_mirrored(&gray_bits, n, mirror), n)
             });
             assert_eq!(read.map(|r| r.text), Some("TAPIRSCAN".into()));
         }
@@ -2085,6 +2074,7 @@ mod finder_grid_tests {
 #[cfg(test)]
 mod bounded_work_tests {
     use super::*;
+    use crate::multiformat::take_finder_work;
     /// Whether a texture pixel is dark.
     type Texture = fn(usize, usize) -> bool;
     fn pattern(w: usize, h: usize, dark: impl Fn(usize, usize) -> bool) -> Vec<bool> {
@@ -2108,9 +2098,9 @@ mod bounded_work_tests {
             ),
             ("vertical stripes", pattern(w, h, |x, _| x / 2 % 2 == 0), 8),
         ] {
-            crate::multiformat::take_finder_work();
+            take_finder_work();
             let (_, limited) = finders(&bits, w, h);
-            let work = crate::multiformat::take_finder_work();
+            let work = take_finder_work();
             assert!(limited, "{name}: the check budget is exhausted");
             assert!(work < limit * w * h, "{name}: {work} pixel reads");
         }

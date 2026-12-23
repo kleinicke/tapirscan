@@ -76,15 +76,10 @@ pub fn read(row: &Row) -> Option<(String, Row)> {
 mod tests {
     use super::*;
     use crate::multiformat::four_state::testing::{render, render_on_paper, zint_bars};
+    use crate::multiformat::{formats, postal};
 
     fn scan(gray: &[u8], width: usize, height: usize, effort: usize) -> Vec<String> {
-        crate::multiformat::postal::scan(
-            gray,
-            width,
-            height,
-            effort,
-            crate::multiformat::formats::KIX,
-        )
+        postal::scan(gray, width, height, effort, formats::KIX)
     }
 
     #[test]

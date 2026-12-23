@@ -4,8 +4,8 @@ use crate::multiformat::formats::{
     PDF417, QR_CODE, RMQR_CODE,
 };
 use crate::multiformat::{
-    Detection, aztec_detect, binarization, dm_detect, dotcode_detect, han_xin_detect,
-    maxicode_detect, pdf417, postal, qr_detect, regions,
+    Detection, DetectorMode, aztec_detect, binarization, dm_detect, dotcode_detect, han_xin_detect,
+    maxicode_detect, micro_pdf417_detect, pdf417, postal, qr_detect, regions,
 };
 
 /// What a stacked reader reports: its own format, the GS1 Composite
@@ -125,7 +125,7 @@ pub fn read(
     image: &[u8],
     [width, height]: [usize; 2],
     effort: usize,
-    mode: crate::multiformat::DetectorMode,
+    mode: DetectorMode,
     regions: &mut regions::Regions,
     binary_images: &mut binarization::Images<'_>,
 ) -> (Vec<Detection>, bool) {
@@ -161,7 +161,7 @@ pub fn read(
             (reads, limited)
         }
         Reader::MicroPdf417(stacked) => {
-            let (mut reads, limited) = crate::multiformat::micro_pdf417_detect::detect(
+            let (mut reads, limited) = micro_pdf417_detect::detect(
                 image,
                 [width, height],
                 binary_images,

@@ -1,7 +1,10 @@
 //! Component hull proposals with ECC200 border scoring and projective sampling.
-use crate::multiformat::DetectorMode;
 use crate::multiformat::numeric::{f32_isize, f32_usize, usize_f32};
-use crate::multiformat::{Detection, datamatrix, qr_detect::map};
+use crate::multiformat::qr_detect::map;
+use crate::multiformat::{
+    Detection, DetectorMode, binarization, datamatrix, dm_gray, qr, regions, resample,
+    transition_offsets_into,
+};
 type Point = [f32; 2];
 fn cross(a: Point, b: Point, c: Point) -> f32 {
     (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
@@ -246,7 +249,7 @@ fn fast_components_impl(image: &[bool], w: usize, h: usize, all: bool) -> Compon
         let line = &image[y * w..(y + 1) * w];
         // Word-wise transitions give the same runs, left to right: offsets start
         // at 0 and end at w, and runs of set pixels alternate with unset ones.
-        crate::multiformat::transition_offsets_into(line, &mut offsets);
+        transition_offsets_into(line, &mut offsets);
         let first_set = usize::from(!line.first().copied().unwrap_or(false));
         labeller.row(y, y * w, offsets[first_set..].as_chunks::<2>().0);
     }
@@ -257,7 +260,7 @@ fn fast_components_impl(image: &[bool], w: usize, h: usize, all: bool) -> Compon
 /// transition offsets, with the set and unset runs exchanged, so one extraction
 /// per row serves both labellings.
 fn fast_component_pair(
-    (image, rows): (&[bool], &crate::multiformat::binarization::RowOffsets),
+    (image, rows): (&[bool], &binarization::RowOffsets),
     w: usize,
     h: usize,
 ) -> [Components; 2] {
@@ -682,14 +685,8 @@ mod component_fastpath_tests {
             "proposal order or geometry changed"
         );
         let inverse: Vec<bool> = image.iter().map(|&bit| !bit).collect();
-        let [direct, inverted] = fast_component_pair(
-            (
-                image,
-                &crate::multiformat::binarization::RowOffsets::new(image, w, h),
-            ),
-            w,
-            h,
-        );
+        let [direct, inverted] =
+            fast_component_pair((image, &binarization::RowOffsets::new(image, w, h)), w, h);
         assert_eq!(
             signatures(&direct),
             signatures(&fast_components(image, w, h)),
@@ -1538,8 +1535,8 @@ fn near_result(results: &[Detection], quad: &[Point; 4]) -> bool {
 pub fn detect(
     w: usize,
     h: usize,
-    regions: &mut crate::multiformat::regions::Regions,
-    binary_images: &mut crate::multiformat::binarization::Images<'_>,
+    regions: &mut regions::Regions,
+    binary_images: &mut binarization::Images<'_>,
     refine: bool,
     mode: DetectorMode,
 ) -> (Vec<Detection>, bool) {
@@ -1705,7 +1702,7 @@ fn fitting_grids(
     }
 }
 
-fn detection(read: crate::multiformat::qr::Payload, polygon: [Point; 4], error: f32) -> Detection {
+fn detection(read: qr::Payload, polygon: [Point; 4], error: f32) -> Detection {
     Detection {
         error,
         ..Detection::from_payload("DataMatrix", read, polygon, 1)
@@ -1715,8 +1712,8 @@ fn detection(read: crate::multiformat::qr::Payload, polygon: [Point; 4], error: 
 fn detect_with_retries(
     w: usize,
     h: usize,
-    regions: &mut crate::multiformat::regions::Regions,
-    binary_images: &mut crate::multiformat::binarization::Images<'_>,
+    regions: &mut regions::Regions,
+    binary_images: &mut binarization::Images<'_>,
     refine: bool,
     retries: Retries,
 ) -> (Vec<Detection>, bool) {
@@ -1826,9 +1823,7 @@ fn refine_unread(
         if near_result(results, &quad) {
             continue;
         }
-        let Some(refined) =
-            crate::multiformat::dm_gray::refine(gray, dimensions, quad, size, inverted)
-        else {
+        let Some(refined) = dm_gray::refine(gray, dimensions, quad, size, inverted) else {
             continue;
         };
         attempts -= 1;
@@ -1870,9 +1865,9 @@ fn enlarged_reads(
     factor: usize,
 ) -> Vec<Detection> {
     let window = [x0, y0, x1 - x0, y1 - y0];
-    let (large, out_w, out_h) = crate::multiformat::resample::enlarge(gray, w, h, window, factor);
-    let mut crop_regions = crate::multiformat::regions::Regions::default();
-    let mut images = crate::multiformat::binarization::Images::new(&large, out_w, out_h);
+    let (large, out_w, out_h) = resample::enlarge(gray, w, h, window, factor);
+    let mut crop_regions = regions::Regions::default();
+    let mut images = binarization::Images::new(&large, out_w, out_h);
     let (mut reads, _) = detect_with_retries(
         out_w,
         out_h,
@@ -1949,10 +1944,9 @@ pub(crate) fn crop_retries_for(
         let (cw, ch) = (candidate[2] - candidate[0], candidate[3] - candidate[1]);
         let long = cw.max(ch);
         let (out_w, out_h) = ((cw * TARGET / long).max(8), (ch * TARGET / long).max(8));
-        let small =
-            crate::multiformat::resample::sampled_average(gray, w, candidate, (out_w, out_h));
-        let mut crop_regions = crate::multiformat::regions::Regions::default();
-        let mut images = crate::multiformat::binarization::Images::new(&small, out_w, out_h);
+        let small = resample::sampled_average(gray, w, candidate, (out_w, out_h));
+        let mut crop_regions = regions::Regions::default();
+        let mut images = binarization::Images::new(&small, out_w, out_h);
         let (reads, _) = detect_with_retries(
             out_w,
             out_h,
@@ -1992,6 +1986,7 @@ pub(crate) fn crop_retries_for(
 mod geometry_tests {
     use super::*;
     use crate::multiformat::numeric::f64_f32;
+    use crate::multiformat::qr_detect;
     #[test]
     fn rectangle_mapping_matches_general_projective_solution() {
         for q in [
@@ -2000,7 +1995,7 @@ mod geometry_tests {
             [[133., 121.], [154., 43.], [20., 12.], [6., 97.]],
         ] {
             let source = [[0., 0.], [32., 0.], [32., 12.], [0., 12.]];
-            let general = crate::multiformat::qr_detect::homography(source, q).unwrap();
+            let general = qr_detect::homography(source, q).unwrap();
             let fast = rectangle_transform(32, 12, q).unwrap();
             for y in 0..=12 {
                 for x in 0..=32 {
@@ -2295,6 +2290,7 @@ mod l_border_gate_tests {
 #[cfg(test)]
 mod region_error_tests {
     use super::*;
+    use crate::multiformat::qr_detect;
 
     /// A 12 x 12 module border with an empty interior, 8 pixels per module and a
     /// four-module quiet zone. Five light clock-track modules are dark, so the right
@@ -2333,8 +2329,8 @@ mod region_error_tests {
                 *value = 255 - *value;
             }
         }
-        let mut regions = crate::multiformat::regions::Regions::default();
-        let mut images = crate::multiformat::binarization::Images::new(&gray, side, side);
+        let mut regions = regions::Regions::default();
+        let mut images = binarization::Images::new(&gray, side, side);
         let (reads, _) = detect_with_retries(side, side, &mut regions, &mut images, true, retries);
         assert!(reads.is_empty());
         let found: Vec<_> = regions
@@ -2388,14 +2384,12 @@ mod region_error_tests {
 
     /// The modules of "TAPIRSCAN-DM-42", 16 x 16.
     fn symbol() -> Vec<String> {
-        crate::multiformat::dm_gray::tests::ROWS
-            .map(String::from)
-            .to_vec()
+        dm_gray::tests::ROWS.map(String::from).to_vec()
     }
 
     fn reads((gray, w, h): &(Vec<u8>, usize, usize), retries: Retries) -> Vec<Detection> {
-        let mut regions = crate::multiformat::regions::Regions::default();
-        let mut images = crate::multiformat::binarization::Images::new(gray, *w, *h);
+        let mut regions = regions::Regions::default();
+        let mut images = binarization::Images::new(gray, *w, *h);
         detect_with_retries(*w, *h, &mut regions, &mut images, false, retries).0
     }
 
@@ -2453,7 +2447,7 @@ mod region_error_tests {
             [[60., 25.], [178., 70.], [130., 180.], [18., 130.]],
         ] {
             let modules = [[0., 0.], [16., 0.], [16., 16.], [0., 16.]];
-            let to_modules = crate::multiformat::qr_detect::homography(quad, modules).unwrap();
+            let to_modules = qr_detect::homography(quad, modules).unwrap();
             let gray: Vec<u8> = (0..side * side)
                 .map(|i| {
                     let [x, y] = [i % side, i / side].map(|v| usize_f32(v) + 0.5);
@@ -2565,7 +2559,7 @@ mod region_error_tests {
 
     #[test]
     fn a_mirrored_square_symbol_is_read_with_its_own_outline() {
-        let rows = crate::multiformat::dm_gray::tests::ROWS;
+        let rows = dm_gray::tests::ROWS;
         let bits: Vec<bool> = rows
             .iter()
             .flat_map(|r| r.bytes().map(|b| b == b'1'))

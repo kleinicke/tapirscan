@@ -269,6 +269,7 @@ mod dispatch_tests {
 
 #[cfg(test)]
 mod noise_tests {
+    use crate::multiformat::{formats, linear};
     #[test]
     fn rejects_unstructured_stripe_profiles() {
         let mut seed = 0xA5B7_193Du32;
@@ -284,14 +285,7 @@ mod noise_tests {
                 runs.push(0.5 + f32::from(next()) / 64.);
             }
             runs.push(20.);
-            assert!(
-                crate::multiformat::linear::decode(
-                    &runs,
-                    false,
-                    crate::multiformat::formats::TELEPEN
-                )
-                .is_empty()
-            );
+            assert!(linear::decode(&runs, false, formats::TELEPEN).is_empty());
         }
     }
 }

@@ -1,4 +1,5 @@
 //! Bounded connected-component geometry shared by matrix finder detectors.
+use crate::multiformat::dm_detect;
 use crate::multiformat::numeric::usize_f32;
 
 type Quad = [[f32; 2]; 4];
@@ -119,7 +120,7 @@ impl<'a> Components<'a> {
                 [usize_f32(a), y + 1.],
             ]);
         }
-        Some((count, crate::multiformat::dm_detect::hull(boundary)))
+        Some((count, dm_detect::hull(boundary)))
     }
 }
 
@@ -137,7 +138,7 @@ pub(crate) fn quad(
     if usize_f32(count) < least {
         return None;
     }
-    crate::multiformat::dm_detect::quad(hull.to_vec())
+    dm_detect::quad(hull.to_vec())
 }
 
 #[cfg(test)]
@@ -175,7 +176,7 @@ mod tests {
                         [[x, y], [x + 1., y], [x + 1., y + 1.], [x, y + 1.]]
                     })
                     .collect();
-                let hull = crate::multiformat::dm_detect::hull(boundary);
+                let hull = dm_detect::hull(boundary);
                 for most in [2000., 200., 30.] {
                     let mut components = Components::new(&bits, w, [0, 0, w, w], most);
                     let inside = usize_f32(pixels.len()) <= most;

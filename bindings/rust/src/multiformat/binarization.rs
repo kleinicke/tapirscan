@@ -1,6 +1,7 @@
 //! Lazy frame-wide threshold cache shared by opt-in matrix localizers.
 //! A disabled format adds no thresholding work.
 use crate::multiformat::numeric::{f32_isize, f32_usize, f64_f32, u64_f64, usize_f64, usize_u32};
+use crate::multiformat::{count_finder_work, finder_budget, qr_detect, transition_offsets_into};
 
 #[derive(Clone, Copy)]
 enum ContrastCut {
@@ -9,7 +10,7 @@ enum ContrastCut {
     Value(u8),
 }
 
-type Finders = (Vec<crate::multiformat::qr_detect::Finder>, bool);
+type Finders = (Vec<qr_detect::Finder>, bool);
 
 #[derive(Clone)]
 pub struct Images<'a> {
@@ -39,7 +40,7 @@ pub struct RowOffsets {
 
 impl RowOffsets {
     pub(crate) fn new(bits: &[bool], width: usize, height: usize) -> Self {
-        let step = crate::multiformat::finder_budget::row_step(width, height);
+        let step = finder_budget::row_step(width, height);
         let mut rows = Self {
             step,
             starts: vec![0],
@@ -50,10 +51,7 @@ impl RowOffsets {
             if rows.offsets.len() > bits.len() / size_of::<u32>() {
                 break;
             }
-            crate::multiformat::transition_offsets_into(
-                &bits[y * width..(y + 1) * width],
-                &mut row,
-            );
+            transition_offsets_into(&bits[y * width..(y + 1) * width], &mut row);
             let places = row.iter().map(|&place| usize_u32(place));
             rows.offsets.extend(places);
             rows.starts.push(rows.offsets.len());
@@ -69,7 +67,7 @@ impl RowOffsets {
             out.clear();
             out.extend(places.iter().map(|&place| place as usize));
         } else {
-            crate::multiformat::transition_offsets_into(row, out);
+            transition_offsets_into(row, out);
         }
     }
 }
@@ -98,7 +96,7 @@ pub(crate) fn has_two_directions(
     let (mut xx, mut yy, mut xy) = (0_i32, 0_i32, 0_i32);
     for y in (top..bottom).step_by(step) {
         for x in (left..right).step_by(step) {
-            crate::multiformat::count_finder_work(4);
+            count_finder_work(4);
             let at = y * width + x;
             let dx = i32::from(bits[at + 1]) - i32::from(bits[at - 1]);
             let dy = i32::from(bits[at + width]) - i32::from(bits[at - width]);
@@ -130,7 +128,7 @@ impl<'a> Images<'a> {
     }
     /// Counts of the gray levels on the rows that the finders scan.
     fn histogram(&self) -> [usize; 256] {
-        let step = crate::multiformat::finder_budget::row_step(self.width, self.height);
+        let step = finder_budget::row_step(self.width, self.height);
         let rows = self.gray.chunks(self.width.max(1)).step_by(step);
         crate::multiformat::histogram(&rows.collect::<Vec<_>>().concat())
     }
@@ -221,9 +219,9 @@ impl<'a> Images<'a> {
             } else if mode == 5 || mode == 7 {
                 self.get(mode - 1).iter().map(|bit| !*bit).collect()
             } else if mode == 0 {
-                crate::multiformat::qr_detect::binarize_midrange(self.gray, self.width, self.height)
+                qr_detect::binarize_midrange(self.gray, self.width, self.height)
             } else if mode == 1 {
-                crate::multiformat::qr_detect::binarize(self.gray, self.width, self.height)
+                qr_detect::binarize(self.gray, self.width, self.height)
             } else {
                 self.get(mode - 2).iter().map(|b| !*b).collect()
             };
@@ -247,9 +245,9 @@ impl<'a> Images<'a> {
         let invert = |image: &[bool]| std::sync::Arc::new(image.iter().map(|b| !*b).collect());
         let chain = |local: bool| {
             let image = std::sync::Arc::new(if local {
-                crate::multiformat::qr_detect::binarize(gray, width, height)
+                qr_detect::binarize(gray, width, height)
             } else {
-                crate::multiformat::qr_detect::binarize_midrange(gray, width, height)
+                qr_detect::binarize_midrange(gray, width, height)
             });
             let inverse = invert(&image);
             (image, inverse)
@@ -295,7 +293,7 @@ impl<'a> Images<'a> {
         if self.finders[mode].is_none() {
             let (width, height) = (self.width, self.height);
             let (bits, rows) = self.get_with_runs(mode);
-            let found = crate::multiformat::qr_detect::finders_with_rows(bits, width, height, rows);
+            let found = qr_detect::finders_with_rows(bits, width, height, rows);
             self.finders[mode] = Some(std::sync::Arc::new(found));
         }
         self.finders[mode].clone().unwrap()
@@ -347,6 +345,7 @@ pub(crate) fn otsu_cut_or(histogram: &[usize], count: usize, fallback: usize) ->
 #[cfg(test)]
 mod tests {
     use super::Images;
+    use crate::multiformat::transition_offsets_into;
 
     #[cfg(not(target_family = "wasm"))]
     #[test]
@@ -383,7 +382,7 @@ mod tests {
                 assert!(rows.offsets.len() <= gray.len() / 4 + width + 1);
                 let (mut offsets, mut expected) = (Vec::new(), Vec::new());
                 for (y, row) in bits.chunks(width).enumerate() {
-                    crate::multiformat::transition_offsets_into(row, &mut expected);
+                    transition_offsets_into(row, &mut expected);
                     rows.copy_or_extract(y, row, &mut offsets);
                     assert_eq!(offsets, expected);
                 }

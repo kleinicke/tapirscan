@@ -484,6 +484,7 @@ fn areas_arbitrate_different_payloads_only_on_connected_source_bars() {
 
 mod assembled_rows {
     use super::*;
+    use crate::multiformat::Detection;
 
     fn read(assembled_rows: bool, text: &str, support: u64, polygon: Quad) -> Read {
         Read {
@@ -563,7 +564,7 @@ mod assembled_rows {
 
     #[test]
     fn assembly_provenance_is_internal() {
-        let detection = crate::multiformat::Detection {
+        let detection = Detection {
             assembled_rows: true,
             format: "DataBarExpanded".into(),
             text: "a".into(),
@@ -571,7 +572,7 @@ mod assembled_rows {
             support: 3,
             error: 0.,
             gs1: true,
-            ..crate::multiformat::Detection::default()
+            ..Detection::default()
         };
         assert!(
             serde_json::to_value(&detection)

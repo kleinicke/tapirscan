@@ -4,6 +4,7 @@ use super::detect;
 use super::proposals::Fitted;
 use super::{Edge, Image, Proposal, distance};
 use crate::multiformat::numeric::{f64_f32, f64_isize, f64_usize, isize_f64, usize_f64};
+use crate::multiformat::outline;
 pub(super) fn finish(im: Image<'_>, scale: f64, fitted: Fitted) -> Vec<Proposal> {
     let Fitted {
         mut proposals,
@@ -747,7 +748,7 @@ fn join_fragments(a: &Proposal, b: &Proposal, max_gap: f64) -> Option<Proposal> 
         return None;
     }
     let (cos_angle, sin_angle) = (angle.cos(), angle.sin());
-    let bounds = |quad: crate::multiformat::outline::Quad| {
+    let bounds = |quad: outline::Quad| {
         let mut extents = [
             f64::INFINITY,
             f64::NEG_INFINITY,

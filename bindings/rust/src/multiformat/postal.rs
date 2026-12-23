@@ -7,7 +7,7 @@ use crate::multiformat::formats::{
 use crate::multiformat::four_state::{self, Bar, Row};
 use crate::multiformat::{
     Detection, australia_post, binarization, intelligent_mail, japan_post, kix, mailmark,
-    postal_gray, postal_strip, postnet, regions, rm4scc,
+    postal_gray, postal_strip, postnet, regions, resample, rm4scc,
 };
 
 /// Every postal format read by this module.
@@ -181,8 +181,7 @@ fn read_reduced(
         return Vec::new();
     }
     let (w, h) = (width / 2, height / 2);
-    let small =
-        crate::multiformat::resample::sampled_average(image, width, [0, 0, 2 * w, 2 * h], (w, h));
+    let small = resample::sampled_average(image, width, [0, 0, 2 * w, 2 * h], (w, h));
     let mut images = binarization::Images::new(&small, w, h);
     let mut ignored = regions::Regions::default();
     let (mut reads, _) = detect(&small, [w, h], effort, mask, &mut ignored, &mut images);

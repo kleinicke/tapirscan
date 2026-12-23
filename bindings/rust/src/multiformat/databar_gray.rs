@@ -12,7 +12,7 @@ use crate::multiformat::databar_tables::{EXPANDED_FINDERS, OMNI_FINDERS};
 use crate::multiformat::formats::{DATA_BAR, DATA_BAR_EXPANDED};
 use crate::multiformat::numeric::{f32_u8, f32_usize, usize_f32};
 use crate::multiformat::resample::cubic_weights;
-use crate::multiformat::{Detection, linear};
+use crate::multiformat::{Detection, databar, expanded, linear, reverse_runs};
 use std::array::from_fn;
 use std::sync::OnceLock;
 
@@ -437,8 +437,8 @@ struct Direct {
 /// The symbols read so far on a patch.
 #[derive(Default)]
 struct Symbols {
-    omni: crate::multiformat::databar::Stacked,
-    expanded: crate::multiformat::expanded::Stacked,
+    omni: databar::Stacked,
+    expanded: expanded::Stacked,
     directs: Vec<Direct>,
 }
 impl Symbols {
@@ -455,7 +455,7 @@ impl Symbols {
             let (mut runs, mut offsets) = (row.runs.clone(), offsets.clone());
             let mut first_black = row.first_black;
             if reverse {
-                crate::multiformat::reverse_runs(&mut runs, &mut offsets, length);
+                reverse_runs(&mut runs, &mut offsets, length);
                 first_black = first_black == (runs.len() % 2 == 1);
             }
             let scan = ScanLine {
