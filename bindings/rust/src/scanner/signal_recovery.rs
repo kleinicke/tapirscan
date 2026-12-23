@@ -107,7 +107,7 @@ pub(crate) fn crop_bounds(
 }
 
 /// Scan `window` of the frame averaged down by the integer factor that fits the QR
-/// frontend's [`WINDOW_MAX`](barcode_multiformat::qr_frontend::WINDOW_MAX) (at least
+/// frontend's [`WINDOW_MAX`](crate::multiformat::qr_frontend::WINDOW_MAX) (at least
 /// 2), with polygons in frame coordinates. A large symbol whose grid was located but
 /// whose data did not decode reads from a coarser grid that blur and module noise affect
 /// less.

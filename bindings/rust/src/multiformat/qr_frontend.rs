@@ -362,7 +362,7 @@ fn map_back(reads: &mut [Detection], factor: usize, origin: [usize; 2]) {
 
 /// Symbols beside the reads of a frame. A second symbol whose third finder was lost is
 /// searched in windows around its finder pairs. Only beside a read: a frame without one
-/// takes the facade's foreground and reduced-copy retries, which a window read would
+/// takes the scanner's foreground and reduced-copy retries, which a window read would
 /// suppress.
 fn further_symbols(
     image: &[u8],

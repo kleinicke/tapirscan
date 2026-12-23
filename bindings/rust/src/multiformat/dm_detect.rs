@@ -1540,9 +1540,9 @@ struct Retries {
     /// Threshold modes searched: all four, or only the dark-on-light 0 and 1.
     thresholds: usize,
     /// Largest border error of a sampled but undecoded dark-on-light hypothesis that
-    /// records a region, which the facade crops and reads again with thresholds of its
+    /// records a region, which the scanner crops and reads again with thresholds of its
     /// own. Each region costs a crop retry, also for texture that fits as fairly; Low
-    /// keeps clean borders only, and the facade limits Medium's crops of fair ones.
+    /// keeps clean borders only, and the scanner limits Medium's crops of fair ones.
     region_error: f32,
 }
 /// Best grids of the unread candidates, up to two of each, that the crops choose from.
@@ -2323,7 +2323,7 @@ mod region_error_tests {
 
     #[test]
     fn a_fair_border_records_a_region_from_medium() {
-        // Low keeps clean borders only; Medium and up record the fair one, so the facade
+        // Low keeps clean borders only; Medium and up record the fair one, so the scanner
         // retries it on a crop.
         assert_eq!(recorded(mode_retries(DetectorMode::Scanner(0)), false), 0);
         assert_eq!(recorded(mode_retries(DetectorMode::Scanner(1)), false), 1);

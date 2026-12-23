@@ -1,8 +1,7 @@
 //! Bullseye localization and independent Aztec grid sampling.
 //!
 //! One detector serves every caller. Mode-dependent recovery arrives as a
-//! [`Policy`], since this crate has no mode features: Low selects
-//! [`Policy::LOW`], Medium [`Policy::STANDARD`].
+//! [`Policy`]: Low selects [`Policy::LOW`], Medium [`Policy::STANDARD`].
 use crate::multiformat::clusters::{Clusters, distance};
 use crate::multiformat::numeric::{f32_isize, f32_usize, f64_f32, isize_f32, usize_f32};
 use crate::multiformat::{
@@ -770,7 +769,7 @@ pub struct Threshold<'a> {
     pub mode: usize,
 }
 /// Shared Aztec state across threshold passes for one reader invocation.
-/// The facade may invoke the reader again within its own bounded recovery stage.
+/// The scanner may invoke the reader again within its own bounded recovery stage.
 pub struct Search {
     pub reads: Vec<Detection>,
     pub limited: bool,

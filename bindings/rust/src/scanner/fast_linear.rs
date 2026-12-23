@@ -601,8 +601,6 @@ fn sample_line(candidate: &mut Candidate<'_>, sampler: &mut Sampler, v: f64) {
 /// Low retries an original row that read nothing without the specks that noise leaves on a
 /// blurred, oversampled profile ([`Sampler::remove_specks`], checked formats only); earlier
 /// reads are unchanged. A box that no row decoded stops after a few fruitless attempts.
-///
-/// [`Sampler::remove_specks`]: barcode_multiformat::fast_profile::Sampler::remove_specks
 fn despeckle(candidate: &mut Candidate<'_>, sampler: &mut Sampler) -> bool {
     if !candidate.despeckled
         || (candidate.observations.is_empty() && candidate.speck_misses >= SPECK_MISSES)

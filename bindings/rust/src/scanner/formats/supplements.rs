@@ -3,7 +3,7 @@
 //! Supplements concern retail reads only. The scan itself runs exactly as with the
 //! `ignore` policy, so every other format reads the same with or without them; this
 //! stage then reads the supplement beside every EAN/UPC result from grayscale
-//! profiles across the decoded symbol (`barcode_multiformat::addon_profile`) and,
+//! profiles across the decoded symbol ([`addon_profile`]) and,
 //! under `require`, withholds retail results without one.
 
 use super::EanAddOnPolicy;

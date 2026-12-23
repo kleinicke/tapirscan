@@ -413,18 +413,12 @@ fn refine_run_offsets_into(offsets: &[usize], row: &[u8], reverse: bool, widths:
 pub enum DetectorMode {
     /// A scanner mode: 0 Low, 1 and above Medium.
     Scanner(usize),
-    #[allow(
-        dead_code,
-        reason = "Only the Medium engine of the assembled library uses it."
-    )]
-    /// The facade's crops of fair-border Data Matrix regions. A fair region comes from
+    #[allow(dead_code, reason = "Low built alone does not use it.")]
+    /// The scanner's crops of fair-border Data Matrix regions. A fair region comes from
     /// the dark-on-light thresholds (light-on-dark candidates record clean borders only),
     /// so its crop searches those with Medium's limits. For a Data Matrix-only mask.
     FairDataMatrixCrop,
-    #[allow(
-        dead_code,
-        reason = "Only the Medium engine of the assembled library uses it."
-    )]
+    #[allow(dead_code, reason = "Low built alone does not use it.")]
     /// Medium's area-averaged copy of a frame without a read. The copy is small and
     /// mostly texture: it searches the dark-on-light thresholds, retries its eight
     /// best-ranked candidates with more grayscale attempts and reads no crops of its
