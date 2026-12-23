@@ -189,7 +189,6 @@ fn centers_from_runs(
     let mut refined = center_index::Index::new(w, h);
     let step = crate::finder_budget::row_step(w, h);
     let mut offsets = Vec::new();
-    let mut runs = Vec::new();
     let mut windows = Vec::new();
     let mut keys = Vec::new();
     let mut streaks = crate::finder_budget::Streaks::default();
@@ -204,25 +203,18 @@ fn centers_from_runs(
     for y in (0..h).filter(scanned) {
         available += w;
         copy_rows(y, &mut offsets);
-        runs.clear();
-        #[expect(
-            clippy::cast_precision_loss,
-            reason = "This preserves the existing usize-to-f32 run-width conversion after exact transition extraction."
-        )]
-        let widths = offsets.windows(2).map(|pair| (pair[1] - pair[0]) as f32);
-        runs.extend(widths);
         // A short row skips windows inside periodic textures and checks the
         // windows whose equal runs end first. A bullseye's end one run (compact)
         // or three runs (full) beyond the window, unless the reference grid
         // through a full symbol's center continues them to its edge.
         let allowed = available / (2 * PIXELS_PER_CHECK);
-        let (first_dark, end) = (usize::from(!bits(y * w)), runs.len().saturating_sub(8));
+        let (first_dark, end) = (usize::from(!bits(y * w)), offsets.len().saturating_sub(9));
         let plan = plans.starts(&mut starts, &offsets, first_dark, end, (1, 7), allowed, y);
         let short = plan.is_some();
         limited |= plan == Some(true);
         windows.clear();
         crate::finder_budget::for_each_start(plan, &starts, first_dark, end, |i| {
-            if let Some(module) = equal_runs(&runs, i) {
+            if let Some(module) = bullseye_runs(&offsets, i, false) {
                 windows.push((i, module));
             }
         });
@@ -236,7 +228,7 @@ fn centers_from_runs(
         available -= if short { allowed } else { windows.len() } * 2 * PIXELS_PER_CHECK;
         let mut inserts = 0;
         for &(i, module) in &windows {
-            let x = offsets[i + 4] + crate::numeric::f32_usize(runs[i + 4]) / 2;
+            let x = usize::midpoint(offsets[i + 4], offsets[i + 5]);
             let Some((cy, my)) = cross(bits, w, h, x, y, true, module) else {
                 continue;
             };
@@ -255,38 +247,23 @@ fn centers_from_runs(
             } else {
                 crate::finder_budget::inside_texture(&offsets, i + 1, i + 7)
             };
-            found.insert(
-                crate::numeric::usize_f32(offsets[i + 4]) + runs[i + 4] * 0.5,
-                cy,
-                f32::midpoint(my, module),
-                module * 1.5,
-                texture,
-            );
-            let Some((cx, mx)) = cross(
+            let run = [offsets[i + 4], offsets[i + 5]];
+            insert_center(
                 bits,
-                w,
-                h,
-                x,
-                crate::numeric::f32_usize(cy.floor().min(crate::numeric::usize_f32(h - 1))),
-                false,
-                my,
-            ) else {
-                continue;
-            };
-            if !(0.6..=1.7).contains(&(mx / my)) {
-                continue;
-            }
-            let module = f32::midpoint(mx, my);
-            refined.insert(cx, cy, module, module * 1.5, texture);
+                [w, h],
+                run,
+                [cy, module, my],
+                texture,
+                [&mut found, &mut refined],
+            );
         }
         // A row one module beside the center crosses the first ring along three
         // modules (1:1:1:3:1:1:1); the column through that run reaches the center
         // one module up or down. Rows that kept every window (no texture budget)
         // check these too, so a row step up to three modules finds every bullseye.
         if wide && plan.is_none() {
-            let rows = (&offsets[..], &runs[..]);
-            let found = (&mut found, &mut refined);
-            let checks = beside_centers(bits, [w, h], y, rows, first_dark..end, found);
+            let found = [&mut found, &mut refined];
+            let checks = beside_centers(bits, [w, h], y, &offsets, first_dark..end, found);
             available = available.saturating_sub(checks * 2 * PIXELS_PER_CHECK);
         }
     }
@@ -360,14 +337,44 @@ fn merge_refined(mut found: Vec<Center>, refined: Vec<Center>, w: usize, h: usiz
     }
     found
 }
-/// The module of the seven equal runs after run `i`, if they are equal enough.
-fn equal_runs(runs: &[f32], i: usize) -> Option<f32> {
-    let module = runs[i + 1..i + 8].iter().sum::<f32>() / 7.;
+/// The module of the seven runs after run `i` of those that begin at `offsets`, if a bullseye
+/// can show them: equal ones on a row through its center or, with `beside`, on a row one
+/// module off it, where the first ring is three modules long (1:1:1:3:1:1:1).
+fn bullseye_runs(offsets: &[usize], i: usize, beside: bool) -> Option<f32> {
+    let window = offsets.get(i + 1..i + 9)?;
+    let modules = if beside { 9. } else { 7. };
+    let module = crate::numeric::usize_f32(window[7] - window[0]) / modules;
     (module >= 0.8
-        && runs[i + 1..i + 8]
-            .iter()
-            .all(|v| (*v - module).abs() <= module * 0.7))
+        && window.windows(2).enumerate().all(|(k, run)| {
+            let long = beside && k == 3;
+            let (expected, error) = if long { (3., 1.2) } else { (1., 0.7) };
+            let width = crate::numeric::usize_f32(run[1] - run[0]);
+            (width - module * expected).abs() <= module * error
+        }))
     .then_some(module)
+}
+/// Adds the center that the `run` between two places of a row shows, with its row and its
+/// modules along the row and across it, to the first index, and to the second its place and
+/// module after a cross check along its own row.
+fn insert_center(
+    bits: &impl Fn(usize) -> bool,
+    [w, h]: [usize; 2],
+    run: [usize; 2],
+    [cy, module, my]: [f32; 3],
+    texture: bool,
+    [found, refined]: [&mut center_index::Index; 2],
+) {
+    let [from, to] = run.map(crate::numeric::usize_f32);
+    let half = f32::midpoint(my, module);
+    found.insert(from + (to - from) * 0.5, cy, half, module * 1.5, texture);
+    let x = usize::midpoint(run[0], run[1]);
+    let y = crate::numeric::f32_usize(cy.floor().min(crate::numeric::usize_f32(h - 1)));
+    if let Some((cx, mx)) = cross(bits, w, h, x, y, false, my)
+        && (0.6..=1.7).contains(&(mx / my))
+    {
+        let module = f32::midpoint(mx, my);
+        refined.insert(cx, cy, module, module * 1.5, texture);
+    }
 }
 /// Centers found from the windows of row `y` that cross a bullseye one module beside its
 /// center (1:1:1:3:1:1:1): the column through the long run reaches the center within one
@@ -376,17 +383,17 @@ fn beside_centers(
     bits: &impl Fn(usize) -> bool,
     [w, h]: [usize; 2],
     y: usize,
-    (offsets, runs): (&[usize], &[f32]),
+    offsets: &[usize],
     windows: std::ops::Range<usize>,
-    (found, refined): (&mut center_index::Index, &mut center_index::Index),
+    [found, refined]: [&mut center_index::Index; 2],
 ) -> usize {
     let mut checks = 0;
     for i in (windows.start + 1..windows.end).step_by(2) {
-        let Some(module) = wide_center_runs(runs, i) else {
+        let Some(module) = bullseye_runs(offsets, i, true) else {
             continue;
         };
         checks += 1;
-        let x = offsets[i + 4] + crate::numeric::f32_usize(runs[i + 4]) / 2;
+        let x = usize::midpoint(offsets[i + 4], offsets[i + 5]);
         // Blur can leave the center a pixel or two tall: take the nearest
         // dark row within one and a half modules.
         let reach = crate::numeric::f32_usize((module * 1.5).ceil()).max(1);
@@ -402,43 +409,17 @@ fn beside_centers(
             continue;
         }
         let texture = crate::finder_budget::inside_texture(offsets, i + 1, i + 7);
-        found.insert(
-            crate::numeric::usize_f32(offsets[i + 4]) + runs[i + 4] * 0.5,
-            cy,
-            f32::midpoint(my, module),
-            module * 1.5,
-            texture,
-        );
-        let Some((cx, mx)) = cross(
+        let run = [offsets[i + 4], offsets[i + 5]];
+        insert_center(
             bits,
-            w,
-            h,
-            x,
-            crate::numeric::f32_usize(cy.floor().min(crate::numeric::usize_f32(h - 1))),
-            false,
-            my,
-        ) else {
-            continue;
-        };
-        if !(0.6..=1.7).contains(&(mx / my)) {
-            continue;
-        }
-        let module = f32::midpoint(mx, my);
-        refined.insert(cx, cy, module, module * 1.5, texture);
+            [w, h],
+            run,
+            [cy, module, my],
+            texture,
+            [&mut *found, &mut *refined],
+        );
     }
     checks
-}
-/// The module of runs `i + 1..i + 8` crossing a bullseye one module beside its
-/// center (1:1:1:3:1:1:1), if they match that well enough.
-fn wide_center_runs(runs: &[f32], i: usize) -> Option<f32> {
-    let window = runs.get(i + 1..i + 8)?;
-    let module = window.iter().sum::<f32>() / 9.;
-    (module >= 0.8
-        && window.iter().enumerate().all(|(k, v)| {
-            let expected = if k == 3 { 3. } else { 1. };
-            (*v - module * expected).abs() <= module * if k == 3 { 1.2 } else { 0.7 }
-        }))
-    .then_some(module)
 }
 /// Scanned row pixels per bullseye cross check. Real images need at most one check
 /// per 35 pixels; checkerboards and stripes pass the row test at nearly every run.
@@ -1671,18 +1652,18 @@ pub(crate) mod reference_grid_tests {
 
 #[cfg(test)]
 mod beside_center_tests {
-    use super::{equal_runs, wide_center_runs};
+    use super::bullseye_runs;
 
     #[test]
     fn a_row_beside_the_center_shows_one_long_first_ring() {
         // Rows through a compact bullseye at 2 px per module: on the center, seven equal
         // runs; one module beside it, the first ring spans three modules.
-        let center = [9., 2., 2., 2., 2., 2., 2., 2., 9.];
-        let beside = [9., 2., 2., 2., 6., 2., 2., 2., 9.];
-        assert_eq!(equal_runs(&center, 0), Some(2.));
-        assert_eq!(wide_center_runs(&beside, 0), Some(2.));
-        assert_eq!(equal_runs(&beside, 0), None);
-        assert_eq!(wide_center_runs(&center, 0), None);
-        assert_eq!(wide_center_runs(&beside, 2), None);
+        let center = [0, 9, 11, 13, 15, 17, 19, 21, 23, 32];
+        let beside = [0, 9, 11, 13, 15, 21, 23, 25, 27, 36];
+        assert_eq!(bullseye_runs(&center, 0, false), Some(2.));
+        assert_eq!(bullseye_runs(&beside, 0, true), Some(2.));
+        assert_eq!(bullseye_runs(&beside, 0, false), None);
+        assert_eq!(bullseye_runs(&center, 0, true), None);
+        assert_eq!(bullseye_runs(&beside, 2, true), None);
     }
 }

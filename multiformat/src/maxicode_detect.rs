@@ -118,11 +118,10 @@ fn walk_limit(pitch: f32) -> usize {
 /// How far the rings on both sides of the hole of the row window starting at run
 /// `i` differ, in quarter pitches up to 16: concentric rings are mirror-symmetric
 /// about the hole, a window of noise runs is not.
-fn asymmetry(runs: &[f32], i: usize, pitch: f32) -> usize {
-    let difference: f32 = (1..5)
-        .map(|k| (runs[i + 5 - k] - runs[i + 5 + k]).abs())
-        .sum();
-    crate::numeric::f32_usize((difference / pitch * 4.).round()).min(16)
+fn asymmetry(offsets: &[usize], i: usize, pitch: f32) -> usize {
+    let width = |k: usize| offsets[i + k + 1] - offsets[i + k];
+    let difference: usize = (1..5).map(|k| width(5 - k).abs_diff(width(5 + k))).sum();
+    crate::numeric::f32_usize((crate::numeric::usize_f32(difference) / pitch * 4.).round()).min(16)
 }
 /// Bullseye checks a frame may spend per image column. Real images, including
 /// labels next to text and photos of textured products, need at most about seven;
@@ -161,7 +160,6 @@ fn centers_with_rows(
     let mut index = CenterIndex::new(w, h);
     let step = crate::finder_budget::row_step(w, h);
     let mut offsets = Vec::new();
-    let mut runs = Vec::new();
     let mut windows = Vec::new();
     let mut keys = Vec::new();
     let mut starts = Vec::new();
@@ -183,24 +181,22 @@ fn centers_with_rows(
         available += share;
         let row = &bits[y * w..(y + 1) * w];
         row_cache.copy_or_extract(y, row, &mut offsets);
-        runs.clear();
-        #[expect(
-            clippy::cast_precision_loss,
-            reason = "This preserves the existing usize-to-f32 run-width conversion after exact transition extraction."
-        )]
-        let widths = offsets.windows(2).map(|pair| (pair[1] - pair[0]) as f32);
-        runs.extend(widths);
+        let width = |run: usize| crate::numeric::usize_f32(offsets[run + 1] - offsets[run]);
         // A short row skips windows inside periodic textures and checks the
         // windows whose rings end soonest and are most symmetric about the hole.
         let allowed = available / charge;
-        let (first_dark, end) = (usize::from(!row[0]), runs.len().saturating_sub(10));
+        let (first_dark, end) = (usize::from(!row[0]), offsets.len().saturating_sub(11));
         let plan = plans.starts(&mut starts, &offsets, first_dark, end, (0, 10), allowed, y);
         let short = plan.is_some();
         limited |= plan == Some(true);
         windows.clear();
         crate::finder_budget::for_each_start(plan, &starts, first_dark, end, |i| {
-            let mut widths = [0f32; 11];
-            widths.copy_from_slice(&runs[i..i + 11]);
+            // The pitch is at most a ninth of the window, and no ring wider than 1.37 pitches.
+            let widest = crate::numeric::usize_f32(offsets[i + 11] - offsets[i]) / 6.5;
+            if (1..10).any(|k| k != 5 && width(i + k) > widest) {
+                return;
+            }
+            let mut widths: [f32; 11] = std::array::from_fn(|k| width(i + k));
             let inner = (widths[2] + widths[4] + widths[6] + widths[8]) / 4.;
             if widths[0].min(widths[10]) > inner * 1.5 {
                 widths[0] = inner;
@@ -213,7 +209,7 @@ fn centers_with_rows(
             }
             let pitch = widths.iter().sum::<f32>() / 9.;
             if pitch >= 1.
-                && (0.6..=3.).contains(&(runs[i + 5] / pitch))
+                && (0.6..=3.).contains(&(widths[5] / pitch))
                 && (0..11)
                     .filter(|&k| k != 5)
                     .all(|k| (widths[k] / pitch - 0.78453).abs() <= 0.58)
@@ -225,14 +221,14 @@ fn centers_with_rows(
             limited = true;
             let phase = crate::finder_budget::phase(y);
             crate::finder_budget::thin(&mut windows, allowed, phase, &mut keys, |&(i, pitch)| {
-                crate::finder_budget::around(&offsets, i, i + 10, 8) + asymmetry(&runs, i, pitch)
+                crate::finder_budget::around(&offsets, i, i + 10, 8) + asymmetry(&offsets, i, pitch)
             });
         }
         // A short row spends its whole allowance, also what skipped texture windows
         // leave over: banked, it would pay for checking the texture of later rows.
         available -= if short { allowed } else { windows.len() } * charge;
         for &(i, pitch) in &windows {
-            let x = offsets[i + 5] + crate::numeric::f32_usize(runs[i + 5]) / 2;
+            let x = usize::midpoint(offsets[i + 5], offsets[i + 6]);
             if let Some((cx, cy, sx, sy)) = crossed(bits, w, h, [x, y], pitch) {
                 index.insert(cx, cy, sx, sy);
             } else if let Some(near) = near.as_deref_mut().filter(|_| pitch < SMALL_PITCH) {
