@@ -9,13 +9,16 @@
 //! texture or noise. A symbol to the right of or inside a textured band is
 //! still checked, and a row that fits is scanned exactly as without a budget.
 
-/// Row step that scans about `rows` rows and at most about `2 * rows * sqrt(w * h)`
-/// row pixels. The second bound only applies to frames more than four times wider
-/// than tall: without it, a 65535x520 frame scans every one of its rows and costs
-/// ten times as much as a square frame of the same area.
-pub(crate) fn row_step(w: usize, h: usize, rows: usize) -> usize {
-    (h / rows)
-        .max(w.saturating_mul(h).isqrt() / (2 * rows))
+/// About the number of rows of a frame that the finders scan.
+pub(crate) const SCANNED_ROWS: usize = 600;
+
+/// Row step of the finder scans: about [`SCANNED_ROWS`] rows and at most about
+/// `2 * SCANNED_ROWS * sqrt(w * h)` row pixels. The second bound only applies to frames
+/// more than four times wider than tall: without it, a 65535x520 frame scans every one of
+/// its rows and costs ten times as much as a square frame of the same area.
+pub(crate) fn row_step(w: usize, h: usize) -> usize {
+    (h / SCANNED_ROWS)
+        .max(w.saturating_mul(h).isqrt() / (2 * SCANNED_ROWS))
         .max(1)
 }
 
@@ -432,12 +435,12 @@ mod tests {
     }
     #[test]
     fn wide_frames_scan_like_square_frames() {
-        assert_eq!(row_step(1920, 1080, 600), 1);
-        assert_eq!(row_step(4000, 3000, 600), 5);
-        assert_eq!(row_step(5800, 5800, 600), 9);
-        assert_eq!(row_step(4320, 1080, 600), 1);
-        assert_eq!(row_step(500, 65535, 600), 109);
-        assert_eq!(row_step(65535, 520, 600), 4);
-        assert_eq!(row_step(0, 0, 600), 1);
+        assert_eq!(row_step(1920, 1080), 1);
+        assert_eq!(row_step(4000, 3000), 5);
+        assert_eq!(row_step(5800, 5800), 9);
+        assert_eq!(row_step(4320, 1080), 1);
+        assert_eq!(row_step(500, 65535), 109);
+        assert_eq!(row_step(65535, 520), 4);
+        assert_eq!(row_step(0, 0), 1);
     }
 }

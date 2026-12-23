@@ -1542,7 +1542,7 @@ pub fn detect(
         }
         let mut scanner = Scanner::new(composite);
         let step = (h / 1024).max(2);
-        let (image, offsets) = images.get_with_runs(base, step);
+        let (image, offsets) = images.get_with_runs(base);
         for y in (0..h).step_by(step) {
             let row = &image[y * w..(y + 1) * w];
             offsets.copy_or_extract(y, row, &mut edges);

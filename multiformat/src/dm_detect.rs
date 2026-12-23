@@ -267,12 +267,16 @@ fn fast_components_impl(image: &[bool], w: usize, h: usize, all: bool) -> Compon
 /// The components of `image` and of its inverse. The inverse image has the same
 /// transition offsets, with the set and unset runs exchanged, so one extraction
 /// per row serves both labellings.
-fn fast_component_pair(image: &[bool], w: usize, h: usize) -> [Components; 2] {
+fn fast_component_pair(
+    (image, rows): (&[bool], &crate::binarization::RowOffsets),
+    w: usize,
+    h: usize,
+) -> [Components; 2] {
     let mut labellers = [Labeller::default(), Labeller::default()];
     let mut offsets = Vec::new();
     for y in 0..h {
         let line = &image[y * w..(y + 1) * w];
-        crate::transition_offsets_into(line, &mut offsets);
+        rows.copy_or_extract(y, line, &mut offsets);
         let first_set = usize::from(!line.first().copied().unwrap_or(false));
         labellers[0].row(y, y * w, offsets[first_set..].as_chunks::<2>().0);
         labellers[1].row(y, y * w, offsets[1 - first_set..].as_chunks::<2>().0);
@@ -720,7 +724,11 @@ mod component_fastpath_tests {
             "proposal order or geometry changed"
         );
         let inverse: Vec<bool> = image.iter().map(|&bit| !bit).collect();
-        let [direct, inverted] = fast_component_pair(image, w, h);
+        let [direct, inverted] = fast_component_pair(
+            (image, &crate::binarization::RowOffsets::new(image, w, h)),
+            w,
+            h,
+        );
         assert_eq!(
             signatures(&direct),
             signatures(&fast_components(image, w, h)),
@@ -1766,17 +1774,18 @@ fn detect_with_retries(
             if binary_images.is_duplicate(mode) {
                 continue;
             }
-            let image = binary_images.get(mode);
             let labelled = mode.checked_sub(2).and_then(|mode| inverses[mode].take());
             let components = if let Some(inverse) = labelled {
                 inverse
             } else if mode + 2 < retries.thresholds {
-                let [direct, inverse] = fast_component_pair(image, w, h);
+                let [direct, inverse] =
+                    fast_component_pair(binary_images.get_with_runs(mode), w, h);
                 inverses[mode] = Some(inverse);
                 direct
             } else {
-                fast_components(image, w, h)
+                fast_components(binary_images.get(mode), w, h)
             };
+            let image = binary_images.get(mode);
             let (proposals, limited) = proposals_from_components(&components, base_limit);
             regions.limited |= limited;
             full |= limited;

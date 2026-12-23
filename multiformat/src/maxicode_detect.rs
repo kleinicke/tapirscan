@@ -124,10 +124,6 @@ fn asymmetry(runs: &[f32], i: usize, pitch: f32) -> usize {
         .sum();
     crate::numeric::f32_usize((difference / pitch * 4.).round()).min(16)
 }
-/// Row step of the bullseye scans.
-fn row_step(w: usize, h: usize) -> usize {
-    crate::finder_budget::row_step(w, h, 700)
-}
 /// Bullseye checks a frame may spend per image column. Real images, including
 /// labels next to text and photos of textured products, need at most about seven;
 /// periodic textures (checkerboards, stripes, noise) pass the row test at nearly
@@ -159,11 +155,11 @@ fn centers_with_rows(
     bits: &[bool],
     w: usize,
     h: usize,
-    row_cache: Option<&crate::binarization::RowOffsets>,
+    row_cache: &crate::binarization::RowOffsets,
     mut near: Option<&mut CenterIndex>,
 ) -> (Vec<Center>, bool) {
     let mut index = CenterIndex::new(w, h);
-    let step = row_step(w, h);
+    let step = crate::finder_budget::row_step(w, h);
     let mut offsets = Vec::new();
     let mut runs = Vec::new();
     let mut windows = Vec::new();
@@ -179,18 +175,14 @@ fn centers_with_rows(
     // than tall): there the checks per column shrink with the share of rows
     // scanned, so wide frames get the checks of a square frame of their area.
     let rows = h.div_ceil(step);
-    let charge = h.min(700).max(rows);
+    let charge = h.min(crate::finder_budget::SCANNED_ROWS).max(rows);
     let share = CHECKS_PER_COLUMN / 2 * w;
     let mut available = share * rows;
     let mut limited = false;
     for y in (0..h).step_by(step) {
         available += share;
         let row = &bits[y * w..(y + 1) * w];
-        if let Some(cache) = row_cache {
-            cache.copy_or_extract(y, row, &mut offsets);
-        } else {
-            crate::transition_offsets_into(row, &mut offsets);
-        }
+        row_cache.copy_or_extract(y, row, &mut offsets);
         runs.clear();
         #[expect(
             clippy::cast_precision_loss,
@@ -853,9 +845,8 @@ fn detect_with(
         if images.is_duplicate(mode) {
             continue;
         }
-        let step = row_step(w, h);
-        let (bits, row_cache) = images.get_with_runs(mode, step);
-        let (centers, cut) = centers_with_rows(bits, w, h, Some(row_cache), near.as_deref_mut());
+        let (bits, row_cache) = images.get_with_runs(mode);
+        let (centers, cut) = centers_with_rows(bits, w, h, row_cache, near.as_deref_mut());
         limited |= cut;
         limited |= centers.len() > 32;
         for c in centers.into_iter().take(32) {
@@ -951,6 +942,10 @@ fn detect_with(
 #[cfg(test)]
 mod bounded_work_tests {
     use super::*;
+    fn centers(bits: &[bool], w: usize, h: usize) -> (Vec<Center>, bool) {
+        let rows = crate::binarization::RowOffsets::new(bits, w, h);
+        centers_with_rows(bits, w, h, &rows, None)
+    }
     /// Whether a texture pixel is dark.
     type Texture = fn(usize, usize) -> bool;
     fn pattern(w: usize, h: usize, dark: impl Fn(usize, usize) -> bool) -> Vec<bool> {
@@ -1015,7 +1010,7 @@ mod bounded_work_tests {
             ("tiled bullseyes", rings),
         ] {
             crate::take_finder_work();
-            let _ = centers_with_rows(&bits, w, h, None, None);
+            let _ = centers(&bits, w, h);
             let work = crate::take_finder_work();
             // Hole walks that follow a column read about 20 million pixels on the
             // stripes; checking every run of the checkerboard about 9 million.
@@ -1027,7 +1022,7 @@ mod bounded_work_tests {
         let (w, h) = (640, 360);
         let mut bits = pattern(w, h, |x, y| y < 120 && (x / 2 + y / 2) % 2 == 0);
         draw_bullseye(&mut bits, w, [500, 300]);
-        let (centers, limited) = centers_with_rows(&bits, w, h, None, None);
+        let (centers, limited) = centers(&bits, w, h);
         assert!(limited, "the checkerboard band exhausts the initial checks");
         let found = centers
             .iter()
@@ -1055,7 +1050,7 @@ mod bounded_work_tests {
                 let quiet = |x: usize, y: usize| x.abs_diff(500) <= 40 && y.abs_diff(200) <= 40;
                 let mut bits = pattern(w, h, |x, y| covered(x, y) && !quiet(x, y) && texture(x, y));
                 draw_bullseye(&mut bits, w, [500, 200]);
-                let (centers, limited) = centers_with_rows(&bits, w, h, None, None);
+                let (centers, limited) = centers(&bits, w, h);
                 assert!(limited, "{name}, {place}: the texture exhausts the checks");
                 assert!(
                     centers

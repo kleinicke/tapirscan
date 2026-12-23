@@ -41,10 +41,6 @@ fn ratio_error(r: &[usize], module: f32) -> usize {
     });
     crate::numeric::f32_usize((worst * 1024.).round())
 }
-/// Row step of the finder scans.
-pub(crate) fn row_step(w: usize, h: usize) -> usize {
-    crate::finder_budget::row_step(w, h, 600)
-}
 fn cross(
     image: &[bool],
     w: usize,
@@ -111,7 +107,12 @@ const MAX_FINDERS: usize = 512;
 const PIXELS_PER_CHECK: usize = 16;
 #[cfg(test)]
 fn finders(image: &[bool], w: usize, h: usize) -> (Vec<Finder>, bool) {
-    finders_with_rows(image, w, h, &crate::binarization::RowOffsets::new())
+    finders_with_rows(
+        image,
+        w,
+        h,
+        &crate::binarization::RowOffsets::new(image, w, h),
+    )
 }
 pub(crate) fn finders_with_rows(
     image: &[bool],
@@ -120,7 +121,7 @@ pub(crate) fn finders_with_rows(
     row_cache: &crate::binarization::RowOffsets,
 ) -> (Vec<Finder>, bool) {
     let mut found = finder_index::Index::new(w, h);
-    let step = row_step(w, h);
+    let step = crate::finder_budget::row_step(w, h);
     let mut offsets = Vec::new();
     let mut windows = Vec::new();
     let mut keys = Vec::new();

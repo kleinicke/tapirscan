@@ -16,7 +16,7 @@ pub struct Images<'a> {
     height: usize,
     // Shared so that clones (one per parallel reader) do not copy the images.
     cached: [Option<std::sync::Arc<Vec<bool>>>; 8],
-    row_offsets: [Option<RowOffsets>; 4],
+    row_offsets: [Option<std::sync::Arc<RowOffsets>>; 4],
     finders: [Option<std::sync::Arc<Finders>>; 8],
     identical_thresholds: Option<bool>,
     qr_contrast_cut: ContrastCut,
@@ -28,171 +28,46 @@ pub struct Images<'a> {
     hybrid: bool,
 }
 
-// Cache transition positions only: runs can be derived exactly from adjacent
-// offsets, while retaining every f32 conversion at the detector call site.
-// Inverse threshold images have the same transition positions, so modes 0/2
-// and 1/3 share one cache each.
-const MAX_ROW_CACHE_BYTES: usize = 8 * 1024 * 1024;
-const ROW_CACHE_ALLOCATOR_MARGIN: usize = 256 * 1024;
-// This is a fixed cache policy, independent of height or the caller's step.
-// It bounds row metadata even if a future caller requests a dense schedule.
-const MAX_CACHED_ROWS: usize = 1_400;
-
-#[derive(Clone)]
-struct CachedRow {
-    y: usize,
-    offsets: Box<[u32]>,
-}
-
-#[derive(Clone)]
+/// The places where the rows of a threshold image that the finders scan change color, as
+/// [`crate::transition_offsets_into`] gives them. An image and its inverse share them.
+/// They take about as much memory as the image at most: only noise has more, and its lower
+/// rows are extracted again.
 pub struct RowOffsets {
-    rows: Vec<CachedRow>,
-    payload_bytes: usize,
-    // Retained capacity is budgeted; contents are cleared and reused for the
-    // packed extractor while encoding one row at a time.
-    scratch: Vec<usize>,
-    max_bytes: usize,
-    admission_exhausted: bool,
+    /// The rows are this far apart.
+    step: usize,
+    /// Where the offsets of each row begin, and where those of the last one end.
+    starts: Vec<usize>,
+    offsets: Vec<u32>,
 }
 
 impl RowOffsets {
-    pub(crate) fn new() -> Self {
-        Self {
-            rows: Vec::new(),
-            payload_bytes: 0,
-            scratch: Vec::new(),
-            max_bytes: MAX_ROW_CACHE_BYTES - ROW_CACHE_ALLOCATOR_MARGIN,
-            admission_exhausted: false,
-        }
-    }
-
-    #[cfg(test)]
-    fn with_budget(max_bytes: usize) -> Self {
-        Self {
-            rows: Vec::new(),
-            payload_bytes: 0,
-            scratch: Vec::new(),
-            max_bytes,
-            admission_exhausted: false,
-        }
-    }
-
-    fn row_index(&self, y: usize) -> Result<usize, usize> {
-        self.rows.binary_search_by_key(&y, |row| row.y)
-    }
-
-    fn populate(&mut self, bits: &[bool], width: usize, height: usize, step: usize) {
-        if self.admission_exhausted || u32::try_from(width).is_err() || step == 0 {
-            return;
-        }
-        // `transition_offsets_into` stores both 0 and the terminal width, so
-        // an alternating row requires width + 1 offsets.
-        let Some(required_offsets) = width.checked_add(1) else {
-            self.admission_exhausted = true;
-            return;
+    pub(crate) fn new(bits: &[bool], width: usize, height: usize) -> Self {
+        let step = crate::finder_budget::row_step(width, height);
+        let mut rows = Self {
+            step,
+            starts: vec![0],
+            offsets: Vec::new(),
         };
-        let Some(scratch_bytes) = required_offsets.checked_mul(std::mem::size_of::<usize>()) else {
-            self.admission_exhausted = true;
-            return;
-        };
-        if scratch_bytes > self.max_bytes {
-            self.admission_exhausted = true;
-            return;
-        }
-        let metadata = self
-            .rows
-            .capacity()
-            .saturating_mul(std::mem::size_of::<CachedRow>());
-        if self
-            .payload_bytes
-            .checked_add(metadata)
-            .and_then(|total| total.checked_add(scratch_bytes))
-            .is_none_or(|total| total > self.max_bytes)
-        {
-            self.admission_exhausted = true;
-            return;
-        }
-        self.scratch.clear();
-        if self.scratch.capacity() < required_offsets {
-            self.scratch.reserve_exact(required_offsets);
-        }
-        let scratch_capacity_bytes = self
-            .scratch
-            .capacity()
-            .saturating_mul(std::mem::size_of::<usize>());
-        if self
-            .payload_bytes
-            .checked_add(metadata)
-            .and_then(|total| total.checked_add(scratch_capacity_bytes))
-            .is_none_or(|total| total > self.max_bytes)
-        {
-            self.scratch = Vec::new();
-            self.admission_exhausted = true;
-            return;
-        }
+        let mut row = Vec::new();
         for y in (0..height).step_by(step) {
-            if self.row_index(y).is_ok() {
-                continue;
-            }
-            if self.rows.len() >= MAX_CACHED_ROWS {
-                self.admission_exhausted = true;
+            if rows.offsets.len() > bits.len() / size_of::<u32>() {
                 break;
             }
-            let row = &bits[y * width..(y + 1) * width];
-            self.scratch.clear();
-            crate::transition_offsets_into(row, &mut self.scratch);
-            let payload = self
-                .scratch
-                .len()
-                .saturating_mul(std::mem::size_of::<u32>());
-            let capacity = if self.rows.len() == self.rows.capacity() {
-                self.rows.capacity().max(1).saturating_mul(2)
-            } else {
-                self.rows.capacity()
-            };
-            let metadata = capacity.saturating_mul(std::mem::size_of::<CachedRow>());
-            if payload
-                .checked_add(self.payload_bytes)
-                .and_then(|total| total.checked_add(metadata))
-                .and_then(|total| total.checked_add(scratch_capacity_bytes))
-                .is_none_or(|total| total > self.max_bytes)
-            {
-                self.admission_exhausted = true;
-                break;
-            }
-            let Err(at) = self.row_index(y) else {
-                continue;
-            };
-            self.rows.insert(
-                at,
-                CachedRow {
-                    y,
-                    offsets: self
-                        .scratch
-                        .iter()
-                        .map(|&offset| u32::try_from(offset).expect("width checked above"))
-                        .collect(),
-                },
-            );
-            self.payload_bytes += payload;
+            crate::transition_offsets_into(&bits[y * width..(y + 1) * width], &mut row);
+            let places = row.iter().map(|&place| crate::numeric::usize_u32(place));
+            rows.offsets.extend(places);
+            rows.starts.push(rows.offsets.len());
         }
+        rows
     }
 
-    /// Copy a cached row's transition offsets, or calculate the exact same
-    /// offsets into the caller scratch buffer after the bounded cache is full.
-    ///
-    /// # Panics
-    ///
-    /// Panics if a cached offset does not fit `usize`.
+    /// The offsets of row `y`, extracted from its pixels `row` if they are not stored.
     pub fn copy_or_extract(&self, y: usize, row: &[bool], out: &mut Vec<usize>) {
-        out.clear();
-        if let Ok(index) = self.row_index(y) {
-            out.extend(
-                self.rows[index]
-                    .offsets
-                    .iter()
-                    .map(|&offset| usize::try_from(offset).expect("u32 fits target usize")),
-            );
+        let at = y / self.step;
+        if y.is_multiple_of(self.step) && at + 1 < self.starts.len() {
+            let places = &self.offsets[self.starts[at]..self.starts[at + 1]];
+            out.clear();
+            out.extend(places.iter().map(|&place| place as usize));
         } else {
             crate::transition_offsets_into(row, out);
         }
@@ -449,26 +324,22 @@ impl<'a> Images<'a> {
         self.cached[3] = Some(local_inverse);
     }
 
-    /// Return threshold pixels plus lazily populated transition rows. The
-    /// requested `step` adds only its missing rows; cache budget exhaustion
-    /// leaves later rows to the exact uncached extraction path.
+    /// Threshold pixels with the transitions of the rows that the finders scan.
     ///
     /// # Panics
     ///
     /// Has the same dimension and mode requirements as [`Self::get`].
-    pub fn get_with_runs(&mut self, mode: usize, step: usize) -> (&[bool], &RowOffsets) {
+    pub fn get_with_runs(&mut self, mode: usize) -> (&[bool], &RowOffsets) {
         let _ = self.get(mode);
         let base = if mode >= 4 {
             2 + (mode - 4) / 2
         } else {
             mode % 2
         };
-        let (width, height) = (self.width, self.height);
-        let (cached, row_offsets) = (&self.cached, &mut self.row_offsets);
-        let bits = cached[mode].as_deref().map(Vec::as_slice).unwrap();
-        let offsets = row_offsets[base].get_or_insert_with(RowOffsets::new);
-        offsets.populate(bits, width, height, step);
-        (bits, offsets)
+        let bits = self.cached[mode].as_deref().unwrap();
+        let rows = self.row_offsets[base]
+            .get_or_insert_with(|| RowOffsets::new(bits, self.width, self.height).into());
+        (bits, rows)
     }
 
     /// The QR finder patterns of a mode, which the QR and rMQR readers share, and whether
@@ -476,7 +347,7 @@ impl<'a> Images<'a> {
     pub(crate) fn finders(&mut self, mode: usize) -> std::sync::Arc<Finders> {
         if self.finders[mode].is_none() {
             let (width, height) = (self.width, self.height);
-            let (bits, rows) = self.get_with_runs(mode, crate::qr_detect::row_step(width, height));
+            let (bits, rows) = self.get_with_runs(mode);
             let found = crate::qr_detect::finders_with_rows(bits, width, height, rows);
             self.finders[mode] = Some(std::sync::Arc::new(found));
         }
@@ -533,13 +404,7 @@ pub(crate) fn otsu_cut_or(histogram: &[usize], count: usize, fallback: usize) ->
 
 #[cfg(test)]
 mod tests {
-    use super::{CachedRow, Images, RowOffsets};
-
-    fn uncached(row: &[bool]) -> Vec<usize> {
-        let mut offsets = Vec::new();
-        crate::transition_offsets_into(row, &mut offsets);
-        offsets
-    }
+    use super::Images;
 
     #[cfg(not(target_family = "wasm"))]
     #[test]
@@ -570,55 +435,25 @@ mod tests {
     }
 
     #[test]
-    fn transition_cache_matches_inverse_and_differing_steps() {
-        let gray = vec![
-            0, 255, 255, 0, 0, 255, 0, 255, 0, 255, 255, 0, 255, 0, 255, 255, 0, 0, 255, 0, 255,
-            255, 0, 255,
-        ];
-        let mut images = Images::new(&gray, 4, 6);
-        let (global, rows) = images.get_with_runs(0, 2);
-        let global = global.to_vec();
-        let mut offsets = Vec::new();
-        for y in (0..6).step_by(2) {
-            rows.copy_or_extract(y, &global[y * 4..(y + 1) * 4], &mut offsets);
-            assert_eq!(offsets, uncached(&global[y * 4..(y + 1) * 4]));
+    fn stored_and_extracted_rows_match_the_pixels_of_both_inverses() {
+        // The second frame is so tall that the finders skip rows, and so narrow that the
+        // offsets of the rest take more memory than the frame.
+        for (width, height) in [(9, 6), (3, 1300), (1, 1)] {
+            let gray: Vec<u8> = (0..width * height)
+                .map(|i| u8::try_from(i * i * 7 % 251).unwrap())
+                .collect();
+            let mut images = Images::new(&gray, width, height);
+            for mode in 0..4 {
+                let (bits, rows) = images.get_with_runs(mode);
+                assert!(rows.offsets.len() <= gray.len() / 4 + width + 1);
+                let (mut offsets, mut expected) = (Vec::new(), Vec::new());
+                for (y, row) in bits.chunks(width).enumerate() {
+                    crate::transition_offsets_into(row, &mut expected);
+                    rows.copy_or_extract(y, row, &mut offsets);
+                    assert_eq!(offsets, expected);
+                }
+            }
         }
-        let (inverse, rows) = images.get_with_runs(2, 3);
-        let inverse = inverse.to_vec();
-        assert_eq!(inverse, global.iter().map(|bit| !bit).collect::<Vec<_>>());
-        assert!(rows.row_index(3).is_ok());
-        for y in 0..6 {
-            rows.copy_or_extract(y, &inverse[y * 4..(y + 1) * 4], &mut offsets);
-            assert_eq!(offsets, uncached(&inverse[y * 4..(y + 1) * 4]));
-        }
-    }
-
-    #[test]
-    fn budget_exhaustion_uses_exact_uncached_offsets() {
-        let row = [false, true, false, true, false, true, false, true];
-        let mut rows = RowOffsets::with_budget(row.len() * std::mem::size_of::<usize>());
-        rows.populate(&row, row.len(), 1, 1);
-        assert!(rows.admission_exhausted);
-        let mut offsets = Vec::new();
-        rows.copy_or_extract(0, &row, &mut offsets);
-        assert_eq!(offsets, uncached(&row));
-    }
-
-    #[test]
-    fn alternating_rows_reserve_the_terminal_offset_before_admission() {
-        let row = [false, true, false, true, false, true, false, true];
-        let budget = row.len() * std::mem::size_of::<usize>()
-            + (row.len() + 1) * std::mem::size_of::<u32>()
-            + std::mem::size_of::<CachedRow>();
-        let mut rows = RowOffsets::with_budget(budget);
-        rows.populate(&row, row.len(), 1, 1);
-        let retained = rows.payload_bytes
-            + rows.rows.capacity() * std::mem::size_of::<CachedRow>()
-            + rows.scratch.capacity() * std::mem::size_of::<usize>();
-        assert!(retained <= budget);
-        let mut offsets = Vec::new();
-        rows.copy_or_extract(0, &row, &mut offsets);
-        assert_eq!(offsets, uncached(&row));
     }
 }
 
@@ -649,11 +484,11 @@ mod foreground_tests {
         let upper = images.get(6).to_vec();
         assert_ne!(lower, upper);
         for (mode, bits) in [(4, lower), (6, upper)] {
-            let (normal, rows) = images.get_with_runs(mode, 2);
+            let (normal, rows) = images.get_with_runs(mode);
             assert_eq!(normal, bits);
             let mut offsets = Vec::new();
             rows.copy_or_extract(0, &bits[..8], &mut offsets);
-            let (inverse, rows) = images.get_with_runs(mode + 1, 3);
+            let (inverse, rows) = images.get_with_runs(mode + 1);
             assert_eq!(inverse, bits.iter().map(|bit| !*bit).collect::<Vec<_>>());
             let mut inverted_offsets = Vec::new();
             rows.copy_or_extract(0, &inverse[..8], &mut inverted_offsets);

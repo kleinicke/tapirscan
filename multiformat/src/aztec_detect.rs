@@ -137,19 +137,13 @@ const SHEET_READS: usize = 8;
 /// Bullseye proposals by support, not yet checked with [`is_bullseye`] (callers
 /// verify only the proposals they use), and whether the check budget cut rows short.
 #[cfg(test)]
-fn centers_with_rows(
-    bits: &[bool],
-    w: usize,
-    h: usize,
-    row_cache: &RowCache<'_>,
-) -> (Vec<Center>, bool) {
+fn centers_with_rows(bits: &[bool], w: usize, h: usize) -> (Vec<Center>, bool) {
+    let rows = binarization::RowOffsets::new(bits, w, h);
     centers_from_runs(
         w,
         h,
         &|i| bits[i],
-        |y, out| {
-            row_cache(y, &bits[y * w..(y + 1) * w], out);
-        },
+        |y, out| rows.copy_or_extract(y, &bits[y * w..(y + 1) * w], out),
         false,
         false,
     )
@@ -193,7 +187,7 @@ fn centers_from_runs(
 ) -> (Vec<Center>, bool) {
     let mut found = center_index::Index::new(w, h);
     let mut refined = center_index::Index::new(w, h);
-    let step = row_step(w, h);
+    let step = crate::finder_budget::row_step(w, h);
     let mut offsets = Vec::new();
     let mut runs = Vec::new();
     let mut windows = Vec::new();
@@ -445,10 +439,6 @@ fn wide_center_runs(runs: &[f32], i: usize) -> Option<f32> {
             (*v - module * expected).abs() <= module * if k == 3 { 1.2 } else { 0.7 }
         }))
     .then_some(module)
-}
-/// Row step of the bullseye scans.
-fn row_step(w: usize, h: usize) -> usize {
-    crate::finder_budget::row_step(w, h, 600)
 }
 /// Scanned row pixels per bullseye cross check. Real images need at most one check
 /// per 35 pixels; checkerboards and stripes pass the row test at nearly every run.
@@ -865,8 +855,6 @@ fn refine_reference(
         rings = (rings + 16).min(half);
     }
 }
-type RowCache<'a> = dyn Fn(usize, &[bool], &mut Vec<usize>) + 'a;
-
 /// Threshold pixels and source grayscale share source-image coordinates.
 #[derive(Clone, Copy)]
 pub struct Threshold<'a> {
@@ -905,13 +893,40 @@ impl Search {
             policy,
         }
     }
-    pub fn threshold(
+    /// Reads the symbols around the bullseyes that the rows of the finder scans cross in one
+    /// threshold image, or with `skipped` the rows between them.
+    fn threshold(
         &mut self,
-        input: Threshold<'_>,
+        images: &mut binarization::Images<'_>,
+        [w, h]: [usize; 2],
+        mode: usize,
+        skipped: bool,
         regions: &mut crate::regions::Regions,
-        row_cache: &RowCache<'_>,
     ) {
-        self.threshold_candidates(input, regions, row_cache, None);
+        if images.is_duplicate(mode) {
+            return;
+        }
+        let gray = images.gray();
+        let (bits, rows) = images.get_with_runs(mode);
+        // The global threshold also checks rows beside bullseye centers.
+        let (proposals, cut) = centers_from_runs(
+            w,
+            h,
+            &|i| bits[i],
+            |y, out| rows.copy_or_extract(y, &bits[y * w..(y + 1) * w], out),
+            skipped,
+            mode == 0,
+        );
+        let (candidates, left_out) = select_candidates(bits, w, h, proposals);
+        self.limited |= cut || left_out;
+        let input = Threshold {
+            bits,
+            gray,
+            width: w,
+            height: h,
+            mode,
+        };
+        self.threshold_candidates(input, regions, candidates);
     }
     #[expect(
         clippy::too_many_lines,
@@ -921,8 +936,7 @@ impl Search {
         &mut self,
         input: Threshold<'_>,
         regions: &mut crate::regions::Regions,
-        row_cache: &RowCache<'_>,
-        prepared: Option<Vec<Center>>,
+        candidates: Vec<Center>,
     ) {
         let Threshold {
             bits,
@@ -934,23 +948,6 @@ impl Search {
         let mut results = std::mem::take(&mut self.reads);
         let mut limited = self.limited;
         let mut refine_budget = self.refine_budget;
-        let (candidates, more) = if let Some(verified) = prepared {
-            let more = verified.len() > MAX_CANDIDATES;
-            (best_candidates(bits, w, h, verified, |_, _| true), more)
-        } else {
-            // The global threshold also checks rows beside bullseye centers.
-            let (proposals, cut) = centers_from_runs(
-                w,
-                h,
-                &|i| bits[i],
-                |y, out| row_cache(y, &bits[y * w..(y + 1) * w], out),
-                false,
-                mode == 0,
-            );
-            let (kept, more) = select_candidates(bits, w, h, proposals);
-            (kept, more || cut)
-        };
-        limited |= more;
         'candidate: for c in candidates {
             if results.iter().any(|d| {
                 let p = d
@@ -1367,10 +1364,12 @@ impl Search {
                 })
             });
             if !unresolved {
-                self.limited |= candidates.len() > 64;
+                self.limited |= candidates.len() > MAX_CANDIDATES;
                 continue;
             }
             let bits = images.get(mode);
+            self.limited |= candidates.len() > MAX_CANDIDATES;
+            let candidates = best_candidates(bits, w, h, candidates, |_, _| true);
             self.threshold_candidates(
                 Threshold {
                     bits,
@@ -1380,8 +1379,7 @@ impl Search {
                     mode,
                 },
                 regions,
-                &|_, row, out| crate::transition_offsets_into(row, out),
-                Some(candidates),
+                candidates,
             );
         }
     }
@@ -1400,61 +1398,14 @@ pub fn detect(
 ) -> (Vec<Detection>, bool) {
     let mut search = Search::new(policy);
     for mode in 0..4 {
-        if images.is_duplicate(mode) {
-            continue;
-        }
-        let (bits, rows) = images.get_with_runs(mode, row_step(w, h));
-        search.threshold(
-            Threshold {
-                bits,
-                gray,
-                width: w,
-                height: h,
-                mode,
-            },
-            regions,
-            &|y, row, out| rows.copy_or_extract(y, row, out),
-        );
+        search.threshold(images, [w, h], mode, false, regions);
     }
     // A bullseye's equal runs show only on rows through its one-module center, which a
     // row step above one module crosses or misses by phase. A sheet that read several
     // symbols also searches the rows between.
-    if row_step(w, h) > 1 && search.reads.len() >= SHEET_READS {
+    if crate::finder_budget::row_step(w, h) > 1 && search.reads.len() >= SHEET_READS {
         for mode in 0..4 {
-            if images.is_duplicate(mode) {
-                continue;
-            }
-            let bits = images.get(mode);
-            let (centers, cut) = centers_from_runs(
-                w,
-                h,
-                &|i| bits[i],
-                |y, out| crate::transition_offsets_into(&bits[y * w..(y + 1) * w], out),
-                true,
-                mode == 0,
-            );
-            // As in the first pass, at most `MAX_FITTED` proposals by support are
-            // checked: textures beside a sheet can yield thousands.
-            search.limited |= cut || centers.len() > MAX_FITTED;
-            let centers: Vec<Center> = centers
-                .into_iter()
-                .take(MAX_FITTED)
-                .filter(|c| is_bullseye(&|i| bits[i], w, h, c))
-                .collect();
-            if !centers.is_empty() {
-                search.threshold_candidates(
-                    Threshold {
-                        bits,
-                        gray,
-                        width: w,
-                        height: h,
-                        mode,
-                    },
-                    regions,
-                    &|_, row, out| crate::transition_offsets_into(row, out),
-                    Some(centers),
-                );
-            }
+            search.threshold(images, [w, h], mode, true, regions);
         }
     }
     search.contrast(images, w, h, regions);
@@ -1469,9 +1420,7 @@ mod lazy_threshold_tests {
     use super::*;
     fn compare(gray: &[u8], w: usize, h: usize, cut: u8) -> usize {
         let bits: Vec<_> = gray.iter().map(|&v| v <= cut).collect();
-        let (mut eager, eager_cut) = centers_with_rows(&bits, w, h, &|_, row, out| {
-            crate::transition_offsets_into(row, out);
-        });
+        let (mut eager, eager_cut) = centers_with_rows(&bits, w, h);
         eager.retain(|c| is_bullseye(&|i| bits[i], w, h, c));
         let (lazy, lazy_cut) = centers_gray(gray, w, h, cut);
         assert_eq!(eager_cut, lazy_cut);
@@ -1553,9 +1502,7 @@ mod bounded_work_tests {
                 let bits = pattern(w, h, |x, y| {
                     bullseye(x, y).unwrap_or_else(|| covered(x, y) && texture(x, y))
                 });
-                let (proposals, limited) = centers_with_rows(&bits, w, h, &|_, row, out| {
-                    crate::transition_offsets_into(row, out);
-                });
+                let (proposals, limited) = centers_with_rows(&bits, w, h);
                 assert!(limited, "{name}, {place}: the texture exhausts the checks");
                 let center = crate::numeric::usize_f32(cx / 4 * 4 + 2);
                 let middle = crate::numeric::usize_f32(cy / 4 * 4 + 2);
@@ -1623,9 +1570,7 @@ mod bounded_work_tests {
                 pattern(w, h, |x, y| (x / 5 + y / 5) % 2 == 0),
             ),
         ] {
-            let (proposals, _) = centers_with_rows(&bits, w, h, &|_, row, out| {
-                crate::transition_offsets_into(row, out);
-            });
+            let (proposals, _) = centers_with_rows(&bits, w, h);
             crate::take_finder_work();
             let _ = select_candidates(&bits, w, h, proposals);
             let work = crate::take_finder_work();
