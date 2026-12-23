@@ -605,15 +605,21 @@ fn insert(list: &mut Two, entry: (f32, Number)) {
 /// Weights of the digits of either half of EAN-13 and EAN-8.
 const WEIGHTS: [usize; 6] = [3, 1, 3, 1, 3, 1];
 
-/// The two cheapest strings of digits of each check sum, given the costs and weights.
-fn cheapest<'a>(digits: impl Iterator<Item = (&'a Costs, usize)>) -> [Two; 10] {
+/// The two cheapest strings of digits of each check sum, given the costs and weights, that cost
+/// less than `spare` more than the cheapest string of any digits.
+fn cheapest<'a>(digits: impl Iterator<Item = (&'a Costs, usize)>, spare: f32) -> [Two; 10] {
     let mut sums = [NONE; 10];
     sums[0][0] = (0., 0);
+    let mut most = spare;
     for (costs, weight) in digits {
         let mut next = [NONE; 10];
+        most += least(costs);
         for (sum, list) in sums.iter().enumerate() {
             for &(cost, digits) in list.iter().filter(|e| e.0.is_finite()) {
                 for ((v, digit), more) in (0..).zip(0..).zip(costs) {
+                    if cost + more >= most {
+                        continue;
+                    }
                     let to: usize = (sum + weight * v) % 10;
                     insert(&mut next[to], (cost + more, digits << 4 | digit));
                 }
@@ -641,8 +647,13 @@ fn upce_weights(last: usize) -> [usize; 6] {
     }
 }
 
-fn least(costs: &Costs) -> f32 {
+fn least(costs: &[f32]) -> f32 {
     costs.iter().copied().fold(f32::INFINITY, f32::min)
+}
+
+/// The least cost of any digits.
+fn bound<'a>(digits: impl Iterator<Item = &'a Costs>) -> f32 {
+    digits.map(|costs| least(costs)).sum()
 }
 
 /// The costs of six digits, from set `b` where `parity` has a bit, the first highest.
@@ -655,34 +666,42 @@ fn chosen<'a>(
     sets.map(move |(i, (a, b))| if parity >> (5 - i) & 1 == 1 { b } else { a })
 }
 
-/// The two cheapest UPC-E numbers in the sets `a` and `b` whose sets match their check
-/// digit.
-fn upce(a: &[Costs], b: &[Costs]) -> Two {
+/// The two cheapest UPC-E numbers in the sets `a` and `b` whose sets match their check digit,
+/// and the least cost of any digits.
+fn upce(a: &[Costs], b: &[Costs]) -> (Two, f32) {
+    let mut order: Vec<(f32, usize)> = UPCE_PARITY
+        .into_iter()
+        .map(|parity| bound(chosen(parity, a, b)))
+        .zip(0..)
+        .collect();
+    order.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+    let free = order[0].0;
     let mut best = NONE;
-    for (k, parity) in UPCE_PARITY.into_iter().enumerate() {
+    for (bound, k) in order {
         let (system, check) = (k / 10, k % 10);
+        let parity = UPCE_PARITY[k];
         let sets = chosen(parity, a, b);
-        if sets.clone().map(least).sum::<f32>() >= best[1].0 {
-            continue;
-        }
+        let Some(ends) = sets.clone().nth(5) else {
+            break;
+        };
         // The last digit sets the weights of the others.
         for lasts in [0..3, 3..4, 4..5, 5..10] {
+            let bound = bound - least(ends) + least(&ends[lasts.clone()]);
+            if bound >= best[1].0 {
+                continue;
+            }
             let weights = upce_weights(lasts.start);
-            let sums = cheapest(sets.clone().take(5).zip(weights));
+            let sums = cheapest(sets.clone().take(5).zip(weights), best[1].0 - bound);
             for (last, digit) in (0..).zip(0..).take(lasts.end).skip(lasts.start) {
                 let sum = (3 * system + weights[5] * last + check) % 10;
                 for &(cost, digits) in &sums[(10 - sum) % 10] {
                     let number = digits << 4 | digit | Number::from(parity) << SETS;
-                    let more = sets
-                        .clone()
-                        .nth(5)
-                        .map_or(f32::INFINITY, |costs| costs[last]);
-                    insert(&mut best, (cost + more, number));
+                    insert(&mut best, (cost + ends[last], number));
                 }
             }
         }
     }
-    best
+    (best, free)
 }
 
 /// The digits of a set, drawn in the places `digits` of a symbol.
@@ -922,19 +941,15 @@ impl Reader<'_> {
             set.digits.clone().map(costs).collect()
         });
         if self.symbol == Symbol::Upce {
-            let free = UPCE_PARITY
-                .map(|p| chosen(p, &a, &b).map(least).sum::<f32>())
-                .into_iter()
-                .fold(f32::INFINITY, f32::min);
-            return (upce(&a, &b), free);
+            return upce(&a, &b);
         }
-        let right = cheapest(c.iter().zip(WEIGHTS));
-        let rest: f32 = c.iter().map(least).sum();
+        let right = cheapest(c.iter().zip(WEIGHTS), f32::INFINITY);
+        let rest: f32 = bound(c.iter());
         // First digits, which only EAN-13 has, by the least cost of any digits with their sets.
         let firsts = if self.symbol == Symbol::Ean13 { 10 } else { 1 };
         let mut order: Vec<(f32, usize)> = (0..firsts)
             .map(|first| {
-                let left: f32 = chosen(PARITY[first], &a, &b).map(least).sum();
+                let left: f32 = bound(chosen(PARITY[first], &a, &b));
                 (left + rest, first)
             })
             .collect();
@@ -945,7 +960,10 @@ impl Reader<'_> {
             if bound >= best[1].0 {
                 break;
             }
-            let left = cheapest(chosen(PARITY[first], &a, &b).zip(WEIGHTS));
+            let left = cheapest(
+                chosen(PARITY[first], &a, &b).zip(WEIGHTS),
+                best[1].0 - bound,
+            );
             for (sum, list) in left.iter().enumerate() {
                 for &(cost, digits) in list.iter().filter(|e| e.0.is_finite()) {
                     for &(more, rest) in &right[(20 - sum - first) % 10] {
