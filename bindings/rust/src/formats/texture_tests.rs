@@ -54,9 +54,9 @@ fn texts(data: &[u8], mask: u64) -> Vec<String> {
         .collect()
 }
 
-/// The passes of other formats merge the unread regions only where they add something.
+/// The passes find a symbol in several boxes, some with its margins.
 #[test]
-fn unread_regions_beside_a_retail_symbol_stay() {
+fn no_region_is_left_on_a_symbol_that_was_read() {
     let ean13 = b"10100011010100111001001101100010010001011100101010111001010001001010000111010011100101001110101";
     let data = frame(|x, y| {
         let bar = x.checked_sub(60).and_then(|x| ean13.get(x / 2));
@@ -74,7 +74,7 @@ fn unread_regions_beside_a_retail_symbol_stay() {
         .scan_formats_typed_with_addons(image(&data), options, EAN13 | UPCA, EanAddOnPolicy::Ignore)
         .unwrap();
     assert_eq!(scan.barcodes.len(), 1);
-    assert_eq!(scan.undecoded.len(), 2);
+    assert_eq!(scan.undecoded.len(), 0, "{:?}", scan.undecoded);
 }
 
 /// Bars this faint give no box in the first vote.

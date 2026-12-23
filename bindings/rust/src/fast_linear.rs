@@ -1,7 +1,7 @@
 //! Public Low oriented linear fast path. Deliberately bounded, always reports deferred work.
 use crate::{
     Error, Image, ImageView, Quad, ScanOptions, Scanner,
-    geometry::lerp,
+    geometry::{lerp, middle},
     read::{Read, ReaderPayload, Region},
 };
 use barcode_multiformat::formats::{CODE39, CODE128, ITF, RETAIL_MASK};
@@ -211,7 +211,10 @@ pub(crate) fn scan(
             &mut reads,
         )?;
     }
-    let reads = finalize_reads(reads, &mut unread, image, mask);
+    let reads = drop_nested_short_retail(keep_one_per_symbol(
+        crate::linear_duplicates::merge_output(reads, image),
+        image,
+    ));
     let further = if sheet_scanned { sheet_count } else { 0 };
     let mut boxes = proposals;
     boxes.drain(local_count..local_count + 2);
@@ -252,22 +255,6 @@ fn recover_gray(
     Ok(())
 }
 
-fn finalize_reads(
-    reads: Vec<Read>,
-    unread: &mut Vec<Region>,
-    image: Image<'_>,
-    mask: u64,
-) -> Vec<Read> {
-    let reads = drop_nested_short_retail(keep_one_per_symbol(
-        crate::linear_duplicates::merge_output(reads, image),
-        image,
-    ));
-    if mask & !BOXES_ONLY != 0 {
-        crate::formats::drop_decoded(unread, &reads);
-    }
-    reads
-}
-
 /// One printed symbol holds one code: a UPC-E or EAN-8 read centred inside an EAN-13 or UPC-A
 /// read is a fragment of that symbol (its six or eight modules match part of the longer code)
 /// and is dropped. Broad selections add such fragments from the full-image linear sweep.
@@ -284,10 +271,7 @@ fn drop_nested_short_retail(mut reads: Vec<Read>) -> Vec<Read> {
         if !matches!(r.format.as_str(), "UPCE" | "EAN8") {
             return true;
         }
-        let centre = [
-            r.polygon.iter().map(|p| p[0]).sum::<f64>() / 4.,
-            r.polygon.iter().map(|p| p[1]).sum::<f64>() / 4.,
-        ];
+        let centre = middle(&r.polygon);
         !long
             .iter()
             .any(|q| crate::formats::contains_point(centre, q))
@@ -299,12 +283,6 @@ fn drop_nested_short_retail(mut reads: Vec<Read>) -> Vec<Read> {
 /// the longer read's long side), keep the best supported when the two overlap or one is a
 /// fragment (less than half the other's short side). Separate equal symbols stay apart.
 fn keep_one_per_symbol(mut reads: Vec<Read>, image: Image<'_>) -> Vec<Read> {
-    let centre = |q: &crate::Quad| {
-        [
-            q.iter().map(|p| p[0]).sum::<f64>() / 4.,
-            q.iter().map(|p| p[1]).sum::<f64>() / 4.,
-        ]
-    };
     let side = |q: &crate::Quad, k: usize| {
         (q[k][0] - q[(k + 1) % 4][0]).hypot(q[k][1] - q[(k + 1) % 4][1])
     };
@@ -313,9 +291,9 @@ fn keep_one_per_symbol(mut reads: Vec<Read>, image: Image<'_>) -> Vec<Read> {
     reads.sort_by_key(|r| std::cmp::Reverse(r.support));
     let mut kept: Vec<Read> = Vec::new();
     for r in reads {
-        let (c, l) = (centre(&r.polygon), long(&r.polygon));
+        let (c, l) = (middle(&r.polygon), long(&r.polygon));
         let duplicate = kept.iter().any(|k| {
-            let c2 = centre(&k.polygon);
+            let c2 = middle(&k.polygon);
             k.text == r.text
                 && k.format == r.format
                 && (c[0] - c2[0]).hypot(c[1] - c2[1]) < 0.5 * l.max(long(&k.polygon))

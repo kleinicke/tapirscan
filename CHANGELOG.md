@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `inspect` no longer lists the place of a code that was read under `undecoded` as well. In
+  Medium this concerned about four in ten entries of a scan for EAN and UPC codes.
 - The older EAN and UPC scanner is gone. Medium finds and reads these codes with the same
   steps as all other linear formats, which takes about 13 % less computing time with the
   default formats and 18 % less with EAN and UPC alone, for the same number of codes.

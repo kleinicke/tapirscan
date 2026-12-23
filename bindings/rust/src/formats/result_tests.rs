@@ -30,3 +30,19 @@ fn explicit_unread_regions_survive_without_diagnostics() {
     assert!(result.undecoded[0].format.is_none());
     assert!(result.diagnostics.is_none());
 }
+
+#[test]
+fn a_read_covers_a_box_around_it_but_not_one_of_several_labels() {
+    let at = |from: [f64; 2], to: [f64; 2]| [from, [to[0], from[1]], to, [from[0], to[1]]];
+    let read = at([20., 20.], [120., 60.]);
+    for (from, to, covered) in [
+        // The box of the whole label, and one of only a part of the bars.
+        ([5., 10.], [135., 75.], true),
+        ([25., 25.], [80., 50.], true),
+        // Three labels above each other, and two beside each other.
+        ([20., -30.], [120., 110.], false),
+        ([20., 20.], [240., 60.], false),
+    ] {
+        assert_eq!(covers(&read, &at(from, to)), covered, "{from:?} {to:?}");
+    }
+}

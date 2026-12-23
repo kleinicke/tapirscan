@@ -16,6 +16,7 @@
     clippy::many_single_char_names
 )]
 use super::{Effort, Error, Image, Proposal, Quad};
+use crate::geometry::middle;
 use barcode_multiformat::fast_profile::Sampler;
 
 /// Long side of the working raster; smaller images keep their resolution.
@@ -633,14 +634,7 @@ fn merge_split(out: Vec<(Proposal, usize)>) -> Vec<(Proposal, usize)> {
             if ((u[0] * by - u[1] * bx) / bw).abs() > 5_f64.to_radians().sin() {
                 continue;
             }
-            let ca = [
-                a.iter().map(|c| c[0]).sum::<f64>() / 4.,
-                a.iter().map(|c| c[1]).sum::<f64>() / 4.,
-            ];
-            let cb = [
-                q.iter().map(|c| c[0]).sum::<f64>() / 4.,
-                q.iter().map(|c| c[1]).sum::<f64>() / 4.,
-            ];
+            let (ca, cb) = (middle(&a), middle(&q));
             // Distance perpendicular to the scan axis; the bar direction need not be orthogonal.
             let dv = u[0] * (cb[1] - ca[1]) - u[1] * (cb[0] - ca[0]);
             let hp = (u[0] * vy - u[1] * vx).abs();
@@ -716,13 +710,7 @@ fn fragment_unions(out: &[(Proposal, usize)]) -> Vec<(Proposal, usize)> {
             }
             let along = |p: [f64; 2]| (p[0] - a[0][0]) * u[0] + (p[1] - a[0][1]) * u[1];
             let across = |p: [f64; 2]| (p[0] - a[0][0]) * n[0] + (p[1] - a[0][1]) * n[1];
-            let centre = |q: &Quad| {
-                [
-                    q.iter().map(|p| p[0]).sum::<f64>() / 4.,
-                    q.iter().map(|p| p[1]).sum::<f64>() / 4.,
-                ]
-            };
-            if (across(centre(&b)) - across(centre(&a))).abs() > 0.5 * ha.max(hb) {
+            if (across(middle(&b)) - across(middle(&a))).abs() > 0.5 * ha.max(hb) {
                 continue;
             }
             let (b0, b1) = b
@@ -1032,14 +1020,8 @@ mod tests {
         assert!(fine_boxes(frame, &[], &voted(&[])).is_none());
         assert!(fine_boxes(frame, &[rect(1100., 1000., 400.)], &voted(&[])).is_none());
         let boxes = fine_boxes(frame, &[small], &voted(&[])).expect("voted again");
-        let centre = |q: &Quad| {
-            [
-                q.iter().map(|p| p[0]).sum::<f64>() / 4.,
-                q.iter().map(|p| p[1]).sum::<f64>() / 4.,
-            ]
-        };
         let at_pattern = |q: &Quad, (x0, y0): (usize, usize)| {
-            let [x, y] = centre(q);
+            let [x, y] = middle(q);
             (x - x0 as f64 - 130.).abs() < 60. && (y - y0 as f64 - 50.).abs() < 30.
         };
         for &origin in &origins {
@@ -1134,10 +1116,7 @@ mod tests {
         let boxes = empty_frame_boxes(frame, &known).expect("voted again");
         assert!(
             boxes.iter().any(|p| {
-                let [cx, cy] = [
-                    p.polygon.iter().map(|q| q[0]).sum::<f64>() / 4.,
-                    p.polygon.iter().map(|q| q[1]).sum::<f64>() / 4.,
-                ];
+                let [cx, cy] = middle(&p.polygon);
                 (cx - x0 as f64 - 130.).abs() < 60. && (cy - y0 as f64 - 50.).abs() < 30.
             }),
             "{boxes:?}"

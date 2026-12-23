@@ -374,6 +374,8 @@ impl Scanner {
                 let known = &mut result.barcodes;
                 known.retain(|cut| cut.text == barcode.text || !covers(&barcode, cut));
                 if !known.iter().any(|known| same_place(known, &barcode)) {
+                    let unread = |at: &Quad| inside_share(at, &barcode.polygon) < 0.65;
+                    result.undecoded.retain(|region| unread(&region.polygon));
                     known.push(barcode);
                 }
             }

@@ -97,6 +97,11 @@ pub(crate) fn open_parts(quad: &crate::Quad, reads: &[crate::Quad]) -> Vec<crate
     parts
 }
 
+/// The mean of the corners.
+pub(crate) fn middle(q: &crate::Quad) -> [f64; 2] {
+    [0, 1].map(|axis| q.iter().map(|p| p[axis]).sum::<f64>() / 4.)
+}
+
 /// Same convex clipping and 0.65 reconciliation basis as the research host.
 pub(crate) fn overlap_quads(first_quad: &crate::Quad, second_quad: &crate::Quad) -> (f64, f64) {
     let first_area = signed_area(first_quad).abs();

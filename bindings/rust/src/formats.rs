@@ -42,10 +42,11 @@
 //! | and on a finer raster, more while they read                  |   | x |
 //! | deduplication; texture and fragments dropped; ranking        | x | x |
 use crate::format_registry::{ALL_FORMATS_MASK, LINEAR_MASK};
+use crate::geometry::{middle, overlap_quads};
 use crate::pipeline::Retail;
 use crate::read::{Read, Region};
 use crate::signal_recovery::CropCopy;
-use crate::{Effort, Error, Image, ScanOptions, Scanner, geometry::overlap_quads};
+use crate::{Effort, Error, Image, ScanOptions, Scanner};
 use barcode_multiformat::binarization::Images as Thresholds;
 use barcode_multiformat::formats::{
     AZTEC, CODE39, CODE128, DATA_BAR, DATA_BAR_EXPANDED, DATA_MATRIX, EAN8, EAN13, GS1_COMPOSITE,
@@ -156,7 +157,7 @@ impl Scanner {
         if found.is_empty() {
             found = self.look_again(image, options, EAN13, &reads.tried)?;
         }
-        let unread = retain_unresolved(unread_boxes(options, &boxes.proposals), &found);
+        let unread = unread_boxes(options, &boxes.proposals);
         ranked_result(
             image,
             found,
@@ -199,11 +200,9 @@ impl Scanner {
         if let Some(first) = first_result(image, &reads, &unread, None, options, &start)? {
             return Ok(first);
         }
-        let reads = distinct(reads);
-        let unread = retain_unresolved(unread, &reads);
         ranked_result(
             image,
-            crate::linear_duplicates::merge_output(reads, image),
+            crate::linear_duplicates::merge_output(distinct(reads), image),
             unread,
             unfinished,
             None,
@@ -243,7 +242,6 @@ impl Scanner {
             let found = found.long.iter().chain(&found.short).cloned();
             reads.extend(found.filter_map(|read| requested(read, mask)));
             unread = unread_boxes(options, &boxes.proposals);
-            drop_decoded(&mut unread, &reads);
         }
         let boxes = retail
             .as_ref()
@@ -288,12 +286,10 @@ impl Scanner {
                 .as_ref()
                 .map_or(&[][..], |retail| &retail.reads.tried);
             reads = self.look_again(image, options, mask, tried)?;
-            unread = retain_unresolved(unread, &reads);
         }
         self.look_at_sheet(image, mask, &mut reads)?;
         if had_extras {
             reads = distinct(reads);
-            unread = retain_unresolved(unread, &reads);
         }
         reads = crate::linear_duplicates::merge_output(reads, image);
         ranked_result(image, reads, unread, unfinished, boxes, options, &start)
@@ -334,13 +330,14 @@ fn first_result(
     }
     let mut candidates = crate::linear_duplicates::merge_output(reads.to_vec(), image);
     candidates.retain(Read::can_stop_early);
-    let unread = retain_unresolved(unread.to_vec(), &candidates);
+    let unread = unread.to_vec();
     let result = ranked_result(image, candidates, unread, true, boxes, options, start)?;
     Ok((!result.barcodes.is_empty()).then_some(result))
 }
 
-/// The checked reads in the order of their support, and the raw diagnostics of the scan, which
-/// list the `boxes` that it looked for linear symbols in.
+/// The checked reads in the order of their support, the `unread` regions that none of them
+/// lies on, and the raw diagnostics of the scan, which list the `boxes` that it looked for
+/// linear symbols in.
 pub(crate) fn ranked_result(
     image: Image<'_>,
     mut reads: Vec<Read>,
@@ -352,6 +349,7 @@ pub(crate) fn ranked_result(
 ) -> Result<EngineScan, Error> {
     drop_unprinted(&mut reads, image);
     rank_reads(&mut reads);
+    let unread = retain_unresolved(unread, &reads);
     let elapsed_ms = start.elapsed().as_secs_f64() * 1000.;
     let mut diagnostics = options.retain_diagnostics.then(|| {
         json!({
@@ -393,16 +391,12 @@ fn along_same_bars(long: &crate::Quad, short: &crate::Quad, across_limit: f64) -
     if (unit[0] * short_axis[0] + unit[1] * short_axis[1]).abs() < 0.95 * short_length {
         return false;
     }
-    let center = |q: &crate::Quad| {
-        q.iter()
-            .fold([0., 0.], |c, p| [c[0] + p[0] / 4., c[1] + p[1] / 4.])
-    };
-    let (origin, middle) = (long[0], center(long));
-    let across = |p: [f64; 2]| ((p[0] - middle[0]) * unit[1] - (p[1] - middle[1]) * unit[0]).abs();
+    let (origin, [x, y]) = (long[0], middle(long));
+    let across = |p: [f64; 2]| ((p[0] - x) * unit[1] - (p[1] - y) * unit[0]).abs();
     short.iter().all(|p| {
         let along = (p[0] - origin[0]) * unit[0] + (p[1] - origin[1]) * unit[1];
         (-0.05 * length..=1.05 * length).contains(&along)
-    }) && across(center(short)) <= across_limit * length
+    }) && across(middle(short)) <= across_limit * length
 }
 
 fn pharmacode_bars(read: &Read) -> Vec<bool> {
@@ -548,18 +542,24 @@ fn rank_reads(reads: &mut [Read]) {
     }
 }
 
+/// The regions apart from each other that no read covers.
 fn retain_unresolved(mut unread: Vec<Region>, reads: &[Read]) -> Vec<Region> {
-    drop_decoded(&mut unread, reads);
-    distinct_regions(unread)
-}
-
-/// Drop the regions that a read covers.
-pub(crate) fn drop_decoded(unread: &mut Vec<Region>, reads: &[Read]) {
     unread.retain(|region| {
         !reads
             .iter()
-            .any(|read| overlap_quads(&region.polygon, &read.polygon).1 >= 0.65)
+            .any(|read| covers(&read.polygon, &region.polygon))
     });
+    distinct_regions(unread)
+}
+
+/// Whether a read is that of a region: it covers most of it, or a good part around its middle,
+/// as in a box that holds the margins too. The middle one of three stacked labels does not.
+fn covers(read: &crate::Quad, region: &crate::Quad) -> bool {
+    let share = overlap_quads(region, read).1;
+    share >= 0.65
+        || share >= 0.4
+            && contains_point(middle(read), region)
+            && contains_point(middle(region), read)
 }
 
 fn distinct_regions(mut regions: Vec<Region>) -> Vec<Region> {
@@ -734,10 +734,8 @@ fn halved_frame(pixels: &[u8], width: usize, height: usize) -> (usize, usize, Ve
 
 /// Whether the centre of `inner` lies inside the convex quadrilateral `outer`.
 fn centre_inside(inner: &[[f32; 2]; 4], outer: &[[f32; 2]; 4]) -> bool {
-    let centre = inner
-        .iter()
-        .fold([0., 0.], |sum, p| [sum[0] + p[0] / 4., sum[1] + p[1] / 4.]);
-    contains_point(centre.map(f64::from), &outer.map(|p| p.map(f64::from)))
+    let [inner, outer] = [inner, outer].map(|q| q.map(|p| p.map(f64::from)));
+    contains_point(middle(&inner), &outer)
 }
 
 /// Map the polygons of a scan of a `[out_width, out_height]` copy to `[width, height]`.
@@ -918,13 +916,7 @@ pub(crate) fn fast_additional(
             unread.extend(reported_regions(scan.regions));
         }
     }
-    let reads = distinct(reads);
-    unread.retain(|region| {
-        !reads
-            .iter()
-            .any(|read| overlap_quads(&region.polygon, &read.polygon).1 >= 0.65)
-    });
-    Ok((reads, distinct_regions(unread)))
+    Ok((distinct(reads), unread))
 }
 
 /// Run the linear reader before primary discovery so strong reads can guide deep retries.
