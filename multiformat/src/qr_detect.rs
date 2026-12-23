@@ -866,11 +866,12 @@ fn top_left(triple: [&Finder; 3], longest: usize) -> usize {
 /// a cut through the whole histogram, the middle of the range does not depend on how much
 /// of the frame is dark, so it keeps the module widths of blurred symbols. An area whose
 /// range is below the least contrast is light: it holds only noise. A frame that is faint
-/// as a whole lowers that limit to half its own range.
+/// as a whole lowers that limit to half its own range, but not to that of sensor noise.
 pub(crate) fn binarize_midrange(gray: &[u8], w: usize, h: usize) -> Vec<bool> {
     const SAMPLES: usize = 32;
     const REACH: usize = 4;
     const LEAST_CONTRAST: u32 = 32;
+    const NOISE: u32 = 16;
     if w == 0 || h == 0 {
         return Vec::new();
     }
@@ -898,7 +899,7 @@ pub(crate) fn binarize_midrange(gray: &[u8], w: usize, h: usize) -> Vec<bool> {
     let [low, high] = ranges.iter().fold([u32::MAX, 0], |[low, high], range| {
         [low.min(range[0]), high.max(range[1])]
     });
-    let least_contrast = LEAST_CONTRAST.min((high - low).div_ceil(2)).max(1);
+    let least_contrast = LEAST_CONTRAST.min((high - low).div_ceil(2)).max(NOISE);
     let cuts: Vec<u8> = grid(&|x, y| {
         let [low, high, count] = around(x, y).fold([0; 3], |[low, high, count], i| {
             [low + ranges[i][0], high + ranges[i][1], count + 1]
@@ -2445,13 +2446,16 @@ pub(crate) mod policy_tests {
     #[test]
     fn faint_frames_keep_their_symbols_and_flat_areas_stay_light() {
         let side = 320;
-        let faint = stripes(side, |_| [100, 110]);
+        let faint = stripes(side, |_| [100, 120]);
         let bits = super::binarize_midrange(&faint, side, side);
         assert!((0..side * side).all(|i| bits[i] == (faint[i] == 100)));
         let part = stripes(side, |x| if x < 160 { [40, 220] } else { [180, 190] });
         let bits = super::binarize_midrange(&part, side, side);
         assert!((0..side * side).all(|i| i % side < 240 || !bits[i]));
         assert_eq!(bits[7], part[7] == 40);
+        let noise = (0..side * side).map(|i| [100, 107, 103, 114, 109][i * i % 11 % 5]);
+        let bits = super::binarize_midrange(&noise.collect::<Vec<u8>>(), side, side);
+        assert!(!bits.contains(&true));
     }
     #[test]
     fn small_frames_have_a_midrange_image() {

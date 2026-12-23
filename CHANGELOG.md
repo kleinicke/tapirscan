@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Blank frames with some sensor noise, such as a camera pointed at a wall, take less than
+  half the time.
 - Small blurred Data Matrix, Aztec and QR symbols, with modules of one to three pixels
   that run into each other, are now read from their outlines. On the test images, Medium
   reads 8,306 instead of 7,845 of 9,273 codes of all formats and Low 6,453 instead of
