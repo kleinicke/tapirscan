@@ -7,7 +7,10 @@
 //! spaced bar-like components into rows at any orientation, fits the tracker
 //! line through their centroids and classifies each bar by its extent on both
 //! sides. The postal format decoders interpret the bar states.
+use crate::blur::System;
 use crate::numeric::{f64_f32, usize_f64};
+use std::array::from_fn;
+use std::collections::VecDeque;
 
 /// One bar's state: which sides of the tracker band it extends to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -398,8 +401,11 @@ fn median(values: &mut [f64]) -> f64 {
     *values.select_nth_unstable_by(middle, f64::total_cmp).1
 }
 
-/// Principal direction of the member centroids, oriented like `previous`.
-fn fit_direction(blobs: &[Blob], members: &[usize], previous: [f64; 2]) -> [f64; 2] {
+/// A straight line: a point on it and its unit direction.
+type Line = ([f64; 2], [f64; 2]);
+
+/// The line through the member centroids, oriented like `previous`.
+fn fit_line(blobs: &[Blob], members: &[usize], previous: [f64; 2]) -> Line {
     let n = usize_f64(members.len());
     let (mx, my) = members.iter().fold((0., 0.), |(x, y), &i| {
         (x + blobs[i].c[0] / n, y + blobs[i].c[1] / n)
@@ -413,11 +419,8 @@ fn fit_direction(blobs: &[Blob], members: &[usize], previous: [f64; 2]) -> [f64;
     }
     let angle = 0.5 * (2. * xy).atan2(xx - yy);
     let u = [angle.cos(), angle.sin()];
-    if dot(u, previous) < 0. {
-        [-u[0], -u[1]]
-    } else {
-        u
-    }
+    let sign = if dot(u, previous) < 0. { -1. } else { 1. };
+    ([mx, my], u.map(|a| sign * a))
 }
 
 /// Reading direction across the members' long axes, oriented like `previous`.
@@ -446,24 +449,42 @@ fn shared(a: &Blob, b: &Blob, d: [f64; 2]) -> f64 {
 }
 
 /// Grow a row of evenly spaced bars from `seed` in both directions. Members are
-/// returned in reading order along the returned direction.
+/// returned in reading order along the returned direction. The next bar is compared with
+/// the last few, as spacing and width change along a row seen at an angle.
 fn chain(blobs: &[Blob], grid: &Grid, seed: usize) -> (Vec<usize>, [f64; 2]) {
     let s = &blobs[seed];
     let mut u = [-s.axis[1], s.axis[0]];
-    let width = s.width.max(1.);
-    let mut members = vec![seed];
-    let mut ends = [seed, seed];
-    let mut gaps: Vec<f64> = Vec::new();
-    let mut pitch: Option<f64> = None;
+    let mut members = VecDeque::from([seed]);
     // Neighbours share at least the tracker part. The smallest shared length
     // so far estimates it; comparing neighbours only tolerates shear and bends.
-    let mut tracker: Option<f64> = None;
+    let mut tracker = f64::INFINITY;
     let mut direction = 0;
     while direction < 2 {
         let sign = if direction == 0 { 1. } else { -1. };
         let d = up_of(u);
-        let current = &blobs[ends[direction]];
-        let (lo, hi) = pitch.map_or((1.2 * width, 6. * width), |p| (0.6 * p, 1.45 * p));
+        // The last bars, the outermost first.
+        let recent = members.len().min(RECENT);
+        let last: [&Blob; RECENT] = from_fn(|k| {
+            let k = k.min(recent - 1);
+            let k = if direction == 0 {
+                members.len() - 1 - k
+            } else {
+                k
+            };
+            &blobs[members[k]]
+        });
+        let current = last[0];
+        let mut widths = last.map(|b| b.width);
+        let width = median(&mut widths[..recent]).max(1.);
+        let (lo, hi) = if recent == 1 {
+            (1.2 * width, 6. * width)
+        } else {
+            let places = last.map(|b| dot(b.c, u));
+            let mut gaps: [f64; RECENT - 1] = from_fn(|k| (places[k] - places[k + 1]).abs());
+            let pitch = median(&mut gaps[..recent - 1]);
+            (0.6 * pitch, 1.45 * pitch)
+        };
+        let overlap = if recent == 1 { 0. } else { 0.6 * tracker }.max(0.4 * width);
         let next = |low: [f64; 2], high: [f64; 2], wide: bool| {
             let mut best: Option<(f64, usize)> = None;
             grid.within(low, high, |i| {
@@ -485,9 +506,7 @@ fn chain(blobs: &[Blob], grid: &Grid, seed: usize) -> (Vec<usize>, [f64; 2]) {
                 if q.length > 2. * q.width && dot(q.axis, d).abs() < 0.9 {
                     return;
                 }
-                if shared(current, q, d)
-                    >= tracker.map_or(0.4 * width, |t| (0.6 * t).max(0.4 * width))
-                {
+                if shared(current, q, d) >= overlap {
                     best = Some((du, i));
                 }
             });
@@ -518,25 +537,26 @@ fn chain(blobs: &[Blob], grid: &Grid, seed: usize) -> (Vec<usize>, [f64; 2]) {
             }
             next(low, high, true)
         });
-        if let Some((du, i)) = found {
-            members.push(i);
-            ends[direction] = i;
-            gaps.push(du);
-            let mut sorted = gaps.clone();
-            pitch = Some(median(&mut sorted));
-            let overlap = shared(current, &blobs[i], d);
-            tracker = Some(tracker.map_or(overlap, |t| t.min(overlap)));
-            u = axis_direction(blobs, &members, u);
-            if members.len() > 4 * MAX_ROW_BARS {
-                break;
-            }
-        } else {
+        let Some((_, i)) = found else {
             direction += 1;
+            continue;
+        };
+        tracker = tracker.min(shared(current, &blobs[i], d));
+        if direction == 0 {
+            members.push_back(i);
+        } else {
+            members.push_front(i);
+        }
+        u = axis_direction(blobs, members.make_contiguous(), u);
+        if members.len() > 4 * MAX_ROW_BARS {
+            break;
         }
     }
-    members.sort_by(|&a, &b| dot(blobs[a].c, u).total_cmp(&dot(blobs[b].c, u)));
-    (members, u)
+    (members.into(), u)
 }
+
+/// Bars of a row that the next one is compared with.
+const RECENT: usize = 8;
 
 /// Bars a row needs before the next one is also sought further along the bars.
 const WIDE_SEARCH_BARS: usize = 4;
@@ -578,7 +598,6 @@ fn classify(
     if members.len() < MIN_BARS || members.len() > MAX_ROW_BARS {
         return None;
     }
-    let u = axis_direction(blobs, members, u);
     let row = classify_as(blobs, members, u, ink, false);
     if row.is_some() || !two_state {
         return row;
@@ -594,9 +613,9 @@ fn classify_as(
     ink: &Ink<'_>,
     two_state: bool,
 ) -> Option<Row> {
-    let up = up_of(u);
-    let along = |row| classify_along(blobs, members, row, up, ink, two_state);
-    let first = along(fit_direction(blobs, members, u)).or_else(|| along(u))?;
+    let along = |line| classify_along(blobs, members, line, ink, two_state);
+    let line = fit_line(blobs, members, u);
+    let first = along(line).or_else(|| along((line.0, u)))?;
     let centred: Vec<usize> = members
         .iter()
         .zip(&first.bars)
@@ -606,7 +625,7 @@ fn classify_as(
     if centred.len() < 4 {
         return Some(first);
     }
-    along(fit_direction(blobs, &centred, u)).or(Some(first))
+    along(fit_line(blobs, &centred, u)).or(Some(first))
 }
 
 /// Cuts between short and tall bar ends for a two-state row: one side splits
@@ -647,10 +666,6 @@ fn two_state_cuts(tops: &[f64], bottoms: &[f64], pitch: f64) -> Option<(f64, f64
     }
 }
 
-fn cross(a: [f64; 2], b: [f64; 2]) -> f64 {
-    a[0] * b[1] - a[1] * b[0]
-}
-
 /// The threshold image a row was found in.
 struct Ink<'a> {
     bits: &'a [bool],
@@ -676,43 +691,118 @@ impl Ink<'_> {
     }
 }
 
-/// [`classify`] for row direction `row` and bar direction `up`.
+/// How evenly spaced bars seen at an angle lie along their centre line: pixels from a point on
+/// it by the number of the bar, which goes from -1 to 1.
+struct Course {
+    /// Numerator and the change of the divisor.
+    rise: f64,
+    middle: f64,
+    turn: f64,
+    /// From one bar to the next.
+    step: f64,
+}
+
+impl Course {
+    /// Most change of the divisor from the middle to an end: one end twice as near as the other.
+    const MOST_TURN: f64 = 0.4;
+
+    fn fit(places: &[f64]) -> Option<Self> {
+        let step = 2. / usize_f64(places.len() - 1);
+        let half = (places[places.len() - 1] - places[0]) / 2.;
+        let mut system = System::<3>::EMPTY;
+        for (i, place) in places.iter().enumerate() {
+            let (bar, place) = (usize_f64(i) * step - 1., place / half);
+            system.add(&[bar, 1., -bar * place].map(f64_f32), f64_f32(place));
+        }
+        let [rise, middle, turn] = system.solve(0., 1e-6)?.map(f64::from);
+        (turn.abs() < Self::MOST_TURN).then_some(Self {
+            rise: rise * half,
+            middle: middle * half,
+            turn,
+            step,
+        })
+    }
+    /// Size of what lies at bar `i` beside its size in the middle.
+    fn scale(&self, i: f64) -> f64 {
+        1. / (1. + self.turn * (i * self.step - 1.))
+    }
+    fn place(&self, i: f64) -> f64 {
+        (self.rise * (i * self.step - 1.) + self.middle) * self.scale(i)
+    }
+    /// Spacing in the middle.
+    fn pitch(&self) -> f64 {
+        (self.rise - self.middle * self.turn) * self.step
+    }
+}
+
+/// How far the bars lean from upright to `row`, per height: at a `place` of 0 and how much
+/// more at one of 1, as the lean changes along a row seen at an angle.
+fn leans(
+    blobs: &[Blob],
+    members: &[usize],
+    place: impl Fn(&Blob) -> f64,
+    row: [f64; 2],
+) -> Option<[f64; 2]> {
+    let mut system = System::<2>::EMPTY;
+    for b in members.iter().map(|&i| &blobs[i]) {
+        let (along, over) = (dot(b.axis, row), dot(b.axis, up_of(row)));
+        if over.abs() > 0.4 {
+            let weight = b.length - b.width;
+            system.add(
+                &[weight, weight * place(b)].map(f64_f32),
+                f64_f32(weight * along / over),
+            );
+        }
+    }
+    Some(system.solve(0., 1e-3)?.map(f64::from))
+}
+
+/// [`classify`] for the centre line of the row.
 fn classify_along(
     blobs: &[Blob],
     members: &[usize],
-    row: [f64; 2],
-    up: [f64; 2],
+    (origin, row): Line,
     ink: &Ink<'_>,
     two_state: bool,
 ) -> Option<Row> {
+    let normal = up_of(row);
+    let from_origin =
+        |b: &Blob, axis: [f64; 2]| dot([b.c[0] - origin[0], b.c[1] - origin[1]], axis);
+    let half = from_origin(&blobs[members[members.len() - 1]], row).max(1.);
+    let [lean, change] = leans(blobs, members, |b| from_origin(b, row) / half, row)?;
     // Bars far from upright to the row are not a four-state row.
-    let det = cross(row, up);
-    if det.abs() < 0.5 {
+    if lean.abs() + change.abs() > 1.7 {
         return None;
     }
-    let n = usize_f64(members.len());
-    let mean = members.iter().fold([0., 0.], |m, &i| {
-        [m[0] + blobs[i].c[0] / n, m[1] + blobs[i].c[1] / n]
-    });
-    // Oblique coordinates: centroid = mean + along * row + across * up.
-    let coordinates = |i: usize| {
-        let v = [blobs[i].c[0] - mean[0], blobs[i].c[1] - mean[1]];
-        (cross(v, up) / det, cross(row, v) / det)
+    let up = |along: f64| {
+        let lean = lean + change * along / half;
+        [normal[0] + lean * row[0], normal[1] + lean * row[1]].map(|v| v / lean.hypot(1.))
     };
-    let positions: Vec<f64> = members.iter().map(|&i| coordinates(i).0).collect();
-    let mut gaps: Vec<f64> = positions.windows(2).map(|w| w[1] - w[0]).collect();
-    let pitch = median(&mut gaps);
-    if gaps
-        .iter()
-        .any(|&gap| gap < 0.7 * pitch || gap > 1.3 * pitch)
-    {
+    // Oblique coordinates: centroid = origin + along * row + across * up.
+    let mut places = Vec::with_capacity(members.len());
+    let mut ends = Vec::with_capacity(members.len());
+    for b in members.iter().map(|&i| &blobs[i]) {
+        let up = up(from_origin(b, row));
+        let across = from_origin(b, normal) / dot(up, normal);
+        places.push(from_origin(b, row) - across * dot(up, row));
+        ends.push((across, b.half_along(up)));
+    }
+    let course = Course::fit(&places)?;
+    let pitch = course.pitch();
+    let even = |(i, gap): (usize, &[f64])| {
+        let i = usize_f64(i);
+        (0.7..1.3).contains(&((gap[1] - gap[0]) / (course.place(i + 1.) - course.place(i))))
+    };
+    if !(pitch > 0. && places.windows(2).enumerate().all(even)) {
         return None;
     }
-    let (tops, bottoms): (Vec<f64>, Vec<f64>) = members
+    // As large as the bars would be in the middle of the row.
+    let (tops, bottoms): (Vec<f64>, Vec<f64>) = ends
         .iter()
-        .map(|&i| {
-            let (offset, half) = (coordinates(i).1, blobs[i].half_along(up));
-            (offset + half, half - offset)
+        .enumerate()
+        .map(|(i, (across, half))| {
+            let scale = course.scale(usize_f64(i));
+            ((half + across) / scale, (half - across) / scale)
         })
         .unzip();
     let (top_cut, bottom_cut) = if two_state {
@@ -731,15 +821,11 @@ fn classify_along(
         .zip(&bottoms)
         .map(|(&t, &b)| Bar::new(t > top_cut, b > bottom_cut))
         .collect();
-    let (first, last) = (
-        positions[0] - pitch / 2.,
-        positions[positions.len() - 1] + pitch / 2.,
-    );
-    let point = |along: f64, across: f64| {
-        [
-            f64_f32(mean[0] + row[0] * along + up[0] * across),
-            f64_f32(mean[1] + row[1] * along + up[1] * across),
-        ]
+    // The point at a bar's number and a height, as high as it would be in the middle.
+    let point = |bar: f64, height: f64| {
+        let (along, across) = (course.place(bar), height * course.scale(bar));
+        let up = up(along);
+        [0, 1].map(|k| origin[k] + row[k] * along + up[k] * across)
     };
     // The next bar beyond an end would cross the centre line one pitch on, or
     // two where a bar is missing. Two of three lines through the tracker must
@@ -747,14 +833,8 @@ fn classify_along(
     let continues = |end: f64, sign: f64| {
         let lines = [-0.2, 0., 0.2].map(|across| {
             (0..=12).any(|step| {
-                let along = end + sign * pitch * (0.75 + 0.125 * f64::from(step));
-                let point = |shift: f64, across: f64| {
-                    [
-                        mean[0] + row[0] * (along + shift) + up[0] * across,
-                        mean[1] + row[1] * (along + shift) + up[1] * across,
-                    ]
-                };
-                let next = point(0., across * pitch);
+                let bar = end + sign * (0.75 + 0.125 * f64::from(step));
+                let next = point(bar, across * pitch);
                 if !ink.at(next) {
                     return false;
                 }
@@ -763,24 +843,25 @@ fn classify_along(
                 let beyond = |across: f64| {
                     [-0.25, 0., 0.25]
                         .iter()
-                        .any(|&shift| ink.at(point(shift * pitch, across)))
+                        .any(|&shift| ink.at(point(bar + shift, across)))
                 };
                 !(ink.inside(next) && beyond(1.3 * top) && beyond(-1.3 * bottom))
             })
         });
         lines.iter().filter(|&&hit| hit).count() >= 2
     };
-    let open = continues(positions[0], -1.) || continues(positions[positions.len() - 1], 1.);
+    let last = usize_f64(members.len() - 1);
     Some(Row {
         bars,
-        open,
+        open: continues(0., -1.) || continues(last, 1.),
         two_state,
         polygon: [
-            point(first, top),
-            point(last, top),
-            point(last, -bottom),
-            point(first, -bottom),
-        ],
+            point(-0.5, top),
+            point(last + 0.5, top),
+            point(last + 0.5, -bottom),
+            point(-0.5, -bottom),
+        ]
+        .map(|p| p.map(f64_f32)),
     })
 }
 
@@ -958,6 +1039,7 @@ pub mod testing {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::numeric::{f32_usize, usize_f32};
 
     /// Draw upright bars: pitch 4, width 2, tracker rows 6..10, full rows 0..16.
     fn draw(bars: &[Bar]) -> (Vec<bool>, usize, usize) {
@@ -989,6 +1071,38 @@ mod tests {
             "{:?}",
             row.bars
         );
+    }
+
+    #[test]
+    fn reads_rows_seen_at_an_angle() {
+        use crate::qr_detect::{homography, map};
+        use Bar::{Ascender as A, Descender as D, Full as F, Tracker as T};
+        let four = [A, T, F, D, A, F, T, D, A, T, D, F, F].repeat(3);
+        let two = [F, D, D, F, D, F, D, D, D, F, D, F, F].repeat(3);
+        let (width, height) = (520, 160);
+        let count = usize_f32(four.len());
+        // The left end is twice as near as the right one.
+        let seen = [[60., 20.], [460., 60.], [460., 100.], [60., 100.]];
+        let to_bars = homography(seen, [[0., 0.], [count, 0.], [count, 1.], [0., 1.]]);
+        let to_bars = to_bars.expect("a plain quadrilateral");
+        for (bars, two_state) in [(four, false), (two, true)] {
+            let ink = |i: usize| {
+                let pixel = [i % width, i / width].map(|v| usize_f32(v) + 0.5);
+                let [bar, across] = map(&to_bars, pixel[0], pixel[1]);
+                let Some(state) = bars.get(f32_usize(bar)).filter(|_| bar >= 0.) else {
+                    return false;
+                };
+                let up = (0. ..0.5).contains(&across) && (state.up() || across > 0.35);
+                let down = (0.5..1.).contains(&across) && (state.down() || across < 0.65);
+                bar.fract() < 0.5 && (up || down)
+            };
+            let bits: Vec<bool> = (0..width * height).map(ink).collect();
+            let (rows, _) = rows(&bits, width, height, two_state);
+            assert_eq!(rows.len(), 1);
+            let row = &rows[0];
+            assert!(row.bars == bars || row.rotated().bars == bars);
+            assert_eq!((row.two_state, row.open), (two_state, false));
+        }
     }
 
     #[test]
