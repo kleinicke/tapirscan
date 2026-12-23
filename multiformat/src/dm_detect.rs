@@ -5,33 +5,27 @@ type Point = [f32; 2];
 fn cross(a: Point, b: Point, c: Point) -> f32 {
     (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
 }
+/// Append `point` to the convex chain `chain`, whose first `fixed` points stay.
+fn extend_chain(chain: &mut Vec<Point>, fixed: usize, point: Point) {
+    while chain.len() > fixed && cross(chain[chain.len() - 2], chain[chain.len() - 1], point) <= 0.
+    {
+        chain.pop();
+    }
+    chain.push(point);
+}
 pub(crate) fn hull(mut points: Vec<Point>) -> Vec<Point> {
     points.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
     points.dedup();
-    sorted_hull(points)
-}
-/// Monotone chain over points already sorted by x, then y, without duplicates.
-fn sorted_hull(points: Vec<Point>) -> Vec<Point> {
     if points.len() < 4 {
         return points;
     }
     let mut result = Vec::new();
-    for &p in &points {
-        while result.len() >= 2
-            && cross(result[result.len() - 2], result[result.len() - 1], p) <= 0.
-        {
-            result.pop();
-        }
-        result.push(p);
+    for &point in &points {
+        extend_chain(&mut result, 1, point);
     }
-    let len = result.len();
-    for &p in points.iter().rev().skip(1) {
-        while result.len() > len
-            && cross(result[result.len() - 2], result[result.len() - 1], p) <= 0.
-        {
-            result.pop();
-        }
-        result.push(p);
+    let fixed = result.len();
+    for &point in points.iter().rev().skip(1) {
+        extend_chain(&mut result, fixed, point);
     }
     result.pop();
     result
@@ -217,9 +211,9 @@ pub(crate) struct Component {
     pub(crate) x1: usize,
     pub(crate) y0: usize,
     pub(crate) y1: usize,
-    // First entry of the component's run list. The hull needs only each row's
-    // leftmost and rightmost point, which `component_hull` reduces the runs to.
+    // First and last entry of the component's run list.
     head: usize,
+    tail: usize,
 }
 
 // Union-find parents are kept apart from the component data: lookups walk a
@@ -301,33 +295,55 @@ struct Run {
     next: usize,
 }
 
-/// Components with the run lists that [`Components::spans`] walks.
+/// Components with the lists of their row extremes.
 pub(crate) struct Components {
     pub(crate) list: Vec<Component>,
     runs: Vec<Run>,
 }
 
 impl Components {
-    /// The row spans of `component`.
-    pub(crate) fn spans(&self, component: &Component) -> impl Iterator<Item = Span> + '_ {
-        std::iter::successors(Some(component.head), move |&run| {
-            Some(self.runs[run].next).filter(|&next| next != NO_RUN)
-        })
-        .map(move |run| self.runs[run].span)
+    /// The convex hull of the pixel centers of `component`, from its leftmost and there
+    /// topmost point.
+    pub(crate) fn hull(&self, component: &Component) -> Vec<Point> {
+        // A union may append older rows behind newer ones, and rows twice.
+        let mut rows = vec![[usize::MAX, 0]; component.y1 + 1 - component.y0];
+        let mut next = component.head;
+        while next != NO_RUN {
+            let run = self.runs[next];
+            let [left, right] = &mut rows[run.span.y - component.y0];
+            *left = run.span.left.min(*left);
+            *right = run.span.right.max(*right);
+            next = run.next;
+        }
+        // An eight-connected component has pixels on all of its rows, so that its hull
+        // runs down the right ends of the rows and up the left ones.
+        let center = |x: usize, row: usize| {
+            [x, component.y0 + row].map(|v| crate::numeric::usize_f32(v) + 0.5)
+        };
+        let mut hull = vec![center(rows[0][0], 0)];
+        for (y, [_, right]) in rows.iter().enumerate() {
+            extend_chain(&mut hull, 1, center(right - 1, y));
+        }
+        let fixed = hull.len();
+        for (y, [left, _]) in rows.iter().enumerate().rev() {
+            extend_chain(&mut hull, fixed, center(*left, y));
+        }
+        hull.pop();
+        let first = (0..hull.len()).min_by(|&a, &b| {
+            let [a, b] = [hull[a], hull[b]];
+            a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1]))
+        });
+        hull.rotate_left(first.unwrap_or(0));
+        hull
     }
 }
 
 /// Union-find state of `fast_components_impl`, fed one row of runs at a time.
-/// The statistics and run list of a label are current only while it is a root.
+/// The component of a label is current only while the label is a root.
 #[derive(Default)]
 struct Labeller {
     parents: Vec<usize>,
-    origin: Vec<usize>,
-    count: Vec<usize>,
-    // Inclusive bounds x0, x1, y0, y1.
-    bounds: Vec<[usize; 4]>,
-    // First and last run of each root's list.
-    ends: Vec<[usize; 2]>,
+    labels: Vec<Component>,
     runs: Vec<Run>,
     previous: Vec<(usize, usize, usize)>,
     current: Vec<(usize, usize, usize)>,
@@ -355,34 +371,42 @@ impl Labeller {
                 };
                 overlap += 1;
             }
-            let span = Span { y, left, right };
+            let end = self.runs.len();
+            let run = Run {
+                span: Span { y, left, right },
+                next: NO_RUN,
+            };
             // Lookups and unions return roots, so `label` is a root here.
             if label == NO_RUN {
                 label = self.parents.len();
                 self.parents.push(label);
-                self.origin.push(row + left);
-                self.count.push(right - left);
-                self.bounds.push([left, right - 1, y, y]);
-                self.ends.push([self.runs.len(); 2]);
-                self.runs.push(Run { span, next: NO_RUN });
+                self.labels.push(Component {
+                    origin: row + left,
+                    count: right - left,
+                    x0: left,
+                    x1: right - 1,
+                    y0: y,
+                    y1: y,
+                    head: end,
+                    tail: end,
+                });
+                self.runs.push(run);
             } else {
-                self.count[label] += right - left;
-                let bounds = &mut self.bounds[label];
-                bounds[0] = bounds[0].min(left);
-                bounds[1] = bounds[1].max(right - 1);
-                bounds[3] = y;
+                let component = &mut self.labels[label];
+                component.count += right - left;
+                component.x0 = component.x0.min(left);
+                component.x1 = component.x1.max(right - 1);
+                component.y1 = y;
                 // The hull needs only each row's extremes: a run on the row of
                 // the list's last entry widens that entry.
-                let last = self.ends[label][1];
-                let tail = &mut self.runs[last].span;
-                if tail.y == y {
-                    tail.left = tail.left.min(left);
-                    tail.right = tail.right.max(right);
+                let tail = &mut self.runs[component.tail];
+                if tail.span.y == y {
+                    tail.span.left = tail.span.left.min(left);
+                    tail.span.right = tail.span.right.max(right);
                 } else {
-                    let run = self.runs.len();
-                    self.runs.push(Run { span, next: NO_RUN });
-                    self.runs[last].next = run;
-                    self.ends[label][1] = run;
+                    tail.next = end;
+                    component.tail = end;
+                    self.runs.push(run);
                 }
             }
             current.push((left, right, label));
@@ -393,55 +417,34 @@ impl Labeller {
 
     /// Unite the components of roots `a` and `b` and return the new root.
     fn union(&mut self, a: usize, b: usize) -> usize {
-        let Self {
-            parents,
-            origin,
-            count,
-            bounds,
-            ends,
-            runs,
-            ..
-        } = self;
         if a == b {
             return a;
         }
-        let (root, child) = if count[a] >= count[b] { (a, b) } else { (b, a) };
-        parents[child] = root;
-        origin[root] = origin[root].min(origin[child]);
-        count[root] += count[child];
-        let child_bounds = bounds[child];
-        let root_bounds = &mut bounds[root];
-        root_bounds[0] = root_bounds[0].min(child_bounds[0]);
-        root_bounds[1] = root_bounds[1].max(child_bounds[1]);
-        root_bounds[2] = root_bounds[2].min(child_bounds[2]);
-        root_bounds[3] = root_bounds[3].max(child_bounds[3]);
-        let [child_first, child_last] = ends[child];
-        runs[ends[root][1]].next = child_first;
-        ends[root][1] = child_last;
+        let larger = self.labels[a].count >= self.labels[b].count;
+        let (root, child) = if larger { (a, b) } else { (b, a) };
+        self.parents[child] = root;
+        let child = self.labels[child].clone();
+        let component = &mut self.labels[root];
+        component.origin = component.origin.min(child.origin);
+        component.count += child.count;
+        component.x0 = component.x0.min(child.x0);
+        component.x1 = component.x1.max(child.x1);
+        component.y0 = component.y0.min(child.y0);
+        component.y1 = component.y1.max(child.y1);
+        self.runs[component.tail].next = child.head;
+        component.tail = child.tail;
         root
     }
 
     /// The eligible components (all of them for tests).
     fn finish(self, retain_ineligible_for_test: bool) -> Components {
-        let mut list = Vec::new();
-        for (label, &parent) in self.parents.iter().enumerate() {
-            if parent != label {
-                continue;
-            }
-            let [x0, x1, y0, y1] = self.bounds[label];
-            let component = Component {
-                origin: self.origin[label],
-                count: self.count[label],
-                x0,
-                x1,
-                y0,
-                y1,
-                head: self.ends[label][0],
-            };
-            if retain_ineligible_for_test || component_is_eligible(&component) {
-                list.push(component);
-            }
-        }
+        let labels = self.labels.into_iter().zip(self.parents).enumerate();
+        let list = labels
+            .filter(|(label, (component, parent))| {
+                label == parent && (retain_ineligible_for_test || component_is_eligible(component))
+            })
+            .map(|(_, (component, _))| component)
+            .collect();
         Components {
             list,
             runs: self.runs,
@@ -449,16 +452,16 @@ impl Labeller {
     }
 }
 
-/// Append `spans`, at least one, to `runs` as one list and return its first entry.
+/// Append `spans`, at least one, to `runs` as one list and return its first and last entry.
 #[cfg(test)]
-fn push_run_list(runs: &mut Vec<Run>, spans: impl Iterator<Item = Span>) -> usize {
+fn push_run_list(runs: &mut Vec<Run>, spans: impl Iterator<Item = Span>) -> (usize, usize) {
     let head = runs.len();
     for span in spans {
         let next = runs.len() + 1;
         runs.push(Run { span, next });
     }
     runs.last_mut().expect("a component has a row").next = NO_RUN;
-    head
+    (head, runs.len() - 1)
 }
 
 // Flood-fill reference extractor; tests check the streaming labeller against it.
@@ -551,7 +554,7 @@ fn flood_fill_components_impl(
             && height >= 7
             && crate::numeric::usize_f32(count) / crate::numeric::usize_f32(width * height) <= 0.92;
         if eligible || retain_ineligible_for_test {
-            let head = push_run_list(
+            let (head, tail) = push_run_list(
                 &mut runs,
                 touched_rows.iter().map(|&y| Span {
                     y,
@@ -567,6 +570,7 @@ fn flood_fill_components_impl(
                 y0,
                 y1,
                 head,
+                tail,
             });
         }
         for &y in &touched_rows {
@@ -578,71 +582,6 @@ fn flood_fill_components_impl(
         list: components,
         runs,
     }
-}
-
-pub(crate) fn component_hull(
-    spans: impl Iterator<Item = Span>,
-    row_min: &mut [usize],
-    row_max: &mut [usize],
-    touched_rows: &mut Vec<usize>,
-) -> Vec<Point> {
-    // A union may append older child rows behind newer parent rows, so spans
-    // are not necessarily ordered. `hull` sorts its input and depends only on
-    // these per-row extrema, so reduce them in image-height scratch rather than
-    // sorting all raw spans and allocating a boundary sized to their count.
-    for span in spans {
-        if row_min[span.y] == usize::MAX {
-            touched_rows.push(span.y);
-        }
-        row_min[span.y] = row_min[span.y].min(span.left);
-        row_max[span.y] = row_max[span.y].max(span.right);
-    }
-    // Below 2^22 every boundary coordinate, a whole number plus or minus one
-    // half, is exact in f32. Sorting the integer pixel coordinates then gives
-    // the order and duplicates of `hull`'s float sort, at a fraction of its cost.
-    let exact = row_min.len() < 1 << 22
-        && touched_rows
-            .iter()
-            .all(|&y| row_max[y] < 1 << 22 && row_min[y] < 1 << 22);
-    if !exact {
-        let mut boundary = Vec::with_capacity(touched_rows.len() * 2);
-        for &y in touched_rows.iter() {
-            boundary.push([
-                crate::numeric::usize_f32(row_min[y]) + 0.5,
-                crate::numeric::usize_f32(y) + 0.5,
-            ]);
-            boundary.push([
-                crate::numeric::usize_f32(row_max[y]) - 0.5,
-                crate::numeric::usize_f32(y) + 0.5,
-            ]);
-            row_min[y] = usize::MAX;
-            row_max[y] = 0;
-        }
-        touched_rows.clear();
-        return hull(boundary);
-    }
-    // Pixel column `x` stands for the boundary point x + 1/2: the leftmost
-    // pixel of a row, and the rightmost one, `row_max - 1`.
-    let mut keys = Vec::with_capacity(touched_rows.len() * 2);
-    for &y in touched_rows.iter() {
-        keys.push((row_min[y], y));
-        keys.push((row_max[y] - 1, y));
-        row_min[y] = usize::MAX;
-        row_max[y] = 0;
-    }
-    touched_rows.clear();
-    keys.sort_unstable();
-    keys.dedup();
-    let boundary = keys
-        .into_iter()
-        .map(|(x, y)| {
-            [
-                crate::numeric::usize_f32(x) + 0.5,
-                crate::numeric::usize_f32(y) + 0.5,
-            ]
-        })
-        .collect();
-    sorted_hull(boundary)
 }
 
 /// Background texture in large photos binarizes into long thin lines whose pixel
@@ -664,6 +603,9 @@ fn component_is_eligible(component: &Component) -> bool {
             <= 0.92
 }
 
+/// The outline of a candidate, and the corner completed from the other three if one was:
+/// the corner between the clock tracks is a light module.
+type Proposal = ([Point; 4], Option<usize>);
 /// Base proposals (about four per component) a frame's candidate list gathers.
 const BASE_PROPOSALS: usize = 100;
 /// The candidate list of a frame that read [`DENSE_READS`] symbols from a full list.
@@ -672,26 +614,17 @@ const DENSE_BASE_PROPOSALS: usize = 400;
 const DENSE_READS: usize = 8;
 /// Share of its bounding box below which a component ranks after all fuller ones.
 const SPARSE_FILL: f32 = 0.03;
-fn proposals_from_components(
-    components: Components,
-    h: usize,
-    base_limit: usize,
-) -> (Vec<[Point; 4]>, bool) {
-    let mut row_min = vec![usize::MAX; h];
-    let mut row_max = vec![0; h];
-    let mut touched_rows = Vec::new();
+fn proposals_from_components(components: &Components, base_limit: usize) -> (Vec<Proposal>, bool) {
     // The final proposal order is compact before sparse components, then
     // descending component size, then origin (unique per component). The
     // hull test below only drops components, so building hulls and
     // quadrilaterals lazily in that order, until the proposal budget is
     // filled, gives the same proposals.
-    let Components { list, runs } = components;
-    let components = Components {
-        list: Vec::new(),
-        runs,
-    };
-    let mut eligible_components: Vec<Component> =
-        list.into_iter().filter(component_is_eligible).collect();
+    let mut eligible_components: Vec<&Component> = components
+        .list
+        .iter()
+        .filter(|component| component_is_eligible(component))
+        .collect();
     eligible_components.sort_unstable_by(|a, b| {
         component_is_sparse(a)
             .cmp(&component_is_sparse(b))
@@ -702,12 +635,7 @@ fn proposals_from_components(
     let mut base_count = 0;
     let mut limited = false;
     for component in eligible_components {
-        let polygon = component_hull(
-            components.spans(&component),
-            &mut row_min,
-            &mut row_max,
-            &mut touched_rows,
-        );
+        let polygon = components.hull(component);
         let mut area = 0_f32;
         let mut perimeter = 0_f32;
         for i in 0..polygon.len() {
@@ -724,43 +652,20 @@ fn proposals_from_components(
         {
             continue;
         }
-        let Component {
-            count,
-            x0,
-            x1,
-            y0,
-            y1,
-            ..
-        } = component;
+        let &Component { x0, x1, y0, y1, .. } = component;
         let before = proposals.len();
         if let Some(q) = rotated_rectangle(&polygon) {
-            proposals.push((count, q));
+            proposals.push((q, None));
         }
         if let Some(q) = enclosing_quad(&polygon, 0., &mut limited) {
-            proposals.push((count, q));
+            proposals.push((q, None));
         }
         let inscribed = quad(polygon);
         if let Some(q) = inscribed {
-            proposals.push((count, q));
+            proposals.push((q, None));
         }
-        proposals.push((
-            count,
-            [
-                [crate::numeric::usize_f32(x0), crate::numeric::usize_f32(y0)],
-                [
-                    crate::numeric::usize_f32(x1) + 1.,
-                    crate::numeric::usize_f32(y0),
-                ],
-                [
-                    crate::numeric::usize_f32(x1) + 1.,
-                    crate::numeric::usize_f32(y1) + 1.,
-                ],
-                [
-                    crate::numeric::usize_f32(x0),
-                    crate::numeric::usize_f32(y1) + 1.,
-                ],
-            ],
-        ));
+        let [x0, x1, y0, y1] = [x0, x1 + 1, y0, y1 + 1].map(crate::numeric::usize_f32);
+        proposals.push(([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], None));
         base_count += proposals.len() - before;
         // A clock-track corner may be entirely white/disconnected. Three
         // observed corners still define an affine completion of that corner.
@@ -774,7 +679,7 @@ fn proposals_from_components(
                 if (completed[i][0] - q[i][0]).hypot(completed[i][1] - q[i][1]) < 1. {
                     continue;
                 }
-                proposals.push((count, completed));
+                proposals.push((completed, Some(i)));
             }
         }
         if base_count > base_limit {
@@ -783,18 +688,7 @@ fn proposals_from_components(
     }
     limited |= base_count > base_limit || proposals.len() > 2 * base_limit;
     proposals.truncate(2 * base_limit);
-    (proposals.into_iter().map(|p| p.1).collect(), limited)
-}
-
-/// The candidates of `image` and of its inverse.
-fn candidate_pair(
-    image: &[bool],
-    w: usize,
-    h: usize,
-    base_limit: usize,
-) -> [(Vec<[Point; 4]>, bool); 2] {
-    fast_component_pair(image, w, h)
-        .map(|components| proposals_from_components(components, h, base_limit))
+    (proposals, limited)
 }
 
 #[cfg(test)]
@@ -809,10 +703,7 @@ mod component_fastpath_tests {
         hull: Vec<Point>,
     }
 
-    fn signatures(components: &Components, h: usize) -> Vec<ComponentSignature> {
-        let mut row_min = vec![usize::MAX; h];
-        let mut row_max = vec![0; h];
-        let mut touched_rows = Vec::new();
+    fn signatures(components: &Components) -> Vec<ComponentSignature> {
         let mut signatures: Vec<_> = components
             .list
             .iter()
@@ -820,12 +711,7 @@ mod component_fastpath_tests {
                 origin: component.origin,
                 count: component.count,
                 bounds: (component.x0, component.x1, component.y0, component.y1),
-                hull: component_hull(
-                    components.spans(component),
-                    &mut row_min,
-                    &mut row_max,
-                    &mut touched_rows,
-                ),
+                hull: components.hull(component),
             })
             .collect();
         signatures.sort_by_key(|component| component.origin);
@@ -834,47 +720,48 @@ mod component_fastpath_tests {
 
     fn assert_streaming_matches_flood_fill(image: &[bool], w: usize, h: usize) {
         assert_eq!(
-            signatures(&fast_all_components(image, w, h), h),
-            signatures(&flood_fill_all_components(image, w, h), h),
+            signatures(&fast_all_components(image, w, h)),
+            signatures(&flood_fill_all_components(image, w, h)),
             "component count, bounds, row extremes, or hull changed"
         );
         assert_eq!(
-            proposals_from_components(fast_components(image, w, h), h, BASE_PROPOSALS),
-            proposals_from_components(flood_fill_components(image, w, h), h, BASE_PROPOSALS),
+            proposals_from_components(&fast_components(image, w, h), BASE_PROPOSALS),
+            proposals_from_components(&flood_fill_components(image, w, h), BASE_PROPOSALS),
             "proposal order or geometry changed"
         );
         let inverse: Vec<bool> = image.iter().map(|&bit| !bit).collect();
         let [direct, inverted] = fast_component_pair(image, w, h);
         assert_eq!(
-            signatures(&direct, h),
-            signatures(&fast_components(image, w, h), h),
+            signatures(&direct),
+            signatures(&fast_components(image, w, h)),
             "paired labelling changed the direct components"
         );
         assert_eq!(
-            signatures(&inverted, h),
-            signatures(&fast_components(&inverse, w, h), h),
+            signatures(&inverted),
+            signatures(&fast_components(&inverse, w, h)),
             "paired labelling changed the inverse components"
         );
-        let mut row_min = vec![usize::MAX; h];
-        let mut row_max = vec![0; h];
-        let mut touched_rows = Vec::new();
-        for components in [
-            fast_all_components(image, w, h),
-            fast_all_components(&inverse, w, h),
-        ] {
+        for components in [direct, inverted] {
             for component in &components.list {
                 assert_eq!(
-                    component_hull(
-                        components.spans(component),
-                        &mut row_min,
-                        &mut row_max,
-                        &mut touched_rows,
-                    ),
-                    sorted_component_hull_reference(components.spans(component).collect()),
-                    "integer-sorted hull differs from the float-sorted hull"
+                    components.hull(component),
+                    sorted_component_hull_reference(spans(&components, component)),
+                    "the hull differs from that of the sorted row ends"
                 );
             }
         }
+    }
+
+    /// The entries of the run list of `component`.
+    fn spans(components: &Components, component: &Component) -> Vec<Span> {
+        let mut spans = Vec::new();
+        let mut next = component.head;
+        while next != NO_RUN {
+            spans.push(components.runs[next].span);
+            next = components.runs[next].next;
+        }
+        assert_eq!(components.runs[component.tail].next, NO_RUN);
+        spans
     }
 
     fn sorted_component_hull_reference(mut spans: Vec<Span>) -> Vec<Point> {
@@ -905,34 +792,38 @@ mod component_fastpath_tests {
     }
 
     #[test]
-    fn row_scratch_preserves_sorted_span_hull_with_duplicates_and_collinear_rows() {
-        // Late root unions can put the same row in non-adjacent entries.
-        // Include repeated endpoints and collinear rows so `hull` receives
-        // the same point set as `sorted_component_hull_reference`.
+    fn a_hull_joins_the_repeated_and_unordered_rows_of_a_run_list() {
+        // Late unions put rows behind newer ones, and the same row in entries apart.
         let spans = [
-            (5, 5, 12),
-            (9, 8, 9),
+            (3, 5, 12),
+            (5, 8, 9),
             (1, 2, 15),
-            (5, 5, 12),
-            (9, 8, 9),
-            (3, 3, 14),
-            (7, 6, 11),
+            (3, 5, 12),
+            (5, 7, 9),
+            (2, 3, 14),
+            (4, 6, 11),
         ]
         .map(|(y, left, right)| Span { y, left, right });
-        let mut row_min = vec![usize::MAX; 10];
-        let mut row_max = vec![0; 10];
-        let mut touched_rows = Vec::new();
+        let mut runs = Vec::new();
+        let (head, tail) = push_run_list(&mut runs, spans.into_iter());
+        let component = Component {
+            origin: 0,
+            count: 34,
+            x0: 2,
+            x1: 14,
+            y0: 1,
+            y1: 5,
+            head,
+            tail,
+        };
+        let components = Components {
+            list: Vec::new(),
+            runs,
+        };
         assert_eq!(
-            component_hull(
-                spans.into_iter(),
-                &mut row_min,
-                &mut row_max,
-                &mut touched_rows,
-            ),
+            components.hull(&component),
             sorted_component_hull_reference(spans.to_vec())
         );
-        assert!(touched_rows.is_empty(), "{touched_rows:?}");
-        assert!(row_min.iter().all(|&value| value == usize::MAX));
     }
 
     fn paint(image: &mut [bool], w: usize, x: usize, y: usize) {
@@ -993,7 +884,7 @@ mod component_fastpath_tests {
         let components = fast_all_components(&image, w, h);
         assert_eq!(components.list.len(), 1);
         // One entry per row: the two runs of the second row share theirs.
-        assert_eq!(components.spans(&components.list[0]).count(), 2);
+        assert_eq!(spans(&components, &components.list[0]).len(), 2);
         assert_streaming_matches_flood_fill(&image, w, h);
     }
 
@@ -1297,8 +1188,14 @@ fn l_border_edges(image: &[bool], w: usize, h: usize, quad: [Point; 4]) -> [usiz
 /// The edge counts of [`l_border_edges`] when two adjacent sides are mostly solid (at
 /// least 18 of 24 samples), else `None`. Every such pair holds one of the sides 0 and 2,
 /// so a quad with neither is rejected after those two; and when side 0 is not solid, side 2
-/// is measured only for whether it is.
-fn l_border_admitted(image: &[bool], w: usize, h: usize, quad: [Point; 4]) -> Option<[usize; 4]> {
+/// is measured only for whether it is. A quad whose corner `completed` had no ink has its
+/// L on the two sides away from that corner, and only those are measured.
+fn l_border_admitted(
+    image: &[bool],
+    w: usize,
+    h: usize,
+    (quad, completed): Proposal,
+) -> Option<[usize; 4]> {
     let insets = l_border_insets(quad)?;
     let fractions = l_border_fractions();
     let measure = |edge: usize, only_solid: bool| {
@@ -1313,6 +1210,15 @@ fn l_border_admitted(image: &[bool], w: usize, h: usize, quad: [Point; 4]) -> Op
         )
     };
     let mut solid = [0; 4];
+    if let Some(corner) = completed {
+        for edge in [(corner + 1) % 4, (corner + 2) % 4] {
+            solid[edge] = measure(edge, true);
+            if solid[edge] < 18 {
+                return None;
+            }
+        }
+        return Some(solid);
+    }
     solid[0] = measure(0, false);
     solid[2] = measure(2, solid[0] < 18);
     if solid[0] < 18 && solid[2] < 18 {
@@ -1350,15 +1256,11 @@ pub(crate) fn rectangle_transform(cols: usize, rows: usize, q: [Point; 4]) -> Op
         h / crate::numeric::usize_f32(rows),
     ])
 }
-fn border(
-    image: &[bool],
-    w: usize,
-    h: usize,
-    transform: &[f32; 8],
-    cols: usize,
-    rows: usize,
-) -> Option<f32> {
-    border_with_limit(image, w, h, transform, cols, rows, 2)
+/// Most wrong samples among the first `seen` ones of a border that may have `limit` in
+/// all. A border that fits spreads its errors, so that most others are given up on their
+/// first clock track.
+fn allowed_errors(seen: usize, limit: usize) -> usize {
+    limit.min(8 + seen * 3 / 10)
 }
 #[inline]
 fn border_sample(edge: usize, at: usize, cols: usize, rows: usize) -> (usize, usize, bool) {
@@ -1371,8 +1273,8 @@ fn border_sample(edge: usize, at: usize, cols: usize, rows: usize) -> (usize, us
 }
 
 /// Count the wrong samples among the first `length / 4 * 4` modules of one
-/// border edge into `errors`. `None` when a sample leaves the image or the
-/// errors pass `error_limit`.
+/// border edge into `errors`. `None` when a sample leaves the image or the errors pass
+/// [`allowed_errors`] after four modules; `seen` samples of other edges came before.
 ///
 /// The coordinates repeat `map` operation for operation (multiply, add, divide,
 /// floor, signed saturation with NaN as zero); only the product of the
@@ -1386,7 +1288,7 @@ fn edge_errors_by_four(
     (edge, length): (usize, usize),
     [cols, rows]: [usize; 2],
     errors: &mut usize,
-    error_limit: usize,
+    [seen, error_limit]: [usize; 2],
 ) -> Option<()> {
     use core::arch::wasm32::{
         f32x4, f32x4_add, f32x4_div, f32x4_floor, f32x4_mul, f32x4_splat, i32x4_add,
@@ -1421,7 +1323,7 @@ fn edge_errors_by_four(
         _ => 0b1111,
     };
     let mut moving = f32x4(0.5, 1.5, 2.5, 3.5);
-    for _ in 0..length / 4 {
+    for group in 1..=length / 4 {
         let affine = |[slope, constant, offset]: [v128; 3]| {
             f32x4_add(f32x4_add(f32x4_mul(slope, moving), constant), offset)
         };
@@ -1442,7 +1344,7 @@ fn edge_errors_by_four(
             | bit(u32x4_extract_lane::<2>(index)) << 2
             | bit(u32x4_extract_lane::<3>(index)) << 3;
         *errors += usize::try_from((bits ^ expected).count_ones()).expect("a count of four bits");
-        if *errors > error_limit {
+        if *errors > allowed_errors(seen + 4 * group, error_limit) {
             return None;
         }
         moving = f32x4_add(moving, f32x4_splat(4.));
@@ -1450,20 +1352,20 @@ fn edge_errors_by_four(
     Some(())
 }
 
-/// Border error fraction with at most `(cols + rows) * fifths / 5` wrong samples.
-fn border_with_limit(
+/// Border error fraction, at most `limit`.
+fn border(
     image: &[bool],
     w: usize,
     h: usize,
     transform: &[f32; 8],
-    cols: usize,
-    rows: usize,
-    fifths: usize,
+    [cols, rows]: [usize; 2],
+    limit: f32,
 ) -> Option<f32> {
     let mut errors = 0;
-    let error_limit = (cols + rows) * fifths / 5;
-    // The two clock tracks reject solid rectangles sooner. This changes only
-    // sampling order: every admitted hypothesis has the same border error sum.
+    let mut seen = 0;
+    let samples = crate::numeric::usize_f32((cols + rows) * 2);
+    let error_limit = crate::numeric::f32_usize(samples * limit);
+    // The two clock tracks reject solid rectangles sooner than the L.
     for (edge, length) in [(0, cols), (1, rows), (2, cols), (3, rows)] {
         #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
         let first_scalar = {
@@ -1474,7 +1376,7 @@ fn border_with_limit(
                 (edge, length),
                 [cols, rows],
                 &mut errors,
-                error_limit,
+                [seen, error_limit],
             )?;
             length / 4 * 4
         };
@@ -1492,13 +1394,16 @@ fn border_with_limit(
                     crate::numeric::usize_f32(y) + 0.5,
                 )? != expected,
             );
-            if errors > error_limit {
+            if at % 4 == 3 && errors > allowed_errors(seen + at + 1, error_limit) {
                 return None;
             }
         }
+        seen += length;
     }
-    Some(crate::numeric::usize_f32(errors) / crate::numeric::usize_f32((cols + rows) * 2))
+    (errors <= error_limit).then(|| crate::numeric::usize_f32(errors) / samples)
 }
+/// A sampled grid: its border error, size, transform and outline.
+type Hypothesis = (f32, datamatrix::Size, [f32; 8], [Point; 4]);
 /// The values of the corner sets a coordinate descent evaluated last. After an
 /// improvement, the rest of a round and the next round try many of the same
 /// corner sets again; their values are reused instead of sampled again.
@@ -1591,7 +1496,7 @@ fn refine_hypotheses(
     image: &[bool],
     w: usize,
     h: usize,
-    hypotheses: &mut Vec<(f32, datamatrix::Size, [f32; 8], [Point; 4])>,
+    hypotheses: &mut Vec<Hypothesis>,
     refinements: &mut usize,
 ) {
     let mut refined = Vec::new();
@@ -1636,7 +1541,7 @@ fn refine_hypotheses(
         let Some(t) = rectangle_transform(size.w, size.h, quad) else {
             continue;
         };
-        if let Some(new_score) = border(image, w, h, &t, size.w, size.h)
+        if let Some(new_score) = border(image, w, h, &t, [size.w, size.h], BORDER_ERROR)
             && new_score < score
         {
             refined.push((new_score, size, t, quad));
@@ -1678,20 +1583,6 @@ struct Retries {
     /// Whether the largest unread candidate box is retried on an area-averaged crop, and
     /// the largest small one on an enlarged crop.
     crops: bool,
-    /// Failing candidates kept for the retries, which spend their work on the best-scoring
-    /// ones; gathering a candidate costs little.
-    candidates: usize,
-    /// Whether the list keeps the best-ranked candidates with a possible orientation
-    /// instead of the first ones found. Real-looking candidates cost more retry work
-    /// than bare L borders, so only a short list is ranked.
-    ranked: bool,
-    /// Unread candidates that recorded a region (see `region_error`) whose
-    /// grayscale refinement tries two further sizes, after the other refinements and
-    /// with attempts of their own; a full list takes such candidates in addition. On busy
-    /// frames the first 64 candidates are often the module texture of other symbols, so
-    /// the symbol's own candidate, found later, would never be refined, and a bare L fits
-    /// a wrong size about as well as the right one.
-    recorded: usize,
     /// Whether a frame that read a symbol skips the inverse thresholds (modes 2 and 3).
     settle: bool,
     /// Threshold modes searched: all four, or only the dark-on-light 0 and 1.
@@ -1702,35 +1593,8 @@ struct Retries {
     /// keeps clean borders only, and the facade limits Medium's crops of fair ones.
     region_error: f32,
 }
-/// Retry limits per frame for Low and Medium. Medium retries only its four best-ranked
-/// candidates; Low retries the first 64 unranked, because ranking costs more than it
-/// finds there.
-const MODE_RETRIES: [Retries; 2] = [
-    Retries {
-        gray: 3,
-        crops: true,
-        candidates: 64,
-        ranked: false,
-        recorded: 2,
-        settle: true,
-        thresholds: 4,
-        region_error: CLEAN_BORDER,
-    },
-    Retries {
-        gray: 3,
-        crops: true,
-        candidates: 4,
-        ranked: true,
-        recorded: 0,
-        settle: true,
-        thresholds: 4,
-        region_error: FAIR_BORDER,
-    },
-];
-/// Width-to-height ratios, relative to a symbol size, that the first pass samples. The
-/// retry of failed candidates (see [`Retries::candidates`]) samples ratios from 0.5 to 2,
-/// for symbols squashed by a camera frame resampled to another aspect.
-const FIRST_PASS_ASPECT: [f32; 2] = [0.65, 1.55];
+/// Unread candidates, those with the best borders, that the crops choose from.
+const CROP_CANDIDATES: usize = 4;
 /// Border error of a clean Data Matrix border.
 const CLEAN_BORDER: f32 = 0.08;
 /// Border error of a fair Data Matrix border.
@@ -1740,38 +1604,153 @@ const FAIR_BORDER: f32 = 0.125;
 pub const CLEAN_REGION_SCORE: f32 = 1. - CLEAN_BORDER;
 /// The retry limits of `mode`.
 fn mode_retries(mode: DetectorMode) -> Retries {
+    let medium = Retries {
+        gray: 3,
+        crops: true,
+        settle: true,
+        thresholds: 4,
+        region_error: FAIR_BORDER,
+    };
     match mode {
-        DetectorMode::Scanner(mode) => MODE_RETRIES[mode.min(MODE_RETRIES.len() - 1)],
+        DetectorMode::Scanner(0) => Retries {
+            region_error: CLEAN_BORDER,
+            ..medium
+        },
+        DetectorMode::Scanner(_) => medium,
         DetectorMode::FairDataMatrixCrop => Retries {
             thresholds: 2,
-            ..MODE_RETRIES[1]
+            ..medium
         },
         DetectorMode::AveragedDataMatrixCopy => Retries {
             gray: 6,
             crops: false,
-            candidates: 8,
             thresholds: 2,
-            ..MODE_RETRIES[1]
+            ..medium
         },
     }
 }
-/// Sizes per candidate that the grayscale refinement tries.
-const GRAY_SIZES_PER_CANDIDATE: usize = 2;
 /// The detection on a crop retries only a little itself and never crops again.
 const CROP_PASS: Retries = Retries {
     gray: 3,
     crops: false,
-    candidates: 64,
-    ranked: false,
-    recorded: 0,
     settle: false,
     thresholds: 4,
     region_error: CLEAN_BORDER,
 };
-#[expect(
-    clippy::too_many_lines,
-    reason = "The Data Matrix search shares proposal ordering, hypothesis caps and undecoded coverage across its sampling passes."
-)]
+/// Largest border error of a grid that is sampled.
+const BORDER_ERROR: f32 = 0.2;
+/// Width-to-height ratios of a module on the outlines tried for a symbol size, and those
+/// of a camera's usual tilt; outside the latter, only half the border error passes.
+const ASPECT: std::ops::RangeInclusive<f32> = 0.5..=2.;
+const USUAL_ASPECT: std::ops::RangeInclusive<f32> = 0.65..=1.55;
+/// Shortest side of a module, in pixels.
+const MIN_MODULE: f32 = 0.8;
+/// Hypotheses of a candidate that are sampled and decoded.
+const DECODE_LIMIT: usize = 12;
+
+/// The outline of a square symbol on the grid of `quad` that is printed mirrored: its
+/// border fits the same grid.
+pub(crate) fn mirrored([a, b, c, d]: [Point; 4]) -> [Point; 4] {
+    [c, b, a, d]
+}
+
+/// `quad` turned so that its left and bottom sides may be the solid L and its other two
+/// sides, neither of them flat, the clock tracks. `solid` counts the dark samples along
+/// each side.
+fn orientations(
+    image: &[bool],
+    dimensions: (usize, usize),
+    quad: [Point; 4],
+    solid: [usize; 4],
+) -> impl Iterator<Item = [Point; 4]> {
+    let mut flat: [Option<bool>; 4] = [None; 4];
+    (0..4).filter_map(move |top| {
+        // A looser threshold than that of admission keeps damaged edges and uncertain
+        // corner completions.
+        if solid[(top + 3) % 4] < 15 || solid[(top + 2) % 4] < 15 {
+            return None;
+        }
+        let blank = [top, (top + 1) % 4].into_iter().any(|side| {
+            *flat[side].get_or_insert_with(|| {
+                let (start, end) = (quad[side], quad[(side + 1) % 4]);
+                let opposite = quad[(side + 2) % 4];
+                let toward = [opposite[0] - start[0], opposite[1] - start[1]];
+                clock_track_is_flat(image, dimensions, start, end, toward)
+            })
+        });
+        (!blank).then(|| std::array::from_fn(|i| quad[(top + i) % 4]))
+    })
+}
+
+/// The grids of every symbol size whose border fits the outline `q`, or `q` widened by a
+/// fraction of a module on each side. A mirrored symbol that is not square is tried apart;
+/// the border of a square one looks the same.
+fn fitting_grids(
+    image: &[bool],
+    (w, h): (usize, usize),
+    q: [Point; 4],
+    hypotheses: &mut Vec<Hypothesis>,
+) {
+    for size in datamatrix::SIZES {
+        let (cols, rows) = (
+            crate::numeric::usize_f32(size.w),
+            crate::numeric::usize_f32(size.h),
+        );
+        let kinds = if size.w == size.h { 1 } else { 2 };
+        for q in [q, mirrored(q)].into_iter().take(kinds) {
+            let dx = (q[1][0] - q[0][0]).hypot(q[1][1] - q[0][1]) / cols;
+            let dy = (q[3][0] - q[0][0]).hypot(q[3][1] - q[0][1]) / rows;
+            if dx.min(dy) < MIN_MODULE || !ASPECT.contains(&(dx / dy)) {
+                continue;
+            }
+            let limit = if USUAL_ASPECT.contains(&(dx / dy)) {
+                BORDER_ERROR
+            } else {
+                BORDER_ERROR / 2.
+            };
+            let half = |a: usize, b: usize, c: usize, d: usize| {
+                [0, 1].map(|axis| (q[a][axis] - q[b][axis] + q[c][axis] - q[d][axis]) * 0.25)
+            };
+            let (ex, ey) = (half(1, 0, 2, 3), half(3, 0, 2, 1));
+            for margin in [0., 0.25, 0.5, 1.] {
+                let (wider, higher) = (margin * 2. / cols, margin * 2. / rows);
+                let expanded: [Point; 4] = std::array::from_fn(|i| {
+                    let sx = if i == 0 || i == 3 { -wider } else { wider };
+                    let sy = if i < 2 { -higher } else { higher };
+                    [0, 1].map(|axis| q[i][axis] + sx * ex[axis] + sy * ey[axis])
+                });
+                let fit = rectangle_transform(size.w, size.h, expanded).and_then(|t| {
+                    let score = border(image, w, h, &t, [size.w, size.h], limit)?;
+                    Some((score, *size, t, expanded))
+                });
+                // The wider margins follow only one that fits.
+                if fit.is_none() && margin > 0. {
+                    break;
+                }
+                hypotheses.extend(fit);
+            }
+        }
+    }
+}
+
+fn detection(read: crate::qr::Payload, polygon: [Point; 4], error: f32) -> Detection {
+    Detection {
+        assembled_rows: false,
+        bytes: Some(read.bytes),
+        structured_append: read.structured_append,
+        reader_initialization: read.reader_initialization,
+        linked: false,
+        addon: None,
+        codabar_start_stop: None,
+        format: "DataMatrix".into(),
+        text: read.text,
+        polygon,
+        support: 1,
+        error,
+        gs1: read.gs1,
+    }
+}
+
 fn detect_with_retries(
     w: usize,
     h: usize,
@@ -1785,174 +1764,66 @@ fn detect_with_retries(
     let mut attempts = 0;
     let mut refinements = 0;
     let gray = binary_images.gray();
-    let mut failed: Vec<(Vec<[Point; 4]>, usize, f32, bool)> = Vec::new();
-    // Candidates that recorded a region after the list was full (see `recorded`).
-    let mut late: Vec<(Vec<[Point; 4]>, usize, f32, bool)> = Vec::new();
-    let mut unread: Vec<[Point; 4]> = Vec::new();
-    // Modes 2 and 3 invert modes 0 and 1; their candidates come with those.
-    let mut inverse_candidates: [Option<(Vec<[Point; 4]>, bool)>; 2] = [None, None];
+    // The best grids of the unread candidates, and whether they are light on dark.
+    let mut unread: Vec<(f32, datamatrix::Size, [Point; 4], bool)> = Vec::new();
+    // Modes 2 and 3 invert modes 0 and 1; their components come with those.
+    let mut inverses: [Option<Components>; 2] = [None, None];
     // A sheet of symbols reads most of its first candidate list: the list then grows,
     // and the proposals already tried are skipped.
     let mut tried = [0_usize; 4];
     let mut full = false;
-    for pass in 0..2 {
-        if pass == 1 && !(full && results.len() >= DENSE_READS) {
+    for base_limit in [BASE_PROPOSALS, DENSE_BASE_PROPOSALS] {
+        if base_limit == DENSE_BASE_PROPOSALS && !(full && results.len() >= DENSE_READS) {
             break;
         }
-        let base_limit = if pass == 0 {
-            BASE_PROPOSALS
-        } else {
-            DENSE_BASE_PROPOSALS
-        };
         for mode in 0..retries.thresholds {
             // The inverse thresholds are skipped once every failed candidate lies on a
             // read symbol.
             let settled = retries.settle
                 && !results.is_empty()
-                && failed
-                    .iter()
-                    .all(|f| f.0.first().is_none_or(|first| near_result(&results, first)));
+                && unread.iter().all(|f| near_result(&results, &f.2));
             if binary_images.is_duplicate(mode) || (settled && mode >= 2) {
                 continue;
             }
             let image = binary_images.get(mode);
-            let (proposals, limited) = if mode < 2 && settled {
-                proposals_from_components(fast_components(image, w, h), h, base_limit)
-            } else if mode < 2 {
-                let [direct, inverse] = candidate_pair(image, w, h, base_limit);
-                inverse_candidates[mode] = Some(inverse);
+            let labelled = mode.checked_sub(2).and_then(|mode| inverses[mode].take());
+            let components = if let Some(inverse) = labelled {
+                inverse
+            } else if mode + 2 < retries.thresholds && !settled {
+                let [direct, inverse] = fast_component_pair(image, w, h);
+                inverses[mode] = Some(inverse);
                 direct
             } else {
-                inverse_candidates[mode - 2].take().unwrap_or_else(|| {
-                    let components = fast_components(image, w, h);
-                    proposals_from_components(components, h, base_limit)
-                })
+                fast_components(image, w, h)
             };
+            let (proposals, limited) = proposals_from_components(&components, base_limit);
             regions.limited |= limited;
             full |= limited;
+            // Light-on-dark candidates (threshold modes 2 and 3) keep the clean bar.
+            let region_limit = if mode < 2 {
+                retries.region_error
+            } else {
+                CLEAN_BORDER
+            };
             let skip = std::mem::replace(&mut tried[mode], proposals.len());
-            for original in proposals.into_iter().skip(skip) {
-                let Some(solid) = l_border_admitted(image, w, h, original) else {
+            for (original, completed) in proposals.into_iter().skip(skip) {
+                let Some(solid) = l_border_admitted(image, w, h, (original, completed)) else {
                     continue;
                 };
-                let center = original
-                    .iter()
-                    .fold([0., 0.], |s, p| [s[0] + p[0] / 4., s[1] + p[1] / 4.]);
-                if results.iter().any(|r| {
-                    let c = r
-                        .polygon
-                        .iter()
-                        .fold([0., 0.], |s, p| [s[0] + p[0] / 4., s[1] + p[1] / 4.]);
-                    (center[0] - c[0]).hypot(center[1] - c[1]) < 8.
-                }) {
+                if near_result(&results, &original) {
                     continue;
                 }
-                let mut flat: [Option<bool>; 4] = [None; 4];
                 let mut hypotheses = Vec::new();
-                let mut orientations: Vec<[Point; 4]> = Vec::new();
-                let mut strength = 0;
-                for mirror in [false, true] {
-                    for rotation in 0..4 {
-                        // A valid orientation puts the solid L on the bottom and
-                        // left. Use a looser threshold than proposal admission to
-                        // retain damaged edges and uncertain corner completion.
-                        let left_edge = (rotation + if mirror { 0 } else { 3 }) % 4;
-                        let bottom_edge = (rotation + if mirror { 1 } else { 2 }) % 4;
-                        if solid[left_edge] < 15 || solid[bottom_edge] < 15 {
-                            continue;
-                        }
-                        let q: [Point; 4] = std::array::from_fn(|i| {
-                            original[(rotation + if mirror { 4 - i } else { i }) % 4]
-                        });
-                        // A real symbol alternates along both open sides.
-                        let (top, right) = if mirror {
-                            ((rotation + 3) % 4, (rotation + 2) % 4)
-                        } else {
-                            (rotation, (rotation + 1) % 4)
-                        };
-                        if [top, right].into_iter().any(|index| {
-                            *flat[index].get_or_insert_with(|| {
-                                let (start, end) = (original[index], original[(index + 1) % 4]);
-                                let opposite = original[(index + 2) % 4];
-                                clock_track_is_flat(
-                                    image,
-                                    (w, h),
-                                    start,
-                                    end,
-                                    [opposite[0] - start[0], opposite[1] - start[1]],
-                                )
-                            })
-                        }) {
-                            continue;
-                        }
-                        orientations.push(q);
-                        strength = strength.max(solid[left_edge] + solid[bottom_edge]);
-                        let dx = (q[1][0] - q[0][0]).hypot(q[1][1] - q[0][1]);
-                        let dy = (q[3][0] - q[0][0]).hypot(q[3][1] - q[0][1]);
-                        for size in datamatrix::SIZES {
-                            let ratio = (dx / dy)
-                                / (crate::numeric::usize_f32(size.w)
-                                    / crate::numeric::usize_f32(size.h));
-                            if !(FIRST_PASS_ASPECT[0]..=FIRST_PASS_ASPECT[1]).contains(&ratio)
-                                || dx / crate::numeric::usize_f32(size.w) < 0.8
-                                || dy / crate::numeric::usize_f32(size.h) < 0.8
-                            {
-                                continue;
-                            }
-                            for margin in [0., 0.25, 0.5, 1.] {
-                                let scale_x = 1. + margin * 2. / crate::numeric::usize_f32(size.w);
-                                let scale_y = 1. + margin * 2. / crate::numeric::usize_f32(size.h);
-                                let ex = [
-                                    (q[1][0] - q[0][0] + q[2][0] - q[3][0]) * 0.25,
-                                    (q[1][1] - q[0][1] + q[2][1] - q[3][1]) * 0.25,
-                                ];
-                                let ey = [
-                                    (q[3][0] - q[0][0] + q[2][0] - q[1][0]) * 0.25,
-                                    (q[3][1] - q[0][1] + q[2][1] - q[1][1]) * 0.25,
-                                ];
-                                let expanded: [Point; 4] = std::array::from_fn(|i| {
-                                    let sx = if i == 0 || i == 3 { -1. } else { 1. };
-                                    let sy = if i < 2 { -1. } else { 1. };
-                                    [
-                                        q[i][0]
-                                            + sx * (scale_x - 1.) * ex[0]
-                                            + sy * (scale_y - 1.) * ey[0],
-                                        q[i][1]
-                                            + sx * (scale_x - 1.) * ex[1]
-                                            + sy * (scale_y - 1.) * ey[1],
-                                    ]
-                                });
-                                let Some(t) = rectangle_transform(size.w, size.h, expanded) else {
-                                    continue;
-                                };
-                                if let Some(score) = border(image, w, h, &t, size.w, size.h)
-                                    && score <= if refine { REFINE_SEED_LIMIT } else { 0.2 }
-                                {
-                                    hypotheses.push((score, *size, t, expanded));
-                                }
-                            }
-                        }
-                    }
+                for q in orientations(image, (w, h), original, solid) {
+                    fitting_grids(image, (w, h), q, &mut hypotheses);
                 }
                 hypotheses.sort_by(|a, b| a.0.total_cmp(&b.0));
                 if refine {
                     refine_hypotheses(image, w, h, &mut hypotheses, &mut refinements);
                 }
-                regions.limited |= hypotheses.len() > 12;
-                // Rank failures by their best hypothesis, then by the strength of their L.
-                let best_score = hypotheses.first().map_or_else(
-                    || 1. + (36. - crate::numeric::usize_f32(strength)) / 36.,
-                    |h| h.0,
-                );
+                regions.limited |= hypotheses.len() > DECODE_LIMIT;
                 let before = results.len();
-                let mut recorded = false;
-                // Light-on-dark candidates (threshold modes 2 and 3) keep the clean bar.
-                let region_limit = if mode < 2 {
-                    retries.region_error
-                } else {
-                    CLEAN_BORDER
-                };
-                for (score, size, t, polygon) in hypotheses.into_iter().take(12) {
+                for &(score, size, t, polygon) in hypotheses.iter().take(DECODE_LIMIT) {
                     attempts += 1;
                     if attempts > 800 {
                         return (results, true);
@@ -1960,188 +1831,60 @@ fn detect_with_retries(
                     if sample_grid(image, [w, h], &t, [size.w, size.h], &mut matrix) {
                         if score <= region_limit {
                             regions.add("DataMatrix", polygon, 1. - score, 1);
-                            recorded = true;
                         }
-                        if let Some(read) = datamatrix::decode_matrix(&matrix, size.w, size.h) {
-                            results.push(Detection {
-                                assembled_rows: false,
-                                bytes: Some(read.bytes),
-                                structured_append: read.structured_append,
-                                reader_initialization: read.reader_initialization,
-                                linked: false,
-                                addon: None,
-                                codabar_start_stop: None,
-                                format: "DataMatrix".into(),
-                                text: read.text,
-                                polygon,
-                                support: 1,
-                                error: score,
-                                gs1: read.gs1,
-                            });
+                        if let Some((read, flipped)) =
+                            datamatrix::decode_grid(&matrix, size.w, size.h)
+                        {
+                            let polygon = if flipped { mirrored(polygon) } else { polygon };
+                            results.push(detection(read, polygon, score));
                             break;
                         }
                     }
                 }
-                // Busy frames fill the list with bare Ls of earlier thresholds. A ranked list
-                // skips candidates without a possible orientation (never retried) and, when
-                // full, gives its worst entry to a better one.
-                if results.len() == before && (!retries.ranked || !orientations.is_empty()) {
-                    if failed.len() < retries.candidates {
-                        failed.push((orientations, mode, best_score, recorded));
-                    } else if recorded && late.len() < retries.recorded {
-                        late.push((orientations, mode, best_score, recorded));
-                    } else if retries.ranked
-                        && let Some(worst) =
-                            (0..failed.len()).max_by(|&a, &b| failed[a].2.total_cmp(&failed[b].2))
-                        && failed[worst].2 > best_score
-                    {
-                        failed[worst] = (orientations, mode, best_score, recorded);
-                    }
+                if results.len() == before {
+                    // The best grid, and the best one of another size.
+                    let best = hypotheses.first().map(|h| (h.1.w, h.1.h));
+                    let other = hypotheses.iter().find(|h| Some((h.1.w, h.1.h)) != best);
+                    let kept = hypotheses.first().into_iter().chain(other);
+                    unread.extend(kept.map(|h| (h.0, h.1, h.3, mode >= 2)));
                 }
             }
         }
     }
-    // Strong perspective foreshortens one axis of a square symbol past the
-    // ratio window of the first pass; unread candidates retry with a wider one.
-    // Fair but unclean borders queue for the grayscale refinement below.
-    let mut queue: Vec<(f32, datamatrix::Size, [Point; 4], bool)> = Vec::new();
-    let mut recorded_queue: Vec<(f32, datamatrix::Size, [Point; 4], bool)> = Vec::new();
-    let mut recorded_left = retries.recorded;
-    let listed = failed.len();
-    for (index, (orientations, mode, _, recorded)) in failed.into_iter().chain(late).enumerate() {
-        if orientations
-            .first()
-            .is_some_and(|first| near_result(&results, first))
-        {
-            continue;
-        }
-        let image = binary_images.get(mode);
-        let mut hypotheses = Vec::new();
-        let mut fair = Vec::new();
-        for &q in &orientations {
-            let dx = (q[1][0] - q[0][0]).hypot(q[1][1] - q[0][1]);
-            let dy = (q[3][0] - q[0][0]).hypot(q[3][1] - q[0][1]);
-            for size in datamatrix::SIZES {
-                let ratio = (dx / dy)
-                    / (crate::numeric::usize_f32(size.w) / crate::numeric::usize_f32(size.h));
-                if !(0.5..=2.0).contains(&ratio)
-                    || dx / crate::numeric::usize_f32(size.w) < 0.8
-                    || dy / crate::numeric::usize_f32(size.h) < 0.8
-                {
-                    continue;
-                }
-                let Some(t) = rectangle_transform(size.w, size.h, q) else {
-                    continue;
-                };
-                let Some(score) = border_with_limit(image, w, h, &t, size.w, size.h, 2) else {
-                    continue;
-                };
-                if score <= 0.2 && !(0.65..=1.55).contains(&ratio) {
-                    hypotheses.push((score, *size, t, q));
-                }
-                fair.push((score, *size, q, mode >= 2));
-            }
-        }
-        hypotheses.sort_by(|a, b| a.0.total_cmp(&b.0));
-        if refine {
-            refine_hypotheses(image, w, h, &mut hypotheses, &mut refinements);
-        }
-        let mut found = None;
-        for (score, size, t, polygon) in hypotheses.into_iter().take(12) {
-            attempts += 1;
-            if attempts > 800 {
-                break;
-            }
-            if sample_grid(image, [w, h], &t, [size.w, size.h], &mut matrix)
-                && let Some(read) = datamatrix::decode_matrix(&matrix, size.w, size.h)
-            {
-                found = Some(Detection {
-                    assembled_rows: false,
-                    bytes: Some(read.bytes),
-                    structured_append: read.structured_append,
-                    reader_initialization: read.reader_initialization,
-                    linked: false,
-                    addon: None,
-                    codabar_start_stop: None,
-                    format: "DataMatrix".into(),
-                    text: read.text,
-                    polygon,
-                    support: 1,
-                    error: score,
-                    gs1: read.gs1,
-                });
-                break;
-            }
-        }
-        if let Some(read) = found {
-            results.push(read);
-        } else {
-            // Only candidates with a clean-looking border earn an averaged crop. A late
-            // candidate leaves the crops and the shared refinements to the listed ones.
-            if index < listed && !fair.is_empty() {
-                unread.push(orientations[0]);
-            }
-            fair.sort_by(|a, b| a.0.total_cmp(&b.0));
-            let mut fair = fair.into_iter();
-            if index < listed {
-                queue.extend(fair.by_ref().take(GRAY_SIZES_PER_CANDIDATE));
-            }
-            if recorded && recorded_left > 0 {
-                recorded_left -= 1;
-                let sizes = if index < listed { 1 } else { 2 } * GRAY_SIZES_PER_CANDIDATE;
-                recorded_queue.extend(fair.take(sizes));
-            }
-        }
-    }
-    queue.sort_by(|a, b| a.0.total_cmp(&b.0));
-    refine_queue(gray, (w, h), queue, retries.gray, &mut results);
-    recorded_queue.sort_by(|a, b| a.0.total_cmp(&b.0));
-    refine_queue(
-        gray,
-        (w, h),
-        recorded_queue,
-        retries.recorded * GRAY_SIZES_PER_CANDIDATE,
-        &mut results,
-    );
+    unread.retain(|candidate| !near_result(&results, &candidate.2));
+    unread.sort_by(|a, b| a.0.total_cmp(&b.0));
+    refine_unread(gray, (w, h), &unread, retries.gray, &mut results);
     if retries.crops {
-        results.extend(crop_retries_for(gray, (w, h), &unread, &results));
+        let best = unread.iter().take(CROP_CANDIDATES);
+        let quads: Vec<_> = best.map(|candidate| candidate.2).collect();
+        results.extend(crop_retries_for(gray, (w, h), &quads, &results));
     }
     (results, false)
 }
 
-/// Refine up to `attempts` hypotheses of `queue` on grayscale, skipping symbols already
-/// read, and add what they read to `results`.
-fn refine_queue(
+/// Refines the best grids of `unread` on the gray levels, skipping symbols already read, and
+/// adds what they read to `results`: up to `attempts` with a border that stands out, among
+/// four times as many.
+fn refine_unread(
     gray: &[u8],
-    (w, h): (usize, usize),
-    queue: Vec<(f32, datamatrix::Size, [Point; 4], bool)>,
+    dimensions: (usize, usize),
+    unread: &[(f32, datamatrix::Size, [Point; 4], bool)],
     mut attempts: usize,
     results: &mut Vec<Detection>,
 ) {
-    for (score, size, q, inverted) in queue {
+    for &(score, size, quad, inverted) in unread.iter().take(4 * attempts) {
         if attempts == 0 {
             break;
         }
-        if near_result(results, &q) {
+        if near_result(results, &quad) {
             continue;
         }
+        let Some(refined) = crate::dm_gray::refine(gray, dimensions, quad, size, inverted) else {
+            continue;
+        };
         attempts -= 1;
-        if let Some((read, polygon)) = crate::dm_gray::recover(gray, (w, h), q, size, inverted) {
-            results.push(Detection {
-                assembled_rows: false,
-                bytes: Some(read.bytes),
-                structured_append: read.structured_append,
-                reader_initialization: read.reader_initialization,
-                linked: false,
-                addon: None,
-                codabar_start_stop: None,
-                format: "DataMatrix".into(),
-                text: read.text,
-                polygon,
-                support: 1,
-                error: score,
-                gs1: read.gs1,
-            });
+        if let Some((read, polygon)) = refined.decode() {
+            results.push(detection(read, polygon, score));
         }
     }
 }
@@ -2702,13 +2445,77 @@ mod region_error_tests {
         );
     }
 
+    /// The bits of a 12 x 12 module border with an empty interior, 4 pixels per module.
+    fn clean_border() -> (Vec<bool>, usize) {
+        let side = 48;
+        let dark = |i: usize| {
+            let (x, y) = (i % side / 4, i / side / 4);
+            x == 0 || y == 11 || (y == 0 && x % 2 == 0) || (x == 11 && y % 2 == 1)
+        };
+        ((0..side * side).map(dark).collect(), side)
+    }
+
+    #[test]
+    fn a_corner_without_ink_admits_only_the_l_away_from_it() {
+        let (image, side) = clean_border();
+        let quad = [[0., 0.], [48., 0.], [48., 48.], [0., 48.]];
+        let admitted = |completed| l_border_admitted(&image, side, side, (quad, completed));
+        // The L lies on the sides 2 and 3, which meet in corner 3, away from corner 1.
+        assert!(admitted(None).is_some());
+        assert_eq!(
+            admitted(Some(1)),
+            Some([0, 0, 24, 24].map(|n: usize| n.min(18)))
+        );
+        for corner in [0, 2, 3] {
+            assert_eq!(admitted(Some(corner)), None, "corner {corner}");
+        }
+    }
+
+    #[test]
+    fn a_border_wrong_from_the_start_is_given_up_early() {
+        let (image, side) = clean_border();
+        let quad = [[0., 0.], [48., 0.], [48., 48.], [0., 48.]];
+        let t = rectangle_transform(12, 12, quad).unwrap();
+        let fit = |image: &[bool], limit| border(image, side, side, &t, [12, 12], limit);
+        assert_eq!(fit(&image, 0.2), Some(0.));
+        // Solid ink misses the twelve light modules of the clock tracks, a quarter.
+        let solid = vec![true; side * side];
+        assert_eq!(fit(&solid, 0.25), Some(0.25));
+        assert_eq!(fit(&solid, 0.2), None);
+        // Light paper with the clock tracks inverted is wrong everywhere at first.
+        let inverse: Vec<bool> = image.iter().map(|&bit| !bit).collect();
+        assert_eq!(fit(&inverse, 1.), None);
+        assert_eq!(
+            [0, 10, 40, 100].map(|n| allowed_errors(n, 25)),
+            [8, 11, 20, 25]
+        );
+    }
+
+    #[test]
+    fn a_mirrored_square_symbol_is_read_with_its_own_outline() {
+        let rows = crate::dm_gray::tests::ROWS;
+        let bits: Vec<bool> = rows
+            .iter()
+            .flat_map(|r| r.bytes().map(|b| b == b'1'))
+            .collect();
+        let (read, flipped) = datamatrix::decode_grid(&bits, 16, 16).unwrap();
+        assert_eq!((read.text.as_str(), flipped), ("TAPIRSCAN-DM-42", false));
+        // The mirror image over the diagonal through the corner of the L.
+        let mirror: Vec<bool> = (0..256)
+            .map(|i| bits[(15 - i % 16) * 16 + 15 - i / 16])
+            .collect();
+        let (read, flipped) = datamatrix::decode_grid(&mirror, 16, 16).unwrap();
+        assert_eq!((read.text.as_str(), flipped), ("TAPIRSCAN-DM-42", true));
+        let corners = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
+        assert_eq!(mirrored(corners), [[1., 1.], [1., 0.], [0., 0.], [0., 1.]]);
+    }
+
     #[test]
     fn an_averaged_copy_reads_no_crops_and_no_light_on_dark_symbols() {
         let copy = mode_retries(DetectorMode::AveragedDataMatrixCopy);
         assert!(!copy.crops);
         assert_eq!(copy.thresholds, 2);
-        assert_eq!((copy.gray, copy.candidates), (6, 8));
-        assert!(copy.ranked);
+        assert_eq!(copy.gray, 6);
         assert_eq!(symbol_reads(copy, false), ["TAPIRSCAN-DM-42"]);
         assert_eq!(symbol_reads(copy, true), Vec::<String>::new());
     }

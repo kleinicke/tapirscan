@@ -4,12 +4,14 @@
 //! merge the dark L with neighboring modules in the binary image. The gray values of the
 //! border modules still separate: the corners are tuned to maximize that separation and the
 //! interior is classified against a threshold learned from the border.
-use crate::{datamatrix, gray_sample::bilinear, numeric::usize_f32};
+use crate::{datamatrix, dm_detect::mirrored, gray_sample::bilinear, numeric::usize_f32};
 
 type Point = [f32; 2];
 
 /// Largest number of border evaluations spent on one refinement.
 const EVALUATION_LIMIT: usize = 400;
+/// Border evaluations of one sweep over the corners: four corners, two axes, two signs.
+const SWEEP: usize = 16;
 /// Sample offsets (in modules) averaged for one interior module.
 const OFFSETS: [[f32; 2]; 5] = [[0., 0.], [0.2, 0.], [-0.2, 0.], [0., 0.2], [0., -0.2]];
 
@@ -49,54 +51,49 @@ impl Frame<'_> {
         Some(sum / 5. < cut)
     }
 
-    /// Dark and light means of the border modules, or `None` when one is off the frame.
-    fn border_means(&self, transform: &[f32; 8], size: (usize, usize)) -> Option<(f32, f32)> {
-        self.border_means_along(transform, size, &[-0.25, 0., 0.25])
-    }
-
-    /// `border_means` sampling each border module at the given offsets along the border.
-    fn border_means_along(
+    /// Passes the gray values of the border modules, three samples along the border each, to
+    /// `visit`, with whether the module is dark; `None` when one is off the frame.
+    fn border_samples(
         &self,
         transform: &[f32; 8],
         (cols, rows): (usize, usize),
-        along: &[f32],
-    ) -> Option<(f32, f32)> {
-        let (mut dark, mut light, mut dark_count, mut light_count) = (0., 0., 0_u32, 0_u32);
+        mut visit: impl FnMut(f32, bool),
+    ) -> Option<()> {
         for (edge, length) in [(0, cols), (1, rows), (2, cols), (3, rows)] {
             for module in 0..length {
-                let (column, row, expected) = match edge {
+                let (column, row, dark) = match edge {
                     0 => (module, 0, module % 2 == 0),
                     1 => (cols - 1, module, module % 2 == 1),
                     2 => (module, rows - 1, true),
                     _ => (0, module, true),
                 };
-                for &shift in along {
+                for shift in [-0.25, 0., 0.25] {
                     let along = if edge % 2 == 0 {
                         [shift, 0.]
                     } else {
                         [0., shift]
                     };
-                    let value = self.sample(
-                        transform,
-                        [
-                            usize_f32(column) + 0.5 + along[0],
-                            usize_f32(row) + 0.5 + along[1],
-                        ],
-                    )?;
-                    if expected {
-                        dark += value;
-                        dark_count += 1;
-                    } else {
-                        light += value;
-                        light_count += 1;
-                    }
+                    let at = [
+                        usize_f32(column) + 0.5 + along[0],
+                        usize_f32(row) + 0.5 + along[1],
+                    ];
+                    visit(self.sample(transform, at)?, dark);
                 }
             }
         }
-        Some((
-            dark / f32::from(u16::try_from(dark_count).ok()?),
-            light / f32::from(u16::try_from(light_count).ok()?),
-        ))
+        Some(())
+    }
+
+    /// Dark and light means of the border modules, or `None` when one is off the frame.
+    fn border_means(&self, transform: &[f32; 8], size: (usize, usize)) -> Option<(f32, f32)> {
+        let mut sums = [[0_f32; 2]; 2];
+        self.border_samples(transform, size, |value, dark| {
+            let [sum, count] = &mut sums[usize::from(dark)];
+            *sum += value;
+            *count += 1.;
+        })?;
+        let [light, dark] = sums.map(|[sum, count]| sum / count);
+        Some((dark, light))
     }
 
     /// Light minus dark border level of the grid `q` for a symbol of `size` modules.
@@ -106,7 +103,26 @@ impl Frame<'_> {
         Some(light - dark)
     }
 
-    /// Coordinate descent on the four corners, maximizing the border contrast.
+    /// Whether the border of the grid `q` stands out: its [`Self::contrast`] is more
+    /// than `ratio` times the mean deviation of all its samples. Two clear levels reach 2.7.
+    fn stands_out(
+        &self,
+        q: &[Point; 4],
+        size: (usize, usize),
+        contrast: f32,
+        ratio: f32,
+    ) -> Option<bool> {
+        let transform = crate::dm_detect::rectangle_transform(size.0, size.1, *q)?;
+        let mut values = Vec::with_capacity(6 * (size.0 + size.1));
+        self.border_samples(&transform, size, |value, _| values.push(value))?;
+        let count = usize_f32(values.len());
+        let mean = values.iter().sum::<f32>() / count;
+        let deviation = values.iter().map(|v| (v - mean).abs()).sum::<f32>() / count;
+        Some(contrast > ratio * deviation)
+    }
+
+    /// Coordinate descent on the four corners, maximizing the border contrast; `None` where
+    /// it hardly separates two levels at first or after one sweep.
     fn refine(&self, mut q: [Point; 4], size: (usize, usize)) -> Option<[Point; 4]> {
         let mut recent = crate::dm_detect::RecentQuads::new();
         let contrast = |q: &[Point; 4]| self.contrast(q, size);
@@ -114,6 +130,9 @@ impl Frame<'_> {
         let module = (q[1][0] - q[0][0]).hypot(q[1][1] - q[0][1]) / usize_f32(size.0);
         let mut step = (module * 0.5).max(0.5);
         let mut evaluations = 0;
+        if !self.stands_out(&q, size, best, 0.5)? {
+            return None;
+        }
         while step >= (module * 0.04).max(0.15) && evaluations < EVALUATION_LIMIT {
             let mut improved = false;
             for corner in 0..4 {
@@ -131,6 +150,9 @@ impl Frame<'_> {
                         }
                     }
                 }
+            }
+            if evaluations == SWEEP && !self.stands_out(&q, size, best, 1.4)? {
+                return None;
             }
             if !improved {
                 step *= 0.5;
@@ -344,43 +366,55 @@ fn warped_matrix(
     Some(matrix)
 }
 
-/// Refine the grid of `q` for `size`, classify the modules from gray values and decode;
-pub(crate) fn recover(
+/// A symbol of `size` whose grid `quad` fits the border on the gray levels.
+pub(crate) struct Refined<'a> {
+    frame: Frame<'a>,
+    quad: [Point; 4],
+    size: datamatrix::Size,
+}
+
+/// Refines the grid `quad` for a symbol of `size`; `None` where no border stands out.
+pub(crate) fn refine(
     gray: &[u8],
-    dimensions: (usize, usize),
-    q: [Point; 4],
+    (width, height): (usize, usize),
+    quad: [Point; 4],
     size: datamatrix::Size,
     inverted: bool,
-) -> Option<(crate::qr::Payload, [Point; 4])> {
+) -> Option<Refined<'_>> {
     let frame = Frame {
         gray,
-        width: dimensions.0,
-        height: dimensions.1,
+        width,
+        height,
         inverted,
     };
-    let grid = (size.w, size.h);
-    let q = frame.refine(q, grid)?;
-    let transform = crate::dm_detect::rectangle_transform(size.w, size.h, q)?;
-    let (dark, light) = frame.border_means(&transform, grid)?;
-    if light - dark < 24. {
-        return None;
-    }
-    let cut = f32::midpoint(light, dark);
-    let mut matrix = Vec::with_capacity(size.w * size.h);
-    for row in 0..size.h {
-        for column in 0..size.w {
-            matrix.push(frame.sample_module(&transform, (column, row), cut)?);
+    let quad = frame.refine(quad, (size.w, size.h))?;
+    Some(Refined { frame, quad, size })
+}
+
+impl Refined<'_> {
+    /// Classifies the modules from their gray values and decodes them; also returns the
+    /// outline of the symbol.
+    pub(crate) fn decode(&self) -> Option<(crate::qr::Payload, [Point; 4])> {
+        let (w, h) = (self.size.w, self.size.h);
+        let transform = crate::dm_detect::rectangle_transform(w, h, self.quad)?;
+        let (dark, light) = self.frame.border_means(&transform, (w, h))?;
+        if light - dark < 24. {
+            return None;
         }
+        let cut = f32::midpoint(light, dark);
+        let module = |i: usize| self.frame.sample_module(&transform, (i % w, i / w), cut);
+        let matrix: Vec<bool> = (0..w * h).map(module).collect::<Option<_>>()?;
+        let (read, flipped) = datamatrix::decode_grid(&matrix, w, h).or_else(|| {
+            let warped = warped_matrix(&self.frame, &transform, (w, h), cut)?;
+            datamatrix::decode_grid(&warped, w, h)
+        })?;
+        let outline = if flipped {
+            mirrored(self.quad)
+        } else {
+            self.quad
+        };
+        Some((read, outline))
     }
-    if let Some(read) = datamatrix::decode_matrix(&matrix, size.w, size.h) {
-        return Some((read, q));
-    }
-    if let Some(warped) = warped_matrix(&frame, &transform, (size.w, size.h), cut)
-        && let Some(read) = datamatrix::decode_matrix(&warped, size.w, size.h)
-    {
-        return Some((read, q));
-    }
-    None
 }
 
 #[cfg(test)]
@@ -450,6 +484,17 @@ pub(crate) mod tests {
         )
     }
 
+    /// Text and outline read on the grid `quad` once refined.
+    fn recover(
+        gray: &[u8],
+        dimensions: (usize, usize),
+        quad: [Point; 4],
+        inverted: bool,
+    ) -> Option<(String, [Point; 4])> {
+        let (read, outline) = refine(gray, dimensions, quad, size_16(), inverted)?.decode()?;
+        Some((read.text, outline))
+    }
+
     fn size_16() -> datamatrix::Size {
         *datamatrix::SIZES
             .iter()
@@ -470,8 +515,8 @@ pub(crate) mod tests {
             [hi + skew, hi - skew],
             [lo - skew, hi + skew],
         ];
-        let (read, refined) = recover(&gray, (side, side), quad, size_16(), false).unwrap();
-        assert_eq!(read.text, "TAPIRSCAN-DM-42");
+        let (read, refined) = recover(&gray, (side, side), quad, false).unwrap();
+        assert_eq!(read, "TAPIRSCAN-DM-42");
         let tolerance = usize_f32(module) * 0.25;
         for (point, expected) in refined.iter().zip([[lo, lo], [hi, lo], [hi, hi], [lo, hi]]) {
             assert!(
@@ -490,15 +535,33 @@ pub(crate) mod tests {
         }
         let (lo, hi) = (usize_f32(3 * module), usize_f32(19 * module));
         let quad = [[lo, lo], [hi, lo], [hi, hi], [lo, hi]];
-        assert!(recover(&gray, (side, side), quad, size_16(), true).is_some());
-        assert!(recover(&gray, (side, side), quad, size_16(), false).is_none());
+        assert!(recover(&gray, (side, side), quad, true).is_some());
+        assert!(recover(&gray, (side, side), quad, false).is_none());
     }
 
     #[test]
-    fn a_flat_patch_has_no_border_contrast_and_reads_nothing() {
-        let gray = vec![128_u8; 200 * 200];
+    fn a_grid_off_the_symbol_is_given_up_before_its_descent() {
+        let (gray, side) = blurred_symbol(20, 4);
+        let grid = |lo, hi| {
+            let quad = [[lo, lo], [hi, lo], [hi, hi], [lo, hi]];
+            refine(&gray, (side, side), quad, size_16(), false)
+        };
+        assert!(grid(60., 380.).is_some());
+        // Five modules inside the symbol, the border falls on data modules.
+        assert!(grid(160., 280.).is_none());
+        let texture: Vec<u8> = (0..200_usize * 200)
+            .map(|i| {
+                if (i % 200 / 3 + i / 200 / 5).is_multiple_of(2) {
+                    60
+                } else {
+                    180
+                }
+            })
+            .collect();
         let quad = [[20., 20.], [180., 20.], [180., 180.], [20., 180.]];
-        assert!(recover(&gray, (200, 200), quad, size_16(), false).is_none());
+        for patch in [texture, vec![128; 200 * 200]] {
+            assert!(refine(&patch, (200, 200), quad, size_16(), false).is_none());
+        }
     }
 
     #[test]
@@ -588,7 +651,7 @@ pub(crate) mod tests {
         let (gray, side) = bowed_symbol(&ROWS, module, 0.8);
         let (lo, hi) = (usize_f32(3 * module), usize_f32(19 * module));
         let quad = [[lo, lo], [hi, lo], [hi, hi], [lo, hi]];
-        let (read, _) = recover(&gray, (side, side), quad, size_16(), false).unwrap();
-        assert_eq!(read.text, "TAPIRSCAN-DM-42");
+        let (read, _) = recover(&gray, (side, side), quad, false).unwrap();
+        assert_eq!(read, "TAPIRSCAN-DM-42");
     }
 }

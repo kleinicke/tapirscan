@@ -5,7 +5,7 @@
 //! a compact patch in which dark and light alternate often along both of its axes.
 //! [`find`] lists such patches and [`Blob::crop`] cuts one out upright and enlarged, a
 //! copy on which every reader finds its symbol.
-use crate::dm_detect::{component_hull, fast_components, rotated_rectangle};
+use crate::dm_detect::{fast_components, rotated_rectangle};
 use crate::numeric::{f32_usize, usize_f32};
 
 type Point = [f32; 2];
@@ -270,7 +270,6 @@ pub fn find(gray: &[u8], w: usize, h: usize, clarity: Clarity) -> Vec<Blob> {
         return Vec::new();
     }
     let components = fast_components(&widened_ink(gray, w, h, &cells, clarity.margin), w, h);
-    let (mut low, mut high, mut rows) = (vec![usize::MAX; h], vec![0; h], Vec::new());
     let mut blobs = Vec::new();
     for component in &components.list {
         let (width, height) = (
@@ -280,9 +279,7 @@ pub fn find(gray: &[u8], w: usize, h: usize, clarity: Clarity) -> Vec<Blob> {
         if !SIDES.contains(&width) || !SIDES.contains(&height) {
             continue;
         }
-        let spans = components.spans(component);
-        let hull = component_hull(spans, &mut low, &mut high, &mut rows);
-        let Some(quad) = rotated_rectangle(&hull) else {
+        let Some(quad) = rotated_rectangle(&components.hull(component)) else {
             continue;
         };
         let [n, m] = sides(&quad);
