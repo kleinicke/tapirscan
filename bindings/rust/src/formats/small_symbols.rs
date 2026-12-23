@@ -1,11 +1,11 @@
-//! 2D symbols that the readers cannot locate: Micro QR read from finder patterns seen in the
-//! gray levels alone, small symbols from their outlines or on enlarged upright crops,
+//! 2D symbols that the readers cannot locate: QR and Micro QR read from finder patterns seen
+//! in the gray levels alone, small symbols from their outlines or on enlarged upright crops,
 //! and larger Data Matrix symbols from their outlines on reduced copies.
 use super::{Thresholds, centre_inside, matrix_retries, scan_reader_with};
 use crate::{Effort, ScanOptions};
 use barcode_multiformat::blurred_matrix::Reader;
 use barcode_multiformat::formats::{AZTEC, DATA_MATRIX, MAXI_CODE, MICRO_QR_CODE, QR_CODE};
-use barcode_multiformat::qr_detect::{decode_gray, gray_finders};
+use barcode_multiformat::qr_detect::{decode_gray, finder_triples, gray_finders};
 use barcode_multiformat::regions::area;
 use barcode_multiformat::small_symbols::find;
 use barcode_multiformat::{Detection, Scan};
@@ -23,9 +23,12 @@ const OUTLINE_PATIENCE: usize = 2;
 const COPY_PATIENCE: usize = 3;
 /// Least short side of a reduced copy in pixels.
 const SMALLEST_COPY: usize = 32;
-/// Finder patterns found by their gray levels that may fail in a row to read in Low and in
-/// Medium: on test photos the symbol's own is nearly always the clearest.
+/// Finder patterns found by their gray levels, or groups of three for QR, that may fail in a
+/// row to read in Low and in Medium: on test photos the symbol's own are nearly always the
+/// clearest.
 const FINDER_PATIENCE: [usize; 2] = [4, 8];
+/// Most regions of unread QR Codes that are read from their gray levels.
+const REGIONS: usize = 8;
 
 /// Width, height and pixels of a reduced image.
 type Reduced = (usize, usize, Vec<u8>);
@@ -51,14 +54,14 @@ pub(super) fn read(
     } else {
         find(pixels, width, height)
     };
-    let copies = if selected & (MICRO_QR_CODE | DATA_MATRIX) == 0 {
+    let copies = if selected & (QR_CODE | MICRO_QR_CODE | DATA_MATRIX) == 0 {
         Vec::new()
     } else {
         reduced(pixels, size)
     };
     let mut barcodes = Vec::new();
-    if selected & MICRO_QR_CODE != 0 {
-        barcodes = read_finders(pixels, size, &copies, options, scans);
+    if selected & (QR_CODE | MICRO_QR_CODE) != 0 {
+        barcodes = read_finders(pixels, size, &copies, selected, options, scans);
         if stop_after_first && !barcodes.is_empty() {
             return found(barcodes);
         }
@@ -128,13 +131,14 @@ pub(super) fn read(
     found(barcodes)
 }
 
-/// Reads the Micro QR symbols from the finder patterns that the gray levels of the image and
-/// of its reduced `copies` show and that no read of `scans` covers, or only one of them if
-/// `options` ask for no more.
+/// Reads the `selected` ones of QR and Micro QR from the finder patterns that the gray levels
+/// of the image and of its reduced `copies` show and that no read of `scans` covers, or only
+/// one symbol if `options` ask for no more.
 fn read_finders(
     pixels: &[u8],
     size: [usize; 2],
     copies: &[Reduced],
+    selected: u64,
     options: ScanOptions,
     scans: &[Scan],
 ) -> Vec<Detection> {
@@ -146,21 +150,57 @@ fn read_finders(
     let mut finders = gray_finders(&image.chain(halved).collect::<Vec<_>>());
     finders.retain(|finder| !is_read(&[finder.center(); 4], scans, &[]));
     let mut barcodes = Vec::new();
-    let mut failures = 0;
-    for finder in finders {
-        if is_read(&[finder.center(); 4], &[], &barcodes) {
-            continue;
-        }
-        if let Some(read) = decode_gray(pixels, size, &finder) {
-            barcodes.push(read);
-            if options.stop_after_first {
-                break;
+    let mut reader = Reader::default();
+    if selected & QR_CODE != 0 {
+        let mut failures = 0;
+        for triple in finder_triples(&finders) {
+            let read = |&center: &[f32; 2]| is_read(&[center; 4], &[], &barcodes);
+            if triple.centers.iter().any(read) {
+                continue;
             }
-            failures = 0;
-        } else {
-            failures += 1;
-            if failures == patience {
-                break;
+            if let Some(read) = reader.read_between(pixels, size, &triple) {
+                barcodes.push(read);
+                if options.stop_after_first {
+                    return barcodes;
+                }
+                failures = 0;
+            } else {
+                failures += 1;
+                // Between the many symbols of a sheet lie more false ones.
+                if failures == patience + barcodes.len() {
+                    break;
+                }
+            }
+        }
+        let regions = scans.iter().flat_map(|scan| &scan.regions);
+        let regions = regions.filter(|region| region.format == "QRCode");
+        for region in regions.take(REGIONS) {
+            if is_read(&region.polygon, scans, &barcodes) {
+                continue;
+            }
+            barcodes.extend(reader.read_within(pixels, size, &region.polygon));
+            if options.stop_after_first && !barcodes.is_empty() {
+                return barcodes;
+            }
+        }
+    }
+    if selected & MICRO_QR_CODE != 0 {
+        let mut failures = 0;
+        for finder in finders {
+            if is_read(&[finder.center(); 4], &[], &barcodes) {
+                continue;
+            }
+            if let Some(read) = decode_gray(pixels, size, &finder) {
+                barcodes.push(read);
+                if options.stop_after_first {
+                    return barcodes;
+                }
+                failures = 0;
+            } else {
+                failures += 1;
+                if failures == patience {
+                    break;
+                }
             }
         }
     }
@@ -352,6 +392,20 @@ mod tests {
         let [x, y]: [f32; 2] = [place(0), place(1)];
         assert!((x - 70.).abs() < 2. && (y - 90.).abs() < 2., "{x} {y}");
         let again = read(&pixels, [SIDE; 2], QR_CODE | AZTEC, ALL, &[scan]);
+        assert!(again.barcodes.is_empty());
+        let others = read(&pixels, [SIDE; 2], !QR_CODE, ALL, &[]);
+        assert!(others.barcodes.is_empty());
+    }
+
+    #[test]
+    fn a_blurred_code_too_large_for_an_outline_reads_between_its_finders() {
+        let pixels = photo(&QR, 4.5, 2.9, [80., 80.]);
+        let direct = scan_reader(&pixels, [SIDE; 2], Effort::Medium.request(QR_CODE, 1));
+        assert!(direct.barcodes.is_empty());
+        let scan = read(&pixels, [SIDE; 2], QR_CODE | MICRO_QR_CODE, ALL, &[]);
+        let texts: Vec<&str> = scan.barcodes.iter().map(|read| &read.text[..]).collect();
+        assert_eq!(texts, ["TAPIRSCAN"]);
+        let again = read(&pixels, [SIDE; 2], QR_CODE | MICRO_QR_CODE, ALL, &[scan]);
         assert!(again.barcodes.is_empty());
         let others = read(&pixels, [SIDE; 2], !QR_CODE, ALL, &[]);
         assert!(others.barcodes.is_empty());

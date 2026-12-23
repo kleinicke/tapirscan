@@ -4,7 +4,7 @@ mod finder_index;
 mod gray_finders;
 mod micro;
 mod micro_gray;
-pub use gray_finders::gray_finders;
+pub use gray_finders::{FinderTriple, finder_triples, gray_finders};
 pub use micro::decode_gray;
 pub mod rectangular;
 use crate::{Detection, qr};
@@ -909,73 +909,6 @@ pub(crate) fn binarize_midrange(gray: &[u8], w: usize, h: usize) -> Vec<bool> {
         for ((bits, row), &cut) in bits.chunks_mut(cell).zip(row.chunks(cell)).zip(cuts) {
             for (bit, &pixel) in bits.iter_mut().zip(row) {
                 *bit = pixel < cut;
-            }
-        }
-    }
-    out
-}
-/// Block thresholds in the style of the `ZXing` hybrid binarizer: 8-pixel blocks,
-/// flat blocks inherit their neighbors' black point, and each block uses the mean
-/// black point of its 5x5 block neighborhood.
-///
-/// # Panics
-///
-/// Panics if `gray` is shorter than `w * h`.
-#[must_use]
-pub fn binarize_hybrid(gray: &[u8], w: usize, h: usize) -> Vec<bool> {
-    const BLOCK: usize = 8;
-    let (columns, rows) = (w.div_ceil(BLOCK), h.div_ceil(BLOCK));
-    if columns < 5 || rows < 5 {
-        return binarize(gray, w, h);
-    }
-    let offset = |block: usize, limit: usize| (block * BLOCK).min(limit - BLOCK);
-    let mut black = vec![0_u32; columns * rows];
-    for by in 0..rows {
-        let y0 = offset(by, h);
-        for bx in 0..columns {
-            let x0 = offset(bx, w);
-            let (mut sum, mut min, mut max) = (0_u32, 255_u8, 0_u8);
-            for y in y0..y0 + BLOCK {
-                for &pixel in &gray[y * w + x0..y * w + x0 + BLOCK] {
-                    sum += u32::from(pixel);
-                    min = min.min(pixel);
-                    max = max.max(pixel);
-                }
-            }
-            let mut average = sum >> 6;
-            if max - min <= 24 {
-                average = u32::from(min) / 2;
-                if by > 0 && bx > 0 {
-                    let neighbors = (black[(by - 1) * columns + bx]
-                        + 2 * black[by * columns + bx - 1]
-                        + black[(by - 1) * columns + bx - 1])
-                        / 4;
-                    if u32::from(min) < neighbors {
-                        average = neighbors;
-                    }
-                }
-            }
-            black[by * columns + bx] = average;
-        }
-    }
-    let mut out = vec![false; w * h];
-    for by in 0..rows {
-        let y0 = offset(by, h);
-        let top = by.clamp(2, rows - 3);
-        for bx in 0..columns {
-            let x0 = offset(bx, w);
-            let left = bx.clamp(2, columns - 3);
-            let mut sum = 0;
-            for ny in top - 2..=top + 2 {
-                for nx in left - 2..=left + 2 {
-                    sum += black[ny * columns + nx];
-                }
-            }
-            let threshold = sum / 25;
-            for y in y0..y0 + BLOCK {
-                for x in x0..x0 + BLOCK {
-                    out[y * w + x] = u32::from(gray[y * w + x]) <= threshold;
-                }
             }
         }
     }
@@ -1970,111 +1903,7 @@ mod gray_bits_tests {
 
 #[cfg(test)]
 mod rolling_binarize_tests {
-    use super::{binarize, binarize_hybrid};
-
-    /// Per-pixel restatement: a pixel belongs to the last block covering it.
-    fn hybrid_reference(gray: &[u8], w: usize, h: usize) -> Vec<bool> {
-        let (columns, rows) = (w.div_ceil(8), h.div_ceil(8));
-        let start = |block: usize, limit: usize| (block * 8).min(limit - 8);
-        let block_of = |v: usize, count: usize, limit: usize| {
-            (0..count).rev().find(|&b| start(b, limit) <= v).unwrap()
-        };
-        let mut black = vec![vec![0_u32; columns]; rows];
-        for by in 0..rows {
-            for bx in 0..columns {
-                let pixels: Vec<u8> = (0..64)
-                    .map(|i| gray[(start(by, h) + i / 8) * w + start(bx, w) + i % 8])
-                    .collect();
-                let (min, max) = (*pixels.iter().min().unwrap(), *pixels.iter().max().unwrap());
-                let mut value = pixels.iter().map(|&p| u32::from(p)).sum::<u32>() / 64;
-                if max - min <= 24 {
-                    value = u32::from(min) / 2;
-                    if by > 0 && bx > 0 {
-                        let neighbors =
-                            (black[by - 1][bx] + 2 * black[by][bx - 1] + black[by - 1][bx - 1]) / 4;
-                        if u32::from(min) < neighbors {
-                            value = neighbors;
-                        }
-                    }
-                }
-                black[by][bx] = value;
-            }
-        }
-        (0..w * h)
-            .map(|i| {
-                let (bx, by) = (block_of(i % w, columns, w), block_of(i / w, rows, h));
-                let (left, top) = (bx.clamp(2, columns - 3), by.clamp(2, rows - 3));
-                let sum: u32 = (top - 2..=top + 2)
-                    .flat_map(|y| (left - 2..=left + 2).map(move |x| (x, y)))
-                    .map(|(x, y)| black[y][x])
-                    .sum();
-                u32::from(gray[i]) <= sum / 25
-            })
-            .collect()
-    }
-
-    #[test]
-    fn hybrid_thresholds_match_the_per_pixel_reference() {
-        let mut state = 0x2545_f491_u32;
-        for (w, h) in [(40, 40), (41, 33), (39, 47), (57, 40), (64, 72), (101, 53)] {
-            let gray: Vec<u8> = (0..w * h)
-                .map(|i| {
-                    state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                    // Flat patches and noisy patches exercise both block rules.
-                    let flat = (i % w / 9 + i / w / 7) % 3 == 0;
-                    if flat {
-                        200
-                    } else {
-                        u8::try_from(state >> 24).unwrap()
-                    }
-                })
-                .collect();
-            assert_eq!(
-                binarize_hybrid(&gray, w, h),
-                hybrid_reference(&gray, w, h),
-                "{w}x{h}"
-            );
-        }
-    }
-
-    #[test]
-    fn hybrid_thresholds_follow_a_shadow_edge() {
-        // 5-pixel checker squares, so blocks contain module edges as in real
-        // symbols; the left half lies in shadow, where dark is
-        // 20 and light is 90, while the right half has 110 and 230. One global
-        // cut cannot separate both halves.
-        let (w, h) = (192, 96);
-        let gray: Vec<u8> = (0..w * h)
-            .map(|i| {
-                let (x, y) = (i % w, i / w);
-                let dark = (x / 5 + y / 5) % 2 == 0;
-                match (x < w / 2, dark) {
-                    (true, true) => 20,
-                    (true, false) => 90,
-                    (false, true) => 110,
-                    (false, false) => 230,
-                }
-            })
-            .collect();
-        let bits = binarize_hybrid(&gray, w, h);
-        for (i, &bit) in bits.iter().enumerate() {
-            let (x, y) = (i % w, i / w);
-            // Block neighborhoods span 40 pixels; next to the edge they mix both sides.
-            if x.abs_diff(w / 2) < 24 {
-                continue;
-            }
-            assert_eq!(bit, (x / 5 + y / 5) % 2 == 0, "pixel {x},{y}");
-        }
-        assert!(
-            crate::threshold(&gray, 0)
-                .iter()
-                .enumerate()
-                .any(|(i, &bit)| { bit != ((i % w / 24 + i / w / 24) % 2 == 0) })
-        );
-        // Too small for 5x5 blocks: the local mean decides.
-        let small = vec![128; 30 * 30];
-        assert_eq!(binarize_hybrid(&small, 30, 30), binarize(&small, 30, 30));
-    }
+    use super::binarize;
 
     fn integral_reference(gray: &[u8], w: usize, h: usize) -> Vec<bool> {
         let mut sum = vec![0_u64; (w + 1) * (h + 1)];

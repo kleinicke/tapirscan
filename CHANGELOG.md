@@ -30,6 +30,11 @@
 - Data Matrix symbols that are tilted, or have a faint, damaged or touching border, are read
   more often, also beside many other shapes and on sheets: of 630 drawn symbols with such
   damage, Medium reads 416 instead of 342 and Low 407 instead of 333.
+- QR and Micro QR codes that are blurred, faint, tiny or cropped to their quiet zone are read
+  more often, because their finder patterns are also located without a threshold. On the
+  test images, Medium reads 4,300 instead of 4,244 of 4,856 QR codes and 579 instead of 542
+  of 639 Micro QR codes; of drawn ones with tiny or strongly blurred modules, it reads 287
+  instead of 229 of 550 and 515 instead of 367 of 900. Low gains about the same.
 - Finding 2D codes takes less work, because the readers share the rows, components and
   thresholds they look at. With the default formats, Medium needs 5 % and Low 7 % less
   computing time.

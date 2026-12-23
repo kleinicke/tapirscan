@@ -20,8 +20,8 @@
 //! | reduced copies above Full HD: QR (Medium two), MaxiCode      | x | x |
 //! | enlarged QR thumbnails                                       | x | x |
 //! | pending matrix regions: crop retries (up to 32)              |   | x |
-//! | QR grid projection of unresolved regions                     | x | x |
-//! | Micro QR from finders seen in the gray levels alone          | x | x |
+//! | from gray levels: QR between finders and in its unread       |   |   |
+//! | regions, then Micro QR beside a finder                       | x | x |
 //! | blobs: small QR, Aztec and Data Matrix from their outlines   | x | x |
 //! | their enlarged crops: these, Micro QR and MaxiCode           | x | x |
 //! | larger Data Matrix from outlines on copies of 1/4 and below  | x | x |
@@ -1079,23 +1079,8 @@ fn scan_additional(
             let crops = matrix_retries(pixels, size, selected, &mut scan, &retries);
             retries.extend(crops);
         }
-        let projected = if selected == QR_CODE && !scan.regions.is_empty() {
-            let known = scan.barcodes.iter();
-            let known = known.chain(retries.iter().flat_map(|retry| &retry.barcodes));
-            let known: Vec<_> = known.collect();
-            Some(barcode_multiformat::qr_grid::recover(
-                pixels,
-                image.width,
-                image.height,
-                &scan,
-                &known,
-            ))
-        } else {
-            None
-        };
         scans.push(scan);
         scans.extend(retries);
-        scans.extend(projected);
     }
     scans.push(small_symbols::read(pixels, size, matrix, options, &scans));
     // Foreground thresholds for unresolved QR frames.

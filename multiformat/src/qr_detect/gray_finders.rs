@@ -95,6 +95,64 @@ pub fn gray_finders(copies: &[(usize, usize, &[u8])]) -> Vec<GrayFinder> {
     distinct
 }
 
+/// Finder patterns whose places are compared, the clearest ones.
+const COMPARED: usize = 256;
+/// Distance of the patterns of a QR Code in modules, of version 1 to 40 and with modules
+/// measured a third too large or too small.
+const APART: std::ops::Range<f32> = 10.5..227.;
+
+/// Three finder patterns that lie like those of a QR Code.
+pub struct FinderTriple {
+    /// Their middles in the image: the one between the two others first, the others clockwise
+    /// from it.
+    pub centers: [[f32; 2]; 3],
+    /// Pixels per module.
+    pub module: f32,
+}
+
+/// The groups of three `finders` that lie like those of a QR Code, small and square ones
+/// first.
+#[must_use]
+pub fn finder_triples(finders: &[GrayFinder]) -> Vec<FinderTriple> {
+    let finders = &finders[..finders.len().min(COMPARED)];
+    let modules: Vec<f32> = finders
+        .iter()
+        .map(|finder| finder.grid[0].hypot(finder.grid[3]))
+        .collect();
+    let mut found = Vec::new();
+    for (i, corner) in finders.iter().enumerate() {
+        let middle = corner.center();
+        // The other patterns on the axes of this one.
+        let beside = (0..finders.len()).filter_map(|j| {
+            let to = [0, 1].map(|axis| finders[j].center()[axis] - middle[axis]);
+            let far = to[0].hypot(to[1]);
+            let module = (modules[i] * modules[j]).sqrt();
+            let along = |x: f32, y: f32| (to[0] * x + to[1] * y).abs() / (far * modules[i]);
+            let [ax, ay] = [corner.grid[0], corner.grid[3]];
+            let fits = j != i
+                && APART.contains(&(far / module))
+                && (modules[i] / modules[j]).ln().abs() < 0.5
+                && along(ax, ay).max(along(-ay, ax)) > 0.93;
+            fits.then_some((j, to, far))
+        });
+        let beside: Vec<_> = beside.collect();
+        for &(j, u, across) in &beside {
+            for &(k, v, down) in &beside {
+                let sine = (u[0] * v[1] - u[1] * v[0]) / (across * down);
+                let uneven = (across / down).ln().abs();
+                if sine > 0.9 && uneven < 0.4 {
+                    let module = (modules[i] * modules[j] * modules[k]).cbrt();
+                    let rank = (across + down) * (2. + uneven - sine);
+                    let centers = [middle, finders[j].center(), finders[k].center()];
+                    found.push((rank, FinderTriple { centers, module }));
+                }
+            }
+        }
+    }
+    found.sort_by(|a, b| a.0.total_cmp(&b.0));
+    found.into_iter().map(|(_, triple)| triple).collect()
+}
+
 /// Gray-level changes of a cell of the halved copy that make it textured.
 const TEXTURE: u32 = 50;
 
@@ -520,7 +578,7 @@ fn share(sum: f32, squares: f32, product: f32, count: f32) -> f32 {
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
-    use super::{GrayFinder, gray_finders};
+    use super::{GrayFinder, finder_triples, gray_finders};
     use crate::numeric::{f32_u8, usize_f32};
 
     const SIDE: usize = 160;
@@ -647,6 +705,50 @@ mod tests {
             };
             let gray: Vec<u8> = (0..SIDE * SIDE).map(level).collect();
             assert!(found(&gray).is_empty(), "{inner} to {outer}");
+        }
+    }
+
+    /// Finder patterns with their middles and modules, turned by `turn` radians.
+    fn placed(finders: &[([f32; 2], f32)], turn: f32) -> Vec<GrayFinder> {
+        let place = |&([x, y], module): &([f32; 2], f32)| {
+            let (sin, cos) = turn.sin_cos();
+            let (ax, ay) = (module * cos, module * sin);
+            let corner = [x - 3.5 * (ax - ay), y - 3.5 * (ax + ay)];
+            let grid = [ax, -ay, corner[0], ay, ax, corner[1], 0., 0.];
+            GrayFinder { grid, likeness: 1. }
+        };
+        finders.iter().map(place).collect()
+    }
+
+    #[test]
+    fn three_finders_of_one_symbol_are_grouped_with_the_corner_first() {
+        // Those of a symbol of 25 modules, 2 pixels each, in every order.
+        let corners = [[50., 40.], [86., 40.], [50., 76.]];
+        for order in [[0, 1, 2], [1, 2, 0], [2, 1, 0]] {
+            let mut finders = order.map(|i: usize| (corners[i], 2.)).to_vec();
+            // One far off their axes and one with other modules.
+            finders.push(([120., 95.], 2.));
+            finders.push(([110., 40.], 4.));
+            let triples = finder_triples(&placed(&finders, 0.));
+            assert_eq!(triples.len(), 1);
+            for (found, expected) in triples[0].centers.iter().zip(corners) {
+                assert!((found[0] - expected[0]).hypot(found[1] - expected[1]) < 0.01);
+            }
+            assert!((triples[0].module - 2.).abs() < 0.01);
+        }
+    }
+
+    #[test]
+    fn finders_that_do_not_lie_like_those_of_a_symbol_are_not_grouped() {
+        for (corners, turn) in [
+            // In a row, with sides of unequal length, nearer than in version 1, off the axes.
+            ([[50., 40.], [86., 40.], [122., 40.]], 0.),
+            ([[50., 40.], [140., 40.], [50., 76.]], 0.),
+            ([[50., 40.], [66., 40.], [50., 56.]], 0.),
+            ([[50., 40.], [86., 40.], [50., 76.]], 0.6),
+        ] {
+            let finders = placed(&corners.map(|corner| (corner, 2.)), turn);
+            assert!(finder_triples(&finders).is_empty(), "{corners:?} {turn}");
         }
     }
 

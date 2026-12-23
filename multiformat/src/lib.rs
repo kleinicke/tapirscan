@@ -66,7 +66,6 @@ pub mod qr;
 pub mod qr_detect;
 pub mod qr_enhance;
 pub mod qr_frontend;
-pub mod qr_grid;
 mod qr_tables;
 pub mod reed_prime;
 pub mod reed_solomon;

@@ -1,7 +1,7 @@
 //! The QR-only reader: the shared detector under the [`Policy`] of an effort, 0 for Low
-//! and 1 for Medium, plus block-threshold, evidence and finder-pair window
-//! retries and halved copies of unread frames with large finders. The multi-format groups
-//! use the same detector and policy without the window retry.
+//! and 1 for Medium, plus evidence and finder-pair window retries and halved copies of
+//! unread frames with large finders. The multi-format groups use the same detector and
+//! policy without the window retry.
 use crate::numeric::{f32_usize, usize_f32};
 use crate::qr_detect::{self, FULL_BUDGET, Pass, Policy, Symbols};
 use crate::{Detection, Scan, binarization};
@@ -43,8 +43,6 @@ pub fn scan_with_images(
 pub fn scan_foreground(image: &[u8], width: usize, height: usize) -> Scan {
     scan_impl(image, width, height, true, 1)
 }
-/// Decode attempts for each block-threshold pass.
-const HYBRID_BUDGET: usize = 200;
 fn scan_impl(image: &[u8], width: usize, height: usize, foreground: bool, effort: usize) -> Scan {
     let mut binary = binarization::Images::new(image, width, height);
     scan_frame(image, width, height, foreground, effort, &mut binary, false)
@@ -356,43 +354,6 @@ fn further_symbols(
         .flat_map(|window| scan_window(image, width, window))
         .collect()
 }
-/// Further threshold passes of a frame whose first pass read nothing, each with a
-/// bounded budget that stops quietly.
-///
-/// Block thresholds follow sharp shadow edges and large modules that the 33-pixel local
-/// mean misses: tried where a QR candidate stayed unread. A frame up to Full HD whose
-/// finders include three large ones that could be one symbol is scanned on a halved
-/// copy: there the finder cores span more than the local mean's 33 pixels, as in the
-/// block thresholds' case, and averaging also smooths the modules. Low, at effort 0,
-/// takes neither.
-fn unread_passes(
-    image: &[u8],
-    width: usize,
-    height: usize,
-    effort: usize,
-    regions: &mut crate::regions::Regions,
-) -> Vec<Detection> {
-    let mut reads = Vec::new();
-    if effort >= 1 && !regions.candidates.is_empty() {
-        let mut hybrid = binarization::Images::new_hybrid(image, width, height);
-        for modes in [1..2, 3..4] {
-            let pass = Pass {
-                modes,
-                budget: HYBRID_BUDGET,
-            };
-            reads.extend(detect(width, height, regions, &mut hybrid, effort, pass).0);
-        }
-    }
-    if reads.is_empty()
-        && effort >= 1
-        && width.max(height) <= FULL_HD_SIDE
-        && large_triple(&unread_finders(&regions.qr_finders, &[]))
-    {
-        reads.extend(scan_half(image, width, height));
-    }
-    reads
-}
-
 /// Whether three finder patterns of [`HALF_COPY_MODULE`] or more could be one symbol's:
 /// modules within a factor 1.43, 7 to 180 modules apart, and a symbol's corner
 /// triangle (two legs within a factor 1.5, the third side 0.75 to 1.35 times the
@@ -423,9 +384,9 @@ fn large_triple(finders: &[[f32; 4]]) -> bool {
     })
 }
 
-/// Scan the frame averaged over 2 x 2 blocks with the full pass (a budget like the
-/// other unread passes' lost reads), and map the reads back. Its limited flag is
-/// not kept: the frame's own passes report the frame.
+/// Scan the frame averaged over 2 x 2 blocks with the full pass, and map the reads back.
+/// There the finder cores span no more than the 33 pixels of the local mean. Its limited
+/// flag is not kept: the frame's own passes report the frame.
 fn scan_half(image: &[u8], width: usize, height: usize) -> Vec<Detection> {
     let (copy, w, h) = window_pixels(image, width, [0, 0, width, height], 2);
     let mut binary = binarization::Images::new(&copy, w, h);
@@ -471,9 +432,14 @@ fn scan_frame(
         },
     };
     let (mut reads, limited) = detect(width, height, &mut regions, binary, effort, pass);
-    if !foreground && !window && reads.is_empty() {
-        let extra = unread_passes(image, width, height, effort, &mut regions);
-        reads.extend(extra);
+    if !foreground
+        && !window
+        && reads.is_empty()
+        && effort >= 1
+        && width.max(height) <= FULL_HD_SIDE
+        && large_triple(&unread_finders(&regions.qr_finders, &[]))
+    {
+        reads = scan_half(image, width, height);
     }
     // Low retries a frame that read nothing but holds QR evidence.
     if !foreground && !window {

@@ -21,8 +21,6 @@ pub struct Images<'a> {
     identical_thresholds: Option<bool>,
     qr_contrast_cut: ContrastCut,
     qr_upper_cut: ContrastCut,
-    /// Local modes (1 and 3) use block thresholds instead of the 33-pixel mean.
-    hybrid: bool,
 }
 
 /// The places where the rows of a threshold image that the finders scan change color, as
@@ -125,15 +123,6 @@ impl<'a> Images<'a> {
             identical_thresholds: None,
             qr_contrast_cut: ContrastCut::Uncomputed,
             qr_upper_cut: ContrastCut::Uncomputed,
-            hybrid: false,
-        }
-    }
-    /// Thresholds whose local modes use ZXing-style block thresholds.
-    #[must_use]
-    pub fn new_hybrid(gray: &'a [u8], width: usize, height: usize) -> Self {
-        Self {
-            hybrid: true,
-            ..Self::new(gray, width, height)
         }
     }
     /// The grayscale frame the thresholds derive from.
@@ -196,11 +185,6 @@ impl<'a> Images<'a> {
     ///
     /// May panic if the cached dimensions are inconsistent with the grayscale buffer.
     pub fn is_duplicate(&mut self, mode: usize) -> bool {
-        // A block-threshold pass scans only its local modes; computing the global
-        // image just to compare would be wasted work.
-        if self.hybrid {
-            return false;
-        }
         if mode >= 4 || mode.is_multiple_of(2) {
             return false;
         }
@@ -211,11 +195,8 @@ impl<'a> Images<'a> {
         }
         self.identical_thresholds == Some(true)
     }
-    /// Whether two modes give the same image. Block thresholds stand alone.
+    /// Whether two modes give the same image.
     pub(crate) fn same(&mut self, first: usize, second: usize) -> bool {
-        if self.hybrid {
-            return false;
-        }
         let _ = self.get(first);
         let _ = self.get(second);
         self.cached[first] == self.cached[second]
@@ -242,8 +223,6 @@ impl<'a> Images<'a> {
                 self.gray.iter().map(|&pixel| pixel <= cut).collect()
             } else if mode == 5 || mode == 7 {
                 self.get(mode - 1).iter().map(|bit| !*bit).collect()
-            } else if mode == 1 && self.hybrid {
-                crate::qr_detect::binarize_hybrid(self.gray, self.width, self.height)
             } else if mode == 0 {
                 crate::qr_detect::binarize_midrange(self.gray, self.width, self.height)
             } else if mode == 1 {
@@ -270,12 +249,10 @@ impl<'a> Images<'a> {
         let (gray, width, height) = (self.gray, self.width, self.height);
         let invert = |image: &[bool]| std::sync::Arc::new(image.iter().map(|b| !*b).collect());
         let chain = |local: bool| {
-            let image = std::sync::Arc::new(if !local {
-                crate::qr_detect::binarize_midrange(gray, width, height)
-            } else if self.hybrid {
-                crate::qr_detect::binarize_hybrid(gray, width, height)
-            } else {
+            let image = std::sync::Arc::new(if local {
                 crate::qr_detect::binarize(gray, width, height)
+            } else {
+                crate::qr_detect::binarize_midrange(gray, width, height)
             });
             let inverse = invert(&image);
             (image, inverse)
@@ -386,24 +363,17 @@ mod tests {
             let gray: Vec<u8> = (0..width * height)
                 .map(|i| u8::try_from((i * 37 + (i / width) * 11) % 256).unwrap())
                 .collect();
-            for hybrid in [false, true] {
-                let create = if hybrid {
-                    Images::new_hybrid
-                } else {
-                    Images::new
-                };
-                let mut lazy = create(&gray, width, height);
-                let mut prefilled = create(&gray, width, height);
-                prefilled.prefill_parallel();
-                for mode in 0..4 {
-                    assert_eq!(
-                        lazy.get(mode),
-                        prefilled.get(mode),
-                        "{width} x {height}, hybrid {hybrid}, mode {mode}"
-                    );
-                }
-                assert_eq!(lazy.is_duplicate(1), prefilled.is_duplicate(1));
+            let mut lazy = Images::new(&gray, width, height);
+            let mut prefilled = Images::new(&gray, width, height);
+            prefilled.prefill_parallel();
+            for mode in 0..4 {
+                assert_eq!(
+                    lazy.get(mode),
+                    prefilled.get(mode),
+                    "{width} x {height}, mode {mode}"
+                );
             }
+            assert_eq!(lazy.is_duplicate(1), prefilled.is_duplicate(1));
         }
     }
 

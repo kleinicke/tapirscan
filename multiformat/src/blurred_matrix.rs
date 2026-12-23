@@ -8,13 +8,15 @@
 //! [`fit`] finds the modules between them.
 //!
 //! On a reduced copy of an image, larger symbols whose borders are cut look the same.
+//! QR Codes of any size are read in the same way between three finder patterns or within a
+//! region that another reader found.
 use crate::aztec_detect::rotate;
 use crate::formats::{AZTEC, DATA_MATRIX, QR_CODE};
 use crate::gray_sample::Frame;
 use crate::module_fit::{Center, Line, fit, placed, rectangle, weights};
 use crate::numeric::{isize_f32, usize_f32};
 use crate::qr::Payload;
-use crate::qr_detect::{homography, map};
+use crate::qr_detect::{FinderTriple, homography, map};
 use crate::small_symbols::Blob;
 use crate::{Detection, aztec, datamatrix, qr};
 use std::cell::OnceCell;
@@ -44,8 +46,12 @@ const FITS: usize = 10;
 /// Modules that the fits of unread symbols in an image may take. Every layout takes half of
 /// the rest at most.
 const WORK: usize = 60_000;
+/// The same for QR Codes read between finder patterns or within a region.
+const QR_WORK: usize = 1_300_000;
 /// Largest share of the contrast that the modules may leave unexplained.
 const UNEXPLAINED: f32 = 0.15;
+/// The distance of finder patterns over its measure in modules.
+const MISJUDGED: std::ops::Range<f32> = 0.75..1.35;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -224,8 +230,9 @@ fn line(frame: &Frame<'_>, grid: &Grid, picture: &[Center]) -> Line {
 
 /// Reads the symbols of an image from their outlines.
 pub struct Reader {
-    /// What is left of [`WORK`].
+    /// What is left of [`WORK`] and of [`QR_WORK`].
     work: usize,
+    qr_work: usize,
     /// All symbols. Their modules are laid out for the first outline that they fit.
     layouts: Vec<(Kind, [usize; 2], OnceCell<Layout>)>,
 }
@@ -235,6 +242,7 @@ impl Default for Reader {
         let layouts = symbols().map(|(kind, size)| (kind, size, OnceCell::new()));
         Self {
             work: WORK,
+            qr_work: QR_WORK,
             layouts: layouts.collect(),
         }
     }
@@ -287,21 +295,98 @@ impl Reader {
                 found.extend(best.filter(|best| best.0 > ROUGH_LIKENESS));
             }
         }
-        found.sort_by(|a, b| b.0.total_cmp(&a.0));
-        found.truncate(TRIED);
-        for (likeness, layout, grid) in &mut found {
-            *likeness = aligned(frame, layout, grid);
-        }
-        found.sort_by(|a, b| b.0.total_cmp(&a.0));
-        let is_alike = |found: &&(f32, &Layout, Grid)| found.0 >= found.1.kind.likeness();
-        let mut alike = found.iter().take(READ).filter(is_alike);
         let mut left = self.work;
-        let read = alike.find_map(|&(_, layout, grid)| read_on(frame, layout, grid, &mut left));
+        let read = read_likely(frame, found, &mut left);
         if read.is_none() {
             self.work = left;
         }
         read
     }
+
+    /// Reads the QR Code with these finder patterns in `gray`.
+    #[must_use]
+    pub fn read_between(
+        &mut self,
+        gray: &[u8],
+        size: [usize; 2],
+        triple: &FinderTriple,
+    ) -> Option<Detection> {
+        let [middle, across, down] = triple.centers;
+        let opposite = [0, 1].map(|i| across[i] + down[i] - middle[i]);
+        let distance = |to: Point| (to[0] - middle[0]).hypot(to[1] - middle[1]);
+        let modules = distance(across).midpoint(distance(down)) / triple.module;
+        let likely = |side: f32| MISJUDGED.contains(&((side - 7.) / modules));
+        self.read_code(gray, size, likely, 3.5, &[[middle, across, opposite, down]])
+    }
+
+    /// Reads the QR Code that fills the `quad` of `gray`, from any of its corners on.
+    #[must_use]
+    pub fn read_within(
+        &mut self,
+        gray: &[u8],
+        size: [usize; 2],
+        quad: &[Point; 4],
+    ) -> Option<Detection> {
+        let length = |to: Point| (to[0] - quad[0][0]).hypot(to[1] - quad[0][1]);
+        let widest = length(quad[1]).min(length(quad[3])) / MODULES.start;
+        let turned = |turn: usize| std::array::from_fn(|i| quad[(turn + i) % 4]);
+        let quads: [_; 4] = std::array::from_fn(turned);
+        self.read_code(gray, size, |side| side <= widest, 0., &quads)
+    }
+
+    /// Reads the QR Code with a number of modules that `fits` and with the places `inset`
+    /// modules from its corners at those of one of `quads`.
+    fn read_code(
+        &mut self,
+        gray: &[u8],
+        [width, height]: [usize; 2],
+        fits: impl Fn(f32) -> bool,
+        inset: f32,
+        quads: &[[Point; 4]],
+    ) -> Option<Detection> {
+        let frame = &Frame {
+            gray,
+            width,
+            height,
+        };
+        let layouts = self
+            .layouts
+            .iter()
+            .filter(|(kind, size, _)| *kind == Kind::Qr && fits(usize_f32(size[0])));
+        let found = layouts.flat_map(|(kind, size, layout)| {
+            let layout = layout.get_or_init(|| Layout::new(*kind, *size));
+            let last = usize_f32(size[0]) - inset;
+            let shared = &layout.picture[..layout.shared];
+            quads.iter().filter_map(move |&quad| {
+                let grid = homography(rectangle([inset, inset, last, last]), quad)?;
+                Some((line(frame, &grid, shared).likeness, layout, grid))
+            })
+        });
+        let found = found.collect();
+        let mut left = self.qr_work;
+        let read = read_likely(frame, found, &mut left);
+        if read.is_none() {
+            self.qr_work = left;
+        }
+        read
+    }
+}
+
+/// Reads one of the symbols `found`, with their likeness and grids.
+fn read_likely(
+    frame: &Frame<'_>,
+    mut found: Vec<(f32, &Layout, Grid)>,
+    work: &mut usize,
+) -> Option<Detection> {
+    found.sort_by(|a, b| b.0.total_cmp(&a.0));
+    found.truncate(TRIED);
+    for (likeness, layout, grid) in &mut found {
+        *likeness = aligned(frame, layout, grid);
+    }
+    found.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let is_alike = |found: &&(f32, &Layout, Grid)| found.0 >= found.1.kind.likeness();
+    let mut alike = found.iter().take(READ).filter(is_alike);
+    alike.find_map(|&(_, layout, grid)| read_on(frame, layout, grid, work))
 }
 
 /// Moves the `grid` to where the image looks most like the shared modules and tells how much
@@ -494,6 +579,61 @@ mod tests {
             !is_read && (WORK - 2 * FITS * 256..WORK).contains(&left),
             "{left}"
         );
+    }
+
+    /// Finder patterns as [`photo`] places those of "TAPIRSCAN", each `off` pixels away.
+    fn finders(module: f32, turn: f32, off: [Point; 3]) -> FinderTriple {
+        let (sin, cos) = turn.sin_cos();
+        let far = 7. * module;
+        let mut centers = [[-far, -far], [far, -far], [-far, far]]
+            .map(|[x, y]| [CENTRE[0] + x * cos - y * sin, CENTRE[1] + x * sin + y * cos]);
+        for (center, off) in centers.iter_mut().zip(off) {
+            *center = [center[0] + off[0], center[1] + off[1]];
+        }
+        FinderTriple { centers, module }
+    }
+
+    #[test]
+    fn a_blurred_code_reads_between_its_finders() {
+        for (module, turn) in [(1.4, 0.2), (2.5, 1.1), (4., 3.7)] {
+            let pixels = photo(&TAPIRSCAN, module, 0.6, turn);
+            // Places and modules as roughly as they are found.
+            let mut triple = finders(module, turn, [[0.4, -0.3], [-0.5, 0.2], [0.3, 0.5]]);
+            triple.module *= 1.15;
+            let mut reader = Reader::default();
+            let read = reader.read_between(&pixels, [SIDE; 2], &triple).unwrap();
+            assert_eq!([read.text, read.format], ["TAPIRSCAN", "QRCode"]);
+            assert_eq!(reader.qr_work, QR_WORK);
+        }
+    }
+
+    #[test]
+    fn a_blurred_code_reads_within_its_region_from_any_corner_on() {
+        let pixels = photo(&TAPIRSCAN, 2., 0.6, 0.8);
+        // The centers of the finder patterns lie 7 modules from the middle, the corners 10.5.
+        let [middle, across, down] = finders(3., 0.8, [[0.; 2]; 3]).centers;
+        let opposite = [0, 1].map(|i| across[i] + down[i] - middle[i]);
+        let mut quad = [middle, across, opposite, down];
+        for _ in 0..4 {
+            let read = Reader::default().read_within(&pixels, [SIDE; 2], &quad);
+            assert_eq!(read.unwrap().text, "TAPIRSCAN");
+            quad.rotate_left(1);
+        }
+    }
+
+    #[test]
+    fn unread_finders_take_from_the_work_left_for_them() {
+        // The finder patterns of a code with rows of data in another order.
+        let mut mixed = TAPIRSCAN;
+        mixed[9..13].rotate_left(2);
+        let pixels = photo(&mixed, 2.5, 0.4, 0.3);
+        let mut reader = Reader::default();
+        let triple = finders(2.5, 0.3, [[0.; 2]; 3]);
+        assert!(reader.read_between(&pixels, [SIDE; 2], &triple).is_none());
+        assert!(reader.qr_work < QR_WORK && reader.work == WORK);
+        reader.qr_work = 0;
+        let pixels = photo(&TAPIRSCAN, 2.5, 0.4, 0.3);
+        assert!(reader.read_between(&pixels, [SIDE; 2], &triple).is_none());
     }
 
     #[test]
