@@ -339,7 +339,8 @@ impl Probe {
 /// Room for a row, its dark pixels, and its runs with their places.
 type Buffers = (Vec<u8>, Vec<bool>, Vec<f32>, Vec<usize>);
 
-/// The start guards on row `y` of `lines`, in both directions.
+/// The start guards on row `y` of `lines`, in both directions, the blurred ones at the row's
+/// global threshold only.
 fn probe(lines: &lines::Lines, y: usize, (row, bits, runs, offsets): &mut Buffers) -> Vec<Probe> {
     let start = crate::numeric::usize_f32(lines.sample(y, row));
     let mut found = Vec::new();
@@ -364,8 +365,9 @@ fn probe(lines: &lines::Lines, y: usize, (row, bits, runs, offsets): &mut Buffer
                     // A loose module estimate: only ratios and a tolerance use it.
                     let module = runs[s..s + 8].iter().sum::<f32>() / 15.;
                     (crate::numeric::usize_f32(offsets[s]), module, 1)
-                } else if let Some((left, module)) =
-                    blurred_start(row, offsets, s, reversed, blurred::CLEAR)
+                } else if mode == 0
+                    && let Some((left, module)) =
+                        blurred_start(row, offsets, s, reversed, blurred::CLEAR)
                 {
                     (left, module, BLURRED_PROBES - 1)
                 } else {
