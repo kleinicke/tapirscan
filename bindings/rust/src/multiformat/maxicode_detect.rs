@@ -726,13 +726,7 @@ fn enlarged_windows(near: &[Center], results: &[Detection], w: usize, h: usize) 
             || windows.iter().any(|window| {
                 covered([window[0] + window[2], window[1] + window[3]].map(|v| usize_f32(v) / 2.))
             })
-            || results.iter().any(|d| {
-                covered(
-                    d.polygon
-                        .iter()
-                        .fold([0., 0.], |a, p| [a[0] + p[0] / 4., a[1] + p[1] / 4.]),
-                )
-            })
+            || results.iter().any(|d| covered(regions::center(&d.polygon)))
         {
             continue;
         }
@@ -796,10 +790,7 @@ fn detect_with(
         limited |= centers.len() > 32;
         for c in centers.into_iter().take(32) {
             if results.iter().any(|d| {
-                let center = d
-                    .polygon
-                    .iter()
-                    .fold([0., 0.], |a, p| [a[0] + p[0] * 0.25, a[1] + p[1] * 0.25]);
+                let center = regions::center(&d.polygon);
                 (center[0] - c.x).hypot(center[1] - c.y) < c.sx * 4.
             }) {
                 continue;

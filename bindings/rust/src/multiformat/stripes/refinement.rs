@@ -817,9 +817,7 @@ mod fragment_tests {
 }
 fn covers_fragment(old: &Proposal, new: &Proposal, tolerance: f64) -> bool {
     let q = old.polygon;
-    let area = (0..4)
-        .map(|i| q[i][0] * q[(i + 1) % 4][1] - q[i][1] * q[(i + 1) % 4][0])
-        .sum::<f64>();
+    let area = outline::signed_area(&q);
     if area.abs() < 1e-6 {
         return false;
     }

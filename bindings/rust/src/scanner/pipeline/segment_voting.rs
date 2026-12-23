@@ -553,7 +553,7 @@ impl Raster {
             };
             (0..count).map(pixel).collect()
         };
-        crate::scanner::fast_linear::agreement(&row(0.3), &row(0.7)) >= LOW_AGREEMENT
+        fast_linear::agreement(&row(0.3), &row(0.7)) >= LOW_AGREEMENT
     }
 
     /// The box around `run`, segments sorted by their position across the bars of seed `a`:
@@ -661,7 +661,7 @@ impl Raster {
 /// [`SMALL_MEMBERS`] segments in both. `frame` is the frame area in voting pixels.
 fn limit_boxes(out: &mut Vec<(Proposal, usize)>, frame: f64) -> Vec<Proposal> {
     let kept = |(p, n): &(Proposal, usize)| {
-        *n >= SMALL_MEMBERS || quad_area(&p.polygon) >= SMALL_BOX * frame
+        *n >= SMALL_MEMBERS || signed_area(&p.polygon).abs() >= SMALL_BOX * frame
     };
     let more = out
         .drain(MAX_PROPOSALS.min(out.len())..)
@@ -729,14 +729,6 @@ fn merge_split(out: Vec<(Proposal, usize)>) -> Vec<(Proposal, usize)> {
     merged
 }
 
-fn quad_area(q: &Quad) -> f64 {
-    (0..4)
-        .map(|k| q[k][0] * q[(k + 1) % 4][1] - q[(k + 1) % 4][0] * q[k][1])
-        .sum::<f64>()
-        .abs()
-        / 2.
-}
-
 /// Collinear fragments of one symbol (blur, damage, glare or an image border can split its
 /// bars into several clusters) also get their union box: scan axes within 15 degrees (curved
 /// labels shear the fragments), offset across the bars below half a box height, and along the
@@ -801,13 +793,7 @@ fn fragment_unions(out: &[(Proposal, usize)]) -> Vec<(Proposal, usize)> {
                 corner(hi, c1),
                 corner(lo, c1),
             ];
-            let area: f64 = (0..4)
-                .map(|k| {
-                    polygon[k][0] * polygon[(k + 1) % 4][1]
-                        - polygon[(k + 1) % 4][0] * polygon[k][1]
-                })
-                .sum();
-            if area < 0. {
+            if signed_area(&polygon) < 0. {
                 polygon = [polygon[1], polygon[0], polygon[3], polygon[2]];
             }
             let score = 0.9 * out[i].0.score.min(out[j].0.score);

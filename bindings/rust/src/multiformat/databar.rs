@@ -5,7 +5,7 @@
 use crate::multiformat::databar_tables::{OMNI_FINDERS as FINDERS, OMNI_WEIGHTS as WEIGHTS};
 use crate::multiformat::linear::{Read, pattern_error};
 use crate::multiformat::numeric::{f32_u8, usize_f32};
-use crate::multiformat::{Detection, linear};
+use crate::multiformat::{Detection, linear, regions};
 use std::sync::OnceLock;
 const GROUPS: [(usize, usize, usize, usize, usize); 9] = [
     (0, 1, 12, 4, 8),
@@ -888,24 +888,10 @@ impl Stacked {
                     ],
                     step,
                 );
-                let center = polygon
-                    .iter()
-                    .fold([0., 0.], |m, p| [m[0] + p[0] / 4., m[1] + p[1] / 4.]);
-                if out.iter().any(|d| {
-                    d.text == text
-                        && center[0] >= d.polygon.iter().map(|p| p[0]).fold(f32::INFINITY, f32::min)
-                        && center[0]
-                            <= d.polygon
-                                .iter()
-                                .map(|p| p[0])
-                                .fold(f32::NEG_INFINITY, f32::max)
-                        && center[1] >= d.polygon.iter().map(|p| p[1]).fold(f32::INFINITY, f32::min)
-                        && center[1]
-                            <= d.polygon
-                                .iter()
-                                .map(|p| p[1])
-                                .fold(f32::NEG_INFINITY, f32::max)
-                }) {
+                let center = regions::center(&polygon);
+                let known =
+                    |d: &Detection| d.text == text && regions::box_holds(&d.polygon, center, 0.);
+                if out.iter().any(known) {
                     continue;
                 }
                 out.push(Detection {

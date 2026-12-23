@@ -94,55 +94,12 @@ fn apart(reads: &[Read], polygon: &Quad) -> bool {
 }
 
 /// The fraction of quadrilateral `quad`'s area inside a `width` x `height` image.
-fn inside_fraction(quad: &[[f64; 2]; 4], width: usize, height: usize) -> f64 {
-    let area = |polygon: &[[f64; 2]]| {
-        (0..polygon.len())
-            .map(|k| {
-                let (from, to) = (polygon[k], polygon[(k + 1) % polygon.len()]);
-                from[0] * to[1] - to[0] * from[1]
-            })
-            .sum::<f64>()
-            .abs()
-            / 2.
-    };
-    let whole = area(quad);
-    if whole <= 0. {
-        return 0.;
-    }
+fn inside_fraction(quad: &Quad, width: usize, height: usize) -> f64 {
     let (right, bottom) = (usize_f64(width), usize_f64(height));
-    // Clip against each image edge in turn: (axis, bound, whether inside lies below).
-    let mut polygon = quad.to_vec();
-    for (axis, bound, below) in [
-        (0, 0., false),
-        (0, right, true),
-        (1, 0., false),
-        (1, bottom, true),
-    ] {
-        let inside = |point: [f64; 2]| {
-            if below {
-                point[axis] <= bound
-            } else {
-                point[axis] >= bound
-            }
-        };
-        let mut clipped = Vec::with_capacity(polygon.len() + 2);
-        for k in 0..polygon.len() {
-            let (from, to) = (polygon[k], polygon[(k + 1) % polygon.len()]);
-            if inside(from) {
-                clipped.push(from);
-            }
-            if inside(from) != inside(to) {
-                let share = (bound - from[axis]) / (to[axis] - from[axis]);
-                clipped.push([
-                    from[0] + share * (to[0] - from[0]),
-                    from[1] + share * (to[1] - from[1]),
-                ]);
-            }
-        }
-        polygon = clipped;
-    }
-    area(&polygon) / whole
+    let frame = [[0., 0.], [right, 0.], [right, bottom], [0., bottom]];
+    overlap_quads(quad, &frame).1
 }
+
 /// Fewest digits of ITF read in the boxes of a finer vote, and in those of a sheet's.
 const FINE_ITF_DIGITS: usize = 8;
 const SHEET_ITF_DIGITS: usize = 6;

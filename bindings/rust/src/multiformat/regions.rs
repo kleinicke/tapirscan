@@ -1,6 +1,6 @@
 //! Localized candidates survive payload failure. Scores describe geometry/template
 //! agreement and are not calibrated probabilities of a correct decode.
-use crate::multiformat::Detection;
+use crate::multiformat::{Detection, numeric::f64_f32, outline::overlap_quads};
 use serde::Serialize;
 type Quad = [[f32; 2]; 4];
 pub fn area(p: &[[f32; 2]]) -> f32 {
@@ -16,62 +16,50 @@ pub fn area(p: &[[f32; 2]]) -> f32 {
         .sum::<f32>()
         / 2.
 }
+/// The area common to two convex quadrilaterals as a share of the smaller one's.
 pub fn overlap(first: &Quad, second: &Quad) -> f32 {
-    let first_area = area(first).abs();
-    let second_area = area(second).abs();
-    if first_area.min(second_area) < 0.001 {
-        return 0.;
-    }
-    let sign = area(second).signum();
-    let mut points = first.to_vec();
-    for i in 0..4 {
-        let p = second[i];
-        let q = second[(i + 1) % 4];
-        let side =
-            |r: [f32; 2]| sign * ((q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]));
-        let mut clipped = Vec::new();
-        for j in 0..points.len() {
-            let u = points[j];
-            let v = points[(j + 1) % points.len()];
-            let su = side(u);
-            let sv = side(v);
-            if su >= 0. {
-                clipped.push(u);
-            }
-            if (su >= 0.) != (sv >= 0.) {
-                let fraction = su / (su - sv);
-                clipped.push([
-                    u[0] + fraction * (v[0] - u[0]),
-                    u[1] + fraction * (v[1] - u[1]),
-                ]);
-            }
-        }
-        points = clipped;
-    }
-    area(&points).abs().min(first_area.min(second_area)) / first_area.min(second_area)
+    shares(first, second).0
 }
 
-// `overlap` is normalized by the smaller input polygon.  Suppression needs
-// the fraction of the localized region covered by a decoded result instead.
+/// The share of `region` that lies on `decoded`.
 fn region_coverage(region: &Quad, decoded: &Quad) -> f32 {
-    if region
-        .iter()
-        .chain(decoded.iter())
-        .flatten()
-        .any(|v| !v.is_finite())
-    {
-        return 0.;
-    }
-    let region_area = area(region).abs();
-    let decoded_area = area(decoded).abs();
-    if !region_area.is_finite()
-        || !decoded_area.is_finite()
-        || region_area < 0.001
-        || decoded_area < 0.001
-    {
-        return 0.;
-    }
-    overlap(decoded, region) * region_area.min(decoded_area) / region_area
+    shares(region, decoded).1
+}
+
+fn shares(first: &Quad, second: &Quad) -> (f32, f32) {
+    let [first, second] = [first, second].map(|quad| quad.map(|p| p.map(f64::from)));
+    let (smaller, first) = overlap_quads(&first, &second);
+    (f64_f32(smaller), f64_f32(first))
+}
+
+/// The mean of the corners.
+pub(crate) fn center(quad: &Quad) -> [f32; 2] {
+    quad.iter()
+        .fold([0., 0.], |sum, p| [sum[0] + p[0] / 4., sum[1] + p[1] / 4.])
+}
+
+/// The least and the greatest coordinates of the corners.
+pub(crate) fn bounds(quad: &Quad) -> [[f32; 2]; 2] {
+    let ends: [fn(f32, f32) -> f32; 2] = [f32::min, f32::max];
+    ends.map(|end| {
+        quad.iter()
+            .fold(quad[0], |m, p| [end(m[0], p[0]), end(m[1], p[1])])
+    })
+}
+
+/// Whether the upright box around `quad`, grown by `margin`, holds `point`.
+pub(crate) fn box_holds(quad: &Quad, point: [f32; 2], margin: f32) -> bool {
+    let [low, high] = bounds(quad);
+    (0..2).all(|k| point[k] >= low[k] - margin && point[k] <= high[k] + margin)
+}
+
+/// Whether `point` lies in the convex `quad` or on its border.
+pub(crate) fn inside(quad: &Quad, [x, y]: [f32; 2]) -> bool {
+    let sides: [f32; 4] = std::array::from_fn(|i| {
+        let (a, b) = (quad[i], quad[(i + 1) % 4]);
+        (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0])
+    });
+    sides.iter().all(|&s| s >= 0.) || sides.iter().all(|&s| s <= 0.)
 }
 #[derive(Clone, Serialize)]
 pub struct Region {
@@ -152,6 +140,17 @@ mod tests {
     }
 
     const REGION: Quad = [[0., 0.], [100., 0.], [100., 100.], [0., 100.]];
+
+    #[test]
+    fn quads_of_both_windings_hold_their_inner_and_border_points() {
+        let tilted: Quad = [[10., 0.], [20., 10.], [10., 20.], [0., 10.]];
+        let [a, b, c, d] = tilted;
+        for quad in [tilted, [d, c, b, a]] {
+            assert!(inside(&quad, center(&quad)) && inside(&quad, [15., 5.]));
+            assert!(!inside(&quad, [1., 1.]) && box_holds(&quad, [1., 1.], 0.));
+            assert!(!box_holds(&quad, [22., 1.], 1.) && box_holds(&quad, [22., 1.], 2.));
+        }
+    }
 
     #[test]
     fn small_decoded_result_inside_aggregate_keeps_region() {

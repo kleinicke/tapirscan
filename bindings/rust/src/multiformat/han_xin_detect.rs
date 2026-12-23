@@ -480,21 +480,6 @@ fn decode(
     None
 }
 
-fn inside(polygon: &[[f32; 2]; 4], p: [f32; 2]) -> bool {
-    let mut sign = 0.;
-    for i in 0..4 {
-        let (a, b) = (polygon[i], polygon[(i + 1) % 4]);
-        let cross = (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
-        if cross * sign < 0. {
-            return false;
-        }
-        if cross != 0. {
-            sign = cross;
-        }
-    }
-    true
-}
-
 /// Merged proposals by block position, one grid per octave of module size, so
 /// that merging stays linear in images full of finder-like texture.
 #[derive(Default)]
@@ -723,7 +708,7 @@ pub fn detect(
         for i in 0..finders.len() {
             if results
                 .iter()
-                .any(|d| inside(&d.polygon, finders[i].center))
+                .any(|d| regions::inside(&d.polygon, finders[i].center))
             {
                 used[i] = true;
             }

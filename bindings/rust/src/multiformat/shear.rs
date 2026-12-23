@@ -3,7 +3,7 @@
 #![forbid(unsafe_code)]
 use crate::Image;
 use crate::multiformat::numeric::{f64_isize, f64_usize, usize_f64};
-use crate::multiformat::outline::{Proposal, Quad, is_convex};
+use crate::multiformat::outline::{Proposal, Quad, is_convex, middle};
 #[inline]
 fn luminance(im: Image<'_>, x: usize, y: usize) -> f64 {
     let i = y * im.stride + x * im.channels;
@@ -145,10 +145,7 @@ pub fn refine(im: Image<'_>, quad: Quad) -> Option<Proposal> {
         normal = [-normal[0], -normal[1]];
     }
     let tangent = [-normal[1], normal[0]];
-    let center = [
-        quad.iter().map(|p| p[0]).sum::<f64>() / 4.,
-        quad.iter().map(|p| p[1]).sum::<f64>() / 4.,
-    ];
+    let center = middle(&quad);
     // Four subpositions per normal bin and 64 tangent samples: 18,432 bounded
     // gradient probes independent of input resolution. Source pixels are unchanged.
     let mut samples = Vec::with_capacity(18432);

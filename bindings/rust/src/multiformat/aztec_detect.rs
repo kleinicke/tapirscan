@@ -878,10 +878,7 @@ impl Search {
         let mut refine_budget = self.budget.refine;
         'candidate: for c in candidates {
             if results.iter().any(|d| {
-                let p = d
-                    .polygon
-                    .iter()
-                    .fold([0., 0.], |a, p| [a[0] + p[0] * 0.25, a[1] + p[1] * 0.25]);
+                let p = regions::center(&d.polygon);
                 (p[0] - c.x).hypot(p[1] - c.y) < c.module * 3.
             }) {
                 continue;

@@ -8,9 +8,9 @@
 //! Version bit placement/BCH polynomial verified against Nayuki's MIT encoder:
 //! <https://github.com/nayuki/QR-Code-generator/blob/master/rust/src/lib.rs>
 use super::surface::{self, Found, Frame, Read, WORK};
-use super::{Finder, Framed, Grid, View, add_region, claimed, micro::inside, outline, sizes};
+use super::{Finder, Framed, Grid, View, add_region, claimed, outline, sizes};
 use crate::multiformat::numeric::{f32_i32, usize_f32};
-use crate::multiformat::regions::Regions;
+use crate::multiformat::regions::{Regions, inside};
 
 /// The smallest version with version information.
 const FIRST_VERSION: usize = 7;
@@ -59,7 +59,7 @@ pub(super) fn recover(
     let read_already = |reads: &[(Read, usize)], finder: &Finder| {
         reads
             .iter()
-            .any(|((_, polygon), _)| inside(polygon, finder.x, finder.y))
+            .any(|((_, polygon), _)| inside(polygon, [finder.x, finder.y]))
     };
     for (finder, frame) in &whole {
         if *work < WORK

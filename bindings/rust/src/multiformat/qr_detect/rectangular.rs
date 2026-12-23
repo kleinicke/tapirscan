@@ -321,7 +321,7 @@ pub fn detect(
         for finder in found.iter().take(64) {
             if results
                 .iter()
-                .any(|d| super::micro::inside(&d.polygon, finder.x, finder.y))
+                .any(|d| regions::inside(&d.polygon, [finder.x, finder.y]))
             {
                 continue;
             }

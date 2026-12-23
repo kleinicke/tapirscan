@@ -416,6 +416,7 @@ impl Refined<'_> {
 pub(crate) mod tests {
     use super::*;
     use crate::multiformat::numeric::{f32_u8, f32_usize};
+    use crate::multiformat::regions;
 
     /// "TAPIRSCAN-DM-42", a 16 x 16 symbol.
     pub(crate) const ROWS: [&str; 16] = [
@@ -563,10 +564,7 @@ pub(crate) mod tests {
         let reads = dm_detect::crop_retries_for(&gray, (side, side), &[candidate], &[]);
         assert_eq!(reads.len(), 1);
         assert_eq!(reads[0].text, "TAPIRSCAN-DM-42");
-        let centre = reads[0]
-            .polygon
-            .iter()
-            .fold([0., 0.], |s, p| [s[0] + p[0] / 4., s[1] + p[1] / 4.]);
+        let centre = regions::center(&reads[0].polygon);
         assert!((centre[0] - usize_f32(11 * module)).abs() < usize_f32(module));
         assert!((centre[1] - usize_f32(11 * module)).abs() < usize_f32(module));
         // A read symbol is not retried.
@@ -582,10 +580,7 @@ pub(crate) mod tests {
         let reads = dm_detect::crop_retries_for(&gray, (side, side), &[candidate], &[]);
         assert_eq!(reads.len(), 1);
         assert_eq!(reads[0].text, "TAPIRSCAN-DM-42");
-        let centre = reads[0]
-            .polygon
-            .iter()
-            .fold([0., 0.], |s, p| [s[0] + p[0] / 4., s[1] + p[1] / 4.]);
+        let centre = regions::center(&reads[0].polygon);
         assert!((centre[0] - usize_f32(11 * module)).abs() < usize_f32(module) * 2.);
     }
 

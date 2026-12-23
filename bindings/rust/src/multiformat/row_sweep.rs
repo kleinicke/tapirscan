@@ -1,7 +1,7 @@
 //! The rows and columns of a whole frame, read as run lengths by the linear readers.
 
 use crate::multiformat::numeric::{f32_isize, f32_usize, usize_f32};
-use crate::multiformat::regions::Regions;
+use crate::multiformat::regions::{Regions, box_holds, center};
 use crate::multiformat::{
     Detection, databar, expanded, linear, linear_geometry, refine_run_offsets_into, reverse_runs,
     run_offsets_into, runs_into, threshold_into,
@@ -321,17 +321,9 @@ fn detections(
             regions.add(g.format, polygon, 1. - g.error, g.support);
             continue;
         }
-        let center = polygon
-            .iter()
-            .fold([0., 0.], |p, q| [p[0] + q[0] / 4., p[1] + q[1] / 4.]);
+        let middle = center(&polygon);
         let duplicate = results.iter().any(|r| {
-            r.format == g.format
-                && r.text == g.text
-                && [0, 1].iter().all(|&axis| {
-                    let side = r.polygon.map(|p| p[axis]);
-                    center[axis] >= side.into_iter().fold(f32::INFINITY, f32::min) - step
-                        && center[axis] <= side.into_iter().fold(f32::NEG_INFINITY, f32::max) + step
-                })
+            r.format == g.format && r.text == g.text && box_holds(&r.polygon, middle, step)
         });
         if !duplicate {
             results.push(Detection {

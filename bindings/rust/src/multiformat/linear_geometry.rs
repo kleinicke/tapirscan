@@ -181,9 +181,7 @@ fn refine_axes(image: &[u8], width: usize, height: usize, quad: Quad, preserve_a
     } else {
         (cosine, rotation_sine, length * agreement, 0.)
     };
-    let center = quad
-        .iter()
-        .fold([0_f32, 0.], |a, p| [a[0] + p[0] * 0.25, a[1] + p[1] * 0.25]);
+    let center = regions::center(&quad);
     let a = center[0] * cosine + center[1] * rotation_sine;
     let b = -center[0] * rotation_sine + center[1] * cosine;
     let sample_count = f32_usize(axis_width.ceil()).clamp(64, 256);

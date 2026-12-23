@@ -851,16 +851,6 @@ fn decode(
     None
 }
 
-fn inside(polygon: &[Point; 4], point: Point) -> bool {
-    let sides = (0..4).map(|i| {
-        let from = polygon[i];
-        let edge = sub(polygon[(i + 1) % 4], from);
-        let offset = sub(point, from);
-        edge[0] * offset[1] - edge[1] * offset[0] > 0.
-    });
-    sides.clone().all(|s| s) || sides.clone().all(|s| !s)
-}
-
 /// Read `DotCode` symbols from the binary images.
 pub fn detect(
     width: usize,
@@ -906,7 +896,11 @@ pub fn detect(
         let near = neighbours(&dots);
         let mut claimed: Vec<bool> = dots
             .iter()
-            .map(|d| results.iter().any(|r| inside(&r.polygon, d.center)))
+            .map(|d| {
+                results
+                    .iter()
+                    .any(|r| regions::inside(&r.polygon, d.center))
+            })
             .collect();
         let mut patches = Vec::new();
         for seed in 0..dots.len() {

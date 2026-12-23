@@ -21,6 +21,61 @@ pub(crate) fn is_convex(quad: &Quad) -> bool {
     })
 }
 
+/// The area of a polygon, positive when its corners turn from x to y.
+pub(crate) fn signed_area(points: &[[f64; 2]]) -> f64 {
+    let next = points.iter().cycle().skip(1);
+    let sum: f64 = points
+        .iter()
+        .zip(next)
+        .map(|(p, q)| p[0] * q[1] - q[0] * p[1])
+        .sum();
+    sum / 2.
+}
+
+/// The mean of the corners.
+pub(crate) fn middle(q: &Quad) -> [f64; 2] {
+    [0, 1].map(|axis| q.iter().map(|p| p[axis]).sum::<f64>() / 4.)
+}
+
+/// The area common to two convex quadrilaterals, as shares of the smaller one's area and of
+/// the first one's.
+pub(crate) fn overlap_quads(first: &Quad, second: &Quad) -> (f64, f64) {
+    let first_area = signed_area(first).abs();
+    let second_area = signed_area(second).abs();
+    if first_area.min(second_area) < 1e-6 {
+        return (0., 0.);
+    }
+    let winding = signed_area(second).signum();
+    // Clip the first by each side of the second in turn.
+    let mut points = first.to_vec();
+    for i in 0..4 {
+        let (from, to) = (second[i], second[(i + 1) % 4]);
+        let side = |point: [f64; 2]| {
+            winding
+                * ((to[0] - from[0]) * (point[1] - from[1])
+                    - (to[1] - from[1]) * (point[0] - from[0]))
+        };
+        let mut clipped = Vec::with_capacity(points.len() + 1);
+        for j in 0..points.len() {
+            let (here, next) = (points[j], points[(j + 1) % points.len()]);
+            let (here_side, next_side) = (side(here), side(next));
+            if here_side >= 0. {
+                clipped.push(here);
+            }
+            if (here_side >= 0.) != (next_side >= 0.) {
+                let share = here_side / (here_side - next_side);
+                clipped.push([
+                    here[0] + share * (next[0] - here[0]),
+                    here[1] + share * (next[1] - here[1]),
+                ]);
+            }
+        }
+        points = clipped;
+    }
+    let common = first_area.min(second_area).min(signed_area(&points).abs());
+    (common / first_area.min(second_area), common / first_area)
+}
+
 #[cfg(test)]
 mod tests {
     use super::is_convex;

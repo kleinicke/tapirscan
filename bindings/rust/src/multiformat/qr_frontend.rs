@@ -81,26 +81,12 @@ const WINDOW_FOREGROUND: std::ops::Range<usize> = 4..6;
 /// Cell size in pixels of the finder counts that rank pairs.
 const COUNT_CELL: usize = 16;
 
-fn center(polygon: &[[f32; 2]; 4]) -> [f32; 2] {
-    polygon
-        .iter()
-        .fold([0., 0.], |c, p| [c[0] + p[0] / 4., c[1] + p[1] / 4.])
-}
-
 /// Whether `point` lies in `polygon` grown by a quarter about its center, the margin
 /// in which a read's own finders and quiet-zone patterns lie.
 fn near(point: [f32; 2], polygon: &[[f32; 2]; 4]) -> bool {
-    let [cx, cy] = center(polygon);
+    let [cx, cy] = regions::center(polygon);
     let grown = polygon.map(|p| [cx + (p[0] - cx) * 1.25, cy + (p[1] - cy) * 1.25]);
-    let mut sign = 0.;
-    (0..4).all(|i| {
-        let (a, b) = (grown[i], grown[(i + 1) % 4]);
-        let side = (b[0] - a[0]) * (point[1] - a[1]) - (b[1] - a[1]) * (point[0] - a[0]);
-        if sign == 0. {
-            sign = side.signum();
-        }
-        side * sign >= 0.
-    })
+    regions::inside(&grown, point)
 }
 
 /// Finder counts over a grid of [`COUNT_CELL`] cells as a summed-area table, so each
@@ -198,7 +184,7 @@ fn local_windows(
         return Vec::new();
     }
     let counts = Counts::new(&unread, width, height);
-    let read_centers: Vec<[f32; 2]> = reads.iter().map(|r| center(&r.polygon)).collect();
+    let read_centers: Vec<[f32; 2]> = reads.iter().map(|r| regions::center(&r.polygon)).collect();
     let mut pairs = Vec::new();
     for (i, a) in unread.iter().enumerate() {
         for b in &unread[i + 1..] {

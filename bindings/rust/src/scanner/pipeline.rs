@@ -235,7 +235,7 @@ impl Reads {
     /// Drop UPC-E/EAN-8 reads centred inside an EAN-13/UPC-A read: part-symbol ghosts.
     fn drop_short_ghosts(&mut self) {
         self.short.retain(|r| {
-            let center = [0, 1].map(|k| r.polygon.iter().map(|p| p[k]).sum::<f64>() / 4.);
+            let center = super::geometry::middle(&r.polygon);
             let mut long = self.long.iter();
             !long.any(|b| super::formats::contains_point(center, &b.polygon))
         });

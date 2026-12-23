@@ -130,14 +130,7 @@ pub(crate) fn enclosing_quad(
                         continue;
                     }
                     let quad = [first, second, third, fourth];
-                    let area = (0..4)
-                        .map(|i| {
-                            let p = quad[i];
-                            let q = quad[(i + 1) % 4];
-                            p[0] * q[1] - p[1] * q[0]
-                        })
-                        .sum::<f32>()
-                        * 0.5;
+                    let area = regions::area(&quad);
                     if area > 0. && area < best_area {
                         best_area = area;
                         best = Some(quad);
@@ -1086,9 +1079,7 @@ fn clock_track_is_flat(
 /// `None` when a side lies closer to the center than on the least symbol without its light
 /// corner, so that no size fits.
 fn l_border_insets(quad: [Point; 4]) -> Option<[([f32; 2], f32); 4]> {
-    let center = quad
-        .iter()
-        .fold([0., 0.], |s, p| [s[0] + p[0] * 0.25, s[1] + p[1] * 0.25]);
+    let center = regions::center(&quad);
     let mut insets = [([0.; 2], 0.); 4];
     for (edge, inset) in insets.iter_mut().enumerate() {
         let (edge_start, edge_end) = (quad[edge], quad[(edge + 1) % 4]);
@@ -1520,13 +1511,9 @@ fn refine_hypotheses(
 
 /// Whether a read already covers the center of this candidate.
 fn near_result(results: &[Detection], quad: &[Point; 4]) -> bool {
-    let center = |poly: &[Point]| {
-        poly.iter()
-            .fold([0., 0.], |s, p| [s[0] + p[0] / 4., s[1] + p[1] / 4.])
-    };
-    let c = center(quad);
+    let c = regions::center(quad);
     results.iter().any(|r| {
-        let d = center(&r.polygon);
+        let d = regions::center(&r.polygon);
         (c[0] - d[0]).hypot(c[1] - d[1]) < 8.
     })
 }
@@ -1835,13 +1822,7 @@ fn refine_unread(
 
 /// Bounding box of a quad padded by `pad` of its size, clamped to the frame.
 fn padded_box(quad: &[Point; 4], pad: f32, (w, h): (usize, usize)) -> Option<[usize; 4]> {
-    let low = |axis: usize| quad.iter().map(|p| p[axis]).fold(f32::INFINITY, f32::min);
-    let high = |axis: usize| {
-        quad.iter()
-            .map(|p| p[axis])
-            .fold(f32::NEG_INFINITY, f32::max)
-    };
-    let (x0, x1, y0, y1) = (low(0), high(0), low(1), high(1));
+    let [[x0, y0], [x1, y1]] = regions::bounds(quad);
     let (px, py) = ((x1 - x0) * pad, (y1 - y0) * pad);
     let clamp = |v: f32, limit: usize| f32_usize(v.max(0.).min(usize_f32(limit)));
     let result = [
@@ -2153,14 +2134,7 @@ fn enclosing_quad_reference(poly: &[Point], pixel_margin: f32) -> Option<[Point;
                     if !valid {
                         continue;
                     }
-                    let area = (0..4)
-                        .map(|i| {
-                            let p = quad[i];
-                            let q = quad[(i + 1) % 4];
-                            p[0] * q[1] - p[1] * q[0]
-                        })
-                        .sum::<f32>()
-                        * 0.5;
+                    let area = regions::area(&quad);
                     if area > 0. && area < best_area {
                         best_area = area;
                         best = Some(quad);

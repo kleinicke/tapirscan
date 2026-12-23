@@ -91,26 +91,15 @@ pub(crate) fn crop_bounds(
     width: usize,
     height: usize,
 ) -> Option<[usize; 4]> {
-    let mut bounds = [
-        f32::INFINITY,
-        f32::INFINITY,
-        f32::NEG_INFINITY,
-        f32::NEG_INFINITY,
-    ];
-    for point in region.polygon {
-        bounds[0] = bounds[0].min(point[0]);
-        bounds[1] = bounds[1].min(point[1]);
-        bounds[2] = bounds[2].max(point[0]);
-        bounds[3] = bounds[3].max(point[1]);
-    }
-    if bounds.iter().any(|v| !v.is_finite()) {
+    let [[left, top], [right, bottom]] = regions::bounds(&region.polygon);
+    if ![left, top, right, bottom].iter().all(|v| v.is_finite()) {
         return None;
     }
-    let pad = (bounds[2] - bounds[0]).max(bounds[3] - bounds[1]) * 0.2 + 8.;
-    let x0 = f32_usize((bounds[0] - pad).max(0.).floor()).min(width);
-    let y0 = f32_usize((bounds[1] - pad).max(0.).floor()).min(height);
-    let x1 = f32_usize((bounds[2] + pad).max(0.).ceil()).min(width);
-    let y1 = f32_usize((bounds[3] + pad).max(0.).ceil()).min(height);
+    let pad = (right - left).max(bottom - top) * 0.2 + 8.;
+    let x0 = f32_usize((left - pad).max(0.).floor()).min(width);
+    let y0 = f32_usize((top - pad).max(0.).floor()).min(height);
+    let x1 = f32_usize((right + pad).max(0.).ceil()).min(width);
+    let y1 = f32_usize((bottom + pad).max(0.).ceil()).min(height);
     if x1 <= x0 || y1 <= y0 {
         return None;
     }

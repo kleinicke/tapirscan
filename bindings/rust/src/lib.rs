@@ -15,6 +15,7 @@ mod timer;
 mod types;
 pub use content::{Content, ContentKind, Field, parse_barcode_content, parse_content};
 pub use format::Format;
+use multiformat::outline::overlap_quads;
 pub use pixels::Image;
 pub use session::{ScanEntry, ScanSession, ScanSessionMode};
 pub use types::*;
@@ -388,7 +389,7 @@ fn covers(known: &Barcode, read: &Barcode) -> bool {
 /// Whether two reads lie on the same bars or modules: most of the smaller one is inside
 /// the other.
 fn same_place(a: &Barcode, b: &Barcode) -> bool {
-    inside_share(&a.polygon, &b.polygon).max(inside_share(&b.polygon, &a.polygon)) >= 0.5
+    overlap_quads(&a.polygon, &b.polygon).0 >= 0.5
 }
 
 /// Formats without a check character, whose readers can pass a misread of a symbol of
@@ -422,57 +423,8 @@ fn drop_misreads_of_checked(barcodes: &mut Vec<Barcode>) {
         !UNCHECKED.contains(&b.format)
             || !checked
                 .iter()
-                .any(|quad| inside_share(&b.polygon, quad) >= 0.65)
+                .any(|quad| overlap_quads(&b.polygon, quad).1 >= 0.65)
     });
-}
-
-/// The share of the area of convex quad `inner` inside convex quad `outer`.
-fn inside_share(inner: &Quad, outer: &Quad) -> f64 {
-    let area = |points: &[[f64; 2]]| {
-        let count = points.len();
-        (0..count)
-            .map(|i| {
-                let (from, to) = (points[i], points[(i + 1) % count]);
-                from[0] * to[1] - to[0] * from[1]
-            })
-            .sum::<f64>()
-            / 2.
-    };
-    let whole = area(inner).abs();
-    let winding = area(outer).signum();
-    if whole < 1e-6 || winding == 0. {
-        return 0.;
-    }
-    // Clip `inner` by each edge of `outer` in turn.
-    let mut points = inner.to_vec();
-    for i in 0..4 {
-        let (from, to) = (outer[i], outer[(i + 1) % 4]);
-        let side = |point: [f64; 2]| {
-            winding
-                * ((to[0] - from[0]) * (point[1] - from[1])
-                    - (to[1] - from[1]) * (point[0] - from[0]))
-        };
-        let mut clipped = Vec::with_capacity(points.len() + 1);
-        for j in 0..points.len() {
-            let (here, next) = (points[j], points[(j + 1) % points.len()]);
-            let (here_side, next_side) = (side(here), side(next));
-            if here_side >= 0. {
-                clipped.push(here);
-            }
-            if (here_side >= 0.) != (next_side >= 0.) {
-                let share = here_side / (here_side - next_side);
-                clipped.push([
-                    here[0] + (next[0] - here[0]) * share,
-                    here[1] + (next[1] - here[1]) * share,
-                ]);
-            }
-        }
-        points = clipped;
-        if points.len() < 3 {
-            return 0.;
-        }
-    }
-    area(&points).abs() / whole
 }
 
 /// Whether the bounding boxes of two quads intersect.

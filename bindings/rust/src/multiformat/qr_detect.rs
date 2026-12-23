@@ -770,9 +770,7 @@ impl<'a> Corners<'a> {
             f32::midpoint(self.tr.y, self.bl.y),
         ];
         results.iter().any(|r| {
-            r.polygon
-                .iter()
-                .fold([0., 0.], |a, p| [a[0] + p[0] / 4., a[1] + p[1] / 4.])
+            regions::center(&r.polygon)
                 .iter()
                 .zip(center)
                 .map(|(&x, y)| (x - y).powi(2))
@@ -1664,7 +1662,7 @@ pub fn detect_symbols(
             let (reads, more) = missing::recover(&view, found, regions, &used, &mut unread, work);
             limited |= more;
             for ((payload, polygon), support) in reads {
-                let inside = |finder: &&Finder| micro::inside(&polygon, finder.x, finder.y);
+                let inside = |finder: &&Finder| regions::inside(&polygon, [finder.x, finder.y]);
                 used.extend(found.finders.iter().filter(inside).cloned());
                 results.push(Detection::from_payload("QRCode", payload, polygon, support));
             }

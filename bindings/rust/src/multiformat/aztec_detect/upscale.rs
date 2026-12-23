@@ -52,12 +52,6 @@ const PIXELS: usize = 600_000;
 /// Worst accepted ring mismatch (of 81 cells) and widest accepted ring, in pixels.
 const MAX_FIT: usize = 18;
 const MAX_MODULE: f32 = 2.5;
-fn center_of(polygon: &[[f32; 2]; 4]) -> [f32; 2] {
-    polygon
-        .iter()
-        .fold([0., 0.], |a, p| [a[0] + p[0] * 0.25, a[1] + p[1] * 0.25])
-}
-
 impl Search {
     /// Retry bullseye candidates that stayed unread, on enlarged windows.
     ///
@@ -79,7 +73,7 @@ impl Search {
                 || self
                     .reads
                     .iter()
-                    .any(|d| near(&c, center_of(&d.polygon), CENTER_RINGS))
+                    .any(|d| near(&c, regions::center(&d.polygon), CENTER_RINGS))
             {
                 continue;
             }
@@ -91,7 +85,7 @@ impl Search {
             if self
                 .reads
                 .iter()
-                .any(|d| near(&c, center_of(&d.polygon), CENTER_RINGS))
+                .any(|d| near(&c, regions::center(&d.polygon), CENTER_RINGS))
             {
                 continue;
             }
@@ -152,7 +146,7 @@ impl Search {
                     point[0] = point[0] / scale + numeric::usize_f32(x0);
                     point[1] = point[1] / scale + numeric::usize_f32(y0);
                 }
-                let center = center_of(&read.polygon);
+                let center = regions::center(&read.polygon);
                 (!rune_like(&read.text) && near(c, center, CENTER_RINGS)).then_some(read)
             });
             let mut found: Vec<Detection> = Vec::new();
@@ -267,7 +261,7 @@ pub(crate) mod tests {
             let retried = read(&gray, side, policy, 1);
             assert_eq!(retried.len(), 1);
             assert_eq!(retried[0].text, TEXT);
-            let at = center_of(&retried[0].polygon);
+            let at = regions::center(&retried[0].polygon);
             assert!((at[0] - center[0]).hypot(at[1] - center[1]) < 2.6);
             // Neighboring sizes never produce a different text.
             for pixels in [1.2, 1.4, 1.5] {
