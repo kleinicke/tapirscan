@@ -1,11 +1,13 @@
 //! Working-raster preparation and Scharr tensors; storage belongs to the detector.
-use super::{Image, Tile};
+use super::{Bounds, Frame, Image, Quad, Tile, scharr};
 use crate::multiformat::numeric::{f64_f32, f64_usize, usize_f32, usize_f64};
 
 #[derive(Default)]
 pub(super) struct Raster {
     pub width: usize,
     pub height: usize,
+    /// The sides of the image.
+    pub source: [usize; 2],
     pub scale: f64,
     pub gray: Vec<f32>,
     pub gx: Vec<f32>,
@@ -13,10 +15,32 @@ pub(super) struct Raster {
     pub tiles: Vec<Tile>,
 }
 impl Raster {
-    pub fn prepare(&mut self, im: Image<'_>, working_dimension: f64) {
+    /// Fit the raster to an image, with empty tiles and `working_dimension` pixels on its
+    /// long side at most.
+    pub fn resize(&mut self, im: Image<'_>, working_dimension: f64) {
+        self.source = [im.width, im.height];
         self.scale = (working_dimension / usize_f64(im.width.max(im.height))).min(1.);
         self.width = f64_usize((usize_f64(im.width) * self.scale).round()).max(3);
         self.height = f64_usize((usize_f64(im.height) * self.scale).round()).max(3);
+        self.tiles.clear();
+        let tiles = self.tiles_across() * self.height.div_ceil(8);
+        self.tiles.resize(tiles, Tile::default());
+    }
+    pub fn tiles_across(&self) -> usize {
+        self.width.div_ceil(8)
+    }
+    /// The corners of `bounds` in the image.
+    pub fn outline(&self, frame: Frame, bounds: Bounds) -> Quad {
+        let [width, height] = self.source.map(usize_f64);
+        frame.corners(bounds).map(|[x, y]| {
+            [
+                x * width / usize_f64(self.width),
+                y * height / usize_f64(self.height),
+            ]
+        })
+    }
+    pub fn prepare(&mut self, im: Image<'_>, working_dimension: f64) {
+        self.resize(im, working_dimension);
         let length = self.width * self.height;
         self.gray.resize(length, 0.);
         self.gx.resize(length, 0.);
@@ -24,13 +48,13 @@ impl Raster {
         // Image borders leave cells unwritten; clear old gradients.
         self.gx.fill(0.);
         self.gy.fill(0.);
-        let conditioned = self.sample(im);
-        self.gradients(conditioned);
+        self.sample(im);
+        self.gradients();
     }
-    fn sample(&mut self, im: Image<'_>) -> bool {
+    fn sample(&mut self, im: Image<'_>) {
         let mut histogram_lanes = [[0usize; 256]; 4];
         self.sample_nearest(im, &mut histogram_lanes);
-        condition(&mut self.gray, &histogram_lanes)
+        condition(&mut self.gray, &histogram_lanes);
     }
     fn sample_nearest(&mut self, im: Image<'_>, histogram_lanes: &mut [[usize; 256]; 4]) {
         let (working_width, working_height) = (self.width, self.height);
@@ -73,89 +97,47 @@ impl Raster {
         }
     }
 
-    fn gradients(&mut self, conditioned: bool) {
-        let (working_width, working_height) = (self.width, self.height);
-        let tw = working_width.div_ceil(8);
-        self.tiles
-            .resize(tw * working_height.div_ceil(8), Tile::default());
-        self.tiles.fill(Tile::default());
-        let gray = &self.gray;
-        let (gx, gy, tiles) = (&mut self.gx, &mut self.gy, &mut self.tiles);
-
-        for y in 1..working_height - 1 {
-            for x in 1..working_width - 1 {
-                let i = y * working_width + x;
-                // Unconditioned samples are exact multiples of 1/256. Every Scharr
-                // intermediate fits within 20 significant bits, so f32 is exact.
-                // Conditioned samples are not 1/256 multiples; use f64.
-                let (dx, dy) = if conditioned {
-                    let g = |i: usize| f64::from(gray[i]);
-                    let dx = (3. * (g(i - working_width + 1) - g(i - working_width - 1))
-                        + 10. * (g(i + 1) - g(i - 1))
-                        + 3. * (g(i + working_width + 1) - g(i + working_width - 1)))
-                        / 16.;
-                    let dy = (3. * (g(i + working_width - 1) - g(i - working_width - 1))
-                        + 10. * (g(i + working_width) - g(i - working_width))
-                        + 3. * (g(i + working_width + 1) - g(i - working_width + 1)))
-                        / 16.;
-                    (dx, dy)
-                } else {
-                    let g = |i: usize| gray[i];
-                    (
-                        f64::from(
-                            (3. * (g(i - working_width + 1) - g(i - working_width - 1))
-                                + 10. * (g(i + 1) - g(i - 1))
-                                + 3. * (g(i + working_width + 1) - g(i + working_width - 1)))
-                                / 16.,
-                        ),
-                        f64::from(
-                            (3. * (g(i + working_width - 1) - g(i - working_width - 1))
-                                + 10. * (g(i + working_width) - g(i - working_width))
-                                + 3. * (g(i + working_width + 1) - g(i - working_width + 1)))
-                                / 16.,
-                        ),
-                    )
-                };
-                gx[i] = f64_f32(dx);
-                gy[i] = f64_f32(dy);
-                let tile = &mut tiles[y / 8 * tw + x / 8];
-                tile.xx += dx * dx;
-                tile.xy += dx * dy;
-                tile.yy += dy * dy;
+    fn gradients(&mut self) {
+        let (width, tw) = (self.width, self.tiles_across());
+        for y in 1..self.height - 1 {
+            let rows = [y - 1, y, y + 1].map(|y| &self.gray[y * width..][..width]);
+            let tiles = &mut self.tiles[y / 8 * tw..][..tw];
+            let gx = &mut self.gx[y * width..][..width];
+            let gy = &mut self.gy[y * width..][..width];
+            for x in 1..width - 1 {
+                let gradient = scharr(rows.map(|row| [row[x - 1], row[x], row[x + 1]]));
+                [gx[x], gy[x]] = gradient;
+                tiles[x / 8].tensor.add(gradient.map(f64::from));
             }
         }
-
-        for tile in tiles.iter_mut() {
+        for tile in &mut self.tiles {
             tile.classify(0.60);
         }
     }
 }
 
-fn condition(gray: &mut [f32], histogram_lanes: &[[usize; 256]; 4]) -> bool {
+fn condition(gray: &mut [f32], histogram_lanes: &[[usize; 256]; 4]) {
     // Only the <=768px working gray raster is conditioned. Source RGB stays
     // untouched; the decoder samples original pixels with its own contrast gates.
     let histogram: [usize; 256] =
         std::array::from_fn(|i| histogram_lanes.iter().map(|lane| lane[i]).sum());
     let quantile = |target: usize| {
         let mut sum = 0;
-        for (i, &neighbor_index) in histogram.iter().enumerate() {
-            sum += neighbor_index;
+        for (i, &count) in histogram.iter().enumerate() {
+            sum += count;
             if sum > target {
                 return usize_f32(i);
             }
         }
-
         255.
     };
     let lo = quantile(gray.len() * 2 / 100);
     let hi = quantile(gray.len() * 98 / 100);
     let span = hi - lo;
-    let conditioned = (8.0..96.0).contains(&span);
-    if conditioned {
+    if (8.0..96.0).contains(&span) {
         let gain = (192. / span).min(8.);
         for v in gray.iter_mut() {
             *v = ((*v - lo) * gain).clamp(0., 255.);
         }
     }
-    conditioned
 }

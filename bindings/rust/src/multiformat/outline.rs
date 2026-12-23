@@ -23,13 +23,11 @@ pub(crate) fn is_convex(quad: &Quad) -> bool {
 
 /// The area of a polygon, positive when its corners turn from x to y.
 pub(crate) fn signed_area(points: &[[f64; 2]]) -> f64 {
-    let next = points.iter().cycle().skip(1);
-    let sum: f64 = points
-        .iter()
-        .zip(next)
-        .map(|(p, q)| p[0] * q[1] - q[0] * p[1])
-        .sum();
-    sum / 2.
+    let cross = |p: [f64; 2], q: [f64; 2]| p[0] * q[1] - q[0] * p[1];
+    let sides = points.windows(2).map(|side| cross(side[0], side[1]));
+    let last = points.len().wrapping_sub(1);
+    let closing = points.get(last).map_or(0., |&end| cross(end, points[0]));
+    sides.chain([closing]).sum::<f64>() / 2.
 }
 
 /// The mean of the corners.

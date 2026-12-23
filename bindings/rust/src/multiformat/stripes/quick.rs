@@ -1,16 +1,11 @@
 //! Sparse original-pixel orientation hypotheses, for frames segment voting read nothing in.
 //! This is localization only: source profiles still validate every payload.
-use super::{Image, Proposal, Tile, bounds, groups, raster::Raster};
-use crate::multiformat::numeric::{f64_usize, usize_f64};
+use super::{Frame, Image, Proposal, groups, raster::Raster, scharr};
+use crate::multiformat::numeric::{f64_f32, f64_usize, usize_f64};
 
 fn prepare(raster: &mut Raster, im: Image<'_>) {
-    raster.scale = (768. / usize_f64(im.width.max(im.height))).min(1.);
-    raster.width = f64_usize((usize_f64(im.width) * raster.scale).round()).max(3);
-    raster.height = f64_usize((usize_f64(im.height) * raster.scale).round()).max(3);
-    let tw = raster.width.div_ceil(8);
-    let th = raster.height.div_ceil(8);
-    raster.tiles.resize(tw * th, Tile::default());
-    raster.tiles.fill(Tile::default());
+    raster.resize(im, 768.);
+    let tw = raster.tiles_across();
     let columns: Vec<[usize; 4]> = (0..tw)
         .map(|tx| {
             [1, 3, 5, 7].map(|dx| {
@@ -20,7 +15,7 @@ fn prepare(raster: &mut Raster, im: Image<'_>) {
             })
         })
         .collect();
-    let rows: Vec<[usize; 4]> = (0..th)
+    let rows: Vec<[usize; 4]> = (0..raster.height.div_ceil(8))
         .map(|ty| {
             [2, 6, 1, 5].map(|dy| {
                 let wy = (ty * 8 + dy).min(raster.height - 1);
@@ -29,32 +24,17 @@ fn prepare(raster: &mut Raster, im: Image<'_>) {
             })
         })
         .collect();
-    let gray = |x: usize, y: usize| im.fixed_luminance(y * im.stride + x * im.channels);
+    let gray = |x: usize, y: usize| f64_f32(im.fixed_luminance(y * im.stride + x * im.channels));
+    let three = |x: usize, y: usize| [gray(x - 1, y), gray(x, y), gray(x + 1, y)];
     // Four staggered source neighborhoods per working tile. Source-scale
     // gradients avoid erasing a small barcode through coarse nearest resizing.
     for (ty, row) in rows.iter().enumerate() {
         for (tx, column) in columns.iter().enumerate() {
             let tile = &mut raster.tiles[ty * tw + tx];
             for (&x, &y) in column.iter().zip(row) {
-                let top_left = gray(x - 1, y - 1);
-                let top = gray(x, y - 1);
-                let top_right = gray(x + 1, y - 1);
-                let left = gray(x - 1, y);
-                let right = gray(x + 1, y);
-                let bottom_left = gray(x - 1, y + 1);
-                let bottom = gray(x, y + 1);
-                let bottom_right = gray(x + 1, y + 1);
-                let gx = (3. * (top_right - top_left)
-                    + 10. * (right - left)
-                    + 3. * (bottom_right - bottom_left))
-                    / 16.;
-                let gy = (3. * (bottom_left - top_left)
-                    + 10. * (bottom - top)
-                    + 3. * (bottom_right - top_right))
-                    / 16.;
-                tile.xx += gx * gx * 16.;
-                tile.xy += gx * gy * 16.;
-                tile.yy += gy * gy * 16.;
+                let gradient = scharr([three(x, y - 1), three(x, y), three(x, y + 1)]);
+                // Each stands for 16 pixels of the tile.
+                tile.tensor.add(gradient.map(|v| 4. * f64::from(v)));
             }
             tile.classify(0.65);
         }
@@ -63,37 +43,17 @@ fn prepare(raster: &mut Raster, im: Image<'_>) {
 
 pub(super) fn detect(raster: &mut Raster, im: Image<'_>) -> Vec<Proposal> {
     prepare(raster, im);
-    let tw = raster.width.div_ceil(8);
-    let groups = groups::collect_compact(raster);
-    let proposal = |queue: &[usize]| {
-        let axis = super::angle(queue, &raster.tiles);
-        let b = bounds(queue, axis, tw);
-        if b.u1 - b.u0 < 16. || b.v1 - b.v0 < 6. || (b.u1 - b.u0) / (b.v1 - b.v0) > 40. {
-            return None;
-        }
-        let (c, s) = (axis.cos(), axis.sin());
-        let point = |u: f64, v: f64| {
-            [
-                (u * c - v * s) * usize_f64(im.width) / usize_f64(raster.width),
-                (u * s + v * c) * usize_f64(im.height) / usize_f64(raster.height),
-            ]
-        };
-        Some(Proposal {
-            polygon: [
-                point(b.u0, b.v0),
-                point(b.u1, b.v0),
-                point(b.u1, b.v1),
-                point(b.u0, b.v1),
-            ],
+    let tw = raster.tiles_across();
+    let groups = groups::collect(raster, false);
+    let proposal = |queue: &Vec<usize>| {
+        let frame = Frame::new(groups::tensor(queue, &raster.tiles).angle());
+        let bounds = frame.tile_bounds(queue, tw);
+        let (across, along) = (bounds.u1 - bounds.u0, bounds.v1 - bounds.v0);
+        (across >= 16. && along >= 6. && across / along <= 40.).then(|| Proposal {
+            polygon: raster.outline(frame, bounds),
             score: 0.75,
         })
     };
-    let mut proposals: Vec<Proposal> = groups
-        .items
-        .iter()
-        .take(groups.base_count.min(64))
-        .filter_map(|queue| proposal(queue))
-        .collect();
-    proposals.truncate(24);
-    proposals
+    let queues = groups.items.iter().take(groups.base_count.min(64));
+    queues.filter_map(proposal).take(24).collect()
 }

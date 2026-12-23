@@ -1,28 +1,18 @@
 //! Source-pixel refinement and final bounded proposal assembly.
 #[cfg(test)]
 use super::detect;
-use super::proposals::Fitted;
-use super::{Edge, Image, Proposal, distance};
-use crate::multiformat::numeric::{f64_f32, f64_isize, f64_usize, isize_f64, usize_f64};
+use super::proposals::{Fitted, RATIOS, projection_angle};
+use super::{Bounds, Edge, Frame, Image, Proposal, Quad, Tensor, distance, raster::Raster};
+use crate::multiformat::numeric::{f64_usize, usize_f64};
 use crate::multiformat::outline;
 pub(super) fn finish(im: Image<'_>, scale: f64, fitted: Fitted) -> Vec<Proposal> {
-    let Fitted {
-        mut proposals,
-        extra_proposals,
-        extra_bands,
-        angle_bands,
-        rescued_bands,
-        band_refined: _,
-    } = fitted;
-    // Previously admitted parents and bands keep their order under the proposal cap.
-    proposals.extend(rescued_bands);
-    let original_proposals = proposals.clone();
-    proposals.extend(extra_proposals);
-    proposals.extend(extra_bands);
+    let mut proposals = fitted.proposals;
+    proposals.extend(fitted.bands);
+    proposals.extend(fitted.rescued_bands);
     // Regions of no extendable size use up none of the 24 slots.
-    let extended: Vec<_> = proposals
-        .iter()
-        .filter(|p| extent_dimensions(p).is_some())
+    let extras = fitted.extra_proposals.iter().chain(&fitted.extra_bands);
+    let extended: Vec<_> = (proposals.iter().chain(extras))
+        .filter(|p| extendable_width(p).is_some())
         .take(24)
         .filter_map(|p| source_extent(im, p))
         .take(8)
@@ -30,158 +20,75 @@ pub(super) fn finish(im: Image<'_>, scale: f64, fitted: Fitted) -> Vec<Proposal>
     // Proposals admitted before extension stay first, in order. Additional growth
     // proposals must earn source-axis extension evidence before admission to the
     // decoder.
-    proposals = original_proposals;
     proposals.extend(extended);
-    proposals.extend(angle_bands);
-    let neighbor_index = proposals.len().min(24);
+    proposals.extend(fitted.angle_bands);
 
-    let mut joined = Vec::new();
-    'pairs: for i in 0..neighbor_index {
-        for j in i + 1..neighbor_index {
-            if let Some(quad) = join_fragments(&proposals[i], &proposals[j], 16. / scale) {
-                if proposals
-                    .iter()
-                    .take(24)
-                    .any(|old| covers_fragment(old, &quad, 2. / scale))
-                {
-                    continue;
-                }
-                joined.push(quad);
-                if joined.len() == 8 {
-                    break 'pairs;
-                }
-            }
-        }
-    }
-
+    let parents = &proposals[..proposals.len().min(24)];
+    let pairs = (parents.iter().enumerate())
+        .flat_map(|(i, a)| parents[i + 1..].iter().map(move |b| (a, b)));
+    let joined: Vec<_> = pairs
+        .filter_map(|(a, b)| join_fragments(a, b, 16. / scale))
+        .filter(|joined| {
+            let mut parents = parents.iter();
+            !parents.any(|old| covers_fragment(old, joined, 2. / scale))
+        })
+        .take(8)
+        .collect();
     proposals.extend(joined);
-    // Direction correction does not require an additional extent change.
-    // Keep established extent refinements first, then supplement angle-only
-    // hypotheses under the same explicit proposal cap.
+    // Direction correction does not require an additional extent change. Extent
+    // refinements come first, then angle-only ones, under the same cap.
     let parent_count = proposals.len().min(24);
-
-    let (refinements, angle_only) =
-        source_refinements_replacing(im, &mut proposals[..parent_count]);
-
-    proposals.extend(refinements.into_iter().take(8));
-    proposals.extend(angle_only.into_iter().take(8));
+    let (grown, turned) = source_refinements(im, &mut proposals[..parent_count]);
+    proposals.extend(grown.into_iter().take(8));
+    proposals.extend(turned.into_iter().take(8));
     proposals.truncate(24);
     proposals
 }
 
-// Reject only dimensions safely outside the downstream extent interval.
-// Rotation preserves lengths; a coordinate-scaled slack retains rounding-edge
-// cases for the unchanged post-rotation check.
-#[cfg(test)]
-fn source_extent_possible(p: &Proposal) -> bool {
-    let q = p.polygon;
-    let w = (q[1][0] - q[0][0]).hypot(q[1][1] - q[0][1]);
-    let h = (q[3][0] - q[0][0]).hypot(q[3][1] - q[0][1]);
-    let scale = q.iter().flatten().fold(1f64, |a, &v| a.max(v.abs()));
-    let slack = scale * 1e-10;
-    w >= 76. - slack && w <= 400. + slack && h >= 12. - slack && h <= 200. + slack
-}
-#[cfg(test)]
-mod source_extent_precheck_tests {
-    use super::*;
-    #[test]
-    fn retains_rotation_boundary_cases() {
-        for w in [76., 400.] {
-            for h in [12., 200.] {
-                for origin in [0., 10000., 1_000_000.] {
-                    for degree in 0..360 {
-                        let a = f64::from(degree).to_radians();
-                        let (c, s) = (a.cos(), a.sin());
-                        let p = Proposal {
-                            polygon: [[0., 0.], [w, 0.], [w, h], [0., h]]
-                                .map(|[x, y]| [origin + c * x - s * y, origin + s * x + c * y]),
-                            score: 1.,
-                        };
-                        assert!(source_extent_possible(&p));
-                    }
-                }
-            }
+/// Turn each parent to the direction of its stripes in the image. Returns the turned ones
+/// that also grow, and those that do not; one of these that is clear and near its parent
+/// takes the parent's place instead.
+fn source_refinements(im: Image<'_>, parents: &mut [Proposal]) -> (Vec<Proposal>, Vec<Proposal>) {
+    let (mut grown, mut turned) = (Vec::new(), Vec::new());
+    for parent in parents {
+        let Some(corrected) = source_angle(im, parent) else {
+            continue;
+        };
+        if let Some(extended) = source_extent(im, &corrected) {
+            grown.push(extended);
+        } else if replaces(parent, &corrected) {
+            *parent = corrected;
+        } else {
+            turned.push(corrected);
         }
     }
-    #[test]
-    fn rejects_clearly_ineligible_dimensions() {
-        for (w, h) in [(40., 50.), (800., 50.), (200., 5.), (200., 300.)] {
-            let p = Proposal {
-                polygon: [[0., 0.], [w, 0.], [w, h], [0., h]],
-                score: 1.,
-            };
-            assert!(!source_extent_possible(&p));
-        }
-    }
+    (grown, turned)
 }
 
-// Bounded native-pixel tensor inside admitted quads. Supplement only: prior
-// candidates retain order, dimensions and all-visible decode attempts.
-#[cfg(test)]
-fn source_refinements(im: Image<'_>, parents: &[Proposal]) -> (Vec<Proposal>, Vec<Proposal>) {
-    let (mut extents, mut angles) = (Vec::new(), Vec::new());
-    for p in parents {
-        if let Some(q) = source_angle(im, p) {
-            if let Some(grown) = source_extent(im, &q) {
-                extents.push(grown);
-            } else {
-                angles.push(q);
-            }
-        }
-    }
-    (extents, angles)
+fn replaces(parent: &Proposal, corrected: &Proposal) -> bool {
+    let turn = distance(direction(&parent.polygon), direction(&corrected.polygon));
+    corrected.score >= 0.9 && turn <= 10f64.to_radians() + 1e-12
 }
 
-// Research ablation only: a highly coherent, modest correction can stand in
-// for its angle-only parent. Extent growth remains supplemental, unchanged.
-
-fn angle_replacement_qualified(parent: &Proposal, q: &Proposal) -> bool {
-    let direction =
-        |p: &Proposal| (p.polygon[1][1] - p.polygon[0][1]).atan2(p.polygon[1][0] - p.polygon[0][0]);
-    q.score >= 0.9 && distance(direction(parent), direction(q)) <= 10f64.to_radians() + 1e-12
+/// The first two sides of a quad, from its first corner on.
+fn sides(quad: &Quad) -> [[f64; 2]; 2] {
+    [quad[1], quad[3]].map(|end| [end[0] - quad[0][0], end[1] - quad[0][1]])
 }
 
-fn admit_source_refinement(
-    parent: &mut Proposal,
-    q: Proposal,
-    grown: Option<Proposal>,
-    extents: &mut Vec<Proposal>,
-    angles: &mut Vec<Proposal>,
-) {
-    if let Some(grown) = grown {
-        extents.push(grown);
-    } else if angle_replacement_qualified(parent, &q) {
-        *parent = q;
-    } else {
-        angles.push(q);
-    }
+fn direction(quad: &Quad) -> f64 {
+    let [across, _] = sides(quad);
+    across[1].atan2(across[0])
 }
 
-fn source_refinements_replacing(
-    im: Image<'_>,
-    parents: &mut [Proposal],
-) -> (Vec<Proposal>, Vec<Proposal>) {
-    let (mut extents, mut angles) = (Vec::new(), Vec::new());
-    for p in parents {
-        // One source tensor, then one extent check for this parent, as in control.
-        if let Some(q) = source_angle(im, p) {
-            let grown = source_extent(im, &q);
-            admit_source_refinement(p, q, grown, &mut extents, &mut angles);
-        }
-    }
-    (extents, angles)
-}
+/// `proposal` turned to the direction of the gradients in the image.
 fn source_angle(im: Image<'_>, proposal: &Proposal) -> Option<Proposal> {
-    let quad = proposal.polygon;
-    let ex = [quad[1][0] - quad[0][0], quad[1][1] - quad[0][1]];
-    let ey = [quad[3][0] - quad[0][0], quad[3][1] - quad[0][1]];
-    let edge_width = ex[0].hypot(ex[1]);
-    let edge_height = ey[0].hypot(ey[1]);
-    if edge_width < 76. || edge_height < 12. {
+    let quad = &proposal.polygon;
+    let [ex, ey] = sides(quad);
+    if ex[0].hypot(ex[1]) < 76. || ey[0].hypot(ey[1]) < 12. {
         return None;
     }
     let gray = |x: usize, y: usize| im.fixed_luminance(y * im.stride + x * im.channels);
-    let (mut xx, mut xy, mut yy, mut count) = (0., 0., 0., 0);
+    let (mut tensor, mut count) = (Tensor::default(), 0);
     for j in 0..32 {
         for i in 0..64 {
             let u = (f64::from(i) + 0.5) / 64.;
@@ -194,262 +101,131 @@ fn source_angle(im: Image<'_>, proposal: &Proposal) -> Option<Proposal> {
             let (x, y) = (f64_usize(x), f64_usize(y));
             let dx = gray(x + 1, y) - gray(x - 1, y);
             let dy = gray(x, y + 1) - gray(x, y - 1);
-            if dx.hypot(dy) < 18. {
-                continue;
+            if dx.hypot(dy) >= 18. {
+                tensor.add([dx, dy]);
+                count += 1;
             }
-
-            xx += dx * dx;
-            xy += dx * dy;
-            yy += dy * dy;
-            count += 1;
         }
     }
-    let coherence = (xx - yy).hypot(2. * xy) / (xx + yy + 1.);
-
+    let coherence = tensor.coherence();
     if count < 80 || coherence < 0.6 {
         return None;
     }
-    let a = 0.5 * (2. * xy).atan2(xx - yy);
-    let parent = ex[1].atan2(ex[0]);
-    let delta = (a - parent + std::f64::consts::PI / 2.).rem_euclid(std::f64::consts::PI)
+    let delta = (tensor.angle() - direction(quad) + std::f64::consts::PI / 2.)
+        .rem_euclid(std::f64::consts::PI)
         - std::f64::consts::PI / 2.;
     if delta.abs() < 0.5f64.to_radians() || delta.abs() > 30f64.to_radians() {
         return None;
     }
-    let center = [
-        f64::midpoint(quad[0][0], quad[2][0]),
-        f64::midpoint(quad[0][1], quad[2][1]),
-    ];
-    let (cos_delta, sin_delta) = (delta.cos(), delta.sin());
+    let center = [0, 1].map(|i| f64::midpoint(quad[0][i], quad[2][i]));
+    let turn = Frame::new(delta);
     Some(Proposal {
-        polygon: quad.map(|v| {
-            let (x, y) = (v[0] - center[0], v[1] - center[1]);
-            [
-                center[0] + cos_delta * x - sin_delta * y,
-                center[1] + sin_delta * x + cos_delta * y,
-            ]
+        polygon: quad.map(|corner| {
+            let [x, y] = turn.point([corner[0] - center[0], corner[1] - center[1]]);
+            [center[0] + x, center[1] + y]
         }),
         score: coherence.min(0.99),
     })
 }
 
-// Supplemental fit from the edges inside a previously admitted dense band.
-// Parent geometry and all prior candidates remain unchanged. No decoder/GT input.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "The fit consumes paired gradient planes, grid geometry and source scaling without owning or copying these buffers."
-)]
+/// Fit the direction of the edges in `band`, which lies in the frame `parent`.
 pub(super) fn refine_band_angle(
+    raster: &Raster,
     edges: &[Edge],
-    gx: &[f32],
-    gy: &[f32],
-    stride: usize,
-    parent: f64,
-    b: [f64; 4],
-    sx: f64,
-    sy: f64,
+    parent: Frame,
+    band: Bounds,
 ) -> Option<Proposal> {
-    let (cos_angle, sin_angle) = (parent.cos(), parent.sin());
-    let subset: Vec<_> = edges
-        .iter()
-        .filter(|e| {
-            let v = -e.x * sin_angle + e.y * cos_angle;
-            v >= b[2] && v <= b[3]
-        })
+    let rows = band.v0..=band.v1;
+    let edges: Vec<_> = (edges.iter().copied())
+        .filter(|edge| rows.contains(&parent.place(edge.at)[1]))
         .collect();
-    if subset.len() < 80 {
+    if edges.len() < 80 {
         return None;
     }
-    let (mut xx, mut xy, mut yy) = (0., 0., 0.);
-    for e in &subset {
-        let i = f64_usize(e.y.floor()) * stride + f64_usize(e.x.floor());
-        let (dx, dy) = (f64::from(gx[i]), f64::from(gy[i]));
-        xx += dx * dx;
-        xy += dx * dy;
-        yy += dy * dy;
+    let mut tensor = Tensor::default();
+    for [x, y] in edges.iter().map(|edge| edge.at.map(f64_usize)) {
+        let i = y * raster.width + x;
+        tensor.add([raster.gx[i], raster.gy[i]].map(f64::from));
     }
-    let coherence = (xx - yy).hypot(2. * xy) / (xx + yy + 1.);
-
-    if coherence < 0.60 {
+    let (coherence, initial) = (tensor.coherence(), tensor.angle());
+    if coherence < 0.60 || distance(initial, parent.angle) > 15f64.to_radians() {
         return None;
     }
-    let initial = 0.5 * (2. * xy).atan2(xx - yy);
-    if distance(initial, parent) > 15f64.to_radians() {
-        return None;
-    }
-    let offset = usize_f64(stride).hypot(usize_f64(gx.len() / stride));
-    let mut bins = vec![0f32; f64_usize((offset * 4.).ceil()) + 8];
-    let (mut best, mut angle) = (f64::NEG_INFINITY, initial);
-    let mut best_step: i32 = 0;
-    for step in -10..=10 {
-        let a = initial + f64::from(step) * std::f64::consts::PI / 360.;
-        let (cos_angle, sin_angle) = (a.cos(), a.sin());
-        bins.fill(0.);
-        for e in &subset {
-            let p = (e.x * cos_angle + e.y * sin_angle + offset) * 2.;
-            let i = f64_usize(p.floor());
-            let fraction = p - usize_f64(i);
-            if i + 1 < bins.len() {
-                bins[i] = f64_f32(f64::from(bins[i]) + e.weight * (1. - fraction));
-                bins[i + 1] = f64_f32(f64::from(bins[i + 1]) + e.weight * fraction);
-            }
-        }
-        let score = bins
-            .iter()
-            .map(|&v| f64::from(v) * f64::from(v))
-            .sum::<f64>();
-        if score > best {
-            best = score;
-            angle = a;
-            best_step = step;
-        }
-    }
-    // A search endpoint collapsing to the parent gives no supplementary geometry.
-    // Preserve every accepted projection fit; only this censored search may use
-    // the already-qualified local tensor. The same output and work caps apply.
-    if best_step.abs() == 10 && distance(angle, parent) < 0.5f64.to_radians() {
+    let mut angle = projection_angle(&edges, initial, raster);
+    // The end of the search range that falls on the parent is no fit of its own.
+    if (angle - initial).abs() > 4.75f64.to_radians()
+        && distance(angle, parent.angle) < 0.5f64.to_radians()
+    {
         angle = initial;
     }
-    if distance(angle, parent) < 0.5f64.to_radians() || distance(angle, parent) > 15f64.to_radians()
-    {
+    if !(0.5f64.to_radians()..=15f64.to_radians()).contains(&distance(angle, parent.angle)) {
         return None;
     }
-    let (cos_angle, sin_angle) = (angle.cos(), angle.sin());
-    let (mut u0, mut u1, mut v0, mut v1) = (
-        f64::INFINITY,
-        f64::NEG_INFINITY,
-        f64::INFINITY,
-        f64::NEG_INFINITY,
-    );
-    for e in subset {
-        let (u, v) = (
-            e.x * cos_angle + e.y * sin_angle,
-            -e.x * sin_angle + e.y * cos_angle,
-        );
-        u0 = u0.min(u);
-        u1 = u1.max(u);
-        v0 = v0.min(v);
-        v1 = v1.max(v);
-    }
-    if u1 - u0 < 45. || v1 - v0 < 7. || !(0.65..=30.).contains(&((u1 - u0) / (v1 - v0))) {
+    let frame = Frame::new(angle);
+    let mut bounds = frame.bounds(edges.iter().map(|edge| edge.at));
+    let (across, along) = (bounds.u1 - bounds.u0, bounds.v1 - bounds.v0);
+    if across < 45. || along < 7. || !RATIOS.contains(&(across / along)) {
         return None;
     }
-    let at = |u: f64, v: f64| {
-        [
-            (u * cos_angle - v * sin_angle) * sx,
-            (u * sin_angle + v * cos_angle) * sy,
-        ]
-    };
+    bounds.u0 -= 1.;
+    bounds.u1 += 1.;
     Some(Proposal {
-        polygon: [
-            at(u0 - 1., v0),
-            at(u1 + 1., v0),
-            at(u1 + 1., v1),
-            at(u0 - 1., v1),
-        ],
+        polygon: raster.outline(frame, bounds),
         score: coherence.min(0.99),
     })
 }
 
-// Same source-dimension predicate as the pixel-level extent verifier. Completing
-// this cheap check is not an unexamined search; it rejects no base proposals.
-fn extent_dimensions(p: &Proposal) -> Option<(f64, f64)> {
-    let q = &p.polygon;
-    let w = (q[1][0] - q[0][0]).hypot(q[1][1] - q[0][1]);
-    let h = (q[3][0] - q[0][0]).hypot(q[3][1] - q[0][1]);
-    ((76. ..=400.).contains(&w) && (12. ..=200.).contains(&h)).then_some((w, h))
+/// The width of a proposal that [`source_extent`] looks at.
+fn extendable_width(p: &Proposal) -> Option<f64> {
+    let [width, height] = sides(&p.polygon).map(|[x, y]| x.hypot(y));
+    ((76. ..=400.).contains(&width) && (12. ..=200.).contains(&height)).then_some(width)
 }
-/// Signed source-pixel multiline edge evidence.
+
+/// `p` grown along its first side to the ends of its stripes in the image: of the edges that
+/// cross at least three of five lines.
 fn source_extent(im: Image<'_>, p: &Proposal) -> Option<Proposal> {
     let quad = &p.polygon;
-    let ex = [quad[1][0] - quad[0][0], quad[1][1] - quad[0][1]];
-    let ey = [quad[3][0] - quad[0][0], quad[3][1] - quad[0][1]];
-    let (width, _h) = extent_dimensions(p)?;
-
+    let [ex, ey] = sides(quad);
+    let at = |u: f64, v: f64| [0, 1].map(|i| quad[0][i] + ex[i] * u + ey[i] * v);
+    let width = extendable_width(p)?;
     let margin = (width * 0.35).min(100.);
-
-    let start = -f64_isize(margin.ceil());
-    let end = f64_isize((width + margin).ceil());
-
-    let count = (end - start + 1).cast_unsigned();
-    let sample = |x: f64, y: f64| -> Option<f64> {
-        if x < 0. || y < 0. || x >= usize_f64(im.width - 1) || y >= usize_f64(im.height - 1) {
-            return None;
-        }
-        Some(im.bilinear_luminance(x, y))
-    };
-    let mut positive = vec![0u8; count];
-    let mut negative = vec![0u8; count];
-    for fraction in [0.2, 0.35, 0.5, 0.65, 0.8] {
+    let start = -margin.ceil();
+    let count = f64_usize((width + margin).ceil() - start) + 1;
+    // How many lines get lighter, and darker, at each pixel.
+    let mut steps = vec![[0u8; 2]; count];
+    for line in [0.2, 0.35, 0.5, 0.65, 0.8] {
         let mut last = None;
-        for i in 0..count {
-            let u = isize_f64(start + (i).cast_signed()) / width;
-
-            let v = sample(
-                quad[0][0] + ex[0] * u + ey[0] * fraction,
-                quad[0][1] + ex[1] * u + ey[1] * fraction,
-            );
-            if let (Some(v), Some(old)) = (v, last) {
-                if v - old >= 18. {
-                    positive[i] += 1;
-                }
-                if old - v >= 18. {
-                    negative[i] += 1;
-                }
+        for (i, [lighter, darker]) in steps.iter_mut().enumerate() {
+            let [x, y] = at((start + usize_f64(i)) / width, line);
+            let inside = (0. ..usize_f64(im.width - 1)).contains(&x)
+                && (0. ..usize_f64(im.height - 1)).contains(&y);
+            let value = inside.then(|| im.bilinear_luminance(x, y));
+            if let (Some(value), Some(last)) = (value, last) {
+                *lighter += u8::from(value - last >= 18.);
+                *darker += u8::from(last - value >= 18.);
             }
-            last = v;
+            last = value;
         }
     }
-    let mut events = Vec::new();
-    let mut prior = 0i8;
-    for i in 0..count {
-        let polarity = if positive[i] >= 3 {
-            1
-        } else if negative[i] >= 3 {
-            -1
-        } else {
-            0
-        };
+    let mut edges = Vec::new();
+    let mut prior = 0;
+    for (i, [lighter, darker]) in steps.into_iter().enumerate() {
+        let polarity = i8::from(lighter >= 3) - i8::from(lighter < 3 && darker >= 3);
         if polarity != 0 && polarity != prior {
-            events.push(isize_f64(start + (i).cast_signed()));
+            edges.push(start + usize_f64(i));
         }
         prior = polarity;
     }
     let gap = (width * 0.05).clamp(8., 24.);
-
-    let (mut begin, mut best_begin, mut best_end) = (0, 0, 0);
-    while begin < events.len() {
-        let mut end = begin + 1;
-        while end < events.len() && events[end] - events[end - 1] <= gap {
-            end += 1;
-        }
-        if end - begin >= 30
-            && events[begin] < width * 0.5
-            && events[end - 1] > width * 0.5
-            && end - begin > best_end - best_begin
-        {
-            best_begin = begin;
-            best_end = end;
-        }
-
-        begin = end;
-    }
-    if best_end == 0 {
-        return None;
-    }
-    let lo = (events[best_begin] - 2.).min(0.);
-    let hi = (events[best_end - 1] + 2.).max(width);
-
+    let stripes = edges
+        .chunk_by(|a, b| b - a <= gap)
+        .find(|run| run.len() >= 30 && run[0] < width * 0.5 && run[run.len() - 1] > width * 0.5)?;
+    let lo = (stripes[0] - 2.).min(0.);
+    let hi = (stripes[stripes.len() - 1] + 2.).max(width);
     if lo >= -2. && hi <= width + 2. {
         return None;
     }
-
-    let at = |u: f64, v: f64| {
-        [
-            quad[0][0] + ex[0] * u / width + ey[0] * v,
-            quad[0][1] + ex[1] * u / width + ey[1] * v,
-        ]
-    };
+    let [lo, hi] = [lo, hi].map(|u| u / width);
     Some(Proposal {
         polygon: [at(lo, 0.), at(hi, 0.), at(hi, 1.), at(lo, 1.)],
         score: p.score,
@@ -497,6 +273,11 @@ mod extent_tests {
         let grown = source_extent(im, &corrected).expect("clipped stripe extent grows");
         assert!(grown.polygon[0][0] < 70.);
         assert!((grown.polygon[1][1] - grown.polygon[0][1]).abs() < 1.);
+        // The parent stays beside a region that grows.
+        let mut parents = [quad];
+        let (grown, turned) = source_refinements(im, &mut parents);
+        assert_eq!((grown.len(), turned.len()), (1, 0));
+        assert_eq!(parents[0].polygon, quad.polygon);
         let blank = image(0);
         assert!(source_angle(Image::gray(&blank, 360, 100), &quad).is_none());
     }
@@ -602,13 +383,12 @@ mod tall_band_tests {
         }
         let im = Image::gray(&d, w, h);
 
-        let mut raster = super::super::raster::Raster::default();
+        let mut raster = Raster::default();
         raster.prepare(im, 768.);
-        let groups = super::super::groups::collect(&raster);
+        let groups = super::super::groups::collect(&raster, true);
+        let fitted = super::super::proposals::fit(&raster, &groups);
         assert!(
-            !super::super::proposals::fit(im, &raster, &groups)
-                .rescued_bands
-                .is_empty(),
+            !fitted.rescued_bands.is_empty(),
             "the rejected tall parent is not rescued"
         );
         let r = detect(im);
@@ -655,109 +435,87 @@ mod extent_dimension_tests {
             (100., 200.1, false),
             (f64::NAN, 50., false),
         ] {
-            assert_eq!(extent_dimensions(&q(w, h)).is_some(), valid);
+            assert_eq!(extendable_width(&q(w, h)).is_some(), valid);
         }
     }
 }
 #[cfg(test)]
 mod band_angle_tests {
     use super::*;
+    use crate::multiformat::numeric::f64_f32;
+    fn raster(width: usize, height: usize) -> Raster {
+        Raster {
+            width,
+            height,
+            source: [width, height],
+            gx: vec![0.; width * height],
+            gy: vec![0.; width * height],
+            ..Raster::default()
+        }
+    }
+    fn refine(raster: &Raster, edges: &[Edge], [v0, v1]: [f64; 2]) -> Option<Proposal> {
+        let (u0, u1) = (0., usize_f64(raster.width));
+        refine_band_angle(raster, edges, Frame::new(0.), Bounds { u0, u1, v0, v1 })
+    }
     #[test]
     fn band_angle_rejects_blank_or_unsupported_edges() {
-        let g = vec![0f32; 100 * 100];
-        assert!(refine_band_angle(&[], &g, &g, 100, 0., [0., 99., 0., 99.], 1., 1.).is_none());
-        let e: Vec<_> = (0..100)
+        let blank = raster(100, 100);
+        assert!(refine(&blank, &[], [0., 99.]).is_none());
+        let edges: Vec<_> = (0..100)
             .map(|i| Edge {
-                x: f64::from(i % 50) + 10.5,
-                y: f64::from(i / 50) + 20.5,
+                at: [f64::from(i % 50) + 10.5, f64::from(i / 50) + 20.5],
                 weight: 50.,
             })
             .collect();
-        assert!(refine_band_angle(&e, &g, &g, 100, 0., [0., 99., 0., 99.], 1., 1.).is_none());
+        assert!(refine(&blank, &edges, [0., 99.]).is_none());
     }
     #[test]
     fn band_angle_fits_coherent_slanted_edges_in_parent_band() {
-        let width = 320;
-        let height = 240;
-        let a = 0.10f64;
-        let (cos_angle, sin_angle) = (a.cos(), a.sin());
-        let mut gx = vec![0f32; width * height];
-        let mut gy = gx.clone();
+        let mut raster = raster(320, 240);
+        let slanted = Frame::new(0.10);
         let mut edges = Vec::new();
         for u in (-90..=90).step_by(6) {
             for v in -25..=25 {
-                let x = 160. + f64::from(u) * cos_angle - f64::from(v) * sin_angle;
-                let y = 120. + f64::from(u) * sin_angle + f64::from(v) * cos_angle;
-                let i = f64_usize(y.floor()) * width + f64_usize(x.floor());
-                gx[i] = f64_f32(100. * cos_angle);
-                gy[i] = f64_f32(100. * sin_angle);
+                let [x, y] = slanted.point([u, v].map(f64::from));
+                let [x, y] = [160. + x, 120. + y].map(f64::floor);
+                let i = f64_usize(y) * raster.width + f64_usize(x);
+                raster.gx[i] = f64_f32(100. * slanted.cos);
+                raster.gy[i] = f64_f32(100. * slanted.sin);
                 edges.push(Edge {
-                    x: x.floor() + 0.5,
-                    y: y.floor() + 0.5,
+                    at: [x + 0.5, y + 0.5],
                     weight: 100.,
                 });
             }
         }
-        let p = refine_band_angle(&edges, &gx, &gy, width, 0., [50., 270., 85., 155.], 1., 1.)
-            .expect("coherent slanted band");
-        let quad = p.polygon;
-
-        let angle = (quad[1][1] - quad[0][1]).atan2(quad[1][0] - quad[0][0]);
-
-        assert!(distance(angle, a) < 1f64.to_radians());
+        let p = refine(&raster, &edges, [85., 155.]).expect("coherent slanted band");
+        assert!(distance(direction(&p.polygon), slanted.angle) < 1f64.to_radians());
     }
 }
 
 // Apply component compatibility after dense bands have isolated bar height.
 fn join_fragments(a: &Proposal, b: &Proposal, max_gap: f64) -> Option<Proposal> {
-    let qa = a.polygon;
-    let qb = b.polygon;
-    let angle = (qa[1][1] - qa[0][1]).atan2(qa[1][0] - qa[0][0]);
-    let other = (qb[1][1] - qb[0][1]).atan2(qb[1][0] - qb[0][0]);
-    if distance(angle, other) > std::f64::consts::PI / 18. {
+    let frame = Frame::new(direction(&a.polygon));
+    if distance(frame.angle, direction(&b.polygon)) > std::f64::consts::PI / 18. {
         return None;
     }
-    let (cos_angle, sin_angle) = (angle.cos(), angle.sin());
-    let bounds = |quad: outline::Quad| {
-        let mut extents = [
-            f64::INFINITY,
-            f64::NEG_INFINITY,
-            f64::INFINITY,
-            f64::NEG_INFINITY,
-        ];
-        for p in quad {
-            let (u, v) = (
-                p[0] * cos_angle + p[1] * sin_angle,
-                -p[0] * sin_angle + p[1] * cos_angle,
-            );
-            extents[0] = extents[0].min(u);
-            extents[1] = extents[1].max(u);
-            extents[2] = extents[2].min(v);
-            extents[3] = extents[3].max(v);
-        }
-        extents
-    };
-
-    let x = bounds(qa);
-    let y = bounds(qb);
-    let (hx, hy) = (x[3] - x[2], y[3] - y[2]);
-    let gap = (x[0] - y[1]).max(y[0] - x[1]);
+    let [x, y] = [a, b].map(|p| frame.bounds(p.polygon));
+    let (hx, hy) = (x.v1 - x.v0, y.v1 - y.v0);
+    let gap = (x.u0 - y.u1).max(y.u0 - x.u1);
     if gap <= 0.
         || gap > max_gap
         || hx.min(hy) / hx.max(hy) < 0.65
-        || x[3].min(y[3]) - x[2].max(y[2]) < 0.8 * hx.min(hy)
+        || x.v1.min(y.v1) - x.v0.max(y.v0) < 0.8 * hx.min(hy)
     {
         return None;
     }
-    let (u0, u1, v0, v1) = (
-        x[0].min(y[0]),
-        x[1].max(y[1]),
-        x[2].min(y[2]),
-        x[3].max(y[3]),
-    );
-    let at = |u: f64, v: f64| [u * cos_angle - v * sin_angle, u * sin_angle + v * cos_angle];
+    let both = Bounds {
+        u0: x.u0.min(y.u0),
+        u1: x.u1.max(y.u1),
+        v0: x.v0.min(y.v0),
+        v1: x.v1.max(y.v1),
+    };
     Some(Proposal {
-        polygon: [at(u0, v0), at(u1, v0), at(u1, v1), at(u0, v1)],
+        polygon: frame.corners(both),
         score: a.score.min(b.score),
     })
 }
@@ -845,11 +603,9 @@ mod angle_only_refinement_tests {
             score: 0.9,
         };
         let im = Image::gray(&pixels, width, height);
-        let (grown, angles) = source_refinements(im, &[p]);
-        assert!(grown.is_empty());
-        assert_eq!(angles.len(), 1);
-        let quad = angles[0].polygon;
-        assert!((quad[1][1] - quad[0][1]).abs() < 1.);
+        let turned = source_angle(im, &p).expect("a turned region");
+        assert!(source_extent(im, &turned).is_none());
+        assert!((turned.polygon[1][1] - turned.polygon[0][1]).abs() < 1.);
     }
 }
 #[cfg(test)]
@@ -872,49 +628,15 @@ mod angle_replacement_tests {
             (10.1, 0.99, false),
             (5., 0.899, false),
         ] {
-            let mut parent = proposal(angle, 0.8);
-            let old = parent.polygon;
-            let corrected = proposal(0., score);
-            let expected = corrected.polygon;
-            let (mut grown, mut supplements) = (Vec::new(), Vec::new());
-            admit_source_refinement(&mut parent, corrected, None, &mut grown, &mut supplements);
-            assert!(grown.is_empty());
-            if replaces {
-                assert_eq!(parent.polygon, expected);
-                assert!(supplements.is_empty());
-                assert_eq!(parent.score, score);
-            } else {
-                assert_eq!(parent.polygon, old);
-                assert_eq!(supplements.len(), 1);
-                assert_eq!(supplements[0].polygon, expected);
-            }
+            assert_eq!(
+                super::replaces(&proposal(angle, 0.8), &proposal(0., score)),
+                replaces
+            );
         }
-        assert!(angle_replacement_qualified(
+        assert!(super::replaces(
             &proposal(175., 0.8),
             &proposal(-179., 0.95)
         ));
-    }
-    #[test]
-    fn grown_extent_keeps_parent_and_supplement_even_when_angle_qualifies() {
-        let mut parent = proposal(5., 0.8);
-        let before = parent.polygon;
-        let corrected = proposal(0., 0.99);
-        let mut grown = proposal(0., 0.99);
-        grown.polygon[0][0] -= 30.;
-        grown.polygon[3][0] -= 30.;
-        let expected = grown.polygon;
-        let (mut extents, mut angles) = (Vec::new(), Vec::new());
-        admit_source_refinement(
-            &mut parent,
-            corrected,
-            Some(grown),
-            &mut extents,
-            &mut angles,
-        );
-        assert_eq!(parent.polygon, before);
-        assert_eq!(extents.len(), 1);
-        assert_eq!(extents[0].polygon, expected);
-        assert!(angles.is_empty());
     }
     #[test]
     #[expect(
@@ -934,19 +656,17 @@ mod angle_replacement_tests {
             let parent = proposal(degree, 0.8);
             let before = parent.polygon;
             let mut parents = vec![parent];
-            let (control_grown, control_angles) = source_refinements(im, &[parent]);
-            let (grown, angles) = source_refinements_replacing(im, &mut parents);
+            let corrected = source_angle(im, &parent).expect("a turned region").polygon;
+            let (grown, angles) = source_refinements(im, &mut parents);
             assert!(grown.is_empty());
-            assert!(control_grown.is_empty());
-            assert_eq!(control_angles.len(), 1);
             if degree == 5. {
                 assert!(angles.is_empty());
-                assert_eq!(parents[0].polygon, control_angles[0].polygon);
+                assert_eq!(parents[0].polygon, corrected);
                 assert_ne!(parents[0].polygon, before);
             } else {
                 assert_eq!(parents[0].polygon, before);
                 assert_eq!(angles.len(), 1);
-                assert_eq!(angles[0].polygon, control_angles[0].polygon);
+                assert_eq!(angles[0].polygon, corrected);
             }
         }
     }

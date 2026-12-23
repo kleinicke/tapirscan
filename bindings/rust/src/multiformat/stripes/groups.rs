@@ -1,22 +1,15 @@
 //! Ordered tile components, compatible merges and bounded growth.
 use super::raster::Raster;
-use super::{Tile, angle, bounds, distance};
-use crate::multiformat::numeric::isize_f64;
+use super::{Frame, Tensor, Tile, distance};
+use crate::multiformat::numeric::usize_f64;
 pub(super) struct Groups {
     pub items: Vec<Vec<usize>>,
     pub base_count: usize,
 }
-pub(super) fn collect(raster: &Raster) -> Groups {
-    collect_with_growth(raster, true)
-}
-
-/// Compact policies consume only original and merged components.
-pub(super) fn collect_compact(raster: &Raster) -> Groups {
-    collect_with_growth(raster, false)
-}
-
-fn collect_with_growth(raster: &Raster, include_growth: bool) -> Groups {
-    let (tw, th) = (raster.width.div_ceil(8), raster.height.div_ceil(8));
+/// The groups of the tiles of `raster`, merged where they belong together, and then those that
+/// grow into fainter tiles if `include_growth`.
+pub(super) fn collect(raster: &Raster, include_growth: bool) -> Groups {
+    let (tw, th) = (raster.tiles_across(), raster.height.div_ceil(8));
     let tiles = &raster.tiles;
     let mut groups = components(tiles, tw, th);
     let originals = groups.len();
@@ -31,6 +24,26 @@ fn collect_with_growth(raster: &Raster, include_growth: bool) -> Groups {
         base_count,
     }
 }
+
+/// The sum of the tensors of the tiles `ids`.
+pub(super) fn tensor(ids: &[usize], tiles: &[Tile]) -> Tensor {
+    let mut sum = Tensor::default();
+    for tile in ids.iter().map(|&k| tiles[k].tensor) {
+        sum.xx += tile.xx;
+        sum.xy += tile.xy;
+        sum.yy += tile.yy;
+    }
+    sum
+}
+
+/// Tile `k` and those around it, of `tw` by `th` tiles.
+fn around(k: usize, tw: usize, th: usize) -> impl Iterator<Item = usize> {
+    let (x, y) = (k % tw, k / tw);
+    let columns = x.saturating_sub(1)..(x + 2).min(tw);
+    let rows = y.saturating_sub(1)..(y + 2).min(th);
+    rows.flat_map(move |y| columns.clone().map(move |x| y * tw + x))
+}
+
 fn components(tiles: &[Tile], tw: usize, th: usize) -> Vec<Vec<usize>> {
     let mut groups: Vec<Vec<usize>> = Vec::new();
     let mut seen = vec![false; tiles.len()];
@@ -38,36 +51,24 @@ fn components(tiles: &[Tile], tw: usize, th: usize) -> Vec<Vec<usize>> {
         if seen[seed] || !tiles[seed].active {
             continue;
         }
-
-        let mut quad = vec![seed];
-
+        let mut group = vec![seed];
         seen[seed] = true;
         let mut head = 0;
-        while head < quad.len() {
-            let k = quad[head];
+        while head < group.len() {
+            let k = group[head];
             head += 1;
-            let (tx, ty) = ((k % tw).cast_signed(), (k / tw).cast_signed());
-            for oy in -1..=1 {
-                for ox in -1..=1 {
-                    let (nx, ny) = (tx + ox, ty + oy);
-                    if nx < 0 || ny < 0 || nx >= (tw).cast_signed() || ny >= (th).cast_signed() {
-                        continue;
-                    }
-                    let neighbor_index = (ny).cast_unsigned() * tw + (nx).cast_unsigned();
-                    if !seen[neighbor_index]
-                        && tiles[neighbor_index].active
-                        && distance(tiles[k].angle, tiles[neighbor_index].angle)
-                            < std::f64::consts::PI / 9.
-                    {
-                        seen[neighbor_index] = true;
-                        quad.push(neighbor_index);
-                    }
+            for next in around(k, tw, th) {
+                if !seen[next]
+                    && tiles[next].active
+                    && distance(tiles[k].angle, tiles[next].angle) < std::f64::consts::PI / 9.
+                {
+                    seen[next] = true;
+                    group.push(next);
                 }
             }
         }
-
-        if quad.len() >= 3 {
-            groups.push(quad);
+        if group.len() >= 3 {
+            groups.push(group);
         }
     }
     groups.sort_by_key(|g| std::cmp::Reverse(g.len()));
@@ -78,7 +79,7 @@ fn merge(groups: &[Vec<usize>], tiles: &[Tile], tw: usize) -> Vec<Vec<usize>> {
     let angles: Vec<_> = groups
         .iter()
         .take(eligible)
-        .map(|g| angle(g, tiles))
+        .map(|g| tensor(g, tiles).angle())
         .collect();
     let mut used = vec![false; eligible];
     let mut merged = Vec::new();
@@ -89,7 +90,7 @@ fn merge(groups: &[Vec<usize>], tiles: &[Tile], tw: usize) -> Vec<Vec<usize>> {
         let mut members = vec![seed];
         used[seed] = true;
         let mut cache = vec![None; eligible];
-        let axis = angles[seed];
+        let frame = Frame::new(angles[seed]);
         let mut changed = true;
         while changed && members.len() < 8 {
             changed = false;
@@ -98,20 +99,15 @@ fn merge(groups: &[Vec<usize>], tiles: &[Tile], tw: usize) -> Vec<Vec<usize>> {
                     continue;
                 }
 
-                let neighbor_bounds = *cache[i].get_or_insert_with(|| bounds(&groups[i], axis, tw));
-
+                let mut bounds =
+                    |i: usize| *cache[i].get_or_insert_with(|| frame.tile_bounds(&groups[i], tw));
+                let b = bounds(i);
                 let (mut close, mut compatible) = (false, true);
                 for &j in &members {
-                    let a = *cache[j].get_or_insert_with(|| bounds(&groups[j], axis, tw));
-
-                    let (ha, hb) = (a.v1 - a.v0, neighbor_bounds.v1 - neighbor_bounds.v0);
-
-                    let overlap = a.v1.min(neighbor_bounds.v1) - a.v0.max(neighbor_bounds.v0);
-
-                    let gap = (a.u0 - neighbor_bounds.u1)
-                        .max(neighbor_bounds.u0 - a.u1)
-                        .max(0.);
-
+                    let a = bounds(j);
+                    let (ha, hb) = (a.v1 - a.v0, b.v1 - b.v0);
+                    let overlap = a.v1.min(b.v1) - a.v0.max(b.v0);
+                    let gap = (a.u0 - b.u1).max(b.u0 - a.u1);
                     if distance(angles[i], angles[j]) > std::f64::consts::PI / 18.
                         || ha.min(hb) / ha.max(hb) < 0.65
                         || overlap < 0.8 * ha.min(hb)
@@ -148,54 +144,28 @@ fn grow(groups: &mut Vec<Vec<usize>>, tiles: &[Tile], tw: usize, th: usize, orig
         if !(3..=24).contains(&seed.len()) {
             continue;
         }
-        let axis = angle(seed, tiles);
-
-        let neighbor_bounds = bounds(seed, axis, tw);
-
-        let (cos_angle, sin_angle) = (axis.cos(), axis.sin());
+        let frame = Frame::new(tensor(seed, tiles).angle());
+        let bounds = frame.tile_bounds(seed, tw);
         let mut ids = seed.clone();
         let mut frontier = seed.clone();
-        // Fixed seed direction and bar-height envelope prevent indirect
-        // angle/height bridges. Three tile rings, at most64 tiles per seed.
+        // Fixed seed direction and bar-height envelope prevent indirect angle or height
+        // bridges. Three tile rings, at most 64 tiles per seed.
         for _ in 0..3 {
             let mut next = Vec::new();
-            for &k in &frontier {
-                let (tx, ty) = ((k % tw).cast_signed(), (k / tw).cast_signed());
-                for dy in -1..=1 {
-                    for dx in -1..=1 {
-                        let (x, y) = (tx + dx, ty + dy);
-                        if x < 0 || y < 0 || x >= (tw).cast_signed() || y >= (th).cast_signed() {
-                            continue;
-                        }
-                        let neighbor_index = (y).cast_unsigned() * tw + (x).cast_unsigned();
-
-                        if ids.contains(&neighbor_index) || ids.len() >= 64 {
-                            continue;
-                        }
-
-                        let neighbor_tile = &tiles[neighbor_index];
-
-                        if !neighbor_tile.can_grow()
-                            || distance(neighbor_tile.angle, axis) > std::f64::consts::PI / 9.
-                        {
-                            continue;
-                        }
-                        let (px, py) = (isize_f64(x) * 8. + 4., isize_f64(y) * 8. + 4.);
-                        let (u, v) = (
-                            px * cos_angle + py * sin_angle,
-                            -px * sin_angle + py * cos_angle,
-                        );
-                        if u < neighbor_bounds.u0 - 24.
-                            || u > neighbor_bounds.u1 + 24.
-                            || v < neighbor_bounds.v0
-                            || v > neighbor_bounds.v1
-                        {
-                            continue;
-                        }
-                        ids.push(neighbor_index);
-
-                        next.push(neighbor_index);
-                    }
+            for k in frontier.iter().flat_map(|&k| around(k, tw, th)) {
+                if ids.contains(&k)
+                    || ids.len() >= 64
+                    || !tiles[k].can_grow()
+                    || distance(tiles[k].angle, frame.angle) > std::f64::consts::PI / 9.
+                {
+                    continue;
+                }
+                let [u, v] = frame.place([k % tw, k / tw].map(|v| usize_f64(v) * 8. + 4.));
+                if (bounds.u0 - 24.0..=bounds.u1 + 24.).contains(&u)
+                    && (bounds.v0..=bounds.v1).contains(&v)
+                {
+                    ids.push(k);
+                    next.push(k);
                 }
             }
             frontier = next;
