@@ -39,7 +39,7 @@ not merely aliases for one function with different timeouts.
 
 ## One scanner, native and WebAssembly
 
-The public Rust `Scanner` in `bindings/rust/api` owns the complete pipeline.
+The public Rust `Scanner` in `bindings/rust` owns the complete pipeline.
 Native Rust callers use it directly. C, C++, Python, Java, Swift, Android and Dart reach it through
 the C adapter. JavaScript loads one WebAssembly module per mode and calls
 it through `bindings/wasm`; `rust-session.ts` manages its memory and lifetime.
@@ -56,8 +56,8 @@ See [the native contract](NATIVE_BINDINGS.md) and [Python input rules](../bindin
 
 ## Scanner pipeline boundaries
 
-`bindings/rust/api` defines public types and entry points; `bindings/rust/src`
-contains the private per-mode engine.
+`bindings/rust/src` defines public types and entry points; its folder `scanner/`
+contains the private engine.
 `pipeline.rs` orders image preparation, localization, primary scanning, recovery
 and consolidation. Its stage helpers preserve proposal order, budgets and
 source-coordinate bookkeeping so one stage can change at a time.
@@ -70,7 +70,7 @@ its source profiles for Medium, High and Very High recovery.
 readers and supplement policies; `linear_duplicates.rs` reconciles physical reads.
 The `read` and `require` supplement policies run the same readers as `ignore`;
 `formats/supplements.rs` then reads each EAN/UPC result's supplement with
-`multiformat/src/addon_profile.rs`, which fits the decoded symbol on grayscale
+`multiformat/addon_profile.rs`, which fits the decoded symbol on grayscale
 profiles and decodes the supplement beside it. A profile reading is accepted
 when two profiles agree and none reads another value. Where bars beside a symbol
 suggest a supplement that the profiles do not confirm, a run-length sweep of the
@@ -88,7 +88,7 @@ padded gray/RGB/RGBA inputs and compact versus detailed results.
 
 ## Additional formats
 
-`multiformat/` contains the EAN8/UPCE readers and additional supported linear and
+`bindings/rust/src/multiformat/` contains the EAN8/UPCE readers and additional supported linear and
 2D readers. Readers run only when selected; every build includes all readers. EAN-13 and UPC-A retain the selected
 primary effort mode. Common1D uses effort 0/1/2/2 and QR Code uses 0/1/2/3
 for Low/Medium/High/Very High; other matrix readers use effort 1.
@@ -106,10 +106,9 @@ result; see [format coverage](FORMATS.md).
 | `core/`                                   | Maintained production algorithms and explicit effort modes |
 | `config/`                                 | Effort-mode settings and the format registry               |
 | `bindings/javascript/`                    | Browser/Node API and WASM session adapter                  |
-| `bindings/rust/`                          | Public Scanner API and shared private pipeline             |
+| `bindings/rust/`                          | Public Scanner API, private pipeline and all readers       |
 | `bindings/wasm/`                          | Thin WebAssembly adapter over the Rust API                 |
 | `bindings/c/`, `cpp/`, `python/`, `java/` | Native language interfaces                                 |
-| `multiformat/`                            | EAN8/UPCE and additional linear/2D readers                 |
 | `../tapirscan-web/demo/`                  | Camera/photo app with independent comparison workers       |
 | `scripts/`                                | Reproduction, packaging and regression checks              |
 
@@ -127,5 +126,5 @@ Edit `core/src`. Plain Cargo selects Medium;
 The [core guide](../core/README.md) lists the stage files, mode features and what
 each stage must preserve. Exact output parity establishes a behavior-preserving
 refactor; it does not establish accuracy or latency improvements. Decoder changes
-in `multiformat/` are tested as described in [its README](../multiformat/README.md);
+are tested with `cargo test` in `bindings/rust`;
 the shared pipeline, WASM builds and commands are in [development](DEVELOPMENT.md).

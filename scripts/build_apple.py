@@ -7,8 +7,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from build_native import cargo_env, prepare_native_crate, static_library
-from prepare_rust import prepared_package
+from build_native import cargo_env, static_library
 
 from build import ROOT
 
@@ -37,7 +36,7 @@ MODULE_MAP = """module TapirscanC {
 """
 
 
-def build(public_crate: Path, output: Path) -> None:
+def build(output: Path) -> None:
     """Build every slice, merge architectures and assemble the XCFramework.
 
     The bundle is written directly (directory layout plus Info.plist), so no
@@ -47,7 +46,6 @@ def build(public_crate: Path, output: Path) -> None:
     subprocess.run(
         ["rustup", "target", "add", *targets], check=True, capture_output=True
     )
-    native = prepare_native_crate(public_crate)
     shutil.rmtree(output, ignore_errors=True)
     libraries = []
     for identifier, platform, variant, slices in PLATFORMS:
@@ -58,8 +56,7 @@ def build(public_crate: Path, output: Path) -> None:
             shutil.copy2(header, headers / header.name)
         (headers / "module.modulemap").write_text(MODULE_MAP)
         built = [
-            str(static_library(native, target, cargo_env(TARGET, target)))
-            for target in slices
+            str(static_library(target, cargo_env(TARGET, target))) for target in slices
         ]
         subprocess.run(
             ["lipo", "-create", *built, "-output", str(directory / "libtapirscan.a")],
@@ -98,7 +95,4 @@ if __name__ == "__main__":
         default=ROOT / "bindings/swift/TapirscanC.xcframework",
         help="XCFramework destination",
     )
-    args = parser.parse_args()
-    public = ROOT / "build/crates/tapirscan"
-    with prepared_package(public, refresh=True):
-        build(public, args.output)
+    build(parser.parse_args().output)

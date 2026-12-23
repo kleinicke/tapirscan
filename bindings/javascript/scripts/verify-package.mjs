@@ -7,11 +7,10 @@ const pkg = new URL("../", import.meta.url);
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 // Mirrors scripts/build_wasm.py source_files(); the packaging test compares both.
-const folders = ["multiformat", "bindings/rust", "bindings/wasm", "tools/package-source"];
-const suffixes = [".rs", ".toml", ".in", ".lock"];
+const folders = ["bindings/rust", "bindings/wasm"];
+const suffixes = [".rs", ".toml", ".lock"];
 const files = [
   "scripts/build.py",
-  "scripts/prepare_rust.py",
   "scripts/build_wasm.py",
   "scripts/wasm_rustc.py",
   "config/formats.json",

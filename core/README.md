@@ -1,24 +1,15 @@
 # Production scanner core
 
-Edit `src/` directly. `Cargo.toml` exposes four mutually exclusive effort modes:
-`mode-low`, `mode-medium` (default), `mode-high`, and `mode-very-high`.
-
-```sh
-cargo test --manifest-path core/Cargo.toml
-python3 scripts/build.py low
-python3 scripts/build_native.py
-```
-
-The public Rust package compiles private mode instances from this same source
-through `scripts/prepare_rust.py`. Those generated modules are build output;
-there is only one maintained algorithm tree. For how the stages fit into the
-public scanner, see [the architecture overview](../docs/ARCHITECTURE.md).
+The scanner is one crate, `bindings/rust`: the engine is in `src/scanner/`, the
+detectors and readers are in `src/multiformat/`. `cargo test` there runs all their
+tests. For how the stages fit into the public scanner, see
+[the architecture overview](../docs/ARCHITECTURE.md).
 
 ## Stage boundaries
 
-- Aztec has one reader, `multiformat/src/aztec_detect.rs` (bullseye localization,
+- Aztec has one reader, `multiformat/aztec_detect.rs` (bullseye localization,
   bounded source-gray refinement and sampling, Rune confirmation and the enlarged
-  retry) with the decoder `multiformat/src/aztec.rs`. The facade's
+  retry) with the decoder `multiformat/aztec.rs`. The facade's
   `matrix_frontend` runs it under `Policy::for_mode` (Low has smaller budgets and
   no bowed or adaptive sampling), sharing the original threshold images and row
   runs with Data Matrix and PDF417; QR and MaxiCode, and in High and Very High
@@ -26,7 +17,7 @@ public scanner, see [the architecture overview](../docs/ARCHITECTURE.md).
   The multiformat crate's own scan uses the same per-mode policies.
 
 - `qr_frontend` runs the QR-only reader: the multiformat QR detector
-  (`multiformat/src/qr_detect.rs`) under this mode's `Policy`, then bounded
+  (`multiformat/qr_detect.rs`) under this mode's `Policy`, then bounded
   block-threshold, foreground-threshold and sharpened retries. Above Low, a frame
   that read a QR also searches up to three windows around pairs of unread finders,
   for a further symbol whose third finder was lost; windows above 640 pixels are
@@ -95,5 +86,4 @@ compile-time features, not configuration options.
 Mode-specific arithmetic is intentional: replacing `hypot` with an algebraically
 equivalent norm can change borderline source decisions. Recovery crops use exact
 integer interpolation; preserve its byte-equivalence tests. Tuning constants and
-their reasons are documented next to the constants in `src/` and
-`bindings/rust/src/effort.rs`.
+their reasons are documented next to the constants in the source.

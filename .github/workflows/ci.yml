@@ -28,10 +28,7 @@ jobs:
           java-version: "25"
       - name: Install the Rust compiler and WASM target from rust-toolchain.toml
         run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal --component clippy --target wasm32-unknown-unknown
-      - run: cargo fetch --locked --manifest-path multiformat/Cargo.toml
-      - run: cargo fetch --locked --manifest-path bindings/rust/Cargo.toml
-      - run: cargo fetch --locked --manifest-path tools/package-source/Cargo.toml
-      - run: cargo test --locked --offline --manifest-path tools/package-source/Cargo.toml
+      - run: for crate in rust c wasm; do cargo fetch --locked --manifest-path "bindings/$crate/Cargo.toml"; done
       - run: python3 scripts/verify_sources.py
       - name: Check the generated Python API reference
         run: |
@@ -46,9 +43,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: wasm-diagnostics-${{ matrix.os }}
-          path: |
-            build/wasm-target/wasm32-unknown-unknown/release/*.wasm
-            build/wasm/*/Cargo.toml
+          path: build/wasm-target/*/wasm32-unknown-unknown/release/*.wasm
       - run: python3 scripts/build_native.py
       - run: python3 scripts/build_wasm.py
       - run: python3 scripts/build_writer.py --wasm --native
@@ -83,10 +78,8 @@ jobs:
           else
             python3 -m pip install torch
           fi
-      - name: Check native artifact freshness and Rust package preparation
-        run: |
-          python3 scripts/test_native_identity.py
-          python3 scripts/test_prepare_rust.py
+      - name: Check native artifact freshness
+        run: python3 scripts/test_native_identity.py
       - run: python3 scripts/test_compare_scanners.py
       - name: Fetch pinned test-only supplement encoder
         uses: actions/checkout@v4
@@ -100,23 +93,21 @@ jobs:
           cmake -S build/zint-source -B build/zint-encoder -DCMAKE_BUILD_TYPE=Release -DZINT_USE_QT=OFF -DZINT_USE_PNG=OFF -DZINT_USE_GS1SE=OFF -DZINT_SHARED=OFF -DZINT_STATIC=ON
           cmake --build build/zint-encoder --parallel 2
           build/zint-encoder/frontend/zint --version
-      - name: Validate the standalone Rust package
+      - name: Test and package the Rust crate
         if: ${{ !cancelled() }}
+        working-directory: bindings/rust
         run: |
-          python3 scripts/prepare_rust.py build/crates/tapirscan --refresh
-          cargo fetch --manifest-path build/crates/tapirscan/Cargo.toml
-          cargo test --offline --release --manifest-path build/crates/tapirscan/Cargo.toml
-          cargo check --offline --release --no-default-features --features mode-medium --manifest-path build/crates/tapirscan/Cargo.toml
-          cargo test --offline --release --no-default-features --test api --manifest-path build/crates/tapirscan/Cargo.toml
-          cargo clippy --offline --all-targets --manifest-path build/crates/tapirscan/Cargo.toml -- -D warnings -W clippy::all -W clippy::pedantic
-          RUSTDOCFLAGS="-D warnings" cargo doc --offline --no-deps --manifest-path build/crates/tapirscan/Cargo.toml
-          python3 scripts/test_rust_package.py build/crates/tapirscan
-          cargo package --offline --manifest-path build/crates/tapirscan/Cargo.toml
+          cargo test --offline --locked --release
+          cargo check --offline --locked --release --no-default-features --features mode-medium
+          cargo test --offline --locked --release --no-default-features --test api
+          RUSTDOCFLAGS="-D warnings" cargo doc --offline --locked --no-deps
+          python3 ../../scripts/test_rust_package.py
+          cargo package --offline --locked
       - name: Check the Rust package on its minimum supported Rust version
         if: ${{ !cancelled() }}
         run: |
           rustup toolchain install 1.91 --profile minimal
-          cargo +1.91 check --offline --all-features --manifest-path build/crates/tapirscan/Cargo.toml
+          cargo +1.91 check --offline --locked --all-features --manifest-path bindings/rust/Cargo.toml
       - name: Test the barcode writer and its round trips through the reader
         if: ${{ !cancelled() }}
         run: |
@@ -184,7 +175,7 @@ jobs:
           path: |
             build/packages/*.tgz
             build/wheels/*.whl
-            build/crates/tapirscan/target/package/*.crate
+            bindings/rust/target/package/*.crate
           if-no-files-found: error
   swift:
     runs-on: macos-15
@@ -195,8 +186,7 @@ jobs:
           python-version: "3.12"
       - name: Install the Rust compiler from rust-toolchain.toml
         run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
-      - run: cargo fetch --locked --manifest-path multiformat/Cargo.toml
-      - run: cargo fetch --locked --manifest-path bindings/rust/Cargo.toml
+      - run: for crate in rust c; do cargo fetch --locked --manifest-path "bindings/$crate/Cargo.toml"; done
       - name: Build the XCFramework
         run: python3 scripts/build_apple.py
       - name: Test the Swift package
@@ -226,8 +216,7 @@ jobs:
           python-version: "3.12"
       - name: Install the Rust compiler from rust-toolchain.toml
         run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
-      - run: cargo fetch --locked --manifest-path multiformat/Cargo.toml
-      - run: cargo fetch --locked --manifest-path bindings/rust/Cargo.toml
+      - run: for crate in rust c; do cargo fetch --locked --manifest-path "bindings/$crate/Cargo.toml"; done
       - uses: dart-lang/setup-dart@v1
         with:
           sdk: "3.13.7"
@@ -258,8 +247,7 @@ jobs:
           java-version: "25"
       - name: Install the Rust compiler from rust-toolchain.toml
         run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
-      - run: cargo fetch --locked --manifest-path multiformat/Cargo.toml
-      - run: cargo fetch --locked --manifest-path bindings/rust/Cargo.toml
+      - run: for crate in rust c; do cargo fetch --locked --manifest-path "bindings/$crate/Cargo.toml"; done
       - name: Build the AAR with the preinstalled Android NDK
         run: ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME" python3 scripts/build_android.py
       - name: Check the AAR contents

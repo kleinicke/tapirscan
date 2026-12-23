@@ -36,19 +36,19 @@ mod style_draw;
 mod symbol;
 
 // Tables the writer shares with the reader.
-#[path = "../../multiformat/src/databar_tables.rs"]
+#[path = "../../bindings/rust/src/multiformat/databar_tables.rs"]
 mod databar_tables;
-#[path = "../../multiformat/src/han_xin_tables.rs"]
+#[path = "../../bindings/rust/src/multiformat/han_xin_tables.rs"]
 mod han_xin_tables;
-#[path = "../../multiformat/src/linear_tables.rs"]
+#[path = "../../bindings/rust/src/multiformat/linear_tables.rs"]
 mod linear_tables;
-#[path = "../../multiformat/src/maxicode_tables.rs"]
+#[path = "../../bindings/rust/src/multiformat/maxicode_tables.rs"]
 mod maxicode_tables;
-#[path = "../../multiformat/src/postal_tables.rs"]
+#[path = "../../bindings/rust/src/multiformat/postal_tables.rs"]
 mod postal_tables;
-#[path = "../../multiformat/src/qr_tables.rs"]
+#[path = "../../bindings/rust/src/multiformat/qr_tables.rs"]
 mod qr_tables;
-#[path = "../../multiformat/src/rmqr_tables.rs"]
+#[path = "../../bindings/rust/src/multiformat/rmqr_tables.rs"]
 mod rmqr_tables;
 
 pub mod payload;

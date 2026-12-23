@@ -8,14 +8,13 @@ or budget checks must also pass.
 
 ## Layers
 
-| Layer                  | Responsibility                                                            | Source                                                                                         |
-| ---------------------- | ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| Language bindings      | Input validation/conversion, ownership and result transport               | `bindings/{javascript,c,cpp,python,java,swift,android,flutter,wasm}`                           |
-| Public Rust API        | Persistent scanner, mode dispatch, large-image reduction, public results  | [api/lib.rs](../bindings/rust/api/lib.rs), [api/reduce.rs](../bindings/rust/api/reduce.rs)     |
-| Per-mode orchestration | Format routing, localization, recovery ordering, reconciliation           | [formats.rs](../bindings/rust/src/formats.rs), [pipeline.rs](../bindings/rust/src/pipeline.rs) |
-| Retail core            | Supplied-region EAN-13/UPC-A scanning, evidence, retries, frame ownership | [core/src](../core/src), [core guide](../core/README.md)                                       |
-| Other readers          | Linear and matrix localization/decoding, shared thresholds                | [multiformat/src](../multiformat/src)                                                          |
-| Build assembly         | Compile the same maintained source into private mode instances            | [prepare_rust.py](../scripts/prepare_rust.py), [modes.json](../config/modes.json)              |
+| Layer                  | Responsibility                                                            | Source                                                                                                         |
+| ---------------------- | ------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| Language bindings      | Input validation/conversion, ownership and result transport               | `bindings/{javascript,c,cpp,python,java,swift,android,flutter,wasm}`                                           |
+| Public Rust API        | Persistent scanner, mode dispatch, large-image reduction, public results  | [lib.rs](../bindings/rust/src/lib.rs), [reduce.rs](../bindings/rust/src/reduce.rs)                             |
+| Per-mode orchestration | Format routing, localization, recovery ordering, reconciliation           | [formats.rs](../bindings/rust/src/scanner/formats.rs), [pipeline.rs](../bindings/rust/src/scanner/pipeline.rs) |
+| Retail core            | Supplied-region EAN-13/UPC-A scanning, evidence, retries, frame ownership | [core/src](../core/src), [core guide](../core/README.md)                                                       |
+| Other readers          | Linear and matrix localization/decoding, shared thresholds                | [bindings/rust/src/multiformat](../bindings/rust/src/multiformat)                                              |
 
 Native consumers share the Rust API through one library containing all four
 standard modes. JavaScript loads one WASM module per mode.
@@ -52,7 +51,7 @@ formats outside its common linear set; that subcall is omitted from the diagram.
 
 ## Public entry points and routing
 
-The entry points are in [api/lib.rs](../bindings/rust/api/lib.rs).
+The entry points are in [lib.rs](../bindings/rust/src/lib.rs).
 
 | Function                                   | Used when                    | Effect                                                                                                                                                                 |
 | ------------------------------------------ | ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -79,10 +78,10 @@ not enter the linear fast path.
 
 ## Linear and retail execution by mode
 
-Sources: [fast_linear.rs](../bindings/rust/src/fast_linear.rs),
-[pipeline.rs](../bindings/rust/src/pipeline.rs),
-[formats.rs](../bindings/rust/src/formats.rs), and
-[formats/linear_recovery.rs](../bindings/rust/src/formats/linear_recovery.rs).
+Sources: [fast_linear.rs](../bindings/rust/src/scanner/fast_linear.rs),
+[pipeline.rs](../bindings/rust/src/scanner/pipeline.rs),
+[formats.rs](../bindings/rust/src/scanner/formats.rs), and
+[formats/linear_recovery.rs](../bindings/rust/src/scanner/formats/linear_recovery.rs).
 
 | Stage/function                                  | Low                                | Medium                                                                                                              | High                                                                               | Very High                                              |
 | ----------------------------------------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------ |
@@ -160,8 +159,8 @@ implementations: `qr_detect::detect_group`, `dm_detect::detect`,
 The QR-only frontend adds threshold and sharpened retries around the shared
 QR detector.
 
-Selected values from [formats/policy.rs](../bindings/rust/src/formats/policy.rs)
-and [effort.rs](../bindings/rust/src/effort.rs):
+Selected values from [formats/policy.rs](../bindings/rust/src/scanner/formats/policy.rs)
+and [effort.rs](../bindings/rust/src/scanner/effort.rs):
 
 | Policy                                                       | Low | Medium  | High       | Very High           |
 | ------------------------------------------------------------ | --- | ------- | ---------- | ------------------- |

@@ -1,0 +1,735 @@
+//! Public Low oriented linear fast path. Deliberately bounded, always reports deferred work.
+use crate::multiformat::formats::{CODE39, CODE128, ITF, RETAIL_MASK};
+use crate::multiformat::linear;
+use crate::multiformat::{
+    fast_profile::Sampler,
+    numeric::{usize_f32, usize_f64},
+};
+use crate::scanner::{
+    Error, Image, ImageView, Quad, ScanOptions, Scanner,
+    geometry::{lerp, middle},
+    read::{Read, ReaderPayload, Region},
+};
+
+mod gray;
+mod recovery;
+pub(crate) use gray::{
+    gray_symbologies, read_beside, read_gray_retail, recover_gray_linear, split_stacks,
+};
+pub(crate) use recovery::{recover_proposals, recover_sheet};
+
+/// The formats that Low reads in their boxes alone, without a sweep of the image.
+const BOXES_ONLY: u64 = RETAIL_MASK | CODE128 | CODE39 | ITF;
+
+pub(crate) fn enabled(mask: u64) -> bool {
+    mask & crate::scanner::format_registry::LINEAR_MASK != 0
+}
+
+// Scan-row positions, as fractions of the box height.
+const ROWS: &[f64] = &[
+    0.08, 0.15, 0.22, 0.29, 0.36, 0.43, 0.5, 0.57, 0.64, 0.71, 0.78, 0.85, 0.92,
+];
+// Preserve small source modules; normalized caps bound work on large symbols.
+const DENSITY: f64 = 1.5;
+/// Runs below this share of the lower-quartile run width are noise specks in Low's retry
+/// (`Sampler::remove_specks`). A narrow element thresholded from a blurred profile stays
+/// well above it.
+const SPECK_FRACTION: f32 = 0.2;
+/// Fruitless speck-free attempts after which Low stops retrying a box that no row decoded:
+/// noise specks split most rows of a symbol, so its retries succeed early.
+const SPECK_MISSES: usize = 6;
+const ROW_GAP: f64 = 0.141;
+
+/// Source samples one pass over a list of proposals may still spend: on continuity rows,
+/// on refinement rows near decoder evidence, and on dense confirmation rows; and how many
+/// rows of the last two kinds it decoded.
+#[derive(Clone, Copy)]
+struct Budgets {
+    continuity: usize,
+    refinement: usize,
+    dense: usize,
+    refinement_lines: usize,
+    dense_lines: usize,
+}
+
+impl Budgets {
+    /// The samples times `part / whole`.
+    fn share(self, part: usize, whole: usize) -> Self {
+        let share = |samples: usize| samples * part / whole;
+        Self {
+            continuity: share(self.continuity),
+            refinement: share(self.refinement),
+            dense: share(self.dense),
+            ..self
+        }
+    }
+}
+
+/// The budgets of Low's fast path.
+const FAST_PATH_BUDGETS: Budgets = Budgets {
+    continuity: 524_288,
+    refinement: 131_072,
+    dense: 131_072,
+    refinement_lines: 0,
+    dense_lines: 0,
+};
+
+struct Observation {
+    read: Read,
+    left: f64,
+    right: f64,
+    first: f64,
+    last: f64,
+    anchor: f64,
+    min_span: f64,
+    last_row: usize,
+    /// The ends of the last row, where it was read.
+    ends: [[f64; 2]; 2],
+    seen_rows: u64,
+    dense: bool,
+}
+/// Linear formats without a check that restored profiles must not add.
+const UNCHECKED_BARS: u64 = linear::CODE39 | linear::UNCHECKED_OPT_IN_MASK;
+fn required_support(format: &str) -> u64 {
+    // Checkless or weakly checked symbologies need a third agreeing row.
+    if matches!(format, "ITF" | "Code39" | "Codabar" | "MSIPlessey")
+        || linear::is_unchecked_opt_in(format)
+    {
+        3
+    } else {
+        2
+    }
+}
+fn point(q: Quad, u: f64, v: f64) -> [f64; 2] {
+    lerp(lerp(q[0], q[1], u), lerp(q[3], q[2], u), v)
+}
+fn quad(base: Quad, left: f64, right: f64, top: f64, bottom: f64) -> Quad {
+    [
+        point(base, left, top),
+        point(base, right, top),
+        point(base, right, bottom),
+        point(base, left, bottom),
+    ]
+}
+
+fn full_frame_proposals(image: Image<'_>) -> [crate::scanner::Proposal; 2] {
+    // Sparse horizontal and vertical discovery remains available even without a proposal.
+    let w = usize_f64(image.width - 1);
+    let h = usize_f64(image.height - 1);
+    [
+        crate::scanner::Proposal {
+            polygon: [[0., 0.], [w, 0.], [w, h], [0., h]],
+            score: 0.,
+        },
+        crate::scanner::Proposal {
+            polygon: [[0., h], [0., 0.], [w, 0.], [w, h]],
+            score: 0.,
+        },
+    ]
+}
+
+pub(crate) fn scan(
+    scanner: &mut Scanner,
+    image: Image<'_>,
+    options: ScanOptions,
+    mask: u64,
+) -> Result<crate::types::EngineScan, Error> {
+    let start = crate::timer::Timer::start();
+    let im = image.view()?;
+    // Localize by bar-segment voting: one box per symbol, low-resolution safe.
+    let sampler = &mut scanner.fast_profiles;
+    let voted = crate::scanner::segment_voting::localize(image, options.effort, sampler)?;
+    let (mut proposals, sheet) = (voted.proposals, voted.more);
+    let local_count = proposals.len();
+    proposals.extend(full_frame_proposals(image));
+    // A sheet of symbols that read through its first boxes continues with the boxes
+    // segment voting kept beyond its limit, with budgets for them.
+    let sheet_count = sheet.len();
+    let mut sheet_scanned = false;
+    proposals.extend(sheet);
+    let mut accepted_first = false;
+    let mut reads = Vec::new();
+    let mut refined_reads = Vec::new();
+    let mut unread = Vec::new();
+    let mut budgets = FAST_PATH_BUDGETS;
+    for (index, proposal) in proposals
+        .iter()
+        .take(local_count + 2 + sheet_count)
+        .enumerate()
+    {
+        if index == local_count + 2 {
+            if reads.len() + refined_reads.len() < crate::scanner::SHEET_READS {
+                break;
+            }
+            sheet_scanned = true;
+            let more = FAST_PATH_BUDGETS.share(sheet_count, local_count.max(24));
+            budgets.continuity += more.continuity;
+            budgets.refinement += more.refinement;
+            budgets.dense += more.dense;
+        }
+        let q = proposal.polygon;
+        let candidate = Candidate {
+            despeckled: proposal.score > 0.,
+            ..Candidate::new(
+                image,
+                im,
+                q,
+                mask & crate::scanner::format_registry::LINEAR_MASK,
+            )
+        };
+        let before = reads.len() + refined_reads.len();
+        let sampler = &mut scanner.fast_profiles;
+        candidate.scan(sampler, &mut budgets, &mut reads, &mut refined_reads);
+        if options.stop_after_first
+            && reads.iter().any(|read| {
+                read.can_stop_early()
+                    && !crate::scanner::texture::texture_read(image, &read.polygon)
+            })
+        {
+            accepted_first = true;
+            break;
+        }
+        if options.include_regions
+            && proposal.score > 0.
+            && reads.len() + refined_reads.len() == before
+        {
+            unread.push(Region::unknown(q));
+        }
+    }
+    reads.extend(refined_reads);
+    if accepted_first {
+        reads.retain(Read::can_stop_early);
+    }
+    if !accepted_first && mask & !BOXES_ONLY != 0 {
+        let (additional, regions) =
+            crate::scanner::formats::fast_additional(scanner, image, options, mask, &reads)?;
+        reads.extend(additional);
+        unread.extend(regions);
+    }
+    if !options.stop_after_first || reads.is_empty() {
+        let boxes = &proposals[..local_count];
+        recover_gray(
+            image,
+            im,
+            boxes,
+            mask,
+            &mut scanner.fast_profiles,
+            &mut reads,
+        )?;
+    }
+    let reads = drop_nested_short_retail(keep_one_per_symbol(
+        crate::scanner::linear_duplicates::merge_output(reads, image),
+        image,
+    ));
+    let further = if sheet_scanned { sheet_count } else { 0 };
+    let mut boxes = proposals;
+    boxes.drain(local_count..local_count + 2);
+    boxes.truncate(local_count + further);
+    crate::scanner::formats::ranked_result(
+        image,
+        reads,
+        unread,
+        true,
+        Some(&boxes),
+        options,
+        &start,
+    )
+}
+
+/// Read the strongest boxes that `reads` leave open from their gray levels: a retail symbol
+/// in a frame without a linear read, then the other linear symbols.
+fn recover_gray(
+    image: Image<'_>,
+    im: ImageView<'_>,
+    boxes: &[crate::scanner::Proposal],
+    mask: u64,
+    sampler: &mut Sampler,
+    reads: &mut Vec<Read>,
+) -> Result<(), Error> {
+    const BOXES: usize = 2;
+    let linear = |read: &Read| !crate::scanner::read::matrix_first(&read.format);
+    if mask & RETAIL_MASK != 0 && !reads.iter().any(linear) {
+        let strongest = boxes.iter().take(BOXES);
+        let found = strongest
+            .map(|b| read_gray_retail(im, b.polygon, mask, sampler))
+            .find(|found| !found.is_empty());
+        let found = found.into_iter().flatten();
+        reads.extend(found.filter_map(|read| crate::scanner::formats::requested(read, mask)));
+    }
+    let symbologies = gray_symbologies(mask);
+    if !symbologies.is_empty() {
+        let open = |b: &&crate::scanner::Proposal| {
+            let mut reads = reads.iter();
+            !reads.any(|read| {
+                crate::scanner::geometry::overlap_quads(&read.polygon, &b.polygon).0 > 0.
+            })
+        };
+        let open = boxes.iter().filter(open).take(BOXES);
+        let found = recover_gray_linear(image, open, &symbologies, reads, sampler)?;
+        reads.extend(found);
+    }
+    Ok(())
+}
+
+/// One printed symbol holds one code: a UPC-E or EAN-8 read centred inside an EAN-13 or UPC-A
+/// read is a fragment of that symbol (its six or eight modules match part of the longer code)
+/// and is dropped. Broad selections add such fragments from the full-image linear sweep.
+fn drop_nested_short_retail(mut reads: Vec<Read>) -> Vec<Read> {
+    let long: Vec<crate::scanner::Quad> = reads
+        .iter()
+        .filter(|r| matches!(r.format.as_str(), "EAN13" | "UPCA"))
+        .map(|r| r.polygon)
+        .collect();
+    if long.is_empty() {
+        return reads;
+    }
+    reads.retain(|r| {
+        if !matches!(r.format.as_str(), "UPCE" | "EAN8") {
+            return true;
+        }
+        let centre = middle(&r.polygon);
+        !long
+            .iter()
+            .any(|q| crate::scanner::formats::contains_point(centre, q))
+    });
+    reads
+}
+
+/// One read per symbol: among nearby reads with the same format and payload (centres within half
+/// the longer read's long side), keep the best supported when the two overlap or one is a
+/// fragment (less than half the other's short side). Separate equal symbols stay apart.
+fn keep_one_per_symbol(mut reads: Vec<Read>, image: Image<'_>) -> Vec<Read> {
+    let side = |q: &crate::scanner::Quad, k: usize| {
+        (q[k][0] - q[(k + 1) % 4][0]).hypot(q[k][1] - q[(k + 1) % 4][1])
+    };
+    let long = |q: &crate::scanner::Quad| (0..4).map(|k| side(q, k)).fold(0., f64::max);
+    let short = |q: &crate::scanner::Quad| (0..4).map(|k| side(q, k)).fold(f64::INFINITY, f64::min);
+    reads.sort_by_key(|r| std::cmp::Reverse(r.support));
+    let mut kept: Vec<Read> = Vec::new();
+    for r in reads {
+        let (c, l) = (middle(&r.polygon), long(&r.polygon));
+        let duplicate = kept.iter().any(|k| {
+            let c2 = middle(&k.polygon);
+            k.text == r.text
+                && k.format == r.format
+                && (c[0] - c2[0]).hypot(c[1] - c2[1]) < 0.5 * l.max(long(&k.polygon))
+                && (crate::scanner::geometry::overlap_quads(&k.polygon, &r.polygon).0 > 0.
+                    || short(&r.polygon) < 0.5 * short(&k.polygon)
+                    || short(&k.polygon) < 0.5 * short(&r.polygon)
+                    || crate::scanner::linear_duplicates::strips(k.polygon, r.polygon, image))
+        });
+        if !duplicate {
+            kept.push(r);
+        }
+    }
+    kept
+}
+
+struct Candidate<'a> {
+    image: Image<'a>,
+    im: ImageView<'a>,
+    quad: Quad,
+    mask: u64,
+    dense: bool,
+    /// Whether a row that reads nothing is read again without specks, see [`despeckle`].
+    despeckled: bool,
+    remaining: usize,
+    observations: Vec<Observation>,
+    row_positions: Vec<f64>,
+    /// Low's fruitless speck retries: threshold attempts without specks, or whose
+    /// speck-free decode read nothing.
+    speck_misses: usize,
+}
+
+impl<'a> Candidate<'a> {
+    /// A localized box that nothing has sampled yet.
+    fn new(image: Image<'a>, im: ImageView<'a>, quad: Quad, mask: u64) -> Self {
+        Self {
+            image,
+            im,
+            quad,
+            mask,
+            dense: false,
+            despeckled: false,
+            remaining: 0,
+            observations: Vec::new(),
+            row_positions: Vec::new(),
+            speck_misses: 0,
+        }
+    }
+
+    /// Decode the rows of the box, then more of them where some read, and add the confirmed
+    /// reads to `reads`, or to `refined_reads` if they took more rows.
+    fn scan(
+        mut self,
+        sampler: &mut Sampler,
+        budgets: &mut Budgets,
+        reads: &mut Vec<Read>,
+        refined_reads: &mut Vec<Read>,
+    ) {
+        self.remaining = budgets.continuity;
+        for &v in ROWS {
+            sample_line(&mut self, sampler, v);
+        }
+        budgets.continuity = self.remaining;
+        let refined = self.refine(sampler, budgets);
+        self.check_blurred(sampler);
+        self.append_confirmed(refined, reads, refined_reads);
+    }
+
+    /// Read retail symbols whose digits fit badly again, from their gray levels: at a certain
+    /// blur the widths of the bars show other digits, with a right check digit on many rows.
+    fn check_blurred(&mut self, sampler: &mut Sampler) {
+        /// Largest misfit of the digits of a symbol whose bars are clear.
+        const CLEAR: f64 = 0.1;
+        for o in &mut self.observations {
+            let clear = o.read.payload.error.is_none_or(|error| error <= CLEAR);
+            if clear || o.read.support < 2 || !crate::scanner::read::is_retail(&o.read.format) {
+                continue;
+            }
+            let q = quad(self.quad, o.left, o.right, 0., 1.);
+            if let Some(read) = gray::reread(self.im, q, self.mask, sampler) {
+                o.read.text = read.text;
+                o.read.format = read.format;
+            }
+        }
+    }
+
+    fn append_confirmed(
+        self,
+        recovery: bool,
+        reads: &mut Vec<Read>,
+        refined_reads: &mut Vec<Read>,
+    ) {
+        let q = self.quad;
+        for mut o in self.observations {
+            let required = required_support(&o.read.format);
+            // Close recovery rows are more correlated than the original grid.
+            // Require three confirmations even for checksum-protected formats.
+            let confirmation = if recovery {
+                required.max(if o.dense { 4 } else { 3 })
+            } else {
+                required
+            };
+            let top = point(q, 0.5, o.first);
+            let bottom = point(q, 0.5, o.last);
+            let span = (bottom[0] - top[0]).hypot(bottom[1] - top[1]);
+            if o.read.support < confirmation || (recovery && span < o.min_span) {
+                continue;
+            }
+            o.read.polygon = quad(q, o.left, o.right, o.first, o.last);
+            if recovery {
+                // Nearby confirmation must not outrank broad, original evidence.
+                o.read.support = confirmation;
+                refined_reads.push(o.read);
+            } else {
+                reads.push(o.read);
+            }
+        }
+    }
+
+    /// Decode more rows if some read but none often enough; whether it did.
+    fn refine(&mut self, sampler: &mut Sampler, budgets: &mut Budgets) -> bool {
+        if self
+            .observations
+            .iter()
+            .any(|o| o.read.support >= required_support(&o.read.format))
+        {
+            return false;
+        }
+        let before = budgets.refinement_lines + budgets.dense_lines;
+        let top = point(self.quad, 0.5, 0.);
+        let bottom = point(self.quad, 0.5, 1.);
+        let height = (bottom[0] - top[0]).hypot(bottom[1] - top[1]);
+        // Revisit only actual decoder evidence. Close, independent rows can
+        // confirm a thin or damaged symbol without densifying every proposal.
+        let mut anchors: Vec<(f64, f64)> = Vec::new();
+        for observation in &self.observations {
+            let delta = 0.018_f64.max(0.6 * observation.min_span / height);
+            if delta <= 0.07
+                && !anchors
+                    .iter()
+                    .any(|&(v, _)| (v - observation.anchor).abs() < 1e-9)
+            {
+                anchors.push((observation.anchor, delta));
+            }
+            if anchors.len() == 4 {
+                break;
+            }
+        }
+        let mut retry_rows = Vec::new();
+        self.remaining = budgets.refinement;
+        for (anchor, delta) in anchors {
+            for offset in [-delta, delta] {
+                if budgets.refinement_lines >= 32 {
+                    break;
+                }
+                retry_rows.push(anchor + offset);
+                sample_line(self, sampler, anchor + offset);
+                budgets.refinement_lines += 1;
+            }
+        }
+        budgets.refinement = self.remaining;
+        if !retry_rows.is_empty()
+            && !self
+                .observations
+                .iter()
+                .any(|o| o.read.support >= 3 && (o.last - o.first) * height >= o.min_span)
+        {
+            self.remaining = budgets.dense;
+            self.dense = true;
+            retry_rows.extend(ROWS);
+            for v in retry_rows {
+                if budgets.dense_lines >= 32 {
+                    break;
+                }
+                let a = point(self.quad, -0.15, v);
+                let b = point(self.quad, 1.15, v);
+                if (b[0] - a[0]).hypot(b[1] - a[1]) * 1.5 >= 4096. {
+                    continue;
+                }
+                sample_line(self, sampler, v);
+                budgets.dense_lines += 1;
+            }
+            budgets.dense = self.remaining;
+        }
+        budgets.refinement_lines + budgets.dense_lines > before
+    }
+
+    fn admit(&mut self, found: linear::Read, l: f64, r: f64, v: f64) {
+        // Recovery grids can assign different loop indices to the same physical
+        // row. Give each source position one stable identity across all passes.
+        let row = if let Some(index) = self
+            .row_positions
+            .iter()
+            .position(|old| (old - v).abs() < 1e-9)
+        {
+            index
+        } else {
+            if self.row_positions.len() >= 64 {
+                return;
+            }
+            let index = self.row_positions.len();
+            self.row_positions.push(v);
+            index
+        };
+        let q = self.quad;
+        let ends = [point(q, l, v), point(q, r, v)];
+        if let Some(old) = self.observations.iter_mut().find(|o| {
+            o.read.text == found.text
+                && o.read.format == found.format
+                && (o.left - l).abs() < 0.06
+                && (o.right - r).abs() < 0.06
+                && (v - o.anchor).abs() <= ROW_GAP
+                && (o.last_row == row
+                    || crate::scanner::linear_duplicates::connect_fast(
+                        o.ends,
+                        ends,
+                        self.image,
+                        &mut self.remaining,
+                    ))
+        }) {
+            if old.seen_rows & (1_u64 << row) == 0 {
+                old.seen_rows |= 1_u64 << row;
+                old.read.support += 1;
+                let misfit = &mut old.read.payload.error;
+                *misfit = misfit.map(|least| least.min(f64::from(found.error)));
+                old.dense |= self.dense;
+                old.first = old.first.min(v);
+                old.last = old.last.max(v);
+                old.anchor = v;
+                old.last_row = row;
+                old.ends = ends;
+            }
+            return;
+        }
+        let width = crate::scanner::geometry::distance(ends[0], ends[1]);
+        // Two average run widths span roughly three narrow modules. This also
+        // prevents subpixel rows from being treated as independent confirmations.
+        let min_span =
+            (2. * width / usize_f64(found.end.saturating_sub(found.start).max(1))).max(2.);
+        self.observations.push(Observation {
+            min_span,
+            left: l,
+            right: r,
+            first: v,
+            last: v,
+            anchor: v,
+            last_row: row,
+            ends,
+            seen_rows: 1_u64 << row,
+            dense: self.dense,
+            read: Read {
+                text: found.text,
+                format: found.format.into(),
+                polygon: q,
+                support: 1,
+                codabar_start_stop: found.codabar_start_stop,
+                gs1: Some(found.gs1),
+                reader_initialization: found.reader_initialization.then_some(true),
+                linked: found.linked,
+                payload: ReaderPayload {
+                    error: Some(f64::from(found.error)),
+                },
+                ..Read::default()
+            },
+        });
+    }
+}
+/// The thresholds a sampled row is read with.
+const THRESHOLDS: usize = 3;
+
+/// Read the row at the share `v` of the height of a box.
+fn sample_line(candidate: &mut Candidate<'_>, sampler: &mut Sampler, v: f64) {
+    if candidate.mask == 0 {
+        return;
+    }
+    let q = candidate.quad;
+    let (a, b) = (point(q, -0.15, v), point(q, 1.15, v));
+    let density = if candidate.dense { 3. } else { DENSITY };
+    sampler.sample_limited(candidate.im, a, b, density, 4096);
+    if !sampler.has_contrast() {
+        return;
+    }
+
+    // The row goes on beyond both ends of the box by 0.15 of its length.
+    let ends = [0.15, 1.15].map(|end| end / 1.3 * usize_f32(sampler.samples));
+    let dark_ground = gray::dark_ground(sampler.values(), ends, false);
+    for method in 0..THRESHOLDS {
+        // Between local extrema, adaptive, and one level for the whole line.
+        match method {
+            0 => sampler.threshold(true),
+            1 => sampler.adaptive_threshold(),
+            _ => sampler.threshold(false),
+        }
+        let (mut decoded, mut decoded_wide) =
+            decode_runs(candidate, sampler, [a, b], candidate.mask, v);
+        if !decoded && dark_ground {
+            sampler.first_black ^= true;
+            let mask = candidate.mask & !linear::DATABAR_LIMITED;
+            (decoded, decoded_wide) = decode_runs(candidate, sampler, [a, b], mask, v);
+            sampler.first_black ^= true;
+        }
+        if !decoded && despeckle(candidate, sampler) {
+            let (decoded, wide) = decode_runs(
+                candidate,
+                sampler,
+                [a, b],
+                candidate.mask & !UNCHECKED_BARS,
+                v,
+            );
+            decoded_wide |= wide;
+            candidate.speck_misses += usize::from(!decoded);
+            // The next threshold method sizes its window from these runs.
+            sampler.restore_specks();
+        }
+        // Every row and candidate still receives its first all-symbol decode.
+        // Narrow reads leave room for another barcode, so retain alternate thresholds.
+        if decoded_wide {
+            break;
+        }
+    }
+}
+
+/// Low retries an original row that read nothing without the specks that noise leaves on a
+/// blurred, oversampled profile ([`Sampler::remove_specks`], checked formats only); earlier
+/// reads are unchanged. A box that no row decoded stops after a few fruitless attempts.
+///
+/// [`Sampler::remove_specks`]: barcode_multiformat::fast_profile::Sampler::remove_specks
+fn despeckle(candidate: &mut Candidate<'_>, sampler: &mut Sampler) -> bool {
+    if !candidate.despeckled
+        || (candidate.observations.is_empty() && candidate.speck_misses >= SPECK_MISSES)
+    {
+        return false;
+    }
+    let removed = sampler.remove_specks(SPECK_FRACTION);
+    candidate.speck_misses += usize::from(!removed);
+    removed
+}
+
+/// Decode the thresholded runs along and against the line from `a` to `b` and admit the
+/// reads. Returns whether anything decoded and whether a read spans half the box.
+#[expect(
+    clippy::many_single_char_names,
+    reason = "Coordinates of one sampling line."
+)]
+fn decode_runs(
+    candidate: &mut Candidate<'_>,
+    sampler: &mut Sampler,
+    [a, b]: [[f64; 2]; 2],
+    active_mask: u64,
+    v: f64,
+) -> (bool, bool) {
+    let im = candidate.im;
+    let mut decoded_any = false;
+    let mut decoded_wide = false;
+    for reverse in [false, true] {
+        if reverse {
+            sampler.runs.reverse();
+        }
+        let first = sampler.first_black ^ (reverse && sampler.runs.len().is_multiple_of(2));
+        let (from, to) = if reverse { (b, a) } else { (a, b) };
+        let mut decoded =
+            linear::decode(&sampler.runs, first, directed_mask(active_mask, from, to));
+        let endpoints = if reverse { [b, a] } else { [a, b] };
+        decoded.retain(|read| source_quiet(&sampler.runs, read, im, endpoints));
+        if reverse {
+            sampler.runs.reverse();
+        }
+        decoded_any |= !decoded.is_empty();
+        for found in decoded {
+            let (start, end) = if reverse {
+                (
+                    sampler.runs.len() - found.end,
+                    sampler.runs.len() - found.start,
+                )
+            } else {
+                (found.start, found.end)
+            };
+            let l = -0.15 + 1.3 * f64::from(sampler.edges[start]) / usize_f64(sampler.samples - 1);
+            let r = -0.15 + 1.3 * f64::from(sampler.edges[end]) / usize_f64(sampler.samples - 1);
+            decoded_wide |= r - l >= 0.5;
+            candidate.admit(found, l, r, v);
+        }
+    }
+    (decoded_any, decoded_wide)
+}
+
+/// Pharmacode has no start or stop: it is read only along the image's reading
+/// direction (see `linear::pharmacode_direction`) of a profile sampled from `from` to `to`.
+fn directed_mask(mask: u64, from: [f64; 2], to: [f64; 2]) -> u64 {
+    if linear::pharmacode_direction(to[0] - from[0], to[1] - from[1]) {
+        mask
+    } else {
+        mask & !linear::PHARMACODE
+    }
+}
+
+/// A proposal endpoint inside the image cannot stand in for a cropped image edge.
+/// Four-digit ITF has little redundancy: require its actual interior quiet zones.
+/// Longer values retain the decoder's cropped-zone tolerance.
+fn source_quiet(
+    runs: &[f32],
+    read: &linear::Read,
+    image: ImageView<'_>,
+    endpoints: [[f64; 2]; 2],
+) -> bool {
+    if read.format != "ITF" || read.text.len() > 4 {
+        return true;
+    }
+    let module = runs[read.start..read.start + 4].iter().sum::<f32>() / 4.;
+    let boundary = |point: [f64; 2]| {
+        point[0] <= 0.
+            || point[1] <= 0.
+            || point[0] >= usize_f64(image.width - 1)
+            || point[1] >= usize_f64(image.height - 1)
+    };
+    let leading = read.start > 0 && runs[read.start - 1] >= 7. * module
+        || read.start == 1 && boundary(endpoints[0]);
+    let trailing = read.end < runs.len() && runs[read.end] >= 7. * module
+        || read.end + 1 >= runs.len() && boundary(endpoints[1]);
+    leading && trailing
+}
+
+#[cfg(test)]
+mod tests;

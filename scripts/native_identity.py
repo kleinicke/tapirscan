@@ -6,24 +6,17 @@ import re
 from pathlib import Path
 
 SOURCE_ROOTS = (
-    "multiformat/src",
     "bindings/rust/src",
-    "bindings/rust/api",
     "bindings/c/src",
-    "tools/package-source/src",
 )
 SOURCE_FILES = (
-    "multiformat/Cargo.toml",
-    "multiformat/Cargo.lock",
     "bindings/rust/Cargo.toml",
     "bindings/rust/Cargo.lock",
-    "bindings/c/Cargo.toml.in",
+    "bindings/c/Cargo.toml",
+    "bindings/c/Cargo.lock",
     "bindings/rust/README.md",
-    "tools/package-source/Cargo.toml",
-    "tools/package-source/Cargo.lock",
     "scripts/build.py",
     "scripts/build_native.py",
-    "scripts/prepare_rust.py",
     "scripts/native_identity.py",
     "config/formats.json",
     "config/modes.json",

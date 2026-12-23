@@ -42,7 +42,7 @@ NOTICES = (
     "LICENSE",
     "LICENSE-APACHE",
     "LICENSE-MIT",
-    "multiformat/THIRD_PARTY_NOTICES.md",
+    "bindings/rust/THIRD_PARTY_NOTICES.md",
 )
 # Mirrors bindings/cpp/TapirscanConfig.cmake.in for the archive's install tree.
 CMAKE_CONFIG = """\

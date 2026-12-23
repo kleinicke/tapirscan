@@ -6,7 +6,7 @@ import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-# The compiled engines; High runs Medium's (bindings/rust/api/copies.rs).
+# The compiled engines; High runs Medium's (bindings/rust/src/copies.rs).
 MODES = tuple(
     json.loads((ROOT / "config/modes.json").read_text(encoding="utf-8"))["modes"]
 )

@@ -11,12 +11,9 @@ import sys
 from pathlib import Path
 from typing import TypedDict
 
-from prepare_rust import prepared_package, sync_tree, write_changed
-
 from build import MODES, ROOT, rust_toolchain, wasm_flags
 
 MANIFEST = ROOT / "bindings/javascript/wasm/build.json"
-PACKAGE = ROOT / "build/crates/tapirscan"
 
 
 def source_paths(folder: Path) -> list[Path]:
@@ -25,7 +22,7 @@ def source_paths(folder: Path) -> list[Path]:
         path
         for path in folder.rglob("*")
         if path.is_file()
-        and path.suffix in {".rs", ".toml", ".in", ".lock"}
+        and path.suffix in {".rs", ".toml", ".lock"}
         and "target" not in path.relative_to(folder).parts
     ]
 
@@ -33,19 +30,13 @@ def source_paths(folder: Path) -> list[Path]:
 def source_files() -> dict[str, str]:
     """Hash the Rust, build-script and configuration inputs of the WASM files."""
     paths: set[str] = set()
-    for folder in (
-        "multiformat",
-        "bindings/rust",
-        "bindings/wasm",
-        "tools/package-source",
-    ):
+    for folder in ("bindings/rust", "bindings/wasm"):
         paths.update(
             p.relative_to(ROOT).as_posix() for p in source_paths(ROOT / folder)
         )
     paths.update(
         [
             "scripts/build.py",
-            "scripts/prepare_rust.py",
             "scripts/build_wasm.py",
             "scripts/wasm_rustc.py",
             "config/formats.json",
@@ -117,26 +108,18 @@ def build_variant(
 ) -> Variant:
     """Compile one mode in its own target directory."""
     env["CARGO_TARGET_DIR"] = str(ROOT / "build/wasm-target" / mode)
-    out = ROOT / "build/wasm" / mode
-    sync_tree(ROOT / "bindings/wasm/src", out / "src")
-    template = (ROOT / "bindings/wasm/Cargo.toml.in").read_text()
-    write_changed(
-        out / "Cargo.toml",
-        template.replace("@PUBLIC_CRATE@", PACKAGE.as_posix())
-        .replace("@MODE@", mode)
-        .encode(),
-    )
-    write_changed(out / "Cargo.lock", (PACKAGE / "Cargo.lock").read_bytes())
     subprocess.run(
         [
             "cargo",
             "build",
             "--offline",
+            "--locked",
             "--release",
             "--target",
             "wasm32-unknown-unknown",
             "--manifest-path",
-            str(out / "Cargo.toml"),
+            str(ROOT / "bindings/wasm/Cargo.toml"),
+            *([] if mode == "low" else ["--features", f"mode-{mode}"]),
         ],
         env=env,
         check=True,
@@ -170,56 +153,53 @@ def source_digest(inputs: dict[str, str]) -> str:
 def main() -> None:
     """Build the package's WASM files and describe them in ``build.json``."""
     args = arguments()
-    with prepared_package(PACKAGE, refresh=True):
-        inputs = source_files()
-        digest = source_digest(inputs)
-        env = build_environment()
-        if args.development:
-            assets = ROOT / "build/wasm-development/assets"
-            assets.mkdir(parents=True, exist_ok=True)
-            for mode in args.modes or MODES:
-                build_variant(mode, assets / f"{mode}.wasm", env.copy())
-        else:
-            assets = MANIFEST.parent
-            assets.mkdir(parents=True, exist_ok=True)
-            previous = json.loads(MANIFEST.read_text()) if MANIFEST.exists() else {}
-            # Records for other source revisions would mislabel older binaries.
-            known = (
-                previous.get("files", {})
-                if previous.get("sourceDigest") == digest
-                else {}
-            )
-            files = dict(known)
-            for mode in args.modes or MODES:
-                name = f"{mode}.wasm"
-                result = build_variant(
-                    mode,
-                    assets / name,
-                    env.copy(),
-                    known.get(name, {}).get("sha256"),
-                )
-                files[name] = {
-                    "mode": mode,
-                    "sha256": result["sha256"],
-                    "bytes": result["bytes"],
-                }
-            MANIFEST.write_text(
-                json.dumps(
-                    {
-                        "schema": 2,
-                        "rustToolchain": rust_toolchain(),
-                        "sourceDigest": digest,
-                        "sourceFiles": inputs,
-                        "files": dict(sorted(files.items())),
-                    },
-                    indent=2,
-                )
-                + "\n"
-            )
-        shutil.copy2(
-            ROOT / "multiformat/THIRD_PARTY_NOTICES.md",
-            ROOT / "bindings/javascript/THIRD_PARTY_NOTICES.md",
+    inputs = source_files()
+    digest = source_digest(inputs)
+    env = build_environment()
+    if args.development:
+        assets = ROOT / "build/wasm-development/assets"
+        assets.mkdir(parents=True, exist_ok=True)
+        for mode in args.modes or MODES:
+            build_variant(mode, assets / f"{mode}.wasm", env.copy())
+    else:
+        assets = MANIFEST.parent
+        assets.mkdir(parents=True, exist_ok=True)
+        previous = json.loads(MANIFEST.read_text()) if MANIFEST.exists() else {}
+        # Records for other source revisions would mislabel older binaries.
+        known = (
+            previous.get("files", {}) if previous.get("sourceDigest") == digest else {}
         )
+        files = dict(known)
+        for mode in args.modes or MODES:
+            name = f"{mode}.wasm"
+            result = build_variant(
+                mode,
+                assets / name,
+                env.copy(),
+                known.get(name, {}).get("sha256"),
+            )
+            files[name] = {
+                "mode": mode,
+                "sha256": result["sha256"],
+                "bytes": result["bytes"],
+            }
+        MANIFEST.write_text(
+            json.dumps(
+                {
+                    "schema": 2,
+                    "rustToolchain": rust_toolchain(),
+                    "sourceDigest": digest,
+                    "sourceFiles": inputs,
+                    "files": dict(sorted(files.items())),
+                },
+                indent=2,
+            )
+            + "\n"
+        )
+    shutil.copy2(
+        ROOT / "bindings/rust/THIRD_PARTY_NOTICES.md",
+        ROOT / "bindings/javascript/THIRD_PARTY_NOTICES.md",
+    )
 
 
 if __name__ == "__main__":

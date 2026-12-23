@@ -1,5 +1,5 @@
 //! The reader and the writer compile the same symbology tables
-//! (`multiformat/src/*_tables.rs`), so a round trip cannot find a wrong entry
+//! (`bindings/rust/src/multiformat/*_tables.rs`), so a round trip cannot find a wrong entry
 //! in them. Zint is the independent check: these cases reach the entries that
 //! the per-format comparisons leave out. (QR, rMQR, the four-state codes and
 //! `DataBar` Omnidirectional are covered by their own comparisons.)

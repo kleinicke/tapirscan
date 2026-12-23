@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the native library, containing every mode, over the public Rust crate."""
+"""Build the native library, which contains every mode, and the Rust examples."""
 
 import argparse
 import json
@@ -12,10 +12,11 @@ from pathlib import Path
 from typing import cast
 
 from native_identity import build_metadata, cargo_artifact, record, source_identity
-from prepare_rust import prepared_package, sync_tree, write_changed
 
 from build import ROOT
 
+# The C ABI crate over the public Rust crate.
+NATIVE = ROOT / "bindings/c"
 TARGET = ROOT / "build/native-target"
 # Rust examples used by the cross-language parity tests.
 EXAMPLES = TARGET / "release/examples"
@@ -64,13 +65,14 @@ def cargo_env(target_dir: Path, target: str | None = None) -> dict[str, str]:
     return env
 
 
-def static_library(native: Path, target: str, env: dict[str, str]) -> Path:
+def static_library(target: str, env: dict[str, str]) -> Path:
     """Build the C ABI crate as a static library for one Rust target."""
     subprocess.run(
         [
             "cargo",
             "rustc",
             "--offline",
+            "--locked",
             "--release",
             "--lib",
             "--crate-type",
@@ -78,7 +80,7 @@ def static_library(native: Path, target: str, env: dict[str, str]) -> Path:
             "--target",
             target,
             "--manifest-path",
-            str(native / "Cargo.toml"),
+            str(NATIVE / "Cargo.toml"),
         ],
         cwd=ROOT,
         env=env,
@@ -108,36 +110,12 @@ def apple_link_arguments(name: str) -> list[str]:
     ]
 
 
-def prepare_native_crate(public_crate: Path) -> Path:
-    """Write the C ABI crate over the prepared public crate; return its directory."""
-    native = ROOT / "build/native-crate"
-    sync_tree(ROOT / "bindings/c/src", native / "src")
-    write_changed(
-        native / "Cargo.toml",
-        (ROOT / "bindings/c/Cargo.toml.in")
-        .read_text(encoding="utf-8")
-        .replace("@PUBLIC_CRATE@", public_crate.as_posix())
-        .encode(),
-    )
-    public_lock = public_crate / "Cargo.lock"
-    if public_lock.exists():
-        write_changed(native / "Cargo.lock", public_lock.read_bytes())
-    return native
-
-
-def build(
-    public_crate: Path,
-    destination: Path,
-    *,
-    identity: dict[str, object] | None = None,
-) -> None:
+def build(destination: Path) -> None:
     """Build, test and install the native library and the Rust examples."""
-    if identity is None:
-        identity = source_identity(ROOT)
-    native = prepare_native_crate(public_crate)
+    identity = source_identity(ROOT)
     env = cargo_env(TARGET)
     env["RUSTUP_TOOLCHAIN"] = cast("str", identity["toolchain"])
-    common = ["--offline", "--manifest-path", str(native / "Cargo.toml")]
+    common = ["--offline", "--locked", "--manifest-path", str(NATIVE / "Cargo.toml")]
     subprocess.run(["cargo", "test", *common], cwd=ROOT, env=env, check=True)
     name = library_name()
     command = ["cargo", "rustc", "--release", "--lib", "--message-format=json", *common]
@@ -155,15 +133,16 @@ def build(
             if rendered:
                 print(rendered, end="", file=sys.stderr)
     completed.check_returncode()
-    artifact = cargo_artifact(completed.stdout, native, name)
+    artifact = cargo_artifact(completed.stdout, NATIVE, name)
     subprocess.run(
         [
             "cargo",
             "build",
             "--offline",
+            "--locked",
             "--release",
             "--manifest-path",
-            str(public_crate / "Cargo.toml"),
+            str(ROOT / "bindings/rust/Cargo.toml"),
             "--examples",
         ],
         cwd=ROOT,
@@ -188,8 +167,4 @@ if __name__ == "__main__":
         default=ROOT / "build/native",
         help="Output directory",
     )
-    args = parser.parse_args()
-    public = ROOT / "build/crates/tapirscan"
-    identity = source_identity(ROOT)
-    with prepared_package(public, refresh=True):
-        build(public, args.output, identity=identity)
+    build(parser.parse_args().output)

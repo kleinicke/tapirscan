@@ -295,4 +295,4 @@ Licensed under either the [MIT License](LICENSE-MIT) or the
 [Apache License, Version 2.0](LICENSE-APACHE), at your option
 (`MIT OR Apache-2.0`), copyright © 2026 Florian Nick.
 Third-party components retain their own licenses and
-[notices](multiformat/THIRD_PARTY_NOTICES.md).
+[notices](bindings/rust/THIRD_PARTY_NOTICES.md).

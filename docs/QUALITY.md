@@ -57,8 +57,8 @@ batch of edits, before running checks.
 node tools/quality/cli.mjs format path/to/edited-file.rs
 node tools/quality/cli.mjs check-format path/to/edited-file.ts
 node tools/quality/cli.mjs lint path/to/edited-file.ts
-node tools/quality/check.mjs rust
-node tools/quality/check.mjs js
+node tools/quality/release.mjs rust
+node tools/quality/release.mjs js
 ```
 
 Without file arguments, `format` and `check-format` use tracked changes against HEAD;

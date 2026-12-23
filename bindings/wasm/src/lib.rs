@@ -18,7 +18,7 @@ const MAX_SCANNERS: usize = 1_024;
 const ABI_VERSION: u32 = 4;
 
 /// Low's engine is a module of its own; the other module runs Medium and High.
-const LOW: bool = cfg!(feature = "mode-low");
+const LOW: bool = !cfg!(feature = "mode-medium");
 
 #[derive(Clone, Copy)]
 struct ImageSpec {

@@ -1,0 +1,947 @@
+//! PDF417 guard-strip localization independent of payload row decoding.
+//! Fit the repeated start/stop guards across rows, then rectify their bar axes.
+use crate::multiformat::linear::pattern_error;
+use crate::multiformat::numeric::{f32_u8, f32_usize, usize_f32};
+
+pub(crate) mod blurred;
+mod lines;
+mod rows;
+
+type Quad = [[f32; 2]; 4];
+
+// Both guards begin with a wide bar followed by two one-module runs.
+// The existing matcher permits at most one module of error per run: even
+// the narrower stop guard needs >=6 modules versus <=2 for either neighbor.
+// This necessary condition avoids a full pattern score for ordinary stripes.
+fn possible_guard(runs: &[f32]) -> bool {
+    runs.len() >= 3 && runs[0] >= 3. * runs[1].max(runs[2])
+}
+/// Width of the start and stop patterns in modules.
+const START_MODULES: f32 = 17.;
+const STOP_MODULES: f32 = 18.;
+/// Guard runs accepted at this pattern error, as exact or (after undoing print
+/// gain) gain-corrected matches.
+const GUARD_ERROR: f32 = 0.12;
+/// Module width in pixels below which a guard's narrow runs round to one or two
+/// pixels, and the looser [`SMALL_GUARD_ERROR`] is accepted.
+const SMALL_GUARD_MODULE: f32 = 2.5;
+const SMALL_GUARD_ERROR: f32 = 0.2;
+
+/// Largest share of the contrast around a blurred start guard that the guard's bars and
+/// the mean codeword may leave unexplained: hardly any other print stays below, and more
+/// finds few further symbols.
+const BLURRED_UNEXPLAINED: f32 = 0.3;
+
+/// An angle first probes every `GUARD_PROBE_STRIDE`-th sampled row. Without a guard
+/// match beside a match of a nearby earlier probe row, it skips its full row walk: a
+/// guard that can fit a strip (four rows) appears on at least two probe rows.
+const GUARD_PROBE_STRIDE: usize = 2;
+/// Most places per direction where a guard on a single probe row is followed up.
+const FLAT_BANDS: usize = 8;
+/// Probe rows on which a blurred start guard must match.
+const BLURRED_PROBES: usize = 4;
+
+/// The run widths of a start or stop guard and their sum in modules.
+#[inline]
+fn guard(start: bool) -> (&'static [u8], f32) {
+    if start {
+        (&[8, 1, 1, 1, 1, 1, 1, 3], START_MODULES)
+    } else {
+        (&[7, 1, 1, 3, 1, 1, 1, 2, 1], STOP_MODULES)
+    }
+}
+
+/// Whether `runs` begin with a guard, and whether exactly. A guard of small modules rounds its
+/// narrow runs to one or two pixels by where the symbol falls on the pixel grid: it may match
+/// as loosely as one after print gain.
+#[inline]
+fn match_guard(runs: &[f32], start: bool) -> Option<bool> {
+    let (pattern, modules) = guard(start);
+    if pattern.len() > runs.len() {
+        return None;
+    }
+    let error = pattern_error(runs, pattern);
+    if error <= GUARD_ERROR {
+        return Some(true);
+    }
+    let small = || runs[..pattern.len()].iter().sum::<f32>() < modules * SMALL_GUARD_MODULE;
+    let loose = gain_error(runs, pattern) <= GUARD_ERROR || (error <= SMALL_GUARD_ERROR && small());
+    loose.then_some(false)
+}
+/// The outer edge and module width of a start guard whose narrow bars blur into one gray
+/// band, if its wide bar is the run `s` of a row, counted from the row's end if `reversed`.
+fn blurred_start(
+    row: &[u8],
+    offsets: &[usize],
+    s: usize,
+    reversed: bool,
+    unclear: f32,
+) -> Option<(f32, f32)> {
+    let at = |i: usize| {
+        let i = if reversed {
+            row.len().checked_sub(i + 1)?
+        } else {
+            i
+        };
+        row.get(i).copied()
+    };
+    blurred::start(&at, offsets, s, unclear)
+}
+/// Guard pattern error after undoing print gain: ink spread widens the bars
+/// and narrows the spaces by the same amount, so the sums of neighbouring runs
+/// stay put. Blur under a dark threshold does the opposite, thinning narrow bars.
+/// The best of a few gain steps counts, in the direction the narrow runs lean.
+fn gain_error(runs: &[f32], pattern: &[u8]) -> f32 {
+    let modules = f32::from(pattern.iter().sum::<u8>());
+    let module = runs[..pattern.len()].iter().sum::<f32>() / modules;
+    let lean: f32 = (1..pattern.len() - 1)
+        .map(|i| {
+            let excess = runs[i] - f32::from(pattern[i]) * module;
+            if i % 2 == 0 { excess } else { -excess }
+        })
+        .sum();
+    // Undoing print gain moves a run by up to half a module, some of it back by the scale:
+    // that cannot make up for a much worse match.
+    let error: f32 = (runs.iter().zip(pattern))
+        .map(|(run, &modules)| (run - f32::from(modules) * module).abs())
+        .sum();
+    if error > (GUARD_ERROR + 0.3) * modules * module {
+        return f32::INFINITY;
+    }
+    let direction = if lean < 0. { -1. } else { 1. };
+    let mut best = f32::INFINITY;
+    for gain in [0.25f32, 0.5].map(|gain| gain * direction) {
+        let mut adjusted = [0f32; 9];
+        for (i, value) in adjusted.iter_mut().enumerate().take(pattern.len()) {
+            let shift = gain * module * if i % 2 == 0 { 1. } else { -1. };
+            *value = (runs[i] - shift).max(module * 0.2);
+        }
+        best = best.min(pattern_error(&adjusted[..pattern.len()], pattern));
+    }
+    best
+}
+/// Whether two quadrilaterals have nearly the same height, so that a taller
+/// crop of the same symbol is kept as its own proposal.
+fn same_extent(first: &Quad, second: &Quad) -> bool {
+    let side = |quad: &Quad| (quad[3][0] - quad[0][0]).hypot(quad[3][1] - quad[0][1]);
+    (side(first) / side(second).max(1e-3) - 1.).abs() < 0.04
+}
+#[derive(Clone)]
+struct Strip {
+    start: bool,
+    reversed: bool,
+    module: f32,
+    points: Vec<[f32; 2]>,
+}
+struct Fit {
+    start: bool,
+    reversed: bool,
+    module: f32,
+    slope: f32,
+    intercept: f32,
+    top: f32,
+    bottom: f32,
+    support: usize,
+}
+/// Least-squares line `x = intercept + slope * y` through `[x, y]` points.
+pub(crate) struct LineFit {
+    pub intercept: f32,
+    pub slope: f32,
+    /// Sum of squared row deviations from the mean row; the slope is 0 without spread.
+    pub spread: f32,
+}
+
+/// Fit `x` against `y` by least squares around the point means.
+pub(crate) fn fit_line(points: impl Iterator<Item = [f32; 2]> + Clone) -> LineFit {
+    let (count, sx, sy) = points
+        .clone()
+        .fold((0_usize, 0., 0.), |(count, sx, sy), [x, y]| {
+            (count + 1, sx + x, sy + y)
+        });
+    let n = usize_f32(count);
+    let (mean_x, mean_y) = (sx / n, sy / n);
+    let (covariance, spread) = points.fold((0., 0.), |(covariance, spread), [x, y]| {
+        let dy = y - mean_y;
+        (covariance + dy * (x - mean_x), spread + dy * dy)
+    });
+    let slope = if spread > 0. { covariance / spread } else { 0. };
+    LineFit {
+        intercept: mean_x - slope * mean_y,
+        slope,
+        spread,
+    }
+}
+impl Strip {
+    fn fit(&self) -> Option<Fit> {
+        if self.points.len() < 4 {
+            return None;
+        }
+        let n = usize_f32(self.points.len());
+        let LineFit {
+            intercept,
+            slope,
+            spread,
+        } = fit_line(self.points.iter().copied());
+        if spread < 1. {
+            return None;
+        }
+        let error = (self
+            .points
+            .iter()
+            .map(|p| (p[0] - slope * p[1] - intercept).powi(2))
+            .sum::<f32>()
+            / n)
+            .sqrt();
+        let top = self.points.first()?[1];
+        let bottom = self.points.last()?[1];
+        if slope.abs() > 1.4 || error > self.module * 1.2 || bottom - top < self.module * 2. {
+            return None;
+        }
+        Some(Fit {
+            start: self.start,
+            reversed: self.reversed,
+            module: self.module / (1. + slope * slope).sqrt(),
+            slope,
+            intercept,
+            top,
+            bottom,
+            support: self.points.len(),
+        })
+    }
+}
+/// Longest dark patch beside a guard, in modules, that the walk along it crosses.
+const COVERED_MODULES: f32 = 24.;
+
+/// Blur and perspective shorten the matched part of a guard strip. Follow the
+/// centre of the guard's wide bar along the fitted line until it turns light,
+/// so the fitted ends reach the symbol's true top and bottom edges.
+fn extend_fit(
+    fit: &mut Fit,
+    gray: &[u8],
+    (width, height): (usize, usize),
+    original: &impl Fn(f32, f32) -> [f32; 2],
+    step: usize,
+    patient: bool,
+) {
+    let norm = (1. + fit.slope * fit.slope).sqrt();
+    let horizontal = fit.module * norm;
+    let inward = if fit.start == fit.reversed { -1. } else { 1. };
+    let sample = |y: f32, offset: f32| {
+        let [px, py] = original(
+            fit.slope * y + fit.intercept + inward * offset * horizontal,
+            y,
+        );
+        let (px, py) = (px.round(), py.round());
+        let inside = px >= 0. && py >= 0. && px < usize_f32(width) && py < usize_f32(height);
+        inside.then(|| f32::from(gray[f32_usize(py) * width + f32_usize(px)]))
+    };
+    // The centres of the guard's wide bar and wide space.
+    let (bar, space) = if fit.start { (4., 15.5) } else { (14.5, 7.5) };
+    let bar = |y: f32| sample(y, bar).unwrap_or(255.);
+    // The quiet zone, or the wide space where the image ends beside the guard.
+    let paper = |y: f32| sample(y, -1.5).or_else(|| sample(y, space)).unwrap_or(255.);
+    let (mut dark, mut light) = (0., 0.);
+    let (top, bottom) = (fit.top, fit.bottom);
+    let samples = 8;
+    for i in 0..=samples {
+        let y = top + (bottom - top) * usize_f32(i) / usize_f32(samples);
+        dark += bar(y);
+        light += paper(y);
+    }
+    let count = usize_f32(samples + 1);
+    if (light - dark) / count < 40. {
+        return;
+    }
+    let threshold = (light + dark) / (2. * count);
+    let limit = usize_f32(height.max(width));
+    let walk = |from: f32, sign: f32| {
+        let mut edge = from;
+        let mut light_run = 0;
+        let mut covered = 0;
+        let mut y = from;
+        while (y - from).abs() < limit {
+            y += sign * usize_f32(step);
+            // The quiet zone beside the guard must stay light, or the walk
+            // runs on along a dark surface the symbol sits on.
+            let quiet = paper(y) > threshold;
+            match bar(y) {
+                v if v <= threshold && quiet => {
+                    edge = y;
+                    light_run = 0;
+                    covered = 0;
+                }
+                // A dark patch over the quiet zone too, such as a pen stroke, is
+                // crossed, but only light beyond it moves the edge.
+                v if v <= threshold
+                    && usize_f32((covered + 1) * step) <= fit.module * COVERED_MODULES =>
+                {
+                    covered += 1;
+                }
+                _ => {
+                    light_run += 1;
+                    // The patient walk crosses the cracks that blur, grain and
+                    // print wear leave in a guard bar; the plain one stops at
+                    // the first gap, which keeps stacked symbols apart.
+                    if light_run >= 2
+                        && (!patient || usize_f32(light_run * step) >= fit.module * 1.5)
+                    {
+                        break;
+                    }
+                }
+            }
+        }
+        edge
+    };
+    fit.top = walk(top, -1.).min(top);
+    fit.bottom = walk(bottom, 1.).max(bottom);
+}
+/// Where a symbol may lie: a quad laid out along its rows, the support of its guards and
+/// the width of their modules in pixels.
+pub struct Proposal {
+    pub quad: Quad,
+    pub support: usize,
+    pub module: f32,
+}
+
+/// Whether the least rows of a symbol can be too low for two lines `apart`.
+fn low(module: f32, apart: usize) -> bool {
+    module * 6. < usize_f32(2 * apart)
+}
+
+/// A guard on a probe row.
+struct Probe {
+    y: usize,
+    edge: f32,
+    module: f32,
+    reversed: bool,
+    /// How many more matches it needs.
+    more: usize,
+}
+
+impl Probe {
+    /// A guard is a vertical structure: a match only counts beside one of a nearby earlier row
+    /// at about the same place and module size.
+    fn beside(&self, before: &Self) -> bool {
+        let apart = usize_f32(self.y - before.y);
+        self.reversed == before.reversed
+            && (before.module / self.module - 1.).abs() < 0.3
+            && (before.edge - self.edge).abs() <= apart * 1.5 + self.module * 4.
+    }
+}
+
+/// Room for a row, its dark pixels, and its runs with their places.
+type Buffers = (Vec<u8>, Vec<bool>, Vec<f32>, Vec<usize>);
+
+/// The start guards on row `y` of `lines`, in both directions, the blurred ones at the local
+/// threshold only if the global one shows no guards: it may part a label from its ground.
+fn probe(lines: &lines::Lines, y: usize, (row, bits, runs, offsets): &mut Buffers) -> Vec<Probe> {
+    let start = usize_f32(lines.sample(y, row));
+    let mut found = Vec::new();
+    if row.iter().all(|&value| value == row[0]) {
+        return found;
+    }
+    let width = row.len();
+    for mode in 0..2 {
+        crate::multiformat::threshold_into(row, mode, bits);
+        crate::multiformat::runs_into(bits, runs, offsets);
+        let none = found.is_empty();
+        for reversed in [false, true] {
+            if reversed {
+                crate::multiformat::reverse_runs(runs, offsets, width);
+            }
+            let first_black = bits[if reversed { width - 1 } else { 0 }];
+            for s in (usize::from(!first_black)..runs.len()).step_by(2) {
+                let (left, module, more) = if possible_guard(&runs[s..])
+                    && [true, false]
+                        .iter()
+                        .any(|&start| match_guard(&runs[s..], start).is_some())
+                {
+                    // A loose module estimate: only ratios and a tolerance use it.
+                    let module = runs[s..s + 8].iter().sum::<f32>() / 15.;
+                    (usize_f32(offsets[s]), module, 1)
+                } else if (mode == 0 || none)
+                    && let Some((left, module)) =
+                        blurred_start(row, offsets, s, reversed, blurred::CLEAR)
+                {
+                    (left, module, BLURRED_PROBES - 1)
+                } else {
+                    continue;
+                };
+                let edge = if reversed {
+                    start + usize_f32(width) - left
+                } else {
+                    start + left
+                };
+                found.push(Probe {
+                    y,
+                    edge,
+                    module,
+                    reversed,
+                    more,
+                });
+            }
+        }
+    }
+    found
+}
+
+/// The bands of rows that can show guards, from a probe of sparse rows: all rows, if a guard
+/// matches on enough of them, or the surroundings of guards that may be too low for that and
+/// also match `fine` rows further on.
+fn guard_bands(lines: &lines::Lines, step: usize, fine: usize) -> Vec<(usize, usize)> {
+    let height = lines.height;
+    let step = step * GUARD_PROBE_STRIDE;
+    let mut bands: Vec<(usize, usize)> = Vec::new();
+    let mut buffers = Buffers::default();
+    // The guards of the previous rows.
+    let mut recent: Vec<Probe> = Vec::new();
+    for y in (0..height).step_by(step) {
+        recent.retain(|before| y - before.y <= 2 * step);
+        let mut found = probe(lines, y, &mut buffers);
+        for guard in &mut found {
+            let before = recent.iter().filter(|before| guard.beside(before));
+            let more = before.map(|before| before.more - 1).min();
+            guard.more = more.map_or(guard.more, |more| more.min(guard.more));
+        }
+        if found.iter().any(|guard| guard.more == 0) {
+            return vec![(0, height)];
+        }
+        let flat = |guard: &&Probe| guard.more == 1 && low(guard.module, step);
+        if bands.len() < FLAT_BANDS && y + fine < height && found.iter().any(|g| flat(&g)) {
+            let next = probe(lines, y + fine, &mut buffers);
+            let mut next = next.iter().filter(|next| next.more == 1);
+            if next.any(|next| found.iter().filter(flat).any(|guard| next.beside(guard))) {
+                let from = bands.last().map_or(0, |band| band.1);
+                bands.push((y.saturating_sub(step).max(from), (y + step).min(height)));
+            }
+        }
+        recent.append(&mut found);
+    }
+    bands
+}
+
+/// The places where start and stop guards, or a start guard alone, show a symbol in one of
+/// four directions, and whether there were more than fit the limits.
+///
+/// # Panics
+///
+/// Panics if the supplied grayscale buffer or dimensions are inconsistent.
+#[expect(
+    clippy::too_many_lines,
+    reason = "PDF417 proposal construction preserves ordered row grouping, merging and truncation evidence within one bounded pass."
+)]
+pub fn proposals(gray: &[u8], w: usize, h: usize) -> (Vec<Proposal>, bool) {
+    // Index 1 holds the proposals of the patient guard walk. They follow every
+    // plain proposal, so a taller crop never decodes before the symbol it
+    // might otherwise swallow.
+    let mut out: [Vec<Proposal>; 2] = [Vec::new(), Vec::new()];
+    let mut compact_out: [Vec<Proposal>; 2] = [Vec::new(), Vec::new()];
+    let mut limited = false;
+    let mut compact_attempts = [0usize; 2];
+    for degrees in [0f32, 90., 45., -45.] {
+        let lines = lines::Lines::new(gray, [w, h], degrees);
+        let (width, height) = (lines.width, lines.height);
+        let original = |x: f32, y: f32| lines.to_image(x, y);
+        let step = (height / 400).max(1);
+        // Guards seen on a few rows only are looked for on rows this close.
+        let fine = (step / 3).max(1);
+        // Slots 0 and 1 hold guards that match as printed, one per threshold
+        // mode. Slots 2 and 3 hold guards that match only after undoing print
+        // gain; they never mix with exact ones, so gain tolerance cannot
+        // disturb a symbol that localizes without it.
+        // Slots 4 and 5 hold start guards whose narrow bars blur into one gray band.
+        let mut strips_by_mode: [Vec<Strip>; 6] = std::array::from_fn(|_| Vec::new());
+        let mut active_by_mode: [Vec<usize>; 6] = std::array::from_fn(|_| Vec::new());
+        // `threshold` is a pure function of one sampled row and mode. Cache
+        // the preceding row's two bitmaps so identical adjacent samples do
+        // not repeat preprocessing; all row, mode, reverse, and association
+        // order remains unchanged.
+        let mut previous_row = Vec::new();
+        let mut previous_bits: [Vec<bool>; 2] = [Vec::new(), Vec::new()];
+        let mut row = Vec::with_capacity(width);
+        let mut run_buffers: [(Vec<f32>, Vec<usize>); 2] =
+            std::array::from_fn(|_| (Vec::new(), Vec::new()));
+        // Most frames have no PDF417 symbol, and the walk at four angles dominates their
+        // localization time.
+        let bands = guard_bands(&lines, step, fine);
+        let whole = bands == [(0, height)];
+        // A guard strip that has too few points to fit gets rows at a third of
+        // the step until it does, so flat symbols spanning only a few sampled
+        // rows still localize.
+        let (mut next_y, mut dense_until) = (0, 0);
+        // Rows on which a first match may still ask for closer rows.
+        let mut first_matches = FLAT_BANDS;
+        let mut bands = bands.into_iter().peekable();
+        while let Some(&(from, to)) = bands.peek() {
+            let y = next_y.max(from);
+            if y >= to {
+                bands.next();
+                continue;
+            }
+            if !whole {
+                dense_until = to;
+            }
+            next_y = if y < dense_until { y + fine } else { y + step };
+            let (mut matched, mut first) = (false, false);
+            let row_start = usize_f32(lines.sample(y, &mut row));
+            if row.iter().all(|&value| value == row[0]) {
+                continue;
+            }
+            let width = row.len();
+            let same_row = previous_row == row;
+            for mode in 0..2 {
+                // A completed strip can never match a later row again. Keep
+                // it for fitting, but omit it from future association searches.
+                for slot in [mode, mode + 2, mode + 4] {
+                    let strips = &strips_by_mode[slot];
+                    active_by_mode[slot].retain(|&index| {
+                        usize_f32(y) - strips[index].points.last().unwrap()[1]
+                            <= usize_f32(step) * 3.
+                    });
+                }
+                if !same_row {
+                    crate::multiformat::threshold_into(&row, mode, &mut previous_bits[mode]);
+                }
+                let bits = &previous_bits[mode];
+                let (runs, offsets) = &mut run_buffers[mode];
+                crate::multiformat::runs_into(bits, runs, offsets);
+                for reversed in [false, true] {
+                    if reversed {
+                        crate::multiformat::reverse_runs(runs, offsets, width);
+                    }
+                    let first_black = bits[if reversed { width - 1 } else { 0 }];
+                    for s in (usize::from(!first_black)..runs.len()).step_by(2) {
+                        // The slot, kind, module width and outer edge of the guards here.
+                        let mut guards = [None, None];
+                        for start in [true, false] {
+                            if !possible_guard(&runs[s..]) {
+                                continue;
+                            }
+                            // Looser matches join the print-gain slots, after the exact ones.
+                            let slot = match match_guard(&runs[s..], start) {
+                                Some(true) => mode,
+                                Some(false) => mode + 2,
+                                None => continue,
+                            };
+                            let (pattern, modules) = guard(start);
+                            let module = runs[s..s + pattern.len()].iter().sum::<f32>() / modules;
+                            let edge = offsets[if start { s } else { s + 9 }];
+                            guards[usize::from(!start)] =
+                                Some((slot, start, module, usize_f32(edge)));
+                        }
+                        if guards == [None, None] {
+                            guards[0] = blurred_start(&row, offsets, s, reversed, blurred::NOISY)
+                                .map(|(edge, module)| (mode + 4, true, module, edge));
+                        }
+                        for (slot, start, module, edge) in guards.into_iter().flatten() {
+                            let strips = &mut strips_by_mode[slot];
+                            let active = &mut active_by_mode[slot];
+                            let edge_x = if reversed {
+                                row_start + usize_f32(width) - edge
+                            } else {
+                                row_start + edge
+                            };
+                            let group = active
+                                .iter()
+                                .copied()
+                                .filter(|&index| {
+                                    let g = &strips[index];
+                                    g.start == start
+                                        && g.reversed == reversed
+                                        && (g.module / module - 1.).abs() < 0.3
+                                })
+                                .filter(|&index| {
+                                    let g = &strips[index];
+                                    let last = g.points.last().unwrap();
+                                    let dy = usize_f32(y) - last[1];
+                                    // The module allowance for edge jitter shrinks on the finer
+                                    // rows, so a strip cannot creep along unrelated edges.
+                                    dy > 0.
+                                        && dy <= usize_f32(step) * 3.
+                                        && (last[0] - edge_x).abs()
+                                            <= dy * 1.5
+                                                + module * (1. + dy / usize_f32(step)).min(2.)
+                                })
+                                .min_by(|&first, &second| {
+                                    let away = |index: usize| {
+                                        (strips[index].points.last().unwrap()[0] - edge_x).abs()
+                                    };
+                                    away(first).total_cmp(&away(second))
+                                });
+                            if let Some(index) = group {
+                                let g = &mut strips[index];
+                                g.points.push([edge_x, usize_f32(y)]);
+                                g.module = (g.module * 3. + module) / 4.;
+                                matched |= g.points.len() < 4;
+                                if g.points.len() == 4 {
+                                    first_matches = FLAT_BANDS;
+                                }
+                            } else if strips.len() < 1024 {
+                                first |= slot < 2 && low(module, step);
+                                active.push(strips.len());
+                                strips.push(Strip {
+                                    start,
+                                    reversed,
+                                    module,
+                                    points: vec![[edge_x, usize_f32(y)]],
+                                });
+                            } else {
+                                limited = true;
+                            }
+                        }
+                    }
+                }
+            }
+            std::mem::swap(&mut row, &mut previous_row);
+            if first && !matched && first_matches > 0 {
+                first_matches -= 1;
+                matched = true;
+            }
+            if matched && fine < step {
+                dense_until = dense_until.max(y + step);
+                next_y = y + fine;
+            }
+        }
+        for (slot, patient) in (0..6).flat_map(|slot| [(slot, false), (slot, true)]) {
+            let strips = &strips_by_mode[slot];
+            let which = usize::from(patient);
+            let mut fitted: Vec<_> = strips.iter().filter_map(Strip::fit).collect();
+            for fit in &mut fitted {
+                extend_fit(fit, gray, (w, h), &original, step, patient);
+            }
+            for a in fitted.iter().filter(|g| g.start) {
+                let mut paired = false;
+                for b in fitted
+                    .iter()
+                    .filter(|g| !g.start && g.reversed == a.reversed)
+                {
+                    if (a.slope - b.slope).abs() > 0.12
+                        || !(0.7..=1.4).contains(&(a.module / b.module))
+                    {
+                        continue;
+                    }
+                    let slope = f32::midpoint(a.slope, b.slope);
+                    let norm = (1. + slope * slope).sqrt();
+                    let module = f32::midpoint(a.module, b.module);
+                    let left = a.intercept / norm;
+                    let right = b.intercept / norm;
+                    let span = (right - left) * if a.reversed { -1. } else { 1. };
+                    if !(50.0..650.0).contains(&(span / module)) {
+                        continue;
+                    }
+                    let cross = |g: &Fit, y: f32| ((g.slope * y + g.intercept) * slope + y) / norm;
+                    // An oblique row must cross the entire guard. Its observed
+                    // edge interval is shorter than the actual bar height.
+                    let extent = |g: &Fit| {
+                        let delta = g.module
+                            * if g.start { START_MODULES } else { STOP_MODULES }
+                            * slope
+                            * if g.start == g.reversed { -1. } else { 1. };
+                        (
+                            cross(g, g.top) - (-delta).max(0.),
+                            cross(g, g.bottom) + delta.max(0.),
+                        )
+                    };
+                    let (at, ab) = extent(a);
+                    let (mut bt, mut bb) = extent(b);
+                    let overlap = ab.min(bb) - at.max(bt);
+                    if overlap < (ab - at).min(bb - bt) * 0.4 {
+                        continue;
+                    }
+                    // The stop guard of a symbol close to others can run on along them, or
+                    // break off early: the start guard, whose bar is wider, tells the height.
+                    let share = (bb - bt) / (ab - at) * (a.module / b.module).sqrt();
+                    if !(0.8..=1.25).contains(&share) {
+                        (bt, bb) = (at, ab);
+                    }
+                    let edge_point = |g: &Fit, cross: f32, side: f32| {
+                        let y = (cross * norm - g.intercept * slope) / (1. + g.slope * slope);
+                        let x = g.slope * y + g.intercept;
+                        let point = [
+                            x + side * module * 2. / norm,
+                            y - side * module * 2. * slope / norm,
+                        ];
+                        original(point[0], point[1])
+                    };
+                    let (l, lt, lb, r, rt, rb) = if a.reversed {
+                        (b, bt, bb, a, at, ab)
+                    } else {
+                        (a, at, ab, b, bt, bb)
+                    };
+                    let quad = [
+                        edge_point(l, lt - usize_f32(step), -1.),
+                        edge_point(r, rt - usize_f32(step), 1.),
+                        edge_point(r, rb + usize_f32(step), 1.),
+                        edge_point(l, lb + usize_f32(step), -1.),
+                    ];
+                    paired = true;
+                    if out.iter().flatten().any(|p| {
+                        crate::multiformat::regions::overlap(&p.quad, &quad) > 0.7
+                            && (!patient || same_extent(&p.quad, &quad))
+                    }) {
+                        continue;
+                    }
+                    if out[which].len() < 96 {
+                        out[which].push(Proposal {
+                            quad,
+                            support: a.support.min(b.support),
+                            module,
+                        });
+                    } else {
+                        limited = true;
+                    }
+                }
+                if !paired {
+                    let rows = rows::GuardRows::new(gray, (w, h), a, original);
+                    if slot >= 4 && rows.unexplained() > BLURRED_UNEXPLAINED {
+                        continue;
+                    }
+                    if compact_attempts[which] >= 64 {
+                        limited = true;
+                        continue;
+                    }
+                    compact_attempts[which] += 1;
+                    let (counted, printed) = match rows.counted(usize_f32(step)) {
+                        Some(quads) => (Some(quads), None),
+                        None => (None, rows.printed(if slot < 4 { 4. } else { 12. })),
+                    };
+                    for q in counted.into_iter().flatten().chain(printed) {
+                        // Preserve overlapping crops with different fitted
+                        // axes until row metadata and correction are tested.
+                        let axis = [q[1][0] - q[0][0], q[1][1] - q[0][1]];
+                        if compact_out.iter().flatten().any(|p| {
+                            let p = &p.quad;
+                            let other = [p[1][0] - p[0][0], p[1][1] - p[0][1]];
+                            let sine = (axis[0] * other[1] - axis[1] * other[0]).abs()
+                                / (axis[0].hypot(axis[1]) * other[0].hypot(other[1]));
+                            let length = axis[0].hypot(axis[1]);
+                            let other_length = other[0].hypot(other[1]);
+                            sine < 0.025
+                                && (length / other_length - 1.).abs() < 0.03
+                                && same_extent(p, &q)
+                                && crate::multiformat::regions::overlap(p, &q) > 0.7
+                        }) {
+                            continue;
+                        }
+                        if compact_out[which].len() < 96 {
+                            compact_out[which].push(Proposal {
+                                quad: q,
+                                support: a.support,
+                                module: a.module,
+                            });
+                        } else {
+                            limited = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // Fully paired guards take priority over speculative Compact rectangles.
+    let mut ordered = Vec::new();
+    let [out_plain, out_patient] = out;
+    let [compact_plain, compact_patient] = compact_out;
+    for item in out_plain
+        .into_iter()
+        .chain(compact_plain)
+        .chain(out_patient)
+        .chain(compact_patient)
+    {
+        if ordered.len() < 96 {
+            ordered.push(item);
+        } else {
+            limited = true;
+        }
+    }
+    (ordered, limited)
+}
+
+/// Gray level between the four pixels around a place in the image.
+fn linear(gray: &[u8], w: usize, h: usize, [x, y]: [f32; 2]) -> u8 {
+    let x0 = f32_usize(x.floor());
+    let y0 = f32_usize(y.floor());
+    let x1 = (x0 + 1).min(w - 1);
+    let y1 = (y0 + 1).min(h - 1);
+    let fx = x - usize_f32(x0);
+    let fy = y - usize_f32(y0);
+    f32_u8(
+        ((f32::from(gray[y0 * w + x0]) * (1. - fx) + f32::from(gray[y0 * w + x1]) * fx)
+            * (1. - fy)
+            + (f32::from(gray[y1 * w + x0]) * (1. - fx) + f32::from(gray[y1 * w + x1]) * fx) * fy)
+            .round(),
+    )
+}
+/// Gray level on the cubic surface through the 16 pixels around a place.
+/// Unlike [`linear`] it keeps the contrast of modules little wider than a pixel.
+fn cubic(gray: &[u8], w: usize, h: usize, [x, y]: [f32; 2]) -> u8 {
+    let place = |v: f32| {
+        let weights = crate::multiformat::resample::cubic_weights(v - v.floor());
+        (f32_usize(v.floor()), weights)
+    };
+    let ((x0, across), (y0, down)) = (place(x), place(y));
+    let near = |from: usize, i: usize, end: usize| (from + i).saturating_sub(1).min(end - 1);
+    let sum: f32 = down
+        .iter()
+        .enumerate()
+        .map(|(j, weight)| {
+            let line = &gray[near(y0, j, h) * w..][..w];
+            let row = across.iter().enumerate();
+            weight
+                * row
+                    .map(|(i, weight)| weight * f32::from(line[near(x0, i, w)]))
+                    .sum::<f32>()
+        })
+        .sum();
+    f32_u8(sum.round().clamp(0., 255.))
+}
+
+/// The part of the image in a quad, upright and at `scale` times its size.
+#[must_use]
+pub fn rectify(
+    gray: &[u8],
+    w: usize,
+    h: usize,
+    q: Quad,
+    scale: f32,
+) -> Option<(Vec<u8>, usize, usize, [f32; 8])> {
+    let distance = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).hypot(a[1] - b[1]);
+    let width = f32_usize((distance(q[0], q[1]) * scale).ceil());
+    let height = f32_usize((distance(q[0], q[3]) * scale).ceil());
+    if width < 30 || height < 8 || width.checked_mul(height)? > 8 * 1024 * 1024 {
+        return None;
+    }
+    let t = crate::multiformat::qr_detect::homography(
+        [
+            [0., 0.],
+            [usize_f32(width), 0.],
+            [usize_f32(width), usize_f32(height)],
+            [0., usize_f32(height)],
+        ],
+        q,
+    )?;
+    let mut pixels = vec![255; width * height];
+    for y in 0..height {
+        for x in 0..width {
+            let [xx, yy] =
+                crate::multiformat::qr_detect::map(&t, usize_f32(x) + 0.5, usize_f32(y) + 0.5);
+            if xx < 0. || yy < 0. || xx > usize_f32(w) - 1. || yy > usize_f32(h) - 1. {
+                continue;
+            }
+            pixels[y * width + x] = if scale > 1. {
+                cubic(gray, w, h, [xx, yy])
+            } else {
+                linear(gray, w, h, [xx, yy])
+            };
+        }
+    }
+    Some((pixels, width, height, t))
+}
+
+#[cfg(test)]
+mod guard_tests {
+    use super::*;
+
+    #[test]
+    fn cubic_sampling_follows_ramps_and_keeps_thin_lines() {
+        let ramp: Vec<u8> = (0..8 * 8).map(|i| 10 * (i % 8) + 5 * (i / 8)).collect();
+        for (x, y, value) in [(3., 3., 45), (3.4, 3., 49), (2., 4.6, 43), (0., 0., 0)] {
+            assert_eq!(cubic(&ramp, 8, 8, [x, y]), value);
+        }
+        let mut line = vec![200; 8 * 8];
+        for row in line.chunks_mut(8) {
+            row[4] = 0;
+        }
+        assert!(cubic(&line, 8, 8, [4.4, 3.]) + 10 < linear(&line, 8, 8, [4.4, 3.]));
+    }
+
+    #[test]
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_precision_loss,
+        clippy::cast_possible_wrap,
+        clippy::cast_sign_loss,
+        reason = "Bounded test generator creates positive integer run widths and deliberately converts them to the production f32 representation."
+    )]
+    fn cheap_guard_check_retains_accepted_patterns() {
+        let mut seed = 193_u32;
+        let mut accepted = 0;
+        for pattern in [
+            &[8, 1, 1, 1, 1, 1, 1, 3][..],
+            &[7, 1, 1, 3, 1, 1, 1, 2, 1][..],
+        ] {
+            for module in 1..=12 {
+                for _ in 0..1000 {
+                    let runs: Vec<f32> = pattern
+                        .iter()
+                        .map(|&n| {
+                            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                            (n * module + (seed % 5) as i32 - 2).max(1) as f32
+                        })
+                        .collect();
+                    if pattern_error(&runs, &pattern.iter().map(|&v| v as u8).collect::<Vec<_>>())
+                        <= 0.12
+                    {
+                        accepted += 1;
+                        assert!(possible_guard(&runs));
+                    }
+                }
+            }
+        }
+        assert!(accepted > 1000);
+        assert!(!possible_guard(&[2., 2., 2., 2.]));
+    }
+
+    #[test]
+    fn guards_with_thinned_bars_match() {
+        // A blurred start guard of 10-pixel modules, cut below mid-gray (measured on a
+        // photo): the narrow bars lose 3 pixels to their spaces.
+        let start = [83., 12., 7., 14., 7., 14., 7., 35.];
+        assert!(pattern_error(&start, &[8, 1, 1, 1, 1, 1, 1, 3]) > GUARD_ERROR);
+        assert_eq!(match_guard(&start, true), Some(false));
+        // Print gain the other way still matches.
+        let gained = [83., 7., 13., 7., 13., 7., 13., 27.];
+        assert_eq!(match_guard(&gained, true), Some(false));
+    }
+
+    #[test]
+    fn a_blurred_guard_is_found_on_a_label_darker_than_its_ground() {
+        // The global threshold parts the gray label from the white around it.
+        let symbol = blurred::tests::row(&[6, 8, 1, 1, 1, 1, 1, 1, 3, 2, 3, 2, 4], 0.9);
+        let mut row = vec![250; 400];
+        row.extend(symbol.iter().map(|v| v / 2 + 40));
+        row.resize(800, 250);
+        let lines = lines::Lines::new(&row, [row.len(), 1], 0.);
+        let guards = probe(&lines, 0, &mut Buffers::default());
+        let at_edge = |guard: &Probe| !guard.reversed && (guard.edge - 418.).abs() < 1.;
+        assert!(guards.iter().any(at_edge));
+    }
+
+    #[test]
+    fn runs_that_are_not_scored_match_no_guard_after_undoing_print_gain() {
+        let mut state = 1u32;
+        let mut random = || {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            usize_f32((state >> 16) as usize) / 65_536.
+        };
+        let mut unscored = 0;
+        for i in 0..20_000 {
+            let (pattern, modules) = guard(i % 2 == 0);
+            let spread = 2.5 * random();
+            let runs: Vec<f32> = (pattern.iter().map(|&width| f32::from(width)))
+                .map(|width| (width + spread * (random() - 0.5) * 2.).max(0.1) * 3.)
+                .collect();
+            if gain_error(&runs, pattern).is_finite() {
+                continue;
+            }
+            unscored += 1;
+            let module = runs.iter().sum::<f32>() / modules;
+            for gain in [-0.5, -0.25, 0.25, 0.5] {
+                let undone: Vec<f32> = (runs.iter().zip([1., -1.].iter().cycle()))
+                    .map(|(run, side)| (run - gain * side * module).max(module * 0.2))
+                    .collect();
+                assert!(pattern_error(&undone, pattern) > GUARD_ERROR);
+            }
+        }
+        assert!(unscored > 1000, "{unscored}");
+    }
+}

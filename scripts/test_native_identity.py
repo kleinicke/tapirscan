@@ -60,7 +60,7 @@ class NativeIdentityTests(unittest.TestCase):
         command_type.run.__globals__["__file__"] = str(
             self.root / "bindings/python/setup.py"
         )
-        notices = self.root / "multiformat/THIRD_PARTY_NOTICES.md"
+        notices = self.root / "bindings/rust/THIRD_PARTY_NOTICES.md"
         notices.write_text("fixture license")
         command = command_type(Distribution())
         command.build_lib = str(self.base / "wheel")
@@ -120,12 +120,12 @@ class NativeIdentityTests(unittest.TestCase):
 
     def test_inventory_addition_deletion_and_content_change(self) -> None:
         """Require a rebuild after source files are added, removed or modified."""
-        path = self.root / "multiformat/src/new.rs"
+        path = self.root / "bindings/rust/src/new.rs"
         path.write_text("// added\n")
         self.reject()
         path.unlink()
         identity.verify(self.root, self.library)
-        path = self.root / "multiformat/src/lib.rs"
+        path = self.root / "bindings/rust/src/lib.rs"
         original = path.read_bytes()
         path.unlink()
         self.reject()
@@ -140,7 +140,6 @@ class NativeIdentityTests(unittest.TestCase):
             "bindings/python/pyproject.toml",
             "rust-toolchain.toml",
             "scripts/build_native.py",
-            "scripts/prepare_rust.py",
         ):
             path = self.root / name
             original = path.read_text()
@@ -166,7 +165,7 @@ class NativeIdentityTests(unittest.TestCase):
     def test_source_change_during_build(self) -> None:
         """Refuse to record an artifact when inputs changed during compilation."""
         before = identity.source_identity(self.root)
-        (self.root / "multiformat/src/lib.rs").write_text("// changed during build\n")
+        (self.root / "bindings/rust/src/lib.rs").write_text("// changed during build\n")
         with self.assertRaisesRegex(ValueError, "changed during build"):
             identity.record(
                 self.root,
@@ -195,7 +194,7 @@ class NativeIdentityTests(unittest.TestCase):
 
     def test_reported_target_artifact_instead_of_stale_default(self) -> None:
         """Select Cargo's matching output and reject missing or ambiguous artifacts."""
-        native = self.root / "build/native-crate"
+        native = self.root / "bindings/c"
         actual = self.base / "configured-target/release" / self.library.name
         message = {
             "reason": "compiler-artifact",

@@ -227,20 +227,21 @@ checkout.
 
 ## Rust crate
 
-The crate has the same version. CI assembles it with `scripts/prepare_rust.py`
-(one package containing all four modes and the format readers), tests and lints
-it, and uploads the packaged `.crate`, which `publish.yml` publishes. To check it
-locally:
+The crate, `bindings/rust`, has the same version. CI tests and lints it and uploads
+the packaged `.crate`, which `publish.yml` publishes. To check it locally, in
+`bindings/rust`:
 
 ```sh
-python3 scripts/prepare_rust.py build/crates/tapirscan   # fresh destination
-cargo test --release --manifest-path build/crates/tapirscan/Cargo.toml
-python3 scripts/test_rust_package.py build/crates/tapirscan
-cargo package --manifest-path build/crates/tapirscan/Cargo.toml
+cargo test --release
+python3 ../../scripts/test_rust_package.py
+cargo package
 ```
 
-The archive contains only Rust sources, manifests, license, README, tests, small
-text fixtures and provenance.
+The archive contains only Rust sources, manifests, license, notices, README and tests.
+
+`bindings/c/Cargo.lock` and `bindings/wasm/Cargo.lock` record the crate's version too:
+after changing it, run `cargo update --workspace --offline` in `bindings/rust`,
+`bindings/c` and `bindings/wasm`.
 
 ## Demo deployment
 

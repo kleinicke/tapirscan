@@ -14,8 +14,7 @@ import sys
 from pathlib import Path
 
 from build_android import MIN_API, toolchain
-from build_native import cargo_env, prepare_native_crate, static_library
-from prepare_rust import prepared_package
+from build_native import NATIVE, cargo_env, static_library
 
 from build import ROOT
 
@@ -117,19 +116,18 @@ def c_programs(tools: Path, library: Path) -> list[Path]:
     return programs
 
 
-def build(public_crate: Path, ndk: Path) -> list[Path]:
+def build(ndk: Path) -> list[Path]:
     """Build every test program; return those which run on 32-bit x86."""
     tools = toolchain(ndk)
     subprocess.run(["rustup", "target", "add", X86, ARM], check=True)
     OUT.mkdir(parents=True, exist_ok=True)
-    native = prepare_native_crate(public_crate)
     env = environment(tools, X86)
-    library = static_library(native, X86, env)
+    library = static_library(X86, env)
     programs = c_programs(tools, library)
-    for manifest in (native / "Cargo.toml", public_crate / "Cargo.toml"):
+    for manifest in (NATIVE / "Cargo.toml", ROOT / "bindings/rust/Cargo.toml"):
         programs.append(rust_tests(manifest, X86, env))
     # Compiling checks the constant layout assertions of the C ABI crate.
-    rust_tests(native / "Cargo.toml", ARM, environment(tools, ARM))
+    rust_tests(NATIVE / "Cargo.toml", ARM, environment(tools, ARM))
     return programs
 
 
@@ -154,9 +152,7 @@ if __name__ == "__main__":
         "--build-only", action="store_true", help="Compile without running"
     )
     args = parser.parse_args()
-    public = ROOT / "build/crates/tapirscan"
-    with prepared_package(public, refresh=True):
-        built = build(public, args.ndk)
+    built = build(args.ndk)
     if args.build_only or not runs_here():
         print("Built:", *built, sep="\n  ", flush=True)
     else:

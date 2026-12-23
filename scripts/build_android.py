@@ -10,8 +10,7 @@ import zipfile
 from pathlib import Path
 
 from build_java import tool
-from build_native import cargo_env, prepare_native_crate, static_library
-from prepare_rust import prepared_package
+from build_native import cargo_env, static_library
 
 from build import ROOT
 
@@ -57,7 +56,7 @@ def toolchain(ndk: Path) -> Path:
     )
 
 
-def build(public_crate: Path, ndk: Path) -> Path:
+def build(ndk: Path) -> Path:
     """Build the C library per ABI, link the JNI bridge into it and package an AAR."""
     tools = toolchain(ndk) / "bin"
     subprocess.run(
@@ -65,7 +64,6 @@ def build(public_crate: Path, ndk: Path) -> Path:
         check=True,
         capture_output=True,
     )
-    native = prepare_native_crate(public_crate)
     libraries = OUT / "jni"
     shutil.rmtree(OUT, ignore_errors=True)
     for abi, target, clang_target in ABIS:
@@ -74,7 +72,7 @@ def build(public_crate: Path, ndk: Path) -> Path:
         env = cargo_env(TARGET, target)
         env[f"CC_{target.replace('-', '_')}"] = str(clang)
         env[f"AR_{target.replace('-', '_')}"] = str(tools / "llvm-ar")
-        library = static_library(native, target, env)
+        library = static_library(target, env)
         output = libraries / abi / "libtapirscan_jni.so"
         output.parent.mkdir(parents=True)
         subprocess.run(
@@ -144,6 +142,4 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if not args.ndk:
         parser.error("set ANDROID_NDK_HOME or pass --ndk")
-    public = ROOT / "build/crates/tapirscan"
-    with prepared_package(public, refresh=True):
-        build(public, Path(args.ndk))
+    build(Path(args.ndk))

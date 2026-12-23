@@ -64,7 +64,7 @@ dependencies:
 The machine then needs the
 [development prerequisites](https://github.com/kleinicke/tapirscan/blob/main/docs/DEVELOPMENT.md#prerequisites)
 (rustup, Python 3.10+), the Cargo dependencies fetched once in the checkout
-(`cargo fetch --locked` for `multiformat/` and `bindings/rust/`), and for Android
+(`cargo fetch --locked` in `bindings/c/`), and for Android
 the NDK that Flutter uses. Concurrent builds of one checkout wait for each
 other. `scripts/build_flutter_native.py --target <rust-triple> --output <dir>`
 builds one library for `library_dir`, for example for an F-Droid source build.

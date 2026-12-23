@@ -40,7 +40,6 @@ try {
 for (const group of ["js", "python", "native", "rust"])
   check(group, process.execPath, ["tools/quality/release.mjs", group]);
 check("tooling-tests", process.execPath, ["--test", "tools/quality/test/*.test.mjs"]);
-check("rust-multiformat", process.execPath, ["tools/quality/check.mjs", "rust"]);
 
 console.log("\nQuality summary");
 for (const { name, passed } of results) console.log(`${passed ? "PASS" : "FAIL"} ${name}`);

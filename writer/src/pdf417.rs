@@ -9,10 +9,10 @@ use crate::symbol::{BitMatrix, SymbolKind};
 use crate::{Encoded, Error, Format, Options, Result};
 
 // The reader's symbol tables, compiled into the writer too so they cannot differ.
-#[path = "../../multiformat/src/pdf417_tables.rs"]
+#[path = "../../bindings/rust/src/multiformat/pdf417_tables.rs"]
 mod tables;
 
-#[path = "../../multiformat/src/micro_pdf417_tables.rs"]
+#[path = "../../bindings/rust/src/multiformat/micro_pdf417_tables.rs"]
 #[allow(dead_code)] // The writer keeps its own variant sizes and skips `VARIANTS`.
 mod micro_tables;
 

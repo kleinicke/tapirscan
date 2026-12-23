@@ -25,7 +25,7 @@ a failed decode, for example.
 5. Describe validation and remaining limitations in the pull request.
 
 Never add a reference-decoder fallback under the Tapirscan result label. Scanner
-changes in `core/` and `multiformat/` follow [Changing the scanner](#changing-the-scanner).
+changes in `bindings/rust/src` follow [Changing the scanner](#changing-the-scanner).
 
 Keep image datasets, generated engines, native binaries and model weights out of
 source control. Small procedural fixtures are welcome. Performance claims need
@@ -86,7 +86,7 @@ and cross-language parity tests.
   dataset workspace. `scripts/check_repository_boundary.py` rejects research
   directories and dated reports in this repository.
 - Run experiments in isolated worktrees of a committed baseline, editing the real
-  `core/src` (or `multiformat/`) rather than a second implementation.
+  `bindings/rust/src` rather than a second implementation.
 - Integrate a change once, as a diff of only the selected implementation, its
   regression tests and current documentation. Include paired evidence against
   the baseline: identical inputs, formats, modes and budgets, native/WASM parity

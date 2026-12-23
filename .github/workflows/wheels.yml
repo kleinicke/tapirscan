@@ -45,8 +45,8 @@ jobs:
           rustup set default-host aarch64-pc-windows-msvc
       - name: Install the Rust compiler from rust-toolchain.toml
         run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
-      - run: cargo fetch --locked --manifest-path multiformat/Cargo.toml
       - run: cargo fetch --locked --manifest-path bindings/rust/Cargo.toml
+      - run: cargo fetch --locked --manifest-path bindings/c/Cargo.toml
       - run: python scripts/verify_sources.py
       - run: python scripts/build_native.py
       - run: python scripts/build_writer.py --native
@@ -107,8 +107,8 @@ jobs:
           docker run --rm -i -v "$PWD:/io" -w /io -e PLAT -e RUSTFLAGS -e PYTHONUTF8=1 -e TAPIRSCAN_REQUIRE_WRITER=1 "$IMAGE" sh -eux <<'EOF'
           export PATH="/opt/python/cp310-cp310/bin:$HOME/.cargo/bin:$PATH"
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)"
-          cargo fetch --locked --manifest-path multiformat/Cargo.toml
           cargo fetch --locked --manifest-path bindings/rust/Cargo.toml
+          cargo fetch --locked --manifest-path bindings/c/Cargo.toml
           python scripts/verify_sources.py
           python scripts/build_native.py
           python scripts/build_writer.py --native

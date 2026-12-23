@@ -14,7 +14,7 @@ test("package verification rejects WASM files built from different source", asyn
   const temporary = await mkdtemp(join(tmpdir(), "tapirscan-package-build-"));
   try {
     // The source tree that the manifest digest covers.
-    const folders = ["multiformat", "bindings/rust", "bindings/wasm", "tools/package-source"];
+    const folders = ["bindings/rust", "bindings/wasm"];
     for (const folder of folders)
       await cp(new URL(`${folder}/`, repository), join(temporary, folder), {
         recursive: true,
@@ -81,14 +81,14 @@ test("package verification rejects WASM files built from different source", asyn
     // agrees with scripts/build_wasm.py.
     assert.match(verify(), /Package inputs verified/);
 
-    const source = join(temporary, "multiformat/src/lib.rs");
+    const source = join(temporary, "bindings/rust/src/lib.rs");
     const original = await readFile(source);
     await writeFile(source, Buffer.concat([original, Buffer.from("\n// changed\n")]));
     assert.throws(verify, /WASM files are stale/);
     await writeFile(source, original);
 
     // A new source file also changes the digest.
-    const added = join(temporary, "multiformat/src/added.rs");
+    const added = join(temporary, "bindings/rust/src/added.rs");
     await writeFile(added, "// new module\n");
     assert.throws(verify, /WASM files are stale/);
     await rm(added);

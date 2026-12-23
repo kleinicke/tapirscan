@@ -1,4 +1,4 @@
-// Strict checks for maintained release bindings; multiformat has a separate Rust audit.
+// Strict checks for the maintained release bindings.
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -20,8 +20,33 @@ function run(command, args, extraEnv = {}) {
   return result.status === 0;
 }
 const selected = (name) => mode === "all" || mode === name;
-const python = selected("python") || selected("rust") ? pythonExecutable(root, environment) : null;
-if (selected("js")) run(process.execPath, ["tools/quality/check.mjs", "js"]);
+const python = selected("python") ? pythonExecutable(root, environment) : null;
+if (selected("js")) {
+  const tool = (name, ...args) =>
+    run(process.execPath, [`tools/quality/node_modules/${name}`, ...args]);
+  tool(
+    "eslint/bin/eslint.js",
+    "--config",
+    "tools/quality/eslint.config.mjs",
+    "bindings/javascript/src",
+    "bindings/javascript/test",
+    "bindings/javascript/examples",
+    "scripts/*.mjs",
+    "tools/quality",
+  );
+  tool("typescript/bin/tsc", "--noEmit", "-p", "bindings/javascript/tsconfig.json");
+  tool(
+    "typescript/bin/tsc",
+    "--noEmit",
+    "--strict",
+    "--skipLibCheck",
+    "--target",
+    "ES2022",
+    "--module",
+    "NodeNext",
+    "bindings/javascript/test/api-types.ts",
+  );
+}
 if (selected("python")) {
   const bin = path.join(root, ".quality-tools/python/bin");
   run(path.join(bin, "ruff"), ["check", "."]);
@@ -82,11 +107,7 @@ if (selected("native")) {
   ]);
 }
 if (selected("rust")) {
-  const modes = JSON.parse(fs.readFileSync(path.join(root, "config/modes.json"), "utf8")).modes;
-  const parent = fs.mkdtempSync(path.join(root, ".quality-cache/lint-"));
-  const publicCrate = path.join(root, "build/crates/tapirscan");
-  const cargoTarget = path.join(root, "build/native-target");
-  const clippy = (manifest, wasm = false) =>
+  const clippy = (manifest, extra = [], extraEnv = {}) =>
     run(
       "rustup",
       [
@@ -99,7 +120,7 @@ if (selected("rust")) {
         "--manifest-path",
         manifest,
         "--all-targets",
-        ...(wasm ? ["--target", "wasm32-unknown-unknown"] : []),
+        ...extra,
         "--",
         "-D",
         "warnings",
@@ -110,52 +131,15 @@ if (selected("rust")) {
         "-W",
         "clippy::todo",
       ],
-      {
-        CARGO_TARGET_DIR: cargoTarget,
-        ...(wasm
-          ? { RUSTFLAGS: undefined, CARGO_ENCODED_RUSTFLAGS: "-C\x1ftarget-feature=+simd128" }
-          : {}),
-      },
+      { CARGO_TARGET_DIR: path.join(root, "build/native-target"), ...extraEnv },
     );
-  try {
-    if (!run(python, ["scripts/prepare_rust.py", publicCrate, "--refresh"])) {
-      process.exitCode = 1;
-    } else {
-      clippy(path.join(publicCrate, "Cargo.toml"));
-      // The C library contains every mode; each WASM adapter is built per mode.
-      const adapters = [["c", "all"], ...modes.map((mode) => ["wasm", mode])];
-      for (const [binding, name] of adapters) {
-        const dest = path.join(parent, `${binding}-${name}`);
-        fs.mkdirSync(dest);
-        fs.cpSync(path.join(root, `bindings/${binding}/src`), path.join(dest, "src"), {
-          recursive: true,
-        });
-        fs.copyFileSync(path.join(publicCrate, "Cargo.lock"), path.join(dest, "Cargo.lock"));
-        const template = fs.readFileSync(
-          path.join(root, `bindings/${binding}/Cargo.toml.in`),
-          "utf8",
-        );
-        fs.writeFileSync(
-          path.join(dest, "Cargo.toml"),
-          template
-            .replaceAll("@MODE@", name)
-            .replaceAll("@MODE_ID@", String(modes.indexOf(name)))
-            .replaceAll("@PUBLIC_CRATE@", publicCrate),
-        );
-        run("rustup", [
-          "run",
-          rustToolchain(root),
-          "cargo",
-          "generate-lockfile",
-          "--offline",
-          "--manifest-path",
-          path.join(dest, "Cargo.toml"),
-        ]);
-        clippy(path.join(dest, "Cargo.toml"), binding === "wasm");
-      }
-    }
-  } finally {
-    fs.rmSync(parent, { recursive: true, force: true });
-  }
+  clippy("bindings/rust/Cargo.toml");
+  clippy("bindings/c/Cargo.toml");
+  // The WASM adapter is built once without and once with Medium.
+  for (const features of [[], ["--features", "mode-medium"]])
+    clippy("bindings/wasm/Cargo.toml", ["--target", "wasm32-unknown-unknown", ...features], {
+      RUSTFLAGS: undefined,
+      CARGO_ENCODED_RUSTFLAGS: "-C\x1ftarget-feature=+simd128",
+    });
 }
 process.exitCode = failed ? 1 : 0;

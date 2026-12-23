@@ -19,7 +19,7 @@ sys.path.insert(0, str(ROOT / "bindings/python/src"))
 from tapirscan import Mode, PixelImage, Scanner
 
 
-def check(package: Path) -> None:
+def check() -> None:
     """Exercise layouts, physical copies, metadata, work limits and supplements."""
     destination = ROOT / "build/rust-parity"
     destination.mkdir(parents=True, exist_ok=True)
@@ -127,7 +127,7 @@ def check(package: Path) -> None:
             "--offline",
             "--release",
             "--manifest-path",
-            str(package / "Cargo.toml"),
+            str(ROOT / "bindings/rust/Cargo.toml"),
             "--test",
             "parity",
             "--",
@@ -140,4 +140,4 @@ def check(package: Path) -> None:
 
 
 if __name__ == "__main__":
-    check(Path(sys.argv[1]).resolve())
+    check()

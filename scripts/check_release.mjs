@@ -12,8 +12,8 @@ const lock = JSON.parse(read("bindings/javascript/package-lock.json"));
 const versions = [
   ["Python", field(project, "version")],
   ["Rust", field(read("bindings/rust/Cargo.toml"), "version")],
-  ["C facade", field(read("bindings/c/Cargo.toml.in"), "version")],
-  ["WASM adapter", field(read("bindings/wasm/Cargo.toml.in"), "version")],
+  ["C facade", field(read("bindings/c/Cargo.toml"), "version")],
+  ["WASM adapter", field(read("bindings/wasm/Cargo.toml"), "version")],
   ["Dart", read("bindings/flutter/pubspec.yaml").match(/^version:\s*(\S+)/m)?.[1]],
   ["C++", read("bindings/cpp/CMakeLists.txt").match(/project\(Tapirscan VERSION (\S+)/)?.[1]],
   [
@@ -74,9 +74,9 @@ const issues = [
     ),
     `Add ## ${npm.version} to bindings/flutter/CHANGELOG.md, which pub.dev shows`,
   ],
-  ...["bindings/javascript/LICENSE", "bindings/python/LICENSE", "bindings/flutter/LICENSE"].map(
-    (path) => [existsSync(new URL(path, root)), `Include the project license in ${path}`],
-  ),
+  ...["flutter", "javascript", "python", "rust"]
+    .map((name) => `bindings/${name}/LICENSE`)
+    .map((path) => [existsSync(new URL(path, root)), `Include the project license in ${path}`]),
 ]
   .filter(([ok]) => !ok)
   .map(([, message]) => message)

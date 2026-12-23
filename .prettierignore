@@ -16,6 +16,5 @@ benchmark/results/**
 benchmark/reports/**
 js/camera-demo/src/vendor/**
 
-multiformat/**
 bindings/javascript/src/host64.ts
 bindings/javascript/src/multiformat-host.ts

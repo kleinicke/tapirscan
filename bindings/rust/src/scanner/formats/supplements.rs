@@ -1,0 +1,133 @@
+//! EAN-2/EAN-5 supplements for the `read` and `require` policies.
+//!
+//! Supplements concern retail reads only. The scan itself runs exactly as with the
+//! `ignore` policy, so every other format reads the same with or without them; this
+//! stage then reads the supplement beside every EAN/UPC result from grayscale
+//! profiles across the decoded symbol (`barcode_multiformat::addon_profile`) and,
+//! under `require`, withholds retail results without one.
+
+use super::EanAddOnPolicy;
+use crate::multiformat::numeric::f64_f32;
+use crate::scanner::{Image, ScanOptions};
+use crate::types::{EngineScan, UndecodedRegion};
+use serde_json::{Value, json};
+
+/// Grayscale profiles across an EAN/UPC result on which the supplement reader looks for a
+/// supplement in Low and in Medium; two must agree. The extra profiles cross supplements that
+/// only part of the symbol height shows sharply.
+const SUPPLEMENT_PROFILES: [usize; 2] = [3, 5];
+
+/// Attach supplements to the retail results of `scan`, a multiple-result scan under
+/// the `ignore` policy, then apply `policy` and the caller's single-result option.
+pub(super) fn apply(
+    image: Image<'_>,
+    options: ScanOptions,
+    policy: EanAddOnPolicy,
+    scan: &mut EngineScan,
+) {
+    let start = crate::timer::Timer::start();
+    let pixel =
+        |x: usize, y: usize| f64_f32(image.fixed_luminance(y * image.stride + x * image.channels));
+    // `ignore` only reaches here for a composite selection, for the rest below.
+    let attach = policy != EanAddOnPolicy::Ignore;
+    for barcode in scan.barcodes.iter_mut().filter(|_| attach) {
+        if crate::scanner::read::is_retail(barcode.format.as_str()) {
+            barcode.ean_add_on = crate::multiformat::addon_profile::read(
+                pixel,
+                image.width,
+                image.height,
+                &barcode.polygon.map(|point| point.map(f64_f32)),
+                barcode.format.as_str(),
+                &barcode.text,
+                SUPPLEMENT_PROFILES[usize::from(options.effort.is_medium())],
+            );
+        }
+    }
+    let mut withheld = Vec::new();
+    if policy == EanAddOnPolicy::Require {
+        scan.barcodes.retain(|barcode| {
+            let keep = !crate::scanner::read::is_retail(barcode.format.as_str())
+                || barcode.ean_add_on.is_some();
+            if !keep {
+                withheld.push((barcode.format, barcode.polygon));
+            }
+            keep
+        });
+    }
+    if options.include_regions {
+        scan.undecoded.extend(
+            withheld
+                .into_iter()
+                .map(|(format, polygon)| UndecodedRegion {
+                    format: Some(format),
+                    polygon,
+                }),
+        );
+    }
+    if let Some(raw) = &mut scan.diagnostics {
+        update_diagnostics(
+            raw,
+            scan.barcodes.as_slice(),
+            start.elapsed().as_secs_f64() * 1000.0,
+        );
+    }
+}
+
+/// Mirror the supplements and the kept results in the raw diagnostics.
+fn update_diagnostics(raw: &mut Value, barcodes: &[crate::types::Barcode], elapsed_ms: f64) {
+    if let Some(reads) = raw["scan"]["barcodes"].as_array_mut() {
+        let mut kept = Vec::new();
+        let mut used = vec![false; barcodes.len()];
+        for read in reads.drain(..) {
+            let polygon =
+                <crate::scanner::Quad as serde::Deserialize>::deserialize(&read["polygon"]).ok();
+            let found = barcodes.iter().enumerate().position(|(i, b)| {
+                !used[i]
+                    && read["format"].as_str() == Some(b.format.as_str())
+                    && read["text"].as_str() == Some(b.text.as_str())
+                    && polygon.as_ref() == Some(&b.polygon)
+            });
+            if let Some(i) = found {
+                used[i] = true;
+                let mut read = read;
+                if let Some(addon) = &barcodes[i].ean_add_on {
+                    read["eanAddOn"] = json!(addon);
+                }
+                kept.push(read);
+            }
+        }
+        for (rank, read) in kept.iter_mut().enumerate() {
+            if read.get("rank").is_some() {
+                read["rank"] = json!(rank + 1);
+            }
+        }
+        *reads = kept;
+    }
+    if let Some(total) = raw["elapsedMs"].as_f64() {
+        raw["elapsedMs"] = json!(total + elapsed_ms);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn retained_supplement_diagnostics_follow_the_physical_copy() {
+        let first = serde_json::json!({
+            "format": "EAN13", "text": "4006381333931", "support": 3,
+            "rank": 1, "polygon": [[10, 10], [105, 10], [105, 35], [10, 35]]
+        });
+        let mut second = first.clone();
+        second["rank"] = serde_json::json!(2);
+        second["polygon"] = serde_json::json!([[10, 50], [105, 50], [105, 75], [10, 75]]);
+        let mut retained: crate::types::Barcode =
+            serde_json::from_value(second.clone()).expect("valid second copy");
+        retained.ean_add_on = Some("05".to_owned());
+        let mut raw = serde_json::json!({"scan": {"barcodes": [first, second]}});
+        super::update_diagnostics(&mut raw, &[retained], 0.);
+        let reads = raw["scan"]["barcodes"].as_array().expect("barcode list");
+        assert_eq!(reads.len(), 1);
+        assert_eq!(reads[0]["polygon"], second["polygon"]);
+        assert_eq!(reads[0]["eanAddOn"], "05");
+        assert_eq!(reads[0]["rank"], 1);
+    }
+}

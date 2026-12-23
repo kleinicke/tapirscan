@@ -50,7 +50,7 @@ class BuildWithLibraries(build_py):
         super().run()
         package = Path(self.build_lib) / "tapirscan"
         shutil.copy2(
-            Path(__file__).resolve().parents[2] / "multiformat/THIRD_PARTY_NOTICES.md",
+            root / "bindings/rust/THIRD_PARTY_NOTICES.md",
             package / "THIRD_PARTY_NOTICES.md",
         )
         destination = package / "_native"

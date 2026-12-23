@@ -73,5 +73,5 @@ write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/TapirscanConfigVer
 install(EXPORT TapirscanTargets NAMESPACE tapirscan:: DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/Tapirscan)
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/TapirscanConfig.cmake" "${CMAKE_CURRENT_BINARY_DIR}/TapirscanConfigVersion.cmake" DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/Tapirscan)
 
-install(FILES ../../LICENSE ../../multiformat/THIRD_PARTY_NOTICES.md
+install(FILES ../../LICENSE ../../bindings/rust/THIRD_PARTY_NOTICES.md
   DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/tapirscan)

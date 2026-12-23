@@ -14,9 +14,9 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG = ROOT / "config/formats.json"
 OUTPUTS = {
-    ROOT / "multiformat/src/formats.rs": "rust_bits",
-    ROOT / "bindings/rust/src/format_registry.rs": "rust_registry",
-    ROOT / "bindings/rust/api/format.rs": "rust_format",
+    ROOT / "bindings/rust/src/multiformat/formats.rs": "rust_bits",
+    ROOT / "bindings/rust/src/scanner/format_registry.rs": "rust_registry",
+    ROOT / "bindings/rust/src/format.rs": "rust_format",
     ROOT / "bindings/javascript/src/multiformat/format-registry.ts": "typescript",
     ROOT / "bindings/python/src/tapirscan/_format_registry.py": "python",
     ROOT / "bindings/c/include/tapirscan_formats.h": "c",
@@ -36,7 +36,7 @@ WRITER_OUTPUTS = {
 }
 CONTENT_CONFIG = ROOT / "config/content_kinds.json"
 CONTENT_OUTPUTS = {
-    ROOT / "bindings/rust/api/content_kind.rs": "rust",
+    ROOT / "bindings/rust/src/content_kind.rs": "rust",
     ROOT / "bindings/javascript/src/content-kind.ts": "typescript",
     ROOT / "bindings/python/src/tapirscan/_content_registry.py": "python",
     ROOT / "bindings/c/include/tapirscan_content_kinds.h": "c",

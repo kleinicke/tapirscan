@@ -14,9 +14,8 @@ import sys
 from pathlib import Path
 from typing import cast
 
-from build_native import TARGET, apple_link_arguments, cargo_env, prepare_native_crate
+from build_native import NATIVE, TARGET, apple_link_arguments, cargo_env
 from native_identity import cargo_artifact, source_identity
-from prepare_rust import prepared_package
 
 from build import ROOT
 
@@ -70,7 +69,6 @@ def host_target(env: dict[str, str]) -> str:
 
 
 def build(
-    public_crate: Path,
     target: str,
     destination: Path,
     linker: str | None,
@@ -78,7 +76,6 @@ def build(
 ) -> Path:
     """Build the C ABI cdylib for `target` and copy it into `destination`."""
     identity = source_identity(ROOT)
-    native = prepare_native_crate(public_crate)
     env = cargo_env(TARGET)
     env["RUSTUP_TOOLCHAIN"] = cast("str", identity["toolchain"])
     # A host build shares build_native.py's cache and compiler flags.
@@ -102,12 +99,13 @@ def build(
             "cargo",
             "rustc",
             "--offline",
+            "--locked",
             "--release",
             "--lib",
             "--message-format=json-render-diagnostics",
             *(["--target", target] if cross else []),
             "--manifest-path",
-            str(native / "Cargo.toml"),
+            str(NATIVE / "Cargo.toml"),
             "--",
             *link_arguments(target, linker, android_api),
         ],
@@ -117,7 +115,7 @@ def build(
         stdout=subprocess.PIPE,
         check=True,
     )
-    artifact = cargo_artifact(completed.stdout, native, name)
+    artifact = cargo_artifact(completed.stdout, NATIVE, name)
     destination.mkdir(parents=True, exist_ok=True)
     shutil.copy2(artifact, destination / name)
     # The hook rebuilds when any of these files changes: the native identity's
@@ -137,7 +135,5 @@ if __name__ == "__main__":
     parser.add_argument("--linker", help="Android NDK clang")
     parser.add_argument("--android-api", type=int, default=21)
     args = parser.parse_args()
-    public = ROOT / "build/crates/tapirscan"
-    with prepared_package(public, refresh=True):
-        output = build(public, args.target, args.output, args.linker, args.android_api)
+    output = build(args.target, args.output, args.linker, args.android_api)
     print(f"Built {output}", file=sys.stderr, flush=True)
