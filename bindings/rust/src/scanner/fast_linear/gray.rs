@@ -497,6 +497,57 @@ fn dark_lines(row: &[f32], swing: f32) -> Vec<usize> {
     lines
 }
 
+/// What the averaged row of a box shows of its bars.
+struct Shown {
+    /// The dark lines, and the usual distance between two of them in shares of the row.
+    lines: usize,
+    distance: f32,
+    /// The lines that are dark.
+    dark: usize,
+    /// The steepest edge, in shares of the contrast for each length of the row.
+    steepest: f32,
+    /// Mean correlation of the rows with their average, low in texture.
+    alike: f32,
+}
+impl Shown {
+    /// The `average` of `rows`, all cut to the box.
+    fn on(average: &[f32], rows: impl ExactSizeIterator<Item = Vec<f32>>) -> Self {
+        /// Shares of the contrast that every line and a dark one has.
+        const FAINT: f32 = 0.05;
+        const DARK: f32 = 0.3;
+        let [low, high] = extremes(average);
+        let lines = dark_lines(average, FAINT * (high - low));
+        let mut apart: Vec<_> = lines.windows(2).map(|pair| pair[1] - pair[0]).collect();
+        apart.sort_unstable();
+        let usual = apart.get(apart.len() / 2).copied().unwrap_or(average.len());
+        let count = usize_f32(rows.len());
+        let edges = average.windows(2).map(|pair| (pair[1] - pair[0]).abs());
+        Self {
+            lines: lines.len(),
+            distance: usize_f32(usual) / usize_f32(average.len()),
+            dark: dark_lines(average, DARK * (high - low)).len(),
+            steepest: edges.fold(0., f32::max) / (high - low) * usize_f32(average.len()),
+            alike: rows.map(|row| agreement(&row, average)).sum::<f32>() / count,
+        }
+    }
+    /// Whether the row can be that of `symbol`, some of whose bars blur may hide.
+    fn can_be(&self, symbol: Symbol) -> bool {
+        /// Usual modules between two lines of a symbol that shows all its bars: at most 4.
+        const APART: f32 = 4.4;
+        /// Lengths of the steepest edge between two lines from which on no blur hides a bar
+        /// there.
+        const SHARP: f32 = 4.;
+        /// Correlation of the rows and share of the bars that only texture stays below.
+        const ALIKE: f32 = 0.85;
+        const BARS: f32 = 0.75;
+        let sparse = self.distance * usize_f32(symbol.modules()) > APART;
+        // Beside faint lines only, the steepest edge is none of a bar.
+        let sharp = 4 * self.dark >= self.lines && self.distance * self.steepest > SHARP;
+        let few = usize_f32(self.lines) < BARS * usize_f32(symbol.bars());
+        !(sparse && sharp || few && self.alike < ALIKE)
+    }
+}
+
 /// Dark lines between two gaps: the shares of the row that they take, and how many are seen
 /// apart, which are at most the bars of the symbol.
 struct Part {
@@ -698,6 +749,12 @@ fn read_gray_symbol(
     let at = |u: f64| f64_f32(((u + PAD) / (1. + 2. * PAD) * last + 0.5) / group - 0.5);
     let share = |x: f32| ((f64::from(x) + 0.5) * group - 0.5) / last * (1. + 2. * PAD) - PAD;
     let inner = [at(0.), at(1.)];
+    let within = f32_usize(inner[0].max(0.))..f32_usize(inner[1]);
+    let rows = || apart.chunks(count).map(|row| grouped(row, 1.));
+    let shown = Shown::on(
+        &row[within.clone()],
+        rows().map(|row| row[within.clone()].to_vec()),
+    );
     let read = |row: &[f32], selected: u64| {
         [
             (EAN13 | UPCA, Symbol::Ean13, "EAN13"),
@@ -709,6 +766,7 @@ fn read_gray_symbol(
             // A part of a long symbol can read as a short one: always look for the long one.
             (symbol == Symbol::Ean13 || selected & formats != 0)
                 && bars.is_none_or(|bars| bars <= symbol.bars() + SPARE_BARS)
+                && shown.can_be(symbol)
         })
         .find_map(|(formats, symbol, format)| {
             let found = either_polarity(row, inner, |row| gray_ean::read(symbol, row, inner))?;
@@ -726,11 +784,7 @@ fn read_gray_symbol(
     // Bars under glare can look like those of another number. Texture that is dark only in some
     // rows imitates the short symbols.
     let long = Some(selected & (EAN13 | UPCA)).filter(|long| *long != 0);
-    let found = long.and_then(|long| {
-        let within = f32_usize(inner[0].max(0.))..f32_usize(inner[1]);
-        let rows = apart.chunks(count).map(|row| grouped(row, 1.));
-        read(&without_glare(rows, &row, within)?, long)
-    });
+    let found = long.and_then(|long| read(&without_glare(rows(), &row, within)?, long));
     Ok(found.or_else(|| read(&row, selected)))
 }
 
@@ -998,7 +1052,7 @@ pub(crate) fn agreement(upper: &[f32], lower: &[f32]) -> f32 {
 
 #[cfg(test)]
 mod side_by_side_tests {
-    use super::{sharpened, side_by_side, stretched};
+    use super::{Shown, Symbol, sharpened, side_by_side, stretched};
     use crate::{Gray, multiformat::numeric::f32_u8};
 
     /// Symbols of 17 dark lines on light ground, in modules of four samples.
@@ -1077,6 +1131,31 @@ mod side_by_side_tests {
         merged[21] = 14;
         merged.extend([4, 2].repeat(18));
         assert!(side_by_side(&lines(&merged, 1, |_| 40.)).is_none());
+    }
+    #[test]
+    fn only_blur_explains_missing_bars() {
+        let blurred = |row: &[f32], width: usize| -> Vec<f32> {
+            let mean = |part: &[f32]| part.iter().sum::<f32>() / super::usize_f32(width);
+            row.windows(width).map(mean).collect()
+        };
+        let can_be = |row: &[f32], other: &[f32]| {
+            let average = |(a, b): (&f32, &f32)| (a + b) / 2.;
+            let average: Vec<f32> = row.iter().zip(other).map(average).collect();
+            let shown = Shown::on(&average, [row.to_vec(), other.to_vec()].into_iter());
+            [Symbol::Ean13, Symbol::Ean8, Symbol::Upce].map(|symbol| shown.can_be(symbol))
+        };
+        // Twelve bars six modules apart: too far for the long symbols, unless blur hides others.
+        let mut far = [2, 4].repeat(12);
+        far.pop();
+        let clear = lines(&far, 1, |_| 40.);
+        assert_eq!(can_be(&clear, &clear), [false, false, true]);
+        let faint = blurred(&clear, 11);
+        assert_eq!(can_be(&faint, &faint), [true; 3]);
+        // The sharp edge belongs to the dark area beside bars that glare washed out.
+        let washed = [lines(&far, 1, |_| 190.), vec![20.; 40]].concat();
+        assert_eq!(can_be(&washed, &washed), [true; 3]);
+        // Rows of which each has its bars elsewhere, as in texture.
+        assert_eq!(can_be(&faint[8..], &faint), [false; 3]);
     }
     #[test]
     fn a_box_on_part_of_a_symbol_is_stretched_to_the_gaps_beside_it() {
