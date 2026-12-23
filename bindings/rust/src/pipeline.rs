@@ -122,6 +122,13 @@ pub(super) fn scan(
             &mut scanner.fast_profiles,
         )?;
     }
+    read_neighbours(
+        image,
+        context.selected,
+        &mut scan,
+        &mut short,
+        &mut scanner.fast_profiles,
+    )?;
     drop_short_ghosts(&scan, &mut short);
     finish_primary(&mut scan, image, consolidate);
     Ok(Result {
@@ -366,6 +373,43 @@ fn recover_gray_retail(
             }
         }
     }
+    admit_primary_reads(image, scan, protected, primary)
+}
+
+/// Read the retail symbols of a sheet beside those already read, and beside these in turn: many
+/// a symbol on it has no box of its own.
+fn read_neighbours(
+    image: Image<'_>,
+    selected: u64,
+    scan: &mut super::ScanResult,
+    short: &mut Vec<super::read::Read>,
+    sampler: &mut barcode_research_core::fast_profile::Sampler,
+) -> std::result::Result<(), Error> {
+    let im = checked_image(image)?;
+    let primary = scan.frame.barcodes.iter().map(|b| b.detection.polygon);
+    let mut places: Vec<Quad> = primary
+        .chain(short.iter().map(|read| read.polygon))
+        .collect();
+    if places.len() < crate::SHEET_READS {
+        return Ok(());
+    }
+    let mut found = Vec::new();
+    let mut next = 0;
+    while let Some(&place) = places.get(next) {
+        next += 1;
+        for after in [false, true] {
+            let taken = |q: &Quad| {
+                let same = |old| super::geometry::overlap_quads(old, q).0 >= SAME_SYMBOL;
+                places.iter().any(same)
+            };
+            let reads = super::fast_linear::read_beside(im, place, after, taken, selected, sampler);
+            places.extend(reads.iter().map(|read| read.polygon));
+            found.extend(reads);
+        }
+    }
+    let (primary, others): (Vec<_>, _) = found.into_iter().partition(|r| r.format == "EAN13");
+    short.extend(others);
+    let protected = protected_primary(image, &scan.frame.barcodes);
     admit_primary_reads(image, scan, protected, primary)
 }
 

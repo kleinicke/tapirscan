@@ -408,32 +408,90 @@ fn side_by_side(row: &[f32]) -> Option<Vec<Part>> {
     (parts.len() > 1).then_some(parts)
 }
 
+/// The groups of bars between gaps that rows from share `ends[0]` to `ends[1]` of the length of
+/// box `q` cross, judged by the contrast and the distance of the bars between the shares `own`.
+fn groups(
+    im: ImageView<'_>,
+    q: Quad,
+    ends: [f64; 2],
+    own: [f64; 2],
+    sampler: &mut Sampler,
+) -> Vec<Part> {
+    const ROWS: [f64; 5] = [0.3, 0.4, 0.5, 0.6, 0.7];
+    let total = ends[1] - ends[0];
+    let count = samples(q, total);
+    let last = usize_f64(count - 1);
+    let row = sum_rows(im, q, ends, ROWS, count, sampler);
+    let [from, to] = own.map(|u| f64_usize((u - ends[0]) / total * last));
+    let [low, high] = extremes(&row[from..=to]);
+    let bars = dark_lines(&row, SWING * (high - low));
+    let within = bars.partition_point(|&bar| bar < from)..bars.partition_point(|&bar| bar <= to);
+    let Some(distance) = usual_distance(&bars[within]) else {
+        return Vec::new();
+    };
+    let share = |at: f64| at / last * total + ends[0];
+    bars.chunk_by(|a, b| usize_f64(b - a) < GAP * distance)
+        .map(|group| {
+            let [first, last] = [group[0], group[group.len() - 1]].map(usize_f64);
+            Part {
+                ends: [first - distance / 6., last + distance / 6.].map(share),
+                bars: group.len(),
+            }
+        })
+        .collect()
+}
+
 /// Box `q` stretched over the bars that go on beyond its ends, up to a gap on either side, and
 /// their number: a symbol about a pixel per module, or close to others, is often located only
 /// in part. `None` if it barely grows.
 fn stretched(im: ImageView<'_>, q: Quad, sampler: &mut Sampler) -> Option<(Quad, usize)> {
-    const ROWS: [f64; 5] = [0.3, 0.4, 0.5, 0.6, 0.7];
     /// Box lengths looked at beyond either end.
     const REACH: f64 = 1.5;
     /// Least growth at an end, in lengths of the box.
     const GROWTH: f64 = 0.05;
-    let total = 1. + 2. * REACH;
-    let count = samples(q, total);
-    let last = usize_f64(count - 1);
-    let row = sum_rows(im, q, [-REACH, 1. + REACH], ROWS, count, sampler);
-    let [from, middle, to] = [0., 0.5, 1.].map(|u| f64_usize((u + REACH) / total * last));
-    let [low, high] = extremes(&row[from..=to]);
-    let bars = dark_lines(&row, SWING * (high - low));
-    let within = bars.partition_point(|&bar| bar < from)..bars.partition_point(|&bar| bar <= to);
-    let distance = usual_distance(&bars[within])?;
-    let symbol = bars
-        .chunk_by(|a, b| usize_f64(b - a) < GAP * distance)
-        .find(|symbol| symbol[symbol.len() - 1] >= middle)?;
-    let ends = [symbol[0], symbol[symbol.len() - 1]].map(usize_f64);
-    let [from, to] =
-        [ends[0] - distance / 6., ends[1] + distance / 6.].map(|x| x / last * total - REACH);
+    let symbol = groups(im, q, [-REACH, 1. + REACH], [0., 1.], sampler)
+        .into_iter()
+        .find(|group| group.ends[1] >= 0.5)?;
+    let [from, to] = symbol.ends;
     let grown = from < 0.5 && (from < -GROWTH || to > 1. + GROWTH);
-    grown.then(|| (quad(q, from, to, 0., 1.), symbol.len()))
+    grown.then(|| (quad(q, from, to, 0., 1.), symbol.bars))
+}
+
+/// The retail symbols of the selected formats next to the one in box `q`, before its start or
+/// `after` its end, unless their place is `taken`.
+#[cfg(not(feature = "low"))]
+pub(crate) fn read_beside(
+    im: ImageView<'_>,
+    q: Quad,
+    after: bool,
+    taken: impl Fn(&Quad) -> bool,
+    selected: u64,
+    sampler: &mut Sampler,
+) -> Vec<Read> {
+    /// Box lengths looked at, and how far a box may reach over its symbol's end.
+    const REACH: f64 = 2.;
+    const OVER: f64 = 0.05;
+    let next = if after {
+        groups(im, q, [0.5, 1. + REACH], [0.5, 1.], sampler)
+            .into_iter()
+            .find(|group| group.bars >= BARS && group.ends[0] > 1. - OVER)
+    } else {
+        groups(im, q, [-REACH, 0.5], [0., 0.5], sampler)
+            .into_iter()
+            .rfind(|group| group.bars >= BARS && group.ends[1] < OVER)
+    };
+    let Some(Part { ends, bars }) = next else {
+        return Vec::new();
+    };
+    let q = quad(q, ends[0], ends[1], 0., 1.);
+    if taken(&q) {
+        return Vec::new();
+    }
+    let q = along_bars(im, q, sampler);
+    match read_gray_symbol(im, q, selected, Some(bars), sampler) {
+        Ok(Some(read)) => by_rows(im, read, selected, sampler),
+        _ => Vec::new(),
+    }
 }
 
 /// The retail symbol of the selected formats in box `q`, which has at least about as many

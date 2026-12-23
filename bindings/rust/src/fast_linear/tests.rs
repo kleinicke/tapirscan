@@ -472,3 +472,26 @@ fn speck_retries_stay_bounded_in_boxes_without_reads() {
     candidate.admit(read, 0., 1., 0, 0.5);
     assert!(despeckle(&mut candidate, &mut sampler));
 }
+
+/// On a sheet, the box of a symbol leads to those beside it.
+#[cfg(not(feature = "low"))]
+#[test]
+fn the_symbols_beside_a_read_one_are_read() {
+    const EAN8: &str = "1010001011010111101111010110111010101001110111001010001001011100101";
+    let ean13 = "10100011010100111001001101100010010001011100101010111001010001001010000111010011100101001110101";
+    let bits = [EAN8, ean13, EAN8].join(&"0".repeat(16));
+    let (pixels, width, height) = blurred(bits.as_bytes());
+    let view = crate::ImageView::new(&pixels, width, height, 1, width).unwrap();
+    let mut sampler = barcode_research_core::fast_profile::Sampler::default();
+    // The EAN-13 in the middle, two pixels per module.
+    let [left, right] = [67. + 16., 67. + 16. + 95.].map(|module| 40. + 2. * module);
+    let place = [[left, 40.], [right, 40.], [right, 160.], [left, 160.]];
+    for after in [false, true] {
+        let mut read =
+            |taken| super::read_beside(view, place, after, |_| taken, RETAIL_MASK, &mut sampler);
+        let reads = read(false);
+        assert_eq!(reads.len(), 1);
+        assert_eq!(reads[0].text, "96385074");
+        assert_eq!(read(true).len(), 0);
+    }
+}

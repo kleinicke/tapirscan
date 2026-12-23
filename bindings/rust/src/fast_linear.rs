@@ -17,6 +17,8 @@ use barcode_research_core::{
 mod gray;
 #[cfg(not(feature = "low"))]
 mod recovery;
+#[cfg(not(feature = "low"))]
+pub(crate) use gray::read_beside;
 pub(crate) use gray::{gray_symbologies, read_gray_retail, recover_gray_linear};
 #[cfg(not(feature = "low"))]
 pub(crate) use recovery::{recover_proposals, recover_sheet};
