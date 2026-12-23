@@ -9,42 +9,33 @@ mod curves;
 mod refinement;
 pub(crate) mod upscale;
 
-/// Mode-dependent Aztec recovery and its work budgets.
+/// Work budgets of the Aztec recovery.
 #[derive(Clone, Copy, Debug)]
 pub struct Policy {
-    /// Source-gray recovery: refined transforms, confirmation of corrected Runes
-    /// and curved-grid sampling. Without it a Rune is accepted on its first decode.
-    pub gray_recovery: bool,
-    /// Retry unread bullseyes on the foreground thresholds of the source gray.
-    pub contrast: bool,
     /// Sampled pixels for refining the strongest transforms on source gray.
-    pub refine_budget: usize,
+    pub refine: usize,
     /// Modules sampled for curved-grid hypotheses.
-    pub curve_budget: usize,
+    pub curve: usize,
     /// Modules sampled for bowed-grid hypotheses.
-    pub bow_budget: usize,
+    pub bow: usize,
     /// Modules sampled with module-local thresholds.
-    pub adaptive_budget: usize,
+    pub adaptive: usize,
 }
 
 impl Policy {
     /// Low: live-camera budgets, without bowed or adaptive sampling.
     pub const LOW: Self = Self {
-        gray_recovery: true,
-        contrast: true,
-        refine_budget: 10_000,
-        curve_budget: 20_000,
-        bow_budget: 0,
-        adaptive_budget: 0,
+        refine: 10_000,
+        curve: 20_000,
+        bow: 0,
+        adaptive: 0,
     };
     /// Medium.
     pub const STANDARD: Self = Self {
-        gray_recovery: true,
-        contrast: true,
-        refine_budget: 100_000,
-        curve_budget: 150_000,
-        bow_budget: 50_000,
-        adaptive_budget: 50_000,
+        refine: 100_000,
+        curve: 150_000,
+        bow: 50_000,
+        adaptive: 50_000,
     };
     /// The policy of scanner mode `mode` (0 Low, 1 Medium).
     #[must_use]
@@ -62,7 +53,7 @@ struct Center {
     texture: bool,
 }
 fn cross(
-    bits: &impl Fn(usize) -> bool,
+    bits: &[bool],
     w: usize,
     h: usize,
     x: usize,
@@ -70,16 +61,16 @@ fn cross(
     vertical: bool,
     expected: f32,
 ) -> Option<(f32, f32)> {
-    if !bits(y * w + x) {
+    if !bits[y * w + x] {
         return None;
     }
     let limit = if vertical { h } else { w };
     let pixel = |at: usize| {
         crate::count_finder_work(1);
         if vertical {
-            bits(at * w + x)
+            bits[at * w + x]
         } else {
-            bits(y * w + at)
+            bits[y * w + at]
         }
     };
     let mut start = if vertical { y } else { x };
@@ -139,49 +130,21 @@ const SHEET_READS: usize = 8;
 #[cfg(test)]
 fn centers_with_rows(bits: &[bool], w: usize, h: usize) -> (Vec<Center>, bool) {
     let rows = binarization::RowOffsets::new(bits, w, h);
-    centers_from_runs(
-        w,
-        h,
-        &|i| bits[i],
-        |y, out| rows.copy_or_extract(y, &bits[y * w..(y + 1) * w], out),
-        false,
-        false,
-    )
-}
-/// Verified bullseye proposals by support for one foreground cut, and whether the
-/// check budget cut rows short.
-fn centers_gray(gray: &[u8], w: usize, h: usize, cut: u8) -> (Vec<Center>, bool) {
-    let mut row = vec![false; w];
-    let bits = |i: usize| gray[i] <= cut;
-    let (mut found, limited) = centers_from_runs(
-        w,
-        h,
-        &bits,
-        |y, out| {
-            for (target, &value) in row.iter_mut().zip(&gray[y * w..(y + 1) * w]) {
-                *target = value <= cut;
-            }
-            crate::transition_offsets_into(&row, out);
-        },
-        false,
-        false,
-    );
-    found.retain(|c| is_bullseye(&bits, w, h, c));
-    (found, limited)
+    centers_from_runs(w, h, bits, &rows, false, false)
 }
 /// Two gradient directions and rings along both diagonals. The oblique test reads
 /// at most 116 pixels, the direction test about 600, so it runs second.
-fn is_bullseye(bits: &impl Fn(usize) -> bool, w: usize, h: usize, c: &Center) -> bool {
+fn is_bullseye(bits: &[bool], w: usize, h: usize, c: &Center) -> bool {
     has_oblique_rings(bits, w, h, c, 3)
-        && binarization::has_two_directions_by(bits, w, h, c.x, c.y, c.module * 5.)
+        && binarization::has_two_directions(bits, w, h, c.x, c.y, c.module * 5.)
 }
 /// Bullseye centers on the rows of the row step, or with `skipped` on the rows between them;
 /// `wide` also checks rows one module beside a center.
 fn centers_from_runs(
     w: usize,
     h: usize,
-    bits: &impl Fn(usize) -> bool,
-    mut copy_rows: impl FnMut(usize, &mut Vec<usize>),
+    bits: &[bool],
+    rows: &binarization::RowOffsets,
     skipped: bool,
     wide: bool,
 ) -> (Vec<Center>, bool) {
@@ -202,13 +165,13 @@ fn centers_from_runs(
     let mut limited = false;
     for y in (0..h).filter(scanned) {
         available += w;
-        copy_rows(y, &mut offsets);
+        rows.copy_or_extract(y, &bits[y * w..(y + 1) * w], &mut offsets);
         // A short row skips windows inside periodic textures and checks the
         // windows whose equal runs end first. A bullseye's end one run (compact)
         // or three runs (full) beyond the window, unless the reference grid
         // through a full symbol's center continues them to its edge.
         let allowed = available / (2 * PIXELS_PER_CHECK);
-        let (first_dark, end) = (usize::from(!bits(y * w)), offsets.len().saturating_sub(9));
+        let (first_dark, end) = (usize::from(!bits[y * w]), offsets.len().saturating_sub(9));
         let plan = plans.starts(&mut starts, &offsets, first_dark, end, (1, 7), allowed, y);
         let short = plan.is_some();
         limited |= plan == Some(true);
@@ -357,7 +320,7 @@ fn bullseye_runs(offsets: &[usize], i: usize, beside: bool) -> Option<f32> {
 /// modules along the row and across it, to the first index, and to the second its place and
 /// module after a cross check along its own row.
 fn insert_center(
-    bits: &impl Fn(usize) -> bool,
+    bits: &[bool],
     [w, h]: [usize; 2],
     run: [usize; 2],
     [cy, module, my]: [f32; 3],
@@ -380,7 +343,7 @@ fn insert_center(
 /// center (1:1:1:3:1:1:1): the column through the long run reaches the center within one
 /// and a half modules. Returns the cross checks made, which the row budget pays.
 fn beside_centers(
-    bits: &impl Fn(usize) -> bool,
+    bits: &[bool],
     [w, h]: [usize; 2],
     y: usize,
     offsets: &[usize],
@@ -400,7 +363,7 @@ fn beside_centers(
         let Some((cy, my)) = (1..=reach)
             .flat_map(|d| [y.checked_sub(d), Some(y + d).filter(|&v| v < h)])
             .flatten()
-            .find(|&row| bits(row * w + x))
+            .find(|&row| bits[row * w + x])
             .and_then(|row| cross(bits, w, h, x, row, true, module))
         else {
             continue;
@@ -426,13 +389,7 @@ fn beside_centers(
 const PIXELS_PER_CHECK: usize = 16;
 // Parallel stripes can satisfy both axis scans at 45 degrees. A bullseye also
 // crosses several rings in both diagonal directions, independent of its pose.
-fn has_oblique_rings(
-    bits: &impl Fn(usize) -> bool,
-    w: usize,
-    h: usize,
-    center: &Center,
-    required: usize,
-) -> bool {
+fn has_oblique_rings(bits: &[bool], w: usize, h: usize, center: &Center, required: usize) -> bool {
     let diagonal = std::f32::consts::FRAC_1_SQRT_2;
     for (dx, dy) in [(diagonal, diagonal), (-diagonal, diagonal)] {
         for sign in [-1., 1.] {
@@ -447,7 +404,7 @@ fn has_oblique_rings(
                     break;
                 }
                 crate::count_finder_work(1);
-                let bit = bits((y).cast_unsigned() * w + (x).cast_unsigned());
+                let bit = bits[y.cast_unsigned() * w + x.cast_unsigned()];
                 if previous.is_some_and(|p| p != bit) {
                     transitions += 1;
                 }
@@ -617,7 +574,7 @@ fn select_candidates(
         if verified > MAX_CANDIDATES {
             break;
         }
-        let bullseye = is_bullseye(&|i| bits[i], w, h, c);
+        let bullseye = is_bullseye(bits, w, h, c);
         *check = Some(bullseye);
         verified += usize::from(bullseye);
     }
@@ -629,7 +586,7 @@ fn select_candidates(
     let more = verified > MAX_CANDIDATES || proposals.len() > MAX_FITTED;
     proposals.truncate(MAX_FITTED);
     let kept = best_candidates(bits, w, h, proposals, |index, c| {
-        checked[index].unwrap_or_else(|| is_bullseye(&|i| bits[i], w, h, c))
+        checked[index].unwrap_or_else(|| is_bullseye(bits, w, h, c))
     });
     (kept, more)
 }
@@ -877,11 +834,9 @@ pub struct Search {
     pub limited: bool,
     /// Bullseye candidates that no threshold pass turned into a read.
     unresolved: Vec<(usize, Center)>,
-    refine_budget: usize,
-    curve_budget: usize,
-    bow_budget: usize,
     rune_gray_budget: usize,
-    adaptive_budget: usize,
+    /// What is left of the policy's budgets.
+    budget: Policy,
     policy: Policy,
 }
 impl Search {
@@ -891,11 +846,8 @@ impl Search {
             reads: Vec::new(),
             limited: false,
             unresolved: Vec::new(),
-            refine_budget: policy.refine_budget,
-            curve_budget: policy.curve_budget,
-            bow_budget: policy.bow_budget,
             rune_gray_budget: 8_192,
-            adaptive_budget: policy.adaptive_budget,
+            budget: policy,
             policy,
         }
     }
@@ -915,14 +867,7 @@ impl Search {
         let gray = images.gray();
         let (bits, rows) = images.get_with_runs(mode);
         // The global threshold also checks rows beside bullseye centers.
-        let (proposals, cut) = centers_from_runs(
-            w,
-            h,
-            &|i| bits[i],
-            |y, out| rows.copy_or_extract(y, &bits[y * w..(y + 1) * w], out),
-            skipped,
-            mode == 0,
-        );
+        let (proposals, cut) = centers_from_runs(w, h, bits, rows, skipped, mode == 0);
         let (candidates, left_out) = select_candidates(bits, w, h, proposals);
         self.limited |= cut || left_out;
         let input = Threshold {
@@ -953,7 +898,7 @@ impl Search {
         } = input;
         let mut results = std::mem::take(&mut self.reads);
         let mut limited = self.limited;
-        let mut refine_budget = self.refine_budget;
+        let mut refine_budget = self.budget.refine;
         'candidate: for c in candidates {
             if results.iter().any(|d| {
                 let p = d
@@ -1004,7 +949,7 @@ impl Search {
             let mut next_transform = 0;
             let original_count = transforms.len();
             loop {
-                if next_transform == original_count && self.policy.gray_recovery {
+                if next_transform == original_count {
                     let mut ranked: Vec<_> = transforms
                         .iter()
                         .take(12)
@@ -1040,27 +985,6 @@ impl Search {
                                 if let Some(read) =
                                     aztec::decode_rune(&rotate(&grid, 11, turn, mirror), 11)
                                 {
-                                    if !self.policy.gray_recovery {
-                                        results.push(Detection {
-                                            assembled_rows: false,
-                                            bytes: Some(read.bytes),
-                                            structured_append: read.structured_append,
-                                            reader_initialization: read.reader_initialization,
-                                            linked: false,
-                                            addon: None,
-                                            codabar_start_stop: None,
-                                            format: "Aztec".into(),
-                                            text: read.text,
-                                            polygon: [[0., 0.], [11., 0.], [11., 11.], [0., 11.]]
-                                                .map(|[x, y]| {
-                                                    qr_detect::map(&rune_transform, x, y)
-                                                }),
-                                            support: c.support,
-                                            error: crate::numeric::usize_f32(read.corrected),
-                                            gs1: false,
-                                        });
-                                        continue 'candidate;
-                                    }
                                     if template_error(bits, w, h, &centered(&base_transform, 9), 8)
                                         + read.corrected * 3
                                         > 8
@@ -1222,7 +1146,7 @@ impl Search {
                                 });
                                 continue 'candidate;
                             }
-                            if n <= 63 && self.policy.gray_recovery {
+                            if n <= 63 {
                                 curves::retain(
                                     &mut curve_seeds,
                                     curves::Input {
@@ -1292,9 +1216,9 @@ impl Search {
                 },
                 &curve_seeds,
                 c.support,
-                &mut self.curve_budget,
-                &mut self.bow_budget,
-                &mut self.adaptive_budget,
+                &mut self.budget.curve,
+                &mut self.budget.bow,
+                &mut self.budget.adaptive,
                 &mut limited,
             ) {
                 results.push(read);
@@ -1309,58 +1233,11 @@ impl Search {
         }
         self.reads = results;
         self.limited = limited;
-        self.refine_budget = refine_budget;
-    }
-    /// The foreground splits, where the frame has them.
-    fn contrast(
-        &mut self,
-        images: &mut binarization::Images<'_>,
-        w: usize,
-        h: usize,
-        regions: &mut crate::regions::Regions,
-    ) {
-        if !self.policy.contrast {
-            return;
-        }
-        let gray = images.gray();
-        for mode in [4, 6] {
-            let Some(cut) = images.foreground_cut(mode) else {
-                continue;
-            };
-            let (candidates, cut_short) = centers_gray(gray, w, h, cut);
-            self.limited |= cut_short;
-            let unresolved = candidates.iter().any(|c| {
-                !self.reads.iter().any(|d| {
-                    let p = d
-                        .polygon
-                        .iter()
-                        .fold([0., 0.], |a, p| [a[0] + p[0] * 0.25, a[1] + p[1] * 0.25]);
-                    (p[0] - c.x).hypot(p[1] - c.y) < c.module * 3.
-                })
-            });
-            if !unresolved {
-                self.limited |= candidates.len() > MAX_CANDIDATES;
-                continue;
-            }
-            let bits = images.get(mode);
-            self.limited |= candidates.len() > MAX_CANDIDATES;
-            let candidates = best_candidates(bits, w, h, candidates, |_, _| true);
-            self.threshold_candidates(
-                Threshold {
-                    bits,
-                    gray,
-                    width: w,
-                    height: h,
-                    mode,
-                },
-                regions,
-                candidates,
-            );
-        }
+        self.budget.refine = refine_budget;
     }
 }
 /// Read Aztec symbols with the shared threshold images: the four base
-/// thresholds, then the policy's contrast retries and, for `effort` above 0, the
+/// thresholds, then the foreground splits and, for `effort` above 0, the
 /// enlarged retry of [`Search::upscaled`].
 pub fn detect(
     w: usize,
@@ -1383,67 +1260,15 @@ pub fn detect(
             search.threshold(images, [w, h], mode, true, regions);
         }
     }
-    search.contrast(images, w, h, regions);
+    for mode in [4, 6] {
+        if images.has_split(mode) {
+            search.threshold(images, [w, h], mode, false, regions);
+        }
+    }
     if effort > 0 {
         search.upscaled(gray, w, h);
     }
     (search.reads, search.limited)
-}
-
-#[cfg(test)]
-mod lazy_threshold_tests {
-    use super::*;
-    fn compare(gray: &[u8], w: usize, h: usize, cut: u8) -> usize {
-        let bits: Vec<_> = gray.iter().map(|&v| v <= cut).collect();
-        let (mut eager, eager_cut) = centers_with_rows(&bits, w, h);
-        eager.retain(|c| is_bullseye(&|i| bits[i], w, h, c));
-        let (lazy, lazy_cut) = centers_gray(gray, w, h, cut);
-        assert_eq!(eager_cut, lazy_cut);
-        let values = |v: Vec<Center>| {
-            v.into_iter()
-                .map(|c| (c.x, c.y, c.module, c.support))
-                .collect::<Vec<_>>()
-        };
-        let count = eager.len();
-        assert_eq!(values(eager), values(lazy));
-        count
-    }
-    #[test]
-    fn lazy_threshold_preserves_bullseyes_and_exact_cluster_order() {
-        let (w, h) = (147, 123);
-        for scale in [1_usize, 2, 3, 5] {
-            let mut gray = vec![240_u8; w * h];
-            for [cx, cy] in [[29_usize, 29], [105, 85]] {
-                for y in cy - 5 * scale..=cy + 5 * scale {
-                    for x in cx - 5 * scale..=cx + 5 * scale {
-                        let r = x.abs_diff(cx).max(y.abs_diff(cy)) / scale;
-                        gray[y * w + x] = if r <= 4 && r % 2 == 0 { 32 } else { 160 };
-                    }
-                }
-            }
-            for cut in [0, 31, 32, 80, 159, 160, 239, 240, 255] {
-                let count = compare(&gray, w, h, cut);
-                if cut == 80 {
-                    assert!(count >= 2, "two bullseye proposals at scale {scale}");
-                }
-            }
-        }
-    }
-    #[test]
-    fn lazy_threshold_preserves_dense_noise_and_sparse_row_schedules() {
-        let mut seed = 123_456_u32;
-        for (w, h) in [(1, 1), (3, 9), (97, 121), (129, 1204)] {
-            let gray: Vec<_> = (0..w * h)
-                .map(|_| {
-                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                    seed.to_le_bytes()[3]
-                })
-                .collect();
-            for cut in [0, 17, 80, 128, 209, 255] {
-                compare(&gray, w, h, cut);
-            }
-        }
-    }
 }
 
 #[cfg(test)]
@@ -1579,7 +1404,7 @@ pub(crate) mod reference_grid_tests {
         "4657666a0b224a515a410801c3738",
     ];
     pub(crate) const SIDE: usize = 71;
-    fn text() -> String {
+    pub(crate) fn text() -> String {
         "REFERENCE-GRID-0123456789-".repeat(22)[..560].to_owned()
     }
     pub(crate) fn module(x: usize, y: usize) -> bool {
@@ -1590,7 +1415,7 @@ pub(crate) mod reference_grid_tests {
     }
     /// The symbol at `pixels` per module, turned by `degrees` about the frame
     /// center and averaged over 3x3 samples per pixel.
-    fn frame(pixels: f32, degrees: f32) -> (Vec<u8>, usize) {
+    pub(crate) fn frame(pixels: f32, degrees: f32) -> (Vec<u8>, usize) {
         let n = crate::numeric::usize_f32(SIDE);
         let side = crate::numeric::f32_usize((n * pixels * 1.3).floor()) + 40;
         let center = crate::numeric::usize_f32(side) / 2.;
@@ -1646,6 +1471,29 @@ pub(crate) mod reference_grid_tests {
             );
             assert_eq!(reads.len(), 1, "effort {effort}");
             assert_eq!(reads[0].text, text());
+        }
+    }
+}
+
+#[cfg(test)]
+mod split_tests {
+    use super::reference_grid_tests::{frame, text};
+    use super::*;
+
+    #[test]
+    fn a_label_much_darker_or_lighter_than_the_rest_reads_from_its_own_split() {
+        let (symbol, side) = frame(3.2, 1.5);
+        // The mode of the split, the least gray level of the label and that of the rest.
+        for (mode, least, rest) in [(4, 0, 250), (6, 128, 0)] {
+            let mut gray: Vec<u8> = symbol.iter().map(|v| v / 2 + least).collect();
+            gray.resize(2 * side * side, rest);
+            let mut images = binarization::Images::new(&gray, side, 2 * side);
+            assert!(images.has_split(mode));
+            let mut search = Search::new(Policy::LOW);
+            let regions = &mut crate::regions::Regions::default();
+            search.threshold(&mut images, [side, 2 * side], mode, false, regions);
+            assert_eq!(search.reads.len(), 1, "mode {mode}");
+            assert_eq!(search.reads[0].text, text());
         }
     }
 }

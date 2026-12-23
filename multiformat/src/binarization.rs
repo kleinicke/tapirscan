@@ -85,18 +85,6 @@ pub(crate) fn has_two_directions(
     y: f32,
     radius: f32,
 ) -> bool {
-    has_two_directions_by(&|at| bits[at], width, height, x, y, radius)
-}
-/// [`has_two_directions`] for pixels given by `bits(index)`, such as a threshold
-/// applied lazily to gray.
-pub(crate) fn has_two_directions_by(
-    bits: &impl Fn(usize) -> bool,
-    width: usize,
-    height: usize,
-    x: f32,
-    y: f32,
-    radius: f32,
-) -> bool {
     if width < 3 || height < 3 {
         return true;
     }
@@ -114,8 +102,8 @@ pub(crate) fn has_two_directions_by(
         for x in (left..right).step_by(step) {
             crate::count_finder_work(4);
             let at = y * width + x;
-            let dx = i32::from(bits(at + 1)) - i32::from(bits(at - 1));
-            let dy = i32::from(bits(at + width)) - i32::from(bits(at - width));
+            let dx = i32::from(bits[at + 1]) - i32::from(bits[at - 1]);
+            let dy = i32::from(bits[at + width]) - i32::from(bits[at - width]);
             xx += dx * dx;
             yy += dy * dy;
             xy += dx * dy;
@@ -196,24 +184,12 @@ impl<'a> Images<'a> {
         let _ = self.has_qr_contrast();
         matches!(self.qr_upper_cut, ContrastCut::Value(_))
     }
-    /// Return the checked scalar cut of foreground mode 4 or 6 without
-    /// allocating threshold pixels.
-    pub fn foreground_cut(&mut self, mode: usize) -> Option<u8> {
-        let present = match mode {
-            4 => self.has_qr_contrast(),
-            6 => self.has_qr_upper_contrast(),
-            _ => false,
-        };
-        if !present {
-            return None;
-        }
-        match if mode == 4 {
-            &self.qr_contrast_cut
+    /// Whether the frame has the foreground split of mode 4 or 6.
+    pub(crate) fn has_split(&mut self, mode: usize) -> bool {
+        if mode < 6 {
+            self.has_qr_contrast()
         } else {
-            &self.qr_upper_cut
-        } {
-            ContrastCut::Value(cut) => Some(*cut),
-            _ => None,
+            self.has_qr_upper_contrast()
         }
     }
     /// Pixel-exact equality permits omitting deterministic repeated work.
