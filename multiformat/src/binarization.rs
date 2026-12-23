@@ -21,9 +21,6 @@ pub struct Images<'a> {
     identical_thresholds: Option<bool>,
     qr_contrast_cut: ContrastCut,
     qr_upper_cut: ContrastCut,
-    /// Counts of the grayscale frame, shared by the global threshold and the
-    /// foreground cuts.
-    histogram: Option<Box<[usize; 256]>>,
     /// Local modes (1 and 3) use block thresholds instead of the 33-pixel mean.
     hybrid: bool,
 }
@@ -128,7 +125,6 @@ impl<'a> Images<'a> {
             identical_thresholds: None,
             qr_contrast_cut: ContrastCut::Uncomputed,
             qr_upper_cut: ContrastCut::Uncomputed,
-            histogram: None,
             hybrid: false,
         }
     }
@@ -145,15 +141,16 @@ impl<'a> Images<'a> {
     pub fn gray(&self) -> &'a [u8] {
         self.gray
     }
-    fn histogram(&mut self) -> &[usize; 256] {
-        let gray = self.gray;
-        self.histogram
-            .get_or_insert_with(|| Box::new(crate::histogram(gray)))
+    /// Counts of the gray levels on the rows that the finders scan.
+    fn histogram(&self) -> [usize; 256] {
+        let step = crate::finder_budget::row_step(self.width, self.height);
+        let rows = self.gray.chunks(self.width.max(1)).step_by(step);
+        crate::histogram(&rows.collect::<Vec<_>>().concat())
     }
     /// A second foreground split recovers low-contrast ink surrounded by a bright background.
     pub(crate) fn has_qr_contrast(&mut self) -> bool {
         if matches!(self.qr_contrast_cut, ContrastCut::Uncomputed) {
-            let histogram = *self.histogram();
+            let histogram = self.histogram();
             let cut = otsu_cut(&histogram);
             let nested = cut.and_then(|cut| {
                 let lower = &histogram[..=cut];
@@ -447,6 +444,22 @@ mod foreground_tests {
         let mut images = super::Images::new(&pixels, 8, 8);
         assert!(!images.has_qr_contrast());
         assert!(!images.has_qr_upper_contrast());
+    }
+    #[test]
+    fn splits_come_from_the_rows_that_the_finders_scan() {
+        // Every other row of so tall a frame is scanned.
+        let levels = [0, 10, 20, 30, 220, 230, 240, 250];
+        let pixels = |skipped: u8| -> Vec<u8> {
+            let rows = (0..1300).flat_map(|y| levels.map(|v| if y % 2 == 0 { v } else { skipped }));
+            rows.collect()
+        };
+        let frames = [30, 128].map(pixels);
+        let [mut first, mut second] =
+            [&frames[0], &frames[1]].map(|pixels| super::Images::new(pixels, 8, 1300));
+        for mode in [4, 6] {
+            assert!(first.has_split(mode) && second.has_split(mode));
+            assert_eq!(first.get(mode)[..8], second.get(mode)[..8]);
+        }
     }
     #[test]
     fn lower_and_upper_splits_keep_independent_inverse_run_caches() {
