@@ -1469,6 +1469,40 @@ mod tests {
     }
 
     #[test]
+    fn rows_that_spread_are_outlined_by_both_edges() {
+        // Seen at an angle: the rows leave the start guard askew and spread.
+        let (symbol, width, height) = grid::tests::render(true, 3., 0.6);
+        let (w, h) = (usize_f32(width), usize_f32(height));
+        let tall = height * 3;
+        for askew in [-0.2, 0.2] {
+            let share = |x: f32| 0.6 + 0.4 * x / w;
+            let pixels: Vec<u8> = (0..width * tall)
+                .map(|i| {
+                    let (x, y) = (usize_f32(i % width), usize_f32(i / width));
+                    let middle = h * 1.5 + askew * (x - w / 2.);
+                    let row = ((y - middle) / share(x) + h / 2.).round();
+                    if (0. ..h).contains(&row) {
+                        symbol[f32_usize(row) * width + i % width]
+                    } else {
+                        255
+                    }
+                })
+                .collect();
+            let (found, _) = crate::pdf_localize::proposals(&pixels, width, tall);
+            assert!(
+                found.iter().any(|p| {
+                    let [left, right] = [[0, 3], [1, 2]].map(|[a, b]| {
+                        let ([x, y], [to, below]) = (p.quad[a], p.quad[b]);
+                        (x - to).hypot(y - below)
+                    });
+                    (0.5..0.8).contains(&(left / right))
+                }),
+                "askew by {askew}"
+            );
+        }
+    }
+
+    #[test]
     fn a_stroke_across_a_guard_does_not_cut_the_symbol_short() {
         // A dark stroke covers the start guard and the quiet zone beside it.
         let (mut pixels, width, height) = grid::tests::render(true, 3., 0.6);

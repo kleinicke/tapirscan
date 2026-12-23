@@ -15,8 +15,10 @@ const END_DARK_LINES: usize = 2;
 const EDGE_WINDOW: f32 = 8.;
 /// Light modules that end the rows, and how far outside its line an edge is looked for.
 const EDGE_GAP: f32 = 1.5;
-/// Edge places that give a better direction than the guard.
+/// Edge places that give a better direction than the guard, and those that already tell
+/// where to look for the next one: seen at an angle, the rows soon leave the guard's direction.
 const EDGE_POINTS: usize = 4;
+const EDGE_TRACK: usize = 2;
 /// Shortest symbol: start guard, left indicator and one column, less one module.
 const LEAST_MODULES: f32 = 50.;
 /// Longest symbol, 30 columns with both guards and indicators, and some slack.
@@ -151,6 +153,21 @@ impl<'a, F: Fn(f32, f32) -> [f32; 2]> GuardRows<'a, F> {
         let own = [[self.top, 0.], [self.bottom, 0.]];
         let mut lines = own;
         let mut found: [Vec<[f32; 2]>; 2] = [Vec::new(), Vec::new()];
+        // An edge that shows in fewer places than `least` runs along the other one.
+        let fitted = |found: &[Vec<[f32; 2]>; 2], least: usize| {
+            let fits = [0, 1].map(|side| {
+                let places: &Vec<[f32; 2]> = &found[side];
+                (places.len() >= least).then(|| fit_line(places.iter().copied()))
+            });
+            [0, 1].map(|side| match (&fits[side], &fits[1 - side]) {
+                (Some(fit), _) => [fit.intercept, fit.slope],
+                (None, Some(other)) => {
+                    let [at, along] = found[side].last().copied().unwrap_or([own[side][0], 0.]);
+                    [at - other.slope * along, other.slope]
+                }
+                (None, None) => own[side],
+            })
+        };
         let stride = (module / 2.).max(1.);
         let samples = f32_usize(EDGE_WINDOW * module / stride);
         let fine = (module / 3.).max(0.5);
@@ -188,19 +205,10 @@ impl<'a, F: Fn(f32, f32) -> [f32; 2]> GuardRows<'a, F> {
             for ((edge, expected), outward) in found.iter_mut().zip([upper, lower]).zip([-1., 1.]) {
                 edge.extend(last(expected, outward).map(|at| [at, along]));
             }
-            // An edge that shows in too few places runs along the other one.
-            let fits = [0, 1].map(|side| {
-                (found[side].len() >= EDGE_POINTS).then(|| fit_line(found[side].iter().copied()))
-            });
-            for side in 0..2 {
-                lines[side] = match (&fits[side], &fits[1 - side]) {
-                    (Some(fit), _) => [fit.intercept, fit.slope],
-                    (None, Some(other)) => [own[side][0], other.slope],
-                    (None, None) => own[side],
-                };
-            }
+            lines = fitted(&found, EDGE_TRACK);
             along += module * EDGE_WINDOW * 0.75;
         }
+        let lines = fitted(&found, EDGE_POINTS);
         let end = self.end(dark, lines, module * START_MODULES, module * MOST_MODULES);
         (lines, end)
     }
