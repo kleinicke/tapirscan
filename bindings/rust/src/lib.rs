@@ -1,7 +1,6 @@
 //! Safe full-image facade for one compile-time-selected scanner mode.
 #![forbid(unsafe_code)]
 mod fast_linear;
-mod fast_sparse;
 mod format_registry;
 mod geometry;
 mod linear_duplicates;

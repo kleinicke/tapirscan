@@ -47,7 +47,6 @@ use crate::read::{Read, Region};
 use crate::signal_recovery::CropCopy;
 use crate::{Error, Image, MODE, ScanOptions, Scanner, geometry::overlap_quads};
 use barcode_multiformat::binarization::Images as Thresholds;
-use barcode_multiformat::formats::COMMON_LINEAR_MASK;
 use barcode_multiformat::formats::{
     AZTEC, CODE39, CODE128, DATA_BAR, DATA_BAR_EXPANDED, DATA_MATRIX, EAN8, EAN13, GS1_COMPOSITE,
     ITF, MATRIX_MASK, MAXI_CODE, MICRO_QR_CODE, QR_CODE, RETAIL_MASK, TELEPEN, UPCA, UPCE,
@@ -1214,8 +1213,6 @@ fn scan_additional(
         gray_image(image, gray)?;
         gray.as_slice()
     };
-    let sparse = (crate::LOW_FAST_PATH && (matrix != 0 || linear & !COMMON_LINEAR_MASK != 0))
-        .then(|| crate::fast_sparse::Prepared::new(pixels, image.width, image.height));
     let mut scans = Vec::new();
     let mut coverage = Vec::new();
     // QR and MaxiCode selected with other 2D formats are reader groups of their
@@ -1274,12 +1271,6 @@ fn scan_additional(
         scan
     };
     let first_scan = |selected: u64, level: usize| {
-        if let Some(sparse) = sparse.as_ref().filter(|_| {
-            selected & LINEAR_MASK == 0
-                || (crate::LOW_FAST_PATH && selected & !COMMON_LINEAR_MASK != 0)
-        }) {
-            return sparse.scan(selected, level);
-        }
         if selected & LINEAR_MASK != 0 {
             return scan_reader(pixels, image.width, image.height, selected, level);
         }

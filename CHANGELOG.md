@@ -16,6 +16,8 @@
   is no longer reported beside it.
 - Data Matrix takes about a third less computing time in Medium and a quarter less in Low,
   and Low reads a few more symbols. With the default formats, Medium takes 7 % less.
+- Low takes 13 % less computing time with the default formats: its 2D readers share one set
+  of black-and-white copies of the frame.
 - Every mode reads Code 39, Codabar, Code 93 and Code 128 symbols on labels that are
   trimmed or framed as close as one module beside the bars, and ITF, MSI Plessey and
   2 of 5 symbols whose light margins are only a little wider than their widest spaces.
