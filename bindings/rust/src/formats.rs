@@ -777,75 +777,33 @@ fn scaled_scan(
     scan
 }
 
+/// A copy of `pixels` whose long side is `target_long`, each pixel the rounded mean of
+/// four by four samples spread over its area.
 fn averaged_pixels(
     pixels: &[u8],
-    width: usize,
-    height: usize,
+    [width, height]: [usize; 2],
     target_long: usize,
-) -> (usize, usize, Vec<u8>) {
-    let long = width.max(height);
-    let out_width = (width * target_long / long).max(3);
-    let out_height = (height * target_long / long).max(3);
-    let bounds = |index: usize, out: usize, source: usize| {
+) -> ([usize; 2], Vec<u8>) {
+    let out = [width, height].map(|side| (side * target_long / width.max(height)).max(3));
+    let samples = |index: usize, out: usize, source: usize| -> [usize; 4] {
         let start = index * source / out;
-        (
-            start,
-            ((index + 1) * source / out).max(start + 1).min(source),
-        )
+        let span = (index + 1) * source / out - start;
+        std::array::from_fn(|i| start + (2 * i + 1) * span / 8)
     };
-    // Keep the original bin centers and sample order. Horizontal positions are
-    // identical on every output row, and vertical positions on every column.
-    let columns: Vec<_> = (0..out_width)
-        .map(|x| {
-            let (start, end) = bounds(x, out_width, width);
-            let count = (end - start).min(4);
-            let positions: [usize; 4] = std::array::from_fn(|i| {
-                if i < count {
-                    start + (2 * i + 1) * (end - start) / (2 * count)
-                } else {
-                    0
-                }
-            });
-            (count, positions)
-        })
-        .collect();
-    let mut smaller = vec![0_u8; out_width * out_height];
-    for y in 0..out_height {
-        let (y0, y1) = bounds(y, out_height, height);
-        let y_samples = (y1 - y0).min(4);
-        let rows: [usize; 4] = std::array::from_fn(|j| {
-            if j < y_samples {
-                (y0 + (2 * j + 1) * (y1 - y0) / (2 * y_samples)) * width
-            } else {
-                0
-            }
-        });
-        for (x, &(x_samples, positions)) in columns.iter().enumerate() {
-            let mut sum = 0_u32;
-            for &row in &rows[..y_samples] {
-                for &column in &positions[..x_samples] {
-                    sum += u32::from(pixels[row + column]);
-                }
-            }
-            let count = u32::try_from(y_samples * x_samples).unwrap_or(1);
-            smaller[y * out_width + x] = u8::try_from((sum + count / 2) / count).unwrap_or(255);
-        }
+    let columns: Vec<_> = (0..out[0]).map(|x| samples(x, out[0], width)).collect();
+    let mut smaller = Vec::with_capacity(out[0] * out[1]);
+    for y in 0..out[1] {
+        let rows = samples(y, out[1], height).map(|row| &pixels[row * width..][..width]);
+        smaller.extend(columns.iter().map(|columns| {
+            let sum: u16 = rows
+                .iter()
+                .flat_map(|row| columns.map(|x| u16::from(row[x])))
+                .sum();
+            // At most (16 * 255 + 8) / 16 = 255.
+            u8::try_from((sum + 8) / 16).unwrap_or(u8::MAX)
+        }));
     }
-    (out_width, out_height, smaller)
-}
-
-/// Scan an area-averaged copy whose long side is `target_long` as `request` asks, with
-/// polygons mapped back to source coordinates.
-fn averaged_matrix_retry(
-    pixels: &[u8],
-    size: [usize; 2],
-    target_long: usize,
-    request: Request,
-) -> barcode_multiformat::Scan {
-    let (out_width, out_height, smaller) = averaged_pixels(pixels, size[0], size[1], target_long);
-    let mut scan = scan_reader(&smaller, [out_width, out_height], request);
-    scale_polygons(&mut scan, [out_width, out_height], size);
-    scan
+    (out, smaller)
 }
 
 fn validate(image: Image<'_>, mask: u64) -> Result<(), Error> {
@@ -1214,7 +1172,10 @@ fn data_matrix_averaged_copies(
             effort: 2,
             mode: DetectorMode::AveragedDataMatrixCopy,
         };
-        let retry = averaged_matrix_retry(pixels, [image.width, image.height], target, request);
+        let size = [image.width, image.height];
+        let (out_size, smaller) = averaged_pixels(pixels, size, target);
+        let mut retry = scan_reader(&smaller, out_size, request);
+        scale_polygons(&mut retry, out_size, size);
         let read = !retry.barcodes.is_empty();
         scans.push(retry);
         if read {
