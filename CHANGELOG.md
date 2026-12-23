@@ -15,9 +15,10 @@
   dark ground, and unevenly printed ITF-14 codes with a valid check digit are read more
   often. Strongly blurred EAN and UPC codes are checked against the gray levels of their
   bars, so that they no longer give a wrong number with a valid check digit.
-- EAN and UPC codes that are small, blurred, slightly distorted or photographed at an angle
-  are read more often in Medium and Low, because each digit may lie a little off its place.
-  The left half of an EAN-13 code is reported less often as a UPC-E code.
+- EAN and UPC codes that are small, blurred, slightly distorted, printed with thin bars or
+  photographed at an angle are read more often in Medium and Low, because each digit may lie a
+  little off its place: on 3,088 test photos, Medium reads 2,438 instead of 2,418 codes. Part
+  of an EAN-13 code is reported less often as an EAN-8 or UPC-E code.
 - Dense sheets of labels take about half the time in Medium. Low reads more codes on them
   and no longer reports extra values beside neighbouring labels. MaxiCode symbols printed
   light on dark are read more often.
@@ -31,16 +32,16 @@
   more often, also beside many other shapes and on sheets: of 630 drawn symbols with such
   damage, Medium reads 416 instead of 342 and Low 407 instead of 333.
 - QR and Micro QR codes that are blurred, faint, tiny or cropped to their quiet zone are read
-  more often, because their finder patterns are also located without a threshold. On the
-  test images, Medium reads 4,300 instead of 4,244 of 4,856 QR codes and 579 instead of 542
-  of 639 Micro QR codes; of drawn ones with tiny or strongly blurred modules, it reads 287
-  instead of 229 of 550 and 515 instead of 367 of 900. Low gains about the same.
+  more often, because their finder patterns are also located without a threshold. On drawn
+  sheets of strongly blurred QR codes, Medium reads 2,229 instead of 429 of 2,242, and of 3,000
+  single Micro QR codes 1,954 instead of 1,852. With QR codes alone, a scan needs about 15 %
+  more instructions in Medium and 21 % in Low.
 - Finding 2D codes takes less work, because the readers share the rows, components and
   thresholds they look at. With the default formats, Medium needs 5 % and Low 7 % less
   computing time.
-- Looking for Data Matrix, PDF417 and Micro QR where there are none takes less work: with the
-  default formats, Medium needs about 8 % and Low 9 % fewer instructions, with PDF417 alone
-  20 % and with Data Matrix alone 15 % fewer. The number of codes read stays the same.
+- Scans need less work, except those for QR codes alone. With the default formats, Medium needs
+  about 9 % and Low 6 % fewer instructions, with the EAN and UPC formats alone 10 % and 7 %; in
+  Medium, PDF417 alone needs 8 % and Data Matrix alone 14 % fewer.
 - Medium reads EAN-8 and UPC-E from the gray levels in the boxes around them, like
   EAN-13, and divides boxes that hold several EAN or UPC symbols. On the test images it
   reads about 60 more codes. The older scan along slanted lines, its EAN-8 and UPC-E reader
