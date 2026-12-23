@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- The older EAN and UPC scanner is gone. Medium finds and reads these codes with the same
+  steps as all other linear formats, which takes about 13 % less computing time with the
+  default formats and 18 % less with EAN and UPC alone, for the same number of codes.
+  `inspect` no longer lists the search windows and candidates of that scanner.
+- The Rust crate and the native library contain one engine that takes the mode as an
+  option, instead of one engine per mode. The native library is 19 % smaller. Every build of
+  the crate can scan in Low; the `mode-low` feature is still accepted.
+- Dense sheets of labels take about half the time in Medium. Low reads more codes on them
+  and no longer reports extra values beside neighbouring labels. MaxiCode symbols printed
+  light on dark are read more often.
 - EAN and UPC codes that are photographed at an angle, blurred, close to other print, only
   partly inside the box found for them, or in the middle of a sheet of labels are read more
   often, and partly covered ones give fewer wrong numbers. Codabar, Code 39, Code 93, MSI
@@ -56,8 +66,6 @@
   Dark ground, or the light beyond the frame, has to follow on both sides.
 - MSI Plessey and ITF symbols on strongly curved labels are read to their end; many were
   reported without their last digits.
-- The Low engine no longer contains the older retail scanner, which it never ran. Its
-  results are unchanged.
 - EAN and UPC-A codes on curved, blurred or unevenly printed labels are read more
   often: the bars and gaps of all digits together show how much blur and ink changed
   their widths. One of the two light margins of a clear EAN-13 or UPC-A may be as
