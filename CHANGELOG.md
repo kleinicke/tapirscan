@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- EAN-13 and UPC-A codes on curved, blurred or unevenly printed labels are read
+  more often: the bars and gaps of all digits together show how much blur and ink
+  changed their widths. One of the two light margins may be as narrow as 2.4 modules
+  if the other has at least six.
 - **Removed: the experimental Turbo presets** (`experimentalTurbo: 2 | 4 | 8 | 16`
   in JavaScript, `wasm/experimental-turbo*.wasm`, the `abi_turbo` error code and
   the WASM export `tapirscan_experimental_turbo`). Use `mode: "low"`. The npm

@@ -476,10 +476,11 @@ fn error(r: &[f32], p: &[u8]) -> f32 {
 pub(crate) fn pattern_error(r: &[f32], p: &[u8]) -> f32 {
     error(r, p)
 }
-fn digit(r: &[f32], even: bool, gain: f32) -> Option<(u8, f32)> {
+/// The digit in four runs, of which the first and third are `wider[0]` modules wider than
+/// they should be and the others `wider[1]`.
+fn digit(r: &[f32], even: bool, wider: [f32; 2]) -> Option<(u8, f32)> {
     let module = r[..4].iter().sum::<f32>() / 7.;
-    let adjusted: [f32; 4] =
-        std::array::from_fn(|i| r[i] - gain * module * if i % 2 == 0 { 1. } else { -1. });
+    let adjusted: [f32; 4] = std::array::from_fn(|i| r[i] - wider[i % 2] * module);
     let sum: f32 = adjusted.iter().sum();
     let adjusted_module = sum / 7.;
     if adjusted_module < MIN_MODULE {
@@ -507,6 +508,14 @@ fn digit(r: &[f32], even: bool, gain: f32) -> Option<(u8, f32)> {
         }
     }
     (best.1 < 0.23 && second - best.1 > 0.012).then_some(best)
+}
+/// The better reading of the digit in four runs, and whether it is the even one.
+fn either_digit(r: &[f32], wider: [f32; 2]) -> Option<((u8, f32), bool)> {
+    let [odd, even] = [false, true].map(|even| digit(r, even, wider).map(|digit| (digit, even)));
+    match (odd, even) {
+        (Some(odd), Some(even)) => Some(if odd.0.1 <= even.0.1 { odd } else { even }),
+        (odd, even) => odd.or(even),
+    }
 }
 #[must_use]
 pub fn checksum(d: &[u8]) -> bool {
@@ -613,185 +622,220 @@ fn ean_guards(r: &[f32], s: usize, end: usize, count: usize) -> bool {
         .partial_cmp(&0.25)
             != Some(std::cmp::Ordering::Greater)
 }
-#[expect(
-    clippy::too_many_lines,
-    reason = "The symbol parser keeps start/stop, parity, checksum and work-limit transitions together for the same run cursor."
-)]
+/// The digits before the middle guard bars of an EAN or UPC symbol of `count` digits. They
+/// begin with a space, the others with a bar.
+const fn left_digits(count: usize) -> usize {
+    if count == 8 { 4 } else { 6 }
+}
+/// The `count` digits of the EAN or UPC symbol from run `s` on, four runs each.
+fn ean_digits(r: &[f32], s: usize, count: usize) -> impl Iterator<Item = &[f32]> {
+    let left = left_digits(count);
+    (0..count).map(move |i| &r[s + 3 + 4 * i + if i < left { 0 } else { 5 }..][..4])
+}
+/// Blurs tried for a symbol, as the modules by which they widen each run.
+const BLURS: [f32; 5] = [0., 0.1, 0.2, 0.3, 0.4];
+/// Largest mean misfit of the digits of a blurred symbol.
+const BLURRED_MISFIT: f32 = 0.13;
+/// How many modules wider than they should be the bars and the spaces of an EAN-13 or
+/// UPC-A symbol are, so that all of its digits fit best. Blur squeezes the widths of the
+/// runs together, as if all were wider. Spreading ink widens the bars alone, but keeps the
+/// distances between edges of one kind: they show each digit, except that 1 and 7, and 2
+/// and 8, differ in the widths of their bars only.
+fn ean_widening(r: &[f32], s: usize) -> [f32; 2] {
+    let left = left_digits(12);
+    let patterns = |i: usize| {
+        let even = i < left;
+        let odd = DIGITS.iter().map(|p| p.map(f32::from)).enumerate();
+        odd.flat_map(move |(digit, [a, b, c, d])| {
+            let even = even.then_some((digit, [d, c, b, a]));
+            std::iter::once((digit, [a, b, c, d])).chain(even)
+        })
+    };
+    let fit = |blur: f32| {
+        let scale = 1. - blur * 4. / 7.;
+        let sharp: Vec<[f32; 4]> = ean_digits(r, s, 12)
+            .map(|r| {
+                let module = r.iter().sum::<f32>() / 7.;
+                std::array::from_fn(|i| (r[i] / module - blur) / scale)
+            })
+            .collect();
+        let side = |i: usize| if i < left { -1. } else { 1. };
+        let mut spreads: Vec<f32> = sharp
+            .iter()
+            .enumerate()
+            .filter_map(|(i, r)| {
+                let misfit = |p: &[f32; 4]| {
+                    (r[0] + r[1] - p[0] - p[1]).abs() + (r[1] + r[2] - p[1] - p[2]).abs()
+                };
+                let p = patterns(i)
+                    .filter(|(digit, _)| ![1, 2, 7, 8].contains(digit))
+                    .map(|(_, p)| p)
+                    .min_by(|a, b| misfit(a).total_cmp(&misfit(b)))?;
+                (misfit(&p) < 0.5).then(|| side(i) * (r[0] + r[2] - p[0] - p[2]) / 2.)
+            })
+            .collect();
+        spreads.sort_unstable_by(f32::total_cmp);
+        let spread = if spreads.len() > 3 {
+            spreads[spreads.len() / 2]
+        } else {
+            0.
+        };
+        let misfits = sharp.iter().enumerate().map(|(i, r)| {
+            let wider = [side(i) * spread, -side(i) * spread];
+            let misfit = |p: [f32; 4]| (0..4).map(|k| (r[k] - p[k] - wider[k % 2]).abs()).sum();
+            patterns(i).map(|(_, p)| misfit(p)).fold(f32::MAX, f32::min)
+        });
+        (
+            misfits.sum::<f32>(),
+            [blur + spread * scale, blur - spread * scale],
+        )
+    };
+    let fits = BLURS.iter().map(|&blur| fit(blur));
+    let best = fits.min_by(|a, b| a.0.total_cmp(&b.0));
+    best.map_or([0.; 2], |(_, wider)| wider)
+}
+/// The format and all digits of the symbol from run `s` on, whose bars and spaces are
+/// `wider` than they should be, whether its check digit is right, and its mean misfit.
+fn ean_text(
+    r: &[f32],
+    s: usize,
+    count: usize,
+    mask: u64,
+    [bars, spaces]: [f32; 2],
+) -> Option<(&'static str, Vec<u8>, bool, f32)> {
+    let (mut digits, mut parity, mut error) = (Vec::new(), 0u8, 0.);
+    for (i, r) in ean_digits(r, s, count).enumerate() {
+        let (value, misfit) = if count != 8 && i < 6 {
+            let (digit, even) = either_digit(r, [spaces, bars])?;
+            parity = (parity << 1) | u8::from(even);
+            digit
+        } else {
+            let left = i < left_digits(count);
+            digit(r, false, if left { [spaces, bars] } else { [bars, spaces] })?
+        };
+        digits.push(value);
+        error += misfit;
+    }
+    let place = |parities: &[u8], parity: u8| {
+        let place = parities.iter().position(|&p| p == parity)?;
+        Some(place.to_le_bytes()[0])
+    };
+    let (format, valid) = match count {
+        12 => {
+            let first = place(&PARITY, parity)?;
+            digits.insert(0, first);
+            let valid = checksum(&digits);
+            if first == 0 && mask & UPCA != 0 {
+                digits.remove(0);
+                ("UPCA", valid)
+            } else if mask & EAN13 != 0 {
+                ("EAN13", valid)
+            } else {
+                return None;
+            }
+        }
+        8 => ("EAN8", checksum(&digits)),
+        _ => {
+            let zero = place(&UPC_PARITY, parity).map(|check| (0, check));
+            let (system, check) =
+                zero.or_else(|| place(&UPC_PARITY, parity ^ 63).map(|check| (1, check)))?;
+            digits.insert(0, system);
+            digits.push(check);
+            ("UPCE", checksum(&expand_upce(&digits)))
+        }
+    };
+    Some((
+        format,
+        digits,
+        valid,
+        error / crate::numeric::usize_f32(count),
+    ))
+}
+/// The modules of light that EAN and UPC symbols need on both sides, and those of EAN-13
+/// and UPC-A, whose many digits tell them from other codes: on one side, and on the other.
+const EAN_QUIET: f32 = 4.;
+const UNEVEN_QUIET: [f32; 2] = [2.4, 6.];
+fn ean_quiet(r: &[f32], s: usize, end: usize, count: usize, module: f32) -> bool {
+    quiet(r, s, end, module, EAN_QUIET)
+        || (count == 12 && r.len() > end && {
+            let stop = r[end - 3..end].iter().sum::<f32>() / 3.;
+            let zones = [r[s - 1] / module, r[end] / stop];
+            zones[0].min(zones[1]) >= UNEVEN_QUIET[0] && zones[0].max(zones[1]) >= UNEVEN_QUIET[1]
+        })
+}
 fn ean(r: &[f32], s: usize, mask: u64, policy: AddOn, retain_failed: bool) -> Option<Read> {
     let module = r.get(s..s + 3)?.iter().sum::<f32>() / 3.;
-    // Every retail layout requires this same leading quiet zone. Reject before
-    // guard fitting and share the measured guard scale across candidate layouts.
-    if !(s > 0 && r[s - 1] >= module * if s == 1 { 0.5 } else { 4. }) {
-        return None;
-    }
-    if error_adjusted(&r[s..], &[1, 1, 1]) > 0.25 {
+    let long = mask & (EAN13 | UPCA) != 0;
+    let least = if long { UNEVEN_QUIET[0] } else { EAN_QUIET };
+    if s == 0
+        || r[s - 1] < module * if s == 1 { 0.5 } else { least }
+        || error_adjusted(&r[s..], &[1, 1, 1]) > 0.25
+    {
         return None;
     }
     let mut failed = None;
-    for count in [12usize, 8, 6] {
-        if (count == 12 && mask & (EAN13 | UPCA) == 0)
-            || (count == 8 && mask & EAN8 == 0)
-            || (count == 6 && mask & UPCE == 0)
+    for (count, formats) in [(12, EAN13 | UPCA), (8, EAN8), (6, UPCE)] {
+        let end = s + if count == 6 { 33 } else { count * 4 + 11 };
+        if mask & formats == 0
+            || end > r.len()
+            || !ean_quiet(r, s, end, count, module)
+            || !ean_guards(r, s, end, count)
         {
             continue;
         }
-        let end = s + if count == 6 { 33 } else { count * 4 + 11 };
-        if end > r.len() {
-            continue;
-        }
-        if !quiet(r, s, end, module, 4.) {
-            continue;
-        }
-        if !ean_guards(r, s, end, count) {
-            continue;
-        }
-        let black = f32::midpoint(r[s], r[s + 2]);
-        let white = r[s + 1];
-        let measured_gain = ((black - white) / (black + white)).clamp(-0.45, 0.45);
-        let gains: &[f32] = if count == 8 {
-            &[measured_gain, 0., 0.25, -0.25, 0.5, -0.5]
-        } else {
-            &[measured_gain, 0.]
+        let read = |format, text, addon, error| Read {
+            decoded: false,
+            addon,
+            codabar_start_stop: None,
+            format,
+            text,
+            start: s,
+            end,
+            error,
+            gs1: false,
+            reader_initialization: false,
+            linked: false,
         };
-        for &gain in gains {
-            let mut digits = Vec::new();
-            let mut parity = 0u8;
-            let mut at = s + 3;
-            let mut err = 0.;
-            let mut ok = true;
-            for i in 0..count {
-                if count != 6 && i == count / 2 {
-                    at += 5;
-                }
-                let color_gain = gain * if count == 6 || i < count / 2 { -1. } else { 1. };
-                let odd = digit(&r[at..], false, color_gain);
-                let even = if count != 8 && i < 6 {
-                    digit(&r[at..], true, color_gain)
-                } else {
-                    None
-                };
-                let selected = match (odd, even) {
-                    (Some(a), Some(b)) => {
-                        if a.1 <= b.1 {
-                            (a, false)
-                        } else {
-                            (b, true)
-                        }
-                    }
-                    (Some(a), None) => (a, false),
-                    (None, Some(b)) => (b, true),
-                    _ => {
-                        ok = false;
-                        break;
-                    }
-                };
-                if count != 8 && i < 6 {
-                    parity = (parity << 1) | u8::from(selected.1);
-                }
-                digits.push(selected.0.0);
-                err += selected.0.1;
-                at += 4;
-            }
-            if !ok {
-                continue;
-            }
-            let format;
-            let valid;
-            if count == 12 {
-                let Some(first) = PARITY.iter().position(|&p| p == parity) else {
-                    continue;
-                };
-                digits.insert(0, (first).to_le_bytes()[0]);
-                valid = checksum(&digits);
-                if first == 0 && mask & UPCA != 0 {
-                    digits.remove(0);
-                    format = "UPCA";
-                } else if mask & EAN13 != 0 {
-                    format = "EAN13";
-                } else {
-                    continue;
-                }
-            } else if count == 8 {
-                valid = checksum(&digits);
-                format = "EAN8";
-            } else {
-                let mut sys = 0;
-                let check = if let Some(c) = UPC_PARITY.iter().position(|&p| p == parity) {
-                    c
-                } else if let Some(c) = UPC_PARITY.iter().position(|&p| p ^ 63 == parity) {
-                    sys = 1;
-                    c
-                } else {
-                    continue;
-                };
-                digits.insert(0, sys);
-                digits.push((check).to_le_bytes()[0]);
-                valid = checksum(&expand_upce(&digits));
-                format = "UPCE";
-            }
-            if !valid {
-                // The left half of EAN13 can mimic UPC-E without checksum
-                // validation. A genuine trailing quiet zone disambiguates an
-                // unread UPC-E candidate from the continuing EAN13 data bars.
-                let unambiguous = count != 6 || r.get(end).is_some_and(|&v| v >= module * 7.);
-                if retain_failed && failed.is_none() && unambiguous {
-                    failed = Some(Read {
-                        decoded: false,
-                        addon: None,
-                        codabar_start_stop: None,
-                        format,
-                        text: String::new(),
-                        start: s,
-                        end,
-                        error: err / crate::numeric::usize_f32(count),
-                        gs1: false,
-                        reader_initialization: false,
-                        linked: false,
-                    });
-                }
-                continue;
-            }
-            let addon = if policy == AddOn::Ignore {
-                None
-            } else {
-                ean_addon(r, end, module, gain)
+        let black = f32::midpoint(r[s], r[s + 2]);
+        let ink = ((black - r[s + 1]) / (black + r[s + 1])).clamp(-0.45, 0.45);
+        // The guard bars show how far the ink spread, unless the symbol is blurred or bent.
+        // Short symbols have too few digits to show it.
+        for again in [false, true] {
+            let wider = match (again, count) {
+                (false, _) => [ink, -ink],
+                (true, 12) => ean_widening(r, s),
+                (true, _) => [0.; 2],
             };
-            if policy == AddOn::Require && addon.is_none() {
-                if retain_failed && failed.is_none() {
-                    failed = Some(Read {
-                        decoded: false,
-                        addon: None,
-                        codabar_start_stop: None,
-                        format,
-                        text: String::new(),
-                        start: s,
-                        end,
-                        error: err / crate::numeric::usize_f32(count),
-                        gs1: false,
-                        reader_initialization: false,
-                        linked: false,
-                    });
-                }
+            let Some((format, digits, valid, error)) = ean_text(r, s, count, mask, wider) else {
+                continue;
+            };
+            if again && count == 12 && error > BLURRED_MISFIT {
                 continue;
             }
-            return Some(Read {
-                decoded: true,
-                addon,
-                codabar_start_stop: None,
-                format,
-                text: digits.iter().map(|d| (b'0' + d) as char).collect(),
-                start: s,
-                end,
-                error: err / crate::numeric::usize_f32(count),
-                gs1: false,
-                reader_initialization: false,
-                linked: false,
-            });
+            let addon = if valid && policy != AddOn::Ignore {
+                ean_addon(r, end, module, wider)
+            } else {
+                None
+            };
+            if valid && (policy != AddOn::Require || addon.is_some()) {
+                let text = digits.iter().map(|d| char::from(b'0' + d)).collect();
+                return Some(Read {
+                    decoded: true,
+                    ..read(format, text, addon, error)
+                });
+            }
+            // The left half of EAN13 can mimic UPC-E without checksum
+            // validation. A genuine trailing quiet zone disambiguates an
+            // unread UPC-E candidate from the continuing EAN13 data bars.
+            let unambiguous = valid || count != 6 || r.get(end).is_some_and(|&v| v >= module * 7.);
+            if retain_failed && failed.is_none() && unambiguous {
+                failed = Some(read(format, String::new(), None, error));
+            }
         }
     }
     failed
 }
-fn ean_addon(r: &[f32], base_end: usize, module: f32, gain: f32) -> Option<String> {
+fn ean_addon(r: &[f32], base_end: usize, module: f32, [bars, spaces]: [f32; 2]) -> Option<String> {
     let gap = *r.get(base_end)?;
     if !(module * 4.0..=module * 30.0).contains(&gap) {
         return None;
@@ -811,22 +855,11 @@ fn ean_addon(r: &[f32], base_end: usize, module: f32, gain: f32) -> Option<Strin
         let mut parity = 0u8;
         let mut at = s + 3;
         for i in 0..count {
-            let odd = digit(&r[at..], false, -gain);
-            let even = digit(&r[at..], true, -gain);
-            let selected = match (odd, even) {
-                (Some(a), Some(b)) => {
-                    if a.1 <= b.1 {
-                        (a, false)
-                    } else {
-                        (b, true)
-                    }
-                }
-                (Some(a), None) => (a, false),
-                (None, Some(b)) => (b, true),
-                _ => break,
+            let Some(((value, _), even)) = either_digit(&r[at..], [spaces, bars]) else {
+                break;
             };
-            digits.push(selected.0.0);
-            parity = parity * 2 + u8::from(selected.1);
+            digits.push(value);
+            parity = parity * 2 + u8::from(even);
             at += 4;
             if i + 1 < count {
                 if error(&r[at..], &[1, 1]) > 0.23 {
@@ -2049,214 +2082,6 @@ fn decode_impl(
 mod tests {
     use super::*;
 
-    fn digit_reference(r: &[f32], even: bool, gain: f32) -> Option<(u8, f32)> {
-        let module = r[..4].iter().sum::<f32>() / 7.;
-        let adjusted: [f32; 4] =
-            std::array::from_fn(|i| r[i] - gain * module * if i % 2 == 0 { 1. } else { -1. });
-        let mut best = (0, 10.);
-        let mut second = 10.;
-        for (i, p) in DIGITS.iter().enumerate() {
-            let mut q = *p;
-            if even {
-                q.reverse();
-            }
-            let e = error(&adjusted, &q);
-            if e < best.1 {
-                second = best.1;
-                best = ((i).to_le_bytes()[0], e);
-            } else {
-                second = second.min(e);
-            }
-        }
-        (best.1 < 0.23 && second - best.1 > 0.012).then_some(best)
-    }
-    #[test]
-    fn retail_digit_kernel_matches_original() {
-        let mut state = 0x9160_0011_u32;
-        for trial in 0..100_000 {
-            let widths: [f32; 4] = std::array::from_fn(|i| {
-                state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                if trial % 2 == 0 {
-                    f32::from(DIGITS[(trial / 2) % 10][i]) * 2.
-                        + f32::from(state.to_be_bytes()[0]) / 255.
-                        - 0.5
-                } else {
-                    f32::from(state.to_be_bytes()[0]) / 17.
-                }
-            });
-            for gain in [-0.5, -0.25, 0., 0.25, 0.5] {
-                for even in [false, true] {
-                    assert_eq!(
-                        digit(&widths, even, gain),
-                        digit_reference(&widths, even, gain)
-                    );
-                }
-            }
-        }
-    }
-
-    #[expect(
-        clippy::too_many_lines,
-        clippy::cast_possible_truncation,
-        clippy::cast_precision_loss,
-        reason = "Test-only immutable reference clone preserves the prechange EAN implementation for exact parity checks."
-    )]
-    fn ean_reference(r: &[f32], s: usize, mask: u64, retain_failed: bool) -> Option<Read> {
-        if error_adjusted(&r[s..], &[1, 1, 1]) > 0.25 {
-            return None;
-        }
-        let mut failed = None;
-        for count in [12usize, 8, 6] {
-            if (count == 12 && mask & (EAN13 | UPCA) == 0)
-                || (count == 8 && mask & EAN8 == 0)
-                || (count == 6 && mask & UPCE == 0)
-            {
-                continue;
-            }
-            let end = s + if count == 6 { 33 } else { count * 4 + 11 };
-            if end > r.len() {
-                continue;
-            }
-            let module = r[s..s + 3].iter().sum::<f32>() / 3.;
-            if !quiet(r, s, end, module, 4.) {
-                continue;
-            }
-            let black = f32::midpoint(r[s], r[s + 2]);
-            let white = r[s + 1];
-            let measured_gain = ((black - white) / (black + white)).clamp(-0.45, 0.45);
-            let gains: &[f32] = if count == 8 {
-                &[measured_gain, 0., 0.25, -0.25, 0.5, -0.5]
-            } else {
-                &[measured_gain, 0.]
-            };
-            for &gain in gains {
-                let mut digits = Vec::new();
-                let mut parity = 0u8;
-                let mut at = s + 3;
-                let mut err = 0.;
-                let mut ok = true;
-                for i in 0..count {
-                    if count != 6 && i == count / 2 {
-                        if error_adjusted(&r[at..], &[1, 1, 1, 1, 1]) > 0.25 {
-                            ok = false;
-                            break;
-                        }
-                        at += 5;
-                    }
-                    let color_gain = gain * if count == 6 || i < count / 2 { -1. } else { 1. };
-                    let odd = digit(&r[at..], false, color_gain);
-                    let even = if count != 8 && i < 6 {
-                        digit(&r[at..], true, color_gain)
-                    } else {
-                        None
-                    };
-                    let selected = match (odd, even) {
-                        (Some(a), Some(b)) => {
-                            if a.1 <= b.1 {
-                                (a, false)
-                            } else {
-                                (b, true)
-                            }
-                        }
-                        (Some(a), None) => (a, false),
-                        (None, Some(b)) => (b, true),
-                        _ => {
-                            ok = false;
-                            break;
-                        }
-                    };
-                    if count != 8 && i < 6 {
-                        parity = (parity << 1) | u8::from(selected.1);
-                    }
-                    digits.push(selected.0.0);
-                    err += selected.0.1;
-                    at += 4;
-                }
-                if !ok {
-                    continue;
-                }
-                let guard: &[u8] = if count == 6 {
-                    &[1, 1, 1, 1, 1, 1]
-                } else {
-                    &[1, 1, 1]
-                };
-                if error_adjusted(&r[at..], guard) > 0.25 {
-                    continue;
-                }
-                let format;
-                let valid;
-                if count == 12 {
-                    let Some(first) = PARITY.iter().position(|&p| p == parity) else {
-                        continue;
-                    };
-                    digits.insert(0, first as u8);
-                    valid = checksum(&digits);
-                    if first == 0 && mask & UPCA != 0 {
-                        digits.remove(0);
-                        format = "UPCA";
-                    } else if mask & EAN13 != 0 {
-                        format = "EAN13";
-                    } else {
-                        continue;
-                    }
-                } else if count == 8 {
-                    valid = checksum(&digits);
-                    format = "EAN8";
-                } else {
-                    let mut sys = 0;
-                    let check = if let Some(c) = UPC_PARITY.iter().position(|&p| p == parity) {
-                        c
-                    } else if let Some(c) = UPC_PARITY.iter().position(|&p| p ^ 63 == parity) {
-                        sys = 1;
-                        c
-                    } else {
-                        continue;
-                    };
-                    digits.insert(0, sys);
-                    digits.push(check as u8);
-                    valid = checksum(&expand_upce(&digits));
-                    format = "UPCE";
-                }
-                if !valid {
-                    // The left half of EAN13 can mimic UPC-E without checksum
-                    // validation. A genuine trailing quiet zone disambiguates an
-                    // unread UPC-E candidate from the continuing EAN13 data bars.
-                    let unambiguous = count != 6 || r.get(end).is_some_and(|&v| v >= module * 7.);
-                    if retain_failed && failed.is_none() && unambiguous {
-                        failed = Some(Read {
-                            decoded: false,
-                            addon: None,
-                            codabar_start_stop: None,
-                            format,
-                            text: String::new(),
-                            start: s,
-                            end,
-                            error: err / count as f32,
-                            gs1: false,
-                            reader_initialization: false,
-                            linked: false,
-                        });
-                    }
-                    continue;
-                }
-                return Some(Read {
-                    decoded: true,
-                    addon: None,
-                    codabar_start_stop: None,
-                    format,
-                    text: digits.iter().map(|d| (b'0' + d) as char).collect(),
-                    start: s,
-                    end,
-                    error: err / count as f32,
-                    gs1: false,
-                    reader_initialization: false,
-                    linked: false,
-                });
-            }
-        }
-        failed
-    }
-
     fn wide_bits_reference(r: &[f32], n: usize, wides: usize) -> Option<(u16, f32)> {
         if r.len() < n {
             return None;
@@ -2636,115 +2461,138 @@ mod tests {
         assert!(!ean_guards(&upce, 0, 33, 6));
     }
 
-    #[expect(
-        clippy::type_complexity,
-        reason = "The tuple compares every observable Read field in the test-only parity oracle."
-    )]
-    fn parity_read(
-        read: Option<Read>,
-    ) -> Option<(
-        bool,
-        Option<String>,
-        Option<&'static str>,
-        &'static str,
-        String,
-        usize,
-        usize,
-        u32,
-        bool,
-    )> {
-        read.map(|r| {
-            (
-                r.decoded,
-                r.addon,
-                r.codabar_start_stop,
-                r.format,
-                r.text,
-                r.start,
-                r.end,
-                r.error.to_bits(),
-                r.gs1,
-            )
-        })
+    /// The runs of an EAN or UPC symbol: its left digits with whether each is even, and
+    /// its right digits, between quiet zones of ten modules.
+    fn ean_runs(left: &[(usize, bool)], right: &[usize]) -> Vec<f32> {
+        let mut runs = vec![10., 1., 1., 1.];
+        for &(digit, even) in left {
+            let mut pattern = DIGITS[digit];
+            if even {
+                pattern.reverse();
+            }
+            runs.extend(pattern.map(f32::from));
+        }
+        runs.extend([1.; 5]);
+        for &digit in right {
+            runs.extend(DIGITS[digit].map(f32::from));
+        }
+        // UPC-E ends right after its left digits, with three bars.
+        runs.extend(if right.is_empty() {
+            &[1.][..]
+        } else {
+            &[1.; 3]
+        });
+        runs.push(10.);
+        runs
+    }
+    fn ean13_runs(text: &str) -> Vec<f32> {
+        let digits: Vec<usize> = text.bytes().map(|b| usize::from(b - b'0')).collect();
+        let parity = PARITY[digits[0]];
+        let left: Vec<_> = (0..6)
+            .map(|i| (digits[i + 1], parity & (1 << (5 - i)) != 0))
+            .collect();
+        ean_runs(&left, &digits[7..])
+    }
+    fn ean8_runs(left: [usize; 4], right: [usize; 4]) -> Vec<f32> {
+        ean_runs(&left.map(|digit| (digit, false)), &right)
+    }
+    /// Runs as blur of `blur` modules and ink spreading by `ink` modules leave them.
+    fn printed(runs: &[f32], blur: f32, ink: f32) -> Vec<f32> {
+        let run = |(i, &r): (usize, &f32)| {
+            r * (1. - blur * 4. / 7.) + blur + if i % 2 == 1 { ink } else { -ink }
+        };
+        runs.iter().enumerate().map(run).collect()
+    }
+    fn ean_reads(runs: &[f32], mask: u64) -> Option<(&'static str, String, bool)> {
+        ean(runs, 1, mask, AddOn::Ignore, true).map(|r| (r.format, r.text, r.decoded))
     }
 
     #[test]
-    fn ean_guard_reordering_matches_original_fixtures_and_perturbations() {
-        let mut ean13 = vec![10., 1., 1., 1.];
-        let left = [0, 0, 6, 3, 8, 1];
-        for (i, &digit) in left.iter().enumerate() {
-            let mut pattern = DIGITS[digit];
-            if PARITY[4] & (1 << (5 - i)) != 0 {
-                pattern.reverse();
+    fn ean_symbols_of_all_lengths_are_read() {
+        let upce: Vec<_> = [4, 2, 1, 0, 0, 0]
+            .into_iter()
+            .enumerate()
+            .map(|(i, digit)| (digit, UPC_PARITY[7] & (1 << (5 - i)) != 0))
+            .collect();
+        for (runs, mask, format, text) in [
+            (ean13_runs("4006381333931"), EAN13, "EAN13", "4006381333931"),
+            (ean13_runs("0036000291452"), EAN13, "EAN13", "0036000291452"),
+            (ean13_runs("0036000291452"), UPCA, "UPCA", "036000291452"),
+            (
+                ean13_runs("0036000291452"),
+                EAN13 | UPCA,
+                "UPCA",
+                "036000291452",
+            ),
+            (
+                ean8_runs([5, 5, 1, 2], [3, 4, 5, 7]),
+                EAN8,
+                "EAN8",
+                "55123457",
+            ),
+            (ean_runs(&upce, &[]), UPCE, "UPCE", "04210007"),
+        ] {
+            for ink in [-0.3, 0., 0.3] {
+                assert_eq!(
+                    ean_reads(&printed(&runs, 0., ink), mask),
+                    Some((format, text.to_owned(), true)),
+                    "ink {ink}"
+                );
             }
-            ean13.extend(pattern.map(f32::from));
         }
-        ean13.extend([1., 1., 1., 1., 1.]);
-        for digit in [3, 3, 3, 9, 3, 1] {
-            ean13.extend(DIGITS[digit].map(f32::from));
-        }
-        ean13.extend([1., 1., 1., 10.]);
-
-        let mut ean8 = vec![10., 1., 1., 1.];
-        for digit in [5, 5, 1, 2] {
-            ean8.extend(DIGITS[digit].map(f32::from));
-        }
-        ean8.extend([1., 1., 1., 1., 1.]);
-        for digit in [3, 4, 5, 7] {
-            ean8.extend(DIGITS[digit].map(f32::from));
-        }
-        ean8.extend([1., 1., 1., 10.]);
-
-        let mut upce = vec![10., 1., 1., 1.];
-        for (i, digit) in [4, 2, 1, 0, 0, 0].into_iter().enumerate() {
-            let mut pattern = DIGITS[digit];
-            if UPC_PARITY[7] & (1 << (5 - i)) != 0 {
-                pattern.reverse();
-            }
-            upce.extend(pattern.map(f32::from));
-        }
-        upce.extend([1., 1., 1., 1., 1., 1., 10.]);
-
-        let mut invalid = ean8.clone();
-        invalid[37..41].copy_from_slice(&DIGITS[0].map(f32::from));
-        let failed = ean_reference(&invalid, 1, EAN8, true).expect("invalid checksum retained");
-        assert!(!failed.decoded);
         assert_eq!(
-            parity_read(ean(&invalid, 1, EAN8, AddOn::Ignore, true)),
-            parity_read(Some(failed))
+            ean_reads(&ean13_runs("4006381333931"), UPCA | EAN8 | UPCE),
+            None
         );
-        for (mut runs, mask) in [(ean13, EAN13 | UPCA), (ean8, EAN8), (upce, UPCE)] {
-            assert!(
-                ean_reference(&runs, 1, mask, false)
-                    .expect("valid fixture")
-                    .decoded
-            );
-            assert!(
-                ean(&runs, 1, mask, AddOn::Ignore, false)
-                    .expect("valid reordered fixture")
-                    .decoded
-            );
-            for leading in [0., 0.49, 0.5, 1., 3.99, 4., 10.] {
-                for prefix in [0, 2] {
-                    let mut trial = vec![1.; prefix];
-                    trial.extend_from_slice(&runs);
-                    trial[prefix] = leading;
+        // A wrong check digit is reported without a text, and only when asked for.
+        let invalid = ean8_runs([5, 5, 1, 2], [3, 4, 5, 0]);
+        assert_eq!(
+            ean_reads(&invalid, EAN8),
+            Some(("EAN8", String::new(), false))
+        );
+        assert!(ean(&invalid, 1, EAN8, AddOn::Ignore, false).is_none());
+    }
+    #[test]
+    fn blurred_ean13_symbols_are_read_whatever_their_guard_bars_show() {
+        // Enough of their digits are not 1, 2, 7 or 8, which do not show the ink.
+        for text in ["4006381333931", "9780306406157", "5901234123457"] {
+            let runs = ean13_runs(text);
+            for blur in [0., 0.1, 0.2, 0.3] {
+                for ink in [-0.3, -0.15, 0., 0.15, 0.3] {
+                    let mut runs = printed(&runs, blur, ink);
+                    // Bars that say nothing about the spread of the ink.
+                    runs[1..4].fill(1.);
                     assert_eq!(
-                        parity_read(ean(&trial, prefix + 1, mask, AddOn::Ignore, true)),
-                        parity_read(ean_reference(&trial, prefix + 1, mask, true))
+                        ean_reads(&runs, EAN13),
+                        Some(("EAN13", text.to_owned(), true)),
+                        "blur {blur}, ink {ink}"
                     );
                 }
             }
-            for perturbation in 0..3 {
-                if perturbation == 1 {
-                    runs[10] += 0.25;
-                } else if perturbation == 2 {
-                    runs[20] += 1.;
-                }
-                assert_eq!(
-                    parity_read(ean(&runs, 1, mask, AddOn::Ignore, true)),
-                    parity_read(ean_reference(&runs, 1, mask, true))
-                );
+        }
+    }
+    #[test]
+    fn only_long_ean_symbols_may_have_one_narrow_quiet_zone() {
+        let long = ean13_runs("4006381333931");
+        let short = ean8_runs([5, 5, 1, 2], [3, 4, 5, 7]);
+        for (before, after, read_long, read_short) in [
+            (4., 4., true, true),
+            (2.5, 6., true, false),
+            (6., 2.5, true, false),
+            (2.3, 10., false, false),
+            (10., 2.3, false, false),
+            (3.5, 5.5, false, false),
+            (3.5, 3.5, false, false),
+        ] {
+            for (runs, mask, read) in [(&long, EAN13, read_long), (&short, EAN8, read_short)] {
+                let mut runs = runs.clone();
+                runs[0] = before;
+                *runs.last_mut().unwrap() = after;
+                // Neither zone may be cut off by the end of the runs.
+                runs.splice(0..0, [5., 5.]);
+                runs.push(5.);
+                let found = ean(&runs, 3, mask, AddOn::Ignore, false).is_some();
+                assert_eq!(found, read, "{before} and {after} modules");
             }
         }
     }
