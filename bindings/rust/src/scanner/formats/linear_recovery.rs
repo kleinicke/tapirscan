@@ -9,7 +9,7 @@ use crate::multiformat::formats::{
 use crate::multiformat::numeric::usize_f64;
 use crate::scanner::format_registry::LINEAR_MASK;
 use crate::scanner::read::{Read, Region};
-use crate::scanner::{Error, Image, ScanOptions, Scanner, geometry::overlap_quads};
+use crate::scanner::{Image, ScanOptions, Scanner, geometry::overlap_quads};
 
 /// EAN-13/UPC-A reads that mark a large frame as a batch frame (shelf, carton).
 const RETAIL_BATCH_READS: usize = 8;
@@ -23,9 +23,9 @@ fn half_scale_proposals(
     localizer: &mut crate::multiformat::stripes::Detector,
     image: Image<'_>,
     known: &[crate::scanner::Proposal],
-) -> Result<Vec<crate::scanner::Proposal>, Error> {
+) -> Vec<crate::scanner::Proposal> {
     let side = usize_f64(image.width.max(image.height));
-    let candidates = localizer.detect_at(image.view()?, side * 0.5)?;
+    let candidates = localizer.detect_at(image, side * 0.5);
     let mut found: Vec<crate::scanner::Proposal> = Vec::new();
     for proposal in candidates {
         // Only a proposal of similar extent was already tried: a large
@@ -40,7 +40,7 @@ fn half_scale_proposals(
     }
     found.sort_by(|a, b| b.score.total_cmp(&a.score));
     found.truncate(HALF_SCALE_PROPOSALS);
-    Ok(found)
+    found
 }
 
 /// Boxes that, with half of [`crate::SHEET_READS`] read from them, also mark a sheet: rotated
@@ -48,18 +48,13 @@ fn half_scale_proposals(
 const SHEET_BOXES: usize = 16;
 
 /// Whether a first-hit scan already has a read that survives the final checks.
-fn stops_here(
-    image: Image<'_>,
-    reads: &[Read],
-    found: &[Read],
-    options: ScanOptions,
-) -> Result<bool, Error> {
+fn stops_here(image: Image<'_>, reads: &[Read], found: &[Read], options: ScanOptions) -> bool {
     if !options.stop_after_first || !reads.iter().chain(found).any(Read::can_stop_early) {
-        return Ok(false);
+        return false;
     }
     let all: Vec<_> = reads.iter().chain(found).cloned().collect();
     let start = crate::timer::Timer::start();
-    Ok(first_result(image, &all, &[], None, options, &start)?.is_some())
+    first_result(image, &all, &[], None, options, &start).is_some()
 }
 
 /// Outlines that do not overlap an earlier one of them: the physical symbols of reads,
@@ -171,22 +166,22 @@ fn read_boxes(
     itf_digits: usize,
     known: &[Read],
     sampler: &mut crate::multiformat::fast_profile::Sampler,
-) -> Result<Vec<Read>, Error> {
+) -> Vec<Read> {
     let (mut reads, _) =
-        crate::scanner::fast_linear::recover_proposals(image, boxes, mask, sampler)?;
+        crate::scanner::fast_linear::recover_proposals(image, boxes, mask, sampler);
     let gray = crate::scanner::fast_linear::gray_symbologies(mask);
     if !gray.is_empty() {
         let rest = boxes.iter().filter(|p| apart(&reads, &p.polygon));
         let known: Vec<_> = known.iter().chain(&reads).cloned().collect();
         let found =
-            crate::scanner::fast_linear::recover_gray_linear(image, rest, &gray, &known, sampler)?;
+            crate::scanner::fast_linear::recover_gray_linear(image, rest, &gray, &known, sampler);
         reads.extend(found.into_iter().filter(|read| {
             read.format != "MSIPlessey"
                 || (read.payload.error).is_some_and(|error| error <= FINE_MSI_RESIDUAL)
         }));
     }
     reads.retain(|read| read.format != "ITF" || read.text.len() >= itf_digits);
-    Ok(reads)
+    reads
 }
 
 /// The number of different values among `reads`.
@@ -211,31 +206,25 @@ fn is_weak(read: &Read) -> bool {
 impl Scanner {
     /// The last pass over a sheet, with many different `reads`: add those in the boxes of a
     /// finer vote. A weak read does not hide what lies on the same bars.
-    pub(super) fn look_at_sheet(
-        &mut self,
-        image: Image<'_>,
-        mask: u64,
-        reads: &mut Vec<Read>,
-    ) -> Result<(), Error> {
+    pub(super) fn look_at_sheet(&mut self, image: Image<'_>, mask: u64, reads: &mut Vec<Read>) {
         let mask = mask & BOXED_LINEAR;
         if mask == 0 {
-            return Ok(());
+            return;
         }
         let mut known: Vec<_> = reads.iter().filter(|r| !is_weak(r)).cloned().collect();
         let outlines: Vec<_> = known.iter().map(|read| read.polygon).collect();
         let boxes = crate::scanner::segment_voting::sheet_boxes(image, values(reads), &outlines);
         if boxes.is_empty() {
-            return Ok(());
+            return;
         }
         let mut profiles = std::mem::take(&mut self.fast_profiles);
-        let found = profiles.with_source_cache(image.view()?, |sampler| {
+        let found = profiles.with_source_cache(image, |sampler| {
             read_boxes(image, &boxes, mask, SHEET_ITF_DIGITS, &known, sampler)
         });
         self.fast_profiles = profiles;
         let firm = known.len();
-        push_apart(&mut known, found?);
+        push_apart(&mut known, found);
         reads.extend(known.drain(firm..));
-        Ok(())
     }
 
     /// The last pass over a frame in which nothing at all was read: the best box of a vote that
@@ -248,20 +237,19 @@ impl Scanner {
         options: ScanOptions,
         mask: u64,
         tried: &[crate::scanner::Quad],
-    ) -> Result<Vec<Read>, Error> {
+    ) -> Vec<Read> {
         use crate::scanner::segment_voting::{closer_boxes, faint_boxes};
         type Vote = fn(Image<'_>) -> Vec<crate::scanner::Proposal>;
         const VOTES: [(Vote, usize); 2] = [(faint_boxes, 1), (closer_boxes, 3)];
         let mask = mask & (RETAIL_MASK | BOXED_LINEAR);
         if mask == 0 {
-            return Ok(Vec::new());
+            return Vec::new();
         }
-        let im = image.view()?;
         let printed = |p: &crate::scanner::Proposal| {
             !crate::scanner::texture::texture_proposal(image, &p.polygon)
         };
         let mut profiles = std::mem::take(&mut self.fast_profiles);
-        let reads = profiles.with_source_cache(im, |sampler| {
+        let reads = profiles.with_source_cache(image, |sampler| {
             let mut reads = Vec::new();
             for (vote, patience) in VOTES {
                 let mut misses = 0;
@@ -276,11 +264,11 @@ impl Scanner {
                         .any(|old| crate::scanner::pipeline::same_box(old, &q))
                     {
                         let gray =
-                            crate::scanner::fast_linear::read_gray_retail(im, q, mask, sampler);
+                            crate::scanner::fast_linear::read_gray_retail(image, q, mask, sampler);
                         found.extend(gray.into_iter().filter_map(|read| requested(read, mask)));
                     }
                     if found.is_empty() {
-                        found = read_boxes(image, &[best], mask, FINE_ITF_DIGITS, &reads, sampler)?;
+                        found = read_boxes(image, &[best], mask, FINE_ITF_DIGITS, &reads, sampler);
                     }
                     misses = if found.is_empty() { misses + 1 } else { 0 };
                     push_apart(&mut reads, found);
@@ -292,7 +280,7 @@ impl Scanner {
                     break;
                 }
             }
-            Ok(reads)
+            reads
         });
         self.fast_profiles = profiles;
         reads
@@ -305,19 +293,19 @@ impl Scanner {
         image: Image<'_>,
         options: ScanOptions,
         mask: u64,
-    ) -> Result<Option<crate::types::EngineScan>, Error> {
+    ) -> Option<crate::types::EngineScan> {
         if !options.stop_after_first || mask & FIRST_PASS_LINEAR == 0 || mask & !LINEAR_MASK == 0 {
-            return Ok(None);
+            return None;
         }
         let start = crate::timer::Timer::start();
         let mut profiles = std::mem::take(&mut self.fast_profiles);
         let mask = mask & FIRST_PASS_LINEAR;
-        let found = profiles.with_source_cache(image.view()?, |sampler| {
-            let voted = crate::scanner::segment_voting::localize(image, options.effort, sampler)?;
+        let found = profiles.with_source_cache(image, |sampler| {
+            let voted = crate::scanner::segment_voting::localize(image, options.effort, sampler);
             crate::scanner::fast_linear::recover_proposals(image, &voted.proposals, mask, sampler)
         });
         self.fast_profiles = profiles;
-        let (reads, mut regions) = found?;
+        let (reads, mut regions) = found;
         if !options.include_regions {
             regions.clear();
         }
@@ -336,16 +324,16 @@ impl Scanner {
         retail: Option<&crate::scanner::pipeline::Retail>,
         reads: &mut Vec<Read>,
         unread: &mut Vec<Region>,
-    ) -> Result<(), Error> {
+    ) {
         let mut profiles = std::mem::take(&mut self.fast_profiles);
-        let result = profiles.with_source_cache(image.view()?, |sampler| {
+        profiles.with_source_cache(image, |sampler| {
             // The retail scan's boxes, or this pass's own segment voting, whose boxes follow
             // rotated and warped bars.
             let voted;
             let boxes = if let Some(retail) = retail {
                 &retail.boxes
             } else {
-                voted = crate::scanner::segment_voting::localize(image, options.effort, sampler)?;
+                voted = crate::scanner::segment_voting::localize(image, options.effort, sampler);
                 &voted
             };
             let proposals = &boxes.proposals;
@@ -357,13 +345,13 @@ impl Scanner {
                 proposals,
                 oriented_mask,
                 sampler,
-            )?;
-            if stops_here(image, reads, &found, options)? {
+            );
+            if stops_here(image, reads, &found, options) {
                 reads.append(&mut found);
                 if options.include_regions {
                     unread.extend(pending);
                 }
-                return Ok(());
+                return;
             }
             // A sheet of symbols read through many of its first boxes: decode the further
             // segment-voting boxes that no read covers. Boxes of one symbol can each read
@@ -386,7 +374,7 @@ impl Scanner {
                         &sheet,
                         oriented_mask,
                         sampler,
-                    )?;
+                    );
                     found.extend(extra);
                 }
             }
@@ -405,23 +393,23 @@ impl Scanner {
                     .any(|read| read.format == "Code128");
             if oriented_mask != 0 && (!linear_read || (label_sheet && (retail.is_none() || large)))
             {
-                let stripes = self.localizer.detect_sparse(image.view()?)?;
+                let stripes = self.localizer.detect_sparse(image);
                 if !stripes.is_empty() {
                     let (extra, regions) = crate::scanner::fast_linear::recover_proposals(
                         image,
                         &stripes,
                         oriented_mask,
                         sampler,
-                    )?;
+                    );
                     found.extend(extra);
                     pending.extend(regions);
                 }
-                if stops_here(image, reads, &found, options)? {
+                if stops_here(image, reads, &found, options) {
                     reads.append(&mut found);
                     if options.include_regions {
                         unread.extend(pending);
                     }
-                    return Ok(());
+                    return;
                 }
             }
             reads.extend(found);
@@ -436,13 +424,13 @@ impl Scanner {
                     .count()
                     >= RETAIL_BATCH_READS
             {
-                let boxes = half_scale_proposals(&mut self.localizer, image, proposals)?;
+                let boxes = half_scale_proposals(&mut self.localizer, image, proposals);
                 let (extra, _) = crate::scanner::fast_linear::recover_proposals(
                     image,
                     &boxes,
                     mask & RETAIL_MASK,
                     sampler,
-                )?;
+                );
                 push_apart(reads, extra);
             }
             // Bars blurred together, or about one pixel wide, leave no edges to
@@ -456,7 +444,7 @@ impl Scanner {
                     .filter(|p| inside_fraction(&p.polygon, image.width, image.height) >= 0.9);
                 let extra = crate::scanner::fast_linear::recover_gray_linear(
                     image, boxes, &gray, reads, sampler,
-                )?;
+                );
                 push_apart(
                     reads,
                     crate::scanner::linear_duplicates::merge(extra, image),
@@ -480,17 +468,15 @@ impl Scanner {
                 boxes.retain(|p| apart(reads, &p.polygon));
                 if !boxes.is_empty() {
                     let mask = oriented_mask;
-                    let found = read_boxes(image, &boxes, mask, FINE_ITF_DIGITS, reads, sampler)?;
+                    let found = read_boxes(image, &boxes, mask, FINE_ITF_DIGITS, reads, sampler);
                     push_apart(reads, found);
                 }
             }
             if options.include_regions {
                 unread.extend(pending);
             }
-            Ok(())
         });
         self.fast_profiles = profiles;
-        result
     }
 }
 

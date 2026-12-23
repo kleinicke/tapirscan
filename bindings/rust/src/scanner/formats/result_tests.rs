@@ -14,7 +14,7 @@ fn explicit_unread_regions_survive_without_diagnostics() {
     };
     let start = crate::timer::Timer::start();
     let options = ScanOptions::default();
-    let result = ranked_result(
+    let mut result = ranked_result(
         image,
         vec![read],
         vec![unread],
@@ -22,13 +22,15 @@ fn explicit_unread_regions_survive_without_diagnostics() {
         None,
         options,
         &start,
-    )
-    .unwrap();
+    );
     assert_eq!(result.barcodes.len(), 1);
     assert_eq!(result.undecoded.len(), 1);
     assert!((result.undecoded[0].polygon[0][0] - 3.).abs() < f64::EPSILON);
     assert!(result.undecoded[0].format.is_none());
     assert!(result.diagnostics.is_none());
+    assert!(result.has_finite_geometry());
+    result.undecoded[0].polygon[1][0] = f64::NAN;
+    assert!(!result.has_finite_geometry());
 }
 
 #[test]

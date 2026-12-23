@@ -141,7 +141,7 @@ mod tests {
                 data.extend(row.iter().flat_map(|&value| vec![value; channels]));
                 data.resize(data.len() + padding, 0);
             }
-            let image = crate::scanner::Image {
+            let image = crate::Image {
                 data: &data,
                 width,
                 height,
@@ -149,14 +149,12 @@ mod tests {
                 stride,
             };
             let options = crate::scanner::ScanOptions::default();
-            let scan = crate::scanner::Scanner::default()
-                .scan_formats_typed_with_addons(
-                    image,
-                    options,
-                    DATA_BAR,
-                    crate::scanner::formats::EanAddOnPolicy::Ignore,
-                )
-                .unwrap();
+            let scan = crate::scanner::Scanner::default().scan_formats_typed_with_addons(
+                image,
+                options,
+                DATA_BAR,
+                crate::scanner::formats::EanAddOnPolicy::Ignore,
+            );
             let texts: Vec<_> = scan.barcodes.iter().map(|read| &read.text).collect();
             assert_eq!(
                 texts,

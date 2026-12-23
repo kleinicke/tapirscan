@@ -1,6 +1,6 @@
 //! The typed evidence of a read that all readers share.
-use crate::scanner::{Error, Quad};
-use serde::{Deserialize, Serialize};
+use crate::{Format, scanner::Quad};
+use serde::Serialize;
 
 #[derive(Clone, Debug, Default, Serialize)]
 pub(crate) struct Read {
@@ -120,14 +120,10 @@ impl Read {
         }
     }
 
-    pub fn into_public(self) -> Result<crate::types::Barcode, Error> {
-        validate_polygon(self.polygon)?;
-        Ok(crate::types::Barcode {
+    pub fn into_public(self) -> crate::types::Barcode {
+        crate::types::Barcode {
             text: self.text,
-            format: Deserialize::deserialize(serde::de::value::StrDeserializer::<
-                serde::de::value::Error,
-            >::new(&self.format))
-            .map_err(|_| Error::OutputShape)?,
+            format: format(&self.format).expect("readers name known formats"),
             polygon: self.polygon,
             support: self.support,
             payload_bytes: self.payload_bytes,
@@ -145,7 +141,7 @@ impl Read {
                     parity: value.parity,
                 }),
             composite: None,
-        })
+        }
     }
 }
 
@@ -168,40 +164,23 @@ impl Region {
             localization_score: None,
         }
     }
-    pub fn into_public(self) -> Result<crate::types::UndecodedRegion, Error> {
-        validate_polygon(self.polygon)?;
-        Ok(crate::types::UndecodedRegion {
-            format: if self.format == "Unknown" {
-                None
-            } else {
-                Some(
-                    Deserialize::deserialize(serde::de::value::StrDeserializer::<
-                        serde::de::value::Error,
-                    >::new(&self.format))
-                    .map_err(|_| Error::OutputShape)?,
-                )
-            },
+    pub fn into_public(self) -> crate::types::UndecodedRegion {
+        crate::types::UndecodedRegion {
+            format: format(&self.format),
             polygon: self.polygon,
-        })
+        }
     }
 }
 
-// A reader that reports non-finite coordinates is malformed; reject its output.
-fn validate_polygon(polygon: Quad) -> Result<(), Error> {
-    if polygon
-        .iter()
-        .flatten()
-        .all(|coordinate| coordinate.is_finite())
-    {
-        Ok(())
-    } else {
-        Err(Error::OutputShape)
-    }
+/// The format of a schema name.
+fn format(name: &str) -> Option<Format> {
+    let mut formats = Format::ALL.iter().copied();
+    formats.find(|format| format.as_str() == name)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{FIRST_CODE39_SUPPORT, Read, Region};
+    use super::{FIRST_CODE39_SUPPORT, Read};
 
     #[test]
     fn code39_needs_more_rows_than_checked_formats_to_end_a_scan() {
@@ -211,23 +190,5 @@ mod tests {
         assert!(!read.can_stop_early());
         read.support = FIRST_CODE39_SUPPORT;
         assert!(read.can_stop_early());
-    }
-
-    #[test]
-    fn malformed_geometry_retains_the_legacy_error_contract() {
-        for coordinate in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-            let polygon = [[coordinate, 0.0]; 4];
-            let read = Read::ean13([0; 13], polygon, 1);
-            let legacy = serde_json::to_value(&read).unwrap();
-            assert!(serde_json::from_value::<crate::types::Barcode>(legacy).is_err());
-            assert!(matches!(
-                read.into_public(),
-                Err(crate::scanner::Error::OutputShape)
-            ));
-            assert!(matches!(
-                Region::unknown(polygon).into_public(),
-                Err(crate::scanner::Error::OutputShape)
-            ));
-        }
     }
 }

@@ -2,7 +2,7 @@
 use super::{Budgets, Candidate, FAST_PATH_BUDGETS};
 use crate::multiformat::fast_profile::Sampler;
 use crate::scanner::{
-    Error, Image,
+    Image,
     read::{Read, Region},
 };
 
@@ -13,7 +13,7 @@ pub(crate) fn recover_proposals(
     proposals: &[crate::scanner::Proposal],
     mask: u64,
     sampler: &mut Sampler,
-) -> Result<(Vec<Read>, Vec<Region>), Error> {
+) -> (Vec<Read>, Vec<Region>) {
     recover_within(
         image,
         proposals,
@@ -30,7 +30,7 @@ pub(crate) fn recover_sheet(
     proposals: &[crate::scanner::Proposal],
     mask: u64,
     sampler: &mut Sampler,
-) -> Result<(Vec<Read>, Vec<Region>), Error> {
+) -> (Vec<Read>, Vec<Region>) {
     let budgets = FAST_PATH_BUDGETS.share(proposals.len().max(24), 24);
     recover_within(image, proposals, mask, sampler, budgets)
 }
@@ -41,19 +41,18 @@ fn recover_within(
     mask: u64,
     sampler: &mut Sampler,
     mut budgets: Budgets,
-) -> Result<(Vec<Read>, Vec<Region>), Error> {
-    let im = image.view()?;
+) -> (Vec<Read>, Vec<Region>) {
     let mut reads = Vec::new();
     let mut refined = Vec::new();
     let mut unread = Vec::new();
     for proposal in proposals {
         let before = reads.len() + refined.len();
-        let candidate = Candidate::new(image, im, proposal.polygon, mask);
+        let candidate = Candidate::new(image, proposal.polygon, mask);
         candidate.scan(sampler, &mut budgets, &mut reads, &mut refined);
         if reads.len() + refined.len() == before {
             unread.push(Region::unknown(proposal.polygon));
         }
     }
     reads.extend(refined);
-    Ok((reads, unread))
+    (reads, unread)
 }

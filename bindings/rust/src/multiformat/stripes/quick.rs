@@ -1,25 +1,9 @@
 //! Sparse original-pixel orientation hypotheses, for frames segment voting read nothing in.
 //! This is localization only: source profiles still validate every payload.
-use super::{Error, ImageView, Proposal, Tile, bounds, groups, raster::Raster};
+use super::{Image, Proposal, Tile, bounds, groups, raster::Raster};
 use crate::multiformat::numeric::{f64_usize, usize_f64};
 
-fn gray(im: ImageView<'_>, x: usize, y: usize) -> f64 {
-    let at = y * im.stride + x * im.channels;
-    if im.channels == 1 {
-        f64::from(im.data[at])
-    } else {
-        f64::from(
-            77 * u32::from(im.data[at])
-                + 150 * u32::from(im.data[at + 1])
-                + 29 * u32::from(im.data[at + 2]),
-        ) / 256.
-    }
-}
-
-fn prepare(raster: &mut Raster, im: ImageView<'_>) -> Result<(), Error> {
-    if im.width < 3 || im.height < 3 {
-        return Err(Error::Dimensions);
-    }
+fn prepare(raster: &mut Raster, im: Image<'_>) {
     raster.scale = (768. / usize_f64(im.width.max(im.height))).min(1.);
     raster.width = f64_usize((usize_f64(im.width) * raster.scale).round()).max(3);
     raster.height = f64_usize((usize_f64(im.height) * raster.scale).round()).max(3);
@@ -45,20 +29,21 @@ fn prepare(raster: &mut Raster, im: ImageView<'_>) -> Result<(), Error> {
             })
         })
         .collect();
+    let gray = |x: usize, y: usize| im.fixed_luminance(y * im.stride + x * im.channels);
     // Four staggered source neighborhoods per working tile. Source-scale
     // gradients avoid erasing a small barcode through coarse nearest resizing.
     for (ty, row) in rows.iter().enumerate() {
         for (tx, column) in columns.iter().enumerate() {
             let tile = &mut raster.tiles[ty * tw + tx];
             for (&x, &y) in column.iter().zip(row) {
-                let top_left = gray(im, x - 1, y - 1);
-                let top = gray(im, x, y - 1);
-                let top_right = gray(im, x + 1, y - 1);
-                let left = gray(im, x - 1, y);
-                let right = gray(im, x + 1, y);
-                let bottom_left = gray(im, x - 1, y + 1);
-                let bottom = gray(im, x, y + 1);
-                let bottom_right = gray(im, x + 1, y + 1);
+                let top_left = gray(x - 1, y - 1);
+                let top = gray(x, y - 1);
+                let top_right = gray(x + 1, y - 1);
+                let left = gray(x - 1, y);
+                let right = gray(x + 1, y);
+                let bottom_left = gray(x - 1, y + 1);
+                let bottom = gray(x, y + 1);
+                let bottom_right = gray(x + 1, y + 1);
                 let gx = (3. * (top_right - top_left)
                     + 10. * (right - left)
                     + 3. * (bottom_right - bottom_left))
@@ -74,11 +59,10 @@ fn prepare(raster: &mut Raster, im: ImageView<'_>) -> Result<(), Error> {
             tile.classify(0.65);
         }
     }
-    Ok(())
 }
 
-pub(super) fn detect(raster: &mut Raster, im: ImageView<'_>) -> Result<Vec<Proposal>, Error> {
-    prepare(raster, im)?;
+pub(super) fn detect(raster: &mut Raster, im: Image<'_>) -> Vec<Proposal> {
+    prepare(raster, im);
     let tw = raster.width.div_ceil(8);
     let groups = groups::collect_compact(raster);
     let proposal = |queue: &[usize]| {
@@ -111,5 +95,5 @@ pub(super) fn detect(raster: &mut Raster, im: ImageView<'_>) -> Result<Vec<Propo
         .filter_map(|queue| proposal(queue))
         .collect();
     proposals.truncate(24);
-    Ok(proposals)
+    proposals
 }

@@ -1,10 +1,8 @@
 //! Bounded component-preserving Scharr localizer.
 #![forbid(unsafe_code)]
+use crate::Image;
 use crate::multiformat::numeric::usize_f64;
-use crate::multiformat::{
-    outline::Proposal,
-    sampling::{Error, ImageView},
-};
+use crate::multiformat::outline::Proposal;
 #[derive(Clone, Default)]
 struct Tile {
     xx: f64,
@@ -116,42 +114,30 @@ pub struct Detector {
 }
 impl Detector {
     /// Detect the primary grid while retaining scratch storage for the next frame.
-    /// # Errors
-    /// Rejects unsupported image dimensions.
     #[cfg(test)]
-    pub fn detect(&mut self, im: ImageView<'_>) -> Result<Vec<Proposal>, Error> {
+    pub fn detect(&mut self, im: Image<'_>) -> Vec<Proposal> {
         self.detect_at(im, 768.)
     }
     /// Sparse source-gradient hypotheses.
-    /// # Errors
-    /// Rejects unsupported image dimensions.
-    pub fn detect_sparse(&mut self, im: ImageView<'_>) -> Result<Vec<Proposal>, Error> {
+    pub fn detect_sparse(&mut self, im: Image<'_>) -> Vec<Proposal> {
         quick::detect(&mut self.raster, im)
     }
     /// Detect on a working raster of `working_dimension` pixels on the long side.
-    /// # Errors
-    /// Rejects unsupported image dimensions.
-    pub fn detect_at(
-        &mut self,
-        im: ImageView<'_>,
-        working_dimension: f64,
-    ) -> Result<Vec<Proposal>, Error> {
-        self.raster.prepare(im, working_dimension)?;
+    pub fn detect_at(&mut self, im: Image<'_>, working_dimension: f64) -> Vec<Proposal> {
+        self.raster.prepare(im, working_dimension);
         let groups = groups::collect(&self.raster);
         let fitted = proposals::fit(im, &self.raster, &groups);
-        Ok(refinement::finish(im, self.raster.scale, fitted))
+        refinement::finish(im, self.raster.scale, fitted)
     }
 }
-/// # Errors
-/// Rejects unsupported image dimensions.
 #[cfg(test)]
-pub fn detect(im: ImageView<'_>) -> Result<Vec<Proposal>, Error> {
+pub fn detect(im: Image<'_>) -> Vec<Proposal> {
     Detector::default().detect(im)
 }
 
 #[cfg(test)]
 mod reuse_tests {
-    use super::{Detector, ImageView, Proposal};
+    use super::{Detector, Image, Proposal};
     fn same(a: &[Proposal], b: &[Proposal]) {
         assert_eq!(a.len(), b.len());
         for (a, b) in a.iter().zip(b) {
@@ -178,18 +164,21 @@ mod reuse_tests {
                     if dark { 10 + value % 20 } else { value }
                 })
                 .collect();
-            let image = ImageView::new(&pixels, width, height, channels, stride).unwrap();
+            let image = Image {
+                data: &pixels,
+                width,
+                height,
+                channels,
+                stride,
+            };
             same(
-                &detector.detect_sparse(image).unwrap(),
-                &Detector::default().detect_sparse(image).unwrap(),
+                &detector.detect_sparse(image),
+                &Detector::default().detect_sparse(image),
             );
+            same(&detector.detect(image), &Detector::default().detect(image));
             same(
-                &detector.detect(image).unwrap(),
-                &Detector::default().detect(image).unwrap(),
-            );
-            same(
-                &detector.detect_at(image, 640.).unwrap(),
-                &Detector::default().detect_at(image, 640.).unwrap(),
+                &detector.detect_at(image, 640.),
+                &Detector::default().detect_at(image, 640.),
             );
         }
     }
@@ -197,15 +186,15 @@ mod reuse_tests {
     fn repeated_frames_retain_the_four_large_allocations() {
         let mut detector = Detector::default();
         let pixels = vec![127; 801 * 151];
-        let image = ImageView::new(&pixels, 801, 151, 1, 801).unwrap();
-        detector.detect(image).unwrap();
+        let image = Image::gray(&pixels, 801, 151);
+        detector.detect(image);
         let pointers = (
             detector.raster.gray.as_ptr(),
             detector.raster.gx.as_ptr(),
             detector.raster.gy.as_ptr(),
             detector.raster.tiles.as_ptr(),
         );
-        detector.detect(image).unwrap();
+        detector.detect(image);
         assert_eq!(
             pointers,
             (

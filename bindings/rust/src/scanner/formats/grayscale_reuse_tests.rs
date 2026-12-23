@@ -16,7 +16,7 @@ fn specialized_luminance_matches_scalar_pixels_and_short_final_rows() {
                 stride,
             };
             let mut gray = vec![123; 300];
-            gray_image(image, &mut gray).unwrap();
+            gray_image(image, &mut gray);
             for y in 0..height {
                 for x in 0..width {
                     let offset = y * stride + x * channels;
@@ -67,8 +67,7 @@ fn packed_luminance_matches_every_rgb_color() {
                     stride: width * channels,
                 },
                 &mut gray,
-            )
-            .unwrap();
+            );
             for (index, &value) in gray.iter().enumerate() {
                 let green = u32::try_from(index / 256).unwrap();
                 let blue = u32::try_from(index % 256).unwrap();
@@ -94,8 +93,7 @@ fn color_then_padded_gray_reuses_storage_without_stale_pixels() {
             stride: 6,
         },
         &mut gray,
-    )
-    .unwrap();
+    );
     assert_eq!(gray, [0, 255, 77, 149]);
     let padded = [5, 9, 99, 99, 4, 3, 88, 88];
     gray_image(
@@ -107,8 +105,7 @@ fn color_then_padded_gray_reuses_storage_without_stale_pixels() {
             stride: 4,
         },
         &mut gray,
-    )
-    .unwrap();
+    );
     assert_eq!(gray, [5, 9, 4, 3]);
     assert_eq!(gray.as_ptr(), pointer);
 }
@@ -180,7 +177,7 @@ fn localized_only_selections_leave_shared_grayscale_untouched() {
         let mut gray = vec![23, 41, 79];
         for mask in [CODE39, CODABAR, EAN13 | ITF] {
             let options = super::ScanOptions::default();
-            let (scans, coverage) = scan_additional(image, options, mask, &mut gray).unwrap();
+            let (scans, coverage) = scan_additional(image, options, mask, &mut gray);
             assert!(scans.is_empty());
             assert_eq!(coverage, [] as [crate::scanner::Quad; 0]);
             assert_eq!(gray, [23, 41, 79]);

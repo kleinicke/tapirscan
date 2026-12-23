@@ -27,7 +27,7 @@ use crate::multiformat::{Detection, binarization, regions};
 
 use super::gray_image;
 use crate::scanner::geometry::overlap_quads;
-use crate::scanner::{Effort, Error, Image};
+use crate::scanner::{Effort, Image};
 
 /// Linear formats that carry a composite component.
 pub(super) const LINEAR: u64 =
@@ -617,12 +617,7 @@ fn components(
 
 /// Add the components beside the linear reads of `scan` that can carry one,
 /// as `GS1Composite` reads for [`pair`].
-pub(super) fn locate(
-    image: Image<'_>,
-    effort: Effort,
-    scan: &mut EngineScan,
-    gray: &mut Vec<u8>,
-) -> Result<(), Error> {
+pub(super) fn locate(image: Image<'_>, effort: Effort, scan: &mut EngineScan, gray: &mut Vec<u8>) {
     let copies: Vec<(Copy, bool)> = scan
         .barcodes
         .iter()
@@ -642,9 +637,7 @@ pub(super) fn locate(
         for detection in reads {
             let mut read = crate::scanner::read::Read::additional(detection);
             read.polygon = read.polygon.map(place);
-            let Ok(barcode) = read.into_public() else {
-                continue;
-            };
+            let barcode = read.into_public();
             // Neighbouring linear reads search overlapping space.
             if !found.iter().any(|other| {
                 other.text == barcode.text
@@ -660,7 +653,7 @@ pub(super) fn locate(
         .sum();
     if copies.len() > 1 && pixels > (image.width * image.height).max(f64_usize(MAX_COPY_PIXELS)) {
         // So many candidates that one pass over the frame is cheaper.
-        gray_image(image, gray)?;
+        gray_image(image, gray);
         let wide = copies.iter().any(|&(_, wide)| wide);
         add(
             components(gray, [image.width, image.height], wide, effort),
@@ -679,7 +672,7 @@ pub(super) fn locate(
                 height: y1 - y0,
                 ..image
             };
-            gray_image(crop, gray)?;
+            gray_image(crop, gray);
             // Reduce a much larger source first, so that bilinear samples see
             // all of its pixels.
             let factor = f64_usize((copy.reduction() / 2.).round()).max(1);
@@ -695,7 +688,6 @@ pub(super) fn locate(
         }
     }
     scan.barcodes.extend(found);
-    Ok(())
 }
 
 /// The element string of a linear read that can carry a component. `DataBar`

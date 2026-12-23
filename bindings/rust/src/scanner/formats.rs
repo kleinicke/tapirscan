@@ -49,13 +49,13 @@ use crate::multiformat::formats::{
 };
 use crate::multiformat::numeric::{f32_u8, f32_usize, usize_f32};
 use crate::multiformat::pharmacode;
-use crate::multiformat::{DetectorMode, MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE, Request};
-use crate::scanner::format_registry::{ALL_FORMATS_MASK, LINEAR_MASK};
+use crate::multiformat::{DetectorMode, Request};
+use crate::scanner::format_registry::LINEAR_MASK;
 use crate::scanner::geometry::{middle, overlap_quads};
 use crate::scanner::pipeline::Retail;
 use crate::scanner::read::{Read, Region};
 use crate::scanner::signal_recovery::CropCopy;
-use crate::scanner::{Effort, Error, Image, ScanOptions, Scanner};
+use crate::scanner::{Effort, Image, ScanOptions, Scanner};
 use crate::types::EngineScan;
 use serde_json::json;
 
@@ -119,15 +119,13 @@ pub enum EanAddOnPolicy {
 
 impl Scanner {
     /// Scan selected formats into the shared typed result and optional raw diagnostics.
-    /// # Errors
-    /// Rejects invalid masks, image layouts, malformed reader output, and oversized inputs.
     pub fn scan_formats_typed_with_addons(
         &mut self,
         image: Image<'_>,
         options: ScanOptions,
         mask: u64,
         addons: EanAddOnPolicy,
-    ) -> Result<EngineScan, Error> {
+    ) -> EngineScan {
         crate::scanner::matrix_frontend::with_parallel(options.parallel, || {
             let paired = mask & GS1_COMPOSITE != 0;
             if addons == EanAddOnPolicy::Ignore && !paired {
@@ -140,23 +138,23 @@ impl Scanner {
                 stop_after_first: false,
                 ..options
             };
-            let mut scan = self.scan_formats_inner(image, all, composite::scan_mask(mask))?;
+            let mut scan = self.scan_formats_inner(image, all, composite::scan_mask(mask));
             if paired {
-                composite::locate(image, options.effort, &mut scan, &mut self.additional_gray)?;
+                composite::locate(image, options.effort, &mut scan, &mut self.additional_gray);
             }
             composite::pair(&mut scan, mask, options.include_regions);
             supplements::apply(image, options, addons, &mut scan);
-            Ok(scan)
+            scan
         })
     }
 
     /// EAN-13 alone: the retail scan, then another look at a frame it left unread.
-    fn scan_ean13(&mut self, image: Image<'_>, options: ScanOptions) -> Result<EngineScan, Error> {
+    fn scan_ean13(&mut self, image: Image<'_>, options: ScanOptions) -> EngineScan {
         let start = crate::timer::Timer::start();
-        let Retail { boxes, reads, .. } = self.scan_retail(image, options, &[], EAN13)?;
+        let Retail { boxes, reads, .. } = self.scan_retail(image, options, &[], EAN13);
         let mut found = crate::scanner::linear_duplicates::merge_output(reads.long, image);
         if found.is_empty() {
-            found = self.look_again(image, options, EAN13, &reads.tried)?;
+            found = self.look_again(image, options, EAN13, &reads.tried);
         }
         let unread = unread_boxes(options, &boxes.proposals);
         ranked_result(
@@ -175,8 +173,7 @@ impl Scanner {
         image: Image<'_>,
         options: ScanOptions,
         mask: u64,
-    ) -> Result<EngineScan, Error> {
-        validate(image, mask)?;
+    ) -> EngineScan {
         if options.effort.is_medium() {
             self.scan_medium(image, options, mask)
         } else {
@@ -185,21 +182,16 @@ impl Scanner {
     }
 
     /// The fast path reads every selection with a linear format, the 2D readers the others.
-    fn scan_low(
-        &mut self,
-        image: Image<'_>,
-        options: ScanOptions,
-        mask: u64,
-    ) -> Result<EngineScan, Error> {
+    fn scan_low(&mut self, image: Image<'_>, options: ScanOptions, mask: u64) -> EngineScan {
         if crate::scanner::fast_linear::enabled(mask) {
             return crate::scanner::fast_linear::scan(self, image, options, mask);
         }
         let start = crate::timer::Timer::start();
-        let (extras, _) = scan_additional(image, options, mask, &mut self.additional_gray)?;
+        let (extras, _) = scan_additional(image, options, mask, &mut self.additional_gray);
         let (mut reads, mut unread) = (Vec::new(), Vec::new());
         let unfinished = merge_extras(extras, options.include_regions, &mut reads, &mut unread);
-        if let Some(first) = first_result(image, &reads, &unread, None, options, &start)? {
-            return Ok(first);
+        if let Some(first) = first_result(image, &reads, &unread, None, options, &start) {
+            return first;
         }
         ranked_result(
             image,
@@ -212,24 +204,19 @@ impl Scanner {
         )
     }
 
-    fn scan_medium(
-        &mut self,
-        image: Image<'_>,
-        options: ScanOptions,
-        mask: u64,
-    ) -> Result<EngineScan, Error> {
+    fn scan_medium(&mut self, image: Image<'_>, options: ScanOptions, mask: u64) -> EngineScan {
         if mask == EAN13 {
             return self.scan_ean13(image, options);
         }
-        if let Some(first) = self.first_linear(image, options, mask)? {
-            return Ok(first);
+        if let Some(first) = self.first_linear(image, options, mask) {
+            return first;
         }
         let start = crate::timer::Timer::start();
         let gray = &mut self.additional_gray;
-        let (mut extras, coverage) = scan_additional(image, options, mask, gray)?;
+        let (mut extras, coverage) = scan_additional(image, options, mask, gray);
         let matrix_hit = options.stop_after_first && has_verified_matrix(&extras);
         let retail = if !matrix_hit && mask & RETAIL_MASK != 0 {
-            Some(self.scan_retail(image, options, &coverage, mask)?)
+            Some(self.scan_retail(image, options, &coverage, mask))
         } else {
             None
         };
@@ -266,8 +253,8 @@ impl Scanner {
         }
         let had_extras = !extras.is_empty();
         let mut unfinished = merge_extras(extras, options.include_regions, &mut reads, &mut unread);
-        if let Some(first) = first_result(image, &reads, &unread, boxes, options, &start)? {
-            return Ok(first);
+        if let Some(first) = first_result(image, &reads, &unread, boxes, options, &start) {
+            return first;
         }
         // Every selection with a linear format, including DataBar and DataBar Expanded
         // together or next to 2D formats, decodes the localized boxes.
@@ -279,19 +266,19 @@ impl Scanner {
                 retail.as_ref(),
                 &mut reads,
                 &mut unread,
-            )?;
+            );
             unfinished = true;
-            if let Some(first) = first_result(image, &reads, &unread, boxes, options, &start)? {
-                return Ok(first);
+            if let Some(first) = first_result(image, &reads, &unread, boxes, options, &start) {
+                return first;
             }
         }
         if reads.is_empty() {
             let tried = retail
                 .as_ref()
                 .map_or(&[][..], |retail| &retail.reads.tried);
-            reads = self.look_again(image, options, mask, tried)?;
+            reads = self.look_again(image, options, mask, tried);
         }
-        self.look_at_sheet(image, mask, &mut reads)?;
+        self.look_at_sheet(image, mask, &mut reads);
         if had_extras {
             reads = distinct(reads);
         }
@@ -306,7 +293,7 @@ impl Scanner {
         options: ScanOptions,
         coverage: &[crate::scanner::Quad],
         mask: u64,
-    ) -> Result<Retail, Error> {
+    ) -> Retail {
         let sampler = &mut self.fast_profiles;
         crate::scanner::pipeline::scan(image, mask, options.stop_after_first, coverage, sampler)
     }
@@ -328,15 +315,15 @@ fn first_result(
     boxes: Option<&[crate::scanner::Proposal]>,
     options: ScanOptions,
     start: &crate::timer::Timer,
-) -> Result<Option<EngineScan>, Error> {
+) -> Option<EngineScan> {
     if !options.stop_after_first || !reads.iter().any(Read::can_stop_early) {
-        return Ok(None);
+        return None;
     }
     let mut candidates = crate::scanner::linear_duplicates::merge_output(reads.to_vec(), image);
     candidates.retain(Read::can_stop_early);
     let unread = unread.to_vec();
-    let result = ranked_result(image, candidates, unread, true, boxes, options, start)?;
-    Ok((!result.barcodes.is_empty()).then_some(result))
+    let result = ranked_result(image, candidates, unread, true, boxes, options, start);
+    (!result.barcodes.is_empty()).then_some(result)
 }
 
 /// The checked reads in the order of their support, the `unread` regions that none of them
@@ -350,7 +337,7 @@ pub(crate) fn ranked_result(
     boxes: Option<&[crate::scanner::Proposal]>,
     options: ScanOptions,
     start: &crate::timer::Timer,
-) -> Result<EngineScan, Error> {
+) -> EngineScan {
     drop_unprinted(&mut reads, image);
     rank_reads(&mut reads);
     let unread = retain_unresolved(unread, &reads);
@@ -372,11 +359,11 @@ pub(crate) fn ranked_result(
     }
     let barcodes = reads.into_iter().map(Read::into_public);
     let undecoded = unread.into_iter().map(Region::into_public);
-    Ok(EngineScan {
-        barcodes: barcodes.collect::<Result<_, _>>()?,
-        undecoded: undecoded.collect::<Result<_, _>>()?,
+    EngineScan {
+        barcodes: barcodes.collect(),
+        undecoded: undecoded.collect(),
         diagnostics,
-    })
+    }
 }
 
 /// Whether `short`, read along a line (within about 18 degrees) parallel to `long`'s reading axis (its first edge),
@@ -618,7 +605,7 @@ fn gray_rows<const CHANNELS: usize>(image: Image<'_>, gray: &mut [u8]) {
     }
 }
 
-fn gray_image(image: Image<'_>, gray: &mut Vec<u8>) -> Result<(), Error> {
+fn gray_image(image: Image<'_>, gray: &mut Vec<u8>) {
     gray.resize(image.width * image.height, 0);
     match image.channels {
         1 => {
@@ -631,10 +618,8 @@ fn gray_image(image: Image<'_>, gray: &mut Vec<u8>) -> Result<(), Error> {
             }
         }
         3 => gray_rows::<3>(image, gray),
-        4 => gray_rows::<4>(image, gray),
-        _ => return Err(Error::Parameters),
+        _ => gray_rows::<4>(image, gray),
     }
-    Ok(())
 }
 
 /// Scan a bilinearly enlarged copy for QR, with results in source coordinates.
@@ -804,20 +789,6 @@ fn averaged_pixels(
     (out, smaller)
 }
 
-fn validate(image: Image<'_>, mask: u64) -> Result<(), Error> {
-    if mask == 0
-        || mask & !ALL_FORMATS_MASK != 0
-        || image.width.max(image.height) > MAX_IMAGE_SIDE
-        || image
-            .width
-            .checked_mul(image.height)
-            .is_none_or(|n| n > MAX_IMAGE_PIXELS)
-    {
-        return Err(Error::Parameters);
-    }
-    image.view().map(drop)
-}
-
 pub(crate) fn contains_point(point: [f64; 2], quad: &crate::scanner::Quad) -> bool {
     if !point.iter().all(|v| v.is_finite()) || !quad.iter().flatten().all(|v| v.is_finite()) {
         return false;
@@ -859,8 +830,8 @@ pub(crate) fn fast_additional(
     options: ScanOptions,
     mask: u64,
     reads: &[Read],
-) -> Result<(Vec<Read>, Vec<Region>), Error> {
-    let (mut scans, _) = scan_additional(image, options, mask, &mut scanner.additional_gray)?;
+) -> (Vec<Read>, Vec<Region>) {
+    let (mut scans, _) = scan_additional(image, options, mask, &mut scanner.additional_gray);
     if !(options.stop_after_first && scans.iter().any(|scan| !scan.barcodes.is_empty())) {
         let pixels = gray_plane(image, &scanner.additional_gray);
         let size = [image.width, image.height];
@@ -875,7 +846,7 @@ pub(crate) fn fast_additional(
             unread.extend(reported_regions(scan.regions));
         }
     }
-    Ok((distinct(reads), unread))
+    (distinct(reads), unread)
 }
 
 /// Run the linear reader before primary discovery so strong reads can guide deep retries.
@@ -888,7 +859,7 @@ fn scan_additional(
     options: ScanOptions,
     mask: u64,
     gray: &mut Vec<u8>,
-) -> Result<(Vec<crate::multiformat::Scan>, Vec<crate::scanner::Quad>), Error> {
+) -> (Vec<crate::multiformat::Scan>, Vec<crate::scanner::Quad>) {
     let ScanOptions {
         effort,
         stop_after_first,
@@ -916,12 +887,12 @@ fn scan_additional(
     // `DataBar` patches use the grayscale copy.
     let whole_image = swept | matrix;
     if whole_image == 0 {
-        return Ok((Vec::new(), Vec::new()));
+        return (Vec::new(), Vec::new());
     }
     let pixels = if image.channels == 1 && image.stride == image.width {
         &image.data[..image.width * image.height]
     } else {
-        gray_image(image, gray)?;
+        gray_image(image, gray);
         gray.as_slice()
     };
     let qr_effort = usize::from(effort.is_medium());
@@ -1034,7 +1005,7 @@ fn scan_additional(
                 crate::scanner::matrix_frontend::stopping_on_read(|| first_scan(selected, level));
             if matrix_read(&scan) {
                 // A decoded matrix symbol needs no linear texture or fragment checks.
-                return Ok((vec![scan], coverage));
+                return (vec![scan], coverage);
             }
             completed[index] = Some(scan);
         }
@@ -1049,7 +1020,7 @@ fn scan_additional(
             .filter(|&i| matrix_read(&first_scans[i]))
             .collect();
         if let Some(&index) = hits.iter().find(|i| is_qr(i)).or(hits.first()) {
-            return Ok((vec![first_scans.swap_remove(index)], coverage));
+            return (vec![first_scans.swap_remove(index)], coverage);
         }
     }
     for (&(selected, level), mut scan) in groups.iter().zip(first_scans) {
@@ -1095,7 +1066,7 @@ fn scan_additional(
             image.height,
         ));
     }
-    Ok((scans, coverage))
+    (scans, coverage)
 }
 
 /// The unread regions of a scan as results list them. A Data Matrix candidate with only a
@@ -2102,21 +2073,19 @@ mod finer_localization_tests {
                 }
             }
         }
-        let image = crate::scanner::Image {
+        let image = crate::Image {
             data: &data,
             width,
             height,
             channels: 1,
             stride: width,
         };
-        let scan = crate::scanner::Scanner::default()
-            .scan_formats_typed_with_addons(
-                image,
-                crate::scanner::ScanOptions::default(),
-                format,
-                super::EanAddOnPolicy::Ignore,
-            )
-            .unwrap();
+        let scan = crate::scanner::Scanner::default().scan_formats_typed_with_addons(
+            image,
+            crate::scanner::ScanOptions::default(),
+            format,
+            super::EanAddOnPolicy::Ignore,
+        );
         scan.barcodes.into_iter().map(|b| b.text).collect()
     }
 

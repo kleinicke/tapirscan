@@ -1,5 +1,5 @@
 //! Project grouped edges into ordered parent and band proposals.
-use super::{Edge, ImageView, Proposal, edge_weight, tensor_magnitude};
+use super::{Edge, Image, Proposal, edge_weight, tensor_magnitude};
 use super::{groups::Groups, raster::Raster, refinement::refine_band_angle};
 use crate::multiformat::numeric::{f64_f32, f64_isize, f64_usize, isize_f64, usize_f64};
 #[derive(Default)]
@@ -11,7 +11,7 @@ pub(super) struct Fitted {
     pub rescued_bands: Vec<Proposal>,
     pub band_refined: usize,
 }
-pub(super) fn fit(im: ImageView<'_>, raster: &Raster, groups: &Groups) -> Fitted {
+pub(super) fn fit(im: Image<'_>, raster: &Raster, groups: &Groups) -> Fitted {
     let mut fitted = Fitted::default();
     let mut bands = Vec::new();
     for (index, queue) in groups.items.iter().take(128).enumerate() {
@@ -29,7 +29,7 @@ pub(super) fn fit(im: ImageView<'_>, raster: &Raster, groups: &Groups) -> Fitted
 }
 
 fn fit_group(
-    im: ImageView<'_>,
+    im: Image<'_>,
     raster: &Raster,
     (group_index, base_count): (usize, usize),
     queue: &[usize],
@@ -106,7 +106,7 @@ fn fit_group(
     });
 }
 struct Projection<'a> {
-    im: ImageView<'a>,
+    im: Image<'a>,
     raster: &'a Raster,
     edges: &'a [Edge],
     angle: f64,

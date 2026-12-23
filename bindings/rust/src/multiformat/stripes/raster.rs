@@ -1,5 +1,5 @@
 //! Working-raster preparation and Scharr tensors; storage belongs to the detector.
-use super::{Error, ImageView, Tile};
+use super::{Image, Tile};
 use crate::multiformat::numeric::{f64_f32, f64_usize, usize_f32, usize_f64};
 
 #[derive(Default)]
@@ -13,10 +13,7 @@ pub(super) struct Raster {
     pub tiles: Vec<Tile>,
 }
 impl Raster {
-    pub fn prepare(&mut self, im: ImageView<'_>, working_dimension: f64) -> Result<(), Error> {
-        if im.width < 3 || im.height < 3 {
-            return Err(Error::Dimensions);
-        }
+    pub fn prepare(&mut self, im: Image<'_>, working_dimension: f64) {
         self.scale = (working_dimension / usize_f64(im.width.max(im.height))).min(1.);
         self.width = f64_usize((usize_f64(im.width) * self.scale).round()).max(3);
         self.height = f64_usize((usize_f64(im.height) * self.scale).round()).max(3);
@@ -29,14 +26,13 @@ impl Raster {
         self.gy.fill(0.);
         let conditioned = self.sample(im);
         self.gradients(conditioned);
-        Ok(())
     }
-    fn sample(&mut self, im: ImageView<'_>) -> bool {
+    fn sample(&mut self, im: Image<'_>) -> bool {
         let mut histogram_lanes = [[0usize; 256]; 4];
         self.sample_nearest(im, &mut histogram_lanes);
         condition(&mut self.gray, &histogram_lanes)
     }
-    fn sample_nearest(&mut self, im: ImageView<'_>, histogram_lanes: &mut [[usize; 256]; 4]) {
+    fn sample_nearest(&mut self, im: Image<'_>, histogram_lanes: &mut [[usize; 256]; 4]) {
         let (working_width, working_height) = (self.width, self.height);
         let gray = &mut self.gray;
 

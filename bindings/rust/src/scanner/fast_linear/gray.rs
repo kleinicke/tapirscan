@@ -14,7 +14,7 @@ use crate::multiformat::{
     pharmacode,
 };
 use crate::scanner::{
-    Error, Image, ImageView, Proposal, Quad,
+    Image, Proposal, Quad,
     geometry::{distance, lerp, overlap_quads},
     read::{Read, ReaderPayload},
 };
@@ -27,7 +27,7 @@ fn add(sum: &mut [f32], row: &[f32]) {
 /// The sum of `rows` across box `q` between the shares `ends` of its length, each sampled
 /// `count` times.
 fn sum_rows(
-    im: ImageView<'_>,
+    im: Image<'_>,
     q: Quad,
     ends: [f64; 2],
     rows: impl IntoIterator<Item = f64>,
@@ -42,7 +42,7 @@ fn sum_rows(
 /// Give `each` of `rows` across box `q` between the shares `ends` of its length, each sampled
 /// `count` times.
 fn sample_rows(
-    im: ImageView<'_>,
+    im: Image<'_>,
     q: Quad,
     ends: [f64; 2],
     rows: impl IntoIterator<Item = f64>,
@@ -190,7 +190,7 @@ fn either_polarity<T>(
 /// The retail symbols of the selected formats in box `q` (see [`gray_ean`]), which may hold
 /// several beside and above each other.
 pub(crate) fn read_gray_retail(
-    im: ImageView<'_>,
+    im: Image<'_>,
     q: Quad,
     selected: u64,
     sampler: &mut Sampler,
@@ -213,31 +213,21 @@ pub(crate) fn read_gray_retail(
 
 /// The retail symbol of the selected formats that box `q` was already read as, from its gray
 /// levels.
-pub(super) fn reread(
-    im: ImageView<'_>,
-    q: Quad,
-    selected: u64,
-    sampler: &mut Sampler,
-) -> Option<Read> {
+pub(super) fn reread(im: Image<'_>, q: Quad, selected: u64, sampler: &mut Sampler) -> Option<Read> {
     let q = along_bars(im, q, sampler)?;
     let read = read_gray_symbol(im, q, selected, Some(0), sampler).ok()??;
     crate::scanner::formats::requested(read, selected)
 }
 
 /// The retail symbol in box `q` made longer by [`stretched`].
-fn read_stretched(
-    im: ImageView<'_>,
-    q: Quad,
-    selected: u64,
-    sampler: &mut Sampler,
-) -> Option<Read> {
+fn read_stretched(im: Image<'_>, q: Quad, selected: u64, sampler: &mut Sampler) -> Option<Read> {
     let (longer, bars) = stretched(im, q, sampler).filter(|&(_, bars)| bars >= BARS)?;
     read_gray_symbol(im, longer, selected, Some(bars), sampler).ok()?
 }
 
 /// `read` with its outline cut to the rows that hold bars, or the reads of the symbols that
 /// lie above each other in it.
-fn by_rows(im: ImageView<'_>, read: Read, selected: u64, sampler: &mut Sampler) -> Vec<Read> {
+fn by_rows(im: Image<'_>, read: Read, selected: u64, sampler: &mut Sampler) -> Vec<Read> {
     let q = read.polygon;
     let rows = bar_rows(im, q, 1., sampler).into_iter();
     let parts: Vec<Quad> = rows.map(|[from, to]| quad(q, 0., 1., from, to)).collect();
@@ -258,7 +248,7 @@ fn by_rows(im: ImageView<'_>, read: Read, selected: u64, sampler: &mut Sampler) 
 /// The reads of the `parts` of box `q` that [`side_by_side`] found. Blur and glare open such
 /// gaps in a long symbol too, and one half of it may look like a short symbol.
 fn read_parts(
-    im: ImageView<'_>,
+    im: Image<'_>,
     q: Quad,
     parts: &[Part],
     selected: u64,
@@ -294,7 +284,7 @@ const BLANK: f32 = 0.35;
 
 /// The shares of the height of box `q` that rows with bars take, divided at blank rows; one row
 /// in `step` pixels is looked at.
-fn bar_rows(im: ImageView<'_>, q: Quad, step: f64, sampler: &mut Sampler) -> Vec<[f64; 2]> {
+fn bar_rows(im: Image<'_>, q: Quad, step: f64, sampler: &mut Sampler) -> Vec<[f64; 2]> {
     /// The part of the rows looked at: a slightly tilted box crosses a gap within it.
     const PART: [f64; 2] = [0.3, 0.7];
     /// Fewest rows of a gap and of a symbol.
@@ -337,7 +327,7 @@ fn bar_rows(im: ImageView<'_>, q: Quad, step: f64, sampler: &mut Sampler) -> Vec
 /// single symbol. The first labels of all stacks come before the second ones, and so on.
 /// Returns the boxes that stay whole.
 pub(crate) fn split_stacks(
-    im: ImageView<'_>,
+    im: Image<'_>,
     boxes: &mut Vec<Proposal>,
     sampler: &mut Sampler,
 ) -> Vec<Proposal> {
@@ -358,7 +348,7 @@ pub(crate) fn split_stacks(
 }
 
 /// The labels one above the other that box `q` lies across, or `None` if it does not.
-fn stacked(im: ImageView<'_>, mut q: Quad, sampler: &mut Sampler) -> Option<Vec<Quad>> {
+fn stacked(im: Image<'_>, mut q: Quad, sampler: &mut Sampler) -> Option<Vec<Quad>> {
     /// Lines along the labels looked at first: the fewest that cross bars and blank rows, and
     /// the fewest dark lines on bars.
     const LINES: usize = 12;
@@ -419,7 +409,7 @@ fn extremes(values: &[f32]) -> [f32; 2] {
 /// blurs the average of its rows. Windows of a row from its upper part are found again in the
 /// row as far below the middle, each shifted a little more or less than the one before it, as
 /// perspective has it. `None` if the rows differ, as beside or across a symbol.
-fn along_bars(im: ImageView<'_>, q: Quad, sampler: &mut Sampler) -> Option<Quad> {
+fn along_bars(im: Image<'_>, q: Quad, sampler: &mut Sampler) -> Option<Quad> {
     /// How far the rows compared lie from the middle at most, in heights of the box, and in
     /// lengths, for a slant of some ten degrees in a tall one; each is averaged with one a
     /// little above and one below.
@@ -570,7 +560,7 @@ fn side_by_side(row: &[f32]) -> Option<Vec<Part>> {
 /// The groups of bars between gaps that rows from share `ends[0]` to `ends[1]` of the length of
 /// box `q` cross, judged by the contrast and the distance of the bars between the shares `own`.
 fn groups(
-    im: ImageView<'_>,
+    im: Image<'_>,
     q: Quad,
     ends: [f64; 2],
     own: [f64; 2],
@@ -603,7 +593,7 @@ fn groups(
 /// Box `q` stretched over the bars that go on beyond its ends, up to a gap on either side, and
 /// their number: a symbol about a pixel per module, or close to others, is often located only
 /// in part. `None` if it barely grows.
-fn stretched(im: ImageView<'_>, q: Quad, sampler: &mut Sampler) -> Option<(Quad, usize)> {
+fn stretched(im: Image<'_>, q: Quad, sampler: &mut Sampler) -> Option<(Quad, usize)> {
     /// Box lengths looked at beyond either end.
     const REACH: f64 = 1.5;
     /// Least growth at an end, in lengths of the box.
@@ -619,7 +609,7 @@ fn stretched(im: ImageView<'_>, q: Quad, sampler: &mut Sampler) -> Option<(Quad,
 /// The retail symbols of the selected formats next to the one in box `q`, before its start or
 /// `after` its end, if their place is `free`.
 pub(crate) fn read_beside(
-    im: ImageView<'_>,
+    im: Image<'_>,
     q: Quad,
     after: bool,
     free: impl FnOnce(&Quad) -> bool,
@@ -657,7 +647,7 @@ pub(crate) fn read_beside(
 /// The retail symbol of the selected formats in box `q`, which has at least about as many
 /// bars as are given, or the parts that [`side_by_side`] sees if the `bars` are not known.
 fn read_gray_symbol(
-    im: ImageView<'_>,
+    im: Image<'_>,
     q: Quad,
     selected: u64,
     bars: Option<usize>,
@@ -769,8 +759,7 @@ pub(crate) fn recover_gray_linear<'a>(
     symbologies: &[gray_linear::Symbology],
     known: &[Read],
     sampler: &mut Sampler,
-) -> Result<Vec<Read>, Error> {
-    let im = image.view()?;
+) -> Vec<Read> {
     let mut reads: Vec<Read> = Vec::new();
     let taken = |reads: &[Read], q: &Quad, share: f64| {
         let mut all = known.iter().chain(reads);
@@ -787,7 +776,7 @@ pub(crate) fn recover_gray_linear<'a>(
         let before = reads.len();
         while let Some([from, to]) = open.pop() {
             let part = quad(q, from, to, 0., 1.);
-            if let Some((read, ends)) = read_gray_box(im, part, symbologies, sampler) {
+            if let Some((read, ends)) = read_gray_box(image, part, symbologies, sampler) {
                 let [left, right] = ends.map(|end| from + (to - from) * end.clamp(0., 1.));
                 let width = right - left;
                 if width > LEAST_READ {
@@ -797,7 +786,7 @@ pub(crate) fn recover_gray_linear<'a>(
                 reads.push(read);
             } else if reads.len() == before {
                 let taken = |q: &Quad| taken(&reads, q, 0.05);
-                let read = read_lengthened(im, q, symbologies, taken, sampler);
+                let read = read_lengthened(image, q, symbologies, taken, sampler);
                 reads.extend(read);
             }
         }
@@ -806,7 +795,7 @@ pub(crate) fn recover_gray_linear<'a>(
             break;
         }
     }
-    Ok(reads)
+    reads
 }
 
 /// Share of a box that is searched for another symbol even beside a wider one.
@@ -817,7 +806,7 @@ const LEAST_READ: f64 = 0.05;
 /// The gray read of `symbologies` in box `q` made longer by [`lengthened`], unless a longer
 /// one is `taken`.
 fn read_lengthened(
-    im: ImageView<'_>,
+    im: Image<'_>,
     mut q: Quad,
     symbologies: &[gray_linear::Symbology],
     taken: impl Fn(&Quad) -> bool,
@@ -840,7 +829,7 @@ fn read_lengthened(
 /// The gray read of `symbologies` in box `q` (see [`recover_gray_linear`]) and between which
 /// shares of the box its symbol lies, whichever way it reads.
 fn read_gray_box(
-    im: ImageView<'_>,
+    im: Image<'_>,
     q: Quad,
     symbologies: &[gray_linear::Symbology],
     sampler: &mut Sampler,
@@ -914,7 +903,7 @@ const LENGTHENINGS: usize = 2;
 /// in its middle row, up to a light or flat gap of ten pixels: a symbol about a pixel
 /// per module is often located only in part. Also whether the edges continue to the
 /// end of the reach. `None` if it barely grows.
-fn lengthened(im: ImageView<'_>, q: Quad, sampler: &mut Sampler) -> Option<(Quad, bool)> {
+fn lengthened(im: Image<'_>, q: Quad, sampler: &mut Sampler) -> Option<(Quad, bool)> {
     // Box lengths searched beyond each end, samples per pixel and the gap that ends a
     // symbol, in samples.
     const REACH: f64 = 1.5;
@@ -992,7 +981,7 @@ fn agreement(upper: &[f32], lower: &[f32]) -> f32 {
 #[cfg(test)]
 mod side_by_side_tests {
     use super::{side_by_side, stretched};
-    use crate::multiformat::numeric::f32_u8;
+    use crate::{Image, multiformat::numeric::f32_u8};
 
     /// Symbols of 17 dark lines on light ground, in modules of four samples.
     fn draw(symbols: usize, light: impl Fn(f32) -> f32) -> Vec<f32> {
@@ -1056,7 +1045,7 @@ mod side_by_side_tests {
         let row: Vec<u8> = draw(3, |_| 40.).into_iter().map(f32_u8).collect();
         let (width, height) = (row.len(), 40);
         let pixels = row.repeat(height);
-        let im = super::ImageView::new(&pixels, width, height, 1, width).unwrap();
+        let im = Image::gray(&pixels, width, height);
         let part = |from: f64, to: f64| {
             [[from, 5.], [to, 5.], [to, 35.], [from, 35.]].map(|[module, y]| [4. * module, y])
         };

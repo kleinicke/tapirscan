@@ -15,7 +15,7 @@
     clippy::cast_possible_wrap,
     clippy::many_single_char_names
 )]
-use super::{Effort, Error, Image, Proposal, Quad};
+use super::{Effort, Image, Proposal, Quad};
 use crate::multiformat::fast_profile::Sampler;
 use crate::scanner::geometry::middle;
 
@@ -756,11 +756,7 @@ fn fragment_unions(out: &[(Proposal, usize)]) -> Vec<(Proposal, usize)> {
 }
 
 /// The boxes of the first vote over a frame, one for each symbol.
-pub(crate) fn localize(
-    image: Image<'_>,
-    effort: Effort,
-    sampler: &mut Sampler,
-) -> Result<Localized, Error> {
+pub(crate) fn localize(image: Image<'_>, effort: Effort, sampler: &mut Sampler) -> Localized {
     let Localized {
         mut proposals,
         mut more,
@@ -770,19 +766,17 @@ pub(crate) fn localize(
     let mut whole = Vec::new();
     for boxes in [&mut proposals, &mut more] {
         whole.extend(crate::scanner::fast_linear::split_stacks(
-            image.view()?,
-            boxes,
-            sampler,
+            image, boxes, sampler,
         ));
     }
     if proposals.len() > first {
         more.splice(..0, proposals.drain(first..));
     }
-    Ok(Localized {
+    Localized {
         proposals,
         more,
         whole,
-    })
+    }
 }
 
 /// The boxes of a vote that counts faint edges as well (see [`FAINT_EDGE`]).

@@ -1,7 +1,7 @@
 //! The retail scan of Medium: EAN-13 (with UPC-A) in the rows of the boxes of the bar-segment
 //! vote, then EAN-13, EAN-8 and UPC-E in the gray levels of those that stay unread.
 use super::{
-    Effort, Error, Image, Proposal, Quad,
+    Effort, Image, Proposal, Quad,
     read::Read,
     segment_voting::{self, Localized},
 };
@@ -41,11 +41,11 @@ pub(crate) fn scan(
     first: bool,
     coverage: &[Quad],
     sampler: &mut Sampler,
-) -> Result<Retail, Error> {
-    let boxes = localize(image, sampler)?;
+) -> Retail {
+    let boxes = localize(image, sampler);
     let mut reads = Reads::default();
     let mut fine = None;
-    reads.scan_rows(image, &boxes.proposals, coverage, sampler)?;
+    reads.scan_rows(image, &boxes.proposals, coverage, sampler);
     let ends = |read: &Read| {
         super::formats::requested(read.clone(), selected).is_some()
             && !super::texture::texture_read(image, &read.polygon)
@@ -54,21 +54,21 @@ pub(crate) fn scan(
         // A sheet of symbols read through many of its first boxes: scan its further boxes.
         if reads.long.len() >= crate::scanner::SHEET_READS {
             let boxes = without_textures(boxes.more.clone(), image);
-            reads.scan_rows(image, &boxes, coverage, sampler)?;
+            reads.scan_rows(image, &boxes, coverage, sampler);
         }
         let all = [&boxes.proposals, &boxes.more].map(Vec::as_slice);
-        reads.scan_gray(image, selected, coverage, all, sampler)?;
+        reads.scan_gray(image, selected, coverage, all, sampler);
         // Small reads in a large frame: scan the boxes of a finer vote.
         fine = segment_voting::fine_boxes(image, &reads.outlines(), &boxes);
         if let Some(fine) = &fine {
             let boxes = without_textures(fine.clone(), image);
-            reads.scan_rows(image, &boxes, coverage, sampler)?;
-            reads.scan_gray(image, selected, coverage, [&[], fine], sampler)?;
+            reads.scan_rows(image, &boxes, coverage, sampler);
+            reads.scan_gray(image, selected, coverage, [&[], fine], sampler);
         }
-        reads.scan_neighbours(image, selected, coverage, sampler)?;
+        reads.scan_neighbours(image, selected, coverage, sampler);
         reads.drop_short_ghosts();
     }
-    Ok(Retail { boxes, fine, reads })
+    Retail { boxes, fine, reads }
 }
 
 impl Reads {
@@ -84,21 +84,20 @@ impl Reads {
         boxes: &[Proposal],
         coverage: &[Quad],
         sampler: &mut Sampler,
-    ) -> Result<(), Error> {
+    ) {
         let open = |p: &&Proposal| !super::formats::covered(&p.polygon, coverage);
         let boxes: Vec<_> = boxes.iter().filter(open).copied().collect();
         for batch in boxes.chunks(BATCH) {
-            let (reads, _) = sampler.with_source_cache(image.view()?, |sampler| {
+            let (reads, _) = sampler.with_source_cache(image, |sampler| {
                 super::fast_linear::recover_proposals(
                     image,
                     batch,
                     crate::multiformat::formats::EAN13,
                     sampler,
                 )
-            })?;
+            });
             self.admit(image, reads);
         }
-        Ok(())
     }
 
     /// Add the EAN-13 reads of `found` with enough rows that belong to no symbol already read.
@@ -137,8 +136,7 @@ impl Reads {
         coverage: &[Quad],
         [first, further]: [&[Proposal]; 2],
         sampler: &mut Sampler,
-    ) -> Result<(), Error> {
-        let im = image.view()?;
+    ) {
         let known: Vec<Quad> = self.whole.iter().map(|read| read.polygon).collect();
         let earlier = self.long.len() + self.short.len();
         let most = if earlier == 0 {
@@ -167,7 +165,9 @@ impl Reads {
             }
             let reads: Vec<_> = parts
                 .into_iter()
-                .flat_map(|part| super::fast_linear::read_gray_retail(im, part, selected, sampler))
+                .flat_map(|part| {
+                    super::fast_linear::read_gray_retail(image, part, selected, sampler)
+                })
                 .collect();
             misses = if reads.is_empty() { misses - 1 } else { most };
             found += reads.len();
@@ -183,7 +183,6 @@ impl Reads {
             }
         }
         self.admit(image, long);
-        Ok(())
     }
 
     /// Read the retail symbols of a sheet beside those already read, and beside these in turn: many
@@ -194,13 +193,12 @@ impl Reads {
         selected: u64,
         coverage: &[Quad],
         sampler: &mut Sampler,
-    ) -> Result<(), Error> {
+    ) {
         /// Share of a place in one tried from which on it is the same.
         const TRIED: f64 = 0.65;
-        let im = image.view()?;
         let mut places = self.outlines();
         if places.len() < crate::scanner::SHEET_READS {
-            return Ok(());
+            return;
         }
         // A strip of a symbol leads to strips of those beside it, which another read of these may
         // not touch: the highest places come first, and a strip counts as one as high as usual.
@@ -226,7 +224,7 @@ impl Reads {
                     free
                 };
                 let reads =
-                    super::fast_linear::read_beside(im, place, after, free, selected, sampler);
+                    super::fast_linear::read_beside(image, place, after, free, selected, sampler);
                 places.extend(reads.iter().map(|read| read.polygon));
                 open.extend(reads.iter().map(|read| read.polygon));
                 found.extend(reads);
@@ -235,7 +233,6 @@ impl Reads {
         let (long, short): (Vec<_>, _) = found.into_iter().partition(|r| r.format == "EAN13");
         self.short.extend(short);
         self.admit(image, long);
-        Ok(())
     }
 
     /// Drop UPC-E/EAN-8 reads centred inside an EAN-13/UPC-A read: part-symbol ghosts.
@@ -310,14 +307,13 @@ fn without_textures(mut proposals: Vec<Proposal>, image: Image<'_>) -> Vec<Propo
 
 /// The boxes of the bar-segment vote, one for each symbol, with the first one again sheared to
 /// follow its bars, and those beyond the proposal limit.
-fn localize(image: Image<'_>, sampler: &mut Sampler) -> Result<Localized, Error> {
-    let mut boxes = segment_voting::localize(image, Effort::Medium, sampler)?;
+fn localize(image: Image<'_>, sampler: &mut Sampler) -> Localized {
+    let mut boxes = segment_voting::localize(image, Effort::Medium, sampler);
     boxes.proposals = without_textures(boxes.proposals, image);
-    let im = image.view()?;
     let first = boxes.proposals.first();
-    let sheared = first.and_then(|p| crate::multiformat::shear::refine(im, p.polygon));
+    let sheared = first.and_then(|p| crate::multiformat::shear::refine(image, p.polygon));
     boxes.proposals.extend(sheared);
-    Ok(boxes)
+    boxes
 }
 
 #[cfg(test)]

@@ -1,13 +1,11 @@
 //! Bounded image-evidence envelope fit for sheared barcode reading regions.
 //! No decoder, expected text, or ground-truth geometry enters this module.
 #![forbid(unsafe_code)]
+use crate::Image;
 use crate::multiformat::numeric::{f64_isize, f64_usize, usize_f64};
-use crate::multiformat::{
-    outline::{Proposal, Quad, is_convex},
-    sampling::ImageView,
-};
+use crate::multiformat::outline::{Proposal, Quad, is_convex};
 #[inline]
-fn luminance(im: ImageView<'_>, x: usize, y: usize) -> f64 {
+fn luminance(im: Image<'_>, x: usize, y: usize) -> f64 {
     let i = y * im.stride + x * im.channels;
     if im.channels == 1 {
         f64::from(im.data[i])
@@ -17,7 +15,7 @@ fn luminance(im: ImageView<'_>, x: usize, y: usize) -> f64 {
             + 0.114 * f64::from(im.data[i + 2])
     }
 }
-fn gradient(im: ImageView<'_>, x: f64, y: f64) -> Option<[f64; 2]> {
+fn gradient(im: Image<'_>, x: f64, y: f64) -> Option<[f64; 2]> {
     let (x, y) = (f64_isize(x.round()), f64_isize(y.round()));
     if x < 1 || y < 1 || x >= (im.width - 1).cast_signed() || y >= (im.height - 1).cast_signed() {
         return None;
@@ -92,7 +90,7 @@ fn line(x: &[f64], y: &[f64], weights: &[f64]) -> Option<[f64; 2]> {
     clippy::too_many_lines,
     reason = "Shared bounded envelope fit and validity gates."
 )]
-pub fn refine(im: ImageView<'_>, quad: Quad) -> Option<Proposal> {
+pub fn refine(im: Image<'_>, quad: Quad) -> Option<Proposal> {
     if !is_convex(&quad) {
         return None;
     }
@@ -240,7 +238,7 @@ mod tests {
     #[test]
     fn rejects_uniform_invalid_and_degenerate_inputs() {
         let data = vec![127; 512 * 256];
-        let im = ImageView::new(&data, 512, 256, 1, 512).unwrap();
+        let im = Image::gray(&data, 512, 256);
         assert!(refine(im, [[10., 10.], [450., 10.], [450., 200.], [10., 200.]]).is_none());
         assert!(refine(im, [[0., 0.]; 4]).is_none());
     }

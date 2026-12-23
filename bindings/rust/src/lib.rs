@@ -315,13 +315,6 @@ impl Scanner {
                 ));
             }
         };
-        let input = scanner::Image {
-            data: source.data,
-            width: source.width,
-            height: source.height,
-            channels: source.channels,
-            stride: source.stride,
-        };
         let settings = scanner::ScanOptions {
             effort,
             // Derived Code 39 variants may discard a decoded base symbol.
@@ -336,10 +329,11 @@ impl Scanner {
             EanAddOnPolicy::Require => Policy::Require,
         };
         let selected = code39_variants::engine_bits(formats.bits());
-        let output = self
-            .engine
-            .scan_formats_typed_with_addons(input, settings, selected, addons)
-            .map_err(|error| Error::Engine(error.to_string()))?;
+        let engine = &mut self.engine;
+        let output = engine.scan_formats_typed_with_addons(source, settings, selected, addons);
+        if !output.has_finite_geometry() {
+            return Err(Error::Engine("malformed reader output".into()));
+        }
         let mut result =
             InspectionResult::from_engine(output, size, self.options.mode, start.elapsed());
         // Code32 and PZN are interpretations of Code 39 reads.

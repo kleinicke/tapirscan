@@ -77,6 +77,14 @@ pub(crate) struct EngineScan {
     pub(crate) undecoded: Vec<UndecodedRegion>,
     pub(crate) diagnostics: Option<serde_json::Value>,
 }
+impl EngineScan {
+    /// Whether every outline has a place in the image; the scan is malformed otherwise.
+    pub(crate) fn has_finite_geometry(&self) -> bool {
+        let reads = self.barcodes.iter().map(|read| &read.polygon);
+        let mut outlines = reads.chain(self.undecoded.iter().map(|region| &region.polygon));
+        outlines.all(|outline| outline.as_flattened().iter().all(|place| place.is_finite()))
+    }
+}
 
 /// Work effort. Medium is the default, matching Python and JavaScript.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

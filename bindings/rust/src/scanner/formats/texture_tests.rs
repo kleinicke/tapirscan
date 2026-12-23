@@ -47,7 +47,6 @@ fn texts(data: &[u8], mask: u64) -> Vec<String> {
             mask,
             EanAddOnPolicy::Ignore,
         )
-        .unwrap()
         .barcodes
         .into_iter()
         .map(|b| format!("{} {}", b.format, b.text))
@@ -70,9 +69,12 @@ fn no_region_is_left_on_a_symbol_that_was_read() {
         include_regions: true,
         ..crate::scanner::ScanOptions::default()
     };
-    let scan = crate::scanner::Scanner::default()
-        .scan_formats_typed_with_addons(image(&data), options, EAN13 | UPCA, EanAddOnPolicy::Ignore)
-        .unwrap();
+    let scan = crate::scanner::Scanner::default().scan_formats_typed_with_addons(
+        image(&data),
+        options,
+        EAN13 | UPCA,
+        EanAddOnPolicy::Ignore,
+    );
     assert_eq!(scan.barcodes.len(), 1);
     assert_eq!(scan.undecoded.len(), 0, "{:?}", scan.undecoded);
 }
@@ -116,8 +118,7 @@ fn periodic_textures_give_no_linear_reads() {
 /// The boxes that the retail scan of a frame without a symbol keeps.
 fn retail_boxes(image: Image<'_>) -> usize {
     let mut sampler = crate::multiformat::fast_profile::Sampler::default();
-    let found =
-        crate::scanner::pipeline::scan(image, RETAIL_MASK, false, &[], &mut sampler).unwrap();
+    let found = crate::scanner::pipeline::scan(image, RETAIL_MASK, false, &[], &mut sampler);
     assert_eq!((found.reads.long.len(), found.reads.short.len()), (0, 0));
     found.boxes.proposals.len()
 }

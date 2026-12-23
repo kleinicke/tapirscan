@@ -6,7 +6,7 @@ use crate::multiformat::{
     numeric::{usize_f32, usize_f64},
 };
 use crate::scanner::{
-    Error, Image, ImageView, Quad, ScanOptions, Scanner,
+    Image, Quad, ScanOptions, Scanner,
     geometry::{lerp, middle},
     read::{Read, ReaderPayload, Region},
 };
@@ -133,12 +133,11 @@ pub(crate) fn scan(
     image: Image<'_>,
     options: ScanOptions,
     mask: u64,
-) -> Result<crate::types::EngineScan, Error> {
+) -> crate::types::EngineScan {
     let start = crate::timer::Timer::start();
-    let im = image.view()?;
     // Localize by bar-segment voting: one box per symbol, low-resolution safe.
     let sampler = &mut scanner.fast_profiles;
-    let voted = crate::scanner::segment_voting::localize(image, options.effort, sampler)?;
+    let voted = crate::scanner::segment_voting::localize(image, options.effort, sampler);
     let (mut proposals, sheet) = (voted.proposals, voted.more);
     let local_count = proposals.len();
     proposals.extend(full_frame_proposals(image));
@@ -172,7 +171,6 @@ pub(crate) fn scan(
             despeckled: proposal.score > 0.,
             ..Candidate::new(
                 image,
-                im,
                 q,
                 mask & crate::scanner::format_registry::LINEAR_MASK,
             )
@@ -202,20 +200,13 @@ pub(crate) fn scan(
     }
     if !accepted_first && mask & !BOXES_ONLY != 0 {
         let (additional, regions) =
-            crate::scanner::formats::fast_additional(scanner, image, options, mask, &reads)?;
+            crate::scanner::formats::fast_additional(scanner, image, options, mask, &reads);
         reads.extend(additional);
         unread.extend(regions);
     }
     if !options.stop_after_first || reads.is_empty() {
         let boxes = &proposals[..local_count];
-        recover_gray(
-            image,
-            im,
-            boxes,
-            mask,
-            &mut scanner.fast_profiles,
-            &mut reads,
-        )?;
+        recover_gray(image, boxes, mask, &mut scanner.fast_profiles, &mut reads);
     }
     let reads = drop_nested_short_retail(keep_one_per_symbol(
         crate::scanner::linear_duplicates::merge_output(reads, image),
@@ -240,18 +231,17 @@ pub(crate) fn scan(
 /// in a frame without a linear read, then the other linear symbols.
 fn recover_gray(
     image: Image<'_>,
-    im: ImageView<'_>,
     boxes: &[crate::scanner::Proposal],
     mask: u64,
     sampler: &mut Sampler,
     reads: &mut Vec<Read>,
-) -> Result<(), Error> {
+) {
     const BOXES: usize = 2;
     let linear = |read: &Read| !crate::scanner::read::matrix_first(&read.format);
     if mask & RETAIL_MASK != 0 && !reads.iter().any(linear) {
         let strongest = boxes.iter().take(BOXES);
         let found = strongest
-            .map(|b| read_gray_retail(im, b.polygon, mask, sampler))
+            .map(|b| read_gray_retail(image, b.polygon, mask, sampler))
             .find(|found| !found.is_empty());
         let found = found.into_iter().flatten();
         reads.extend(found.filter_map(|read| crate::scanner::formats::requested(read, mask)));
@@ -265,10 +255,9 @@ fn recover_gray(
             })
         };
         let open = boxes.iter().filter(open).take(BOXES);
-        let found = recover_gray_linear(image, open, &symbologies, reads, sampler)?;
+        let found = recover_gray_linear(image, open, &symbologies, reads, sampler);
         reads.extend(found);
     }
-    Ok(())
 }
 
 /// One printed symbol holds one code: a UPC-E or EAN-8 read centred inside an EAN-13 or UPC-A
@@ -327,7 +316,6 @@ fn keep_one_per_symbol(mut reads: Vec<Read>, image: Image<'_>) -> Vec<Read> {
 
 struct Candidate<'a> {
     image: Image<'a>,
-    im: ImageView<'a>,
     quad: Quad,
     mask: u64,
     dense: bool,
@@ -343,10 +331,9 @@ struct Candidate<'a> {
 
 impl<'a> Candidate<'a> {
     /// A localized box that nothing has sampled yet.
-    fn new(image: Image<'a>, im: ImageView<'a>, quad: Quad, mask: u64) -> Self {
+    fn new(image: Image<'a>, quad: Quad, mask: u64) -> Self {
         Self {
             image,
-            im,
             quad,
             mask,
             dense: false,
@@ -388,7 +375,7 @@ impl<'a> Candidate<'a> {
                 continue;
             }
             let q = quad(self.quad, o.left, o.right, 0., 1.);
-            if let Some(read) = gray::reread(self.im, q, self.mask, sampler) {
+            if let Some(read) = gray::reread(self.image, q, self.mask, sampler) {
                 o.read.text = read.text;
                 o.read.format = read.format;
             }
@@ -587,7 +574,7 @@ fn sample_line(candidate: &mut Candidate<'_>, sampler: &mut Sampler, v: f64) {
     let q = candidate.quad;
     let (a, b) = (point(q, -0.15, v), point(q, 1.15, v));
     let density = if candidate.dense { 3. } else { DENSITY };
-    sampler.sample_limited(candidate.im, a, b, density, 4096);
+    sampler.sample_limited(candidate.image, a, b, density, 4096);
     if !sampler.has_contrast() {
         return;
     }
@@ -660,7 +647,7 @@ fn decode_runs(
     active_mask: u64,
     v: f64,
 ) -> (bool, bool) {
-    let im = candidate.im;
+    let im = candidate.image;
     let mut decoded_any = false;
     let mut decoded_wide = false;
     for reverse in [false, true] {
@@ -711,7 +698,7 @@ fn directed_mask(mask: u64, from: [f64; 2], to: [f64; 2]) -> u64 {
 fn source_quiet(
     runs: &[f32],
     read: &linear::Read,
-    image: ImageView<'_>,
+    image: Image<'_>,
     endpoints: [[f64; 2]; 2],
 ) -> bool {
     if read.format != "ITF" || read.text.len() > 4 {

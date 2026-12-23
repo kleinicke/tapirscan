@@ -350,7 +350,7 @@ mod tests {
 
     fn evidence(data: &[u8], width: usize, height: usize, remaining: usize) -> Evidence<'_> {
         Evidence {
-            image: crate::scanner::Image {
+            image: crate::Image {
                 data,
                 width,
                 height,
