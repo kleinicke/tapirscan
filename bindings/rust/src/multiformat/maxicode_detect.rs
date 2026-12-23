@@ -157,6 +157,34 @@ fn crossed(
         && oblique_errors(bits, w, h, [cx, cy], [sx, sy], hx + hy) <= 20)
         .then_some((cx, cy, sx, sy))
 }
+/// The pitch of the bullseye that the eleven runs from run `i` on cross, if they can.
+fn row_pitch(offsets: &[usize], i: usize) -> Option<f32> {
+    let width = |run: usize| usize_f32(offsets[run + 1] - offsets[run]);
+    // The pitch is at most a ninth of the window, and no ring wider than 1.37 pitches.
+    let widest = usize_f32(offsets[i + 11] - offsets[i]) / 6.5;
+    if (1..10).any(|k| k != 5 && width(i + k) > widest) {
+        return None;
+    }
+    let mut widths: [f32; 11] = std::array::from_fn(|k| width(i + k));
+    let inner = (widths[2] + widths[4] + widths[6] + widths[8]) / 4.;
+    if widths[0].min(widths[10]) > inner * 1.5 {
+        widths[0] = inner;
+        widths[10] = inner;
+    }
+    let outer = widths[0].min(widths[10]);
+    if widths[0].max(widths[10]) > outer * 1.5 {
+        widths[0] = outer;
+        widths[10] = outer;
+    }
+    let pitch = widths.iter().sum::<f32>() / 9.;
+    let rings = [0, 1, 2, 3, 4, 6, 7, 8, 9, 10].map(|k| widths[k]);
+    (pitch >= 1.
+        && (0.6..=3.).contains(&(widths[5] / pitch))
+        && rings
+            .iter()
+            .all(|ring| (ring / pitch - 0.78453).abs() <= 0.58))
+    .then_some(pitch)
+}
 /// Returns the centers by support and whether the check budget cut any row short.
 fn centers_with_rows(
     bits: &[bool],
@@ -167,75 +195,33 @@ fn centers_with_rows(
 ) -> (Vec<Center>, bool) {
     let mut found = Clusters::new(w, h);
     let step = finder_budget::step_for(SCANNED_ROWS, w, h);
-    let mut offsets = Vec::new();
-    let mut windows = Vec::new();
-    let mut keys = Vec::new();
-    let mut starts = Vec::new();
-    let mut plans = finder_budget::Rows::default();
-    // Half of the budget is available from the start, for dense rows such as a
-    // linear barcode near the top. Each scanned row adds an equal share of the
-    // other half and unused checks carry over, so a textured band cannot exhaust
-    // the checks of the rows below it. A check costs `charge` units, which keeps
-    // the accounting exact in integers. That is one unit per scanned row, except
-    // where the frame's area sets the row step (frames more than four times wider
-    // than tall): there the checks per column shrink with the share of rows
-    // scanned, so wide frames get the checks of a square frame of their area.
+    // A check costs one unit per scanned row, which keeps the accounting exact in integers,
+    // except where the frame's area sets the row step (frames more than four times wider
+    // than tall): there the checks per column shrink with the share of rows scanned, so
+    // wide frames get the checks of a square frame of their area.
     let rows = h.div_ceil(step);
-    let charge = h.min(SCANNED_ROWS).max(rows);
     let share = CHECKS_PER_COLUMN / 2 * w;
-    let mut available = share * rows;
-    let mut limited = false;
+    let mut windows = finder_budget::Windows {
+        available: share * rows,
+        share,
+        charge: h.min(SCANNED_ROWS).max(rows),
+        follow: 10,
+        span: (0, 10),
+        ..Default::default()
+    };
     for y in (0..h).step_by(step) {
-        available += share;
-        let row = &bits[y * w..(y + 1) * w];
-        row_cache.copy_or_extract(y, row, &mut offsets);
-        let width = |run: usize| usize_f32(offsets[run + 1] - offsets[run]);
-        // A short row skips windows inside periodic textures and checks the
-        // windows whose rings end soonest and are most symmetric about the hole.
-        let allowed = available / charge;
-        let (first_dark, end) = (usize::from(!row[0]), offsets.len().saturating_sub(11));
-        let plan = plans.starts(&mut starts, &offsets, first_dark, end, (0, 10), allowed, y);
-        let short = plan.is_some();
-        limited |= plan == Some(true);
-        windows.clear();
-        finder_budget::for_each_start(plan, &starts, first_dark, end, |i| {
-            // The pitch is at most a ninth of the window, and no ring wider than 1.37 pitches.
-            let widest = usize_f32(offsets[i + 11] - offsets[i]) / 6.5;
-            if (1..10).any(|k| k != 5 && width(i + k) > widest) {
-                return;
-            }
-            let mut widths: [f32; 11] = std::array::from_fn(|k| width(i + k));
-            let inner = (widths[2] + widths[4] + widths[6] + widths[8]) / 4.;
-            if widths[0].min(widths[10]) > inner * 1.5 {
-                widths[0] = inner;
-                widths[10] = inner;
-            }
-            let outer = widths[0].min(widths[10]);
-            if widths[0].max(widths[10]) > outer * 1.5 {
-                widths[0] = outer;
-                widths[10] = outer;
-            }
-            let pitch = widths.iter().sum::<f32>() / 9.;
-            if pitch >= 1.
-                && (0.6..=3.).contains(&(widths[5] / pitch))
-                && (0..11)
-                    .filter(|&k| k != 5)
-                    .all(|k| (widths[k] / pitch - 0.78453).abs() <= 0.58)
-            {
-                windows.push((i, pitch));
-            }
-        });
-        if windows.len() > allowed {
-            limited = true;
-            let phase = finder_budget::phase(y);
-            finder_budget::thin(&mut windows, allowed, phase, &mut keys, |&(i, pitch)| {
-                finder_budget::around(&offsets, i, i + 10, 8) + asymmetry(&offsets, i, pitch)
-            });
-        }
-        // A short row spends its whole allowance, also what skipped texture windows
-        // leave over: banked, it would pay for checking the texture of later rows.
-        available -= if short { allowed } else { windows.len() } * charge;
-        for &(i, pitch) in &windows {
+        // Check the windows whose rings end soonest and are most symmetric about the hole.
+        windows.scan(
+            y,
+            &bits[y * w..(y + 1) * w],
+            row_cache,
+            row_pitch,
+            |offsets, i, pitch| {
+                finder_budget::around(offsets, i, i + 10, 8) + asymmetry(offsets, i, pitch)
+            },
+        );
+        let offsets = &windows.offsets;
+        for &(i, pitch) in &windows.passed {
             let x = usize::midpoint(offsets[i + 5], offsets[i + 6]);
             if let Some((cx, cy, sx, sy)) = crossed(bits, w, h, [x, y], pitch) {
                 insert(&mut found, [cx, cy, sx, sy]);
@@ -245,7 +231,7 @@ fn centers_with_rows(
             }
         }
     }
-    (by_support(found), limited)
+    (by_support(found), windows.limited)
 }
 /// Adds a center with its horizontal and vertical pitch.
 fn insert(found: &mut Clusters<4>, center: [f32; 4]) {

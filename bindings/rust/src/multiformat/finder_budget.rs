@@ -5,9 +5,11 @@
 //! so cross checks are budgeted per scanned pixel. A row whose windows may need
 //! more checks than are available is short: it skips the windows inside a
 //! periodic texture, tests a bounded, evenly spread share of the rest
-//! ([`Rows::starts`]), and [`thin`] keeps the passing windows that look least like
+//! ([`Starts::pick`]), and [`thin`] keeps the passing windows that look least like
 //! texture or noise. A symbol to the right of or inside a textured band is
 //! still checked, and a row that fits is scanned exactly as without a budget.
+use crate::multiformat::binarization::RowOffsets;
+use std::ops::Range;
 
 /// About the number of rows of a frame that the finders scan.
 pub(crate) const SCANNED_ROWS: usize = 600;
@@ -28,14 +30,14 @@ pub(crate) fn step_for(rows: usize, w: usize, h: usize) -> usize {
 
 /// Keep at most `allowed` of `items` in their order: those with the lowest keys,
 /// and among the windows tied at the cut, an evenly spaced selection starting at
-/// a row-dependent `phase`. Keeps everything when it fits, so a budget that does
+/// a phase that depends on the row `y`. Keeps everything when it fits, so a budget that does
 /// not bind never changes which windows are checked or their order.
-pub(crate) fn thin<T>(
+fn thin<T>(
     items: &mut Vec<T>,
     allowed: usize,
-    phase: usize,
+    y: usize,
     keys: &mut Vec<usize>,
-    key: impl Fn(&T) -> usize,
+    key: impl FnMut(&T) -> usize,
 ) {
     if items.len() <= allowed {
         return;
@@ -54,7 +56,7 @@ pub(crate) fn thin<T>(
     let tied = keys[..n].iter().filter(|&&k| k == cut).count();
     // 1 <= wanted <= tied, since `cut` is the allowed-th smallest key.
     let wanted = allowed - below;
-    let offset = phase % tied;
+    let offset = phase(y) % tied;
     let (mut index, mut rank) = (0, 0);
     items.retain(|_| {
         let k = keys[index];
@@ -155,93 +157,134 @@ pub(crate) fn inside_texture(offsets: &[usize], first: usize, last: usize) -> bo
 /// rows, and noise rows would pay for scans that find nothing.
 const TEXTURE_RECHECK: usize = 8;
 
-/// Picks the window starts of a frame's rows for one finder.
+/// Collects the run windows of a frame's rows that deserve a cross check, within a budget.
+///
+/// Half of the budget is available from the start, for dense rows such as a linear barcode
+/// near the top. Each scanned row adds its `share` of the other half and unused checks carry
+/// over, so a textured band cannot exhaust the checks of the rows below it.
 #[derive(Default)]
-pub(crate) struct Rows {
+pub(crate) struct Windows {
+    /// What the checks may still cost.
+    pub(crate) available: usize,
+    /// What a row adds to it.
+    pub(crate) share: usize,
+    /// The cost of a check.
+    pub(crate) charge: usize,
+    /// How many runs must follow a window's first one.
+    pub(crate) follow: usize,
+    /// The runs of a window, counted from its first one, whose widths a texture around it
+    /// continues.
+    pub(crate) span: (usize, usize),
+    /// Whether the budget cut any row short.
+    pub(crate) limited: bool,
+    /// The transitions of the row.
+    pub(crate) offsets: Vec<usize>,
+    /// The windows of the row to check: their first run and their module.
+    pub(crate) passed: Vec<(usize, f32)>,
+    pub(crate) keys: Vec<usize>,
+    pub(crate) starts: Starts,
+}
+impl Windows {
+    /// Collects the windows of row `y` that begin with a dark run and have a `module`, only
+    /// those with the lowest `key`s if the budget does not pay for all. Returns whether the
+    /// row was short: its windows might have needed more checks than were available.
+    pub(crate) fn scan(
+        &mut self,
+        y: usize,
+        row: &[bool],
+        cache: &RowOffsets,
+        module: impl Fn(&[usize], usize) -> Option<f32>,
+        mut key: impl FnMut(&[usize], usize, f32) -> usize,
+    ) -> bool {
+        self.available += self.share;
+        cache.copy_or_extract(y, row, &mut self.offsets);
+        let (offsets, passed) = (&self.offsets, &mut self.passed);
+        let allowed = self.available / self.charge;
+        let starts = usize::from(!row[0])..offsets.len().saturating_sub(self.follow + 1);
+        // A row has at most one window per dark run.
+        let short = offsets.len() / 2 > allowed;
+        passed.clear();
+        let test = |i| passed.extend(module(offsets, i).map(|module| (i, module)));
+        if short {
+            self.limited |= self.starts.pick(offsets, starts, self.span, allowed, y);
+            self.starts.picked.iter().copied().for_each(test);
+        } else {
+            starts.step_by(2).for_each(test);
+        }
+        if passed.len() > allowed {
+            self.limited = true;
+            thin(passed, allowed, y, &mut self.keys, |&(i, module)| {
+                key(offsets, i, module)
+            });
+        }
+        // A short row spends its whole allowance, also what skipped texture windows
+        // leave over: banked, it would pay for checking the texture of later rows.
+        self.available -= if short { allowed } else { passed.len() } * self.charge;
+        short
+    }
+}
+
+/// Picks the window starts to test in a frame's short rows.
+#[derive(Default)]
+pub(crate) struct Starts {
+    picked: Vec<usize>,
+    keys: Vec<usize>,
     /// Short rows left until the next texture scan.
     wait: usize,
     /// Per run of the scanned row: whether it starts a new streak.
     breaks: Vec<bool>,
-    /// The last texture-scanned row's offsets, its first dark run, its starts
-    /// outside textures and whether it had texture windows: stripes and dot grids
-    /// repeat rows. An inverted row with the same offsets has the other parity.
-    previous: (Vec<usize>, usize, Vec<usize>, bool),
+    /// The last texture-scanned row's offsets, its range of starts, its starts outside
+    /// textures and whether it had texture windows: stripes and dot grids repeat rows. An
+    /// inverted row with the same offsets has the other parity.
+    previous: (Vec<usize>, Range<usize>, Vec<usize>, bool),
 }
-impl Rows {
-    /// Collect into `starts` the dark runs that start a row's windows: every
-    /// second run from `first_dark` up to `end` (runs alternate). `span` gives
-    /// a window's first and last run relative to its start.
+impl Starts {
+    /// Picks among every second run of `starts` and returns whether any was left out.
     ///
-    /// A row whose windows may need more checks than the `allowed` ones is short
-    /// (one window per dark run at most). It skips the windows inside a streak
-    /// that continues [`STREAK_CAP`] runs beyond them on both sides (while
-    /// textures are found, and every [`TEXTURE_RECHECK`] short rows otherwise),
-    /// and when more starts remain than [`TESTS_PER_CHECK`] times the allowed
-    /// checks, it keeps an evenly spaced selection from a row-dependent phase,
-    /// as noise passes the row tests at many windows. Returns `None` for a row
-    /// that is not short, which keeps every start without collecting them (see
-    /// [`for_each_start`]), and otherwise whether any start was left out.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "The row's offsets, run range, window span and budget are separate values of the caller's loop."
-    )]
-    pub(crate) fn starts(
+    /// This skips the windows inside a streak that continues [`STREAK_CAP`] runs beyond
+    /// their `span` on both sides (while textures are found, and every [`TEXTURE_RECHECK`]
+    /// short rows otherwise), and when more starts remain than [`TESTS_PER_CHECK`] times
+    /// the `allowed` checks, it keeps an evenly spaced selection, as noise passes the row
+    /// tests at many windows.
+    fn pick(
         &mut self,
-        starts: &mut Vec<usize>,
         offsets: &[usize],
-        first_dark: usize,
-        end: usize,
+        starts: Range<usize>,
         span: (usize, usize),
         allowed: usize,
         y: usize,
-    ) -> Option<bool> {
-        starts.clear();
-        if offsets.len() / 2 <= allowed {
-            return None;
-        }
+    ) -> bool {
+        self.picked.clear();
         let mut skipped = false;
-        if self.wait == 0 {
-            if self.previous.0 == offsets && self.previous.1 == first_dark {
-                starts.extend_from_slice(&self.previous.2);
+        if self.wait > 0 {
+            self.wait -= 1;
+            self.picked.extend(starts.step_by(2));
+        } else {
+            if self.previous.0 == offsets && self.previous.1 == starts {
+                self.picked.extend_from_slice(&self.previous.2);
                 skipped = self.previous.3;
             } else {
-                skipped = self.texture_starts(starts, offsets, first_dark, end, span);
+                skipped = self.skip_textures(offsets, starts.clone(), span);
                 self.previous.0.clear();
                 self.previous.0.extend_from_slice(offsets);
-                self.previous.1 = first_dark;
+                self.previous.1 = starts;
                 self.previous.2.clear();
-                self.previous.2.extend_from_slice(starts);
+                self.previous.2.extend_from_slice(&self.picked);
                 self.previous.3 = skipped;
             }
             self.wait = if skipped { 0 } else { TEXTURE_RECHECK };
-        } else {
-            self.wait -= 1;
-            starts.extend((first_dark..end).step_by(2));
         }
         let tests = allowed.saturating_mul(TESTS_PER_CHECK);
-        let n = starts.len();
-        if n > tests {
-            // Bresenham spacing keeps exactly `tests` starts.
-            let offset = phase(y) % n;
-            let mut rank = 0;
-            starts.retain(|_| {
-                let keep = ((rank + 1) * tests + offset) / n > (rank * tests + offset) / n;
-                rank += 1;
-                keep
-            });
-            skipped = true;
-        }
-        Some(skipped)
+        let all = self.picked.len();
+        thin(&mut self.picked, tests, y, &mut self.keys, |_| 0);
+        skipped || self.picked.len() < all
     }
-    /// The starts of [`Rows::starts`] whose windows (runs `span.0..=span.1`
-    /// after the start) do not lie inside a periodic texture; returns whether
-    /// any did.
-    fn texture_starts(
+    /// Picks the starts whose windows (runs `first..=last` after the start) do not lie
+    /// inside a periodic texture; returns whether any did.
+    fn skip_textures(
         &mut self,
-        starts: &mut Vec<usize>,
         offsets: &[usize],
-        first_dark: usize,
-        end: usize,
+        starts: Range<usize>,
         (first, last): (usize, usize),
     ) -> bool {
         // Run j (from 2) breaks a streak unless it continues the width of run j - 2.
@@ -256,54 +299,28 @@ impl Rows {
         let mut skipped = false;
         let mut streak = 0;
         let mut j = 0;
-        let mut i = first_dark;
-        while i < end {
+        for i in starts.step_by(2) {
             let decide = i + last + STREAK_CAP;
-            if decide >= self.breaks.len() {
-                break;
-            }
-            while j <= decide {
+            while j <= decide && decide < self.breaks.len() {
                 if self.breaks[j] {
                     streak = j;
                 }
                 j += 1;
             }
-            if streak + STREAK_CAP <= i + first {
+            if decide < self.breaks.len() && streak + STREAK_CAP <= i + first {
                 skipped = true;
             } else {
-                starts.push(i);
+                self.picked.push(i);
             }
-            i += 2;
         }
-        starts.extend((i..end).step_by(2));
         skipped
     }
 }
 
-/// Call `f` with every second run from `first_dark` up to `end`, or for a short
-/// row (`plan` from [`Rows::starts`] is `Some`) with the collected `starts`.
-pub(crate) fn for_each_start(
-    plan: Option<bool>,
-    starts: &[usize],
-    first_dark: usize,
-    end: usize,
-    mut f: impl FnMut(usize),
-) {
-    if plan.is_some() {
-        for &i in starts {
-            f(i);
-        }
-    } else {
-        for i in (first_dark..end).step_by(2) {
-            f(i);
-        }
-    }
-}
-
-/// A row-dependent phase for [`thin`] and [`Rows::starts`], so consecutive rows
+/// A row-dependent phase for [`thin`], so consecutive rows
 /// check different windows of a uniform texture. Computed in 32 bits so native
 /// and WASM builds pick the same windows.
-pub(crate) fn phase(y: usize) -> usize {
+fn phase(y: usize) -> usize {
     // Rows are below 2^32; the wrap is the hash, identical on every target.
     #[expect(
         clippy::cast_possible_truncation,
@@ -399,19 +416,14 @@ mod tests {
             );
         }
         // A short row skips the texture windows and keeps the finder's.
-        let mut starts = Vec::new();
         let n = offsets.len() - 1;
-        let mut rows = Rows::default();
-        let allowed = offsets.len() / 2 - 1;
-        assert_eq!(
-            rows.starts(&mut starts, &offsets, 0, n - 4, (0, 4), allowed, 0),
-            Some(true)
-        );
+        let mut starts = Starts::default();
+        assert!(starts.pick(&offsets, 0..n - 4, (0, 4), offsets.len() / 2 - 1, 0));
         for i in (0..n - 4).step_by(2) {
             let expected = !streaks.is_texture(i, i + 4);
-            assert_eq!(starts.contains(&i), expected, "start {i}");
+            assert_eq!(starts.picked.contains(&i), expected, "start {i}");
         }
-        assert!(starts.contains(&120));
+        assert!(starts.picked.contains(&120));
         for (first, last) in [(40, 44), (121, 125), (110, 114), (2, 6), (88, 92)] {
             assert_eq!(
                 inside_texture(&offsets, first, last),
@@ -419,19 +431,9 @@ mod tests {
                 "{first}..={last}"
             );
         }
-        // A row that fits keeps every start; with few checks, a short row an
-        // evenly spread share.
-        let fits = offsets.len() / 2;
-        let plan = rows.starts(&mut starts, &offsets, 1, n - 4, (0, 4), fits, 0);
-        assert_eq!(plan, None);
-        let mut all = Vec::new();
-        for_each_start(plan, &starts, 1, n - 4, |i| all.push(i));
-        assert_eq!(all, (1..n - 4).step_by(2).collect::<Vec<_>>());
-        assert_eq!(
-            rows.starts(&mut starts, &offsets, 0, 100, (0, 4), 1, 3),
-            Some(true)
-        );
-        assert_eq!(starts.len(), TESTS_PER_CHECK);
+        // With few checks, a short row keeps an evenly spread share.
+        assert!(starts.pick(&offsets, 0..100, (0, 4), 1, 3));
+        assert_eq!(starts.picked.len(), TESTS_PER_CHECK);
         // Equal runs are periodic too.
         let equal: Vec<usize> = (0..=100).map(|k| 2 * k).collect();
         streaks.fill(&equal);

@@ -157,46 +157,37 @@ fn centers_from_runs(
     let mut found = Measured::new(w, h);
     let mut refined = Measured::new(w, h);
     let step = finder_budget::row_step(w, h);
-    let mut offsets = Vec::new();
-    let mut windows = Vec::new();
-    let mut keys = Vec::new();
-    let mut streaks = finder_budget::Streaks::default();
-    let mut starts = Vec::new();
-    let mut plans = finder_budget::Rows::default();
-    // Cross checks are budgeted per scanned pixel. Half of the budget is available
-    // from the start and each row adds its share of the other half; unused checks
-    // carry over, so a textured band cannot exhaust the rows below it.
     let scanned = |y: &usize| y.is_multiple_of(step) != skipped;
-    let mut available = w * (0..h).filter(scanned).count();
-    let mut limited = false;
+    let mut windows = finder_budget::Windows {
+        available: w * (0..h).filter(scanned).count(),
+        share: w,
+        charge: 2 * PIXELS_PER_CHECK,
+        follow: 8,
+        span: (1, 7),
+        ..Default::default()
+    };
+    let mut streaks = finder_budget::Streaks::default();
     for y in (0..h).filter(scanned) {
-        available += w;
-        rows.copy_or_extract(y, &bits[y * w..(y + 1) * w], &mut offsets);
-        // A short row skips windows inside periodic textures and checks the
-        // windows whose equal runs end first. A bullseye's end one run (compact)
-        // or three runs (full) beyond the window, unless the reference grid
-        // through a full symbol's center continues them to its edge.
-        let allowed = available / (2 * PIXELS_PER_CHECK);
-        let (first_dark, end) = (usize::from(!bits[y * w]), offsets.len().saturating_sub(9));
-        let plan = plans.starts(&mut starts, &offsets, first_dark, end, (1, 7), allowed, y);
-        let short = plan.is_some();
-        limited |= plan == Some(true);
-        windows.clear();
-        finder_budget::for_each_start(plan, &starts, first_dark, end, |i| {
-            if let Some(module) = bullseye_runs(&offsets, i, false) {
-                windows.push((i, module));
-            }
-        });
         let mut measured = false;
-        if windows.len() > allowed {
-            limited = true;
-            measured = thin_windows(&mut windows, allowed, y, &offsets, &mut streaks, &mut keys);
-        }
-        // A short row spends its whole allowance, also what skipped texture windows
-        // leave over: banked, it would pay for checking the texture of later rows.
-        available -= if short { allowed } else { windows.len() } * 2 * PIXELS_PER_CHECK;
+        // Check the windows whose equal runs end first. A bullseye's end one run (compact)
+        // or three runs (full) beyond the window, unless the reference grid through a full
+        // symbol's center continues them to its edge.
+        let short = windows.scan(
+            y,
+            &bits[y * w..(y + 1) * w],
+            rows,
+            |offsets, i| bullseye_runs(offsets, i, false),
+            |offsets, i, _| {
+                if !measured {
+                    streaks.fill(offsets);
+                    measured = true;
+                }
+                streaks.around(i + 1, i + 7)
+            },
+        );
+        let offsets = &windows.offsets;
         let mut inserts = 0;
-        for &(i, module) in &windows {
+        for &(i, module) in &windows.passed {
             let x = usize::midpoint(offsets[i + 4], offsets[i + 5]);
             let Some((cy, my)) = cross(bits, w, h, x, y, true, module) else {
                 continue;
@@ -208,13 +199,13 @@ fn centers_from_runs(
             // centers measure their streaks once.
             inserts += 1;
             if inserts == 8 && !measured {
-                streaks.fill(&offsets);
+                streaks.fill(offsets);
                 measured = true;
             }
             let texture = if measured {
                 streaks.is_texture(i + 1, i + 7)
             } else {
-                finder_budget::inside_texture(&offsets, i + 1, i + 7)
+                finder_budget::inside_texture(offsets, i + 1, i + 7)
             };
             let run = [offsets[i + 4], offsets[i + 5]];
             insert_center(
@@ -230,47 +221,20 @@ fn centers_from_runs(
         // modules (1:1:1:3:1:1:1); the column through that run reaches the center
         // one module up or down. Rows that kept every window (no texture budget)
         // check these too, so a row step up to three modules finds every bullseye.
-        if wide && plan.is_none() {
-            let found = [&mut found, &mut refined];
-            let checks = beside_centers(bits, [w, h], y, &offsets, first_dark..end, found);
-            available = available.saturating_sub(checks * 2 * PIXELS_PER_CHECK);
+        if wide && !short {
+            let checks = beside_centers(bits, [w, h], y, offsets, [&mut found, &mut refined]);
+            let cost = checks * windows.charge;
+            windows.available = windows.available.saturating_sub(cost);
         }
     }
     let mut found = merge_refined(found, refined);
     found.sort_by_key(|c| std::cmp::Reverse(c.support));
-    if limited || found.len() > MAX_FITTED {
+    if windows.limited || found.len() > MAX_FITTED {
         // Texture centers can outnumber the proposals that are fitted: rank the
         // centers that some window outside a texture found first, by support.
         found.sort_by_key(|c| c.texture);
     }
-    (found, limited)
-}
-/// Keep the `allowed` windows whose equal runs end first ([`thin`]); returns
-/// whether it measured the row's streaks, which many windows do once.
-///
-/// [`thin`]: crate::finder_budget::thin
-fn thin_windows(
-    windows: &mut Vec<(usize, f32)>,
-    allowed: usize,
-    y: usize,
-    offsets: &[usize],
-    streaks: &mut finder_budget::Streaks,
-    keys: &mut Vec<usize>,
-) -> bool {
-    let phase = finder_budget::phase(y);
-    if windows.len() > 32 {
-        streaks.fill(offsets);
-        let streaks = &*streaks;
-        finder_budget::thin(windows, allowed, phase, keys, |&(i, _)| {
-            streaks.around(i + 1, i + 7)
-        });
-        true
-    } else {
-        finder_budget::thin(windows, allowed, phase, keys, |&(i, _)| {
-            finder_budget::around(offsets, i + 1, i + 7, finder_budget::STREAK_CAP)
-        });
-        false
-    }
+    (found, windows.limited)
 }
 /// `found` followed by the `refined` centers that duplicate none of them.
 fn merge_refined(mut found: Measured, refined: Measured) -> Vec<Center> {
@@ -343,11 +307,11 @@ fn beside_centers(
     [w, h]: [usize; 2],
     y: usize,
     offsets: &[usize],
-    windows: std::ops::Range<usize>,
     [found, refined]: [&mut Measured; 2],
 ) -> usize {
     let mut checks = 0;
-    for i in (windows.start + 1..windows.end).step_by(2) {
+    let first_light = usize::from(!bits[y * w]) + 1;
+    for i in (first_light..offsets.len().saturating_sub(9)).step_by(2) {
         let Some(module) = bullseye_runs(offsets, i, true) else {
             continue;
         };

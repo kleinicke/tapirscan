@@ -123,49 +123,28 @@ pub(crate) fn finders_with_rows(
 ) -> (Vec<Finder>, bool) {
     let mut found = Clusters::new(w, h);
     let step = finder_budget::row_step(w, h);
-    let mut offsets = Vec::new();
-    let mut windows = Vec::new();
-    let mut keys = Vec::new();
-    let mut starts = Vec::new();
-    let mut plans = finder_budget::Rows::default();
-    // Cross checks are budgeted per scanned pixel. Half of the budget is available
-    // from the start and each row adds its share of the other half; unused checks
-    // carry over, so a textured band cannot exhaust the rows below it.
-    let rows = h.div_ceil(step);
-    let mut available = w * rows;
-    let mut cut = false;
+    let mut windows = finder_budget::Windows {
+        available: w * h.div_ceil(step),
+        share: w,
+        charge: 2 * PIXELS_PER_CHECK,
+        follow: 4,
+        span: (0, 4),
+        ..Default::default()
+    };
+    let widths = |offsets: &[usize], i: usize| -> [usize; 5] {
+        std::array::from_fn(|run| offsets[i + run + 1] - offsets[i + run])
+    };
     for y in (0..h).step_by(step) {
-        available += w;
-        let row = &image[y * w..(y + 1) * w];
-        row_cache.copy_or_extract(y, row, &mut offsets);
-        // A short row skips windows inside periodic textures (equal runs pass the
-        // ratio test) and checks the windows closest to 1:1:3:1:1.
-        let allowed = available / (2 * PIXELS_PER_CHECK);
-        let (first_dark, end) = (usize::from(!row[0]), offsets.len().saturating_sub(5));
-        let plan = plans.starts(&mut starts, &offsets, first_dark, end, (0, 4), allowed, y);
-        let short = plan.is_some();
-        cut |= plan == Some(true);
-        windows.clear();
-        finder_budget::for_each_start(plan, &starts, first_dark, end, |i| {
-            let widths: [usize; 5] =
-                std::array::from_fn(|run| offsets[i + run + 1] - offsets[i + run]);
-            if let Some(m) = ratio(&widths) {
-                windows.push((i, m));
-            }
-        });
-        if windows.len() > allowed {
-            cut = true;
-            let phase = finder_budget::phase(y);
-            finder_budget::thin(&mut windows, allowed, phase, &mut keys, |&(i, m)| {
-                let widths: [usize; 5] =
-                    std::array::from_fn(|run| offsets[i + run + 1] - offsets[i + run]);
-                ratio_error(&widths, m)
-            });
-        }
-        // A short row spends its whole allowance, also what skipped texture windows
-        // leave over: banked, it would pay for checking the texture of later rows.
-        available -= if short { allowed } else { windows.len() } * 2 * PIXELS_PER_CHECK;
-        for &(i, m) in &windows {
+        // Equal runs pass the ratio test: check the windows closest to 1:1:3:1:1.
+        windows.scan(
+            y,
+            &image[y * w..(y + 1) * w],
+            row_cache,
+            |offsets, i| ratio(&widths(offsets, i)),
+            |offsets, i, module| ratio_error(&widths(offsets, i), module),
+        );
+        let offsets = &windows.offsets;
+        for &(i, m) in &windows.passed {
             let x = offsets[i + 2] + (offsets[i + 3] - offsets[i + 2]) / 2;
             let Some((cy, my)) = cross(image, w, h, x, y, true, m) else {
                 continue;
@@ -213,7 +192,7 @@ pub(crate) fn finders_with_rows(
         verified += usize::from(kept);
         kept
     });
-    let limited = cut || found.len() > MAX_FINDERS;
+    let limited = windows.limited || found.len() > MAX_FINDERS;
     found.truncate(MAX_FINDERS);
     for f in &mut found {
         f.quad = central_quad(image, w, h, f);
