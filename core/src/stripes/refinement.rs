@@ -1,63 +1,40 @@
 //! Source-pixel refinement and final bounded proposal assembly.
-use super::{Edge, ImageView, Proposal, Result, distance};
+use super::proposals::Fitted;
+use super::{Edge, ImageView, Proposal, distance};
 #[cfg(test)]
 use super::{detect, edge_weight};
-use super::{groups::Groups, proposals::Fitted};
-pub(super) fn finish(im: ImageView<'_>, scale: f64, groups: Groups, fitted: Fitted) -> Result {
-    let Groups {
-        items,
-        originals,
-        eligible,
-        merged_count,
-        merge_checks,
-        growth_limited,
-        ..
-    } = groups;
-    let unrefined = items.len().saturating_sub(128);
-    let refined = items.len().min(128);
+pub(super) fn finish(im: ImageView<'_>, scale: f64, fitted: Fitted) -> Vec<Proposal> {
     let Fitted {
         mut proposals,
         extra_proposals,
         extra_bands,
         angle_bands,
         rescued_bands,
-        band_refined,
-        band_unexamined,
+        band_refined: _,
     } = fitted;
-    // Preserve the order of previously admitted parents and bands. New bands
-    // use the same proposal cap and explicit omitted-work accounting.
+    // Previously admitted parents and bands keep their order under the proposal cap.
     proposals.extend(rescued_bands);
     let original_proposals = proposals.clone();
     proposals.extend(extra_proposals);
     proposals.extend(extra_bands);
-    let mut extent_omitted = 0;
-    let (scheduled, extension_eligible, ineligible) = extent_plan(&proposals, true);
-    let extent_eligible = extension_eligible;
-    let extent_examined = scheduled.len();
-    let extent_ineligible = ineligible;
-    let extent_unexamined = extension_eligible - scheduled.len();
-    let mut extended = Vec::new();
-    for index in scheduled {
-        let p = &proposals[index];
-        if let Some(quad) = source_extent(im, p) {
-            if extended.len() < 8 {
-                extended.push(quad);
-            } else {
-                extent_omitted += 1;
-            }
-        }
-    }
+    // Regions of no extendable size use up none of the 24 slots.
+    let extended: Vec<_> = proposals
+        .iter()
+        .filter(|p| extent_dimensions(p).is_some())
+        .take(24)
+        .filter_map(|p| source_extent(im, p))
+        .take(8)
+        .collect();
     // Proposals admitted before extension stay first, in order. Additional growth
     // proposals must earn source-axis extension evidence before admission to the
     // decoder.
     proposals = original_proposals;
     proposals.extend(extended);
     proposals.extend(angle_bands);
-    let mut fragment_omitted = 0;
     let neighbor_index = proposals.len().min(24);
 
     let mut joined = Vec::new();
-    for i in 0..neighbor_index {
+    'pairs: for i in 0..neighbor_index {
         for j in i + 1..neighbor_index {
             if let Some(quad) = join_fragments(&proposals[i], &proposals[j], 16. / scale) {
                 if proposals
@@ -67,10 +44,9 @@ pub(super) fn finish(im: ImageView<'_>, scale: f64, groups: Groups, fitted: Fitt
                 {
                     continue;
                 }
-                if joined.len() < 8 {
-                    joined.push(quad);
-                } else {
-                    fragment_omitted += 1;
+                joined.push(quad);
+                if joined.len() == 8 {
+                    break 'pairs;
                 }
             }
         }
@@ -85,37 +61,10 @@ pub(super) fn finish(im: ImageView<'_>, scale: f64, groups: Groups, fitted: Fitt
     let (refinements, angle_only) =
         source_refinements_replacing(im, &mut proposals[..parent_count]);
 
-    fragment_omitted += refinements.len().saturating_sub(8) + angle_only.len().saturating_sub(8);
     proposals.extend(refinements.into_iter().take(8));
     proposals.extend(angle_only.into_iter().take(8));
-    let valid = proposals.len();
-    let omitted = valid.saturating_sub(24)
-        + fragment_omitted
-        + unrefined
-        + extent_omitted
-        + extent_unexamined
-        + band_unexamined;
     proposals.truncate(24);
-    Result {
-        proposals,
-        omitted,
-        limited: omitted > 0 || originals > 64 || growth_limited,
-        trace: [
-            originals,
-            eligible,
-            merged_count,
-            merge_checks,
-            refined,
-            unrefined,
-            valid,
-            extent_unexamined,
-            extent_eligible,
-            extent_examined,
-            extent_ineligible,
-            band_refined,
-            band_unexamined,
-        ],
-    }
+    proposals
 }
 
 // Reject only dimensions safely outside the downstream extent interval.
@@ -424,21 +373,6 @@ fn extent_dimensions(p: &Proposal) -> Option<(f64, f64)> {
     let h = (q[3][0] - q[0][0]).hypot(q[3][1] - q[0][1]);
     ((76. ..=400.).contains(&w) && (12. ..=200.).contains(&h)).then_some((w, h))
 }
-fn extent_plan(proposals: &[Proposal], eligible_budget: bool) -> (Vec<usize>, usize, usize) {
-    let eligible: Vec<_> = proposals
-        .iter()
-        .enumerate()
-        .filter_map(|(i, p)| extent_dimensions(p).map(|_| i))
-        .collect();
-    let scheduled = eligible
-        .iter()
-        .copied()
-        .filter(|&i| eligible_budget || i < 24)
-        .take(24)
-        .collect();
-    let count = eligible.len();
-    (scheduled, count, proposals.len() - count)
-}
 /// Signed source-pixel multiline edge evidence.
 #[expect(
     clippy::too_many_lines,
@@ -645,10 +579,10 @@ mod extent_tests {
     }
 }
 #[cfg(test)]
-mod extent_budget_tests {
+mod proposal_limit_tests {
     use super::*;
     #[test]
-    fn clutter_reports_unexamined_extent_work() {
+    fn clutter_stays_within_the_proposal_limit() {
         let (w, h) = (1000, 800);
         let mut data = vec![255u8; w * h];
         for row in 0..6 {
@@ -662,22 +596,13 @@ mod extent_budget_tests {
             }
         }
         let r = detect(ImageView::new(&data, w, h, 1, w).unwrap()).unwrap();
-        assert!(
-            r.trace[7] > 0,
-            "fixture must exceed extent budget: {:?}",
-            r.trace
-        );
-        assert!(r.limited);
-        assert!(r.omitted >= r.trace[7]);
-        assert!(r.proposals.len() <= 24);
+        assert_eq!(r.len(), 24);
     }
     #[test]
-    fn blank_has_no_unexamined_extent_work() {
+    fn blank_has_no_proposals() {
         let d = vec![255u8; 256 * 256];
         let r = detect(ImageView::new(&d, 256, 256, 1, 256).unwrap()).unwrap();
-        assert_eq!(r.trace[7], 0);
-        assert_eq!(r.omitted, 0);
-        assert!(!r.limited);
+        assert!(r.is_empty());
     }
 }
 #[cfg(test)]
@@ -747,7 +672,7 @@ mod tall_band_tests {
         );
         let r = detect(im).unwrap();
         assert!(
-            r.proposals.iter().any(|p| {
+            r.iter().any(|p| {
                 let quad = p.polygon;
                 let width = (quad[1][0] - quad[0][0]).hypot(quad[1][1] - quad[0][1]);
                 let height = (quad[3][0] - quad[0][0]).hypot(quad[3][1] - quad[0][1]);
@@ -769,7 +694,6 @@ mod tall_band_tests {
         assert!(
             detect(ImageView::new(&d, w, h, 1, w).unwrap())
                 .unwrap()
-                .proposals
                 .is_empty()
         );
     }
@@ -797,7 +721,7 @@ mod edge_bound_tests {
     }
 }
 #[cfg(test)]
-mod extent_plan_tests {
+mod extent_dimension_tests {
     use super::*;
     fn q(w: f64, h: f64) -> Proposal {
         Proposal {
@@ -806,20 +730,7 @@ mod extent_plan_tests {
         }
     }
     #[test]
-    fn ineligible_regions_do_not_consume_sampling_slots() {
-        let mut p = vec![q(500., 50.); 24];
-        p.extend((0..30).map(|_| q(150., 50.)));
-        let (old, n, bad) = extent_plan(&p, false);
-        assert!(old.is_empty(), "{old:?}");
-        assert_eq!((n, bad), (30, 24));
-        let (new, n, bad) = extent_plan(&p, true);
-        assert_eq!(new, (24..48).collect::<Vec<_>>());
-        assert_eq!(n - new.len(), 6);
-        assert_eq!(bad, 24);
-        assert_eq!(p.len(), 54);
-    }
-    #[test]
-    fn shared_dimension_check_preserves_boundaries_and_invalid_rejection() {
+    fn extends_regions_of_a_plausible_size_only() {
         for (w, h, valid) in [
             (76., 12., true),
             (400., 200., true),
@@ -831,11 +742,6 @@ mod extent_plan_tests {
         ] {
             assert_eq!(extent_dimensions(&q(w, h)).is_some(), valid);
         }
-        let p = vec![q(100., 50.); 30];
-        let (a, _, _) = extent_plan(&p, false);
-        let (b, _, _) = extent_plan(&p, true);
-        assert_eq!(a, b);
-        assert_eq!(a.len(), 24);
     }
 }
 #[cfg(test)]

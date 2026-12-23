@@ -9,7 +9,6 @@ pub(super) struct Fitted {
     pub angle_bands: Vec<Proposal>,
     pub rescued_bands: Vec<Proposal>,
     pub band_refined: usize,
-    pub band_unexamined: usize,
 }
 pub(super) fn fit(im: ImageView<'_>, raster: &Raster, groups: &Groups) -> Fitted {
     let mut fitted = Fitted::default();
@@ -194,25 +193,21 @@ fn append_bands(projection: &Projection<'_>, fitted: &mut Fitted, bands: &mut Ve
                     ],
                     score,
                 });
-                if original {
-                    if fitted.band_refined < 8 {
-                        fitted.band_refined += 1;
-                        if let Some(p) = refine_band_angle(
-                            edges,
-                            gx,
-                            gy,
-                            working_width,
-                            angle,
-                            [bu0, bu1, bv0, bv1],
-                            crate::numeric::usize_f64(im.width)
-                                / crate::numeric::usize_f64(working_width),
-                            crate::numeric::usize_f64(im.height)
-                                / crate::numeric::usize_f64(working_height),
-                        ) {
-                            fitted.angle_bands.push(p);
-                        }
-                    } else {
-                        fitted.band_unexamined += 1;
+                if original && fitted.band_refined < 8 {
+                    fitted.band_refined += 1;
+                    if let Some(p) = refine_band_angle(
+                        edges,
+                        gx,
+                        gy,
+                        working_width,
+                        angle,
+                        [bu0, bu1, bv0, bv1],
+                        crate::numeric::usize_f64(im.width)
+                            / crate::numeric::usize_f64(working_width),
+                        crate::numeric::usize_f64(im.height)
+                            / crate::numeric::usize_f64(working_height),
+                    ) {
+                        fitted.angle_bands.push(p);
                     }
                 }
                 admitted += 1;

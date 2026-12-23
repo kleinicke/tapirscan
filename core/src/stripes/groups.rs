@@ -3,12 +3,7 @@ use super::raster::Raster;
 use super::{Tile, angle, bounds, distance};
 pub(super) struct Groups {
     pub items: Vec<Vec<usize>>,
-    pub originals: usize,
-    pub eligible: usize,
-    pub merged_count: usize,
-    pub merge_checks: usize,
     pub base_count: usize,
-    pub growth_limited: bool,
 }
 pub(super) fn collect(raster: &Raster) -> Groups {
     collect_with_growth(raster, true)
@@ -24,20 +19,15 @@ fn collect_with_growth(raster: &Raster, include_growth: bool) -> Groups {
     let tiles = &raster.tiles;
     let mut groups = components(tiles, tw, th);
     let originals = groups.len();
-    let eligible = originals.min(64);
-    let (merged, merge_checks) = merge(&groups, tiles, tw);
-    let merged_count = merged.len();
+    let merged = merge(&groups, tiles, tw);
     groups.extend(merged);
     let base_count = groups.len();
-    let growth_limited = include_growth && grow(&mut groups, tiles, tw, th, originals);
+    if include_growth {
+        grow(&mut groups, tiles, tw, th, originals);
+    }
     Groups {
         items: groups,
-        originals,
-        eligible,
-        merged_count,
-        merge_checks,
         base_count,
-        growth_limited,
     }
 }
 fn components(tiles: &[Tile], tw: usize, th: usize) -> Vec<Vec<usize>> {
@@ -82,7 +72,7 @@ fn components(tiles: &[Tile], tw: usize, th: usize) -> Vec<Vec<usize>> {
     groups.sort_by_key(|g| std::cmp::Reverse(g.len()));
     groups
 }
-fn merge(groups: &[Vec<usize>], tiles: &[Tile], tw: usize) -> (Vec<Vec<usize>>, usize) {
+fn merge(groups: &[Vec<usize>], tiles: &[Tile], tw: usize) -> Vec<Vec<usize>> {
     let eligible = groups.len().min(64);
     let angles: Vec<_> = groups
         .iter()
@@ -91,7 +81,6 @@ fn merge(groups: &[Vec<usize>], tiles: &[Tile], tw: usize) -> (Vec<Vec<usize>>, 
         .collect();
     let mut used = vec![false; eligible];
     let mut merged = Vec::new();
-    let mut merge_checks = 0;
     for seed in 0..eligible {
         if used[seed] {
             continue;
@@ -112,7 +101,6 @@ fn merge(groups: &[Vec<usize>], tiles: &[Tile], tw: usize) -> (Vec<Vec<usize>>, 
 
                 let (mut close, mut compatible) = (false, true);
                 for &j in &members {
-                    merge_checks += 1;
                     let a = *cache[j].get_or_insert_with(|| bounds(&groups[j], axis, tw));
 
                     let (ha, hb) = (a.v1 - a.v0, neighbor_bounds.v1 - neighbor_bounds.v0);
@@ -151,16 +139,9 @@ fn merge(groups: &[Vec<usize>], tiles: &[Tile], tw: usize) -> (Vec<Vec<usize>>, 
             );
         }
     }
-    (merged, merge_checks)
+    merged
 }
-fn grow(
-    groups: &mut Vec<Vec<usize>>,
-    tiles: &[Tile],
-    tw: usize,
-    th: usize,
-    originals: usize,
-) -> bool {
-    let mut growth_limited = false;
+fn grow(groups: &mut Vec<Vec<usize>>, tiles: &[Tile], tw: usize, th: usize, originals: usize) {
     let mut grown = Vec::new();
     for seed in groups.iter().take(originals.min(64)) {
         if !(3..=24).contains(&seed.len()) {
@@ -224,11 +205,9 @@ fn grow(
                 break;
             }
         }
-        growth_limited |= ids.len() >= 64;
         if ids.len() > seed.len() {
             grown.push(ids);
         }
     }
     groups.extend(grown);
-    growth_limited
 }

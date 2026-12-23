@@ -43,13 +43,6 @@ struct Edge {
     y: f64,
     weight: f64,
 }
-#[allow(dead_code, reason = "Only tests read the work counters.")]
-pub struct Result {
-    pub proposals: Vec<Proposal>,
-    pub omitted: usize,
-    pub limited: bool,
-    pub trace: [usize; 13],
-}
 
 // For finite Scharr gradients, max(|dx|,|dy|) <= hypot <= |dx|+|dy|.
 // These one-sided bounds only reject edges the exact norm test below rejects.
@@ -128,13 +121,13 @@ impl Detector {
     /// # Errors
     /// Rejects unsupported image dimensions.
     #[cfg(test)]
-    pub fn detect(&mut self, im: ImageView<'_>) -> std::result::Result<Result, Error> {
+    pub fn detect(&mut self, im: ImageView<'_>) -> Result<Vec<Proposal>, Error> {
         self.detect_at(im, 768.)
     }
     /// Sparse source-gradient hypotheses.
     /// # Errors
     /// Rejects unsupported image dimensions.
-    pub fn detect_sparse(&mut self, im: ImageView<'_>) -> std::result::Result<Result, Error> {
+    pub fn detect_sparse(&mut self, im: ImageView<'_>) -> Result<Vec<Proposal>, Error> {
         quick::detect(&mut self.raster, im)
     }
     /// Detect on a working raster of `working_dimension` pixels on the long side.
@@ -144,30 +137,26 @@ impl Detector {
         &mut self,
         im: ImageView<'_>,
         working_dimension: f64,
-    ) -> std::result::Result<Result, Error> {
+    ) -> Result<Vec<Proposal>, Error> {
         self.raster.prepare(im, working_dimension)?;
         let groups = groups::collect(&self.raster);
         let fitted = proposals::fit(im, &self.raster, &groups);
-        Ok(refinement::finish(im, self.raster.scale, groups, fitted))
+        Ok(refinement::finish(im, self.raster.scale, fitted))
     }
 }
 /// # Errors
 /// Rejects unsupported image dimensions.
 #[cfg(test)]
-pub fn detect(im: ImageView<'_>) -> std::result::Result<Result, Error> {
+pub fn detect(im: ImageView<'_>) -> Result<Vec<Proposal>, Error> {
     Detector::default().detect(im)
 }
 
 #[cfg(test)]
 mod reuse_tests {
-    use super::{Detector, ImageView, Result};
-    fn same(a: &Result, b: &Result) {
-        assert_eq!(
-            (a.omitted, a.limited, a.trace),
-            (b.omitted, b.limited, b.trace)
-        );
-        assert_eq!(a.proposals.len(), b.proposals.len());
-        for (a, b) in a.proposals.iter().zip(&b.proposals) {
+    use super::{Detector, ImageView, Proposal};
+    fn same(a: &[Proposal], b: &[Proposal]) {
+        assert_eq!(a.len(), b.len());
+        for (a, b) in a.iter().zip(b) {
             assert_eq!(
                 a.polygon.map(|p| p.map(f64::to_bits)),
                 b.polygon.map(|p| p.map(f64::to_bits))

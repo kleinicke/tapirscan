@@ -1,6 +1,6 @@
 //! Sparse original-pixel orientation hypotheses, for frames segment voting read nothing in.
 //! This is localization only: source profiles still validate every payload.
-use super::{Error, ImageView, Proposal, Result, Tile, bounds, groups, raster::Raster};
+use super::{Error, ImageView, Proposal, Tile, bounds, groups, raster::Raster};
 use crate::numeric::{f64_usize, usize_f64};
 
 fn gray(im: ImageView<'_>, x: usize, y: usize) -> f64 {
@@ -16,7 +16,7 @@ fn gray(im: ImageView<'_>, x: usize, y: usize) -> f64 {
     }
 }
 
-fn prepare(raster: &mut Raster, im: ImageView<'_>) -> std::result::Result<(), Error> {
+fn prepare(raster: &mut Raster, im: ImageView<'_>) -> Result<(), Error> {
     if im.width < 3 || im.height < 3 {
         return Err(Error::Dimensions);
     }
@@ -77,7 +77,7 @@ fn prepare(raster: &mut Raster, im: ImageView<'_>) -> std::result::Result<(), Er
     Ok(())
 }
 
-pub(super) fn detect(raster: &mut Raster, im: ImageView<'_>) -> std::result::Result<Result, Error> {
+pub(super) fn detect(raster: &mut Raster, im: ImageView<'_>) -> Result<Vec<Proposal>, Error> {
     prepare(raster, im)?;
     let tw = raster.width.div_ceil(8);
     let groups = groups::collect_compact(raster);
@@ -110,12 +110,6 @@ pub(super) fn detect(raster: &mut Raster, im: ImageView<'_>) -> std::result::Res
         .take(groups.base_count.min(64))
         .filter_map(|queue| proposal(queue))
         .collect();
-    let omitted = proposals.len().saturating_sub(24);
     proposals.truncate(24);
-    Ok(Result {
-        proposals,
-        omitted,
-        limited: true,
-        trace: [0; 13],
-    })
+    Ok(proposals)
 }

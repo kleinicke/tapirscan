@@ -1,6 +1,4 @@
 //! EAN-8 and UPC-E digits from the run widths of one scan line.
-// Preserve validated arithmetic and observation layout. Coordinates are bounded
-// by image/profile limits; digit and pixel casts follow explicit clamps.
 #![allow(
     clippy::cast_possible_truncation,
     clippy::cast_precision_loss,
@@ -22,8 +20,7 @@ fn checksum(d: &[u8]) -> bool {
         % 10
         == 0
 }
-#[must_use]
-pub fn expand_upce(d: &[u8; 8]) -> [u8; 12] {
+fn expand_upce(d: &[u8; 8]) -> [u8; 12] {
     let mut out = [0; 12];
     out[..3].copy_from_slice(&d[..3]);
     match d[6] {
@@ -147,16 +144,11 @@ pub(crate) fn decode_widths(
     if original.is_some() || format != EAN8 {
         return original;
     }
-    let mut gains = [
+    let gains = [
         guard_gain(w, 0, 3),
         guard_gain(w, 19, 5),
         guard_gain(w, 40, 3),
     ];
-    let mut sorted = gains;
-    sorted.sort_by(f32::total_cmp);
-    if 2 == 1 {
-        gains.fill(sorted[1]);
-    }
     if gains.iter().all(|g| g.abs() < 0.025) {
         return None;
     }

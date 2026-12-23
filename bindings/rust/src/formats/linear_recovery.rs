@@ -32,7 +32,7 @@ fn half_scale_proposals(
         image.stride,
     )?;
     let side = barcode_research_core::numeric::usize_f64(image.width.max(image.height));
-    let candidates = localizer.detect_at(view, side * 0.5)?.proposals;
+    let candidates = localizer.detect_at(view, side * 0.5)?;
     let mut found: Vec<barcode_research_core::oriented::Proposal> = Vec::new();
     for proposal in candidates {
         // Only a proposal of similar extent was already tried: a large
@@ -446,7 +446,7 @@ impl Scanner {
                         image.channels,
                         image.stride,
                     )?;
-                    let stripes = self.localizer.detect_sparse(im)?.proposals;
+                    let stripes = self.localizer.detect_sparse(im)?;
                     if !stripes.is_empty() {
                         let (extra, regions) = crate::fast_linear::recover_proposals(
                             image,

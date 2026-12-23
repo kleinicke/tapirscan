@@ -145,8 +145,8 @@ fn ring_frames_keep_no_retail_proposals() {
     }
 }
 
-#[cfg(not(feature = "low"))]
 /// Bars 1 to 4 pixels wide, drawn anew every 8 rows (a deterministic generator).
+#[cfg(not(feature = "low"))]
 fn random_bars(width: usize, height: usize) -> Vec<u8> {
     let mut state = 0x9E37_79B9_7F4A_7C15_u64;
     let mut next = move || {
