@@ -45,6 +45,30 @@ fn a_box_is_open_beside_the_symbol_read_in_it() {
 }
 
 #[test]
+fn only_an_unread_first_box_comes_again_sheared() {
+    let [width, height] = [400, 160];
+    let boxes = |check: u8| {
+        let digits = [5, 9, 0, 1, 2, 3, 4, 1, 2, 3, 4, 5, check];
+        let bits = crate::multiformat::gray_ean::encode(&digits);
+        let mut pixels = vec![255; width * height];
+        for y in 30..130 {
+            for (module, bit) in bits.iter().enumerate() {
+                if *bit > 0.5 {
+                    pixels[y * width + 50 + module * 3..][..3].fill(0);
+                }
+            }
+        }
+        let image = Gray::new(&pixels, width, height);
+        let formats = crate::multiformat::formats::EAN13;
+        let retail = scan(image, formats, false, &[], &mut Sampler::default());
+        (retail.reads.long.len(), retail.boxes.proposals.len())
+    };
+    assert_eq!(boxes(7), (1, 1));
+    // The same bars with a wrong check digit.
+    assert_eq!(boxes(8), (0, 2));
+}
+
+#[test]
 fn a_box_that_reaches_into_a_read_label_still_reads_its_own() {
     // Two equal EAN-8 labels above each other.
     let bits = b"1010001011010111101111010110111010101001110111001010001001011100101";

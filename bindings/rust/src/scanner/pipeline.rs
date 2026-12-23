@@ -15,7 +15,7 @@ const BATCH: usize = 24;
 /// The boxes of a frame and what the retail scan read in them.
 #[derive(Default)]
 pub(crate) struct Retail {
-    /// The boxes of the vote, with its first one again, sheared to follow its bars.
+    /// The boxes of the vote, and its first one again, sheared, if its rows were not read.
     pub boxes: Localized,
     /// Boxes of the finer vote over a frame with small reads, when it ran.
     pub fine: Option<Vec<Proposal>>,
@@ -44,10 +44,17 @@ pub(crate) fn scan(
     coverage: &[Quad],
     sampler: &mut Sampler,
 ) -> Retail {
-    let boxes = localize(image, sampler);
+    let mut boxes = localize(image, sampler);
     let mut reads = Reads::default();
     let mut fine = None;
     reads.scan_rows(image, &boxes.proposals, coverage, sampler);
+    // The first box again, sheared to follow its bars, for what its rows leave unread.
+    let whole: Vec<Quad> = reads.whole.iter().map(|read| read.polygon).collect();
+    let unread = |first: &&Proposal| !beside(&first.polygon, &whole).is_empty();
+    let sheared = boxes.proposals.first().filter(unread);
+    let sheared = sheared.and_then(|p| shear::refine(image, p.polygon));
+    reads.scan_rows(image, sheared.as_slice(), coverage, sampler);
+    boxes.proposals.extend(sheared);
     let ends = |read: &Read| {
         super::formats::requested(read.clone(), selected).is_some()
             && !super::texture::texture_read(image, &read.polygon)
@@ -307,14 +314,10 @@ fn without_textures(mut proposals: Vec<Proposal>, image: Gray<'_>) -> Vec<Propos
     proposals
 }
 
-/// The boxes of the bar-segment vote, one for each symbol, with the first one again sheared to
-/// follow its bars, and those beyond the proposal limit.
+/// The boxes of the bar-segment vote, one for each symbol, and those beyond the proposal limit.
 fn localize(image: Gray<'_>, sampler: &mut Sampler) -> Localized {
     let mut boxes = segment_voting::localize(image, Effort::Medium, sampler);
     boxes.proposals = without_textures(boxes.proposals, image);
-    let first = boxes.proposals.first();
-    let sheared = first.and_then(|p| shear::refine(image, p.polygon));
-    boxes.proposals.extend(sheared);
     boxes
 }
 
