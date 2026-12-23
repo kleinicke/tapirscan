@@ -1,5 +1,5 @@
 //! Project-owned QR finder grouping, projective grid estimation and sampling.
-//! Mode-dependent choices arrive as a [`Policy`]: this crate has no mode features.
+//! Mode-dependent choices arrive as a [`Policy`].
 mod gray_finders;
 mod micro;
 mod micro_gray;
@@ -658,6 +658,25 @@ impl Framed {
     fn frame(&self, view: &View<'_>, index: usize) -> Option<surface::Frame> {
         *self.frames[index].get_or_init(|| surface::Frame::of(view, &self.finders[index]))
     }
+    /// The symbol on a curved surface between three of the finders; `work` counts its cost.
+    fn surface(&self, view: &View<'_>, corners: &Corners<'_>, work: &mut usize) -> Found {
+        let frame = |finder: &Finder| {
+            let index = self.finders.iter().position(|f| std::ptr::eq(f, finder))?;
+            self.frame(view, index)
+        };
+        let (Some(tl), Some(tr), Some(bl)) =
+            (frame(corners.tl), frame(corners.tr), frame(corners.bl))
+        else {
+            return Found::Nothing;
+        };
+        let way = |to: &surface::Frame| [0, 1].map(|i| to.centre[i] - tl.centre[i]);
+        let (ex, ey) = (way(&tr), way(&bl));
+        let frames = [tl, tr, bl].map(|frame| Some(frame.along(ex, ey)));
+        sizes(corners.version)
+            .map(|n| surface::recover(view, n, &frames, work))
+            .find(|found| !matches!(found, Found::Nothing))
+            .unwrap_or(Found::Nothing)
+    }
 }
 /// Modules per side of the versions near `version`, the nearest first.
 fn sizes(version: i32) -> impl Iterator<Item = usize> {
@@ -1194,7 +1213,7 @@ impl Policy {
             Self {
                 patience: SEVERAL_PATIENCE,
                 recorded_finders: regions::MAX_QR_FINDERS,
-                // The facade runs its own foreground and sharpened recoveries.
+                // The scanner runs its own foreground and sharpened recoveries.
                 evidence_retry: false,
             }
         }
@@ -1581,26 +1600,10 @@ pub fn detect_symbols(
                 && surface_work < surface::WORK
                 && !finder_triple.iter().all(|finder| claimed(finder, &unread))
             {
-                let frame = |finder: &Finder| {
-                    let index = indices
-                        .into_iter()
-                        .find(|&i| std::ptr::eq(&raw const finders[i], finder))?;
-                    found.frame(&view, index)
-                };
-                if let (Some(tl), Some(tr), Some(bl)) =
-                    (frame(corners.tl), frame(corners.tr), frame(corners.bl))
-                {
-                    let way = |to: &surface::Frame| [0, 1].map(|i| to.centre[i] - tl.centre[i]);
-                    let (ex, ey) = (way(&tr), way(&bl));
-                    let frames = [tl, tr, bl].map(|frame| Some(frame.along(ex, ey)));
-                    for n in sizes(corners.version) {
-                        match surface::recover(&view, n, &frames, &mut surface_work) {
-                            Found::Read(found) => read = Some(found),
-                            Found::Unread => unread.extend(finder_triple.map(Finder::clone)),
-                            Found::Nothing => continue,
-                        }
-                        break;
-                    }
+                match found.surface(&view, &corners, &mut surface_work) {
+                    Found::Read(found) => read = Some(found),
+                    Found::Unread => unread.extend(finder_triple.map(Finder::clone)),
+                    Found::Nothing => {}
                 }
             }
             if let Some((payload, polygon)) = read {

@@ -845,6 +845,59 @@ pub(crate) fn fast_additional(
     (distinct(reads), unread)
 }
 
+/// The readers that scan the image apart from each other, each with its formats and effort:
+/// those of the `swept` linear formats first and QR Code, usually the heaviest, last, as
+/// [`matrix_frontend::concurrent`] wants it.
+fn reader_groups(swept: u64, matrix: u64, effort: Effort) -> Vec<(u64, usize)> {
+    // QR Code and MaxiCode beside other 2D formats have groups of their own, so they get the
+    // reader and recoveries of a single-format selection.
+    let together = if matrix.is_power_of_two() {
+        matrix
+    } else {
+        matrix & !(QR_CODE | MAXI_CODE)
+    };
+    let apart = matrix & !together;
+    let groups = [together, apart & MAXI_CODE, apart & QR_CODE].map(|formats| {
+        let only_qr = formats & !(QR_CODE | MICRO_QR_CODE) == 0;
+        (formats, usize::from(effort.is_medium() || !only_qr))
+    });
+    let groups = [(swept, 0)].into_iter().chain(groups);
+    groups.filter(|&(formats, _)| formats != 0).collect()
+}
+
+/// Scan a half-size copy of the frame. A located but unread region may hold a symbol too fine
+/// for the copy: the frame is then read again at full size, by `full`, keeping the copy's
+/// other reads. With `any_read`, a verified read of the copy is enough.
+fn halved_scan(
+    pixels: &[u8],
+    [width, height]: [usize; 2],
+    request: Request,
+    any_read: bool,
+    full: impl FnOnce() -> Scan,
+) -> Scan {
+    let (half_width, half_height, smaller) = halved_frame(pixels, width, height);
+    let half = [half_width, half_height];
+    let mut scan = scan_reader(&smaller, half, request);
+    scale_polygons(&mut scan, half, half.map(|side| 2 * side));
+    let unread = scan.regions.iter().any(|region| {
+        let mut reads = scan.barcodes.iter();
+        !reads.any(|read| centre_inside(&region.polygon, &read.polygon))
+    });
+    if !unread || (any_read && has_verified_matrix(std::slice::from_ref(&scan))) {
+        return scan;
+    }
+    let mut full = full();
+    for read in scan.barcodes {
+        if !full.barcodes.iter().any(|other| {
+            centre_inside(&read.polygon, &other.polygon)
+                || centre_inside(&other.polygon, &read.polygon)
+        }) {
+            full.barcodes.push(read);
+        }
+    }
+    full
+}
+
 /// Run the linear reader before primary discovery so strong reads can guide deep retries.
 #[expect(
     clippy::too_many_lines,
@@ -891,33 +944,9 @@ fn scan_additional(
         gray_image(image, gray);
         gray.as_slice()
     };
-    let qr_effort = usize::from(effort.is_medium());
     let mut scans = Vec::new();
     let mut coverage = Vec::new();
-    // QR and MaxiCode selected with other 2D formats are reader groups of their
-    // own, so they get the reader and recoveries of a single-format selection.
-    let qr_apart = matrix & QR_CODE != 0 && matrix != QR_CODE;
-    let maxi_apart = matrix & MAXI_CODE != 0 && matrix != MAXI_CODE;
-    let matrix_rest =
-        matrix & !(if qr_apart { QR_CODE } else { 0 } | if maxi_apart { MAXI_CODE } else { 0 });
-    let groups: Vec<(u64, usize)> = [
-        (swept, 0),
-        (
-            matrix_rest,
-            if matrix_rest & !(QR_CODE | MICRO_QR_CODE) == 0 {
-                qr_effort
-            } else {
-                1
-            },
-        ),
-        (if maxi_apart { MAXI_CODE } else { 0 }, 1),
-        // The QR group, usually the heaviest, comes last: `concurrent` runs the
-        // last group on the calling thread.
-        (if qr_apart { QR_CODE } else { 0 }, qr_effort),
-    ]
-    .into_iter()
-    .filter(|&(selected, _)| selected != 0)
-    .collect();
+    let groups = reader_groups(swept, matrix, effort);
     // The 2D reader groups threshold the same pixels. Groups that run one after another
     // pass the threshold cache on; a group that finds it taken (on another thread)
     // starts its own. Thresholds are deterministic, so every group reads the same.
@@ -944,31 +973,10 @@ fn scan_additional(
             && image.width.max(image.height) > HALVED_MATRIX_SIDE
             && image.width.min(image.height) >= 6
         {
-            let (width, height, smaller) = halved_frame(pixels, image.width, image.height);
             let request = effort.request(selected, level);
-            let mut scan = scan_reader(&smaller, [width, height], request);
-            scale_polygons(&mut scan, [width, height], [2 * width, 2 * height]);
-            // A located but unread region may hold a symbol too fine for the copy: the
-            // frame is read again at full size, keeping the copy's other reads.
-            let unread_region = scan.regions.iter().any(|region| {
-                !scan
-                    .barcodes
-                    .iter()
-                    .any(|read| centre_inside(&region.polygon, &read.polygon))
+            return halved_scan(pixels, size, request, stop_after_first, || {
+                full_scan(selected, level)
             });
-            if !unread_region || (stop_after_first && matrix_read(&scan)) {
-                return scan;
-            }
-            let mut full = full_scan(selected, level);
-            for read in scan.barcodes {
-                if !full.barcodes.iter().any(|other| {
-                    centre_inside(&read.polygon, &other.polygon)
-                        || centre_inside(&other.polygon, &read.polygon)
-                }) {
-                    full.barcodes.push(read);
-                }
-            }
-            return full;
         }
         full_scan(selected, level)
     };
@@ -976,20 +984,9 @@ fn scan_additional(
     // all started by then.
     let mut first_scans = if stop_after_first && !matrix_frontend::parallel_enabled() {
         // Only a matrix read ends this loop, so the 2D groups run before the linear
-        // ones, which lead the list, and QR Code, the most common, runs first.
-        let linear_groups = groups.partition_point(|&(selected, _)| selected & LINEAR_MASK != 0);
-        debug_assert!(
-            groups[linear_groups..]
-                .iter()
-                .all(|&(selected, _)| selected & LINEAR_MASK == 0),
-            "linear groups lead the list"
-        );
-        let mut order: Vec<usize> = (linear_groups..groups.len())
-            .chain(0..linear_groups)
-            .collect();
-        if let Some(qr) = order.iter().position(|&i| groups[i].0 == QR_CODE) {
-            order[..=qr].rotate_right(1);
-        }
+        // ones and QR Code, the most common, runs first.
+        let mut order: Vec<usize> = (0..groups.len()).collect();
+        order.sort_by_key(|&i| (groups[i].0 & LINEAR_MASK != 0, groups[i].0 != QR_CODE));
         let mut completed: Vec<Option<Scan>> = groups.iter().map(|_| None).collect();
         for index in order {
             let (selected, level) = groups[index];
@@ -1006,11 +1003,8 @@ fn scan_additional(
     };
     if stop_after_first {
         // The sequential loop above tries QR Code first, so prefer it here too.
-        let is_qr = |i: &usize| groups[*i].0 == QR_CODE;
-        let hits: Vec<usize> = (0..first_scans.len())
-            .filter(|&i| matrix_read(&first_scans[i]))
-            .collect();
-        if let Some(&index) = hits.iter().find(|i| is_qr(i)).or(hits.first()) {
+        let hits = (0..first_scans.len()).filter(|&i| matrix_read(&first_scans[i]));
+        if let Some(index) = hits.min_by_key(|&i| groups[i].0 != QR_CODE) {
             return (vec![first_scans.swap_remove(index)], coverage);
         }
     }
