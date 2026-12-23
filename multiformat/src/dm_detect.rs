@@ -608,6 +608,39 @@ const DENSE_BASE_PROPOSALS: usize = 400;
 const DENSE_READS: usize = 8;
 /// Share of its bounding box below which a component ranks after all fuller ones.
 const SPARSE_FILL: f32 = 0.03;
+/// Distance in pixels below which two places of a corner count as one.
+const SAME_CORNER: f32 = 1.;
+/// Largest tangent of the angle between a side of a hull and the side of the outline it is
+/// part of.
+const SIDE_TURN: f32 = 0.36;
+
+/// The corner `i` of the outline `q` of `hull` where the longest sides of the hull beside it
+/// that run along the opposite sides of `q` meet.
+fn tangent_corner(hull: &[Point], q: &[Point; 4], i: usize) -> Option<Point> {
+    let [corner, next, opposite, before] = std::array::from_fn(|k| q[(i + k) % 4]);
+    let vector = |[a, b]: [Point; 2]| [b[0] - a[0], b[1] - a[1]];
+    let turn = |a: Point, b: Point| cross([0.; 2], a, b);
+    let beside = |point: Point| cross(before, next, point) * cross(before, next, corner) >= 0.;
+    let longest = |along: [Point; 2]| {
+        let along = vector(along);
+        (0..hull.len())
+            .map(|k| [hull[k], hull[(k + 1) % hull.len()]])
+            .filter(|side| side.iter().all(|&point| beside(point)))
+            .map(|side| (side[0], vector(side)))
+            .filter(|&(_, side)| {
+                let ahead = along[0] * side[0] + along[1] * side[1];
+                turn(along, side).abs() < SIDE_TURN * ahead
+            })
+            .max_by(|(_, a), (_, b)| a[0].hypot(a[1]).total_cmp(&b[0].hypot(b[1])))
+    };
+    let (start, first) = longest([opposite, next])?;
+    let (end, second) = longest([before, opposite])?;
+    let along = turn(vector([start, end]), second) / turn(first, second);
+    along
+        .is_finite()
+        .then(|| [0, 1].map(|axis| start[axis] + along * first[axis]))
+}
+
 fn proposals_from_components(components: &Components, base_limit: usize) -> (Vec<Proposal>, bool) {
     // The final proposal order is compact before sparse components, then
     // descending component size, then origin (unique per component). The
@@ -654,26 +687,25 @@ fn proposals_from_components(components: &Components, base_limit: usize) -> (Vec
         if let Some(q) = enclosing_quad(&polygon, 0., &mut limited) {
             proposals.push((q, None));
         }
-        let inscribed = quad(polygon);
-        if let Some(q) = inscribed {
-            proposals.push((q, None));
-        }
         let [x0, x1, y0, y1] = [x0, x1 + 1, y0, y1 + 1].map(crate::numeric::usize_f32);
         proposals.push(([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], None));
         base_count += proposals.len() - before;
-        // A clock-track corner may be entirely white/disconnected. Three
-        // observed corners still define an affine completion of that corner.
-        if let Some(q) = inscribed {
+        // The corner between the timing sides is light in many sizes, or lost. The sides of the
+        // hull that lead to it place it, or the other three corners under an affine view.
+        if let Some(q) = quad(polygon.clone()) {
             for i in 0..4 {
-                let mut completed = q;
-                completed[i] = [
-                    q[(i + 1) % 4][0] + q[(i + 3) % 4][0] - q[(i + 2) % 4][0],
-                    q[(i + 1) % 4][1] + q[(i + 3) % 4][1] - q[(i + 2) % 4][1],
-                ];
-                if (completed[i][0] - q[i][0]).hypot(completed[i][1] - q[i][1]) < 1. {
-                    continue;
+                let far = |a: Point, b: Point| (a[0] - b[0]).hypot(a[1] - b[1]);
+                let [next, opposite, before] = [1, 2, 3].map(|k| q[(i + k) % 4]);
+                let affine = [0, 1].map(|axis| next[axis] + before[axis] - opposite[axis]);
+                let tangent = tangent_corner(&polygon, &q, i);
+                let differs = tangent.is_none_or(|corner| far(corner, affine) >= SAME_CORNER);
+                for corner in [tangent, differs.then_some(affine)].into_iter().flatten() {
+                    if far(corner, q[i]) >= SAME_CORNER {
+                        let mut completed = q;
+                        completed[i] = corner;
+                        proposals.push((completed, Some(i)));
+                    }
                 }
-                proposals.push((completed, Some(i)));
             }
         }
         if base_count > base_limit {
@@ -2108,6 +2140,20 @@ mod geometry_tests {
         }
     }
     #[test]
+    fn the_sides_of_a_hull_place_its_lost_corner() {
+        // A trapezoid whose corner at (90, 10) is cut off.
+        let hull = [[10., 0.], [70., 7.5], [89., 30.], [80., 100.], [0., 100.]];
+        let q = [[10., 0.], [89., 30.], [80., 100.], [0., 100.]];
+        let [x, y] = tangent_corner(&hull, &q, 1).unwrap();
+        assert!(
+            (x - 91.55).abs() < 0.1 && (y - 10.19).abs() < 0.1,
+            "{x} {y}"
+        );
+        // Without a side of the hull that runs along the outline.
+        let cut = [[10., 0.], [50., 60.], [80., 100.], [0., 100.]];
+        assert_eq!(tangent_corner(&cut, &cut, 1), None);
+    }
+    #[test]
     fn reconstructs_an_unprinted_corner_from_supporting_edges() {
         let q = enclosing_quad(
             &[[0., 0.], [8., 0.], [10., 2.], [10., 10.], [0., 10.]],
@@ -2461,6 +2507,38 @@ mod region_error_tests {
             for scale in [[4, 7], [7, 4]] {
                 let found = reads(&drawn(&rows, scale, false), retries);
                 assert_eq!(found.len(), 1, "mode {mode}, {scale:?}");
+                assert_eq!(found[0].text, "TAPIRSCAN-DM-42");
+            }
+        }
+    }
+
+    #[test]
+    fn a_tilted_symbol_with_a_light_corner_is_read() {
+        // The corner between the clock tracks of a symbol of an even size is light. Under
+        // these views the other three do not make up a parallelogram with it.
+        let rows = symbol();
+        let side = 200;
+        for quad in [
+            [[40., 30.], [150., 52.], [168., 160.], [22., 172.]],
+            [[30., 38.], [160., 24.], [152., 150.], [42., 165.]],
+            [[60., 25.], [178., 70.], [130., 180.], [18., 130.]],
+        ] {
+            let modules = [[0., 0.], [16., 0.], [16., 16.], [0., 16.]];
+            let to_modules = crate::qr_detect::homography(quad, modules).unwrap();
+            let gray: Vec<u8> = (0..side * side)
+                .map(|i| {
+                    let [x, y] = [i % side, i / side].map(|v| crate::numeric::usize_f32(v) + 0.5);
+                    let [x, y] = map(&to_modules, x, y);
+                    let inside = [x, y].iter().all(|v| (0. ..16.).contains(v));
+                    let module = |v: f32| crate::numeric::f32_usize(v);
+                    let dark = inside && rows[module(y)].as_bytes()[module(x)] == b'1';
+                    if dark { 40 } else { 210 }
+                })
+                .collect();
+            for mode in [0, 1] {
+                let retries = mode_retries(DetectorMode::Scanner(mode));
+                let found = reads(&(gray.clone(), side, side), retries);
+                assert_eq!(found.len(), 1, "mode {mode}, {quad:?}");
                 assert_eq!(found[0].text, "TAPIRSCAN-DM-42");
             }
         }
