@@ -10,6 +10,7 @@
 //! checkerboard.
 use std::collections::{BinaryHeap, HashMap, HashSet};
 
+use crate::multiformat::gray_sample::between;
 use crate::multiformat::numeric::{f32_isize, usize_f32};
 use crate::multiformat::qr_detect::{homography, map};
 use crate::multiformat::{Detection, binarization, dotcode, regions, transition_offsets_into};
@@ -561,17 +562,7 @@ fn value(gray: &[u8], [width, height]: [usize; 2], p: Point) -> Option<f32> {
     if !(x > -0.5 && y > -0.5 && x < usize_f32(width) - 0.5 && y < usize_f32(height) - 0.5) {
         return None;
     }
-    let (x, y) = (x.max(0.), y.max(0.));
-    let (left, top) = (x.floor(), y.floor());
-    let (fx, fy) = (x - left, y - top);
-    let left = f32_isize(left).cast_unsigned();
-    let top = f32_isize(top).cast_unsigned();
-    let (right, bottom) = ((left + 1).min(width - 1), (top + 1).min(height - 1));
-    let at = |x: usize, y: usize| f32::from(gray[y * width + x]);
-    Some(
-        (at(left, top) * (1. - fx) + at(right, top) * fx) * (1. - fy)
-            + (at(left, bottom) * (1. - fx) + at(right, bottom) * fx) * fy,
-    )
+    Some(between(gray, width, height, [x.max(0.), y.max(0.)]))
 }
 
 /// A lattice with a fitted geometry.

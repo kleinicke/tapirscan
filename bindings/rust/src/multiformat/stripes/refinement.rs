@@ -180,17 +180,7 @@ fn source_angle(im: Image<'_>, proposal: &Proposal) -> Option<Proposal> {
     if edge_width < 76. || edge_height < 12. {
         return None;
     }
-    let gray = |x: usize, y: usize| {
-        let i = y * im.stride + x * im.channels;
-        if im.channels == 1 {
-            f64::from(im.data[i])
-        } else {
-            (77. * f64::from(im.data[i])
-                + 150. * f64::from(im.data[i + 1])
-                + 29. * f64::from(im.data[i + 2]))
-                / 256.
-        }
-    };
+    let gray = |x: usize, y: usize| im.fixed_luminance(y * im.stride + x * im.channels);
     let (mut xx, mut xy, mut yy, mut count) = (0., 0., 0., 0);
     for j in 0..32 {
         for i in 0..64 {
@@ -370,10 +360,6 @@ fn extent_dimensions(p: &Proposal) -> Option<(f64, f64)> {
     ((76. ..=400.).contains(&w) && (12. ..=200.).contains(&h)).then_some((w, h))
 }
 /// Signed source-pixel multiline edge evidence.
-#[expect(
-    clippy::too_many_lines,
-    reason = "The bounded stripe pass shares ordered geometry refinement, source-evidence gates and work accounting."
-)]
 fn source_extent(im: Image<'_>, p: &Proposal) -> Option<Proposal> {
     let quad = &p.polygon;
     let ex = [quad[1][0] - quad[0][0], quad[1][1] - quad[0][1]];
@@ -386,27 +372,11 @@ fn source_extent(im: Image<'_>, p: &Proposal) -> Option<Proposal> {
     let end = f64_isize((width + margin).ceil());
 
     let count = (end - start + 1).cast_unsigned();
-    let gray = |x: usize, y: usize| {
-        let i = y * im.stride + x * im.channels;
-        if im.channels == 1 {
-            f64::from(im.data[i])
-        } else {
-            (77. * f64::from(im.data[i])
-                + 150. * f64::from(im.data[i + 1])
-                + 29. * f64::from(im.data[i + 2]))
-                / 256.
-        }
-    };
     let sample = |x: f64, y: f64| -> Option<f64> {
         if x < 0. || y < 0. || x >= usize_f64(im.width - 1) || y >= usize_f64(im.height - 1) {
             return None;
         }
-        let (ix, iy) = (f64_usize(x.floor()), f64_usize(y.floor()));
-        let (fx, fy) = (x - usize_f64(ix), y - usize_f64(iy));
-        Some(
-            (gray(ix, iy) * (1. - fx) + gray(ix + 1, iy) * fx) * (1. - fy)
-                + (gray(ix, iy + 1) * (1. - fx) + gray(ix + 1, iy + 1) * fx) * fy,
-        )
+        Some(im.bilinear_luminance(x, y))
     };
     let mut positive = vec![0u8; count];
     let mut negative = vec![0u8; count];

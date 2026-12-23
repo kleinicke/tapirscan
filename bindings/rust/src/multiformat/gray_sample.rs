@@ -23,14 +23,21 @@ pub fn bilinear(
     {
         return None;
     }
-    let (left, top) = (f32_usize(sx), f32_usize(sy));
+    Some(between(gray, width, height, [sx, sy]))
+}
+
+/// The gray level at a place in the frame, counted from the center of the first pixel;
+/// the last row and column extend beyond their centers.
+#[inline]
+pub(crate) fn between(gray: &[u8], width: usize, height: usize, [x, y]: [f32; 2]) -> f32 {
+    let (left, top) = (f32_usize(x), f32_usize(y));
     let right = (left + 1).min(width - 1);
     let bottom = (top + 1).min(height - 1);
-    let (fx, fy) = (sx - usize_f32(left), sy - usize_f32(top));
+    let (fx, fy) = (x - usize_f32(left), y - usize_f32(top));
     let value = |column: usize, row: usize| f32::from(gray[row * width + column]);
     let upper = value(left, top) * (1. - fx) + value(right, top) * fx;
     let lower = value(left, bottom) * (1. - fx) + value(right, bottom) * fx;
-    Some(upper * (1. - fy) + lower * fy)
+    upper * (1. - fy) + lower * fy
 }
 
 /// The gray levels of an image.

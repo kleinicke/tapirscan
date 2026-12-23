@@ -1,32 +1,12 @@
-use crate::multiformat::{
-    numeric::{f32_usize, usize_f32},
-    qr_detect,
-};
+use crate::multiformat::{gray_sample::bilinear, qr_detect};
 pub(super) fn score(gray: &[u8], w: usize, h: usize, t: &[f32; 8], mode: usize) -> f32 {
     let mut black = 0.;
     let mut white = 0.;
     for y in -4_i16..=4 {
         for x in -4_i16..=4 {
-            let [px, py] = qr_detect::map(t, f32::from(x), f32::from(y));
-            let sx = px - 0.5;
-            let sy = py - 0.5;
-            if !sx.is_finite()
-                || !sy.is_finite()
-                || sx < 0.
-                || sy < 0.
-                || sx >= usize_f32(w - 1)
-                || sy >= usize_f32(h - 1)
-            {
+            let Some(value) = bilinear(gray, w, h, t, f32::from(x), f32::from(y)) else {
                 return f32::INFINITY;
-            }
-            let ix = f32_usize(sx.floor());
-            let iy = f32_usize(sy.floor());
-            let dx = sx - usize_f32(ix);
-            let dy = sy - usize_f32(iy);
-            let at = iy * w + ix;
-            let value = (f32::from(gray[at]) * (1. - dx) + f32::from(gray[at + 1]) * dx)
-                * (1. - dy)
-                + (f32::from(gray[at + w]) * (1. - dx) + f32::from(gray[at + w + 1]) * dx) * dy;
+            };
             if x.abs().max(y.abs()) % 2 == 0 {
                 black += value;
             } else {

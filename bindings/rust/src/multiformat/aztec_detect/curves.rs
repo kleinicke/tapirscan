@@ -1,7 +1,9 @@
 use crate::multiformat::aztec;
 use crate::multiformat::{
     Detection,
-    numeric::{f32_usize, usize_f32, usize_f64},
+    binarization::otsu_cut_or,
+    gray_sample::bilinear,
+    numeric::{f32_usize, usize_f32},
     qr_detect,
 };
 /// Source pixels remain in the original image coordinate system.
@@ -98,35 +100,14 @@ fn sample(
     *budget -= n * n;
     let mut vals = Vec::with_capacity(n * n);
     let mut hist = [0_usize; 256];
-    let mut sum = 0_usize;
     for y in 0..n {
         for x in 0..n {
             let [x, y] = warp(usize_f32(x) + 0.5, usize_f32(y) + 0.5, n, bend, axis, kind);
-            let [px, py] = qr_detect::map(transform, x + offset[0], y + offset[1]);
-            let sx = px - 0.5;
-            let sy = py - 0.5;
-            if !sx.is_finite()
-                || !sy.is_finite()
-                || sx < 0.
-                || sy < 0.
-                || sx >= usize_f32(width - 1)
-                || sy >= usize_f32(height - 1)
-            {
-                return None;
-            }
-            let ix = f32_usize(sx.floor());
-            let iy = f32_usize(sy.floor());
-            let dx = sx - usize_f32(ix);
-            let dy = sy - usize_f32(iy);
-            let at = iy * width + ix;
-            let value = (f32::from(gray[at]) * (1. - dx) + f32::from(gray[at + 1]) * dx)
-                * (1. - dy)
-                + (f32::from(gray[at + width]) * (1. - dx) + f32::from(gray[at + width + 1]) * dx)
-                    * dy;
+            let (x, y) = (x + offset[0], y + offset[1]);
+            let value = bilinear(gray, width, height, transform, x, y)?;
             let v = f32_usize(value.round().clamp(0., 255.));
             vals.push(v);
             hist[v] += 1;
-            sum += v;
         }
     }
     if kind == 2 {
@@ -155,24 +136,7 @@ fn sample(
         }
         return Some(bits);
     }
-    let mut count = 0;
-    let mut left = 0;
-    let mut best = 0.;
-    let mut cut = 128;
-    for (v, &mass) in hist.iter().enumerate() {
-        count += mass;
-        left += v * mass;
-        if count == 0 || count == n * n {
-            continue;
-        }
-        let delta =
-            usize_f64(left) / usize_f64(count) - usize_f64(sum - left) / usize_f64(n * n - count);
-        let score = usize_f64(count) * usize_f64(n * n - count) * delta * delta;
-        if score > best {
-            best = score;
-            cut = v;
-        }
-    }
+    let cut = otsu_cut_or(&hist, n * n, 128);
     Some(
         vals.into_iter()
             .map(|v| (v <= cut) ^ matches!(mode, 2 | 3 | 5 | 7))

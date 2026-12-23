@@ -139,11 +139,6 @@ impl Evidence<'_> {
     }
 
     /// Luminance at `p` between four pixels, or `None` outside the image.
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "Checked against the image sides first."
-    )]
     fn smooth(&mut self, p: [f64; 2]) -> Option<f64> {
         self.remaining = self.remaining.checked_sub(4)?;
         let [right, bottom] =
@@ -151,16 +146,7 @@ impl Evidence<'_> {
         if !(0. ..right).contains(&p[0]) || !(0. ..bottom).contains(&p[1]) {
             return None;
         }
-        let (x, y) = (p[0].floor() as usize, p[1].floor() as usize);
-        let gray = |x: usize, y: usize| {
-            let at = y * self.image.stride + x * self.image.channels;
-            self.image.fixed_luminance(at)
-        };
-        let (fx, fy) = (p[0] - p[0].floor(), p[1] - p[1].floor());
-        Some(
-            (gray(x, y) * (1. - fx) + gray(x + 1, y) * fx) * (1. - fy)
-                + (gray(x, y + 1) * (1. - fx) + gray(x + 1, y + 1) * fx) * fy,
-        )
+        Some(self.image.bilinear_luminance(p[0], p[1]))
     }
 }
 

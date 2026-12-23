@@ -1,5 +1,6 @@
 //! PDF417 guard-strip localization independent of payload row decoding.
 //! Fit the repeated start/stop guards across rows, then rectify their bar axes.
+use crate::multiformat::gray_sample::between;
 use crate::multiformat::linear::pattern_error;
 use crate::multiformat::numeric::{f32_u8, f32_usize, usize_f32};
 use crate::multiformat::{qr_detect, regions, resample, reverse_runs, runs_into, threshold_into};
@@ -758,19 +759,8 @@ pub fn proposals(gray: &[u8], w: usize, h: usize) -> (Vec<Proposal>, bool) {
 }
 
 /// Gray level between the four pixels around a place in the image.
-fn linear(gray: &[u8], w: usize, h: usize, [x, y]: [f32; 2]) -> u8 {
-    let x0 = f32_usize(x.floor());
-    let y0 = f32_usize(y.floor());
-    let x1 = (x0 + 1).min(w - 1);
-    let y1 = (y0 + 1).min(h - 1);
-    let fx = x - usize_f32(x0);
-    let fy = y - usize_f32(y0);
-    f32_u8(
-        ((f32::from(gray[y0 * w + x0]) * (1. - fx) + f32::from(gray[y0 * w + x1]) * fx)
-            * (1. - fy)
-            + (f32::from(gray[y1 * w + x0]) * (1. - fx) + f32::from(gray[y1 * w + x1]) * fx) * fy)
-            .round(),
-    )
+fn linear(gray: &[u8], w: usize, h: usize, place: [f32; 2]) -> u8 {
+    f32_u8(between(gray, w, h, place).round())
 }
 /// Gray level on the cubic surface through the 16 pixels around a place.
 /// Unlike [`linear`] it keeps the contrast of modules little wider than a pixel.

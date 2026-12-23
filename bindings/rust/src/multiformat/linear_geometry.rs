@@ -1,5 +1,6 @@
 //! Refine an already decoded linear symbol using bar direction and cross-row
 //! texture continuity. This never creates a payload or merges by text alone.
+use crate::multiformat::gray_sample::between;
 use crate::multiformat::numeric::{f32_isize, f32_usize, f64_f32, usize_f32};
 use crate::multiformat::{Detection, regions};
 type Quad = [[f32; 2]; 4];
@@ -7,16 +8,7 @@ fn pixel(image: &[u8], width: usize, height: usize, x: f32, y: f32) -> Option<f3
     if x < 0. || y < 0. || x >= usize_f32(width - 1) || y >= usize_f32(height - 1) {
         return None;
     }
-    let xx = f32_usize(x.floor());
-    let yy = f32_usize(y.floor());
-    let fx = x - usize_f32(xx);
-    let fy = y - usize_f32(yy);
-    let at = yy * width + xx;
-    Some(
-        (f32::from(image[at]) * (1. - fx) + f32::from(image[at + 1]) * fx) * (1. - fy)
-            + (f32::from(image[at + width]) * (1. - fx) + f32::from(image[at + width + 1]) * fx)
-                * fy,
-    )
+    Some(between(image, width, height, [x, y]))
 }
 #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
 fn pixels4(
