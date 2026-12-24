@@ -19,28 +19,20 @@ pub(crate) mod upscale;
 pub struct Policy {
     /// Sampled pixels for refining the strongest transforms on source gray.
     pub refine: usize,
-    /// Modules sampled for curved-grid hypotheses.
+    /// Modules followed on curved surfaces.
     pub curve: usize,
-    /// Modules sampled for bowed-grid hypotheses.
-    pub bow: usize,
-    /// Modules sampled with module-local thresholds.
-    pub adaptive: usize,
 }
 
 impl Policy {
-    /// Low: live-camera budgets, without bowed or adaptive sampling.
+    /// Low: live-camera budgets.
     pub const LOW: Self = Self {
         refine: 10_000,
         curve: 20_000,
-        bow: 0,
-        adaptive: 0,
     };
     /// Medium.
     pub const STANDARD: Self = Self {
         refine: 100_000,
         curve: 150_000,
-        bow: 50_000,
-        adaptive: 50_000,
     };
     /// The policy of scanner mode `mode` (0 Low, 1 Medium).
     pub const fn for_mode(mode: usize) -> Self {
@@ -1025,70 +1017,40 @@ impl Search {
                 let Some(mode_grid) = qr_detect::sample(bits, w, h, 15, &t, 0.) else {
                     continue;
                 };
-                for mirror in [false, true] {
-                    for turn in 0..4 {
-                        if ![true, false].into_iter().any(|compact| {
-                            aztec::orientation_valid(&mode_grid, 15, compact, turn, mirror)
-                        }) {
-                            continue;
-                        }
-                        let mode_grid = rotate(&mode_grid, 15, turn, mirror);
-                        for compact in [true, false] {
-                            let Some(descriptor) = aztec::read_mode(&mode_grid, 15, compact) else {
-                                continue;
-                            };
-                            let layers = descriptor.layers;
-                            let base = layers * 4 + if compact { 11 } else { 14 };
-                            let n = aztec::symbol_dimension(base, compact);
-                            let t = centered(&base_transform, n);
-                            let Some(grid) = qr_detect::sample(bits, w, h, n, &t, 0.) else {
-                                continue;
-                            };
-                            let polygon = qr_detect::outline(n, |x, y| qr_detect::map(&t, x, y));
-                            regions.add(Format::Aztec, polygon, 1., c.support);
-                            if let Some(read) =
-                                aztec::decode_matrix(&rotate(&grid, n, turn, mirror), n)
-                            {
-                                results.push(Detection::from_payload(
-                                    Format::Aztec,
-                                    read,
-                                    polygon,
-                                    c.support,
-                                ));
-                                continue 'candidate;
-                            }
-                            if n <= 63 {
-                                curves::retain(
-                                    &mut curve_seeds,
-                                    input,
-                                    curves::Grid {
-                                        t,
-                                        n,
-                                        turn,
-                                        mirror,
-                                        compact,
-                                        descriptor,
-                                    },
-                                );
-                            }
-                            if !compact && n >= 35 {
-                                let score = reference_error(bits, w, h, &t, n, INNER_RINGS);
-                                if score < 0.35 {
-                                    reference_retries.push((score, t, n, turn, mirror));
-                                }
-                            }
+                for grid in curves::Grid::of(&base_transform, &mode_grid) {
+                    curves::retain(&mut curve_seeds, input, &base_transform, grid);
+                    let curves::Grid { t, n, .. } = grid;
+                    let Some(modules) = qr_detect::sample(bits, w, h, n, &t, 0.) else {
+                        continue;
+                    };
+                    let polygon = qr_detect::outline(n, |x, y| qr_detect::map(&t, x, y));
+                    regions.add(Format::Aztec, polygon, 1., c.support);
+                    if let Some(read) = aztec::decode_matrix(&grid.upright(&modules), n) {
+                        results.push(Detection::from_payload(
+                            Format::Aztec,
+                            read,
+                            polygon,
+                            c.support,
+                        ));
+                        continue 'candidate;
+                    }
+                    if !grid.compact && n >= 35 {
+                        let score = reference_error(bits, w, h, &t, n, INNER_RINGS);
+                        if score < 0.35 {
+                            reference_retries.push((score, grid));
                         }
                     }
                 }
             }
             reference_retries.sort_by(|a, b| a.0.total_cmp(&b.0));
             limited |= reference_retries.len() > 6;
-            for (_, t, n, turn, mirror) in reference_retries.into_iter().take(6) {
-                let t = refine_reference(bits, w, h, t, n, c.module);
-                let Some(grid) = qr_detect::sample(bits, w, h, n, &t, 0.) else {
+            for (_, grid) in reference_retries.into_iter().take(6) {
+                let n = grid.n;
+                let t = refine_reference(bits, w, h, grid.t, n, c.module);
+                let Some(modules) = qr_detect::sample(bits, w, h, n, &t, 0.) else {
                     continue;
                 };
-                if let Some(read) = aztec::decode_matrix(&rotate(&grid, n, turn, mirror), n) {
+                if let Some(read) = aztec::decode_matrix(&grid.upright(&modules), n) {
                     let polygon = qr_detect::outline(n, |x, y| qr_detect::map(&t, x, y));
                     results.push(Detection::from_payload(
                         Format::Aztec,
@@ -1099,13 +1061,16 @@ impl Search {
                     continue 'candidate;
                 }
             }
+            let view = qr_detect::View {
+                image: bits,
+                gray,
+                size: [w, h],
+            };
             if let Some(read) = curves::recover(
-                input,
+                &view,
                 &curve_seeds,
                 c.support,
                 &mut self.budget.curve,
-                &mut self.budget.bow,
-                &mut self.budget.adaptive,
                 &mut limited,
             ) {
                 results.push(read);

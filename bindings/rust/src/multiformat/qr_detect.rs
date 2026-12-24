@@ -17,7 +17,7 @@ pub use micro::decode_gray;
 mod missing;
 mod outer;
 pub mod rectangular;
-mod surface;
+pub(crate) mod surface;
 use surface::Found;
 #[derive(Clone, Debug)]
 pub(crate) struct Finder {
@@ -326,7 +326,12 @@ fn transpose_if_mirrored(matrix: &[bool], n: usize, mirror: bool) -> std::borrow
 /// The `n` x `n` modules at `places` in the frame read in gray: each against the mean of
 /// its 7x7 module neighborhood, which follows shadows across the symbol, in the polarity
 /// of the threshold image's modules `hard`. Modules without a place are light.
-fn gray_bits(gray: &[u8], n: usize, places: &[Option<usize>], hard: &[bool]) -> Vec<bool> {
+pub(crate) fn gray_bits(
+    gray: &[u8],
+    n: usize,
+    places: &[Option<usize>],
+    hard: &[bool],
+) -> Vec<bool> {
     let level = |&place: &usize| i32::from(gray[place]);
     let inside = places.iter().flatten();
     let count = i32::try_from(inside.clone().count()).expect("a symbol has few modules");
@@ -374,10 +379,10 @@ fn gray_bits(gray: &[u8], n: usize, places: &[Option<usize>], hard: &[bool]) -> 
 }
 /// A threshold image and the gray frame it came from.
 #[derive(Clone, Copy)]
-struct View<'a> {
-    image: &'a [bool],
-    gray: &'a [u8],
-    size: [usize; 2],
+pub(crate) struct View<'a> {
+    pub(crate) image: &'a [bool],
+    pub(crate) gray: &'a [u8],
+    pub(crate) size: [usize; 2],
 }
 /// What a grid of modules laid over a [`View`] holds.
 enum Grid {
@@ -398,7 +403,7 @@ const CLEAN_TIMING: usize = 30;
 const MAX_CUT: usize = 4;
 impl View<'_> {
     /// The index of the pixel under `point`, or `None` outside the frame.
-    fn place(&self, point: [f32; 2]) -> Option<usize> {
+    pub(crate) fn place(&self, point: [f32; 2]) -> Option<usize> {
         if !point[0].is_finite() || !point[1].is_finite() {
             return None;
         }

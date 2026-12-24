@@ -181,7 +181,7 @@ impl Frame {
 /// How far the colour change between the module centres `p` and `q` lies from the middle
 /// between them, in parts of their distance, looking at `points` pixels; `None` where
 /// both have the same colour.
-fn edge_offset(view: &View<'_>, p: [f32; 2], q: [f32; 2], points: usize) -> Option<f32> {
+pub(crate) fn edge_offset(view: &View<'_>, p: [f32; 2], q: [f32; 2], points: usize) -> Option<f32> {
     let colour = view.pixel(p)?;
     if view.pixel(q)? == colour {
         return None;
