@@ -356,9 +356,9 @@ fn component_pair(
 /// The outline of a candidate. If the corner between its clock tracks, a light module, was
 /// completed from the other three, the dark samples along the solid L away from it as well.
 type Proposal = ([Point; 4], Option<[usize; 4]>);
-/// Components of a threshold image that are tried after the last one at a symbol. Of 861
-/// symbols read on photos, 4 came after 30 others and none after 50.
-const COMPONENTS: usize = 60;
+/// Components of a threshold image that are tried after the last one at a symbol. Those of a
+/// symbol come early, except beside large letters or as separate dots on scratched metal.
+const COMPONENTS: usize = 80;
 /// Grids of a frame that are sampled.
 const ATTEMPTS: usize = 1600;
 /// Share of its bounding box below which a component ranks after all fuller ones.
@@ -405,8 +405,11 @@ fn outlines(components: &Components) -> impl Iterator<Item = (&Component, Vec<Po
     // Background texture in large photos binarizes into long thin lines whose pixel counts
     // outrank a small symbol; such sparse components rank after compact ones.
     let mut order: Vec<_> = components.list.iter().collect();
-    order.sort_by(|(a, _), (b, _)| b.promise().total_cmp(&a.promise()));
-    order.sort_by_key(|(component, _)| component.fill() < SPARSE_FILL);
+    let sparse = |component: &Component| component.fill() < SPARSE_FILL;
+    order.sort_by(|(a, _), (b, _)| {
+        let rank = sparse(a).cmp(&sparse(b));
+        rank.then(b.promise().total_cmp(&a.promise()))
+    });
     order.into_iter().filter_map(|entry| {
         let polygon = components.hull(entry);
         let mut area = 0_f32;
@@ -1548,6 +1551,7 @@ fn detect_with_retries(
                     if sample_grid(image, [w, h], &t, [size.w, size.h], &mut matrix) {
                         if score <= region_limit {
                             regions.add(Format::DataMatrix, polygon, 1. - score, 1);
+                            idle = 0;
                         }
                         if let Some((read, flipped)) =
                             datamatrix::decode_grid(&matrix, size.w, size.h)

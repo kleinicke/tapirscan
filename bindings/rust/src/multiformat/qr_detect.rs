@@ -76,17 +76,17 @@ fn cross(
         return None;
     }
     // A center of 4.8 modules, each 2.5 times as large as expected, passes the checks below.
-    let most = f32_usize(expected * 12.) + 1;
+    let widest = f32_usize(expected * 12.) + 1;
     let (mut start, mut end) = (at, at + 1);
     while start > 0 && dark(start - 1) {
         start -= 1;
-        if end - start > most {
+        if end - start > widest {
             return None;
         }
     }
     while end < count && dark(end) {
         end += 1;
-        if end - start > most {
+        if end - start > widest {
             return None;
         }
     }
