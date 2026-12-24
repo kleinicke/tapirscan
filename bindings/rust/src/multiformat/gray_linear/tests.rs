@@ -1,4 +1,4 @@
-use super::{Code, Symbology, read, width};
+use super::{Code, Row, Symbology, read, width};
 use crate::multiformat::blur::phi;
 use crate::multiformat::numeric::{f32_usize, usize_f32};
 
@@ -452,5 +452,19 @@ fn pharmacode_reads_when_small_or_near_other_print() {
             .collect();
         let (gray, ends) = row(&widths[..widths.len() - 1], 3., 0.4);
         assert_eq!(read(&gray, ends), None);
+    }
+}
+
+#[test]
+fn samples_are_those_at_single_places() {
+    let dark = (0..200).map(|i| usize_f32(i * 37 % 101)).collect();
+    let row = Row::new(dark);
+    // Also before the start and beyond the end of the row, and in whole and part blocks.
+    for (level, from, step, n) in [(0, -4.3, 0.7, 40), (1, 90.2, 3.1, 39), (2, 150., 2.3, 41)] {
+        let mut seen = vec![7.];
+        row.sample(level, from, step, n, &mut seen);
+        let at = |i| row.at(level, from + (usize_f32(i) + 0.5) * step);
+        let single: Vec<f32> = [7.].into_iter().chain((0..n).map(at)).collect();
+        assert_eq!(seen, single);
     }
 }

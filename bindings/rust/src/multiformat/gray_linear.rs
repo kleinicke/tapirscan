@@ -504,6 +504,29 @@ impl Row {
     fn at(&self, level: usize, x: f32) -> f32 {
         interpolate(&self.0[level], (x + 0.5) / usize_f32(1 << level) - 0.5)
     }
+    /// Add to `out` the darkness in the middle of each of `n` steps from `from` on.
+    fn sample(&self, level: usize, from: f32, step: f32, n: usize, out: &mut Vec<f32>) {
+        const LANES: usize = 8;
+        let row = &self.0[level];
+        let last = row.len() - 1;
+        let (end, scale) = (usize_f32(last), 1. / usize_f32(1 << level));
+        let end_of = out.len() + n;
+        // As `at`, for a few places at a time.
+        for block in 0..n.div_ceil(LANES) {
+            let places: [f32; LANES] = from_fn(|k| {
+                let x = from + (usize_f32(block * LANES + k) + 0.5) * step;
+                ((x + 0.5) * scale - 0.5).clamp(0., end)
+            });
+            let cells = places.map(|x| f32_usize(x).min(last - 1));
+            let pairs = cells.map(|i| [row[i], row[i + 1]]);
+            let dark: [f32; LANES] = from_fn(|k| {
+                let t = places[k] - usize_f32(cells[k]);
+                pairs[k][0] * (1. - t) + pairs[k][1] * t
+            });
+            out.extend(dark);
+        }
+        out.truncate(end_of);
+    }
     fn len(&self) -> usize {
         self.0[0].len()
     }
@@ -741,10 +764,9 @@ struct Follower<'a> {
 impl Follower<'_> {
     /// Look at `n` samples from `from` on.
     fn sample(&mut self, from: f32, pitch: f32, n: usize) {
-        let step = pitch / usize_f32(SUB);
-        let at = |i| self.row.at(self.level, from + (usize_f32(i) + 0.5) * step);
         self.seen.clear();
-        self.seen.extend((0..n).map(at));
+        self.row
+            .sample(self.level, from, pitch / usize_f32(SUB), n, &mut self.seen);
     }
 
     /// Centre the samples and return their energy unless they are all alike.
