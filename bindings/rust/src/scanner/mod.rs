@@ -90,4 +90,6 @@ pub(crate) const SHEET_READS: usize = 8;
 pub struct Scanner {
     localizer: stripes::Detector,
     fast_profiles: fast_profile::Sampler,
+    /// Boxes of the image whose gray levels read no bar code other than EAN/UPC.
+    gray_misses: Vec<Quad>,
 }

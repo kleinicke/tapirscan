@@ -235,7 +235,8 @@ fn recover_gray(
             !reads.any(|read| geometry::overlap_quads(&read.polygon, &b.polygon).0 > 0.)
         };
         let open = boxes.iter().filter(open).take(BOXES);
-        let found = recover_gray_linear(image, open, &symbologies, reads, sampler);
+        let missed = &mut Vec::new();
+        let found = recover_gray_linear(image, open, &symbologies, reads, missed, sampler);
         reads.extend(found);
     }
 }

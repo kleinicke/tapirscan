@@ -120,15 +120,16 @@ const FIRST_PASS_LINEAR: u64 = PRIMARY_RETAIL
     | DATA_BAR_EXPANDED;
 
 /// Read the linear formats of `mask` in `boxes` of a second vote, then from the gray levels of
-/// those still unread the formats other than EAN/UPC. Such boxes include unread 2D rows, in which MSI
-/// and short ITF, with a weak or no check digit, can read: MSI needs a close fit and ITF
-/// `itf_digits`.
+/// those still unread and not often `missed` the formats other than EAN/UPC. Such boxes include
+/// unread 2D rows, in which MSI and short ITF, with a weak or no check digit, can read: MSI needs
+/// a close fit and ITF `itf_digits`.
 fn read_boxes(
     image: Gray<'_>,
     boxes: &[Proposal],
     mask: u64,
     itf_digits: usize,
     known: &[Read],
+    missed: &mut Vec<Quad>,
     sampler: &mut fast_profile::Sampler,
 ) -> Vec<Read> {
     let (mut reads, _) = fast_linear::recover_proposals(image, boxes, mask, sampler);
@@ -136,7 +137,7 @@ fn read_boxes(
     if !gray.is_empty() {
         let rest = boxes.iter().filter(|p| apart(&reads, &p.polygon));
         let known: Vec<_> = known.iter().chain(&reads).cloned().collect();
-        let found = fast_linear::recover_gray_linear(image, rest, &gray, &known, sampler);
+        let found = fast_linear::recover_gray_linear(image, rest, &gray, &known, missed, sampler);
         reads.extend(found.into_iter().filter(|read| {
             read.format != Format::MsiPlessey
                 || read.error.is_some_and(|error| error <= FINE_MSI_RESIDUAL)
@@ -153,6 +154,7 @@ fn read_box(
     best: Proposal,
     retail: bool,
     mask: u64,
+    missed: &mut Vec<Quad>,
     sampler: &mut fast_profile::Sampler,
 ) -> Vec<Read> {
     if retail && mask & RETAIL_MASK != 0 {
@@ -162,7 +164,7 @@ fn read_box(
             return found;
         }
     }
-    read_boxes(image, &[best], mask, FINE_ITF_DIGITS, &[], sampler)
+    read_boxes(image, &[best], mask, FINE_ITF_DIGITS, &[], missed, sampler)
 }
 
 /// Most pixels of a box and its surroundings that get even light.
@@ -189,7 +191,14 @@ fn read_evened(
     let levels = even_light::evened(image, part);
     let even = Gray::new(&levels, right - left, bottom - top);
     best.polygon = best.polygon.map(|[x, y]| [x - origin[0], y - origin[1]]);
-    let mut reads = read_box(even, best, true, mask & !(ITF | CODABAR), sampler);
+    let mut reads = read_box(
+        even,
+        best,
+        true,
+        mask & !(ITF | CODABAR),
+        &mut Vec::new(),
+        sampler,
+    );
     for read in &mut reads {
         for corner in read.sources.iter_mut().chain([&mut read.polygon]).flatten() {
             *corner = [corner[0] + origin[0], corner[1] + origin[1]];
@@ -242,7 +251,15 @@ impl Scanner {
         }
         let mut profiles = std::mem::take(&mut self.fast_profiles);
         let found = profiles.with_source_cache(image, |sampler| {
-            read_boxes(image, &boxes, mask, SHEET_ITF_DIGITS, &known, sampler)
+            read_boxes(
+                image,
+                &boxes,
+                mask,
+                SHEET_ITF_DIGITS,
+                &known,
+                &mut self.gray_misses,
+                sampler,
+            )
         });
         self.fast_profiles = profiles;
         let firm = known.len();
@@ -290,7 +307,8 @@ impl Scanner {
                     let known = tried
                         .iter()
                         .any(|old| pipeline::same_box(old, &best.polygon));
-                    let mut found = read_box(image, best, !known, mask, sampler);
+                    let mut found =
+                        read_box(image, best, !known, mask, &mut self.gray_misses, sampler);
                     if found.is_empty() && std::mem::take(&mut uneven) {
                         found = read_evened(image, best, mask, sampler);
                     }
@@ -456,7 +474,14 @@ impl Scanner {
                 let boxes = proposals
                     .iter()
                     .filter(|p| inside_fraction(&p.polygon, image.width, image.height) >= 0.9);
-                let extra = fast_linear::recover_gray_linear(image, boxes, &gray, reads, sampler);
+                let extra = fast_linear::recover_gray_linear(
+                    image,
+                    boxes,
+                    &gray,
+                    reads,
+                    &mut self.gray_misses,
+                    sampler,
+                );
                 push_apart(reads, linear_duplicates::merge(extra, image));
             }
             // Small reads in a large frame: decode the boxes of a finer vote, the retail
@@ -477,7 +502,15 @@ impl Scanner {
                 boxes.retain(|p| apart(reads, &p.polygon));
                 if !boxes.is_empty() {
                     let mask = oriented_mask;
-                    let found = read_boxes(image, &boxes, mask, FINE_ITF_DIGITS, reads, sampler);
+                    let found = read_boxes(
+                        image,
+                        &boxes,
+                        mask,
+                        FINE_ITF_DIGITS,
+                        reads,
+                        &mut self.gray_misses,
+                        sampler,
+                    );
                     push_apart(reads, found);
                 }
             }

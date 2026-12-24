@@ -876,12 +876,14 @@ const PATIENCE: usize = 6;
 
 /// Read `symbologies` from the gray levels of rows averaged over the middle half of the
 /// bars of each box (see [`gray_linear`]) that `known` reads and earlier boxes leave open,
-/// and what a read leaves of its box, until [`PATIENCE`] boxes in a row read nothing.
+/// and what a read leaves of its box, until [`PATIENCE`] boxes in a row read nothing. Places
+/// that were often `missed` are left out.
 pub(crate) fn recover_gray_linear<'a>(
     image: Gray<'_>,
     proposals: impl IntoIterator<Item = &'a crate::scanner::Proposal>,
     symbologies: &[gray_linear::Symbology],
     known: &[Read],
+    missed: &mut Vec<Quad>,
     sampler: &mut Sampler,
 ) -> Vec<Read> {
     let mut reads: Vec<Read> = Vec::new();
@@ -889,10 +891,10 @@ pub(crate) fn recover_gray_linear<'a>(
         let mut all = known.iter().chain(reads);
         all.any(|read| overlap_quads(q, &read.polygon).1 > share)
     };
-    let mut misses = 0;
+    let mut patience = PATIENCE;
     for proposal in proposals {
         let q = proposal.polygon;
-        if taken(&reads, &q, 0.5) {
+        if taken(&reads, &q, 0.5) || often(missed, &q) {
             continue;
         }
         // The shares of the box still to read: beside a symbol there may be more.
@@ -909,17 +911,28 @@ pub(crate) fn recover_gray_linear<'a>(
                 }
                 reads.push(read);
             } else if reads.len() == before {
-                let taken = |q: &Quad| taken(&reads, q, 0.05);
-                let read = read_lengthened(image, q, symbologies, taken, sampler);
+                missed.push(q);
+                let left = |q: &Quad| taken(&reads, q, 0.05) || often(missed, q);
+                let read = read_lengthened(image, q, symbologies, left, sampler);
                 reads.extend(read);
             }
         }
-        misses = if reads.len() > before { 0 } else { misses + 1 };
-        if misses == PATIENCE {
+        patience = if reads.len() > before {
+            PATIENCE
+        } else {
+            patience - 1
+        };
+        if patience == 0 {
             break;
         }
     }
     reads
+}
+
+/// Whether at least two of the `missed` boxes and `q` cover half of each other.
+fn often(missed: &[Quad], q: &Quad) -> bool {
+    let same = |old: &&Quad| overlap_quads(q, old).1 > 0.5 && overlap_quads(old, q).1 > 0.5;
+    missed.iter().filter(same).count() >= 2
 }
 
 /// Share of a box that is searched for another symbol even beside a wider one.
@@ -928,17 +941,17 @@ const LEAST_REST: f64 = 0.2;
 const LEAST_READ: f64 = 0.05;
 
 /// The gray read of `symbologies` in box `q` made longer by [`lengthened`], unless a longer
-/// one is `taken`.
+/// one is `left` out.
 fn read_lengthened(
     im: Gray<'_>,
     mut q: Quad,
     symbologies: &[gray_linear::Symbology],
-    taken: impl Fn(&Quad) -> bool,
+    left: impl Fn(&Quad) -> bool,
     sampler: &mut Sampler,
 ) -> Option<Read> {
     for _ in 0..LENGTHENINGS {
         let (longer, open) = lengthened(im, q, sampler)?;
-        if taken(&longer) {
+        if left(&longer) {
             return None;
         }
         let read = read_gray_box(im, longer, symbologies, sampler);

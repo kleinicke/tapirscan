@@ -417,6 +417,7 @@ fn symbols_side_by_side_in_one_blurred_box_are_all_read() {
                 [&boxed],
                 &gray_symbologies(BOXES_ONLY),
                 &[],
+                &mut Vec::new(),
                 &mut Sampler::default(),
             );
             let mut texts: Vec<_> = reads.iter().map(|read| read.text.as_str()).collect();

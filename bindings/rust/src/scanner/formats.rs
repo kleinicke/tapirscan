@@ -202,6 +202,7 @@ impl Scanner {
     }
 
     fn scan_medium(&mut self, image: Gray<'_>, options: ScanOptions, mask: u64) -> EngineScan {
+        self.gray_misses.clear();
         if mask == EAN13 {
             return self.scan_ean13(image, options);
         }
