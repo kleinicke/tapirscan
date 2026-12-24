@@ -100,11 +100,16 @@ const TAU: f32 = 5.;
 /// The largest residual of a read, and the least lead of one that fits exactly.
 const RESIDUAL: f32 = 0.25;
 const LEAST_LEAD: f32 = 0.005;
+/// The share of the least lead from which on an EAN-13 is a doubtful read, and the largest
+/// residual of one.
+const DOUBTFUL: f32 = 0.5;
+const DOUBTFUL_RESIDUAL: f32 = 0.1;
 /// How much better than the read a number that fails the check may fit, in leads.
 const MAX_SHORT: f32 = 0.1;
 /// The misfit of the worst digit in leads and in misfits of the middle one from which on a
 /// covered or shifted stretch of the row, rather than noise, has chosen it: sooner in a short
-/// symbol, whose other digits leave more numbers to choose from.
+/// symbol, whose other digits leave more numbers to choose from, and in a doubtful one, as a
+/// cover is the same in all rows.
 const WORST: [f32; 2] = [0.7, 5.];
 const WORST_SHORT: [f32; 2] = [0.5, 3.];
 /// The largest misfit of the guard bars of a short symbol, which parts of longer codes and the
@@ -228,19 +233,32 @@ pub struct Found {
     /// All digits with the check digit.
     pub text: String,
     pub ends: [f32; 2],
+    /// Whether the digits lead clearly. If not, noise may have chosen one of them, and only
+    /// other rows of the symbol that show the same number make it a read.
+    pub clear: bool,
 }
 
 /// Read `symbol` from `profile` (gray levels, light high), sampled along its axis;
-/// `inner` holds the sample positions of the located box ends.
+/// `inner` holds the sample positions of the located box ends. A clear read goes before a
+/// doubtful one.
 pub fn read(symbol: Symbol, profile: &[f32], inner: [f32; 2]) -> Option<Found> {
     if inner[1] <= inner[0] {
         return None;
     }
-    search(symbol, profile, inner, BOX)
+    let mut doubtful = None;
+    let mut clear = |found: Option<Found>| {
+        let found = found?;
+        if found.clear {
+            return Some(found);
+        }
+        doubtful.get_or_insert(found);
+        None
+    };
+    clear(search(symbol, profile, inner, BOX))
         .or_else(|| {
             parts(symbol, profile, inner)
                 .into_iter()
-                .find_map(|part| search(symbol, profile, part, PART))
+                .find_map(|part| clear(search(symbol, profile, part, PART)))
         })
         .or_else(|| {
             let row = on_wide_margins(symbol, profile, inner)?;
@@ -249,8 +267,9 @@ pub fn read(symbol: Symbol, profile: &[f32], inner: [f32; 2]) -> Option<Found> {
             let part = *parts(symbol, &row, inner).first()?;
             // The ground painted light no longer tells the left half of an EAN-13.
             let found = whole.then(|| search(symbol, &row, part, PART)).flatten()?;
-            (symbol != Symbol::Upce || found.text.starts_with('0')).then_some(found)
+            clear((symbol != Symbol::Upce || found.text.starts_with('0')).then_some(found))
         })
+        .or(doubtful)
 }
 
 /// `profile` with the dark ground beside a label as light as the label, whose margin may end
@@ -407,6 +426,7 @@ fn search(symbol: Symbol, profile: &[f32], inner: [f32; 2], search: Search) -> O
     let best = trials.first().filter(|t| {
         let reader = &readers[usize::from(t.reversed)];
         t.convinces(symbol, search.part)
+            && (symbol == Symbol::Ean13 || t.clear(symbol))
             && reader.fits_evenly(t)
             && (!symbol.like_a_half(t.number) || reader.shade_behind(t) < SHADE)
     })?;
@@ -424,6 +444,7 @@ fn search(symbol: Symbol, profile: &[f32], inner: [f32; 2], search: Search) -> O
         } else {
             [left, right]
         },
+        clear: best.clear(symbol),
     })
 }
 
@@ -829,17 +850,25 @@ struct Trial {
 }
 
 impl Trial {
-    /// Whether the drawn symbol explains the row, or `part` of it, and its digits lead
-    /// clearly.
-    fn convinces(&self, symbol: Symbol, part: bool) -> bool {
-        let residual = self.fit.residual;
+    /// Whether the digits lead by `share` of the least lead.
+    fn leads(&self, symbol: Symbol, share: f32) -> bool {
         let doubtful = self.state.curve > BENT || symbol.like_a_half(self.number);
         let clearer = if doubtful { CLEARER } else { 1. };
+        self.lead > share * clearer * symbol.least_lead(self.fit.residual)
+    }
+
+    fn clear(&self, symbol: Symbol) -> bool {
+        self.leads(symbol, 1.)
+    }
+
+    /// Whether the drawn symbol explains the row, or `part` of it, and its digits lead.
+    fn convinces(&self, symbol: Symbol, part: bool) -> bool {
+        let residual = self.fit.residual;
         let close = residual < CLOSE;
         let even = self.state.growth.abs() <= SHORT_GROWTH;
         residual < RESIDUAL
             && !symbol.even(self.number)
-            && self.lead > clearer * symbol.least_lead(residual)
+            && (self.clear(symbol) || residual < DOUBTFUL_RESIDUAL && self.leads(symbol, DOUBTFUL))
             && self.short <= MAX_SHORT * self.lead
             && match (symbol, part) {
                 (Symbol::Ean13, _) => true,
@@ -1222,7 +1251,8 @@ impl Reader<'_> {
             .collect();
         misfits.sort_by(f32::total_cmp);
         let worst = misfits[misfits.len() - 1];
-        let [leads, middles] = if short { WORST_SHORT } else { WORST };
+        let sooner = short || !trial.clear(self.symbol);
+        let [leads, middles] = if sooner { WORST_SHORT } else { WORST };
         worst <= leads * trial.lead || worst <= middles * misfits[misfits.len() / 2]
     }
 

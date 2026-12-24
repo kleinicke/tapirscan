@@ -705,6 +705,8 @@ fn read_gray_symbol(
     const SUPPORT: u64 = 3;
     /// Least width of a module of a short symbol in pixels: texture imitates smaller ones.
     const PITCH: f64 = 0.6;
+    /// How much the upper and the lower rows of a doubtful read differ at least.
+    const NOISE: f32 = 0.004;
     let rows = (0..ROWS).map(|row| 0.2 + 0.6 * usize_f64(row) / usize_f64(ROWS - 1));
     let count = samples(q, 1. + 2. * PAD);
     let group = count.div_ceil(SAMPLES);
@@ -738,6 +740,25 @@ fn read_gray_symbol(
         &row[within.clone()],
         rows().map(|row| row[within.clone()].to_vec()),
     );
+    // Noise that has chosen a digit is not the same in the upper and in the lower rows; bars
+    // that are not drawn right are, so that rows without noise confirm nothing.
+    let confirmed = |text: &str| {
+        let half = |rows: Range<usize>| {
+            let mut sum = vec![0.; count];
+            let scale = 1. / usize_f32(rows.len());
+            for row in apart[rows.start * count..rows.end * count].chunks(count) {
+                add(&mut sum, row);
+            }
+            grouped(&sum, scale)
+        };
+        let halves = [half(0..ROWS / 2), half(ROWS.div_ceil(2)..ROWS)];
+        let [upper, lower] = halves.each_ref().map(|row| &row[within.clone()]);
+        agreement(upper, lower) <= 1. - NOISE
+            && halves.iter().all(|row| {
+                either_polarity(row, inner, |row| gray_ean::read(Symbol::Ean13, row, inner))
+                    .is_some_and(|found| found.text == text)
+            })
+    };
     let read = |row: &[f32], selected: u64| {
         [
             (EAN13 | UPCA, Symbol::Ean13, Format::Ean13),
@@ -752,7 +773,8 @@ fn read_gray_symbol(
                 && shown.can_be(symbol)
         })
         .find_map(|(formats, symbol, format)| {
-            let found = either_polarity(row, inner, |row| gray_ean::read(symbol, row, inner))?;
+            let found = either_polarity(row, inner, |row| gray_ean::read(symbol, row, inner))
+                .filter(|found| found.clear || confirmed(&found.text))?;
             let ends = found.ends.map(share);
             let pitch = (ends[1] - ends[0]).abs() * length(q) / usize_f64(symbol.modules());
             if symbol != Symbol::Ean13 && pitch < PITCH {
@@ -767,7 +789,7 @@ fn read_gray_symbol(
     // Bars under glare can look like those of another number. Texture that is dark only in some
     // rows imitates the short symbols.
     let long = Some(selected & (EAN13 | UPCA)).filter(|long| *long != 0);
-    let found = long.and_then(|long| read(&without_glare(rows(), &row, within)?, long));
+    let found = long.and_then(|long| read(&without_glare(rows(), &row, within.clone())?, long));
     Ok(found.or_else(|| read(&row, selected)))
 }
 

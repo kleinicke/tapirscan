@@ -362,6 +362,41 @@ fn a_symbol_under_a_spot_of_glare_is_read() {
 }
 
 #[test]
+fn a_doubtful_number_is_read_only_if_the_upper_and_the_lower_rows_show_it() {
+    let ean13 = b"10100011010100111001001101100010010001011100101010111001010001001010000111010011100101001110101";
+    let (mut pixels, width, height) = blurred_by(3.4, ean13);
+    let [right, bottom] = [width - 40, height - 40].map(usize_f64);
+    let q = [[40., 40.], [right, 40.], [right, bottom], [40., bottom]];
+    let read = |pixels: &[u8]| {
+        let view = Image::gray(pixels, width, height);
+        let mut sampler = crate::multiformat::fast_profile::Sampler::default();
+        let reads = read_gray_retail(view, q, RETAIL_MASK, &mut sampler);
+        reads.into_iter().map(|read| read.text).collect::<Vec<_>>()
+    };
+    // Noise of 12 gray levels, the same for 60 rows at a time.
+    for (rows, seed) in pixels.chunks_mut(60 * width).zip((34_u32..).step_by(77)) {
+        for row in rows.chunks_mut(width) {
+            let mut noise = seed;
+            for v in row {
+                noise = noise.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                *v = *v + u8::try_from((noise >> 16) % 25).unwrap() - 12;
+            }
+        }
+    }
+    assert_eq!(read(&pixels), ["4002575076905"]);
+    // Every row is the mean of all bars.
+    let bars = &pixels[40 * width..(height - 40) * width];
+    let mean: Vec<u8> = (0..width)
+        .map(|x| {
+            let column = bars.iter().skip(x).step_by(width);
+            let sum: usize = column.map(|v| usize::from(*v)).sum();
+            u8::try_from(sum / (height - 80)).unwrap()
+        })
+        .collect();
+    assert_eq!(read(&mean.repeat(height)), [""; 0]);
+}
+
+#[test]
 fn symbols_side_by_side_in_one_blurred_box_are_all_read() {
     let long = "11010010000101000110001001110011010001011000110011100101000100011011001011100100111011001100011101011";
     let short = "1101001000011100010110111011011101110110100011101001100110010000101100011101011";
