@@ -860,7 +860,6 @@ fn read_gray_box(
         .zip(&lower)
         .map(|((a, b), c)| (a + b + c) * scale)
         .collect();
-    let sum = sharpened(&sum);
     let last = usize_f64(sum.len() - 1);
     let middle = lerp(q[0], q[3], 0.5);
     let end = lerp(q[1], q[2], 0.5);
@@ -871,7 +870,14 @@ fn read_gray_box(
     let inner = [at(0.), at(1.)];
     let to = f32_usize(inner[1]).min(upper.len().min(lower.len()));
     let from = f32_usize(inner[0].max(0.)).min(to);
-    let agrees = agreement(&upper[from..to], &lower[from..to]) >= MIN_AGREEMENT;
+    let agreement = agreement(&upper[from..to], &lower[from..to]);
+    let agrees = agreement >= MIN_AGREEMENT;
+    // Sharpening noise would hide more than it shows.
+    let sum = if agreement >= CLEAR_AGREEMENT {
+        sharpened(&sum)
+    } else {
+        sum
+    };
     let px_per_sample = f64_f32(length / last);
     let symbologies = symbologies
         .iter()
@@ -967,6 +973,8 @@ fn lengthened(im: Gray<'_>, q: Quad, sampler: &mut Sampler) -> Option<(Quad, boo
 }
 /// Correlation of the upper and lower rows of a box that unchecked gray reads need.
 const MIN_AGREEMENT: f32 = 0.9;
+/// Correlation of them in a picture with little noise.
+const CLEAR_AGREEMENT: f32 = 0.99;
 
 /// Pearson correlation of `upper` and `lower`.
 pub(crate) fn agreement(upper: &[f32], lower: &[f32]) -> f32 {

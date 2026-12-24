@@ -35,6 +35,8 @@ const PARALLEL_DEGREES: f64 = 8.;
 const ALONG: f64 = 0.35;
 const GAP: f64 = 0.6;
 const MIN_SEGMENTS: usize = 6;
+/// Neighbours are looked for up to this many seed lengths away.
+const WINDOW: f64 = 4.;
 /// Bars of less than [`LOW_BARS`] pixels leave shorter and wider segments, down to these. They
 /// are voted on their own, or the strokes of small print would join the usual symbols. As
 /// print has many, only every third one starts a cluster.
@@ -43,13 +45,13 @@ const LOW_MIN_LENGTH: f64 = 4.;
 const LOW_ELONGATION: f64 = 2.;
 const LOW_EVERY: usize = 3;
 /// A cluster of low bars grows over gaps of this many usual ones, wider than [`GAP`] allows. It
-/// is a symbol with this many segments, whose length is less than this many usual gaps (longer
-/// ones make a usual cluster), and whose rows of pixels correlate this well: those through the
-/// upper and lower part of a line of text differ.
+/// is a symbol with this many segments, whose rows of pixels correlate this well: those through
+/// the upper and lower part of a line of text differ.
 const LOW_GAP: f64 = 5.;
 const LOW_SEGMENTS: usize = 12;
-const LOW_LENGTH: f64 = 7.;
 const LOW_AGREEMENT: f32 = 0.9;
+/// A symbol of low bars is many times as long as they are: [`WINDOW`] would cut it into parts.
+const LOW_WINDOW: f64 = 12.;
 /// Lines beside a symbol, such as the edge of its label or a finger, lie beyond a gap this
 /// many times the usual one. At most this share of a cluster is cut off as such.
 const BESIDE_GAP: f64 = 8.;
@@ -58,11 +60,11 @@ const BESIDE_SHARE: usize = 4;
 const PAD: f64 = 0.08;
 /// Member count at which a cluster scores 1.
 const FULL: f64 = 25.;
-/// Split clusters merge when less than this many box heights apart across the bars. A
-/// box within another's length stays apart if it is lower than this share of the other
-/// and has the segments to be kept on its own: a symbol on stripes or similar texture
-/// would vanish into the texture's larger box. Lower parts that lengthen a box, as an
-/// occluded stretch of a symbol, and specks inside it still join.
+/// Split clusters merge when less than this many box heights apart across the bars. A box
+/// within another's length, or of low bars, stays apart if it is lower than this share of the
+/// other and has the segments to be kept on its own: a symbol on stripes or similar texture,
+/// or a low one beside a taller one, would vanish into the larger box. Lower parts that
+/// lengthen a box, as an occluded stretch of a symbol, and specks inside it still join.
 const MERGE_GAP: f64 = 0.3;
 const MERGE_HEIGHT: f64 = 0.5;
 const MAX_PROPOSALS: usize = 24;
@@ -435,20 +437,27 @@ impl Grid {
         }
     }
 
-    /// Unused segments parallel to seed `i`, of similar length and aligned along its bars,
-    /// as (offset across the bars, index) pairs.
+    /// Unused segments parallel to seed `i`, of similar length, aligned along its bars and at
+    /// most `window` of its lengths away, as (offset across the bars, index) pairs.
     ///
     /// Only the cells of each grid row that can hold a centre less than `ALONG` seed lengths
     /// along the bars from the seed are visited, one cell of margin on each side; the pairs
     /// keep the order of a full scan of the window.
-    fn candidates(&self, segs: &[Segment], used: &[bool], i: usize, out: &mut Vec<(f64, usize)>) {
+    fn candidates(
+        &self,
+        segs: &[Segment],
+        used: &[bool],
+        i: usize,
+        window: f64,
+        out: &mut Vec<(f64, usize)>,
+    ) {
         let a = &segs[i];
         let (va, ua) = (
             [a.angle.cos(), a.angle.sin()],
             [-a.angle.sin(), a.angle.cos()],
         );
         let parallel = PARALLEL_DEGREES.to_radians();
-        let r = (4. * a.length / self.cell).ceil() as isize;
+        let r = (window * a.length / self.cell).ceil() as isize;
         let (cx, cy) = ((a.x / self.cell) as isize, (a.y / self.cell) as isize);
         let reach = ALONG * a.length;
         out.clear();
@@ -570,12 +579,17 @@ impl Raster {
         let mut used = vec![false; n];
         let mut out: Vec<(Proposal, usize)> = Vec::new();
         let mut cand: Vec<(f64, usize)> = Vec::new();
-        for &i in order.iter().step_by(if low { LOW_EVERY } else { 1 }) {
+        let (every, window) = if low {
+            (LOW_EVERY, LOW_WINDOW)
+        } else {
+            (1, WINDOW)
+        };
+        for &i in order.iter().step_by(every) {
             if used[i] {
                 continue;
             }
             let a = &segs[i];
-            grid.candidates(segs, &used, i, &mut cand);
+            grid.candidates(segs, &used, i, window, &mut cand);
             if cand.len() < MIN_SEGMENTS {
                 continue;
             }
@@ -587,9 +601,9 @@ impl Raster {
             if hi - lo + 1 < MIN_SEGMENTS {
                 continue;
             }
-            let usual = usual_gap(&cand[lo..=hi]);
             if low {
-                (lo, hi) = chain(&cand, lo, hi, LOW_GAP * usual);
+                let limit = LOW_GAP * usual_gap(&cand[lo..=hi]);
+                (lo, hi) = chain(&cand, lo, hi, limit);
             }
             for c in &cand[lo..=hi] {
                 used[c.1] = true;
@@ -598,7 +612,7 @@ impl Raster {
                 (lo, hi) = without_lines_beside(&cand, lo, hi);
             }
             let run = &cand[lo..=hi];
-            if low && (run.len() < LOW_SEGMENTS || a.length >= LOW_LENGTH * usual) {
+            if low && run.len() < LOW_SEGMENTS {
                 continue;
             }
             let polygon = self.outline(segs, a, run);
@@ -633,7 +647,8 @@ fn limit_boxes(out: &mut Vec<(Proposal, usize)>, frame: f64) -> Vec<Proposal> {
 
 /// Join split clusters of one symbol: parallel (< 5 degrees), less than 0.3 box heights apart
 /// perpendicular to the scan axis, and adjacent across the bars. Larger clusters absorb smaller.
-fn merge_split(out: Vec<(Proposal, usize)>) -> Vec<(Proposal, usize)> {
+/// `low` is the height of low bars in image pixels.
+fn merge_split(out: Vec<(Proposal, usize)>, low: f64) -> Vec<(Proposal, usize)> {
     let mut merged: Vec<(Proposal, usize)> = Vec::new();
     for (p, n) in out {
         let q = p.polygon;
@@ -662,11 +677,11 @@ fn merge_split(out: Vec<(Proposal, usize)>) -> Vec<(Proposal, usize)> {
                 .collect();
             let b0 = proj.iter().copied().fold(f64::INFINITY, f64::min);
             let b1 = proj.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-            let hq = (q[3][0] - q[0][0]).hypot(q[3][1] - q[0][1]);
             let inside = b0 >= 0. && b1 <= wa;
+            let hq = (q[3][0] - q[0][0]).hypot(q[3][1] - q[0][1]);
             if dv.abs() > 0.3 * hp
                 || (b0 - wa).max(-b1) > MERGE_GAP * ha
-                || (inside && n >= SMALL_MEMBERS && hq < MERGE_HEIGHT * ha)
+                || ((inside || hq < low) && n >= SMALL_MEMBERS && hq < MERGE_HEIGHT * ha)
             {
                 continue;
             }
@@ -876,7 +891,7 @@ fn localize_at(image: Gray<'_>, work: f64, edge: f32, effort: Effort) -> Localiz
         out.extend(raster.clusters(&part(|s| s.length < LOW_BARS), effort, true));
     }
     out.sort_by_key(|v| std::cmp::Reverse(v.1));
-    let mut out = merge_split(out);
+    let mut out = merge_split(out, LOW_BARS / raster.s);
     let frame = raster.w as f64 * raster.h as f64 / (raster.s * raster.s);
     let more = limit_boxes(&mut out, frame);
     Localized {
@@ -1161,27 +1176,33 @@ mod tests {
                 n,
             )
         };
-        let halves = merge_split(vec![
-            rect(0., 0., 100., 50., 30),
-            rect(110., 0., 200., 50., 25),
-        ]);
+        let halves = merge_split(
+            vec![rect(0., 0., 100., 50., 30), rect(110., 0., 200., 50., 25)],
+            16.,
+        );
         assert_eq!(halves.len(), 1);
         assert_eq!(halves[0].0.polygon[1], [200., 0.]);
         // A frame of stripes votes for one large box around the symbol's smaller one.
         let symbol = rect(400., 200., 800., 330., 60);
-        let kept = merge_split(vec![rect(0., 0., 1280., 720., 300), symbol]);
+        let kept = merge_split(vec![rect(0., 0., 1280., 720., 300), symbol], 16.);
         assert_eq!(kept.len(), 2);
         assert!(kept.iter().any(|(p, _)| p.polygon == symbol.0.polygon));
         // Specks too few to stand alone, and a lower stretch that lengthens a box, join.
-        let specks = merge_split(vec![
-            rect(0., 0., 100., 50., 30),
-            rect(40., 20., 50., 32., 6),
-        ]);
+        let specks = merge_split(
+            vec![rect(0., 0., 100., 50., 30), rect(40., 20., 50., 32., 6)],
+            16.,
+        );
         assert_eq!((specks.len(), specks[0].1), (1, 36));
-        let stretch = merge_split(vec![
-            rect(0., 0., 100., 50., 30),
-            rect(95., 20., 150., 32., 17),
-        ]);
+        let stretch = merge_split(
+            vec![rect(0., 0., 100., 50., 30), rect(95., 20., 150., 40., 17)],
+            16.,
+        );
         assert_eq!((stretch.len(), stretch[0].0.polygon[1]), (1, [150., 0.]));
+        // A low symbol beside a taller one.
+        let beside = merge_split(
+            vec![rect(0., 0., 100., 50., 30), rect(105., 20., 200., 32., 17)],
+            16.,
+        );
+        assert_eq!(beside.len(), 2);
     }
 }

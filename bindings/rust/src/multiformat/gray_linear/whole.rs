@@ -208,7 +208,9 @@ impl<'a> Whole<'a> {
         } else {
             (2.6, 0.45)
         };
-        let beside = self.beside(reach, 2.6);
+        // Dark ground right behind a wide space may cover the rest of a longer symbol.
+        let margin = if ends_early { self.ratio + 0.3 } else { 2.6 };
+        let beside = self.beside(reach, margin);
         if beside.modules < 1.5 || (doubtful || !symbology.has_check()) && beside.dark > dark {
             return false;
         }
