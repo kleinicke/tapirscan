@@ -255,7 +255,7 @@ impl Code {
                 (code.starts, code.data) = (10..20, 0..10);
                 code.stops = vec![elements(0b010, 3)];
                 // One ratio finds the starts of all: the fit of the whole symbol moves it.
-                code.ratios = &[2.3];
+                (code.ratios, code.shared) = (&[2.3], 2);
             }
             Symbology::Industrial25 => {
                 code.patterns = two_of_five_bars().collect();
