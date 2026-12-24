@@ -99,7 +99,8 @@ jobs:
         if: ${{ !cancelled() }}
         working-directory: bindings/rust
         run: |
-          cargo test --offline --locked --release
+          # On Linux with checks that no number overflows.
+          CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=${{ runner.os == 'Linux' }} cargo test --offline --locked --release
           cargo check --offline --locked --release --no-default-features --features mode-medium
           cargo test --offline --locked --release --no-default-features --lib --test api
           RUSTDOCFLAGS="-D warnings" cargo doc --offline --locked --no-deps

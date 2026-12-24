@@ -231,7 +231,7 @@ mod tests {
                     220
                 };
                 if 10 * x + 3 * y > 10 * 268 + 3 * 60 {
-                    light * 2 / 5
+                    light / 5 * 2
                 } else {
                     light
                 }
