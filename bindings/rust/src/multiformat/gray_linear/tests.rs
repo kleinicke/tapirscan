@@ -41,7 +41,14 @@ fn printed(symbology: Symbology, text: &str, ratio: f32, wrong: usize) -> Vec<f3
             (values, 0)
         }
         Symbology::Code93 => {
-            let mut values = of(b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-. $/+%");
+            let alphabet = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-. $/+%";
+            let place = |c| alphabet.iter().position(|&a| a == c).unwrap();
+            // Control characters are a shift character and a letter.
+            let characters = |c: u8| match c {
+                ..32 => vec![43, usize::from(c) + 9],
+                _ => vec![place(c)],
+            };
+            let mut values: Vec<usize> = text.bytes().flat_map(characters).collect();
             for (cap, offset) in [(20, wrong), (15, 0)] {
                 let weighted = values.iter().rev().enumerate();
                 let sum: usize = weighted.map(|(i, v)| v * (i % cap + 1)).sum();
@@ -140,6 +147,7 @@ fn modules_near_one_pixel_and_wide_ones_read_in_both_directions() {
         (Symbology::Code128, "x7"),
         (Symbology::Code128, "\x04TAPIR\t128\x1f"),
         (Symbology::Code93, "CODE 93 1PX"),
+        (Symbology::Code93, "TAPIR\t93\x1a"),
         // Full ASCII text of 30 characters may take 60 symbol characters.
         (
             Symbology::Code93,

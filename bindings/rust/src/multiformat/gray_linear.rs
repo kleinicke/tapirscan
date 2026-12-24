@@ -699,7 +699,7 @@ fn decode(symbology: Symbology, values: &[usize], stop: usize) -> Option<Read> {
                 return None;
             }
             let text = crate::multiformat::linear::code93_text(&data[..data.len() - 2])?;
-            if text.is_empty() || text.chars().any(char::is_control) {
+            if text.is_empty() {
                 return None;
             }
             (Format::Code93, text)
