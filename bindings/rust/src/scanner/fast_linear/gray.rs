@@ -137,39 +137,40 @@ fn samples(q: Quad, share: f64) -> usize {
 
 /// Whether light bars on dark ground may lie between the samples `inner` of the gray `row`:
 /// on either side, from just within them outwards, there is a blank strip as dark as the
-/// ground. To be `sure`, it is wide and almost as dark as the bars, and the first one.
+/// ground. To be `sure`, it is the first one, and wide or as dark as the bars.
 pub(super) fn dark_ground(row: &[f32], inner: [f32; 2], sure: bool) -> bool {
-    /// Share of the bars at either end that may already be their margin.
-    const WITHIN: f32 = 0.1;
     /// Most contrast of a blank strip as a share of that of the bars.
     const BLANK: f32 = 0.3;
-    // Width of a strip as a share of that of the bars, and how much of their contrast it may
-    // be lighter than the darkest bar.
-    let ([width, same], strips) = if sure {
-        ([0.05, 0.1], 1)
+    // Width of a strip as a share of that of the bars, how much of their contrast it may be
+    // lighter than the darkest bar, and the share of the bars at either end that may already be
+    // their margin: for the narrow first strip, too little for the guard and a wide bar.
+    let (kinds, strips): (&[[f32; 3]], _) = if sure {
+        (&[[0.05, 0.1, 0.1], [0.03, 0.2, 0.07]], 1)
     } else {
-        ([0.015, 0.3], usize::MAX)
+        (&[[0.015, 0.3, 0.1]], usize::MAX)
     };
     let sample = |x: f32| f32_usize(x.max(0.)).min(row.len());
     let [from, to] = inner.map(sample);
     let bars = &row[from.min(to)..to];
     let darkest = |v: &[f32]| v.iter().copied().fold(255., f32::min);
     let contrast = |v: &[f32]| v.iter().copied().fold(0., f32::max) - darkest(v);
-    let ground = darkest(bars) + same * contrast(bars);
-    let most = BLANK * contrast(bars);
+    let (least, range) = (darkest(bars), contrast(bars));
+    let blank = |v: &&[f32]| contrast(v) < BLANK * range;
     let length = inner[1] - inner[0];
-    let width = f32_usize(length * width).max(2);
-    let blank = |v: &&[f32]| contrast(v) < most;
-    let dark = |v: &[f32]| v.iter().sum::<f32>() < ground * usize_f32(width);
-    let left = row[..sample(inner[0] + WITHIN * length)].windows(width);
-    let right = row[sample(inner[1] - WITHIN * length)..].windows(width);
-    let step = width / 2;
-    left.rev()
-        .step_by(step)
-        .filter(blank)
-        .take(strips)
-        .any(dark)
-        && right.step_by(step).filter(blank).take(strips).any(dark)
+    kinds.iter().any(|&[width, same, within]| {
+        let width = f32_usize(length * width).max(2);
+        let step = width / 2;
+        let most = (least + same * range) * usize_f32(width);
+        let dark = |v: &[f32]| v.iter().sum::<f32>() < most;
+        let left = row[..sample(inner[0] + within * length)].windows(width);
+        let right = row[sample(inner[1] - within * length)..].windows(width);
+        left.rev()
+            .step_by(step)
+            .filter(blank)
+            .take(strips)
+            .any(dark)
+            && right.step_by(step).filter(blank).take(strips).any(dark)
+    })
 }
 
 /// What `read` finds in the gray `row` across a box between the samples `inner`, or in its
@@ -1051,7 +1052,7 @@ pub(crate) fn agreement(upper: &[f32], lower: &[f32]) -> f32 {
 
 #[cfg(test)]
 mod side_by_side_tests {
-    use super::{Shown, Symbol, sharpened, side_by_side, stretched};
+    use super::{Shown, Symbol, dark_ground, sharpened, side_by_side, stretched};
     use crate::{Gray, multiformat::numeric::f32_u8};
 
     /// Symbols of 17 dark lines on light ground, in modules of four samples.
@@ -1098,6 +1099,28 @@ mod side_by_side_tests {
         };
         assert!(off(&sharpened(&blurred)) < 0.5 * off(&blurred));
         assert_eq!(sharpened(&[80.; 9]), [80.; 9]);
+    }
+
+    #[test]
+    fn light_bars_on_a_dark_label_lie_on_dark_ground() {
+        // Bars of 90 modules, also with a wide one close to either end, between narrow and wide
+        // margins, and light ground around the label.
+        let mut bars = [1, 2, 1, 1, 2, 3, 2, 1].repeat(7);
+        bars.pop();
+        let mut wide = bars.clone();
+        for (at, width) in [(2, 1), (3, 1), (4, 4), (50, 4), (51, 1), (52, 1)] {
+            wide[at] = width;
+        }
+        for (bars, margin) in [(&bars, 4), (&bars, 12), (&wide, 4), (&wide, 12)] {
+            let label = [&[6, margin], &bars[..], &[margin, 6]].concat();
+            let row: Vec<f32> = lines(&label, 1, |_| 40.).iter().map(|v| 260. - v).collect();
+            let from = super::usize_f32(4 * (13 + margin));
+            let length = super::usize_f32(4 * bars.iter().sum::<usize>());
+            assert!(dark_ground(&row, [from, from + length], true), "{margin}");
+            // Dark bars on light ground.
+            let row = lines(bars, 1, |_| 40.);
+            assert!(!dark_ground(&row, [28., 28. + length], true));
+        }
     }
 
     #[test]
