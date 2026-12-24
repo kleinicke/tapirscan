@@ -24,6 +24,8 @@ const FAINT: f32 = 0.75;
 const FAINT_BAR: f32 = 0.97;
 /// The same of a dark object. Shadows are lighter.
 const COVER: f32 = 0.35;
+/// Light of the place of a bar as a share of that beside it, below which there is one.
+const DARK_BAR: f32 = 0.85;
 
 /// The rows found in the copy around `row`, or `None` where that is too faint for bars.
 pub(crate) fn rows(image: Gray<'_>, row: &Row) -> Option<Vec<Row>> {
@@ -100,8 +102,8 @@ pub(crate) fn rows(image: Gray<'_>, row: &Row) -> Option<Vec<Row>> {
 }
 
 /// Whether `row` may go on beyond its start or its end: the frame ends before the next bar,
-/// the place of that bar is darker than the paper above and below it, or a dark object can
-/// cover it.
+/// the place of that bar is darker than the paper above and below it or than both its sides,
+/// or a dark object can cover it.
 pub(crate) fn goes_on(image: Gray<'_>, row: &Row) -> bool {
     // From bar numbers and shares of the height to the image.
     let count = usize_f32(row.bars.len());
@@ -111,20 +113,32 @@ pub(crate) fn goes_on(image: Gray<'_>, row: &Row) -> bool {
     };
     [(0., -1.), (count, 1.)].iter().any(|&(end, outwards)| {
         let light = |bars: f32, y: f32| image.projected(&to_image, end + outwards * bars, y);
-        // For the length of a bar.
-        let mean = |from: f32, middle: f32| {
+        let mean = |from: f32, length: f32, middle: f32| {
             let steps = (0..32_u8).map(|i| [i % 8, i / 8].map(f32::from));
-            let places = steps.map(|[i, k]| (from + 0.125 * i, middle - 0.09 + 0.06 * k));
+            let places = steps.map(|[i, k]| (from + length * i / 8., middle - 0.09 + 0.06 * k));
             let (sum, count) = places
                 .filter_map(|(bars, y)| light(bars, y))
                 .fold((0., 0.), |(sum, count), light| (sum + light, count + 1.));
             (count > 0.).then(|| sum / count)
         };
-        let paper = |from: f32| [-0.25, 1.25].map(|y| mean(from, y)).into_iter().flatten();
+        // For the length of a bar.
+        let paper = |from: f32| {
+            [-0.25, 1.25]
+                .map(|y| mean(from, 1., y))
+                .into_iter()
+                .flatten()
+        };
         // Blur of the outer bar ends before the middle of the next one. Every bar crosses the
         // middle.
         let (next, own) = (paper(0.6).reduce(f32::min), paper(-1.5).reduce(f32::max));
-        match (next, own, mean(0.6, 0.5)) {
+        // The edge of a shadow makes the paper above and below a poor guide, but it is not
+        // darker than both its sides.
+        if let [Some(before), Some(bar), Some(after)] = [0.1, 0.6, 1.1].map(|at| mean(at, 0.4, 0.5))
+            && bar < DARK_BAR * before.min(after)
+        {
+            return true;
+        }
+        match (next, own, mean(0.6, 1., 0.5)) {
             (Some(next), Some(own), Some(bar)) => bar < (FAINT_BAR * next).max(COVER * own),
             _ => true,
         }
@@ -196,5 +210,35 @@ mod tests {
         assert!(rows(140, 40.).is_some());
         assert!(rows(160, 40.).is_none());
         assert!(rows(140, 180.).is_none());
+    }
+
+    #[test]
+    fn rows_that_end_at_the_edge_of_a_shadow_go_on_if_a_bar_follows() {
+        let row = Row {
+            bars: vec![Bar::Full; 20],
+            polygon: [[100., 40.], [256., 40.], [256., 80.], [100., 80.]],
+            open: [false; 2],
+            two_state: false,
+        };
+        // The edge of the shadow leans over the place of the next bar.
+        let gray = |bars: usize| -> Vec<u8> {
+            let pixel = |i: usize| {
+                let (x, y) = (i % 400, i / 400);
+                let bar = (100..100 + 8 * bars).contains(&x) && (x - 100) % 8 < 4;
+                let light = if bar && (40..80).contains(&y) {
+                    35
+                } else {
+                    220
+                };
+                if 10 * x + 3 * y > 10 * 268 + 3 * 60 {
+                    light * 2 / 5
+                } else {
+                    light
+                }
+            };
+            (0..400 * 120).map(pixel).collect()
+        };
+        assert!(!goes_on(Gray::new(&gray(20), 400, 120), &row));
+        assert!(goes_on(Gray::new(&gray(21), 400, 120), &row));
     }
 }
