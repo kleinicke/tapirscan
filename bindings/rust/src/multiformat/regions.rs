@@ -2,7 +2,7 @@
 //! agreement and are not calibrated probabilities of a correct decode.
 use crate::Format;
 use crate::multiformat::{Detection, numeric::f64_f32, outline::overlap_quads};
-type Quad = [[f32; 2]; 4];
+pub(crate) type Quad = [[f32; 2]; 4];
 pub fn area(p: &[[f32; 2]]) -> f32 {
     if p.len() < 3 {
         return 0.;

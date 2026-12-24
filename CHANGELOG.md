@@ -113,7 +113,8 @@
   A symbol may fill only part of its box, as beside an add-on or other print. This
   replaces a dozen slower retries, and boxes no longer take in lines of print beside a
   symbol. A photo in which nothing was read is searched once more for faint bars, in
-  shade, glare or blur, and for low symbols of 10 to 20 pixels. With the retail
+  shade, glare or blur, and for low symbols of 10 to 20 pixels. The best place found is
+  also read with its light made even. With the retail
   formats, Medium reads 4,707 instead of 4,253 codes on 6,175 test photos in 40 % less
   time per photo, and its time varies less between nearly equal images, such as frames
   turned by a fraction of a degree.

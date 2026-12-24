@@ -33,7 +33,7 @@ pub(crate) fn crop_window(
     [width, height]: [usize; 2],
     budget: usize,
 ) -> Option<[usize; 4]> {
-    let window @ [x0, y0, x1, y1] = crop_bounds(region, width, height)?;
+    let window @ [x0, y0, x1, y1] = crop_bounds(&region.polygon, width, height)?;
     let (w, h) = (x1 - x0, y1 - y0);
     (w.min(h) >= 3 && w * h <= 262_144 && w * h <= budget).then_some(window)
 }
@@ -84,14 +84,10 @@ pub(crate) fn region_retries(
     output
 }
 
-/// The crop of `region` in a `width` x `height` frame: its bounding box grown by a fifth
+/// The crop around `quad` in a `width` x `height` frame: its bounding box grown by a fifth
 /// of its longer side plus 8 pixels, clamped to the frame, as `[x0, y0, x1, y1]`.
-pub(crate) fn crop_bounds(
-    region: &regions::Region,
-    width: usize,
-    height: usize,
-) -> Option<[usize; 4]> {
-    let [[left, top], [right, bottom]] = regions::bounds(&region.polygon);
+pub(crate) fn crop_bounds(quad: &regions::Quad, width: usize, height: usize) -> Option<[usize; 4]> {
+    let [[left, top], [right, bottom]] = regions::bounds(quad);
     if ![left, top, right, bottom].iter().all(|v| v.is_finite()) {
         return None;
     }

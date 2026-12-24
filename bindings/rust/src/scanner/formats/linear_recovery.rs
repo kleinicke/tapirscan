@@ -9,13 +9,13 @@ use crate::multiformat::formats::{
     IATA25, INDUSTRIAL25, ITF, LINEAR_MASK, MATRIX25, MSI_PLESSEY, PHARMACODE, RETAIL_MASK,
     TELEPEN_NUMERIC,
 };
-use crate::multiformat::numeric::usize_f64;
+use crate::multiformat::numeric::{f64_f32, usize_f64};
 use crate::multiformat::{fast_profile, stripes};
 use crate::scanner::geometry::overlap_quads;
 use crate::scanner::read::{Read, Region};
 use crate::scanner::{
-    Gray, Proposal, Quad, SHEET_READS, ScanOptions, Scanner, fast_linear, linear_duplicates,
-    pipeline, segment_voting, texture,
+    Gray, Proposal, Quad, SHEET_READS, ScanOptions, Scanner, even_light, fast_linear,
+    linear_duplicates, pipeline, segment_voting, signal_recovery, texture,
 };
 
 /// EAN-13/UPC-A reads that mark a large frame as a batch frame (shelf, carton).
@@ -146,6 +146,56 @@ fn read_boxes(
     reads
 }
 
+/// The linear reads of one box of a frame without reads, by the gray levels of a retail symbol
+/// if `retail`.
+fn read_box(
+    image: Gray<'_>,
+    best: Proposal,
+    retail: bool,
+    mask: u64,
+    sampler: &mut fast_profile::Sampler,
+) -> Vec<Read> {
+    if retail {
+        let gray = fast_linear::read_gray_retail(image, best.polygon, mask, sampler).into_iter();
+        let found: Vec<_> = gray.filter_map(|read| requested(read, mask)).collect();
+        if !found.is_empty() {
+            return found;
+        }
+    }
+    read_boxes(image, &[best], mask, FINE_ITF_DIGITS, &[], sampler)
+}
+
+/// Most pixels of a box and its surroundings that get even light.
+const MOST_EVENED: usize = 1 << 19;
+
+/// The [`read_box`] of the part of the image around the box, with even light.
+fn read_evened(
+    image: Gray<'_>,
+    mut best: Proposal,
+    mask: u64,
+    sampler: &mut fast_profile::Sampler,
+) -> Vec<Read> {
+    let quad = best.polygon.map(|corner| corner.map(f64_f32));
+    let Some(part) = signal_recovery::crop_bounds(&quad, image.width, image.height) else {
+        return Vec::new();
+    };
+    let [left, top, right, bottom] = part;
+    if (right - left) * (bottom - top) > MOST_EVENED {
+        return Vec::new();
+    }
+    let origin = [left, top].map(usize_f64);
+    let levels = even_light::evened(image, part);
+    let even = Gray::new(&levels, right - left, bottom - top);
+    best.polygon = best.polygon.map(|[x, y]| [x - origin[0], y - origin[1]]);
+    let mut reads = read_box(even, best, true, mask, sampler);
+    for read in &mut reads {
+        for corner in read.sources.iter_mut().chain([&mut read.polygon]).flatten() {
+            *corner = [corner[0] + origin[0], corner[1] + origin[1]];
+        }
+    }
+    reads
+}
+
 /// The number of different values among `reads`.
 fn values(reads: &[Read]) -> usize {
     let mut values: Vec<_> = reads.iter().map(|r| (r.format as u64, &r.text)).collect();
@@ -200,8 +250,9 @@ impl Scanner {
 
     /// The last pass over a frame in which nothing at all was read: the best box of a vote that
     /// counts faint edges as well, then the best ones of a vote on a finer raster, which a
-    /// sheet of small symbols needs. Either goes on while its boxes read. The gray levels of
-    /// the boxes `tried` read no retail symbol before.
+    /// sheet of small symbols needs. Either goes on while its boxes read. The very first box is
+    /// also read with even light. The gray levels of the boxes `tried` read no retail symbol
+    /// before.
     pub(super) fn look_again(
         &mut self,
         image: Gray<'_>,
@@ -220,20 +271,19 @@ impl Scanner {
         let mut profiles = std::mem::take(&mut self.fast_profiles);
         let reads = profiles.with_source_cache(image, |sampler| {
             let mut reads = Vec::new();
+            let mut uneven = true;
             for (vote, patience) in VOTES {
                 let mut misses = 0;
                 for best in vote(image).into_iter().filter(printed) {
                     if !apart(&reads, &best.polygon) {
                         continue;
                     }
-                    let q = best.polygon;
-                    let mut found = Vec::new();
-                    if !tried.iter().any(|old| pipeline::same_box(old, &q)) {
-                        let gray = fast_linear::read_gray_retail(image, q, mask, sampler);
-                        found.extend(gray.into_iter().filter_map(|read| requested(read, mask)));
-                    }
-                    if found.is_empty() {
-                        found = read_boxes(image, &[best], mask, FINE_ITF_DIGITS, &reads, sampler);
+                    let known = tried
+                        .iter()
+                        .any(|old| pipeline::same_box(old, &best.polygon));
+                    let mut found = read_box(image, best, !known, mask, sampler);
+                    if found.is_empty() && std::mem::take(&mut uneven) {
+                        found = read_evened(image, best, mask, sampler);
                     }
                     misses = if found.is_empty() { misses + 1 } else { 0 };
                     push_apart(&mut reads, found);

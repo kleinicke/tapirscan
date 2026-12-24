@@ -39,7 +39,8 @@
 //! | small reads: boxes of a finer vote; sheets (6 values): what  |   |   |
 //! | is unread of the boxes of a vote near full size              |   | x |
 //! | nothing at all read: best boxes of votes with faint edges    |   |   |
-//! | and on a finer raster, more while they read                  |   | x |
+//! | (the first also with even light) and on a finer raster, more |   |   |
+//! | while they read                                              |   | x |
 //! | deduplication; texture and fragments dropped; ranking        | x | x |
 use crate::Format;
 use crate::multiformat::binarization::Images as Thresholds;
@@ -1319,7 +1320,7 @@ fn matrix_crops(
         // on a reduced copy; the first one too large for what the shared allowance has left
         // takes its own larger crop, so it does not use up what the other regions share.
         let located = hinted == QR_CODE && region.localization_score >= LOCATED_QR_SCORE;
-        let crop = signal_recovery::crop_bounds(region, width, height);
+        let crop = signal_recovery::crop_bounds(&region.polygon, width, height);
         if located && let Some(window @ [x0, y0, x1, y1]) = crop {
             let area = (x1 - x0) * (y1 - y0);
             if area > LOCATED_CROP_PIXELS {

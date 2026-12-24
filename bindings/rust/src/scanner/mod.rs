@@ -1,5 +1,6 @@
 //! The scanner engine: one scan of a whole image in a mode chosen per scan.
 #![forbid(unsafe_code)]
+mod even_light;
 mod fast_linear;
 pub mod formats;
 mod geometry;
