@@ -733,13 +733,15 @@ fn averaged_pixels(
     };
     let columns: Vec<_> = (0..out[0]).map(|x| samples(x, out[0], width)).collect();
     let mut smaller = Vec::with_capacity(out[0] * out[1]);
+    // The sums of the four rows sampled for a row of the copy.
+    let mut sums = vec![0_u16; width];
     for y in 0..out[1] {
-        let rows = samples(y, out[1], height).map(|row| &pixels[row * width..][..width]);
+        let [a, b, c, d] = samples(y, out[1], height).map(|row| &pixels[row * width..][..width]);
+        for ((((sum, a), b), c), d) in sums.iter_mut().zip(a).zip(b).zip(c).zip(d) {
+            *sum = u16::from(*a) + u16::from(*b) + u16::from(*c) + u16::from(*d);
+        }
         smaller.extend(columns.iter().map(|columns| {
-            let sum: u16 = rows
-                .iter()
-                .flat_map(|row| columns.map(|x| u16::from(row[x])))
-                .sum();
+            let sum: u16 = columns.iter().map(|&x| sums[x]).sum();
             // At most (16 * 255 + 8) / 16 = 255.
             u8::try_from((sum + 8) / 16).unwrap_or(u8::MAX)
         }));
@@ -1999,5 +2001,35 @@ mod halved_frame_tests {
             99, 99, 99, 99, 99,
         ];
         assert_eq!(halved_frame(&pixels, 5, 3), (2, 1, vec![128, 25]));
+    }
+}
+
+#[cfg(test)]
+mod averaged_pixels_tests {
+    use super::averaged_pixels;
+
+    #[test]
+    fn a_pixel_is_the_mean_of_four_by_four_samples_of_its_area() {
+        let (width, height) = (61, 34);
+        let pixels: Vec<u8> = (0..width * height)
+            .map(|i| u8::try_from(i * i % 251).unwrap())
+            .collect();
+        for long in [3, 13, 20, 61, 80] {
+            let ([w, h], copy) = averaged_pixels(&pixels, [width, height], long);
+            assert_eq!([w, h], [long, (34 * long / 61).max(3)]);
+            let places = |at: usize, out: usize, side: usize| {
+                let [from, to] = [at, at + 1].map(|at| at * side / out);
+                [1, 3, 5, 7].map(|eighth| from + eighth * (to - from) / 8)
+            };
+            for (i, &pixel) in copy.iter().enumerate() {
+                let [xs, ys] = [places(i % w, w, width), places(i / w, h, height)];
+                let samples = ys
+                    .iter()
+                    .flat_map(|y| xs.map(|x| u32::from(pixels[y * width + x])));
+                assert_eq!(u32::from(pixel), (samples.sum::<u32>() + 8) / 16);
+            }
+        }
+        let white = averaged_pixels(&[255; 400], [20, 20], 7).1;
+        assert_eq!(white, [255; 49]);
     }
 }
