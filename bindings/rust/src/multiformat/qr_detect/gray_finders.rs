@@ -455,10 +455,13 @@ impl Pictures {
         let fits = |size: &usize| self.reach.get(*size).is_some_and(|&reach| reach <= room);
         // How far the dark ring stands out, as a share of the contrast to the core.
         let rings = |size: usize| {
-            let [inner, ring, outer] = steps.circles[size].map(|steps| {
-                let sum: i32 = steps.into_iter().map(level).sum();
-                sign * (i32_f32(sum) / usize_f32(PLACES) - core)
-            });
+            // Loops in place of maps of arrays, which are not inlined.
+            let mut contrast = [0.; 3];
+            for (contrast, circle) in contrast.iter_mut().zip(&steps.circles[size]) {
+                let sum: i32 = circle.iter().map(|&step| level(step)).sum();
+                *contrast = sign * (i32_f32(sum) / usize_f32(PLACES) - core);
+            }
+            let [inner, ring, outer] = contrast;
             (inner.min(outer) - ring) / inner.midpoint(outer).max(CONTRAST)
         };
         let clearest = |a: &(f32, usize), b: &(f32, usize)| a.0.total_cmp(&b.0);
@@ -468,7 +471,10 @@ impl Pictures {
             return None;
         }
         let sketch = |turn: usize| {
-            let levels = steps.lines[size * TURNS + turn].map(level);
+            let mut levels = [0; LINES];
+            for (seen, &step) in levels.iter_mut().zip(&steps.lines[size * TURNS + turn]) {
+                *seen = level(step);
+            }
             (sign * likeness(&levels, &self.sketch), turn)
         };
         let coarse = (0..TURNS).step_by(2).map(sketch).max_by(clearest)?;
