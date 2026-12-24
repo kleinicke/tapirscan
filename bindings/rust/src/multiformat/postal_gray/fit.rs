@@ -26,6 +26,8 @@ const STEPS: usize = 4;
 const LEAD: f32 = 10.;
 /// Pixels of a band that are enough for a fit.
 const PIXELS: f32 = 3000.;
+/// Pixels for a first fit, which rules out most of what is no symbol.
+const FEW_PIXELS: f32 = 800.;
 
 /// What the bars of a symbol can be.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -77,6 +79,12 @@ impl Kind {
         } else {
             LEAD
         }
+    }
+
+    /// Lead that half of the groups of a symbol have at least after a first fit to few pixels.
+    /// The short bars of two-state codes differ from the tall ones in fewer of them.
+    fn likely(self) -> f32 {
+        if self.two_state() { 2. } else { 4. }
     }
 
     /// The groups of the upper parts (`half` 0) or the lower ones in order, with what they
@@ -159,7 +167,7 @@ struct Pixel {
 }
 
 /// The pixels of a band and a little around it.
-pub(super) struct Patch {
+struct Patch {
     band: Band,
     unit: f32,
     pixels: Vec<Pixel>,
@@ -187,7 +195,7 @@ struct Symbol<'a> {
 type Stripes = [[f32; 4]; 3];
 
 impl Patch {
-    pub(super) fn new(frame: &Frame, band: Band) -> Self {
+    fn new(frame: &Frame, band: Band, enough: f32) -> Self {
         let pad = band.height / 4. + 1.;
         let [along, over] = [band.length / 2. + 1.5 * pad, band.height / 2. + pad];
         let unit = band.length / 2.;
@@ -198,7 +206,7 @@ impl Patch {
         };
         let mut pixels = Vec::new();
         // Every so many pixels of a row, shifted from one row to the next.
-        let every = f32_usize(4. * along * over / PIXELS) + 1;
+        let every = f32_usize(4. * along * over / enough) + 1;
         let shift = 2 * (every + 1) / 5;
         for y in range(1, frame.height) {
             for x in range(0, frame.width) {
@@ -497,18 +505,18 @@ impl<'a> Symbol<'a> {
     }
 
     /// Choose the bars again, a group at a time beside the others: whether any changed, and
-    /// the least lead of a group.
-    fn choose(&mut self, groups: &[Group]) -> (bool, f32) {
+    /// the lead of each group.
+    fn choose(&mut self, groups: &[Group]) -> (bool, Vec<f32>) {
         const PASSES: usize = 6;
         let n = 2 * self.bars;
         let (products, wanted) = self.energies();
         let mut values: Vec<f32> = self.states.concat();
         let rest =
             |values: &[f32], i: usize| wanted[i] - dot(&products[i * n..(i + 1) * n], values);
-        let mut lead = f32::INFINITY;
+        let mut leads = Vec::with_capacity(groups.len());
         for _ in 0..PASSES {
             let mut changed = false;
-            lead = f32::INFINITY;
+            leads.clear();
             for group in groups {
                 let halves = if self.kind.two_state() { 1 } else { 2 };
                 let places: Vec<usize> = (0..halves * group.count)
@@ -543,7 +551,7 @@ impl<'a> Symbol<'a> {
                     share * (cost - costs[usize::from(best)])
                 };
                 let others = (0..).zip(&costs).filter(|&(c, _)| c != best);
-                lead = lead.min(others.map(far).fold(f32::INFINITY, f32::min) / self.noise);
+                leads.push(others.map(far).fold(f32::INFINITY, f32::min) / self.noise);
                 for (k, &i) in places.iter().enumerate() {
                     values[i] = f32::from(best >> k & 1);
                     changed |= (values[i] - before[k]).abs() > 0.5;
@@ -559,18 +567,23 @@ impl<'a> Symbol<'a> {
         if !self.kind.two_state() {
             self.states[1].copy_from_slice(lower);
         }
-        (!same, lead)
+        (!same, leads)
+    }
+
+    /// The groups of the bars: a start bar has no lower part; the stop bar, which is first
+    /// upside down, has one.
+    fn groups(&self) -> Vec<Group> {
+        self.kind.groups(self.bars, self.states[1][0] > 0.5)
     }
 
     /// Fit the bars and choose what they are until that stays; whether they are sure.
     fn settle(&mut self) -> bool {
         self.fit();
-        // A start bar has no lower part; the stop bar, which is first upside down, has one.
-        let turned = self.states[1][0] > 0.5;
-        let groups = self.kind.groups(self.bars, turned);
+        let groups = self.groups();
         let mut sure = false;
         for _ in 0..ROUNDS {
-            let (changed, lead) = self.choose(&groups);
+            let (changed, leads) = self.choose(&groups);
+            let lead = leads.into_iter().fold(f32::INFINITY, f32::min);
             sure = !changed && lead > self.kind.sure();
             if !changed || lead < LEAD {
                 break;
@@ -579,6 +592,24 @@ impl<'a> Symbol<'a> {
             self.fit();
         }
         sure && self.noise.is_finite()
+    }
+
+    /// The symbol that `start` becomes when it is fitted to a patch of few pixels, if its bars
+    /// stand out like those of one.
+    fn likely(few: &'a Patch, start: &Start) -> Option<Self> {
+        let mut symbol = Self::new(few, start)?;
+        symbol.fit();
+        let (_, mut leads) = symbol.choose(&symbol.groups());
+        let half = leads.len() / 2;
+        let lead = *leads.select_nth_unstable_by(half, f32::total_cmp).1;
+        (lead > start.kind.likely()).then_some(symbol)
+    }
+
+    /// The same symbol fitted on to another patch of its band, if its bars are sure there.
+    fn sure(self, patch: &Patch) -> Option<Symbol<'_>> {
+        let mut symbol = Symbol { patch, ..self };
+        symbol.relight();
+        (symbol.noise.is_finite() && symbol.settle()).then_some(symbol)
     }
 
     /// The point of the frame at a module along the symbol and a height across it: two
@@ -629,20 +660,27 @@ impl<'a> Symbol<'a> {
     }
 }
 
-/// The bars that `starts` become when they are fitted to `patch`, of the fits that are sure
-/// the one that leaves the least.
-pub(super) fn row(patch: &Patch, starts: &[Start]) -> Option<Row> {
-    let fit = |start| {
-        let mut symbol = Symbol::new(patch, start)?;
-        symbol.settle().then_some(symbol)
-    };
-    let fits = starts.iter().filter_map(fit);
+/// The bars that `starts` become when they are fitted to the pixels of `band`, of the fits
+/// that are sure the one that leaves the least.
+pub(super) fn row(frame: &Frame, band: Band, starts: &[Start]) -> Option<Row> {
+    if starts.is_empty() {
+        return None;
+    }
+    let few = Patch::new(frame, band, FEW_PIXELS);
+    let likely = starts
+        .iter()
+        .filter_map(|start| Symbol::likely(&few, start));
+    let symbols: Vec<Symbol> = likely.collect();
+    let patch = (!symbols.is_empty()).then(|| Patch::new(frame, band, PIXELS))?;
+    let fits = symbols.into_iter().filter_map(|symbol| symbol.sure(&patch));
     fits.min_by(|a, b| a.noise.total_cmp(&b.noise))?.row()
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::{bands, starts};
     use super::*;
+    use crate::multiformat::four_state::testing::render_on_paper;
 
     #[test]
     fn halves_hold_the_parts_of_both_directions() {
@@ -663,5 +701,29 @@ mod tests {
         assert_eq!(tall.len(), 10);
         assert!(tall.iter().all(|choice| choice.count_ones() == 3));
         assert_eq!(choices(Kind::Free, 7, 0).concat().len(), 8 + 8 + 2);
+    }
+
+    #[test]
+    fn a_fit_to_few_pixels_goes_on_with_more() {
+        let bars: Vec<Bar> = (0..67_usize)
+            .map(|i| Bar::new(i * i % 11 < 5, i * i % 5 < 2))
+            .collect();
+        let (gray, width, height) = render_on_paper(&bars, 1.5, 4., 2);
+        let frames = Frame::copies(&gray, [width, height]);
+        let band = bands::find(&frames)[0];
+        let starts = starts::find(&frames[0], &band, &[(Kind::Free, vec![67])], false);
+        let [few, more] = [FEW_PIXELS, PIXELS].map(|n| Patch::new(&frames[0], band, n));
+        assert!(more.pixels.len() > 2 * few.pixels.len());
+        let fits = starts
+            .iter()
+            .filter_map(|start| Some((Symbol::likely(&few, start)?.sure(&more)?, start)));
+        let best = fits.min_by(|a, b| a.0.noise.total_cmp(&b.0.noise));
+        let (symbol, start) = best.expect("a start that fits");
+        let read = symbol.row().unwrap();
+        assert!(read.bars == bars || read.rotated().bars == bars);
+        // As good as a fit to all of the pixels from the start on.
+        let mut afresh = Symbol::new(&more, start).unwrap();
+        assert!(afresh.settle() && afresh.states == symbol.states);
+        assert!(symbol.noise < 1.02 * afresh.noise);
     }
 }

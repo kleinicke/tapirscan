@@ -10,7 +10,7 @@ use crate::multiformat::formats::{
 };
 use crate::multiformat::four_state::Row;
 use bands::Frame;
-use fit::{Kind, Patch};
+use fit::Kind;
 
 /// The kinds of symbols of the formats in `mask` and their numbers of bars.
 fn shapes(mask: u64) -> Vec<(Kind, Vec<usize>)> {
@@ -76,8 +76,7 @@ pub(crate) fn read(
             .into_iter()
             .find_map(|(band, two)| {
                 let starts = starts::find(&frames[0], &band, &shapes, two);
-                let patch = (!starts.is_empty()).then(|| Patch::new(&frames[0], band))?;
-                fit::row(&patch, &starts).filter(|row| readable(row))
+                fit::row(&frames[0], band, &starts).filter(|row| readable(row))
             });
         rows.extend(read);
     }
