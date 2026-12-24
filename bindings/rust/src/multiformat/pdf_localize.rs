@@ -43,8 +43,9 @@ const GUARD_PROBE_STRIDE: usize = 2;
 const FLAT_BANDS: usize = 8;
 /// Pixels between two probe rows that no readable symbol fits between.
 const CLOSE_PROBES: usize = 12;
-/// How many strips of blurred guards may end early, less those that go on, before the next no
-/// longer ask for closer rows: in a texture most end early.
+/// What strips of blurred guards may use up before they no longer ask for closer rows: each
+/// takes one at its second point and gives it back at its fourth, and in a texture most end
+/// before that.
 const BLURRED_PATIENCE: usize = 16;
 /// Probe rows on which a blurred start guard must match.
 const BLURRED_PROBES: usize = 4;
@@ -981,5 +982,24 @@ mod guard_tests {
             }
         }
         assert!(unscored > 1000, "{unscored}");
+    }
+
+    #[test]
+    fn strips_that_end_early_make_room_for_others() {
+        let mut strips = Strips::default();
+        let mut add = |y: usize| {
+            strips.end(y, 1);
+            let points = strips.add((true, false, 4.), [0., usize_f32(y)], 1);
+            (points, strips.all.len())
+        };
+        for strip in 0..2 * MOST_STRIPS {
+            assert_eq!(add(10 * strip), (Some(1), 1));
+        }
+        // One of enough points is kept.
+        let y = 20 * MOST_STRIPS;
+        for point in 0..LEAST_POINTS {
+            assert_eq!(add(y + point), (Some(point + 1), 1));
+        }
+        assert_eq!(add(y + 10), (Some(1), 2));
     }
 }

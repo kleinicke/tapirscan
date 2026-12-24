@@ -1006,10 +1006,10 @@ fn read_gray_box(
     let inner = [at(0.), at(1.)];
     let to = f32_usize(inner[1]).min(upper.len().min(lower.len()));
     let from = f32_usize(inner[0].max(0.)).min(to);
-    let agreement = agreement(&upper[from..to], &lower[from..to]);
-    if agreement < MIN_AGREEMENT
-        && (agreement < MIN_FINE_AGREEMENT || !is_fine(&sum[from..to], length / last))
-    {
+    let (upper, lower) = (&upper[from..to], &lower[from..to]);
+    let fine = || is_fine(&sum[from..to], length / last) && agree_throughout(upper, lower);
+    let agreement = agreement(upper, lower);
+    if agreement < MIN_AGREEMENT && (agreement < MIN_FINE_AGREEMENT || !fine()) {
         return None;
     }
     // Sharpening noise would hide more than it shows.
@@ -1103,17 +1103,27 @@ fn lengthened(im: Gray<'_>, q: Quad, sampler: &mut Sampler) -> Option<(Quad, boo
 const MIN_AGREEMENT: f32 = 0.9;
 /// The same for bars of one or two pixels, whose edges lie on other pixels in other rows.
 const MIN_FINE_AGREEMENT: f32 = 0.7;
+/// The same for each quarter of such a box: two different codes, one above the other, agree
+/// less at one place than at the others.
+const MIN_QUARTER_AGREEMENT: f32 = 0.6;
 /// Correlation of them in a picture with little noise.
 const CLEAR_AGREEMENT: f32 = 0.99;
 
-/// Whether most of the change in `row`, of samples this many `pixels` apart, is from one pixel
-/// to the next, as in bars of one or two pixels.
+/// Whether the levels in `row`, samples this many `pixels` apart, correlate by less than a half
+/// from one pixel to the next, as in bars of one or two pixels.
 fn is_fine(row: &[f32], pixels: f64) -> bool {
     let mean = row.iter().sum::<f32>() / usize_f32(row.len().max(1));
     let energy: f32 = row.iter().map(|level| (level - mean).powi(2)).sum();
     let apart = f64_usize((1. / pixels).round()).max(1);
     let steps = row.iter().zip(row.iter().skip(apart));
     steps.map(|(a, b)| (b - a).powi(2)).sum::<f32>() > energy
+}
+
+/// Whether each quarter of the rows `upper` and `lower`, of the same length, agrees.
+fn agree_throughout(upper: &[f32], lower: &[f32]) -> bool {
+    let size = upper.len().div_ceil(4).max(1);
+    let mut quarters = upper.chunks(size).zip(lower.chunks(size));
+    quarters.all(|(upper, lower)| agreement(upper, lower) >= MIN_QUARTER_AGREEMENT)
 }
 
 /// Pearson correlation of `upper` and `lower`.
@@ -1138,8 +1148,23 @@ pub(crate) fn agreement(upper: &[f32], lower: &[f32]) -> f32 {
 
 #[cfg(test)]
 mod side_by_side_tests {
-    use super::{Shown, Symbol, dark_ground, fitted, sharpened, side_by_side};
+    use super::{
+        MIN_FINE_AGREEMENT, Shown, Symbol, agree_throughout, agreement, dark_ground, fitted,
+        sharpened, side_by_side,
+    };
     use crate::{Gray, multiformat::numeric::f32_u8};
+
+    #[test]
+    fn rows_with_a_different_digit_do_not_agree_throughout() {
+        let upper: Vec<f32> = (0_u16..160).map(|i| f32::from(i * i / 5 % 2)).collect();
+        let mut lower = upper.clone();
+        assert!(agree_throughout(&upper, &lower));
+        for level in &mut lower[80..96] {
+            *level = 1. - *level;
+        }
+        assert!(agreement(&upper, &lower) > MIN_FINE_AGREEMENT);
+        assert!(!agree_throughout(&upper, &lower));
+    }
 
     /// Symbols of 17 dark lines on light ground, in modules of four samples.
     fn draw(symbols: usize, light: impl Fn(f32) -> f32) -> Vec<f32> {
