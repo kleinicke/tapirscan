@@ -990,6 +990,7 @@ mod tests {
         assert!(low_boxes(image(&large, 800, 10)).is_empty());
     }
 
+    #[cfg(feature = "mode-medium")]
     #[test]
     fn lines_beside_a_symbol_do_not_widen_its_box() {
         let (width, height) = (400, 200);
