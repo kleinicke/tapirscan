@@ -154,6 +154,21 @@ impl Light {
         left.sum::<f32>() / count / self.variation
     }
 
+    /// How much the row changes with the drawing in the samples `range`, as a share of the gain.
+    pub(crate) fn contrast(&self, drawn: &[f32], seen: &[f32], range: Range<usize>) -> f32 {
+        let last = usize_f32(seen.len() - 1);
+        let count = usize_f32(range.len());
+        let mean = |row: &[f32]| row[range.clone()].iter().sum::<f32>() / count;
+        let means = [mean(drawn), mean(seen)];
+        let (mut change, mut expected) = (0., 1e-6);
+        for i in range {
+            let dark = drawn[i] - means[0];
+            change += (seen[i] - means[1]) * dark;
+            expected += self.at(usize_f32(i) / last).0 * dark * dark;
+        }
+        change / expected
+    }
+
     /// Gain and base at a share `t` of the row.
     pub(crate) fn at(&self, t: f32) -> (f32, f32) {
         let (g, second) = between(t, GAINS);

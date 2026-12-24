@@ -18,6 +18,14 @@ const WORDS: [u16; 128] = [
     0xe8a8, 0xbaaa, 0xe2aa, 0xa8a8, 0xeaaa, 0xa2a8, 0x8aa8, 0xaaaa,
 ];
 
+#[test]
+fn widths_are_the_printed_ones() {
+    for (value, &word) in (0..).zip(&WORDS) {
+        let widths: Vec<f32> = widths(value).into_iter().map(f32::from).collect();
+        assert_eq!(widths, word_runs(word), "{value}");
+    }
+}
+
 fn word_runs(word: u16) -> Vec<f32> {
     let mut out = Vec::new();
     let mut prev = true;

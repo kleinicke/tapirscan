@@ -1,8 +1,8 @@
-use super::{Code, Row, Symbology, read, width};
+use super::{Code, Path, Row, Symbology, read, whole::Whole, width};
 use crate::multiformat::blur::phi;
 use crate::multiformat::numeric::{f32_usize, usize_f32};
 
-const ALL: [Symbology; 11] = [
+const ALL: [Symbology; 13] = [
     Symbology::Code128,
     Symbology::Code93,
     Symbology::Code39,
@@ -14,6 +14,8 @@ const ALL: [Symbology; 11] = [
     Symbology::Matrix25,
     Symbology::Datalogic25,
     Symbology::Pharmacode,
+    Symbology::Code11,
+    Symbology::Telepen,
 ];
 
 /// Widths in modules of the elements of `text`, whose wide ones are `ratio` modules wide
@@ -77,6 +79,18 @@ fn printed(symbology: Symbology, text: &str, ratio: f32, wrong: usize) -> Vec<f3
             let (&stop, rest) = rest.split_last().unwrap();
             ([start].iter().chain(rest).copied().collect(), stop)
         }
+        Symbology::Code11 => {
+            let mut values = of(b"0123456789-");
+            values.insert(0, 11);
+            (values, 0)
+        }
+        Symbology::Telepen | Symbology::TelepenNumeric => {
+            let mut values: Vec<usize> = text.bytes().map(usize::from).collect();
+            let sum = values.iter().sum::<usize>() + wrong;
+            values.push((127 - sum % 127) % 127);
+            values.insert(0, 128);
+            (values, 0)
+        }
     };
     let code = Code::of(symbology);
     values
@@ -138,6 +152,10 @@ fn modules_near_one_pixel_and_wide_ones_read_in_both_directions() {
         (Symbology::Iata25, "0471108223"),
         (Symbology::Matrix25, "47110822"),
         (Symbology::Datalogic25, "47110822"),
+        // With one check digit and with two.
+        (Symbology::Code11, "123-455"),
+        (Symbology::Code11, "9-2160-44-7805-1234595"),
+        (Symbology::Telepen, "Tapir 1px"),
     ] {
         for (pitch, blur) in [(1., 0.8), (1.15, 0.7), (7.5, 0.9)] {
             let (mut gray, ends) = row(&printed(symbology, text, 2., 0), pitch, blur);
@@ -442,6 +460,99 @@ fn a_wrong_check_another_symbology_or_a_blank_reads_nothing() {
                 assert!(found.is_none(), "{written:?} as {other:?}");
             }
             assert!(read(ALL, &vec![200.; gray.len()], ends, 1.).is_none());
+        }
+    }
+}
+
+#[test]
+fn code_11_without_a_check_digit_reads_nothing() {
+    // With another character over the blank paper, or cut up otherwise, these pass a check.
+    for text in [
+        "41780",
+        "74598",
+        "84639",
+        "2686",
+        "188570",
+        "072043",
+        "9632459",
+        "62004631",
+        "1838668",
+        "22126",
+        "2304047",
+        "557222347",
+    ] {
+        for (ratio, pitch, blur) in [(2.2, 1.8, 0.7), (2.5, 3.2, 0.5), (3., 2.6, 0.9)] {
+            let widths = printed(Symbology::Code11, text, ratio, 0);
+            let (gray, ends) = row(&widths, pitch, blur);
+            let found = read([Symbology::Code11], &gray, ends, 1.);
+            assert!(found.is_none(), "{text} {ratio} {:?}", found.unwrap().read);
+        }
+    }
+}
+
+#[test]
+fn the_outer_bars_show_on_print_alone() {
+    let code = Code::of(Symbology::Code11);
+    let (ratio, pitch, blur) = (2.8, 3.4, 0.8);
+    let (gray, ends) = row(&printed(Symbology::Code11, "072043", ratio, 0), pitch, blur);
+    let mut dark: Vec<f32> = gray.iter().map(|v| 255. - v).collect();
+    dark.resize(dark.len() + f32_usize(20. * pitch), 35.);
+    let row = Row::new(dark);
+    // The stop pattern taken for a dash, and two characters that pass the checks with it but
+    // lie on blank paper.
+    for (values, shows) in [
+        (vec![11, 0, 7, 2, 0, 4, 3], true),
+        (vec![11, 0, 7, 2, 0, 4, 3, 10, 3], false),
+    ] {
+        let mut places = vec![ends[0] + 3.];
+        let patterns = values.iter().map(|&v: &usize| &code.patterns[v]);
+        for pattern in patterns.chain([&code.stops[0]]) {
+            places.push(places[places.len() - 1] + width(pattern, ratio) * pitch);
+        }
+        let path = Path {
+            cost: 0.,
+            values,
+            stop: 0,
+            places,
+            ratio,
+            sigma: blur,
+        };
+        let contrast = Whole::new(code, &row, &path).unwrap().ends().contrast;
+        assert!(if shows {
+            contrast > 0.8
+        } else {
+            contrast < 0.1
+        });
+    }
+}
+
+#[test]
+fn code_11_with_a_covered_stop_reads_nothing() {
+    // The last check digit is a dash, which the stop pattern starts like.
+    for text in [
+        "38422-",
+        "856486-",
+        "10773-",
+        "82650-",
+        "503249-",
+        "27658596-",
+    ] {
+        for (ratio, pitch, blur) in [(2.1, 1.6, 0.8), (2.5, 2., 0.7), (3., 1.4, 0.6)] {
+            let widths = printed(Symbology::Code11, text, ratio, 0);
+            let (gray, ends) = row(&widths, pitch, blur);
+            check(Symbology::Code11, &gray, ends, pitch, text);
+            let dash = widths.len() - 11;
+            for shown in [3, 4] {
+                // Something gray from the end of a bar or a space of the dash on.
+                let modules: f32 = widths[..dash + shown].iter().sum();
+                let cover = f32_usize(ends[0] + 3. + modules * pitch);
+                for level in [120., 150., 180.] {
+                    let mut gray = gray.clone();
+                    gray[cover..].fill(level);
+                    let found = read([Symbology::Code11], &gray, ends, 1.);
+                    assert!(found.is_none(), "{text} {ratio} {shown} {level}");
+                }
+            }
         }
     }
 }

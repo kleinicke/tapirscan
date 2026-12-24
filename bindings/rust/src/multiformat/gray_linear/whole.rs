@@ -1,8 +1,9 @@
 //! A symbol drawn with all its characters and fitted to the row at once: where along a
 //! curve each module lies, the blur, how much the bars grew, the width of wide elements,
 //! and a contrast and paper level that change slowly along the row, as under glare.
-use super::{Code, Pattern, QUIET, Row, SUB, Symbology, decode, short, width};
+use super::{Code, Element, Pattern, QUIET, Row, SUB, Symbology, decode, short, width};
 use crate::multiformat::blur::{System, bell, dot, phi};
+use crate::multiformat::code11;
 use crate::multiformat::light::Light;
 use crate::multiformat::linear::Read;
 use crate::multiformat::numeric::{f32_usize, usize_f32};
@@ -79,6 +80,15 @@ impl Choice {
     }
 }
 
+/// How well the outer patterns of a symbol are seen, at the end where that is worse.
+pub(super) struct Ends {
+    /// The residual of the start or the stop pattern alone.
+    residual: f32,
+    /// How much the outer bar differs from the space and the paper beside it, as a share of
+    /// what the light of the whole symbol gives there: nothing on blank paper or a cover.
+    pub(super) contrast: f32,
+}
+
 /// The darkness next to a symbol.
 struct Beside {
     /// The greatest, from the paper's to the bars' level.
@@ -106,11 +116,11 @@ fn limits(symbology: Symbology, characters: usize) -> (f32, f32) {
     let short = characters < 5;
     let least = if characters < 7 { 10. } else { 6. };
     match symbology {
-        Symbology::Code128 | Symbology::Code93 if short => (0.06, 3.),
-        Symbology::Code128 | Symbology::Code93 => (0.15, 3.),
+        _ if symbology.has_check() && short => (0.06, 3.),
+        _ if symbology.has_check() => (0.15, 3.),
         Symbology::Code39 | Symbology::Codabar => (0.2, least),
         Symbology::Itf => (0.13, least),
-        Symbology::Msi => (0.155, least),
+        Symbology::Msi | Symbology::Code11 => (0.155, least),
         Symbology::Pharmacode => (0.025, 0.),
         _ => (0.07, 30.),
     }
@@ -158,8 +168,13 @@ impl<'a> Whole<'a> {
         Some(whole)
     }
 
-    /// The read and the ends of the symbol fitted, if that leaves no doubt.
-    pub(super) fn read(mut self, symbology: Symbology) -> Option<(Read, [f32; 2])> {
+    /// The read and the ends of the symbol fitted, if that leaves no doubt. `failed` becomes
+    /// the residual of a fit whose characters fail their checks, if it is less.
+    pub(super) fn read(
+        mut self,
+        symbology: Symbology,
+        failed: &mut f32,
+    ) -> Option<(Read, [f32; 2])> {
         let choice = self.refine(symbology)?;
         let mut read = decode(symbology, &self.values, self.stop);
         if read.is_none() && symbology.has_check() && choice.leads[0] < UNSURE_LEAD {
@@ -168,7 +183,10 @@ impl<'a> Whole<'a> {
             self.look();
             read = decode(symbology, &self.values, self.stop);
         }
-        let mut read = read?;
+        let Some(mut read) = read else {
+            *failed = failed.min(self.light.residual);
+            return None;
+        };
         read.error = self.light.residual;
         self.convinces(symbology, &choice, &read)
             .then(|| (read, [0., 1.].map(|end| self.at(1., end))))
@@ -202,7 +220,13 @@ impl<'a> Whole<'a> {
             MAX_GROWTH
         };
         let uneven = if itf14 { 0.3 } else { 0.15 };
-        if self.light.residual > residual
+        // One of eleven texts passes the single check digit of Code 11, one of 121 passes two,
+        // and zeros pass any number.
+        let digits = &self.values[1..];
+        let weak = symbology == Symbology::Code11
+            && (!code11::checked_twice(digits) || digits.iter().all(|&digit| digit == 0));
+        if weak && (self.light.residual > 0.06 || self.growth.abs() > 0.3)
+            || self.light.residual > residual
             || choice.lead(symbology) < least
             || self.sigma > MAX_SIGMA
             || self.growth.abs() > growth
@@ -212,16 +236,25 @@ impl<'a> Whole<'a> {
         }
         // In a part of a symbol another character is in place of the start or the stop, which
         // the whole hardly shows.
-        if (doubtful || !symbology.has_check())
-            && self.end_residual() > (2.5 * self.light.residual).max(uneven)
-        {
-            return false;
+        if doubtful || !symbology.has_check() {
+            let ends = self.ends();
+            let (most, least) = if weak {
+                (0.12, 0.5)
+            } else {
+                ((2.5 * self.light.residual).max(uneven), 0.4)
+            };
+            // A dash is the start of the stop pattern of Code 11, and goes for one where the
+            // rest would lie on blank paper or a cover.
+            let hidden = symbology == Symbology::Code11 && ends.contrast < least;
+            if ends.residual > most || hidden {
+                return false;
+            }
         }
         // The stop of these looks like the start of many characters with a space after it, so
         // even a close fit may be a part.
         let ends_early = matches!(
             symbology,
-            Symbology::Itf | Symbology::Iata25 | Symbology::Datalogic25
+            Symbology::Itf | Symbology::Iata25 | Symbology::Datalogic25 | Symbology::Code11
         );
         let (mut reach, mut dark): (f32, f32) = if short || doubtful || ends_early {
             (4., 0.35)
@@ -264,16 +297,31 @@ impl<'a> Whole<'a> {
                 && beside.modules >= 2.
     }
 
-    /// The residual of the start or the stop pattern alone, whichever is greater.
-    fn end_residual(&self) -> f32 {
+    pub(super) fn ends(&self) -> Ends {
+        /// Light modules beside the outer bar that it is compared with.
+        const PAPER: usize = 2;
         let drawn = self.draw(false).dark;
-        let samples = |p: &Pattern| f32_usize(width(p, self.ratio) * usize_f32(SUB));
+        let samples = |p: &[Element]| f32_usize(width(p, self.ratio) * usize_f32(SUB));
         let first = QUIET * SUB;
         let last = drawn.len() - first;
-        let start = first..first + samples(&self.code.patterns[self.values[0]]);
-        let stop = last - samples(&self.code.stops[self.stop])..last;
+        let (start, stop) = (
+            &self.code.patterns[self.values[0]],
+            &self.code.stops[self.stop],
+        );
         let residual = |range| self.light.left(&drawn, &self.seen, range);
-        residual(start).max(residual(stop))
+        let contrast = |range| self.light.contrast(&drawn, &self.seen, range);
+        let outer = [
+            first - PAPER * SUB..first + samples(&start[..2]),
+            last - samples(&stop[stop.len() - 2..])..last + PAPER * SUB,
+        ];
+        Ends {
+            residual: residual(first..first + samples(start))
+                .max(residual(last - samples(stop)..last)),
+            contrast: outer
+                .map(contrast)
+                .into_iter()
+                .fold(f32::INFINITY, f32::min),
+        }
     }
 
     fn patterns(&self) -> impl Iterator<Item = &'static Pattern> {

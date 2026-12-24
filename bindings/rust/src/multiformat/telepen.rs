@@ -12,7 +12,8 @@ use crate::Format;
 use crate::multiformat::linear::{MIN_MODULE, Read, full_quiet_zones};
 use crate::multiformat::numeric::usize_f32;
 
-const STARTS: [[u8; 12]; 3] = [
+/// The start patterns, which end in a space. Their reverse without it ends the symbol.
+pub(crate) const STARTS: [[u8; 12]; 3] = [
     [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 3, 3],
     [1, 1, 1, 1, 1, 1, 1, 1, 3, 1, 1, 3],
     [1, 1, 1, 1, 1, 1, 3, 1, 1, 1, 1, 3],
@@ -127,6 +128,39 @@ fn stop(runs: &[f32], at: usize, variant: usize, scale: Scale) -> bool {
         .is_some_and(|&q| q >= QUIET * scale.module)
 }
 
+/// The widths in modules of the bars and spaces of the codeword of `value`, below 128.
+pub(crate) fn widths(value: u8) -> Vec<u8> {
+    let word = value | u8::try_from(value.count_ones() % 2).unwrap_or(0) << 7;
+    let one = |bit: u8| word >> bit & 1 == 1;
+    let mut widths = Vec::with_capacity(16);
+    let (mut bit, mut open) = (0, false);
+    while bit < 8 {
+        // The parity makes the zeros an even number: one always follows here.
+        let (pair, bits) = match (one(bit), open) {
+            (true, true) if !one(bit + 1) => ([1, 3], 2),
+            (true, _) => ([1, 1], 1),
+            _ if !one(bit + 1) => ([3, 1], 2),
+            _ if !one(bit + 2) => ([3, 3], 3),
+            _ => ([1, 3], 2),
+        };
+        if pair == [1, 3] {
+            open = !open;
+        }
+        widths.extend(pair);
+        bit += bits;
+    }
+    widths
+}
+
+/// The text of `words`, the last of them the check character, between the start and stop
+/// patterns `variant`.
+pub(crate) fn text(words: &[u8], variant: usize, legacy_numeric: bool) -> Option<String> {
+    let sum: u32 = words.iter().copied().map(u32::from).sum();
+    let (_, words) = words.split_last()?;
+    sum.is_multiple_of(127)
+        .then(|| payload(words, variant, legacy_numeric))?
+}
+
 fn payload(words: &[u8], variant: usize, legacy_numeric: bool) -> Option<String> {
     let mut numeric = variant == 1 || (variant == 0 && legacy_numeric);
     let may_switch = variant != 0 || legacy_numeric;
@@ -194,17 +228,13 @@ pub(crate) fn decode(
     })?;
     let mut words = Vec::new();
     let mut at = start + 12;
-    let mut checksum = 0u32;
     let mut max_error = 0f32;
     loop {
         if words.len() >= 2 && stop(runs, at, variant, scale) {
-            if !checksum.is_multiple_of(127)
-                || !full_quiet_zones(runs, start, at + 11, module.min(scale.module), QUIET)
-            {
+            if !full_quiet_zones(runs, start, at + 11, module.min(scale.module), QUIET) {
                 return None;
             }
-            words.pop(); // Last word is the check character, never payload.
-            let text = payload(&words, variant, legacy_numeric)?;
+            let text = text(&words, variant, legacy_numeric)?;
             let format = if legacy_numeric {
                 Format::TelepenNumeric
             } else {
@@ -217,7 +247,6 @@ pub(crate) fn decode(
             return None;
         }
         let (word, next, local_module, error) = character(runs, at, scale)?;
-        checksum += u32::from(word);
         words.push(word);
         at = next;
         scale.module = local_module;

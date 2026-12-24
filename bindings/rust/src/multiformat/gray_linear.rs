@@ -1,6 +1,6 @@
-//! Code 128, Code 93, Code 39, ITF, Codabar, MSI, the other 2 of 5 codes and Pharmacode
-//! read from the gray levels of a row averaged along the bars, where blur or modules about
-//! a pixel wide leave no edges to threshold.
+//! Code 128, Code 93, Telepen, Code 39, ITF, Codabar, MSI, Code 11, the other 2 of 5 codes
+//! and Pharmacode read from the gray levels of a row averaged along the bars, where blur or
+//! modules about a pixel wide leave no edges to threshold.
 //!
 //! Start patterns drawn with a few amounts of blur are compared with the row where light
 //! turns to dark near its start, or further on after a light gap as beside other print, at
@@ -16,7 +16,8 @@ use crate::multiformat::blur::{bell, dot, interpolate, phi, sample};
 use crate::multiformat::linear::{Read, c93_pattern};
 use crate::multiformat::linear_tables::{C39, C93, C128, CODA};
 use crate::multiformat::numeric::{f32_usize, usize_f32};
-use std::{array::from_fn, ops::Range, sync::OnceLock};
+use crate::multiformat::{code11, telepen};
+use std::{array::from_fn, cell::OnceCell, ops::Range, sync::OnceLock};
 use whole::Whole;
 
 /// The linear symbologies read here.
@@ -34,12 +35,19 @@ pub enum Symbology {
     Datalogic25,
     /// Has no direction: its value is that from `ends[0]` to `ends[1]` of the read.
     Pharmacode,
+    Code11,
+    Telepen,
+    /// Telepen whose ASCII start stands for digits too.
+    TelepenNumeric,
 }
 
 impl Symbology {
     /// Whether symbols carry a check character, which every read must pass.
     pub fn has_check(self) -> bool {
-        matches!(self, Self::Code128 | Self::Code93)
+        matches!(
+            self,
+            Self::Code128 | Self::Code93 | Self::Telepen | Self::TelepenNumeric
+        )
     }
 }
 
@@ -74,8 +82,10 @@ const SHARED: f32 = 0.2;
 const SHARED_KEPT: usize = 24;
 /// Light modules before a start further on in the box than its first fifth.
 const CLEAR: f32 = 5.;
-/// Starts followed in either direction.
-const STARTS: usize = 10;
+/// The first elements of ITF and of other codes: a search of a row for these serves them all.
+const NARROW_START: usize = 4;
+/// Modules of the widest start pattern among those codes: every symbol is longer.
+const NARROW_MODULES: f32 = 18.;
 /// Cost of a character that is right without trying other module widths.
 const CLOSE: f32 = 0.12;
 /// Mean cost from which other module widths are not worth trying.
@@ -124,6 +134,9 @@ fn elements(bits: u16, count: usize) -> Pattern {
     (0..count).rev().map(element).collect()
 }
 
+/// Widths of wide elements that keep every printed one within a tenth or so.
+const RATIOS: &[f32] = &[2., 2.5, 3.];
+
 const NARROW: Element = Element {
     narrow: 1.,
     wide: 0.,
@@ -155,8 +168,14 @@ struct Code {
     starts: Range<usize>,
     data: Range<usize>,
     stops: Vec<Pattern>,
-    /// First elements that all start patterns share, where there are many.
+    /// First elements that all start patterns share, where there are many or other
+    /// symbologies share them too.
     shared: usize,
+    /// Whether these are [`NARROW_START`] narrow elements, whose places in a row are found
+    /// once for all symbologies that start with them.
+    narrow_start: bool,
+    /// Starts followed in either direction.
+    tried: usize,
     /// Widths of wide elements in modules, or 0 without such.
     ratios: &'static [f32],
     /// Fewest values, the start included.
@@ -178,19 +197,26 @@ struct Bank {
 
 impl Code {
     fn of(symbology: Symbology) -> &'static Self {
-        static CODES: [OnceLock<Code>; 11] = [const { OnceLock::new() }; 11];
-        CODES[symbology as usize].get_or_init(|| Self::new(symbology))
+        static CODES: [OnceLock<Code>; 14] = [const { OnceLock::new() }; 14];
+        CODES[symbology as usize].get_or_init(|| {
+            let mut code = Self::new(symbology);
+            for &ratio in code.ratios {
+                let banks = SIGMAS.map(|sigma| code.bank(ratio, sigma));
+                code.banks.extend(banks);
+            }
+            code
+        })
     }
 
     fn new(symbology: Symbology) -> Self {
-        /// Ratios that keep every printed one within a tenth or so.
-        const RATIOS: &[f32] = &[2., 2.5, 3.];
         let mut code = Self {
             patterns: Vec::new(),
             starts: 0..0,
             data: 0..0,
             stops: Vec::new(),
             shared: 0,
+            narrow_start: false,
+            tried: 10,
             ratios: RATIOS,
             least: 2,
             banks: Vec::new(),
@@ -231,14 +257,12 @@ impl Code {
                 code.patterns = patterns.into_iter().flatten().collect();
                 (code.starts, code.data) = (100..200, 0..100);
                 code.stops = vec![elements(0b100, 3)];
-                (code.shared, code.least) = (4, 1);
+                (code.shared, code.narrow_start, code.least) = (NARROW_START, true, 1);
             }
             Symbology::Codabar => {
                 // Seven elements and the narrow gap to the next character.
-                code.patterns = CODA
-                    .iter()
-                    .map(|&v| elements(u16::from(v) << 1, 8))
-                    .collect();
+                let character = |&bits: &u8| elements(u16::from(bits) << 1, 8);
+                code.patterns = CODA.iter().map(character).collect();
                 (code.starts, code.data) = (16..20, 0..16);
                 code.stops = CODA[16..].iter().map(|&v| elements(v.into(), 7)).collect();
             }
@@ -263,21 +287,19 @@ impl Code {
                 (code.starts, code.data, code.least) = (10..11, 0..10, 5);
                 code.stops = vec![elements(0b1_00_01, 5)];
             }
-            Symbology::Iata25 => {
+            Symbology::Iata25 | Symbology::Datalogic25 => {
                 // From 10 on the start pattern with a digit.
-                code.patterns = two_of_five_bars().collect();
-                code.with_starts(&[NARROW; 4]);
+                code.patterns = match symbology {
+                    Symbology::Iata25 => two_of_five_bars().collect(),
+                    _ => two_of_five().collect(),
+                };
+                code.with_starts(&[NARROW; NARROW_START], true);
                 code.stops = vec![elements(0b100, 3)];
             }
             Symbology::Matrix25 => {
                 code.patterns = two_of_five().collect();
-                code.with_starts(&modules(&[4, 1, 1, 1, 1, 1]));
+                code.with_starts(&modules(&[4, 1, 1, 1, 1, 1]), false);
                 code.stops = vec![modules(&[4, 1, 1, 1, 1])];
-            }
-            Symbology::Datalogic25 => {
-                code.patterns = two_of_five().collect();
-                code.with_starts(&[NARROW; 4]);
-                code.stops = vec![elements(0b100, 3)];
             }
             Symbology::Pharmacode => {
                 // From 2 on three bars as a start.
@@ -286,23 +308,44 @@ impl Code {
                 (code.starts, code.data, code.ratios) = (2..10, 0..2, &[0.]);
                 code.stops = vec![modules(&[1]), modules(&[3])];
             }
-        }
-        for &ratio in code.ratios {
-            code.banks
-                .extend(SIGMAS.map(|sigma| code.bank(ratio, sigma)));
+            Symbology::Code11 => {
+                // Five elements and the narrow gap to the next character, last the start.
+                let characters = code11::PATTERNS.iter().chain([&code11::START_STOP]);
+                let character = |&bits: &u8| elements(u16::from(bits) << 1, 6);
+                code.patterns = characters.map(character).collect();
+                (code.starts, code.data, code.least) = (11..12, 0..11, 4);
+                code.stops = vec![elements(code11::START_STOP.into(), 5)];
+            }
+            Symbology::Telepen | Symbology::TelepenNumeric => code.with_words(),
         }
         code
     }
 
-    /// Add the ten digits so far with `start` before them as start patterns.
-    fn with_starts(&mut self, start: &[Element]) {
+    /// The codewords of Telepen, and from 128 on its start patterns.
+    fn with_words(&mut self) {
+        let words = (0..128).map(|value| modules(&telepen::widths(value)));
+        let starts = telepen::STARTS.iter();
+        self.patterns = words.chain(starts.clone().map(|s| modules(s))).collect();
+        (self.starts, self.data) = (128..131, 0..128);
+        let stop =
+            |start: &[u8; 12]| modules(&start[1..].iter().rev().copied().collect::<Vec<_>>());
+        self.stops = starts.map(stop).collect();
+        (self.ratios, self.least) = (&[0.], 3);
+        // So long a start pattern is rarely found but where it is.
+        self.tried = 3;
+        (self.shared, self.narrow_start) = (NARROW_START, true);
+    }
+
+    /// Add the ten digits so far with `start` before them as start patterns, which is
+    /// `narrow` or not.
+    fn with_starts(&mut self, start: &[Element], narrow: bool) {
         for digit in 0..10 {
             let digit = [start, &self.patterns[digit]].concat();
             self.patterns.push(digit);
         }
         (self.starts, self.data) = (10..20, 0..10);
         // Print other than these codes looks like shorter ones.
-        (self.shared, self.least) = (start.len(), 4);
+        (self.shared, self.narrow_start, self.least) = (start.len(), narrow, 4);
     }
 
     /// The edges of the character after another as modules after its start, each with its
@@ -521,6 +564,9 @@ struct Side {
     row: Row,
     inner: [f32; 2],
     reversed: bool,
+    /// Where [`NARROW_START`] elements begin that a symbol may start with, and their module
+    /// widths, once a symbology asked for them.
+    narrow: OnceCell<Vec<(f32, f32)>>,
 }
 
 /// The first of `symbologies` that reads in `profile`, gray levels of a row across the
@@ -546,11 +592,13 @@ pub fn read(
             row: Row::new(forward),
             inner,
             reversed: false,
+            narrow: OnceCell::new(),
         },
         Side {
             row: Row::new(backward),
             inner: [last - inner[1], last - inner[0]],
             reversed: true,
+            narrow: OnceCell::new(),
         },
     ];
     symbologies
@@ -571,7 +619,7 @@ fn read_one(symbology: Symbology, sides: &[Side; 2], faint: f32, px: f32) -> Opt
             shared: Vec::new(),
         };
         let mut found = Vec::new();
-        for start in follower.starts(side.inner, px) {
+        for start in follower.starts(side, px) {
             follower.follow(start, &mut found);
         }
         paths.extend(found.into_iter().map(|path| (side, path)));
@@ -579,6 +627,7 @@ fn read_one(symbology: Symbology, sides: &[Side; 2], faint: f32, px: f32) -> Opt
     paths.sort_by(|a, b| a.1.cost.total_cmp(&b.1.cost));
     let mut tried: Vec<(bool, &Path)> = Vec::new();
     let mut found: Option<Found> = None;
+    let mut failed = f32::INFINITY;
     for (side, path) in &paths {
         if tried
             .iter()
@@ -595,8 +644,8 @@ fn read_one(symbology: Symbology, sides: &[Side; 2], faint: f32, px: f32) -> Opt
         {
             continue;
         }
-        let Some((read, ends)) = Whole::new(code, &side.row, path).and_then(|w| w.read(symbology))
-        else {
+        let whole = Whole::new(code, &side.row, path);
+        let Some((read, ends)) = whole.and_then(|w| w.read(symbology, &mut failed)) else {
             continue;
         };
         if found.as_ref().is_none_or(|f| read.error < f.read.error) {
@@ -609,7 +658,8 @@ fn read_one(symbology: Symbology, sides: &[Side; 2], faint: f32, px: f32) -> Opt
             found = Some(Found { read, ends });
         }
     }
-    found
+    // The characters that fit far better are the printed ones, though their checks fail.
+    found.filter(|found| failed > 0.4 * found.read.error)
 }
 
 /// Whether a read without a check has so few characters that other print looks like it. The
@@ -618,6 +668,8 @@ fn read_one(symbology: Symbology, sides: &[Side; 2], faint: f32, px: f32) -> Opt
 fn short(symbology: Symbology, read: &Read) -> bool {
     let least = match symbology {
         Symbology::Itf | Symbology::Iata25 | Symbology::Datalogic25 => 6,
+        // With one or two check digits.
+        Symbology::Code11 => 5,
         _ => 4,
     };
     let stripes = symbology == Symbology::Msi && read.text.bytes().all(|digit| digit == b'5');
@@ -678,6 +730,21 @@ fn decode(symbology: Symbology, values: &[usize], stop: usize) -> Option<Read> {
                 Format::Pharmacode,
                 crate::multiformat::pharmacode::value(&bars)?.to_string(),
             )
+        }
+        Symbology::Code11 => (Format::Code11, code11::text(&values[1..])?),
+        Symbology::Telepen | Symbology::TelepenNumeric => {
+            let numeric = symbology == Symbology::TelepenNumeric;
+            let words = values[1..].iter().map(|&v| u8::try_from(v).ok());
+            let words: Vec<u8> = words.collect::<Option<_>>()?;
+            if values[0] != 128 + stop {
+                return None;
+            }
+            let format = if numeric {
+                Format::TelepenNumeric
+            } else {
+                Format::Telepen
+            };
+            (format, telepen::text(&words, stop, numeric)?)
         }
     };
     Some(Read {
@@ -821,36 +888,26 @@ impl Follower<'_> {
     }
 
     /// The best start patterns of the box.
-    fn starts(&mut self, inner: [f32; 2], px: f32) -> Vec<Start> {
+    fn starts(&mut self, side: &Side, px: f32) -> Vec<Start> {
         /// Module widths tried around that of the shared elements.
         const NEAR: [f32; 3] = [0.95, 1., 1.05];
         let code = self.code;
-        let length = inner[1] - inner[0];
-        let narrowest = width(&code.patterns[code.starts.start], code.ratios[0]);
-        let widest = (PITCH[1] / px).min(0.8 * length / narrowest);
-        let mut edges = vec![None; self.row.0.len()];
         let mut found = Vec::new();
-        let mut pitch = PITCH[0] / px;
-        while pitch < widest {
-            self.level = self.row.level(pitch);
-            let lefts = edges[self.level].get_or_insert_with(|| self.edges(self.level, inner));
-            for &(left, light) in &*lefts {
-                if light < CLEAR * pitch {
-                    continue;
-                }
-                if code.shared > 0 {
-                    found.extend(self.shared_start(left, pitch));
-                } else {
-                    self.compare_starts(left, pitch, &mut found);
-                }
-            }
-            pitch *= PITCH_RATIO;
-        }
-        if code.shared > 0 {
-            for start in apart(std::mem::take(&mut found), SHARED_KEPT) {
-                let Some((left, pitch)) = self.shared_place(start) else {
-                    continue;
-                };
+        if code.shared == 0 {
+            let narrowest = width(&code.patterns[code.starts.start], code.ratios[0]);
+            self.places(side.inner, px, narrowest, |follower, left, pitch| {
+                follower.compare_starts(left, pitch, &mut found);
+            });
+        } else {
+            let own;
+            let places = if code.narrow_start {
+                side.narrow
+                    .get_or_init(|| self.shared_places(side.inner, px))
+            } else {
+                own = self.shared_places(side.inner, px);
+                &own
+            };
+            for &(left, pitch) in places {
                 for share in NEAR {
                     let pitch = pitch * share;
                     self.level = self.row.level(pitch);
@@ -859,7 +916,41 @@ impl Follower<'_> {
             }
         }
         found.retain(|start| start.cost < START);
-        apart(found, STARTS)
+        apart(found, code.tried)
+    }
+
+    /// Call `look` with every edge where a symbol may start and every module width that a
+    /// pattern of `modules` modules can have in the box.
+    fn places(
+        &mut self,
+        inner: [f32; 2],
+        px: f32,
+        modules: f32,
+        mut look: impl FnMut(&mut Self, f32, f32),
+    ) {
+        let widest = (PITCH[1] / px).min(0.8 * (inner[1] - inner[0]) / modules);
+        let mut edges = vec![None; self.row.0.len()];
+        let mut pitch = PITCH[0] / px;
+        while pitch < widest {
+            self.level = self.row.level(pitch);
+            let lefts = edges[self.level].get_or_insert_with(|| self.edges(self.level, inner));
+            for &(left, light) in &*lefts {
+                if light >= CLEAR * pitch {
+                    look(self, left, pitch);
+                }
+            }
+            pitch *= PITCH_RATIO;
+        }
+    }
+
+    /// Where the elements that all start patterns share begin, and their module widths.
+    fn shared_places(&mut self, inner: [f32; 2], px: f32) -> Vec<(f32, f32)> {
+        let mut found = Vec::new();
+        self.places(inner, px, NARROW_MODULES, |follower, left, pitch| {
+            found.extend(follower.shared_start(left, pitch));
+        });
+        let kept = apart(found, SHARED_KEPT).into_iter();
+        kept.filter_map(|start| self.shared_place(start)).collect()
     }
 
     /// The first edge and module width of the shared elements of `start` by least squares.

@@ -15,11 +15,11 @@ use crate::multiformat::numeric::usize_f32;
 const ALPHABET: &[u8; 11] = b"0123456789-";
 
 /// Wide elements per character as five bits, the first element highest.
-const PATTERNS: [u8; 11] = [
+pub(crate) const PATTERNS: [u8; 11] = [
     0b00001, 0b10001, 0b01001, 0b11000, 0b00101, 0b10100, 0b01100, 0b00011, 0b10010, 0b10000,
     0b00100,
 ];
-const START_STOP: u8 = 0b00110;
+pub(crate) const START_STOP: u8 = 0b00110;
 
 fn value(pattern: u8) -> Option<usize> {
     PATTERNS.iter().position(|&p| p == pattern)
@@ -36,15 +36,26 @@ fn check(values: &[usize], cycle: usize) -> usize {
         % 11
 }
 
+/// Whether `values` are at least two data characters and two valid check digits.
+pub(crate) fn checked_twice(values: &[usize]) -> bool {
+    let n = values.len();
+    n >= 4
+        && check(&values[..n - 2], 10) == values[n - 2]
+        && check(&values[..n - 1], 9) == values[n - 1]
+}
+
 /// Whether `values` are at least two data characters and their valid check
 /// digits: one character checks itself.
 fn checked(values: &[usize]) -> bool {
     let n = values.len();
-    let two = n >= 4 && check(&values[..n - 2], 10) == values[n - 2] && {
-        check(&values[..n - 1], 9) == values[n - 1]
-    };
-    let one = (3..=11).contains(&n) && check(&values[..n - 1], 10) == values[n - 1];
-    two || one
+    let once = (3..=11).contains(&n) && check(&values[..n - 1], 10) == values[n - 1];
+    once || checked_twice(values)
+}
+
+/// The text of the characters `values`, if their check digits are valid.
+pub(crate) fn text(values: &[usize]) -> Option<String> {
+    let characters = values.iter().map(|&v| char::from(ALPHABET[v]));
+    checked(values).then(|| characters.collect())
 }
 
 /// Code 11 runs starting at bar `s`; `r[s - 1]` must be the left quiet zone.
@@ -96,9 +107,7 @@ pub(crate) fn decode(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
 /// Check the elements of start, `values` and stop against one narrow/wide
 /// model, the check digits and both quiet zones.
 fn finish(r: &[f32], s: usize, end: usize, values: &[usize]) -> Option<Read> {
-    if !checked(values) {
-        return None;
-    }
+    let text = text(values)?;
     let wides = |pattern: u8| (0..5).map(move |i| pattern & (16 >> i) != 0);
     let mut classes = Vec::with_capacity(end - s);
     let characters = std::iter::once(START_STOP)
@@ -151,7 +160,6 @@ fn finish(r: &[f32], s: usize, end: usize, values: &[usize]) -> Option<Read> {
     if error > 0.2 {
         return None;
     }
-    let text = values.iter().map(|&v| char::from(ALPHABET[v])).collect();
     Some(Read::new(Format::Code11, text, [s, end], error))
 }
 
