@@ -14,6 +14,7 @@ use crate::multiformat::numeric::{f32_u8, f32_usize, usize_f32};
 use crate::multiformat::resample::cubic_weights;
 use crate::multiformat::{Detection, databar, expanded, linear, reverse_runs};
 use std::array::from_fn;
+use std::ops::Range;
 use std::sync::OnceLock;
 
 mod patterns;
@@ -31,7 +32,10 @@ const ROW: f32 = 1.;
 /// Pixels around a symbol in which its finders lie.
 const MARGIN: f32 = 2.;
 /// Largest error of the runs of a finder that is compared.
-const FINDER_ERROR: f32 = 0.3;
+const FINDER_ERROR: f32 = 0.22;
+/// Least correlation of a row with a drawn finder at the place of its runs, before places
+/// around it are tried.
+const ROUGHLY_LIKE: f32 = 0.8;
 /// Correlation of a row with a drawn finder and with a drawn character that reads it, and
 /// with both where the row before reads them.
 const FINDER_LIKE: f32 = 0.95;
@@ -103,8 +107,11 @@ fn runs(edges: &[f32]) -> Vec<f32> {
     edges.windows(2).map(|pair| pair[1] - pair[0]).collect()
 }
 
-/// The darkness of a row at each sample.
-struct Row(Vec<f32>);
+/// The darkness of a row at each sample from sample `from` on.
+struct Row {
+    from: usize,
+    dark: Vec<f32>,
+}
 
 impl Row {
     /// The edges between bars and spaces, where the row crosses the middle between a
@@ -112,11 +119,11 @@ impl Row {
     /// starts with a bar.
     fn edges(&self) -> (Vec<f32>, bool) {
         let mut counts = [0_usize; 256];
-        for &v in &self.0 {
+        for &v in &self.dark {
             counts[usize::from(f32_u8(v))] += 1;
         }
         let level = |share: usize| {
-            let mut left = self.0.len() * share / 100;
+            let mut left = self.dark.len() * share / 100;
             let place = counts.iter().position(|&count| {
                 let found = count > left;
                 left = left.saturating_sub(count);
@@ -126,9 +133,9 @@ impl Row {
         };
         let turn = ((level(95) - level(5)) * 0.07).max(5.);
         let mut turns: Vec<(usize, f32)> = Vec::new();
-        let (mut low, mut high) = ((0, self.0[0]), (0, self.0[0]));
+        let (mut low, mut high) = ((0, self.dark[0]), (0, self.dark[0]));
         let mut rising = None;
-        for (i, &v) in self.0.iter().enumerate() {
+        for (i, &v) in self.dark.iter().enumerate() {
             if v < low.1 {
                 low = (i, v);
             }
@@ -146,18 +153,18 @@ impl Row {
             }
         }
         turns.extend(rising.map(|rising| if rising { high } else { low }));
-        let mut edges = vec![0.];
+        let mut edges = vec![usize_f32(self.from)];
         for pair in turns.windows(2) {
             let [(from, a), (to, b)] = [pair[0], pair[1]];
             let middle = f32::midpoint(a, b);
             let i = (from + 1..to)
-                .find(|&i| (self.0[i] >= middle) == (b > a))
+                .find(|&i| (self.dark[i] >= middle) == (b > a))
                 .unwrap_or(to);
-            let (before, after) = (self.0[i - 1], self.0[i]);
+            let (before, after) = (self.dark[i - 1], self.dark[i]);
             let part = (middle - before) / (after - before);
-            edges.push(usize_f32(i) - 0.5 + part.clamp(0., 1.));
+            edges.push(usize_f32(self.from + i) - 0.5 + part.clamp(0., 1.));
         }
-        edges.push(usize_f32(self.0.len()));
+        edges.push(usize_f32(self.from + self.dark.len()));
         (edges, turns.len() > 1 && turns[0].1 > turns[1].1)
     }
 
@@ -166,9 +173,10 @@ impl Row {
     /// Returns its length after that.
     fn look(&self, bank: &Bank, end: f32, module: f32, inverse: bool, seen: &mut Vec<f32>) -> f32 {
         let sign = if inverse { -1. } else { 1. };
+        let from = usize_f32(self.from) + 0.5;
         let places = bank.places(end, module);
         seen.clear();
-        seen.extend(places.map(|x| sign * interpolate(&self.0, x - 0.5)));
+        seen.extend(places.map(|x| sign * interpolate(&self.dark, x - from)));
         centre(seen)
     }
 
@@ -236,7 +244,8 @@ impl Row {
             } else {
                 best.0.3..best.0.3 + 1
             };
-            for i in 0..9_u8 {
+            // The middle one comes first.
+            for i in [4_u8, 0, 1, 2, 3, 5, 6, 7, 8] {
                 let at = [f32::from(i % 3) - 1., f32::from(i / 3) - 1.];
                 let at: [f32; 2] = from_fn(|i| centre[i] + size[i] * at[i]);
                 let module = module * (1. + at[1]);
@@ -250,6 +259,9 @@ impl Row {
                             place = at;
                         }
                     }
+                }
+                if best.1 < ROUGHLY_LIKE {
+                    return None;
                 }
             }
             if best.1 < enough {
@@ -522,16 +534,22 @@ impl Symbols {
     }
 }
 
-/// The darkness of `columns` places from `from` on, `step` apart, on the cubic surface
-/// through the pixels.
-fn sample(gray: &[u8], [w, h]: [usize; 2], from: [f32; 2], step: [f32; 2], columns: usize) -> Row {
+/// The darkness of the places `columns` in steps of `step` from `from` on, on the cubic
+/// surface through the pixels.
+fn sample(
+    gray: &[u8],
+    [w, h]: [usize; 2],
+    from: [f32; 2],
+    step: [f32; 2],
+    columns: Range<usize>,
+) -> Row {
     static WEIGHTS: OnceLock<[[f32; 4]; 64]> = OnceLock::new();
     let weights = WEIGHTS.get_or_init(|| from_fn(|i| cubic_weights(usize_f32(i) / 64.)));
     let place = |v: f32, end: usize| {
         let v = f32_usize(v.clamp(0., usize_f32(end - 1)) * 64. + 0.5);
         (v / 64, &weights[v % 64])
     };
-    let row = (0..columns).map(|i| {
+    let dark = columns.clone().map(|i| {
         let ((x, across), (y, down)) = (
             place(from[0] - 0.5 + step[0] * usize_f32(i), w),
             place(from[1] - 0.5 + step[1] * usize_f32(i), h),
@@ -557,7 +575,10 @@ fn sample(gray: &[u8], [w, h]: [usize; 2], from: [f32; 2], step: [f32; 2], colum
         let light = lines.sum::<f32>().clamp(low - beyond, high + beyond);
         (255. - light).clamp(0., 255.)
     });
-    Row(row.collect())
+    Row {
+        from: columns.start,
+        dark: dark.collect(),
+    }
 }
 
 /// The rows across a patch of an image.
@@ -610,7 +631,17 @@ impl Rows<'_> {
             |sample: f32| self.to_image([start + (sample + 0.5) / SCALE, self.along(line)], slope);
         let (from, to) = (place(0.), place(1.));
         let step = from_fn(|i| to[i] - from[i]);
-        let row = sample(self.gray, self.size, from, step, self.columns());
+        // Only the part of the row on the image is read, if a finder has room there.
+        let mut ends = [0., usize_f32(self.columns())];
+        for i in 0..2 {
+            let [a, b] = [0., usize_f32(self.size[i])].map(|end| (end - from[i]) / step[i]);
+            ends = [ends[0].max(a.min(b)), ends[1].min(a.max(b))];
+        }
+        let [start, end] = ends.map(f32_usize);
+        if end < start + FINDER {
+            return Vec::new();
+        }
+        let row = sample(self.gray, self.size, from, step, start..end);
         let (edges, first_black) = row.edges();
         let taken = |sample: f32| is_known(known, place(sample));
         row.pieces(self.mask, &edges, first_black, last, taken)
