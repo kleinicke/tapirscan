@@ -260,22 +260,18 @@ impl Scanner {
         diagnostics: bool,
     ) -> Result<InspectionResult, Error> {
         let formats = options.formats.unwrap_or(self.options.formats);
-        let mut result = self.scan_frame(
-            start,
-            source,
-            size,
-            formats,
-            diagnostics,
-            options.stop_after_first,
-        )?;
-        if self.options.mode == Mode::High {
-            self.scan_copies(
-                start,
-                source,
-                formats,
-                options.stop_after_first,
-                &mut result,
-            )?;
+        let high = self.options.mode == Mode::High;
+        let settings = scanner::ScanOptions {
+            effort: self.effort()?,
+            stop_after_first: options.stop_after_first,
+            include_regions: diagnostics,
+            retain_diagnostics: diagnostics,
+            parallel: self.options.parallel,
+            partly_read: false,
+        };
+        let mut result = self.scan_frame(start, source, size, formats, settings)?;
+        if high {
+            self.scan_copies(start, source, formats, settings, &mut result)?;
         }
         if options.stop_after_first {
             result.barcodes.truncate(1);
@@ -289,6 +285,18 @@ impl Scanner {
         Ok(result)
     }
 
+    fn effort(&self) -> Result<scanner::Effort, Error> {
+        match self.options.mode {
+            Mode::Low => Ok(scanner::Effort::Low),
+            Mode::Medium | Mode::High if cfg!(feature = "mode-medium") => {
+                Ok(scanner::Effort::Medium)
+            }
+            Mode::Medium | Mode::High => Err(Error::InvalidOptions(
+                "selected scanner mode is not enabled in this build",
+            )),
+        }
+    }
+
     /// One engine scan of the whole of `source`.
     fn scan_frame(
         &mut self,
@@ -296,27 +304,10 @@ impl Scanner {
         source: Gray<'_>,
         size: [usize; 2],
         formats: Formats,
-        diagnostics: bool,
-        stop_after_first: bool,
+        mut settings: scanner::ScanOptions,
     ) -> Result<InspectionResult, Error> {
-        use scanner::Effort;
-        let effort = match self.options.mode {
-            Mode::Low => Effort::Low,
-            Mode::Medium | Mode::High if cfg!(feature = "mode-medium") => Effort::Medium,
-            Mode::Medium | Mode::High => {
-                return Err(Error::InvalidOptions(
-                    "selected scanner mode is not enabled in this build",
-                ));
-            }
-        };
-        let settings = scanner::ScanOptions {
-            effort,
-            // Derived Code 39 variants may discard a decoded base symbol.
-            stop_after_first: stop_after_first && !code39_variants::selected(formats.bits()),
-            include_regions: diagnostics,
-            retain_diagnostics: diagnostics,
-            parallel: self.options.parallel,
-        };
+        // Derived Code 39 variants may discard a decoded base symbol.
+        settings.stop_after_first &= !code39_variants::selected(formats.bits());
         let addons = self.options.ean_add_on_policy;
         let selected = code39_variants::engine_bits(formats.bits());
         let engine = &mut self.engine;
@@ -339,13 +330,16 @@ impl Scanner {
         start: &timer::Timer,
         source: Gray<'_>,
         formats: Formats,
-        stop_after_first: bool,
+        mut settings: scanner::ScanOptions,
         result: &mut InspectionResult,
     ) -> Result<(), Error> {
         use crate::scanner::formats::covers as read_covers;
         let mut pixels = std::borrow::Cow::Borrowed(source.data);
+        settings.include_regions = false;
+        settings.retain_diagnostics = false;
         for alteration in copies::alterations(source.width, source.height) {
-            if stop_after_first && !result.barcodes.is_empty() {
+            settings.partly_read = !result.barcodes.is_empty();
+            if settings.stop_after_first && settings.partly_read {
                 break;
             }
             let matrix = |read: &&Barcode| read.format as u64 & Formats::MATRIX.bits() != 0;
@@ -361,7 +355,7 @@ impl Scanner {
             };
             let image = copy.image();
             let size = [image.width, image.height];
-            let scan = self.scan_frame(start, image, size, formats, false, stop_after_first)?;
+            let scan = self.scan_frame(start, image, size, formats, settings)?;
             for mut barcode in scan.barcodes {
                 copy.to_source(&mut barcode.polygon);
                 let known = &mut result.barcodes;

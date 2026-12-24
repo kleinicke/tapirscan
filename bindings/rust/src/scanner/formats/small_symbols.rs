@@ -315,6 +315,7 @@ mod tests {
             include_regions: false,
             retain_diagnostics: false,
             parallel: false,
+            partly_read: false,
         }
     }
 

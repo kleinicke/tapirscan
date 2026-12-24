@@ -66,6 +66,9 @@ pub struct ScanOptions {
     /// Run the formats of one scan on separate threads where the host allows it.
     /// Results are identical either way; WebAssembly always scans on one thread.
     pub parallel: bool,
+    /// Other symbols of the image are read already: leave out the steps for an image in
+    /// which nothing at all is read.
+    pub partly_read: bool,
 }
 impl Default for ScanOptions {
     fn default() -> Self {
@@ -75,6 +78,7 @@ impl Default for ScanOptions {
             include_regions: false,
             retain_diagnostics: false,
             parallel: true,
+            partly_read: false,
         }
     }
 }

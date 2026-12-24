@@ -147,7 +147,7 @@ impl Scanner {
         let start = crate::timer::Timer::start();
         let Retail { boxes, reads, .. } = self.scan_retail(image, options, &[], EAN13);
         let mut found = linear_duplicates::merge_output(reads.long, image);
-        if found.is_empty() {
+        if found.is_empty() && !options.partly_read {
             found = self.look_again(image, options, EAN13, &reads.tried);
         }
         let unread = unread_boxes(options, &boxes.proposals);
@@ -236,6 +236,7 @@ impl Scanner {
                 ));
             }
             if mask & DATA_MATRIX != 0
+                && !options.partly_read
                 && reads.is_empty()
                 && extras.iter().all(|scan| scan.barcodes.is_empty())
             {
@@ -263,7 +264,7 @@ impl Scanner {
                 return first;
             }
         }
-        if reads.is_empty() {
+        if reads.is_empty() && !options.partly_read {
             let tried = retail
                 .as_ref()
                 .map_or(&[][..], |retail| &retail.reads.tried);
