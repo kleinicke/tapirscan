@@ -41,7 +41,7 @@ const SHADE: f32 = 0.1;
 /// Changes between light and dark along a symbol, in shares of its edges, most of which
 /// strong blur hides and to which noise adds, and the least change that counts, in shares of
 /// the contrast of the box.
-const CHANGES: RangeInclusive<f32> = 0.28..=1.15;
+const CHANGES: RangeInclusive<f32> = 0.32..=1.15;
 const CHANGE: f32 = 0.05;
 /// Changes along the row of a label on dark ground, in shares of the edges of its symbol.
 const WHOLE: RangeInclusive<f32> = 0.8..=1.4;
