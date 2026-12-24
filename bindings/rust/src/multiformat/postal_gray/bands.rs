@@ -1,7 +1,10 @@
 //! Where postal symbols may lie: long dark bands of the gray levels, whether their bars
 //! show apart or not.
 use crate::multiformat::four_state::{Piece, long_pieces};
-use crate::multiformat::numeric::{f32_isize, f32_usize, f64_f32, f64_usize, isize_f32, usize_f32};
+use crate::multiformat::numeric::{
+    f32_i32, f32_isize, f32_usize, f64_f32, f64_usize, i32_f32, i32_usize, isize_f32, usize_f32,
+};
+use std::array::from_fn;
 
 /// A straight dark band: its middle, unit direction, length and height.
 #[derive(Clone, Copy, Debug)]
@@ -95,15 +98,59 @@ impl Frame {
         }
     }
 
-    /// Darkness at image point `p`, bilinear between pixel centres and clamped to the frame.
-    pub(super) fn dark(&self, p: [f32; 2]) -> f32 {
-        let x = (p[0] - 0.5).clamp(0., usize_f32(self.width - 2));
-        let y = (p[1] - 0.5).clamp(0., usize_f32(self.height - 2));
-        let (left, top) = (f32_usize(x), f32_usize(y));
-        let (fx, fy) = (x - usize_f32(left), y - usize_f32(top));
-        let at = top * self.width + left;
-        let row = |at: usize| self.light[at] * (1. - fx) + self.light[at + 1] * fx;
-        255. - row(at) * (1. - fy) - row(at + self.width) * fy
+    /// The darkness at `count` points from `start` on, each a `step` further, into `out`: bilinear
+    /// between pixel centres and clamped to the frame.
+    fn line(&self, start: [f32; 2], step: [f32; 2], count: usize, out: &mut Vec<f32>) {
+        const LANES: usize = 4;
+        const STEPS: [f32; LANES] = [0., 1., 2., 3.];
+        let ends = [self.width, self.height].map(|size| usize_f32(size - 2));
+        out.clear();
+        // A few points at a time.
+        for first in (0..count).step_by(LANES) {
+            let first = [0, 1].map(|i| start[i] - 0.5 + usize_f32(first) * step[i]);
+            let x: [f32; LANES] = from_fn(|k| (first[0] + STEPS[k] * step[0]).clamp(0., ends[0]));
+            let y: [f32; LANES] = from_fn(|k| (first[1] + STEPS[k] * step[1]).clamp(0., ends[1]));
+            let left: [i32; LANES] = from_fn(|k| f32_i32(x[k]));
+            let top: [i32; LANES] = from_fn(|k| f32_i32(y[k]));
+            let cells: [[f32; 4]; LANES] = from_fn(|k| {
+                let at = i32_usize(top[k]) * self.width + i32_usize(left[k]);
+                let (upper, lower) = (&self.light[at..at + 2], &self.light[at + self.width..]);
+                [upper[0], upper[1], lower[0], lower[1]]
+            });
+            let dark: [f32; LANES] = from_fn(|k| {
+                let [fx, fy] = [x[k] - i32_f32(left[k]), y[k] - i32_f32(top[k])];
+                let cell = cells[k];
+                let upper = cell[0] + (cell[1] - cell[0]) * fx;
+                let lower = cell[2] + (cell[3] - cell[2]) * fx;
+                255. - upper - (lower - upper) * fy
+            });
+            out.extend(dark);
+        }
+        out.truncate(count);
+    }
+
+    /// Mean darkness over places `across` a band, at `n` places along it from `from` on, each
+    /// a `step` further.
+    pub(super) fn strip(
+        &self,
+        (centre, axis): ([f32; 2], [f32; 2]),
+        across: impl ExactSizeIterator<Item = f32>,
+        (from, step): (f32, f32),
+        n: usize,
+    ) -> Vec<f32> {
+        let count = usize_f32(across.len());
+        let (mut sums, mut line) = (vec![0.; n], Vec::new());
+        for v in across {
+            let start = point(centre, axis, from, v);
+            self.line(start, axis.map(|a| step * a), n, &mut line);
+            for (sum, dark) in sums.iter_mut().zip(&line) {
+                *sum += dark;
+            }
+        }
+        for sum in &mut sums {
+            *sum /= count;
+        }
+        sums
     }
 
     /// Whether `p` lies in the frame, and at least `margin` pixels from its border.
@@ -245,16 +292,15 @@ fn across(
     share: f32,
 ) -> Span {
     let half = f32_isize((2. * reach).ceil());
-    let steps = f32_isize((window / 2.).ceil()).clamp(1, 48);
+    let steps = f32_usize((window / 2.).ceil()).clamp(1, 48);
+    let count = 2 * steps + 1;
+    let step = axis.map(|a| a * window / 2. / usize_f32(steps));
+    let mut line = Vec::new();
     let profile: Vec<f32> = (-half..=half)
         .map(|v| {
-            let sum: f32 = (-steps..=steps)
-                .map(|u| {
-                    let u = isize_f32(u) * window / 2. / isize_f32(steps);
-                    frame.dark(point(centre, axis, u, isize_f32(v) / 2.))
-                })
-                .sum();
-            sum / isize_f32(2 * steps + 1)
+            let start = point(centre, axis, -window / 2., isize_f32(v) / 2.);
+            frame.line(start, step, count, &mut line);
+            line.iter().sum::<f32>() / usize_f32(count)
         })
         .collect();
     let place = |i: usize| (usize_f32(i) - isize_f32(half)) / 2.;
@@ -410,23 +456,11 @@ fn line(middles: &[[f32; 2]], stiff: f32) -> [f32; 2] {
 fn edges(frame: &Frame, centre: [f32; 2], axis: [f32; 2], ends: [f32; 2], height: f32) -> [f32; 2] {
     let from = ends[0] - 2. * height;
     let count = f32_usize(2. * (ends[1] - ends[0] + 4. * height)) + 1;
-    let half = f32_isize(0.9 * height).clamp(1, 8);
-    let dark: Vec<f32> = (0..count)
-        .map(|i| {
-            let u = from + usize_f32(i) / 2.;
-            let sum: f32 = (-half..=half)
-                .map(|v| {
-                    frame.dark(point(
-                        centre,
-                        axis,
-                        u,
-                        isize_f32(v) * 0.45 * height / isize_f32(half),
-                    ))
-                })
-                .sum();
-            sum / isize_f32(2 * half + 1)
-        })
-        .collect();
+    let half = f32_usize(0.9 * height).clamp(1, 8);
+    let lines = 2 * half + 1;
+    let over =
+        (0..lines).map(|v| (usize_f32(v) - usize_f32(half)) * 0.45 * height / usize_f32(half));
+    let dark = frame.strip((centre, axis), over, (from, 0.5), count);
     // Over about the spacing of the bars.
     let around = f32_usize(0.2 * height).max(2);
     let smooth = |i: usize| {
@@ -449,4 +483,32 @@ fn edges(frame: &Frame, centre: [f32; 2], axis: [f32; 2], ends: [f32; 2], height
         edge(&mut (0..=first).rev(), ends[0]),
         edge(&mut (last..count), ends[1]),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lines_are_bilinear_and_end_with_the_frame() {
+        let (width, height) = (9, 7);
+        // Light that rises by 3 a column and 5 a row, so that any place is exact.
+        let light = (0..width * height).map(|i| usize_f32(3 * (i % width) + 5 * (i / width)));
+        let frame = Frame {
+            light: light.collect(),
+            width,
+            height,
+        };
+        let (start, step) = ([1.25, 0.75], [0.9, 0.4]);
+        let mut line = Vec::new();
+        for n in [0, 1, 4, 11] {
+            frame.line(start, step, n, &mut line);
+            assert_eq!(line.len(), n);
+            for (i, dark) in line.iter().enumerate() {
+                let [x, y] = [0, 1].map(|k| start[k] - 0.5 + usize_f32(i) * step[k]);
+                let expected = 255. - 3. * x.clamp(0., 7.) - 5. * y.clamp(0., 5.);
+                assert!((dark - expected).abs() < 1e-3);
+            }
+        }
+    }
 }

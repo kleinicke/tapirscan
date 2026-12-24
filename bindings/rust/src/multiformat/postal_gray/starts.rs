@@ -1,7 +1,7 @@
 //! Where the bars of a symbol may lie in a band: every number of bars laid between the ends
 //! of the band with a little play, and drawn along strips of it with the bars that fit best.
 //! A drawing costs no more than a few lookups for each bar, so all of them can be tried.
-use super::bands::{Band, Frame, point};
+use super::bands::{Band, Frame};
 use super::fit::{Group, Kind};
 use crate::multiformat::blur::{System, bell, dot, interpolate, phi};
 use crate::multiformat::numeric::{f32_usize, usize_f32};
@@ -82,14 +82,8 @@ impl Strips {
         let count = f32_usize((band.length + 2. * pad) / STEP) + 1;
         let strip = |strip: [f32; 2]| -> Vec<f32> {
             let over = across(strip).map(|share| (share - 0.5) * band.height);
-            let dark = |i: usize| {
-                let at = |&v: &f32| {
-                    let along = from + usize_f32(i) * STEP;
-                    frame.dark(point(band.centre, band.axis, along, v))
-                };
-                over.iter().map(at).sum::<f32>() / usize_f32(ACROSS)
-            };
-            (0..count).map(dark).collect()
+            let line = (band.centre, band.axis);
+            frame.strip(line, over.into_iter(), (from, STEP), count)
         };
         let mut dark: Vec<Vec<f32>> = strips(two).iter().map(|&s| strip(s)).collect();
 
