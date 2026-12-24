@@ -125,7 +125,8 @@ pub(super) fn read(image: Gray<'_>, selected: u64, options: ScanOptions, scans: 
             }
         } else {
             *failures += 1;
-            if *failures > patience || blob.upright || !blob.textured {
+            // Crops of slender blobs cost much, and nearly all of them show a line of print.
+            if *failures > patience || blob.upright || !blob.textured || blob.is_slender() {
                 continue;
             }
         }
