@@ -157,7 +157,7 @@ fn around(
 fn widened_ink(gray: &[u8], w: usize, h: usize, cells: &Cells) -> Vec<bool> {
     let (columns, rows) = (cells.columns, h / CELL);
     let mut ink = vec![false; w * h];
-    let (mut cuts, mut dark) = (Vec::new(), Vec::new());
+    let (mut cuts, mut dark, mut spread) = (Vec::new(), Vec::new(), Vec::new());
     for cy in 0..rows {
         let line = &cells.textured[cy * columns..(cy + 1) * columns];
         let mut end = 0;
@@ -168,7 +168,7 @@ fn widened_ink(gray: &[u8], w: usize, h: usize, cells: &Cells) -> Vec<bool> {
                 continue;
             }
             cuts.clear();
-            cuts.extend((start..end).map(|cx| {
+            cuts.extend((start..end).flat_map(|cx| {
                 let near = around(cy * columns + cx, columns, rows);
                 let (sum, count) = near.fold((0, 0), |(sum, count), line| {
                     let line = &cells.brightness[line];
@@ -177,25 +177,21 @@ fn widened_ink(gray: &[u8], w: usize, h: usize, cells: &Cells) -> Vec<bool> {
                         count + 1_u32.max(length(line)),
                     )
                 });
-                u8::try_from((sum / count).saturating_sub(MARGIN)).unwrap_or(u8::MAX)
+                [u8::try_from((sum / count).saturating_sub(MARGIN)).unwrap_or(u8::MAX); CELL]
             }));
             let (x0, wide) = (start * CELL, run.len() * CELL);
             for y in cy * CELL..(cy + 1) * CELL {
+                let levels = gray[y * w + x0..][..wide].iter();
                 dark.clear();
-                dark.resize(wide + 2, false);
-                let pixels = gray[y * w + x0..][..wide].as_chunks::<CELL>().0;
-                let targets = dark[1..].as_chunks_mut::<CELL>().0.iter_mut();
-                for ((target, pixels), cut) in targets.zip(pixels).zip(&cuts) {
-                    for (target, value) in target.iter_mut().zip(pixels) {
-                        *target = value < cut;
-                    }
-                }
+                dark.push(false);
+                dark.extend(levels.zip(&cuts).map(|(level, cut)| level < cut));
+                dark.push(false);
+                spread.clear();
+                spread.extend(dark.windows(3).map(|near| near[0] | near[1] | near[2]));
                 for row in y.saturating_sub(1)..(y + 2).min(h) {
                     let target = &mut ink[row * w + x0..][..wide];
-                    for shift in 0..3 {
-                        for (ink, dark) in target.iter_mut().zip(&dark[shift..]) {
-                            *ink |= dark;
-                        }
+                    for (ink, dark) in target.iter_mut().zip(&spread) {
+                        *ink |= dark;
                     }
                 }
             }
