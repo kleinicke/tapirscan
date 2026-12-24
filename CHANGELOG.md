@@ -14,6 +14,8 @@
 - Code 128 and Code 93 codes with a scratch, or with a character that blur leaves in doubt, are
   read more often, because the check character settles that one: of 1,000 drawn damaged codes,
   Medium reads 969 instead of 877 and Low 774 instead of 695.
+- QR Codes with modules about one pixel wide are read more often: of 893 photographed codes,
+  Medium reads 610 instead of 595 and Low 600 instead of 584.
 - Data Matrix codes on tilted, blurred or weakly printed packages are read more often: of 793
   photographed codes, Medium reads 672 instead of 654 and Low 641 instead of 616.
 - With the EAN and UPC formats alone, a part of a longer code, such as Code 128, is no longer

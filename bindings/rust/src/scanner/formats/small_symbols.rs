@@ -9,7 +9,7 @@ use crate::multiformat::qr_detect::{FinderTriple, decode_gray, finder_triples, g
 use crate::multiformat::regions::{Region, area};
 use crate::multiformat::small_symbols::find;
 use crate::multiformat::{Detection, Scan};
-use crate::scanner::{Effort, Gray, ScanOptions, matrix_frontend};
+use crate::scanner::{Gray, ScanOptions, matrix_frontend};
 
 /// The formats read here, in the order they are tried.
 const FORMATS: [u64; 5] = [QR_CODE, DATA_MATRIX, AZTEC, MICRO_QR_CODE, MAXI_CODE];
@@ -110,7 +110,7 @@ pub(super) fn read(image: Gray<'_>, selected: u64, options: ScanOptions, scans: 
         let mut images = Thresholds::new(&crop.pixels, crop.width, crop.height);
         for index in 0..formats.len() {
             let size = [crop.width, crop.height];
-            let mut reads = read_crop(&mut images, size, formats[index], options.effort);
+            let mut reads = read_crop(&mut images, size, formats[index], options);
             for read in &mut reads {
                 read.polygon = read.polygon.map(|point| crop.to_image(point));
             }
@@ -313,14 +313,15 @@ fn is_read(quad: &[[f32; 2]; 4], scans: &[Scan], barcodes: &[Detection]) -> bool
     reads.any(|read| centre_inside(quad, &read.polygon) || centre_inside(&read.polygon, quad))
 }
 
-/// The symbols of one format on a crop of the given `size`.
+/// The symbols of one format on a crop of the given `size`. The finder patterns of a small QR
+/// or Micro QR Code show in the gray levels of the enlarged crop, if not in those of the image.
 fn read_crop(
     images: &mut Thresholds<'_>,
     size: [usize; 2],
     format: u64,
-    effort: Effort,
+    options: ScanOptions,
 ) -> Vec<Detection> {
-    let pixels = images.gray();
+    let (pixels, effort) = (images.gray(), options.effort);
     matrix_frontend::with_parallel(false, || {
         let mut scan = scan_reader_with(pixels, size, effort.request(format, 1), images);
         if effort.is_medium() {
@@ -329,6 +330,10 @@ fn read_crop(
             scan.barcodes.extend(more);
         }
         let mut reads = scan.barcodes;
+        if reads.is_empty() && format & (QR_CODE | MICRO_QR_CODE) != 0 {
+            let image = Gray::new(pixels, size[0], size[1]);
+            reads = read_finders(image, &reduced(image), format, options, &[]);
+        }
         // An Aztec Rune has so few modules that print can look like one.
         reads.retain(|read| format != AZTEC || !is_rune(&read.text));
         reads
@@ -343,6 +348,7 @@ fn is_rune(text: &str) -> bool {
 mod tests {
     use super::*;
     use crate::multiformat::numeric::{f32_u8, f32_usize, usize_f32};
+    use crate::scanner::Effort;
     use crate::scanner::formats::scan_reader;
     use crate::scanner::formats::upscale_tests::QR;
 
@@ -489,6 +495,19 @@ mod tests {
             assert_eq!(scan.barcodes.len(), 16);
             assert!(scan.barcodes.iter().all(|read| read.text == "TAPIRSCAN"));
         }
+    }
+
+    #[test]
+    fn finder_patterns_seen_only_on_the_crop_place_a_symbol() {
+        let pixels = turned(&QR, 1.1, 0.7, [70., 90.], (0.1, SIDE));
+        let image = square(&pixels);
+        assert!(read_finders(image, &reduced(image), QR_CODE, ALL, &[]).is_empty());
+        let scan = read(image, QR_CODE, ALL, &[]);
+        assert_eq!(scan.barcodes.len(), 1);
+        assert_eq!(scan.barcodes[0].text, "TAPIRSCAN");
+        let place = |axis: usize| scan.barcodes[0].polygon.iter().map(|p| p[axis] / 4.).sum();
+        let [x, y]: [f32; 2] = [place(0), place(1)];
+        assert!((x - 70.).abs() < 1. && (y - 90.).abs() < 1., "{x} {y}");
     }
 
     #[test]
