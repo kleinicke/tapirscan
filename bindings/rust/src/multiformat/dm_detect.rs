@@ -59,6 +59,8 @@ pub(crate) fn quad(mut poly: Vec<Point>) -> Option<[Point; 4]> {
     }
     Some([poly[0], poly[1], poly[2], poly[3]])
 }
+/// Most sides of a hull, the longest ones, that an enclosing quadrilateral is made of.
+const EDGES: usize = 12;
 // Intersect supporting hull edges to retain a missing white corner. Simply
 // deleting hull vertices gives an inscribed quadrilateral and clips that corner.
 pub(crate) fn enclosing_quad(poly: &[Point], limited: &mut bool) -> Option<[Point; 4]> {
@@ -74,8 +76,8 @@ pub(crate) fn enclosing_quad(poly: &[Point], limited: &mut bool) -> Option<[Poin
         .collect();
     let mut edges: Vec<_> = (0..poly.len()).collect();
     edges.sort_by(|&a, &b| lengths[b].total_cmp(&lengths[a]));
-    *limited |= edges.len() > 12;
-    edges.truncate(12);
+    *limited |= edges.len() > EDGES;
+    edges.truncate(EDGES);
     edges.sort_unstable();
     let lines: Vec<_> = edges
         .iter()
@@ -90,7 +92,7 @@ pub(crate) fn enclosing_quad(poly: &[Point], limited: &mut bool) -> Option<[Poin
     // Many four-edge combinations share an edge pair: look up its corner and the lines that
     // the corner lies inside of. Whether it lies on its own two lines is up to rounding.
     // Keep both directions: reversing the arithmetic need not be bitwise identical.
-    let mut corners = [[([0.; 2], 0_u16); 12]; 12];
+    let mut corners = [[([0.; 2], 0_u16); EDGES]; EDGES];
     for (i, p) in lines.iter().enumerate() {
         for (j, q) in lines.iter().enumerate() {
             let denominator = p[0] * q[1] - q[0] * p[1];
@@ -929,18 +931,7 @@ fn l_border_edge(
     solid
 }
 
-#[cfg(test)]
-fn l_border_edges(image: &[bool], w: usize, h: usize, quad: [Point; 4]) -> [usize; 4] {
-    let Some(insets) = l_border_insets(quad) else {
-        return [0; 4];
-    };
-    let fractions = l_border_fractions();
-    std::array::from_fn(|edge| {
-        l_border_edge(image, (w, h), quad, edge, insets[edge], &fractions, false)
-    })
-}
-
-/// The edge counts of [`l_border_edges`] when two adjacent sides are mostly solid (at
+/// The solid samples of each side of `quad` when two adjacent sides are mostly solid (at
 /// least 18 of 24 samples), else `None`. Every such pair holds one of the sides 0 and 2,
 /// so a quad with neither is rejected after those two; and when side 0 is not solid, side 2
 /// is measured only for whether it is.
@@ -1849,199 +1840,25 @@ mod geometry_tests {
         assert_eq!(tangent_corner(&cut, &cut, 1), None);
     }
     #[test]
-    fn reconstructs_an_unprinted_corner_from_supporting_edges() {
-        let q = enclosing_quad(
-            &[[0., 0.], [8., 0.], [10., 2.], [10., 10.], [0., 10.]],
-            &mut false,
-        )
-        .unwrap();
-        for expected in [[0., 0.], [10., 0.], [10., 10.], [0., 10.]] {
-            assert!(q
-                .iter()
-                .any(|p| (p[0] - expected[0]).abs() < 1e-5 && (p[1] - expected[1]).abs() < 1e-5));
-        }
-    }
-}
-
-#[cfg(test)]
-fn enclosing_quad_reference(poly: &[Point]) -> Option<[Point; 4]> {
-    if poly.len() < 4 {
-        return None;
-    }
-    let mut edges: Vec<_> = (0..poly.len()).collect();
-    edges.sort_by(|&a, &b| {
-        let length = |i: usize| {
-            let p = poly[i];
-            let q = poly[(i + 1) % poly.len()];
-            (p[0] - q[0]).hypot(p[1] - q[1])
-        };
-        length(b).total_cmp(&length(a))
-    });
-    edges.truncate(12);
-    edges.sort_unstable();
-    let lines: Vec<_> = edges
-        .iter()
-        .map(|&i| {
-            let p = poly[i];
-            let q = poly[(i + 1) % poly.len()];
-            let a = p[1] - q[1];
-            let b = q[0] - p[0];
-            [a, b, a * p[0] + b * p[1]]
-        })
-        .collect();
-    let mut best = None;
-    let mut best_area = f32::INFINITY;
-    for a in 0..lines.len() {
-        for b in a + 1..lines.len() {
-            for c in b + 1..lines.len() {
-                for d in c + 1..lines.len() {
-                    let selected = [lines[a], lines[b], lines[c], lines[d]];
-                    let mut quad = [[0.; 2]; 4];
-                    let mut valid = true;
-                    for i in 0..4 {
-                        let p = selected[i];
-                        let q = selected[(i + 1) % 4];
-                        let denominator = p[0] * q[1] - q[0] * p[1];
-                        if denominator.abs() < 1e-5 {
-                            valid = false;
-                            break;
-                        }
-                        quad[i] = [
-                            (p[2] * q[1] - q[2] * p[1]) / denominator,
-                            (p[0] * q[2] - q[0] * p[2]) / denominator,
-                        ];
-                        let others = [selected[(i + 2) % 4], selected[(i + 3) % 4]];
-                        if others
-                            .iter()
-                            .any(|l| l[0] * quad[i][0] + l[1] * quad[i][1] < l[2] - 0.02)
-                        {
-                            valid = false;
-                            break;
-                        }
-                    }
-                    if !valid {
-                        continue;
-                    }
-                    let area = regions::area(&quad);
-                    if area > 0. && area < best_area {
-                        best_area = area;
-                        best = Some(quad);
-                    }
-                }
-            }
-        }
-    }
-    best
-}
-
-#[cfg(test)]
-mod intersection_cache_tests {
-    use super::*;
-    #[test]
-    fn cached_intersections_preserve_exact_enclosing_quad() {
-        let mut seed = 1341_u32;
-        for _ in 0..100 {
-            let points = (0..64)
-                .map(|_| {
-                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                    let x = f32::from(u16::try_from(seed % 1200).unwrap());
-                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                    [x, f32::from(u16::try_from(seed % 1200).unwrap())]
-                })
-                .collect();
-            let polygon = hull(points);
-            assert_eq!(
-                enclosing_quad(&polygon, &mut false),
-                enclosing_quad_reference(&polygon)
-            );
-        }
-    }
-}
-
-#[cfg(test)]
-mod l_border_gate_tests {
-    use super::*;
-    #[expect(
-        clippy::cast_precision_loss,
-        clippy::cast_possible_truncation,
-        clippy::cast_possible_wrap,
-        clippy::cast_sign_loss,
-        reason = "Test-only pixel sampling reference deliberately retains the exact prior arithmetic and checked image indices."
-    )]
-    fn l_border_edges_reference(
-        image: &[bool],
-        w: usize,
-        h: usize,
-        quad: [Point; 4],
-    ) -> [usize; 4] {
-        let center = quad
+    fn reconstructs_unprinted_corners_from_supporting_edges() {
+        let cut = vec![[0., 0.], [8., 0.], [10., 2.], [10., 10.], [0., 10.]];
+        // Every corner rounded to four short sides.
+        let rounded = [([8., 2.], 3), ([8., 8.], 0), ([2., 8.], 1), ([2., 2.], 2)]
             .iter()
-            .fold([0., 0.], |s, p| [s[0] + p[0] * 0.25, s[1] + p[1] * 0.25]);
-        let mut solid = [0; 4];
-        for edge in 0..4 {
-            let edge_start = quad[edge];
-            let edge_end = quad[(edge + 1) % 4];
-            let inward = [
-                center[0] - f32::midpoint(edge_start[0], edge_end[0]),
-                center[1] - f32::midpoint(edge_start[1], edge_end[1]),
-            ];
-            let length = inward[0].hypot(inward[1]);
-            if length < 1. {
-                return [0; 4];
-            }
-            for offset in [0.25, 0.75, 1.5, length / 32., length / 12.] {
-                let mut black = 0;
-                for i in 0..24 {
-                    let fraction = (i as f32 + 0.2 + (i as f32 * 0.381_966).fract() * 0.6) / 24.;
-                    let x = (edge_start[0]
-                        + fraction * (edge_end[0] - edge_start[0])
-                        + inward[0] * offset / length)
-                        .floor() as isize;
-                    let y = (edge_start[1]
-                        + fraction * (edge_end[1] - edge_start[1])
-                        + inward[1] * offset / length)
-                        .floor() as isize;
-                    if x >= 0
-                        && y >= 0
-                        && x < w as isize
-                        && y < h as isize
-                        && image[y as usize * w + x as usize]
-                    {
-                        black += 1;
-                    }
-                }
-                solid[edge] = solid[edge].max(black);
-                if black >= 18 {
-                    break;
-                }
-            }
-        }
-        solid
-    }
-    #[test]
-    fn early_sampling_preserves_every_used_border_class() {
-        let mut seed = 1487_u32;
-        for case in 0..200 {
-            let image: Vec<bool> = (0..96 * 96)
-                .map(|i| {
-                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                    match case % 4 {
-                        0 => seed % 7 < 4,
-                        1 => (i % 96) % 13 < 9,
-                        2 => (i / 96) % 13 < 9,
-                        _ => !seed.is_multiple_of(31),
-                    }
+            .flat_map(|&([x, y], quarter)| {
+                (0..=4_u8).map(move |i| {
+                    let angle = std::f32::consts::FRAC_PI_8 * f32::from(4 * quarter + i);
+                    [x + 2. * angle.cos(), y + 2. * angle.sin()]
                 })
-                .collect();
-            let shift = f32::from(u8::try_from(case % 17).unwrap());
-            let quad = [[-2. + shift, 1.], [81., 3. + shift], [93., 91.], [4., 87.]];
-            let actual = l_border_edges(&image, 96, 96, quad);
-            let expected = l_border_edges_reference(&image, 96, 96, quad);
-            for threshold in [15, 18] {
-                assert_eq!(
-                    actual.map(|n| n >= threshold),
-                    expected.map(|n| n >= threshold)
-                );
+            })
+            .collect();
+        for hull in [cut, rounded] {
+            // Sides of two lengths, so that their order by length isn't the one along the hull.
+            let hull: Vec<Point> = hull.into_iter().map(|[x, y]| [x, 2. * y]).collect();
+            let q = enclosing_quad(&hull, &mut false).unwrap();
+            for expected in [[0., 0.], [10., 0.], [10., 20.], [0., 20.]] {
+                let near = |p: &Point| (p[0] - expected[0]).hypot(p[1] - expected[1]) < 1e-4;
+                assert!(q.iter().any(near), "{expected:?} in {q:?}");
             }
         }
     }
@@ -2330,6 +2147,57 @@ mod region_error_tests {
             let quad = [[8., 8.], [56., 8.], [56., 8. + height], [8., 8. + height]];
             let admitted = l_border_admitted(&image, 64, 64, quad);
             assert_eq!(admitted.is_some(), room, "{height} pixels high");
+        }
+    }
+
+    /// The solid samples of a square's sides, each with one line of ink `depth` pixels inside, over
+    /// the last `parts` of its 24 parts.
+    fn lined(depth: usize, parts: [usize; 4]) -> Option<[usize; 4]> {
+        let mut image = vec![false; 193 * 193];
+        for (side, parts) in parts.into_iter().enumerate() {
+            for along in 192 - 8 * parts..192 {
+                let (x, y) = match side {
+                    0 => (along, depth),
+                    1 => (192 - depth, along),
+                    2 => (192 - along, 192 - depth),
+                    _ => (depth, 192 - along),
+                };
+                image[y * 193 + x] = true;
+            }
+        }
+        let quad = [[0.6, 0.6], [192.4, 0.6], [192.4, 192.4], [0.6, 192.4]];
+        l_border_admitted(&image, 193, 193, quad)
+    }
+
+    #[test]
+    fn the_solid_share_of_a_side_is_found_at_five_depths() {
+        for depth in 0..16 {
+            let sampled = [0, 1, 2, 3, 8].contains(&depth);
+            assert_eq!(lined(depth, [24; 4]).is_some(), sampled, "{depth}");
+        }
+        for side in 0..4 {
+            for parts in 0..=24 {
+                let mut ink = [24; 4];
+                ink[side] = parts;
+                ink[(side + 3) % 4] = 0;
+                let solid = lined(0, ink).unwrap()[side];
+                let classes = |n: usize| [n >= 15, n >= 18];
+                assert_eq!(classes(solid), classes(parts), "side {side}, {parts} parts");
+            }
+        }
+    }
+
+    #[test]
+    fn a_clock_track_is_no_solid_side() {
+        for module in [2, 4, 8, 16] {
+            for phase in [0, 1] {
+                let image: Vec<bool> = (0..192 * 192)
+                    .map(|i| (i % 192 / module + i / 192 / module) % 2 == phase)
+                    .collect();
+                let quad = [[0., 0.], [192., 0.], [192., 192.], [0., 192.]];
+                let solid = l_border_admitted(&image, 192, 192, quad);
+                assert_eq!(solid, None, "modules of {module} pixels");
+            }
         }
     }
 
