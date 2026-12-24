@@ -19,7 +19,10 @@ use crate::scanner::{
     geometry::{distance, lerp, overlap_quads},
     read::Read,
 };
-use std::ops::{Range, RangeInclusive};
+use std::{
+    iter,
+    ops::{Range, RangeInclusive},
+};
 
 fn add(sum: &mut [f32], row: &[f32]) {
     sum.iter_mut().zip(row).for_each(|(s, v)| *s += v);
@@ -200,7 +203,7 @@ pub(crate) fn read_gray_retail(
     };
     let reads = match read_gray_symbol(im, q, selected, None, sampler) {
         Ok(Some(read)) => vec![read],
-        Ok(None) => read_fitted(im, q, selected, sampler).into_iter().collect(),
+        Ok(None) => read_fitted(im, q, selected, sampler),
         Err(parts) => read_parts(im, q, &parts, selected, sampler),
     };
     reads
@@ -217,16 +220,25 @@ pub(super) fn reread(im: Gray<'_>, q: Quad, selected: u64, sampler: &mut Sampler
     crate::scanner::formats::requested(read, selected)
 }
 
-/// The retail symbol in box `q` with its ends moved to close gaps, or to wide ones if these are
-/// others (see [`fitted`]).
-fn read_fitted(im: Gray<'_>, q: Quad, selected: u64, sampler: &mut Sampler) -> Option<Read> {
-    let reader = gray_ean::read_between;
+/// The retail symbols in box `q` with its ends moved to close gaps, or to wide ones if these are
+/// others (see [`fitted`]): the one in its middle and, if that reads, the others.
+fn read_fitted(im: Gray<'_>, q: Quad, selected: u64, sampler: &mut Sampler) -> Vec<Read> {
     let mut tried = 0;
-    [CLOSE_GAP, GAP].into_iter().find_map(|gap| {
-        let (fitted, bars) = fitted(im, q, gap, sampler).filter(|&(_, bars)| bars > tried)?;
-        tried = bars;
-        read_with(reader, im, fitted, selected, Some(bars), sampler).ok()?
-    })
+    for gap in [CLOSE_GAP, GAP] {
+        let mut boxes = fitted(im, q, gap, sampler).into_iter();
+        let Some(middle) = boxes.next().filter(|&(_, bars)| bars > tried) else {
+            continue;
+        };
+        tried = middle.1;
+        let mut read = |(q, bars)| {
+            let reader = gray_ean::read_between;
+            read_with(reader, im, q, selected, Some(bars), sampler).ok()?
+        };
+        if let Some(first) = read(middle) {
+            return iter::once(first).chain(boxes.filter_map(read)).collect();
+        }
+    }
+    Vec::new()
 }
 
 /// `read` with its outline cut to the rows that hold bars, or the reads of the symbols that
@@ -552,13 +564,13 @@ const SPARE_BARS: usize = 2;
 const SWING: f32 = 0.15;
 /// Fewest bars of a retail symbol, with some blurred together: UPC-E has 17.
 const BARS: usize = 10;
-/// The same where wide gaps at both ends show that it is one: at a pixel per module, the bars
-/// of a character look like one.
+/// The same between two gaps or beside a symbol as wide: at a pixel per module, the bars of a
+/// character look like one.
 const FEW_BARS: usize = 8;
 /// Least distance of the bars beside a gap, in average distances: these are 3.5 modules, at
 /// most 6 in a symbol, and two quiet zones have 14.
 const GAP: f64 = 3.;
-/// The same for a quiet zone little wider than the widest space in a symbol.
+/// The same for a quiet zone of 7 modules, little wider than the widest space in a symbol.
 const CLOSE_GAP: f64 = 2.2;
 
 /// The average distance of `bars`, without the gaps beside symbols.
@@ -649,19 +661,30 @@ fn groups(
 
 /// Box `q` with its ends moved to the gaps to either side of its middle, and the number of bars
 /// between these: a symbol about a pixel per module, or close to others, is often located only
-/// in part, and one with an add-on or the edge of its label beside it together with that.
-/// `None` if the ends barely move.
-fn fitted(im: Gray<'_>, q: Quad, gap: f64, sampler: &mut Sampler) -> Option<(Quad, usize)> {
+/// in part, and one with an add-on, another symbol or the edge of its label beside it together
+/// with that. Behind it are the other groups of bars in the box. Empty if the middle has too few
+/// bars or the ends barely move.
+fn fitted(im: Gray<'_>, q: Quad, gap: f64, sampler: &mut Sampler) -> Vec<(Quad, usize)> {
     /// Box lengths looked at beyond either end.
     const REACH: f64 = 1.5;
-    /// Least shift of an end, in lengths of the box.
+    /// Least shift of an end, in lengths of the box, and that of one that only moves inwards to
+    /// the same bars.
     const SHIFT: f64 = 0.05;
-    let symbol = groups(im, q, [-REACH, 1. + REACH], [0., 1.], gap, sampler)
-        .into_iter()
-        .find(|group| group.ends[1] >= 0.5)?;
-    let [from, to] = symbol.ends;
-    let moved = from < 0.5 && from.abs().max((to - 1.).abs()) > SHIFT;
-    (moved && symbol.bars >= FEW_BARS).then(|| (quad(q, from, to, 0., 1.), symbol.bars))
+    const MARGIN: f64 = 0.1;
+    let mut groups = groups(im, q, [-REACH, 1. + REACH], [0., 1.], gap, sampler);
+    groups.retain(|group| group.ends[1] > 0. && group.ends[0] < 1.);
+    let inwards = if groups.len() == 1 { MARGIN } else { SHIFT };
+    let stays = |shift: f64| (-SHIFT..inwards).contains(&shift);
+    let Some(middle) = groups.iter().position(|group| {
+        let [from, to] = group.ends;
+        from < 0.5 && to >= 0.5 && group.bars >= FEW_BARS && !(stays(from) && stays(1. - to))
+    }) else {
+        return Vec::new();
+    };
+    groups.swap(0, middle);
+    groups.retain(|group| group.bars >= FEW_BARS);
+    let fitted = |group: &Part| (quad(q, group.ends[0], group.ends[1], 0., 1.), group.bars);
+    groups.iter().map(fitted).collect()
 }
 
 /// The retail symbols of the selected formats next to the one in box `q`, before its start or
@@ -677,14 +700,20 @@ pub(crate) fn read_beside(
     /// Box lengths looked at, and how far a box may reach over its symbol's end.
     const REACH: f64 = 2.;
     const OVER: f64 = 0.05;
+    /// Widths of a symbol with few bars, in those of its neighbor: others are a part of one.
+    const ALIKE: Range<f64> = 0.8..1.25;
+    let symbol = |group: &Part| {
+        let alike = ALIKE.contains(&(group.ends[1] - group.ends[0]));
+        group.bars >= if alike { FEW_BARS } else { BARS }
+    };
     let next = if after {
         groups(im, q, [0.5, 1. + REACH], [0.5, 1.], GAP, sampler)
             .into_iter()
-            .find(|group| group.bars >= FEW_BARS && group.ends[0] > 1. - OVER)
+            .find(|group| symbol(group) && group.ends[0] > 1. - OVER)
     } else {
         groups(im, q, [-REACH, 0.5], [0., 0.5], GAP, sampler)
             .into_iter()
-            .rfind(|group| group.bars >= FEW_BARS && group.ends[1] < OVER)
+            .rfind(|group| symbol(group) && group.ends[1] < OVER)
     };
     let Some(Part { ends, bars }) = next else {
         return Vec::new();
@@ -1217,13 +1246,19 @@ mod side_by_side_tests {
         // The middle one of three symbols of 54 modules, with 14 between them.
         let whole = part(75., 129.);
         for ends in [(93., 117.), (75., 150.), (60., 129.)] {
-            let (fitted, bars) =
-                fitted(im, part(ends.0, ends.1), super::GAP, &mut sampler).unwrap();
-            assert_eq!(bars, 17);
-            for (a, b) in fitted.iter().zip(whole) {
-                assert!(super::distance(*a, b) < 4., "{ends:?}: {fitted:?}");
+            let boxes = fitted(im, part(ends.0, ends.1), super::GAP, &mut sampler);
+            assert!(boxes.iter().all(|&(_, bars)| bars == 17));
+            for (a, b) in boxes[0].0.iter().zip(whole) {
+                assert!(super::distance(*a, b) < 4., "{ends:?}: {boxes:?}");
             }
         }
-        assert!(fitted(im, whole, super::GAP, &mut sampler).is_none());
+        // All three, the middle one first.
+        let boxes = fitted(im, part(10., 195.), super::GAP, &mut sampler);
+        let lefts = boxes.iter().map(|(q, _)| (q[0][0] / 4.).round());
+        assert_eq!(lefts.collect::<Vec<_>>(), [75., 7., 143.]);
+        // The margin beside a symbol says nothing new.
+        for q in [whole, part(72., 132.)] {
+            assert_eq!(fitted(im, q, super::GAP, &mut sampler).len(), 0);
+        }
     }
 }

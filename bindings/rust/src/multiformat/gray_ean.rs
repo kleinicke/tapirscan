@@ -42,13 +42,14 @@ const WHOLE: RangeInclusive<f32> = 0.8..=1.4;
 /// Light modules beyond both ends that count in the fit.
 const QUIET: usize = 3;
 const _: () = assert!(ASTRAY <= QUIET);
-/// The search for the ends of a symbol around those of a box, and around those of a part
-/// of it between two light gaps (see [`parts`]).
+/// The search for the ends of a symbol around those of a box, around those of bars between two
+/// gaps, and around those of a part of a box between two light gaps (see [`parts`]).
 const BOX: Search = Search {
     reach: 0.25,
     least: 0.6,
     part: false,
 };
+const BARS: Search = Search { least: 0.8, ..BOX };
 const PART: Search = Search {
     reach: 0.1,
     least: 0.85,
@@ -272,12 +273,12 @@ pub fn read(symbol: Symbol, profile: &[f32], inner: [f32; 2]) -> Option<Found> {
         .or(doubtful)
 }
 
-/// Read `symbol` with its ends around `inner`, which lie at gaps.
+/// Read `symbol` with its ends around `inner`, between which its bars lie.
 pub fn read_between(symbol: Symbol, profile: &[f32], inner: [f32; 2]) -> Option<Found> {
     if inner[1] <= inner[0] {
         return None;
     }
-    search(symbol, profile, inner, BOX)
+    search(symbol, profile, inner, BARS)
 }
 
 /// `profile` with the dark ground beside a label as light as the label, whose margin may end

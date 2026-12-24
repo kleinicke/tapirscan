@@ -8,6 +8,11 @@
 - Medium reads faint, unevenly lit and dull EAN and UPC codes more often, light bars on a
   narrow dark label, and codes in boxes that are far too wide: on 6,175 test photos 4,925
   instead of 4,878, without a new wrong number.
+- Medium reads more small EAN-8, UPC-A and UPC-E labels on sheets, and EAN and UPC codes whose
+  add-on, label edge or next label lies close beside them.
+- With bar codes other than EAN and UPC selected alone, such as Code 128 or ITF, Medium and
+  High need 20 to 30 % less work: they no longer look for EAN-13 codes first in photos in
+  which they read nothing.
 - Medium and High again read an EAN or UPC code close beside a DataBar or PDF417 code, which
   Low reads.
 - Small, blurred EAN-13, UPC-A, Code 128 and Code 93 codes, as on photos of shelf labels, are

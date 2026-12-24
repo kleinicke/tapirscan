@@ -428,6 +428,31 @@ fn symbols_side_by_side_in_one_blurred_box_are_all_read() {
     }
 }
 
+/// One box over labels a few modules apart, blurred by most of a module.
+#[test]
+fn retail_symbols_side_by_side_in_one_box_are_all_read() {
+    const EAN8: &str = "1010001011010111101111010110111010101001110111001010001001011100101";
+    const UPCE: &str = "101001110100010110010001010011101011110111010101";
+    let read = |bits: &str| {
+        let (pixels, width, height) = drawn(1.4, [2, 60], bits.as_bytes());
+        let [right, bottom] = [width - 40, height - 40].map(usize_f64);
+        let q = [[40., 40.], [right, 40.], [right, bottom], [40., bottom]];
+        let view = Gray::new(&pixels, width, height);
+        let reads = read_gray_retail(view, q, RETAIL_MASK, &mut Sampler::default());
+        let mut texts: Vec<_> = reads.into_iter().map(|read| read.text).collect();
+        texts.sort_unstable();
+        texts
+    };
+    let gap = "0".repeat(14);
+    assert_eq!(read(&[EAN8; 3].join(&gap)), ["96385074"; 3]);
+    // The bars of an add-on, and a strip of a neighbor that only looks like a short symbol.
+    assert_eq!(
+        read(&[EAN8, "1011001101010011"].join("0000000")),
+        ["96385074"]
+    );
+    assert_eq!(read(&[EAN8, &UPCE[..34]].join(&gap)), ["96385074"]);
+}
+
 #[test]
 fn equal_symbols_above_each_other_in_one_box_are_all_read() {
     const EAN8: &[u8] = b"1010001011010111101111010110111010101001110111001010001001011100101";
