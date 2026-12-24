@@ -19,7 +19,7 @@ use crate::multiformat::qr_detect::{FinderTriple, homography, map};
 use crate::multiformat::sampling::Gray;
 use crate::multiformat::small_symbols::{Blob, sides};
 use crate::multiformat::{Detection, aztec, blur, datamatrix, han_xin, qr, rmqr, rmqr_tables};
-use std::cell::OnceCell;
+use std::sync::{LazyLock, OnceLock};
 
 type Point = [f32; 2];
 type Grid = [f32; 8];
@@ -112,6 +112,15 @@ const POSES: [Pose; 2] = [
         unclear: 0.,
     },
 ];
+
+/// The symbols of one kind and size, laid out for the first outline that they fit.
+type Shared = (Kind, [usize; 2], OnceLock<Layout>);
+
+static LAYOUTS: LazyLock<Vec<Shared>> = LazyLock::new(|| {
+    symbols()
+        .map(|(kind, size)| (kind, size, OnceLock::new()))
+        .collect()
+});
 
 /// The symbols of one kind and size.
 struct Layout {
@@ -323,18 +332,14 @@ pub struct Reader {
     /// What is left of [`WORK`] and of [`QR_WORK`].
     work: usize,
     qr_work: usize,
-    /// All symbols. Their modules are laid out for the first outline that they fit.
-    layouts: Vec<(Kind, [usize; 2], OnceCell<Layout>)>,
 }
 
 impl Default for Reader {
     fn default() -> Self {
-        let layouts = symbols().map(|(kind, size)| (kind, size, OnceCell::new()));
         Self {
             near_miss: false,
             work: WORK,
             qr_work: QR_WORK,
-            layouts: layouts.collect(),
         }
     }
 }
@@ -369,7 +374,7 @@ impl Reader {
                 })
             };
             let mut found = Vec::new();
-            for (kind, size, layout) in &self.layouts {
+            for (kind, size, layout) in LAYOUTS.iter() {
                 if formats & kind.format() as u64 == 0 {
                     continue;
                 }
@@ -424,7 +429,7 @@ impl Reader {
         grids: impl Iterator<Item = ([usize; 2], Grid)>,
     ) -> Option<Detection> {
         let found = grids.filter_map(|(size, grid)| {
-            let mut layouts = self.layouts.iter();
+            let mut layouts = LAYOUTS.iter();
             let (.., layout) = layouts.find(|layout| (layout.0, layout.1) == (kind, size))?;
             let layout = layout.get_or_init(|| Layout::new(kind, size));
             let shared = &layout.picture[..layout.shared];
