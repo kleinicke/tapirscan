@@ -393,7 +393,8 @@ pub struct StructuredAppend {
     pub index: usize,
     /// Declared number of symbols in the sequence.
     pub count: usize,
-    /// Reader-provided sequence identifier, when available.
+    /// Reader-provided sequence identifier, when available. That of PDF417 and `MicroPDF417`
+    /// is the file id, three digits for each of its codewords.
     pub id: Option<String>,
     /// Reader-provided sequence parity byte, when available.
     pub parity: Option<u8>,

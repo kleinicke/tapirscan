@@ -69,6 +69,9 @@
   12-megapixel photos, Medium reads 171 instead of 152.
 - Blurred PDF417 codes in busy surroundings are found more often: of 240 drawn codes in
   6-megapixel photos, Medium reads 194 instead of 23.
+- The sequence id of a Macro PDF417 code is now its file id as digits, three for each codeword,
+  as ISO/IEC 15438 (H.2.2) asks. Before, the codewords were read as text, so that different
+  files could have the same id: both 27 and 28 gave `A`, and now give `027` and `028`.
 - Bar codes whose bars are one or two whole pixels wide, as in a picture reduced without
   smoothing, are read more often on a tilted label: of 1,152 drawn codes in 16 formats, Medium
   reads 1,109 instead of 990.

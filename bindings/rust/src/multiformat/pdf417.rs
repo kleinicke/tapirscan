@@ -408,19 +408,11 @@ pub(crate) fn reported(format: Format, mut read: Payload) -> Option<(Format, Pay
     read.text = composite::component_text(&read.bytes)?;
     Some((Format::Gs1Composite, read))
 }
-/// Text-compaction codewords as ASCII, as used by the Macro PDF417 file id.
-fn text_codewords(values: &[usize]) -> Option<String> {
-    let (mut mode, mut shift, mut out) = (0, None, Vec::new());
-    for &v in values {
-        text_value(v / 30, &mut mode, &mut shift, &mut out)?;
-        text_value(v % 30, &mut mode, &mut shift, &mut out)?;
-    }
-    String::from_utf8(out).ok()
-}
 /// Macro PDF417 control block after a 928 codeword: five-digit segment index,
-/// file id, optional tagged fields and the optional last-segment terminator
-/// 922. Returns the next codeword position and the sequence position, which is
-/// only exposed once the segment count is known (field 1 or a terminator).
+/// file id (three digits a codeword), optional tagged fields and the optional
+/// last-segment terminator 922. Returns the next codeword position and the
+/// sequence position, which is only exposed once the segment count is known
+/// (field 1 or a terminator).
 fn macro_block(
     code: &[usize],
     mut at: usize,
@@ -436,7 +428,9 @@ fn macro_block(
     while at < end && code[at] < 900 {
         at += 1;
     }
-    let id = text_codewords(&code[begin..at])?;
+    let id: Vec<_> = (code[begin..at].iter())
+        .map(|v| format!("{v:03}"))
+        .collect();
     let mut count = None;
     let mut last = false;
     while at < end {
@@ -467,7 +461,7 @@ fn macro_block(
         count.map(|count| StructuredAppend {
             index: index + 1,
             count,
-            id: Some(id),
+            id: Some(id.concat()),
             parity: None,
         }),
     ))
@@ -1030,13 +1024,18 @@ mod tests {
 
     #[test]
     fn macro_control_block_reports_the_sequence_position() {
-        // Text "AB", then 928, index 00000 (codewords 111 100), file id "AB",
-        // and the last-segment terminator 922.
-        let parsed = parse_payload(&[7, 1, 928, 111, 100, 1, 922]).expect("macro block parses");
+        // Text "AB", then 928, index 00000 (codewords 111 100), file id (17, 53) as in the
+        // example of ISO/IEC 15438 H.4, and the last-segment terminator 922.
+        let code = [8, 1, 928, 111, 100, 17, 53, 922];
+        let parsed = parse_payload(&code).expect("macro block parses");
         assert_eq!(parsed.text, "AB");
         let append = parsed.structured_append.expect("segment count is known");
         assert_eq!((append.index, append.count), (1, 1));
-        assert_eq!(append.id.as_deref(), Some("AB"));
+        assert_eq!(append.id.as_deref(), Some("017053"));
+        // An id that would be an unfinished shift as text.
+        let parsed = parse_payload(&[7, 1, 928, 111, 100, 899, 922]).expect("macro block parses");
+        let append = parsed.structured_append.expect("segment count is known");
+        assert_eq!(append.id.as_deref(), Some("899"));
     }
 
     #[test]

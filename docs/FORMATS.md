@@ -672,6 +672,8 @@ When EAN13 and UPCA are both enabled, zero-prefixed EAN13 is returned as UPCA.
 
 Polygons are in input-image coordinates. GS1, reader initialization and structured append are fields of the barcode in every binding, unset where a reader does not report them. Structured-append
 indices are one-based; symbols are not automatically assembled across frames.
+The sequence id of a PDF417 or MicroPDF417 symbol is its file id as digits, three for each
+codeword (ISO/IEC 15438, H.2.2): the codewords 17 and 53 give `017053`.
 Initialization payloads are data and never executed as configuration.
 QR and rMQR codes with FNC1 in second position are not GS1: their text starts with the application indicator, two digits or a letter (ISO/IEC 18004:2006, 6.4.8.2).
 Non-character/general-purpose ECI is not interpreted as text; QR and rMQR codes read

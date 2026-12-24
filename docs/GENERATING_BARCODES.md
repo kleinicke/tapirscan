@@ -238,7 +238,9 @@ being ignored, and so do out-of-range values.
 Structured append takes the symbol's position (from 1), the number of symbols
 and a file id: the QR parity byte (0-255), the Data Matrix, PDF417 or Aztec
 file id, or 0 for MaxiCode and DotCode, which have none. In JS it is
-`{ index, count, id }`, in Python `(index, count, id)`.
+`{ index, count, id }`, in Python `(index, count, id)`. PDF417 and MicroPDF417 hold
+the file id in two codewords, `id / 900` and `id % 900`, and scanners report three
+digits for each: 5 reads back as `000005`, 1000 as `001100`.
 
 Render options: `moduleSize`, `moduleMm` and `dpi`, `padding`, `width`, `height` and `snap` (see
 [exact output size](#exact-output-size)), `quietZone`
