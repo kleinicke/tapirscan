@@ -121,6 +121,8 @@ fn cross(
 fn walk_limit(pitch: f32) -> usize {
     f32_usize((pitch * 3.).ceil()) + 1
 }
+/// The largest [`asymmetry`] of a row through a bullseye.
+const MAX_ASYMMETRY: usize = 8;
 /// How far the rings on both sides of the hole of the row window starting at run
 /// `i` differ, in quarter pitches up to 16: concentric rings are mirror-symmetric
 /// about the hole, a window of noise runs is not.
@@ -183,8 +185,9 @@ fn row_pitch(offsets: &[usize], i: usize) -> Option<f32> {
         && (0.6..=3.).contains(&(widths[5] / pitch))
         && rings
             .iter()
-            .all(|ring| (ring / pitch - 0.78453).abs() <= 0.58))
-    .then_some(pitch)
+            .all(|ring| (ring / pitch - 0.78453).abs() <= 0.58)
+        && asymmetry(offsets, i, pitch) <= MAX_ASYMMETRY)
+        .then_some(pitch)
 }
 /// Returns the centers by support and whether the check budget cut any row short.
 fn centers_with_rows(
@@ -590,34 +593,37 @@ fn gray_matrix(image: Gray<'_>, map: &[f32; 8], light: bool) -> Option<Vec<bool>
             .collect(),
     )
 }
+/// The largest [`scatter`] of a bullseye: that of runs that are no rings is about 0.5.
+const SCATTER: f32 = 0.33;
 /// The bullseye's shape as the symmetric matrix `[a, b, d]` mapping the unit circle onto it,
 /// scaled to the center's mean pitch: fitted to the first five ring edges along 32 directions,
-/// so a tilt that leans the ellipse off the image axes is followed.
+/// so a tilt that leans the ellipse off the image axes is followed. `None` if they are no rings.
 fn ellipse(bits: &[bool], w: usize, h: usize, c: &Center) -> Option<[f32; 3]> {
     let reach = 7. * c.sx.max(c.sy);
     // Normal equations of the conic fit x'Mx = 1 with M = [m0 m1; m1 m2].
     let mut normal = [0f64; 9];
     let mut rhs = [0f64; 3];
-    let mut used = 0;
+    let mut rays: Vec<([f32; 2], [f32; 5])> = Vec::new();
     for k in 0..32u8 {
         let (sin, cos) = (f32::from(k) * std::f32::consts::PI / 16.).sin_cos();
         let mut state = pixel(bits, w, h, c.x, c.y)?;
         if state {
             return None;
         }
-        let (mut edges, mut sum, mut radius) = (0, 0., 0.25);
-        while edges < 5 && radius < reach {
+        let (mut count, mut edges, mut radius) = (0, [0.; 5], 0.25);
+        while count < 5 && radius < reach {
             let now = pixel(bits, w, h, c.x + radius * cos, c.y + radius * sin)?;
             if now != state {
                 state = now;
-                edges += 1;
-                sum += radius;
+                edges[count] = radius;
+                count += 1;
             }
             radius += 0.25;
         }
-        if edges < 5 {
+        if count < 5 {
             continue;
         }
+        let sum: f32 = edges.iter().sum();
         let (px, py) = (f64::from(sum * cos), f64::from(sum * sin));
         let row = [px * px, 2. * px * py, py * py];
         for (i, &ri) in row.iter().enumerate() {
@@ -626,9 +632,9 @@ fn ellipse(bits: &[bool], w: usize, h: usize, c: &Center) -> Option<[f32; 3]> {
             }
             rhs[i] += ri;
         }
-        used += 1;
+        rays.push(([cos, sin], edges));
     }
-    if used < 20 {
+    if rays.len() < 20 {
         return None;
     }
     let conic = solve3(normal, rhs)?;
@@ -652,7 +658,24 @@ fn ellipse(bits: &[bool], w: usize, h: usize, c: &Center) -> Option<[f32; 3]> {
         (r1 - r2) * cos * sin,
         r1 * sin * sin + r2 * cos * cos,
     ];
-    Some(shape.map(f64_f32))
+    let shape = shape.map(f64_f32);
+    (scatter(rays, shape) <= SCATTER).then_some(shape)
+}
+/// How far the ring edges on `rays`, each a direction and its edges, scatter around the
+/// ellipses of `shape`, in modules.
+fn scatter(mut rays: Vec<([f32; 2], [f32; 5])>, [a, b, d]: [f32; 3]) -> f32 {
+    // Seen without the tilt, a ring lies at the same distance on all rays.
+    for ([x, y], edges) in &mut rays {
+        let long = (d * *x - b * *y).hypot(a * *y - b * *x) / (a * d - b * b);
+        *edges = edges.map(|edge| edge * long);
+    }
+    let count = usize_f32(rays.len());
+    let ring = |ring: usize| {
+        let edges = || rays.iter().map(|(_, edges)| edges[ring]);
+        let mean = edges().sum::<f32>() / count;
+        (edges().map(|edge| (edge - mean).powi(2)).sum::<f32>() / count).sqrt()
+    };
+    (0..5).map(ring).sum::<f32>() / 5.
 }
 /// Cramer's rule for the 3 x 3 system `a x = b`.
 fn solve3(a: [f64; 9], b: [f64; 3]) -> Option<[f64; 3]> {
@@ -782,13 +805,13 @@ fn detect_with(
             }) {
                 continue;
             }
-            let fitted = ellipse(bits, w, h, &c);
-            let axes = [c.sx, 0., c.sy];
+            let Some(fitted) = ellipse(bits, w, h, &c) else {
+                continue;
+            };
             // Shape times rotation gives any affine map of the circular finder. The fit
             // follows tilted symbols; on small ones its noisy ring edges can be a little
             // off, so the axis-aligned shape is tried after it.
-            let shapes = fitted.map_or(vec![axes], |fitted| vec![fitted, axes]);
-            'shapes: for [sa, sb, sd] in shapes {
+            'shapes: for [sa, sb, sd] in [fitted, [c.sx, 0., c.sy]] {
                 let mut candidates = Vec::new();
                 for angle in 0..360 {
                     let a = f64_f32(f64::from(angle)).to_radians();
@@ -903,6 +926,21 @@ mod bounded_work_tests {
         for (got, want) in shape.iter().zip([xx, xy, yy].map(|v| v * 5.)) {
             assert!((got - want).abs() < 0.15, "{shape:?}");
         }
+    }
+    #[test]
+    fn square_rings_are_no_bullseye() {
+        let bits = pattern(200, 200, |x, y| {
+            let band = (x.abs_diff(100).max(y.abs_diff(100)) + 2) / 5;
+            band <= 5 && band % 2 == 1
+        });
+        let center = Center {
+            x: 100.,
+            y: 100.,
+            sx: 5.,
+            sy: 5.,
+            support: 1,
+        };
+        assert_eq!(ellipse(&bits, 200, 200, &center), None);
     }
     #[test]
     fn light_symbols_have_the_matrix_of_dark_ones() {
