@@ -100,7 +100,7 @@ fn decode_words(words: &mut [u16; 144]) -> Option<Payload> {
     }
     result.corrected = corrected;
     result.reader_initialization = mode == 6;
-    Some(result)
+    (!result.bytes.is_empty()).then_some(result)
 }
 
 #[expect(
@@ -116,10 +116,12 @@ fn parse(data: &[u16]) -> Option<Payload> {
     let mut shift: Option<(usize, usize)> = None;
     let mut index = 0;
     let mut structured_append = None;
-    if data.first() == Some(&33) {
-        let info = *data.get(1)? as usize;
-        let count = (info & 7) + 1;
-        let sequence_index = (info >> 3) + 1;
+    // A second PAD would name part 5 of 2: both fill an empty message.
+    if let [33, info, ..] = *data
+        && info != 33
+    {
+        let count = usize::from(info & 7) + 1;
+        let sequence_index = usize::from(info >> 3) + 1;
         if count < 2 || sequence_index > count {
             return None;
         }
@@ -219,4 +221,50 @@ fn parse(data: &[u16]) -> Option<Payload> {
         text,
         ..Payload::default()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The check words of a secondary message of PADs, the same in both of its blocks.
+    const PADS: [u16; 20] = [
+        60, 40, 9, 43, 14, 50, 12, 53, 57, 58, 36, 28, 10, 53, 37, 30, 14, 5, 31, 40,
+    ];
+
+    /// What a symbol with this primary message and an empty secondary one says.
+    fn read(primary: [u16; 20]) -> Option<Payload> {
+        let mut words = [33; 144];
+        words[..20].copy_from_slice(&primary);
+        for (i, word) in words[104..].iter_mut().enumerate() {
+            *word = PADS[i / 2];
+        }
+        decode_words(&mut words)
+    }
+
+    #[test]
+    fn a_symbol_with_only_a_structured_carrier_message_reads() {
+        // Mode 2: postal code 1, country 276, service 1.
+        let carrier = [
+            18, 0, 0, 0, 0, 16, 0, 5, 5, 0, 40, 19, 9, 33, 3, 50, 56, 19, 45, 60,
+        ];
+        let empty = read(carrier).unwrap();
+        assert_eq!(empty.text, "1\x1d276\x1d001\x1d");
+        assert_eq!(empty.text.as_bytes(), empty.bytes);
+        assert_eq!((empty.structured_append, empty.corrected), (None, 0));
+        // Mode 4 has nothing beside its message.
+        let message = [
+            4, 33, 33, 33, 33, 33, 33, 33, 33, 33, 9, 44, 53, 20, 38, 49, 10, 59, 61, 4,
+        ];
+        assert!(read(message).is_none());
+    }
+
+    #[test]
+    fn a_pad_and_a_number_name_the_part_of_a_sequence() {
+        let part = parse(&[33, 1, 1]).unwrap();
+        let place = part.structured_append.map(|part| (part.index, part.count));
+        assert_eq!((&*part.text, place), ("A", Some((1, 2))));
+        // Part 3 of 2.
+        assert!(parse(&[33, 17, 1]).is_none());
+    }
 }
