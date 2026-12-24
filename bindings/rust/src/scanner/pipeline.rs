@@ -1,7 +1,7 @@
 //! The retail scan of Medium: EAN-13 (with UPC-A) in the rows of the boxes of the bar-segment
 //! vote, then EAN-13, EAN-8 and UPC-E in the gray levels of those that stay unread.
 use super::{
-    Effort, Image, Proposal, Quad,
+    Effort, Gray, Proposal, Quad,
     read::Read,
     segment_voting::{self, Localized},
 };
@@ -38,7 +38,7 @@ pub(crate) struct Reads {
 /// Scan `image` for the retail formats among `selected`, but not the boxes under `coverage`.
 /// The scan ends early after an EAN-13 or UPC-A read if `first` is set.
 pub(crate) fn scan(
-    image: Image<'_>,
+    image: Gray<'_>,
     selected: u64,
     first: bool,
     coverage: &[Quad],
@@ -82,7 +82,7 @@ impl Reads {
     /// Read EAN-13 in the rows of `boxes`.
     fn scan_rows(
         &mut self,
-        image: Image<'_>,
+        image: Gray<'_>,
         boxes: &[Proposal],
         coverage: &[Quad],
         sampler: &mut Sampler,
@@ -98,7 +98,7 @@ impl Reads {
     }
 
     /// Add the EAN-13 reads of `found` with enough rows that belong to no symbol already read.
-    fn admit(&mut self, image: Image<'_>, found: Vec<Read>) {
+    fn admit(&mut self, image: Gray<'_>, found: Vec<Read>) {
         let on = |a: &Read, b: &Read| super::geometry::overlap_quads(&a.polygon, &b.polygon).0;
         for read in found {
             let mut others = self.whole.iter().chain(&self.long);
@@ -128,7 +128,7 @@ impl Reads {
     /// a sheet of symbols, in the `further` ones.
     fn scan_gray(
         &mut self,
-        image: Image<'_>,
+        image: Gray<'_>,
         selected: u64,
         coverage: &[Quad],
         [first, further]: [&[Proposal]; 2],
@@ -186,7 +186,7 @@ impl Reads {
     /// a symbol on it has no box of its own.
     fn scan_neighbours(
         &mut self,
-        image: Image<'_>,
+        image: Gray<'_>,
         selected: u64,
         coverage: &[Quad],
         sampler: &mut Sampler,
@@ -297,14 +297,14 @@ fn beside(quad: &Quad, reads: &[Quad]) -> Vec<Quad> {
 
 /// Drop the boxes on stripes, rings, random bar patterns and similar textures, which can
 /// hold no symbol: retrying them costs most of the scan of such frames.
-fn without_textures(mut proposals: Vec<Proposal>, image: Image<'_>) -> Vec<Proposal> {
+fn without_textures(mut proposals: Vec<Proposal>, image: Gray<'_>) -> Vec<Proposal> {
     proposals.retain(|p| !super::texture::texture_proposal(image, &p.polygon));
     proposals
 }
 
 /// The boxes of the bar-segment vote, one for each symbol, with the first one again sheared to
 /// follow its bars, and those beyond the proposal limit.
-fn localize(image: Image<'_>, sampler: &mut Sampler) -> Localized {
+fn localize(image: Gray<'_>, sampler: &mut Sampler) -> Localized {
     let mut boxes = segment_voting::localize(image, Effort::Medium, sampler);
     boxes.proposals = without_textures(boxes.proposals, image);
     let first = boxes.proposals.first();

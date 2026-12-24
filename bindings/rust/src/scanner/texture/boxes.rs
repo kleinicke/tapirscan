@@ -2,7 +2,7 @@
 //! and linear recovery passes. Only Medium runs it.
 use super::{Axis, FAN_WINDOWS, MAX_SAMPLES, STEP, correlation, measurable, norm, runs};
 use crate::multiformat::numeric::{f64_isize, f64_usize, isize_f64, usize_f64};
-use crate::scanner::{Image, Quad};
+use crate::scanner::{Gray, Quad};
 
 /// Share of runs whose width is repeated by the next run of the same color, within a
 /// quarter of the larger width or within `jitter` for narrow runs whose edges pixel
@@ -220,11 +220,11 @@ const PARALLEL_EDGES: f64 = 2.;
 /// follows stripes or the moire of fine stripes, while a symbol's bars cross the axis.
 /// Luminance differences across and along the box are summed every four pixels on three
 /// lines (the center and a quarter of the height to either side).
-fn parallel_edges(image: Image<'_>, axis: &Axis, height: f64) -> bool {
+fn parallel_edges(image: Gray<'_>, axis: &Axis, height: f64) -> bool {
     let (right, bottom) = (usize_f64(image.width - 1), usize_f64(image.height - 1));
     let lum = |p: [f64; 2]| {
         (p[0] >= 0. && p[1] >= 0. && p[0] <= right && p[1] <= bottom)
-            .then(|| image.bilinear_luminance(p[0], p[1]))
+            .then(|| image.bilinear_level(p[0], p[1]))
     };
     let (mut across, mut along) = (0., 0.);
     let points = f64_usize(axis.length / 4.).min(MAX_SAMPLES);
@@ -260,7 +260,7 @@ const FAINT_BACKGROUND: f64 = 4.;
 /// across it (its center and a quarter of its height to either side) and the number of
 /// outer lines with enough runs to show incoherence.
 fn periodic_box(
-    image: Image<'_>,
+    image: Gray<'_>,
     axis: &Axis,
     height: f64,
     step: f64,
@@ -367,7 +367,7 @@ fn periodic_box(
 ///   squarely or in the direction nearby lines show (see [`bar_slopes`]) predict. Printed
 ///   bars run along the whole symbol, however loosely the box surrounds it, while text,
 ///   noise and bar patterns that change every few rows do not.
-pub(crate) fn texture_proposal(image: Image<'_>, q: &Quad) -> bool {
+pub(crate) fn texture_proposal(image: Gray<'_>, q: &Quad) -> bool {
     if !measurable(image, q) {
         return false;
     }
@@ -579,7 +579,7 @@ const SLOPE_SLACK: f64 = 24.;
 /// the same bars even in patterns redrawn every few rows. `None` when fewer than two
 /// windows match (text, noise).
 fn bar_slopes(
-    image: Image<'_>,
+    image: Gray<'_>,
     axis: &Axis,
     lines: &[Vec<Option<f64>>; 3],
     height: f64,

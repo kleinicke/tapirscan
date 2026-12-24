@@ -58,7 +58,7 @@ use crate::scanner::pipeline::Retail;
 use crate::scanner::read::{Read, Region};
 use crate::scanner::signal_recovery::CropCopy;
 use crate::scanner::{
-    Effort, Image, Proposal, Quad, ScanOptions, Scanner, fast_linear, linear_duplicates,
+    Effort, Gray, Proposal, Quad, ScanOptions, Scanner, fast_linear, linear_duplicates,
     matrix_frontend, pipeline, read, signal_recovery, texture,
 };
 use crate::types::EngineScan;
@@ -126,12 +126,11 @@ impl Scanner {
     /// Scan selected formats into the shared typed result and optional raw diagnostics.
     pub fn scan_formats_typed_with_addons(
         &mut self,
-        image: Image<'_>,
+        image: Gray<'_>,
         options: ScanOptions,
         mask: u64,
         addons: EanAddOnPolicy,
     ) -> EngineScan {
-        debug_assert_eq!([image.channels, image.stride], [1, image.width]);
         matrix_frontend::with_parallel(options.parallel, || {
             let paired = mask & GS1_COMPOSITE != 0;
             if addons == EanAddOnPolicy::Ignore && !paired {
@@ -155,7 +154,7 @@ impl Scanner {
     }
 
     /// EAN-13 alone: the retail scan, then another look at a frame it left unread.
-    fn scan_ean13(&mut self, image: Image<'_>, options: ScanOptions) -> EngineScan {
+    fn scan_ean13(&mut self, image: Gray<'_>, options: ScanOptions) -> EngineScan {
         let start = crate::timer::Timer::start();
         let Retail { boxes, reads, .. } = self.scan_retail(image, options, &[], EAN13);
         let mut found = linear_duplicates::merge_output(reads.long, image);
@@ -176,7 +175,7 @@ impl Scanner {
 
     fn scan_formats_inner(
         &mut self,
-        image: Image<'_>,
+        image: Gray<'_>,
         options: ScanOptions,
         mask: u64,
     ) -> EngineScan {
@@ -188,7 +187,7 @@ impl Scanner {
     }
 
     /// The fast path reads every selection with a linear format, the 2D readers the others.
-    fn scan_low(&mut self, image: Image<'_>, options: ScanOptions, mask: u64) -> EngineScan {
+    fn scan_low(&mut self, image: Gray<'_>, options: ScanOptions, mask: u64) -> EngineScan {
         if fast_linear::enabled(mask) {
             return fast_linear::scan(self, image, options, mask);
         }
@@ -210,7 +209,7 @@ impl Scanner {
         )
     }
 
-    fn scan_medium(&mut self, image: Image<'_>, options: ScanOptions, mask: u64) -> EngineScan {
+    fn scan_medium(&mut self, image: Gray<'_>, options: ScanOptions, mask: u64) -> EngineScan {
         if mask == EAN13 {
             return self.scan_ean13(image, options);
         }
@@ -292,7 +291,7 @@ impl Scanner {
     /// The retail scan for the formats of `mask`, except in the 2D symbols of `coverage`.
     fn scan_retail(
         &mut self,
-        image: Image<'_>,
+        image: Gray<'_>,
         options: ScanOptions,
         coverage: &[Quad],
         mask: u64,
@@ -312,7 +311,7 @@ fn has_verified_matrix(scans: &[Scan]) -> bool {
 /// The result of a first-hit scan, once a read can end it. It passes the same duplicate,
 /// texture and fragment validation as the completed scan.
 fn first_result(
-    image: Image<'_>,
+    image: Gray<'_>,
     reads: &[Read],
     unread: &[Region],
     boxes: Option<&[Proposal]>,
@@ -333,7 +332,7 @@ fn first_result(
 /// lies on, and the raw diagnostics of the scan, which list the `boxes` that it looked for
 /// linear symbols in.
 pub(crate) fn ranked_result(
-    image: Image<'_>,
+    image: Gray<'_>,
     mut reads: Vec<Read>,
     unread: Vec<Region>,
     unfinished: bool,
@@ -477,7 +476,7 @@ fn is_linear_read(read: &Read) -> bool {
 /// Drop linear reads of periodic or two-dimensional textures (see [`crate::texture`]). A
 /// merged outline can cross the bars obliquely where none of the detections merged into it
 /// does: a read is kept when one of them passes, and then reports that outline.
-fn drop_texture_reads(reads: &mut Vec<Read>, image: Image<'_>) {
+fn drop_texture_reads(reads: &mut Vec<Read>, image: Gray<'_>) {
     reads.retain_mut(|read| {
         // A small UPC-E or EAN-8 can be read into the tall bars of a postal symbol
         // (see [`crate::texture::uneven_bars`]).
@@ -502,7 +501,7 @@ fn drop_texture_reads(reads: &mut Vec<Read>, image: Image<'_>) {
 }
 
 /// Drop the reads that are not printed symbols of their own.
-fn drop_unprinted(reads: &mut Vec<Read>, image: Image<'_>) {
+fn drop_unprinted(reads: &mut Vec<Read>, image: Gray<'_>) {
     drop_texture_reads(reads, image);
     drop_unchecked_fragments(reads);
     reads.retain(|read| {
@@ -765,7 +764,7 @@ pub(crate) fn covered(polygon: &Quad, coverage: &[Quad]) -> bool {
 /// complementary linear detections. Pure `Common1D` never pays for this pass. `reads` are
 /// those of the localized boxes.
 pub(crate) fn fast_additional(
-    image: Image<'_>,
+    image: Gray<'_>,
     options: ScanOptions,
     mask: u64,
     reads: &[Read],
@@ -847,7 +846,7 @@ fn halved_scan(
     clippy::too_many_lines,
     reason = "Keep shared grayscale, initial readers and bounded recovery ordered together."
 )]
-fn scan_additional(image: Image<'_>, options: ScanOptions, mask: u64) -> (Vec<Scan>, Vec<Quad>) {
+fn scan_additional(image: Gray<'_>, options: ScanOptions, mask: u64) -> (Vec<Scan>, Vec<Quad>) {
     let ScanOptions {
         effort,
         stop_after_first,
@@ -1025,7 +1024,7 @@ fn merge_extras(
 /// on area-averaged copies, which also take the corner-refining search.
 /// They are read with the lean limits of `DetectorMode::AveragedDataMatrixCopy`, the finer
 /// one only on full-sensor photos.
-fn data_matrix_averaged_copies(image: Image<'_>, scans: &mut Vec<Scan>) {
+fn data_matrix_averaged_copies(image: Gray<'_>, scans: &mut Vec<Scan>) {
     /// Pixel count from which a frame counts as a full-sensor photo, above 4K video.
     const PHOTO_PIXELS: usize = 10_000_000;
     let long = image.width.max(image.height);
@@ -1938,12 +1937,10 @@ mod finer_localization_tests {
                 }
             }
         }
-        let image = crate::Image {
+        let image = crate::multiformat::sampling::Gray {
             data: &data,
             width,
             height,
-            channels: 1,
-            stride: width,
         };
         let scan = Scanner::default().scan_formats_typed_with_addons(
             image,

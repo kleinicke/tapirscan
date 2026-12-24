@@ -5,12 +5,10 @@ fn explicit_unread_regions_survive_without_diagnostics() {
     let read = Read::ean13([0; 13], q, 4);
     let unread = Region::unknown(q.map(|[x, y]| [x + 3., y]));
     let pixels = [255_u8; 64];
-    let image = Image {
+    let image = Gray {
         data: &pixels,
         width: 8,
         height: 8,
-        channels: 1,
-        stride: 8,
     };
     let start = crate::timer::Timer::start();
     let options = ScanOptions::default();

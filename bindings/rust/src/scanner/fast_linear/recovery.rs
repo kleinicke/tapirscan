@@ -2,12 +2,12 @@
 use super::{Budgets, Candidate, FAST_PATH_BUDGETS};
 use crate::multiformat::fast_profile::Sampler;
 use crate::scanner::read::{Read, Region};
-use crate::scanner::{Image, Proposal};
+use crate::scanner::{Gray, Proposal};
 
 /// Read the symbols of `mask` in boxes with a quarter of the sample budgets of Low's fast path,
 /// and return the boxes that read nothing.
 pub(crate) fn recover_proposals(
-    image: Image<'_>,
+    image: Gray<'_>,
     proposals: &[Proposal],
     mask: u64,
     sampler: &mut Sampler,
@@ -24,7 +24,7 @@ pub(crate) fn recover_proposals(
 /// [`recover_proposals`] for the boxes of a sheet of symbols, with the sample budgets of
 /// Low's fast path for every 24 boxes: the sheet's symbols share them.
 pub(crate) fn recover_sheet(
-    image: Image<'_>,
+    image: Gray<'_>,
     proposals: &[Proposal],
     mask: u64,
     sampler: &mut Sampler,
@@ -34,7 +34,7 @@ pub(crate) fn recover_sheet(
 }
 
 fn recover_within(
-    image: Image<'_>,
+    image: Gray<'_>,
     proposals: &[Proposal],
     mask: u64,
     sampler: &mut Sampler,

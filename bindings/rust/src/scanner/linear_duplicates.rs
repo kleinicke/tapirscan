@@ -3,7 +3,7 @@ use crate::multiformat::linear;
 use crate::multiformat::numeric::{f64_usize, usize_f64};
 use crate::scanner::geometry::{distance, lerp};
 use crate::scanner::read::Read;
-use crate::scanner::{Image, Quad, geometry};
+use crate::scanner::{Gray, Quad, geometry};
 mod area;
 
 /// The ends of a row across the bars.
@@ -21,7 +21,7 @@ fn length(q: Quad) -> f64 {
     distance(a, b)
 }
 struct Evidence<'a> {
-    image: Image<'a>,
+    image: Gray<'a>,
     remaining: usize,
 }
 impl Evidence<'_> {
@@ -33,8 +33,7 @@ impl Evidence<'_> {
         {
             return None;
         }
-        let at = f64_usize(y) * self.image.stride + f64_usize(x) * self.image.channels;
-        Some(self.image.fixed_luminance(at))
+        Some(self.image.at(f64_usize(x), f64_usize(y)))
     }
 
     /// The samples of the row darker than the middle of its levels, as bits, or `None` for a
@@ -141,7 +140,7 @@ impl Evidence<'_> {
         if !(0. ..right).contains(&p[0]) || !(0. ..bottom).contains(&p[1]) {
             return None;
         }
-        Some(self.image.luminance_within(p[0], p[1]))
+        Some(self.image.level_within(p[0], p[1]))
     }
 }
 
@@ -320,7 +319,7 @@ fn merge_areas(mut reads: Vec<Read>, evidence: &mut Evidence<'_>, geometry: bool
 
 /// One read for each symbol; see [`merge_outlines`] and [`merge_areas`]. The decoded outlines
 /// that make up a read become its sources.
-fn consolidate(mut reads: Vec<Read>, image: Image<'_>, geometry: bool) -> Vec<Read> {
+fn consolidate(mut reads: Vec<Read>, image: Gray<'_>, geometry: bool) -> Vec<Read> {
     for read in &mut reads {
         read.sources.insert(0, read.polygon);
     }
@@ -341,18 +340,18 @@ fn consolidate(mut reads: Vec<Read>, image: Image<'_>, geometry: bool) -> Vec<Re
 }
 
 /// Consolidate intermediate reads; decoded outlines stay unchanged.
-pub(crate) fn merge(reads: Vec<Read>, image: Image<'_>) -> Vec<Read> {
+pub(crate) fn merge(reads: Vec<Read>, image: Gray<'_>) -> Vec<Read> {
     consolidate(reads, image, false)
 }
 
 /// Consolidate the reads returned to the caller, with outlines grown to the symbol areas.
-pub(crate) fn merge_output(reads: Vec<Read>, image: Image<'_>) -> Vec<Read> {
+pub(crate) fn merge_output(reads: Vec<Read>, image: Gray<'_>) -> Vec<Read> {
     consolidate(reads, image, true)
 }
 
 /// Whether `a` and `b`, reads of the same text, are strips of one symbol: see
 /// [`crate::geometry::adjacent_strips`], without blank rows between them.
-pub(crate) fn strips(a: Quad, b: Quad, image: Image<'_>) -> bool {
+pub(crate) fn strips(a: Quad, b: Quad, image: Gray<'_>) -> bool {
     let mut evidence = Evidence {
         image,
         remaining: 32768,
@@ -361,7 +360,7 @@ pub(crate) fn strips(a: Quad, b: Quad, image: Image<'_>) -> bool {
 }
 
 /// Whether the rows `a` and `b` of one box cross the same bars without a gap between them.
-pub(crate) fn connect_fast(a: Row, b: Row, image: Image<'_>, remaining: &mut usize) -> bool {
+pub(crate) fn connect_fast(a: Row, b: Row, image: Gray<'_>, remaining: &mut usize) -> bool {
     let mut evidence = Evidence {
         image,
         remaining: *remaining,

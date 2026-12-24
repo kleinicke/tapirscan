@@ -1,9 +1,9 @@
 //! Sparse original-pixel orientation hypotheses, for frames segment voting read nothing in.
 //! This is localization only: source profiles still validate every payload.
-use super::{Frame, Image, Proposal, groups, raster::Raster, scharr};
+use super::{Frame, Gray, Proposal, groups, raster::Raster, scharr};
 use crate::multiformat::numeric::{f64_f32, f64_usize, usize_f64};
 
-fn prepare(raster: &mut Raster, im: Image<'_>) {
+fn prepare(raster: &mut Raster, im: Gray<'_>) {
     raster.resize(im, 768.);
     let tw = raster.tiles_across();
     let columns: Vec<[usize; 4]> = (0..tw)
@@ -24,7 +24,7 @@ fn prepare(raster: &mut Raster, im: Image<'_>) {
             })
         })
         .collect();
-    let gray = |x: usize, y: usize| f64_f32(im.fixed_luminance(y * im.stride + x * im.channels));
+    let gray = |x: usize, y: usize| f64_f32(im.at(x, y));
     let three = |x: usize, y: usize| [gray(x - 1, y), gray(x, y), gray(x + 1, y)];
     // Four staggered source neighborhoods per working tile. Source-scale
     // gradients avoid erasing a small barcode through coarse nearest resizing.
@@ -41,7 +41,7 @@ fn prepare(raster: &mut Raster, im: Image<'_>) {
     }
 }
 
-pub(super) fn detect(raster: &mut Raster, im: Image<'_>) -> Vec<Proposal> {
+pub(super) fn detect(raster: &mut Raster, im: Gray<'_>) -> Vec<Proposal> {
     prepare(raster, im);
     let tw = raster.tiles_across();
     let groups = groups::collect(raster, false);

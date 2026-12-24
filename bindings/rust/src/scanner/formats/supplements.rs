@@ -9,7 +9,7 @@
 use super::EanAddOnPolicy;
 use crate::multiformat::addon_profile;
 use crate::multiformat::numeric::f64_f32;
-use crate::scanner::{Image, Quad, ScanOptions, read};
+use crate::scanner::{Gray, Quad, ScanOptions, read};
 use crate::types::{EngineScan, UndecodedRegion};
 use serde_json::{Value, json};
 
@@ -21,14 +21,13 @@ const SUPPLEMENT_PROFILES: [usize; 2] = [3, 5];
 /// Attach supplements to the retail results of `scan`, a multiple-result scan under
 /// the `ignore` policy, then apply `policy` and the caller's single-result option.
 pub(super) fn apply(
-    image: Image<'_>,
+    image: Gray<'_>,
     options: ScanOptions,
     policy: EanAddOnPolicy,
     scan: &mut EngineScan,
 ) {
     let start = crate::timer::Timer::start();
-    let pixel =
-        |x: usize, y: usize| f64_f32(image.fixed_luminance(y * image.stride + x * image.channels));
+    let pixel = |x: usize, y: usize| f64_f32(image.at(x, y));
     // `ignore` only reaches here for a composite selection, for the rest below.
     let attach = policy != EanAddOnPolicy::Ignore;
     for barcode in scan.barcodes.iter_mut().filter(|_| attach) {

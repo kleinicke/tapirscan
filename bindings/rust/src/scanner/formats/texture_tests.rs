@@ -10,13 +10,11 @@ fn frame(pixel: impl Fn(usize, usize) -> u8) -> Vec<u8> {
         .collect()
 }
 
-fn image(data: &[u8]) -> Image<'_> {
-    Image {
+fn image(data: &[u8]) -> Gray<'_> {
+    Gray {
         data,
         width: WIDTH,
         height: HEIGHT,
-        channels: 1,
-        stride: WIDTH,
     }
 }
 
@@ -117,7 +115,7 @@ fn periodic_textures_give_no_linear_reads() {
 }
 
 /// The boxes that the retail scan of a frame without a symbol keeps.
-fn retail_boxes(image: Image<'_>) -> usize {
+fn retail_boxes(image: Gray<'_>) -> usize {
     let mut sampler = fast_profile::Sampler::default();
     let found = pipeline::scan(image, RETAIL_MASK, false, &[], &mut sampler);
     assert_eq!((found.reads.long.len(), found.reads.short.len()), (0, 0));
@@ -167,12 +165,10 @@ fn random_bars(width: usize, height: usize) -> Vec<u8> {
 fn random_bar_frames_keep_no_retail_proposals() {
     let (width, height) = (960, 960);
     let data = random_bars(width, height);
-    let image = Image {
+    let image = Gray {
         data: &data,
         width,
         height,
-        channels: 1,
-        stride: width,
     };
     let boxes = retail_boxes(image);
     assert!(boxes <= 2, "{boxes} boxes");

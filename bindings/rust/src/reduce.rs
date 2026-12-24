@@ -7,6 +7,7 @@
     clippy::cast_sign_loss
 )]
 use crate::Image;
+use crate::multiformat::sampling::Gray;
 
 /// Largest image the engine scans directly; larger images are reduced to fit.
 pub(crate) const WORKING_PIXELS: usize = 32 * 1024 * 1024;
@@ -14,7 +15,7 @@ pub(crate) const WORKING_PIXELS: usize = 32 * 1024 * 1024;
 /// The pixels of a validated image as the engine scans them, in packed gray rows: the image
 /// itself if it has such rows, or a copy in `buffer`, reduced from an image above
 /// [`WORKING_PIXELS`].
-pub(crate) fn gray<'a>(image: Image<'a>, buffer: &'a mut Vec<u8>) -> Image<'a> {
+pub(crate) fn gray<'a>(image: Image<'a>, buffer: &'a mut Vec<u8>) -> Gray<'a> {
     let Image {
         data,
         width,
@@ -29,10 +30,10 @@ pub(crate) fn gray<'a>(image: Image<'a>, buffer: &'a mut Vec<u8>) -> Image<'a> {
         }
         let [width, height] = [reduction.width, reduction.height];
         *buffer = reduction.finish();
-        return Image::gray(buffer, width, height);
+        return Gray::new(buffer, width, height);
     }
     if channels == 1 && stride == width {
-        return Image::gray(&data[..width * height], width, height);
+        return Gray::new(&data[..width * height], width, height);
     }
     buffer.resize(width * height, 0);
     for (gray, row) in buffer.chunks_exact_mut(width).zip(rows) {
@@ -42,7 +43,7 @@ pub(crate) fn gray<'a>(image: Image<'a>, buffer: &'a mut Vec<u8>) -> Image<'a> {
             _ => luma::<4>(row, gray),
         }
     }
-    Image::gray(buffer, width, height)
+    Gray::new(buffer, width, height)
 }
 
 /// The rounded luma of each pixel; a fixed channel count lets the compiler use vectors.
@@ -325,7 +326,6 @@ mod tests {
                     .collect();
                 let source = gray(image, &mut buffer);
                 assert_eq!((source.width, source.height), (width, height));
-                assert_eq!((source.channels, source.stride), (1, width));
                 assert_eq!(source.data, expected);
             }
         }

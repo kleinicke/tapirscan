@@ -150,7 +150,7 @@ fn dots(bits: &[bool], [width, height]: [usize; 2]) -> (Vec<Dot>, bool) {
 /// How one pass finds its dots.
 #[derive(Clone, Copy)]
 enum Pass {
-    Image(usize),
+    Gray(usize),
     /// See [`cores`]: the share of the local range, and light dots.
     Core(u32, bool),
 }
@@ -158,15 +158,15 @@ enum Pass {
 impl Pass {
     /// Whether Low runs the pass: one threshold and one core share per polarity.
     const fn quick(self) -> bool {
-        matches!(self, Self::Image(0 | 2) | Self::Core(40, _))
+        matches!(self, Self::Gray(0 | 2) | Self::Core(40, _))
     }
 }
 
 const PASSES: [Pass; 8] = [
-    Pass::Image(0),
-    Pass::Image(1),
-    Pass::Image(2),
-    Pass::Image(3),
+    Pass::Gray(0),
+    Pass::Gray(1),
+    Pass::Gray(2),
+    Pass::Gray(3),
     Pass::Core(40, false),
     Pass::Core(40, true),
     Pass::Core(25, false),
@@ -856,8 +856,8 @@ pub fn detect(
         .filter(|pass| scanner > 0 || pass.quick())
     {
         let (bits, mode) = match pass {
-            Pass::Image(mode) if images.is_duplicate(mode) => continue,
-            Pass::Image(mode) => (std::borrow::Cow::Borrowed(images.get(mode)), mode),
+            Pass::Gray(mode) if images.is_duplicate(mode) => continue,
+            Pass::Gray(mode) => (std::borrow::Cow::Borrowed(images.get(mode)), mode),
             Pass::Core(share, inverted) => (
                 cores(
                     gray,

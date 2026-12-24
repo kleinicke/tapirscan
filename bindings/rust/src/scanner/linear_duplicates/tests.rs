@@ -1,59 +1,53 @@
 use super::*;
 
 #[test]
-fn contrast_shortcut_preserves_boundary_color_and_budget_semantics() {
-    for channels in [1, 3, 4] {
-        for contrast in [0_u8, 23, 24, 200] {
-            let mut pixels = vec![0; 80 * 64 * channels];
-            for y in 0..64 {
-                for x in 0..80 {
-                    for c in 0..channels {
-                        pixels[(y * 80 + x) * channels + c] = if (x / 3 + y / 5 + c) % 2 == 0 {
-                            20
-                        } else {
-                            20 + contrast
-                        };
-                    }
-                }
+fn contrast_shortcut_preserves_boundary_and_budget_semantics() {
+    for contrast in [0_u8, 23, 24, 200] {
+        let mut pixels = vec![0; 80 * 64];
+        for y in 0..64 {
+            for x in 0..80 {
+                pixels[y * 80 + x] = if (x / 3 + y / 5) % 2 == 0 {
+                    20
+                } else {
+                    20 + contrast
+                };
             }
-            let image = Image {
-                data: &pixels,
-                width: 80,
-                height: 64,
-                channels,
-                stride: 80 * channels,
-            };
-            for left in [
-                [0., 0.],
+        }
+        let image = Gray {
+            data: &pixels,
+            width: 80,
+            height: 64,
+        };
+        for left in [
+            [0., 0.],
+            [2., 2.],
+            [40., 31.],
+            [-0.49, 10.],
+            [-1., 20.],
+            [79.4, 63.4],
+        ] {
+            for right in [
+                [79., 63.],
+                [70., 10.],
                 [2., 2.],
+                [-1., 0.],
+                [80., 64.],
                 [40., 31.],
-                [-0.49, 10.],
-                [-1., 20.],
-                [79.4, 63.4],
             ] {
-                for right in [
-                    [79., 63.],
-                    [70., 10.],
-                    [2., 2.],
-                    [-1., 0.],
-                    [80., 64.],
-                    [40., 31.],
-                ] {
-                    for budget in [0, 63, 64, 128, 4096] {
-                        let mut reference = Evidence {
-                            image,
-                            remaining: budget,
-                        };
-                        let mut candidate = Evidence {
-                            image,
-                            remaining: budget,
-                        };
-                        assert_eq!(
-                            candidate.has_contrast([left, right]),
-                            reference.bits([left, right]).is_some()
-                        );
-                        assert_eq!(candidate.remaining, reference.remaining);
-                    }
+                for budget in [0, 63, 64, 128, 4096] {
+                    let mut reference = Evidence {
+                        image,
+                        remaining: budget,
+                    };
+                    let mut candidate = Evidence {
+                        image,
+                        remaining: budget,
+                    };
+                    assert_eq!(
+                        candidate.has_contrast([left, right]),
+                        reference.bits([left, right]).is_some()
+                    );
+                    assert_eq!(candidate.remaining, reference.remaining);
                 }
             }
         }
@@ -79,12 +73,10 @@ fn continuous_bands_merge_but_separators_preserve_products() {
     let scan = |pixels: &[u8], reads| {
         merge(
             reads,
-            Image {
+            Gray {
                 data: pixels,
                 width: 460,
                 height: 460,
-                channels: 1,
-                stride: 460,
             },
         )
     };
@@ -112,12 +104,10 @@ fn strips_of_a_symbol_without_a_measured_area_are_one_read() {
     // The same strip, read from its other end.
     let turned = [lower[2], lower[3], lower[0], lower[1]];
     let merged = |pixels: &[u8], polygons: [Quad; 2]| {
-        let image = Image {
+        let image = Gray {
             data: pixels,
             width: 320,
             height: 200,
-            channels: 1,
-            stride: 320,
         };
         let reads = merge_output(polygons.map(read).to_vec(), image);
         reads.iter().map(|read| read.polygon).collect::<Vec<_>>()
@@ -152,12 +142,10 @@ fn glare_across_the_bars_does_not_split_one_symbol() {
             7,
         )
     };
-    let image = Image {
+    let image = Gray {
         data: &pixels,
         width: 460,
         height: 460,
-        channels: 1,
-        stride: 460,
     };
     let reads = merge_output(vec![read(60., 120.), read(300., 360.)], image);
     assert_eq!(reads.len(), 1);
@@ -191,12 +179,10 @@ fn a_wide_faint_band_far_from_both_reads_does_not_split_one_symbol() {
         for pixel in &mut pixels[300 * 320..330 * 320] {
             *pixel = if *pixel == 20 { ink } else { 240 };
         }
-        let image = Image {
+        let image = Gray {
             data: &pixels,
             width: 320,
             height: 640,
-            channels: 1,
-            stride: 320,
         };
         let reads = merge_output(vec![read(60.), read(560.)], image);
         assert_eq!(reads.len(), count, "{ink}");
@@ -212,12 +198,10 @@ fn rows_with_half_of_the_bars_elsewhere_are_not_connected() {
             *pixel = if *pixel == 20 { 240 } else { 20 };
         }
     }
-    let image = Image {
+    let image = Gray {
         data: &pixels,
         width: 320,
         height: 100,
-        channels: 1,
-        stride: 320,
     };
     let row = |y| [[60., y], [252., y]];
     assert!(connect_fast(row(10.), row(30.), image, &mut 65536));
@@ -233,12 +217,10 @@ fn every_label_of_a_dense_sheet_gets_its_whole_outline() {
         let polygon = [[10., y], [202., y], [202., y + 2.], [10., y + 2.]];
         Read::ean13(digits, polygon, 7)
     });
-    let image = Image {
+    let image = Gray {
         data: &pixels,
         width: 212,
         height: 4820,
-        channels: 1,
-        stride: 212,
     };
     let reads = merge_output(reads.collect(), image);
     assert_eq!(reads.len(), 120);
@@ -264,12 +246,10 @@ fn equal_code93_labels_apart_stay_two() {
         read
     };
     let count = |pixels: &[u8]| {
-        let image = Image {
+        let image = Gray {
             data: pixels,
             width: 320,
             height: 160,
-            channels: 1,
-            stride: 320,
         };
         merge(vec![read(20., 50.), read(110., 140.)], image).len()
     };
@@ -297,12 +277,10 @@ fn rows_connect_along_their_bars_but_not_across_a_white_cut() {
             [[40. + shift, y], [280. + shift, y]]
         };
         let connect = |pixels: &[u8]| {
-            let image = Image {
+            let image = Gray {
                 data: pixels,
                 width: 320,
                 height: 180,
-                channels: 1,
-                stride: 320,
             };
             connect_fast(row(80), row(128), image, &mut 65536)
         };
@@ -341,12 +319,10 @@ fn weak_itf_requires_shared_bars_not_just_overlapping_retail_boxes() {
     let scan = |pixels: &[u8], weak: Read| {
         merge(
             vec![primary.clone(), weak],
-            Image {
+            Gray {
                 data: pixels,
                 width: 320,
                 height: 260,
-                channels: 1,
-                stride: 320,
             },
         )
     };
@@ -393,12 +369,10 @@ fn itf_on_the_bars_of_a_code39_read_yields_to_it() {
     let scan = |pixels: &[u8], itf: Read| {
         merge(
             vec![code39.clone(), itf],
-            Image {
+            Gray {
                 data: pixels,
                 width: 320,
                 height: 260,
-                channels: 1,
-                stride: 320,
             },
         )
     };
@@ -419,12 +393,10 @@ fn opt_in_bar_code_reads_of_one_symbol_merge() {
             }
         }
     }
-    let image = Image {
+    let image = Gray {
         data: &pixels,
         width: 320,
         height: 260,
-        channels: 1,
-        stride: 320,
     };
     for format in [
         "Industrial25",
@@ -467,12 +439,10 @@ fn areas_arbitrate_different_payloads_only_on_connected_source_bars() {
     let scan = |p: &[u8]| {
         consolidate(
             vec![make("42267638", 70., 7), make("12345670", 180., 3)],
-            Image {
+            Gray {
                 data: p,
                 width: 320,
                 height: 260,
-                channels: 1,
-                stride: 320,
             },
             true,
         )
@@ -510,13 +480,11 @@ mod assembled_rows {
         pixels
     }
 
-    fn image(pixels: &[u8]) -> Image<'_> {
-        Image {
+    fn image(pixels: &[u8]) -> Gray<'_> {
+        Gray {
             data: pixels,
             width: 320,
             height: 260,
-            channels: 1,
-            stride: 320,
         }
     }
 

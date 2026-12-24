@@ -15,12 +15,10 @@ fn optional_bands_keep_two_separated_copies_but_not_two_bands_of_one_copy() {
             }
         }
     }
-    let image = Image {
+    let image = Gray {
         data: &pixels,
         width,
         height,
-        channels: 1,
-        stride: width,
     };
     let mut reads = Reads::default();
     let bands = [(13., 6), (23., 5), (63., 4)].map(|(top, support)| {

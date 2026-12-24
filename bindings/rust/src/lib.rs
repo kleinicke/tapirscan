@@ -15,7 +15,7 @@ mod timer;
 mod types;
 pub use content::{Content, ContentKind, Field, parse_barcode_content, parse_content};
 pub use format::Format;
-use multiformat::outline::overlap_quads;
+use multiformat::{outline::overlap_quads, sampling::Gray};
 pub use pixels::Image;
 pub use session::{ScanEntry, ScanSession, ScanSessionMode};
 pub use types::*;
@@ -225,7 +225,7 @@ impl Scanner {
         let size = input.reduction.source_size();
         let [width, height] = [input.reduction.width, input.reduction.height];
         let pixels = input.reduction.finish();
-        let source = Image::gray(&pixels, width, height);
+        let source = Gray::new(&pixels, width, height);
         let mut result = self.run_source(&start, source, size, options, diagnostics)?;
         // Like `inspect`, report the reduction and the scan, but not the caller's
         // time spent producing rows.
@@ -254,7 +254,7 @@ impl Scanner {
     fn run_source(
         &mut self,
         start: &timer::Timer,
-        source: Image<'_>,
+        source: Gray<'_>,
         size: [usize; 2],
         options: ScanOptions,
         diagnostics: bool,
@@ -293,7 +293,7 @@ impl Scanner {
     fn scan_frame(
         &mut self,
         start: &timer::Timer,
-        source: Image<'_>,
+        source: Gray<'_>,
         size: [usize; 2],
         formats: Formats,
         diagnostics: bool,
@@ -340,7 +340,7 @@ impl Scanner {
     fn scan_copies(
         &mut self,
         start: &timer::Timer,
-        source: Image<'_>,
+        source: Gray<'_>,
         formats: Formats,
         stop_after_first: bool,
         result: &mut InspectionResult,

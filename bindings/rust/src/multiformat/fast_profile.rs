@@ -1,9 +1,9 @@
 //! Reusable bounded source-resolution profiles for linear scanning.
-use crate::Image;
 use crate::multiformat::numeric::{f32_usize, f64_f32, f64_isize, usize_f32, usize_f64};
 use crate::multiformat::sampling;
+use crate::multiformat::sampling::Gray;
 
-// Image-derived profiles are finite nonnegative values, which compare directly.
+// Gray-derived profiles are finite nonnegative values, which compare directly.
 fn minimum(a: f32, b: f32) -> f32 {
     if a < b { a } else { b }
 }
@@ -20,7 +20,7 @@ struct ThresholdCache {
     first_black: bool,
 }
 struct SourceCacheEntry {
-    image: [usize; 5],
+    image: [usize; 3],
     line: [u64; 6],
     values: Vec<f32>,
     thresholds: [ThresholdCache; 3],
@@ -29,7 +29,7 @@ struct SourceCacheEntry {
 #[derive(Default)]
 pub struct Sampler {
     cache_active: bool,
-    cache_image: Option<[usize; 5]>,
+    cache_image: Option<[usize; 3]>,
     cache_current: Option<usize>,
     source_cache_used: usize,
     source_cache: Vec<SourceCacheEntry>,
@@ -62,20 +62,10 @@ impl Sampler {
     /// Reuse exact source profiles only inside one immutable-image transaction.
     /// Restored values never replace the original cached samples. The cache is
     /// disabled when the transaction returns or unwinds.
-    pub fn with_source_cache<T>(
-        &mut self,
-        image: Image<'_>,
-        run: impl FnOnce(&mut Self) -> T,
-    ) -> T {
+    pub fn with_source_cache<T>(&mut self, image: Gray<'_>, run: impl FnOnce(&mut Self) -> T) -> T {
         self.source_cache_used = 0;
         self.cache_current = None;
-        self.cache_image = Some([
-            image.data.as_ptr().addr(),
-            image.width,
-            image.height,
-            image.channels,
-            image.stride,
-        ]);
+        self.cache_image = Some([image.data.as_ptr().addr(), image.width, image.height]);
         self.cache_active = true;
         let scope = SourceCacheScope(self);
         run(scope.0)
@@ -105,14 +95,14 @@ impl Sampler {
         saved.first_black = self.first_black;
     }
     #[cfg(test)]
-    fn sample(&mut self, image: Image<'_>, start: [f64; 2], end: [f64; 2]) {
+    fn sample(&mut self, image: Gray<'_>, start: [f64; 2], end: [f64; 2]) {
         self.sample_limited(image, start, end, 1.5, 4096);
     }
     /// Sample a source line with `density` samples per pixel, at most `limit`.
     /// Out-of-image samples are white quiet-zone padding.
     pub fn sample_limited(
         &mut self,
-        image: Image<'_>,
+        image: Gray<'_>,
         start: [f64; 2],
         end: [f64; 2],
         density: f64,
@@ -131,13 +121,7 @@ impl Sampler {
             self.positions
                 .extend((0..self.samples).map(|i| usize_f64(i) / usize_f64(self.samples - 1)));
         }
-        let cache_image = [
-            image.data.as_ptr().addr(),
-            image.width,
-            image.height,
-            image.channels,
-            image.stride,
-        ];
+        let cache_image = [image.data.as_ptr().addr(), image.width, image.height];
         let cache_line = [
             start[0].to_bits(),
             start[1].to_bits(),
@@ -455,10 +439,10 @@ mod tests {
     use crate::multiformat::{gray_ean, linear};
     #[test]
     fn cached_positions_preserve_profiles_when_lengths_repeat_or_change() {
-        let data: Vec<u8> = (0..257 * 131 * 3)
+        let data: Vec<u8> = (0..257 * 131)
             .map(|i| u8::try_from((i * 71 + i / 5) % 256).unwrap())
             .collect();
-        let image = Image::rgb(&data, 257, 131);
+        let image = Gray::new(&data, 257, 131);
         let mut sampler = Sampler::default();
         for width in [10., 30., 30., 70., 70., 127., 127., 190., 390., 3000., 10.] {
             for (start, end) in [([4., 7.], [width, 7.]), ([width, 91.], [-7., 112.])] {
@@ -586,7 +570,7 @@ mod tests {
         image.extend_from_slice(&row);
         image.extend_from_slice(&row);
         let mut sampler = Sampler::default();
-        sampler.sample(Image::gray(&image, 600, 3), [0., 1.], [599., 1.]);
+        sampler.sample(Gray::new(&image, 600, 3), [0., 1.], [599., 1.]);
         sampler.threshold(false);
         let reads = linear::decode(&sampler.runs, sampler.first_black, linear::EAN13);
         assert_eq!(reads.len(), 1);
@@ -597,7 +581,7 @@ mod tests {
         for value in [0, 127, 255] {
             let image = vec![value; 300];
             let mut sampler = Sampler::default();
-            sampler.sample(Image::gray(&image, 100, 3), [0., 1.], [99., 1.]);
+            sampler.sample(Gray::new(&image, 100, 3), [0., 1.], [99., 1.]);
             sampler.threshold(true);
             assert!(sampler.runs.len() <= 2);
             sampler.adaptive_threshold();
@@ -657,7 +641,7 @@ mod scoped_source_cache_tests {
     #[test]
     fn unwound_scope_cannot_reuse_changed_image_pixels() {
         let mut pixels = vec![255; 320 * 3];
-        let image = Image::gray(&pixels, 320, 3);
+        let image = Gray::new(&pixels, 320, 3);
         let mut cached = Sampler::default();
         let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             cached.with_source_cache(image, |sampler| {
@@ -670,7 +654,7 @@ mod scoped_source_cache_tests {
         for (i, value) in pixels.iter_mut().enumerate() {
             *value = if (i / 4) % 2 == 0 { 15 } else { 235 };
         }
-        let image = Image::gray(&pixels, 320, 3);
+        let image = Gray::new(&pixels, 320, 3);
         let mut plain = Sampler::default();
         // No new cache scope: entering one would mask a failed unwind cleanup.
         cached.sample(image, [0., 1.], [319., 1.]);
@@ -694,7 +678,7 @@ mod scoped_source_cache_tests {
         let pixels: Vec<u8> = (0..640 * 8)
             .map(|i| u8::try_from((i * 37 + i / 11) % 256).unwrap())
             .collect();
-        let image = Image::gray(&pixels, 640, 8);
+        let image = Gray::new(&pixels, 640, 8);
         let mut cached = Sampler::default();
         let mut plain = Sampler::default();
         cached.with_source_cache(image, |cached| {
@@ -727,7 +711,7 @@ mod scoped_source_cache_tests {
             for (i, value) in pixels.iter_mut().enumerate() {
                 *value = if (i / (frame + 2)) % 2 == 0 { 15 } else { 235 };
             }
-            let image = Image::gray(&pixels, 320, 3);
+            let image = Gray::new(&pixels, 320, 3);
             let mut plain = Sampler::default();
             plain.sample(image, [0., 1.], [319., 1.]);
             plain.threshold(true);
@@ -742,22 +726,17 @@ mod scoped_source_cache_tests {
     }
 
     #[test]
-    fn cache_scope_does_not_alias_other_images_or_color_profiles() {
-        let (width, height, stride) = (80, 4, 337);
-        let mut pixels = vec![91; stride * height];
+    fn cache_scope_does_not_alias_other_images() {
+        let (width, height) = (80, 4);
+        let mut pixels = vec![91; width * height];
         for y in 0..height {
             for x in 0..width {
-                let color = if x % 7 < 3 {
-                    [15, 60, 140, 0]
-                } else {
-                    [230, 215, 180, 255]
-                };
-                pixels[y * stride + x * 4..y * stride + x * 4 + 4].copy_from_slice(&color);
+                pixels[y * width + x] = if x % 7 < 3 { 56 } else { 215 };
             }
         }
         let other = vec![127; width * height];
-        let image = Image::rgba(&pixels, width, height).with_stride(stride);
-        let other = Image::gray(&other, width, height);
+        let image = Gray::new(&pixels, width, height);
+        let other = Gray::new(&other, width, height);
         let mut cached = Sampler::default();
         let mut plain = Sampler::default();
         cached.with_source_cache(image, |cached| {

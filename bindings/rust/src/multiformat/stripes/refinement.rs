@@ -2,10 +2,10 @@
 #[cfg(test)]
 use super::detect;
 use super::proposals::{Fitted, RATIOS, projection_angle};
-use super::{Bounds, Edge, Frame, Image, Proposal, Quad, Tensor, distance, raster::Raster};
+use super::{Bounds, Edge, Frame, Gray, Proposal, Quad, Tensor, distance, raster::Raster};
 use crate::multiformat::numeric::{f64_usize, usize_f64};
 use crate::multiformat::outline;
-pub(super) fn finish(im: Image<'_>, scale: f64, fitted: Fitted) -> Vec<Proposal> {
+pub(super) fn finish(im: Gray<'_>, scale: f64, fitted: Fitted) -> Vec<Proposal> {
     let mut proposals = fitted.proposals;
     proposals.extend(fitted.bands);
     proposals.extend(fitted.rescued_bands);
@@ -48,7 +48,7 @@ pub(super) fn finish(im: Image<'_>, scale: f64, fitted: Fitted) -> Vec<Proposal>
 /// Turn each parent to the direction of its stripes in the image. Returns the turned ones
 /// that also grow, and those that do not; one of these that is clear and near its parent
 /// takes the parent's place instead.
-fn source_refinements(im: Image<'_>, parents: &mut [Proposal]) -> (Vec<Proposal>, Vec<Proposal>) {
+fn source_refinements(im: Gray<'_>, parents: &mut [Proposal]) -> (Vec<Proposal>, Vec<Proposal>) {
     let (mut grown, mut turned) = (Vec::new(), Vec::new());
     for parent in parents {
         let Some(corrected) = source_angle(im, parent) else {
@@ -81,13 +81,13 @@ fn direction(quad: &Quad) -> f64 {
 }
 
 /// `proposal` turned to the direction of the gradients in the image.
-fn source_angle(im: Image<'_>, proposal: &Proposal) -> Option<Proposal> {
+fn source_angle(im: Gray<'_>, proposal: &Proposal) -> Option<Proposal> {
     let quad = &proposal.polygon;
     let [ex, ey] = sides(quad);
     if ex[0].hypot(ex[1]) < 76. || ey[0].hypot(ey[1]) < 12. {
         return None;
     }
-    let gray = |x: usize, y: usize| im.fixed_luminance(y * im.stride + x * im.channels);
+    let gray = |x: usize, y: usize| im.at(x, y);
     let (mut tensor, mut count) = (Tensor::default(), 0);
     for j in 0..32 {
         for i in 0..64 {
@@ -183,7 +183,7 @@ fn extendable_width(p: &Proposal) -> Option<f64> {
 
 /// `p` grown along its first side to the ends of its stripes in the image: of the edges that
 /// cross at least three of five lines.
-fn source_extent(im: Image<'_>, p: &Proposal) -> Option<Proposal> {
+fn source_extent(im: Gray<'_>, p: &Proposal) -> Option<Proposal> {
     let quad = &p.polygon;
     let [ex, ey] = sides(quad);
     let at = |u: f64, v: f64| [0, 1].map(|i| quad[0][i] + ex[i] * u + ey[i] * v);
@@ -199,7 +199,7 @@ fn source_extent(im: Image<'_>, p: &Proposal) -> Option<Proposal> {
             let [x, y] = at((start + usize_f64(i)) / width, line);
             let inside = (0. ..usize_f64(im.width - 1)).contains(&x)
                 && (0. ..usize_f64(im.height - 1)).contains(&y);
-            let value = inside.then(|| im.bilinear_luminance(x, y));
+            let value = inside.then(|| im.bilinear_level(x, y));
             if let (Some(value), Some(last)) = (value, last) {
                 *lighter += u8::from(value - last >= 18.);
                 *darker += u8::from(last - value >= 18.);
@@ -254,7 +254,7 @@ mod extent_tests {
     #[test]
     fn source_angle_then_extent_preserves_source_stripes() {
         let d = image(1);
-        let im = Image::gray(&d, 360, 100);
+        let im = Gray::new(&d, 360, 100);
         let a = 5f64.to_radians();
         let (cos_angle, sin_angle) = (a.cos(), a.sin());
         let quad = Proposal {
@@ -279,13 +279,13 @@ mod extent_tests {
         assert_eq!((grown.len(), turned.len()), (1, 0));
         assert_eq!(parents[0].polygon, quad.polygon);
         let blank = image(0);
-        assert!(source_angle(Image::gray(&blank, 360, 100), &quad).is_none());
+        assert!(source_angle(Gray::new(&blank, 360, 100), &quad).is_none());
     }
     #[test]
     fn source_extent_recovers_clipped_bars_and_polarity() {
         for kind in [1, 2] {
             let d = image(kind);
-            let im = Image::gray(&d, 360, 100);
+            let im = Gray::new(&d, 360, 100);
             let q = quad();
             let r = source_extent(im, &q).unwrap();
             assert!(r.polygon[0][0] <= 62.);
@@ -297,11 +297,11 @@ mod extent_tests {
     fn source_extent_rejects_blank_and_single_row_artifacts() {
         let mut d = image(0);
         let q = quad();
-        assert!(source_extent(Image::gray(&d, 360, 100), &q).is_none());
+        assert!(source_extent(Gray::new(&d, 360, 100), &q).is_none());
         for x in 60..260 {
             d[50 * 360 + x] = ((x / 3) % 2 * 255).to_le_bytes()[0];
         }
-        assert!(source_extent(Image::gray(&d, 360, 100), &q).is_none());
+        assert!(source_extent(Gray::new(&d, 360, 100), &q).is_none());
     }
     #[test]
     fn source_extent_respects_quiet_gap() {
@@ -311,7 +311,7 @@ mod extent_tests {
                 d[y * 360 + x] = ((x / 3) % 2 * 255).to_le_bytes()[0];
             }
         }
-        let r = source_extent(Image::gray(&d, 360, 100), &quad()).unwrap();
+        let r = source_extent(Gray::new(&d, 360, 100), &quad()).unwrap();
         assert!(r.polygon[0][0] > 50.);
     }
 }
@@ -332,13 +332,13 @@ mod proposal_limit_tests {
                 }
             }
         }
-        let r = detect(Image::gray(&data, w, h));
+        let r = detect(Gray::new(&data, w, h));
         assert_eq!(r.len(), 24);
     }
     #[test]
     fn blank_has_no_proposals() {
         let d = vec![255u8; 256 * 256];
-        let r = detect(Image::gray(&d, 256, 256));
+        let r = detect(Gray::new(&d, 256, 256));
         assert!(r.is_empty());
     }
 }
@@ -381,7 +381,7 @@ mod tall_band_tests {
                 }
             }
         }
-        let im = Image::gray(&d, w, h);
+        let im = Gray::new(&d, w, h);
 
         let mut raster = Raster::default();
         raster.prepare(im, 768.);
@@ -412,7 +412,7 @@ mod tall_band_tests {
                 d[y * w + x] = 0;
             }
         }
-        assert!(detect(Image::gray(&d, w, h)).is_empty());
+        assert!(detect(Gray::new(&d, w, h)).is_empty());
     }
 }
 #[cfg(test)]
@@ -602,7 +602,7 @@ mod angle_only_refinement_tests {
                 .map(|[x, y]| [180. + c * x - t * y, 80. + t * x + c * y]),
             score: 0.9,
         };
-        let im = Image::gray(&pixels, width, height);
+        let im = Gray::new(&pixels, width, height);
         let turned = source_angle(im, &p).expect("a turned region");
         assert!(source_extent(im, &turned).is_none());
         assert!((turned.polygon[1][1] - turned.polygon[0][1]).abs() < 1.);
@@ -651,7 +651,7 @@ mod angle_replacement_tests {
                 pixels[y * w + x] = if x % 6 < 3 { 0 } else { 255 };
             }
         }
-        let im = Image::gray(&pixels, w, h);
+        let im = Gray::new(&pixels, w, h);
         for degree in [5., 15.] {
             let parent = proposal(degree, 0.8);
             let before = parent.polygon;

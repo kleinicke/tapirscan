@@ -6,7 +6,7 @@ use crate::multiformat::numeric::{usize_f32, usize_f64};
 use crate::scanner::geometry::{lerp, middle};
 use crate::scanner::read::{Read, ReaderPayload, Region};
 use crate::scanner::{
-    Image, Proposal, Quad, SHEET_READS, ScanOptions, Scanner, format_registry, formats, geometry,
+    Gray, Proposal, Quad, SHEET_READS, ScanOptions, Scanner, format_registry, formats, geometry,
     linear_duplicates, read, segment_voting, texture,
 };
 
@@ -111,7 +111,7 @@ fn quad(base: Quad, left: f64, right: f64, top: f64, bottom: f64) -> Quad {
     ]
 }
 
-fn full_frame_proposals(image: Image<'_>) -> [Proposal; 2] {
+fn full_frame_proposals(image: Gray<'_>) -> [Proposal; 2] {
     // Sparse horizontal and vertical discovery remains available even without a proposal.
     let w = usize_f64(image.width - 1);
     let h = usize_f64(image.height - 1);
@@ -129,7 +129,7 @@ fn full_frame_proposals(image: Image<'_>) -> [Proposal; 2] {
 
 pub(crate) fn scan(
     scanner: &mut Scanner,
-    image: Image<'_>,
+    image: Gray<'_>,
     options: ScanOptions,
     mask: u64,
 ) -> crate::types::EngineScan {
@@ -215,7 +215,7 @@ pub(crate) fn scan(
 /// Read the strongest boxes that `reads` leave open from their gray levels: a retail symbol
 /// in a frame without a linear read, then the other linear symbols.
 fn recover_gray(
-    image: Image<'_>,
+    image: Gray<'_>,
     boxes: &[Proposal],
     mask: u64,
     sampler: &mut Sampler,
@@ -268,7 +268,7 @@ fn drop_nested_short_retail(mut reads: Vec<Read>) -> Vec<Read> {
 /// One read per symbol: among nearby reads with the same format and payload (centres within half
 /// the longer read's long side), keep the best supported when the two overlap or one is a
 /// fragment (less than half the other's short side). Separate equal symbols stay apart.
-fn keep_one_per_symbol(mut reads: Vec<Read>, image: Image<'_>) -> Vec<Read> {
+fn keep_one_per_symbol(mut reads: Vec<Read>, image: Gray<'_>) -> Vec<Read> {
     let side =
         |q: &Quad, k: usize| (q[k][0] - q[(k + 1) % 4][0]).hypot(q[k][1] - q[(k + 1) % 4][1]);
     let long = |q: &Quad| (0..4).map(|k| side(q, k)).fold(0., f64::max);
@@ -295,7 +295,7 @@ fn keep_one_per_symbol(mut reads: Vec<Read>, image: Image<'_>) -> Vec<Read> {
 }
 
 struct Candidate<'a> {
-    image: Image<'a>,
+    image: Gray<'a>,
     quad: Quad,
     mask: u64,
     dense: bool,
@@ -311,7 +311,7 @@ struct Candidate<'a> {
 
 impl<'a> Candidate<'a> {
     /// A localized box that nothing has sampled yet.
-    fn new(image: Image<'a>, quad: Quad, mask: u64) -> Self {
+    fn new(image: Gray<'a>, quad: Quad, mask: u64) -> Self {
         Self {
             image,
             quad,
@@ -676,7 +676,7 @@ fn directed_mask(mask: u64, from: [f64; 2], to: [f64; 2]) -> u64 {
 fn source_quiet(
     runs: &[f32],
     read: &linear::Read,
-    image: Image<'_>,
+    image: Gray<'_>,
     endpoints: [[f64; 2]; 2],
 ) -> bool {
     if read.format != "ITF" || read.text.len() > 4 {

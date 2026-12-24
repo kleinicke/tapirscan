@@ -23,7 +23,7 @@ use crate::multiformat::matrix_readers::{self, Reader, Stacked};
 use crate::multiformat::numeric::{f32_u8, f64_f32, f64_usize, usize_f64};
 use crate::multiformat::{Detection, binarization};
 use crate::scanner::geometry::overlap_quads;
-use crate::scanner::{Effort, Image, read};
+use crate::scanner::{Effort, Gray, read};
 use crate::types::{Barcode, Composite, EngineScan, Format, UndecodedRegion};
 
 /// Linear formats that carry a composite component.
@@ -208,7 +208,7 @@ const ROW_LINES: [f64; 5] = [-0.8, -0.6, -0.4, 0.5, 0.7];
 /// that cross the outline. A line may run over a shorter row, so the line that
 /// crosses most elements counts; `most` is the estimate for a single row.
 fn row_modules(
-    image: Image<'_>,
+    image: Gray<'_>,
     centre: [f64; 2],
     u: [f64; 2],
     [length, height]: [f64; 2],
@@ -221,7 +221,7 @@ fn row_modules(
         let offset = level * height;
         for (i, value) in line.iter_mut().enumerate() {
             let a = (usize_f64(i) + 0.5) * step - length;
-            *value = image.bilinear_luminance(
+            *value = image.bilinear_level(
                 centre[0] + a * u[0] - offset * u[1] - 0.5,
                 centre[1] + a * u[1] + offset * u[0] - 0.5,
             );
@@ -268,7 +268,7 @@ struct Copy {
 /// scan axis `u`, as the shift along `u` for a step across: the shift that
 /// best matches two lines along `u`, a quarter of its height inside either
 /// long edge. Zero where no shift within `MAX_TILT` matches them well.
-fn tilt(image: Image<'_>, centre: [f64; 2], u: [f64; 2], [length, height]: [f64; 2]) -> f64 {
+fn tilt(image: Gray<'_>, centre: [f64; 2], u: [f64; 2], [length, height]: [f64; 2]) -> f64 {
     // `length` and `height` are halves; the lines lie `height` apart.
     let samples = f64_usize((2. * length).ceil()).clamp(32, TILT_SAMPLES);
     let step = 2. * length / usize_f64(samples);
@@ -281,7 +281,7 @@ fn tilt(image: Image<'_>, centre: [f64; 2], u: [f64; 2], [length, height]: [f64;
         (0..samples)
             .map(|i| {
                 let a = (usize_f64(i) + 0.5) * step - length;
-                image.bilinear_luminance(
+                image.bilinear_level(
                     centre[0] + a * u[0] - offset * u[1] - 0.5,
                     centre[1] + a * u[1] + offset * u[0] - 0.5,
                 )
@@ -337,7 +337,7 @@ fn correlation(a: &[f64], b: &[f64]) -> f64 {
 /// of them are blank or `ACROSS` modules have passed. A line is blank when
 /// its range stays below `contrast`.
 fn reach(
-    image: Image<'_>,
+    image: Gray<'_>,
     start: [f64; 2],
     run: [f64; 2],
     across: [f64; 2],
@@ -367,7 +367,7 @@ fn reach(
 
 /// The luminance range of `SAMPLES` points from `start` along `run`, or
 /// `None` when most of the line lies outside the frame.
-fn range(image: Image<'_>, start: [f64; 2], run: [f64; 2]) -> Option<f64> {
+fn range(image: Gray<'_>, start: [f64; 2], run: [f64; 2]) -> Option<f64> {
     let (mut low, mut high, mut inside) = (f64::INFINITY, f64::NEG_INFINITY, 0);
     for sample in 0..SAMPLES {
         let t = (usize_f64(sample) + 0.5) / usize_f64(SAMPLES);
@@ -375,8 +375,7 @@ fn range(image: Image<'_>, start: [f64; 2], run: [f64; 2]) -> Option<f64> {
         if x < 0. || y < 0. || x >= usize_f64(image.width) || y >= usize_f64(image.height) {
             continue;
         }
-        let value =
-            image.fixed_luminance(f64_usize(y) * image.stride + f64_usize(x) * image.channels);
+        let value = image.at(f64_usize(x), f64_usize(y));
         low = low.min(value);
         high = high.max(value);
         inside += 1;
@@ -388,7 +387,7 @@ impl Copy {
     /// The copy for the linear read of outline `polygon` and `modules`
     /// modules, or `None` when no print that can be a component lies beside it.
     /// `rows` marks a format whose outline may be one row of a stacked symbol.
-    fn new(image: Image<'_>, polygon: &[[f64; 2]; 4], modules: f64, rows: bool) -> Option<Self> {
+    fn new(image: Gray<'_>, polygon: &[[f64; 2]; 4], modules: f64, rows: bool) -> Option<Self> {
         let frame = Frame::new(polygon)?;
         // A rotation, never a mirror image: across is the scan axis turned.
         let across = [-frame.u[1], frame.u[0]];
@@ -590,7 +589,7 @@ fn components(
 
 /// Add the components beside the linear reads of `scan` that can carry one,
 /// as `GS1Composite` reads for [`pair`].
-pub(super) fn locate(image: Image<'_>, effort: Effort, scan: &mut EngineScan) {
+pub(super) fn locate(image: Gray<'_>, effort: Effort, scan: &mut EngineScan) {
     let copies: Vec<(Copy, bool)> = scan
         .barcodes
         .iter()
@@ -826,12 +825,10 @@ mod tests {
         };
         for lean in [-0.1, -0.04, 0., 0.04, 0.1] {
             let data = drawn(lean);
-            let image = Image {
+            let image = Gray {
                 data: &data,
                 width: SIZE,
                 height: SIZE,
-                stride: SIZE,
-                channels: 1,
             };
             let measured = tilt(image, [100., 100.], [1., 0.], [80., 60.]);
             assert!((measured - lean).abs() < 0.01, "{lean}: {measured}");
@@ -974,12 +971,10 @@ mod tests {
     }
 
     fn copy(data: &[u8]) -> Option<Copy> {
-        let image = Image {
+        let image = Gray {
             data,
             width: 400,
             height: 400,
-            channels: 1,
-            stride: 400,
         };
         // 95 modules of two pixels.
         Copy::new(image, &EAN, 95., false)

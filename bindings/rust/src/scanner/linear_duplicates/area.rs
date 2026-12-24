@@ -350,12 +350,10 @@ mod tests {
 
     fn evidence(data: &[u8], width: usize, height: usize, remaining: usize) -> Evidence<'_> {
         Evidence {
-            image: crate::Image {
+            image: crate::multiformat::sampling::Gray {
                 data,
                 width,
                 height,
-                channels: 1,
-                stride: width,
             },
             remaining,
         }

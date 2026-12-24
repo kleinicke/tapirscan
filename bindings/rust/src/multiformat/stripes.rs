@@ -1,8 +1,8 @@
 //! Bounded component-preserving Scharr localizer.
 #![forbid(unsafe_code)]
-use crate::Image;
 use crate::multiformat::numeric::usize_f64;
 use crate::multiformat::outline::{Proposal, Quad};
+use crate::multiformat::sampling::Gray;
 /// Sums of the products of gradients.
 #[derive(Clone, Copy, Default)]
 struct Tensor {
@@ -157,15 +157,15 @@ pub struct Detector {
 impl Detector {
     /// Detect the primary grid while retaining scratch storage for the next frame.
     #[cfg(test)]
-    pub fn detect(&mut self, im: Image<'_>) -> Vec<Proposal> {
+    pub fn detect(&mut self, im: Gray<'_>) -> Vec<Proposal> {
         self.detect_at(im, 768.)
     }
     /// Sparse source-gradient hypotheses.
-    pub fn detect_sparse(&mut self, im: Image<'_>) -> Vec<Proposal> {
+    pub fn detect_sparse(&mut self, im: Gray<'_>) -> Vec<Proposal> {
         quick::detect(&mut self.raster, im)
     }
     /// Detect on a working raster of `working_dimension` pixels on the long side.
-    pub fn detect_at(&mut self, im: Image<'_>, working_dimension: f64) -> Vec<Proposal> {
+    pub fn detect_at(&mut self, im: Gray<'_>, working_dimension: f64) -> Vec<Proposal> {
         self.raster.prepare(im, working_dimension);
         let groups = groups::collect(&self.raster, true);
         let fitted = proposals::fit(&self.raster, &groups);
@@ -173,13 +173,13 @@ impl Detector {
     }
 }
 #[cfg(test)]
-pub fn detect(im: Image<'_>) -> Vec<Proposal> {
+pub fn detect(im: Gray<'_>) -> Vec<Proposal> {
     Detector::default().detect(im)
 }
 
 #[cfg(test)]
 mod reuse_tests {
-    use super::{Detector, Image, Proposal};
+    use super::{Detector, Gray, Proposal};
     fn same(a: &[Proposal], b: &[Proposal]) {
         assert_eq!(a.len(), b.len());
         for (a, b) in a.iter().zip(b) {
@@ -191,28 +191,21 @@ mod reuse_tests {
         }
     }
     #[test]
-    fn reused_rasters_match_fresh_after_size_layout_and_grid_changes() {
+    fn reused_rasters_match_fresh_after_size_and_grid_changes() {
         let mut detector = Detector::default();
-        for (width, height, channels, dark) in [
-            (801, 177, 4, false),
-            (75, 91, 1, true),
-            (127, 701, 3, false),
-            (801, 177, 4, false),
+        for (width, height, dark) in [
+            (801, 177, false),
+            (75, 91, true),
+            (127, 701, false),
+            (801, 177, false),
         ] {
-            let stride = width * channels + 7;
-            let pixels: Vec<u8> = (0..stride * height)
+            let pixels: Vec<u8> = (0..width * height)
                 .map(|i| {
                     let value = u8::try_from((i * 37 + i / 17) % 256).unwrap();
                     if dark { 10 + value % 20 } else { value }
                 })
                 .collect();
-            let image = Image {
-                data: &pixels,
-                width,
-                height,
-                channels,
-                stride,
-            };
+            let image = Gray::new(&pixels, width, height);
             same(
                 &detector.detect_sparse(image),
                 &Detector::default().detect_sparse(image),
@@ -228,7 +221,7 @@ mod reuse_tests {
     fn repeated_frames_retain_the_four_large_allocations() {
         let mut detector = Detector::default();
         let pixels = vec![127; 801 * 151];
-        let image = Image::gray(&pixels, 801, 151);
+        let image = Gray::new(&pixels, 801, 151);
         detector.detect(image);
         let pointers = (
             detector.raster.gray.as_ptr(),

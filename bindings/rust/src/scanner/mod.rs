@@ -12,8 +12,8 @@ mod read;
 mod segment_voting;
 mod signal_recovery;
 mod texture;
-use crate::Image;
 pub use crate::multiformat::outline::{Proposal, Quad};
+use crate::multiformat::sampling::Gray;
 use crate::multiformat::{DetectorMode, Request, fast_profile, stripes};
 
 /// How much work a scan may take. High is a Medium scan of the image and of altered copies.

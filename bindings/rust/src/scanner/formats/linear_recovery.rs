@@ -12,7 +12,7 @@ use crate::scanner::format_registry::LINEAR_MASK;
 use crate::scanner::geometry::overlap_quads;
 use crate::scanner::read::{Read, Region};
 use crate::scanner::{
-    Image, Proposal, Quad, SHEET_READS, ScanOptions, Scanner, fast_linear, linear_duplicates,
+    Gray, Proposal, Quad, SHEET_READS, ScanOptions, Scanner, fast_linear, linear_duplicates,
     pipeline, segment_voting, texture,
 };
 
@@ -26,7 +26,7 @@ const HALF_SCALE_PROPOSALS: usize = 32;
 /// (`known`) covers.
 fn half_scale_proposals(
     localizer: &mut stripes::Detector,
-    image: Image<'_>,
+    image: Gray<'_>,
     known: &[Proposal],
 ) -> Vec<Proposal> {
     let side = usize_f64(image.width.max(image.height));
@@ -53,7 +53,7 @@ fn half_scale_proposals(
 const SHEET_BOXES: usize = 16;
 
 /// Whether a first-hit scan already has a read that survives the final checks.
-fn stops_here(image: Image<'_>, reads: &[Read], found: &[Read], options: ScanOptions) -> bool {
+fn stops_here(image: Gray<'_>, reads: &[Read], found: &[Read], options: ScanOptions) -> bool {
     if !options.stop_after_first || !reads.iter().chain(found).any(Read::can_stop_early) {
         return false;
     }
@@ -122,7 +122,7 @@ const FIRST_PASS_LINEAR: u64 = PRIMARY_RETAIL
 /// and short ITF, with a weak or no check digit, can read: MSI needs a close fit and ITF
 /// `itf_digits`.
 fn read_boxes(
-    image: Image<'_>,
+    image: Gray<'_>,
     boxes: &[Proposal],
     mask: u64,
     itf_digits: usize,
@@ -166,7 +166,7 @@ fn is_weak(read: &Read) -> bool {
 impl Scanner {
     /// The last pass over a sheet, with many different `reads`: add those in the boxes of a
     /// finer vote. A weak read does not hide what lies on the same bars.
-    pub(super) fn look_at_sheet(&mut self, image: Image<'_>, mask: u64, reads: &mut Vec<Read>) {
+    pub(super) fn look_at_sheet(&mut self, image: Gray<'_>, mask: u64, reads: &mut Vec<Read>) {
         let mask = mask & BOXED_LINEAR;
         if mask == 0 {
             return;
@@ -193,13 +193,13 @@ impl Scanner {
     /// the boxes `tried` read no retail symbol before.
     pub(super) fn look_again(
         &mut self,
-        image: Image<'_>,
+        image: Gray<'_>,
         options: ScanOptions,
         mask: u64,
         tried: &[Quad],
     ) -> Vec<Read> {
         use crate::scanner::segment_voting::{closer_boxes, faint_boxes};
-        type Vote = fn(Image<'_>) -> Vec<Proposal>;
+        type Vote = fn(Gray<'_>) -> Vec<Proposal>;
         const VOTES: [(Vote, usize); 2] = [(faint_boxes, 1), (closer_boxes, 3)];
         let mask = mask & (RETAIL_MASK | BOXED_LINEAR);
         if mask == 0 {
@@ -244,7 +244,7 @@ impl Scanner {
     /// first-hit scan decodes the voted boxes for these linear formats.
     pub(super) fn first_linear(
         &mut self,
-        image: Image<'_>,
+        image: Gray<'_>,
         options: ScanOptions,
         mask: u64,
     ) -> Option<crate::types::EngineScan> {
@@ -272,7 +272,7 @@ impl Scanner {
     )]
     pub(super) fn recover_linear_regions(
         &mut self,
-        image: Image<'_>,
+        image: Gray<'_>,
         options: ScanOptions,
         mask: u64,
         retail: Option<&pipeline::Retail>,

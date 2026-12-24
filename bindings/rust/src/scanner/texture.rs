@@ -9,7 +9,7 @@
 //! without staying constant along its bars. Both follow the bars in the direction their
 //! own pixels show, so perspective and shear keep printed symbols.
 use crate::multiformat::numeric::{f64_isize, f64_usize, isize_f64, usize_f64};
-use crate::scanner::{Image, Quad};
+use crate::scanner::{Gray, Quad};
 
 mod boxes;
 pub(crate) use boxes::texture_proposal;
@@ -30,7 +30,7 @@ fn norm(x: f64, y: f64) -> f64 {
 }
 
 /// Whether every corner of `q` is finite and every side at most `MAX_EXTENT` image diagonals.
-fn measurable(image: Image<'_>, q: &Quad) -> bool {
+fn measurable(image: Gray<'_>, q: &Quad) -> bool {
     let (width, height) = (usize_f64(image.width), usize_f64(image.height));
     let limit = MAX_EXTENT * (width * width + height * height).sqrt();
     q.iter().flatten().all(|v| v.is_finite())
@@ -82,7 +82,7 @@ impl Axis {
     /// line `offset` pixels along the bars; positions outside the image are `None`.
     fn sample(
         &self,
-        image: Image<'_>,
+        image: Gray<'_>,
         offset: f64,
         (from, to): (f64, f64),
         step: f64,
@@ -97,7 +97,7 @@ impl Axis {
             let y = self.origin[1] + self.across[1] * d + self.along[1] * offset;
             out.push(
                 (x >= 0. && y >= 0. && x <= right && y <= bottom)
-                    .then(|| image.bilinear_luminance(x, y)),
+                    .then(|| image.bilinear_level(x, y)),
             );
         }
     }
@@ -106,7 +106,7 @@ impl Axis {
     /// direction follows `fan` (see [`Fan`]).
     fn sample_fan(
         &self,
-        image: Image<'_>,
+        image: Gray<'_>,
         offset: f64,
         fan: &[[f64; 2]],
         step: f64,
@@ -128,7 +128,7 @@ impl Axis {
             let y = self.origin[1] + self.across[1] * d + bar[1] * offset;
             out.push(
                 (x >= 0. && y >= 0. && x <= right && y <= bottom)
-                    .then(|| image.bilinear_luminance(x, y)),
+                    .then(|| image.bilinear_level(x, y)),
             );
         }
     }
@@ -334,11 +334,11 @@ fn consistent_shifts(
 /// center and a quarter of its height to either side): (position along the read as a
 /// fraction of its length, tangent against the read's sides, weight) of each window whose
 /// gradients have a dominant direction.
-fn bar_windows(image: Image<'_>, axis: &Axis, height: f64) -> Vec<(f64, f64, f64)> {
+fn bar_windows(image: Gray<'_>, axis: &Axis, height: f64) -> Vec<(f64, f64, f64)> {
     let (right, bottom) = (usize_f64(image.width - 1), usize_f64(image.height - 1));
     let lum = |x: f64, y: f64| {
         (x >= 1. && y >= 1. && x <= right - 1. && y <= bottom - 1.)
-            .then(|| image.bilinear_luminance(x, y))
+            .then(|| image.bilinear_level(x, y))
     };
     let mut windows = Vec::new();
     let per_window = 0.9 / usize_f64(FAN_WINDOWS);
@@ -422,7 +422,7 @@ fn bar_steps(windows: &[(f64, f64, f64)], fan: Option<&Fan>) -> Option<Fan> {
 /// sides hold the center line's pattern (see [`consistent_shifts`]); `module` is the
 /// narrow element width in pixels.
 fn constant_along_bars(
-    image: Image<'_>,
+    image: Gray<'_>,
     axis: &Axis,
     q: &Quad,
     center: &[Option<f64>],
@@ -520,7 +520,7 @@ fn constant_along_bars(
 /// pattern such as a checkerboard; see [`constant_along_bars`]) or repeats similar widths
 /// run after run on the read line and beside it (stripes, rings and zone plates). Every
 /// printed linear symbol is constant along its bars and mixes narrow and wide elements.
-pub(crate) fn texture_read(image: Image<'_>, q: &Quad) -> bool {
+pub(crate) fn texture_read(image: Gray<'_>, q: &Quad) -> bool {
     if !measurable(image, q) {
         return false;
     }
@@ -603,7 +603,7 @@ const BEYOND: [f64; 2] = [2., 4.];
 /// lines just beyond a long side are as busy as the read line with different bars. Printed
 /// retail bars are taller and keep their pattern over their height, and what lies beyond
 /// them (digits, quiet paper) is not as busy as the bars.
-pub(crate) fn uneven_bars(image: Image<'_>, q: &Quad, modules: f64) -> bool {
+pub(crate) fn uneven_bars(image: Gray<'_>, q: &Quad, modules: f64) -> bool {
     if !measurable(image, q) {
         return false;
     }
@@ -678,7 +678,7 @@ fn bars_seen(levels: &[f64], ripple: f64) -> usize {
 
 /// Whether the Pharmacode of `bars` in `q` is only a part of one, which goes on after a gap:
 /// it has no start or stop to tell. An edge of the paper is no bar, as no light follows.
-pub(crate) fn goes_on(image: Image<'_>, q: &Quad, bars: &[bool]) -> bool {
+pub(crate) fn goes_on(image: Gray<'_>, q: &Quad, bars: &[bool]) -> bool {
     /// Lines averaged, and samples per module.
     const LINES: usize = 9;
     const SAMPLES: usize = 2;
@@ -747,13 +747,11 @@ mod tests {
             .collect()
     }
 
-    pub(super) fn view(data: &[u8], width: usize, height: usize) -> Image<'_> {
-        Image {
+    pub(super) fn view(data: &[u8], width: usize, height: usize) -> Gray<'_> {
+        Gray {
             data,
             width,
             height,
-            channels: 1,
-            stride: width,
         }
     }
 

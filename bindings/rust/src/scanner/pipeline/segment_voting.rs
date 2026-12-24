@@ -15,7 +15,7 @@
     clippy::cast_possible_wrap,
     clippy::many_single_char_names
 )]
-use super::{Effort, Image, Proposal, Quad};
+use super::{Effort, Gray, Proposal, Quad};
 use crate::multiformat::fast_profile::Sampler;
 use crate::scanner::geometry::{distance, lerp, middle, signed_area};
 use crate::scanner::{fast_linear, geometry};
@@ -128,38 +128,15 @@ struct Raster {
     s: f64,
 }
 
-fn gray(image: Image<'_>, work: f64) -> Raster {
+fn gray(image: Gray<'_>, work: f64) -> Raster {
     let long = image.width.max(image.height) as f64;
     let s = (work / long).min(1.);
     let w = ((image.width as f64 * s).round() as usize).max(3);
     let h = ((image.height as f64 * s).round() as usize).max(3);
     let mut g = vec![0f32; w * h];
     if s >= 1. {
-        // Row slices instead of per-pixel indexing. The integer luma sum is exact, so
-        // the f32 result equals the per-channel f32 formula.
-        for (y, out) in g.chunks_exact_mut(w).enumerate() {
-            let row = &image.data[y * image.stride..][..w * image.channels];
-            match image.channels {
-                1 => {
-                    for (v, &p) in out.iter_mut().zip(row) {
-                        *v = f32::from(p);
-                    }
-                }
-                3 => {
-                    for (v, p) in out.iter_mut().zip(row.as_chunks::<3>().0) {
-                        let sum =
-                            77 * u32::from(p[0]) + 150 * u32::from(p[1]) + 29 * u32::from(p[2]);
-                        *v = sum as f32 / 256.;
-                    }
-                }
-                _ => {
-                    for (v, p) in out.iter_mut().zip(row.as_chunks::<4>().0) {
-                        let sum =
-                            77 * u32::from(p[0]) + 150 * u32::from(p[1]) + 29 * u32::from(p[2]);
-                        *v = sum as f32 / 256.;
-                    }
-                }
-            }
+        for (value, &level) in g.iter_mut().zip(image.data) {
+            *value = f32::from(level);
         }
         return Raster { g, w, h, s };
     }
@@ -167,43 +144,22 @@ fn gray(image: Image<'_>, work: f64) -> Raster {
     // modules shrink below one working pixel into short, misplaced segments. Four samples keep
     // the cost bounded by the working raster rather than the source size.
     let at = |o: usize, f: f64, n: usize| (((o as f64 + f) / s) as usize).min(n - 1);
-    let channels = image.channels;
-    // Byte offsets of each cell's two sample columns.
+    // Each cell's two sample columns.
     let xs: Vec<[usize; 2]> = (0..w)
-        .map(|ox| {
-            [
-                at(ox, 0.25, image.width) * channels,
-                at(ox, 0.75, image.width) * channels,
-            ]
-        })
+        .map(|ox| [0.25, 0.75].map(|part| at(ox, part, image.width)))
         .collect();
-    for oy in 0..h {
-        let r0 = &image.data[at(oy, 0.25, image.height) * image.stride..];
-        let r1 = &image.data[at(oy, 0.75, image.height) * image.stride..];
-        let cells = &mut g[oy * w..(oy + 1) * w];
-        match channels {
-            1 => average_cells::<1>(r0, r1, &xs, cells),
-            3 => average_cells::<3>(r0, r1, &xs, cells),
-            _ => average_cells::<4>(r0, r1, &xs, cells),
+    for (oy, cells) in g.chunks_exact_mut(w).enumerate() {
+        let rows = [0.25, 0.75]
+            .map(|part| &image.data[at(oy, part, image.height) * image.width..][..image.width]);
+        for (value, &[x0, x1]) in cells.iter_mut().zip(&xs) {
+            let sum: u32 = rows
+                .map(|row| u32::from(row[x0]) + u32::from(row[x1]))
+                .iter()
+                .sum();
+            *value = sum as f32 / 4.;
         }
     }
     Raster { g, w, h, s }
-}
-
-/// Average each cell's 2 x 2 luma samples, specialized per channel count.
-fn average_cells<const C: usize>(r0: &[u8], r1: &[u8], xs: &[[usize; 2]], cells: &mut [f32]) {
-    let luma = |row: &[u8], x: usize| -> u32 {
-        if C == 1 {
-            256 * u32::from(row[x])
-        } else {
-            let p = &row[x..x + 3];
-            77 * u32::from(p[0]) + 150 * u32::from(p[1]) + 29 * u32::from(p[2])
-        }
-    };
-    for (v, &[x0, x1]) in cells.iter_mut().zip(xs) {
-        let sum = luma(r0, x0) + luma(r0, x1) + luma(r1, x0) + luma(r1, x1);
-        *v = sum as f32 / 1024.;
-    }
 }
 
 /// The direction of the gradient (`gx`, `gy`) in sixteenths of a turn, `u8::MAX` if its square
@@ -804,7 +760,7 @@ fn fragment_unions(out: &[(Proposal, usize)]) -> Vec<(Proposal, usize)> {
 }
 
 /// The boxes of the first vote over a frame, one for each symbol.
-pub(crate) fn localize(image: Image<'_>, effort: Effort, sampler: &mut Sampler) -> Localized {
+pub(crate) fn localize(image: Gray<'_>, effort: Effort, sampler: &mut Sampler) -> Localized {
     let Localized {
         mut proposals,
         mut more,
@@ -826,13 +782,13 @@ pub(crate) fn localize(image: Image<'_>, effort: Effort, sampler: &mut Sampler) 
 }
 
 /// The boxes of a vote that counts faint edges as well (see [`FAINT_EDGE`]).
-pub(crate) fn faint_boxes(image: Image<'_>) -> Vec<Proposal> {
+pub(crate) fn faint_boxes(image: Gray<'_>) -> Vec<Proposal> {
     localize_at(image, FAINT_WORK, FAINT_EDGE, Effort::Medium).proposals
 }
 
 /// The boxes of a vote on a raster of [`FINE_WORK`] pixels, which outlines low and small
 /// symbols better, or none where the first vote used every pixel.
-pub(crate) fn closer_boxes(image: Image<'_>) -> Vec<Proposal> {
+pub(crate) fn closer_boxes(image: Gray<'_>) -> Vec<Proposal> {
     if image.width.max(image.height) as f64 <= WORK {
         return Vec::new();
     }
@@ -843,7 +799,7 @@ pub(crate) fn closer_boxes(image: Image<'_>) -> Vec<Proposal> {
 /// where the frame is not voted again. Boxes that repeat a whole one of `known`, the first
 /// vote's, or that cross one of `reads` are left out.
 pub(crate) fn fine_boxes(
-    image: Image<'_>,
+    image: Gray<'_>,
     reads: &[Quad],
     known: &Localized,
 ) -> Option<Vec<Proposal>> {
@@ -868,18 +824,18 @@ pub(crate) fn fine_boxes(
 /// The boxes of a second vote over a frame that looks like a sheet of small labels but gave no
 /// linear read (see [`LARGE_WORK`]), or `None` where the frame is not voted again. Boxes that
 /// repeat a whole one of `known`, the first vote's, are left out.
-pub(crate) fn empty_frame_boxes(image: Image<'_>, known: &Localized) -> Option<Vec<Proposal>> {
+pub(crate) fn empty_frame_boxes(image: Gray<'_>, known: &Localized) -> Option<Vec<Proposal>> {
     is_large_sheet(image, known).then(|| finer_boxes(image, LARGE_WORK, &[], &known.whole))
 }
 
-fn is_large_sheet(image: Image<'_>, known: &Localized) -> bool {
+fn is_large_sheet(image: Gray<'_>, known: &Localized) -> bool {
     image.width.max(image.height) as f64 > LARGE_MIN_SIDE
         && known.proposals.len() >= LARGE_MIN_BOXES
 }
 
 /// The boxes of the vote on a sheet (see [`SHEET_WORK`]), of which `reads` with as many
 /// different `values` are known, without the parts that these fill. None for other frames.
-pub(crate) fn sheet_boxes(image: Image<'_>, values: usize, reads: &[Quad]) -> Vec<Proposal> {
+pub(crate) fn sheet_boxes(image: Gray<'_>, values: usize, reads: &[Quad]) -> Vec<Proposal> {
     let long = image.width.max(image.height) as f64;
     if long <= SHEET_MIN_SIDE || values < SHEET_VALUES {
         return Vec::new();
@@ -895,7 +851,7 @@ pub(crate) fn sheet_boxes(image: Image<'_>, values: usize, reads: &[Quad]) -> Ve
 
 /// The boxes of a vote on a raster of `work` pixels that neither cross one of `reads` nor
 /// repeat one of `known`.
-fn finer_boxes(image: Image<'_>, work: f64, reads: &[Quad], known: &[Proposal]) -> Vec<Proposal> {
+fn finer_boxes(image: Gray<'_>, work: f64, reads: &[Quad], known: &[Proposal]) -> Vec<Proposal> {
     use crate::scanner::geometry::overlap_quads;
     let fine = localize_at(image, work, EDGE, Effort::Medium);
     let repeats = |p: &Quad, q: &Quad| {
@@ -909,7 +865,7 @@ fn finer_boxes(image: Image<'_>, work: f64, reads: &[Quad], known: &[Proposal]) 
         .collect()
 }
 
-fn localize_at(image: Image<'_>, work: f64, edge: f32, effort: Effort) -> Localized {
+fn localize_at(image: Gray<'_>, work: f64, edge: f32, effort: Effort) -> Localized {
     let raster = gray(image, work);
     let segs = segments(&raster.g, raster.w, raster.h, edge);
     let part = |fits: fn(&&Segment) -> bool| segs.iter().filter(fits).cloned().collect::<Vec<_>>();
@@ -934,13 +890,11 @@ fn localize_at(image: Image<'_>, work: f64, edge: f32, effort: Effort) -> Locali
 mod tests {
     use super::*;
 
-    fn image(data: &[u8], width: usize, height: usize) -> Image<'_> {
-        Image {
+    fn image(data: &[u8], width: usize, height: usize) -> Gray<'_> {
+        Gray {
             data,
             width,
             height,
-            channels: 1,
-            stride: width,
         }
     }
 

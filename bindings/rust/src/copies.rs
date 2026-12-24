@@ -6,7 +6,8 @@
     clippy::cast_precision_loss,
     clippy::cast_sign_loss
 )]
-use crate::{Image, Quad};
+use crate::Quad;
+use crate::multiformat::sampling::Gray;
 
 /// Gray level around a turned copy.
 const SURROUND: u8 = 128;
@@ -56,7 +57,7 @@ pub(crate) struct Copy {
 
 impl Copy {
     /// `None` where the copy would become too large.
-    pub(crate) fn new(image: Image<'_>, alteration: Alteration) -> Option<Self> {
+    pub(crate) fn new(image: Gray<'_>, alteration: Alteration) -> Option<Self> {
         let (width, height) = (image.width as f64, image.height as f64);
         let (sin, cos) = alteration.degrees.to_radians().sin_cos();
         let extent = |along: f64, across: f64| {
@@ -112,8 +113,8 @@ impl Copy {
         }
     }
 
-    pub(crate) fn image(&self) -> Image<'_> {
-        Image::gray(&self.pixels, self.width, self.height)
+    pub(crate) fn image(&self) -> Gray<'_> {
+        Gray::new(&self.pixels, self.width, self.height)
     }
 
     /// Map a polygon found on the copy to the source image.
@@ -128,8 +129,7 @@ impl Copy {
 
 #[cfg(test)]
 mod tests {
-    use super::{Copy, alterations};
-    use crate::Image;
+    use super::{Copy, Gray, alterations};
 
     /// A dark block keeps its place on both copies.
     #[test]
@@ -139,7 +139,7 @@ mod tests {
         for y in 40..60 {
             pixels[y * width + 130..y * width + 160].fill(0);
         }
-        let source = Image::gray(&pixels, width, height);
+        let source = Gray::new(&pixels, width, height);
         let copies: Vec<_> = alterations(width, height)
             .map(|alteration| Copy::new(source, alteration).unwrap())
             .collect();
@@ -167,7 +167,7 @@ mod tests {
     #[test]
     fn a_long_strip_gets_no_huge_copy() {
         let pixels = vec![255_u8; 65_535 * 12];
-        let source = Image::gray(&pixels, 65_535, 12);
+        let source = Gray::new(&pixels, 65_535, 12);
         assert!(alterations(65_535, 12).all(|alteration| Copy::new(source, alteration).is_none()));
     }
 }

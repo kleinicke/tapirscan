@@ -1,6 +1,6 @@
 //! Working-raster preparation and Scharr tensors; storage belongs to the detector.
-use super::{Bounds, Frame, Image, Quad, Tile, scharr};
-use crate::multiformat::numeric::{f64_f32, f64_usize, usize_f32, usize_f64};
+use super::{Bounds, Frame, Gray, Quad, Tile, scharr};
+use crate::multiformat::numeric::{f64_usize, usize_f32, usize_f64};
 
 #[derive(Default)]
 pub(super) struct Raster {
@@ -17,7 +17,7 @@ pub(super) struct Raster {
 impl Raster {
     /// Fit the raster to an image, with empty tiles and `working_dimension` pixels on its
     /// long side at most.
-    pub fn resize(&mut self, im: Image<'_>, working_dimension: f64) {
+    pub fn resize(&mut self, im: Gray<'_>, working_dimension: f64) {
         self.source = [im.width, im.height];
         self.scale = (working_dimension / usize_f64(im.width.max(im.height))).min(1.);
         self.width = f64_usize((usize_f64(im.width) * self.scale).round()).max(3);
@@ -39,36 +39,34 @@ impl Raster {
             ]
         })
     }
-    pub fn prepare(&mut self, im: Image<'_>, working_dimension: f64) {
+    pub fn prepare(&mut self, im: Gray<'_>, working_dimension: f64) {
         self.resize(im, working_dimension);
         let length = self.width * self.height;
         self.gray.resize(length, 0.);
         self.gx.resize(length, 0.);
         self.gy.resize(length, 0.);
-        // Image borders leave cells unwritten; clear old gradients.
+        // Gray borders leave cells unwritten; clear old gradients.
         self.gx.fill(0.);
         self.gy.fill(0.);
         self.sample(im);
         self.gradients();
     }
-    fn sample(&mut self, im: Image<'_>) {
+    fn sample(&mut self, im: Gray<'_>) {
         let mut histogram_lanes = [[0usize; 256]; 4];
         self.sample_nearest(im, &mut histogram_lanes);
         condition(&mut self.gray, &histogram_lanes);
     }
-    fn sample_nearest(&mut self, im: Image<'_>, histogram_lanes: &mut [[usize; 256]; 4]) {
+    fn sample_nearest(&mut self, im: Gray<'_>, histogram_lanes: &mut [[usize; 256]; 4]) {
         let (working_width, working_height) = (self.width, self.height);
         let gray = &mut self.gray;
 
-        // Source-column mapping is invariant across all output rows. The integer
-        // 77/150/29 weights over 256 give exactly the f64 binary-fraction luminance.
+        // Source-column mapping is invariant across all output rows.
         let columns: Vec<_> = (0..working_width)
             .map(|x| {
                 f64_usize(
                     ((usize_f64(x) + 0.5) * usize_f64(im.width) / usize_f64(working_width)).floor(),
                 )
                 .min(im.width - 1)
-                    * im.channels
             })
             .collect();
         for y in 0..working_height {
@@ -76,23 +74,12 @@ impl Raster {
                 ((usize_f64(y) + 0.5) * usize_f64(im.height) / usize_f64(working_height)).floor(),
             )
             .min(im.height - 1);
-            let row = &im.data[sy * im.stride..];
+            let row = &im.data[sy * im.width..][..im.width];
             let dst = &mut gray[y * working_width..(y + 1) * working_width];
-            if im.channels == 1 {
-                for (x, &i) in columns.iter().enumerate() {
-                    let value = row[i];
-                    dst[x] = f32::from(value);
-                    histogram_lanes[x & 3][usize::from(value)] += 1;
-                }
-            } else {
-                for (x, &i) in columns.iter().enumerate() {
-                    let weighted = 77 * u32::from(row[i])
-                        + 150 * u32::from(row[i + 1])
-                        + 29 * u32::from(row[i + 2]);
-                    dst[x] = f64_f32(f64::from(weighted)) / 256.;
-                    // The bounded 16-bit weighted sum's high byte equals floor(gray).
-                    histogram_lanes[x & 3][usize::from(weighted.to_le_bytes()[1])] += 1;
-                }
+            for (x, &i) in columns.iter().enumerate() {
+                let value = row[i];
+                dst[x] = f32::from(value);
+                histogram_lanes[x & 3][usize::from(value)] += 1;
             }
         }
     }
@@ -117,8 +104,8 @@ impl Raster {
 }
 
 fn condition(gray: &mut [f32], histogram_lanes: &[[usize; 256]; 4]) {
-    // Only the <=768px working gray raster is conditioned. Source RGB stays
-    // untouched; the decoder samples original pixels with its own contrast gates.
+    // Only the <=768px working gray raster is conditioned. The source stays
+    // untouched; the decoder samples its pixels with its own contrast gates.
     let histogram: [usize; 256] =
         std::array::from_fn(|i| histogram_lanes.iter().map(|lane| lane[i]).sum());
     let quantile = |target: usize| {

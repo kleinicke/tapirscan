@@ -41,12 +41,10 @@ fn source_density_preserves_clean_retail_values() {
                     };
                 }
             }
-            let image = Image {
+            let image = Gray {
                 data: &pixels,
                 width: output_width,
                 height: output_height,
-                channels: 1,
-                stride: output_width,
             };
             let result = scan(&mut Scanner::default(), image, ScanOptions::default(), 127);
             assert_eq!(
@@ -76,12 +74,10 @@ fn two_nearby_equal_ean8_symbols_stay_apart() {
             }
         }
     }
-    let image = Image {
+    let image = Gray {
         data: &pixels,
         width,
         height,
-        channels: 1,
-        stride: width,
     };
     for mask in [4, 15, 127] {
         let result = scan(&mut Scanner::default(), image, ScanOptions::default(), mask);
@@ -113,12 +109,10 @@ fn nearby_confirmation_counts_distinct_rows_and_preserves_extent() {
             }
         }
     }
-    let image = Image {
+    let image = Gray {
         data: &pixels,
         width: 100,
         height: 60,
-        channels: 1,
-        stride: 100,
     };
     let mut candidate = Candidate::new(
         image,
@@ -154,7 +148,7 @@ fn nearby_confirmation_counts_distinct_rows_and_preserves_extent() {
 #[test]
 fn truncated_proposal_is_not_a_cropped_image() {
     let pixels = vec![255; 100 * 60];
-    let image = Image::gray(&pixels, 100, 60);
+    let image = Gray::new(&pixels, 100, 60);
     let read = linear::Read {
         decoded: true,
         format: "ITF",
@@ -175,13 +169,11 @@ fn truncated_proposal_is_not_a_cropped_image() {
 
 #[test]
 fn observation_join_respects_single_pixel_separator() {
-    fn image(data: &[u8]) -> Image<'_> {
-        Image {
+    fn image(data: &[u8]) -> Gray<'_> {
+        Gray {
             data,
             width: 100,
             height: 60,
-            channels: 1,
-            stride: 100,
         }
     }
     let mut pixels = vec![255; 100 * 60];
@@ -248,13 +240,11 @@ fn blurred_by(sigma: f64, bits: &[u8]) -> (Vec<u8>, usize, usize) {
     (pixels, width, height)
 }
 
-fn gray_image(data: &[u8], width: usize, height: usize) -> Image<'_> {
-    Image {
+fn gray_image(data: &[u8], width: usize, height: usize) -> Gray<'_> {
+    Gray {
         data,
         width,
         height,
-        channels: 1,
-        stride: width,
     }
 }
 
@@ -319,7 +309,7 @@ fn a_box_across_a_stack_of_labels_is_divided_into_them() {
             score: 1.,
         };
         let mut boxes = vec![across; 2];
-        let view = Image::gray(pixels, width, height);
+        let view = Gray::new(pixels, width, height);
         let mut sampler = Sampler::default();
         let whole = split_stacks(view, &mut boxes, &mut sampler);
         (boxes, whole.len())
@@ -351,7 +341,7 @@ fn an_upright_box_around_slanted_bars_is_turned_along_them() {
     }
     let [left, right, bottom] = [40, width - 24, height - 40].map(usize_f64);
     let upright = [[left, 40.], [right, 40.], [right, bottom], [left, bottom]];
-    let view = Image::gray(&pixels, width, height);
+    let view = Gray::new(&pixels, width, height);
     let mut sampler = Sampler::default();
     let reads = read_gray_retail(view, upright, RETAIL_MASK, &mut sampler);
     assert_eq!(reads.len(), 1);
@@ -378,7 +368,7 @@ fn a_symbol_under_a_spot_of_glare_is_read() {
                 (0..halved).for_each(|_| *v = v.midpoint(250));
             }
         }
-        let view = Image::gray(&pixels, width, height);
+        let view = Gray::new(&pixels, width, height);
         let mut sampler = Sampler::default();
         let reads = read_gray_retail(view, q, RETAIL_MASK, &mut sampler);
         assert_eq!(reads.len(), 1);
@@ -426,7 +416,7 @@ fn equal_symbols_above_each_other_in_one_box_are_all_read() {
     let right = usize_f64(width - 36);
     let whole = [[36., 38.], [right, 38.], [right, 162.], [36., 162.]];
     let image = gray_image(&pixels, width, height);
-    let view = Image::gray(&pixels, width, height);
+    let view = Gray::new(&pixels, width, height);
     let mut sampler = Sampler::default();
     let reads = read_gray_retail(view, whole, RETAIL_MASK, &mut sampler);
     assert_eq!(reads.len(), 2);
@@ -488,12 +478,10 @@ fn set_runs(sampler: &mut Sampler, speck: bool) {
 #[test]
 fn speck_retries_stay_bounded_in_boxes_without_reads() {
     let pixels = vec![255_u8; 100];
-    let image = Image {
+    let image = Gray {
         data: &pixels,
         width: 10,
         height: 10,
-        channels: 1,
-        stride: 10,
     };
     let mut candidate = Candidate::new(
         image,
@@ -537,7 +525,7 @@ fn the_symbols_beside_a_read_one_are_read() {
     let ean13 = "10100011010100111001001101100010010001011100101010111001010001001010000111010011100101001110101";
     let bits = [EAN8, ean13, EAN8].join(&"0".repeat(16));
     let (pixels, width, height) = blurred(bits.as_bytes());
-    let view = Image::gray(&pixels, width, height);
+    let view = Gray::new(&pixels, width, height);
     let mut sampler = Sampler::default();
     // The EAN-13 in the middle, two pixels per module.
     let [left, right] = [67. + 16., 67. + 16. + 95.].map(|module| 40. + 2. * module);
@@ -565,12 +553,10 @@ fn rows_of_a_label_in_perspective_confirm_one_read() {
             }
         }
     }
-    let image = Image {
+    let image = Gray {
         data: &pixels,
         width: 400,
         height: 120,
-        channels: 1,
-        stride: 400,
     };
     let quad = [[0., 0.], [400., 0.], [400., 100.], [0., 100.]];
     let mut candidate = Candidate::new(image, quad, linear::CODE128);
