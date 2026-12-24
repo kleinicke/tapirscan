@@ -1,6 +1,6 @@
 //! Start guards whose one-module bars blur into a gray band.
 use crate::multiformat::blur::{center, dot, phi};
-use crate::multiformat::numeric::{f32_usize, usize_f32};
+use crate::multiformat::numeric::{f32_u8, f32_usize, usize_f32};
 use std::sync::OnceLock;
 
 /// Fewest pixels of the guard's wide bar.
@@ -107,19 +107,14 @@ pub(super) fn unexplained<const PLACES: usize>(level: impl Fn(f32) -> f32) -> f3
     1. - (explained / contrast.max(1.)).powi(2)
 }
 
-/// The outer edge and the module width of the start guard on a line of gray levels `at`,
-/// whose wide bar is the dark run `s` of those that begin at `offsets`.
+/// The outer edge and the module width of the start guard on a `line` of gray levels, whose
+/// wide bar is the dark run `s` of those that begin at `offsets`.
 ///
 /// The six bars and spaces after the wide bar are half as dark as it, so the line falls
 /// to three quarters of its darkness at the end of the eighth module and to a quarter at the
 /// end of the fourteenth, whatever the blur. At most the share `unclear` of the line's
 /// contrast may remain unexplained by the guard.
-pub(crate) fn start(
-    at: &impl Fn(usize) -> Option<u8>,
-    offsets: &[usize],
-    s: usize,
-    unclear: f32,
-) -> Option<(f32, f32)> {
+pub(crate) fn start(line: &[u8], offsets: &[usize], s: usize, unclear: f32) -> Option<(f32, f32)> {
     let bar = offsets[s]..offsets[s + 1];
     let quiet = bar.start - offsets[s.checked_sub(1)?];
     let wide = bar.len();
@@ -127,7 +122,7 @@ pub(crate) fn start(
         return None;
     }
     let before = bar.start - quiet.min(wide / 3);
-    let level = |i: usize| at(i).map(f32::from);
+    let level = |i: usize| line.get(i).copied().map(f32::from);
     // The run spans the wide bar, or all fourteen modules if the threshold is lighter than
     // the band. Most dark runs have no gray band in either place.
     let (paper, ink) = (level(before)?, level(bar.start + wide / 4)?);
@@ -138,51 +133,44 @@ pub(crate) fn start(
     {
         return None;
     }
-    let light = (before..bar.start).filter_map(level).fold(0., f32::max);
-    let dark = bar.clone().filter_map(level).fold(255., f32::min);
-    let contrast = light - dark;
+    let light = line
+        .get(before..bar.start)?
+        .iter()
+        .fold(0, |a, &b| b.max(a));
+    let dark = line.get(bar)?.iter().fold(u8::MAX, |a, &b| b.min(a));
+    let (light, contrast) = (f32::from(light), f32::from(light) - f32::from(dark));
     if contrast < LEAST_CONTRAST {
         return None;
     }
-    let darkness = |i: usize| Some((light - level(i)?) / contrast);
-    // From the pixel `from` on, the first pixel on the other side of `share` and the
-    // place between the pixels where the line crosses it.
+    // From the pixel `from` on, the first pixel on the other side of the `share` of the
+    // contrast and the place between the pixels where the line crosses it.
     let cross = |from: usize, share: f32| {
-        let mut last = darkness(from)?;
-        let above = last >= share;
-        for i in from + 1..from + 2 * wide {
-            let next = darkness(i)?;
-            if (next >= share) != above {
-                return Some((i, usize_f32(i) - 0.5 + (last - share) / (last - next)));
-            }
-            last = next;
-        }
-        None
+        let limit = light - share * contrast;
+        let line = line.get(from..)?;
+        let dark = |&level: &u8| level <= f32_u8(limit);
+        let above = dark(line.first()?);
+        let i = line.iter().take(2 * wide).position(|v| dark(v) != above)?;
+        let [last, next] = [line[i - 1], line[i]].map(f32::from);
+        let place = usize_f32(from + i) - 0.5 + (last - limit) / (last - next);
+        Some((from + i, place))
     };
     let (_, edge) = cross(before, 0.5)?;
     let (inside, _) = cross(before, 0.85)?;
     let (band, bar_end) = cross(inside, 0.75)?;
     let (_, band_end) = cross(band, 0.25)?;
     let module = (band_end - edge) / 14.;
-    let light = |module_at: f32| {
-        let i = f32_usize((edge + module_at * module).max(0.));
-        darkness(i).is_none_or(|v| v < 0.35)
-    };
-    let level = |along: f32| {
-        let i = f32_usize((edge + along * module).max(0.));
-        f32::from(at(i).unwrap_or(u8::MAX))
-    };
+    let level = |along: f32| level(f32_usize((edge + along * module).max(0.)));
+    let is_light = |along| level(along).is_none_or(|v| v > light - 0.35 * contrast);
     (module >= 1.
         && ((bar_end - edge) / module - 8.).abs() < 1.
-        && [-1.2, 15., 16.].into_iter().all(light)
-        && unexplained::<GUARD_END>(level) <= unclear)
+        && [-1.2, 15., 16.].into_iter().all(is_light)
+        && unexplained::<GUARD_END>(|along| level(along).unwrap_or(255.)) <= unclear)
         .then_some((edge, module))
 }
 
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
-    use crate::multiformat::numeric::f32_u8;
 
     /// Gray levels of bars and spaces `modules` wide, three pixels per module, blurred.
     pub fn row(modules: &[u8], blur: f32) -> Vec<u8> {
@@ -206,9 +194,8 @@ pub(super) mod tests {
     #[test]
     fn a_guard_is_found_by_its_gray_band_and_tells_its_blur() {
         let line = row(&[6, 8, 1, 1, 1, 1, 1, 1, 3, 2, 3, 2, 4], 0.9);
-        let at = |i: usize| line.get(i).copied();
         // At a middle threshold the wide bar is the only dark run of the guard.
-        let (edge, module) = start(&at, &[0, 18, 42], 1, CLEAR).expect("a start guard");
+        let (edge, module) = start(&line, &[0, 18, 42], 1, CLEAR).expect("a start guard");
         assert!((edge - 18.).abs() < 1. && (module - 3.).abs() < 0.15);
         let level = |along: f32| f32::from(line[f32_usize(18. + along * 3.)]);
         let [shift, scale, blur] = fit(level);
@@ -222,8 +209,7 @@ pub(super) mod tests {
             ([6, 8, 2, 2, 2, 2, 2, 2, 3, 2, 3, 2, 4], 0.4),
         ] {
             let line = row(&modules, blur);
-            let at = |i: usize| line.get(i).copied();
-            assert_eq!(start(&at, &[0, 18, 42], 1, NOISY), None);
+            assert_eq!(start(&line, &[0, 18, 42], 1, NOISY), None);
         }
     }
 }

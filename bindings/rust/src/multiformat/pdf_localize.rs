@@ -43,6 +43,9 @@ const GUARD_PROBE_STRIDE: usize = 2;
 const FLAT_BANDS: usize = 8;
 /// Pixels between two probe rows that no readable symbol fits between.
 const CLOSE_PROBES: usize = 12;
+/// How many strips of blurred guards may end early, less those that go on, before the next no
+/// longer ask for closer rows: in a texture most end early.
+const BLURRED_PATIENCE: usize = 16;
 /// Probe rows on which a blurred start guard must match.
 const BLURRED_PROBES: usize = 4;
 
@@ -72,25 +75,6 @@ fn match_guard(runs: &[f32], start: bool) -> Option<bool> {
     let small = || runs[..pattern.len()].iter().sum::<f32>() < modules * SMALL_GUARD_MODULE;
     let loose = gain_error(runs, pattern) <= GUARD_ERROR || (error <= SMALL_GUARD_ERROR && small());
     loose.then_some(false)
-}
-/// The outer edge and module width of a start guard whose narrow bars blur into one gray
-/// band, if its wide bar is the run `s` of a row, counted from the row's end if `reversed`.
-fn blurred_start(
-    row: &[u8],
-    offsets: &[usize],
-    s: usize,
-    reversed: bool,
-    unclear: f32,
-) -> Option<(f32, f32)> {
-    let at = |i: usize| {
-        let i = if reversed {
-            row.len().checked_sub(i + 1)?
-        } else {
-            i
-        };
-        row.get(i).copied()
-    };
-    blurred::start(&at, offsets, s, unclear)
 }
 /// Guard pattern error after undoing print gain: ink spread widens the bars
 /// and narrows the spaces by the same amount, so the sums of neighbouring runs
@@ -138,11 +122,15 @@ struct Strip {
     module: f32,
     points: Vec<[f32; 2]>,
 }
-/// Strips of guards, and which of them a later row can still continue.
+/// Rows on which a guard must match for a line through its places.
+const LEAST_POINTS: usize = 4;
+/// Strips of guards, which of them a later row can still continue, and which ended too soon
+/// for a line: new strips take their places.
 #[derive(Default)]
 struct Strips {
     all: Vec<Strip>,
     active: Vec<usize>,
+    free: Vec<usize>,
 }
 struct Fit {
     start: bool,
@@ -184,7 +172,7 @@ pub(crate) fn fit_line(points: impl Iterator<Item = [f32; 2]> + Clone) -> LineFi
 }
 impl Strip {
     fn fit(&self) -> Option<Fit> {
-        if self.points.len() < 4 {
+        if self.points.len() < LEAST_POINTS {
             return None;
         }
         let n = usize_f32(self.points.len());
@@ -340,8 +328,8 @@ impl Probe {
     }
 }
 
-/// Room for a row, its dark pixels, and its runs with their places.
-type Buffers = (Vec<u8>, Vec<bool>, Vec<f32>, Vec<usize>);
+/// Room for a row, read forwards and backwards, its dark pixels, and its runs with their places.
+type Buffers = ([Vec<u8>; 2], Vec<bool>, Vec<f32>, Vec<usize>);
 
 /// The start guards on row `y` of `lines`, in both directions, with `blurred` ones, at the local
 /// threshold only if the global one shows no guards: it may part a label from its ground.
@@ -349,13 +337,15 @@ fn probe(
     lines: &lines::Lines,
     y: usize,
     blurred: bool,
-    (row, bits, runs, offsets): &mut Buffers,
+    ([row, back], bits, runs, offsets): &mut Buffers,
 ) -> Vec<Probe> {
     let start = usize_f32(lines.sample(y, row));
     let mut found = Vec::new();
     if row.iter().all(|&value| value == row[0]) {
         return found;
     }
+    back.clear();
+    back.extend(row.iter().rev());
     let width = row.len();
     for mode in 0..2 {
         threshold_into(row, mode, bits);
@@ -365,6 +355,7 @@ fn probe(
             if reversed {
                 reverse_runs(runs, offsets, width);
             }
+            let line = if reversed { &*back } else { &*row };
             let first_black = bits[if reversed { width - 1 } else { 0 }];
             for s in (usize::from(!first_black)..runs.len()).step_by(2) {
                 let (left, module, more) = if possible_guard(&runs[s..])
@@ -377,8 +368,7 @@ fn probe(
                     (usize_f32(offsets[s]), module, 1)
                 } else if blurred
                     && (mode == 0 || none)
-                    && let Some((left, module)) =
-                        blurred_start(row, offsets, s, reversed, blurred::CLEAR)
+                    && let Some((left, module)) = blurred::start(line, offsets, s, blurred::CLEAR)
                 {
                     (left, module, BLURRED_PROBES - 1)
                 } else {
@@ -459,9 +449,14 @@ const MOST_PROPOSALS: usize = 96;
 impl Strips {
     /// Ends the strips that no row from `y` on can continue.
     fn end(&mut self, y: usize, step: usize) {
-        let all = &self.all;
-        self.active.retain(|&index| {
-            usize_f32(y) - all[index].points.last().unwrap()[1] <= usize_f32(step) * 3.
+        let Self { all, active, free } = self;
+        active.retain(|&index| {
+            let points = &all[index].points;
+            let on = usize_f32(y) - points.last().unwrap()[1] <= usize_f32(step) * 3.;
+            if !on && points.len() < LEAST_POINTS {
+                free.push(index);
+            }
+            on
         });
     }
 
@@ -498,16 +493,21 @@ impl Strips {
             strip.module = (strip.module * 3. + module) / 4.;
             return Some(strip.points.len());
         }
-        if self.all.len() == MOST_STRIPS {
-            return None;
-        }
-        self.active.push(self.all.len());
-        self.all.push(Strip {
+        let strip = Strip {
             start,
             reversed,
             module,
             points: vec![place],
-        });
+        };
+        if let Some(index) = self.free.pop() {
+            self.all[index] = strip;
+            self.active.push(index);
+        } else if self.all.len() == MOST_STRIPS {
+            return None;
+        } else {
+            self.active.push(self.all.len());
+            self.all.push(strip);
+        }
         Some(1)
     }
 }
@@ -522,6 +522,8 @@ fn guard_strips(lines: &lines::Lines, step: usize, fine: usize) -> ([Strips; 6],
     let mut limited = false;
     // The row before and its dark pixels at the two thresholds, which an equal row shares.
     let (mut row, mut previous) = (Vec::with_capacity(lines.width), Vec::new());
+    let mut back = Vec::new();
+    let mut patience = BLURRED_PATIENCE;
     let mut thresholds: [Vec<bool>; 2] = Default::default();
     let (mut runs, mut offsets) = (Vec::new(), Vec::new());
     // Most frames have no PDF417 symbol, and the walk at four angles dominates their
@@ -550,6 +552,8 @@ fn guard_strips(lines: &lines::Lines, step: usize, fine: usize) -> ([Strips; 6],
         if row.iter().all(|&value| value == row[0]) {
             continue;
         }
+        back.clear();
+        back.extend(row.iter().rev());
         let width = row.len();
         for (mode, bits) in thresholds.iter_mut().enumerate() {
             for slot in [mode, mode + 2, mode + 4] {
@@ -563,6 +567,7 @@ fn guard_strips(lines: &lines::Lines, step: usize, fine: usize) -> ([Strips; 6],
                 if reversed {
                     reverse_runs(&mut runs, &mut offsets, width);
                 }
+                let line = if reversed { &back } else { &row };
                 let first_black = bits[if reversed { width - 1 } else { 0 }];
                 for s in (usize::from(!first_black)..runs.len()).step_by(2) {
                     // The slot, kind, module width and outer edge of the guards here.
@@ -582,7 +587,7 @@ fn guard_strips(lines: &lines::Lines, step: usize, fine: usize) -> ([Strips; 6],
                         }
                     }
                     if guards == [None, None] {
-                        guards[0] = blurred_start(&row, &offsets, s, reversed, blurred::NOISY)
+                        guards[0] = blurred::start(line, &offsets, s, blurred::NOISY)
                             .map(|(edge, module)| (mode + 4, true, module, edge));
                     }
                     for (slot, start, module, edge) in guards.into_iter().flatten() {
@@ -592,10 +597,18 @@ fn guard_strips(lines: &lines::Lines, step: usize, fine: usize) -> ([Strips; 6],
                             row_start + edge
                         };
                         let kind = (start, reversed, module);
-                        match slots[slot].add(kind, [edge, usize_f32(y)], step) {
+                        let points = slots[slot].add(kind, [edge, usize_f32(y)], step);
+                        if slot >= 4 {
+                            patience = match points {
+                                Some(2) => patience.saturating_sub(1),
+                                Some(LEAST_POINTS) => (patience + 1).min(BLURRED_PATIENCE),
+                                _ => patience,
+                            };
+                        }
+                        match points {
                             Some(1) => first |= slot < 2 && low(module, step),
-                            Some(2 | 3) => matched = true,
-                            Some(4) => first_matches = FLAT_BANDS,
+                            Some(2 | 3) => matched |= slot < 4 || patience > 0,
+                            Some(LEAST_POINTS) => first_matches = FLAT_BANDS,
                             Some(_) => {}
                             None => limited = true,
                         }

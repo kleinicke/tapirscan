@@ -84,10 +84,9 @@ fn start_guard(pixels: &[u8]) -> Option<(f32, f32)> {
             (left + (widths[s] - 8. * module) / 2., module)
         });
     exact.or_else(|| {
-        let at = |i: usize| pixels.get(i).copied();
         (first..offsets.len() - 1)
             .step_by(2)
-            .find_map(|s| blurred::start(&at, &offsets, s, blurred::NOISY))
+            .find_map(|s| blurred::start(pixels, &offsets, s, blurred::NOISY))
     })
 }
 
