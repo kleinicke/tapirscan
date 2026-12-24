@@ -792,7 +792,7 @@ pub(crate) fn low_boxes(image: Gray<'_>) -> Vec<Proposal> {
 
 /// The boxes of a second vote over a frame with small reads (see [`FINE_WORK`]), or `None`
 /// where the frame is not voted again. Boxes that repeat a whole one of `known`, the first
-/// vote's, or that cross one of `reads` are left out.
+/// vote's, are left out.
 pub(crate) fn fine_boxes(
     image: Gray<'_>,
     reads: &[Quad],
@@ -813,14 +813,14 @@ pub(crate) fn fine_boxes(
     } else {
         FINE_WORK.min(long)
     };
-    Some(finer_boxes(image, work, reads, &known.whole))
+    Some(finer_boxes(image, work, &known.whole))
 }
 
 /// The boxes of a second vote over a frame that looks like a sheet of small labels but gave no
 /// linear read (see [`LARGE_WORK`]), or `None` where the frame is not voted again. Boxes that
 /// repeat a whole one of `known`, the first vote's, are left out.
 pub(crate) fn empty_frame_boxes(image: Gray<'_>, known: &Localized) -> Option<Vec<Proposal>> {
-    is_large_sheet(image, known).then(|| finer_boxes(image, LARGE_WORK, &[], &known.whole))
+    is_large_sheet(image, known).then(|| finer_boxes(image, LARGE_WORK, &known.whole))
 }
 
 fn is_large_sheet(image: Gray<'_>, known: &Localized) -> bool {
@@ -835,18 +835,21 @@ pub(crate) fn sheet_boxes(image: Gray<'_>, values: usize, reads: &[Quad]) -> Vec
     if long <= SHEET_MIN_SIDE || values < SHEET_VALUES {
         return Vec::new();
     }
-    let voted = localize_at(image, long * SHEET_WORK, EDGE, Effort::Medium);
-    let open = |p: Proposal| {
-        let parts = geometry::open_parts(&p.polygon, reads).into_iter();
-        parts.map(move |polygon| Proposal { polygon, ..p })
-    };
-    let boxes = voted.proposals.into_iter().chain(voted.more);
-    boxes.flat_map(open).collect()
+    open_boxes(&finer_boxes(image, long * SHEET_WORK, &[]), reads)
 }
 
-/// The boxes of a vote on a raster of `work` pixels that neither cross one of `reads` nor
-/// repeat one of `known`.
-fn finer_boxes(image: Gray<'_>, work: f64, reads: &[Quad], known: &[Proposal]) -> Vec<Proposal> {
+/// The parts of `boxes` beside the `reads` in them.
+pub(crate) fn open_boxes(boxes: &[Proposal], reads: &[Quad]) -> Vec<Proposal> {
+    let open = |p: &Proposal| {
+        let parts = geometry::open_parts(&p.polygon, reads).into_iter();
+        let score = p.score;
+        parts.map(move |polygon| Proposal { polygon, score })
+    };
+    boxes.iter().flat_map(open).collect()
+}
+
+/// The boxes of a vote on a raster of `work` pixels that repeat none of `known`.
+fn finer_boxes(image: Gray<'_>, work: f64, known: &[Proposal]) -> Vec<Proposal> {
     use crate::scanner::geometry::overlap_quads;
     let fine = localize_at(image, work, EDGE, Effort::Medium);
     let repeats = |p: &Quad, q: &Quad| {
@@ -855,7 +858,6 @@ fn finer_boxes(image: Gray<'_>, work: f64, reads: &[Quad], known: &[Proposal]) -
     fine.proposals
         .into_iter()
         .chain(fine.more)
-        .filter(|p| !reads.iter().any(|q| overlap_quads(q, &p.polygon).0 > 0.))
         .filter(|p| !known.iter().any(|q| repeats(&p.polygon, &q.polygon)))
         .collect()
 }
@@ -1075,11 +1077,7 @@ mod tests {
                 "{boxes:?}"
             );
         }
-        // Boxes crossing a read, or repeating a known box, are left out.
-        let read = rect(250., 220., 150.);
-        let fewer = fine_boxes(frame, &[small, read], &voted(&[])).expect("voted again");
-        assert!(!fewer.iter().any(|p| at_pattern(&p.polygon, origins[0])));
-        assert!(fewer.iter().any(|p| at_pattern(&p.polygon, origins[1])));
+        // Boxes repeating a known one are left out.
         let known = fine_boxes(frame, &[small], &voted(&boxes)).expect("voted again");
         assert!(known.is_empty(), "{known:?}");
         // A frame the working raster already samples at about this scale is not voted again.

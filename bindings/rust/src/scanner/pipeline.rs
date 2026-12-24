@@ -80,11 +80,12 @@ pub(crate) fn scan(
         let all = [&boxes.proposals, &boxes.more].map(Vec::as_slice);
         reads.scan_gray(image, selected, coverage, all, sampler);
         // Small reads in a large frame: scan the boxes of a finer vote.
-        fine = segment_voting::fine_boxes(image, &reads.outlines(), &boxes);
+        let known = reads.outlines();
+        fine = segment_voting::fine_boxes(image, &known, &boxes);
         if let Some(fine) = &fine {
-            let boxes = without_textures(fine.clone(), image);
+            let boxes = without_textures(segment_voting::open_boxes(fine, &known), image);
             reads.scan_rows(image, &boxes, coverage, sampler);
-            reads.scan_gray(image, selected, coverage, [&[], fine], sampler);
+            reads.scan_gray(image, selected, coverage, [&boxes, &[]], sampler);
         }
         reads.scan_neighbours(image, selected, coverage, sampler);
         reads.drop_short_ghosts();

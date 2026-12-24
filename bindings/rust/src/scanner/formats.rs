@@ -1935,6 +1935,16 @@ mod finer_localization_tests {
         assert_eq!(found, ["-02532876"; 5]);
     }
 
+    /// The first boxes hold only some of the low EAN-8 symbols beside each other, a finer one
+    /// all of them.
+    #[test]
+    fn a_row_of_labels_beside_a_small_read_one_reads() {
+        let bits = "1010001011010111101111010110111010101001110111001010001001011100101";
+        let places = [1000, 1148, 1296, 1444].map(|left| [left, 900]);
+        let found = texts((formats::EAN8, bits, 1), [2400, 1800], 20, &places);
+        assert_eq!(found, ["96385074"; 4]);
+    }
+
     /// Only the gray levels of the finer boxes show the narrow bars.
     #[test]
     fn a_small_blurred_msi_symbol_in_a_large_frame_reads() {
