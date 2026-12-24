@@ -49,8 +49,8 @@ Reuse one `Scanner` per thread; the free `scan` and `inspect` functions create o
 per call. Select only the formats you need, since each enabled 2D format searches
 the whole image. Medium suits camera frames too: `Mode::Low` is faster per frame
 but reads fewer blurred and small codes. Pass the 8-bit buffer you
-already have; packed RGBA is the cheapest input for the retail formats (gray and
-RGB are copied to RGBA internally), so do not convert to gray for scanning. Scans
+already have: packed gray rows are scanned in place, and RGB and RGBA are turned to
+gray once per scan. Scans
 with several formats also use extra threads internally; set
 `ScannerOptions { parallel: false, ..ScannerOptions::default() }` when you
 already run one scanner per core. See

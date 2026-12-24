@@ -123,8 +123,8 @@ Byte arrays are copied when scanning, limited to the addressed bytes, into a buf
 scanner reuses until `close()`. Native segments are read in place without a copy, which
 suits camera frames: wrap a direct `ByteBuffer` with `MemorySegment.ofBuffer(buffer)`.
 Keep a native segment alive and unchanged until the scan returns. Pass the pixels
-as you have them; packed RGBA is the cheapest input for the retail formats, so do
-not convert it to gray for scanning.
+as you have them: gray rows are scanned in place, and RGB and RGBA are turned to gray
+once per scan.
 
 ## Fast scanning
 

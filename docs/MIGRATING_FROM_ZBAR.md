@@ -46,7 +46,7 @@ for barcode in result.barcodes:
 The names also work as strings: `formats=["EAN13", "QRCode"]`.
 
 NumPy arrays work in both (Tapirscan: uint8 HW, HWC or CHW; convert OpenCV
-frames with `cv2.cvtColor(frame, cv2.COLOR_BGR2RGBA)` or pass
+frames with `cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)` or pass
 `color_order="BGR"`). pyzbar's `decode((data, width, height))` becomes
 `tapirscan.scan(tapirscan.PixelImage(data, width=width, height=height, channels=1))`.
 For many images, reuse a `tapirscan.Scanner` or call `tapirscan.scan_many`

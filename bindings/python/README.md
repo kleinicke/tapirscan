@@ -176,13 +176,13 @@ runs on CPU. See [array and tensor inputs](#array-and-tensor-inputs).
   image; `formats="all"` is for exploration.
 - **Reuse a `Scanner`** for more than one image. Medium suits camera frames too:
   `mode="low"` is faster per frame but reads fewer blurred and small codes.
-- **Inputs, cheapest first:** contiguous uint8 NumPy arrays (RGBA, then RGB or gray,
-  a small extra copy for large frames); uint8 tensors; float arrays and tensors (validated
-  and rounded, on several threads for large arrays); Pillow images (one `tobytes()`
-  copy). CUDA tensors are converted on the GPU and transferred once, so scan
-  tensors where they already are; moving a CPU tensor to the GPU only for scanning
-  does not pay off for uint8 and saves little for large float tensors. Do not
-  convert RGBA to gray for scanning; for OpenCV, see below.
+- **Inputs, cheapest first:** contiguous uint8 NumPy arrays (gray, then RGB,
+  then RGBA); uint8 tensors; float arrays and tensors (validated and rounded, on
+  several threads for large arrays); Pillow images (one `tobytes()` copy). CUDA
+  tensors are converted on the GPU and transferred once, so scan tensors where they
+  already are; moving a CPU tensor to the GPU only for scanning does not pay off for
+  uint8 and saves little for large float tensors. RGB and RGBA are turned to gray
+  once per scan, so do not convert them yourself; for OpenCV, see below.
 - **Large photos:** when the barcodes are large in the frame, let Pillow decode a
   JPEG at reduced size before it loads: `image = Image.open(path)`, then
   `image.draft("RGB", (image.width // 2, image.height // 2))`. A 12 MP photo with
@@ -321,9 +321,8 @@ result = tapirscan.scan(image, color_order="BGR")
 ```
 
 OpenCV is not a dependency. `color_order="BGR"` does not modify your array; it
-reorders the channels in a copy. Converting with OpenCV is faster: for a 12 MP
-frame, `scanner.scan(cv2.cvtColor(image, cv2.COLOR_BGR2RGBA))` is about twice as
-fast as `color_order="BGR"`. For a camera or a video file
+reorders the channels in a copy. Converting with OpenCV is faster, especially for
+large frames: `scanner.scan(cv2.cvtColor(image, cv2.COLOR_BGR2GRAY))`. For a camera or a video file
 (`cv2.VideoCapture("clip.mp4")`), reuse one scanner:
 
 ```python
@@ -333,8 +332,8 @@ with tapirscan.Scanner(mode="low", formats=["EAN13", "QRCode"]) as scanner:
         ok, frame = capture.read()
         if not ok:
             break
-        rgba = cv2.cvtColor(frame, cv2.COLOR_BGR2RGBA)
-        for barcode in scanner.scan(rgba).barcodes:
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        for barcode in scanner.scan(gray).barcodes:
             print(barcode.text, barcode.rect)
 ```
 

@@ -33,13 +33,11 @@ so Tapirscan's average scan was slower at both sizes. See the
    memory and copies. When the barcodes are large in a photo, decode it at reduced size, as with
    Pillow's `Image.draft` for JPEGs. Check that the reduction preserves the smallest
    symbols you need to read.
-5. **Hand over decoded 8-bit pixels as you have them.** Packed RGBA is the cheapest
-   input for retail formats; gray and RGB inputs are copied to RGBA
-   internally, so do not convert RGBA to gray
-   for scanning. If you must convert anyway, for example from OpenCV's BGR, convert
-   to RGBA. Skip encode/decode
-   round trips, such as drawing to a canvas or saving a JPEG, when you already hold
-   pixels.
+5. **Hand over decoded 8-bit pixels as you have them.** Packed gray rows are
+   scanned in place; RGB and RGBA are turned to gray once per scan, so do not convert
+   them yourself. If you must convert anyway, for example from OpenCV's BGR, convert
+   to gray. Skip encode/decode round trips, such as drawing to a canvas or saving a
+   JPEG, when you already hold pixels.
 
 ## What it costs
 
@@ -93,12 +91,12 @@ example `sharp(file).raw()` with `channels: info.channels`.
 
 ## Python
 
-- **Inputs, cheapest first:** contiguous uint8 NumPy arrays (RGBA, then RGB or gray);
+- **Inputs, cheapest first:** contiguous uint8 NumPy arrays (gray, then RGB, then RGBA);
   uint8 tensors; float arrays and tensors (validated and rounded, multithreaded for
   large arrays); Pillow images (one `tobytes()` copy). CUDA tensors are converted
   on the GPU and transferred once, so scan tensors where they already are. Include
   upload and download costs when comparing CPU and GPU conversion.
-- **OpenCV** images are BGR. `cv2.cvtColor(frame, cv2.COLOR_BGR2RGBA)`
+- **OpenCV** images are BGR. `cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)`
   avoids reordering through the Python `color_order="BGR"` adapter.
 - **Batches:** `tapirscan.scan_many(images, formats=...)` scans on all CPU cores,
   one scanner per thread, with results in input order.
@@ -118,13 +116,13 @@ binding (it needs the Foreign Function & Memory API); see [mobile apps](#mobile-
 ## C, C++ and Rust
 
 - Images are borrowed, never copied: pass your buffer with its row stride.
-- **OpenCV `cv::Mat`:** there is no BGR layout; convert to RGBA, the cheapest input:
+- **OpenCV `cv::Mat`:** there is no BGR layout; convert to gray, the cheapest input:
 
   ```cpp
-  cv::Mat rgba;
-  cv::cvtColor(frame, rgba, cv::COLOR_BGR2RGBA);
-  auto image = tapirscan::Image::rgba(rgba.data, rgba.step * rgba.rows, rgba.cols, rgba.rows)
-                   .with_stride(rgba.step);
+  cv::Mat gray;
+  cv::cvtColor(frame, gray, cv::COLOR_BGR2GRAY);
+  auto image = tapirscan::Image::gray(gray.data, gray.step * gray.rows, gray.cols, gray.rows)
+                   .with_stride(gray.step);
   auto result = scanner.scan(image);
   ```
 
