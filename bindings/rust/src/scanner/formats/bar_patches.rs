@@ -16,12 +16,12 @@ const SLOPES: [&[f32]; 2] = [&[0.], &[0., 0.08, -0.08]];
 
 /// Reads the patches of the image that `reads` and `scans` do not cover in the `selected`
 /// formats. `None` without a read, since a scan makes the caller merge the unread regions.
-pub(super) fn read(
+pub(super) fn read<'a>(
     pixels: &[u8],
     size: [usize; 2],
     selected: u64,
     effort: Effort,
-    reads: &[Read],
+    reads: impl IntoIterator<Item = &'a Read>,
     scans: &[Scan],
 ) -> Option<Scan> {
     let formats = selected & (DATA_BAR | DATA_BAR_EXPANDED);
@@ -29,7 +29,7 @@ pub(super) fn read(
         return None;
     }
     let known = reads
-        .iter()
+        .into_iter()
         .map(|read| read.polygon.map(|point| point.map(f64_f32)));
     let scanned = scans.iter().flat_map(|scan| &scan.barcodes);
     let mut known: Vec<_> = known.chain(scanned.map(|read| read.polygon)).collect();

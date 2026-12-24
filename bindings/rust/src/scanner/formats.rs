@@ -236,8 +236,15 @@ impl Scanner {
             if reads.is_empty() || !options.stop_after_first {
                 let size = [image.width, image.height];
                 let effort = options.effort;
+                // `DataBar` reads of a dense sheet would hide the symbols beside them.
+                let other = |read: &&Read| {
+                    read.can_stop_early()
+                        && read.format as u64 & (DATA_BAR | DATA_BAR_EXPANDED) == 0
+                };
+                let linear = retail.iter().flat_map(|retail| &retail.linear.0);
+                let known = reads.iter().chain(linear.filter(other));
                 extras.extend(bar_patches::read(
-                    image.data, size, mask, effort, &reads, &extras,
+                    image.data, size, mask, effort, known, &extras,
                 ));
             }
             if mask & DATA_MATRIX != 0
