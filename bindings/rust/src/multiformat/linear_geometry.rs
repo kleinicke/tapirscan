@@ -1,21 +1,13 @@
 //! Refine an already decoded linear symbol using bar direction and cross-row
 //! texture continuity. This never creates a payload or merges by text alone.
 use crate::multiformat::formats::{CODABAR, CODE39, CODE93, CODE128, ITF, RETAIL_MASK};
-use crate::multiformat::gray_sample::between;
 use crate::multiformat::numeric::{f32_isize, f32_usize, f64_f32, usize_f32};
+use crate::multiformat::sampling::Gray;
 use crate::multiformat::{Detection, regions};
 type Quad = [[f32; 2]; 4];
-fn pixel(image: &[u8], width: usize, height: usize, x: f32, y: f32) -> Option<f32> {
-    if x < 0. || y < 0. || x >= usize_f32(width - 1) || y >= usize_f32(height - 1) {
-        return None;
-    }
-    Some(between(image, width, height, [x, y]))
-}
 #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
 fn pixels4(
-    image: &[u8],
-    width: usize,
-    height: usize,
+    image: Gray<'_>,
     x: core::arch::wasm32::v128,
     y: core::arch::wasm32::v128,
 ) -> Option<[f32; 4]> {
@@ -23,6 +15,11 @@ fn pixels4(
         f32x4, f32x4_add, f32x4_extract_lane, f32x4_floor, f32x4_ge, f32x4_lt, f32x4_mul,
         f32x4_splat, f32x4_sub, i32x4_all_true, v128_and,
     };
+    let Gray {
+        data: image,
+        width,
+        height,
+    } = image;
     let valid = v128_and(
         v128_and(
             f32x4_ge(x, f32x4_splat(0.)),
@@ -76,20 +73,14 @@ fn pixels4(
     ])
 }
 /// Cosine of the angle between a scanline and the bar normal from which
-/// [`refine_retail`] takes the symbol as rotated: four degrees.
+/// [`refine`] takes the symbol as rotated: four degrees.
 const ROTATED: f32 = 0.9976;
 /// Cosine of eight degrees: bar angle estimates further apart than this cannot
 /// both be right.
 const ALIASED: f32 = 0.9903;
 /// Direction of the dominant gradient inside `quad`, sampled on `columns` by
 /// `rows` points: the normal of its bars. `None` without one clear direction.
-fn bar_normal(
-    image: &[u8],
-    width: usize,
-    height: usize,
-    quad: Quad,
-    [columns, rows]: [u16; 2],
-) -> Option<f32> {
+fn bar_normal(image: Gray<'_>, quad: Quad, [columns, rows]: [u16; 2]) -> Option<f32> {
     let edge = [quad[1][0] - quad[0][0], quad[1][1] - quad[0][1]];
     let side = [quad[3][0] - quad[0][0], quad[3][1] - quad[0][1]];
     let mut xx = 0_f64;
@@ -101,12 +92,16 @@ fn bar_normal(
             let v = (f32::from(j) + 0.5) / f32::from(rows);
             let x = f32_isize((quad[0][0] + edge[0] * u + side[0] * v).round());
             let y = f32_isize((quad[0][1] + edge[1] * u + side[1] * v).round());
-            if x < 1 || y < 1 || x >= (width).cast_signed() - 1 || y >= (height).cast_signed() - 1 {
+            if x < 1
+                || y < 1
+                || x >= image.width.cast_signed() - 1
+                || y >= image.height.cast_signed() - 1
+            {
                 continue;
             }
-            let at = (y).cast_unsigned() * width + (x).cast_unsigned();
-            let dx = f64::from(image[at + 1]) - f64::from(image[at - 1]);
-            let dy = f64::from(image[at + width]) - f64::from(image[at - width]);
+            let (x, y) = (x.cast_unsigned(), y.cast_unsigned());
+            let dx = image.at(x + 1, y) - image.at(x - 1, y);
+            let dy = image.at(x, y + 1) - image.at(x, y - 1);
             xx += dx * dx;
             yy += dy * dy;
             xy += dx * dy;
@@ -117,18 +112,14 @@ fn bar_normal(
     }
     Some(f64_f32(0.5 * (2. * xy).atan2(xx - yy)))
 }
-pub(crate) fn refine(image: &[u8], width: usize, height: usize, quad: Quad) -> Quad {
-    refine_axes(image, width, height, quad, false)
-}
-pub(crate) fn refine_retail(image: &[u8], width: usize, height: usize, quad: Quad) -> Quad {
-    refine_axes(image, width, height, quad, true)
-}
+/// The outline `quad` of a decoded symbol, along its bars and to their ends; with
+/// `preserve_axis` along the decoded line unless the symbol is rotated.
 #[expect(
     clippy::too_many_lines,
     reason = "Axis refinement deliberately shares accumulated moments and ordered fallbacks; the sampling sequence must remain unchanged."
 )]
-fn refine_axes(image: &[u8], width: usize, height: usize, quad: Quad, preserve_axis: bool) -> Quad {
-    if width < 3 || height < 3 {
+pub(crate) fn refine(image: Gray<'_>, quad: Quad, preserve_axis: bool) -> Quad {
+    if image.width < 3 || image.height < 3 {
         return quad;
     }
     let edge = [quad[1][0] - quad[0][0], quad[1][1] - quad[0][1]];
@@ -138,7 +129,7 @@ fn refine_axes(image: &[u8], width: usize, height: usize, quad: Quad, preserve_a
     if length < 30. {
         return quad;
     }
-    let Some(mut theta) = bar_normal(image, width, height, quad, [64, 5]) else {
+    let Some(mut theta) = bar_normal(image, quad, [64, 5]) else {
         return quad;
     };
     let turned = |theta: f32| (theta.cos() * edge[0] + theta.sin() * edge[1]).abs() / length;
@@ -146,7 +137,7 @@ fn refine_axes(image: &[u8], width: usize, height: usize, quad: Quad, preserve_a
     // angle. A turn away from the scanline is checked on a denser grid, which
     // replaces the estimate only when the two clearly disagree.
     if turned(theta) < ROTATED {
-        let Some(dense) = bar_normal(image, width, height, quad, [257, 17]) else {
+        let Some(dense) = bar_normal(image, quad, [257, 17]) else {
             return quad;
         };
         if (dense - theta).cos().abs() < ALIASED {
@@ -202,7 +193,7 @@ fn refine_axes(image: &[u8], width: usize, height: usize, quad: Quad, preserve_a
                     f32x4_mul(along, f32x4_splat(rotation_sine)),
                     f32x4_splat(cross * cosine),
                 );
-                let Some(values) = pixels4(image, width, height, x, y) else {
+                let Some(values) = pixels4(image, x, y) else {
                     return false;
                 };
                 output.extend_from_slice(&values);
@@ -213,13 +204,10 @@ fn refine_axes(image: &[u8], width: usize, height: usize, quad: Quad, preserve_a
         let remaining = &along_samples;
         for &base_along in remaining {
             let along = base_along + shear_offset;
-            let Some(value) = pixel(
-                image,
-                width,
-                height,
+            let Some(value) = image.inside([
                 along * cosine - cross * rotation_sine,
                 along * rotation_sine + cross * cosine,
-            ) else {
+            ]) else {
                 return false;
             };
             output.push(value);
@@ -285,7 +273,9 @@ fn refine_axes(image: &[u8], width: usize, height: usize, quad: Quad, preserve_a
         let mut misses = 0;
         let mut shift = 0;
         let mut row = Vec::with_capacity(sample_count);
-        for i in 1..=f32_usize((usize_f32(width).hypot(usize_f32(height)) / step).ceil()) {
+        for i in
+            1..=f32_usize((usize_f32(image.width).hypot(usize_f32(image.height)) / step).ceil())
+        {
             let cross = b + direction * usize_f32(i) * step;
             if !profile(cross, &mut row) {
                 break;
@@ -481,9 +471,10 @@ mod tests {
                 (image[(y - 1) * width + x], image[(y + 1) * width + x]) = (165, 90);
             }
         }
-        let sparse = bar_normal(&image, width, height, line, [64, 5]).unwrap();
+        let image = Gray::new(&image, width, height);
+        let sparse = bar_normal(image, line, [64, 5]).unwrap();
         assert!((sparse.to_degrees() + 17.).abs() < 2., "{sparse}");
-        let quad = refine(&image, width, height, line);
+        let quad = refine(image, line, false);
         let slope = (quad[1][1] - quad[0][1])
             .atan2(quad[1][0] - quad[0][0])
             .to_degrees();
@@ -514,9 +505,9 @@ mod tests {
                 .atan2(quad[1][0] - quad[0][0])
                 .to_degrees()
         };
-        let rotated = refine_retail(&bars(15.), w, h, line);
+        let rotated = refine(Gray::new(&bars(15.), w, h), line, true);
         assert!((slope(rotated) - 15.).abs() < 2., "{rotated:?}");
-        let near = refine_retail(&bars(2.), w, h, line);
+        let near = refine(Gray::new(&bars(2.), w, h), line, true);
         assert!(slope(near).abs() < 0.01, "{near:?}");
     }
     #[test]
@@ -530,17 +521,16 @@ mod tests {
                 }
             }
         }
+        let image = Gray::new(&image, w, h);
         let first = refine(
-            &image,
-            w,
-            h,
+            image,
             [[20., 35.], [160., 35.], [160., 40.], [20., 40.]],
+            false,
         );
         let second = refine(
-            &image,
-            w,
-            h,
+            image,
             [[20., 110.], [160., 110.], [160., 115.], [20., 115.]],
+            false,
         );
         assert!((first[0][1] - 20.).abs() < 3. && (first[2][1] - 60.).abs() < 3.);
         assert!((second[0][1] - 95.).abs() < 3. && (second[2][1] - 140.).abs() < 3.);

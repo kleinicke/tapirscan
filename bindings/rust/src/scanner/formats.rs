@@ -953,7 +953,7 @@ fn scan_additional(image: Gray<'_>, options: ScanOptions, mask: u64) -> (Vec<Sca
         scans.push(scan);
         scans.extend(retries);
     }
-    scans.push(small_symbols::read(pixels, size, matrix, options, &scans));
+    scans.push(small_symbols::read(image, matrix, options, &scans));
     // Foreground thresholds for unresolved QR frames.
     if effort.is_medium()
         && qr_foreground_wanted(mask, matrix, image.width * image.height, &scans)

@@ -1,10 +1,10 @@
-use crate::multiformat::{gray_sample::bilinear, qr_detect};
-pub(super) fn score(gray: &[u8], w: usize, h: usize, t: &[f32; 8], mode: usize) -> f32 {
+use crate::multiformat::{qr_detect, sampling::Gray};
+pub(super) fn score(image: Gray<'_>, t: &[f32; 8], mode: usize) -> f32 {
     let mut black = 0.;
     let mut white = 0.;
     for y in -4_i16..=4 {
         for x in -4_i16..=4 {
-            let Some(value) = bilinear(gray, w, h, t, f32::from(x), f32::from(y)) else {
+            let Some(value) = image.projected(t, f32::from(x), f32::from(y)) else {
                 return f32::INFINITY;
             };
             if x.abs().max(y.abs()) % 2 == 0 {
@@ -18,9 +18,7 @@ pub(super) fn score(gray: &[u8], w: usize, h: usize, t: &[f32; 8], mode: usize) 
     if matches!(mode, 2 | 3 | 5 | 7) { -v } else { v }
 }
 pub(super) fn refine(
-    gray: &[u8],
-    w: usize,
-    h: usize,
+    image: Gray<'_>,
     t: [f32; 8],
     module: f32,
     mode: usize,
@@ -29,7 +27,7 @@ pub(super) fn refine(
     let source = [[-4.5, -4.5], [4.5, -4.5], [4.5, 4.5], [-4.5, 4.5]];
     let mut q = source.map(|[x, y]| qr_detect::map(&t, x, y));
     let mut best = t;
-    let mut error = score(gray, w, h, &best, mode);
+    let mut error = score(image, &best, mode);
     for scale in [0.3, 0.15, 0.075] {
         for _ in 0..2 {
             let mut changed = false;
@@ -45,7 +43,7 @@ pub(super) fn refine(
                         let Some(t) = qr_detect::homography(source, trial) else {
                             continue;
                         };
-                        let value = score(gray, w, h, &t, mode);
+                        let value = score(image, &t, mode);
                         if value + 0.001 < error {
                             error = value;
                             best = t;

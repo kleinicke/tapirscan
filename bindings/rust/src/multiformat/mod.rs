@@ -29,7 +29,6 @@ pub mod formats;
 pub mod four_state;
 pub mod gray_ean;
 pub mod gray_linear;
-pub mod gray_sample;
 pub mod gs1;
 pub mod han_xin;
 pub mod han_xin_detect;

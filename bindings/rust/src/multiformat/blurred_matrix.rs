@@ -12,11 +12,11 @@
 //! region that another reader found.
 use crate::Format;
 use crate::multiformat::aztec_detect::rotate;
-use crate::multiformat::gray_sample::Frame;
 use crate::multiformat::module_fit::{Center, Line, fit, placed, rectangle, weights};
 use crate::multiformat::numeric::{isize_f32, usize_f32};
 use crate::multiformat::qr::Payload;
 use crate::multiformat::qr_detect::{FinderTriple, homography, map};
+use crate::multiformat::sampling::Gray;
 use crate::multiformat::small_symbols::Blob;
 use crate::multiformat::{Detection, aztec, blur, datamatrix, qr};
 use std::cell::OnceCell;
@@ -221,8 +221,8 @@ impl Layout {
 }
 
 /// The line of the gray levels at `grid` over the darkness in `picture`.
-fn line(frame: &Frame<'_>, grid: &Grid, picture: &[Center]) -> Line {
-    let level = |&([x, y], dark): &Center| Some((dark, frame.at(grid, x, y)?));
+fn line(image: Gray<'_>, grid: &Grid, picture: &[Center]) -> Line {
+    let level = |&([x, y], dark): &Center| Some((dark, image.projected(grid, x, y)?));
     let levels: Vec<(f32, f32)> = picture.iter().filter_map(level).collect();
     Line::through(levels.iter().copied())
 }
@@ -248,20 +248,9 @@ impl Default for Reader {
 }
 
 impl Reader {
-    /// Reads a symbol of `formats` that fills the `blob` of `gray`, the image or a copy of it.
-    pub fn read(
-        &mut self,
-        gray: &[u8],
-        [width, height]: [usize; 2],
-        blob: &Blob,
-        formats: u64,
-    ) -> Option<Detection> {
-        let frame = &Frame {
-            gray,
-            width,
-            height,
-        };
-        let outlines = blob.outlines(frame);
+    /// Reads a symbol of `formats` that fills the `blob` of `image`, a photo or a copy of it.
+    pub fn read(&mut self, image: Gray<'_>, blob: &Blob, formats: u64) -> Option<Detection> {
+        let outlines = blob.outlines(image);
         let fits = |size: [usize; 2], quad: &[Point; 4]| {
             let side = |i: usize| (quad[i][0] - quad[0][0]).hypot(quad[i][1] - quad[0][1]);
             let [x, y] = [side(1) / usize_f32(size[0]), side(3) / usize_f32(size[1])];
@@ -288,63 +277,47 @@ impl Reader {
                 let rated = quads(turn)
                     .filter(|quad| fits(layout.size, quad))
                     .filter_map(|quad| homography(layout.corners(), quad))
-                    .map(|grid| (line(frame, &grid, shared).likeness, layout, grid));
+                    .map(|grid| (line(image, &grid, shared).likeness, layout, grid));
                 let best = rated.max_by(|a, b| a.0.total_cmp(&b.0));
                 found.extend(best.filter(|best| best.0 > ROUGH_LIKENESS));
             }
         }
         let mut left = self.work;
-        let read = read_likely(frame, found, &mut left);
+        let read = read_likely(image, found, &mut left);
         if read.is_none() {
             self.work = left;
         }
         read
     }
 
-    /// Reads the QR Code with these finder patterns in `gray`.
-    pub fn read_between(
-        &mut self,
-        gray: &[u8],
-        size: [usize; 2],
-        triple: &FinderTriple,
-    ) -> Option<Detection> {
+    /// Reads the QR Code with these finder patterns in `image`.
+    pub fn read_between(&mut self, image: Gray<'_>, triple: &FinderTriple) -> Option<Detection> {
         let [middle, across, down] = triple.centers;
         let opposite = [0, 1].map(|i| across[i] + down[i] - middle[i]);
         let distance = |to: Point| (to[0] - middle[0]).hypot(to[1] - middle[1]);
         let modules = distance(across).midpoint(distance(down)) / triple.module;
         let likely = |side: f32| MISJUDGED.contains(&((side - 7.) / modules));
-        self.read_code(gray, size, likely, 3.5, &[[middle, across, opposite, down]])
+        self.read_code(image, likely, 3.5, &[[middle, across, opposite, down]])
     }
 
-    /// Reads the QR Code that fills the `quad` of `gray`, from any of its corners on.
-    pub fn read_within(
-        &mut self,
-        gray: &[u8],
-        size: [usize; 2],
-        quad: &[Point; 4],
-    ) -> Option<Detection> {
+    /// Reads the QR Code that fills the `quad` of `image`, from any of its corners on.
+    pub fn read_within(&mut self, image: Gray<'_>, quad: &[Point; 4]) -> Option<Detection> {
         let length = |to: Point| (to[0] - quad[0][0]).hypot(to[1] - quad[0][1]);
         let widest = length(quad[1]).min(length(quad[3])) / MODULES.start;
         let turned = |turn: usize| std::array::from_fn(|i| quad[(turn + i) % 4]);
         let quads: [_; 4] = std::array::from_fn(turned);
-        self.read_code(gray, size, |side| side <= widest, 0., &quads)
+        self.read_code(image, |side| side <= widest, 0., &quads)
     }
 
     /// Reads the QR Code with a number of modules that `fits` and with the places `inset`
     /// modules from its corners at those of one of `quads`.
     fn read_code(
         &mut self,
-        gray: &[u8],
-        [width, height]: [usize; 2],
+        image: Gray<'_>,
         fits: impl Fn(f32) -> bool,
         inset: f32,
         quads: &[[Point; 4]],
     ) -> Option<Detection> {
-        let frame = &Frame {
-            gray,
-            width,
-            height,
-        };
         let layouts = self
             .layouts
             .iter()
@@ -355,12 +328,12 @@ impl Reader {
             let shared = &layout.picture[..layout.shared];
             quads.iter().filter_map(move |&quad| {
                 let grid = homography(rectangle([inset, inset, last, last]), quad)?;
-                Some((line(frame, &grid, shared).likeness, layout, grid))
+                Some((line(image, &grid, shared).likeness, layout, grid))
             })
         });
         let found = found.collect();
         let mut left = self.qr_work;
-        let read = read_likely(frame, found, &mut left);
+        let read = read_likely(image, found, &mut left);
         if read.is_none() {
             self.qr_work = left;
         }
@@ -370,40 +343,40 @@ impl Reader {
 
 /// Reads one of the symbols `found`, with their likeness and grids.
 fn read_likely(
-    frame: &Frame<'_>,
+    image: Gray<'_>,
     mut found: Vec<(f32, &Layout, Grid)>,
     work: &mut usize,
 ) -> Option<Detection> {
     found.sort_by(|a, b| b.0.total_cmp(&a.0));
     found.truncate(TRIED);
     for (likeness, layout, grid) in &mut found {
-        *likeness = aligned(frame, layout, grid);
+        *likeness = aligned(image, layout, grid);
     }
     found.sort_by(|a, b| b.0.total_cmp(&a.0));
     let is_alike = |found: &&(f32, &Layout, Grid)| found.0 >= found.1.kind.likeness();
     let mut alike = found.iter().take(READ).filter(is_alike);
-    alike.find_map(|&(_, layout, grid)| read_on(frame, layout, grid, work))
+    alike.find_map(|&(_, layout, grid)| read_on(image, layout, grid, work))
 }
 
 /// Moves the `grid` to where the image looks most like the shared modules and tells how much
 /// it does there.
-fn aligned(frame: &Frame<'_>, layout: &Layout, grid: &mut Grid) -> f32 {
+fn aligned(image: Gray<'_>, layout: &Layout, grid: &mut Grid) -> f32 {
     for _ in 0..STEPS {
-        let line = line(frame, grid, &layout.picture);
+        let line = line(image, grid, &layout.picture);
         let level = |&(at, dark): &Center| (at, line.light - line.contrast * dark);
         let picture: Vec<Center> = layout.picture.iter().map(level).collect();
-        match placed(frame, grid, layout.size, &picture) {
+        match placed(image, grid, layout.size, &picture) {
             Some(placed) => *grid = placed,
             None => return 0.,
         }
     }
-    line(frame, grid, &layout.picture).likeness
+    line(image, grid, &layout.picture).likeness
 }
 
 /// Reads the symbol of `layout` near `grid` from the modules that explain its gray levels.
 /// Every fit of the modules places the grid of the next.
 fn read_on(
-    frame: &Frame<'_>,
+    image: Gray<'_>,
     layout: &Layout,
     mut grid: Grid,
     work: &mut usize,
@@ -413,7 +386,8 @@ fn read_on(
     let modules = layout.size[0] * layout.size[1];
     for _ in 0..FITS.min(*work / 2 / modules) {
         *work -= modules;
-        let level = |x: isize, y: isize| frame.at(&grid, isize_f32(x) + 0.5, isize_f32(y) + 0.5);
+        let level =
+            |x: isize, y: isize| image.projected(&grid, isize_f32(x) + 0.5, isize_f32(y) + 0.5);
         let known = |x: usize, y: usize| shared(layout.kind, layout.size, x, y);
         let fit = fit(layout.size, level, known, before.as_ref(), false)?;
         if fit.left > UNEXPLAINED {
@@ -427,7 +401,7 @@ fn read_on(
                 ..Detection::from_payload(layout.kind.format(), read, polygon, 1)
             });
         }
-        grid = placed(frame, &grid, layout.size, &fit.picture)?;
+        grid = placed(image, &grid, layout.size, &fit.picture)?;
         before = Some(fit);
     }
     None
@@ -491,11 +465,15 @@ mod tests {
             .collect()
     }
 
+    fn square(pixels: &[u8]) -> Gray<'_> {
+        Gray::new(pixels, SIDE, SIDE)
+    }
+
     fn read_all(pixels: &[u8], formats: u64) -> Vec<Option<Detection>> {
         let blobs = find(pixels, SIDE, SIDE);
         let blobs = blobs.iter().filter(|blob| blob.textured);
         blobs
-            .map(|blob| Reader::default().read(pixels, [SIDE; 2], blob, formats))
+            .map(|blob| Reader::default().read(square(pixels), blob, formats))
             .collect()
     }
 
@@ -564,7 +542,7 @@ mod tests {
                 work,
                 ..Reader::default()
             };
-            let read = reader.read(&pixels, [SIDE; 2], blob, DATA_MATRIX);
+            let read = reader.read(square(&pixels), blob, DATA_MATRIX);
             (read.is_some(), reader.work)
         };
         assert_eq!(read(&SQUARE, WORK), (true, WORK));
@@ -600,7 +578,7 @@ mod tests {
             let mut triple = finders(module, turn, [[0.4, -0.3], [-0.5, 0.2], [0.3, 0.5]]);
             triple.module *= 1.15;
             let mut reader = Reader::default();
-            let read = reader.read_between(&pixels, [SIDE; 2], &triple).unwrap();
+            let read = reader.read_between(square(&pixels), &triple).unwrap();
             assert_eq!(
                 (read.text.as_str(), read.format),
                 ("TAPIRSCAN", Format::QrCode)
@@ -617,7 +595,7 @@ mod tests {
         let opposite = [0, 1].map(|i| across[i] + down[i] - middle[i]);
         let mut quad = [middle, across, opposite, down];
         for _ in 0..4 {
-            let read = Reader::default().read_within(&pixels, [SIDE; 2], &quad);
+            let read = Reader::default().read_within(square(&pixels), &quad);
             assert_eq!(read.unwrap().text, "TAPIRSCAN");
             quad.rotate_left(1);
         }
@@ -631,11 +609,11 @@ mod tests {
         let pixels = photo(&mixed, 2.5, 0.4, 0.3);
         let mut reader = Reader::default();
         let triple = finders(2.5, 0.3, [[0.; 2]; 3]);
-        assert!(reader.read_between(&pixels, [SIDE; 2], &triple).is_none());
+        assert!(reader.read_between(square(&pixels), &triple).is_none());
         assert!(reader.qr_work < QR_WORK && reader.work == WORK);
         reader.qr_work = 0;
         let pixels = photo(&TAPIRSCAN, 2.5, 0.4, 0.3);
-        assert!(reader.read_between(&pixels, [SIDE; 2], &triple).is_none());
+        assert!(reader.read_between(square(&pixels), &triple).is_none());
     }
 
     #[test]

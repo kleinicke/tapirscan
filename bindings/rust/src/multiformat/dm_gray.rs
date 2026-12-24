@@ -5,8 +5,8 @@
 //! border modules still separate: the corners are tuned to maximize that separation and the
 //! interior is classified against a threshold learned from the border.
 use crate::multiformat::dm_detect::mirrored;
-use crate::multiformat::gray_sample::bilinear;
 use crate::multiformat::numeric::usize_f32;
+use crate::multiformat::sampling::Gray;
 use crate::multiformat::{datamatrix, dm_detect, qr};
 
 type Point = [f32; 2];
@@ -21,16 +21,14 @@ const OFFSETS: [[f32; 2]; 5] = [[0., 0.], [0.2, 0.], [-0.2, 0.], [0., 0.2], [0.,
 /// A gray frame, read as light on dark when `inverted`.
 #[derive(Clone, Copy)]
 struct Frame<'a> {
-    gray: &'a [u8],
-    width: usize,
-    height: usize,
+    image: Gray<'a>,
     inverted: bool,
 }
 
 impl Frame<'_> {
     /// Bilinear gray value at the grid position `at`, or `None` off the frame.
     fn sample(&self, transform: &[f32; 8], at: [f32; 2]) -> Option<f32> {
-        let mixed = bilinear(self.gray, self.width, self.height, transform, at[0], at[1])?;
+        let mixed = self.image.projected(transform, at[0], at[1])?;
         Some(if self.inverted { 255. - mixed } else { mixed })
     }
 
@@ -370,18 +368,12 @@ pub(crate) struct Refined<'a> {
 
 /// Refines the grid `quad` for a symbol of `size`; `None` where no border stands out.
 pub(crate) fn refine(
-    gray: &[u8],
-    (width, height): (usize, usize),
+    image: Gray<'_>,
     quad: [Point; 4],
     size: datamatrix::Size,
     inverted: bool,
 ) -> Option<Refined<'_>> {
-    let frame = Frame {
-        gray,
-        width,
-        height,
-        inverted,
-    };
+    let frame = Frame { image, inverted };
     let quad = frame.refine(quad, (size.w, size.h))?;
     Some(Refined { frame, quad, size })
 }
@@ -478,11 +470,12 @@ pub(crate) mod tests {
     /// Text and outline read on the grid `quad` once refined.
     fn recover(
         gray: &[u8],
-        dimensions: (usize, usize),
+        (width, height): (usize, usize),
         quad: [Point; 4],
         inverted: bool,
     ) -> Option<(String, [Point; 4])> {
-        let (read, outline) = refine(gray, dimensions, quad, size_16(), inverted)?.decode()?;
+        let image = Gray::new(gray, width, height);
+        let (read, outline) = refine(image, quad, size_16(), inverted)?.decode()?;
         Some((read.text, outline))
     }
 
@@ -535,7 +528,7 @@ pub(crate) mod tests {
         let (gray, side) = blurred_symbol(20, 4);
         let grid = |lo, hi| {
             let quad = [[lo, lo], [hi, lo], [hi, hi], [lo, hi]];
-            refine(&gray, (side, side), quad, size_16(), false)
+            refine(Gray::new(&gray, side, side), quad, size_16(), false)
         };
         assert!(grid(60., 380.).is_some());
         // Five modules inside the symbol, the border falls on data modules.
@@ -551,7 +544,7 @@ pub(crate) mod tests {
             .collect();
         let quad = [[20., 20.], [180., 20.], [180., 180.], [20., 180.]];
         for patch in [texture, vec![128; 200 * 200]] {
-            assert!(refine(&patch, (200, 200), quad, size_16(), false).is_none());
+            assert!(refine(Gray::new(&patch, 200, 200), quad, size_16(), false).is_none());
         }
     }
 

@@ -5,6 +5,7 @@
 use crate::Format;
 use crate::multiformat::clusters::{Clusters, distance};
 use crate::multiformat::numeric::{f32_isize, f32_usize, f64_f32, isize_f32, usize_f32};
+use crate::multiformat::sampling::Gray;
 use crate::multiformat::{
     Detection, aztec, binarization, component_geometry, count_finder_work, dm_detect,
     finder_budget, qr_detect, regions,
@@ -880,6 +881,10 @@ impl Search {
                     }
                 }
             }
+            let input = curves::Input {
+                image: Gray::new(gray, w, h),
+                mode,
+            };
             let mut reference_retries = Vec::new();
             let mut curve_seeds = Vec::new();
             let mut pending_rune = None;
@@ -891,7 +896,7 @@ impl Search {
                     let mut ranked: Vec<_> = transforms
                         .iter()
                         .take(12)
-                        .map(|t| (refinement::score(gray, w, h, t, mode), *t))
+                        .map(|t| (refinement::score(input.image, t, mode), *t))
                         .collect();
                     ranked.sort_by(|a, b| a.0.total_cmp(&b.0));
                     refine_seeds.extend(ranked.into_iter().take(2).map(|(_, t)| t));
@@ -904,7 +909,7 @@ impl Search {
                 } else {
                     let seed = refine_seeds[next_transform - original_count];
                     let Some(refined) =
-                        refinement::refine(gray, w, h, seed, c.module, mode, &mut refine_budget)
+                        refinement::refine(input.image, seed, c.module, mode, &mut refine_budget)
                     else {
                         limited = true;
                         break;
@@ -956,12 +961,7 @@ impl Search {
                                         });
                                         let gray_agree = agree
                                             || curves::sample_rune(
-                                                curves::Input {
-                                                    gray,
-                                                    width: w,
-                                                    height: h,
-                                                    mode,
-                                                },
+                                                input,
                                                 &rune_transform,
                                                 &mut self.rune_gray_budget,
                                                 &mut limited,
@@ -1042,12 +1042,7 @@ impl Search {
                             if n <= 63 {
                                 curves::retain(
                                     &mut curve_seeds,
-                                    curves::Input {
-                                        gray,
-                                        width: w,
-                                        height: h,
-                                        mode,
-                                    },
+                                    input,
                                     curves::Grid {
                                         t,
                                         n,
@@ -1087,12 +1082,7 @@ impl Search {
                 }
             }
             if let Some(read) = curves::recover(
-                curves::Input {
-                    gray,
-                    width: w,
-                    height: h,
-                    mode,
-                },
+                input,
                 &curve_seeds,
                 c.support,
                 &mut self.budget.curve,

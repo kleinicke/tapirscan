@@ -11,9 +11,9 @@
 use crate::Format;
 use std::collections::{BinaryHeap, HashMap, HashSet};
 
-use crate::multiformat::gray_sample::between;
 use crate::multiformat::numeric::{f32_i32, f32_isize, f64_f32, usize_f32};
 use crate::multiformat::qr_detect::{homography, map};
+use crate::multiformat::sampling::Gray;
 use crate::multiformat::{Detection, binarization, dotcode, regions, transition_offsets_into};
 
 /// Dot-like components examined per binary image.
@@ -555,7 +555,7 @@ fn value(gray: &[u8], [width, height]: [usize; 2], p: Point) -> Option<f32> {
     if !(x > -0.5 && y > -0.5 && x < usize_f32(width) - 0.5 && y < usize_f32(height) - 0.5) {
         return None;
     }
-    Some(between(gray, width, height, [x.max(0.), y.max(0.)]))
+    Some(Gray::new(gray, width, height).between([x.max(0.), y.max(0.)]))
 }
 
 /// A lattice with a fitted geometry.

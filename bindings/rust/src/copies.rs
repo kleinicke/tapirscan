@@ -109,12 +109,12 @@ impl Copy {
             column,
             row,
         };
-        copy.sample(image.data, image.width, image.height);
+        copy.sample(image);
         Some(copy)
     }
 
     /// Fill the copy by bilinear interpolation; places outside the image stay as they are.
-    fn sample(&mut self, gray: &[u8], width: usize, height: usize) {
+    fn sample(&mut self, image: Gray<'_>) {
         let step = self.column.map(|value| value as f32);
         for (y, line) in self.pixels.chunks_exact_mut(self.width).enumerate() {
             let start = [0, 1].map(|axis| {
@@ -123,20 +123,9 @@ impl Copy {
             });
             for (x, pixel) in line.iter_mut().enumerate() {
                 let at = [0, 1].map(|axis| start[axis] + step[axis] * x as f32);
-                if at[0] < 0. || at[1] < 0. {
-                    continue;
+                if image.surrounds(at) {
+                    *pixel = (image.blended(at) + 0.5) as u8;
                 }
-                let (left, top) = (at[0] as usize, at[1] as usize);
-                if left + 1 >= width || top + 1 >= height {
-                    continue;
-                }
-                let (dx, dy) = (at[0] - left as f32, at[1] - top as f32);
-                let first = top * width + left;
-                let value = |index: usize| f32::from(gray[index]);
-                let upper = value(first) + (value(first + 1) - value(first)) * dx;
-                let below = first + width;
-                let lower = value(below) + (value(below + 1) - value(below)) * dx;
-                *pixel = (upper + (lower - upper) * dy + 0.5) as u8;
             }
         }
     }

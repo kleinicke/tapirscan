@@ -3,6 +3,7 @@
 use crate::Format;
 use crate::multiformat::numeric::{f32_isize, f32_usize, usize_f32};
 use crate::multiformat::regions::{Regions, box_holds, center};
+use crate::multiformat::sampling::Gray;
 use crate::multiformat::{
     Detection, databar, expanded, linear, linear_geometry, refine_run_offsets_into, reverse_runs,
     run_offsets_into, runs_into, threshold_into,
@@ -297,12 +298,8 @@ fn detections(
         let [top, bottom] = [g.top - step * 0.5, g.bottom + step * 0.5];
         let polygon = [[g.lo, top], [g.hi, top], [g.hi, bottom], [g.lo, bottom]]
             .map(|place| on_frame(g.vertical, place));
-        let refine = if format == Format::Ean8 {
-            linear_geometry::refine_retail
-        } else {
-            linear_geometry::refine
-        };
-        let polygon = refine(image, width, height, polygon);
+        let image = Gray::new(image, width, height);
+        let polygon = linear_geometry::refine(image, polygon, format == Format::Ean8);
         if !decoded {
             regions.add(format, polygon, 1. - g.read.error, g.support);
             continue;

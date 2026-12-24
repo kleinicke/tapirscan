@@ -3,9 +3,9 @@
 //! halfway between the paper and the ink right there.
 //! And a look at the paper beyond both ends of a row that nothing else shows to be whole.
 use crate::multiformat::four_state::{self, Row};
-use crate::multiformat::gray_sample::bilinear;
 use crate::multiformat::numeric::{f32_usize, usize_f32};
 use crate::multiformat::qr_detect::{homography, map};
+use crate::multiformat::sampling::Gray;
 use std::collections::VecDeque;
 
 /// Samples along the copy from bar to bar.
@@ -26,7 +26,7 @@ const FAINT_BAR: f32 = 0.97;
 const COVER: f32 = 0.35;
 
 /// The rows found in the copy around `row`, or `None` where that is too faint for bars.
-pub(crate) fn rows(gray: &[u8], [width, height]: [usize; 2], row: &Row) -> Option<Vec<Row>> {
+pub(crate) fn rows(image: Gray<'_>, row: &Row) -> Option<Vec<Row>> {
     // From bar numbers and shares of the height to the image.
     let count = usize_f32(row.bars.len());
     let corners = [[0., 0.], [count, 0.], [count, 1.], [0., 1.]];
@@ -56,7 +56,7 @@ pub(crate) fn rows(gray: &[u8], [width, height]: [usize; 2], row: &Row) -> Optio
     let line = |y: f32| -> Vec<f32> {
         let bars = (0..across).map(|x| bar_at(usize_f32(x) + 0.5));
         // Dark beyond the frame, which looks like the edge of a label.
-        bars.map(|bar| bilinear(gray, width, height, &to_image, bar, y).unwrap_or(0.))
+        bars.map(|bar| image.projected(&to_image, bar, y).unwrap_or(0.))
             .collect()
     };
     // Short bars cross only one of these lines.
@@ -102,7 +102,7 @@ pub(crate) fn rows(gray: &[u8], [width, height]: [usize; 2], row: &Row) -> Optio
 /// Whether `row` may go on beyond its start or its end: the frame ends before the next bar,
 /// the place of that bar is darker than the paper above and below it, or a dark object can
 /// cover it.
-pub(crate) fn goes_on(gray: &[u8], [width, height]: [usize; 2], row: &Row) -> bool {
+pub(crate) fn goes_on(image: Gray<'_>, row: &Row) -> bool {
     // From bar numbers and shares of the height to the image.
     let count = usize_f32(row.bars.len());
     let corners = [[0., 0.], [count, 0.], [count, 1.], [0., 1.]];
@@ -110,8 +110,7 @@ pub(crate) fn goes_on(gray: &[u8], [width, height]: [usize; 2], row: &Row) -> bo
         return true;
     };
     [(0., -1.), (count, 1.)].iter().any(|&(end, outwards)| {
-        let light =
-            |bars: f32, y: f32| bilinear(gray, width, height, &to_image, end + outwards * bars, y);
+        let light = |bars: f32, y: f32| image.projected(&to_image, end + outwards * bars, y);
         // For the length of a bar.
         let mean = |from: f32, middle: f32| {
             let steps = (0..32_u8).map(|i| [i % 8, i / 8].map(f32::from));
@@ -178,7 +177,6 @@ mod tests {
 
     #[test]
     fn faint_and_very_tall_rows_have_no_copy() {
-        let size = [400, 240];
         let row = |tall: f32| Row {
             bars: vec![Bar::Full; 20],
             polygon: [
@@ -190,14 +188,13 @@ mod tests {
             open: [false, true],
             two_state: false,
         };
-        let gray = |ink: u8| -> Vec<u8> {
+        let rows = |ink: u8, tall: f32| {
             let bar = |i: usize| (100..260).contains(&(i % 400)) && i % 8 < 4;
-            (0..400 * 240)
-                .map(|i| if bar(i) { ink } else { 200 })
-                .collect()
+            let gray = (0..400 * 240).map(|i| if bar(i) { ink } else { 200 });
+            rows(Gray::new(&gray.collect::<Vec<_>>(), 400, 240), &row(tall))
         };
-        assert!(rows(&gray(140), size, &row(40.)).is_some());
-        assert!(rows(&gray(160), size, &row(40.)).is_none());
-        assert!(rows(&gray(140), size, &row(180.)).is_none());
+        assert!(rows(140, 40.).is_some());
+        assert!(rows(160, 40.).is_none());
+        assert!(rows(140, 180.).is_none());
     }
 }

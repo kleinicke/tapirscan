@@ -5,9 +5,9 @@
 //! timing) still differ: the grid is tuned to tell them apart as clearly as possible,
 //! first on the finder and then on ever larger symbols. The other modules are those whose
 //! blurred picture explains the gray levels.
-use crate::multiformat::gray_sample::Frame;
 use crate::multiformat::module_fit::Fit;
 use crate::multiformat::numeric::{isize_f32, usize_f32};
+use crate::multiformat::sampling::Gray;
 use crate::multiformat::{micro_qr, module_fit, qr};
 
 /// Largest number of separations measured on one refinement.
@@ -41,16 +41,16 @@ fn fixed_modules(n: usize) -> Vec<(usize, usize, bool)> {
         .collect()
 }
 
-impl Frame<'_> {
-    fn sample(&self, transform: &[f32; 8], x: usize, y: usize) -> Option<f32> {
-        self.at(transform, usize_f32(x) + 0.5, usize_f32(y) + 0.5)
+impl Gray<'_> {
+    fn module(self, transform: &[f32; 8], x: usize, y: usize) -> Option<f32> {
+        self.projected(transform, usize_f32(x) + 0.5, usize_f32(y) + 0.5)
     }
 
     /// How clearly the fixed `modules` of a symbol of side `n` stand out on `grid`, with the
     /// light `paper` on rows and columns there: how far the means of the light and the dark
     /// levels lie apart, in standard deviations.
     fn separation(
-        &self,
+        self,
         grid: &[f32; 8],
         n: usize,
         modules: &[(usize, usize, bool)],
@@ -65,13 +65,13 @@ impl Frame<'_> {
             }
         };
         for &(x, y, dark) in modules {
-            add(dark, self.sample(grid, x, y)?);
+            add(dark, self.module(grid, x, y)?);
         }
         for &line in paper {
             for k in 0..n {
                 let k = usize_f32(k) + 0.5;
                 // The quiet zone may lie outside the image.
-                let levels = [(k, line), (line, k)].map(|(x, y)| self.at(grid, x, y));
+                let levels = [(k, line), (line, k)].map(|(x, y)| self.projected(grid, x, y));
                 levels.into_iter().flatten().for_each(|v| add(false, v));
             }
         }
@@ -85,9 +85,9 @@ impl Frame<'_> {
 
 /// The grid of `transform` for a symbol of side `n`, tuned by coordinate descent on
 /// its six affine parameters to maximize the separation of its fixed modules.
-fn refine(frame: &Frame<'_>, mut transform: [f32; 8], n: usize) -> Option<[f32; 8]> {
+fn refine(image: Gray<'_>, mut transform: [f32; 8], n: usize) -> Option<[f32; 8]> {
     let modules = fixed_modules(n);
-    let separation = |t: &[f32; 8]| frame.separation(t, n, &modules, &[]);
+    let separation = |t: &[f32; 8]| image.separation(t, n, &modules, &[]);
     let mut best = separation(&transform)?;
     let module = transform[0].hypot(transform[3]);
     let mut step = 0.3;
@@ -159,32 +159,32 @@ fn quarter_turn(grid: &[f32; 8]) -> [f32; 8] {
 /// Decode the Micro QR symbol whose finder lies near the grid `transform`, with its modules
 /// blurred into each other. Returns the read, its grid and side.
 pub(super) fn decode_blurred(
-    frame: &Frame<'_>,
+    image: Gray<'_>,
     transform: &[f32; 8],
 ) -> Option<(qr::Payload, [f32; 8], usize)> {
-    let (grid, n) = symbol_at(frame, transform)?;
-    read_fitted(frame, grid, n)
+    let (grid, n) = symbol_at(image, transform)?;
+    read_fitted(image, grid, n)
 }
 
 /// The grid and side of the symbol whose fixed modules stand out most around the finder near
 /// the grid `transform`. The grid is tuned to the finder, then to the fixed modules of the
 /// smallest symbol in the rotation that separates them most, and grows with the sides from
 /// there.
-fn symbol_at(frame: &Frame<'_>, transform: &[f32; 8]) -> Option<([f32; 8], usize)> {
-    let finder = refine(frame, *transform, 7)?;
-    if separation(frame, &finder, 7, &[-0.5, 7.5])? < FINDER_SEPARATION {
+fn symbol_at(image: Gray<'_>, transform: &[f32; 8]) -> Option<([f32; 8], usize)> {
+    let finder = refine(image, *transform, 7)?;
+    if separation(image, &finder, 7, &[-0.5, 7.5])? < FINDER_SEPARATION {
         return None;
     }
     let turns = std::iter::successors(Some(finder), |grid| Some(quarter_turn(grid)));
     let smallest = turns.take(4).filter_map(|grid| {
-        let grid = refine(frame, grid, SIDES[0])?;
-        Some((separation(frame, &grid, SIDES[0], &[-PAPER])?, grid))
+        let grid = refine(image, grid, SIDES[0])?;
+        Some((separation(image, &grid, SIDES[0], &[-PAPER])?, grid))
     });
     let (_, mut grid) = smallest.max_by(|a, b| a.0.total_cmp(&b.0))?;
     let symbols = SIDES.into_iter().map_while(|n| {
-        grid = refine(frame, grid, n)?;
+        grid = refine(image, grid, n)?;
         let paper = [-PAPER, usize_f32(n) + PAPER];
-        Some((separation(frame, &grid, n, &paper)?, (grid, n)))
+        Some((separation(image, &grid, n, &paper)?, (grid, n)))
     });
     let (apart, symbol) = symbols.max_by(|a, b| a.0.total_cmp(&b.0))?;
     (apart >= SYMBOL_SEPARATION).then_some(symbol)
@@ -192,13 +192,13 @@ fn symbol_at(frame: &Frame<'_>, transform: &[f32; 8]) -> Option<([f32; 8], usize
 
 /// How clearly the fixed modules of a symbol of side `n` on `grid` stand out, with the
 /// light `paper` on rows and columns there.
-fn separation(frame: &Frame<'_>, grid: &[f32; 8], n: usize, paper: &[f32]) -> Option<f32> {
-    frame.separation(grid, n, &fixed_modules(n), paper)
+fn separation(image: Gray<'_>, grid: &[f32; 8], n: usize, paper: &[f32]) -> Option<f32> {
+    image.separation(grid, n, &fixed_modules(n), paper)
 }
 
 /// The modules of a symbol of side `n` on `grid` that explain its gray levels.
 fn fitted(
-    frame: &Frame<'_>,
+    image: Gray<'_>,
     grid: &[f32; 8],
     n: usize,
     before: Option<&Fit>,
@@ -207,7 +207,7 @@ fn fitted(
     let level = |x: isize, y: isize| {
         let center = |v: isize| isize_f32(v) + 0.5;
         let (x, y) = (center(x), center(y));
-        frame.at(grid, x, y)
+        image.projected(grid, x, y)
     };
     module_fit::fit([n; 2], level, fixed, before, decided)
 }
@@ -215,14 +215,14 @@ fn fitted(
 /// Read the symbol of side `n` near `grid` from the modules that explain its gray levels.
 /// Every fit of the modules, first of any darkness, places the grid of the next.
 fn read_fitted(
-    frame: &Frame<'_>,
+    image: Gray<'_>,
     mut grid: [f32; 8],
     n: usize,
 ) -> Option<(qr::Payload, [f32; 8], usize)> {
     let mut before: Option<Fit> = None;
     for round in 0..FITS {
         let decided = round >= OPEN_FITS;
-        let fit = fitted(frame, &grid, n, before.as_ref(), decided)?;
+        let fit = fitted(image, &grid, n, before.as_ref(), decided)?;
         let most = if round < PLACING_FITS {
             UNPLACED
         } else {
@@ -247,7 +247,7 @@ fn read_fitted(
                 return read;
             }
         }
-        grid = module_fit::placed(frame, &grid, [n; 2], &fit.picture)?;
+        grid = module_fit::placed(image, &grid, [n; 2], &fit.picture)?;
         before = Some(fit);
     }
     None
@@ -318,14 +318,6 @@ mod tests {
             0.,
             0.,
         ]
-    }
-
-    fn square(gray: &[u8], side: usize) -> super::Frame<'_> {
-        super::Frame {
-            gray,
-            width: side,
-            height: side,
-        }
     }
 
     /// The modules of the symbol, its number and mask.
@@ -403,12 +395,12 @@ mod tests {
         let module = 5.5;
         let truth = grid(module, 0.15, [30., 25.]);
         let gray = render(&truth, side, 0.6 * module, 4.);
-        let frame = square(&gray, side);
+        let image = super::Gray::new(&gray, side, side);
         // The finder estimate: a third of a module off and 4 % too large.
         let start = grid(module * 1.04, 0.17, [31.8, 26.5]);
         // Any rotation of the finder's grid serves.
         let turned = super::quarter_turn(&super::quarter_turn(&start));
-        let (read, ..) = super::decode_blurred(&frame, &turned).unwrap();
+        let (read, ..) = super::decode_blurred(image, &turned).unwrap();
         assert_eq!(read.text, "abc");
     }
 }

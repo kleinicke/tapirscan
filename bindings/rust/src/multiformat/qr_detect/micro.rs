@@ -7,8 +7,8 @@ use super::gray_finders::GrayFinder;
 use super::micro_gray;
 use super::{Finder, distance, map, outer, outline, sample};
 use crate::Format;
-use crate::multiformat::gray_sample::Frame;
 use crate::multiformat::numeric::{f32_isize, usize_f32};
+use crate::multiformat::sampling::Gray;
 use crate::multiformat::{Detection, micro_qr, qr, regions};
 
 /// Grid decodes per detection pass.
@@ -293,18 +293,9 @@ fn decode_finder(
     None
 }
 
-/// The Micro QR symbol with the `finder` that the gray levels of an image show.
-pub fn decode_gray(
-    gray: &[u8],
-    [width, height]: [usize; 2],
-    finder: &GrayFinder,
-) -> Option<Detection> {
-    let levels = Frame {
-        gray,
-        width,
-        height,
-    };
-    let (read, grid, n) = micro_gray::decode_blurred(&levels, &finder.grid)?;
+/// The Micro QR symbol with the `finder` that the gray levels of an `image` show.
+pub fn decode_gray(image: Gray<'_>, finder: &GrayFinder) -> Option<Detection> {
+    let (read, grid, n) = micro_gray::decode_blurred(image, &finder.grid)?;
     Some(detection(read, n, &grid, 3))
 }
 

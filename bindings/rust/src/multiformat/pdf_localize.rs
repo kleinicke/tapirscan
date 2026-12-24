@@ -1,8 +1,8 @@
 //! PDF417 guard-strip localization independent of payload row decoding.
 //! Fit the repeated start/stop guards across rows, then rectify their bar axes.
-use crate::multiformat::gray_sample::between;
 use crate::multiformat::linear::pattern_error;
 use crate::multiformat::numeric::{f32_u8, f32_usize, usize_f32};
+use crate::multiformat::sampling::Gray;
 use crate::multiformat::{qr_detect, regions, resample, reverse_runs, runs_into, threshold_into};
 
 pub(crate) mod blurred;
@@ -764,7 +764,7 @@ pub fn proposals(gray: &[u8], w: usize, h: usize) -> (Vec<Proposal>, bool) {
 
 /// Gray level between the four pixels around a place in the image.
 fn linear(gray: &[u8], w: usize, h: usize, place: [f32; 2]) -> u8 {
-    f32_u8(between(gray, w, h, place).round())
+    f32_u8(Gray::new(gray, w, h).between(place).round())
 }
 /// Gray level on the cubic surface through the 16 pixels around a place.
 /// Unlike [`linear`] it keeps the contrast of modules little wider than a pixel.

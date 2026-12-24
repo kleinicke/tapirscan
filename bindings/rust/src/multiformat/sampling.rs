@@ -1,6 +1,7 @@
 //! Samples between the pixels of an image.
 #![forbid(unsafe_code)]
-use crate::multiformat::numeric::{f64_f32, f64_usize, usize_f64};
+use crate::multiformat::numeric::{f32_usize, f64_f32, f64_usize, usize_f32, usize_f64};
+use crate::multiformat::qr_detect::map;
 
 /// A gray image in packed rows, as every reader gets it.
 #[derive(Clone, Copy, Debug)]
@@ -40,6 +41,54 @@ impl<'a> Gray<'a> {
         let (fx, fy) = (x - usize_f64(x0), y - usize_f64(y0));
         (self.at(x0, y0) * (1. - fx) + self.at(x1, y0) * fx) * (1. - fy)
             + (self.at(x0, y1) * (1. - fx) + self.at(x1, y1) * fx) * fy
+    }
+
+    /// The gray level at a place counted from the center of the first pixel; the last row
+    /// and column extend beyond their centers.
+    #[inline]
+    pub(crate) fn between(self, [x, y]: [f32; 2]) -> f32 {
+        let (left, top) = (f32_usize(x), f32_usize(y));
+        let right = (left + 1).min(self.width - 1);
+        let bottom = (top + 1).min(self.height - 1);
+        let (fx, fy) = (x - usize_f32(left), y - usize_f32(top));
+        let value = |column: usize, row: usize| f32::from(self.data[row * self.width + column]);
+        let upper = value(left, top) * (1. - fx) + value(right, top) * fx;
+        let lower = value(left, bottom) * (1. - fx) + value(right, bottom) * fx;
+        upper * (1. - fy) + lower * fy
+    }
+
+    /// Whether a place, counted from the center of the first pixel, lies between four pixels.
+    #[inline]
+    pub(crate) fn surrounds(self, [x, y]: [f32; 2]) -> bool {
+        let [right, bottom] = [self.width, self.height].map(|side| usize_f32(side - 1));
+        x >= 0. && y >= 0. && x < right && y < bottom
+    }
+
+    /// [`Self::between`] four pixels; none elsewhere.
+    #[inline]
+    pub(crate) fn inside(self, place: [f32; 2]) -> Option<f32> {
+        self.surrounds(place).then(|| self.between(place))
+    }
+
+    /// [`Self::between`] four pixels, blended by differences, which rounds differently.
+    #[inline]
+    pub(crate) fn blended(self, [x, y]: [f32; 2]) -> f32 {
+        let (column, row) = (f32_usize(x), f32_usize(y));
+        let (fx, fy) = (x - usize_f32(column), y - usize_f32(row));
+        let pairs = &self.data[row * self.width + column..];
+        let blend = |a: u8, b: u8| f32::from(a) + fx * (f32::from(b) - f32::from(a));
+        let upper = blend(pairs[0], pairs[1]);
+        let lower = blend(pairs[self.width], pairs[self.width + 1]);
+        upper + fy * (lower - upper)
+    }
+
+    /// The gray level at the grid position (`x`, `y`) under the projective `transform`, or
+    /// `None` off the image. Pixels are areas centered at half-integer source coordinates;
+    /// the last row and column extend to the edge of the image.
+    pub(crate) fn projected(self, transform: &[f32; 8], x: f32, y: f32) -> Option<f32> {
+        let [x, y] = map(transform, x, y).map(|v| v - 0.5);
+        let [right, bottom] = [self.width, self.height].map(|side| usize_f32(side - 1));
+        (x >= 0. && y >= 0. && x <= right && y <= bottom).then(|| self.between([x, y]))
     }
 
     /// The reference of [`BilinearCursor::sample`].
@@ -155,6 +204,23 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+    #[test]
+    fn bilinear_source_samples_preserve_pixel_centers_and_reject_outside_points() {
+        let image = Gray::new(&[0, 10, 20, 30], 2, 2);
+        let identity = [1., 0., 0., 0., 1., 0., 0., 0.];
+        for (x, y, expected) in [(0.5, 0.5, 0.), (1., 1., 15.), (1.5, 1.5, 30.)] {
+            let actual = image.projected(&identity, x, y).unwrap();
+            assert!((actual - expected).abs() < f32::EPSILON);
+        }
+        for (x, y) in [
+            (0.49, 0.5),
+            (1.51, 1.5),
+            (f32::NAN, 1.),
+            (1., f32::INFINITY),
+        ] {
+            assert!(image.projected(&identity, x, y).is_none());
         }
     }
 }

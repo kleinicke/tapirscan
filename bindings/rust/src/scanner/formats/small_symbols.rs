@@ -9,7 +9,7 @@ use crate::multiformat::qr_detect::{FinderTriple, decode_gray, finder_triples, g
 use crate::multiformat::regions::area;
 use crate::multiformat::small_symbols::find;
 use crate::multiformat::{Detection, Scan};
-use crate::scanner::{Effort, ScanOptions, matrix_frontend};
+use crate::scanner::{Effort, Gray, ScanOptions, matrix_frontend};
 
 /// The formats read here, in the order they are tried.
 const FORMATS: [u64; 5] = [QR_CODE, DATA_MATRIX, AZTEC, MICRO_QR_CODE, MAXI_CODE];
@@ -39,14 +39,7 @@ type Reduced = (usize, usize, Vec<u8>);
 
 /// Reads the textured blobs of the image that no read of `scans` covers in the `selected`
 /// formats, or only one of them if `options` ask for no more.
-pub(super) fn read(
-    pixels: &[u8],
-    size: [usize; 2],
-    selected: u64,
-    options: ScanOptions,
-    scans: &[Scan],
-) -> Scan {
-    let [width, height] = size;
+pub(super) fn read(image: Gray<'_>, selected: u64, options: ScanOptions, scans: &[Scan]) -> Scan {
     let level = usize::from(options.effort.is_medium());
     let stop_after_first = options.stop_after_first;
     let mut formats: Vec<u64> = FORMATS
@@ -56,16 +49,16 @@ pub(super) fn read(
     let blobs = if formats.is_empty() {
         Vec::new()
     } else {
-        find(pixels, width, height)
+        find(image.data, image.width, image.height)
     };
     let copies = if selected & (QR_CODE | MICRO_QR_CODE | DATA_MATRIX) == 0 {
         Vec::new()
     } else {
-        reduced(pixels, size)
+        reduced(image)
     };
     let mut barcodes = Vec::new();
     if selected & (QR_CODE | MICRO_QR_CODE) != 0 {
-        barcodes = read_finders(pixels, size, &copies, selected, options, scans);
+        barcodes = read_finders(image, &copies, selected, options, scans);
         if stop_after_first && !barcodes.is_empty() {
             return found(barcodes);
         }
@@ -83,7 +76,7 @@ pub(super) fn read(
         {
             continue;
         }
-        if let Some(read) = outlined.read(pixels, size, &blob, selected) {
+        if let Some(read) = outlined.read(image, &blob, selected) {
             let is_alone = area(&read.polygon).abs() > 0.5 * area(&blob.quad).abs();
             barcodes.push(read);
             failures = 0;
@@ -100,7 +93,7 @@ pub(super) fn read(
                 continue;
             }
         }
-        let Some(crop) = blob.crop(pixels, width, height) else {
+        let Some(crop) = blob.crop(image.data, image.width, image.height) else {
             continue;
         };
         let mut images = Thresholds::new(&crop.pixels, crop.width, crop.height);
@@ -139,8 +132,7 @@ pub(super) fn read(
 /// of the image and of its reduced `copies` show and that no read of `scans` covers, or only
 /// one symbol if `options` ask for no more.
 fn read_finders(
-    pixels: &[u8],
-    size: [usize; 2],
+    image: Gray<'_>,
     copies: &[Reduced],
     selected: u64,
     options: ScanOptions,
@@ -149,9 +141,9 @@ fn read_finders(
     let patience = FINDER_PATIENCE[usize::from(options.effort.is_medium())];
     let halved = copies
         .iter()
-        .map(|(width, height, copy)| (*width, *height, &copy[..]));
-    let image = std::iter::once((size[0], size[1], pixels));
-    let mut finders = gray_finders(&image.chain(halved).collect::<Vec<_>>());
+        .map(|(width, height, copy)| Gray::new(copy, *width, *height));
+    let images: Vec<_> = std::iter::once(image).chain(halved).collect();
+    let mut finders = gray_finders(&images);
     finders.retain(|finder| !is_read(&[finder.center(); 4], scans, &[]));
     let mut barcodes = Vec::new();
     let mut reader = Reader::default();
@@ -164,7 +156,7 @@ fn read_finders(
             if triple.centers.iter().any(read) || failed.iter().filter(alike).count() == ALIKE {
                 continue;
             }
-            if let Some(read) = reader.read_between(pixels, size, &triple) {
+            if let Some(read) = reader.read_between(image, &triple) {
                 barcodes.push(read);
                 if options.stop_after_first {
                     return barcodes;
@@ -187,7 +179,7 @@ fn read_finders(
             if is_read(&region.polygon, &[], &barcodes) {
                 continue;
             }
-            barcodes.extend(reader.read_within(pixels, size, &region.polygon));
+            barcodes.extend(reader.read_within(image, &region.polygon));
             if options.stop_after_first && !barcodes.is_empty() {
                 return barcodes;
             }
@@ -199,7 +191,7 @@ fn read_finders(
             if is_read(&[finder.center(); 4], &[], &barcodes) {
                 continue;
             }
-            if let Some(read) = decode_gray(pixels, size, &finder) {
+            if let Some(read) = decode_gray(image, &finder) {
                 barcodes.push(read);
                 if options.stop_after_first {
                     return barcodes;
@@ -217,8 +209,8 @@ fn read_finders(
 }
 
 /// Copies of the image, each of half the size of the one before.
-fn reduced(pixels: &[u8], [width, height]: [usize; 2]) -> Vec<Reduced> {
-    let first = super::halved_frame(pixels, width, height);
+fn reduced(image: Gray<'_>) -> Vec<Reduced> {
+    let first = super::halved_frame(image.data, image.width, image.height);
     let copies = std::iter::successors(Some(first), |(width, height, copy)| {
         let more = *width.min(height) >= SMALLEST_COPY / 2;
         more.then(|| super::halved_frame(copy, *width, *height))
@@ -247,7 +239,9 @@ fn read_larger(
             if !blob.textured || is_read(&quad, scans, barcodes) {
                 continue;
             }
-            if let Some(mut read) = outlined.read(pixels, [*width, *height], &blob, DATA_MATRIX) {
+            if let Some(mut read) =
+                outlined.read(Gray::new(pixels, *width, *height), &blob, DATA_MATRIX)
+            {
                 read.polygon = read.polygon.map(|point| point.map(|v| scale * v));
                 barcodes.push(read);
                 if stop_after_first {
@@ -369,6 +363,10 @@ mod tests {
         turned(rows, size, sigma, centre, (0.5, SIDE))
     }
 
+    fn square(pixels: &[u8]) -> Gray<'_> {
+        Gray::new(pixels, SIDE, SIDE)
+    }
+
     /// The same turned by `angle` radians on a square image of this `width`.
     fn turned(
         rows: &[&str],
@@ -403,15 +401,15 @@ mod tests {
         let pixels = photo(&QR, 1.25, 0.5, [70., 90.]);
         let direct = scan_reader(&pixels, [SIDE; 2], Effort::Medium.request(QR_CODE, 1));
         assert!(direct.barcodes.is_empty());
-        let scan = read(&pixels, [SIDE; 2], QR_CODE | AZTEC, ALL, &[direct]);
+        let scan = read(square(&pixels), QR_CODE | AZTEC, ALL, &[direct]);
         assert_eq!(scan.barcodes.len(), 1);
         assert_eq!(scan.barcodes[0].text, "TAPIRSCAN");
         let place = |axis: usize| scan.barcodes[0].polygon.iter().map(|p| p[axis] / 4.).sum();
         let [x, y]: [f32; 2] = [place(0), place(1)];
         assert!((x - 70.).abs() < 2. && (y - 90.).abs() < 2., "{x} {y}");
-        let again = read(&pixels, [SIDE; 2], QR_CODE | AZTEC, ALL, &[scan]);
+        let again = read(square(&pixels), QR_CODE | AZTEC, ALL, &[scan]);
         assert!(again.barcodes.is_empty());
-        let others = read(&pixels, [SIDE; 2], !QR_CODE, ALL, &[]);
+        let others = read(square(&pixels), !QR_CODE, ALL, &[]);
         assert!(others.barcodes.is_empty());
     }
 
@@ -420,12 +418,12 @@ mod tests {
         let pixels = photo(&QR, 4.5, 2.9, [80., 80.]);
         let direct = scan_reader(&pixels, [SIDE; 2], Effort::Medium.request(QR_CODE, 1));
         assert!(direct.barcodes.is_empty());
-        let scan = read(&pixels, [SIDE; 2], QR_CODE | MICRO_QR_CODE, ALL, &[]);
+        let scan = read(square(&pixels), QR_CODE | MICRO_QR_CODE, ALL, &[]);
         let texts: Vec<&str> = scan.barcodes.iter().map(|read| &read.text[..]).collect();
         assert_eq!(texts, ["TAPIRSCAN"]);
-        let again = read(&pixels, [SIDE; 2], QR_CODE | MICRO_QR_CODE, ALL, &[scan]);
+        let again = read(square(&pixels), QR_CODE | MICRO_QR_CODE, ALL, &[scan]);
         assert!(again.barcodes.is_empty());
-        let others = read(&pixels, [SIDE; 2], !QR_CODE, ALL, &[]);
+        let others = read(square(&pixels), !QR_CODE, ALL, &[]);
         assert!(others.barcodes.is_empty());
     }
 
@@ -445,7 +443,7 @@ mod tests {
         let pixels = turned(&sheet, 3., 2., [160.; 2], (0., SHEET));
         for effort in [Effort::Low, Effort::Medium] {
             let options = ScanOptions { effort, ..ALL };
-            let scan = read(&pixels, [SHEET; 2], QR_CODE, options, &[]);
+            let scan = read(Gray::new(&pixels, SHEET, SHEET), QR_CODE, options, &[]);
             assert_eq!(scan.barcodes.len(), 16);
             assert!(scan.barcodes.iter().all(|read| read.text == "TAPIRSCAN"));
         }
@@ -456,7 +454,7 @@ mod tests {
         let pair: Vec<String> = QR.iter().map(|row| format!("{row}0{row}")).collect();
         let pair: Vec<&str> = pair.iter().map(String::as_str).collect();
         let pixels = photo(&pair, 1.8, 0.5, [80., 80.]);
-        let scan = read(&pixels, [SIDE; 2], QR_CODE | AZTEC, ALL, &[]);
+        let scan = read(square(&pixels), QR_CODE | AZTEC, ALL, &[]);
         assert_eq!(scan.barcodes.len(), 2);
         let [a, b] = [0, 1].map(|i| &scan.barcodes[i]);
         assert!(!centre_inside(&a.polygon, &b.polygon));
@@ -468,16 +466,12 @@ mod tests {
         let pixels = photo(&MICRO, 3., 1.8, [70., 90.]);
         let direct = scan_reader(&pixels, [SIDE; 2], Effort::Medium.request(MICRO_QR_CODE, 1));
         assert!(direct.barcodes.is_empty());
-        let scan = read(&pixels, [SIDE; 2], MICRO_QR_CODE, ALL, &[direct]);
+        let scan = read(square(&pixels), MICRO_QR_CODE, ALL, &[direct]);
         assert_eq!(scan.barcodes.len(), 1);
         assert_eq!(scan.barcodes[0].text, "abc");
-        let again = read(&pixels, [SIDE; 2], MICRO_QR_CODE, ALL, &[scan]);
+        let again = read(square(&pixels), MICRO_QR_CODE, ALL, &[scan]);
         assert!(again.barcodes.is_empty());
-        assert!(
-            read(&pixels, [SIDE; 2], QR_CODE, ALL, &[])
-                .barcodes
-                .is_empty()
-        );
+        assert!(read(square(&pixels), QR_CODE, ALL, &[]).barcodes.is_empty());
     }
 
     #[test]
@@ -489,8 +483,7 @@ mod tests {
         }
         for (stop_after_first, count) in [(false, 2), (true, 1)] {
             let scan = read(
-                &pixels,
-                [SIDE; 2],
+                square(&pixels),
                 MICRO_QR_CODE,
                 options(stop_after_first),
                 &[],
@@ -510,11 +503,15 @@ mod tests {
             }
         }
         let pair: Vec<u8> = photo.chunks(SIDE).flat_map(|row| row.repeat(2)).collect();
-        let size = [2 * SIDE, SIDE];
-        let direct = scan_reader(&pair, size, Effort::Medium.request(DATA_MATRIX, 1));
+        let image = Gray::new(&pair, 2 * SIDE, SIDE);
+        let direct = scan_reader(
+            &pair,
+            [2 * SIDE, SIDE],
+            Effort::Medium.request(DATA_MATRIX, 1),
+        );
         assert!(direct.barcodes.is_empty());
         for (stop_after_first, count) in [(true, 1), (false, 2)] {
-            let scan = read(&pair, size, DATA_MATRIX, options(stop_after_first), &[]);
+            let scan = read(image, DATA_MATRIX, options(stop_after_first), &[]);
             assert_eq!(scan.barcodes.len(), count);
             for read in &scan.barcodes {
                 assert_eq!(read.text, "TAPIRSCAN-DM-42");
@@ -522,10 +519,10 @@ mod tests {
                 let [x, y] = [place(0) % usize_f32(SIDE), place(1)];
                 assert!((x - 80.).abs() < 2. && (y - 78.).abs() < 2., "{x} {y}");
             }
-            let again = read(&pair, size, DATA_MATRIX, ALL, &[scan]);
+            let again = read(image, DATA_MATRIX, ALL, &[scan]);
             assert_eq!(again.barcodes.len(), 2 - count);
         }
-        let others = read(&pair, size, !DATA_MATRIX, ALL, &[]);
+        let others = read(image, !DATA_MATRIX, ALL, &[]);
         assert!(others.barcodes.is_empty());
     }
 }

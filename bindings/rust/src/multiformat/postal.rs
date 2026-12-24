@@ -6,6 +6,7 @@ use crate::multiformat::formats::{
     AUSTRALIA_POST, INTELLIGENT_MAIL, JAPAN_POST, KIX, MAILMARK, PLANET, POSTNET, RM4SCC,
 };
 use crate::multiformat::four_state::{self, Bar, Row};
+use crate::multiformat::sampling::Gray;
 use crate::multiformat::{
     Detection, australia_post, binarization, intelligent_mail, japan_post, kix, mailmark,
     postal_gray, postal_strip, postnet, regions, resample, rm4scc,
@@ -97,7 +98,8 @@ fn read(
         .filter(|f| (f.format as u64 & TWO_STATE != 0) == row.two_state);
     let (format, (text, row)) = decoders.find_map(|f| Some((f.format, (f.read)(row)?)))?;
     // KIX has no check character: there has to be blank paper beyond both ends.
-    let whole = format != Format::Kix || !postal_strip::goes_on(image, size, &row);
+    let whole =
+        format != Format::Kix || !postal_strip::goes_on(Gray::new(image, size[0], size[1]), &row);
     whole.then_some((format, text, row))
 }
 
@@ -140,7 +142,7 @@ pub fn detect(
             if copies == MAX_COPIES || reads.iter().any(known) {
                 continue;
             }
-            if let Some(longer) = postal_strip::rows(image, size, row) {
+            if let Some(longer) = postal_strip::rows(Gray::new(image, width, height), row) {
                 copies += 1;
                 consume(image, size, &longer, &selected, regions, &mut reads);
             }

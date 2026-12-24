@@ -2,6 +2,7 @@
 use crate::Format;
 use crate::multiformat::numeric::{f32_isize, f32_usize, usize_f32};
 use crate::multiformat::qr_detect::map;
+use crate::multiformat::sampling::Gray;
 use crate::multiformat::{
     Detection, DetectorMode, binarization, datamatrix, dm_gray, qr, regions, resample,
     transition_offsets_into,
@@ -1785,7 +1786,7 @@ fn detect_with_retries(
     }
     unread.retain(|candidate| !near_result(&results, &candidate.2));
     unread.sort_by(|a, b| a.0.total_cmp(&b.0));
-    refine_unread(gray, (w, h), &unread, retries.gray, &mut results);
+    refine_unread(Gray::new(gray, w, h), &unread, retries.gray, &mut results);
     if retries.crops {
         let best = unread.iter().take(CROP_GRIDS);
         let quads: Vec<_> = best.map(|candidate| candidate.2).collect();
@@ -1798,8 +1799,7 @@ fn detect_with_retries(
 /// adds what they read to `results`: up to `attempts` with a border that stands out, among
 /// four times as many.
 fn refine_unread(
-    gray: &[u8],
-    dimensions: (usize, usize),
+    image: Gray<'_>,
     unread: &[(f32, datamatrix::Size, [Point; 4], bool)],
     mut attempts: usize,
     results: &mut Vec<Detection>,
@@ -1811,7 +1811,7 @@ fn refine_unread(
         if near_result(results, &quad) {
             continue;
         }
-        let Some(refined) = dm_gray::refine(gray, dimensions, quad, size, inverted) else {
+        let Some(refined) = dm_gray::refine(image, quad, size, inverted) else {
             continue;
         };
         attempts -= 1;

@@ -6,11 +6,11 @@
 //! [`find`] lists such patches and [`Blob::crop`] cuts one out upright and enlarged, a
 //! copy on which every reader finds its symbol.
 use crate::multiformat::dm_detect::{fast_all_components, rotated_rectangle};
-use crate::multiformat::gray_sample::Frame;
 use crate::multiformat::module_fit::rectangle;
 use crate::multiformat::numeric::{f32_usize, usize_f32};
 use crate::multiformat::pdf_localize;
 use crate::multiformat::qr_detect::{homography, map};
+use crate::multiformat::sampling::Gray;
 
 type Point = [f32; 2];
 
@@ -361,7 +361,7 @@ fn outline(darkness: &[f32], across: usize, gap: f32) -> Option<[f32; 4]> {
 impl Blob {
     /// The corners of the symbol to about half a module, by different [`GAPS`]: without the
     /// widening of the ink and without the print beside it.
-    pub(crate) fn outlines(&self, frame: &Frame<'_>) -> Vec<[Point; 4]> {
+    pub(crate) fn outlines(&self, image: Gray<'_>) -> Vec<[Point; 4]> {
         let [across, along] = sides(&self.quad).map(|side| f32_usize(side.ceil()));
         let corners = rectangle([0., 0., usize_f32(across), usize_f32(along)]);
         let Some(to_image) = homography(corners, self.quad) else {
@@ -370,7 +370,7 @@ impl Blob {
         let levels: Vec<Option<f32>> = (0..across * along)
             .map(|at| {
                 let [x, y] = [at % across, at / across].map(|v| usize_f32(v) + 0.5);
-                frame.at(&to_image, x, y)
+                image.projected(&to_image, x, y)
             })
             .collect();
         let mut sorted: Vec<f32> = levels.iter().flatten().copied().collect();

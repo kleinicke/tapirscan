@@ -4,9 +4,9 @@ use crate::Format;
 use crate::multiformat::clusters::{Clusters, distance};
 use crate::multiformat::maxicode_tables::{GRID, MARKERS};
 use crate::multiformat::numeric::{f32_usize, f64_f32, usize_f32};
+use crate::multiformat::sampling::Gray;
 use crate::multiformat::{
-    Detection, binarization, count_finder_work, finder_budget, gray_sample, maxicode, qr, regions,
-    resample,
+    Detection, binarization, count_finder_work, finder_budget, maxicode, qr, regions, resample,
 };
 #[derive(Clone)]
 struct Center {
@@ -422,10 +422,10 @@ fn corrected(finder: &[f32; 6], correction: &[f32; 8]) -> [f32; 8] {
 }
 /// Variance of the gray samples at the module centers `cells` under `map`, or `None` off
 /// the frame. Samples that hit module centers rather than their edges spread most.
-fn spread(gray: &[u8], w: usize, h: usize, map: &[f32; 8], cells: &[[f32; 2]]) -> Option<f64> {
+fn spread(image: Gray<'_>, map: &[f32; 8], cells: &[[f32; 2]]) -> Option<f64> {
     let (mut count, mut sum, mut squares) = (0f64, 0f64, 0f64);
     for &[u, v] in cells {
-        let value = f64::from(gray_sample::bilinear(gray, w, h, map, u, v)?);
+        let value = f64::from(image.projected(map, u, v)?);
         count += 1.;
         sum += value;
         squares += value * value;
@@ -435,7 +435,7 @@ fn spread(gray: &[u8], w: usize, h: usize, map: &[f32; 8], cells: &[[f32; 2]]) -
 /// The finder transform `t` corrected to the module centers of a blurred symbol, whose
 /// thresholded ring edges place the affine fit off by a fraction of a module: steps
 /// of the corrections that raise [`spread`], from coarse to fine.
-fn refine(gray: &[u8], w: usize, h: usize, finder: &[f32; 6]) -> Option<[f32; 8]> {
+fn refine(image: Gray<'_>, finder: &[f32; 6]) -> Option<[f32; 8]> {
     let mut correction = [0f32; 8];
     let mut evaluations = 0;
     let data = GRID
@@ -448,7 +448,7 @@ fn refine(gray: &[u8], w: usize, h: usize, finder: &[f32; 6]) -> Option<[f32; 8]
     for (radius, divisor) in REFINE_LEVELS {
         let cells = &cells[..cells.partition_point(|[u, v]| u.hypot(*v) <= radius)];
         let steps = REFINE_STEPS.map(|step| step / divisor);
-        let mut best = spread(gray, w, h, &corrected(finder, &correction), cells)?;
+        let mut best = spread(image, &corrected(finder, &correction), cells)?;
         let mut improved = true;
         while improved && evaluations < REFINE_EVALUATIONS {
             improved = false;
@@ -457,7 +457,7 @@ fn refine(gray: &[u8], w: usize, h: usize, finder: &[f32; 6]) -> Option<[f32; 8]
                     let mut trial = correction;
                     trial[k] += sign * step;
                     evaluations += 1;
-                    if let Some(value) = spread(gray, w, h, &corrected(finder, &trial), cells)
+                    if let Some(value) = spread(image, &corrected(finder, &trial), cells)
                         .filter(|&value| value > best)
                     {
                         (best, correction, improved) = (value, trial, true);
@@ -479,9 +479,9 @@ fn gray_read(
     finder: &[f32; 6],
     light: bool,
 ) -> Option<qr::Payload> {
-    let read = |gray: &[u8], w: usize, h: usize, finder: &[f32; 6]| {
-        refine(gray, w, h, finder)
-            .and_then(|map| gray_matrix(gray, w, h, &map, light))
+    let read = |image: Gray<'_>, finder: &[f32; 6]| {
+        refine(image, finder)
+            .and_then(|map| gray_matrix(image, &map, light))
             .and_then(|matrix| maxicode::decode_matrix(&matrix))
     };
     let factor = f32_usize(finder[0].hypot(finder[3]) / 3.);
@@ -496,11 +496,11 @@ fn gray_read(
             finder[4] / scale,
             (finder[5] - origin[1]) / scale,
         ];
-        if let Some(payload) = read(&patch, width, height, &local) {
+        if let Some(payload) = read(Gray::new(&patch, width, height), &local) {
             return Some(payload);
         }
     }
-    read(gray, w, h, finder)
+    read(Gray::new(gray, w, h), finder)
 }
 /// The region of the symbol under `finder` with a margin of two modules, as means of
 /// `factor` by `factor` pixel blocks: the blocks, their columns and rows, and the
@@ -549,11 +549,11 @@ fn averaged_region(
 /// The module matrix under the projective `map` from gray samples: a module is set below
 /// (`light`: above) the mean of a symbol-wide cut and its six neighbors' mean, as blur
 /// pulls a lone module toward its neighbors.
-fn gray_matrix(gray: &[u8], w: usize, h: usize, map: &[f32; 8], light: bool) -> Option<Vec<bool>> {
+fn gray_matrix(image: Gray<'_>, map: &[f32; 8], light: bool) -> Option<Vec<bool>> {
     let samples = (0..990)
         .map(|i| {
             let [u, v] = cell(i / 30, i % 30);
-            gray_sample::bilinear(gray, w, h, map, u, v)
+            image.projected(map, u, v)
         })
         .collect::<Option<Vec<f32>>>()?;
     let mut sorted = samples.clone();
@@ -918,7 +918,7 @@ mod bounded_work_tests {
         let light: Vec<u8> = dark.iter().map(|v| 255 - v).collect();
         let map = [6., 0., 120., 0., 6., 120., 0., 0.];
         for (gray, is_light) in [(&dark, false), (&light, true)] {
-            let read = gray_matrix(gray, w, h, &map, is_light);
+            let read = gray_matrix(Gray::new(gray, w, h), &map, is_light);
             assert_eq!(read.as_ref(), Some(&modules));
         }
     }

@@ -1,18 +1,16 @@
 use crate::Format;
 use crate::multiformat::aztec;
+use crate::multiformat::sampling::Gray;
 use crate::multiformat::{
     Detection,
     binarization::otsu_cut_or,
-    gray_sample::bilinear,
     numeric::{f32_usize, usize_f32},
     qr_detect,
 };
 /// Source pixels remain in the original image coordinate system.
 #[derive(Clone, Copy)]
 pub(super) struct Input<'a> {
-    pub gray: &'a [u8],
-    pub width: usize,
-    pub height: usize,
+    pub image: Gray<'a>,
     pub mode: usize,
 }
 #[derive(Clone, Copy)]
@@ -37,12 +35,7 @@ pub(super) struct Seed {
 pub(super) fn retain(seeds: &mut Vec<Seed>, input: Input<'_>, grid: Grid) {
     let t = grid.t;
     let n = grid.n;
-    let Input {
-        gray,
-        width,
-        height,
-        mode,
-    } = input;
+    let Input { image, mode } = input;
     let half = usize_f32(n) * 0.5;
     let denominator = 1. + half * (t[6] + t[7]);
     let base = [
@@ -55,7 +48,7 @@ pub(super) fn retain(seeds: &mut Vec<Seed>, input: Input<'_>, grid: Grid) {
         t[6] / denominator,
         t[7] / denominator,
     ];
-    let score = super::refinement::score(gray, width, height, &base, mode);
+    let score = super::refinement::score(image, &base, mode);
     if !score.is_finite() || score > -8. {
         return;
     }
@@ -82,12 +75,7 @@ fn sample(
     budget: &mut usize,
     limited: &mut bool,
 ) -> Option<Vec<bool>> {
-    let Input {
-        gray,
-        width,
-        height,
-        mode,
-    } = input;
+    let Input { image, mode } = input;
     let Hypothesis {
         bend,
         axis,
@@ -105,7 +93,7 @@ fn sample(
         for x in 0..n {
             let [x, y] = warp(usize_f32(x) + 0.5, usize_f32(y) + 0.5, n, bend, axis, kind);
             let (x, y) = (x + offset[0], y + offset[1]);
-            let value = bilinear(gray, width, height, transform, x, y)?;
+            let value = image.projected(transform, x, y)?;
             let v = f32_usize(value.round().clamp(0., 255.));
             vals.push(v);
             hist[v] += 1;
@@ -246,9 +234,7 @@ mod tests {
     fn sample_budget_is_charged_before_work_and_reports_exhaustion() {
         let gray = vec![255; 20 * 20];
         let input = Input {
-            gray: &gray,
-            width: 20,
-            height: 20,
+            image: Gray::new(&gray, 20, 20),
             mode: 0,
         };
         let seed = Seed {

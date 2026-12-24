@@ -20,7 +20,8 @@
 
 use crate::Format;
 use crate::multiformat::linear::{DIGITS, PARITY, UPC_PARITY, supplement_parity};
-use crate::multiformat::numeric::{f32_u8, f32_usize, usize_f32};
+use crate::multiformat::numeric::{f32_u8, f32_usize, f64_f32, usize_f32};
+use crate::multiformat::sampling::Gray;
 use crate::multiformat::{linear, refine_run_offsets_into, run_offsets_into, threshold_into};
 use std::cmp::Ordering;
 
@@ -97,27 +98,24 @@ const LINE_FRACTIONS: [f32; 9] = [0.55, 0.7, 0.4, 0.85, 0.25, 0.62, 0.48, 0.78, 
 
 /// Read the supplement right of a decoded EAN-13, UPC-A, EAN-8 or UPC-E symbol.
 ///
-/// `pixel(x, y)` returns the gray value of a pixel of the `width` x `height` image.
 /// `polygon` is the main symbol's outline in reading order (start guard edge first);
 /// `format` and `text` its decoded value (`EAN13`, `UPCA`, `EAN8` or `UPCE`). `profiles` bounds the scan
 /// lines across the symbol height. Returns the supplement digits when confirmed: by the
 /// profiles or, where only bars beside the symbol fit a supplement's first digit or its
 /// own pattern fits no profile, by the run-length reader.
 pub fn read(
-    pixel: impl Fn(usize, usize) -> f32,
-    width: usize,
-    height: usize,
+    image: Gray<'_>,
     polygon: &[[f32; 2]; 4],
     format: Format,
     text: &str,
     profiles: usize,
 ) -> Option<String> {
     let (bars, span) = main_pattern(format, text)?;
-    if width < 8 || height < 8 {
+    if image.width < 8 || image.height < 8 {
         return None;
     }
     let mut model = MainModel::new(bars, span);
-    let normal = bar_normal(&pixel, width, height, polygon);
+    let normal = bar_normal(image, polygon);
     // Outlines start at the start guard; a reversed outline fits the main pattern
     // only when read the other way.
     let mut geometry = Geometry::new(polygon, normal, span)?;
@@ -135,7 +133,7 @@ pub fn read(
             break;
         }
         let (profile, fit) = if let Some(previous) = previous {
-            let Some(profile) = geometry.profile(&pixel, width, height, fraction) else {
+            let Some(profile) = geometry.profile(image, fraction) else {
                 continue;
             };
             let Some(fit) = refit_main(&profile, &mut model, previous) else {
@@ -149,7 +147,7 @@ pub fn read(
                 span,
             )?;
             let mut best: Option<(Profile, MainFit, Geometry)> = None;
-            let profiles = [geometry, reversed].map(|g| g.profile(&pixel, width, height, fraction));
+            let profiles = [geometry, reversed].map(|g| g.profile(image, fraction));
             // Plain paper after the symbol, read either way, holds no supplement:
             // most frames end here before any fitting.
             if !profiles.iter().flatten().any(Profile::ink_beyond) {
@@ -177,7 +175,7 @@ pub fn read(
             // Bars beside a symbol whose pattern does not fit (glare, a curved
             // surface): no value, but no reason to rule a supplement out either.
             let Some((profile, fit, chosen)) = best else {
-                return read_runs(&pixel, width, height, &geometry, format, text);
+                return read_runs(image, &geometry, format, text);
             };
             geometry = chosen;
             (profile, fit)
@@ -197,7 +195,7 @@ pub fn read(
     }
     agreed(&values).or_else(|| {
         promising
-            .then(|| read_runs(&pixel, width, height, &geometry, format, text))
+            .then(|| read_runs(image, &geometry, format, text))
             .flatten()
     })
 }
@@ -221,14 +219,7 @@ fn agreed(values: &[(String, usize)]) -> Option<String> {
 
 /// Read the main symbol and its supplement by their run lengths, on rows that go on beyond
 /// both ends of the symbol.
-fn read_runs(
-    pixel: &impl Fn(usize, usize) -> f32,
-    width: usize,
-    height: usize,
-    symbol: &Geometry,
-    format: Format,
-    text: &str,
-) -> Option<String> {
+fn read_runs(image: Gray<'_>, symbol: &Geometry, format: Format, text: &str) -> Option<String> {
     let reach = TRAILING_MODULES * symbol.length / symbol.span;
     let mut values = Vec::new();
     let (mut bits, mut offsets, mut runs) = (Vec::new(), Vec::new(), Vec::new());
@@ -237,8 +228,8 @@ fn read_runs(
         let cross = symbol.top + (symbol.bottom - symbol.top) * fraction;
         let row: Vec<u8> = (0..f32_usize(symbol.length + 2. * reach))
             .filter_map(|i| {
-                let [x, y] = symbol.at(usize_f32(i) - reach, cross);
-                bilinear(pixel, width, height, x, y).map(f32_u8)
+                let place = symbol.at(usize_f32(i) - reach, cross);
+                image.inside(place).map(f32_u8)
             })
             .collect();
         let value = (0..2).find_map(|mode| {
@@ -443,13 +434,7 @@ impl Geometry {
     }
 
     /// Profile of ink darkness along the symbol axis at `fraction` of its height.
-    fn profile(
-        &self,
-        pixel: &impl Fn(usize, usize) -> f32,
-        width: usize,
-        height: usize,
-        fraction: f32,
-    ) -> Option<Profile> {
+    fn profile(&self, image: Gray<'_>, fraction: f32) -> Option<Profile> {
         let module = self.length / self.span;
         let step = module / SAMPLES_PER_MODULE;
         let cross = self.top + (self.bottom - self.top) * fraction;
@@ -465,10 +450,7 @@ impl Geometry {
             let a = (usize_f32(i) - LEADING_MODULES * SAMPLES_PER_MODULE) * step;
             let sample: Option<f32> = [cross - spread, cross, cross + spread]
                 .into_iter()
-                .map(|c| {
-                    let [x, y] = self.at(a, c);
-                    bilinear(pixel, width, height, x, y)
-                })
+                .map(|c| image.inside(self.at(a, c)))
                 .sum();
             match sample {
                 Some(sum) => {
@@ -495,12 +477,7 @@ impl Geometry {
 
 /// Unit gradient direction of the bars inside `outline`, from the structure tensor
 /// of central differences on a grid; `None` without a clear dominant direction.
-fn bar_normal(
-    pixel: &impl Fn(usize, usize) -> f32,
-    width: usize,
-    height: usize,
-    outline: &[[f32; 2]; 4],
-) -> Option<[f32; 2]> {
+fn bar_normal(image: Gray<'_>, outline: &[[f32; 2]; 4]) -> Option<[f32; 2]> {
     let (mut xx, mut yy, mut xy) = (0f32, 0f32, 0f32);
     for j in 0..8u8 {
         let down = (f32::from(j) + 0.5) / 8.;
@@ -515,9 +492,10 @@ fn bar_normal(
             }
             let (xi, yi) = (f32_usize(x + 0.5), f32_usize(y + 0.5));
             // Compared without `+ 1`: a corrupt outline saturates the index to `usize::MAX`.
-            if xi >= width - 1 || yi >= height - 1 {
+            if xi >= image.width - 1 || yi >= image.height - 1 {
                 continue;
             }
+            let pixel = |x: usize, y: usize| f64_f32(image.at(x, y));
             let gx = pixel(xi + 1, yi) - pixel(xi - 1, yi);
             let gy = pixel(xi, yi + 1) - pixel(xi, yi - 1);
             xx += gx * gx;
@@ -535,28 +513,6 @@ fn bar_normal(
     let cos = f32::midpoint(1., cos2).max(0.).sqrt();
     let sin = f32::midpoint(1., -cos2).max(0.).sqrt();
     Some([cos, if sin2 < 0. { -sin } else { sin }])
-}
-
-fn bilinear(
-    pixel: &impl Fn(usize, usize) -> f32,
-    width: usize,
-    height: usize,
-    x: f32,
-    y: f32,
-) -> Option<f32> {
-    if !reaches(x, 0.) || !reaches(y, 0.) {
-        return None;
-    }
-    let x0 = f32_usize(x);
-    let y0 = f32_usize(y);
-    if x0 >= width - 1 || y0 >= height - 1 {
-        return None;
-    }
-    let fx = x - usize_f32(x0);
-    let fy = y - usize_f32(y0);
-    let top = pixel(x0, y0) * (1. - fx) + pixel(x0 + 1, y0) * fx;
-    let bottom = pixel(x0, y0 + 1) * (1. - fx) + pixel(x0 + 1, y0 + 1) * fx;
-    Some(top * (1. - fy) + bottom * fy)
 }
 
 /// Darkness samples (255 - gray) along the axis; sample `i` lies at `first + i * step` pixels.
@@ -1648,9 +1604,7 @@ mod tests {
         fn read(&self) -> Option<String> {
             let (image, width, height, polygon) = self.render();
             read(
-                |x, y| f32::from(image[y * width + x]),
-                width,
-                height,
+                Gray::new(&image, width, height),
                 &polygon,
                 self.format,
                 self.text,
@@ -1795,9 +1749,7 @@ mod tests {
             ],
         ] {
             let read = read(
-                |x, y| f32::from(image[y * width + x]),
-                width,
-                height,
+                Gray::new(&image, width, height),
                 &polygon,
                 SCENE.format,
                 SCENE.text,

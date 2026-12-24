@@ -18,7 +18,6 @@ use crate::multiformat::composite::{combine, linear_element_string};
 use crate::multiformat::formats::{
     CODE128, DATA_BAR, DATA_BAR_EXPANDED, DATA_BAR_LIMITED, EAN8, EAN13, GS1_COMPOSITE, UPCA, UPCE,
 };
-use crate::multiformat::gray_sample::between;
 use crate::multiformat::matrix_readers::{self, Reader, Stacked};
 use crate::multiformat::numeric::{f32_u8, f64_f32, f64_usize, usize_f64};
 use crate::multiformat::{Detection, binarization};
@@ -503,17 +502,10 @@ impl Copy {
 
     /// Bilinear samples of `source`, the frame rectangle from `corner` on
     /// reduced by `factor`; white outside it.
-    fn render(
-        &self,
-        source: &[u8],
-        [width, height]: [usize; 2],
-        corner: [usize; 2],
-        factor: usize,
-        out: &mut Vec<u8>,
-    ) {
+    fn render(&self, source: Gray<'_>, corner: [usize; 2], factor: usize, out: &mut Vec<u8>) {
         out.clear();
         out.reserve(self.size[0] * self.size[1]);
-        if width < 2 || height < 2 {
+        if source.width.min(source.height) < 2 {
             out.resize(self.size[0] * self.size[1], 255);
             return;
         }
@@ -521,10 +513,6 @@ impl Copy {
         // Source coordinates of copy pixel centres, whose own centres are at
         // half a reduced pixel.
         let to_source = |k: usize, value: f64| (value - usize_f64(corner[k])) * per - 0.5;
-        let limit = [
-            f64_f32(usize_f64(width - 1)),
-            f64_f32(usize_f64(height - 1)),
-        ];
         let step = self.step_x.map(|value| f64_f32(value * per));
         for y in 0..self.size[1] {
             let first = self.point([0.5, usize_f64(y) + 0.5]);
@@ -533,14 +521,9 @@ impl Copy {
                 f64_f32(to_source(1, first[1])),
             ];
             for _ in 0..self.size[0] {
-                let [x, y] = at;
-                at = [x + step[0], y + step[1]];
-                if x < 0. || y < 0. || x >= limit[0] || y >= limit[1] {
-                    out.push(255);
-                    continue;
-                }
-                let level = between(source, width, height, [x, y]);
-                out.push(f32_u8(level + 0.5));
+                let level = source.inside(at);
+                out.push(level.map_or(255, |level| f32_u8(level + 0.5)));
+                at = [at[0] + step[0], at[1] + step[1]];
             }
         }
     }
@@ -647,9 +630,11 @@ pub(super) fn locate(image: Gray<'_>, effort: Effort, scan: &mut EngineScan) {
             let factor = f64_usize((copy.reduction() / 2.).round()).max(1);
             if factor > 1 {
                 let (reduced, size) = reduce(&crop, size, factor);
-                copy.render(&reduced, size, [x0, y0], factor, &mut pixels);
+                let reduced = Gray::new(&reduced, size[0], size[1]);
+                copy.render(reduced, [x0, y0], factor, &mut pixels);
             } else {
-                copy.render(&crop, size, [x0, y0], 1, &mut pixels);
+                let crop = Gray::new(&crop, size[0], size[1]);
+                copy.render(crop, [x0, y0], 1, &mut pixels);
             }
             add(components(&pixels, copy.size, *wide, effort), &|point| {
                 copy.point(point)

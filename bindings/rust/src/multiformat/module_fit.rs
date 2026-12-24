@@ -4,9 +4,9 @@
 //! taking off what the neighbours add magnifies the noise. That every module is either
 //! dark or light still decides: of all symbols, the printed one leaves the least of the
 //! gray levels unexplained.
-use crate::multiformat::gray_sample::Frame;
 use crate::multiformat::numeric::usize_f32;
 use crate::multiformat::qr_detect::{homography, map};
+use crate::multiformat::sampling::Gray;
 
 /// Gaussian blurs, in modules, among which the known modules choose.
 const BLURS: std::ops::RangeInclusive<u8> = 5..=22;
@@ -161,7 +161,7 @@ pub(crate) type Center = ([f32; 2], f32);
 /// The `grid` of a symbol of `size`, its corners moved by a step to where the image looks
 /// most like `picture`.
 pub(crate) fn placed(
-    frame: &Frame<'_>,
+    image: Gray<'_>,
     grid: &[f32; 8],
     size: [usize; 2],
     picture: &[Center],
@@ -185,7 +185,7 @@ pub(crate) fn placed(
     ];
     let mut system = crate::multiformat::blur::System::<8>::EMPTY;
     for &([x, y], pictured) in picture {
-        let level = |grid: &[f32; 8]| frame.at(grid, x, y);
+        let level = |grid: &[f32; 8]| image.projected(grid, x, y);
         if let (Some(seen), [Some(right), Some(left), Some(below), Some(above)]) =
             (level(grid), steps.each_ref().map(level))
         {

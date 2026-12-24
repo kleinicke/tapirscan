@@ -6,8 +6,8 @@
 //! the light line around it included; in ordinary print hardly any place does. The image
 //! itself is searched for modules of one to 2.4 pixels, each of its halved copies for
 //! modules twice as large as the one before.
-use crate::multiformat::gray_sample::Frame;
 use crate::multiformat::numeric::{f32_i32, f32_isize, f32_usize, i32_f32, isize_f32, usize_f32};
+use crate::multiformat::sampling::Gray;
 use crate::multiformat::small_symbols::{CELL, Cells, cells};
 
 /// Modules in pixels of the pictures compared, and their turns within a quarter turn.
@@ -64,24 +64,18 @@ const LEAST_CELLS: usize = 3;
 const FINDERS: usize = 1024;
 
 /// The finder patterns of an image, the clearest first. `copies` are
-/// the image and its copies at a half, a quarter and so on of its size, with their widths
-/// and heights.
-pub fn gray_finders(copies: &[(usize, usize, &[u8])]) -> Vec<GrayFinder> {
-    let Some(&(width, height, halved)) = copies.get(1) else {
+/// the image and its copies at a half, a quarter and so on of its size.
+pub fn gray_finders(copies: &[Gray<'_>]) -> Vec<GrayFinder> {
+    let Some(halved) = copies.get(1) else {
         return Vec::new();
     };
-    let is_small = width.min(height) < LEAST_CELLS * CELL;
-    let cells = (!is_small).then(|| cells(halved, width, height, TEXTURE));
+    let is_small = halved.width.min(halved.height) < LEAST_CELLS * CELL;
+    let cells = (!is_small).then(|| cells(halved.data, halved.width, halved.height, TEXTURE));
     let mut found = Vec::new();
     let beside_edge = Pictures::new(PATCH);
-    for (level, &(width, height, gray)) in copies.iter().take(COPIES).enumerate() {
-        let levels = Frame {
-            gray,
-            width,
-            height,
-        };
+    for (level, &levels) in copies.iter().take(COPIES).enumerate() {
         let cells = cells.as_ref().filter(|_| level < TEXTURED);
-        search(&levels, 1 << level, cells, &beside_edge, &mut found);
+        search(levels, 1 << level, cells, &beside_edge, &mut found);
     }
     found.sort_by(|a, b| b.likeness.total_cmp(&a.likeness));
     // One pattern may be found on two copies and at two extremes.
@@ -179,7 +173,7 @@ const TEXTURE: u32 = 50;
 /// Adds the patterns on `levels`, an image `scale` times smaller than the scanned one, in
 /// the textured `cells` of the halved copy, if given. `beside_edge` are the pictures for [`patch`].
 fn search(
-    levels: &Frame<'_>,
+    levels: Gray<'_>,
     scale: usize,
     cells: Option<&Cells>,
     beside_edge: &Pictures,
@@ -191,14 +185,9 @@ fn search(
         let room = x.min(levels.width - 1 - x);
         let room = room.min(y).min(levels.height - 1 - y);
         let similar = if room < PATCH / 2 {
-            let gray = &patch(levels, [x, y]);
-            let levels = Frame {
-                gray,
-                width: PATCH,
-                height: PATCH,
-            };
+            let patch = patch(levels, [x, y]);
             let middle = middle.map(|v| v.fract() + usize_f32(PATCH / 2));
-            beside_edge.compare(&levels, middle, core, sign)
+            beside_edge.compare(Gray::new(&patch, PATCH, PATCH), middle, core, sign)
         } else {
             pictures.compare(levels, middle, core, sign)
         };
@@ -218,14 +207,14 @@ const PATCH: usize = 35;
 
 /// The gray levels around the pixel (`x`, `y`). The levels on the edge of the image go on
 /// beyond it.
-fn patch(levels: &Frame<'_>, [x, y]: [usize; 2]) -> [u8; PATCH * PATCH] {
+fn patch(levels: Gray<'_>, [x, y]: [usize; 2]) -> [u8; PATCH * PATCH] {
     let mut patch = [0; PATCH * PATCH];
     let half = PATCH / 2;
     let left = half.saturating_sub(x);
     let right = PATCH.min(levels.width + half - x);
     for (row, line) in patch.as_chunks_mut::<PATCH>().0.iter_mut().enumerate() {
         let row = (y + row).saturating_sub(half).min(levels.height - 1);
-        let source = &levels.gray[row * levels.width..][..levels.width];
+        let source = &levels.data[row * levels.width..][..levels.width];
         line[left..right].copy_from_slice(&source[x + left - half..x + right - half]);
         line[..left].fill(source[0]);
         line[right..].fill(source[levels.width - 1]);
@@ -235,7 +224,7 @@ fn patch(levels: &Frame<'_>, [x, y]: [usize; 2]) -> [u8; PATCH * PATCH] {
 
 /// Calls `found` for the extremes of `levels` in the textured `cells`, or everywhere.
 fn visit(
-    levels: &Frame<'_>,
+    levels: Gray<'_>,
     scale: usize,
     cells: Option<&Cells>,
     mut found: impl FnMut([f32; 2], f32, f32),
@@ -285,7 +274,7 @@ fn visit(
 /// around the neighbors and than the surroundings on all sides. `sums` is reused between
 /// calls.
 fn extremes(
-    levels: &Frame<'_>,
+    levels: Gray<'_>,
     rows: &std::ops::Range<usize>,
     columns: &std::ops::Range<usize>,
     sums: &mut Vec<u16>,
@@ -299,7 +288,7 @@ fn extremes(
     let mut line = vec![0; inside + 2];
     for y in rows.start - BESIDE..rows.end + BESIDE {
         let row =
-            |y: usize| &levels.gray[y * levels.width + columns.start - BESIDE - 1..][..inside + 2];
+            |y: usize| &levels.data[y * levels.width + columns.start - BESIDE - 1..][..inside + 2];
         let three = row(y - 1).iter().zip(row(y)).zip(row(y + 1));
         for (sum, ((a, b), c)) in line.iter_mut().zip(three) {
             *sum = u16::from(*a) + u16::from(*b) + u16::from(*c);
@@ -449,7 +438,7 @@ impl Pictures {
     /// parts are light in the image for a `sign` of -1.
     fn compare(
         &self,
-        levels: &Frame<'_>,
+        levels: Gray<'_>,
         middle: [f32; 2],
         core: f32,
         sign: f32,
@@ -458,7 +447,7 @@ impl Pictures {
         let at = y * levels.width + x;
         let [along, down] = middle.map(|v| f32_usize(v.fract() * usize_f32(PHASES)));
         let steps = &self.steps[down * PHASES + along];
-        let level = |step: isize| i32::from(levels.gray[at.wrapping_add_signed(step)]);
+        let level = |step: isize| i32::from(levels.data[at.wrapping_add_signed(step)]);
         let room = x
             .min(y)
             .min(levels.width - 1 - x)
@@ -498,7 +487,7 @@ impl Pictures {
             levels_there.clear();
             levels_there.extend(self.modules.iter().map(|&at| {
                 let [x, y] = place(axis, at);
-                bilinear(levels, middle[0] + x - 0.5, middle[1] + y - 0.5)
+                levels.blended([middle[0] + x - 0.5, middle[1] + y - 0.5])
             }));
             (axis, sign * correlation(&levels_there, &self.dark))
         };
@@ -523,17 +512,6 @@ impl Pictures {
         );
         (best.1 >= LIKENESS).then_some(best)
     }
-}
-
-/// The gray level between four pixels, `x` and `y` counted from the middle of the first.
-fn bilinear(levels: &Frame<'_>, x: f32, y: f32) -> f32 {
-    let (column, row) = (f32_usize(x), f32_usize(y));
-    let (fx, fy) = (x - usize_f32(column), y - usize_f32(row));
-    let pairs = &levels.gray[row * levels.width + column..];
-    let between = |a: u8, b: u8, share: f32| f32::from(a) + share * (f32::from(b) - f32::from(a));
-    let upper = between(pairs[0], pairs[1], fx);
-    let lower = between(pairs[levels.width], pairs[levels.width + 1], fx);
-    upper + fy * (lower - upper)
 }
 
 /// Pixels between the middle and the farthest part of a pattern of the given size.
@@ -610,7 +588,7 @@ fn share(sum: f32, squares: f32, product: f32, count: f32) -> f32 {
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
-    use super::{GrayFinder, finder_triples, gray_finders};
+    use super::{Gray, GrayFinder, finder_triples, gray_finders};
     use crate::multiformat::numeric::{f32_u8, usize_f32};
 
     const SIDE: usize = 160;
@@ -660,7 +638,7 @@ mod tests {
         let half = halved(gray, SIDE);
         let quarter = halved(&half, SIDE / 2);
         let eighth = halved(&quarter, SIDE / 4);
-        let copy = |side: usize, gray| (side, side, gray);
+        let copy = |side: usize, gray| Gray::new(gray, side, side);
         gray_finders(&[
             copy(SIDE, gray),
             copy(SIDE / 2, &half),
@@ -702,7 +680,7 @@ mod tests {
                 .copied()
                 .collect();
             let half = halved(&crop, 64);
-            let finders = gray_finders(&[(64, 64, &crop), (32, 32, &half)]);
+            let finders = gray_finders(&[Gray::new(&crop, 64, 64), Gray::new(&half, 32, 32)]);
             let Some(finder) = finders.first() else {
                 panic!("not found at {left} {top}");
             };
@@ -722,7 +700,10 @@ mod tests {
             .copied()
             .collect();
         let half = halved(&crop, CROP);
-        let finders = gray_finders(&[(CROP, CROP, &crop), (CROP / 2, CROP / 2, &half)]);
+        let finders = gray_finders(&[
+            Gray::new(&crop, CROP, CROP),
+            Gray::new(&half, CROP / 2, CROP / 2),
+        ]);
         let [x, y] = finders[0].center();
         assert!((x - 7.2).hypot(y - 7.2) < 1., "{x} {y}");
     }
@@ -808,9 +789,8 @@ mod tests {
             let gray: Vec<u8> = (0..side * side)
                 .map(|i| if i % 3 == 0 { 0 } else { 255 })
                 .collect();
-            let copy = (side, side, &gray[..]);
-            let half = (side / 2, side / 2, &gray[..]);
-            assert!(gray_finders(&[copy, half, (side / 4, side / 4, &gray)]).is_empty());
+            let copies = [1, 2, 4].map(|by| Gray::new(&gray, side / by, side / by));
+            assert!(gray_finders(&copies).is_empty());
         }
     }
 }
