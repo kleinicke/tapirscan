@@ -1,7 +1,9 @@
 //! Row-address-driven `MicroPDF417` discovery. Rows vote by physical position;
 //! error correction assembles missing cells without inventing observed addresses.
 use crate::Format;
-use crate::multiformat::numeric::{f32_usize, usize_f32 as f};
+use crate::multiformat::numeric::{
+    f32_usize, f64_i64, i32_f32, u64_usize, usize_f32 as f, usize_u32,
+};
 use crate::multiformat::{
     Detection, binarization, composite, micro_pdf417_tables as t, pdf417, qr, reed_prime, regions,
     transition_offsets_into,
@@ -265,7 +267,53 @@ fn codeword_pitch_fits(span: usize, total: usize) -> bool {
     }
     ((f(span) / 17.) / (f(total) / 10.) - 1.).abs() <= 0.3
 }
-/// Row address at `runs[at..at + 6]` with its module, next to a codeword of
+/// The runs of a line that may start a row address by their size and that of the codewords
+/// beside them: the tests of [`side`] that most runs fail, on all of them at once.
+#[derive(Default)]
+struct Likely {
+    edges: Vec<u32>,
+    starts: Vec<bool>,
+}
+impl Likely {
+    /// `edges` are the running sums of the runs of the line.
+    #[allow(clippy::needless_bitwise_bool)] // several runs are tested in one vector
+    fn find(&mut self, edges: &[usize]) {
+        const BEFORE: usize = 8;
+        const AFTER: usize = 14;
+        let last = edges.last().copied().map_or(0, usize_u32);
+        self.edges.clear();
+        self.edges.resize(BEFORE, 0);
+        self.edges.extend(edges.iter().map(|&edge| usize_u32(edge)));
+        self.edges.resize(edges.len() + BEFORE + AFTER, last);
+        self.starts.clear();
+        self.starts.resize(edges.len(), false);
+        let count = self.starts.len();
+        let at = |offset: usize| &self.edges[offset..][..count];
+        let (before, start, first) = (at(0), at(BEFORE), at(BEFORE + 1));
+        let (end, after) = (at(BEFORE + 6), at(BEFORE + AFTER));
+        for (i, likely) in self.starts.iter_mut().enumerate() {
+            let total = end[i] - start[i];
+            // Every side pattern starts with a bar of two to four of its ten modules.
+            let bar = 100 * (first[i] - start[i]);
+            let fits =
+                |codeword: u32| (100 * codeword >= 118 * total) & (100 * codeword <= 222 * total);
+            // Eight pixels are modules of 0.8.
+            *likely = (total >= 8)
+                & (bar >= 8 * total)
+                & (bar <= 52 * total)
+                & (fits(after[i] - end[i]) | fits(start[i] - before[i]));
+        }
+    }
+
+    /// The likely ones of the bars, which the first run is if `is_first`.
+    fn bars(&self, is_first: bool) -> impl Iterator<Item = usize> {
+        // An address, its stop bar and a quiet zone take eight runs.
+        let end = self.starts.len().saturating_sub(8);
+        let bars = (usize::from(!is_first)..end).step_by(2);
+        bars.filter(|&at| self.starts[at])
+    }
+}
+/// Row address at the [`Likely`] `runs[at..at + 6]` with its module, next to a codeword of
 /// the same pitch. The flags tell whether a row may start here and whether
 /// one may end here. Bar growth is
 /// only compensated for a left address after a quiet zone and for a right
@@ -274,14 +322,6 @@ fn side(runs: &[usize], edges: &[usize], at: usize) -> Option<(usize, f32, bool,
     let window = &runs[at..at + 6];
     // `edges` are the running sums of `runs`.
     let total = edges[at + 6] - edges[at];
-    // Every side pattern starts with a bar of two to four of its ten modules.
-    if window[0] * 100 < total * 8 || window[0] * 100 > total * 52 {
-        return None;
-    }
-    // A module below 0.8 pixels.
-    if total < 8 {
-        return None;
-    }
     let module = f(total) / 10.;
     let codeword = |from: usize| codeword_pitch_fits(edges[from + 8] - edges[from], total);
     let quiet = |run: usize| f(run) >= module * 1.5;
@@ -411,19 +451,19 @@ fn row_shape(
         || (module / PERSPECTIVE..=module * PERSPECTIVE).contains(&end) && fits(end)
 }
 /// Rows and row addresses of one scan line. `runs[i]` starts at `edges[i]`;
-/// bars are the runs whose index has the parity of `start`. `composite` adds
+/// `starts` are the bars that may start a row address. `composite` adds
 /// the CC-A sizes of GS1 Composite symbols.
 fn rows(
     runs: &[usize],
     edges: &[usize],
-    start: usize,
+    starts: impl Iterator<Item = usize>,
     y: f32,
     composite: bool,
     out: &mut Vec<Row>,
     hits: &mut Vec<Hit>,
 ) {
     let tables = tables();
-    for at in (start..runs.len().saturating_sub(7)).step_by(2) {
+    for at in starts {
         let Some((address, module, starts, ends)) = side(runs, edges, at) else {
             continue;
         };
@@ -963,6 +1003,7 @@ struct Sampler {
     line: Vec<bool>,
     edges: Vec<usize>,
     runs: Vec<usize>,
+    likely: Likely,
     ignored: Vec<Hit>,
 }
 impl Sampler {
@@ -1010,10 +1051,11 @@ impl Sampler {
                     .extend(self.edges.windows(2).map(|pair| pair[1] - pair[0]));
                 let before = found.len();
                 self.ignored.clear();
+                self.likely.find(&self.edges);
                 rows(
                     &self.runs,
                     &self.edges,
-                    usize::from(!self.line[0]),
+                    self.likely.bars(self.line[0]),
                     0.,
                     composite,
                     &mut found,
@@ -1039,8 +1081,9 @@ impl Sampler {
 /// consecutive rows stack at the left edge; the right addresses of the same
 /// rows give each row its own line, which is then read like a scan line.
 /// `gap` is the largest distance of lines that see the same row, `bar` samples
-/// the scanned frame and `known` tells whether a place already has a read.
-/// `composite` adds the CC-A sizes that have a left row address.
+/// the scanned frame and `read` holds what was read before.
+/// `composite` adds the CC-A sizes that have a left row address. The flag tells whether
+/// addresses of consecutive rows stack outside of the reads.
 #[expect(
     clippy::too_many_arguments,
     reason = "The scan frame, its sampler and the read bookkeeping are separate borrows of the caller."
@@ -1051,18 +1094,21 @@ fn rescue(
     composite: bool,
     bar: &dyn Fn(f32, f32) -> bool,
     map: &dyn Fn(f32, f32) -> [f32; 2],
-    known: &dyn Fn(&[[f32; 2]; 4]) -> bool,
+    read: &[(usize, Detection)],
     regions: &mut regions::Regions,
     limited: &mut bool,
-) -> Vec<Detection> {
+) -> (Vec<Detection>, bool) {
     let mut result = Vec::new();
     if hits.len() < 5 {
-        return result;
+        return (result, false);
     }
     let (stacks, by_address) = stack_hits(hits, gap);
     let mut sampler = Sampler::default();
-    let mut attempts = 0;
-    for (examined, ladder) in ladders(&stacks, &by_address, gap).iter().enumerate() {
+    let mut failures = 0;
+    let mut ladders = ladders(&stacks, &by_address, gap);
+    // Those of a texture are short.
+    ladders.sort_by_key(|ladder| std::cmp::Reverse(ladder.len()));
+    for (examined, ladder) in ladders.iter().enumerate() {
         if examined >= MAX_LADDERS {
             *limited = true;
             break;
@@ -1086,18 +1132,14 @@ fn rescue(
                 along(&lines[0], last),
             ]
             .map(|[x, y]| map(x, y));
-            if known(&outline)
-                || result
-                    .iter()
-                    .any(|read: &Detection| regions::overlap(&outline, &read.polygon) > 0.5)
-            {
+            let known = |read: &Detection| regions::overlap(&outline, &read.polygon) > 0.5;
+            if read.iter().any(|(_, read)| known(read)) || result.iter().any(known) {
                 continue;
             }
-            if attempts >= 8 {
+            if failures == 8 {
                 *limited = true;
-                return result;
+                return (result, true);
             }
-            attempts += 1;
             let found = sampler.rows(&lines, candidate, stacks[ladder[0]].module(), bar);
             let width = span(candidate.cols) + 10.;
             let rectified = |x: f32, y: f32| {
@@ -1108,10 +1150,20 @@ fn rescue(
                     from[1] + (to[1] - from[1]) * x / width,
                 )
             };
-            result.extend(assemble(&found, rectified, regions, limited));
+            let reads = assemble(&found, rectified, regions, limited);
+            failures += usize::from(reads.is_empty());
+            result.extend(reads);
         }
     }
-    result
+    let unread = |ladder: &Vec<usize>| {
+        let middle = &stacks[ladder[ladder.len() / 2]];
+        let [from, to] = [middle.start(), middle.stop()].map(|[x, y]| map(x, y));
+        let place = [0, 1].map(|axis| f32::midpoint(from[axis], to[axis]));
+        let holds = |read: &Detection| regions::inside(&read.polygon, place);
+        !read.iter().any(|(_, read)| holds(read)) && !result.iter().any(holds)
+    };
+    let open = ladders.iter().any(unread);
+    (result, open)
 }
 /// Tangents of 2.5°, 7.5°, … 42.5°, the bin borders of the first octant.
 const BIN_BORDERS: [f32; 9] = [
@@ -1128,59 +1180,53 @@ const BIN_BORDERS: [f32; 9] = [
 /// The 5° bin of the undirected direction of `(dx, dy)`: bin `k` is centred
 /// on `5k` degrees. Exact for the integer gradients of a 3×3 Sobel filter.
 #[inline]
-fn direction_bin(dx: f32, dy: f32) -> usize {
+fn direction_bin(dx: i32, dy: i32) -> usize {
     // Folded to the first octant, the bin is the number of borders below.
     let (x, y) = (dx.abs(), dy.abs());
-    let (long, short) = if y > x { (y, x) } else { (x, y) };
-    let folded = BIN_BORDERS
-        .iter()
-        .filter(|&&border| short > long * border)
-        .count();
+    let (long, short) = (i32_f32(x.max(y)), i32_f32(x.min(y)));
+    let below = BIN_BORDERS.map(|border| usize::from(short > long * border));
+    let folded: usize = below.into_iter().sum();
     let quadrant = if y > x { 18 - folded } else { folded };
-    if (dx < 0.) == (dy < 0.) || quadrant == 0 {
+    if (dx < 0) == (dy < 0) || quadrant == 0 {
         quadrant
     } else {
         36 - quadrant
     }
 }
-/// Dominant non-cardinal bar normals. Diffuse texture never adds angle sweeps.
-fn angles(gray: &[u8], w: usize, h: usize) -> Vec<f32> {
-    let mut result = vec![0., 90., 180., 270.];
+/// Turns along the dominant non-cardinal bar normals, those of each normal together and the
+/// likeliest first. Diffuse texture never adds angle sweeps.
+fn angles(gray: &[u8], w: usize, h: usize) -> Vec<Vec<f32>> {
+    let mut result = Vec::new();
     if w < 3 || h < 3 {
         return result;
     }
-    let mut bins = [0f32; 36];
+    let mut bins = [0u64; 36];
     let stride = ((w * h) / 200_000).isqrt().max(1);
-    for y in (1..h - 1).step_by(stride) {
-        for x in (1..w - 1).step_by(stride) {
-            let at = y * w + x;
-            let sample = |offset: usize| f32::from(gray[offset]);
-            let dx = sample(at - w + 1) + 2. * sample(at + 1) + sample(at + w + 1)
-                - sample(at - w - 1)
-                - 2. * sample(at - 1)
-                - sample(at + w - 1);
-            let dy = sample(at + w - 1) + 2. * sample(at + w) + sample(at + w + 1)
-                - sample(at - w - 1)
-                - 2. * sample(at - w)
-                - sample(at - w + 1);
-            let weight = dx * dx + dy * dy;
-            if weight < 400. {
-                continue;
+    for y in (0..h - 2).step_by(stride) {
+        let rows = [y, y + 1, y + 2].map(|y| &gray[y * w..][..w]);
+        for x in (0..w - 2).step_by(stride) {
+            let [above, here, below] = rows.map(|row| {
+                let around = &row[x..x + 3];
+                [0, 1, 2].map(|i| i32::from(around[i]))
+            });
+            let dx = above[2] + 2 * here[2] + below[2] - above[0] - 2 * here[0] - below[0];
+            let dy = below[0] + 2 * below[1] + below[2] - above[0] - 2 * above[1] - above[2];
+            let weight = (dx * dx + dy * dy).unsigned_abs();
+            if weight >= 400 {
+                bins[direction_bin(dx, dy)] += u64::from(weight);
             }
-            bins[direction_bin(dx, dy)] += weight;
         }
     }
-    let total = bins.iter().sum::<f32>();
+    let total: u64 = bins.iter().sum();
     for _ in 0..2 {
-        let Some((index, &weight)) = bins.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1))
-        else {
+        let Some((index, &weight)) = bins.iter().enumerate().max_by_key(|bin| bin.1) else {
             break;
         };
-        if weight < total * 0.08 || weight == 0. {
+        if weight == 0 || 25 * weight < 2 * total {
             break;
         }
         for offset in [35, 0, 1] {
-            bins[(index + offset) % 36] = 0.;
+            bins[(index + offset) % 36] = 0;
         }
         if index % 18 == 0 {
             continue;
@@ -1192,10 +1238,7 @@ fn angles(gray: &[u8], w: usize, h: usize) -> Vec<f32> {
         } else {
             &[0., -2., 2., -4., 4.]
         };
-        for &delta in deltas {
-            let angle = f(index) * 5. + delta;
-            result.extend([angle, angle + 180.]);
-        }
+        result.push(deltas.iter().map(|delta| f(index) * 5. + delta).collect());
     }
     result
 }
@@ -1208,6 +1251,7 @@ struct Scanner {
     runs: Vec<usize>,
     mirrored: Vec<usize>,
     mirrored_runs: Vec<usize>,
+    likely: [Likely; 2],
     previous: Vec<usize>,
     previous_dark: bool,
     repeated: [usize; 4],
@@ -1222,6 +1266,11 @@ impl Scanner {
             composite,
             ..Self::default()
         }
+    }
+
+    /// Whether its lines hold almost no row address.
+    fn is_bare(&self) -> bool {
+        self.hits.iter().map(Vec::len).sum::<usize>() < BARE_HITS / 2
     }
 
     /// `edges` are the transition offsets of a line with both ends; `dark` is its
@@ -1259,6 +1308,8 @@ impl Scanner {
         self.mirrored_runs.clear();
         self.mirrored_runs.extend(self.runs.iter().rev());
         let mirrored_dark = dark ^ self.runs.len().is_multiple_of(2);
+        self.likely[0].find(edges);
+        self.likely[1].find(&self.mirrored);
         for (k, list) in self.lists.iter_mut().enumerate() {
             let before = list.len();
             let hits = &mut self.hits[k];
@@ -1273,7 +1324,7 @@ impl Scanner {
                 rows(
                     runs,
                     edges,
-                    usize::from(dark == (k % 2 == 1)),
+                    self.likely[k / 2].bars(dark == (k % 2 == 0)),
                     ys[k / 2],
                     self.composite,
                     list,
@@ -1343,63 +1394,46 @@ fn column_transitions(
         push(row_words.len(), changed & mask);
     }
 }
-/// `value.round()` from operations that every target has as an instruction;
-/// the fraction left by the truncation is exact.
-#[inline]
-fn round(value: f32) -> f32 {
-    let whole = value.trunc();
-    if (value - whole).abs() >= 0.5 {
-        whole + 1f32.copysign(value)
-    } else {
-        whole
-    }
-}
-/// The columns for which `inside` holds, when it only changes once along them.
-fn monotone_range(columns: &[[f32; 2]], inside: impl Fn(&[f32; 2]) -> bool) -> [usize; 2] {
-    let (Some(first), Some(last)) = (columns.first(), columns.last()) else {
-        return [0, 0];
-    };
-    match (inside(first), inside(last)) {
-        (true, true) => [0, columns.len()],
-        (true, false) => [0, columns.partition_point(inside)],
-        (false, true) => [
-            columns.partition_point(|column| !inside(column)),
-            columns.len(),
-        ],
-        (false, false) => [0, 0],
-    }
-}
-/// Threshold pixels along one oblique line; pixels outside the image are light.
-/// Both coordinates of `columns` are monotone.
+/// Threshold pixels along an oblique line, a pixel apart from `start` on in the direction
+/// `step`; pixels outside the image are light.
 fn oblique_line(
     image: &[bool],
-    [w, h]: [usize; 2],
-    columns: &[[f32; 2]],
-    offset: [f32; 2],
-    line: &mut Vec<bool>,
+    size: [usize; 2],
+    start: [f32; 2],
+    step: [f32; 2],
+    line: &mut [bool],
 ) {
-    let xx = |column: &[f32; 2]| round(column[0] - offset[0]);
-    let yy = |column: &[f32; 2]| round(column[1] + offset[1]);
-    // Each image border is crossed once, so the pixels inside are one range.
-    let ranges = [
-        monotone_range(columns, |column| xx(column) >= 0.),
-        monotone_range(columns, |column| xx(column) < f(w)),
-        monotone_range(columns, |column| yy(column) >= 0.),
-        monotone_range(columns, |column| yy(column) < f(h)),
-    ];
-    let inside = ranges.iter().fold([0, columns.len()], |inside, range| {
-        [inside[0].max(range[0]), inside[1].min(range[1])]
-    });
-    line.clear();
-    line.resize(columns.len(), false);
-    if inside[0] >= inside[1] {
+    line.fill(false);
+    // Places have 32 fractional bits.
+    let fixed = |value: f32| f64_i64(f64::from(value) * 4_294_967_296.);
+    let start = start.map(|at| fixed(at) + (1 << 31));
+    let step = step.map(fixed);
+    let mut inside = [0, line.len()];
+    for axis in 0..2 {
+        let end = i64::try_from(size[axis]).expect("an image in memory") << 32;
+        // A line towards lower coordinates enters where one towards higher ones leaves.
+        let (from, by) = if step[axis] < 0 {
+            (end - 1 - start[axis], -step[axis])
+        } else {
+            (start[axis], step[axis].max(1))
+        };
+        let steps = |way: i64| usize::try_from((way + by - 1) / by).unwrap_or(0);
+        inside = [
+            inside[0].max(steps(-from)),
+            inside[1].min(steps(end - from)),
+        ];
+    }
+    let [first, last] = inside;
+    if first >= last {
         return;
     }
-    for (pixel, column) in line[inside[0]..inside[1]]
-        .iter_mut()
-        .zip(&columns[inside[0]..inside[1]])
-    {
-        *pixel = image[f32_usize(yy(column)) * w + f32_usize(xx(column))];
+    let skipped = i64::try_from(first).expect("a place on the line");
+    let [mut x, mut y] = [0, 1].map(|axis| (start[axis] + skipped * step[axis]).cast_unsigned());
+    let [dx, dy] = step.map(i64::cast_unsigned);
+    for pixel in &mut line[first..last] {
+        *pixel = image[u64_usize(y >> 32) * size[0] + u64_usize(x >> 32)];
+        x = x.wrapping_add(dx);
+        y = y.wrapping_add(dy);
     }
 }
 /// Sine and cosine of a turn with the lower corner and the extent of the
@@ -1433,9 +1467,14 @@ fn scan_columns(image: &[bool], w: usize, h: usize, step: usize, composite: bool
         let (above, row) = image[(y - 1) * w..(y + 1) * w].split_at(w);
         column_transitions(above, row, &sampled, y, &mut transitions);
     }
-    for (&x, mut transitions) in columns.iter().zip(transitions) {
-        transitions.push(h);
-        scanner.line(&transitions, image[x], [f(w - 1 - x), f(x)]);
+    for from in [0, 1] {
+        if from > 0 && scanner.is_bare() {
+            break;
+        }
+        for (&x, transitions) in columns.iter().zip(&mut transitions).skip(from).step_by(2) {
+            transitions.push(h);
+            scanner.line(transitions, image[x], [f(w - 1 - x), f(x)]);
+        }
     }
     scanner
 }
@@ -1456,6 +1495,30 @@ fn unique(mut found: Vec<(usize, Detection)>) -> Vec<Detection> {
 /// Fewer row addresses than this in an oblique scan of the global threshold
 /// mean that it lost the bars; the scan then repeats on the local threshold.
 const BARE_HITS: usize = 16;
+/// Scans every `step`-th of `height` rows; `line` gives the color changes of one and whether
+/// its first pixel is dark. Every other of these rows tells whether the rest is needed.
+fn scan_rows(
+    line: impl Fn(usize, &mut Vec<usize>) -> bool,
+    height: usize,
+    step: usize,
+    composite: bool,
+) -> Scanner {
+    let mut scanner = Scanner::new(composite);
+    let mut edges = Vec::new();
+    for from in [0, step] {
+        if from > 0 && scanner.is_bare() {
+            break;
+        }
+        for y in (from..height).step_by(2 * step) {
+            let dark = line(y, &mut edges);
+            scanner.line(&edges, dark, [f(y), f(height - 1 - y)]);
+        }
+    }
+    scanner
+}
+/// More row addresses than this per line of an oblique scan are those of a texture, which
+/// looks alike a few degrees beside it.
+const CROWDED: usize = 16;
 /// Scan cardinal directions and strong oblique bar directions with bounded
 /// observations. `composite` also reads CC-A components of GS1 Composite
 /// symbols; CC-B components are read either way and reported as
@@ -1485,6 +1548,7 @@ pub fn detect(
                       extent: [usize; 2],
                       forward: &dyn Fn(f32, f32) -> [f32; 2]| {
         limited |= scanner.limited;
+        let mut open = false;
         let reversed = |x: f32, y: f32| forward(f(extent[0] - 1) - x, f(extent[1] - 1) - y);
         for (k, (mut list, mut hits)) in scanner.lists.into_iter().zip(scanner.hits).enumerate() {
             list.sort_by(|a, b| a.y.total_cmp(&b.y));
@@ -1501,38 +1565,35 @@ pub fn detect(
                     && y < f(h)
                     && image[f32_usize(y) * w + f32_usize(x)] == (k % 2 == 0)
             };
-            let known = |outline: &[[f32; 2]; 4]| {
-                found
-                    .iter()
-                    .any(|(_, read)| regions::overlap(outline, &read.polygon) > 0.5)
-            };
-            let reads = rescue(
+            let (reads, unread) = rescue(
                 &mut hits,
                 f(gap * 2) + 0.5,
                 composite,
                 &bar,
                 map,
-                &known,
+                &found,
                 regions,
                 &mut limited,
             );
             found.extend(reads.into_iter().map(|read| (key, read)));
+            open |= unread;
         }
+        open
     };
-    // Directions in which the global threshold shows almost no row address.
+    // The directions in which the global threshold shows almost no row address.
     let mut bare = vec![false; directions.len()];
     for base in 0..2 {
         if images.is_duplicate(base) {
             continue;
         }
-        let mut scanner = Scanner::new(composite);
         let step = (h / 1024).max(2);
         let (image, offsets) = images.get_with_runs(base);
-        for y in (0..h).step_by(step) {
-            let row = &image[y * w..(y + 1) * w];
-            offsets.copy_or_extract(y, row, &mut edges);
-            scanner.line(&edges, row[0], [f(y), f(h - 1 - y)]);
-        }
+        let line = |y: usize, edges: &mut Vec<usize>| {
+            let row = &image[y * w..][..w];
+            offsets.copy_or_extract(y, row, edges);
+            row[0]
+        };
+        let scanner = scan_rows(line, h, step, composite);
         finish(scanner, image, step, base, 0, [w, h], &|x, y| [x, y]);
 
         let step = (w / 1024).max(2);
@@ -1541,30 +1602,37 @@ pub fn detect(
             [f(w - 1) - y, x]
         });
 
-        let mut line = Vec::new();
-        for (index, &turn) in directions.iter().enumerate().skip(4) {
-            if turn >= 180. || (base == 1 && !bare[index]) {
+        let mut order = 4;
+        for (turns, bare) in directions.iter().zip(&mut bare) {
+            if base == 1 && !*bare {
                 continue;
             }
-            let (sin, cos, low, extent) = oblique_frame(turn, w, h);
-            let columns: Vec<_> = (0..extent[0])
-                .map(|x| [(f(x) + low[0]) * cos, (f(x) + low[0]) * sin])
-                .collect();
-            let mut scanner = Scanner::new(composite);
-            let step = (extent[1] / 1024).max(2);
-            for y in (0..extent[1]).step_by(step) {
-                let offset = [(f(y) + low[1]) * sin, (f(y) + low[1]) * cos];
-                oblique_line(image, size, &columns, offset, &mut line);
-                transition_offsets_into(&line, &mut edges);
-                scanner.line(&edges, line[0], [f(y), f(extent[1] - 1 - y)]);
+            for (tried, &turn) in turns.iter().enumerate() {
+                let (sin, cos, low, extent) = oblique_frame(turn, w, h);
+                let place = |x: f32, y: f32| {
+                    let [x, y] = [x + low[0], y + low[1]];
+                    [x * cos - y * sin, x * sin + y * cos]
+                };
+                let mut line = vec![false; extent[0]];
+                let mut scanner = Scanner::new(composite);
+                let step = (extent[1] / 1024).max(2);
+                for y in (0..extent[1]).step_by(step) {
+                    oblique_line(image, size, place(0., f(y)), [cos, sin], &mut line);
+                    transition_offsets_into(&line, &mut edges);
+                    scanner.line(&edges, line[0], [f(y), f(extent[1] - 1 - y)]);
+                }
+                let hits: usize = scanner.hits.iter().map(Vec::len).sum();
+                if tried == 0 {
+                    *bare = hits < BARE_HITS;
+                }
+                let crowded = hits > CROWDED * extent[1].div_ceil(step);
+                let open = finish(scanner, image, step, base, order, extent, &place);
+                order += 2;
+                // The addresses of a symbol also show a few degrees beside its rows.
+                if crowded || !open {
+                    break;
+                }
             }
-            bare[index] = scanner.hits.iter().map(Vec::len).sum::<usize>() < BARE_HITS;
-            finish(scanner, image, step, base, index, extent, &|x, y| {
-                [
-                    (x + low[0]) * cos - (y + low[1]) * sin,
-                    (x + low[0]) * sin + (y + low[1]) * cos,
-                ]
-            });
         }
     }
     (unique(found), limited)
@@ -1574,39 +1642,6 @@ pub fn detect(
 mod tests {
     use super::*;
     use crate::multiformat::numeric::f64_usize;
-    #[test]
-    fn local_rounding_matches_the_standard_one() {
-        let mut state = 0x9e37_79b9_u32;
-        for step in 0..2_000_000_u32 {
-            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-            let value = if step % 4 == 0 {
-                f32::from_bits(state)
-            } else {
-                f32::from_bits(0x3f00_0000 + (state >> 20)) * f((step % 251) as usize) - 60.
-            };
-            if value.is_nan() {
-                continue;
-            }
-            assert_eq!(round(value).to_bits(), value.round().to_bits(), "{value}");
-        }
-        for value in [
-            0.5,
-            -0.5,
-            1.5,
-            -1.5,
-            0.499_999_97,
-            -0.499_999_97,
-            8_388_609.,
-            -0.,
-            0.,
-        ] {
-            assert_eq!(
-                round(value).to_bits(),
-                f32::round(value).to_bits(),
-                "{value}"
-            );
-        }
-    }
     #[test]
     fn codeword_pitch_limits_match_the_float_ratio() {
         for total in 8..600 {
@@ -1635,13 +1670,10 @@ mod tests {
     fn oblique_lines_preserve_rotated_pixel_coordinates() {
         let [w, h] = [7, 5];
         let image: Vec<bool> = (0..w * h).map(|i| (i * 13 + i / w) % 7 < 3).collect();
-        let mut line = Vec::new();
+        let mut line = vec![false; 13];
         for angle in [17f32, 43., 137., 223.] {
             let (sin, cos) = angle.to_radians().sin_cos();
             let low = [-3.25, -2.75];
-            let columns: Vec<_> = (0..13)
-                .map(|x| [(f(x) + low[0]) * cos, (f(x) + low[0]) * sin])
-                .collect();
             for y in 0..11 {
                 let expected: Vec<bool> = (0..13)
                     .map(|x| {
@@ -1654,11 +1686,52 @@ mod tests {
                             && image[f32_usize(yy) * w + f32_usize(xx)]
                     })
                     .collect();
-                let offset = [(f(y) + low[1]) * sin, (f(y) + low[1]) * cos];
-                oblique_line(&image, [w, h], &columns, offset, &mut line);
+                let [x, y] = [low[0], f(y) + low[1]];
+                let start = [x * cos - y * sin, x * sin + y * cos];
+                oblique_line(&image, [w, h], start, [cos, sin], &mut line);
                 assert_eq!(line, expected);
             }
         }
+    }
+    #[test]
+    fn every_row_address_is_likely() {
+        // Lines of random runs, a third of them row addresses beside a codeword.
+        let mut state = 7usize;
+        let mut random = move |below: usize| {
+            state = (state * 1_103_515_245 + 12345) % (1 << 31);
+            (state >> 16) % below
+        };
+        let mut addresses = 0;
+        let mut likely = Likely::default();
+        for _ in 0..2000 {
+            let mut runs: Vec<usize> = Vec::new();
+            while runs.len() < 60 {
+                if random(3) == 0 {
+                    let module = 1 + random(4);
+                    runs.extend(
+                        widths(t::SIDE[random(52)]).map(|width| usize::from(width) * module),
+                    );
+                    runs.extend([2, 3, 2, 2, 2, 2, 2, 2].map(|width| width * module));
+                } else {
+                    runs.extend([1 + random(12), 1 + random(12)]);
+                }
+            }
+            let mut edges = vec![0];
+            for run in &runs {
+                edges.push(edges[edges.len() - 1] + run);
+            }
+            likely.find(&edges);
+            for at in 0..runs.len() - 7 {
+                let is_address = side(&runs, &edges, at).is_some();
+                let total = edges[at + 6] - edges[at];
+                assert!(
+                    !is_address || total < 8 || likely.starts[at],
+                    "{at} {runs:?}"
+                );
+                addresses += usize::from(is_address);
+            }
+        }
+        assert!(addresses > 1000, "{addresses}");
     }
     #[test]
     fn side_patterns_start_with_a_bar_of_two_to_four_modules() {
@@ -1707,19 +1780,34 @@ mod tests {
         let direct = assemble(&scanner.lists[0], |x, y| [x, y], &mut regions, &mut limited);
         assert!(direct.is_empty());
         let bar = |x: f32, y: f32| x >= 0. && y >= 0. && dark(f32_usize(x), f32_usize(y));
-        let reads = rescue(
+        let (reads, unread) = rescue(
             &mut scanner.hits[0],
             2.5,
             false,
             &bar,
             &|x, y| [x, y],
-            &|_| false,
+            &[],
             &mut regions,
             &mut limited,
         );
         assert_eq!(reads.len(), 1);
         assert_eq!(reads[0].text, "A");
-        assert!(!limited);
+        assert!(!limited && !unread);
+        // Without its codewords the row addresses remain.
+        let hits = &mut scanner.hits[0];
+        let place = |x: f32, y: f32| [x, y];
+        let none = |_: f32, _: f32| false;
+        let (reads, unread) = rescue(
+            hits,
+            2.5,
+            false,
+            &none,
+            &place,
+            &[],
+            &mut regions,
+            &mut limited,
+        );
+        assert!(reads.is_empty() && unread);
     }
     /// A three-row CC-A whose rows no scan line follows reads along its row
     /// addresses like a `MicroPDF417`.
@@ -1767,10 +1855,11 @@ mod tests {
                 composite,
                 &bar,
                 &|x, y| [x, y],
-                &|_| false,
+                &[],
                 &mut regions,
                 &mut limited,
             )
+            .0
         };
         assert!(rescued(false).is_empty());
         let reads = rescued(true);
