@@ -74,7 +74,7 @@ fn parse(data: &[u8], version: usize, data_bits: usize) -> Option<(Vec<u8>, Stri
     let mut bits = BitReader::with_end(data, data_bits);
     let terminator = 2 * version + 1;
     let mut bytes = Vec::new();
-    let mut text = String::new();
+    let mut segments = Vec::new();
     loop {
         let left = bits.remaining();
         if left == 0 {
@@ -96,14 +96,15 @@ fn parse(data: &[u8], version: usize, data_bits: usize) -> Option<(Vec<u8>, Stri
         let count = bits.take(count_bits)?;
         let mode = [1, 2, 4, 8][mode];
         let segment = qr::segment(&mut bits, mode, count)?;
-        // Micro QR has no ECI. Shift JIS is not guessed for byte data: it has a
-        // kanji mode for it.
-        text.push_str(&encoding::decode_segment(&segment, qr::own_encoding(mode))?);
-        bytes.extend(segment);
+        bytes.extend(&segment);
+        // Micro QR has no ECI.
+        segments.push((mode, None, segment));
     }
     if bytes.is_empty() {
         return None;
     }
+    // Shift JIS is not guessed for byte data: Micro QR has a kanji mode for it.
+    let text = qr::text(&segments, encoding::decode_segment)?;
     Some((bytes, text, bits.position()))
 }
 
@@ -357,6 +358,13 @@ mod tests {
             assert_eq!((found, errors), (symbol, 0), "{text}");
             assert_eq!(decode_matrix(&m, n, found, mask).unwrap().text, text);
         }
+    }
+
+    #[test]
+    fn a_character_cut_between_two_segments_is_whole() {
+        // Two byte segments of an M4 symbol: their mode and length fill one byte.
+        let (bytes, text, _) = parse(b"\x42Z\xc3\x41\xbc\0\0", 4, 56).unwrap();
+        assert_eq!((&*text, &*bytes), ("Zü", "Zü".as_bytes()));
     }
 
     #[test]

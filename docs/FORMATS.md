@@ -598,7 +598,8 @@ Polygons are in input-image coordinates. GS1, reader initialization and structur
 indices are one-based; symbols are not automatically assembled across frames.
 Initialization payloads are data and never executed as configuration.
 QR and rMQR codes with FNC1 in second position are not GS1: their text starts with the application indicator, two digits or a letter (ISO/IEC 18004:2006, 6.4.8.2).
-Non-character/general-purpose ECI is not interpreted as text. Source images
+Non-character/general-purpose ECI is not interpreted as text; QR and rMQR codes read
+bytes that are not in their declared character set as if none were declared. Source images
 with multiple symbols remain multiple results; single-result selection happens
 after scanning and ranks by support.
 

@@ -334,7 +334,7 @@ pub(crate) fn segment(bits: &mut BitReader, mode: usize, count: usize) -> Option
     Some(out)
 }
 /// The character set (ECI) of the modes that name one themselves.
-pub(crate) fn own_encoding(mode: usize) -> Option<usize> {
+fn own_encoding(mode: usize) -> Option<usize> {
     match mode {
         1 | 2 => Some(3),
         8 => Some(20),
@@ -365,6 +365,7 @@ pub(crate) fn parse(data: &[u8], version: usize, rectangular: bool) -> Option<Pa
     let mut payload = Payload::default();
     let mut bits = BitReader::new(data);
     let mut eci = None;
+    let mut segments = Vec::new();
     // FNC1 in second position: not GS1, but the format of the application named here.
     let mut application = None;
     let mode_bits = if rectangular { 3 } else { 4 };
@@ -421,20 +422,42 @@ pub(crate) fn parse(data: &[u8], version: usize, rectangular: bool) -> Option<Pa
                     }
                     segment = separated;
                 }
-                let text = encoding::decode(&segment, own_encoding(mode).or(eci))?;
-                payload.text.push_str(&text);
-                payload.bytes.extend(segment);
+                payload.bytes.extend(&segment);
+                segments.push((mode, eci, segment));
             }
         }
     }
     if payload.bytes.is_empty() {
         return None;
     }
+    payload.text = text(&segments, encoding::decode)?;
     if let Some(indicator) = application.and_then(application_indicator) {
         payload.text.insert_str(0, &indicator);
         payload.bytes.splice(..0, indicator.bytes());
     }
     Some(payload)
+}
+
+/// The text of `segments`, each its mode, the ECI that it stands under and its bytes. Bytes
+/// that are neither in that character set nor in UTF-8 are read by `guess`.
+pub(crate) fn text(
+    segments: &[(usize, Option<usize>, Vec<u8>)],
+    guess: fn(&[u8], Option<usize>) -> Option<String>,
+) -> Option<String> {
+    // Encoders cut characters of several bytes at the end of a segment.
+    let runs = segments.chunk_by(|a, b| (a.0, a.1) == (b.0, b.1));
+    runs.map(|run| {
+        let (mode, eci, _) = run[0];
+        let bytes: Vec<u8> = run.iter().flat_map(|part| &part.2).copied().collect();
+        if let own @ Some(_) = own_encoding(mode) {
+            // Invalid Kanji and Hanzi are misread.
+            return encoding::decode(&bytes, own);
+        }
+        eci.and_then(|_| encoding::decode(&bytes, eci))
+            .or_else(|| String::from_utf8(bytes).ok())
+            .or_else(|| run.iter().map(|part| guess(&part.2, None)).collect())
+    })
+    .collect()
 }
 
 /// The two digits or the letter that stand before the data of an FNC1 in second position.
@@ -554,6 +577,43 @@ mod payload_tests {
                 .concat()
         );
         assert_eq!(read.text, "\u{3000}あアΑАā啊鳌");
+    }
+
+    #[test]
+    fn a_character_cut_between_two_segments_is_whole() {
+        for eci in [&[][..], &[(7, 4), (26, 8)]] {
+            let fields = [eci, &bytes(b"Z\xc3"), &bytes(b"\xbcrich")].concat();
+            let read = read(&fields).unwrap();
+            assert_eq!((&*read.text, &*read.bytes), ("Zürich", "Zürich".as_bytes()));
+        }
+    }
+
+    #[test]
+    fn bytes_outside_their_declared_character_set_lose_no_symbol() {
+        // Shift JIS, UTF-8, ASCII and a number that names no character set.
+        for eci in [20, 26, 27, 100] {
+            let digits = [(1, 4), (2, 10), (42, 7)];
+            let fields = [&digits[..], &[(7, 4), (eci, 8)][..], &bytes(b"Z\xfcrich")].concat();
+            let read = read(&fields).unwrap();
+            assert_eq!(
+                (&*read.text, &*read.bytes),
+                ("42Zürich", &b"42Z\xfcrich"[..])
+            );
+        }
+        // Shift JIS where UTF-8 is declared.
+        let japanese = [&[(7, 4), (26, 8)][..], &bytes(b"\x93\xfa\x96{")].concat();
+        assert_eq!(read(&japanese).unwrap().text, "日本");
+        let no_kanji = [(8, 4), (1, 8), (0x1fff, 13)];
+        assert!(read(&no_kanji).is_none());
+    }
+
+    #[test]
+    fn segments_in_different_character_sets_keep_their_texts() {
+        let mut fields = [bytes("é1".as_bytes()), bytes(b"caf\xe9")].concat();
+        assert_eq!(read(&fields).unwrap().text, "é1café");
+        // With UTF-8 declared.
+        fields.splice(..0, [(7, 4), (26, 8)]);
+        assert_eq!(read(&fields).unwrap().text, "é1café");
     }
 
     #[test]
