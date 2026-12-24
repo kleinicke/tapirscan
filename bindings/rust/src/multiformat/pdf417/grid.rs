@@ -95,16 +95,20 @@ fn median(values: &mut [f32]) -> f32 {
     values[values.len() / 2]
 }
 
-/// Dark coverage of every codeword, as blurred bars seen through one pixel window.
+/// Modules of a codeword and the black one after it.
+const MODULES: usize = 18;
+
+/// Every codeword as blurred bars seen through one pixel window. Its darkness is the sum of
+/// that of its black modules.
 struct Templates {
     /// Window start relative to the whole pixel of the codeword's origin.
     first: isize,
     /// Pixels merged into one sample.
     stride: usize,
-    /// Samples of the window, padded to a multiple of eight.
-    samples: usize,
-    /// Cluster, value, sample: each codeword around its mean and of length one.
-    cover: Vec<f32>,
+    /// Darkness of each black module around its mean, over the samples of the window.
+    modules: [Vec<f32>; MODULES],
+    /// One over the length of the darkness of each codeword of each cluster.
+    scales: Vec<f32>,
 }
 
 impl Templates {
@@ -112,57 +116,42 @@ impl Templates {
     fn new(fraction: f32, module: f32, blur: f32) -> Self {
         let first = numeric::f32_isize((fraction - module).floor());
         let stride = if module >= 3. { 2 } else { 1 };
-        let pixels = numeric::f32_usize((module * 19.).ceil()) + 2;
-        let used = pixels.div_ceil(stride);
-        let samples = used.div_ceil(8) * 8;
+        let samples = (numeric::f32_usize((module * 19.).ceil()) + 2).div_ceil(stride);
         let sigma = module * blur;
-        // Module `i` of the window spans `fraction + (i - 1) * module` for one
-        // module: a white neighbour, the 17 modules of the codeword, a black one.
-        let at = |x: usize, boundary: usize| {
-            let center = numeric::isize_f32(first)
-                + numeric::usize_f32(x * stride)
-                + numeric::usize_f32(stride) / 2.;
-            phi((center - fraction - (numeric::usize_f32(boundary) - 1.) * module) / sigma)
+        let modules: [Vec<f32>; MODULES] = std::array::from_fn(|black| {
+            let edge = fraction + numeric::usize_f32(black) * module;
+            let mut darkness: Vec<f32> = (0..samples)
+                .map(|x| {
+                    let center = numeric::isize_f32(first)
+                        + numeric::usize_f32(x * stride)
+                        + numeric::usize_f32(stride) / 2.;
+                    phi((center - edge) / sigma) - phi((center - edge - module) / sigma)
+                })
+                .collect();
+            center(&mut darkness);
+            // The window sees a little more than the codeword, which no codeword explains.
+            darkness.resize(samples.next_multiple_of(8), 0.);
+            darkness
+        });
+        let products: [[f32; MODULES]; MODULES] =
+            std::array::from_fn(|a| std::array::from_fn(|b| dot(&modules[a], &modules[b])));
+        let [high, low] = [1, 9].map(|from| sums(&products[from..from + 8]));
+        let length = |code: &u32| {
+            let [_, _, above, below] = code.to_be_bytes().map(usize::from);
+            let black = |m: usize| (code << 1 | 1) >> (MODULES - 1 - m) & 1 == 1;
+            let shares = (0..MODULES).map(|m| {
+                let share =
+                    products[0][m] + high[above][m] + low[below][m] + products[MODULES - 1][m];
+                if black(m) { share } else { 0. }
+            });
+            shares.sum::<f32>().sqrt()
         };
-        let table: Vec<[f32; 20]> = (0..used)
-            .map(|x| std::array::from_fn(|boundary| at(x, boundary)))
-            .collect();
-        let mut cover = vec![0.; 3 * 929 * samples];
-        for (cluster, row) in CODES.iter().enumerate() {
-            for (value, &pattern) in row.iter().enumerate() {
-                let out = &mut cover[(cluster * 929 + value) * samples..][..samples];
-                let mut previous = false;
-                let mut begin = 0;
-                for module in 1..=18 {
-                    let black = module == 18 || (pattern >> (17 - module)) & 1 == 1;
-                    if black && !previous {
-                        begin = module;
-                    }
-                    if !black && previous {
-                        for (o, p) in out.iter_mut().zip(&table) {
-                            *o += p[begin] - p[module];
-                        }
-                    }
-                    previous = black;
-                }
-                for (o, p) in out.iter_mut().zip(&table) {
-                    *o += p[18] - p[19];
-                }
-                let mean = out.iter().sum::<f32>() / numeric::usize_f32(used);
-                for value in &mut out[..used] {
-                    *value -= mean;
-                }
-                let length = dot(out, out).sqrt();
-                for value in out {
-                    *value /= length;
-                }
-            }
-        }
+        let scales = CODES.iter().flatten().map(|code| 1. / length(code));
         Self {
             first,
             stride,
-            samples,
-            cover,
+            scales: scales.collect(),
+            modules,
         }
     }
 
@@ -178,7 +167,7 @@ impl Templates {
             let at = usize::try_from(at).ok().filter(|&at| at < width);
             at.map_or(255., &level)
         };
-        let mut values = vec![0f32; self.samples];
+        let mut values = vec![0f32; self.modules[0].len()];
         let mut used = 0;
         for (k, value) in values.iter_mut().enumerate() {
             let at = start + (k * self.stride).cast_signed();
@@ -200,9 +189,17 @@ impl Templates {
         if energy < numeric::usize_f32(used) * LEAST_DEVIATION * LEAST_DEVIATION {
             return None;
         }
+        // How much of the gray levels each module explains if it is black. The first one always
+        // is, as is the one after the codeword.
+        let shares: [[f32; 1]; MODULES] = std::array::from_fn(|m| [dot(&self.modules[m], &values)]);
+        let fixed = shares[0][0] + shares[MODULES - 1][0];
+        let [high, low] = [1, 9].map(|from| sums(&shares[from..from + 8]));
         let mut best = [(0., 0); 2];
-        for index in clusters.start * 929..clusters.end * 929 {
-            let along = dot(&self.cover[index * self.samples..][..self.samples], &values);
+        let range = clusters.start * 929..clusters.end * 929;
+        let codes = CODES[clusters].as_flattened();
+        for ((index, code), scale) in range.clone().zip(codes).zip(&self.scales[range]) {
+            let [_, _, above, below] = code.to_be_bytes().map(usize::from);
+            let along = (fixed + high[above][0] + low[below][0]) * scale;
             if along > best[0].0 {
                 best = [(along, index), best[0]];
             } else if along > best[1].0 {
@@ -218,6 +215,18 @@ impl Templates {
             margin: (first * first - second * second) / numeric::usize_f32(used),
         })
     }
+}
+
+/// The sum of the `parts` of every set of eight, the last of which is the lowest bit.
+fn sums<const N: usize>(parts: &[[f32; N]]) -> [[f32; N]; 256] {
+    let mut sums = [[0.; N]; 256];
+    for (bit, part) in parts.iter().rev().enumerate() {
+        let (done, next) = sums.split_at_mut(1 << bit);
+        for (sum, without) in next.iter_mut().zip(done) {
+            *sum = std::array::from_fn(|i| without[i] + part[i]);
+        }
+    }
+    sums
 }
 
 /// The codeword most like a place of the image.
