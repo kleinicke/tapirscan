@@ -442,7 +442,7 @@ fn drop_unchecked_fragments(reads: &mut Vec<Read>) {
 }
 
 /// Whether a read is of a linear format; 2D reads do not stop linear recovery.
-fn is_linear_read(read: &Read) -> bool {
+pub(super) fn is_linear_read(read: &Read) -> bool {
     read.format as u64 & LINEAR_MASK != 0
 }
 

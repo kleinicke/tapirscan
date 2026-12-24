@@ -364,6 +364,22 @@ fn symbols_under_glare_or_shading_read() {
     }
 }
 
+/// Scratches after which another character fits a little better than the printed one.
+#[test]
+fn the_check_character_corrects_one_character() {
+    let (gray, ends) = row(&printed(Symbology::Code128, "TAPIRSCAN", 0., 0), 2.4, 0.6);
+    let scratched = |samples: &[usize]| {
+        let mut gray = gray.clone();
+        for &at in samples {
+            gray[at] = 50.;
+        }
+        read([Symbology::Code128], &gray, ends, 1.).map(|found| found.read.text)
+    };
+    assert_eq!(scratched(&[175, 176]).as_deref(), Some("TAPIRSCAN"));
+    assert_eq!(scratched(&[190, 191, 192]).as_deref(), Some("TAPIRSCAN"));
+    assert_eq!(scratched(&[175, 176, 190, 191, 192]), None);
+}
+
 #[test]
 fn a_wrong_check_another_symbology_or_a_blank_reads_nothing() {
     for blur in [0.7, 1.1] {

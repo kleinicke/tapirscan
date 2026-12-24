@@ -220,8 +220,7 @@ fn recover_gray(
     reads: &mut Vec<Read>,
 ) {
     const BOXES: usize = 2;
-    let linear = |read: &Read| !read::matrix_first(read.format);
-    if mask & RETAIL_MASK != 0 && !reads.iter().any(linear) {
+    if mask & RETAIL_MASK != 0 && !reads.iter().any(formats::is_linear_read) {
         let strongest = boxes.iter().take(BOXES);
         let found = strongest
             .map(|b| read_gray_retail(image, b.polygon, mask, sampler))

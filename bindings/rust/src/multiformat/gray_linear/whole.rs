@@ -20,6 +20,8 @@ const LEAST_GAIN: f32 = 0.02;
 /// read comes.
 const HOPELESS_START: f32 = 0.22;
 const HOPELESS_LEAD: f32 = 0.7;
+/// Lead of a character below which the next best one may be right if the check fails.
+const UNSURE_LEAD: f32 = 8.;
 
 /// Largest blur, growth of the bars and range of ratios of a read, in modules.
 const MAX_SIGMA: f32 = 1.45;
@@ -63,8 +65,17 @@ struct Drawn {
 /// How well the characters chosen again beat the next best ones.
 struct Choice {
     changed: bool,
-    /// Least lead of a character, in shares of the noise.
-    lead: f32,
+    /// The two least leads of a character, in shares of the noise.
+    leads: [f32; 2],
+    /// The place of the character with the least lead, and the next best one there.
+    next: (usize, usize),
+}
+
+impl Choice {
+    /// Least lead of a character, or of all but one if a check character settles that.
+    fn lead(&self, symbology: Symbology) -> f32 {
+        self.leads[usize::from(symbology.has_check())]
+    }
 }
 
 /// The darkness next to a symbol.
@@ -148,14 +159,21 @@ impl<'a> Whole<'a> {
 
     /// The read and the ends of the symbol fitted, if that leaves no doubt.
     pub(super) fn read(mut self, symbology: Symbology) -> Option<(Read, [f32; 2])> {
-        let lead = self.refine(limits(symbology, usize::MAX).0)?;
-        let mut read = decode(symbology, &self.values, self.stop)?;
+        let choice = self.refine(symbology)?;
+        let mut read = decode(symbology, &self.values, self.stop);
+        if read.is_none() && symbology.has_check() && choice.leads[0] < UNSURE_LEAD {
+            let (place, next) = choice.next;
+            self.values[place] = next;
+            self.look();
+            read = decode(symbology, &self.values, self.stop);
+        }
+        let mut read = read?;
         read.error = self.light.residual;
-        self.convinces(symbology, lead, &read)
+        self.convinces(symbology, &choice, &read)
             .then(|| (read, [0., 1.].map(|end| self.at(1., end))))
     }
 
-    fn convinces(&self, symbology: Symbology, lead: f32, read: &Read) -> bool {
+    fn convinces(&self, symbology: Symbology, choice: &Choice, read: &Read) -> bool {
         if symbology == Symbology::Pharmacode {
             // Without start, stop and check, only the exact shape speaks for it.
             let few = self.edges().len() < 2 * FEW_BARS;
@@ -189,7 +207,7 @@ impl<'a> Whole<'a> {
         };
         let uneven = if itf14 { 0.3 } else { 0.15 };
         if self.light.residual > residual
-            || lead < least
+            || choice.lead(symbology) < least
             || self.sigma > MAX_SIGMA
             || self.growth.abs() > growth
             || two_widths && !(RATIOS[0]..widest).contains(&self.ratio)
@@ -222,7 +240,7 @@ impl<'a> Whole<'a> {
         }
         !short
             || self.light.residual <= 0.04
-                && lead >= 100.
+                && choice.leads[0] >= 100.
                 && self.sigma <= 1.1
                 && beside.modules >= 2.
     }
@@ -325,13 +343,14 @@ impl<'a> Whole<'a> {
         Drawn { dark, by }
     }
 
-    /// Fit the symbol and choose its characters until those stay. Returns their lead, or
-    /// `None` once the symbol will not come near the largest `residual` of a read.
-    fn refine(&mut self, residual: f32) -> Option<f32> {
+    /// Fit the symbol and choose its characters until those stay. Returns the last choice, or
+    /// `None` once no read can come.
+    fn refine(&mut self, symbology: Symbology) -> Option<Choice> {
+        let (residual, _) = limits(symbology, usize::MAX);
         if self.light.residual > HOPELESS_START {
             return None;
         }
-        let mut lead = 0.;
+        let mut last = None;
         for _ in 0..ROUNDS {
             for _ in 0..STEPS {
                 let saved_much = self.step();
@@ -343,8 +362,9 @@ impl<'a> Whole<'a> {
                 }
             }
             let choice = self.choose();
-            lead = choice.lead;
-            if !choice.changed {
+            let (changed, lead) = (choice.changed, choice.lead(symbology));
+            last = Some(choice);
+            if !changed {
                 break;
             }
             if lead < HOPELESS_LEAD {
@@ -352,7 +372,7 @@ impl<'a> Whole<'a> {
             }
             self.look();
         }
-        Some(lead)
+        last
     }
 
     /// Move everything at once by a damped Gauss-Newton step; whether it saved much.
@@ -415,7 +435,8 @@ impl<'a> Whole<'a> {
         let noise = (residual / (1. - residual).max(0.05)).max(0.005) * 0.25;
         let mut choice = Choice {
             changed: false,
-            lead: f32::INFINITY,
+            leads: [f32::INFINITY; 2],
+            next: (0, 0),
         };
         let mut shapes: Vec<Shapes> = Vec::new();
         let mut values = self.values.clone();
@@ -443,7 +464,13 @@ impl<'a> Whole<'a> {
                 }
             }
             choice.changed |= best[0].1 != *value;
-            choice.lead = choice.lead.min((best[1].0 - best[0].0) / noise);
+            let lead = (best[1].0 - best[0].0) / noise;
+            if lead < choice.leads[0] {
+                choice.leads = [lead, choice.leads[0]];
+                choice.next = (c, best[1].1);
+            } else {
+                choice.leads[1] = choice.leads[1].min(lead);
+            }
             *value = best[0].1;
         }
         self.values = values;

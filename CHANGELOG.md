@@ -11,6 +11,9 @@
 - Small, blurred EAN-13, UPC-A, Code 128 and Code 93 codes, as on photos of shelf labels, are
   read more often. In photos of up to 768 pixels in which it read nothing, Medium also looks
   for faint codes with low bars.
+- Code 128 and Code 93 codes with a scratch, or with a character that blur leaves in doubt, are
+  read more often, because the check character settles that one: of 1,000 drawn damaged codes,
+  Medium reads 969 instead of 877 and Low 774 instead of 695.
 - Data Matrix codes on tilted, blurred or weakly printed packages are read more often: of 793
   photographed codes, Medium reads 672 instead of 654 and Low 641 instead of 616.
 - With the EAN and UPC formats alone, a part of a longer code, such as Code 128, is no longer
