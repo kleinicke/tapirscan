@@ -675,6 +675,8 @@ struct Course {
     /// Numerator and the change of the divisor.
     rise: f64,
     middle: f64,
+    /// How the bars of a bent label draw together towards both ends.
+    cube: f64,
     turn: f64,
     /// From one bar to the next.
     step: f64,
@@ -684,28 +686,47 @@ impl Course {
     /// Most change of the divisor from the middle to an end: one end twice as near as the other.
     const MOST_TURN: f64 = 0.4;
 
-    fn fit(places: &[f64]) -> Option<Self> {
+    /// Most of the cube as a share of the rise: about 65 degrees of a cylinder to each side.
+    const MOST_BEND: f64 = 0.21;
+
+    /// The course of bars on a flat label, or on a `bent` one.
+    fn fit(places: &[f64], bent: bool) -> Option<Self> {
         let step = 2. / usize_f64(places.len() - 1);
         let half = (places[places.len() - 1] - places[0]) / 2.;
-        let mut system = System::<3>::EMPTY;
+        let mut system = System::<4>::EMPTY;
         for (i, place) in places.iter().enumerate() {
             let (bar, place) = (usize_f64(i) * step - 1., place / half);
-            system.add(&[bar, 1., -bar * place].map(f64_f32), f64_f32(place));
+            let cubed = if bent { bar * bar * bar } else { 0. };
+            system.add(&[bar, 1., -bar * place, cubed].map(f64_f32), f64_f32(place));
         }
-        let [rise, middle, turn] = system.solve(0., 1e-6)?.map(f64::from);
-        (turn.abs() < Self::MOST_TURN).then_some(Self {
+        let [rise, middle, turn, cube] = system.solve(0., 1e-6)?.map(f64::from);
+        let fits =
+            turn.abs() < Self::MOST_TURN && (0. ..=Self::MOST_BEND).contains(&(-cube / rise));
+        fits.then_some(Self {
             rise: rise * half,
             middle: middle * half,
+            cube: cube * half,
             turn,
             step,
         })
     }
+
+    /// Whether every gap between `places` is about as wide as this has it.
+    fn fits(&self, places: &[f64]) -> bool {
+        let even = |(i, gap): (usize, &[f64])| {
+            let i = usize_f64(i);
+            (0.7..1.3).contains(&((gap[1] - gap[0]) / (self.place(i + 1.) - self.place(i))))
+        };
+        self.pitch() > 0. && places.windows(2).enumerate().all(even)
+    }
+
     /// Size of what lies at bar `i` beside its size in the middle.
     fn scale(&self, i: f64) -> f64 {
         1. / (1. + self.turn * (i * self.step - 1.))
     }
     fn place(&self, i: f64) -> f64 {
-        (self.rise * (i * self.step - 1.) + self.middle) * self.scale(i)
+        let bar = i * self.step - 1.;
+        ((self.rise + self.cube * bar * bar) * bar + self.middle) * self.scale(i)
     }
     /// Spacing in the middle.
     fn pitch(&self) -> f64 {
@@ -765,15 +786,11 @@ fn classify_along(
         places.push(from_origin(b, row) - across * dot(up, row));
         ends.push((across, b.half_along(up)));
     }
-    let course = Course::fit(&places)?;
+    let course = [false, true]
+        .into_iter()
+        .filter_map(|bent| Course::fit(&places, bent))
+        .find(|course| course.fits(&places))?;
     let pitch = course.pitch();
-    let even = |(i, gap): (usize, &[f64])| {
-        let i = usize_f64(i);
-        (0.7..1.3).contains(&((gap[1] - gap[0]) / (course.place(i + 1.) - course.place(i))))
-    };
-    if !(pitch > 0. && places.windows(2).enumerate().all(even)) {
-        return None;
-    }
     // As large as the bars would be in the middle of the row.
     let (tops, bottoms): (Vec<f64>, Vec<f64>) = ends
         .iter()
@@ -1058,22 +1075,20 @@ mod tests {
         );
     }
 
-    #[test]
-    fn reads_rows_seen_at_an_angle() {
-        use crate::multiformat::qr_detect::{homography, map};
+    /// Check that `13 * repeats` bars of either kind are read as one whole row, where `place`
+    /// tells which bar a point of the image shows and at which share of the height.
+    fn check_row(
+        [width, height]: [usize; 2],
+        repeats: usize,
+        place: impl Fn(f32, f32) -> [f32; 2],
+    ) {
         use Bar::{Ascender as A, Descender as D, Full as F, Tracker as T};
-        let four = [A, T, F, D, A, F, T, D, A, T, D, F, F].repeat(3);
-        let two = [F, D, D, F, D, F, D, D, D, F, D, F, F].repeat(3);
-        let (width, height) = (520, 160);
-        let count = usize_f32(four.len());
-        // The left end is twice as near as the right one.
-        let seen = [[60., 20.], [460., 60.], [460., 100.], [60., 100.]];
-        let to_bars = homography(seen, [[0., 0.], [count, 0.], [count, 1.], [0., 1.]]);
-        let to_bars = to_bars.expect("a plain quadrilateral");
+        let four = [A, T, F, D, A, F, T, D, A, T, D, F, F].repeat(repeats);
+        let two = [F, D, D, F, D, F, D, D, D, F, D, F, F].repeat(repeats);
         for (bars, two_state) in [(four, false), (two, true)] {
             let ink = |i: usize| {
-                let pixel = [i % width, i / width].map(|v| usize_f32(v) + 0.5);
-                let [bar, across] = map(&to_bars, pixel[0], pixel[1]);
+                let [x, y] = [i % width, i / width].map(|v| usize_f32(v) + 0.5);
+                let [bar, across] = place(x, y);
                 let Some(state) = bars.get(f32_usize(bar)).filter(|_| bar >= 0.) else {
                     return false;
                 };
@@ -1088,6 +1103,26 @@ mod tests {
             assert!(row.bars == bars || row.rotated().bars == bars);
             assert_eq!((row.two_state, row.open), (two_state, [false; 2]));
         }
+    }
+
+    #[test]
+    fn reads_rows_on_bent_labels() {
+        // Around a cylinder, 45 degrees to each side.
+        let half = 45_f32.to_radians();
+        check_row([600, 60], 4, |x, y| {
+            let angle = ((x - 300.) / 240. * half.sin()).asin();
+            [(angle / half + 1.) * 26., (y - 10.) / 40.]
+        });
+    }
+
+    #[test]
+    fn reads_rows_seen_at_an_angle() {
+        use crate::multiformat::qr_detect::{homography, map};
+        // The left end is twice as near as the right one.
+        let seen = [[60., 20.], [460., 60.], [460., 100.], [60., 100.]];
+        let to_bars = homography(seen, [[0., 0.], [39., 0.], [39., 1.], [0., 1.]]);
+        let to_bars = to_bars.expect("a plain quadrilateral");
+        check_row([520, 160], 3, |x, y| map(&to_bars, x, y));
     }
 
     #[test]
