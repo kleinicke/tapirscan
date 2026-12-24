@@ -54,10 +54,10 @@ def library_path(library_dir: str | os.PathLike[str] | None) -> Path:
     return Path(directory).expanduser().resolve() / f"{prefix}tapirscan{suffix}"
 
 
-def load(path: Path) -> c.CDLL:
-    """Load the library and check its version before resolving other symbols."""
+def open_library(path: Path) -> c.CDLL:
+    """Open a native library, or say which one failed and what to do."""
     try:
-        lib = c.CDLL(str(path))
+        return c.CDLL(str(path))
     except OSError as error:
         msg = (
             f"Cannot load the native library {path} "
@@ -66,6 +66,11 @@ def load(path: Path) -> c.CDLL:
             "TAPIRSCAN_LIBRARY_DIR at a library built for this platform."
         )
         raise OSError(msg) from error
+
+
+def load(path: Path) -> c.CDLL:
+    """Load the library and check its version before resolving other symbols."""
+    lib = open_library(path)
     lib.tapirscan_abi_version.argtypes = []
     lib.tapirscan_abi_version.restype = c.c_uint32
     actual_abi = lib.tapirscan_abi_version()

@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING, Any, Literal, TypedDict, cast
 from typing_extensions import NotRequired, Unpack
 
 from . import _write_payload as payload
+from ._library import open_library
 from ._write_registry import (
     WRITE_ABI_VERSION,
     WRITE_FORMATS,
@@ -1826,13 +1827,7 @@ def _library() -> c.CDLL:
     with _lock:
         if _lib is None:
             path = library_path()
-            if not path.is_file():
-                msg = (
-                    f"Missing {path}. Install a platform wheel, or build it with "
-                    "scripts/build_writer.py --native and set TAPIRSCAN_LIBRARY_DIR."
-                )
-                raise FileNotFoundError(msg)
-            lib = c.CDLL(str(path))
+            lib = open_library(path)
             lib.tw_abi_version.restype = c.c_uint32
             if (abi := lib.tw_abi_version()) != WRITE_ABI_VERSION:
                 msg = f"Writer ABI {abi} from {path}; expected {WRITE_ABI_VERSION}"

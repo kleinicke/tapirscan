@@ -31,7 +31,14 @@ sys.path.insert(
     0, os.environ.get("BARCODE_PYTHON_PACKAGE", str(ROOT / "bindings/python/src"))
 )
 import tapirscan as barcode
-from tapirscan import Barcode, BarcodeFormat, PixelImage, Scanner, StructuredAppend
+from tapirscan import (
+    Barcode,
+    BarcodeFormat,
+    PixelImage,
+    Scanner,
+    StructuredAppend,
+    write,
+)
 from tapirscan._content_registry import CONTENT_KINDS
 from tapirscan._images import image_bytes
 from tapirscan._library import bind, check, library_path, load
@@ -346,6 +353,20 @@ class Images(unittest.TestCase):
             unset = _bundled_library()
             os.environ["TAPIRSCAN_LIBRARY_DIR"] = ""
             self.assertEqual(_bundled_library(), unset)
+
+    def test_damaged_writer_library(self) -> None:
+        """The writer reports a damaged library as the scanner does."""
+        with tempfile.TemporaryDirectory() as folder:
+            path = write.library_path(folder)
+            path.write_bytes(b"no library")
+            with (
+                patch.dict(os.environ, {"TAPIRSCAN_LIBRARY_DIR": folder}),
+                patch.object(write, "_lib", None),
+                self.assertRaisesRegex(
+                    OSError, f"{re.escape(str(path))} on .*Install a platform wheel"
+                ),
+            ):
+                write.svg("QRCode", "x")
 
     def test_parse_content(self) -> None:
         """Content parsing works on text and on barcodes, using their GS1 flag."""
