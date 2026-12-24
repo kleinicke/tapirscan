@@ -586,8 +586,14 @@ unsafe fn scan(
             bits => Some(Formats::try_from(bits).map_err(Failure::from)?),
         };
         let pixels = unsafe { borrow_image(&image) }?;
-        let scanner = registry()?.scanners.get(&scanner).cloned().ok_or(HANDLE)?;
-        let mut scanner = scanner.lock().map_err(|_| PANIC)?;
+        let shared = registry()?.scanners.get(&scanner).cloned().ok_or(HANDLE)?;
+        let mut scanner = shared.lock().unwrap_or_else(|poisoned| {
+            // A panic may have left the scanner half changed: start again from its options.
+            let mut scanner = poisoned.into_inner();
+            *scanner = Scanner::new(scanner.options());
+            shared.clear_poison();
+            scanner
+        });
         let options = ScanOptions {
             formats,
             stop_after_first: options.is_some_and(|o| o.stop_after_first == 1),

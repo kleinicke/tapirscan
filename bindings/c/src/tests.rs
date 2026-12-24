@@ -818,6 +818,35 @@ const TAPIRSCAN_FORMAT_EAN8: u64 = Format::Ean8 as u64;
 const TAPIRSCAN_FORMAT_QR_CODE: u64 = Format::QrCode as u64;
 
 #[test]
+fn a_scanner_works_again_after_a_panic() {
+    // With the default formats this is a UPC-A code.
+    let (pixels, width, height) = ean13("0036000291452");
+    let image = gray(&pixels, width, height);
+    let options = ScannerOptionsC {
+        struct_size: SCANNER_OPTIONS,
+        mode: 1,
+        formats: TAPIRSCAN_FORMAT_EAN13,
+        ean_add_on_policy: 0,
+        parallel: PARALLEL_DEFAULT,
+    };
+    let scanner = unsafe { create(&raw const options) };
+    let shared = registry().unwrap().scanners[&scanner].clone();
+    let panicked = catch_unwind(AssertUnwindSafe(|| {
+        let _scanner = shared.lock().unwrap();
+        panic!("a reader failed");
+    }));
+    assert!(panicked.is_err() && shared.is_poisoned());
+    let (status, result) = unsafe { scan(scanner, &image, std::ptr::null()) };
+    assert_eq!(status, 0);
+    let mut barcode = BarcodeC::default();
+    let status = unsafe { tapirscan_result_barcode(result, 0, &raw mut barcode) };
+    assert_eq!((status, barcode.format), (0, TAPIRSCAN_FORMAT_EAN13));
+    assert!(!shared.is_poisoned());
+    assert_eq!(tapirscan_result_destroy(result), 0);
+    assert_eq!(tapirscan_scanner_destroy(scanner), 0);
+}
+
+#[test]
 fn typed_scans_do_not_retain_diagnostics_or_serialize_json() {
     let (pixels, width, height) = ean13("4006381333931");
     unsafe {
