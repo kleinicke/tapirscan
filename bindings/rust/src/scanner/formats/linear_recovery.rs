@@ -155,7 +155,7 @@ fn read_box(
     mask: u64,
     sampler: &mut fast_profile::Sampler,
 ) -> Vec<Read> {
-    if retail {
+    if retail && mask & RETAIL_MASK != 0 {
         let gray = fast_linear::read_gray_retail(image, best.polygon, mask, sampler).into_iter();
         let found: Vec<_> = gray.filter_map(|read| requested(read, mask)).collect();
         if !found.is_empty() {
