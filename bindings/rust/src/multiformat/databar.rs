@@ -2,6 +2,7 @@
 //! Standard group/finder tables are referenced from Zint's BSD-licensed encoder;
 //! composition enumeration and decoding here are project-owned.
 
+use crate::Format;
 use crate::multiformat::databar_tables::{OMNI_FINDERS as FINDERS, OMNI_WEIGHTS as WEIGHTS};
 use crate::multiformat::linear::{Read, pattern_error};
 use crate::multiformat::numeric::{f32_u8, usize_f32};
@@ -295,16 +296,12 @@ pub fn decode(runs: &[f32], s: usize) -> Option<Read> {
     }
     let digits = format!("{:013}", value % 10_000_000_000_000);
     let check = gtin_check(&digits);
+    let text = format!("01{digits}{check}");
+    let error = (le + re + chars.iter().map(|c| c.2).sum::<f32>()) / 6.;
     Some(Read {
-        decoded: true,
-        format: "DataBar",
-        text: format!("01{digits}{check}"),
-        start: s,
-        end: s + 45,
-        error: (le + re + chars.iter().map(|c| c.2).sum::<f32>()) / 6.,
         gs1: true,
         linked: value >= 10_000_000_000_000,
-        ..Read::default()
+        ..Read::new(Format::DataBar, text, [s, s + 45], error)
     })
 }
 #[cfg(test)]
@@ -894,16 +891,13 @@ impl Stacked {
                 if out.iter().any(known) {
                     continue;
                 }
+                let support = a.support + b.support;
+                let error = f32::midpoint(a.half.error, b.half.error);
                 out.push(Detection {
                     assembled_rows: true,
                     linked: value >= 10_000_000_000_000,
-                    format: "DataBar".into(),
-                    text,
-                    polygon,
-                    support: a.support + b.support,
-                    error: f32::midpoint(a.half.error, b.half.error),
                     gs1: true,
-                    ..Detection::default()
+                    ..Detection::new(Format::DataBar, text, polygon, support, error)
                 });
             }
         }

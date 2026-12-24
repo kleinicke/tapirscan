@@ -10,8 +10,8 @@
 //! On a reduced copy of an image, larger symbols whose borders are cut look the same.
 //! QR Codes of any size are read in the same way between three finder patterns or within a
 //! region that another reader found.
+use crate::Format;
 use crate::multiformat::aztec_detect::rotate;
-use crate::multiformat::formats::{AZTEC, DATA_MATRIX, QR_CODE};
 use crate::multiformat::gray_sample::Frame;
 use crate::multiformat::module_fit::{Center, Line, fit, placed, rectangle, weights};
 use crate::multiformat::numeric::{isize_f32, usize_f32};
@@ -63,12 +63,11 @@ enum Kind {
 }
 
 impl Kind {
-    /// Its flag and name.
-    fn format(self) -> (u64, &'static str) {
+    fn format(self) -> Format {
         match self {
-            Kind::DataMatrix(_) => (DATA_MATRIX, "DataMatrix"),
-            Kind::CompactAztec | Kind::FullAztec => (AZTEC, "Aztec"),
-            Kind::Qr => (QR_CODE, "QRCode"),
+            Kind::DataMatrix(_) => Format::DataMatrix,
+            Kind::CompactAztec | Kind::FullAztec => Format::Aztec,
+            Kind::Qr => Format::QrCode,
         }
     }
 
@@ -275,7 +274,7 @@ impl Reader {
         let layouts = self
             .layouts
             .iter()
-            .filter(|(kind, _, _)| formats & kind.format().0 != 0)
+            .filter(|(kind, _, _)| formats & kind.format() as u64 != 0)
             .filter(|&&(_, size, _)| (0..2).any(|turn| quads(turn).any(|quad| fits(size, &quad))))
             .map(|(kind, size, layout)| layout.get_or_init(|| Layout::new(*kind, *size)));
         let mut found = Vec::new();
@@ -425,7 +424,7 @@ fn read_on(
             let polygon = rectangle([0., 0., columns, rows]).map(|[x, y]| map(&grid, x, y));
             return Some(Detection {
                 error: fit.left,
-                ..Detection::from_payload(layout.kind.format().1, read, polygon, 1)
+                ..Detection::from_payload(layout.kind.format(), read, polygon, 1)
             });
         }
         grid = placed(frame, &grid, layout.size, &fit.picture)?;
@@ -442,6 +441,7 @@ mod tests {
         ROWS as AZTEC_ROWS, TEXT as AZTEC_TEXT,
     };
     use crate::multiformat::dm_gray::tests::ROWS as SQUARE;
+    use crate::multiformat::formats::{AZTEC, DATA_MATRIX, QR_CODE};
     use crate::multiformat::numeric::{f32_u8, f32_usize};
     use crate::multiformat::qr_detect::policy_tests::TAPIRSCAN;
     use crate::multiformat::small_symbols::find;
@@ -601,7 +601,10 @@ mod tests {
             triple.module *= 1.15;
             let mut reader = Reader::default();
             let read = reader.read_between(&pixels, [SIDE; 2], &triple).unwrap();
-            assert_eq!([read.text, read.format], ["TAPIRSCAN", "QRCode"]);
+            assert_eq!(
+                (read.text.as_str(), read.format),
+                ("TAPIRSCAN", Format::QrCode)
+            );
             assert_eq!(reader.qr_work, QR_WORK);
         }
     }

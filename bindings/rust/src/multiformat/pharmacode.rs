@@ -12,6 +12,7 @@
 //! half with no bar right beyond them. A bar sequence that is a complete Industrial 2
 //! of 5 symbol is left to that format. The image scan needs three agreeing lines.
 
+use crate::Format;
 use crate::multiformat::industrial25;
 use crate::multiformat::linear::{MIN_MODULE, Read, full_quiet_zones, level};
 use crate::multiformat::numeric::usize_f32;
@@ -176,15 +177,8 @@ fn fit(r: &[f32], s: usize, end: usize) -> Option<Read> {
     {
         return None;
     }
-    Some(Read {
-        decoded: true,
-        format: "Pharmacode",
-        text: value.to_string(),
-        start: s,
-        end,
-        error,
-        ..Read::default()
-    })
+    let text = value.to_string();
+    Some(Read::new(Format::Pharmacode, text, [s, end], error))
 }
 
 /// Whether a quiet zone of the symbol between runs `s` and `end` that is narrower than
@@ -204,6 +198,7 @@ fn bar_beyond(r: &[f32], [s, end]: [usize; 2], space: f32, widths: &RangeInclusi
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use crate::Format;
     use crate::multiformat::industrial25;
     use crate::multiformat::linear::{INDUSTRIAL25, PHARMACODE, decode};
 
@@ -232,7 +227,7 @@ pub(crate) mod tests {
             assert_eq!(reads.len(), 1, "{value}");
             assert_eq!(
                 (reads[0].format, reads[0].text.as_str()),
-                ("Pharmacode", value.to_string().as_str())
+                (Format::Pharmacode, value.to_string().as_str())
             );
         }
         // Too few bars, one width only (values 2^n - 1 and 2^(n+1) - 2 are not read:

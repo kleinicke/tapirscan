@@ -14,6 +14,7 @@
 //! quiet zones of at least seven narrow modules on both sides, or the narrower margins
 //! of a label trimmed close on a dark ground or of a frame (`linear::clear_margins`).
 
+use crate::Format;
 use crate::multiformat::linear::{
     ITF_DIGITS, MIN_MODULE, Read, after, clear_margins, level_cells, side_quiet, wide_bits,
 };
@@ -45,7 +46,7 @@ fn finish(
     end: usize,
     elements: &[(f32, Class)],
     digits: &[u8],
-    format: &'static str,
+    format: Format,
 ) -> Option<Read> {
     let narrow_of = |bar: bool| {
         let (sum, count) = elements
@@ -100,15 +101,8 @@ fn finish(
     if error > 0.2 {
         return None;
     }
-    Some(Read {
-        decoded: true,
-        format,
-        text: digits.iter().map(|&d| char::from(b'0' + d)).collect(),
-        start: s,
-        end,
-        error,
-        ..Read::default()
-    })
+    let text = digits.iter().map(|&d| char::from(b'0' + d)).collect();
+    Some(Read::new(format, text, [s, end], error))
 }
 
 /// How much wider the digit of `runs` runs from run `at` on is than the one before it: along
@@ -149,7 +143,7 @@ pub(crate) fn iata(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
                 (r[at + 1], Class::Narrow),
                 (r[at + 2], Class::Narrow),
             ]);
-            if let Some(read) = finish(r, s, at + 3, &elements, &digits, "IATA25") {
+            if let Some(read) = finish(r, s, at + 3, &elements, &digits, Format::Iata25) {
                 return Some(read);
             }
         }
@@ -199,7 +193,7 @@ pub(crate) fn matrix(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
             }
             elements.push((r[at], Class::Long));
             elements.extend(r[at + 1..at + 5].iter().map(|&w| (w, Class::Narrow)));
-            if let Some(read) = finish(r, s, at + 5, &elements, &digits, "Matrix25") {
+            if let Some(read) = finish(r, s, at + 5, &elements, &digits, Format::Matrix25) {
                 return Some(read);
             }
         }
@@ -249,7 +243,7 @@ pub(crate) fn datalogic(r: &[f32], s: usize, limited: &mut bool) -> Option<Read>
                 (r[at + 1], Class::Narrow),
                 (r[at + 2], Class::Narrow),
             ]);
-            if let Some(read) = finish(r, s, at + 3, &elements, &digits, "Datalogic25") {
+            if let Some(read) = finish(r, s, at + 3, &elements, &digits, Format::Datalogic25) {
                 return Some(read);
             }
         }
@@ -292,15 +286,12 @@ fn matrix_digit(r: &[f32], first: usize, d: u8, elements: &mut Vec<(f32, Class)>
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use crate::Format;
     use crate::multiformat::linear::{
         DATALOGIC25, IATA25, INDUSTRIAL25, ITF, ITF_DIGITS, MATRIX25, decode,
     };
 
-    const ALL: [(u64, &str); 3] = [
-        (IATA25, "IATA25"),
-        (MATRIX25, "Matrix25"),
-        (DATALOGIC25, "Datalogic25"),
-    ];
+    const ALL: [Format; 3] = [Format::Iata25, Format::Matrix25, Format::Datalogic25];
 
     /// Module widths of a symbol, bars first, without quiet zones.
     fn modules(text: &str, mask: u64) -> Vec<u8> {
@@ -367,12 +358,13 @@ pub(crate) mod tests {
             ("47110", 2.5, 0.4),
             ("0099887766554433", 1.6, -0.3),
         ] {
-            for (mask, format) in ALL {
+            for format in ALL {
+                let mask = format as u64;
                 let symbol = runs(text, mask, module, spread);
                 let reads = decode(&symbol, false, mask);
                 assert_eq!(reads.len(), 1, "{format} {text}");
                 assert_eq!((reads[0].format, reads[0].text.as_str()), (format, text));
-                let others = ALL.iter().fold(INDUSTRIAL25 | ITF, |m, v| m | v.0) & !mask;
+                let others = ALL.iter().fold(INDUSTRIAL25 | ITF, |m, &v| m | v as u64) & !mask;
                 assert!(decode(&symbol, false, others).is_empty(), "{format} {text}");
                 assert!(decode(&symbol, false, 511 & !ITF).is_empty());
                 let mut cut = symbol.clone();
@@ -384,7 +376,8 @@ pub(crate) mod tests {
 
     #[test]
     fn reads_labels_trimmed_close_on_a_dark_ground() {
-        for (mask, format) in [(IATA25, "IATA25"), (DATALOGIC25, "Datalogic25")] {
+        for format in [Format::Iata25, Format::Datalogic25] {
+            let mask = format as u64;
             let symbol = runs("47110", mask, 2., 0.2);
             let inner = &symbol[1..symbol.len() - 1];
             // Three light modules, then the dark ground beyond the label.

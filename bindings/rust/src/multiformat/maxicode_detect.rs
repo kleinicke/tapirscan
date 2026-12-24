@@ -1,5 +1,6 @@
 //! `MaxiCode` circular finder localization and affine hexagonal-grid sampling.
 
+use crate::Format;
 use crate::multiformat::clusters::{Clusters, distance};
 use crate::multiformat::maxicode_tables::{GRID, MARKERS};
 use crate::multiformat::numeric::{f32_usize, f64_f32, usize_f32};
@@ -812,7 +813,7 @@ fn detect_with(
                 candidates.truncate(32);
                 for &(error, t) in candidates.iter().filter(|c| c.0 <= 2) {
                     regions.add(
-                        "MaxiCode",
+                        Format::MaxiCode,
                         outline(&t),
                         1. - usize_f32(error) / usize_f32(template.len()),
                         c.support,
@@ -839,7 +840,7 @@ fn detect_with(
                     };
                     if let Some(read) = read {
                         results.push(Detection::from_payload(
-                            "MaxiCode",
+                            Format::MaxiCode,
                             read,
                             outline(&t),
                             c.support,

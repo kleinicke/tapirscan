@@ -671,7 +671,7 @@ fn linear_text(barcode: &Barcode) -> Option<String> {
     {
         return None;
     }
-    linear_element_string(barcode.format.as_str(), &barcode.text)
+    linear_element_string(barcode.format, &barcode.text)
 }
 
 /// Which component each linear read of `linear` takes, by index into

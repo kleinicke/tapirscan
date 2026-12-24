@@ -1,6 +1,7 @@
 //! Boxes read from the gray levels of rows averaged along the bars, for blur and
 //! pixel-scale modules that thresholded runs miss.
 use super::{point, quad};
+use crate::Format;
 use crate::multiformat::{fast_profile::Sampler, numeric::usize_f64};
 use crate::multiformat::{
     formats::{
@@ -16,7 +17,7 @@ use crate::multiformat::{
 use crate::scanner::{
     Gray, Proposal, Quad,
     geometry::{distance, lerp, overlap_quads},
-    read::{Read, ReaderPayload},
+    read::Read,
 };
 use std::ops::{Range, RangeInclusive};
 
@@ -132,17 +133,6 @@ fn sharpened(row: &[f32]) -> Vec<f32> {
 fn samples(q: Quad, share: f64) -> usize {
     let middle = [lerp(q[0], q[3], 0.5), lerp(q[1], q[2], 0.5)];
     f64_usize(2. * share * distance(middle[0], middle[1])).clamp(32, 4096)
-}
-
-/// A gray read of the symbol between the shares `ends` of the length of box `q`.
-fn gray_read(q: Quad, ends: [f64; 2], text: String, format: &str, support: u64) -> Read {
-    Read {
-        text,
-        format: format.into(),
-        polygon: quad(q, ends[0], ends[1], 0., 1.),
-        support,
-        ..Read::default()
-    }
 }
 
 /// Whether light bars on dark ground may lie between the samples `inner` of the gray `row`:
@@ -757,9 +747,9 @@ fn read_gray_symbol(
     );
     let read = |row: &[f32], selected: u64| {
         [
-            (EAN13 | UPCA, Symbol::Ean13, "EAN13"),
-            (EAN8, Symbol::Ean8, "EAN8"),
-            (UPCE, Symbol::Upce, "UPCE"),
+            (EAN13 | UPCA, Symbol::Ean13, Format::Ean13),
+            (EAN8, Symbol::Ean8, Format::Ean8),
+            (UPCE, Symbol::Upce, Format::Upce),
         ]
         .into_iter()
         .filter(|&(formats, symbol, _)| {
@@ -775,8 +765,8 @@ fn read_gray_symbol(
             if symbol != Symbol::Ean13 && pitch < PITCH {
                 return None;
             }
-            let read = gray_read(q, ends, found.text, format, SUPPORT);
-            Some((formats, read))
+            let polygon = quad(q, ends[0], ends[1], 0., 1.);
+            Some((formats, Read::new(format, found.text, polygon, SUPPORT)))
         })
         .filter(|(formats, _)| selected & formats != 0)
         .map(|(_, read)| read)
@@ -943,7 +933,7 @@ fn read_gray_box(
     let u = |x: f32| f64::from(x) / last * (1. + 2. * PAD) - PAD;
     let (mut left, mut right) = (u(found.ends[0]), u(found.ends[1]));
     let mut read = found.read;
-    if read.format == "Pharmacode" {
+    if read.format == Format::Pharmacode {
         // Its value depends on the reading direction, which the image defines.
         let sign = if left < right { 1. } else { -1. };
         if !pharmacode_direction(sign * (end[0] - middle[0]), sign * (end[1] - middle[1])) {
@@ -953,16 +943,7 @@ fn read_gray_box(
             (left, right) = (right, left);
         }
     }
-    let read = Read {
-        codabar_start_stop: read.codabar_start_stop,
-        gs1: Some(read.gs1),
-        reader_initialization: read.reader_initialization.then_some(true),
-        linked: read.linked,
-        payload: ReaderPayload {
-            error: Some(f64::from(read.error)),
-        },
-        ..gray_read(q, [left, right], read.text, read.format, 1)
-    };
+    let read = Read::from_linear(read, quad(q, left, right, 0., 1.), 1);
     Some((read, [left.min(right), left.max(right)]))
 }
 

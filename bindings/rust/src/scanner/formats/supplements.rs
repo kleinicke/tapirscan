@@ -31,13 +31,13 @@ pub(super) fn apply(
     // `ignore` only reaches here for a composite selection, for the rest below.
     let attach = policy != EanAddOnPolicy::Ignore;
     for barcode in scan.barcodes.iter_mut().filter(|_| attach) {
-        if read::is_retail(barcode.format.as_str()) {
+        if read::is_retail(barcode.format) {
             barcode.ean_add_on = addon_profile::read(
                 pixel,
                 image.width,
                 image.height,
                 &barcode.polygon.map(|point| point.map(f64_f32)),
-                barcode.format.as_str(),
+                barcode.format,
                 &barcode.text,
                 SUPPLEMENT_PROFILES[usize::from(options.effort.is_medium())],
             );
@@ -46,7 +46,7 @@ pub(super) fn apply(
     let mut withheld = Vec::new();
     if policy == EanAddOnPolicy::Require {
         scan.barcodes.retain(|barcode| {
-            let keep = !read::is_retail(barcode.format.as_str()) || barcode.ean_add_on.is_some();
+            let keep = !read::is_retail(barcode.format) || barcode.ean_add_on.is_some();
             if !keep {
                 withheld.push((barcode.format, barcode.polygon));
             }

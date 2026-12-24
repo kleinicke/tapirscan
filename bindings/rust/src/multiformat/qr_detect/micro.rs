@@ -6,6 +6,7 @@
 use super::gray_finders::GrayFinder;
 use super::micro_gray;
 use super::{Finder, distance, map, outer, outline, sample};
+use crate::Format;
 use crate::multiformat::gray_sample::Frame;
 use crate::multiformat::numeric::{f32_isize, usize_f32};
 use crate::multiformat::{Detection, micro_qr, qr, regions};
@@ -206,7 +207,7 @@ fn candidate(image: &[bool], w: usize, h: usize, grid: [f32; 8]) -> Option<Candi
 /// The read of a symbol of side `n` sampled on the grid `t`.
 fn detection(read: qr::Payload, n: usize, t: &[f32; 8], support: usize) -> Detection {
     let polygon = outline(n, |x, y| map(t, x, y));
-    Detection::from_payload("MicroQRCode", read, polygon, support)
+    Detection::from_payload(Format::MicroQrCode, read, polygon, support)
 }
 
 fn decode_finder(
@@ -287,7 +288,7 @@ fn decode_finder(
     }
     // Undecoded coverage: the best-localized orientation that failed to decode.
     if let Some((score, polygon)) = region {
-        regions.add("MicroQRCode", polygon, score, finder.support);
+        regions.add(Format::MicroQrCode, polygon, score, finder.support);
     }
     None
 }

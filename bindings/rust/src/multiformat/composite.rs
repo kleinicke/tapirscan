@@ -11,6 +11,7 @@
 //! The text is the raw element string with GS (29) between fields that need
 //! one, as `DataBar` Expanded and GS1-128 report it; the linear part comes first.
 
+use crate::Format;
 use crate::multiformat::bit_reader::Bits;
 use crate::multiformat::expanded::{general, general_from};
 use crate::multiformat::gs1::{ai_length, predefined_length};
@@ -203,13 +204,13 @@ fn fields(text: &str) -> Option<bool> {
 
 /// The element string of a linear GS1 symbol's text, or `None` for formats
 /// that cannot carry a composite component.
-pub fn linear_element_string(format: &str, text: &str) -> Option<String> {
+pub fn linear_element_string(format: Format, text: &str) -> Option<String> {
     let digits = |n: usize| text.len() == n && text.bytes().all(|b| b.is_ascii_digit());
     match format {
-        "EAN13" if digits(13) => Some(format!("010{text}")),
-        "UPCA" if digits(12) => Some(format!("0100{text}")),
-        "EAN8" if digits(8) => Some(format!("01000000{text}")),
-        "UPCE" if digits(8) => {
+        Format::Ean13 if digits(13) => Some(format!("010{text}")),
+        Format::Upca if digits(12) => Some(format!("0100{text}")),
+        Format::Ean8 if digits(8) => Some(format!("01000000{text}")),
+        Format::Upce if digits(8) => {
             let d: Vec<u8> = text.bytes().map(|b| b - b'0').collect();
             let upca: String = linear::expand_upce(&d)
                 .iter()
@@ -217,7 +218,9 @@ pub fn linear_element_string(format: &str, text: &str) -> Option<String> {
                 .collect();
             Some(format!("0100{upca}"))
         }
-        "DataBar" | "DataBarLimited" | "DataBarExpanded" | "Code128" => Some(text.to_owned()),
+        Format::DataBar | Format::DataBarLimited | Format::DataBarExpanded | Format::Code128 => {
+            Some(text.to_owned())
+        }
         _ => None,
     }
 }
@@ -324,7 +327,7 @@ mod tests {
 
     #[test]
     fn combines_with_the_linear_part() {
-        let ean = linear_element_string("EAN13", "3312345678903").unwrap();
+        let ean = linear_element_string(Format::Ean13, "3312345678903").unwrap();
         assert_eq!(ean, "0103312345678903");
         assert_eq!(
             combine(&ean, "10ABC"),
@@ -339,18 +342,18 @@ mod tests {
             "0103312345678903310300123410X"
         );
         assert_eq!(
-            linear_element_string("UPCE", "01234565").unwrap(),
+            linear_element_string(Format::Upce, "01234565").unwrap(),
             "0100012345000065"
         );
         assert_eq!(
-            linear_element_string("EAN8", "12345670").unwrap(),
+            linear_element_string(Format::Ean8, "12345670").unwrap(),
             "0100000012345670"
         );
         assert_eq!(
-            linear_element_string("UPCA", "012345678905").unwrap(),
+            linear_element_string(Format::Upca, "012345678905").unwrap(),
             "0100012345678905"
         );
-        assert!(linear_element_string("QRCode", "x").is_none());
+        assert!(linear_element_string(Format::QrCode, "x").is_none());
     }
 
     /// Byte compaction data of Zint's CC-B

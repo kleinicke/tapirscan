@@ -1,16 +1,21 @@
 //! The typed evidence of a read that all readers share.
 use crate::Format;
-use crate::multiformat::{Detection, StructuredAppend};
+use crate::multiformat::formats::{
+    AZTEC, CODABAR, CODE39, CODE93, CODE128, DATA_BAR, DATA_BAR_EXPANDED, DATA_MATRIX, DOT_CODE,
+    EAN8, EAN13, ITF, MAXI_CODE, MICRO_PDF417, MICRO_QR_CODE, PDF417, QR_CODE, RETAIL_MASK,
+    RMQR_CODE, UPCA,
+};
+use crate::multiformat::{Detection, StructuredAppend, linear};
 use crate::scanner::Quad;
 use serde::Serialize;
 
-#[derive(Clone, Debug, Default, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub(crate) struct Read {
     /// The retained outline combines rows and cannot seed a single-profile ownership proof.
     #[serde(skip)]
     pub assembled_rows: bool,
     pub text: String,
-    pub format: String,
+    pub format: Format,
     pub polygon: Quad,
     pub support: u64,
     #[serde(skip_serializing_if = "Option::is_none", rename = "bytes")]
@@ -53,79 +58,95 @@ pub(crate) const FIRST_LINEAR_SUPPORT: u64 = 3;
 /// Code 39 has no required checksum, so ending a scan on it takes more agreeing rows.
 const FIRST_CODE39_SUPPORT: u64 = 6;
 
-pub(crate) fn matrix_first(format: &str) -> bool {
-    matches!(
-        format,
-        "QRCode"
-            | "MicroQRCode"
-            | "RMQRCode"
-            | "DataMatrix"
-            | "Aztec"
-            | "MaxiCode"
-            | "PDF417"
-            | "MicroPDF417"
-            | "DotCode"
-    )
+/// Formats of which one read ends a first-hit scan.
+const MATRIX_FIRST: u64 = QR_CODE
+    | MICRO_QR_CODE
+    | RMQR_CODE
+    | DATA_MATRIX
+    | AZTEC
+    | MAXI_CODE
+    | PDF417
+    | MICRO_PDF417
+    | DOT_CODE;
+pub(crate) fn matrix_first(format: Format) -> bool {
+    format as u64 & MATRIX_FIRST != 0
 }
 
 /// Whether `format` is one of the EAN and UPC formats.
-pub(crate) fn is_retail(format: &str) -> bool {
-    matches!(format, "EAN13" | "UPCA" | "EAN8" | "UPCE")
+pub(crate) fn is_retail(format: Format) -> bool {
+    format as u64 & RETAIL_MASK != 0
 }
 
 impl Read {
+    /// A read of the symbol `polygon` that states nothing beyond its `text`.
+    pub fn new(format: Format, text: String, polygon: Quad, support: u64) -> Self {
+        Self {
+            assembled_rows: false,
+            text,
+            format,
+            polygon,
+            support,
+            payload_bytes: None,
+            codabar_start_stop: None,
+            gs1: None,
+            reader_initialization: None,
+            linked: false,
+            structured_append: None,
+            payload: ReaderPayload::default(),
+            rank: None,
+            sources: Vec::new(),
+        }
+    }
+
     pub(crate) fn can_stop_early(&self) -> bool {
-        matrix_first(&self.format)
-            || (matches!(
-                self.format.as_str(),
-                "EAN13" | "UPCA" | "EAN8" | "Code128" | "Code93" | "DataBar" | "DataBarExpanded"
-            ) && self.support >= FIRST_LINEAR_SUPPORT)
-            || (matches!(self.format.as_str(), "Code39" | "ITF" | "Codabar")
-                && self.support >= FIRST_CODE39_SUPPORT)
+        const CHECKED: u64 = EAN13 | UPCA | EAN8 | CODE128 | CODE93 | DATA_BAR | DATA_BAR_EXPANDED;
+        let is_in = |mask| self.format as u64 & mask != 0;
+        matrix_first(self.format)
+            || is_in(CHECKED) && self.support >= FIRST_LINEAR_SUPPORT
+            || is_in(CODE39 | ITF | CODABAR) && self.support >= FIRST_CODE39_SUPPORT
     }
 
     #[cfg(test)]
     pub fn ean13(digits: [u8; 13], polygon: Quad, support: u64) -> Self {
+        let text = digits.iter().map(|d| char::from(b'0' + d)).collect();
+        Self::new(Format::Ean13, text, polygon, support)
+    }
+
+    /// The symbol `polygon` whose bars hold `value`.
+    pub fn from_linear(value: linear::Read, polygon: Quad, support: u64) -> Self {
+        let read = Self::additional(Detection::from_linear(value, [[0.; 2]; 4], 0));
         Self {
-            text: digits.iter().map(|d| char::from(b'0' + d)).collect(),
-            format: "EAN13".into(),
             polygon,
             support,
-            ..Self::default()
+            ..read
         }
     }
 
     pub fn additional(value: Detection) -> Self {
         // These readers determine the flag; for the others false only means "not reported".
-        let reader_initialization = match value.format.as_str() {
-            "DataMatrix" | "PDF417" | "MicroPDF417" | "Aztec" | "MaxiCode" => {
-                Some(value.reader_initialization)
-            }
-            _ => value.reader_initialization.then_some(true),
-        };
+        const DETERMINED: u64 = DATA_MATRIX | PDF417 | MICRO_PDF417 | AZTEC | MAXI_CODE;
+        let flag = value.reader_initialization;
+        let reported = flag || value.format as u64 & DETERMINED != 0;
+        let polygon = value.polygon.map(|point| point.map(f64::from));
         Self {
             assembled_rows: value.assembled_rows,
-            text: value.text,
-            format: value.format,
-            polygon: value.polygon.map(|point| point.map(f64::from)),
-            support: value.support as u64,
             payload_bytes: value.bytes,
             codabar_start_stop: value.codabar_start_stop,
             gs1: Some(value.gs1),
-            reader_initialization,
+            reader_initialization: reported.then_some(flag),
             linked: value.linked,
             structured_append: value.structured_append,
             payload: ReaderPayload {
                 error: Some(f64::from(value.error)),
             },
-            ..Self::default()
+            ..Self::new(value.format, value.text, polygon, value.support as u64)
         }
     }
 
     pub fn into_public(self) -> crate::types::Barcode {
         crate::types::Barcode {
             text: self.text,
-            format: format(&self.format).expect("readers name known formats"),
+            format: self.format,
             polygon: self.polygon,
             support: self.support,
             payload_bytes: self.payload_bytes,
@@ -147,47 +168,51 @@ impl Read {
     }
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug)]
 pub(crate) struct Region {
-    pub format: String,
-    pub text: String,
+    /// Suspected symbology, or `None` when unknown.
+    pub format: Option<Format>,
     pub polygon: Quad,
     pub support: u64,
-    #[serde(rename = "localizationScore", skip_serializing_if = "Option::is_none")]
     pub localization_score: Option<f64>,
 }
 impl Region {
     pub fn unknown(polygon: Quad) -> Self {
         Self {
-            format: "Unknown".into(),
-            text: String::new(),
+            format: None,
             polygon,
             support: 0,
             localization_score: None,
         }
     }
+    /// The region as diagnostics list it.
+    pub fn diagnostics(&self) -> serde_json::Value {
+        let mut value = serde_json::json!({
+            "format": self.format.map_or("Unknown", Format::as_str), "text": "",
+            "polygon": self.polygon, "support": self.support,
+        });
+        if let Some(score) = self.localization_score {
+            value["localizationScore"] = score.into();
+        }
+        value
+    }
     pub fn into_public(self) -> crate::types::UndecodedRegion {
         crate::types::UndecodedRegion {
-            format: format(&self.format),
+            format: self.format,
             polygon: self.polygon,
         }
     }
 }
 
-/// The format of a schema name.
-fn format(name: &str) -> Option<Format> {
-    let mut formats = Format::ALL.iter().copied();
-    formats.find(|format| format.as_str() == name)
-}
-
 #[cfg(test)]
 mod tests {
     use super::{FIRST_CODE39_SUPPORT, Read};
+    use crate::Format;
 
     #[test]
     fn code39_needs_more_rows_than_checked_formats_to_end_a_scan() {
         let mut read = Read::ean13([0; 13], [[0.0; 2]; 4], 0);
-        read.format = "Code39".into();
+        read.format = Format::Code39;
         read.support = FIRST_CODE39_SUPPORT - 1;
         assert!(!read.can_stop_early());
         read.support = FIRST_CODE39_SUPPORT;

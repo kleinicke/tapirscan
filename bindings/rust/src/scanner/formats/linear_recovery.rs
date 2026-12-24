@@ -1,10 +1,12 @@
 //! Ordered, bounded recovery of linear symbols inside localized source regions.
 use super::{
-    BOXED_LINEAR, PRIMARY_RETAIL, first_result, is_label_sheet_sized, is_large_frame,
+    BOXED_LINEAR, PRIMARY_RETAIL, SHORT_RETAIL, first_result, is_label_sheet_sized, is_large_frame,
     is_linear_read, requested,
 };
+use crate::Format;
 use crate::multiformat::formats::{
-    CODABAR, CODE39, CODE93, CODE128, DATA_BAR, DATA_BAR_EXPANDED, EAN8, ITF, RETAIL_MASK,
+    CODABAR, CODE11, CODE39, CODE93, CODE128, DATA_BAR, DATA_BAR_EXPANDED, DATALOGIC25, EAN8,
+    IATA25, INDUSTRIAL25, ITF, MATRIX25, MSI_PLESSEY, PHARMACODE, RETAIL_MASK, TELEPEN_NUMERIC,
 };
 use crate::multiformat::numeric::usize_f64;
 use crate::multiformat::{fast_profile, stripes};
@@ -136,30 +138,39 @@ fn read_boxes(
         let known: Vec<_> = known.iter().chain(&reads).cloned().collect();
         let found = fast_linear::recover_gray_linear(image, rest, &gray, &known, sampler);
         reads.extend(found.into_iter().filter(|read| {
-            read.format != "MSIPlessey"
+            read.format != Format::MsiPlessey
                 || (read.payload.error).is_some_and(|error| error <= FINE_MSI_RESIDUAL)
         }));
     }
-    reads.retain(|read| read.format != "ITF" || read.text.len() >= itf_digits);
+    reads.retain(|read| read.format != Format::Itf || read.text.len() >= itf_digits);
     reads
 }
 
 /// The number of different values among `reads`.
 fn values(reads: &[Read]) -> usize {
-    let mut values: Vec<_> = reads.iter().map(|r| (&r.format, &r.text)).collect();
+    let mut values: Vec<_> = reads.iter().map(|r| (r.format as u64, &r.text)).collect();
     values.sort_unstable();
     values.dedup();
     values.len()
 }
 
+/// Formats whose reads are often those of a part of a longer symbol, however long they are.
+const WEAK: u64 = SHORT_RETAIL
+    | MSI_PLESSEY
+    | PHARMACODE
+    | INDUSTRIAL25
+    | IATA25
+    | MATRIX25
+    | DATALOGIC25
+    | TELEPEN_NUMERIC
+    | CODE11;
+
 /// Whether a part of a longer symbol often reads as such a short or weakly checked value.
 fn is_weak(read: &Read) -> bool {
-    match read.format.as_str() {
-        "ITF" => read.text.len() < FINE_ITF_DIGITS,
-        "Codabar" | "Code39" => read.text.len() < 5,
-        "UPCE" | "EAN8" | "MSIPlessey" | "Pharmacode" | "Industrial25" | "IATA25" | "Matrix25"
-        | "Datalogic25" | "TelepenNumeric" | "Code11" => true,
-        _ => false,
+    match read.format {
+        Format::Itf => read.text.len() < FINE_ITF_DIGITS,
+        Format::Codabar | Format::Code39 => read.text.len() < 5,
+        format => format as u64 & WEAK != 0,
     }
 }
 
@@ -336,7 +347,7 @@ impl Scanner {
                 && reads
                     .iter()
                     .chain(found.iter())
-                    .any(|read| read.format == "Code128");
+                    .any(|read| read.format == Format::Code128);
             if oriented_mask != 0 && (!linear_read || (label_sheet && (retail.is_none() || large)))
             {
                 let stripes = self.localizer.detect_sparse(image);
@@ -362,7 +373,7 @@ impl Scanner {
                 && large
                 && reads
                     .iter()
-                    .filter(|read| matches!(read.format.as_str(), "EAN13" | "UPCA"))
+                    .filter(|read| matches!(read.format, Format::Ean13 | Format::Upca))
                     .count()
                     >= RETAIL_BATCH_READS
             {

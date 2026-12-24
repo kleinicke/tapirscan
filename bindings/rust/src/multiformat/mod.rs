@@ -82,6 +82,7 @@ pub mod small_symbols;
 pub mod stripes;
 mod telepen;
 pub mod two_of_five;
+use crate::Format;
 use crate::multiformat::numeric::{usize_f32, usize_u32};
 use serde::Serialize;
 
@@ -103,7 +104,7 @@ pub struct StructuredAppend {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parity: Option<u8>,
 }
-#[derive(Clone, Default)]
+#[derive(Clone)]
 #[expect(
     clippy::struct_excessive_bools,
     reason = "Row assembly, reader-initialization, GS1 and linkage flags are independent read properties."
@@ -118,7 +119,7 @@ pub struct Detection {
     /// The GS1 linkage flag of a `DataBar` symbol: a 2D component belongs to it.
     pub linked: bool,
     pub codabar_start_stop: Option<&'static str>,
-    pub format: String,
+    pub format: Format,
     pub text: String,
     pub polygon: [[f32; 2]; 4],
     pub support: usize,
@@ -126,9 +127,42 @@ pub struct Detection {
     pub gs1: bool,
 }
 impl Detection {
+    /// A symbol that states nothing beyond its `text`.
+    pub fn new(
+        format: Format,
+        text: String,
+        polygon: [[f32; 2]; 4],
+        support: usize,
+        error: f32,
+    ) -> Self {
+        Self {
+            assembled_rows: false,
+            bytes: None,
+            structured_append: None,
+            reader_initialization: false,
+            linked: false,
+            codabar_start_stop: None,
+            format,
+            text,
+            polygon,
+            support,
+            error,
+            gs1: false,
+        }
+    }
+    /// The symbol with the corners `polygon` whose bars hold the decoded `read`.
+    pub fn from_linear(read: linear::Read, polygon: [[f32; 2]; 4], support: usize) -> Self {
+        Self {
+            reader_initialization: read.reader_initialization,
+            linked: read.linked,
+            codabar_start_stop: read.codabar_start_stop,
+            gs1: read.gs1,
+            ..Self::new(read.format, read.text, polygon, support, read.error)
+        }
+    }
     /// The symbol of `format` with the corners `polygon` that holds the decoded `read`.
     pub fn from_payload(
-        format: &str,
+        format: Format,
         read: qr::Payload,
         polygon: [[f32; 2]; 4],
         support: usize,
@@ -137,13 +171,14 @@ impl Detection {
             bytes: Some(read.bytes),
             structured_append: read.structured_append,
             reader_initialization: read.reader_initialization,
-            format: format.into(),
-            text: read.text,
-            polygon,
-            support,
-            error: usize_f32(read.corrected),
             gs1: read.gs1,
-            ..Self::default()
+            ..Self::new(
+                format,
+                read.text,
+                polygon,
+                support,
+                usize_f32(read.corrected),
+            )
         }
     }
 }
@@ -710,11 +745,11 @@ mod qr_speed_regressions {
 fn suppress_itf_fragments(reads: &mut Vec<Detection>) {
     let mut keep = vec![true; reads.len()];
     for (i, short) in reads.iter().enumerate() {
-        if short.format != "ITF" {
+        if short.format != Format::Itf {
             continue;
         }
         for long in reads.iter() {
-            if long.format != "ITF"
+            if long.format != Format::Itf
                 || long.text.len() <= short.text.len()
                 || long.support < short.support.saturating_mul(2)
                 || !long
@@ -781,16 +816,13 @@ fn suppress_itf_fragments(reads: &mut Vec<Detection>) {
 #[cfg(test)]
 mod itf_fragment_tests {
     use super::{Detection, suppress_itf_fragments};
+    use crate::Format;
 
     #[test]
     fn a_nearby_thin_symbol_is_not_a_fragment_of_the_long_one() {
-        let read = |text: &str, top, bottom, support| Detection {
-            format: "ITF".into(),
-            text: text.into(),
-            polygon: [[0., top], [100., top], [100., bottom], [0., bottom]],
-            support,
-            error: 0.,
-            ..Detection::default()
+        let read = |text: &str, top, bottom, support| {
+            let polygon = [[0., top], [100., top], [100., bottom], [0., bottom]];
+            Detection::new(Format::Itf, text.into(), polygon, support, 0.)
         };
         let long = read("123456789012", 0., 120., 60);
         let mut adjacent = vec![long.clone(), read("345678", 122., 128., 3)];

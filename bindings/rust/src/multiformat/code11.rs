@@ -8,6 +8,7 @@
 //! The text is the printed characters with their check digits, as Zint shows
 //! them.
 
+use crate::Format;
 use crate::multiformat::linear::{MIN_MODULE, Read, full_quiet_zones};
 use crate::multiformat::numeric::usize_f32;
 
@@ -150,15 +151,8 @@ fn finish(r: &[f32], s: usize, end: usize, values: &[usize]) -> Option<Read> {
     if error > 0.2 {
         return None;
     }
-    Some(Read {
-        decoded: true,
-        format: "Code11",
-        text: values.iter().map(|&v| char::from(ALPHABET[v])).collect(),
-        start: s,
-        end,
-        error,
-        ..Read::default()
-    })
+    let text = values.iter().map(|&v| char::from(ALPHABET[v])).collect();
+    Some(Read::new(Format::Code11, text, [s, end], error))
 }
 
 #[cfg(test)]
@@ -238,7 +232,10 @@ mod tests {
             let symbol = runs(text, module, spread);
             let reads = decode_runs(&symbol, false, CODE11);
             assert_eq!(reads.len(), 1, "{text}");
-            assert_eq!((reads[0].format, reads[0].text.as_str()), ("Code11", text));
+            assert_eq!(
+                (reads[0].format, reads[0].text.as_str()),
+                (Format::Code11, text)
+            );
             assert!(decode_runs(&symbol, false, !CODE11).is_empty());
             let mut cut = symbol.clone();
             cut[0] = 3.;

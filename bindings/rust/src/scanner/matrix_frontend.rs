@@ -160,6 +160,7 @@ fn scan_with(
 #[cfg(test)]
 mod tests {
     use super::{concurrent, scan_with};
+    use crate::Format;
     use crate::multiformat::formats::{AZTEC, DATA_MATRIX, MAXI_CODE, PDF417, QR_CODE};
     use crate::multiformat::{Detection, Scan, binarization};
     use crate::scanner::Effort;
@@ -184,10 +185,13 @@ mod tests {
     #[test]
     fn concurrent_groups_keep_their_order() {
         let scan = |selected: u64, level: usize| Scan {
-            barcodes: vec![Detection {
-                text: format!("{selected} {level}"),
-                ..Detection::default()
-            }],
+            barcodes: vec![Detection::new(
+                Format::QrCode,
+                format!("{selected} {level}"),
+                [[0.; 2]; 4],
+                1,
+                0.,
+            )],
             ..Scan::default()
         };
         let texts = |groups: &[(u64, usize)]| -> Vec<_> {

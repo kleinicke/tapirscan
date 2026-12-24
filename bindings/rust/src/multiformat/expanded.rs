@@ -1,5 +1,6 @@
 //! Independent GS1 `DataBar Expanded` (single-row) decoder and GS1 bit parser.
 
+use crate::Format;
 use crate::multiformat::bit_reader::Bits;
 use crate::multiformat::databar::{Pattern, compositions, key, lookup_character, match_finder};
 use crate::multiformat::databar_tables::{
@@ -367,16 +368,11 @@ pub fn decode(r: &[f32], s: usize) -> Option<Read> {
     if check.0 % 211 != checksum % 211 {
         return None;
     }
+    let error = err / usize_f32(symbols + blocks);
     Some(Read {
-        decoded: true,
-        format: "DataBarExpanded",
-        text: payload(&words)?,
-        start: s,
-        end,
-        error: err / usize_f32(symbols + blocks),
         gs1: true,
         linked: linked(&words),
-        ..Read::default()
+        ..Read::new(Format::DataBarExpanded, payload(&words)?, [s, end], error)
     })
 }
 #[cfg(test)]
@@ -678,17 +674,14 @@ impl Stacked {
                 return;
             }
             let polygon = databar::slanted_outline(&pieces, step);
+            let blocks = || path.iter().map(|&i| &self.blocks[i]);
+            let support = blocks().map(|block| block.support).sum();
+            let error = blocks().map(|block| block.left.2).sum::<f32>() / usize_f32(path.len());
             out.push(Detection {
                 assembled_rows: true,
                 linked: linked(&words),
-                format: "DataBarExpanded".into(),
-                text,
-                polygon,
-                support: path.iter().map(|&i| self.blocks[i].support).sum(),
-                error: path.iter().map(|&i| self.blocks[i].left.2).sum::<f32>()
-                    / usize_f32(path.len()),
                 gs1: true,
-                ..Detection::default()
+                ..Detection::new(Format::DataBarExpanded, text, polygon, support, error)
             });
             return;
         }

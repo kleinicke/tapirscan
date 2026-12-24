@@ -10,6 +10,7 @@
 //!
 //! The text is the six digits in their natural order and the check digit.
 
+use crate::Format;
 use crate::multiformat::linear::{MIN_MODULE, Read};
 
 /// Gaps between a digit's four bars, in four-module pitches.
@@ -104,19 +105,12 @@ pub(crate) fn decode(r: &[f32], s: usize) -> Option<Read> {
         .chain(&forward[6..])
         .map(|&d| char::from(b'0' + d))
         .collect();
-    Some(Read {
-        decoded: true,
-        format: "KoreaPost",
-        text,
-        start: s,
-        end,
-        error: 0.,
-        ..Read::default()
-    })
+    Some(Read::new(Format::KoreaPost, text, [s, end], 0.))
 }
 
 #[cfg(test)]
 mod tests {
+    use crate::Format;
     use crate::multiformat::linear::{KOREA_POST, decode as decode_runs};
 
     /// Bar/space widths per digit after Zint's `KoreaTable`, bar first.
@@ -205,7 +199,7 @@ mod tests {
             assert_eq!(reads.len(), 1, "{data}");
             assert_eq!(
                 (reads[0].format, reads[0].text.as_str()),
-                ("KoreaPost", text)
+                (Format::KoreaPost, text)
             );
             assert!(decode_runs(&symbol, false, !KOREA_POST).is_empty());
             let reversed: Vec<f32> = symbol.iter().rev().copied().collect();

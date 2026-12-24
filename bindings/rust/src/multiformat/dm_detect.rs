@@ -1,4 +1,5 @@
 //! Component hull proposals with ECC200 border scoring and projective sampling.
+use crate::Format;
 use crate::multiformat::numeric::{f32_isize, f32_usize, usize_f32};
 use crate::multiformat::qr_detect::map;
 use crate::multiformat::{
@@ -1692,7 +1693,7 @@ fn fitting_grids(
 fn detection(read: qr::Payload, polygon: [Point; 4], error: f32) -> Detection {
     Detection {
         error,
-        ..Detection::from_payload("DataMatrix", read, polygon, 1)
+        ..Detection::from_payload(Format::DataMatrix, read, polygon, 1)
     }
 }
 
@@ -1760,7 +1761,7 @@ fn detect_with_retries(
                 }
                 if sample_grid(image, [w, h], &t, [size.w, size.h], &mut matrix) {
                     if score <= region_limit {
-                        regions.add("DataMatrix", polygon, 1. - score, 1);
+                        regions.add(Format::DataMatrix, polygon, 1. - score, 1);
                     }
                     if let Some((read, flipped)) = datamatrix::decode_grid(&matrix, size.w, size.h)
                     {
@@ -2310,7 +2311,7 @@ mod region_error_tests {
         let found: Vec<_> = regions
             .candidates
             .iter()
-            .filter(|region| region.format == "DataMatrix")
+            .filter(|region| region.format == Format::DataMatrix)
             .collect();
         // The damaged border is only fair: a region it records scores below a clean one.
         assert!(

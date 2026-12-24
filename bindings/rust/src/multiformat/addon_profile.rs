@@ -18,6 +18,7 @@
 //! The blur kernel is a cubic B-spline (close to a Gaussian); its integral is a
 //! piecewise polynomial, so results do not depend on platform `exp` implementations.
 
+use crate::Format;
 use crate::multiformat::linear::{DIGITS, PARITY, UPC_PARITY, supplement_parity};
 use crate::multiformat::numeric::{f32_u8, f32_usize, usize_f32};
 use crate::multiformat::{linear, refine_run_offsets_into, run_offsets_into, threshold_into};
@@ -107,7 +108,7 @@ pub fn read(
     width: usize,
     height: usize,
     polygon: &[[f32; 2]; 4],
-    format: &str,
+    format: Format,
     text: &str,
     profiles: usize,
 ) -> Option<String> {
@@ -225,7 +226,7 @@ fn read_runs(
     width: usize,
     height: usize,
     symbol: &Geometry,
-    format: &str,
+    format: Format,
     text: &str,
 ) -> Option<String> {
     let reach = TRAILING_MODULES * symbol.length / symbol.span;
@@ -264,11 +265,11 @@ fn digits(text: &str) -> Option<Vec<u8>> {
 }
 
 /// Bars of a decoded retail symbol in modules from its first bar, and its width in modules.
-fn main_pattern(format: &str, text: &str) -> Option<(Vec<(f32, f32)>, f32)> {
+fn main_pattern(format: Format, text: &str) -> Option<(Vec<(f32, f32)>, f32)> {
     let d = digits(text)?;
     let mut runs = vec![1u8, 1, 1];
     match (format, d.len()) {
-        ("EAN13", 13) | ("UPCA", 12) => {
+        (Format::Ean13, 13) | (Format::Upca, 12) => {
             let (first, rest) = if d.len() == 13 {
                 (d[0], &d[1..])
             } else {
@@ -284,7 +285,7 @@ fn main_pattern(format: &str, text: &str) -> Option<(Vec<(f32, f32)>, f32)> {
             }
             runs.extend([1, 1, 1]);
         }
-        ("EAN8", 8) => {
+        (Format::Ean8, 8) => {
             for &digit in &d[..4] {
                 runs.extend(code_runs(digit, false));
             }
@@ -294,7 +295,7 @@ fn main_pattern(format: &str, text: &str) -> Option<(Vec<(f32, f32)>, f32)> {
             }
             runs.extend([1, 1, 1]);
         }
-        ("UPCE", 8) if d[0] <= 1 => {
+        (Format::Upce, 8) if d[0] <= 1 => {
             let parity = UPC_PARITY[usize::from(d[7])] ^ if d[0] == 1 { 63 } else { 0 };
             for (i, &digit) in d[1..7].iter().enumerate() {
                 runs.extend(code_runs(digit, parity & (1 << (5 - i)) != 0));
@@ -1548,7 +1549,7 @@ mod tests {
     /// A generated label: a retail symbol, optional supplements and clutter, blurred
     /// with the reader's own kernel and sampled one pixel per column.
     struct Scene<'a> {
-        format: &'a str,
+        format: Format,
         text: &'a str,
         /// Supplement printed on every row, and a different one on the lower half.
         supplement: Option<&'a str>,
@@ -1567,7 +1568,7 @@ mod tests {
     }
 
     const SCENE: Scene<'static> = Scene {
-        format: "EAN13",
+        format: Format::Ean13,
         text: "9781234567897",
         supplement: None,
         lower: None,
@@ -1695,9 +1696,9 @@ mod tests {
     #[test]
     fn reads_supplements_of_every_retail_format() {
         for (format, text, supplement) in [
-            ("UPCA", "012345678905", "24"),
-            ("UPCE", "01234565", "51234"),
-            ("EAN8", "96385074", "12"),
+            (Format::Upca, "012345678905", "24"),
+            (Format::Upce, "01234565", "51234"),
+            (Format::Ean8, "96385074", "12"),
         ] {
             let scene = Scene {
                 format,

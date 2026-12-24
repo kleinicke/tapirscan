@@ -1,5 +1,6 @@
 //! Bounded rMQR finder search with format-first rejection and timing refinement.
 use super::{map, outer};
+use crate::Format;
 use crate::multiformat::numeric::{f32_usize, usize_f32 as f};
 use crate::multiformat::{Detection, binarization, qr, regions, rmqr, rmqr_tables as tables};
 
@@ -352,7 +353,7 @@ pub fn detect(
                 let polygon = [[0., 0.], [f(cols), 0.], [f(cols), f(rows)], [0., f(rows)]]
                     .map(|[x, y]| map(&refined, x, y));
                 if score(image, size, &refined, version) * 8 <= 2 * (cols - 20) {
-                    regions.add("RMQRCode", polygon, 0.9, finder.support);
+                    regions.add(Format::RmQrCode, polygon, 0.9, finder.support);
                 }
                 // Binary samples on the finder frame and its affine fit, then gray
                 // samples on a perspective fit for wide symbols.
@@ -373,7 +374,7 @@ pub fn detect(
                         let polygon = [[0., 0.], [f(cols), 0.], [f(cols), f(rows)], [0., f(rows)]]
                             .map(|[x, y]| map(&t, x, y));
                         results.push(Detection::from_payload(
-                            "RMQRCode",
+                            Format::RmQrCode,
                             payload,
                             polygon,
                             finder.support,

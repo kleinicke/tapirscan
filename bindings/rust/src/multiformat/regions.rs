@@ -1,5 +1,6 @@
 //! Localized candidates survive payload failure. Scores describe geometry/template
 //! agreement and are not calibrated probabilities of a correct decode.
+use crate::Format;
 use crate::multiformat::{Detection, numeric::f64_f32, outline::overlap_quads};
 type Quad = [[f32; 2]; 4];
 pub fn area(p: &[[f32; 2]]) -> f32 {
@@ -62,7 +63,7 @@ pub(crate) fn inside(quad: &Quad, [x, y]: [f32; 2]) -> bool {
 }
 #[derive(Clone)]
 pub struct Region {
-    pub format: String,
+    pub format: Format,
     pub polygon: Quad,
     pub localization_score: f32,
     pub support: usize,
@@ -86,12 +87,12 @@ pub struct Regions {
     pub near_qr: bool,
 }
 impl Regions {
-    pub fn add(&mut self, format: &str, polygon: Quad, score: f32, support: usize) {
+    pub fn add(&mut self, format: Format, polygon: Quad, score: f32, support: usize) {
         if polygon.iter().flatten().any(|v| !v.is_finite()) || area(&polygon).abs() < 4. {
             return;
         }
         let region = Region {
-            format: format.into(),
+            format,
             polygon,
             localization_score: score,
             support,
@@ -124,15 +125,8 @@ impl Regions {
 mod tests {
     use super::*;
 
-    fn detection(format: &str, polygon: Quad) -> Detection {
-        Detection {
-            format: format.into(),
-            text: String::new(),
-            polygon,
-            support: 1,
-            error: 0.,
-            ..Detection::default()
-        }
+    fn detection(format: Format, polygon: Quad) -> Detection {
+        Detection::new(format, String::new(), polygon, 1, 0.)
     }
 
     const REGION: Quad = [[0., 0.], [100., 0.], [100., 100.], [0., 100.]];
@@ -152,8 +146,8 @@ mod tests {
     fn small_decoded_result_inside_aggregate_keeps_region() {
         let small = [[0., 0.], [20., 0.], [20., 20.], [0., 20.]];
         let mut regions = Regions::default();
-        regions.add("QRCode", REGION, 1., 1);
-        let (remaining, limited) = regions.finish(&[detection("QRCode", small)]);
+        regions.add(Format::QrCode, REGION, 1., 1);
+        let (remaining, limited) = regions.finish(&[detection(Format::QrCode, small)]);
         assert_eq!(remaining.len(), 1);
         assert!(!limited);
         assert!(region_coverage(&REGION, &small) < 0.7);
@@ -162,16 +156,16 @@ mod tests {
     #[test]
     fn fully_covered_region_is_removed() {
         let mut regions = Regions::default();
-        regions.add("QRCode", REGION, 1., 1);
-        let (remaining, _) = regions.finish(&[detection("QRCode", REGION)]);
+        regions.add(Format::QrCode, REGION, 1., 1);
+        let (remaining, _) = regions.finish(&[detection(Format::QrCode, REGION)]);
         assert!(remaining.is_empty());
     }
 
     #[test]
     fn different_format_does_not_suppress_region() {
         let mut regions = Regions::default();
-        regions.add("QRCode", REGION, 1., 1);
-        let (remaining, _) = regions.finish(&[detection("DataMatrix", REGION)]);
+        regions.add(Format::QrCode, REGION, 1., 1);
+        let (remaining, _) = regions.finish(&[detection(Format::DataMatrix, REGION)]);
         assert_eq!(remaining.len(), 1);
     }
 
@@ -180,8 +174,8 @@ mod tests {
         let reversed = [[0., 100.], [100., 100.], [100., 0.], [0., 0.]];
         assert!(region_coverage(&REGION, &reversed) >= 0.99);
         let mut regions = Regions::default();
-        regions.add("QRCode", REGION, 1., 1);
-        let (remaining, _) = regions.finish(&[detection("QRCode", reversed)]);
+        regions.add(Format::QrCode, REGION, 1., 1);
+        let (remaining, _) = regions.finish(&[detection(Format::QrCode, reversed)]);
         assert!(remaining.is_empty());
     }
 }

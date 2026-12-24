@@ -1,8 +1,9 @@
 //! Bounded source-pixel evidence for consolidating bands of one linear symbol.
-use crate::multiformat::linear;
+use crate::Format;
 use crate::multiformat::numeric::{f64_usize, usize_f64};
+use crate::scanner::format_registry::LINEAR_MASK;
 use crate::scanner::geometry::{distance, lerp};
-use crate::scanner::read::Read;
+use crate::scanner::read::{Read, is_retail};
 use crate::scanner::{Gray, Quad, geometry};
 mod area;
 
@@ -171,32 +172,9 @@ fn between(a: Row, b: Row, density: f64) -> Option<impl Iterator<Item = Row>> {
 }
 
 impl Read {
-    /// Record that `other`, a read of the same symbol, was merged into this one.
-    fn absorb(&mut self, other: Self) {
-        self.sources.extend(other.sources);
-    }
-
     /// Whether the read is a bar code, whose bars show where the symbol ends.
     fn supported(&self) -> bool {
-        !self.text.is_empty()
-            && (matches!(
-                self.format.as_str(),
-                "EAN13"
-                    | "UPCA"
-                    | "EAN8"
-                    | "UPCE"
-                    | "Code128"
-                    | "Code39"
-                    | "Code93"
-                    | "ITF"
-                    | "Codabar"
-                    | "Telepen"
-                    | "TelepenNumeric"
-                    | "DataBar"
-                    | "DataBarExpanded"
-                    | "DataBarLimited"
-                    | "MSIPlessey"
-            ) || linear::is_unchecked_opt_in(&self.format))
+        !self.text.is_empty() && self.format as u64 & LINEAR_MASK != 0
     }
 
     fn same_symbol(&self, other: &Self) -> bool {
@@ -217,14 +195,13 @@ fn longer(a: &Read, b: &Read) -> bool {
 // already established as a supported checksum-valid retail symbol, or an ITF one those of a
 // Code 39 symbol (whose nine-element characters fill the ten runs of an ITF digit pair).
 fn conflicts(weak: &Read, strong: &Read) -> bool {
-    let itf = weak.format == "ITF";
-    if strong.support < 3 || !(itf || weak.format == "DataBarLimited") {
+    let itf = weak.format == Format::Itf;
+    if strong.support < 3 || !(itf || weak.format == Format::DataBarLimited) {
         return false;
     }
-    match strong.format.as_str() {
-        "EAN13" | "UPCA" | "EAN8" | "UPCE" => (itf && weak.support <= 2) || longer(strong, weak),
-        "Code39" => itf && weak.support <= strong.support,
-        _ => false,
+    match strong.format {
+        Format::Code39 => itf && weak.support <= strong.support,
+        format => is_retail(format) && (itf && weak.support <= 2 || longer(strong, weak)),
     }
 }
 
@@ -246,7 +223,7 @@ fn merge_outlines(mut reads: Vec<Read>, evidence: &mut Evidence<'_>) -> Vec<Read
             same.then_some(other)
         });
         match owner {
-            Some(other) => other.absorb(read),
+            Some(other) => other.sources.extend(read.sources),
             None => result.push(read),
         }
     }
@@ -307,8 +284,8 @@ fn merge_areas(mut reads: Vec<Read>, evidence: &mut Evidence<'_>, geometry: bool
         owners.push((i, grown));
     }
     for (owner, read) in absorbed {
-        let other = std::mem::take(&mut reads[read]);
-        reads[owner].absorb(other);
+        let sources = std::mem::take(&mut reads[read].sources);
+        reads[owner].sources.extend(sources);
     }
     reads
         .into_iter()

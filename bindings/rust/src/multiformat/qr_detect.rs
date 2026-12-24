@@ -3,6 +3,7 @@
 mod gray_finders;
 mod micro;
 mod micro_gray;
+use crate::Format;
 use crate::multiformat::clusters::Clusters;
 use crate::multiformat::numeric::{
     f32_i32, f32_isize, f32_usize, f64_f32, i32_usize, usize_f32, usize_u32,
@@ -465,7 +466,7 @@ fn add_region(
     support: usize,
 ) {
     if let Some(score) = likeness(bits, n) {
-        regions.add("QRCode", polygon, score, support);
+        regions.add(Format::QrCode, polygon, score, support);
     }
 }
 /// Lower is more plausible: distance in modules, right-angle error and module spread.
@@ -1294,7 +1295,11 @@ pub fn evidence_retry(
     let evidence = symbols.qr
         && policy.evidence_retry
         && !regions.limited
-        && (regions.near_qr || regions.candidates.iter().any(|r| r.format == "QRCode"));
+        && (regions.near_qr
+            || regions
+                .candidates
+                .iter()
+                .any(|r| r.format == Format::QrCode));
     if !reads.is_empty() || !evidence {
         return;
     }
@@ -1608,7 +1613,12 @@ pub fn detect_symbols(
             }
             if let Some((payload, polygon)) = read {
                 let support = corners.support();
-                results.push(Detection::from_payload("QRCode", payload, polygon, support));
+                results.push(Detection::from_payload(
+                    Format::QrCode,
+                    payload,
+                    polygon,
+                    support,
+                ));
                 used.extend(finder_triple.map(Finder::clone));
             }
         }
@@ -1643,7 +1653,12 @@ pub fn detect_symbols(
             for ((payload, polygon), support) in reads {
                 let inside = |finder: &&Finder| regions::inside(&polygon, [finder.x, finder.y]);
                 used.extend(found.finders.iter().filter(inside).cloned());
-                results.push(Detection::from_payload("QRCode", payload, polygon, support));
+                results.push(Detection::from_payload(
+                    Format::QrCode,
+                    payload,
+                    polygon,
+                    support,
+                ));
             }
         }
     }

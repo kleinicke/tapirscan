@@ -9,6 +9,7 @@
 //! trimmed or framed label (`linear::clear_margins`). A symbol cut by the image edge
 //! is not read.
 
+use crate::Format;
 use crate::multiformat::linear::{
     ITF_DIGITS, MIN_MODULE, Read, after, clear_margins, level_cells, side_quiet, wide_bits,
 };
@@ -155,20 +156,14 @@ fn finish(r: &[f32], s: usize, stop: usize, digits: &[u8]) -> Option<Read> {
     if error > MAX_ERROR {
         return None;
     }
-    Some(Read {
-        decoded: true,
-        format: "Industrial25",
-        text: digits.iter().map(|&d| char::from(b'0' + d)).collect(),
-        start: s,
-        end,
-        error,
-        ..Read::default()
-    })
+    let text = digits.iter().map(|&d| char::from(b'0' + d)).collect();
+    Some(Read::new(Format::Industrial25, text, [s, end], error))
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::{START, STOP};
+    use crate::Format;
     use crate::multiformat::linear::{INDUSTRIAL25, ITF_DIGITS, decode};
 
     /// Runs of an Industrial 2 of 5 symbol with quiet zones, wide ratio and ink spread.
@@ -201,7 +196,7 @@ pub(crate) mod tests {
             assert_eq!(reads.len(), 1, "{text}");
             assert_eq!(
                 (reads[0].format, reads[0].text.as_str()),
-                ("Industrial25", text)
+                (Format::Industrial25, text)
             );
             let mut backward = forward;
             backward.reverse();

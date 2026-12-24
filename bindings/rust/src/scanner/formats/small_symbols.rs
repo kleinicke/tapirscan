@@ -2,6 +2,7 @@
 //! in the gray levels alone, small symbols from their outlines or on enlarged upright crops,
 //! and larger Data Matrix symbols from their outlines on reduced copies.
 use super::{Thresholds, centre_inside, matrix_retries, scan_reader_with};
+use crate::Format;
 use crate::multiformat::blurred_matrix::Reader;
 use crate::multiformat::formats::{AZTEC, DATA_MATRIX, MAXI_CODE, MICRO_QR_CODE, QR_CODE};
 use crate::multiformat::qr_detect::{FinderTriple, decode_gray, finder_triples, gray_finders};
@@ -179,7 +180,7 @@ fn read_finders(
         }
         let regions = scans.iter().flat_map(|scan| &scan.regions);
         let unread = regions.filter(|region| {
-            region.format == "QRCode" && !is_read(&region.polygon, scans, &barcodes)
+            region.format == Format::QrCode && !is_read(&region.polygon, scans, &barcodes)
         });
         let unread: Vec<_> = unread.take(REGIONS).collect();
         for region in unread {

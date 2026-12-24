@@ -1,5 +1,6 @@
 //! Refine an already decoded linear symbol using bar direction and cross-row
 //! texture continuity. This never creates a payload or merges by text alone.
+use crate::multiformat::formats::{CODABAR, CODE39, CODE93, CODE128, ITF, RETAIL_MASK};
 use crate::multiformat::gray_sample::between;
 use crate::multiformat::numeric::{f32_isize, f32_usize, f64_f32, usize_f32};
 use crate::multiformat::{Detection, regions};
@@ -322,11 +323,11 @@ fn refine_axes(image: &[u8], width: usize, height: usize, quad: Quad, preserve_a
     })
 }
 
+/// The formats whose reads [`join_partial`] joins.
+const JOINED: u64 = RETAIL_MASK | CODE128 | CODE39 | CODE93 | ITF | CODABAR;
+
 fn join_partial(first_detection: &Detection, second_detection: &Detection) -> Option<Quad> {
-    if !matches!(
-        first_detection.format.as_str(),
-        "EAN13" | "UPCA" | "EAN8" | "UPCE" | "Code128" | "Code39" | "Code93" | "ITF" | "Codabar"
-    ) {
+    if first_detection.format as u64 & JOINED == 0 {
         return None;
     }
     let axis = [
@@ -416,16 +417,11 @@ pub(crate) fn distinct(reads: &mut Vec<Detection>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Format;
     use crate::multiformat::numeric::f32_u8;
     fn read(top: f32, bottom: f32) -> Detection {
-        Detection {
-            format: "EAN8".into(),
-            text: "20013233".into(),
-            polygon: [[20., top], [160., top], [160., bottom], [20., bottom]],
-            support: 3,
-            error: 0.,
-            ..Detection::default()
-        }
+        let polygon = [[20., top], [160., top], [160., bottom], [20., bottom]];
+        Detection::new(Format::Ean8, "20013233".into(), polygon, 3, 0.)
     }
     #[test]
     fn partial_fragments_join_but_separate_identical_symbols_survive() {
@@ -442,7 +438,7 @@ mod tests {
     #[test]
     fn matrix_duplicates_merge_without_collapsing_separate_copies() {
         let mut first = read(20., 160.);
-        first.format = "DataMatrix".into();
+        first.format = Format::DataMatrix;
         let mut duplicate = first.clone();
         duplicate.polygon = duplicate.polygon.map(|[x, y]| [x + 4., y - 3.]);
         let mut separate = first.clone();

@@ -12,6 +12,7 @@
 //! each check sum one pattern). The tests decode one Zint symbol per character
 //! group. Width ranking and decoding here are project-owned.
 
+use crate::Format;
 use crate::multiformat::databar_tables::LIMITED_CHECKS as CHECKS;
 use crate::multiformat::linear::{Read, pattern_error};
 use crate::multiformat::numeric::{f32_u8, usize_f32};
@@ -229,16 +230,12 @@ pub fn decode(r: &[f32], s: usize) -> Option<Read> {
     }
     let digits = format!("{value:013}");
     let check = databar::gtin_check(&digits);
+    let text = format!("01{digits}{check}");
+    let error = (left.2 + right.2 + check_error) / 3.;
     Some(Read {
-        decoded: true,
-        format: "DataBarLimited",
-        text: format!("01{digits}{check}"),
-        start: s,
-        end: s + 45,
-        error: (left.2 + right.2 + check_error) / 3.,
         gs1: true,
         linked,
-        ..Read::default()
+        ..Read::new(Format::DataBarLimited, text, [s, s + 45], error)
     })
 }
 
@@ -299,7 +296,7 @@ mod tests {
                 let found = read(&widths, scale).expect(digits);
                 let check = databar::gtin_check(digits);
                 assert_eq!(found.text, format!("01{digits}{check}"));
-                assert_eq!(found.format, "DataBarLimited");
+                assert_eq!(found.format, Format::DataBarLimited);
             }
         }
     }

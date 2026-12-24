@@ -1,5 +1,6 @@
 //! Row-address-driven `MicroPDF417` discovery. Rows vote by physical position;
 //! error correction assembles missing cells without inventing observed addresses.
+use crate::Format;
 use crate::multiformat::numeric::{f32_usize, usize_f32 as f};
 use crate::multiformat::{
     Detection, binarization, composite, micro_pdf417_tables as t, pdf417, qr, reed_prime, regions,
@@ -551,7 +552,7 @@ fn assemble(
             }
         }
         if let Some((polygon, support)) = region {
-            regions.add("MicroPDF417", polygon, 0.9, support);
+            regions.add(Format::MicroPdf417, polygon, 0.9, support);
         }
         result.extend(read);
     }
@@ -763,9 +764,9 @@ fn outlined(
             gs1: true,
             ..qr::Payload::default()
         };
-        ("GS1Composite", payload)
+        (Format::Gs1Composite, payload)
     } else {
-        pdf417::reported("MicroPDF417", pdf417::micro_payload(data)?)?
+        pdf417::reported(Format::MicroPdf417, pdf417::micro_payload(data)?)?
     };
     for (i, _) in group {
         used[i] = true;
@@ -1774,7 +1775,7 @@ mod tests {
         assert!(rescued(false).is_empty());
         let reads = rescued(true);
         assert_eq!(reads.len(), 1);
-        assert_eq!(reads[0].format, "GS1Composite");
+        assert_eq!(reads[0].format, Format::Gs1Composite);
         assert_eq!(reads[0].text, "1729052510T0MR5F7");
         assert!(!limited);
     }

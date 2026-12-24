@@ -8,6 +8,7 @@
 //! differ in where their block sits and where their L points, so any three
 //! assign roles, fix the module grid and the symbol size, and the function
 //! information decides between neighbouring sizes.
+use crate::Format;
 use crate::multiformat::numeric::{f32_isize, f32_usize, usize_f32};
 use crate::multiformat::qr_detect::{homography, map};
 use crate::multiformat::{Detection, binarization, han_xin, qr, regions, transition_offsets_into};
@@ -734,7 +735,7 @@ pub fn detect(
                             .map(|[x, y]| map(&t, x, y));
                         let support = decoded.iter().map(|&i| finders[i].support).sum();
                         regions.add(
-                            "HanXin",
+                            Format::HanXin,
                             polygon,
                             1. - f32::from(u16::try_from(errors).unwrap_or(68)) / 68.,
                             support,
@@ -742,7 +743,12 @@ pub fn detect(
                         for &i in &decoded {
                             used[i] = true;
                         }
-                        results.push(Detection::from_payload("HanXin", read, polygon, support));
+                        results.push(Detection::from_payload(
+                            Format::HanXin,
+                            read,
+                            polygon,
+                            support,
+                        ));
                         break 'roles;
                     }
                 }

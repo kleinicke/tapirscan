@@ -1,4 +1,5 @@
 use super::*;
+use crate::Format;
 
 #[test]
 fn contrast_shortcut_preserves_boundary_and_budget_semantics() {
@@ -240,10 +241,7 @@ fn equal_code93_labels_apart_stay_two() {
     }
     let read = |top, bottom| {
         let polygon = [[40., top], [280., top], [280., bottom], [40., bottom]];
-        let mut read = Read::ean13([0; 13], polygon, 7);
-        read.format = "Code93".into();
-        read.text = "SAME-CODE".into();
-        read
+        Read::new(Format::Code93, "SAME-CODE".into(), polygon, 7)
     };
     let count = |pixels: &[u8]| {
         let image = Gray {
@@ -312,7 +310,7 @@ fn weak_itf_requires_shared_bars_not_just_overlapping_retail_boxes() {
         7,
     );
     let mut weak = primary.clone();
-    weak.format = "ITF".into();
+    weak.format = Format::Itf;
     weak.text = "123456".into();
     weak.support = 2;
     weak.polygon = [[60., 70.], [252., 70.], [252., 180.], [60., 180.]];
@@ -332,14 +330,14 @@ fn weak_itf_requires_shared_bars_not_just_overlapping_retail_boxes() {
     // The grown area proves that this stronger alias uses the same bars.
     assert_eq!(scan(&pixels, supported).len(), 1);
     // Part of the bars reads as a different symbol, however many rows agree on it.
-    for format in ["ITF", "DataBarLimited"] {
+    for format in [Format::Itf, Format::DataBarLimited] {
         let mut part = weak.clone();
-        part.format = format.into();
+        part.format = format;
         part.support = 13;
         part.polygon = [[60., 50.], [210., 50.], [210., 160.], [60., 160.]];
         let reads = scan(&pixels, part);
         assert_eq!(reads.len(), 1);
-        assert_eq!(reads[0].format, "EAN13");
+        assert_eq!(reads[0].format, Format::Ean13);
     }
     pixels[115 * 320..116 * 320].fill(255);
     assert_eq!(scan(&pixels, weak).len(), 2);
@@ -359,10 +357,10 @@ fn itf_on_the_bars_of_a_code39_read_yields_to_it() {
         [[60., 50.], [252., 50.], [252., 160.], [60., 160.]],
         5,
     );
-    code39.format = "Code39".into();
+    code39.format = Format::Code39;
     code39.text = "0CSSBD".into();
     let mut itf = code39.clone();
-    itf.format = "ITF".into();
+    itf.format = Format::Itf;
     itf.text = "123456".into();
     itf.support = 4;
     itf.polygon = [[60., 70.], [252., 70.], [252., 180.], [60., 180.]];
@@ -378,7 +376,7 @@ fn itf_on_the_bars_of_a_code39_read_yields_to_it() {
     };
     let reads = scan(&pixels, itf.clone());
     assert_eq!(reads.len(), 1);
-    assert_eq!(reads[0].format, "Code39");
+    assert_eq!(reads[0].format, Format::Code39);
     // On separate bars both stay.
     pixels[115 * 320..116 * 320].fill(255);
     assert_eq!(scan(&pixels, itf).len(), 2);
@@ -399,19 +397,14 @@ fn opt_in_bar_code_reads_of_one_symbol_merge() {
         height: 260,
     };
     for format in [
-        "Industrial25",
-        "IATA25",
-        "Matrix25",
-        "Datalogic25",
-        "Pharmacode",
+        Format::Industrial25,
+        Format::Iata25,
+        Format::Matrix25,
+        Format::Datalogic25,
+        Format::Pharmacode,
     ] {
-        let mut first = Read::ean13(
-            [0; 13],
-            [[60., 50.], [252., 50.], [252., 140.], [60., 140.]],
-            4,
-        );
-        first.format = format.into();
-        first.text = "4711".into();
+        let polygon = [[60., 50.], [252., 50.], [252., 140.], [60., 140.]];
+        let first = Read::new(format, "4711".into(), polygon, 4);
         let mut second = first.clone();
         second.polygon = [[60., 100.], [252., 100.], [252., 180.], [60., 180.]];
         let reads = merge(vec![first, second], image);
@@ -428,13 +421,9 @@ fn areas_arbitrate_different_payloads_only_on_connected_source_bars() {
             }
         }
     }
-    let make = |text: &str, y, support| Read {
-        assembled_rows: false,
-        text: text.to_owned(),
-        format: "EAN8".to_owned(),
-        support,
-        polygon: [[60., y - 2.], [252., y - 2.], [252., y + 2.], [60., y + 2.]],
-        ..Read::default()
+    let make = |text: &str, y, support| {
+        let polygon = [[60., y - 2.], [252., y - 2.], [252., y + 2.], [60., y + 2.]];
+        Read::new(Format::Ean8, text.into(), polygon, support)
     };
     let scan = |p: &[u8]| {
         consolidate(
@@ -459,12 +448,8 @@ mod assembled_rows {
     fn read(assembled_rows: bool, text: &str, support: u64, polygon: Quad) -> Read {
         Read {
             assembled_rows,
-            text: text.into(),
-            format: "DataBarExpanded".into(),
             gs1: Some(true),
-            support,
-            polygon,
-            ..Read::default()
+            ..Read::new(Format::DataBarExpanded, text.into(), polygon, support)
         }
     }
 
@@ -532,15 +517,10 @@ mod assembled_rows {
 
     #[test]
     fn assembly_provenance_is_internal() {
+        let polygon = [[0., 0.], [10., 0.], [10., 10.], [0., 10.]];
         let detection = Detection {
             assembled_rows: true,
-            format: "DataBarExpanded".into(),
-            text: "a".into(),
-            polygon: [[0., 0.], [10., 0.], [10., 10.], [0., 10.]],
-            support: 3,
-            error: 0.,
-            gs1: true,
-            ..Detection::default()
+            ..Detection::new(Format::DataBarExpanded, "a".into(), polygon, 3, 0.)
         };
         let read = Read::additional(detection);
         assert!(read.assembled_rows);

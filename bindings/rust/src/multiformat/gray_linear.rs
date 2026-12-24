@@ -11,6 +11,7 @@
 //! which decides.
 mod whole;
 
+use crate::Format;
 use crate::multiformat::blur::{bell, dot, interpolate, phi};
 use crate::multiformat::linear::{Read, c93_pattern};
 use crate::multiformat::linear_tables::{C39, C93, C128, CODA};
@@ -640,46 +641,40 @@ fn decode(symbology: Symbology, values: &[usize], stop: usize) -> Option<Read> {
             if text.is_empty() || text.chars().any(char::is_control) {
                 return None;
             }
-            ("Code93", text)
+            (Format::Code93, text)
         }
         Symbology::Code39 => (
-            "Code39",
+            Format::Code39,
             characters(crate::multiformat::linear::C39_ALPHABET),
         ),
         Symbology::Codabar => (
-            "Codabar",
+            Format::Codabar,
             characters(crate::multiformat::linear::CODA_ALPHABET),
         ),
         Symbology::Itf => {
             let pairs = values.iter().map(|v| format!("{:02}", v % 100));
-            ("ITF", pairs.collect())
+            (Format::Itf, pairs.collect())
         }
-        Symbology::Msi => ("MSIPlessey", digits()),
-        Symbology::Industrial25 => ("Industrial25", characters(b"0123456789")),
-        Symbology::Iata25 => ("IATA25", digits()),
-        Symbology::Matrix25 => ("Matrix25", digits()),
-        Symbology::Datalogic25 => ("Datalogic25", digits()),
+        Symbology::Msi => (Format::MsiPlessey, digits()),
+        Symbology::Industrial25 => (Format::Industrial25, characters(b"0123456789")),
+        Symbology::Iata25 => (Format::Iata25, digits()),
+        Symbology::Matrix25 => (Format::Matrix25, digits()),
+        Symbology::Datalogic25 => (Format::Datalogic25, digits()),
         Symbology::Pharmacode => {
             let code = Code::of(symbology);
             let characters = values.iter().map(|&v| &code.patterns[v]);
             let elements = characters.chain([&code.stops[stop]]).flatten();
             let bars: Vec<bool> = elements.step_by(2).map(|e| e.narrow > 2.).collect();
             (
-                "Pharmacode",
+                Format::Pharmacode,
                 crate::multiformat::pharmacode::value(&bars)?.to_string(),
             )
         }
     };
     Some(Read {
-        decoded: true,
         codabar_start_stop: (symbology == Symbology::Codabar)
             .then(|| crate::multiformat::linear::CODA_START_STOP[(values[0] - 16) * 4 + stop]),
-        format,
-        text,
-        start: 0,
-        end: 0,
-        error: 0.,
-        ..Read::default()
+        ..Read::new(format, text, [0; 2], 0.)
     })
 }
 

@@ -5,6 +5,7 @@ use super::{
     read::Read,
     segment_voting::{self, Localized},
 };
+use crate::Format;
 use crate::multiformat::fast_profile::Sampler;
 use crate::multiformat::{formats, shear};
 use crate::scanner::{SHEET_READS, read};
@@ -179,7 +180,7 @@ impl Reads {
             found += reads.len();
             for read in reads {
                 let on = |old: &Quad| super::geometry::overlap_quads(old, &read.polygon).0;
-                if read.format == "EAN13" {
+                if read.format == Format::Ean13 {
                     long.push(read);
                 } else if !known.iter().any(|old| on(old) >= SAME_SYMBOL)
                     && !self.short.iter().any(|old| on(&old.polygon) >= SAME_SYMBOL)
@@ -236,7 +237,7 @@ impl Reads {
                 found.extend(reads);
             }
         }
-        let (long, short): (Vec<_>, _) = found.into_iter().partition(|r| r.format == "EAN13");
+        let (long, short): (Vec<_>, _) = found.into_iter().partition(|r| r.format == Format::Ean13);
         self.short.extend(short);
         self.admit(image, long);
     }

@@ -511,16 +511,8 @@ impl Symbols {
         let directs = directs.map(|direct| {
             let ([a, b, top], [d, c, bottom]) = (direct.first, direct.last);
             let (top, bottom) = (top - step / 2., bottom + step / 2.);
-            Detection {
-                linked: direct.read.linked,
-                format: direct.read.format.into(),
-                text: direct.read.text,
-                polygon: [[a, top], [b, top], [c, bottom], [d, bottom]],
-                support: direct.support,
-                error: direct.read.error,
-                gs1: true,
-                ..Detection::default()
-            }
+            let polygon = [[a, top], [b, top], [c, bottom], [d, bottom]];
+            Detection::from_linear(direct.read, polygon, direct.support)
         });
         directs
             .chain(self.omni.finish(step))

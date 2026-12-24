@@ -1,5 +1,6 @@
 //! The rows and columns of a whole frame, read as run lengths by the linear readers.
 
+use crate::Format;
 use crate::multiformat::numeric::{f32_isize, f32_usize, usize_f32};
 use crate::multiformat::regions::{Regions, box_holds, center};
 use crate::multiformat::{
@@ -8,26 +9,15 @@ use crate::multiformat::{
 };
 
 /// Equal reads on neighbouring lines.
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "Direction, decode, GS1, reader-initialization and linkage flags are independent."
-)]
 struct Group {
     /// The lines are columns; `top` and `bottom` count from the right side of the frame.
     vertical: bool,
-    decoded: bool,
-    codabar_start_stop: Option<&'static str>,
-    format: &'static str,
-    text: String,
+    read: linear::Read,
     lo: f32,
     hi: f32,
     top: f32,
     bottom: f32,
     support: usize,
-    error: f32,
-    gs1: bool,
-    reader_initialization: bool,
-    linked: bool,
     last_line: usize,
 }
 
@@ -240,11 +230,11 @@ fn add(
 ) {
     let slack = (hi - lo) * 0.25;
     let same = groups.iter_mut().find(|g| {
-        g.format == read.format
-            && g.decoded == read.decoded
-            && g.text == read.text
-            && g.reader_initialization == read.reader_initialization
-            && g.linked == read.linked
+        g.read.format == read.format
+            && g.read.decoded == read.decoded
+            && g.read.text == read.text
+            && g.read.reader_initialization == read.reader_initialization
+            && g.read.linked == read.linked
             && g.vertical == vertical
             && (g.lo - lo).abs() < slack
             && (g.hi - hi).abs() < slack
@@ -258,25 +248,18 @@ fn add(
             g.bottom = cross;
             g.lo = g.lo.min(lo);
             g.hi = g.hi.max(hi);
-            g.error = g.error.min(read.error);
+            g.read.error = g.read.error.min(read.error);
         }
         return;
     }
     groups.push(Group {
         vertical,
-        decoded: read.decoded,
-        codabar_start_stop: read.codabar_start_stop,
-        format: read.format,
-        text: read.text,
+        read,
         lo,
         hi,
         top: cross,
         bottom: cross,
         support: 1,
-        error: read.error,
-        gs1: read.gs1,
-        reader_initialization: read.reader_initialization,
-        linked: read.linked,
         last_line: line,
     });
 }
@@ -294,8 +277,11 @@ fn detections(
     for g in groups {
         // The unchecked opt-in bar codes and MSI Plessey, whose check digit is
         // optional, need a third agreeing line, as in the localized recovery.
-        let weak = linear::is_unchecked_opt_in(g.format) || g.format == "MSIPlessey";
-        let needed = if weak || !g.decoded {
+        let linear::Read {
+            format, decoded, ..
+        } = g.read;
+        let weak = linear::is_unchecked_opt_in(format) || format == Format::MsiPlessey;
+        let needed = if weak || !decoded {
             3
         } else if width.min(height) > 4 {
             2
@@ -303,7 +289,7 @@ fn detections(
             1
         };
         if g.support < needed
-            || (!g.decoded && g.error > 0.08)
+            || (!decoded && g.read.error > 0.08)
             || !g.crosses_bars(image, width, height)
         {
             continue;
@@ -311,33 +297,22 @@ fn detections(
         let [top, bottom] = [g.top - step * 0.5, g.bottom + step * 0.5];
         let polygon = [[g.lo, top], [g.hi, top], [g.hi, bottom], [g.lo, bottom]]
             .map(|place| on_frame(g.vertical, place));
-        let refine = if g.format == "EAN8" {
+        let refine = if format == Format::Ean8 {
             linear_geometry::refine_retail
         } else {
             linear_geometry::refine
         };
         let polygon = refine(image, width, height, polygon);
-        if !g.decoded {
-            regions.add(g.format, polygon, 1. - g.error, g.support);
+        if !decoded {
+            regions.add(format, polygon, 1. - g.read.error, g.support);
             continue;
         }
         let middle = center(&polygon);
         let duplicate = results.iter().any(|r| {
-            r.format == g.format && r.text == g.text && box_holds(&r.polygon, middle, step)
+            r.format == format && r.text == g.read.text && box_holds(&r.polygon, middle, step)
         });
         if !duplicate {
-            results.push(Detection {
-                reader_initialization: g.reader_initialization,
-                linked: g.linked,
-                codabar_start_stop: g.codabar_start_stop,
-                format: g.format.into(),
-                text: g.text,
-                polygon,
-                support: g.support,
-                error: g.error,
-                gs1: g.gs1,
-                ..Detection::default()
-            });
+            results.push(Detection::from_linear(g.read, polygon, g.support));
         }
     }
     results

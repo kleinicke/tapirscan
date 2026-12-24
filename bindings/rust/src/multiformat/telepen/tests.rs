@@ -1,4 +1,5 @@
 use super::*;
+use crate::Format;
 use crate::multiformat::numeric::usize_f32;
 
 // Standardized module patterns independently emitted by Zint 2.16.0, TELEPEN,
@@ -87,7 +88,7 @@ fn explicit_numeric_policy_never_guesses_ascii() {
     );
     let read = decode(&r, 1, true, &mut false).unwrap();
     assert_eq!(read.text, "00123456");
-    assert_eq!(read.format, "TelepenNumeric");
+    assert_eq!(read.format, Format::TelepenNumeric);
     assert_eq!(
         decode(&symbol(&[17, 26], 0), 1, true, &mut false)
             .unwrap()

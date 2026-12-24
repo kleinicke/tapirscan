@@ -2,6 +2,7 @@
 //!
 //! One detector serves every caller. Mode-dependent recovery arrives as a
 //! [`Policy`]: Low selects [`Policy::LOW`], Medium [`Policy::STANDARD`].
+use crate::Format;
 use crate::multiformat::clusters::{Clusters, distance};
 use crate::multiformat::numeric::{f32_isize, f32_usize, f64_f32, isize_f32, usize_f32};
 use crate::multiformat::{
@@ -928,7 +929,7 @@ impl Search {
                                         + read.corrected * 3
                                         > 8
                                     {
-                                        regions.add("Aztec", rune_outline, 0.5, c.support);
+                                        regions.add(Format::Aztec, rune_outline, 0.5, c.support);
                                         limited = true;
                                         continue;
                                     }
@@ -976,13 +977,18 @@ impl Search {
                                                     && other.corrected < read.corrected
                                             });
                                         if !gray_agree {
-                                            regions.add("Aztec", rune_outline, 0.5, c.support);
+                                            regions.add(
+                                                Format::Aztec,
+                                                rune_outline,
+                                                0.5,
+                                                c.support,
+                                            );
                                             limited = true;
                                             continue;
                                         }
                                     }
                                     pending_rune = Some(Detection::from_payload(
-                                        "Aztec",
+                                        Format::Aztec,
                                         read,
                                         rune_outline,
                                         c.support,
@@ -1021,12 +1027,15 @@ impl Search {
                                 continue;
                             };
                             let polygon = qr_detect::outline(n, |x, y| qr_detect::map(&t, x, y));
-                            regions.add("Aztec", polygon, 1., c.support);
+                            regions.add(Format::Aztec, polygon, 1., c.support);
                             if let Some(read) =
                                 aztec::decode_matrix(&rotate(&grid, n, turn, mirror), n)
                             {
                                 results.push(Detection::from_payload(
-                                    "Aztec", read, polygon, c.support,
+                                    Format::Aztec,
+                                    read,
+                                    polygon,
+                                    c.support,
                                 ));
                                 continue 'candidate;
                             }
@@ -1068,7 +1077,12 @@ impl Search {
                 };
                 if let Some(read) = aztec::decode_matrix(&rotate(&grid, n, turn, mirror), n) {
                     let polygon = qr_detect::outline(n, |x, y| qr_detect::map(&t, x, y));
-                    results.push(Detection::from_payload("Aztec", read, polygon, c.support));
+                    results.push(Detection::from_payload(
+                        Format::Aztec,
+                        read,
+                        polygon,
+                        c.support,
+                    ));
                     continue 'candidate;
                 }
             }

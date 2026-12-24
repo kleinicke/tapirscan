@@ -41,6 +41,7 @@
 //! | nothing at all read: best boxes of votes with faint edges    |   |   |
 //! | and on a finer raster, more while they read                  |   | x |
 //! | deduplication; texture and fragments dropped; ranking        | x | x |
+use crate::Format;
 use crate::multiformat::binarization::Images as Thresholds;
 use crate::multiformat::formats::{
     AZTEC, CODE39, CODE128, DATA_BAR, DATA_BAR_EXPANDED, DATA_MATRIX, EAN8, EAN13, GS1_COMPOSITE,
@@ -305,7 +306,7 @@ fn has_verified_matrix(scans: &[Scan]) -> bool {
     scans
         .iter()
         .flat_map(|scan| &scan.barcodes)
-        .any(|read| read::matrix_first(&read.format))
+        .any(|read| read::matrix_first(read.format))
 }
 
 /// The result of a first-hit scan, once a read can end it. It passes the same duplicate,
@@ -352,7 +353,7 @@ pub(crate) fn ranked_result(
         })
     });
     if let Some(raw) = diagnostics.as_mut().filter(|_| options.include_regions) {
-        raw["scan"]["regions"] = json!(unread);
+        raw["scan"]["regions"] = unread.iter().map(Region::diagnostics).collect();
         if let Some(boxes) = boxes {
             let boxes = boxes.iter();
             let boxes = boxes.map(|b| json!({"polygon": b.polygon, "score": b.score, "text": ""}));
@@ -403,12 +404,14 @@ fn pharmacode_bars(read: &Read) -> Vec<bool> {
 /// Pharmacode bars). Drop such a read
 /// when a longer read of the same symbol that contains it covers it.
 fn drop_unchecked_fragments(reads: &mut Vec<Read>) {
-    let contains = |long: &Read, short: &Read| match short.format.as_str() {
-        "MSIPlessey" => long.text.len() > short.text.len() && long.text.starts_with(&short.text),
-        "Industrial25" | "IATA25" | "Matrix25" | "Datalogic25" => {
+    let contains = |long: &Read, short: &Read| match short.format {
+        Format::MsiPlessey => {
+            long.text.len() > short.text.len() && long.text.starts_with(&short.text)
+        }
+        Format::Industrial25 | Format::Iata25 | Format::Matrix25 | Format::Datalogic25 => {
             long.text.len() > short.text.len() && long.text.contains(&short.text)
         }
-        "Pharmacode" => {
+        Format::Pharmacode => {
             let (long, short) = (pharmacode_bars(long), pharmacode_bars(short));
             long.len() > short.len() && long.windows(short.len()).any(|w| w == short)
         }
@@ -421,7 +424,7 @@ fn drop_unchecked_fragments(reads: &mut Vec<Read>) {
                 other.format == read.format
                     && contains(other, read)
                     && (overlap_quads(&read.polygon, &other.polygon).0 >= 0.65
-                        || (read.format != "MSIPlessey"
+                        || (read.format != Format::MsiPlessey
                             && along_same_bars(&other.polygon, &read.polygon, 0.5)))
             })
         })
@@ -433,7 +436,7 @@ fn drop_unchecked_fragments(reads: &mut Vec<Read>) {
     // best-ranked one.
     let mut kept: Vec<Read> = Vec::with_capacity(reads.len());
     for read in reads.drain(..) {
-        let duplicate = linear::is_unchecked_opt_in(&read.format)
+        let duplicate = linear::is_unchecked_opt_in(read.format)
             && kept.iter().any(|other| {
                 other.format == read.format
                     && other.text == read.text
@@ -450,27 +453,7 @@ fn drop_unchecked_fragments(reads: &mut Vec<Read>) {
 
 /// Whether a read is of a linear format; 2D reads do not stop linear recovery.
 fn is_linear_read(read: &Read) -> bool {
-    !matches!(
-        read.format.as_str(),
-        "QRCode"
-            | "MicroQRCode"
-            | "RMQRCode"
-            | "DataMatrix"
-            | "PDF417"
-            | "MicroPDF417"
-            | "Aztec"
-            | "MaxiCode"
-            | "RM4SCC"
-            | "KIX"
-            | "AustraliaPost"
-            | "JapanPost"
-            | "IntelligentMail"
-            | "HanXin"
-            | "DotCode"
-            | "Mailmark"
-            | "POSTNET"
-            | "PLANET"
-    )
+    read.format as u64 & (LINEAR_MASK | GS1_COMPOSITE) != 0
 }
 
 /// Drop linear reads of periodic or two-dimensional textures (see [`crate::texture`]). A
@@ -480,9 +463,9 @@ fn drop_texture_reads(reads: &mut Vec<Read>, image: Gray<'_>) {
     reads.retain_mut(|read| {
         // A small UPC-E or EAN-8 can be read into the tall bars of a postal symbol
         // (see [`crate::texture::uneven_bars`]).
-        let modules = match read.format.as_str() {
-            "UPCE" => 51.,
-            "EAN8" => 67.,
+        let modules = match read.format {
+            Format::Upce => 51.,
+            Format::Ean8 => 67.,
             _ => 0.,
         };
         let texture = |q: &Quad| {
@@ -505,7 +488,7 @@ fn drop_unprinted(reads: &mut Vec<Read>, image: Gray<'_>) {
     drop_texture_reads(reads, image);
     drop_unchecked_fragments(reads);
     reads.retain(|read| {
-        read.format != "Pharmacode"
+        read.format != Format::Pharmacode
             || !texture::goes_on(image, &read.polygon, &pharmacode_bars(read))
     });
 }
@@ -560,8 +543,7 @@ fn distinct_regions(mut regions: Vec<Region>) -> Vec<Region> {
     let mut result: Vec<Region> = Vec::new();
     for region in regions {
         if !result.iter().any(|other| {
-            other.text == region.text
-                && other.format == region.format
+            other.format == region.format
                 && overlap_quads(&other.polygon, &region.polygon).0 >= 0.65
         }) {
             result.push(region);
@@ -945,8 +927,9 @@ fn scan_additional(image: Gray<'_>, options: ScanOptions, mask: u64) -> (Vec<Sca
                 scan.barcodes
                     .iter()
                     .filter(|b| {
-                        let checked = b.format == "Code128" && b.support >= 3 && b.error <= 0.08;
-                        let unchecked = b.format == "Code39"
+                        let checked =
+                            b.format == Format::Code128 && b.support >= 3 && b.error <= 0.08;
+                        let unchecked = b.format == Format::Code39
                             && b.support >= 8
                             && b.error <= 0.035
                             && b.text.len() >= 8;
@@ -992,8 +975,7 @@ fn reported_regions(regions: Vec<regions::Region>) -> impl Iterator<Item = Regio
         .into_iter()
         .filter(|region| !fair_data_matrix(region))
         .map(|region| Region {
-            format: region.format,
-            text: String::new(),
+            format: Some(region.format),
             polygon: region.polygon.map(|point| point.map(f64::from)),
             support: region.support as u64,
             localization_score: Some(f64::from(region.localization_score)),
@@ -1067,12 +1049,16 @@ fn qr_foreground_wanted(mask: u64, matrix: u64, pixel_count: usize, scans: &[Sca
 
 /// Whether a scan read a QR symbol.
 fn has_qr_read(scan: &Scan) -> bool {
-    scan.barcodes.iter().any(|read| read.format == "QRCode")
+    scan.barcodes
+        .iter()
+        .any(|read| read.format == Format::QrCode)
 }
 
 /// Whether a scan left a QR candidate region.
 fn has_qr_region(scan: &Scan) -> bool {
-    scan.regions.iter().any(|region| region.format == "QRCode")
+    scan.regions
+        .iter()
+        .any(|region| region.format == Format::QrCode)
 }
 
 /// Scans of reduced copies of a frame above Full HD in which `scan`, the first pass of
@@ -1134,26 +1120,24 @@ mod containment_tests {
 #[cfg(test)]
 mod fragment_tests {
     use super::drop_unchecked_fragments;
+    use crate::Format;
     use crate::scanner::Quad;
     use crate::scanner::read::Read;
 
-    fn read(format: &str, text: &str, polygon: Quad) -> Read {
-        let mut read = Read::ean13([0; 13], polygon, 3);
-        read.format = format.into();
-        read.text = text.into();
-        read
+    fn read(format: Format, text: &str, polygon: Quad) -> Read {
+        Read::new(format, text.into(), polygon, 3)
     }
 
     #[test]
     fn a_fragment_beside_the_full_outline_of_the_same_bars_is_dropped() {
         // The full read covers rows 100-160; the fragment decoded on rows 180-190.
         let full = read(
-            "Industrial25",
+            Format::Industrial25,
             "286503",
             [[0., 100.], [300., 100.], [300., 160.], [0., 160.]],
         );
         let fragment = read(
-            "Industrial25",
+            Format::Industrial25,
             "286",
             [[20., 180.], [170., 180.], [170., 190.], [20., 190.]],
         );
@@ -1193,58 +1177,47 @@ mod texture_tests;
 /// An EAN/UPC read if its format is in `mask`; an EAN-13 number that is one of UPC-A becomes
 /// that where UPC-A is selected.
 pub(crate) fn requested(mut read: Read, mask: u64) -> Option<Read> {
-    let format = match read.format.as_str() {
-        "EAN13" if mask & UPCA != 0 && read.text.starts_with('0') => {
-            read.text.remove(0);
-            read.format = "UPCA".into();
-            UPCA
-        }
-        "EAN13" => EAN13,
-        "EAN8" => EAN8,
-        "UPCE" => UPCE,
-        _ => return None,
-    };
-    (mask & format != 0).then_some(read)
+    if read.format == Format::Ean13 && mask & UPCA != 0 && read.text.starts_with('0') {
+        read.text.remove(0);
+        read.format = Format::Upca;
+    }
+    (mask & read.format as u64 != 0).then_some(read)
 }
 
 #[cfg(test)]
 mod requested_tests {
     use super::{EAN8, EAN13, Read, UPCA, requested};
+    use crate::Format;
 
     #[test]
     fn upca_numbers_are_ean13_unless_upca_is_selected() {
-        let name = |format: &str, text: &str, mask| {
-            let read = Read {
-                format: format.into(),
-                text: text.into(),
-                ..Read::ean13([0; 13], [[0.; 2]; 4], 3)
-            };
+        let name = |format, text: &str, mask| {
+            let read = Read::new(format, text.into(), [[0.; 2]; 4], 3);
             requested(read, mask).map(|read| (read.format, read.text))
         };
-        let is = |format: &str, text: &str| Some((format.to_string(), text.to_string()));
+        let is = |format, text: &str| Some((format, text.to_string()));
         let (upca, ean13) = ("0036000291452", "4006381333931");
-        assert_eq!(name("EAN13", upca, EAN13 | UPCA), is("UPCA", &upca[1..]));
-        assert_eq!(name("EAN13", upca, EAN13), is("EAN13", upca));
-        assert_eq!(name("EAN13", ean13, EAN13 | UPCA), is("EAN13", ean13));
-        assert_eq!(name("EAN13", ean13, UPCA), None);
-        assert_eq!(name("EAN8", "96385074", EAN8), is("EAN8", "96385074"));
-        assert_eq!(name("EAN8", "96385074", EAN13), None);
+        assert_eq!(
+            name(Format::Ean13, upca, EAN13 | UPCA),
+            is(Format::Upca, &upca[1..])
+        );
+        assert_eq!(name(Format::Ean13, upca, EAN13), is(Format::Ean13, upca));
+        assert_eq!(
+            name(Format::Ean13, ean13, EAN13 | UPCA),
+            is(Format::Ean13, ean13)
+        );
+        assert_eq!(name(Format::Ean13, ean13, UPCA), None);
+        assert_eq!(
+            name(Format::Ean8, "96385074", EAN8),
+            is(Format::Ean8, "96385074")
+        );
+        assert_eq!(name(Format::Ean8, "96385074", EAN13), None);
     }
 }
 
-/// The reader flag for a region's format name, or 0 when that format gets no crop retry.
-fn retry_format(format: &str) -> u64 {
-    match format {
-        "QRCode" => QR_CODE,
-        "MicroQRCode" => MICRO_QR_CODE,
-        "RMQRCode" => RMQR_CODE,
-        "MicroPDF417" => MICRO_PDF417,
-        "DataMatrix" => DATA_MATRIX,
-        "Aztec" => AZTEC,
-        "MaxiCode" => MAXI_CODE,
-        _ => 0,
-    }
-}
+/// The formats whose regions get a crop retry.
+const RETRIED: u64 =
+    QR_CODE | MICRO_QR_CODE | RMQR_CODE | MICRO_PDF417 | DATA_MATRIX | AZTEC | MAXI_CODE;
 
 /// Localization score of a QR region whose timing patterns read without error.
 const LOCATED_QR_SCORE: f32 = 1.;
@@ -1263,7 +1236,7 @@ const CROP_PIXELS: usize = 65_536;
 const LOCATED_CROP_PIXELS: usize = 131_072;
 /// Whether `region` is a Data Matrix candidate whose border is only fair, not clean.
 fn fair_data_matrix(region: &regions::Region) -> bool {
-    region.format == "DataMatrix" && region.localization_score < dm_detect::CLEAN_REGION_SCORE
+    region.format == Format::DataMatrix && region.localization_score < dm_detect::CLEAN_REGION_SCORE
 }
 
 /// Localized crop retries of pending matrix regions under one pixel allowance for the
@@ -1303,8 +1276,7 @@ fn matrix_crops(
     // Pending recovery remains unfinished even when its shared allowance or
     // crop size cap prevents a retry, including candidates beyond those retried.
     scan.unfinished |= scan.regions.iter().any(|region| {
-        let selected = retry_format(&region.format);
-        mask & selected != 0
+        mask & RETRIED & region.format as u64 != 0
             && !fair_data_matrix(region)
             && !scan.barcodes.iter().any(|read| {
                 read.format == region.format
@@ -1320,8 +1292,8 @@ fn matrix_crops(
         .filter(|region| !fair_data_matrix(region))
         .chain(fair);
     for region in order.take(REGION_RETRIES) {
-        let hinted = retry_format(&region.format);
-        if mask & hinted == 0 {
+        let hinted = region.format as u64;
+        if mask & RETRIED & hinted == 0 {
             continue;
         }
         // Only complete containment can skip a localized retry. Small decoded
@@ -1394,10 +1366,8 @@ fn matrix_crops(
 
 #[cfg(test)]
 mod matrix_budget_tests {
-    use super::{
-        CropCopy, DATA_MATRIX, DetectorMode, Effort, MAXI_CODE, MICRO_PDF417, MICRO_QR_CODE,
-        QR_CODE, RMQR_CODE, matrix_retries,
-    };
+    use super::{CropCopy, DATA_MATRIX, DetectorMode, Effort, QR_CODE, matrix_retries};
+    use crate::Format;
     use crate::multiformat::numeric::usize_f32;
     use crate::multiformat::{Detection, Scan, regions};
     use crate::scanner::signal_recovery;
@@ -1412,9 +1382,9 @@ mod matrix_budget_tests {
 
     #[test]
     fn micro_qr_and_maxicode_regions_are_cropped() {
-        let pending = |format: &str| Scan {
+        let pending = |format| Scan {
             regions: vec![regions::Region {
-                format: format.into(),
+                format,
                 polygon: [[50., 50.], [90., 50.], [90., 90.], [50., 90.]],
                 localization_score: 1.,
                 support: 1,
@@ -1423,29 +1393,24 @@ mod matrix_budget_tests {
         };
         let pixels = vec![255; 200 * 200];
         // Three crop methods, none of which reads the blank crop.
-        for (format, mask) in [
-            ("MicroQRCode", MICRO_QR_CODE),
-            ("MicroPDF417", MICRO_PDF417),
-            ("RMQRCode", RMQR_CODE),
+        for format in [
+            Format::MicroQrCode,
+            Format::MicroPdf417,
+            Format::RmQrCode,
+            Format::MaxiCode,
         ] {
             let mut scan = pending(format);
-            assert_eq!(
-                matrix_retries(&pixels, [200, 200], mask, &mut scan, &[]).len(),
-                3
-            );
+            let crops = matrix_retries(&pixels, [200, 200], format as u64, &mut scan, &[]);
+            assert_eq!(crops.len(), 3);
             assert!(scan.unfinished);
         }
-        let mut maxicode = pending("MaxiCode");
-        let crops = matrix_retries(&pixels, [200, 200], MAXI_CODE, &mut maxicode, &[]).len();
-        assert_eq!(crops, 3);
-        assert!(maxicode.unfinished);
     }
 
     /// Reads of the crop retries of a frame with `rows` drawn at 4 pixels per module from
     /// (100, 100), listed as a `format` region after a blank fair Data Matrix region whose
     /// crop alone (side * 1.4 + 16 pixels square) takes all but 5,000 pixels of the shared
     /// allowance.
-    fn fair_region_first(rows: &[&str], format: &str, score: f32, mask: u64) -> Vec<String> {
+    fn fair_region_first(rows: &[&str], format: Format, score: f32, mask: u64) -> Vec<String> {
         let (width, height) = (1200, 600);
         let mut pixels = vec![235; width * height];
         for (row, bits) in rows.iter().enumerate() {
@@ -1458,8 +1423,8 @@ mod matrix_budget_tests {
                 }
             }
         }
-        let region = |format: &str, polygon, localization_score| regions::Region {
-            format: format.into(),
+        let region = |format, polygon, localization_score| regions::Region {
+            format,
             polygon,
             localization_score,
             support: 1,
@@ -1476,7 +1441,7 @@ mod matrix_budget_tests {
         let symbol = [[100., 100.], [end, 100.], [end, end], [100., end]];
         let mut scan = Scan {
             regions: vec![
-                region("DataMatrix", fair, 0.9),
+                region(Format::DataMatrix, fair, 0.9),
                 region(format, symbol, score),
             ],
             ..Scan::default()
@@ -1509,7 +1474,7 @@ mod matrix_budget_tests {
             "1011000000100010",
             "1111111111111111",
         ];
-        let reads = fair_region_first(&rows, "DataMatrix", 1., DATA_MATRIX);
+        let reads = fair_region_first(&rows, Format::DataMatrix, 1., DATA_MATRIX);
         assert!(reads.iter().any(|text| text == "TAPIRSCAN-DM-42"));
     }
 
@@ -1539,7 +1504,7 @@ mod matrix_budget_tests {
             "100000100110010100100",
             "111111101000010011010",
         ];
-        let reads = fair_region_first(&rows, "QRCode", 0.5, DATA_MATRIX | QR_CODE);
+        let reads = fair_region_first(&rows, Format::QrCode, 0.5, DATA_MATRIX | QR_CODE);
         assert!(reads.iter().any(|text| text == "TAPIRSCAN"));
     }
 
@@ -1554,13 +1519,8 @@ mod matrix_budget_tests {
     ) -> Vec<([f32; 2], &'static [CropCopy], DetectorMode)> {
         let mut scan = Scan {
             barcodes: covering
-                .map(|polygon| Detection {
-                    format: "DataMatrix".into(),
-                    text: "covering".into(),
-                    polygon,
-                    support: 1,
-                    error: 0.,
-                    ..Detection::default()
+                .map(|polygon| {
+                    Detection::new(Format::DataMatrix, "covering".into(), polygon, 1, 0.)
                 })
                 .into_iter()
                 .collect(),
@@ -1580,7 +1540,7 @@ mod matrix_budget_tests {
     /// A Data Matrix region with corner (`x`, 10), side `side` and `score`.
     fn square(x: f32, side: f32, score: f32) -> regions::Region {
         regions::Region {
-            format: "DataMatrix".into(),
+            format: Format::DataMatrix,
             polygon: [
                 [x, 10.],
                 [x + side, 10.],
@@ -1619,14 +1579,17 @@ mod matrix_budget_tests {
     fn fair_data_matrix_regions_are_retried_but_not_listed() {
         // Clean and fair Data Matrix regions, and a QR region with as low a score.
         let mut qr = square(110., 20., 0.5);
-        qr.format = "QRCode".into();
+        qr.format = Format::QrCode;
         let regions = vec![square(10., 20., 1.), square(60., 20., 0.9), qr];
         let listed: Vec<_> = super::reported_regions(regions)
             .map(|region| (region.format, region.polygon[0][0]))
             .collect();
         assert_eq!(
             listed,
-            [("DataMatrix".to_owned(), 10.), ("QRCode".to_owned(), 110.)]
+            [
+                (Some(Format::DataMatrix), 10.),
+                (Some(Format::QrCode), 110.)
+            ]
         );
         // A fair candidate alone leaves no listed recovery pending.
         let mut scan = Scan {
@@ -1675,7 +1638,7 @@ mod matrix_budget_tests {
         // A 240-pixel square region needs a 352 x 352 crop (123,904 pixels).
         let pending = |score: f32| Scan {
             regions: vec![regions::Region {
-                format: "QRCode".into(),
+                format: Format::QrCode,
                 polygon: [[400., 400.], [640., 400.], [640., 640.], [400., 640.]],
                 localization_score: score,
                 support: 4,
@@ -1693,7 +1656,7 @@ mod matrix_budget_tests {
     #[test]
     fn only_the_first_located_qr_region_gets_the_larger_crop() {
         let region = |[x, y]: [f32; 2], side: f32| regions::Region {
-            format: "QRCode".into(),
+            format: Format::QrCode,
             polygon: [[x, y], [x + side, y], [x + side, y + side], [x, y + side]],
             localization_score: 1.,
             support: 4,
@@ -1760,7 +1723,7 @@ mod matrix_budget_tests {
         let pending = |score: f32| Scan {
             regions: [region, flat]
                 .map(|polygon| regions::Region {
-                    format: "QRCode".into(),
+                    format: Format::QrCode,
                     polygon,
                     localization_score: score,
                     support: 4,
@@ -1798,12 +1761,13 @@ mod matrix_budget_tests {
 #[cfg(test)]
 mod pending_recovery_tests {
     use super::QR_CODE;
+    use crate::Format;
     use crate::multiformat::{Scan, regions};
     #[test]
     fn oversized_pending_qr_remains_unfinished_without_a_retry() {
         let pending = |score: f32| Scan {
             regions: vec![regions::Region {
-                format: "QRCode".into(),
+                format: Format::QrCode,
                 polygon: [[0., 0.], [999., 0.], [999., 999.], [0., 999.]],
                 localization_score: score,
                 support: 1,

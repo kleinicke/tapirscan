@@ -1,10 +1,11 @@
 //! Public Low oriented linear fast path. Deliberately bounded, always reports deferred work.
+use crate::Format;
 use crate::multiformat::fast_profile::Sampler;
-use crate::multiformat::formats::{CODE39, CODE128, ITF, RETAIL_MASK};
+use crate::multiformat::formats::{CODABAR, CODE39, CODE128, ITF, MSI_PLESSEY, RETAIL_MASK};
 use crate::multiformat::linear;
 use crate::multiformat::numeric::{usize_f32, usize_f64};
 use crate::scanner::geometry::{lerp, middle};
-use crate::scanner::read::{Read, ReaderPayload, Region};
+use crate::scanner::read::{Read, Region};
 use crate::scanner::{
     Gray, Proposal, Quad, SHEET_READS, ScanOptions, Scanner, format_registry, formats, geometry,
     linear_duplicates, read, segment_voting, texture,
@@ -89,15 +90,10 @@ struct Observation {
 }
 /// Linear formats without a check that restored profiles must not add.
 const UNCHECKED_BARS: u64 = linear::CODE39 | linear::UNCHECKED_OPT_IN_MASK;
-fn required_support(format: &str) -> u64 {
+fn required_support(format: Format) -> u64 {
     // Checkless or weakly checked symbologies need a third agreeing row.
-    if matches!(format, "ITF" | "Code39" | "Codabar" | "MSIPlessey")
-        || linear::is_unchecked_opt_in(format)
-    {
-        3
-    } else {
-        2
-    }
+    const WEAK: u64 = UNCHECKED_BARS | ITF | CODABAR | MSI_PLESSEY;
+    if format as u64 & WEAK != 0 { 3 } else { 2 }
 }
 fn point(q: Quad, u: f64, v: f64) -> [f64; 2] {
     lerp(lerp(q[0], q[1], u), lerp(q[3], q[2], u), v)
@@ -222,7 +218,7 @@ fn recover_gray(
     reads: &mut Vec<Read>,
 ) {
     const BOXES: usize = 2;
-    let linear = |read: &Read| !read::matrix_first(&read.format);
+    let linear = |read: &Read| !read::matrix_first(read.format);
     if mask & RETAIL_MASK != 0 && !reads.iter().any(linear) {
         let strongest = boxes.iter().take(BOXES);
         let found = strongest
@@ -249,14 +245,14 @@ fn recover_gray(
 fn drop_nested_short_retail(mut reads: Vec<Read>) -> Vec<Read> {
     let long: Vec<Quad> = reads
         .iter()
-        .filter(|r| matches!(r.format.as_str(), "EAN13" | "UPCA"))
+        .filter(|r| matches!(r.format, Format::Ean13 | Format::Upca))
         .map(|r| r.polygon)
         .collect();
     if long.is_empty() {
         return reads;
     }
     reads.retain(|r| {
-        if !matches!(r.format.as_str(), "UPCE" | "EAN8") {
+        if !matches!(r.format, Format::Upce | Format::Ean8) {
             return true;
         }
         let centre = middle(&r.polygon);
@@ -354,11 +350,11 @@ impl<'a> Candidate<'a> {
         /// The height of low bars as a share of the length of a short symbol.
         const LOW: f64 = 0.2;
         for o in &mut self.observations {
-            if o.read.support < 2 || !read::is_retail(&o.read.format) {
+            if o.read.support < 2 || !read::is_retail(o.read.format) {
                 continue;
             }
             let q = quad(self.quad, o.left, o.right, 0., 1.);
-            let low = matches!(o.read.format.as_str(), "UPCE" | "EAN8")
+            let low = matches!(o.read.format, Format::Upce | Format::Ean8)
                 && geometry::distance(q[0], q[3]) < LOW * geometry::distance(q[0], q[1]);
             let clear = o.read.payload.error.is_none_or(|error| error <= CLEAR);
             if clear && !low {
@@ -382,7 +378,7 @@ impl<'a> Candidate<'a> {
     ) {
         let q = self.quad;
         for mut o in self.observations {
-            let required = required_support(&o.read.format);
+            let required = required_support(o.read.format);
             // Close recovery rows are more correlated than the original grid.
             // Require three confirmations even for checksum-protected formats.
             let confirmation = if recovery {
@@ -412,7 +408,7 @@ impl<'a> Candidate<'a> {
         if self
             .observations
             .iter()
-            .any(|o| o.read.support >= required_support(&o.read.format))
+            .any(|o| o.read.support >= required_support(o.read.format))
         {
             return false;
         }
@@ -538,20 +534,7 @@ impl<'a> Candidate<'a> {
             ends,
             seen_rows: 1_u64 << row,
             dense: self.dense,
-            read: Read {
-                text: found.text,
-                format: found.format.into(),
-                polygon: q,
-                support: 1,
-                codabar_start_stop: found.codabar_start_stop,
-                gs1: Some(found.gs1),
-                reader_initialization: found.reader_initialization.then_some(true),
-                linked: found.linked,
-                payload: ReaderPayload {
-                    error: Some(f64::from(found.error)),
-                },
-                ..Read::default()
-            },
+            read: Read::from_linear(found, q, 1),
         });
     }
 }
@@ -691,7 +674,7 @@ fn source_quiet(
     image: Gray<'_>,
     endpoints: [[f64; 2]; 2],
 ) -> bool {
-    if read.format != "ITF" || read.text.len() > 4 {
+    if read.format != Format::Itf || read.text.len() > 4 {
         return true;
     }
     let module = runs[read.start..read.start + 4].iter().sum::<f32>() / 4.;

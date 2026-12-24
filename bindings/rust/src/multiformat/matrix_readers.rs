@@ -1,4 +1,5 @@
 //! Shared matrix-reader invocation. Callers own ordering, concurrency and finalization.
+use crate::Format;
 use crate::multiformat::formats::{
     AZTEC, DATA_MATRIX, DOT_CODE, GS1_COMPOSITE, HAN_XIN, MAXI_CODE, MICRO_PDF417, MICRO_QR_CODE,
     PDF417, QR_CODE, RMQR_CODE,
@@ -24,7 +25,7 @@ impl Stacked {
 
     /// Whether a read of this reader is one that was asked for.
     fn keeps(self, read: &Detection) -> bool {
-        if read.format == "GS1Composite" {
+        if read.format == Format::Gs1Composite {
             self.composite
         } else {
             self.plain

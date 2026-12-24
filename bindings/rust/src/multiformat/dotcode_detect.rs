@@ -8,6 +8,7 @@
 //! sampled at every position against the always-light cells beside it, and the
 //! check words decide between the sizes and the two rotations that fit the
 //! checkerboard.
+use crate::Format;
 use std::collections::{BinaryHeap, HashMap, HashSet};
 
 use crate::multiformat::gray_sample::between;
@@ -918,9 +919,9 @@ pub fn detect(
                 continue;
             };
             let share = usize_f32(read.payload.corrected) / usize_f32(read.check_words.max(1));
-            regions.add("DotCode", polygon, 1. - share.min(1.), nodes.len());
+            regions.add(Format::DotCode, polygon, 1. - share.min(1.), nodes.len());
             results.push(Detection::from_payload(
-                "DotCode",
+                Format::DotCode,
                 read.payload,
                 polygon,
                 nodes.len(),

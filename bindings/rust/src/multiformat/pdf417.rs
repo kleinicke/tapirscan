@@ -1,4 +1,5 @@
 //! Independent PDF417 row reader, metadata voting and payload compaction.
+use crate::Format;
 use crate::multiformat::numeric::{f32_usize, usize_f32};
 use crate::multiformat::pdf417_tables::CODES;
 use crate::multiformat::qr::Payload;
@@ -399,12 +400,12 @@ pub(crate) fn micro_payload(words: &[usize]) -> Option<Payload> {
 /// The format and payload that a symbol of `format` is reported with. Data after codeword
 /// 920 (`gs1`) are a GS1 Composite CC-B or CC-C component, reported with its element string;
 /// `None` if its bit stream does not decode.
-pub(crate) fn reported(format: &'static str, mut read: Payload) -> Option<(&'static str, Payload)> {
+pub(crate) fn reported(format: Format, mut read: Payload) -> Option<(Format, Payload)> {
     if !read.gs1 {
         return Some((format, read));
     }
     read.text = composite::component_text(&read.bytes)?;
-    Some(("GS1Composite", read))
+    Some((Format::Gs1Composite, read))
 }
 /// Text-compaction codewords as ASCII, as used by the Macro PDF417 file id.
 fn text_codewords(values: &[usize]) -> Option<String> {
@@ -762,7 +763,7 @@ fn read_rows(gray: &[u8], width: usize, height: usize) -> Vec<Detection> {
             }
         }
         for group in groups.iter().filter(|group| group.len() >= 3) {
-            let read = decode_group(group).and_then(|read| reported("PDF417", read));
+            let read = decode_group(group).and_then(|read| reported(Format::Pdf417, read));
             let Some((format, read)) = read else {
                 continue;
             };
@@ -807,7 +808,7 @@ pub fn detect(
         regions
             .candidates
             .iter()
-            .filter(|region| region.format == "PDF417")
+            .filter(|region| region.format == Format::Pdf417)
             .count()
     };
     let before = localized(regions);
@@ -912,7 +913,7 @@ fn detect_plain(
         }) {
             continue;
         }
-        regions.add("PDF417", polygon, 1., support);
+        regions.add(Format::Pdf417, polygon, 1., support);
         // Wide modules read as well from fewer pixels.
         let scale = (CROP_MODULE / module).min(1.);
         let scales: &[f32] = if area < SMALL_AREA {
@@ -1047,13 +1048,9 @@ mod tests {
 
     #[test]
     fn conflicting_reads_keep_the_one_with_fewer_corrections() {
-        let read = |text: &str, x: f32, error: f32| Detection {
-            format: "PDF417".into(),
-            text: text.into(),
-            polygon: [[x, 0.], [x + 100., 0.], [x + 100., 40.], [x, 40.]],
-            support: 20,
-            error,
-            ..Detection::default()
+        let read = |text: &str, x: f32, error: f32| {
+            let polygon = [[x, 0.], [x + 100., 0.], [x + 100., 40.], [x, 40.]];
+            Detection::new(Format::Pdf417, text.into(), polygon, 20, error)
         };
         let mut results = vec![
             read("right", 0., 0.),

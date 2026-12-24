@@ -1,6 +1,7 @@
 //! Height-modulated postal codes. One run of the four-state bar reader per
 //! threshold image feeds every selected format's decoder, so each further
 //! postal format costs only its decoder on the rows found.
+use crate::Format;
 use crate::multiformat::formats::{
     AUSTRALIA_POST, INTELLIGENT_MAIL, JAPAN_POST, KIX, MAILMARK, PLANET, POSTNET, RM4SCC,
 };
@@ -17,9 +18,8 @@ const FOUR_STATE: u64 = RM4SCC | KIX | AUSTRALIA_POST | JAPAN_POST | INTELLIGENT
 /// Formats of two-state rows (see [`four_state::Row::two_state`]).
 const TWO_STATE: u64 = POSTNET | PLANET;
 
-struct Format {
-    bit: u64,
-    name: &'static str,
+struct Decoder {
+    format: Format,
     /// Text and the row in its reading direction.
     read: fn(&Row) -> Option<(String, Row)>,
     /// Whether bars in this reading direction carry the format's fixed frame;
@@ -32,52 +32,44 @@ struct Format {
 /// before KIX's bare characters. POSTNET and PLANET read two-state rows only,
 /// the others four-state rows only; the two share the 62-bar length and are
 /// told apart by their digit patterns.
-const FORMATS: [Format; 8] = [
-    Format {
-        bit: RM4SCC,
-        name: "RM4SCC",
+const DECODERS: [Decoder; 8] = [
+    Decoder {
+        format: Format::Rm4scc,
         read: |row| either(row, rm4scc::decode),
         framed: Some(rm4scc::framed),
     },
-    Format {
-        bit: AUSTRALIA_POST,
-        name: "AustraliaPost",
+    Decoder {
+        format: Format::AustraliaPost,
         read: |row| either(row, australia_post::decode),
         framed: Some(australia_post::framed),
     },
-    Format {
-        bit: JAPAN_POST,
-        name: "JapanPost",
+    Decoder {
+        format: Format::JapanPost,
         read: |row| either(row, japan_post::decode),
         framed: Some(japan_post::framed),
     },
-    Format {
-        bit: INTELLIGENT_MAIL,
-        name: "IntelligentMail",
+    Decoder {
+        format: Format::IntelligentMail,
         read: |row| either(row, intelligent_mail::decode),
         framed: Some(intelligent_mail::framed),
     },
-    Format {
-        bit: MAILMARK,
-        name: "Mailmark",
+    Decoder {
+        format: Format::Mailmark,
         read: |row| either(row, mailmark::decode),
         framed: None,
     },
-    Format {
-        bit: KIX,
-        name: "KIX",
+    Decoder {
+        format: Format::Kix,
         read: kix::read,
         framed: None,
     },
-    Format {
-        bit: POSTNET,
-        name: "POSTNET",
+    Decoder {
+        format: Format::Postnet,
         read: |row| either(row, postnet::decode_postnet),
         framed: None,
     },
-    Format {
-        bit: PLANET,
-        name: "PLANET",
+    Decoder {
+        format: Format::Planet,
         read: |row| either(row, postnet::decode_planet),
         framed: None,
     },
@@ -92,21 +84,21 @@ fn either(row: &Row, decode: fn(&[Bar]) -> Option<String>) -> Option<(String, Ro
     decode(&rotated.bars).map(|text| (text, rotated))
 }
 
-/// The first selected format that reads `row` of the image: its name, the text and the row
-/// in its reading direction.
+/// The first selected format that reads `row` of the image, the text and the row in its
+/// reading direction.
 fn read(
     image: &[u8],
     size: [usize; 2],
     row: &Row,
-    selected: &[&Format],
-) -> Option<(&'static str, String, Row)> {
-    let mut formats = selected
+    selected: &[&Decoder],
+) -> Option<(Format, String, Row)> {
+    let mut decoders = selected
         .iter()
-        .filter(|f| (f.bit & TWO_STATE != 0) == row.two_state);
-    let (format, (text, row)) = formats.find_map(|f| (f.read)(row).map(|read| (f, read)))?;
+        .filter(|f| (f.format as u64 & TWO_STATE != 0) == row.two_state);
+    let (format, (text, row)) = decoders.find_map(|f| Some((f.format, (f.read)(row)?)))?;
     // KIX has no check character: there has to be blank paper beyond both ends.
-    let whole = format.bit != KIX || !postal_strip::goes_on(image, size, &row);
-    whole.then_some((format.name, text, row))
+    let whole = format != Format::Kix || !postal_strip::goes_on(image, size, &row);
+    whole.then_some((format, text, row))
 }
 
 /// The postal formats of `mask` read in a threshold image, or from gray levels where
@@ -121,7 +113,10 @@ pub fn detect(
     binary_images: &mut binarization::Images<'_>,
 ) -> (Vec<Detection>, bool) {
     let [width, height] = size;
-    let selected: Vec<&Format> = FORMATS.iter().filter(|f| mask & f.bit != 0).collect();
+    let selected: Vec<&Decoder> = DECODERS
+        .iter()
+        .filter(|f| mask & f.format as u64 != 0)
+        .collect();
     let mut reads: Vec<Detection> = Vec::new();
     let mut limited = false;
     let mut early_stop = false;
@@ -196,18 +191,18 @@ fn consume(
     image: &[u8],
     size: [usize; 2],
     rows: &[Row],
-    selected: &[&Format],
+    selected: &[&Decoder],
     regions: &mut regions::Regions,
     reads: &mut Vec<Detection>,
 ) {
     for row in rows {
         let Some((format, text, row)) = read(image, size, row, selected) else {
             if let Some(f) = selected.iter().find(|f| {
-                (f.bit & TWO_STATE != 0) == row.two_state
+                (f.format as u64 & TWO_STATE != 0) == row.two_state
                     && f.framed
                         .is_some_and(|framed| framed(&row.bars) || framed(&row.rotated().bars))
             }) {
-                regions.add(f.name, row.polygon, 0.5, row.bars.len());
+                regions.add(f.format, row.polygon, 0.5, row.bars.len());
             }
             continue;
         };
@@ -225,12 +220,7 @@ fn consume(
         }
         reads.push(Detection {
             bytes: Some(text.clone().into_bytes()),
-            format: format.into(),
-            text,
-            polygon: row.polygon,
-            support,
-            error: 0.,
-            ..Detection::default()
+            ..Detection::new(format, text, row.polygon, support, 0.)
         });
     }
 }

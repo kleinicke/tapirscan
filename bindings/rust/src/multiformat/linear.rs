@@ -1,6 +1,7 @@
 //! Independent run-length decoders. Tables describe standardized symbol patterns;
 //! no `ZXing` reader implementation or runtime is used.
 
+use crate::Format;
 use crate::multiformat::linear_tables::{C39, C93, C128, CODA};
 use crate::multiformat::numeric::usize_f32;
 use crate::multiformat::{
@@ -37,30 +38,12 @@ pub const KOREA_POST: u64 = formats::KOREA_POST;
 
 /// The opt-in bar codes with no check or only a weak one. Their reads need a
 /// third agreeing line.
-const UNCHECKED_OPT_IN: [(u64, &str); 7] = [
-    (INDUSTRIAL25, "Industrial25"),
-    (IATA25, "IATA25"),
-    (MATRIX25, "Matrix25"),
-    (DATALOGIC25, "Datalogic25"),
-    (PHARMACODE, "Pharmacode"),
-    (CODE11, "Code11"),
-    (KOREA_POST, "KoreaPost"),
-];
+pub const UNCHECKED_OPT_IN_MASK: u64 =
+    INDUSTRIAL25 | IATA25 | MATRIX25 | DATALOGIC25 | PHARMACODE | CODE11 | KOREA_POST;
 
-/// The format bits of [`is_unchecked_opt_in`].
-pub const UNCHECKED_OPT_IN_MASK: u64 = {
-    let mut mask = 0;
-    let mut index = 0;
-    while index < UNCHECKED_OPT_IN.len() {
-        mask |= UNCHECKED_OPT_IN[index].0;
-        index += 1;
-    }
-    mask
-};
-
-/// Whether `format` names an opt-in bar code with no check or only a weak one.
-pub fn is_unchecked_opt_in(format: &str) -> bool {
-    UNCHECKED_OPT_IN.iter().any(|&(_, name)| name == format)
+/// Whether `format` is an opt-in bar code with no check or only a weak one.
+pub fn is_unchecked_opt_in(format: Format) -> bool {
+    format as u64 & UNCHECKED_OPT_IN_MASK != 0
 }
 
 /// Whether runs sampled along image direction `(dx, dy)` (y downward) are in
@@ -347,27 +330,20 @@ fn code93(
             {
                 return None;
             }
-            let valid = code93_checks(&values);
+            let decoded = code93_checks(&values);
             values.truncate(values.len().saturating_sub(2));
-            if !valid {
-                return (retain_failed && weak == 0).then_some(Read {
-                    format: "Code93",
-                    text: String::new(),
-                    start: start_index,
-                    end: at + 7,
-                    error: err / usize_f32(values.len() + 3),
-                    ..Read::default()
-                });
+            if !decoded && (!retain_failed || weak > 0) {
+                return None;
             }
-            let out = code93_text(&values)?;
+            let text = if decoded {
+                code93_text(&values)?
+            } else {
+                String::new()
+            };
+            let error = err / usize_f32(values.len() + 3);
             return Some(Read {
-                decoded: true,
-                format: "Code93",
-                text: out,
-                start: start_index,
-                end: at + 7,
-                error: err / usize_f32(values.len() + 3),
-                ..Read::default()
+                decoded,
+                ..Read::new(Format::Code93, text, [start_index, at + 7], error)
             });
         }
         values.push(v);
@@ -377,7 +353,7 @@ fn code93(
     None
 }
 
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Clone)]
 #[expect(
     clippy::struct_excessive_bools,
     reason = "Decode, GS1, reader-initialization and linkage flags are independent read properties."
@@ -386,7 +362,7 @@ pub struct Read {
     pub decoded: bool,
     /// Codabar start and stop characters (A to D), which `text` omits.
     pub codabar_start_stop: Option<&'static str>,
-    pub format: &'static str,
+    pub format: Format,
     pub text: String,
     pub start: usize,
     pub end: usize,
@@ -396,6 +372,23 @@ pub struct Read {
     pub reader_initialization: bool,
     /// The GS1 linkage flag of a `DataBar` or GS1-128 symbol: a 2D component belongs to it.
     pub linked: bool,
+}
+impl Read {
+    /// A decoded symbol of the runs `start..end` without flags.
+    pub fn new(format: Format, text: String, [start, end]: [usize; 2], error: f32) -> Self {
+        Self {
+            decoded: true,
+            codabar_start_stop: None,
+            format,
+            text,
+            start,
+            end,
+            error,
+            gs1: false,
+            reader_initialization: false,
+            linked: false,
+        }
+    }
 }
 
 fn error_adjusted(r: &[f32], p: &[u8]) -> f32 {
@@ -698,7 +691,7 @@ fn ean_text(
     count: usize,
     mask: u64,
     [bars, spaces]: [f32; 2],
-) -> Option<(&'static str, Vec<u8>, bool, f32)> {
+) -> Option<(Format, Vec<u8>, bool, f32)> {
     let (mut digits, mut parity, mut error) = (Vec::new(), 0u8, 0.);
     for (i, r) in ean_digits(r, s, count).enumerate() {
         let (value, misfit) = if count != 8 && i < 6 {
@@ -723,21 +716,21 @@ fn ean_text(
             let valid = checksum(&digits);
             if first == 0 && mask & UPCA != 0 {
                 digits.remove(0);
-                ("UPCA", valid)
+                (Format::Upca, valid)
             } else if mask & EAN13 != 0 {
-                ("EAN13", valid)
+                (Format::Ean13, valid)
             } else {
                 return None;
             }
         }
-        8 => ("EAN8", checksum(&digits)),
+        8 => (Format::Ean8, checksum(&digits)),
         _ => {
             let zero = place(&UPC_PARITY, parity).map(|check| (0, check));
             let (system, check) =
                 zero.or_else(|| place(&UPC_PARITY, parity ^ 63).map(|check| (1, check)))?;
             digits.insert(0, system);
             digits.push(check);
-            ("UPCE", checksum(&expand_upce(&digits)))
+            (Format::Upce, checksum(&expand_upce(&digits)))
         }
     };
     Some((format, digits, valid, error / usize_f32(count)))
@@ -780,14 +773,6 @@ fn ean(r: &[f32], s: usize, mask: u64, retain_failed: bool) -> Option<Read> {
         {
             continue;
         }
-        let read = |format, text, error| Read {
-            format,
-            text,
-            start: s,
-            end,
-            error,
-            ..Read::default()
-        };
         let ink = guard_ink(&r[s..]);
         // The guard bars show how far the ink spread, unless the symbol is blurred or bent.
         for again in [false, true] {
@@ -804,38 +789,37 @@ fn ean(r: &[f32], s: usize, mask: u64, retain_failed: bool) -> Option<Read> {
             }
             if valid {
                 let text = digits.iter().map(|d| char::from(b'0' + d)).collect();
-                return Some(Read {
-                    decoded: true,
-                    ..read(format, text, error)
-                });
+                return Some(Read::new(format, text, [s, end], error));
             }
             // The left half of EAN13 can mimic UPC-E without checksum
             // validation. A genuine trailing quiet zone disambiguates an
             // unread UPC-E candidate from the continuing EAN13 data bars.
-            let unambiguous = valid || count != 6 || r.get(end).is_some_and(|&v| v >= module * 7.);
+            let unambiguous = count != 6 || r.get(end).is_some_and(|&v| v >= module * 7.);
             if retain_failed && failed.is_none() && unambiguous {
-                failed = Some(read(format, String::new(), error));
+                failed = Some(Read {
+                    decoded: false,
+                    ..Read::new(format, String::new(), [s, end], error)
+                });
             }
         }
     }
     failed
 }
 /// The supplement beside the `format` symbol that reads `text` on a row.
-pub(crate) fn supplement(r: &[f32], first_black: bool, format: &str, text: &str) -> Option<String> {
-    let mask = match format {
-        "EAN13" => EAN13,
-        "UPCA" => UPCA,
-        "EAN8" => EAN8,
-        _ => UPCE,
-    };
+pub(crate) fn supplement(
+    r: &[f32],
+    first_black: bool,
+    format: Format,
+    text: &str,
+) -> Option<String> {
     let main = (usize::from(!first_black)..r.len())
         .step_by(2)
-        .filter_map(|s| ean(r, s, mask, false))
+        .filter_map(|s| ean(r, s, format as u64, false))
         .find(|read| read.text == text)?;
     let (start, end) = (main.start, main.end);
     let module = r[start..start + 3].iter().sum::<f32>() / 3.;
     let ink = guard_ink(&r[start..]);
-    let blurred = (format != "UPCE").then(|| ean_widening(r, start, (end - start - 11) / 4));
+    let blurred = (format != Format::Upce).then(|| ean_widening(r, start, (end - start - 11) / 4));
     [[ink, -ink], blurred.unwrap_or_default()]
         .into_iter()
         .find_map(|wider| ean_addon(r, end, module, wider))
@@ -1064,17 +1048,13 @@ fn code128(r: &[f32], s: usize, retain_failed: bool, limited: &mut bool) -> Opti
             } else {
                 C128Text::default()
             };
+            let error = err / usize_f32(values.len());
             return Some(Read {
                 decoded: valid,
-                codabar_start_stop: None,
-                format: "Code128",
-                text,
-                start: s,
-                end: at + 7,
-                error: err / usize_f32(values.len()),
                 gs1,
                 reader_initialization,
                 linked,
+                ..Read::new(Format::Code128, text, [s, at + 7], error)
             });
         }
         if v >= 103 {
@@ -1096,16 +1076,10 @@ pub(crate) fn code128_read(values: &[usize], error: f32) -> Option<Read> {
         linked,
     } = c128_text(values)?;
     Some(Read {
-        decoded: true,
-        codabar_start_stop: None,
-        format: "Code128",
-        text,
-        start: 0,
-        end: 0,
-        error,
         gs1,
         reader_initialization,
         linked,
+        ..Read::new(Format::Code128, text, [0; 2], error)
     })
 }
 /// What the values of a Code 128 symbol say.
@@ -1416,15 +1390,10 @@ fn code39_with_gain(
             if dense && !code39_dense_model(adjusted, start_index, &patterns) {
                 return None;
             }
-            return Some(Read {
-                decoded: true,
-                format: "Code39",
-                text: String::from_utf8(out).ok()?,
-                start: start_index,
-                end: at + 9,
-                error: err / (1. + usize_f32((at - start_index) / 10)),
-                ..Read::default()
-            });
+            let text = String::from_utf8(out).ok()?;
+            let error = err / (1. + usize_f32((at - start_index) / 10));
+            let span = [start_index, at + 9];
+            return Some(Read::new(Format::Code39, text, span, error));
         }
         out.push(C39_ALPHABET[d]);
         if at + 9 >= runs.len() || runs[at + 9] > module * 3. {
@@ -1497,15 +1466,8 @@ fn itf(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
             if !itf_consistent(r, s, &out, cut) || code39_fits_better(r, s, at + 3, error) {
                 return None;
             }
-            return Some(Read {
-                decoded: true,
-                format: "ITF",
-                text: out.iter().map(|d| (b'0' + d) as char).collect(),
-                start: s,
-                end: at + 3,
-                error,
-                ..Read::default()
-            });
+            let text = out.iter().map(|d| (b'0' + d) as char).collect();
+            return Some(Read::new(Format::Itf, text, [s, at + 3], error));
         }
         if at + 10 > r.len() {
             return None;
@@ -1773,15 +1735,11 @@ fn codabar(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
             {
                 return None;
             }
+            let text = String::from_utf8(out).ok()?;
+            let error = err / (1. + usize_f32((at - s) / 8));
             return Some(Read {
-                decoded: true,
                 codabar_start_stop: Some(CODA_START_STOP[(first - 16) * 4 + c - 16]),
-                format: "Codabar",
-                text: String::from_utf8(out).ok()?,
-                start: s,
-                end: at + 7,
-                error: err / (1. + usize_f32((at - s) / 8)),
-                ..Read::default()
+                ..Read::new(Format::Codabar, text, [s, at + 7], error)
             });
         }
         out.push(CODA_ALPHABET[c]);
@@ -1947,15 +1905,9 @@ fn msi_finish(r: &[f32], s: usize, end: usize, digits: &[u8]) -> Option<Read> {
     if deviation / total > MSI_MEAN_DEVIATION {
         return None;
     }
-    Some(Read {
-        decoded: true,
-        format: "MSIPlessey",
-        text: digits.iter().map(|&d| char::from(b'0' + d)).collect(),
-        start: s,
-        end,
-        error: deviation / total,
-        ..Read::default()
-    })
+    let text = digits.iter().map(|&d| char::from(b'0' + d)).collect();
+    let error = deviation / total;
+    Some(Read::new(Format::MsiPlessey, text, [s, end], error))
 }
 
 /// The first read at `s` of the selected opt-in bar codes with no check or only a weak one.
@@ -2185,12 +2137,13 @@ mod tests {
             code93.extend(c93_pattern(C93[value]).map(usize::from));
         }
         code93.extend([1, 10]);
-        for (runs, mask, format) in [
-            (ean, EAN8, "EAN8"),
-            (upce, UPCE, "UPCE"),
-            (code128, CODE128, "Code128"),
-            (code93, CODE93, "Code93"),
+        for (runs, format) in [
+            (ean, Format::Ean8),
+            (upce, Format::Upce),
+            (code128, Format::Code128),
+            (code93, Format::Code93),
         ] {
+            let mask = format as u64;
             assert!(
                 decode_impl(
                     &runs.iter().map(|&r| usize_f32(r)).collect::<Vec<_>>(),
@@ -2304,7 +2257,7 @@ mod tests {
             assert_eq!(reads.len(), 1, "{text}");
             assert_eq!(
                 (reads[0].format, reads[0].text.as_str()),
-                ("MSIPlessey", text)
+                (Format::MsiPlessey, text)
             );
         }
         // Belgian CNK (BinaryEye #493): one pixel of gain at three pixels per module.
@@ -2355,7 +2308,7 @@ mod tests {
     }
     #[test]
     fn a_label_seen_at_an_angle_is_read_to_its_end() {
-        use crate::multiformat::formats::{DATALOGIC25, IATA25, INDUSTRIAL25, MATRIX25};
+        use crate::multiformat::formats::{DATALOGIC25, IATA25, MATRIX25};
         use crate::multiformat::{industrial25, pharmacode, two_of_five};
         // At an end scale of 2 the last wide spaces are as wide as a quiet zone at the
         // scale of the start, and at one of 0.4 the last wide elements as wide as its
@@ -2368,38 +2321,33 @@ mod tests {
             "12345678901231",
         ] {
             for end in [2., 0.4] {
-                for (format, name, runs) in [
-                    (MSI_PLESSEY, "MSIPlessey", msi_runs(text, 3., 0.)),
-                    (ITF, "ITF", itf_tests::itf_runs(text, 3., 2.5, 0.)),
+                for (format, runs) in [
+                    (Format::MsiPlessey, msi_runs(text, 3., 0.)),
+                    (Format::Itf, itf_tests::itf_runs(text, 3., 2.5, 0.)),
                     (
-                        CODABAR,
-                        "Codabar",
+                        Format::Codabar,
                         symbol_tests::codabar_runs(format!("A{text}B").as_bytes(), 36.),
                     ),
                     (
-                        INDUSTRIAL25,
-                        "Industrial25",
+                        Format::Industrial25,
                         industrial25::tests::runs(text, 3., 3., 0.),
                     ),
                     (
-                        IATA25,
-                        "IATA25",
+                        Format::Iata25,
                         two_of_five::tests::runs(text, IATA25, 3., 0.),
                     ),
                     (
-                        MATRIX25,
-                        "Matrix25",
+                        Format::Matrix25,
                         two_of_five::tests::runs(text, MATRIX25, 3., 0.),
                     ),
                     (
-                        DATALOGIC25,
-                        "Datalogic25",
+                        Format::Datalogic25,
                         two_of_five::tests::runs(text, DATALOGIC25, 3., 0.),
                     ),
                 ] {
-                    let reads = decode(&stretched(&runs, end), false, format);
-                    assert_eq!(reads.len(), 1, "{name} {text} {end}");
-                    assert_eq!((reads[0].format, reads[0].text.as_str()), (name, text));
+                    let reads = decode(&stretched(&runs, end), false, format as u64);
+                    assert_eq!(reads.len(), 1, "{format} {text} {end}");
+                    assert_eq!((reads[0].format, reads[0].text.as_str()), (format, text));
                 }
             }
         }
@@ -2530,34 +2478,35 @@ mod tests {
         };
         runs.iter().enumerate().map(run).collect()
     }
-    fn ean_reads(runs: &[f32], mask: u64) -> Option<(&'static str, String, bool)> {
+    fn ean_reads(runs: &[f32], mask: u64) -> Option<(Format, String, bool)> {
         ean(runs, 1, mask, true).map(|r| (r.format, r.text, r.decoded))
     }
 
     #[test]
     fn ean_symbols_of_all_lengths_are_read() {
+        use Format::{Ean8, Ean13, Upca, Upce};
         let upce: Vec<_> = [4, 2, 1, 0, 0, 0]
             .into_iter()
             .enumerate()
             .map(|(i, digit)| (digit, UPC_PARITY[7] & (1 << (5 - i)) != 0))
             .collect();
         for (runs, mask, format, text) in [
-            (ean13_runs("4006381333931"), EAN13, "EAN13", "4006381333931"),
-            (ean13_runs("0036000291452"), EAN13, "EAN13", "0036000291452"),
-            (ean13_runs("0036000291452"), UPCA, "UPCA", "036000291452"),
+            (ean13_runs("4006381333931"), EAN13, Ean13, "4006381333931"),
+            (ean13_runs("0036000291452"), EAN13, Ean13, "0036000291452"),
+            (ean13_runs("0036000291452"), UPCA, Upca, "036000291452"),
             (
                 ean13_runs("0036000291452"),
                 EAN13 | UPCA,
-                "UPCA",
+                Upca,
                 "036000291452",
             ),
             (
                 ean8_runs([5, 5, 1, 2], [3, 4, 5, 7]),
                 EAN8,
-                "EAN8",
+                Ean8,
                 "55123457",
             ),
-            (ean_runs(&upce, &[]), UPCE, "UPCE", "04210007"),
+            (ean_runs(&upce, &[]), UPCE, Upce, "04210007"),
         ] {
             for ink in [-0.3, 0., 0.3] {
                 assert_eq!(
@@ -2575,7 +2524,7 @@ mod tests {
         let invalid = ean8_runs([5, 5, 1, 2], [3, 4, 5, 0]);
         assert_eq!(
             ean_reads(&invalid, EAN8),
-            Some(("EAN8", String::new(), false))
+            Some((Format::Ean8, String::new(), false))
         );
         assert!(ean(&invalid, 1, EAN8, false).is_none());
     }
@@ -2591,7 +2540,7 @@ mod tests {
                     runs[1..4].fill(1.);
                     assert_eq!(
                         ean_reads(&runs, EAN13),
-                        Some(("EAN13", text.to_owned(), true)),
+                        Some((Format::Ean13, text.to_owned(), true)),
                         "blur {blur}, ink {ink}"
                     );
                 }
@@ -2610,7 +2559,7 @@ mod tests {
                     runs[1..4].fill(1.);
                     assert_eq!(
                         ean_reads(&runs, EAN8),
-                        Some(("EAN8", text.to_owned(), true)),
+                        Some((Format::Ean8, text.to_owned(), true)),
                         "blur {blur}, ink {ink}"
                     );
                 }
@@ -2633,13 +2582,13 @@ mod tests {
             let runs = symbol([4, 2, 1, 0, 0, 0], parity);
             assert_eq!(
                 ean_reads(&runs, UPCE),
-                Some(("UPCE", text.to_owned(), true))
+                Some((Format::Upce, text.to_owned(), true))
             );
         }
         // With a wrong check digit, six digits may be the first half of an EAN-13 unless
         // a wide margin follows them.
         let mut wrong = symbol([4, 2, 1, 0, 0, 1], UPC_PARITY[7]);
-        let unread = Some(("UPCE", String::new(), false));
+        let unread = Some((Format::Upce, String::new(), false));
         assert_eq!(ean_reads(&wrong, UPCE), unread);
         *wrong.last_mut().unwrap() = 6.;
         assert_eq!(ean_reads(&wrong, UPCE), None);
@@ -2661,10 +2610,10 @@ mod tests {
             if blur > 0. {
                 runs[1..4].fill(1.);
             }
-            let read = supplement(&runs, false, "EAN13", "4006381333931");
+            let read = supplement(&runs, false, Format::Ean13, "4006381333931");
             assert_eq!(read.as_deref(), Some("12"), "gap {gap}, blur {blur}");
         }
-        assert!(supplement(&symbol, false, "EAN13", "4006381333931").is_none());
+        assert!(supplement(&symbol, false, Format::Ean13, "4006381333931").is_none());
     }
     #[test]
     fn a_margin_cut_by_the_edge_of_the_image_is_enough_beside_a_full_one() {
@@ -2744,7 +2693,7 @@ mod itf_tests {
             let runs = itf_runs(text, module, ratio, 0.);
             let reads = decode(&runs, false, EAN13 | UPCA | ITF);
             let found: Vec<_> = reads.iter().map(|r| (r.format, r.text.as_str())).collect();
-            assert_eq!(found, [("ITF", text)]);
+            assert_eq!(found, [(Format::Itf, text)]);
         }
     }
 
@@ -2929,7 +2878,7 @@ mod itf_tests {
             let runs = cut_code39(&mut rnd);
             itf += decode(&runs, false, ITF | CODE39)
                 .iter()
-                .filter(|read| read.format == "ITF")
+                .filter(|read| read.format == Format::Itf)
                 .count();
         }
         // The narrow/wide model and the Code 39 structure check leave at most 1 in

@@ -8,6 +8,7 @@
 //! Legacy numeric labels reuse the ASCII start; that interpretation is opt-in,
 //! never guessed from printable payloads. No reference decoder is called.
 
+use crate::Format;
 use crate::multiformat::linear::{MIN_MODULE, Read, full_quiet_zones};
 use crate::multiformat::numeric::usize_f32;
 
@@ -204,19 +205,12 @@ pub(crate) fn decode(
             }
             words.pop(); // Last word is the check character, never payload.
             let text = payload(&words, variant, legacy_numeric)?;
-            return Some(Read {
-                decoded: true,
-                format: if legacy_numeric {
-                    "TelepenNumeric"
-                } else {
-                    "Telepen"
-                },
-                text,
-                start,
-                end: at + 11,
-                error: max_error,
-                ..Read::default()
-            });
+            let format = if legacy_numeric {
+                Format::TelepenNumeric
+            } else {
+                Format::Telepen
+            };
+            return Some(Read::new(format, text, [start, at + 11], max_error));
         }
         if words.len() >= MAX_CODEWORDS {
             *limited = true;
@@ -237,6 +231,7 @@ mod tests;
 #[cfg(test)]
 mod dispatch_tests {
     use super::tests::symbol;
+    use crate::Format;
     use crate::multiformat::{formats, linear};
 
     #[test]
@@ -249,13 +244,13 @@ mod dispatch_tests {
         ] {
             let reads = linear::decode(&first, false, mask);
             assert_eq!(reads.len(), 1);
-            assert_eq!(reads[0].format, "Telepen");
+            assert_eq!(reads[0].format, Format::Telepen);
             assert_eq!(reads[0].text, "LIBRARY-0042");
         }
         let numeric = symbol(&[27, 39, 61, 83], 0);
         let reads = linear::decode(&numeric, false, formats::TELEPEN | formats::TELEPEN_NUMERIC);
         assert_eq!(reads.len(), 1);
-        assert_eq!(reads[0].format, "TelepenNumeric");
+        assert_eq!(reads[0].format, Format::TelepenNumeric);
         assert_eq!(reads[0].text, "00123456");
         let mut both = first;
         both.extend_from_slice(&symbol(b"SECOND", 0)[1..]);

@@ -1,3 +1,4 @@
+use crate::Format;
 use crate::multiformat::aztec;
 use crate::multiformat::{
     Detection,
@@ -224,7 +225,12 @@ pub(super) fn recover(
                             let [x, y] = warp(x, y, seed.grid.n, bend, axis, kind);
                             qr_detect::map(&seed.grid.t, x, y)
                         });
-                        return Some(Detection::from_payload("Aztec", read, polygon, support));
+                        return Some(Detection::from_payload(
+                            Format::Aztec,
+                            read,
+                            polygon,
+                            support,
+                        ));
                     }
                 }
             }

@@ -1,4 +1,5 @@
 use super::*;
+use crate::Format;
 use crate::multiformat::numeric::usize_f64;
 
 #[test]
@@ -86,7 +87,7 @@ fn two_nearby_equal_ean8_symbols_stay_apart() {
             result
                 .barcodes
                 .iter()
-                .all(|r| r.text == "96385074" && r.format.as_str() == "EAN8")
+                .all(|r| r.text == "96385074" && r.format == Format::Ean8)
         );
         let mut centers: Vec<_> = result
             .barcodes
@@ -119,15 +120,7 @@ fn nearby_confirmation_counts_distinct_rows_and_preserves_extent() {
         [[10., 10.], [90., 10.], [90., 50.], [10., 50.]],
         linear::CODE128,
     );
-    let read = || linear::Read {
-        decoded: true,
-        format: "Code128",
-        text: "example".into(),
-        start: 0,
-        end: 40,
-        error: 0.,
-        ..linear::Read::default()
-    };
+    let read = || linear::Read::new(Format::Code128, "example".into(), [0, 40], 0.);
     let mut sampler = Sampler::default();
     let mut budgets = FAST_PATH_BUDGETS;
     assert!(!candidate.refine(&mut sampler, &mut budgets));
@@ -149,15 +142,7 @@ fn nearby_confirmation_counts_distinct_rows_and_preserves_extent() {
 fn truncated_proposal_is_not_a_cropped_image() {
     let pixels = vec![255; 100 * 60];
     let image = Gray::new(&pixels, 100, 60);
-    let read = linear::Read {
-        decoded: true,
-        format: "ITF",
-        text: "0240".into(),
-        start: 1,
-        end: 8,
-        error: 0.,
-        ..linear::Read::default()
-    };
+    let read = linear::Read::new(Format::Itf, "0240".into(), [1, 8], 0.);
     let mut runs = vec![0.5, 1., 1., 1., 1., 3., 1., 1., 0.5];
     assert!(!source_quiet(&runs, &read, image, [[20., 30.], [80., 30.]]));
     assert!(source_quiet(&runs, &read, image, [[-1., 30.], [100., 30.]]));
@@ -439,25 +424,20 @@ fn equal_symbols_above_each_other_in_one_box_are_all_read() {
 /// short reads beside it, and short reads without a longer one, stay.
 #[test]
 fn short_retail_reads_inside_an_ean13_are_dropped() {
-    let read = |format: &str, text: &str, polygon: Quad| {
-        let mut read = Read::ean13([4, 7, 5, 1, 0, 0, 4, 3, 2, 0, 5, 5, 2], polygon, 6);
-        read.format = format.into();
-        read.text = text.into();
-        read
-    };
+    let read = |format, text: &str, polygon| Read::new(format, text.into(), polygon, 6);
     let ean13 = [[100., 100.], [300., 100.], [300., 160.], [100., 160.]];
     let inside = [[110., 110.], [190., 110.], [190., 150.], [110., 150.]];
     let beside = [[320., 100.], [420., 100.], [420., 160.], [320., 160.]];
     let kept = drop_nested_short_retail(vec![
-        read("EAN13", "4751004320552", ean13),
-        read("UPCE", "17510044", inside),
-        read("UPCE", "01234565", beside),
-        read("EAN8", "96385074", inside),
+        read(Format::Ean13, "4751004320552", ean13),
+        read(Format::Upce, "17510044", inside),
+        read(Format::Upce, "01234565", beside),
+        read(Format::Ean8, "96385074", inside),
     ]);
     let texts: Vec<_> = kept.iter().map(|r| r.text.as_str()).collect();
     assert_eq!(texts, ["4751004320552", "01234565"]);
 
-    let alone = drop_nested_short_retail(vec![read("EAN8", "96385074", inside)]);
+    let alone = drop_nested_short_retail(vec![read(Format::Ean8, "96385074", inside)]);
     assert_eq!(alone.len(), 1);
 }
 
@@ -505,15 +485,7 @@ fn speck_retries_stay_bounded_in_boxes_without_reads() {
     set_runs(&mut sampler, true);
     assert!(!despeckle(&mut candidate, &mut sampler));
     // Once a row decoded, the box keeps retrying.
-    let read = linear::Read {
-        decoded: true,
-        format: "EAN8",
-        text: "96385074".into(),
-        start: 0,
-        end: 43,
-        error: 0.,
-        ..linear::Read::default()
-    };
+    let read = linear::Read::new(Format::Ean8, "96385074".into(), [0, 43], 0.);
     candidate.admit(read, 0., 1., 0.5);
     assert!(despeckle(&mut candidate, &mut sampler));
 }
@@ -562,13 +534,7 @@ fn rows_of_a_label_in_perspective_confirm_one_read() {
     let mut candidate = Candidate::new(image, quad, linear::CODE128);
     candidate.remaining = 100_000;
     for (row, v) in [(36, 0.36), (43, 0.43), (50, 0.5), (57, 0.57)] {
-        let read = linear::Read {
-            decoded: true,
-            format: "Code128",
-            text: "example".into(),
-            end: 40,
-            ..linear::Read::default()
-        };
+        let read = linear::Read::new(Format::Code128, "example".into(), [0, 40], 0.);
         let share = half(row) / 400.;
         candidate.admit(read, 0.5 - share, 0.5 + share, v);
     }

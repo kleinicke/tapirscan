@@ -9,6 +9,7 @@
 //! blurred bar pattern, against the mean of its row's middle lines. The check
 //! codewords decide between the best and second best matches.
 use super::{accepted_start, metadata};
+use crate::Format;
 use crate::multiformat::blur::{System, center, dot, interpolate, phi};
 use crate::multiformat::pdf_localize::blurred;
 use crate::multiformat::pdf417_tables::CODES;
@@ -974,7 +975,7 @@ fn read_oriented(
     }
     let read = correct(&cells, rows.checks).and_then(|(code, corrected)| {
         let read = super::parse_payload(&code)?;
-        super::reported("PDF417", Payload { corrected, ..read })
+        super::reported(Format::Pdf417, Payload { corrected, ..read })
     });
     let Some((format, read)) = read else {
         let most = rows.height(0) * MISPLACED;
