@@ -365,6 +365,8 @@ pub(crate) fn parse(data: &[u8], version: usize, rectangular: bool) -> Option<Pa
     let mut payload = Payload::default();
     let mut bits = BitReader::new(data);
     let mut eci = None;
+    // FNC1 in second position: not GS1, but the format of the application named here.
+    let mut application = None;
     let mode_bits = if rectangular { 3 } else { 4 };
     while bits.remaining() >= mode_bits {
         let mode = match (rectangular, bits.take(mode_bits)?) {
@@ -402,17 +404,14 @@ pub(crate) fn parse(data: &[u8], version: usize, rectangular: bool) -> Option<Pa
                     _ => return None,
                 });
             }
-            9 => {
-                payload.gs1 = true;
-                bits.take(8)?;
-            }
+            9 => application = Some(bits.take(8)?),
             _ => {
                 if mode == 13 && bits.take(4)? != 1 {
                     return None;
                 }
                 let count = bits.take(count_bits(mode, version, rectangular)?)?;
                 let mut segment = segment(&mut bits, mode, count)?;
-                if payload.gs1 && mode == 2 {
+                if (payload.gs1 || application.is_some()) && mode == 2 {
                     // A percent sign is the separator, a pair of them the sign itself.
                     let mut rest = segment.iter().peekable();
                     let mut separated = Vec::new();
@@ -428,7 +427,24 @@ pub(crate) fn parse(data: &[u8], version: usize, rectangular: bool) -> Option<Pa
             }
         }
     }
-    (!payload.bytes.is_empty()).then_some(payload)
+    if payload.bytes.is_empty() {
+        return None;
+    }
+    if let Some(indicator) = application.and_then(application_indicator) {
+        payload.text.insert_str(0, &indicator);
+        payload.bytes.splice(..0, indicator.bytes());
+    }
+    Some(payload)
+}
+
+/// The two digits or the letter that stand before the data of an FNC1 in second position.
+fn application_indicator(value: usize) -> Option<String> {
+    match value {
+        0..=99 => Some(format!("{value:02}")),
+        _ => char::from_u32(usize_u32(value) - 100)
+            .filter(char::is_ascii_alphabetic)
+            .map(String::from),
+    }
 }
 
 /// The two copies of the format word of a sampled grid.
@@ -538,6 +554,23 @@ mod payload_tests {
                 .concat()
         );
         assert_eq!(read.text, "\u{3000}あアΑАā啊鳌");
+    }
+
+    #[test]
+    fn only_fnc1_in_first_position_means_gs1() {
+        // "A%", where the percent sign is a separator.
+        let data = [(2, 4), (2, 9), (10 * 45 + 38, 11)];
+        let read = |header: &[(usize, usize)]| {
+            let read = read(&[header, &data].concat()).unwrap();
+            assert_eq!(read.text.as_bytes(), read.bytes);
+            (read.text, read.gs1)
+        };
+        assert_eq!(read(&[]), ("A%".into(), false));
+        assert_eq!(read(&[(5, 4)]), ("A\u{1d}".into(), true));
+        // Second position: an application of two digits or one letter, or none.
+        assert_eq!(read(&[(9, 4), (7, 8)]), ("07A\u{1d}".into(), false));
+        assert_eq!(read(&[(9, 4), (165, 8)]), ("AA\u{1d}".into(), false));
+        assert_eq!(read(&[(9, 4), (255, 8)]), ("A\u{1d}".into(), false));
     }
 }
 

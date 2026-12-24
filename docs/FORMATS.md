@@ -597,6 +597,7 @@ When EAN13 and UPCA are both enabled, zero-prefixed EAN13 is returned as UPCA.
 Polygons are in input-image coordinates. GS1, reader initialization and structured append are fields of the barcode in every binding, unset where a reader does not report them. Structured-append
 indices are one-based; symbols are not automatically assembled across frames.
 Initialization payloads are data and never executed as configuration.
+QR and rMQR codes with FNC1 in second position are not GS1: their text starts with the application indicator, two digits or a letter (ISO/IEC 18004:2006, 6.4.8.2).
 Non-character/general-purpose ECI is not interpreted as text. Source images
 with multiple symbols remain multiple results; single-result selection happens
 after scanning and ranks by support.
