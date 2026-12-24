@@ -289,18 +289,13 @@ full bar. They share one reader:
   rows found. Other selections never run it.
 - POSTNET and PLANET use only two bar heights. The row search yields such two-state rows only when one of them is selected.
 - Where texture fills the row search's work limit before it reaches the lower
-  half of a frame of at least 1200 pixels on each side and nothing reads, the
-  search runs once more on a half-size copy, which has fewer specks, with each
-  of its thresholds in turn until one reads.
-- Bars about a module wide can also break up, leaving rows of only some of a
-  symbol's bars. Where nothing reads, the longest rows whose bars continue past
-  an end are extended to where the bars end and read from gray levels.
-- Bars about a pixel wide, or blurred, merge into one dark shape in which no
-  single bar stands out. When no postal symbol reads otherwise, such shapes are
-  read from their gray levels: the bands that only some bars cross (above and
-  below the tracker, or above the short bars of POSTNET and PLANET) darken at
-  each bar that crosses them. Every length of the selected formats is tried,
-  and the bars must stand clearly apart before a decoder sees them.
+  half of a frame of at least 1200 pixels on each side and nothing reads, a
+  half-size copy, which has fewer specks, is read in the same way.
+- Bars about a pixel wide, or blurred, merge or break up. When no postal symbol
+  reads otherwise, long dark bands are read from their gray levels: every number
+  of bars of the selected formats is laid between the ends of the band, and the
+  best ways are fitted as whole symbols, with perspective, blur, bar growth and
+  light, until each character stands clearly ahead of the next best one.
 
 #### RM4SCC
 
@@ -388,8 +383,8 @@ makes the digit sum a multiple of ten.
 - The short bars sit on the baseline, which gives the reading direction: a
   symbol reads one way only.
 - The text is the digits and the check digit.
-- Merged bars are read from gray levels as described for the four-state codes:
-  in each digit the bars darkest above the short bars count as tall.
+- Merged bars are read from gray levels as described for the four-state codes,
+  with two or three tall bars in each digit.
 
 ### Code 11
 
@@ -564,63 +559,42 @@ Code 93 read is dropped: it misreads their symbol.
 
 ## Effort levels
 
-Effort levels select the following bounded searches:
+All modes use the same readers. They differ in how much work a scan may take:
 
-| Reader        | Low | Medium | High | Very High |
-| ------------- | --- | ------ | ---- | --------- |
-| Common-linear | 0   | 1      | 2    | 2         |
-| QR Code       | 0   | 1      | 2    | 3         |
+| Mode     | What it does                                                                                         |
+| -------- | ---------------------------------------------------------------------------------------------------- |
+| `low`    | One bounded pass for live frames, where the next frame is another chance                             |
+| `medium` | Larger limits, and recovery passes over what stayed unread                                           |
+| `high`   | A Medium scan, then further Medium scans of altered copies of the image: two to three times the time |
 
-These are internal reader effort levels, not comparable work or confidence scores.
+High's copies are one turned by 10 degrees, at 0.7 times the size (1.2 times for images
+up to 0.5 megapixels), and for images up to 4 megapixels one enlarged 1.5 times. Their
+reads are added where nothing was read before. `very-high`, a fourth mode of earlier
+versions, is still accepted and means `high`.
 
-- **Linear formats:** on frames whose long side exceeds 1536 pixels, High also
-  localizes non-retail linear formats on a half-scale raster and Very High on
-  overlapping 1536-pixel windows. Low and Medium localize on a 768-pixel raster;
-  where Medium reads a symbol shorter than 80 pixels on it in a frame of more
-  than 1024 pixels, it localizes again on a 1152-pixel raster and scans the new
-  boxes for retail and the other linear formats (ITF of at least 8 digits there).
-  Where nothing at all reads in a frame of more than 3000 pixels, it localizes
-  again on a 1536-pixel raster and decodes the new boxes for the linear formats
-  other than retail; the gray-level readers there go past the first eight boxes
-  only once one of them reads.
+- **Linear formats:** every mode localizes symbols on a 768-pixel raster. Low reads
+  the thresholded rows of the boxes, and the two strongest unread boxes from their gray
+  levels. Medium reads further unread boxes from their gray levels. Where it reads a
+  symbol shorter than 80 pixels on that raster in a frame of more than 1024 pixels, it
+  localizes again on a 1152-pixel raster, and on a sheet of at least six different
+  values once more near full size. Where nothing at all was read, it tries the best
+  boxes of a vote that counts faint edges and of one on a finer raster.
   For other small codes in large photos, crop around them.
 - **QR Code:** every mode retries tiny unread images (up to 300 pixels) on an
-  enlarged copy. Medium adds gray resampling for grids that fail to decode, a
-  block-threshold pass where a QR candidate stayed unread, and retries of large
-  frames at 960 and 1280 pixels. High adds threshold/sharpen recovery, block
-  thresholds on every unread frame and Reed-Solomon erasures for uncertain
-  modules; Very High also tries curved-grid recovery for version 2 and above.
-  When QR shares the scan with other formats, the threshold/sharpen and
-  equalized/inverted retries run on frames above 262,144 pixels only where a QR
-  candidate stayed unread, and the High and Very High reduced copies of large
-  frames only on underexposed frames or where a low-resolution copy shows a
-  large square area of module-like texture. EAN13-only scans run none of this.
-- **Data Matrix:** candidates that do not decode are retried with a wider
-  side-ratio window, a grayscale corner refinement and a resampled crop, with
-  twice the tries in High. Medium and above add a grid-recovery pass; High and
-  Very High also retry unread frames on reduced copies, which reads large blurred
-  close-ups. With other formats selected, High tries its finer copy of a frame
-  between 262,144 and 8 million pixels only after the coarse copy left a Data
-  Matrix candidate.
-- **Aztec:** Medium and above add a grid-recovery pass and retry small symbols on
-  an enlarged window; Low uses smaller refinement budgets.
-- **PDF417:** Medium and above re-read localized symbols that the row reader
-  cannot finish by matching blurred codeword templates; High and Very High also
-  re-read them for the column count their row indicators give.
-- **MaxiCode:** Medium and above retry large unread frames (over 1920 pixels)
-  on reduced copies, and read small bullseyes that fail the ring checks again on
-  copies of their surroundings enlarged twice.
-- **DataBar:** High and Very High sweep every frame densely for DataBar and
-  DataBar Expanded; Medium sweeps frames where nothing was read once more, at
-  half as many angles.
-- **Micro QR:** High and Very High scan Micro QR with the adaptive threshold on
-  every frame; Medium does so only on frames where nothing was read.
-- **Crop retries:** Medium and above retry found-but-unread QR, Micro QR, Data
-  Matrix, Aztec and MaxiCode symbols on a crop of their region. A Data
-  Matrix candidate whose border almost passes is retried after the other regions,
-  with Medium's detector limits, searching only the dark-on-light thresholds (its
-  nested crops search all four): in Medium on one sharpened crop per frame, from
-  High on every crop copy.
+  enlarged copy, and reads finder patterns that show only in the gray levels. Unread
+  frames above 1920 pixels are read again on a copy of 960 pixels, in Medium also of
+  1280 pixels. Medium also tries foreground thresholds, on frames up to 2 megapixels, or
+  a quarter of a megapixel when QR shares the scan with other formats.
+- **Data Matrix:** every mode reads small blurred symbols from their outline. Medium
+  tries more candidates per frame and reads unread frames again on reduced copies,
+  which finds large blurred close-ups.
+- **Aztec:** Medium has larger refinement limits and also samples bowed and unevenly
+  lit symbols.
+- **MaxiCode:** Medium retries unread frames above 1920 pixels on reduced copies.
+- **DataBar:** every mode also reads DataBar and DataBar Expanded on patches of
+  parallel bars; Medium tries more of them, also with slanted rows.
+- **Crop retries:** Medium retries found-but-unread QR, Micro QR, Data Matrix, Aztec
+  and MaxiCode symbols on crops of their region.
 
 When EAN13 and UPCA are both enabled, zero-prefixed EAN13 is returned as UPCA.
 

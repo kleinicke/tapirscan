@@ -9,24 +9,20 @@ checks and their environment are in [quality checks](QUALITY.md).
 coordinates (including those in diagnostics) may differ, by at most `1e-9`
 source-image pixels of floating-point roundoff; all other output stays exact
 on those fixtures. This is not a guarantee of exact native/WASM agreement on
-arbitrary images. Two additional synthetic UPC-A fixtures show different support
-counts in High or Very High and outline differences below one source-image pixel.
-Their decoded values, barcode counts and best result agree. Support differences
-may affect ordering on other images; that consequence has not been established
-by these two cases.
+arbitrary images: support counts can differ there, and with them the order of results.
 
 ## Checks to run
 
-| Change                   | Checks                                                           |
-| ------------------------ | ---------------------------------------------------------------- |
-| Core algorithm           | `verify_sources.py`, selected `build.py` modes, `test_detail.py` |
-| JavaScript binding       | Package build, `npm test` and `npm run test:browser` (Chrome)    |
-| Native ABI or facade     | `build_native.py`, C/C++ tests, Java build, `test_bindings.py`   |
-| Format integration       | `test_multiformat.py` with test-only `zxing-cpp` encoder         |
-| Python images or loading | `test_python_images.py`, installed-wheel smoke test              |
-| Native installation      | `test_cmake_install.py`; clean installed-wheel test              |
-| Browser parity           | `compare_scanners.py --backend browser`                          |
-| Maintained source        | `node tools/quality/release.mjs all`                             |
+| Change                   | Checks                                                         |
+| ------------------------ | -------------------------------------------------------------- |
+| Scanner                  | `cargo test` in `bindings/rust`, `test_detail.py`              |
+| JavaScript binding       | Package build, `npm test` and `npm run test:browser` (Chrome)  |
+| Native ABI or facade     | `build_native.py`, C/C++ tests, Java build, `test_bindings.py` |
+| Format integration       | `test_multiformat.py` with test-only `zxing-cpp` encoder       |
+| Python images or loading | `test_python_images.py`, installed-wheel smoke test            |
+| Native installation      | `test_cmake_install.py`; clean installed-wheel test            |
+| Browser parity           | `compare_scanners.py --backend browser`                        |
+| Maintained source        | `node tools/quality/release.mjs all`                           |
 
 ```sh
 cmake -S bindings/cpp -B build/cpp

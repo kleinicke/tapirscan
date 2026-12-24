@@ -14,8 +14,8 @@ with unread regions, timing and diagnostics.
 
 Defaults are Medium effort and common formats (EAN13, UPCA, EAN8, UPCE, Code128, Code39, ITF, QRCode and DataMatrix). The
 dependency-free binding needs JDK 22 or newer, where the foreign function and
-memory API (FFM) is final, and uses one native library that contains all four
-effort modes.
+memory API (FFM) is final, and uses one native library that contains every
+effort mode.
 
 ```java
 import org.tapirscan.*;
@@ -56,7 +56,7 @@ concurrently.
 
 | Scanner option   | Default                  | Choices                                  |
 | ---------------- | ------------------------ | ---------------------------------------- |
-| `mode`           | `Mode.MEDIUM`            | `LOW`, `MEDIUM`, `HIGH`, `VERY_HIGH`     |
+| `mode`           | `Mode.MEDIUM`            | `LOW`, `MEDIUM`, `HIGH`                  |
 | `formats`        | `Format.COMMON`          | Any nonempty `Set<Format>`, or a preset  |
 | `eanAddOnPolicy` | `EanAddOnPolicy.IGNORE`  | `IGNORE`, `READ`, `REQUIRE`              |
 | `parallel`       | `null` (process default) | `true`, `false`; set with `withParallel` |

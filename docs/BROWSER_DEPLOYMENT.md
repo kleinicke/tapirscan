@@ -9,13 +9,15 @@ Bundlers emit every WASM file an entry references into the build, although a pag
 downloads only the selected mode. For deployment and service-worker precache
 size, import a single-mode entry:
 
-| Entry                         | WASM emitted     | Size (gzip)     |
-| ----------------------------- | ---------------- | --------------- |
-| `tapirscan/browser/low`       | `low.wasm`       | 2.0 MB (0.8 MB) |
-| `tapirscan/browser/medium`    | `medium.wasm`    | 2.5 MB (1.0 MB) |
-| `tapirscan/browser/high`      | `high.wasm`      | 2.7 MB (1.0 MB) |
-| `tapirscan/browser/very-high` | `very-high.wasm` | 2.7 MB (1.0 MB) |
-| `tapirscan/browser`           | all modes        | 9.9 MB (3.8 MB) |
+| Entry                      | WASM emitted  | Size (gzip)     |
+| -------------------------- | ------------- | --------------- |
+| `tapirscan/browser/low`    | `low.wasm`    | 2.8 MB (1.1 MB) |
+| `tapirscan/browser/medium` | `medium.wasm` | 3.0 MB (1.2 MB) |
+| `tapirscan/browser/high`   | `medium.wasm` | 3.0 MB (1.2 MB) |
+| `tapirscan/browser`        | both          | 5.8 MB (2.3 MB) |
+
+`tapirscan/browser/very-high`, the entry of a former fourth mode, is the same as
+`/high`.
 
 Vite bundles the worker and WASM itself; its development server needs
 `optimizeDeps: { exclude: ["tapirscan"] }`
@@ -109,8 +111,8 @@ dialog component.
 ```
 
 Each entry has a worker module: `tapirscan/browser/low/worker`, `/medium/worker`,
-`/high/worker`, `/very-high/worker`, and `tapirscan/browser/worker` for every mode.
-With `wasmBaseUrl`, the worker loads the scanner's mode from that directory, so copy the WASM files you select; without it, the
+`/high/worker`, and `tapirscan/browser/worker` for every mode.
+With `wasmBaseUrl`, the worker loads the scanner's WASM file from that directory, so copy `low.wasm` for Low and `medium.wasm` for Medium or High; without it, the
 worker module must bundle them. Without `worker`, a production build reports
 that its worker failed to start.
 

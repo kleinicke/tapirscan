@@ -106,10 +106,10 @@ and samples profiles from the original pixels. It attempts every primary
 candidate's cheap pass before spending its retry budget. Results can retain
 localized-but-undecoded regions and incomplete-work information.
 
-Medium, High and Very High also run bounded source-detail recovery: select up
-to two texture seeds, enlarge a crop threefold, and try source-guided directions
-with the Low-effort decoder. Candidate indices stay local to their
-original frame or crop; transforms place the final polygons in source coordinates.
+Where blur leaves no edges between the bars, it draws whole symbols with blurred
+bars and compares them with the averaged gray levels of the region. Medium and High
+also search again for small symbols and for faint ones where nothing was read.
+Final polygons are in source coordinates.
 
 This gives Tapirscan a way to pursue diagonal, small, or difficult barcode
 signals without a zxing-cpp/ZBar fallback or neural model. It is **designed to handle

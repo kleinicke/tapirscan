@@ -15,7 +15,7 @@ python scripts/compare_scanners.py \
 ```
 
 Run again with `--backend wasm --output /path/to/evidence/wasm` for WASM. The
-defaults select all four modes, EAN13 and retail formats, full
+defaults select all three modes, EAN13 and retail formats, full
 diagnostics and five timing repetitions on 50 evenly spaced images; narrow a run
 with `--modes`, `--formats` or `--timing-count`. `--help` lists every flag.
 

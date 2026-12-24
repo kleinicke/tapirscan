@@ -9,16 +9,15 @@ node tools/quality/all.mjs
 
 `all.mjs` is also the CI quality gate on macOS and Linux. It checks repository-wide
 formatting, the repository boundary (`scripts/verify_sources.py`), the maintained
-binding gates below, the core and multiformat Rust crates in all four modes, and the
-quality-tool tests. It continues after failures, prints a summary, and exits nonzero
+gates below, and the quality-tool tests. It continues after failures, prints a summary, and exits nonzero
 if any stage fails. Full logs go to `.quality-cache/check-*/`; checks never rewrite
 source. Runtime tests, package installation tests and scanner parity are separate
 CI steps (see [validation](VALIDATION.md)).
 
 `node tools/quality/release.mjs all` (or `rust`, `js`, `python`, `native`) runs only
-the binding checks, without the formatting, source, core-crate and tool-test stages
-that `all.mjs` adds. It runs Clippy (all and pedantic, warnings as errors) on all
-four modes of the Rust facade and C ABI, plus each WASM adapter targeting
+the language checks, without the formatting, source and tool-test stages
+that `all.mjs` adds. It runs Clippy (all and pedantic, warnings as errors) on the
+Rust crate and the C ABI, plus the WASM adapter with and without Medium, targeting
 `wasm32-unknown-unknown` with SIMD enabled; strict ESLint and `tsc` for TypeScript; Ruff,
 ty and strict mypy for Python; clang with conversion and sign warnings as errors for
 C/C++; and `javac -Xlint:all -Werror` for Java (the restricted FFM calls have documented,

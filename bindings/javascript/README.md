@@ -3,7 +3,7 @@
 Scan barcodes in the browser or Node with a Rust/WASM core. Each scan returns
 every decoded barcode with its `text`, `format` and source-image `polygon` / `rect`.
 
-- **`tapirscan/browser/medium`** (or `/low`, `/high`, `/very-high`) for web apps:
+- **`tapirscan/browser/medium`** (or `/low`, `/high`) for web apps:
   scan files, `<img>`, `<video>`, canvases or bitmaps in a bundled worker, with
   no WASM setup. `tapirscan/browser` offers every mode.
 - **`tapirscan/session`** (preview) handles accepted items, duplicate suppression, explicit extra units and undo.
@@ -110,7 +110,7 @@ const result = await scanner.scan(image); // a file, <img>, canvas, video frame,
 scanner.dispose(); // stops the worker
 ```
 
-**Entries:** `tapirscan/browser/low`, `/medium`, `/high` and `/very-high` fix
+**Entries:** `tapirscan/browser/low`, `/medium` and `/high` fix
 the mode and put one WASM file into the build. `tapirscan/browser` takes a
 `mode` at run time and downloads only that one, but bundlers emit every file. Sizes:
 [bundle one mode](https://github.com/kleinicke/tapirscan/blob/main/docs/BROWSER_DEPLOYMENT.md#bundle-one-mode).
@@ -539,7 +539,7 @@ phones were not measured and are slower.
 - **Start-up:** a scanner is ready about 20-50 ms after construction from a
   local server (12-15 ms once cached), far less than the 0.5-1 s a phone camera
   needs to deliver its first frame, so creating the scanner when the camera
-  opens is early enough. The download is 0.8-1 MB gzip per mode. Once loaded and
+  opens is early enough. The download is 1.1-1.2 MB gzip. Once loaded and
   idle, a Low or Medium scanner scans a small built-in frame (25-160 ms,
   depending on formats): a fresh scanner's first scans are two to three times
   slower while the engine compiles, and this cuts the first camera frame's time
@@ -579,11 +579,10 @@ phones were not measured and are slower.
   disposed rejects every scan; create a new one or fall back to another decoder.
   `CameraScanner` skips a failed frame and stops after three failures in a row.
 - **Memory:** WASM memory grows to the largest image scanned and never shrinks
-  until `dispose()`. After 300 portrait 720p frames, a camera scanner holds
-  7-13 MiB in Low and 12-15 MiB in Medium (24-46 MiB in High), the upper figure
-  with 2D formats; it stops growing after about 50 frames. One 12-megapixel photo
-  grows it to 54-58 MiB with the retail formats and to about 146 MiB with 2D
-  formats. Scan occasional large photos with a separate scanner and dispose it
+  until `dispose()`. After a few portrait 720p frames, a camera scanner holds
+  7-15 MiB in Low and 13-17 MiB in Medium (16-25 MiB in High), the upper figure
+  with 2D formats. One 12-megapixel photo grows it to 41-62 MiB with the retail
+  formats and to about 130 MiB with 2D formats. Scan occasional large photos with a separate scanner and dispose it
   afterwards, or scan a smaller copy when the codes are large.
 - **Hidden pages:** `CameraScanner` releases the camera while the page is hidden
   and reopens it when the page is shown; the scanner keeps its memory.
@@ -715,9 +714,8 @@ const bytes = await response.arrayBuffer();
 const scanner = await Scanner.create({ loadWasm: async () => bytes });
 ```
 
-The imports are `tapirscan/wasm/low.wasm`, `medium.wasm`, `high.wasm` and
-`very-high.wasm`; match the asset to `mode` (the example uses the default
-Medium). A mismatched asset is an error. `?url` is Vite syntax. In SvelteKit,
+The imports are `tapirscan/wasm/low.wasm` for Low and `medium.wasm` for Medium and
+High; match the asset to `mode` (the example uses the default Medium). A mismatched asset is an error. `?url` is Vite syntax. In SvelteKit,
 create core scanners in browser code such as `onMount`, not during server rendering.
 
 ### Other browser setups
@@ -750,7 +748,7 @@ custom loaders manage their own caching. Each scanner owns its own WASM instance
 
 | Option           | Where            | Default                | Meaning                                                                                                                                    |
 | ---------------- | ---------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `mode`           | Creation¹        | `"medium"`             | `"low"`, `"medium"`, `"high"`, `"very-high"`.                                                                                              |
+| `mode`           | Creation¹        | `"medium"`             | `"low"`, `"medium"`, `"high"`.                                                                                                             |
 | `formats`        | Creation / scan  | `"common"`             | An identifier, `"retail"`, `"common1D"`, `"common"`, `"1D"`, `"2D"`, `"all"`, or a nonempty array. Per-call formats override the defaults. |
 | `stopAfterFirst` | Scan / inspect   | `false`                | End the search once a selected reader accepts one barcode.                                                                                 |
 | `eanAddOnPolicy` | Creation         | `"ignore"`             | `"ignore"`, `"read"`, `"require"`; see [supplements](#eanupc-supplements).                                                                 |

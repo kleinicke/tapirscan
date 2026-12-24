@@ -20,7 +20,7 @@ for crate in rust c wasm; do          # dependencies, once
   cargo fetch --locked --manifest-path "bindings/$crate/Cargo.toml"
 done
 node tools/quality/install.mjs        # quality tools and formatting hook
-python3 scripts/build_native.py       # native library with all four modes
+python3 scripts/build_native.py       # native library with every mode
 python3 scripts/build_wasm.py         # WASM files into bindings/javascript/wasm/
 python3 scripts/build_writer.py --wasm --native  # barcode writer, same places
 npm ci --prefix bindings/javascript && npm run build --prefix bindings/javascript
@@ -30,23 +30,17 @@ node tools/quality/all.mjs            # all static checks
 ## Build the library
 
 `build_native.py` and `build_wasm.py` build adapters over the Rust crate in `bindings/rust`. The
-native library contains all four modes and ordinary Rust packages include them by
-default; each WASM file contains one. `build_wasm.py` writes `low.wasm`,
-`medium.wasm`, `high.wasm` and `very-high.wasm`
-to `bindings/javascript/wasm/`. `config/modes.json` lists the modes (their order
-defines engine IDs); per-mode budgets live in `bindings/rust/src/effort.rs`. The
+native library contains every mode and ordinary Rust packages include them by
+default. `build_wasm.py` writes the two files listed in `config/modes.json` to
+`bindings/javascript/wasm/`: `low.wasm`, and `medium.wasm`, which also runs High. The
 `wasm/build.json` manifest
 records a digest of the WASM source inputs (compiled sources, build tools and
 `config/modes.json`) and the file hashes. A rebuild from unchanged source reproduces the same hashes, and `npm pack` refuses
 WASM files whose digest differs from the source tree.
 
-`core/src` is directly editable production source. `python3 scripts/build.py MODE`
-runs the selected core's tests. Plain Cargo defaults to Medium; use
-`--no-default-features --features mode-low` for another mode. See
-[core architecture and mode differences](../core/README.md).
-
 `bindings/rust` is an ordinary Cargo crate: `cargo test` there runs the tests of the
-API, of the scanner and of every reader.
+API, of the scanner and of every reader. The mode is chosen per scan;
+`--no-default-features` builds Low alone, as in `low.wasm`.
 
 `build_writer.py` builds the [barcode writer](../writer/README.md), a separate
 library: `--wasm` writes `write.wasm` beside the reader's WASM files and
@@ -129,10 +123,10 @@ Scanner changes also follow [Changing the scanner](../CONTRIBUTING.md#changing-t
 
 The Rust crate in `bindings/rust/src` holds the public API at its top level, the
 engine in `scanner/` and the detectors and readers in `multiformat/`; the last two are
-private. Keep public result types in the API layer. The engine's `pipeline.rs` orders scanner stages, `detail.rs`
-handles crop recovery, `geometry.rs` owns overlap calculations, `read.rs` holds
-typed reader evidence and `formats.rs` reconciles it. `result.rs` serializes
-optional diagnostics. Public results cross the Rust API as typed values, and the C,
+private. Keep public result types in the API layer. The engine's `formats.rs` orders the passes of a scan (the
+table at its top lists them) and reconciles their reads, `pipeline.rs` is Medium's
+EAN/UPC scan, `geometry.rs` owns overlap calculations and `read.rs` holds typed reader
+evidence. Public results cross the Rust API as typed values, and the C,
 C++, Java and Python bindings read them through typed accessors; only inspection
 diagnostics are JSON. The WASM adapter is the exception: it hands every result to
 JavaScript as JSON.

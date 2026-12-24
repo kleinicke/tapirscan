@@ -263,7 +263,7 @@ Tapirscan always localizes, in any orientation. Effort is a mode: import
 | ------------------------- | ---------------------------------------------------------------------- |
 | `locate: true`, defaults  | Medium (default)                                                       |
 | `locate: false`, speed    | Low, or a narrow `formats` list                                        |
-| `halfSample`, `patchSize` | Not configurable; harder images: High or Very High                     |
+| `halfSample`, `patchSize` | Not configurable; harder images: High                                  |
 | `inputStream.size`        | Pass frames at the resolution to scan; the camera defaults to 1280×720 |
 | `inputStream.area`        | `region` of `CameraScanner`, as below                                  |
 

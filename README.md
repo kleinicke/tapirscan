@@ -24,7 +24,7 @@ other formats as needed. See
 - **Keep useful evidence.** Inspect localized regions even when decoding fails.
 - **Read what the code says.** [Parse](docs/CONTENT.md) GS1, Wi-Fi, contact,
   payment and other structured payloads into named fields.
-- **Choose the effort.** `low`, `medium` (default), `high`, or `very-high`.
+- **Choose the effort.** `low`, `medium` (default) or `high`.
 - **Run locally.** No API key, hosted decoder, neural model, or image upload.
 - **Use the same core.** Browser/Node WASM and native Python, Rust, C, C++, Java, Swift, Android and Dart bindings.
 
@@ -123,7 +123,7 @@ compare the readers.
 | Android (Kotlin, Java)  | AAR with a JNI bridge; CameraX frames. Preview: the API may change in minor releases                | [Android](bindings/android/README.md)  |
 | Dart / Flutter          | pub.dev package for Flutter and Dart over `dart:ffi`. Preview: the API may change in minor releases | [Dart](bindings/flutter/README.md)     |
 
-Every binding offers all four effort modes of the same scanner. JavaScript,
+Every binding offers all three effort modes of the same scanner. JavaScript,
 Python, Rust and Dart install from [npm](https://www.npmjs.com/package/tapirscan),
 [PyPI](https://pypi.org/project/tapirscan/), [crates.io](https://crates.io/crates/tapirscan)
 and [pub.dev](https://pub.dev/packages/tapirscan). Java, C, C++, Swift, Android and
@@ -212,8 +212,8 @@ if one of those rows crosses the complete pattern.
 
 ZBar can assemble compatible left- and right-half EAN reads from different
 scanlines. Tapirscan instead explicitly localizes oriented regions and samples
-along their geometry, with bounded retries and a small-detail recovery pass in
-the higher effort modes.
+along their geometry, and compares whole symbols with the gray levels where blur
+leaves no edges between the bars.
 
 Our benchmarks showed that Tapirscan is **as good as zxing-cpp on well-aligned
 barcodes and superior on rotated, blurred, or distorted barcodes**. Reading EAN-13
@@ -227,17 +227,17 @@ quickly get extra recovery work and can take several times longer, so the
 
 ## Choose an effort mode
 
-| Mode        | When to use it                                                                   |
-| ----------- | -------------------------------------------------------------------------------- |
-| `low`       | Live camera scanning when keeping up with incoming frames matters most.          |
-| `medium`    | Start here: the default for photos and camera frames.                            |
-| `high`      | Difficult images when you can spend more time on each scan.                      |
-| `very-high` | The largest effort budget, including subpixel recovery for small EAN-13 symbols. |
+| Mode     | When to use it                                                                                    |
+| -------- | ------------------------------------------------------------------------------------------------- |
+| `low`    | Live camera scanning when keeping up with incoming frames matters most.                           |
+| `medium` | Start here: the default for photos and camera frames.                                             |
+| `high`   | Difficult images: also scans altered copies, for a few more codes at two to three times the time. |
 
 Start with `medium`. Try `low` if scanning slows down your camera preview, or
-`high` and `very-high` when an image is difficult to read. Measure on your own
-images and devices: higher effort does not guarantee more reads on every image.
-Effort modes tune every format; see [effort levels](docs/FORMATS.md#effort-levels).
+`high` when an image is difficult to read. Measure on your own images and devices:
+higher effort does not guarantee more reads on every image. Effort modes tune every
+format; see [effort levels](docs/FORMATS.md#effort-levels). `very-high`, a fourth mode
+of earlier versions, is still accepted and means `high`.
 
 ## Scan fast
 

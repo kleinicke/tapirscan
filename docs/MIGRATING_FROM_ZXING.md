@@ -205,8 +205,7 @@ Effort is a mode, fixed when the scanner is created: in the browser import
 | Reference reader                                                       | Tapirscan                                                             |
 | ---------------------------------------------------------------------- | --------------------------------------------------------------------- |
 | `tryHarder: false`                                                     | Low (fast frames; Medium reads more blurred ones)                     |
-| `tryHarder: true` (zxing-wasm default)                                 | Medium (default); High for slow scans                                 |
-| none                                                                   | Very High for hard stills                                             |
+| `tryHarder: true` (zxing-wasm default)                                 | Medium (default); High for hard stills                                |
 | `minLineCount`, `isPure`, `tryDownscale`                               | no equivalent                                                         |
 | `binarizer`, `tryDenoise`, `tryInvert`                                 | no equivalent                                                         |
 | `tryRotate`                                                            | no option; orientation is always searched                             |

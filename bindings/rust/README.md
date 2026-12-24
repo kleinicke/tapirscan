@@ -93,7 +93,7 @@ field stops compiling when one is added.
 
 | Scanner option      | Default                  | Choices                                     |
 | ------------------- | ------------------------ | ------------------------------------------- |
-| `mode`              | `Mode::Medium`           | `Low`, `Medium`, `High`, `VeryHigh`         |
+| `mode`              | `Mode::Medium`           | `Low`, `Medium`, `High`                     |
 | `formats`           | `Formats::COMMON`        | One format, combinations with `\|`, presets |
 | `ean_add_on_policy` | `EanAddOnPolicy::Ignore` | `Ignore`, `Read`, `Require`                 |
 | `parallel`          | `true`                   | `false` keeps each scan on one thread       |
@@ -172,13 +172,13 @@ padding is optional and extra bytes are ignored. `Error` implements `std::error:
 
 ## Build features and WebAssembly
 
-The default features include all four effort modes and the `image` integration.
-Each mode is a feature (`mode-low`, `mode-medium`, `mode-high`, `mode-very-high`)
-that only adds code, so features enabled by other dependencies never remove a
-mode. For a smaller binary, disable the defaults and list what you need:
+The default features include every effort mode and the `image` integration. Every
+build can scan in Low; the feature `mode-medium` adds Medium and High. Features only
+add code, so those enabled by other dependencies never remove a mode. For a smaller
+binary, disable the defaults and list what you need:
 
 ```toml
-tapirscan = { version = "1.6", default-features = false, features = ["mode-medium"] }
+tapirscan = { version = "1.8", default-features = false, features = ["mode-medium"] }
 ```
 
 Scanning with a mode that is not compiled in returns `Error::InvalidOptions`.

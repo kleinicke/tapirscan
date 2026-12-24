@@ -1173,7 +1173,7 @@ rebuild for ABI 6. See the [migration guide](docs/API_MIGRATION.md).
   Python expose typed format identifiers.
 - JavaScript adds experimental Turbo presets `2`, `4`, `8` and `16` for faster
   1D scanning, including Retail, in both the core and the browser entry. They may change in minor releases; see
-  [Turbo presets](bindings/javascript/README.md#experimental-turbo-presets).
+  Turbo presets.
 
 ### Scanner behavior
 

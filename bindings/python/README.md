@@ -22,8 +22,8 @@ instead of `scan` for timing, unread regions and diagnostics.
 
 ## Installation
 
-Python 3.10+ is required. Platform wheels bundle the native library with all four
-effort modes, for Linux (glibc 2.28+, or musl 1.2+ such as Alpine) and macOS 11+
+Python 3.10+ is required. Platform wheels bundle the native library with every
+effort mode, for Linux (glibc 2.28+, or musl 1.2+ such as Alpine) and macOS 11+
 on x86_64 and ARM64, and for Windows on x64 and ARM64:
 
 ```sh
@@ -277,7 +277,7 @@ into a pixel buffer it reuses, as large as the largest image so far, until
 
 | Option              | Where                     | Default         | Meaning                                                                                                                                                    |
 | ------------------- | ------------------------- | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `mode`              | Creation / one-shot       | `"medium"`      | `"low"`, `"medium"`, `"high"`, `"very-high"`.                                                                                                              |
+| `mode`              | Creation / one-shot       | `"medium"`      | `"low"`, `"medium"`, `"high"`.                                                                                                                             |
 | `formats`           | Creation / scan           | common          | An identifier, `"retail"`, `"common1D"`, `"common"`, `"1D"`, `"2D"`, `"all"`, or a nonempty list/tuple of identifiers.                                     |
 | `stop_after_first`  | Scan / inspect / one-shot | `False`         | Return at most one accepted barcode per image. Applies to each image in `scan_many`.                                                                       |
 | `ean_add_on_policy` | Creation / one-shot       | `"ignore"`      | `"ignore"`, `"read"`, `"require"`; see [supplements](#eanupc-supplements).                                                                                 |
@@ -643,12 +643,12 @@ Paths outside the allowed folders are refused. Python 3.10+ is required.
 
 ### Tools
 
-| Tool                   | What it does                                                                                                                                                                                                                                                       |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `scan_barcode_image`   | Decode every barcode and QR code in an image (`path` or `image_base64`). Returns text, format and position of each. Options: `formats` (`common`, `retail`, `1D`, `2D`, `all`, or names such as `QRCode,EAN13`) and `mode` (`low`, `medium`, `high`, `very-high`). |
-| `generate_barcode`     | Create a code as PNG (returned inline) or SVG. Takes `format`, `data`, `options` (error correction, module size, colors, human-readable text, size) and `save_to`. `check_readable` scans the result back at small sizes, slight rotation and blur.                |
-| `render_barcode_scene` | Draw codes into a synthetic photo with tilt, curvature, damage, blur, noise, glare and JPEG artefacts (presets `clean`, `mild`, `phone_photo`, `bad_print`). Returns the exact position of every code for testing readers.                                         |
-| `list_barcode_formats` | Formats that can be generated and scanned, and the scan keywords.                                                                                                                                                                                                  |
+| Tool                   | What it does                                                                                                                                                                                                                                          |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `scan_barcode_image`   | Decode every barcode and QR code in an image (`path` or `image_base64`). Returns text, format and position of each. Options: `formats` (`common`, `retail`, `1D`, `2D`, `all`, or names such as `QRCode,EAN13`) and `mode` (`low`, `medium`, `high`). |
+| `generate_barcode`     | Create a code as PNG (returned inline) or SVG. Takes `format`, `data`, `options` (error correction, module size, colors, human-readable text, size) and `save_to`. `check_readable` scans the result back at small sizes, slight rotation and blur.   |
+| `render_barcode_scene` | Draw codes into a synthetic photo with tilt, curvature, damage, blur, noise, glare and JPEG artefacts (presets `clean`, `mild`, `phone_photo`, `bad_print`). Returns the exact position of every code for testing readers.                            |
+| `list_barcode_formats` | Formats that can be generated and scanned, and the scan keywords.                                                                                                                                                                                     |
 
 ### Example requests
 
@@ -659,7 +659,7 @@ Paths outside the allowed folders are refused. Python 3.10+ is required.
 
 ### Notes
 
-Reading uses Tapirscan's Medium mode by default; use `high` or `very-high` for
+Reading uses Tapirscan's Medium mode by default; use `high` for
 small, blurry or damaged codes. Opt-in formats (postal codes, Han Xin,
 MicroPDF417, Telepen and others) must be named in `formats`. A successful scan
 shows what Tapirscan reads, not what every phone or handheld scanner reads.

@@ -45,8 +45,7 @@ package's **Admin** tab on pub.dev:
 
 1. Run the [development build](DEVELOPMENT.md) and
    [validation checks](VALIDATION.md) at the intended release commit.
-2. Verify the [mode budgets](../bindings/rust/src/effort.rs), package
-   versions, README examples and changelog. Describe implemented formats as supported, and retain documented variant limitations.
+2. Verify the package versions, README examples and changelog. Describe implemented formats as supported, and retain documented variant limitations.
 3. Run `python3 scripts/build_wasm.py`, then pack npm from `bindings/javascript`.
    Its `prepack` step rebuilds TypeScript and rejects missing WASM files, files
    that differ from `wasm/build.json`, and a build whose source digest differs from

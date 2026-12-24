@@ -1,5 +1,21 @@
 # API migration
 
+## Upgrading from 1.8.1
+
+The scanner's native ABI is unchanged.
+
+- High and Very High are one mode. Both names are still accepted, and results
+  report High.
+- JavaScript: the package has two scanner WASM files, `low.wasm` and `medium.wasm`,
+  which also runs High. The imports `tapirscan/wasm/high.wasm` and `very-high.wasm`
+  lead to `medium.wasm`; if you copy WASM files to your own server, copy
+  `medium.wasm` for High.
+- JavaScript: the experimental Turbo presets are gone. Use `mode: "low"`.
+- Rust: every build can scan in Low, and `mode-medium` adds Medium and High. The
+  other `mode-*` features are still accepted.
+
+The [release notes](../CHANGELOG.md#unreleased) have the details.
+
 ## Upgrading from 1.7.0
 
 The scanner's native ABI is unchanged.
