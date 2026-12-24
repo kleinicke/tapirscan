@@ -1,5 +1,6 @@
 //! Numeric helpers of the readers that fit drawn, blurred bars to gray levels.
 use crate::multiformat::numeric::{f32_usize, usize_f32};
+use std::array::from_fn;
 use std::sync::OnceLock;
 
 /// Sum of the products of `a` and `b`, added in eight lanes, which vectorizes.
@@ -32,6 +33,25 @@ pub(crate) fn interpolate(row: &[f32], x: f32) -> f32 {
     let i = f32_usize(x).min(last - 1);
     let t = x - usize_f32(i);
     row[i] * (1. - t) + row[i + 1] * t
+}
+
+/// Add to `out` what [`interpolate`] gives at `n` places, for a few of them at a time.
+pub(crate) fn sample(row: &[f32], n: usize, place: impl Fn(usize) -> f32, out: &mut Vec<f32>) {
+    const LANES: usize = 8;
+    let last = row.len() - 1;
+    let end = usize_f32(last);
+    let to = out.len() + n;
+    for block in 0..n.div_ceil(LANES) {
+        let places: [f32; LANES] = from_fn(|k| place(block * LANES + k).clamp(0., end));
+        let cells = places.map(|x| f32_usize(x).min(last - 1));
+        let pairs = cells.map(|i| [row[i], row[i + 1]]);
+        let values: [f32; LANES] = from_fn(|k| {
+            let t = places[k] - usize_f32(cells[k]);
+            pairs[k][0] * (1. - t) + pairs[k][1] * t
+        });
+        out.extend(values);
+    }
+    out.truncate(to);
 }
 
 /// The standard normal distribution function, interpolated in a table.

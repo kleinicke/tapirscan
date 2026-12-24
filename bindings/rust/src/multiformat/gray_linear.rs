@@ -12,7 +12,7 @@
 mod whole;
 
 use crate::Format;
-use crate::multiformat::blur::{bell, dot, interpolate, phi};
+use crate::multiformat::blur::{bell, dot, interpolate, phi, sample};
 use crate::multiformat::linear::{Read, c93_pattern};
 use crate::multiformat::linear_tables::{C39, C93, C128, CODA};
 use crate::multiformat::numeric::{f32_usize, usize_f32};
@@ -506,26 +506,9 @@ impl Row {
     }
     /// Add to `out` the darkness in the middle of each of `n` steps from `from` on.
     fn sample(&self, level: usize, from: f32, step: f32, n: usize, out: &mut Vec<f32>) {
-        const LANES: usize = 8;
-        let row = &self.0[level];
-        let last = row.len() - 1;
-        let (end, scale) = (usize_f32(last), 1. / usize_f32(1 << level));
-        let end_of = out.len() + n;
-        // As `at`, for a few places at a time.
-        for block in 0..n.div_ceil(LANES) {
-            let places: [f32; LANES] = from_fn(|k| {
-                let x = from + (usize_f32(block * LANES + k) + 0.5) * step;
-                ((x + 0.5) * scale - 0.5).clamp(0., end)
-            });
-            let cells = places.map(|x| f32_usize(x).min(last - 1));
-            let pairs = cells.map(|i| [row[i], row[i + 1]]);
-            let dark: [f32; LANES] = from_fn(|k| {
-                let t = places[k] - usize_f32(cells[k]);
-                pairs[k][0] * (1. - t) + pairs[k][1] * t
-            });
-            out.extend(dark);
-        }
-        out.truncate(end_of);
+        let scale = 1. / usize_f32(1 << level);
+        let place = |i| (from + (usize_f32(i) + 0.5) * step + 0.5) * scale - 0.5;
+        sample(&self.0[level], n, place, out);
     }
     fn len(&self) -> usize {
         self.0[0].len()

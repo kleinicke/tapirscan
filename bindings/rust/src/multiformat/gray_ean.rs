@@ -9,7 +9,7 @@
 //! fails it to fit better, and no other placement to fit nearly as well with another number.
 //! A symbol that hardly misfits is read again in a light that changes along it, as on
 //! creased or shaded packages.
-use crate::multiformat::blur::{System, bell, dot, interpolate, phi};
+use crate::multiformat::blur::{System, bell, dot, interpolate, phi, sample};
 use crate::multiformat::light::Light;
 use crate::multiformat::linear::{PARITY, UPC_PARITY};
 use crate::multiformat::numeric::{f32_usize, usize_f32};
@@ -1005,9 +1005,14 @@ impl Reader<'_> {
     fn observe(&self, state: State) -> Vec<f32> {
         let modules = usize_f32(self.symbol.modules());
         let geometry = Geometry::new(state, modules);
-        (0..self.samples())
-            .map(|i| interpolate(self.dark, geometry.at(place(i))))
-            .collect()
+        let mut seen = Vec::with_capacity(self.samples() + 8);
+        sample(
+            self.dark,
+            self.samples(),
+            |i| geometry.at(place(i)),
+            &mut seen,
+        );
+        seen
     }
 
     fn draw(&self, number: Number, state: State) -> Vec<f32> {
@@ -1204,10 +1209,8 @@ impl Reader<'_> {
                 continue;
             }
             row.clear();
-            row.extend(
-                (0..self.samples() + shifts)
-                    .map(|i| interpolate(self.dark, from + place(i) * step * usize_f32(SUB))),
-            );
+            let place = |i| from + place(i) * step * usize_f32(SUB);
+            sample(self.dark, self.samples() + shifts, place, &mut row);
             sums.clear();
             sums.push((0., 0.));
             sums.extend(row.iter().scan((0., 0.), |(sum, square), v| {
