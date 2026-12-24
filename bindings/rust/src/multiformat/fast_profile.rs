@@ -1,6 +1,10 @@
 //! Reusable bounded source-resolution profiles for linear scanning.
 use crate::multiformat::numeric::{f32_usize, f64_f32, f64_isize, usize_f32, usize_f64};
-use crate::multiformat::sampling::{self, Gray};
+use crate::multiformat::sampling::Gray;
+use std::array::from_fn;
+
+/// Samples taken together.
+const LANES: usize = 8;
 
 // Image-derived profiles are finite nonnegative values, which compare directly.
 fn minimum(a: f32, b: f32) -> f32 {
@@ -33,7 +37,6 @@ pub struct Sampler {
     source_cache_used: usize,
     source_cache: Vec<SourceCacheEntry>,
     values: Vec<f32>,
-    positions: Vec<f64>,
     envelope: Vec<[f32; 4]>,
     widths: Vec<f32>,
     /// Thresholded runs and edges set aside while their speck-free copy is decoded.
@@ -114,12 +117,6 @@ impl Sampler {
             .clamp(32, isize::try_from(limit).unwrap_or(4096))
             .cast_unsigned();
         self.values.clear();
-        let mut cursor = sampling::BilinearCursor::new(image);
-        if self.positions.len() != self.samples {
-            self.positions.clear();
-            self.positions
-                .extend((0..self.samples).map(|i| usize_f64(i) / usize_f64(self.samples - 1)));
-        }
         let cache_image = [image.data.as_ptr().addr(), image.width, image.height];
         let cache_line = [
             start[0].to_bits(),
@@ -139,21 +136,15 @@ impl Sampler {
             self.cache_current = Some(index);
             return;
         }
-        for &t in &self.positions {
-            let x = start[0] + (end[0] - start[0]) * t;
-            let y = start[1] + (end[1] - start[1]) * t;
-            self.values.push(
-                if x < 0.
-                    || y < 0.
-                    || x > usize_f64(image.width - 1)
-                    || y > usize_f64(image.height - 1)
-                {
-                    255.
-                } else {
-                    cursor.sample(x, y)
-                },
-            );
+        let steps = usize_f64(self.samples - 1);
+        let from = start.map(f64_f32);
+        let step = [0, 1].map(|axis| f64_f32((end[axis] - start[axis]) / steps));
+        for block in 0..self.samples.div_ceil(LANES) {
+            let along: [f32; LANES] = from_fn(|k| usize_f32(block * LANES + k));
+            let places = [0, 1].map(|axis| along.map(|i| from[axis] + i * step[axis]));
+            self.values.extend(image.levels(places));
         }
+        self.values.truncate(self.samples);
         if self.cache_active && self.cache_image == Some(cache_image) && self.source_cache_used < 64
         {
             let index = self.source_cache_used;
@@ -437,7 +428,7 @@ mod tests {
     use super::*;
     use crate::multiformat::{gray_ean, linear};
     #[test]
-    fn cached_positions_preserve_profiles_when_lengths_repeat_or_change() {
+    fn profiles_hold_the_levels_along_the_line() {
         let data: Vec<u8> = (0..257 * 131)
             .map(|i| u8::try_from((i * 71 + i / 5) % 256).unwrap())
             .collect();
@@ -450,12 +441,8 @@ mod tests {
                     let t = usize_f64(i) / usize_f64(sampler.samples - 1);
                     let x = start[0] + (end[0] - start[0]) * t;
                     let y = start[1] + (end[1] - start[1]) * t;
-                    let expected = if x < 0. || y < 0. || x > 256. || y > 130. {
-                        255_f32
-                    } else {
-                        image.bilinear(x, y)
-                    };
-                    assert_eq!(sample.to_bits(), expected.to_bits());
+                    let expected = image.level_inside(x, y).unwrap_or(255.);
+                    assert!((f64::from(sample) - expected).abs() < 0.1);
                 }
             }
         }
@@ -665,7 +652,6 @@ mod scoped_source_cache_tests {
 
     fn compare(a: &Sampler, b: &Sampler) {
         assert_eq!(a.values, b.values);
-        assert_eq!(a.positions, b.positions);
         assert_eq!(a.samples, b.samples);
         assert_eq!(a.edges, b.edges);
         assert_eq!(a.runs, b.runs);

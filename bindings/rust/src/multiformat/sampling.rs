@@ -1,7 +1,8 @@
 //! Samples between the pixels of an image.
 #![forbid(unsafe_code)]
-use crate::multiformat::numeric::{f32_usize, f64_f32, f64_usize, usize_f32, usize_f64};
+use crate::multiformat::numeric::{f32_usize, f64_usize, usize_f32, usize_f64};
 use crate::multiformat::qr_detect::map;
+use std::array::from_fn;
 
 /// A gray image in packed rows, as every reader gets it.
 #[derive(Clone, Copy, Debug)]
@@ -98,117 +99,80 @@ impl<'a> Gray<'a> {
         (x >= 0. && y >= 0. && x <= right && y <= bottom).then(|| self.between([x, y]))
     }
 
-    /// The reference of [`BilinearCursor::sample`].
-    #[cfg(test)]
-    pub(crate) fn bilinear(self, x: f64, y: f64) -> f32 {
-        let gray = |x: f64, y: f64| {
-            let x = f64_usize(x.clamp(0., usize_f64(self.width - 1)));
-            let y = f64_usize(y.clamp(0., usize_f64(self.height - 1)));
-            self.at(x, y)
-        };
-        let (x0, y0) = (x.floor(), y.floor());
-        let (fx, fy) = (x - x0, y - y0);
-        f64_f32(
-            (gray(x0, y0) * (1. - fx) + gray(x0 + 1., y0) * fx) * (1. - fy)
-                + (gray(x0, y0 + 1.) * (1. - fx) + gray(x0 + 1., y0 + 1.) * fx) * fy,
-        )
-    }
-}
-
-/// Bilinear samples of one image that keep the gray levels of the last footprint for the next.
-/// Rows are blended horizontally before vertically: the other order changes rounding and can
-/// flip borderline decisions.
-pub(crate) struct BilinearCursor<'a> {
-    image: Gray<'a>,
-    key: [usize; 4],
-    values: [f64; 4],
-}
-impl<'a> BilinearCursor<'a> {
-    pub(crate) fn new(image: Gray<'a>) -> Self {
-        Self {
-            image,
-            key: [usize::MAX; 4],
-            values: [0.; 4],
-        }
-    }
-
-    #[expect(
-        clippy::inline_always,
-        reason = "Keep the same inlining policy as the source sampler; paired benchmarks decide whether cross-sample reuse is worthwhile."
-    )]
-    #[inline(always)]
-    pub(crate) fn sample(&mut self, x: f64, y: f64) -> f32 {
-        let image = self.image;
-        let x0 = x.floor();
-        let y0 = y.floor();
-        let fx = x - x0;
-        let fy = y - y0;
-        let (left, right, top, bottom) = if x0 >= 0.
-            && y0 >= 0.
-            && x0 < usize_f64(image.width - 1)
-            && y0 < usize_f64(image.height - 1)
-        {
-            let left = f64_usize(x0);
-            let top = f64_usize(y0) * image.width;
-            (left, left + 1, top, top + image.width)
-        } else {
-            (
-                f64_usize(x0.clamp(0., usize_f64(image.width - 1))),
-                f64_usize((x0 + 1.).clamp(0., usize_f64(image.width - 1))),
-                f64_usize(y0.clamp(0., usize_f64(image.height - 1))) * image.width,
-                f64_usize((y0 + 1.).clamp(0., usize_f64(image.height - 1))) * image.width,
-            )
-        };
-        let key = [left, right, top, bottom];
-        if key != self.key {
-            let gray = |i: usize| f64::from(image.data[i]);
-            let [old_left, old_right, old_top, old_bottom] = self.key;
-            let [tl, tr, bl, br] = self.values;
-            self.values = if top == old_top && bottom == old_bottom && left == old_right {
-                [tr, gray(top + right), br, gray(bottom + right)]
-            } else if top == old_top && bottom == old_bottom && right == old_left {
-                [gray(top + left), tl, gray(bottom + left), bl]
-            } else if left == old_left && right == old_right && top == old_bottom {
-                [bl, br, gray(bottom + left), gray(bottom + right)]
-            } else if left == old_left && right == old_right && bottom == old_top {
-                [gray(top + left), gray(top + right), tl, tr]
-            } else {
-                [
-                    gray(top + left),
-                    gray(top + right),
-                    gray(bottom + left),
-                    gray(bottom + right),
-                ]
+    /// [`Self::bilinear_level`] at `N` places taken together, which vectorizes; white outside
+    /// the image.
+    #[inline]
+    pub(crate) fn levels<const N: usize>(self, places: [[f32; N]; 2]) -> [f32; N] {
+        let [columns, rows] = [self.width, self.height];
+        let ([xs, ys], right, down) = (places, usize::from(columns > 1), usize::from(rows > 1));
+        // The only column or row is its own neighbor.
+        let (x, fx, x_off) = cells(xs, columns - 1, right);
+        let (y, fy, y_off) = cells(ys, rows - 1, down);
+        let below = down * columns;
+        let mut pixels = [[0.; N]; 4];
+        for k in 0..N {
+            let first = y[k] * columns + x[k];
+            let pair = |at: usize| {
+                let pair = &self.data[at..=at + right];
+                [pair[0], pair[right]].map(f32::from)
             };
-            self.key = key;
+            [pixels[0][k], pixels[1][k]] = pair(first);
+            [pixels[2][k], pixels[3][k]] = pair(first + below);
         }
-        let [top_left, top_right, bottom_left, bottom_right] = self.values;
-        f64_f32(
-            (top_left * (1. - fx) + top_right * fx) * (1. - fy)
-                + (bottom_left * (1. - fx) + bottom_right * fx) * fy,
-        )
+        let blend = |a: &[f32; N], b: &[f32; N], share: &[f32; N]| -> [f32; N] {
+            from_fn(|k| a[k] * (1. - share[k]) + b[k] * share[k])
+        };
+        let upper = blend(&pixels[0], &pixels[1], &fx);
+        let lower = blend(&pixels[2], &pixels[3], &fx);
+        let levels = blend(&upper, &lower, &fy);
+        from_fn(|k| {
+            if x_off[k] + y_off[k] > 0.01 {
+                255.
+            } else {
+                levels[k]
+            }
+        })
     }
+}
+
+/// The cell from which each place along an axis is blended with the `next`, its share of that
+/// one, and how far the place lies outside `0..=last`.
+#[inline]
+fn cells<const N: usize>(
+    places: [f32; N],
+    last: usize,
+    next: usize,
+) -> ([usize; N], [f32; N], [f32; N]) {
+    let end = usize_f32(last);
+    let inside = places.map(|at| at.max(0.).min(end));
+    let cells = inside.map(|at| f32_usize(at).min(last - next));
+    (
+        cells,
+        from_fn(|k| inside[k] - usize_f32(cells[k])),
+        from_fn(|k| (places[k] - inside[k]).abs()),
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
-    fn cursor_matches_uncached_bits_at_boundaries_and_in_both_directions() {
+    fn levels_taken_together_are_those_of_single_places() {
         for (width, height) in [(1, 1), (1, 7), (9, 1), (9, 7)] {
             let data: Vec<u8> = (0..width * height)
                 .map(|i| u8::try_from((i * 71 + i / 3) % 256).unwrap())
                 .collect();
             let image = Gray::new(&data, width, height);
-            let mut cursor = BilinearCursor::new(image);
-            for direction in [1., -1.] {
-                for i in 0..400 {
-                    let x = direction * (f64::from(i) / 23. - 2.);
-                    let y = (f64::from(i) / 31.).sin() * 8.;
-                    assert_eq!(
-                        cursor.sample(x, y).to_bits(),
-                        image.bilinear(x, y).to_bits()
-                    );
+            for i in 0..100_u8 {
+                let xs: [f32; 4] = from_fn(|k| f32::from(i) / 8. - 2. + usize_f32(k) * 2.5);
+                let ys = xs.map(|x| 7. - x * 0.75);
+                for (level, (x, y)) in image
+                    .levels([xs, ys])
+                    .into_iter()
+                    .zip(xs.into_iter().zip(ys))
+                {
+                    let single = image.level_inside(x.into(), y.into()).unwrap_or(255.);
+                    assert!((f64::from(level) - single).abs() < 1e-3);
                 }
             }
         }
