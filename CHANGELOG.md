@@ -23,6 +23,11 @@
   is left unread.
 - PDF417 codes of a few rows are found more often in large photos: of 192 drawn codes in
   12-megapixel photos, Medium reads 171 instead of 152.
+- Blurred PDF417 codes in busy surroundings are found more often: of 240 drawn codes in
+  6-megapixel photos, Medium reads 194 instead of 23.
+- Bar codes whose bars are one or two whole pixels wide, as in a picture reduced without
+  smoothing, are read more often on a tilted label: of 1,152 drawn codes in 16 formats, Medium
+  reads 1,110 instead of 990.
 - Aztec codes on bottles, which bend around them, are read more often and with a third less
   work: on 194 photos, Medium reads 113 instead of 75 and Low 113 instead of 69. A damaged Aztec
   code can no longer be read with a few wrong characters at its end.
@@ -32,7 +37,7 @@
   Modules of 1.25 to 1.5 pixels are enough. Selecting the first three beside `"all"` adds less
   than half the work it did.
   rMQR selected alone needs about half as much work again as before.
-- PDF417 selected alone needs about 24 % less work in photos without such a code.
+- PDF417 selected alone needs about 36 % less work in photos without such a code.
 - Medium reads faint, unevenly lit and dull EAN and UPC codes more often, light bars on a
   narrow dark label, and codes in boxes that are far too wide: on 6,175 test photos 4,925
   instead of 4,878, without a new wrong number.
