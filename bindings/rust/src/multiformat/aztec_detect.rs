@@ -135,7 +135,7 @@ fn centers_with_rows(bits: &[bool], w: usize, h: usize) -> (Vec<Center>, bool) {
 /// test reads at most 116 pixels, the direction test about 600, so it runs last.
 fn is_bullseye(bits: &[bool], w: usize, h: usize, c: &Center) -> bool {
     has_oblique_rings(bits, w, h, c, 3)
-        && has_closed_ring(bits, [w, h], c)
+        && (has_closed_ring(bits, [w, h], c) || ring_fit_within(bits, w, h, c, 12) <= 12)
         && binarization::has_two_directions(bits, w, h, c.x, c.y, c.module * 5.)
 }
 /// Whether the light pixels one module beside the center, on one of four sides, belong to a
@@ -527,8 +527,10 @@ fn select_candidates(
     bits: &[bool],
     w: usize,
     h: usize,
-    proposals: Vec<Center>,
+    mut proposals: Vec<Center>,
 ) -> (Vec<Center>, bool) {
+    let too_many = proposals.len() > MAX_FITTED;
+    proposals.truncate(MAX_FITTED);
     // Whether more than MAX_CANDIDATES proposals are bullseyes needs only the
     // first ones checked; the selection checks the rest when they would be kept.
     let mut checked: Vec<Option<bool>> = vec![None; proposals.len()];
@@ -541,13 +543,12 @@ fn select_candidates(
         *check = Some(bullseye);
         verified += usize::from(bullseye);
     }
-    let (mut proposals, checked): (Vec<Center>, Vec<Option<bool>>) = proposals
+    let (proposals, checked): (Vec<Center>, Vec<Option<bool>>) = proposals
         .into_iter()
         .zip(checked)
         .filter(|(_, check)| *check != Some(false))
         .unzip();
-    let more = verified > MAX_CANDIDATES || proposals.len() > MAX_FITTED;
-    proposals.truncate(MAX_FITTED);
+    let more = verified > MAX_CANDIDATES || too_many;
     let kept = best_candidates(bits, w, h, proposals, |index, c| {
         checked[index].unwrap_or_else(|| is_bullseye(bits, w, h, c))
     });
@@ -1020,7 +1021,7 @@ impl Search {
                     };
                     let polygon = qr_detect::outline(n, |x, y| qr_detect::map(&t, x, y));
                     regions.add(Format::Aztec, polygon, 1., c.support);
-                    if let Some(read) = aztec::decode_matrix(&grid.upright(&modules), n) {
+                    if let Some(read) = grid.decode(&modules) {
                         results.push(Detection::from_payload(
                             Format::Aztec,
                             read,
@@ -1045,7 +1046,7 @@ impl Search {
                 let Some(modules) = qr_detect::sample(bits, w, h, n, &t, 0.) else {
                     continue;
                 };
-                if let Some(read) = aztec::decode_matrix(&grid.upright(&modules), n) {
+                if let Some(read) = grid.decode(&modules) {
                     let polygon = qr_detect::outline(n, |x, y| qr_detect::map(&t, x, y));
                     results.push(Detection::from_payload(
                         Format::Aztec,

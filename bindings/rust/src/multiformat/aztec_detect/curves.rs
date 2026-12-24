@@ -73,9 +73,21 @@ impl Grid {
         }
         grids
     }
-    /// The symbol's modules in their usual orientation.
-    pub(super) fn upright(&self, modules: &[bool]) -> Vec<bool> {
-        super::rotate(modules, self.n, self.turn, self.mirror)
+    /// Decodes the symbol's modules, unless more than a quarter of a full symbol's reference
+    /// grid is wrong: more than error correction can repair.
+    pub(super) fn decode(&self, modules: &[bool]) -> Option<crate::multiformat::qr::Payload> {
+        let n = self.n;
+        if !self.compact {
+            let points = super::reference_points(n);
+            let is_wrong = |&&(x, y, dark, _): &&(f32, f32, bool, usize)| {
+                modules[f32_usize(y) * n + f32_usize(x)] != dark
+            };
+            if points.iter().filter(is_wrong).count() * 4 > points.len() {
+                return None;
+            }
+        }
+        let upright = super::rotate(modules, n, self.turn, self.mirror);
+        aztec::decode_consistent(&upright, n, self.compact, &self.descriptor)
     }
 }
 pub(super) struct Seed {
@@ -224,10 +236,9 @@ pub(super) fn recover(
         let places: Vec<Option<usize>> = at.iter().map(|&point| view.place(point)).collect();
         let dark = |place: &Option<usize>| place.is_some_and(|i| view.image[i]);
         let bits: Vec<bool> = places.iter().map(dark).collect();
-        let decode = |bits: &[bool]| {
-            aztec::decode_consistent(&grid.upright(bits), n, grid.compact, &grid.descriptor)
-        };
-        let read = decode(&bits).or_else(|| decode(&gray_bits(view.gray, n, &places, &bits)));
+        let read = grid
+            .decode(&bits)
+            .or_else(|| grid.decode(&gray_bits(view.gray, n, &places, &bits)));
         if let Some(read) = read {
             let polygon = outline(&at, n);
             return Some(Detection::from_payload(
