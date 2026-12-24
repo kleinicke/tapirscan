@@ -272,6 +272,14 @@ pub fn read(symbol: Symbol, profile: &[f32], inner: [f32; 2]) -> Option<Found> {
         .or(doubtful)
 }
 
+/// Read `symbol` with its ends around `inner`, which lie at gaps.
+pub fn read_between(symbol: Symbol, profile: &[f32], inner: [f32; 2]) -> Option<Found> {
+    if inner[1] <= inner[0] {
+        return None;
+    }
+    search(symbol, profile, inner, BOX)
+}
+
 /// `profile` with the dark ground beside a label as light as the label, whose margin may end
 /// a module beyond the bars. `None` if both margins are wide.
 fn on_wide_margins(symbol: Symbol, profile: &[f32], inner: [f32; 2]) -> Option<Vec<f32>> {
