@@ -230,7 +230,7 @@ pub(crate) fn fast_all_components(image: &[bool], w: usize, h: usize) -> Compone
 }
 
 fn fast_components_impl(image: &[bool], w: usize, h: usize, all: bool) -> Components {
-    let mut labeller = Labeller::default();
+    let mut labeller = Labeller::with_room(image.len() / 32);
     let mut offsets = Vec::new();
     for y in 0..h {
         let line = &image[y * w..(y + 1) * w];
@@ -251,7 +251,7 @@ fn fast_component_pair(
     w: usize,
     h: usize,
 ) -> [Components; 2] {
-    let mut labellers = [Labeller::default(), Labeller::default()];
+    let mut labellers = [(); 2].map(|()| Labeller::with_room(image.len() / 32));
     let mut offsets = Vec::new();
     for y in 0..h {
         let line = &image[y * w..(y + 1) * w];
@@ -326,6 +326,16 @@ struct Labeller {
 }
 
 impl Labeller {
+    /// Room for so many `runs`, so that they are seldom moved.
+    fn with_room(runs: usize) -> Self {
+        Self {
+            runs: Vec::with_capacity(runs),
+            parents: Vec::with_capacity(runs / 4),
+            labels: Vec::with_capacity(runs / 4),
+            ..Self::default()
+        }
+    }
+
     /// Label the set runs `[left, right)` of row `y`, which starts at pixel `row`.
     fn row(&mut self, y: usize, row: usize, runs: &[[usize; 2]]) {
         let mut current = std::mem::take(&mut self.current);
