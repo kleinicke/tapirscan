@@ -2,10 +2,11 @@
 //! each finder that no decoded symbol claims is tried in its eight orientations:
 //! the format bits beside it name the symbol size, the timing and separator
 //! modules rank the orientations, and the Micro QR decoder's Reed-Solomon check
-//! validates the sampled grid.
+//! validates the sampled grid. Symbols that no flat grid of a threshold image reads are
+//! read from the gray levels: `micro_gray` undoes blur, `micro_grown` follows uneven labels.
 use super::gray_finders::GrayFinder;
-use super::micro_gray;
 use super::{Finder, distance, map, outer, outline, sample};
+use super::{micro_gray, micro_grown};
 use crate::Format;
 use crate::multiformat::numeric::{f32_isize, usize_f32};
 use crate::multiformat::sampling::Gray;
@@ -37,6 +38,8 @@ pub(super) struct Budget {
     attempts: usize,
     /// Scored finder quads, at most [`SCORED_QUADS`].
     scored: usize,
+    /// Finders followed on uneven labels.
+    followed: Vec<Finder>,
 }
 
 impl Budget {
@@ -295,8 +298,22 @@ fn decode_finder(
 
 /// The Micro QR symbol with the `finder` that the gray levels of an `image` show.
 pub fn decode_gray(image: Gray<'_>, finder: &GrayFinder) -> Option<Detection> {
-    let (read, grid, n) = micro_gray::decode_blurred(image, &finder.grid)?;
-    Some(detection(read, n, &grid, 3))
+    let grid = micro_gray::finder_grid(image, &finder.grid)?;
+    if let Some((read, grid, n)) = micro_gray::decode_blurred(image, &grid) {
+        return Some(detection(read, n, &grid, 3));
+    }
+    decode_uneven(image, &grid, 3)
+}
+
+/// The symbol with a finder on `grid`, on a label that is not flat or partly covered.
+fn decode_uneven(image: Gray<'_>, grid: &[f32; 8], support: usize) -> Option<Detection> {
+    let (read, polygon) = micro_grown::read(image, grid)?;
+    Some(Detection::from_payload(
+        Format::MicroQrCode,
+        read,
+        polygon,
+        support,
+    ))
 }
 
 /// Try every finder that no read claims as a Micro QR finder; well-localized
@@ -308,6 +325,7 @@ pub fn decode_gray(image: Gray<'_>, finder: &GrayFinder) -> Option<Detection> {
     reason = "The pass shares its image, finders, reads, claimed finders, work budget and undecoded regions."
 )]
 pub(super) fn recover(
+    gray: Gray<'_>,
     image: &[bool],
     w: usize,
     h: usize,
@@ -328,7 +346,18 @@ pub(super) fn recover(
         {
             continue;
         }
-        if let Some(read) = decode_finder(image, w, h, finder, budget, &mut limited, regions) {
+        let mut read = decode_finder(image, w, h, finder, budget, &mut limited, regions);
+        if let (None, false, Some(quad)) = (&read, limited, finder.quad)
+            && !budget
+                .followed
+                .iter()
+                .any(|prior| distance(finder, prior) < finder.module)
+        {
+            budget.followed.push(finder.clone());
+            let grid = transform(&outer::frame(quad, 0, false, 3.), 1., 0.);
+            read = decode_uneven(gray, &grid, finder.support);
+        }
+        if let Some(read) = read {
             results.push(read);
             used.push(finder.clone());
         }
@@ -343,6 +372,7 @@ pub(super) fn recover(
 mod tests {
     use super::{Budget, SCORED_QUADS, recover};
     use crate::multiformat::regions;
+    use crate::multiformat::sampling::Gray;
 
     /// A frame of `count` isolated finder patterns with two-pixel modules.
     fn finder_grid(count: usize) -> (Vec<bool>, usize, usize) {
@@ -365,29 +395,37 @@ mod tests {
         (bits, width, height)
     }
 
-    fn run(count: usize) -> (bool, Budget, usize) {
+    fn run(count: usize, modes: usize) -> (bool, Budget, usize) {
         let (bits, w, h) = finder_grid(count);
         let (finders, _) = super::super::finders(&bits, w, h);
         let with_quads = finders.iter().filter(|f| f.quad.is_some()).count();
         let mut budget = Budget::default();
         let mut results = Vec::new();
-        let limited = recover(
-            &bits,
-            w,
-            h,
-            &finders,
-            &mut results,
-            &mut Vec::new(),
-            &mut budget,
-            &mut regions::Regions::default(),
-        );
+        let gray: Vec<u8> = bits
+            .iter()
+            .map(|&dark| if dark { 0 } else { 255 })
+            .collect();
+        let mut limited = false;
+        for _ in 0..modes {
+            limited |= recover(
+                Gray::new(&gray, w, h),
+                &bits,
+                w,
+                h,
+                &finders,
+                &mut results,
+                &mut Vec::new(),
+                &mut budget,
+                &mut regions::Regions::default(),
+            );
+        }
         assert!(results.is_empty());
         (limited, budget, with_quads)
     }
 
     #[test]
     fn finder_heavy_frames_report_the_scoring_cut() {
-        let (limited, budget, with_quads) = run(500);
+        let (limited, budget, with_quads) = run(500, 1);
         assert!(with_quads > SCORED_QUADS);
         assert!(limited);
         assert_eq!(budget.scored, SCORED_QUADS);
@@ -396,9 +434,16 @@ mod tests {
 
     #[test]
     fn few_finders_are_scored_without_a_cut() {
-        let (limited, budget, with_quads) = run(40);
+        let (limited, budget, with_quads) = run(40, 1);
         assert!(with_quads > 0);
         assert!(!limited);
         assert!(budget.scored >= with_quads && budget.scored <= 2 * with_quads);
+    }
+
+    #[test]
+    fn a_finder_is_followed_in_one_threshold_mode() {
+        let (_, budget, with_quads) = run(20, 3);
+        assert!(budget.scored > with_quads);
+        assert_eq!(budget.followed.len(), with_quads);
     }
 }

@@ -128,9 +128,56 @@ fn padded(data: &[u8], data_bits: usize, mut at: usize) -> bool {
     (at..data_bits).all(|i| bit(i) == 0)
 }
 
+/// Bits of codeword `i` of symbol number `symbol`: the last data codeword of some has four.
+fn width(symbol: usize, i: usize) -> usize {
+    let (_, data_count, _, data_bits) = SYMBOLS[symbol];
+    if data_bits % 8 != 0 && i == data_count - 1 {
+        4
+    } else {
+        8
+    }
+}
+
+/// [`decode_matrix`] for modules that are `sure` from 0 to 1. Where it fails, the codewords
+/// with the least sure modules count as unknown, one more every time, until only two are left
+/// to check the others.
+pub fn decode_unsure(
+    matrix: &[bool],
+    sure: &[f32],
+    n: usize,
+    symbol: usize,
+    mask: usize,
+) -> Option<Payload> {
+    if let Some(read) = decode_matrix(matrix, n, symbol, mask) {
+        return Some(read);
+    }
+    let (_, data_count, ecc, _) = *SYMBOLS.get(symbol)?;
+    let mut cells = layout(n).into_iter().map(|(x, y)| sure[y * n + x]);
+    let mut words: Vec<(f32, usize)> = (0..data_count + ecc)
+        .map(|i| {
+            let modules = cells.by_ref().take(width(symbol, i));
+            (modules.fold(1., f32::min), i)
+        })
+        .collect();
+    words.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let words: Vec<usize> = words.into_iter().map(|(_, i)| i).collect();
+    (1..=ecc - 2).find_map(|count| decode(matrix, n, symbol, mask, &words[..count]))
+}
+
 /// Decode a sampled `n`×`n` Micro QR grid (row-major, true = dark) whose format
 /// bits name `symbol` and `mask`.
 pub fn decode_matrix(matrix: &[bool], n: usize, symbol: usize, mask: usize) -> Option<Payload> {
+    decode(matrix, n, symbol, mask, &[])
+}
+
+/// Decode a grid as [`decode_matrix`] does, with the codewords `unknown`.
+fn decode(
+    matrix: &[bool],
+    n: usize,
+    symbol: usize,
+    mask: usize,
+    unknown: &[usize],
+) -> Option<Payload> {
     let (version, data_count, ecc, data_bits) = *SYMBOLS.get(symbol)?;
     if n != size(symbol) || matrix.len() != n * n || mask > 3 {
         return None;
@@ -139,9 +186,8 @@ pub fn decode_matrix(matrix: &[bool], n: usize, symbol: usize, mask: usize) -> O
     let mut cells = layout(n)
         .into_iter()
         .map(|(x, y)| matrix[y * n + x] ^ qr::masked(MASKS[mask], x, y));
-    let half = data_bits % 8 != 0;
     for i in 0..data_count + ecc {
-        let width = if half && i == data_count - 1 { 4 } else { 8 };
+        let width = width(symbol, i);
         let mut value = 0_u8;
         for _ in 0..width {
             value = (value << 1) | u8::from(cells.next()?);
@@ -158,8 +204,14 @@ pub fn decode_matrix(matrix: &[bool], n: usize, symbol: usize, mask: usize) -> O
         _ => ecc / 2,
     };
     let field = reed_solomon::gf256(0x11d);
-    let corrected = field.correct(&mut stream, ecc, 0)?;
-    if corrected > limit || (half && stream[data_count - 1] & 15 != 0) {
+    let corrected = if unknown.is_empty() {
+        field
+            .correct(&mut stream, ecc, 0)
+            .filter(|&errors| errors <= limit)?
+    } else {
+        field.correct_with_erasures(&mut stream, ecc, 0, unknown)?
+    };
+    if width(symbol, data_count - 1) == 4 && stream[data_count - 1] & 15 != 0 {
         return None;
     }
     let data = &stream[..data_count];
@@ -323,6 +375,25 @@ mod tests {
                 assert!((a ^ b).count_ones() >= 7);
             }
         }
+    }
+
+    #[test]
+    fn unsure_codewords_are_filled_in() {
+        let mut m = grid(&M4_Q_KANJI);
+        let (symbol, mask, _) = read_format(format_of(&m, 17)).unwrap();
+        let mut sure = vec![1.; m.len()];
+        // A patch over eleven codewords, and an error elsewhere.
+        for (x, y) in (9..17).flat_map(|x| (4..13).map(move |y| (x, y))) {
+            m[y * 17 + x] = true;
+            sure[y * 17 + x] = 0.1;
+        }
+        assert!(decode_matrix(&m, 17, symbol, mask).is_none());
+        assert_eq!(
+            decode_unsure(&m, &sure, 17, symbol, mask).unwrap().text,
+            "点茗"
+        );
+        // Nothing tells which codewords are wrong.
+        assert!(decode_unsure(&m, &vec![1.; m.len()], 17, symbol, mask).is_none());
     }
 
     #[test]

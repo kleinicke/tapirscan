@@ -69,6 +69,7 @@ pub(crate) fn bell(z: f32) -> f32 {
 }
 
 /// Normal equations of a least-squares fit, of which the lower half is kept.
+#[derive(Clone)]
 pub(crate) struct System<const N: usize> {
     pub(crate) matrix: [[f32; N]; N],
     pub(crate) right: [f32; N],

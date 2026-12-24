@@ -3,11 +3,13 @@
 mod gray_finders;
 mod micro;
 mod micro_gray;
+mod micro_grown;
 use crate::Format;
 use crate::multiformat::clusters::Clusters;
 use crate::multiformat::numeric::{
     f32_i32, f32_isize, f32_usize, f64_f32, i32_usize, usize_f32, usize_u32,
 };
+use crate::multiformat::sampling::Gray;
 use crate::multiformat::{
     Detection, binarization, component_geometry, count_finder_work, finder_budget, qr, qr_enhance,
     regions,
@@ -1629,6 +1631,7 @@ pub fn detect_symbols(
         }
         if symbols.micro && !exhausted {
             micro_limited |= micro::recover(
+                Gray::new(gray, w, h),
                 image,
                 w,
                 h,

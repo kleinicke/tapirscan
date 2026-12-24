@@ -15,7 +15,7 @@ const EVALUATION_LIMIT: usize = 300;
 
 /// Whether the module at (`x`, `y`) of a symbol is fixed dark (`Some(true)`), fixed
 /// light (`Some(false)`) or carries data.
-fn fixed(x: usize, y: usize) -> Option<bool> {
+pub(super) fn fixed(x: usize, y: usize) -> Option<bool> {
     if x < 7 && y < 7 {
         let ring = x == 0 || y == 0 || x == 6 || y == 6;
         let core = (2..=4).contains(&x) && (2..=4).contains(&y);
@@ -146,7 +146,7 @@ const OPEN_FITS: usize = 12;
 
 /// `grid` (finder at the origin) turned by a quarter turn about the finder's
 /// center.
-fn quarter_turn(grid: &[f32; 8]) -> [f32; 8] {
+pub(super) fn quarter_turn(grid: &[f32; 8]) -> [f32; 8] {
     let [ax, bx, x, ay, by, y, ..] = *grid;
     [
         bx,
@@ -160,25 +160,28 @@ fn quarter_turn(grid: &[f32; 8]) -> [f32; 8] {
     ]
 }
 
-/// Decode the Micro QR symbol whose finder lies near the grid `transform`, with its modules
-/// blurred into each other. Returns the read, its grid and side.
+/// The grid of the finder near `transform`, if its modules and the light line around it stand
+/// out clearly.
+pub(super) fn finder_grid(image: Gray<'_>, transform: &[f32; 8]) -> Option<[f32; 8]> {
+    let grid = refine(image, *transform, 7)?;
+    (separation(image, &grid, 7, &[-0.5, 7.5])? >= FINDER_SEPARATION).then_some(grid)
+}
+
+/// Decode the Micro QR symbol with the grid `finder` of its finder, with its modules blurred
+/// into each other. Returns the read, its grid and side.
 pub(super) fn decode_blurred(
     image: Gray<'_>,
-    transform: &[f32; 8],
+    finder: &[f32; 8],
 ) -> Option<(qr::Payload, [f32; 8], usize)> {
-    let (grid, n) = symbol_at(image, transform)?;
+    let (grid, n) = symbol_at(image, finder)?;
     read_fitted(image, grid, n)
 }
 
-/// The grid and side of the symbol whose fixed modules stand out most around the finder near
-/// the grid `transform`. The grid is tuned to the finder and turned so that the fixed modules
-/// of the smallest symbol stand out most, then tuned to those of ever larger symbols.
-fn symbol_at(image: Gray<'_>, transform: &[f32; 8]) -> Option<([f32; 8], usize)> {
-    let finder = refine(image, *transform, 7)?;
-    if separation(image, &finder, 7, &[-0.5, 7.5])? < FINDER_SEPARATION {
-        return None;
-    }
-    let turns = std::iter::successors(Some(finder), |grid| Some(quarter_turn(grid)));
+/// The grid and side of the symbol whose fixed modules stand out most around the finder on the
+/// grid `finder`: it is turned so that the fixed modules of the smallest symbol stand out most,
+/// then tuned to those of ever larger symbols.
+fn symbol_at(image: Gray<'_>, finder: &[f32; 8]) -> Option<([f32; 8], usize)> {
+    let turns = std::iter::successors(Some(*finder), |grid| Some(quarter_turn(grid)));
     let turns = turns
         .take(4)
         .filter_map(|grid| Some((separation(image, &grid, SIDES[0], &[-PAPER])?, grid)));
@@ -307,7 +310,7 @@ fn orientations(modules: &[bool], n: usize, grid: &[f32; 8]) -> [(Vec<bool>, [f3
 
 /// The symbol number and mask that the format modules of `modules`, of side `n`,
 /// read with at most `most` bit errors.
-fn format(modules: &[bool], n: usize, most: u32) -> Option<(usize, usize)> {
+pub(super) fn format(modules: &[bool], n: usize, most: u32) -> Option<(usize, usize)> {
     let word = (0..15).fold(0_u16, |word, bit| {
         let (x, y) = micro_qr::format_position(bit);
         (word << 1) | u16::from(modules[y * n + x])
@@ -317,7 +320,7 @@ fn format(modules: &[bool], n: usize, most: u32) -> Option<(usize, usize)> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use crate::multiformat::numeric::{f32_u8, f32_usize, usize_f32};
 
     /// Zint 2.16 `-b 97 --vers=3 --secure=2 -d abc`.
@@ -356,7 +359,7 @@ mod tests {
     }
 
     /// The modules of the symbol, its number and mask.
-    fn symbol() -> (Vec<bool>, usize, usize) {
+    pub fn symbol() -> (Vec<bool>, usize, usize) {
         let modules: Vec<bool> = M3_M_ABC.concat().bytes().map(|b| b == b'#').collect();
         let (symbol, mask) = super::format(&modules, 15, 0).unwrap();
         (modules, symbol, mask)
@@ -434,7 +437,8 @@ mod tests {
         let start = grid(module * 1.04, 0.17, [31.8, 26.5]);
         // Any rotation of the finder's grid serves.
         let turned = super::quarter_turn(&super::quarter_turn(&start));
-        let (read, ..) = super::decode_blurred(image, &turned).unwrap();
+        let finder = super::finder_grid(image, &turned).unwrap();
+        let (read, ..) = super::decode_blurred(image, &finder).unwrap();
         assert_eq!(read.text, "abc");
     }
     #[test]
