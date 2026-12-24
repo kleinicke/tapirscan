@@ -5,6 +5,8 @@ use crate::multiformat::numeric::{
     f32_i32, f32_isize, f32_usize, f64_f32, f64_usize, i32_f32, i32_usize, isize_f32, usize_f32,
 };
 use std::array::from_fn;
+use std::borrow::Cow;
+use std::iter::successors;
 
 /// A straight dark band: its middle, unit direction, length and height.
 #[derive(Clone, Copy, Debug)]
@@ -51,21 +53,20 @@ const MIN_ASPECT: f32 = 4.;
 const MIN_LENGTH: f32 = 44.;
 
 /// Gray levels of an image.
-pub(super) struct Frame {
-    pub light: Vec<f32>,
+pub(super) struct Frame<'a> {
+    pub light: Cow<'a, [u8]>,
     pub width: usize,
     pub height: usize,
 }
 
-impl Frame {
+impl<'a> Frame<'a> {
     /// The image and copies of it, each half the size of the one before.
-    pub(super) fn copies(gray: &[u8], [width, height]: [usize; 2]) -> Vec<Self> {
+    pub(super) fn copies(gray: &'a [u8], [width, height]: [usize; 2]) -> Vec<Self> {
         /// Copies, and the least side of one.
         const COPIES: usize = 3;
         const MIN_SIDE: usize = 16;
-        let light = gray[..width * height].iter().map(|&g| f32::from(g));
         let mut frames = vec![Self {
-            light: light.collect(),
+            light: Cow::Borrowed(&gray[..width * height]),
             width,
             height,
         }];
@@ -89,10 +90,12 @@ impl Frame {
                 .0
                 .iter()
                 .zip(lower.as_chunks::<2>().0);
-            light.extend(columns.map(|(a, b)| (a[0] + a[1] + b[0] + b[1]) / 4.));
+            let sum = |a: &[u8; 2]| u16::from(a[0]) + u16::from(a[1]);
+            // A mean of bytes is one.
+            light.extend(columns.map(|(a, b)| ((sum(a) + sum(b) + 2) / 4).to_le_bytes()[0]));
         }
         Self {
-            light,
+            light: Cow::Owned(light),
             width: self.width / 2,
             height: self.height / 2,
         }
@@ -105,6 +108,7 @@ impl Frame {
         const STEPS: [f32; LANES] = [0., 1., 2., 3.];
         let ends = [self.width, self.height].map(|size| usize_f32(size - 2));
         out.clear();
+        let light = &*self.light;
         // A few points at a time.
         for first in (0..count).step_by(LANES) {
             let first = [0, 1].map(|i| start[i] - 0.5 + usize_f32(first) * step[i]);
@@ -112,14 +116,14 @@ impl Frame {
             let y: [f32; LANES] = from_fn(|k| (first[1] + STEPS[k] * step[1]).clamp(0., ends[1]));
             let left: [i32; LANES] = from_fn(|k| f32_i32(x[k]));
             let top: [i32; LANES] = from_fn(|k| f32_i32(y[k]));
-            let cells: [[f32; 4]; LANES] = from_fn(|k| {
+            let cells: [[u8; 4]; LANES] = from_fn(|k| {
                 let at = i32_usize(top[k]) * self.width + i32_usize(left[k]);
-                let (upper, lower) = (&self.light[at..at + 2], &self.light[at + self.width..]);
+                let (upper, lower) = (&light[at..at + 2], &light[at + self.width..]);
                 [upper[0], upper[1], lower[0], lower[1]]
             });
             let dark: [f32; LANES] = from_fn(|k| {
                 let [fx, fy] = [x[k] - i32_f32(left[k]), y[k] - i32_f32(top[k])];
-                let cell = cells[k];
+                let cell = cells[k].map(f32::from);
                 let upper = cell[0] + (cell[1] - cell[0]) * fx;
                 let lower = cell[2] + (cell[3] - cell[2]) * fx;
                 255. - upper - (lower - upper) * fy
@@ -169,7 +173,7 @@ pub(super) fn point(centre: [f32; 2], axis: [f32; 2], u: f32, v: f32) -> [f32; 2
 }
 
 /// The bands of a frame that could hold a symbol, the strongest pieces' first.
-pub(super) fn find(frames: &[Frame]) -> Vec<Band> {
+pub(super) fn find(frames: &[Frame<'_>]) -> Vec<Band> {
     let mut pieces = Vec::new();
     let mut scale = 1.;
     for frame in &frames[1..] {
@@ -195,7 +199,7 @@ pub(super) fn find(frames: &[Frame]) -> Vec<Band> {
 
 /// Pieces of dark ridges about as wide as small symbols are high, and how much each stands
 /// out.
-fn ridges(frame: &Frame) -> Vec<(Piece, f32)> {
+fn ridges(frame: &Frame<'_>) -> Vec<(Piece, f32)> {
     /// Least curvature across a ridge, and the most along it as a share.
     const LEAST: f32 = 2.;
     const ALONG: f32 = 0.9;
@@ -212,11 +216,12 @@ fn ridges(frame: &Frame) -> Vec<(Piece, f32)> {
             .zip(row(y + 1).windows(3));
         let out = &mut ridge[y * width + 1..(y + 1) * width - 1];
         for (out, ((above, own), below)) in out.iter_mut().zip(rows) {
-            let xx = own[0] + own[2] - 2. * own[1];
-            let yy = above[1] + below[1] - 2. * own[1];
+            // Half the curvatures along the axes.
+            let xx = 0.5 * (own[0] + own[2] - 2. * own[1]);
+            let yy = 0.5 * (above[1] + below[1] - 2. * own[1]);
             let xy = (above[0] + below[2] - above[2] - below[0]) / 4.;
-            let mean = f32::midpoint(xx, yy);
-            let spread = ((xx - yy) * (xx - yy) / 4. + xy * xy).sqrt();
+            let mean = xx + yy;
+            let spread = ((xx - yy) * (xx - yy) + xy * xy).sqrt();
             let across = mean + spread;
             let clear = across > LEAST / VARIANCE && (mean - spread).abs() < ALONG * across;
             *out = if clear { across } else { 0. };
@@ -238,35 +243,38 @@ fn ridges(frame: &Frame) -> Vec<(Piece, f32)> {
 const VARIANCE: f32 = 2.;
 
 /// Spread every pixel over its neighbours, clamped to the image.
-fn soften(image: &[f32], width: usize) -> Vec<f32> {
-    // Binomial weights.
-    const TAPS: [f32; 5] = [70. / 256., 56. / 256., 28. / 256., 8. / 256., 1. / 256.];
+fn soften(image: &[u8], width: usize) -> Vec<f32> {
+    /// Binomial weights, out of 256.
+    const TAPS: [u8; 5] = [70, 56, 28, 8, 1];
     let height = image.len() / width;
     let mut out = vec![0.; image.len()];
     let line = |y: usize| &image[y * width..(y + 1) * width];
-    let mut row = vec![0.; width + 8];
+    let (mut sums, mut row) = (vec![0_u16; width], vec![0.; width + 8]);
+    let taps = TAPS.map(|tap| f32::from(tap) / 65536.);
     for (y, out) in out.chunks_exact_mut(width).enumerate() {
-        let inner = &mut row[4..width + 4];
-        for (v, a) in inner.iter_mut().zip(line(y)) {
-            *v = TAPS[0] * a;
+        for (sum, own) in sums.iter_mut().zip(line(y)) {
+            *sum = u16::from(TAPS[0]) * u16::from(*own);
         }
         for (k, tap) in TAPS.iter().enumerate().skip(1) {
             let sides = line(y.saturating_sub(k))
                 .iter()
                 .zip(line((y + k).min(height - 1)));
-            for (v, (a, b)) in inner.iter_mut().zip(sides) {
-                *v += tap * (a + b);
+            for (sum, (a, b)) in sums.iter_mut().zip(sides) {
+                *sum += u16::from(*tap) * (u16::from(*a) + u16::from(*b));
             }
+        }
+        for (v, sum) in row[4..].iter_mut().zip(&sums) {
+            *v = f32::from(*sum);
         }
         let (first, last) = (row[4], row[width + 3]);
         row[..4].fill(first);
         row[width + 4..].fill(last);
         for (v, r) in out.iter_mut().zip(row.windows(9)) {
-            *v = TAPS[0] * r[4]
-                + TAPS[1] * (r[3] + r[5])
-                + TAPS[2] * (r[2] + r[6])
-                + TAPS[3] * (r[1] + r[7])
-                + TAPS[4] * (r[0] + r[8]);
+            *v = taps[0] * r[4]
+                + taps[1] * (r[3] + r[5])
+                + taps[2] * (r[2] + r[6])
+                + taps[3] * (r[1] + r[7])
+                + taps[4] * (r[0] + r[8]);
         }
     }
     out
@@ -280,10 +288,10 @@ type Span = (f32, f32, f32);
 const EDGE: f32 = 0.4;
 const FAINT: f32 = 0.18;
 
-/// The mean darkness across the band at `centre` over `window` along it, every half pixel
+/// The mean darkness across the band at `centre` over `window` along it, every pixel
 /// out to `reach`, and the dark span whose darkest place lies within `limit` of the middle.
 fn across(
-    frame: &Frame,
+    frame: &Frame<'_>,
     centre: [f32; 2],
     axis: [f32; 2],
     reach: f32,
@@ -291,19 +299,19 @@ fn across(
     limit: f32,
     share: f32,
 ) -> Span {
-    let half = f32_isize((2. * reach).ceil());
+    let half = f32_isize(reach.ceil());
     let steps = f32_usize((window / 2.).ceil()).clamp(1, 48);
     let count = 2 * steps + 1;
     let step = axis.map(|a| a * window / 2. / usize_f32(steps));
     let mut line = Vec::new();
     let profile: Vec<f32> = (-half..=half)
         .map(|v| {
-            let start = point(centre, axis, -window / 2., isize_f32(v) / 2.);
+            let start = point(centre, axis, -window / 2., isize_f32(v));
             frame.line(start, step, count, &mut line);
             line.iter().sum::<f32>() / usize_f32(count)
         })
         .collect();
-    let place = |i: usize| (usize_f32(i) - isize_f32(half)) / 2.;
+    let place = |i: usize| usize_f32(i) - isize_f32(half);
     let darkest = (0..profile.len())
         .filter(|&i| place(i).abs() <= limit)
         .max_by(|&i, &j| profile[i].total_cmp(&profile[j]));
@@ -311,22 +319,25 @@ fn across(
         return (0., 0., 0.);
     };
     let least = |side: &[f32]| side.iter().copied().fold(f32::MAX, f32::min);
-    let near = &profile[darkest.saturating_sub(2)..(darkest + 3).min(profile.len())];
+    let near = &profile[darkest.saturating_sub(1)..(darkest + 2).min(profile.len())];
     let top = near.iter().sum::<f32>() / usize_f32(near.len());
     let paper = least(&profile[..=darkest]).max(least(&profile[darkest..]));
     let edge = paper + share * (top - paper);
-    let from = profile[..darkest]
-        .iter()
-        .rposition(|&d| d <= edge)
-        .map_or(0, |i| i + 1);
-    let to = profile[darkest..].iter().position(|&d| d <= edge);
-    let to = to.map_or(profile.len(), |i| darkest + i) - 1;
-    (place(from) - 0.25, place(to) + 0.25, top - paper)
+    // The span ends between the first place that is no darker and the one before it.
+    let fall = |outer: usize, inner: usize| {
+        let share = (edge - profile[outer]) / (profile[inner] - profile[outer]);
+        place(outer) + share.min(1.) * (place(inner) - place(outer))
+    };
+    let from = (0..darkest).rev().find(|&i| profile[i] <= edge);
+    let from = from.map_or(place(0), |i| fall(i, i + 1));
+    let to = (darkest + 1..profile.len()).find(|&i| profile[i] <= edge);
+    let to = to.map_or(place(profile.len() - 1), |i| fall(i, i - 1));
+    (from, to, top - paper)
 }
 
 /// Follow a piece of a band both ways to its ends in the copy that shows it, and measure
 /// the band in the whole frame, which is `scale` times as large.
-fn follow(frame: &Frame, copy: &Frame, scale: f32, piece: &Piece) -> Option<Band> {
+fn follow(frame: &Frame<'_>, copy: &Frame<'_>, scale: f32, piece: &Piece) -> Option<Band> {
     let [length, width] = [piece.length, piece.width].map(f64_f32);
     let [centre, axis] = [piece.centre, piece.axis].map(|p| p.map(f64_f32));
     let limit = width / 2. + 1.;
@@ -381,7 +392,7 @@ fn follow(frame: &Frame, copy: &Frame, scale: f32, piece: &Piece) -> Option<Band
 /// band: from a piece of `length` around `centre` as far as the band goes on, and whether
 /// that is to the border of the frame.
 fn trace(
-    frame: &Frame,
+    frame: &Frame<'_>,
     centre: [f32; 2],
     axis: [f32; 2],
     length: f32,
@@ -452,8 +463,16 @@ fn line(middles: &[[f32; 2]], stiff: f32) -> [f32; 2] {
     [(v - slope * u) / n, slope]
 }
 
-/// Where the darkness of a band falls to the paper beyond `ends`.
-fn edges(frame: &Frame, centre: [f32; 2], axis: [f32; 2], ends: [f32; 2], height: f32) -> [f32; 2] {
+/// Where the darkness of a band falls to the paper near `ends`.
+fn edges(
+    frame: &Frame<'_>,
+    centre: [f32; 2],
+    axis: [f32; 2],
+    ends: [f32; 2],
+    height: f32,
+) -> [f32; 2] {
+    /// Share of the darkness of bars below which there are none.
+    const BLANK: f32 = 0.12;
     let from = ends[0] - 2. * height;
     let count = f32_usize(2. * (ends[1] - ends[0] + 4. * height)) + 1;
     let half = f32_usize(0.9 * height).clamp(1, 8);
@@ -472,17 +491,25 @@ fn edges(frame: &Frame, centre: [f32; 2], axis: [f32; 2], ends: [f32; 2], height
     let mut inside = dark[first..=last].to_vec();
     let middle = inside.len() / 2;
     let ink = *inside.select_nth_unstable_by(middle, f32::total_cmp).1;
-    let edge = |outwards: &mut dyn Iterator<Item = usize>, end: f32| {
-        let places: Vec<usize> = outwards.collect();
-        let paper = places.iter().map(|&i| smooth(i)).fold(f32::MAX, f32::min);
-        let level = paper + 0.4 * (ink - paper);
-        let fall = places.into_iter().find(|&i| smooth(i) < level);
-        fall.map_or(end, |i| from + usize_f32(i) / 2.)
+    let edge = |end: usize, outwards: isize| {
+        let along = |step| {
+            let next = move |i: &usize| i.checked_add_signed(step).filter(|&i| i < count);
+            successors(Some(end), next)
+        };
+        let paper = along(outwards).map(smooth).fold(f32::MAX, f32::min);
+        let level = |share: f32| paper + share * (ink - paper);
+        // From an end on blank paper back to the bars, half the height of the band at most.
+        let edge = if smooth(end) < level(BLANK) {
+            let near = f32_usize(height);
+            along(-outwards)
+                .take(near)
+                .find(|&i| smooth(i) >= level(EDGE))
+        } else {
+            along(outwards).find(|&i| smooth(i) < level(EDGE))
+        };
+        from + usize_f32(edge.unwrap_or(end)) / 2.
     };
-    [
-        edge(&mut (0..=first).rev(), ends[0]),
-        edge(&mut (last..count), ends[1]),
-    ]
+    [edge(first, -1), edge(last, 1)]
 }
 
 #[cfg(test)]
@@ -493,9 +520,9 @@ mod tests {
     fn lines_are_bilinear_and_end_with_the_frame() {
         let (width, height) = (9, 7);
         // Light that rises by 3 a column and 5 a row, so that any place is exact.
-        let light = (0..width * height).map(|i| usize_f32(3 * (i % width) + 5 * (i / width)));
+        let light = (0..width * height).map(|i| u8::try_from(3 * (i % width) + 5 * (i / width)));
         let frame = Frame {
-            light: light.collect(),
+            light: Cow::Owned(light.collect::<Result<_, _>>().unwrap()),
             width,
             height,
         };

@@ -195,7 +195,7 @@ struct Symbol<'a> {
 type Stripes = [[f32; 4]; 3];
 
 impl Patch {
-    fn new(frame: &Frame, band: Band, enough: f32) -> Self {
+    fn new(frame: &Frame<'_>, band: Band, enough: f32) -> Self {
         let pad = band.height / 4. + 1.;
         let [along, over] = [band.length / 2. + 1.5 * pad, band.height / 2. + pad];
         let unit = band.length / 2.;
@@ -222,7 +222,7 @@ impl Patch {
                 if u.abs() <= along && v.abs() <= over {
                     pixels.push(Pixel {
                         at: [u / unit, v / unit],
-                        dark: 255. - frame.light[y * frame.width + x],
+                        dark: 255. - f32::from(frame.light[y * frame.width + x]),
                     });
                 }
             }
@@ -662,7 +662,7 @@ impl<'a> Symbol<'a> {
 
 /// The bars that `starts` become when they are fitted to the pixels of `band`, of the fits
 /// that are sure the one that leaves the least.
-pub(super) fn row(frame: &Frame, band: Band, starts: &[Start]) -> Option<Row> {
+pub(super) fn row(frame: &Frame<'_>, band: Band, starts: &[Start]) -> Option<Row> {
     if starts.is_empty() {
         return None;
     }

@@ -76,7 +76,7 @@ fn mean(values: &[f32]) -> f32 {
 
 impl Strips {
     /// The strips of a band, if they are as dark as bars of some kinds make them.
-    fn new(frame: &Frame, band: &Band, two: bool) -> Option<Self> {
+    fn new(frame: &Frame<'_>, band: &Band, two: bool) -> Option<Self> {
         let pad = 0.4 * band.height + 1.5;
         let from = -band.length / 2. - pad;
         let count = f32_usize((band.length + 2. * pad) / STEP) + 1;
@@ -394,7 +394,7 @@ fn link(groups: Vec<Group>, lags: &[f32; LAGS]) -> Vec<Linked> {
 
 /// The best ways to lay symbols of `shapes`, kinds and numbers of bars, into a band.
 pub(super) fn find(
-    frame: &Frame,
+    frame: &Frame<'_>,
     band: &Band,
     shapes: &[(Kind, Vec<usize>)],
     two: bool,

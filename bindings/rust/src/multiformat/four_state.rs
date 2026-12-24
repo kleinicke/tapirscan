@@ -13,6 +13,7 @@ use crate::multiformat::numeric::{f64_f32, f64_usize, usize_f64, usize_u32};
 use crate::multiformat::transition_offsets_into;
 use std::array::from_fn;
 use std::collections::VecDeque;
+use std::ops::RangeInclusive;
 
 /// One bar's state: which sides of the tracker band it extends to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -138,7 +139,8 @@ impl Blob {
         let yy = m.syy / m.n - my * my + 1. / 12.;
         let xy = m.sxy / m.n - mx * my;
         let mean = f64::midpoint(xx, yy);
-        let spread = ((xx - yy) / 2.).hypot(xy);
+        let half = (xx - yy) / 2.;
+        let spread = (half * half + xy * xy).sqrt();
         let (major, minor) = (mean + spread, (mean - spread).max(1. / 12.));
         let (length, width) = ((12. * major).sqrt(), (12. * minor).sqrt());
         // Bars are solid rectangles: their area matches their moment extents.
@@ -146,11 +148,23 @@ impl Blob {
         if !(least_fill..=1.5).contains(&fill) {
             return None;
         }
-        let angle = 0.5 * (2. * xy).atan2(xx - yy);
+        // Half of the angle whose cosine and sine are the shares of `half` and `xy`.
+        let axis = if spread > 0. {
+            let more = f64::midpoint(1., half.abs() / spread).sqrt();
+            let less = xy.abs() / (2. * spread * more);
+            let [x, y] = if half >= 0. {
+                [more, less]
+            } else {
+                [less, more]
+            };
+            [x, y.copysign(xy)]
+        } else {
+            [1., 0.]
+        };
         Some(Self {
             c: [mx + 0.5, my + 0.5],
             cov: [xx, yy, xy],
-            axis: [angle.cos(), angle.sin()],
+            axis,
             length,
             width,
         })
@@ -209,7 +223,7 @@ fn blobs(
     bits: &[bool],
     [width, height]: [usize; 2],
     changes: Option<&RowOffsets>,
-    (max_extent, least_fill): (usize, f64),
+    (extents, least_fill): (RangeInclusive<usize>, f64),
     diagonal: bool,
 ) -> (Vec<Blob>, Option<usize>) {
     let reach = usize::from(diagonal);
@@ -292,7 +306,7 @@ fn blobs(
             let node = &nodes[label as usize];
             let [x0, y0, x1, y1] = node.bounds;
             let extent = (x1 - x0).max(y1 - y0);
-            if node.parent == label && node.moments.n >= 2. && extent <= max_extent {
+            if node.parent == label && node.moments.n >= 2. && extents.contains(&extent) {
                 out.extend(Blob::from_moments(&node.moments, least_fill));
                 if out.len() >= MAX_BLOBS {
                     return (out, Some(y));
@@ -870,7 +884,7 @@ pub fn rows(
     changes: Option<&RowOffsets>,
     two_state: bool,
 ) -> (Vec<Row>, Option<usize>) {
-    let limits = (width.max(height) / 4 + 8, SOLID);
+    let limits = (0..=width.max(height) / 4 + 8, SOLID);
     let (blobs, mut stopped) = blobs(bits, [width, height], changes, limits, false);
     if blobs.len() < MIN_BARS {
         return (Vec::new(), stopped);
@@ -917,7 +931,9 @@ pub struct Piece {
 
 /// The components of `bits` twenty pixels long or more and at least four times as long as wide.
 pub fn long_pieces(bits: &[bool], width: usize, height: usize) -> Vec<Piece> {
-    let (found, _) = blobs(bits, [width, height], None, (usize::MAX, 0.), true);
+    // A slanted one that long spans fourteen rows and columns.
+    let extents = 14..=usize::MAX;
+    let (found, _) = blobs(bits, [width, height], None, (extents, 0.), true);
     let long = found
         .into_iter()
         .filter(|b| b.length >= 20. && b.length >= 4. * b.width);
@@ -1153,16 +1169,22 @@ mod tests {
                 bits[y * width + x] = true;
             }
         }
-        let (apart, stopped) = blobs(&bits, [width, height], None, (100, SOLID), false);
+        let (apart, stopped) = blobs(&bits, [width, height], None, (0..=100, SOLID), false);
         assert_eq!((apart.len(), stopped), (2, None));
         bits[(height - 1) * width + 3] = true;
-        let (joined, stopped) = blobs(&bits, [width, height], None, (100, SOLID), false);
+        let (joined, stopped) = blobs(&bits, [width, height], None, (0..=100, SOLID), false);
         assert_eq!((joined.len(), stopped), (1, None));
         // One component of both columns, centred between them.
         assert!((joined[0].c[0] - apart[0].c[0].midpoint(apart[1].c[0])).abs() < 1e-9);
         // The same with the changes of the rows at hand.
         let changes = RowOffsets::new(&bits, width, height);
-        let (known, _) = blobs(&bits, [width, height], Some(&changes), (100, SOLID), false);
+        let (known, _) = blobs(
+            &bits,
+            [width, height],
+            Some(&changes),
+            (0..=100, SOLID),
+            false,
+        );
         assert_eq!(format!("{known:?}"), format!("{joined:?}"));
     }
 }

@@ -121,4 +121,20 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn small_symbols_read_at_any_angle() {
+        let bars: Vec<Bar> = (0..67_usize)
+            .map(|i| Bar::new(i * i % 11 < 5, i * i % 5 < 2))
+            .collect();
+        for step in -5_i16..=5 {
+            for blur in [1, 2] {
+                let degrees = 1.4 * f32::from(step);
+                let (gray, width, height) = render_on_paper(&bars, 1.6, degrees, blur);
+                let same = |row: &Row| row.bars == bars || row.rotated().bars == bars;
+                let rows = read(&gray, [width, height], AUSTRALIA_POST, same);
+                assert!(!rows.is_empty(), "{degrees} degrees, blur {blur}");
+            }
+        }
+    }
 }
