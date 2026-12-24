@@ -53,12 +53,12 @@ use crate::multiformat::formats::{
     ITF, LINEAR_MASK, MATRIX_MASK, MAXI_CODE, MICRO_PDF417, MICRO_QR_CODE, QR_CODE, RETAIL_MASK,
     RMQR_CODE, UPCA, UPCE,
 };
-use crate::multiformat::numeric::{f32_u8, f32_usize, usize_f32};
+use crate::multiformat::numeric::{f32_u8, f32_usize, usize_f32, usize_f64};
 use crate::multiformat::{
     DetectorMode, Request, Scan, dm_detect, linear, pharmacode, qr_frontend, regions,
     scan_with_images,
 };
-use crate::scanner::geometry::{middle, overlap_quads};
+use crate::scanner::geometry::{lerp, middle, overlap_quads};
 use crate::scanner::pipeline::Retail;
 use crate::scanner::read::{Read, Region};
 use crate::scanner::signal_recovery::CropCopy;
@@ -488,6 +488,27 @@ fn drop_texture_reads(reads: &mut Vec<Read>, image: Gray<'_>) {
     });
 }
 
+/// Whether the read `q` of so many `digits` is an MSI Plessey symbol that the border of the image
+/// cuts. Outside is taken for light, so its part up to there ends like a whole one, and no check
+/// tells. An image tight around a symbol ends about as close on its other side.
+pub(crate) fn is_cut(format: Format, digits: usize, q: &Quad, image: Gray<'_>) -> bool {
+    /// Modules of margin that a symbol needs, and those on the other side of a cut one. A cut
+    /// seldom leaves more than a wide space and a part of the narrow bar behind it. These are three
+    /// modules at any width of the wide elements, as `modules` counts them as two.
+    const MARGIN: [f64; 2] = [3., 6.];
+    if format != Format::MsiPlessey {
+        return false;
+    }
+    let ends = [lerp(q[0], q[3], 0.5), lerp(q[1], q[2], 0.5)];
+    let modules = usize_f64(12 * digits + 7);
+    let outside = |end: usize, margin: f64| {
+        let [x, y] = lerp(ends[end], ends[1 - end], -margin / modules);
+        let inside = |place: f64, size: usize| (0. ..=usize_f64(size - 1)).contains(&place);
+        !inside(x, image.width) || !inside(y, image.height)
+    };
+    (0..2).any(|end| outside(end, MARGIN[0]) && !outside(1 - end, MARGIN[1]))
+}
+
 /// Drop the reads that are not printed symbols of their own.
 fn drop_unprinted(reads: &mut Vec<Read>, image: Gray<'_>) {
     drop_texture_reads(reads, image);
@@ -496,6 +517,7 @@ fn drop_unprinted(reads: &mut Vec<Read>, image: Gray<'_>) {
         read.format != Format::Pharmacode
             || !texture::goes_on(image, &read.polygon, &pharmacode_bars(read))
     });
+    reads.retain(|read| !is_cut(read.format, read.text.len(), &read.polygon, image));
 }
 
 fn distinct(mut reads: Vec<Read>) -> Vec<Read> {

@@ -334,7 +334,7 @@ impl Scanner {
         mut settings: scanner::ScanOptions,
         result: &mut InspectionResult,
     ) -> Result<(), Error> {
-        use crate::scanner::formats::covers as read_covers;
+        use crate::scanner::formats::{covers as read_covers, is_cut};
         settings.partly_read = !result.barcodes.is_empty();
         if settings.stop_after_first && settings.partly_read {
             return Ok(());
@@ -356,6 +356,10 @@ impl Scanner {
             let scan = self.scan_frame(start, image, size, formats, settings)?;
             for mut barcode in scan.barcodes {
                 copy.to_source(&mut barcode.polygon);
+                let digits = barcode.text.len();
+                if is_cut(barcode.format, digits, &barcode.polygon, source) {
+                    continue;
+                }
                 let known = &mut result.barcodes;
                 known.retain(|cut| cut.text == barcode.text || !covers(&barcode, cut));
                 if !known.iter().any(|known| same_place(known, &barcode)) {

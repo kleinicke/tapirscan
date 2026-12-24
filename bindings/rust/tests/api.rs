@@ -895,6 +895,29 @@ fn msi_plessey_is_read_in_every_mode_and_only_when_selected() {
     assert_eq!(Format::MsiPlessey.as_str(), "MSIPlessey");
 }
 
+/// Up to the bar behind a `0`, a part of an MSI Plessey symbol is like a whole one.
+#[test]
+fn an_msi_plessey_symbol_that_the_border_cuts_is_read_in_no_mode() {
+    let (pixels, width, height) = bars_image(&msi_bits("80523442"));
+    for digits in [4, 7] {
+        let cut = 60 + 3 * (12 * digits + 8);
+        let part: Vec<u8> = pixels
+            .chunks_exact(width)
+            .flat_map(|row| &row[..cut])
+            .copied()
+            .collect();
+        for &mode in compiled_modes() {
+            let mut scanner = Scanner::new(ScannerOptions {
+                mode,
+                formats: Format::MsiPlessey.into(),
+                ..ScannerOptions::default()
+            });
+            let result = scanner.scan(Image::gray(&part, cut, height)).unwrap();
+            assert!(result.barcodes.is_empty(), "{mode:?} {digits}");
+        }
+    }
+}
+
 /// Industrial 2 of 5 modules: bars only (wide `111`, narrow `1`), narrow spaces;
 /// start wide-wide-narrow, five bars per digit with two wide, stop wide-narrow-wide.
 fn industrial25_bits(text: &str) -> String {

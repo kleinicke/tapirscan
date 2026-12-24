@@ -46,3 +46,31 @@ fn a_read_covers_a_box_around_it_but_not_one_of_several_labels() {
         assert_eq!(covers(&read, &at(from, to)), covered, "{from:?} {to:?}");
     }
 }
+
+#[test]
+fn an_msi_symbol_that_the_border_cuts_is_no_read() {
+    // Four digits of two pixels a module: 110 pixels wide.
+    let cuts = |format: Format, left: f64, width: usize| {
+        let right = left + 110.;
+        let q = [[left, 20.], [right, 20.], [right, 60.], [left, 60.]];
+        let pixels = vec![255; width * 80];
+        is_cut(format, 4, &q, Gray::new(&pixels, width, 80))
+    };
+    for (left, width, cut) in [
+        (2., 200, true),
+        (87., 200, true),
+        (45., 200, false),
+        // In the narrow bar behind a wide space, and with more paper than that.
+        (5., 200, true),
+        (85., 200, true),
+        (8., 200, false),
+        (82., 200, false),
+        // An image tight around the whole symbol.
+        (2., 114, false),
+    ] {
+        let msi = cuts(Format::MsiPlessey, left, width);
+        assert_eq!(msi, cut, "{left} {width}");
+        // Other formats have a check or patterns of their own at the ends.
+        assert!(!cuts(Format::Code128, left, width));
+    }
+}
