@@ -18,38 +18,6 @@ use crate::scanner::{
     linear_duplicates, pipeline, segment_voting, signal_recovery, texture,
 };
 
-/// EAN-13/UPC-A reads that mark a large frame as a batch frame (shelf, carton).
-const RETAIL_BATCH_READS: usize = 8;
-
-/// Most half-scale proposals decoded per frame, strongest first.
-const HALF_SCALE_PROPOSALS: usize = 32;
-
-/// The strongest stripe proposals from one half-scale raster that no full-frame proposal
-/// (`known`) covers.
-fn half_scale_proposals(
-    localizer: &mut stripes::Detector,
-    image: Gray<'_>,
-    known: &[Proposal],
-) -> Vec<Proposal> {
-    let side = usize_f64(image.width.max(image.height));
-    let candidates = localizer.detect_at(image, side * 0.5);
-    let mut found: Vec<Proposal> = Vec::new();
-    for proposal in candidates {
-        // Only a proposal of similar extent was already tried: a large
-        // full-frame region does not cover the small symbols inside it.
-        let new = !known.iter().chain(found.iter()).any(|old| {
-            let (a, b) = overlap_quads(&old.polygon, &proposal.polygon);
-            a.min(b) > 0.5
-        });
-        if new {
-            found.push(proposal);
-        }
-    }
-    found.sort_by(|a, b| b.score.total_cmp(&a.score));
-    found.truncate(HALF_SCALE_PROPOSALS);
-    found
-}
-
 /// Boxes that, with half of [`crate::SHEET_READS`] read from them, also mark a sheet: rotated
 /// symbols spend the shared recovery budgets before eight of them are read.
 const SHEET_BOXES: usize = 16;
@@ -428,7 +396,7 @@ impl Scanner {
                     .any(|read| read.format == Format::Code128);
             if oriented_mask != 0 && (!linear_read || (label_sheet && (retail.is_none() || large)))
             {
-                let stripes = self.localizer.detect_sparse(image);
+                let stripes = stripes::detect(image);
                 if !stripes.is_empty() {
                     let (extra, regions) =
                         fast_linear::recover_proposals(image, &stripes, oriented_mask, sampler);
@@ -449,22 +417,6 @@ impl Scanner {
                 }
             }
             reads.extend(found);
-            // Batch frames (shelves, cartons) of many EAN-13 or UPC-A symbols lose the
-            // smaller ones on the 768-pixel raster: once a large frame read eight, the
-            // boxes of one half-scale raster are decoded too.
-            if mask & PRIMARY_RETAIL != 0
-                && large
-                && reads
-                    .iter()
-                    .filter(|read| matches!(read.format, Format::Ean13 | Format::Upca))
-                    .count()
-                    >= RETAIL_BATCH_READS
-            {
-                let boxes = half_scale_proposals(&mut self.localizer, image, proposals);
-                let (extra, _) =
-                    fast_linear::recover_proposals(image, &boxes, mask & RETAIL_MASK, sampler);
-                push_apart(reads, extra);
-            }
             // Bars blurred together, or about one pixel wide, leave no edges to
             // threshold: read them from the gray levels of the boxes still unread. The
             // long stripes of a textured ground (wood, corrugated board) form boxes

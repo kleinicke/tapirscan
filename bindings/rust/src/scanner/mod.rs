@@ -14,7 +14,7 @@ mod signal_recovery;
 mod texture;
 pub use crate::multiformat::outline::{Proposal, Quad};
 use crate::multiformat::sampling::Gray;
-use crate::multiformat::{DetectorMode, Request, fast_profile, stripes};
+use crate::multiformat::{DetectorMode, Request, fast_profile};
 
 /// How much work a scan may take. High is a Medium scan of the image and of altered copies.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -88,7 +88,6 @@ pub(crate) const SHEET_READS: usize = 8;
 
 #[derive(Default)]
 pub struct Scanner {
-    localizer: stripes::Detector,
     fast_profiles: fast_profile::Sampler,
     /// Boxes of the image whose gray levels read no bar code other than EAN/UPC.
     gray_misses: Vec<Quad>,
