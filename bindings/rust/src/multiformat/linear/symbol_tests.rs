@@ -270,3 +270,27 @@ fn reads_symbols_trimmed_or_framed_close() {
         assert_eq!(reads([4., 4., 2.], [2., 4., 4.]), 0, "{format:b}");
     }
 }
+
+#[test]
+fn a_short_retail_symbol_between_more_bars_is_part_of_a_longer_one() {
+    let digits = [
+        3, 1, 1, 2, 1, 1, 1, 4, 1, 4, 1, 1, 1, 2, 1, 3, // 9638
+        1, 1, 1, 1, 1, 1, 2, 3, 1, 3, 2, 1, 1, 1, 3, 1, 2, 1, 1, 3, 2, // 5074
+    ];
+    let symbol = widths(
+        &[&[1, 1, 1], &digits[..], &[1, 1, 1]].concat(),
+        2.,
+        0.,
+        true,
+    );
+    let reads = |left: [f32; 3], right: [f32; 3]| {
+        let found = decode(&[&left, &symbol[..], &right].concat(), false, EAN8);
+        found.into_iter().map(|read| read.text).collect::<Vec<_>>()
+    };
+    let bars = [[6., 2., 9.], [9., 2., 6.]];
+    assert_eq!(reads(bars[0], bars[1]), [""; 0]);
+    // A wider margin, dark ground or a line on one side.
+    for side in [[6., 2., 12.], [6., 20., 9.], [20., 2., 9.]] {
+        assert_eq!(reads(side, bars[1]), ["96385074"], "{side:?}");
+    }
+}

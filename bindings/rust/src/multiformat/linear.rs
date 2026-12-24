@@ -723,6 +723,16 @@ fn uneven_quiet(r: &[f32], s: usize, end: usize, module: f32) -> bool {
         zones[0].min(zones[1]) >= UNEVEN_QUIET[0] && zones[0].max(zones[1]) >= UNEVEN_QUIET[1]
     })
 }
+/// Modules that no bar and no space of a symbol reaches.
+const NO_ELEMENT: f32 = 5.;
+/// Whether bars as narrow as those of a symbol follow on both sides of runs `start..end`
+/// after a light run that may be a space between them: a part of a longer symbol.
+fn between_bars(r: &[f32], start: usize, end: usize, module: f32) -> bool {
+    [before(r, start), after(r, end)].iter().all(|side| {
+        side.iter()
+            .all(|&run| run > 0. && run < module * NO_ELEMENT)
+    })
+}
 fn ean(r: &[f32], s: usize, mask: u64, retain_failed: bool) -> Option<Read> {
     let module = r.get(s..s + 3)?.iter().sum::<f32>() / 3.;
     let long = mask & (EAN13 | UPCA) != 0;
@@ -741,6 +751,7 @@ fn ean(r: &[f32], s: usize, mask: u64, retain_failed: bool) -> Option<Read> {
         }
         let narrow = !quiet_sides(r, s, end, [module; 2], EAN_QUIET);
         if narrow && !(count == 12 && uneven_quiet(r, s, end, module))
+            || count != 12 && between_bars(r, s, end, module)
             || !ean_guards(r, s, end, count)
         {
             continue;
