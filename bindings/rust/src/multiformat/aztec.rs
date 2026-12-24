@@ -137,12 +137,14 @@ pub struct Mode {
     pub reader_initialization: bool,
 }
 pub fn read_mode(matrix: &[bool], n: usize, compact: bool) -> Option<Mode> {
-    mode_from_words(mode_words(matrix, n, compact)?, compact)
+    checked_mode(matrix, n, compact).map(|(mode, _)| mode)
 }
-fn mode_from_words(mut words: Vec<u16>, compact: bool) -> Option<Mode> {
+/// The mode, and whether its check words confirm it with a correction in reserve.
+fn checked_mode(matrix: &[bool], n: usize, compact: bool) -> Option<(Mode, bool)> {
+    let mut words = mode_words(matrix, n, compact)?;
     let data = if compact { 2 } else { 4 };
-    let length = words.len();
-    reed_solomon::words(4, 0x13).correct(&mut words, length - data, 1)?;
+    let ecc = words.len() - data;
+    let corrected = reed_solomon::words(4, 0x13).correct(&mut words, ecc, 1)?;
     let info = words[..data]
         .iter()
         .fold(0usize, |v, &b| (v << 4) | b as usize);
@@ -167,11 +169,12 @@ fn mode_from_words(mut words: Vec<u16>, compact: bool) -> Option<Mode> {
     if layers > if compact { 4 } else { 32 } {
         return None;
     }
-    Some(Mode {
+    let mode = Mode {
         layers,
         data_words,
         reader_initialization,
-    })
+    };
+    Some((mode, has_reserve(corrected, ecc)))
 }
 pub fn decode_matrix(matrix: &[bool], n: usize) -> Option<Payload> {
     decode_matrix_impl(matrix, n, None)
@@ -194,6 +197,22 @@ pub(crate) fn symbol_dimension(base: usize, compact: bool) -> usize {
         base + 1 + 2 * ((base / 2 - 1) / 15)
     }
 }
+/// The bits of the data words without the bit stuffed after equal ones. No word has only such.
+fn data_bits(words: &[u16], word_bits: usize) -> Option<Vec<bool>> {
+    let max = (1u16 << word_bits) - 1;
+    let mut bits = Vec::new();
+    for &word in words {
+        if word == 0 || word == max {
+            return None;
+        }
+        if word == 1 || word == max - 1 {
+            bits.extend(std::iter::repeat_n(word > 1, word_bits - 1));
+        } else {
+            bits.extend((0..word_bits).rev().map(|k| (word >> k) & 1 != 0));
+        }
+    }
+    Some(bits)
+}
 fn decode_matrix_impl(
     matrix: &[bool],
     n: usize,
@@ -209,7 +228,7 @@ fn decode_matrix_impl(
         if expected.is_some_and(|(wanted, _)| wanted != compact) {
             continue;
         }
-        let Some(mode) = read_mode(matrix, n, compact) else {
+        let Some((mode, confirmed)) = checked_mode(matrix, n, compact) else {
             continue;
         };
         if expected.is_some_and(|(_, wanted)| *wanted != mode) {
@@ -262,32 +281,19 @@ fn decode_matrix_impl(
             continue;
         }
         let ecc = words.len() - data_words;
-        let Some(corrected) = reed_solomon::words(word_bits, poly)
+        let field = reed_solomon::words(word_bits, poly);
+        let Some(corrected) = field
             .correct(&mut words, ecc, 1)
             .filter(|&corrected| has_reserve(corrected, ecc))
         else {
             continue;
         };
-        let max = (1u16 << word_bits) - 1;
-        let mut bits = Vec::new();
-        let mut valid = true;
-        for &word in &words[..data_words] {
-            if word == 0 || word == max {
-                valid = false;
-                break;
-            }
-            if word == 1 || word == max - 1 {
-                bits.extend(std::iter::repeat_n(word > 1, word_bits - 1));
-            } else {
-                for k in (0..word_bits).rev() {
-                    bits.push((word >> k) & 1 != 0);
-                }
-            }
-        }
-        if !valid {
+        // The words of a symbol also fit fewer check words than it has, which would add some of
+        // those to its payload. That one more fits shows it.
+        if !confirmed && field.correct(&mut words.clone(), ecc + 1, 1) == Some(0) {
             continue;
         }
-        if let Some(payload) = parse(&bits) {
+        if let Some(payload) = data_bits(&words[..data_words], word_bits).and_then(|v| parse(&v)) {
             return Some(Payload {
                 reader_initialization: mode.reader_initialization,
                 corrected,
@@ -467,26 +473,51 @@ fn parse(bits: &[bool]) -> Option<Payload> {
 mod tests {
     use super::*;
 
+    // "TAPIRSCAN" with nine check words.
+    const ROWS: [&str; 15] = [
+        "000011011001110",
+        "101001010010010",
+        "101100000110101",
+        "101111111111111",
+        "001100000001111",
+        "101101111101000",
+        "101101000101110",
+        "000101010101010",
+        "100101000101001",
+        "101101111101101",
+        "101100000001101",
+        "100111111111100",
+        "010011000110001",
+        "110000001110101",
+        "100010010111011",
+    ];
+
+    #[test]
+    fn a_payload_never_takes_check_words_in() {
+        let mut modules: Vec<bool> = ROWS.concat().bytes().map(|module| module == b'1').collect();
+        assert_eq!(decode_matrix(&modules, 15).unwrap().text, "TAPIRSCAN");
+        // The mode message of a payload one word longer, with two wrong words.
+        let changed = [
+            [8, 2],
+            [9, 2],
+            [10, 2],
+            [12, 4],
+            [12, 7],
+            [12, 8],
+            [12, 9],
+            [9, 12],
+            [7, 12],
+        ];
+        for [x, y] in changed {
+            modules[y * 15 + x] ^= true;
+        }
+        let (mode, confirmed) = checked_mode(&modules, 15, true).unwrap();
+        assert_eq!((mode.layers, mode.data_words, confirmed), (1, 9, false));
+        assert!(decode_matrix(&modules, 15).is_none());
+    }
+
     #[test]
     fn few_check_words_keep_a_correction_in_reserve() {
-        // "TAPIRSCAN" with nine check words.
-        const ROWS: [&str; 15] = [
-            "000011011001110",
-            "101001010010010",
-            "101100000110101",
-            "101111111111111",
-            "001100000001111",
-            "101101111101000",
-            "101101000101110",
-            "000101010101010",
-            "100101000101001",
-            "101101111101101",
-            "101100000001101",
-            "100111111111100",
-            "010011000110001",
-            "110000001110101",
-            "100010010111011",
-        ];
         // The Rune 53 with its five.
         const RUNE: [&str; 11] = [
             "11100111101",
