@@ -1,14 +1,120 @@
-//! The four-connected patches of set pixels and their moments.
-//!
-//! Diagonal neighbours belong to two patches: dots and finder patterns often touch the next
-//! module at a corner.
+//! The connected patches of set pixels, labelled run by run, and the moments of four-connected
+//! ones.
 use crate::multiformat::numeric::{f64_f32, u64_f64, usize_f32, usize_u32};
 
-/// One patch.
+/// What is added up over the pixels of a patch.
+pub(crate) trait Sum: Copy {
+    /// That of the pixels `left..right` of the row `y`.
+    fn run(y: u32, left: u32, right: u32) -> Self;
+    /// Adds that of other pixels, none of them above the first row.
+    fn add(&mut self, other: &Self);
+}
+
+/// The pixels `left..right` of the row `y` and a label of their patch.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Run {
+    pub(crate) y: u32,
+    pub(crate) left: u32,
+    pub(crate) right: u32,
+    pub(crate) label: u32,
+}
+
+/// The patches of an image whose rows are added one by one. With a `REACH` of 1, diagonal
+/// neighbours belong to the same patch, with 0 to two.
+pub(crate) struct Labeller<S, const REACH: u32> {
+    runs: Vec<Run>,
+    /// Where the runs of the last row begin.
+    last: usize,
+    /// An earlier label of the same patch, itself for the first one, and the sum of each label.
+    labels: Vec<(u32, S)>,
+}
+
+impl<S: Sum, const REACH: u32> Labeller<S, REACH> {
+    /// Room for so many `runs`, so that they are seldom moved.
+    pub(crate) fn with_room(runs: usize) -> Self {
+        Self {
+            runs: Vec::with_capacity(runs),
+            last: 0,
+            labels: Vec::with_capacity(runs / 4),
+        }
+    }
+
+    /// Adds the row `y`, which changes color at `offsets`, those of
+    /// [`crate::multiformat::transition_offsets_into`]; `first_set` tells whether its first
+    /// pixel is set.
+    pub(crate) fn row(&mut self, y: usize, offsets: &[usize], first_set: bool) {
+        let Self { runs, last, labels } = self;
+        let row = offsets[usize::from(!first_set)..].as_chunks::<2>().0;
+        let (y, start) = (usize_u32(y), runs.len());
+        runs.resize(start + row.len(), Run::default());
+        let (above, here) = runs.split_at_mut(start);
+        let mut above = &above[std::mem::replace(last, start)..];
+        for (run, ends) in here.iter_mut().zip(row) {
+            let [left, right] = ends.map(usize_u32);
+            let sum = S::run(y, left, right);
+            while let [first, rest @ ..] = above
+                && first.right + REACH <= left
+            {
+                above = rest;
+            }
+            let mut label = usize_u32(labels.len());
+            if let [first, ..] = above
+                && first.left < right + REACH
+            {
+                label = first.label;
+                labels[label as usize].1.add(&sum);
+            } else {
+                labels.push((label, sum));
+            }
+            // Of the runs that touch this one, only the last can touch the next one.
+            while let [_, rest @ ..] = above
+                && let [next, ..] = rest
+                && next.left < right + REACH
+            {
+                if next.label != label {
+                    let [a, b] = [label, next.label].map(|label| first_label(labels, label));
+                    labels[a.max(b) as usize].0 = a.min(b);
+                }
+                above = rest;
+            }
+            *run = Run {
+                y,
+                left,
+                right,
+                label,
+            };
+        }
+    }
+
+    /// The runs, row by row, and for the first label of each patch, those in the order of their
+    /// first pixels, itself and the sum of the patch, for others an earlier label of the patch.
+    pub(crate) fn finish(self) -> (Vec<Run>, Vec<(u32, S)>) {
+        let Self {
+            runs, mut labels, ..
+        } = self;
+        for label in (0..labels.len()).rev() {
+            let (earlier, sum) = labels[label];
+            if earlier as usize != label {
+                labels[earlier as usize].1.add(&sum);
+            }
+        }
+        (runs, labels)
+    }
+}
+
+/// The first label of the patch of `label` so far.
+fn first_label<S>(labels: &mut [(u32, S)], mut label: u32) -> u32 {
+    while labels[label as usize].0 != label {
+        let earlier = labels[labels[label as usize].0 as usize].0;
+        labels[label as usize].0 = earlier;
+        label = earlier;
+    }
+    label
+}
+
+/// The moments of a patch.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Patch {
-    /// The patch that it is part of, itself if of none.
-    parent: u32,
     /// Its pixels.
     pub(crate) pixels: u32,
     /// Sums over the pixels of x and y and of x², y² and xy.
@@ -19,15 +125,13 @@ pub(crate) struct Patch {
     max: [u32; 2],
 }
 
-impl Patch {
-    /// The pixels `start..end` of the row `y`.
-    fn run(parent: u32, y: u32, start: u32, end: u32) -> Self {
+impl Sum for Patch {
+    fn run(y: u32, start: u32, end: u32) -> Self {
         let [n, row, first] = [end - start, y, start].map(u64::from);
         let across = n * first + n * (n - 1) / 2;
         // Sum of (first + i)² for i below n.
         let squares = n * first * first + first * n * (n - 1) + (n - 1) * n * (2 * n - 1) / 6;
         Self {
-            parent,
             pixels: end - start,
             sums: [across, n * row],
             squares: [squares, n * row * row, across * row],
@@ -49,7 +153,9 @@ impl Patch {
             self.max[axis] = self.max[axis].max(other.max[axis]);
         }
     }
+}
 
+impl Patch {
     /// Columns and rows from its first to its last pixel.
     pub(crate) fn extent(&self) -> [u32; 2] {
         [0, 1].map(|axis| self.max[axis] - self.min[axis] + 1)
@@ -76,65 +182,22 @@ impl Patch {
     }
 }
 
-fn root(patches: &mut [Patch], mut at: u32) -> u32 {
-    while patches[at as usize].parent != at {
-        let above = patches[at as usize].parent;
-        patches[at as usize].parent = patches[above as usize].parent;
-        at = above;
-    }
-    at
-}
-
-/// Joins two patches and returns the one that holds both.
-fn join(patches: &mut [Patch], a: u32, b: u32) -> u32 {
-    let (a, b) = (root(patches, a), root(patches, b));
-    let (keep, gone) = (a.min(b), a.max(b));
-    if keep != gone {
-        let other = patches[gone as usize];
-        patches[keep as usize].add(&other);
-        patches[gone as usize].parent = keep;
-    }
-    keep
-}
-
-/// The patches of the set pixels of `height` rows. `row` puts the places where a row changes
-/// color into a list, as [`crate::multiformat::transition_offsets_into`] does, and tells
-/// whether its first pixel is set.
+/// The four-connected patches of the set pixels of `height` rows. `row` puts the places where a
+/// row changes color into a list, as [`crate::multiformat::transition_offsets_into`] does, and
+/// tells whether its first pixel is set.
 pub(crate) fn patches(
     height: usize,
     mut row: impl FnMut(usize, &mut Vec<usize>) -> bool,
 ) -> Vec<Patch> {
-    let mut patches: Vec<Patch> = Vec::new();
-    // Start, end and patch of the runs of the row above and of this one.
-    let (mut above, mut here): (Vec<[u32; 3]>, Vec<[u32; 3]>) = Default::default();
+    let mut labeller = Labeller::<_, 0>::with_room(0);
     let mut offsets = Vec::new();
     for y in 0..height {
         let first_set = row(y, &mut offsets);
-        here.clear();
-        let mut next = 0;
-        for ends in offsets[usize::from(!first_set)..].as_chunks::<2>().0 {
-            let [start, end] = ends.map(usize_u32);
-            while next < above.len() && above[next][1] <= start {
-                next += 1;
-            }
-            let mut touched = above[next..].iter().take_while(|run| run[0] < end);
-            let run = |parent| Patch::run(parent, usize_u32(y), start, end);
-            let patch = if let Some(&[_, _, first]) = touched.next() {
-                let first = root(&mut patches, first);
-                patches[first as usize].add(&run(first));
-                touched.fold(first, |patch, run| join(&mut patches, patch, run[2]))
-            } else {
-                let new = usize_u32(patches.len());
-                patches.push(run(new));
-                new
-            };
-            here.push([start, end, patch]);
-        }
-        std::mem::swap(&mut above, &mut here);
+        labeller.row(y, &offsets, first_set);
     }
-    let mut at = 0..;
-    patches.retain(|patch| at.next() == Some(patch.parent));
-    patches
+    let (_, labels) = labeller.finish();
+    let first = |(label, (earlier, patch))| (label == earlier).then_some(patch);
+    (0..).zip(labels).filter_map(first).collect()
 }
 
 #[cfg(test)]

@@ -1,12 +1,14 @@
 //! Component hull proposals with ECC200 border scoring and projective sampling.
 use crate::Format;
 use crate::multiformat::numeric::{f32_isize, f32_usize, usize_f32};
+use crate::multiformat::patches::{Labeller, Sum};
 use crate::multiformat::qr_detect::map;
 use crate::multiformat::sampling::Gray;
 use crate::multiformat::{
     Detection, DetectorMode, binarization, datamatrix, dm_gray, qr, regions, resample,
     transition_offsets_into,
 };
+use std::cmp::{Ordering, Reverse};
 type Point = [f32; 2];
 fn cross(a: Point, b: Point, c: Point) -> f32 {
     (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
@@ -175,134 +177,120 @@ pub(crate) fn rotated_rectangle(poly: &[Point]) -> Option<[Point; 4]> {
     }
     best
 }
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Span {
-    y: usize,
-    left: usize,
-    right: usize,
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct Component {
-    origin: usize,
-    pub(crate) count: usize,
-    pub(crate) x0: usize,
-    pub(crate) x1: usize,
-    pub(crate) y0: usize,
-    pub(crate) y1: usize,
-    // First and last entry of the component's run list.
-    head: usize,
-    tail: usize,
-}
-
-// Union-find parents are kept apart from the component data: lookups walk a
-// dense index array instead of striding over whole components.
-fn find_component(parents: &mut [usize], mut index: usize) -> usize {
-    let mut root = index;
-    while parents[root] != root {
-        root = parents[root];
-    }
-    while parents[index] != index {
-        let parent = parents[index];
-        parents[index] = root;
-        index = parent;
-    }
-    root
-}
-
-// Connected-component labelling over horizontal runs. A current run overlaps
-// the previous row when their half-open intervals are at most one pixel apart;
-// that is precisely 8-connectivity. Each source pixel is inspected once while
-// locating its run, avoiding the flood fill's repeated neighbor scans.
-//
-// Labelling keeps only each component's size, bounds and origin, and links its
-// row extremes into a list. Proposals use the largest eligible components only, so the
-// rows of a component are gathered when a proposal needs its hull. Downstream
-// orders proposals by size and origin, so the order of the returned components
-// does not matter.
-pub(crate) fn fast_components(image: &[bool], w: usize, h: usize) -> Components {
-    fast_components_impl(image, w, h, false)
-}
-
-/// All components, however small or filled.
-pub(crate) fn fast_all_components(image: &[bool], w: usize, h: usize) -> Components {
-    fast_components_impl(image, w, h, true)
-}
-
-fn fast_components_impl(image: &[bool], w: usize, h: usize, all: bool) -> Components {
-    let mut labeller = Labeller::with_room(image.len() / 32);
-    let mut offsets = Vec::new();
-    for y in 0..h {
-        let line = &image[y * w..(y + 1) * w];
-        // Word-wise transitions give the same runs, left to right: offsets start
-        // at 0 and end at w, and runs of set pixels alternate with unset ones.
-        transition_offsets_into(line, &mut offsets);
-        let first_set = usize::from(!line.first().copied().unwrap_or(false));
-        labeller.row(y, y * w, offsets[first_set..].as_chunks::<2>().0);
-    }
-    labeller.finish(all)
-}
-
-/// The components of `image` and of its inverse. The inverse image has the same
-/// transition offsets, with the set and unset runs exchanged, so one extraction
-/// per row serves both labellings.
-fn fast_component_pair(
-    (image, rows): (&[bool], &binarization::RowOffsets),
-    w: usize,
-    h: usize,
-) -> [Components; 2] {
-    let mut labellers = [(); 2].map(|()| Labeller::with_room(image.len() / 32));
-    let mut offsets = Vec::new();
-    for y in 0..h {
-        let line = &image[y * w..(y + 1) * w];
-        rows.copy_or_extract(y, line, &mut offsets);
-        let first_set = usize::from(!line.first().copied().unwrap_or(false));
-        labellers[0].row(y, y * w, offsets[first_set..].as_chunks::<2>().0);
-        labellers[1].row(y, y * w, offsets[1 - first_set..].as_chunks::<2>().0);
-    }
-    labellers.map(|labeller| labeller.finish(false))
-}
-
-/// No run: the end of a component's run list.
-const NO_RUN: usize = usize::MAX;
-
-/// A labelled run and the next run of its component.
+/// The size and the bounds of an eight-connected patch of set pixels.
 #[derive(Clone, Copy)]
-struct Run {
-    span: Span,
-    next: usize,
+pub(crate) struct Component {
+    pub(crate) count: u32,
+    /// Its first column and row, and those behind its last ones.
+    pub(crate) x0: u32,
+    pub(crate) y0: u32,
+    pub(crate) x1: u32,
+    pub(crate) y1: u32,
 }
 
-/// Components with the lists of their row extremes.
+impl Sum for Component {
+    fn run(y: u32, left: u32, right: u32) -> Self {
+        Self {
+            count: right - left,
+            x0: left,
+            y0: y,
+            x1: right,
+            y1: y + 1,
+        }
+    }
+
+    fn add(&mut self, other: &Self) {
+        self.count += other.count;
+        self.x0 = self.x0.min(other.x0);
+        self.x1 = self.x1.max(other.x1);
+        self.y1 = self.y1.max(other.y1);
+    }
+}
+
+impl Component {
+    /// Its share of its bounding box.
+    fn fill(&self) -> f32 {
+        let area = (self.x1 - self.x0) * (self.y1 - self.y0);
+        usize_f32(self.count as usize) / usize_f32(area as usize)
+    }
+
+    /// Whether it may be a symbol. One that fills its box fills its hull too.
+    fn is_eligible(&self) -> bool {
+        self.count >= 30
+            && self.x1 - self.x0 >= 9
+            && self.y1 - self.y0 >= 7
+            && self.fill() <= MAX_FILL
+    }
+}
+
+/// Components of an image, in the order of their first pixels.
 pub(crate) struct Components {
-    pub(crate) list: Vec<Component>,
-    runs: Vec<Run>,
+    /// Each with the place of its first row among `rows`.
+    pub(crate) list: Vec<(Component, usize)>,
+    /// The first column of each row of a component and that behind its last one.
+    rows: Vec<[u32; 2]>,
 }
 
 impl Components {
-    /// The convex hull of the pixel centers of `component`, from its leftmost and there
-    /// topmost point.
-    pub(crate) fn hull(&self, component: &Component) -> Vec<Point> {
-        // A union may append older rows behind newer ones, and rows twice.
-        let mut rows = vec![[usize::MAX, 0]; component.y1 + 1 - component.y0];
-        let mut next = component.head;
-        while next != NO_RUN {
-            let run = self.runs[next];
-            let [left, right] = &mut rows[run.span.y - component.y0];
-            *left = run.span.left.min(*left);
-            *right = run.span.right.max(*right);
-            next = run.next;
+    fn new(labeller: Labeller<Component, 1>, keep: impl Fn(&Component) -> bool) -> Self {
+        let (runs, labels) = labeller.finish();
+        let mut list = Vec::new();
+        let mut count = 0;
+        // Where the row 0 of the component of each label would be, or behind all rows.
+        let mut places = Vec::with_capacity(labels.len());
+        for (label, (earlier, component)) in labels.iter().enumerate() {
+            places.push(if *earlier as usize != label {
+                places[*earlier as usize]
+            } else if keep(component) {
+                let first = count;
+                list.push((*component, first));
+                count += (component.y1 - component.y0) as usize;
+                first.wrapping_sub(component.y0 as usize)
+            } else {
+                usize::MAX / 2
+            });
         }
-        // An eight-connected component has pixels on all of its rows, so that its hull
-        // runs down the right ends of the rows and up the left ones.
-        let center = |x: usize, row: usize| [x, component.y0 + row].map(|v| usize_f32(v) + 0.5);
+        let mut rows = vec![[0, 0]; count];
+        for run in &runs {
+            let place = places[run.label as usize].wrapping_add(run.y as usize);
+            if let Some([first, end]) = rows.get_mut(place) {
+                if *end == 0 {
+                    *first = run.left;
+                }
+                *end = run.right;
+            }
+        }
+        Self { list, rows }
+    }
+
+    /// The convex hull of the pixel centers of a component of the list, from its leftmost and
+    /// there topmost point.
+    pub(crate) fn hull(&self, &(component, first): &(Component, usize)) -> Vec<Point> {
+        let height = (component.y1 - component.y0) as usize;
+        let rows = &self.rows[first..first + height];
+        let center = |x: u32, row: usize| {
+            [x as usize, component.y0 as usize + row].map(|v| usize_f32(v) + 0.5)
+        };
+        // It runs down the right ends of the rows and up the left ones. An end that is not
+        // outside of those beside it is no corner.
+        let ends = |side: usize| {
+            let corner = move |&y: &usize| {
+                let [Some(above), Some(below)] = [y.wrapping_sub(1), y + 1].map(|y| rows.get(y))
+                else {
+                    return true;
+                };
+                let bend = (2 * rows[y][side]).cmp(&(above[side] + below[side]));
+                bend == [Ordering::Less, Ordering::Greater][side]
+            };
+            (0..height).filter(corner)
+        };
         let mut hull = vec![center(rows[0][0], 0)];
-        for (y, [_, right]) in rows.iter().enumerate() {
-            extend_chain(&mut hull, 1, center(right - 1, y));
+        for y in ends(1) {
+            extend_chain(&mut hull, 1, center(rows[y][1] - 1, y));
         }
         let fixed = hull.len();
-        for (y, [left, _]) in rows.iter().enumerate().rev() {
-            extend_chain(&mut hull, fixed, center(*left, y));
+        for y in ends(0).rev() {
+            extend_chain(&mut hull, fixed, center(rows[y][0], y));
         }
         hull.pop();
         let first = (0..hull.len()).min_by(|&a, &b| {
@@ -314,145 +302,44 @@ impl Components {
     }
 }
 
-/// Union-find state of `fast_components_impl`, fed one row of runs at a time.
-/// The component of a label is current only while the label is a root.
-#[derive(Default)]
-struct Labeller {
-    parents: Vec<usize>,
-    labels: Vec<Component>,
-    runs: Vec<Run>,
-    previous: Vec<(usize, usize, usize)>,
-    current: Vec<(usize, usize, usize)>,
+/// The components of the pixels of an image that have one of `colors`. `extract` puts the
+/// places where a row changes color into a list, as [`transition_offsets_into`] does.
+fn label<const N: usize>(
+    image: &[bool],
+    width: usize,
+    colors: [bool; N],
+    extract: impl Fn(usize, &[bool], &mut Vec<usize>),
+) -> [Labeller<Component, 1>; N] {
+    let mut labellers = colors.map(|_| Labeller::with_room(image.len() / 32));
+    let mut offsets = Vec::new();
+    for (y, row) in image.chunks_exact(width.max(1)).enumerate() {
+        extract(y, row, &mut offsets);
+        for (labeller, color) in labellers.iter_mut().zip(colors) {
+            labeller.row(y, &offsets, row[0] == color);
+        }
+    }
+    labellers
 }
 
-impl Labeller {
-    /// Room for so many `runs`, so that they are seldom moved.
-    fn with_room(runs: usize) -> Self {
-        Self {
-            runs: Vec::with_capacity(runs),
-            parents: Vec::with_capacity(runs / 4),
-            labels: Vec::with_capacity(runs / 4),
-            ..Self::default()
-        }
-    }
-
-    /// Label the set runs `[left, right)` of row `y`, which starts at pixel `row`.
-    fn row(&mut self, y: usize, row: usize, runs: &[[usize; 2]]) {
-        let mut current = std::mem::take(&mut self.current);
-        current.clear();
-        let previous = std::mem::take(&mut self.previous);
-        let mut previous_start = 0;
-        for &[left, right] in runs {
-            while previous_start < previous.len() && previous[previous_start].1 < left {
-                previous_start += 1;
-            }
-            let mut overlap = previous_start;
-            let mut label = NO_RUN;
-            while overlap < previous.len() && previous[overlap].0 <= right {
-                let previous_label = find_component(&mut self.parents, previous[overlap].2);
-                label = if label == NO_RUN {
-                    previous_label
-                } else {
-                    self.union(label, previous_label)
-                };
-                overlap += 1;
-            }
-            let end = self.runs.len();
-            let run = Run {
-                span: Span { y, left, right },
-                next: NO_RUN,
-            };
-            // Lookups and unions return roots, so `label` is a root here.
-            if label == NO_RUN {
-                label = self.parents.len();
-                self.parents.push(label);
-                self.labels.push(Component {
-                    origin: row + left,
-                    count: right - left,
-                    x0: left,
-                    x1: right - 1,
-                    y0: y,
-                    y1: y,
-                    head: end,
-                    tail: end,
-                });
-                self.runs.push(run);
-            } else {
-                let component = &mut self.labels[label];
-                component.count += right - left;
-                component.x0 = component.x0.min(left);
-                component.x1 = component.x1.max(right - 1);
-                component.y1 = y;
-                // The hull needs only each row's extremes: a run on the row of
-                // the list's last entry widens that entry.
-                let tail = &mut self.runs[component.tail];
-                if tail.span.y == y {
-                    tail.span.left = tail.span.left.min(left);
-                    tail.span.right = tail.span.right.max(right);
-                } else {
-                    tail.next = end;
-                    component.tail = end;
-                    self.runs.push(run);
-                }
-            }
-            current.push((left, right, label));
-        }
-        self.previous = current;
-        self.current = previous;
-    }
-
-    /// Unite the components of roots `a` and `b` and return the new root.
-    fn union(&mut self, a: usize, b: usize) -> usize {
-        if a == b {
-            return a;
-        }
-        let larger = self.labels[a].count >= self.labels[b].count;
-        let (root, child) = if larger { (a, b) } else { (b, a) };
-        self.parents[child] = root;
-        let child = self.labels[child].clone();
-        let component = &mut self.labels[root];
-        component.origin = component.origin.min(child.origin);
-        component.count += child.count;
-        component.x0 = component.x0.min(child.x0);
-        component.x1 = component.x1.max(child.x1);
-        component.y0 = component.y0.min(child.y0);
-        component.y1 = component.y1.max(child.y1);
-        self.runs[component.tail].next = child.head;
-        component.tail = child.tail;
-        root
-    }
-
-    /// The eligible components, or `all`.
-    fn finish(self, all: bool) -> Components {
-        let labels = self.labels.into_iter().zip(self.parents).enumerate();
-        let list = labels
-            .filter(|(label, (component, parent))| {
-                label == parent && (all || component_is_eligible(component))
-            })
-            .map(|(_, (component, _))| component)
-            .collect();
-        Components {
-            list,
-            runs: self.runs,
-        }
-    }
+/// The components of the set pixels of an image that `keep` accepts.
+pub(crate) fn components(
+    image: &[bool],
+    width: usize,
+    keep: impl Fn(&Component) -> bool,
+) -> Components {
+    let extract = |_, row: &[bool], offsets: &mut _| transition_offsets_into(row, offsets);
+    let [set] = label(image, width, [true], extract);
+    Components::new(set, keep)
 }
 
-/// Background texture in large photos binarizes into long thin lines whose pixel
-/// counts outrank a small symbol; such sparse components rank after compact ones.
-fn component_is_sparse(component: &Component) -> bool {
-    let width = component.x1 - component.x0 + 1;
-    let height = component.y1 - component.y0 + 1;
-    usize_f32(component.count) < SPARSE_FILL * usize_f32(width * height)
-}
-
-fn component_is_eligible(component: &Component) -> bool {
-    let width = component.x1 - component.x0 + 1;
-    let height = component.y1 - component.y0 + 1;
-    component.count >= 30
-        && width >= 9
-        && height >= 7
-        && usize_f32(component.count) / usize_f32(width * height) <= 0.92
+/// The components of an image and of its inverse that may be symbols.
+fn component_pair(
+    (image, rows): (&[bool], &binarization::RowOffsets),
+    width: usize,
+) -> [Components; 2] {
+    let extract = |y, row: &[bool], offsets: &mut _| rows.copy_or_extract(y, row, offsets);
+    label(image, width, [true, false], extract)
+        .map(|labeller| Components::new(labeller, Component::is_eligible))
 }
 
 /// The outline of a candidate. If the corner between its clock tracks, a light module, was
@@ -505,27 +392,16 @@ fn proposals_from_components(
     image: &[bool],
     (w, h): (usize, usize),
 ) -> (Vec<Proposal>, bool) {
-    // The final proposal order is compact before sparse components, then
-    // descending component size, then origin (unique per component). The
-    // hull test below only drops components, so building hulls and
-    // quadrilaterals lazily in that order, until the proposal budget is
-    // filled, gives the same proposals.
-    let mut eligible_components: Vec<&Component> = components
-        .list
-        .iter()
-        .filter(|component| component_is_eligible(component))
-        .collect();
-    eligible_components.sort_unstable_by(|a, b| {
-        component_is_sparse(a)
-            .cmp(&component_is_sparse(b))
-            .then(b.count.cmp(&a.count))
-            .then(a.origin.cmp(&b.origin))
-    });
+    // Background texture in large photos binarizes into long thin lines whose pixel counts
+    // outrank a small symbol; such sparse components rank after compact ones.
+    let mut order: Vec<_> = components.list.iter().collect();
+    order.sort_by_key(|(component, _)| (component.fill() < SPARSE_FILL, Reverse(component.count)));
     let mut proposals = Vec::new();
     let mut taken = 0;
     let mut limited = false;
-    for component in eligible_components {
-        let polygon = components.hull(component);
+    for entry in order {
+        let component = &entry.0;
+        let polygon = components.hull(entry);
         let mut area = 0_f32;
         let mut perimeter = 0_f32;
         for i in 0..polygon.len() {
@@ -536,7 +412,9 @@ fn proposals_from_components(
         }
         // A filled shape has no light clock and data modules. The hull runs through the centers
         // of the outer pixels, half a pixel inside the shape.
-        if usize_f32(component.count) > MAX_FILL * (area.abs() * 0.5 + perimeter * 0.5 + 1.) {
+        if usize_f32(component.count as usize)
+            > MAX_FILL * (area.abs() * 0.5 + perimeter * 0.5 + 1.)
+        {
             continue;
         }
         if taken == COMPONENTS {
@@ -544,14 +422,14 @@ fn proposals_from_components(
             break;
         }
         taken += 1;
-        let &Component { x0, x1, y0, y1, .. } = component;
         if let Some(q) = rotated_rectangle(&polygon) {
             proposals.push((q, None));
         }
         if let Some(q) = enclosing_quad(&polygon, &mut limited) {
             proposals.push((q, None));
         }
-        let [x0, x1, y0, y1] = [x0, x1 + 1, y0, y1 + 1].map(usize_f32);
+        let bounds = [component.x0, component.x1, component.y0, component.y1];
+        let [x0, x1, y0, y1] = bounds.map(|at| usize_f32(at as usize));
         proposals.push(([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], None));
         // The corner between the timing sides is light in most sizes, or lost. The sides of the
         // hull that lead to it place it, or the other three corners under an affine view.
@@ -589,44 +467,31 @@ mod component_fastpath_tests {
     use super::*;
     use crate::multiformat::numeric::f32_i32;
 
-    #[derive(Debug, PartialEq)]
-    struct ComponentSignature {
-        origin: usize,
-        count: usize,
-        bounds: (usize, usize, usize, usize),
-        hull: Vec<Point>,
-    }
+    /// The pixel count, the bounds and the hull of a component. One of less than four corners,
+    /// which gives no outline, is left out.
+    type Summary = ([usize; 5], Vec<Point>);
 
-    fn signatures(components: &Components) -> Vec<ComponentSignature> {
-        let mut signatures: Vec<_> = components
-            .list
-            .iter()
-            .map(|component| ComponentSignature {
-                origin: component.origin,
-                count: component.count,
-                bounds: (component.x0, component.x1, component.y0, component.y1),
-                hull: components.hull(component),
-            })
-            .collect();
-        signatures.sort_by_key(|component| component.origin);
-        signatures
-    }
-
-    /// Append `spans`, at least one, to `runs` as one list and return its first and last entry.
-    fn push_run_list(runs: &mut Vec<Run>, spans: impl Iterator<Item = Span>) -> (usize, usize) {
-        let head = runs.len();
-        for span in spans {
-            let next = runs.len() + 1;
-            runs.push(Run { span, next });
+    fn summary(numbers: [usize; 5], mut hull: Vec<Point>) -> Summary {
+        let [first, last] = [hull[0], hull[hull.len() - 1]];
+        if hull.len() < 4 || hull.iter().all(|&point| cross(first, last, point) == 0.) {
+            hull.clear();
         }
-        runs.last_mut().expect("a component has a row").next = NO_RUN;
-        (head, runs.len() - 1)
+        (numbers, hull)
     }
 
-    /// The 8-connected components, or the eligible ones, found pixel by pixel.
-    fn flood_fill(image: &[bool], w: usize, h: usize, all: bool) -> Components {
+    fn summaries(components: &Components) -> Vec<Summary> {
+        let of = |entry: &(Component, usize)| {
+            let c = entry.0;
+            let numbers = [c.count, c.x0, c.y0, c.x1, c.y1].map(|n| n as usize);
+            summary(numbers, components.hull(entry))
+        };
+        components.list.iter().map(of).collect()
+    }
+
+    /// The components of the set pixels, found pixel by pixel.
+    fn flood_fill(image: &[bool], w: usize, h: usize) -> Vec<Summary> {
         let mut open = image.to_vec();
-        let (mut list, mut runs) = (Vec::new(), Vec::new());
+        let mut list = Vec::new();
         for origin in 0..image.len() {
             let mut stack = Vec::new();
             if std::mem::take(&mut open[origin]) {
@@ -646,133 +511,33 @@ mod component_fastpath_tests {
             if pixels.is_empty() {
                 continue;
             }
-            let bounds = |axis: usize| {
+            let bounds = [0, 1].map(|axis| {
                 let along = pixels.iter().map(|pixel| pixel[axis]);
-                along.fold((usize::MAX, 0), |(lo, hi), at| (lo.min(at), hi.max(at)))
-            };
-            let ((x0, x1), (y0, y1)) = (bounds(0), bounds(1));
-            let spans = pixels.iter().map(|&[left, y]| Span {
-                y,
-                left,
-                right: left + 1,
+                along.fold([usize::MAX, 0], |[lo, hi], at| [lo.min(at), hi.max(at + 1)])
             });
-            let (head, tail) = push_run_list(&mut runs, spans);
-            list.push(Component {
-                origin,
-                count: pixels.len(),
-                x0,
-                x1,
-                y0,
-                y1,
-                head,
-                tail,
-            });
+            let [[x0, x1], [y0, y1]] = bounds;
+            let centers = pixels.iter().map(|pixel| pixel.map(|v| usize_f32(v) + 0.5));
+            let numbers = [pixels.len(), x0, y0, x1, y1];
+            list.push(summary(numbers, hull(centers.collect())));
         }
-        list.retain(|component| all || component_is_eligible(component));
-        Components { list, runs }
+        list
     }
 
-    fn assert_streaming_matches_flood_fill(image: &[bool], w: usize, h: usize) {
-        assert_eq!(
-            signatures(&fast_all_components(image, w, h)),
-            signatures(&flood_fill(image, w, h, true)),
-            "component count, bounds, row extremes, or hull changed"
-        );
-        assert_eq!(
-            proposals_from_components(&fast_components(image, w, h), image, (w, h)),
-            proposals_from_components(&flood_fill(image, w, h, false), image, (w, h)),
-            "proposal order or geometry changed"
-        );
+    fn assert_matches_flood_fill(image: &[bool], w: usize, h: usize) {
         let inverse: Vec<bool> = image.iter().map(|&bit| !bit).collect();
-        let [direct, inverted] =
-            fast_component_pair((image, &binarization::RowOffsets::new(image, w, h)), w, h);
-        assert_eq!(
-            signatures(&direct),
-            signatures(&fast_components(image, w, h)),
-            "paired labelling changed the direct components"
-        );
-        assert_eq!(
-            signatures(&inverted),
-            signatures(&fast_components(&inverse, w, h)),
-            "paired labelling changed the inverse components"
-        );
-        for components in [direct, inverted] {
-            for component in &components.list {
-                assert_eq!(
-                    components.hull(component),
-                    sorted_component_hull_reference(spans(&components, component)),
-                    "the hull differs from that of the sorted row ends"
-                );
-            }
+        let rows = binarization::RowOffsets::new(image, w, h);
+        let pair = component_pair((image, &rows), w);
+        for (image, eligible) in [image, &inverse].into_iter().zip(pair) {
+            let all = components(image, w, |_| true);
+            assert_eq!(summaries(&all), flood_fill(image, w, h));
+            let kept = components(image, w, Component::is_eligible);
+            assert_eq!(summaries(&eligible), summaries(&kept));
+            let kept = all
+                .list
+                .iter()
+                .filter(|(component, _)| component.is_eligible());
+            assert_eq!(kept.count(), eligible.list.len());
         }
-    }
-
-    /// The entries of the run list of `component`.
-    fn spans(components: &Components, component: &Component) -> Vec<Span> {
-        let mut spans = Vec::new();
-        let mut next = component.head;
-        while next != NO_RUN {
-            spans.push(components.runs[next].span);
-            next = components.runs[next].next;
-        }
-        assert_eq!(components.runs[component.tail].next, NO_RUN);
-        spans
-    }
-
-    fn sorted_component_hull_reference(mut spans: Vec<Span>) -> Vec<Point> {
-        spans.sort_unstable_by_key(|span| (span.y, span.left));
-        let mut boundary = Vec::with_capacity(spans.len() * 2);
-        let mut start = 0;
-        while start < spans.len() {
-            let y = spans[start].y;
-            let mut left = spans[start].left;
-            let mut right = spans[start].right;
-            let mut end = start + 1;
-            while end < spans.len() && spans[end].y == y {
-                left = left.min(spans[end].left);
-                right = right.max(spans[end].right);
-                end += 1;
-            }
-            boundary.push([usize_f32(left) + 0.5, usize_f32(y) + 0.5]);
-            boundary.push([usize_f32(right) - 0.5, usize_f32(y) + 0.5]);
-            start = end;
-        }
-        hull(boundary)
-    }
-
-    #[test]
-    fn a_hull_joins_the_repeated_and_unordered_rows_of_a_run_list() {
-        // Late unions put rows behind newer ones, and the same row in entries apart.
-        let spans = [
-            (3, 5, 12),
-            (5, 8, 9),
-            (1, 2, 15),
-            (3, 5, 12),
-            (5, 7, 9),
-            (2, 3, 14),
-            (4, 6, 11),
-        ]
-        .map(|(y, left, right)| Span { y, left, right });
-        let mut runs = Vec::new();
-        let (head, tail) = push_run_list(&mut runs, spans.into_iter());
-        let component = Component {
-            origin: 0,
-            count: 34,
-            x0: 2,
-            x1: 14,
-            y0: 1,
-            y1: 5,
-            head,
-            tail,
-        };
-        let components = Components {
-            list: Vec::new(),
-            runs,
-        };
-        assert_eq!(
-            components.hull(&component),
-            sorted_component_hull_reference(spans.to_vec())
-        );
     }
 
     fn paint(image: &mut [bool], w: usize, x: usize, y: usize) {
@@ -800,8 +565,11 @@ mod component_fastpath_tests {
                 }
             }
         }
-        let (proposals, limited) =
-            proposals_from_components(&fast_components(&image, w, h), &image, (w, h));
+        let (proposals, limited) = proposals_from_components(
+            &components(&image, w, Component::is_eligible),
+            &image,
+            (w, h),
+        );
         assert!(!limited);
         assert!(
             proposals.len() > 4 * (COMPONENTS - 1),
@@ -833,7 +601,7 @@ mod component_fastpath_tests {
         }
         paint(&mut image, w, 2, 2);
         paint(&mut image, w, 68, 39);
-        assert_streaming_matches_flood_fill(&image, w, h);
+        assert_matches_flood_fill(&image, w, h);
     }
 
     #[test]
@@ -857,11 +625,11 @@ mod component_fastpath_tests {
                 paint(&mut image, w, x - (y - 41) / 4, y);
             }
         }
-        assert_streaming_matches_flood_fill(&image, w, h);
+        assert_matches_flood_fill(&image, w, h);
     }
 
     #[test]
-    fn compresses_same_root_row_runs_without_changing_the_component() {
+    fn a_row_of_several_runs_has_the_ends_of_the_outer_ones() {
         let (w, h) = (24, 3);
         let mut image = vec![false; w * h];
         for x in 3..21 {
@@ -869,15 +637,12 @@ mod component_fastpath_tests {
         }
         paint(&mut image, w, 3, 1);
         paint(&mut image, w, 20, 1);
-        let components = fast_all_components(&image, w, h);
-        assert_eq!(components.list.len(), 1);
-        // One entry per row: the two runs of the second row share theirs.
-        assert_eq!(spans(&components, &components.list[0]).len(), 2);
-        assert_streaming_matches_flood_fill(&image, w, h);
+        assert_eq!(components(&image, w, |_| true).rows, [[3, 21]; 2]);
+        assert_matches_flood_fill(&image, w, h);
     }
 
     #[test]
-    fn union_by_size_keeps_the_earliest_component_origin() {
+    fn runs_that_a_later_row_joins_are_one_component() {
         let (w, h) = (32, 3);
         let mut image = vec![false; w * h];
         paint(&mut image, w, 1, 0);
@@ -889,10 +654,8 @@ mod component_fastpath_tests {
         for x in 2..24 {
             paint(&mut image, w, x, 2);
         }
-        let components = fast_all_components(&image, w, h).list;
-        assert_eq!(components.len(), 1);
-        assert_eq!(components[0].origin, 1);
-        assert_streaming_matches_flood_fill(&image, w, h);
+        assert_eq!(components(&image, w, |_| true).list.len(), 1);
+        assert_matches_flood_fill(&image, w, h);
     }
 
     #[test]
@@ -904,7 +667,7 @@ mod component_fastpath_tests {
                 seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
                 *pixel = seed >> 30 != 0;
             }
-            assert_streaming_matches_flood_fill(&image, w, h);
+            assert_matches_flood_fill(&image, w, h);
         }
     }
 
@@ -929,7 +692,7 @@ mod component_fastpath_tests {
                     }
                 }
             }
-            assert_streaming_matches_flood_fill(&image, w, h);
+            assert_matches_flood_fill(&image, w, h);
         }
     }
 
@@ -940,7 +703,7 @@ mod component_fastpath_tests {
         let checkerboard: Vec<_> = (0..h)
             .flat_map(|y| (0..w).map(move |x| (x + y) % 2 == 0))
             .collect();
-        assert_streaming_matches_flood_fill(&checkerboard, w, h);
+        assert_matches_flood_fill(&checkerboard, w, h);
         let mut seed = 0x2f6b_1c3d_u32;
         for (w, h, cut) in [(640, 480, 1), (1200, 900, 2), (333, 777, 3)] {
             let image: Vec<_> = (0..w * h)
@@ -949,7 +712,7 @@ mod component_fastpath_tests {
                     seed >> 30 >= cut
                 })
                 .collect();
-            assert_streaming_matches_flood_fill(&image, w, h);
+            assert_matches_flood_fill(&image, w, h);
         }
     }
 }
@@ -1724,17 +1487,17 @@ fn detect_with_retries(
             continue;
         }
         let labelled = mode.checked_sub(2).and_then(|mode| inverses[mode].take());
-        let components = if let Some(inverse) = labelled {
+        let candidates = if let Some(inverse) = labelled {
             inverse
         } else if mode + 2 < retries.thresholds {
-            let [direct, inverse] = fast_component_pair(binary_images.get_with_runs(mode), w, h);
+            let [direct, inverse] = component_pair(binary_images.get_with_runs(mode), w);
             inverses[mode] = Some(inverse);
             direct
         } else {
-            fast_components(binary_images.get(mode), w, h)
+            components(binary_images.get(mode), w, Component::is_eligible)
         };
         let image = binary_images.get(mode);
-        let (proposals, limited) = proposals_from_components(&components, image, (w, h));
+        let (proposals, limited) = proposals_from_components(&candidates, image, (w, h));
         regions.limited |= limited;
         // Light-on-dark candidates (threshold modes 2 and 3) keep the clean bar.
         let region_limit = if mode < 2 {
@@ -2484,7 +2247,7 @@ mod region_error_tests {
                     !inside && !light
                 })
                 .collect();
-            let components = fast_components(&image, 48, 48);
+            let components = components(&image, 48, Component::is_eligible);
             let (proposals, _) = proposals_from_components(&components, &image, (48, 48));
             let completed: Vec<_> = proposals
                 .iter()

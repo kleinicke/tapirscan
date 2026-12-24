@@ -5,7 +5,7 @@
 //! a compact patch in which dark and light alternate often along both of its axes.
 //! [`find`] lists such patches and [`Blob::crop`] cuts one out upright and enlarged, a
 //! copy on which every reader finds its symbol.
-use crate::multiformat::dm_detect::{fast_all_components, rotated_rectangle};
+use crate::multiformat::dm_detect::{Component, components, rotated_rectangle};
 use crate::multiformat::module_fit::rectangle;
 use crate::multiformat::numeric::{f32_usize, usize_f32};
 use crate::multiformat::pdf_localize;
@@ -270,26 +270,23 @@ pub fn find(gray: &[u8], w: usize, h: usize) -> Vec<Blob> {
     if !cells.textured.contains(&true) {
         return Vec::new();
     }
-    let components = fast_all_components(&widened_ink(gray, w, h, &cells), w, h);
+    let size = |component: &Component| {
+        let sides = [component.x1 - component.x0, component.y1 - component.y0];
+        sides.map(|side| side as usize)
+    };
+    let components = components(&widened_ink(gray, w, h, &cells), w, |component| {
+        size(component).iter().all(|side| SIDES.contains(side))
+    });
     let mut blobs = Vec::new();
-    for component in &components.list {
-        let (width, height) = (
-            component.x1 + 1 - component.x0,
-            component.y1 + 1 - component.y0,
-        );
-        if !SIDES.contains(&width) || !SIDES.contains(&height) {
-            continue;
-        }
-        let Some(quad) = rotated_rectangle(&components.hull(component)) else {
+    for entry in &components.list {
+        let [width, height] = size(&entry.0);
+        let count = usize_f32(entry.0.count as usize);
+        let Some(quad) = rotated_rectangle(&components.hull(entry)) else {
             continue;
         };
         let [n, m] = sides(&quad);
         let is_wide = width.max(height) > WIDEST && !is_slender([n, m]);
-        if n.min(m) < 10.
-            || is_wide
-            || n.max(m) > LONGEST * n.min(m)
-            || usize_f32(component.count) < 0.5 * n * m
-        {
+        if n.min(m) < 10. || is_wide || n.max(m) > LONGEST * n.min(m) || count < 0.5 * n * m {
             continue;
         }
         if let Some(changes) = changes(gray, w, h, &quad).filter(|&v| v >= SHEET_CHANGES) {
@@ -297,7 +294,7 @@ pub fn find(gray: &[u8], w: usize, h: usize) -> Vec<Blob> {
                 quad,
                 textured: changes >= CHANGES,
                 on_sheet: false,
-                upright: usize_f32(component.count) > 0.92 * usize_f32(width * height),
+                upright: count > 0.92 * usize_f32(width * height),
                 changes,
             });
         }
