@@ -35,8 +35,8 @@ const SHORT_BLUR: f32 = 1.4;
 /// are hardly any.
 const BENT: f32 = 1.;
 const CLEARER: f32 = 3.;
-/// The greatest darkness behind a UPC-E of number system 1 and behind a short symbol in uneven
-/// light, between that of the ground and of the bars.
+/// The greatest darkness behind a UPC-E of number system 1, between that of the ground and of
+/// the bars.
 const SHADE: f32 = 0.1;
 /// Changes between light and dark along a symbol, in shares of its edges, most of which
 /// strong blur hides and to which noise adds, and the least change that counts, in shares of
@@ -129,7 +129,7 @@ const WORST: [[[f32; 2]; 2]; 2] = [[[0.7, 5.], [0.5, 3.]], [[0.5, 0.], [0.35, 0.
 const BLANK: usize = 10;
 const FADED: f32 = 0.1;
 /// The largest misfit of the guard bars of a short symbol, which parts of longer codes and the
-/// negative of a UPC-E have in part only, and of any in uneven light.
+/// negative of a UPC-E have in part only.
 const ENDS: f32 = 0.055;
 /// How much larger the residual of another number at the other placement kept must be.
 const RIVAL: f32 = 1.3;
@@ -503,12 +503,10 @@ impl Race<'_> {
         let symbol = self.symbol;
         let best = self.trials.first().filter(|t| {
             let reader = &self.readers[usize::from(t.reversed)];
-            // Parts of longer codes look like short symbols, more so in uneven light.
-            let part = symbol.like_a_half(t.number) || t.uneven && symbol != Symbol::Ean13;
             t.convinces(symbol, self.part)
                 && (symbol == Symbol::Ean13 || t.clear(symbol))
                 && reader.fits_evenly(t)
-                && (!part || reader.shade_behind(t) < SHADE)
+                && (!symbol.like_a_half(t.number) || reader.shade_behind(t) < SHADE)
         })?;
         let other = |t: &Trial| t.number != best.number;
         let close = |t: &Trial| t.light.residual < RIVAL * best.light.residual;
@@ -1397,7 +1395,7 @@ impl Reader<'_> {
     }
 
     /// Whether no digit fits so much worse than the others that it may be another one, no
-    /// stretch is blank, and a short symbol or one in uneven light has its guard bars.
+    /// stretch is blank, and a short symbol has its guard bars.
     fn fits_evenly(&self, trial: &Trial) -> bool {
         let drawn = self.draw(trial.number, trial.state);
         let seen = trial.light.normalized(&trial.seen);
@@ -1418,7 +1416,7 @@ impl Reader<'_> {
         }
         let short = self.symbol != Symbol::Ean13;
         let mut guards = self.symbol.guards().iter();
-        if (short || trial.uneven) && guards.any(|&(at, length, _)| misfit(at, length) > ENDS) {
+        if short && guards.any(|&(at, length, _)| misfit(at, length) > ENDS) {
             return false;
         }
         let mut misfits: Vec<f32> = (0..self.symbol.count())

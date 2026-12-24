@@ -19,8 +19,6 @@ pub(crate) struct Light {
     /// Mean square of the row's variation, and the share of it left.
     variation: f32,
     pub(crate) residual: f32,
-    /// Whether some of the row has no print: its gain is raised to the least.
-    pub(crate) blank: bool,
 }
 
 /// The values at even distances around `t`, from 0 to 1, and the share of the second.
@@ -37,7 +35,6 @@ impl Light {
         base: [0.; BASES],
         variation: 1.,
         residual: 1.,
-        blank: true,
     };
 
     /// One gain, and a base that rises evenly from the first to the last sample.
@@ -47,7 +44,6 @@ impl Light {
             gain: [gain; GAINS],
             base: from_fn(|i| first + share(i) * (last - first)),
             residual,
-            blank: false,
             ..Self::NONE
         }
     }
@@ -132,20 +128,17 @@ impl Light {
         let Some(found) = system.solve(1e-5, 1e-6) else {
             return Self::NONE;
         };
-        let gain: [f32; GAINS] = from_fn(|i| found[i]);
-        let most = gain.into_iter().fold(0., f32::max);
-        if most <= 0. {
-            return Self::NONE;
-        }
-        let least = MIN_GAIN * most;
         let mean = seen.iter().sum::<f32>() / n;
         let mut light = Self {
-            gain: gain.map(|g| g.max(least)),
+            gain: from_fn(|i| found[i]),
             base: from_fn(|i| found[GAINS + i]),
             variation: seen.iter().map(|v| (v - mean).powi(2)).sum::<f32>() / n + 1e-6,
             residual: 1.,
-            blank: gain.iter().any(|&g| g <= least),
         };
+        let most = light.gain.into_iter().fold(0., f32::max);
+        if light.gain.iter().any(|&g| g <= MIN_GAIN * most) {
+            return Self::NONE;
+        }
         light.residual = light.left(drawn, seen, 0..seen.len());
         light
     }

@@ -306,8 +306,7 @@ impl<'a> Whole<'a> {
         let at = |i| self.row.at(self.level, self.at(modules, module(i)));
         self.seen = (0..self.count()).map(at).collect();
         let dark = self.draw(false).dark;
-        let light = Light::new(&dark, &self.seen, 0..dark.len(), [0.1, 0.3]);
-        self.light = if light.blank { Light::NONE } else { light };
+        self.light = Light::new(&dark, &self.seen, 0..dark.len(), [0.1, 0.3]);
     }
 
     fn draw(&self, changes: bool) -> Drawn {
