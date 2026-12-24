@@ -520,6 +520,9 @@ impl Shown {
         /// Lengths of the steepest edge between two lines from which on no blur hides a bar
         /// there.
         const SHARP: f32 = 4.;
+        /// Correlation of the rows from which on these are bars, some of them too faint to
+        /// count as lines.
+        const EQUAL: f32 = 0.98;
         /// Correlation of the rows and share of the bars that only texture stays below.
         const ALIKE: f32 = 0.85;
         const BARS: f32 = 0.75;
@@ -527,7 +530,7 @@ impl Shown {
         // Beside faint lines only, the steepest edge is none of a bar.
         let sharp = 4 * self.dark >= self.lines && self.distance * self.steepest > SHARP;
         let few = usize_f32(self.lines) < BARS * usize_f32(symbol.bars());
-        !(sparse && sharp || few && self.alike < ALIKE)
+        !(sparse && sharp && self.alike < EQUAL || few && self.alike < ALIKE)
     }
 }
 
@@ -1140,11 +1143,13 @@ mod side_by_side_tests {
             let shown = Shown::on(&average, [row.to_vec(), other.to_vec()].into_iter());
             [Symbol::Ean13, Symbol::Ean8, Symbol::Upce].map(|symbol| shown.can_be(symbol))
         };
-        // Twelve bars six modules apart: too far for the long symbols, unless blur hides others.
+        // Twelve bars six modules apart: too far for the long symbols, unless blur hides others
+        // or the rows are as alike as only those of bars.
         let mut far = [2, 4].repeat(12);
         far.pop();
         let clear = lines(&far, 1, |_| 40.);
-        assert_eq!(can_be(&clear, &clear), [false, false, true]);
+        assert_eq!(can_be(&clear, &clear), [true; 3]);
+        assert_eq!(can_be(&clear[3..], &clear), [false, false, true]);
         let faint = blurred(&clear, 11);
         assert_eq!(can_be(&faint, &faint), [true; 3]);
         // The sharp edge belongs to the dark area beside bars that glare washed out.
