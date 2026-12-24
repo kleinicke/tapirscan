@@ -345,7 +345,8 @@ impl<'a> Candidate<'a> {
     /// Read retail symbols whose digits fit badly again, from their gray levels: at a certain
     /// blur the widths of the bars show other digits, with a right check digit on many rows. A
     /// short symbol of low bars must be read so, too: all rows through a line of small print
-    /// show the same strokes.
+    /// show the same strokes. So must a UPC-E of number system 1, which the left half of an
+    /// EAN-13 looks like.
     fn check_doubtful(&mut self, sampler: &mut Sampler) {
         /// Largest misfit of the digits of a symbol whose bars are clear.
         const CLEAR: f64 = 0.1;
@@ -358,15 +359,16 @@ impl<'a> Candidate<'a> {
             let q = quad(self.quad, o.left, o.right, 0., 1.);
             let low = matches!(o.read.format, Format::Upce | Format::Ean8)
                 && geometry::distance(q[0], q[3]) < LOW * geometry::distance(q[0], q[1]);
+            let half = o.read.format == Format::Upce && o.read.text.starts_with('1');
             let clear = o.read.error.is_none_or(|error| error <= CLEAR);
-            if clear && !low {
+            if clear && !low && !half {
                 continue;
             }
             if let Some(read) = gray::reread(self.image, q, self.mask, sampler) {
                 o.read.text = read.text;
                 o.read.format = read.format;
                 o.read.support = o.read.support.max(read.support);
-            } else if low {
+            } else if low || half {
                 o.read.support = 0;
             }
         }

@@ -649,9 +649,16 @@ fn rows_of_a_label_in_perspective_confirm_one_read() {
 
 #[test]
 fn a_line_of_small_print_is_no_short_symbol() {
-    let strokes = b"0010011010000001100010000010000001100011010000001100001000011000100000110010001100000010010010100000000101000";
+    let strokes = b"110011001111000110000110000011100000111101111000111100000110001111000011100111100011111001100110011";
     for high in [12, 24] {
-        let expected: &[&str] = if high == 12 { &[] } else { &["11851714"] };
+        let expected: &[&str] = if high == 12 { &[] } else { &["05221118"] };
         assert_eq!(read(drawn(0.5, [1, high], strokes), RETAIL_MASK), expected);
     }
+}
+
+#[test]
+fn strokes_like_half_an_ean13_are_no_upce() {
+    // The widths of these bars show the UPC-E 11851714, but its bars would look different.
+    let strokes = b"0010011010000001100010000010000001100011010000001100001000011000100000110010001100000010010010100000000101000";
+    assert_eq!(read(drawn(0.5, [1, 24], strokes), RETAIL_MASK).len(), 0);
 }

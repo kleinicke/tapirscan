@@ -702,7 +702,9 @@ fn ean_text(
                 zero.or_else(|| place(&UPC_PARITY, parity ^ 63).map(|check| (1, check)))?;
             digits.insert(0, system);
             digits.push(check);
-            (Format::Upce, checksum(&expand_upce(&digits)))
+            let last = [3, 4, 5, 6].map(|i| usize::from(digits[i]));
+            let valid = is_shortest_upce(last) && checksum(&expand_upce(&digits));
+            (Format::Upce, valid)
         }
     };
     Some((format, digits, valid, error / usize_f32(count)))
@@ -853,6 +855,16 @@ fn ean_addon(r: &[f32], base_end: usize, module: f32, [bars, spaces]: [f32; 2]) 
         }
     }
     None
+}
+/// Whether a UPC-E with these last four of its six middle digits leaves out the zeros of its
+/// number by the first rule that suits it. The other forms of a number are never printed.
+pub fn is_shortest_upce([third, fourth, fifth, last]: [usize; 4]) -> bool {
+    match last {
+        0..=2 => true,
+        3 => third > 2,
+        4 => fourth > 0,
+        _ => fifth > 0,
+    }
 }
 pub fn expand_upce(d: &[u8]) -> Vec<u8> {
     if d.len() != 8 {
@@ -2154,6 +2166,25 @@ mod tests {
             vec![0, 4, 2, 0, 0, 0, 0, 0, 1, 0, 0, 7]
         );
         assert!(checksum(&expand_upce(&[0, 4, 2, 1, 0, 0, 0, 7])));
+    }
+    #[test]
+    fn a_number_has_one_upce_form() {
+        let forms = |upca: [u8; 11]| {
+            let lasts = (0..=9999_u16).map(|n| [1000, 100, 10, 1].map(|place| n / place % 10));
+            let lasts = lasts.map(|last| last.map(|digit| digit.to_le_bytes()[0]));
+            let shows =
+                |[c, d, e, f]: [u8; 4]| expand_upce(&[0, 1, 2, c, d, e, f, 0])[..11] == upca;
+            let printed = |last: &[u8; 4]| is_shortest_upce(last.map(usize::from));
+            lasts.filter(|&last| shows(last) && printed(&last)).count()
+        };
+        for upca in [
+            [0, 1, 2, 0, 0, 0, 0, 0, 0, 0, 5],
+            [0, 1, 2, 3, 0, 0, 0, 0, 0, 0, 5],
+            [0, 1, 2, 3, 4, 0, 0, 0, 0, 0, 5],
+            [0, 1, 2, 3, 4, 5, 0, 0, 0, 0, 5],
+        ] {
+            assert_eq!(forms(upca), 1, "{upca:?}");
+        }
     }
     #[test]
     fn code128_switches() {

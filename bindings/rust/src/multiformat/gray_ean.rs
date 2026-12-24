@@ -11,7 +11,7 @@
 //! creased or shaded packages.
 use crate::multiformat::blur::{System, bell, dot, interpolate, phi, sample};
 use crate::multiformat::light::{COARSE, FINE, Light};
-use crate::multiformat::linear::{PARITY, UPC_PARITY};
+use crate::multiformat::linear::{PARITY, UPC_PARITY, is_shortest_upce};
 use crate::multiformat::numeric::{f32_usize, usize_f32};
 use std::ops::{Range, RangeInclusive};
 use std::sync::OnceLock;
@@ -201,6 +201,11 @@ impl Symbol {
     /// that of an EAN-13, whose left half and next bar look exactly like one.
     fn like_a_half(self, number: Number) -> bool {
         self == Self::Upce && number >> (SETS + 5) == 0
+    }
+
+    /// Whether the number is printed in this form.
+    fn exists(self, number: Number) -> bool {
+        self != Self::Upce || is_shortest_upce([3, 2, 1, 0].map(|i| digit(number, i)))
     }
 
     /// Whether both halves repeat one digit, as evenly spaced lines seem to.
@@ -514,6 +519,7 @@ impl Race<'_> {
         let best = self.trials.first().filter(|t| {
             let reader = &self.readers[usize::from(t.reversed)];
             t.convinces(symbol, self.part)
+                && symbol.exists(t.number)
                 && (symbol == Symbol::Ean13 || t.clear(symbol))
                 && reader.fits_evenly(t)
                 && (!symbol.like_a_half(t.number) || reader.shade_behind(t) < SHADE)
@@ -1670,6 +1676,18 @@ mod tests {
             row.reverse();
             assert_eq!(text(symbol, &row).as_deref(), Some(expected));
         }
+    }
+
+    #[test]
+    fn only_printed_forms_of_upce_read() {
+        let printed = "101011100100011010011001001101101111010011101010101";
+        assert_eq!(
+            text(Symbol::Upce, &row(printed)).as_deref(),
+            Some("05012349")
+        );
+        // The number of 01234053 has a shorter form.
+        let other = "101011001100110110111101010001100011010111001010101";
+        assert_eq!(text(Symbol::Upce, &row(other)), None);
     }
 
     #[test]
