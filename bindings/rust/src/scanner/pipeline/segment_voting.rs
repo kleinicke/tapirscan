@@ -106,11 +106,12 @@ const FAINT_WORK: f64 = 512.;
 /// Edge limit of the vote for low symbols: blur takes much of the contrast of bars that are a
 /// few pixels high and one or two wide.
 const LOW_EDGE: u32 = 600;
-/// Raster level from which the light on a label suffices for the edge limits, and the level
-/// that black ink keeps in any light. The second look raises the contrast of darker places as
-/// if they were lit like that; the first vote would lose symbols beside textures.
+/// Raster level from which the light on a label suffices for the edge limits. The second look
+/// raises the contrast of darker places, the more the smaller [`BLACK`] is, now up to 2.3
+/// times: more finds bars in the noise of dark frames. The first vote does not, as it would
+/// lose symbols beside textures.
 const LIT: f64 = 4. * 160.;
-const BLACK: f64 = 4. * 30.;
+const BLACK: f64 = 4. * 120.;
 
 #[derive(Default)]
 pub(crate) struct Localized {
@@ -1006,15 +1007,14 @@ mod tests {
 
     #[test]
     fn bars_in_the_dark_are_found_like_those_in_the_light() {
-        // A sixth of the light: black keeps 5 and white 34 of 255 levels.
+        // Black keeps 5 and white 14 of 255 levels.
         let dark = bars(200)
             .iter()
-            .map(|&level| 5 + level / 7)
+            .map(|&level| 5 + level / 22)
             .collect::<Vec<u8>>();
-        let raster = || gray(image(&dark, 400, 200), WORK);
-        let boxes = |raster: &Raster| localize_on(raster, 2 * EDGE, Effort::Medium).proposals;
-        assert_eq!(boxes(&raster()).len(), 0);
-        assert_eq!(boxes(&raster().lit()).len(), 1);
+        let frame = image(&dark, 400, 200);
+        let plain = localize_on(&gray(frame, WORK), LOW_EDGE, Effort::Medium).proposals;
+        assert_eq!([plain.len(), low_boxes(frame).len()], [0, 1]);
         // Bright places keep their contrast, and the steepest gradient fits its type.
         let levels = |g: Vec<u16>| {
             Raster {

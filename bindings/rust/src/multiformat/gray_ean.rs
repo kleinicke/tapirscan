@@ -124,12 +124,11 @@ const MAX_SHORT: f32 = 0.1;
 /// is the same in all rows, and in one placed by a path, which bends around a cover. Then the
 /// same in uneven light, which hides part of a cover.
 const WORST: [[[f32; 2]; 2]; 2] = [[[0.7, 5.], [0.5, 3.]], [[0.5, 0.], [0.35, 0.]]];
-/// How much better than the read, in leads, a number that fails the check may fit for the
-/// digits to pass it as they are.
-const PASSES: f32 = 0.001;
-/// The largest misfit of a single damaged digit in leads, and of the next worst one in leads
-/// and in misfits of the middle one: damage often reaches into two digits.
-const DAMAGED: [f32; 3] = [1.2, 0.3, 10.];
+/// The largest misfit of a damaged digit in leads, and of the next worst one in leads and in
+/// misfits of the middle one. Two damaged digits may both be read as others.
+const DAMAGED: f32 = 1.2;
+const NEXT: f32 = 0.15;
+const NEXT_MIDDLES: f32 = 10.;
 /// Modules of a stretch that a cover may hide, and the least share of their contrast that its
 /// bars must have: the check digit alone does not settle digits that nothing shows.
 const BLANK: usize = 10;
@@ -1441,15 +1440,16 @@ impl Reader<'_> {
         let clear = trial.clear(self.symbol);
         let sooner = short || trial.state.traced || !clear;
         let [leads, middles] = WORST[usize::from(trial.uneven)][usize::from(sooner)];
-        let [most, leads_next, middles_next] = DAMAGED;
         worst <= leads
             || worst <= middles * middle
-            // The check would fail if only the damaged digit were wrong.
+            // The best digits pass the check, but for rounding, which would fail if only the
+            // damaged one were wrong. The last one of a UPC-E changes the check itself.
             || clear
-                && trial.short <= PASSES * trial.lead
-                && worst <= most
-                && next <= leads_next
-                && next <= middles_next * middle
+                && self.symbol != Symbol::Upce
+                && trial.short <= 0.001 * trial.lead
+                && worst <= DAMAGED
+                && next <= NEXT
+                && next <= NEXT_MIDDLES * middle
     }
 
     /// Choose the digits that fit the state best.
@@ -1852,6 +1852,7 @@ mod tests {
             damaged.take(4 * PITCH).for_each(|v| *v = 125.);
             read(Symbol::Ean13, &row, inner).is_some_and(|found| found.text == "4006381333931")
         };
+        // Another digit fits one of the left half too well.
         assert_eq!((0..6).filter(reads).count(), 5);
     }
 
