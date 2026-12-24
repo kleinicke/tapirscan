@@ -324,7 +324,8 @@ pub(crate) fn segment(bits: &mut BitReader, mode: usize, count: usize) -> Option
                     a + if a < 0x1f00 { 0x8140 } else { 0xc140 }
                 } else {
                     let a = (x / 96) * 256 + x % 96;
-                    a + if a < 0x3bf { 0xa1a1 } else { 0xa6a1 }
+                    // The rows A1 to AA, then those from B0 on.
+                    a + if a < 0xa00 { 0xa1a1 } else { 0xa6a1 }
                 };
                 out.extend([(value >> 8).to_le_bytes()[0], value.to_le_bytes()[0]]);
             }
@@ -484,37 +485,29 @@ pub fn localization_score(matrix: &[bool], n: usize) -> Option<f32> {
 }
 
 #[cfg(test)]
-mod structured_tests {
+mod payload_tests {
     use super::*;
+
+    /// The payload of a version 1 symbol of `fields`, each a value and its number of bits.
+    fn read(fields: &[(usize, usize)]) -> Option<Payload> {
+        let bits = |&(v, n): &(usize, usize)| (0..n).rev().map(move |i| (v >> i) & 1 != 0);
+        let bits: Vec<bool> = fields.iter().flat_map(bits).collect();
+        let byte =
+            |bits: &[bool]| (0..8).fold(0, |v, i| v << 1 | u8::from(bits.get(i) == Some(&true)));
+        parse(&bits.chunks(8).map(byte).collect::<Vec<_>>(), 1, false)
+    }
+
+    /// A byte segment.
+    fn bytes(data: &[u8]) -> Vec<(usize, usize)> {
+        let mut fields = vec![(4, 4), (data.len(), 8)];
+        fields.extend(data.iter().map(|&byte| (usize::from(byte), 8)));
+        fields
+    }
+
     #[test]
     fn preserves_sequence_index_count_and_parity() {
-        let values = [
-            (3, 4),
-            (3, 4),
-            (6, 4),
-            (0x5a, 8),
-            (4, 4),
-            (4, 8),
-            (b'3' as usize, 8),
-            (b'4' as usize, 8),
-            (b'5' as usize, 8),
-            (b'6' as usize, 8),
-            (0, 4),
-        ];
-        let bits: Vec<_> = values
-            .iter()
-            .flat_map(|&(v, n)| (0..n).rev().map(move |i| ((v >> i) & 1).to_le_bytes()[0]))
-            .collect();
-        let bytes: Vec<_> = bits
-            .chunks(8)
-            .map(|chunk| {
-                chunk
-                    .iter()
-                    .enumerate()
-                    .fold(0_u8, |v, (i, &b)| v | (b << (7 - i)))
-            })
-            .collect();
-        let read = parse(&bytes, 1, false).unwrap();
+        let header = [(3, 4), (3, 4), (6, 4), (0x5a, 8)];
+        let read = read(&[&header[..], &bytes(b"3456")].concat()).unwrap();
         assert_eq!(read.text, "3456");
         assert_eq!(
             read.structured_append,
@@ -525,6 +518,26 @@ mod structured_tests {
                 parity: Some(0x5a)
             })
         );
+    }
+
+    #[test]
+    fn hanzi_rows_before_and_after_the_gap_keep_their_characters() {
+        let cells = [
+            0xa1a1, 0xa4a2, 0xa5a2, 0xa6a1, 0xa7a1, 0xa8a1, 0xb0a1, 0xf7a1,
+        ];
+        let mut fields = vec![(13, 4), (1, 4), (cells.len(), 8)];
+        for cell in cells {
+            let place = cell - if cell < 0xb000 { 0xa1a1 } else { 0xa6a1 };
+            fields.push(((place >> 8) * 96 + (place & 255), 13));
+        }
+        let read = read(&fields).unwrap();
+        assert_eq!(
+            read.bytes,
+            cells
+                .map(|cell: usize| [cell >> 8, cell & 255].map(|b| b.to_le_bytes()[0]))
+                .concat()
+        );
+        assert_eq!(read.text, "\u{3000}あアΑАā啊鳌");
     }
 }
 
