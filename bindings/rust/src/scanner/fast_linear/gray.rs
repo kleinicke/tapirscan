@@ -980,13 +980,14 @@ fn read_gray_box(
     let end = lerp(q[1], q[2], 0.5);
     let length = (end[0] - middle[0]).hypot(end[1] - middle[1]) * (1. + 2. * PAD);
     let at = |u: f64| f64_f32((u + PAD) / (1. + 2. * PAD) * last);
-    // Bars run across the box: without a check character, require the upper
-    // and lower rows to agree, as they do not in other textures.
+    // Bars run across the box: its upper and lower rows agree, as they do not in other textures.
     let inner = [at(0.), at(1.)];
     let to = f32_usize(inner[1]).min(upper.len().min(lower.len()));
     let from = f32_usize(inner[0].max(0.)).min(to);
     let agreement = agreement(&upper[from..to], &lower[from..to]);
-    let agrees = agreement >= MIN_AGREEMENT;
+    if agreement < MIN_AGREEMENT {
+        return None;
+    }
     // Sharpening noise would hide more than it shows.
     let sum = if agreement >= CLEAR_AGREEMENT {
         sharpened(&sum)
@@ -994,10 +995,7 @@ fn read_gray_box(
         sum
     };
     let px_per_sample = f64_f32(length / last);
-    let symbologies = symbologies
-        .iter()
-        .copied()
-        .filter(|symbology| agrees || symbology.has_check());
+    let symbologies = symbologies.iter().copied();
     let found = either_polarity(&sum, inner, |row| {
         gray_linear::read(symbologies.clone(), row, inner, px_per_sample)
     })?;
@@ -1077,7 +1075,7 @@ fn lengthened(im: Gray<'_>, q: Quad, sampler: &mut Sampler) -> Option<(Quad, boo
         )
     })
 }
-/// Correlation of the upper and lower rows of a box that unchecked gray reads need.
+/// Correlation of the upper and lower rows of a box that gray reads need.
 const MIN_AGREEMENT: f32 = 0.9;
 /// Correlation of them in a picture with little noise.
 const CLEAR_AGREEMENT: f32 = 0.99;
