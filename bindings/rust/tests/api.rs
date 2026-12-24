@@ -694,6 +694,7 @@ fn first_hit_reads_code39_and_converts_pharmacy_numbers() {
         for (formats, text) in [
             (Format::Code39 | Format::QrCode, "-02532876"),
             (Format::Pzn | Format::QrCode, "02532876"),
+            (Format::Code39 | Format::Pzn | Format::QrCode, "02532876"),
         ] {
             let mut scanner = Scanner::new(ScannerOptions {
                 mode,

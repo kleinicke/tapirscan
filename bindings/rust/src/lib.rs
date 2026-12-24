@@ -273,10 +273,10 @@ impl Scanner {
         if high {
             self.scan_copies(start, source, formats, settings, &mut result)?;
         }
+        drop_misreads_of_checked(&mut result.barcodes);
         if options.stop_after_first {
             result.barcodes.truncate(1);
         }
-        drop_misreads_of_checked(&mut result.barcodes);
         let scanned = [source.width, source.height];
         if scanned != size {
             result.restore_geometry(size, scanned);
@@ -306,10 +306,10 @@ impl Scanner {
         formats: Formats,
         mut settings: scanner::ScanOptions,
     ) -> Result<InspectionResult, Error> {
-        // Derived Code 39 variants may discard a decoded base symbol.
-        settings.stop_after_first &= !code39_variants::selected(formats.bits());
         let addons = self.options.ean_add_on_policy;
         let selected = code39_variants::engine_bits(formats.bits());
+        // A Code 39 read that was not asked for is dropped unless it is a valid variant.
+        settings.stop_after_first &= selected & !formats.bits() == 0;
         let engine = &mut self.engine;
         let output = engine.scan_formats_typed_with_addons(source, settings, selected, addons);
         if !output.has_finite_geometry() {
