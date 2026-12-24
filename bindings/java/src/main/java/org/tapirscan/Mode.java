@@ -8,7 +8,7 @@ public enum Mode {
     MEDIUM(1, "medium"),
     /**
      * Everything {@link #MEDIUM} does, then again on altered copies of the image: a few more codes
-     * in difficult images for two to three times the time.
+     * in difficult images for about three times the time.
      */
     HIGH(2, "high");
 

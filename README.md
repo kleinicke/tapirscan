@@ -227,11 +227,11 @@ quickly get extra recovery work and can take several times longer, so the
 
 ## Choose an effort mode
 
-| Mode     | When to use it                                                                                    |
-| -------- | ------------------------------------------------------------------------------------------------- |
-| `low`    | Live camera scanning when keeping up with incoming frames matters most.                           |
-| `medium` | Start here: the default for photos and camera frames.                                             |
-| `high`   | Difficult images: also scans altered copies, for a few more codes at two to three times the time. |
+| Mode     | When to use it                                                                                   |
+| -------- | ------------------------------------------------------------------------------------------------ |
+| `low`    | Live camera scanning when keeping up with incoming frames matters most.                          |
+| `medium` | Start here: the default for photos and camera frames.                                            |
+| `high`   | Difficult images: also scans altered copies, for a few more codes at about three times the time. |
 
 Start with `medium`. Try `low` if scanning slows down your camera preview, or
 `high` when an image is difficult to read. Measure on your own images and devices:

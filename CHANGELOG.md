@@ -23,6 +23,11 @@
 - Blurred PDF417 codes are read with about 40 % less work. High no longer searches its altered
   copies for 2D codes that it has read already: images of one blurred PDF417 code take less
   than half the time.
+- High now looks at a sharpened copy of the image and, only if nothing is read by then, at one
+  with lifted shadows and a turned one. With a single format selected it reads, for example,
+  1,131 instead of 1,107 Code 128 and 1,485 instead of 1,471 Data Matrix codes on the same
+  photos. Sheets of many codes take a quarter less time, photos without a readable code
+  about 60 % longer.
 - Bar codes with low bars, and labels whose white margin ends on dark ground close to the bars,
   are read more often, also beside taller codes: on 9,273 test codes, Medium reads 8,705 instead
   of 8,660 and Low 6,940 instead of 6,889.
@@ -123,11 +128,9 @@
   the WASM export `tapirscan_experimental_turbo`). Use `mode: "low"`. The npm
   package is 11 MB smaller unpacked; `inspect` results always have a `mode`.
 - **High and Very High are one mode.** Both names are accepted everywhere and mean
-  High; results report `high`. High now reads everything Medium reads, then scans two
-  altered copies of the image (turned and resized, and enlarged) and adds what they
-  read: 573 instead of 541 codes on 480 test photos, in 278 instead of 323 ms per
-  photo. JavaScript no longer ships `high.wasm` and `very-high.wasm`; High loads
-  `medium.wasm`.
+  High; results report `high`. High now reads everything Medium reads, then scans
+  altered copies of the image and adds what they read. JavaScript no longer ships
+  `high.wasm` and `very-high.wasm`; High loads `medium.wasm`.
 - Medium and High read more blurred, low-resolution and curved retail codes, faster:
   EAN-13, UPC-A, EAN-8 and UPC-E in unread boxes are now read from their gray levels,
   by comparing the row with a drawn, blurred symbol that may lie on a round surface.

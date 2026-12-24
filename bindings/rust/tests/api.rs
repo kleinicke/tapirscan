@@ -1273,7 +1273,7 @@ fn dot_code_is_read_only_when_selected() {
     assert_eq!(Format::DotCode.as_str(), "DotCode");
 }
 
-/// High's enlarged copies of a long strip would exceed the accepted side.
+/// A turned copy of a long strip would exceed the accepted side.
 #[test]
 fn every_mode_scans_a_strip_of_the_largest_side() {
     let pixels = vec![255_u8; 65_535 * 8];

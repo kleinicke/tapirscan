@@ -322,9 +322,10 @@ impl Scanner {
         Ok(result)
     }
 
-    /// High's scans of altered [`copies`] of `source`: add each read that lies on none of
-    /// the reads so far. The copies' undecoded regions are not reported. A few matrix or
-    /// stacked symbols read so far are blanked: error correction leaves nothing to improve.
+    /// High's scans of altered [`copies`] of `source` until something is read: add each read that
+    /// lies on none of the reads so far. The copies' undecoded regions are not reported. A few
+    /// matrix or stacked symbols read before are blanked: error correction leaves nothing to
+    /// improve.
     fn scan_copies(
         &mut self,
         start: &timer::Timer,
@@ -334,25 +335,22 @@ impl Scanner {
         result: &mut InspectionResult,
     ) -> Result<(), Error> {
         use crate::scanner::formats::covers as read_covers;
-        let mut pixels = std::borrow::Cow::Borrowed(source.data);
+        settings.partly_read = !result.barcodes.is_empty();
+        if settings.stop_after_first && settings.partly_read {
+            return Ok(());
+        }
         settings.include_regions = false;
         settings.retain_diagnostics = false;
-        for alteration in copies::alterations(source.width, source.height) {
-            settings.partly_read = !result.barcodes.is_empty();
-            if settings.stop_after_first && settings.partly_read {
-                break;
+        let mut pixels = std::borrow::Cow::Borrowed(source.data);
+        let matrix = |read: &&Barcode| read.format as u64 & Formats::MATRIX.bits() != 0;
+        let reads = result.barcodes.iter().filter(matrix);
+        if reads.clone().count() <= copies::MOST_BLANKED {
+            for read in reads {
+                copies::blank(pixels.to_mut(), source.width, &read.polygon);
             }
-            let matrix = |read: &&Barcode| read.format as u64 & Formats::MATRIX.bits() != 0;
-            let reads = result.barcodes.iter().filter(matrix);
-            if reads.clone().count() <= copies::MOST_BLANKED {
-                for read in reads {
-                    copies::blank(pixels.to_mut(), source.width, &read.polygon);
-                }
-            }
-            let source = Gray::new(&pixels, source.width, source.height);
-            let Some(copy) = copies::Copy::new(source, alteration) else {
-                continue;
-            };
+        }
+        let source = Gray::new(&pixels, source.width, source.height);
+        for copy in copies::copies(source) {
             let image = copy.image();
             let size = [image.width, image.height];
             let scan = self.scan_frame(start, image, size, formats, settings)?;
@@ -365,6 +363,9 @@ impl Scanner {
                     result.undecoded.retain(|region| !read(&region.polygon));
                     known.push(barcode);
                 }
+            }
+            if !result.barcodes.is_empty() {
+                break;
             }
         }
         Ok(())

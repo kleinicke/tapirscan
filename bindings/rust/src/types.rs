@@ -96,7 +96,7 @@ pub enum Mode {
     #[default]
     Medium,
     /// Everything Medium does, then again on altered copies of the image: a few more
-    /// codes in difficult images for two to three times the time.
+    /// codes in difficult images for about three times the time.
     High,
 }
 impl Mode {

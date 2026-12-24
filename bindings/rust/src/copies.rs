@@ -1,5 +1,5 @@
 //! Altered copies of an image. High scans them after the image itself: symbols that one
-//! sampling of the pixels just misses often read from a slightly different one.
+//! scan just misses often read from slightly different pixels.
 // Sides stay below 2^17 and every value converted back is within its target range.
 #![allow(
     clippy::cast_possible_truncation,
@@ -7,17 +7,18 @@
     clippy::cast_sign_loss
 )]
 use crate::Quad;
+use crate::multiformat::qr_enhance::sharpen;
 use crate::multiformat::sampling::Gray;
 
 /// Gray level around a turned copy.
 const SURROUND: u8 = 128;
+/// Turn of that copy about the center, in degrees.
+const TURN: f64 = 10.;
 /// Images above this many pixels are reduced for the turned copy, smaller ones enlarged.
 const REDUCED_PIXELS: usize = 500_000;
-/// Images up to this many pixels also get an enlarged copy.
-const ENLARGED_PIXELS: usize = 4_000_000;
 /// Longest side a scan accepts.
 const MAX_SIDE: f64 = 65_535.;
-/// Largest copy, relative to the image's pixels or [`REDUCED_PIXELS`] if that is more:
+/// Largest turned copy, relative to the image's pixels or [`REDUCED_PIXELS`] if that is more:
 /// turning a long strip would otherwise surround it with a huge empty frame.
 const MAX_GROWTH: usize = 4;
 
@@ -25,27 +26,13 @@ const MAX_GROWTH: usize = 4;
 /// ones help to find their neighbours.
 pub(crate) const MOST_BLANKED: usize = 4;
 
-/// How a copy differs from the image.
-#[derive(Clone, Copy)]
-pub(crate) struct Alteration {
-    /// Side length relative to the image.
-    scale: f64,
-    /// Turn about the center, in degrees.
-    degrees: f64,
-}
-
-/// The copies of a `width` x `height` image, in scan order.
-pub(crate) fn alterations(width: usize, height: usize) -> impl Iterator<Item = Alteration> {
-    let pixels = width * height;
-    let turned = Alteration {
-        scale: if pixels > REDUCED_PIXELS { 0.7 } else { 1.2 },
-        degrees: 10.,
-    };
-    let enlarged = (pixels <= ENLARGED_PIXELS).then_some(Alteration {
-        scale: 1.5,
-        degrees: 0.,
-    });
-    std::iter::once(turned).chain(enlarged)
+/// The copies of `image` in scan order: one sharpened, one with lifted shadows and one turned
+/// and resized, whose pixels lie elsewhere on the symbol.
+pub(crate) fn copies(image: Gray<'_>) -> impl Iterator<Item = Copy> {
+    [sharper, lighter]
+        .into_iter()
+        .map(move |alter| Copy::new(image, alter(image)))
+        .chain(std::iter::once_with(move || Copy::turned(image)).flatten())
 }
 
 /// Blank the quad on the `pixels` of an image: fill it with the lightest level within.
@@ -72,6 +59,19 @@ pub(crate) fn blank(pixels: &mut [u8], width: usize, quad: &Quad) {
     }
 }
 
+/// Undo some blur.
+fn sharper(image: Gray<'_>) -> Vec<u8> {
+    sharpen(image.data, image.width, image.height)
+}
+
+/// Lift the shadows, where the levels of a symbol lie close together.
+fn lighter(image: Gray<'_>) -> Vec<u8> {
+    let levels: [u8; 256] =
+        std::array::from_fn(|level| u8::try_from((level * 255).isqrt()).unwrap_or(u8::MAX));
+    let levels = image.data.iter().map(|&level| levels[usize::from(level)]);
+    levels.collect()
+}
+
 /// A grayscale copy with packed rows.
 pub(crate) struct Copy {
     pixels: Vec<u8>,
@@ -84,19 +84,31 @@ pub(crate) struct Copy {
 }
 
 impl Copy {
-    /// `None` where the copy would become too large.
-    pub(crate) fn new(image: Gray<'_>, alteration: Alteration) -> Option<Self> {
+    /// Other `pixels` in place of those of the `image`.
+    fn new(image: Gray<'_>, pixels: Vec<u8>) -> Self {
+        Self {
+            pixels,
+            width: image.width,
+            height: image.height,
+            origin: [0., 0.],
+            column: [1., 0.],
+            row: [0., 1.],
+        }
+    }
+
+    /// The `image` turned and resized, or `None` where the copy would become too large.
+    fn turned(image: Gray<'_>) -> Option<Self> {
+        let pixels = image.width * image.height;
+        let scale = if pixels > REDUCED_PIXELS { 0.7 } else { 1.2 };
         let (width, height) = (image.width as f64, image.height as f64);
-        let (sin, cos) = alteration.degrees.to_radians().sin_cos();
-        let extent = |along: f64, across: f64| {
-            (alteration.scale * (along * cos.abs() + across * sin.abs())).ceil()
-        };
+        let (sin, cos) = TURN.to_radians().sin_cos();
+        let extent = |along: f64, across: f64| (scale * (along * cos + across * sin)).ceil();
         let (new_width, new_height) = (extent(width, height), extent(height, width));
-        let most_pixels = MAX_GROWTH * (image.width * image.height).max(REDUCED_PIXELS);
+        let most_pixels = MAX_GROWTH * pixels.max(REDUCED_PIXELS);
         if new_width.max(new_height) > MAX_SIDE || new_width * new_height > most_pixels as f64 {
             return None;
         }
-        let column = [cos / alteration.scale, sin / alteration.scale];
+        let column = [cos / scale, sin / scale];
         let row = [-column[1], column[0]];
         let origin = [0, 1].map(|axis| {
             [width, height][axis] / 2. - column[axis] * new_width / 2. - row[axis] * new_height / 2.
@@ -146,7 +158,7 @@ impl Copy {
 
 #[cfg(test)]
 mod tests {
-    use super::{Copy, Gray, alterations, blank};
+    use super::{Copy, Gray, blank, copies};
 
     /// A turned dark square disappears and nothing around it changes, even if it
     /// reaches beyond the image.
@@ -179,29 +191,22 @@ mod tests {
         }
     }
 
-    /// A dark block keeps its place on both copies.
+    /// A dark block keeps its place on every copy, and its shadows are lifted on one.
     #[test]
     fn copies_map_back_to_the_source() {
         let (width, height) = (200, 120);
-        let mut pixels = vec![255_u8; width * height];
+        let mut pixels = vec![200_u8; width * height];
         for y in 40..60 {
-            pixels[y * width + 130..y * width + 160].fill(0);
+            pixels[y * width + 130..y * width + 160].fill(20);
         }
         let source = Gray::new(&pixels, width, height);
-        let copies: Vec<_> = alterations(width, height)
-            .map(|alteration| Copy::new(source, alteration).unwrap())
-            .collect();
-        assert_eq!(copies.len(), 2);
-        for copy in copies {
+        let copies: Vec<_> = copies(source).collect();
+        assert_eq!(copies.len(), 3);
+        for copy in &copies {
             let image = copy.image();
             let dark: Vec<[f64; 2]> = (0..image.width * image.height)
-                .filter(|&at| image.data[at] < 64)
-                .map(|at| {
-                    [
-                        (at % image.width) as f64 + 0.5,
-                        (at / image.width) as f64 + 0.5,
-                    ]
-                })
+                .filter(|&at| image.data[at] < 100)
+                .map(|at| [at % image.width, at / image.width].map(|v| v as f64 + 0.5))
                 .collect();
             let mean = [0, 1]
                 .map(|axis| dark.iter().map(|point| point[axis]).sum::<f64>() / dark.len() as f64);
@@ -210,12 +215,13 @@ mod tests {
             let [x, y] = polygon[0];
             assert!((x - 145.).abs() < 0.5 && (y - 50.).abs() < 0.5, "{x} {y}");
         }
+        let block = |copy: usize| copies[copy].pixels[50 * width + 145];
+        assert!(block(0) <= 20 && (60..90).contains(&block(1)));
     }
 
     #[test]
-    fn a_long_strip_gets_no_huge_copy() {
+    fn a_long_strip_gets_no_turned_copy() {
         let pixels = vec![255_u8; 65_535 * 12];
-        let source = Gray::new(&pixels, 65_535, 12);
-        assert!(alterations(65_535, 12).all(|alteration| Copy::new(source, alteration).is_none()));
+        assert!(Copy::turned(Gray::new(&pixels, 65_535, 12)).is_none());
     }
 }

@@ -561,16 +561,16 @@ Code 93 read is dropped: it misreads their symbol.
 
 All modes use the same readers. They differ in how much work a scan may take:
 
-| Mode     | What it does                                                                                         |
-| -------- | ---------------------------------------------------------------------------------------------------- |
-| `low`    | One bounded pass for live frames, where the next frame is another chance                             |
-| `medium` | Larger limits, and recovery passes over what stayed unread                                           |
-| `high`   | A Medium scan, then further Medium scans of altered copies of the image: two to three times the time |
+| Mode     | What it does                                                                                        |
+| -------- | --------------------------------------------------------------------------------------------------- |
+| `low`    | One bounded pass for live frames, where the next frame is another chance                            |
+| `medium` | Larger limits, and recovery passes over what stayed unread                                          |
+| `high`   | A Medium scan, then further Medium scans of altered copies of the image: about three times the time |
 
-High's copies are one turned by 10 degrees, at 0.7 times the size (1.2 times for images
-up to 0.5 megapixels), and for images up to 4 megapixels one enlarged 1.5 times. Their
-reads are added where nothing was read before. `very-high`, a fourth mode of earlier
-versions, is still accepted and means `high`.
+High's first copy is sharpened. Only if nothing is read by then, two more follow: one with
+lifted shadows, and one turned by 10 degrees, at 0.7 times the size (1.2 times for images up
+to 0.5 megapixels). Their reads are added where nothing was read before. `very-high`, a
+fourth mode of earlier versions, is still accepted and means `high`.
 
 - **Linear formats:** every mode localizes symbols on a 768-pixel raster. Low reads
   the thresholded rows of the boxes, and the two strongest unread boxes from their gray
