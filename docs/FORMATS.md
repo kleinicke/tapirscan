@@ -177,14 +177,8 @@ said otherwise:
 - Evidence: recall comes mostly from synthetic images. Only a few photographs of
   real MicroPDF417 labels were available, so expect misses on difficult camera
   images that these figures do not show.
-- Cost: adding MicroPDF417 to a scan takes a median of about 8 ms on
-  photographs (M1 Pro, 338 real photographs at Low). Against the build before
-  these fixes, the same selection ran 0.7% slower at Low and unchanged at High
-  with the common formats, and 2% slower with MicroPDF417 alone. Bar-dense
-  synthetic backgrounds are the worst case: 12 MP stripes and noise cost about
-  10% more (1.35 s to 1.51 s for stripes). The sweep is not bounded further,
-  because every shortcut tried lost reads (skipping the second binarization
-  lost up to 132 reads on the synthetic generator set).
+- Cost: selected alone it needs about as much work as `QRCode` in Medium. Photos
+  and backgrounds full of bars are the worst case.
 
 ### Pharmacy numbers in Code 39 (Code32, PZN)
 
@@ -447,18 +441,19 @@ CC-C (PDF417-based) component.
 `HanXin` reads Han Xin Code (ISO/IEC 20830), versions 1 to 84 (23 to 189
 modules per side) at all four error correction levels.
 
-- It is opt-in and in no group, not even `2D` or `all`. Selecting it adds a
-  finder search over the whole image, which costs several times as much as `QRCode`, most on photos full of text or fine texture. Other selections never run it.
+- It is opt-in and in no group, not even `2D` or `all`. Selected alone it
+  needs less work than `QRCode`; other selections never run its search.
 - The numeric, text, binary, both Chinese region, double-byte and four-byte
   modes and ECI are read. Text is returned as UTF-8: data after an ECI uses
   that character set, Chinese modes are GB 18030, and binary data is read as
   UTF-8 when valid, else as GB 18030. The Unicode, GS1 and URI modes are not
   read; symbols using them are not reported.
-- Symbols read at any rotation from about 2 pixels per module. Mirrored
+- Symbols read at any rotation from about 1.25 pixels per module. Mirrored
   symbols are not read.
-- The sampling grid comes from the four finders alone; alignment patterns are
-  not used. Flat symbols and mild perspective read at every size, but strong
-  perspective or a curved surface loses the larger versions first.
+- The sampling grid comes from the finders, of which one may be covered;
+  alignment patterns are not used. Flat symbols and mild perspective read at
+  every size, but strong perspective or a curved surface loses the larger
+  versions first.
 
 ### Pharmacode
 

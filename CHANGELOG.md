@@ -10,6 +10,12 @@
 - Aztec codes on bottles, which bend around them, are read more often and with a third less
   work: on 194 photos, Medium reads 113 instead of 75 and Low 113 instead of 69. A damaged Aztec
   code can no longer be read with a few wrong characters at its end.
+- Han Xin, DotCode, MicroPDF417 and rMQR codes are read more often when they are small, blurred
+  or tilted: of about 330 generated codes each, Medium reads 294 instead of 249 Han Xin, 218
+  instead of 178 DotCode, 278 instead of 265 MicroPDF417 and 255 instead of 218 rMQR codes.
+  Modules of 1.25 to 1.5 pixels are enough. Selecting the first three beside `"all"` adds less
+  than half the work it did.
+  rMQR selected alone needs about half as much work again as before.
 - PDF417 selected alone needs about 24 % less work in photos without such a code.
 - Medium reads faint, unevenly lit and dull EAN and UPC codes more often, light bars on a
   narrow dark label, and codes in boxes that are far too wide: on 6,175 test photos 4,925
