@@ -8,7 +8,7 @@ use crate::multiformat::{
     Detection, DetectorMode, binarization, datamatrix, dm_gray, qr, regions, resample,
     transition_offsets_into,
 };
-use std::cmp::{Ordering, Reverse};
+use std::cmp::Ordering;
 type Point = [f32; 2];
 fn cross(a: Point, b: Point, c: Point) -> f32 {
     (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
@@ -186,6 +186,8 @@ pub(crate) struct Component {
     pub(crate) y0: u32,
     pub(crate) x1: u32,
     pub(crate) y1: u32,
+    /// Its runs of pixels in rows.
+    runs: u32,
 }
 
 impl Sum for Component {
@@ -196,11 +198,13 @@ impl Sum for Component {
             y0: y,
             x1: right,
             y1: y + 1,
+            runs: 1,
         }
     }
 
     fn add(&mut self, other: &Self) {
         self.count += other.count;
+        self.runs += other.runs;
         self.x0 = self.x0.min(other.x0);
         self.x1 = self.x1.max(other.x1);
         self.y1 = self.y1.max(other.y1);
@@ -212,6 +216,13 @@ impl Component {
     fn fill(&self) -> f32 {
         let area = (self.x1 - self.x0) * (self.y1 - self.y0);
         usize_f32(self.count as usize) / usize_f32(area as usize)
+    }
+
+    /// Ranks it among others. Symbols have many runs in a row, letters and most other shapes of
+    /// their size few.
+    fn promise(&self) -> f32 {
+        let [runs, rows] = [self.runs, self.y1 - self.y0].map(|v| usize_f32(v as usize));
+        runs * (runs / rows).sqrt()
     }
 
     /// Whether it may be a symbol. One that fills its box fills its hull too.
@@ -345,8 +356,9 @@ fn component_pair(
 /// The outline of a candidate. If the corner between its clock tracks, a light module, was
 /// completed from the other three, the dark samples along the solid L away from it as well.
 type Proposal = ([Point; 4], Option<[usize; 4]>);
-/// Components of a threshold image whose outlines are tried.
-const COMPONENTS: usize = 100;
+/// Components of a threshold image that are tried after the last one at a symbol. Of 861
+/// symbols read on photos, 4 came after 30 others and none after 50.
+const COMPONENTS: usize = 60;
 /// Grids of a frame that are sampled.
 const ATTEMPTS: usize = 1600;
 /// Share of its bounding box below which a component ranks after all fuller ones.
@@ -387,20 +399,15 @@ fn tangent_corner(hull: &[Point], q: &[Point; 4], i: usize) -> Option<Point> {
         .then(|| [0, 1].map(|axis| start[axis] + along * first[axis]))
 }
 
-fn proposals_from_components(
-    components: &Components,
-    image: &[bool],
-    (w, h): (usize, usize),
-) -> (Vec<Proposal>, bool) {
+/// The components of a threshold image that are not filled, with their hulls, the most
+/// promising first.
+fn outlines(components: &Components) -> impl Iterator<Item = (&Component, Vec<Point>)> {
     // Background texture in large photos binarizes into long thin lines whose pixel counts
     // outrank a small symbol; such sparse components rank after compact ones.
     let mut order: Vec<_> = components.list.iter().collect();
-    order.sort_by_key(|(component, _)| (component.fill() < SPARSE_FILL, Reverse(component.count)));
-    let mut proposals = Vec::new();
-    let mut taken = 0;
-    let mut limited = false;
-    for entry in order {
-        let component = &entry.0;
+    order.sort_by(|(a, _), (b, _)| b.promise().total_cmp(&a.promise()));
+    order.sort_by_key(|(component, _)| component.fill() < SPARSE_FILL);
+    order.into_iter().filter_map(|entry| {
         let polygon = components.hull(entry);
         let mut area = 0_f32;
         let mut perimeter = 0_f32;
@@ -412,50 +419,53 @@ fn proposals_from_components(
         }
         // A filled shape has no light clock and data modules. The hull runs through the centers
         // of the outer pixels, half a pixel inside the shape.
-        if usize_f32(component.count as usize)
-            > MAX_FILL * (area.abs() * 0.5 + perimeter * 0.5 + 1.)
-        {
+        let filled = MAX_FILL * (area.abs() * 0.5 + perimeter * 0.5 + 1.);
+        (usize_f32(entry.0.count as usize) <= filled).then_some((&entry.0, polygon))
+    })
+}
+
+/// The outlines that `component` with the hull `polygon` may have as a symbol, and whether
+/// the search for them was cut short.
+fn proposals(
+    image: &[bool],
+    (w, h): (usize, usize),
+    (component, polygon): (&Component, Vec<Point>),
+) -> (Vec<Proposal>, bool) {
+    let mut proposals = Vec::new();
+    let mut limited = false;
+    if let Some(q) = rotated_rectangle(&polygon) {
+        proposals.push((q, None));
+    }
+    if let Some(q) = enclosing_quad(&polygon, &mut limited) {
+        proposals.push((q, None));
+    }
+    let bounds = [component.x0, component.x1, component.y0, component.y1];
+    let [x0, x1, y0, y1] = bounds.map(|at| usize_f32(at as usize));
+    proposals.push(([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], None));
+    // The corner between the timing sides is light in most sizes, or lost. The sides of the
+    // hull that lead to it place it, or the other three corners under an affine view.
+    let Some(q) = quad(polygon.clone()) else {
+        return (proposals, limited);
+    };
+    let Some(solid) = l_border_admitted(image, w, h, q) else {
+        return (proposals, limited);
+    };
+    for i in 0..4 {
+        let sides = [(i + 1) % 4, (i + 2) % 4];
+        if sides.iter().any(|&side| solid[side] < 18) {
             continue;
         }
-        if taken == COMPONENTS {
-            limited = true;
-            break;
-        }
-        taken += 1;
-        if let Some(q) = rotated_rectangle(&polygon) {
-            proposals.push((q, None));
-        }
-        if let Some(q) = enclosing_quad(&polygon, &mut limited) {
-            proposals.push((q, None));
-        }
-        let bounds = [component.x0, component.x1, component.y0, component.y1];
-        let [x0, x1, y0, y1] = bounds.map(|at| usize_f32(at as usize));
-        proposals.push(([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], None));
-        // The corner between the timing sides is light in most sizes, or lost. The sides of the
-        // hull that lead to it place it, or the other three corners under an affine view.
-        let Some(q) = quad(polygon.clone()) else {
-            continue;
-        };
-        let Some(solid) = l_border_admitted(image, w, h, q) else {
-            continue;
-        };
-        for i in 0..4 {
-            let sides = [(i + 1) % 4, (i + 2) % 4];
-            if sides.iter().any(|&side| solid[side] < 18) {
-                continue;
-            }
-            let l = std::array::from_fn(|k| if sides.contains(&k) { solid[k] } else { 0 });
-            let far = |a: Point, b: Point| (a[0] - b[0]).hypot(a[1] - b[1]);
-            let [next, opposite, before] = [1, 2, 3].map(|k| q[(i + k) % 4]);
-            let affine = [0, 1].map(|axis| next[axis] + before[axis] - opposite[axis]);
-            let tangent = tangent_corner(&polygon, &q, i);
-            let differs = tangent.is_none_or(|corner| far(corner, affine) >= SAME_CORNER);
-            for corner in [tangent, differs.then_some(affine)].into_iter().flatten() {
-                if far(corner, q[i]) >= SAME_CORNER {
-                    let mut completed = q;
-                    completed[i] = corner;
-                    proposals.push((completed, Some(l)));
-                }
+        let l = std::array::from_fn(|k| if sides.contains(&k) { solid[k] } else { 0 });
+        let far = |a: Point, b: Point| (a[0] - b[0]).hypot(a[1] - b[1]);
+        let [next, opposite, before] = [1, 2, 3].map(|k| q[(i + k) % 4]);
+        let affine = [0, 1].map(|axis| next[axis] + before[axis] - opposite[axis]);
+        let tangent = tangent_corner(&polygon, &q, i);
+        let differs = tangent.is_none_or(|corner| far(corner, affine) >= SAME_CORNER);
+        for corner in [tangent, differs.then_some(affine)].into_iter().flatten() {
+            if far(corner, q[i]) >= SAME_CORNER {
+                let mut completed = q;
+                completed[i] = corner;
+                proposals.push((completed, Some(l)));
             }
         }
     }
@@ -546,44 +556,35 @@ mod component_fastpath_tests {
 
     #[test]
     fn a_small_outline_behind_larger_ones_with_lost_corners_is_proposed() {
-        let (w, h) = (700, 60 * COMPONENTS.div_ceil(10));
+        let (count, w, h) = (10, 700, 60);
         let mut image = vec![false; w * h];
         // Each outline lacks a corner, in a different way for each side beside it.
-        for k in 0..COMPONENTS {
-            let size = if k + 1 == COMPONENTS { 20 } else { 40 };
-            let [left, top] = [70 * (k % 10) + 5, 60 * (k / 10) + 5];
+        for k in 0..count {
+            let size = if k + 1 == count { 20 } else { 40 };
+            let left = 70 * k + 5;
             for i in 0..size {
                 for t in 0..3 {
-                    paint(&mut image, w, left + t, top + i);
-                    paint(&mut image, w, left + i, top + size - 1 - t);
+                    paint(&mut image, w, left + t, 5 + i);
+                    paint(&mut image, w, left + i, 4 + size - t);
                     if i < size * 2 / 3 {
-                        paint(&mut image, w, left + i, top + t + i / 8);
+                        paint(&mut image, w, left + i, 5 + t + i / 8);
                     }
                     if i > size / 2 {
-                        paint(&mut image, w, left + size - 1 - t - (size - i) / 9, top + i);
+                        paint(&mut image, w, left + size - 1 - t - (size - i) / 9, 5 + i);
                     }
                 }
             }
         }
-        let (proposals, limited) = proposals_from_components(
-            &components(&image, w, Component::is_eligible),
-            &image,
-            (w, h),
-        );
-        assert!(!limited);
-        assert!(
-            proposals.len() > 4 * (COMPONENTS - 1),
-            "{}",
-            proposals.len()
-        );
-        let last = [
-            70 * ((COMPONENTS - 1) % 10) + 15,
-            60 * ((COMPONENTS - 1) / 10) + 15,
-        ];
-        let last = last.map(usize_f32);
+        let components = components(&image, w, Component::is_eligible);
+        let found: Vec<_> = outlines(&components)
+            .map(|outline| proposals(&image, (w, h), outline).0)
+            .collect();
+        assert_eq!(found.len(), count);
+        assert!(found.iter().map(Vec::len).sum::<usize>() > 4 * (count - 1));
+        let last = [70 * (count - 1) + 15, 15].map(usize_f32);
         let around =
             |quad: &[Point; 4]| (0..4).all(|i| cross(quad[i], quad[(i + 1) % 4], last) > 0.);
-        assert!(proposals.iter().any(|(quad, _)| around(quad)));
+        assert!(found[count - 1].iter().any(|(quad, _)| around(quad)));
     }
 
     #[test]
@@ -1504,57 +1505,70 @@ fn detect_with_retries(
             components(binary_images.get(mode), w, Component::is_eligible)
         };
         let image = binary_images.get(mode);
-        let (proposals, limited) = proposals_from_components(&candidates, image, (w, h));
-        regions.limited |= limited;
         // Light-on-dark candidates (threshold modes 2 and 3) keep the clean bar.
         let region_limit = if mode < 2 {
             retries.region_error
         } else {
             CLEAN_BORDER
         };
-        for (original, completed) in proposals {
-            let Some(solid) = completed.or_else(|| l_border_admitted(image, w, h, original)) else {
-                continue;
-            };
-            if near_result(&results, &original) {
-                continue;
+        // Components since the last one at a symbol.
+        let mut idle = 0;
+        for outline in outlines(&candidates) {
+            if idle == COMPONENTS {
+                regions.limited = true;
+                break;
             }
-            let mut hypotheses = Vec::new();
-            for q in orientations(image, (w, h), original, solid) {
-                fitting_grids(image, (w, h), q, &mut hypotheses);
-            }
-            hypotheses.sort_by(|a, b| a.0.total_cmp(&b.0));
-            if refine {
-                refine_hypotheses(image, w, h, &mut hypotheses, &mut refinements);
-            }
-            regions.limited |= hypotheses.len() > DECODE_LIMIT;
-            let before = results.len();
-            for &(score, size, t, polygon) in hypotheses.iter().take(DECODE_LIMIT) {
-                attempts += 1;
-                if attempts > ATTEMPTS {
-                    return (results, true);
+            idle += 1;
+            let (proposals, limited) = proposals(image, (w, h), outline);
+            regions.limited |= limited;
+            for (original, completed) in proposals {
+                let Some(solid) = completed.or_else(|| l_border_admitted(image, w, h, original))
+                else {
+                    continue;
+                };
+                if near_result(&results, &original) {
+                    idle = 0;
+                    continue;
                 }
-                if sample_grid(image, [w, h], &t, [size.w, size.h], &mut matrix) {
-                    if score <= region_limit {
-                        regions.add(Format::DataMatrix, polygon, 1. - score, 1);
+                let mut hypotheses = Vec::new();
+                for q in orientations(image, (w, h), original, solid) {
+                    fitting_grids(image, (w, h), q, &mut hypotheses);
+                }
+                hypotheses.sort_by(|a, b| a.0.total_cmp(&b.0));
+                if refine {
+                    refine_hypotheses(image, w, h, &mut hypotheses, &mut refinements);
+                }
+                regions.limited |= hypotheses.len() > DECODE_LIMIT;
+                let before = results.len();
+                for &(score, size, t, polygon) in hypotheses.iter().take(DECODE_LIMIT) {
+                    attempts += 1;
+                    if attempts > ATTEMPTS {
+                        return (results, true);
                     }
-                    if let Some((read, flipped)) = datamatrix::decode_grid(&matrix, size.w, size.h)
-                    {
-                        let polygon = if flipped { mirrored(polygon) } else { polygon };
-                        results.push(detection(read, polygon, score));
-                        break;
+                    if sample_grid(image, [w, h], &t, [size.w, size.h], &mut matrix) {
+                        if score <= region_limit {
+                            regions.add(Format::DataMatrix, polygon, 1. - score, 1);
+                        }
+                        if let Some((read, flipped)) =
+                            datamatrix::decode_grid(&matrix, size.w, size.h)
+                        {
+                            let polygon = if flipped { mirrored(polygon) } else { polygon };
+                            results.push(detection(read, polygon, score));
+                            idle = 0;
+                            break;
+                        }
                     }
                 }
-            }
-            if results.len() == before {
-                // The best grid, and the best one of another size.
-                let best = hypotheses.first().map(|h| (h.1.w, h.1.h));
-                let other = hypotheses.iter().find(|h| Some((h.1.w, h.1.h)) != best);
-                let kept = hypotheses.first().into_iter().chain(other).filter(|h| {
-                    let chance = completed.is_some() && h.1.w * h.1.h <= FEW_MODULES;
-                    h.0 <= if chance { CHANCE_ERROR } else { GRAY_ERROR }
-                });
-                unread.extend(kept.map(|h| (h.0, h.1, h.3, mode >= 2)));
+                if results.len() == before {
+                    // The best grid, and the best one of another size.
+                    let best = hypotheses.first().map(|h| (h.1.w, h.1.h));
+                    let other = hypotheses.iter().find(|h| Some((h.1.w, h.1.h)) != best);
+                    let kept = hypotheses.first().into_iter().chain(other).filter(|h| {
+                        let chance = completed.is_some() && h.1.w * h.1.h <= FEW_MODULES;
+                        h.0 <= if chance { CHANCE_ERROR } else { GRAY_ERROR }
+                    });
+                    unread.extend(kept.map(|h| (h.0, h.1, h.3, mode >= 2)));
+                }
             }
         }
     }
@@ -2159,6 +2173,43 @@ mod region_error_tests {
         }
     }
 
+    /// The drawings of `cells`, each in a square of `size` modules, `columns` of them in a row.
+    fn page(cells: &[Vec<String>], columns: usize, size: usize) -> Vec<String> {
+        let line = |line: &[Vec<String>], y| {
+            let modules = |cell: &Vec<String>| cell.get(y).cloned().unwrap_or_default();
+            let cells = line.iter().map(|cell| format!("{:0<size$}", modules(cell)));
+            cells.collect::<String>()
+        };
+        let lines = cells.chunks(columns);
+        lines
+            .flat_map(|cells| (0..size).map(move |y| line(cells, y)))
+            .collect()
+    }
+
+    #[test]
+    fn a_symbol_among_many_larger_letters_is_read() {
+        let bar = |y| if (12..16).contains(&y) { "1" } else { "0" }.repeat(8);
+        let letter: Vec<_> = (0..28).map(|y| format!("1111{}1111", bar(y))).collect();
+        let mut cells = vec![letter; 90];
+        cells[44] = symbol();
+        let found = reads(
+            &drawn(&page(&cells, 10, 32), [3, 3], false),
+            mode_retries(DetectorMode::Scanner(0)),
+        );
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].text, "TAPIRSCAN-DM-42");
+    }
+
+    #[test]
+    fn every_symbol_of_a_large_sheet_is_read() {
+        let sheet = page(&vec![symbol(); 121], 11, 20);
+        let found = reads(
+            &drawn(&sheet, [3, 3], false),
+            mode_retries(DetectorMode::Scanner(0)),
+        );
+        assert_eq!(found.len(), 121);
+    }
+
     #[test]
     fn a_squashed_symbol_with_damaged_clock_tracks_is_read() {
         // Eight of the 64 border modules are wrong.
@@ -2255,10 +2306,9 @@ mod region_error_tests {
                 })
                 .collect();
             let components = components(&image, 48, Component::is_eligible);
-            let (proposals, _) = proposals_from_components(&components, &image, (48, 48));
-            let completed: Vec<_> = proposals
-                .iter()
-                .filter_map(|(quad, l)| Some((quad, (*l)?)))
+            let completed: Vec<_> = outlines(&components)
+                .flat_map(|outline| proposals(&image, (48, 48), outline).0)
+                .filter_map(|(quad, l)| Some((quad, l?)))
                 .collect();
             assert_ne!(completed, []);
             for (quad, l) in completed {
