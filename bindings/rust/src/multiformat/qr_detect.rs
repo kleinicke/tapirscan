@@ -52,6 +52,8 @@ fn ratio_error(r: &[usize], module: f32) -> usize {
     });
     f32_usize((worst * 1024.).round())
 }
+/// The middle of the center of a finder pattern and its module on the line through a pixel,
+/// where a module takes about `expected` pixels.
 fn cross(
     image: &[bool],
     w: usize,
@@ -61,54 +63,53 @@ fn cross(
     vertical: bool,
     expected: f32,
 ) -> Option<(f32, f32)> {
-    let limit = if vertical { h } else { w };
-    let at = if vertical { y } else { x };
-    let pixel = |i: usize| {
-        count_finder_work(1);
-        if vertical {
-            image[i * w + x]
-        } else {
-            image[y * w + i]
-        }
+    let (first, step, at, count) = if vertical {
+        (x, w, y, h)
+    } else {
+        (y * w, 1, x, w)
     };
-    if !pixel(at) {
+    let dark = |i: usize| {
+        count_finder_work(1);
+        image[first + i * step]
+    };
+    if !dark(at) {
         return None;
     }
-    let max = f32_usize((expected * 12.).ceil());
-    let mut runs = [0usize; 5];
-    let mut start = at;
-    let mut end = at;
-    while start > 0 && pixel(start - 1) && at - start < max {
+    // A center of 4.8 modules, each 2.5 times as large as expected, passes the checks below.
+    let most = f32_usize(expected * 12.) + 1;
+    let (mut start, mut end) = (at, at + 1);
+    while start > 0 && dark(start - 1) {
         start -= 1;
+        if end - start > most {
+            return None;
+        }
     }
-    while end < limit && pixel(end) && end - at < max {
+    while end < count && dark(end) {
         end += 1;
+        if end - start > most {
+            return None;
+        }
     }
-    runs[2] = end - start;
     let center = usize_f32(start + end) * 0.5;
-    let mut cursor = start;
-    while cursor > 0 && !pixel(cursor - 1) && runs[1] < max {
-        cursor -= 1;
-        runs[1] += 1;
-    }
-    while cursor > 0 && pixel(cursor - 1) && runs[0] < max {
-        cursor -= 1;
-        runs[0] += 1;
-    }
-    cursor = end;
-    while cursor < limit && !pixel(cursor) && runs[3] < max {
-        cursor += 1;
-        runs[3] += 1;
-    }
-    while cursor < limit && pixel(cursor) && runs[4] < max {
-        cursor += 1;
-        runs[4] += 1;
-    }
+    let mut runs = [0, 0, end - start, 0, 0];
+    // A ring takes at most 1.85 modules, and the center at least 1.2.
+    let most = runs[2] * 8 / 5 + 1;
+    runs[1] = ring(start, most, |i| !dark(start - 1 - i))?;
+    start -= runs[1];
+    runs[0] = ring(start, most, |i| dark(start - 1 - i))?;
+    runs[3] = ring(count - end, most, |i| !dark(end + i))?;
+    end += runs[3];
+    runs[4] = ring(count - end, most, |i| dark(end + i))?;
     let module = ratio(&runs)?;
     if module / expected < 0.4 || module / expected > 2.5 {
         return None;
     }
     Some((center, module))
+}
+/// How many of the next `room` pixels have the color of a ring, if any and fewer than `most`.
+fn ring(room: usize, most: usize, colored: impl Fn(usize) -> bool) -> Option<usize> {
+    let count = (0..room.min(most)).take_while(|&i| colored(i)).count();
+    (1..most).contains(&count).then_some(count)
 }
 /// Finder candidates verified per threshold image, by support.
 const MAX_FINDERS: usize = 512;
@@ -1965,6 +1966,60 @@ mod rolling_binarize_tests {
             let gray = vec![value; w * h];
             assert_eq!(binarize(&gray, w, h), integral_reference(&gray, w, h));
         }
+    }
+}
+
+#[cfg(test)]
+mod cross_tests {
+    use super::{cross, ratio};
+    use crate::multiformat::numeric::usize_f32;
+
+    /// The five runs around the one of the pixel `at`, however long they are.
+    fn reference(row: &[bool], at: usize, expected: f32) -> Option<(f32, f32)> {
+        let mut end = 0;
+        let runs: Vec<_> = row.chunk_by(|a, b| a == b).collect();
+        let ends = runs.iter().map(|run| {
+            end += run.len();
+            end
+        });
+        let ends: Vec<_> = ends.collect();
+        let middle = ends.iter().position(|&end| at < end)?;
+        let around = runs.get(middle.checked_sub(2)?..middle + 3)?;
+        let module = ratio(&around.iter().map(|run| run.len()).collect::<Vec<_>>())?;
+        let center = usize_f32(2 * ends[middle] - runs[middle].len()) * 0.5;
+        (row[at] && (0.4..=2.5).contains(&(module / expected))).then_some((center, module))
+    }
+
+    #[test]
+    fn a_cross_section_measures_whole_runs_up_to_the_ends_of_the_line() {
+        let mut seed = 0x9e37_79b9_u32;
+        let mut below = |most: usize| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 16) as usize % most
+        };
+        let mut found = 0;
+        for line in 0..4000 {
+            // Runs of about 1:1:3:1:1, some at the ends of the line and some without a finder.
+            let module = 1 + below(12);
+            let mut row = Vec::new();
+            for i in 0..5 + 2 * (line % 2) {
+                let modules = if i == 2 + line % 2 { 3 } else { 1 };
+                let length = 1 + modules * module / 2 + below(modules * module + 1);
+                row.resize(row.len() + length, (i + line) % 2 == 0);
+            }
+            let expected = usize_f32(1 + below(40)) * 0.5;
+            // The same pixels as a row between others and as a column.
+            let n = row.len();
+            let rows = [vec![true; n], row.clone(), vec![false; n]].concat();
+            let columns: Vec<_> = row.iter().flat_map(|&dark| [true, dark, false]).collect();
+            for at in 0..n {
+                let whole = reference(&row, at, expected);
+                assert_eq!(cross(&rows, n, 3, at, 1, false, expected), whole);
+                assert_eq!(cross(&columns, 3, n, 1, at, true, expected), whole);
+                found += usize::from(whole.is_some());
+            }
+        }
+        assert!(found > 4000, "{found}");
     }
 }
 
