@@ -8,6 +8,7 @@ import os
 import pickle
 import re
 import sys
+import tempfile
 import threading
 import typing
 import unittest
@@ -40,6 +41,14 @@ decode = barcode.inspect
 LIBS = ROOT / "build/native"
 _, RAW, W, H, *_ = next(fixtures())
 GRAY = np.frombuffer(RAW, dtype=np.uint8).reshape(H, W).copy()
+
+
+def _bundled_library() -> str:
+    """Return the path without a folder given, or why there is none."""
+    try:
+        return str(library_path(None))
+    except ValueError as error:
+        return str(error)
 
 
 class _TypedResult:
@@ -320,6 +329,23 @@ class Images(unittest.TestCase):
                 Scanner(library_dir=LIBS)
             load.return_value.tapirscan_scanner_create.assert_not_called()
             load.return_value.tapirscan_result_json_length.assert_not_called()
+
+    def test_missing_and_damaged_libraries(self) -> None:
+        """Name the file and the way out; an empty variable counts as unset."""
+        with tempfile.TemporaryDirectory() as folder:
+            path = library_path(folder)
+            for damaged in (False, True):
+                if damaged:
+                    path.write_bytes(b"no library")
+                with self.assertRaisesRegex(
+                    OSError, f"{re.escape(str(path))} on .*Install a platform wheel"
+                ):
+                    Scanner(library_dir=folder)
+        with patch.dict(os.environ):
+            os.environ.pop("TAPIRSCAN_LIBRARY_DIR", None)
+            unset = _bundled_library()
+            os.environ["TAPIRSCAN_LIBRARY_DIR"] = ""
+            self.assertEqual(_bundled_library(), unset)
 
     def test_parse_content(self) -> None:
         """Content parsing works on text and on barcodes, using their GS1 flag."""

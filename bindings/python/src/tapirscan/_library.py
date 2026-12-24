@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes as c
 import os
+import platform
 import sys
 from pathlib import Path
 from typing import Any, TypeAlias
@@ -34,7 +35,7 @@ def library_path(library_dir: str | os.PathLike[str] | None) -> Path:
     directory = (
         library_dir
         if library_dir is not None
-        else os.environ.get("TAPIRSCAN_LIBRARY_DIR")
+        else os.environ.get("TAPIRSCAN_LIBRARY_DIR") or None
     )
     if directory is None:
         directory = Path(__file__).resolve().parent / "_native"
@@ -55,7 +56,16 @@ def library_path(library_dir: str | os.PathLike[str] | None) -> Path:
 
 def load(path: Path) -> c.CDLL:
     """Load the library and check its version before resolving other symbols."""
-    lib = c.CDLL(str(path))
+    try:
+        lib = c.CDLL(str(path))
+    except OSError as error:
+        msg = (
+            f"Cannot load the native library {path} "
+            f"on {sys.platform} {platform.machine()}: {error}. "
+            "Install a platform wheel, or point library_dir / "
+            "TAPIRSCAN_LIBRARY_DIR at a library built for this platform."
+        )
+        raise OSError(msg) from error
     lib.tapirscan_abi_version.argtypes = []
     lib.tapirscan_abi_version.restype = c.c_uint32
     actual_abi = lib.tapirscan_abi_version()
