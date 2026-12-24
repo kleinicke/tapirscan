@@ -2,15 +2,17 @@
 //! with blurred bars and compared with the row, so blur that merges the bars, or modules
 //! under a pixel wide, do not matter as they do to a threshold.
 //!
-//! The guard bars alone place the symbol. The digits that fit best and pass the check
-//! digit are then refined together with the symbol's ends, perspective, blur and bar
-//! growth. A read needs the whole symbol to fit, the digits to lead every other number
-//! that passes the check, hardly any number that fails it to fit better, and no other
-//! placement to fit nearly as well with another number.
+//! The guard bars alone place the symbol, for an EAN-13 also a [`path`] through its digits.
+//! The digits that fit best and pass the check digit are then refined together with the
+//! symbol's ends, perspective, bends, blur and bar growth. A read needs the whole symbol to
+//! fit, the digits to lead every other number that passes the check, hardly any number that
+//! fails it to fit better, and no other placement to fit nearly as well with another number.
 use crate::multiformat::blur::{System, bell, dot, interpolate, phi};
 use crate::multiformat::linear::{PARITY, UPC_PARITY};
 use crate::multiformat::numeric::{f32_usize, usize_f32};
 use std::ops::{Range, RangeInclusive};
+
+mod path;
 
 /// Samples per module.
 const SUB: usize = 2;
@@ -26,8 +28,10 @@ const SHORT_GROWTH: f32 = 0.35;
 const SHORT_BLUR: f32 = 1.4;
 /// A symbol curved by more modules than this must lead this many times as clearly: hidden
 /// bars bend the fit towards other digits. So must a UPC-E of number system 1, of which there
-/// are hardly any.
+/// are hardly any, and a symbol placed by a path that leaves more than the residual `LOOSE`:
+/// paths find places for digits in other print, too.
 const BENT: f32 = 1.;
+const LOOSE: f32 = 0.15;
 const CLEARER: f32 = 3.;
 /// The greatest darkness behind a UPC-E of number system 1, between that of the ground and of
 /// the bars.
@@ -94,10 +98,10 @@ const STEPS: usize = 6;
 const LEAST_GAIN: f32 = 0.02;
 const DAMPING: f32 = 0.01;
 /// The most that the bars of a symbol on a cylinder lie outside their even places, about
-/// 2.5 times as many modules.
+/// 2.5 times as many modules, and the most of a second bend.
 const CURVE: f32 = 6.;
 const BLUR: RangeInclusive<f32> = 0.25..=2.5;
-const TAU: f32 = 5.;
+const TAU: f32 = 10.;
 /// The largest residual of a read, and the least lead of one that fits exactly.
 const RESIDUAL: f32 = 0.25;
 const LEAST_LEAD: f32 = 0.005;
@@ -109,8 +113,8 @@ const DOUBTFUL_RESIDUAL: f32 = 0.1;
 const MAX_SHORT: f32 = 0.1;
 /// The misfit of the worst digit in leads and in misfits of the middle one from which on a
 /// covered or shifted stretch of the row, rather than noise, has chosen it: sooner in a short
-/// symbol, whose other digits leave more numbers to choose from, and in a doubtful one, as a
-/// cover is the same in all rows.
+/// symbol, whose other digits leave more numbers to choose from, in a doubtful one, as a cover
+/// is the same in all rows, and in one placed by a path, which bends around a cover.
 const WORST: [f32; 2] = [0.7, 5.];
 const WORST_SHORT: [f32; 2] = [0.5, 3.];
 /// The largest misfit of the guard bars of a short symbol, which parts of longer codes and the
@@ -403,6 +407,12 @@ fn search(symbol: Symbol, profile: &[f32], inner: [f32; 2], search: Search) -> O
             |(state, template)| readers[usize::from(reversed)].trial(state, template, reversed);
         trials.extend(placements.into_iter().map(trial));
     }
+    if symbol == Symbol::Ean13 && !search.part && shows_all(symbol, &changes, inner) {
+        for (reversed, stops) in path::paths(&forward, inner, search) {
+            let reader = &readers[usize::from(reversed)];
+            trials.push(reader.trial(reader.through(&stops), &templates[0], reversed));
+        }
+    }
     let hope = HOPE[usize::from(search.part)][usize::from(symbol != Symbol::Ean13)];
     // Keep the best trials; whether they can still become a read.
     let rank = |trials: &mut Vec<Trial>, kept: usize, round: usize| {
@@ -475,6 +485,16 @@ fn changes(row: &[f32], inner: [f32; 2]) -> Vec<f32> {
         }
     }
     changes
+}
+
+/// Whether the `changes` of a row between the ends `inner` of a box are about as many as the
+/// edges of `symbol`.
+fn shows_all(symbol: Symbol, changes: &[f32], inner: [f32; 2]) -> bool {
+    const SHARES: RangeInclusive<f32> = 0.7..=1.2;
+    let within = changes
+        .iter()
+        .filter(|&&at| at >= inner[0] && at <= inner[1]);
+    SHARES.contains(&(usize_f32(within.count()) / usize_f32(2 * symbol.bars())))
 }
 
 /// Dark modules of a symbol, module `i` in bit `i`.
@@ -586,10 +606,13 @@ struct State {
     left: f32,
     right: f32,
     tau: f32,
-    /// Places in modules off the even ones, by the cube of the distance from the middle.
-    curve: f32,
+    /// Places in modules off the even ones, by the last two shapes of [`places`].
+    curve: [f32; 2],
     sigma: f32,
     growth: f32,
+    /// Whether a path placed it. The guard bars alone do not tell the second bend, or more of
+    /// the first than its direction on a cylinder.
+    traced: bool,
 }
 
 impl State {
@@ -600,15 +623,34 @@ impl State {
             left: self.left + by(0, 1.) * pitch,
             right: self.right + by(1, 1.) * pitch,
             tau: (self.tau + by(2, 1.5)).clamp(-TAU, TAU),
-            curve: (self.curve + by(3, 2.)).clamp(0., CURVE),
-            sigma: (self.sigma * by(4, 0.4).exp()).clamp(*BLUR.start(), *BLUR.end()),
-            growth: (self.growth + by(5, 0.25)).clamp(-GROWTH, GROWTH),
+            curve: self.curved([by(3, 2.), by(4, 2.)]),
+            sigma: (self.sigma * by(5, 0.4).exp()).clamp(*BLUR.start(), *BLUR.end()),
+            growth: (self.growth + by(6, 0.25)).clamp(-GROWTH, GROWTH),
+            ..self
         }
+    }
+
+    fn curved(self, by: [f32; 2]) -> [f32; 2] {
+        let least = if self.traced { -CURVE } else { 0. };
+        [
+            (self.curve[0] + by[0]).clamp(least, CURVE),
+            (self.curve[1] + by[1]).clamp(-CURVE, CURVE),
+        ]
+    }
+
+    /// The [`places`] at `t` that this state may change.
+    fn moves(self, t: f32) -> [f32; 5] {
+        let mut moves = places(t);
+        if !self.traced {
+            moves[4] = 0.;
+        }
+        moves
     }
 }
 
-/// The parts of the state in the order of its fields, then gain, base and slope.
-const UNKNOWNS: usize = 9;
+/// The parts of the state that a step changes, in the order of its fields, then gain, base
+/// and slope.
+const UNKNOWNS: usize = 10;
 
 /// The drawn digits in groups of four bits, the last lowest, and from [`SETS`] on a bit
 /// for each digit in set B.
@@ -861,7 +903,9 @@ struct Trial {
 impl Trial {
     /// Whether the digits lead by `share` of the least lead.
     fn leads(&self, symbol: Symbol, share: f32) -> bool {
-        let doubtful = self.state.curve > BENT || symbol.like_a_half(self.number);
+        let bent = self.state.curve.iter().any(|by| by.abs() > BENT);
+        let loose = self.state.traced && self.fit.residual > LOOSE;
+        let doubtful = bent || loose || symbol.like_a_half(self.number);
         let clearer = if doubtful { CLEARER } else { 1. };
         self.lead > share * clearer * symbol.least_lead(self.fit.residual)
     }
@@ -895,14 +939,9 @@ impl Reader<'_> {
     /// The row at the samples of the symbol placed at `state`.
     fn observe(&self, state: State) -> Vec<f32> {
         let modules = usize_f32(self.symbol.modules());
-        let geometry = Geometry::new(state.left, state.right, modules, state.tau);
-        let curve = state.curve * (state.right - state.left) / modules;
+        let geometry = Geometry::new(state, modules);
         (0..self.samples())
-            .map(|i| {
-                let u = 2. * place(i) / modules - 1.;
-                let at = geometry.at(place(i)) + curve * (u - u * u * u);
-                interpolate(self.dark, at)
-            })
+            .map(|i| interpolate(self.dark, geometry.at(place(i))))
             .collect()
     }
 
@@ -1028,9 +1067,10 @@ impl Reader<'_> {
             left: 0.,
             right: 0.,
             tau: 0.,
-            curve: 0.,
+            curve: [0.; 2],
             sigma,
             growth: 0.,
+            traced: false,
         };
         // Digits begin and end with a light and a dark module next to the guards.
         let drawn = self.draw(0, state);
@@ -1051,7 +1091,7 @@ impl Reader<'_> {
         &self,
         templates: &'a [Template],
         inner: [f32; 2],
-        Search { reach, least, .. }: Search,
+        Search { reach, least, part }: Search,
         changes: &[f32],
     ) -> Vec<(State, &'a Template)> {
         let bits = self.modules(0);
@@ -1119,9 +1159,10 @@ impl Reader<'_> {
                             left: left(shift),
                             right: left(shift) + wide,
                             tau,
-                            curve: 0.,
+                            curve: [0.; 2],
                             sigma: template.sigma,
                             growth: 0.,
+                            traced: false,
                         };
                         all.push((residual, state, template));
                     }
@@ -1130,10 +1171,12 @@ impl Reader<'_> {
         }
         all.sort_by(|a, b| a.0.total_cmp(&b.0));
         let apart = APART * width / modules;
-        // Other codes imitate EAN-8, and the guard bars of UPC-E alone hardly tell which fit.
+        // Paths add to those of a whole EAN-13, other codes imitate EAN-8, and the guard bars of
+        // UPC-E alone hardly tell which fit.
         let most = match self.symbol {
-            Symbol::Ean8 => PLACEMENTS / 2,
-            Symbol::Ean13 | Symbol::Upce => PLACEMENTS,
+            Symbol::Ean13 if part => PLACEMENTS / 2,
+            Symbol::Ean13 | Symbol::Ean8 => PLACEMENTS / 4,
+            Symbol::Upce => PLACEMENTS,
         };
         let mut out: Vec<(State, &Template)> = Vec::new();
         for (_, state, template) in all {
@@ -1185,13 +1228,44 @@ impl Reader<'_> {
         if cost > WORTH * costs.iter().map(|costs| costs[ASTRAY]).sum::<f32>() {
             return state;
         }
-        let modules = usize_f32(self.symbol.modules());
-        let mut system = System::<4>::EMPTY;
-        for (i, middle) in middles.into_iter().rev().enumerate() {
+        let offs = middles.into_iter().rev().enumerate().map(|(i, middle)| {
             let off = f32::from((shifts >> (4 * i) & 15) as u8) - usize_f32(ASTRAY);
-            system.add(&places(middle / modules), off);
+            (middle, off)
+        });
+        self.shifted(state, offs)
+    }
+
+    /// The state whose modules lie at the `stops` of a path, each a module and its place.
+    fn through(&self, stops: &path::Stops) -> State {
+        let modules = usize_f32(self.symbol.modules());
+        let [(first, from), .., (last, to)] = *stops;
+        let pitch = (to - from) / (last - first);
+        let even = State {
+            left: from - first * pitch,
+            right: from + (modules - first) * pitch,
+            tau: 0.,
+            curve: [0.; 2],
+            sigma: SIGMAS[0],
+            growth: 0.,
+            traced: true,
+        };
+        (0..2).fold(even, |state, _| {
+            let geometry = Geometry::new(state, modules);
+            let pitch = (state.right - state.left) / modules;
+            let off =
+                |&(module, place): &(f32, f32)| (module, (place - geometry.at(module)) / pitch);
+            self.shifted(state, stops.iter().map(off))
+        })
+    }
+
+    /// `state` moved to where modules lie that are as far off it, in modules, as `offs` say.
+    fn shifted(&self, state: State, offs: impl Iterator<Item = (f32, f32)>) -> State {
+        let modules = usize_f32(self.symbol.modules());
+        let mut system = System::<5>::EMPTY;
+        for (module, off) in offs {
+            system.add(&state.moves(module / modules), off);
         }
-        let Some([left, right, tau, curve]) = system.solve(DAMPING, 1e-3) else {
+        let Some([left, right, tau, first, second]) = system.solve(DAMPING, 1e-3) else {
             return state;
         };
         let pitch = (state.right - state.left) / modules;
@@ -1199,7 +1273,7 @@ impl Reader<'_> {
             left: state.left + left * pitch,
             right: state.right + right * pitch,
             tau: (state.tau + tau).clamp(-TAU, TAU),
-            curve: (state.curve + curve).clamp(0., CURVE),
+            curve: state.curved([first, second]),
             ..state
         }
     }
@@ -1260,7 +1334,7 @@ impl Reader<'_> {
             .collect();
         misfits.sort_by(f32::total_cmp);
         let worst = misfits[misfits.len() - 1];
-        let sooner = short || !trial.clear(self.symbol);
+        let sooner = short || trial.state.traced || !trial.clear(self.symbol);
         let [leads, middles] = if sooner { WORST_SHORT } else { WORST };
         worst <= leads * trial.lead || worst <= middles * misfits[misfits.len() / 2]
     }
@@ -1319,12 +1393,13 @@ impl Reader<'_> {
         for (i, seen) in trial.seen.iter().enumerate() {
             let t = place(i) / modules;
             let rise = (after[i] - before[i]) / (2. * SIDE);
-            let [left, right, tau, curve] = places(t).map(|by| -by * rise);
+            let [left, right, tau, first, second] = trial.state.moves(t).map(|by| -by * rise);
             let row = [
                 left,
                 right,
                 tau,
-                curve,
+                first,
+                second,
                 gain * blurred[i],
                 gain * grown[i],
                 gain * drawn[i],
@@ -1352,36 +1427,41 @@ impl Reader<'_> {
 }
 
 /// Module positions along the profile: a 1D projective map through both ends whose
-/// middle module lies `tau` modules off the middle of the ends.
+/// middle module lies `tau` modules off the middle of the ends, and the curve.
 #[derive(Clone, Copy)]
 struct Geometry {
     left: f32,
     right: f32,
     modules: f32,
     bend: f32,
+    curve: [f32; 2],
 }
 
 impl Geometry {
-    fn new(left: f32, right: f32, modules: f32, tau: f32) -> Self {
-        let middle = 0.5 + tau / modules;
+    fn new(state: State, modules: f32) -> Self {
+        let middle = 0.5 + state.tau / modules;
         Self {
-            left,
-            right,
+            left: state.left,
+            right: state.right,
             modules,
             bend: (2. * middle - 1.) / (1. - middle),
+            curve: state.curve,
         }
     }
     fn at(self, module: f32) -> f32 {
         let t = module / self.modules;
-        self.left + (self.right - self.left) * t * (1. + self.bend) / (1. + self.bend * t)
+        let [.., first, second] = places(t);
+        let off = (self.curve[0] * first + self.curve[1] * second) / self.modules;
+        self.left + (self.right - self.left) * (t * (1. + self.bend) / (1. + self.bend * t) + off)
     }
 }
 
-/// How far the left and right end, `tau` and the curve, each a module more, move the place at
-/// a share `t` of the symbol.
-fn places(t: f32) -> [f32; 4] {
+/// How far the left and right end, `tau` and both bends of the curve, each a module more, move
+/// the place at a share `t` of the symbol.
+fn places(t: f32) -> [f32; 5] {
     let u = 2. * t - 1.;
-    [1. - t, t, 1. - u * u, u - u * u * u]
+    let within = 1. - u * u;
+    [1. - t, t, within, within * u, within * (5. * u * u - 1.)]
 }
 
 /// Modules from the start of the symbol to sample `i`.
@@ -1465,7 +1545,7 @@ impl Fit {
 
 #[cfg(test)]
 mod tests {
-    use super::{Symbol, encode, on_wide_margins, read};
+    use super::{Fit, LOOSE, State, Symbol, Trial, encode, on_wide_margins, read};
     use crate::multiformat::numeric::usize_f32;
 
     const EAN13: &str = "10100011010100111010111101111010001001011001101010100001010000101000010111010010000101100110101";
@@ -1543,6 +1623,62 @@ mod tests {
         let inner = [80., usize_f32(bent.len()) - 80.];
         let found = read(Symbol::Ean13, &bent, inner).map(|found| found.text);
         assert_eq!(found.as_deref(), Some("4006381333931"));
+    }
+
+    #[test]
+    fn a_symbol_on_a_wavy_label_reads_in_both_directions() {
+        let flat = blurred(&drawn(&on_paper(EAN13)), &[1, 1]);
+        let last = usize_f32(flat.len() - 1);
+        for start in 0..8 {
+            // A wave along the row moves the bars by up to two modules.
+            let mut wavy: Vec<f32> = (0..flat.len())
+                .map(|i| {
+                    let at = usize_f32(i);
+                    let phase = (at / last + usize_f32(start) / 8.) * std::f32::consts::TAU;
+                    let off = usize_f32(2 * PITCH) * phase.sin();
+                    crate::multiformat::blur::interpolate(&flat, at + off)
+                })
+                .collect();
+            for _ in 0..2 {
+                let inner = [BEFORE * PITCH, wavy.len() - BEFORE * PITCH].map(usize_f32);
+                let found = read(Symbol::Ean13, &wavy, inner).map(|found| found.text);
+                assert_eq!(found.as_deref(), Some("4006381333931"), "{start}");
+                wavy.reverse();
+            }
+        }
+    }
+
+    #[test]
+    fn a_loose_fit_of_a_path_needs_a_clearer_lead() {
+        let leads = |traced: bool, residual: f32| {
+            let state = State {
+                left: 0.,
+                right: 95.,
+                tau: 0.,
+                curve: [0.; 2],
+                sigma: 0.5,
+                growth: 0.,
+                traced,
+            };
+            let trial = Trial {
+                state,
+                reversed: false,
+                seen: Vec::new(),
+                fit: Fit {
+                    residual,
+                    gain: 1.,
+                    base: 0.,
+                    slope: 0.,
+                },
+                number: 0x0004_0063_8133_3931,
+                lead: 2. * Symbol::Ean13.least_lead(residual),
+                short: 0.,
+                settled: true,
+            };
+            trial.leads(Symbol::Ean13, 1.)
+        };
+        assert!(leads(true, 0.9 * LOOSE) && leads(false, 1.1 * LOOSE));
+        assert!(!leads(true, 1.1 * LOOSE));
     }
 
     #[test]
@@ -1655,6 +1791,19 @@ mod tests {
             }
             // A thin line across the bars seldom hides the number.
             assert!(4 * found > modules.len(), "{symbol:?}: {found}");
+        }
+    }
+
+    #[test]
+    fn a_path_around_a_cover_does_not_read_as_another_symbol() {
+        let whole = blurred(&drawn(&on_paper(EAN13)), &[2]);
+        for (from, wide) in [(77, 20), (78, 20), (79, 16), (80, 16)] {
+            let mut row = whole.clone();
+            let covered = row.iter_mut().skip((BEFORE + from) * PITCH);
+            covered.take(wide * PITCH).for_each(|v| *v = 170.);
+            let inner = [BEFORE * PITCH, row.len() - BEFORE * PITCH].map(usize_f32);
+            let read = read(Symbol::Ean13, &row, inner).map(|found| found.text);
+            assert!(read.is_none_or(|text| text == "4006381333931"), "{from}");
         }
     }
 
