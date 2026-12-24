@@ -541,7 +541,8 @@ sample = exact.render()
 The canvas is plain white unless `background` says otherwise;
 `background={"type": "transparent"}` (with `channels=4`) gives an image with a
 real alpha channel.
-The scanner ignores alpha: `pixel_image()` composites it over white, and
+The scanner lays Pillow images on white and ignores the alpha of other pixels:
+`pixel_image()` composites it over white, and
 `flatten("RRGGBB")` over a color of your choice.
 
 `human_readable=True` (for `image`, `svg` and `Code`) draws the symbol's

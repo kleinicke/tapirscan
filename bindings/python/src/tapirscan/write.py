@@ -375,8 +375,9 @@ class WrittenImage:
     def flatten(self, background: str = "ffffff") -> WrittenImage:
         """Composite over an opaque ``background`` (``RRGGBB``), with alpha 255.
 
-        The scanner ignores alpha, so flatten a transparent render (a
-        transparent scene, or a ``background`` with alpha) before reading it.
+        The scanner ignores alpha, except of Pillow images, so flatten a
+        transparent render (a transparent scene, or a ``background`` with alpha)
+        before reading it.
         Gray and fully opaque images are returned as they are.
         """
         value = _color(background)
@@ -399,8 +400,8 @@ class WrittenImage:
     def pixel_image(self) -> PixelImage:
         """Scanner input: ``tapirscan.scan(img.pixel_image())``.
 
-        The scanner ignores alpha, so transparent pixels are composited over
-        white; use `flatten` first for another color.
+        Transparent pixels are composited over white; use `flatten` first for
+        another color.
         """
         from .inputs import PixelImage  # noqa: PLC0415
 

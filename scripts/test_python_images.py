@@ -14,6 +14,7 @@ import unittest
 import warnings
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import FrozenInstanceError
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 from unittest.mock import PropertyMock, patch
@@ -461,6 +462,35 @@ class Images(unittest.TestCase):
         for mode in ("L", "1", "RGB", "RGBA", "P", "CMYK", "I", "F"):
             with self.subTest(mode=mode):
                 self.check_image(Image.fromarray(GRAY).convert(mode))
+
+    def test_transparent_pillow_images_lie_on_white(self) -> None:
+        """Clear pixels, stored as black, are the white ground of a black code."""
+        clear = np.zeros((H, W, 4), dtype=np.uint8)
+        clear[:, :, 3] = 255 - GRAY
+        image = Image.fromarray(clear)
+        self.assertEqual(image_bytes(image)[0], np.repeat(GRAY, 3).tobytes())
+        palette = Image.fromarray(np.zeros_like(GRAY)).convert("P")
+        palette.paste(1, mask=Image.fromarray(GRAY))
+        palette.info["transparency"] = 1
+        for transparent in (
+            image,
+            image.convert("RGBa"),
+            image.convert("LA"),
+            palette,
+            image.quantize(4),
+        ):
+            with self.subTest(mode=transparent.mode):
+                self.check_image(transparent)
+
+    def test_converted_pillow_images_keep_their_ink(self) -> None:
+        """Pillow keeps the clear color of a GIF, here black, in a converted copy."""
+        sheet = Image.new("RGBA", (W + 40, H + 40))
+        sheet.paste(Image.fromarray(GRAY).convert("RGBA"), (20, 20))
+        file = BytesIO()
+        sheet.save(file, "GIF")
+        for mode in ("P", "RGB", "L"):
+            with self.subTest(mode=mode):
+                self.check_image(Image.open(file).convert(mode))
 
     def test_pillow_precision(self) -> None:
         """High precision storage must not silently clip or accept nonfinite pixels."""

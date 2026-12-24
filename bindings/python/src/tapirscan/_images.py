@@ -15,6 +15,7 @@ if TYPE_CHECKING:
 
     import numpy as np
     from numpy.typing import NDArray
+    from PIL.Image import Image as PilImage
     from torch import Tensor
 
     from .inputs import ImageInput
@@ -117,6 +118,8 @@ def image_bytes(
                 if any(not isfinite(p) or not 0 <= p <= MAX_PIXEL for p in samples):
                     msg = "Pillow pixels must be finite in [0,255]; rescale explicitly"
                     raise ValueError(msg)
+            else:
+                image = _on_white(image)
             target = "L" if image.mode == "L" or precision else "RGB"
             # convert() copies even to the same mode; tobytes() already copies.
             converted = image if image.mode == target else image.convert(target)
@@ -125,6 +128,22 @@ def image_bytes(
             return converted.tobytes(), width, height, channels
     msg = "Expected a Pillow image, NumPy array, PyTorch tensor or PixelImage"
     raise TypeError(msg)
+
+
+def _on_white(image: PilImage) -> PilImage:
+    """Lay a transparent image on white, as browsers show it.
+
+    A clear pixel is often stored as black, which would hide a black code. Other modes
+    can keep the clear color of the file that they were converted from.
+    """
+    from PIL.Image import alpha_composite, new
+
+    if image.mode not in ("RGBA", "RGBa", "LA", "PA", "P"):
+        return image
+    image = image.convert("RGBA")
+    if image.getchannel("A").getextrema() == (MAX_PIXEL, MAX_PIXEL):
+        return image
+    return alpha_composite(new("RGBA", image.size, "white"), image)
 
 
 def _single_image_batch(shape: tuple[int, ...], layout: Layout) -> bool:

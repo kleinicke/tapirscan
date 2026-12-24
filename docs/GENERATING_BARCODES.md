@@ -436,8 +436,8 @@ where it has alpha), and the eye color must be on the
 foreground's side of the background (dark on light, or light on dark), otherwise
 the writer returns `invalid_option` rather than a code a phone cannot read.
 Plain codes are not checked. A `background` with alpha (`#ffffff00`) stays
-transparent in `image` and `svg`; the scanner ignores alpha, so flatten before
-reading (`verify` does).
+transparent in `image` and `svg`; the scanner ignores alpha, except of Pillow
+images, so flatten before reading (`verify` does).
 
 **`verify`: a self-check.** `verify` draws the code the way a small, slightly
 off-axis or soft camera image would look and reads it back with the Tapirscan
@@ -1053,10 +1053,10 @@ of gray. The default background is plain white (`solid` `ffffff`). `transparent`
 gives the image a real alpha channel in which only codes and decoys are opaque
 (it needs `channels: 4`); add the code's `background` `"transparent"` to leave
 nothing but the ink. The readability fields judge a transparent image over white. The
-scanner ignores alpha, so composite a transparent render over an opaque color
-before reading it: `flatten(image, "ffffff")` from `tapirscan/write` in
-JavaScript, `image.flatten("ffffff")` in Python (`pixel_image()` already does
-so over white) and `Image::flatten` in Rust.
+scanner ignores alpha, except of Pillow images, so composite a transparent render
+over an opaque color before reading it: `flatten(image, "ffffff")` from
+`tapirscan/write` in JavaScript, `image.flatten("ffffff")` in Python
+(`pixel_image()` already does so over white) and `Image::flatten` in Rust.
 
 `decoys` (0–255) adds up to that many barcode-like patches that are not codes
 (bars of random widths, even zebra stripes, random cells, nested squares),
