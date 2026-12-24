@@ -6,6 +6,7 @@ use crate::multiformat::formats::{
     AUSTRALIA_POST, INTELLIGENT_MAIL, JAPAN_POST, KIX, MAILMARK, PLANET, POSTNET, RM4SCC,
 };
 use crate::multiformat::four_state::{self, Bar, Row};
+use crate::multiformat::numeric::usize_f32;
 use crate::multiformat::sampling::Gray;
 use crate::multiformat::{
     Detection, australia_post, binarization, intelligent_mail, japan_post, kix, mailmark,
@@ -103,9 +104,8 @@ fn read(
     whole.then_some((format, text, row))
 }
 
-/// The postal formats of `mask` read in a threshold image, or from gray levels where
-/// blurred or narrow bars merge in it. Rows that carry a selected format's frame but fail
-/// to decode become undecoded regions.
+/// The postal formats of `mask` read in an image, and whether a limit cut the search. Rows
+/// that carry a selected format's frame but fail to decode become undecoded regions.
 pub fn detect(
     image: &[u8],
     size: [usize; 2],
@@ -114,6 +114,48 @@ pub fn detect(
     regions: &mut regions::Regions,
     binary_images: &mut binarization::Images<'_>,
 ) -> (Vec<Detection>, bool) {
+    let (mut reads, limited, boxes) = read_dark(image, size, effort, mask, regions, binary_images);
+    if !reads.is_empty() {
+        return (reads, limited);
+    }
+    // Bars lighter than their ground, from inverted copies of the boxes around them.
+    for [left, top, right, bottom] in boxes {
+        let rows = image[top * size[0]..bottom * size[0]].chunks_exact(size[0]);
+        let copy: Vec<u8> = rows
+            .flat_map(|row| &row[left..right])
+            .map(|light| 255 - light)
+            .collect();
+        let size = [right - left, bottom - top];
+        let mut images = binarization::Images::new(&copy, size[0], size[1]);
+        let mut ignored = regions::Regions::default();
+        let (found, ..) = read_dark(&copy, size, effort, mask, &mut ignored, &mut images);
+        for mut read in found {
+            for corner in &mut read.polygon {
+                *corner = [corner[0] + usize_f32(left), corner[1] + usize_f32(top)];
+            }
+            let known = |r: &Detection| regions::overlap(&r.polygon, &read.polygon) > 0.5;
+            if !reads.iter().any(known) {
+                reads.push(read);
+            }
+        }
+    }
+    (reads, limited)
+}
+
+/// Left, top, right and bottom.
+type Bounds = [usize; 4];
+
+/// Reads of dark bars in a threshold image, or from gray levels where blurred or narrow bars
+/// merge in it, whether a limit cut the search, and boxes that may hold light bars.
+fn read_dark(
+    image: &[u8],
+    size: [usize; 2],
+    effort: usize,
+    mask: u64,
+    regions: &mut regions::Regions,
+    binary_images: &mut binarization::Images<'_>,
+) -> (Vec<Detection>, bool, Vec<Bounds>) {
+    let mut boxes = Vec::new();
     let [width, height] = size;
     let selected: Vec<&Decoder> = DECODERS
         .iter()
@@ -150,13 +192,14 @@ pub fn detect(
     }
     if effort > 0 && reads.is_empty() {
         let readable = |row: &Row| read(image, size, row, &selected).is_some();
-        let rows = postal_gray::read(image, size, mask, readable);
+        let (rows, light) = postal_gray::read(image, size, mask, readable);
         consume(image, size, &rows, &selected, regions, &mut reads);
+        boxes = light;
     }
     if effort > 0 && reads.is_empty() && early_stop {
         reads = read_reduced(image, size, effort, mask);
     }
-    (reads, limited)
+    (reads, limited, boxes)
 }
 
 /// Most straight copies of a threshold image's rows that are searched for longer ones.
@@ -181,7 +224,7 @@ fn read_reduced(
     let small = resample::sampled_average(image, width, [0, 0, 2 * w, 2 * h], (w, h));
     let mut images = binarization::Images::new(&small, w, h);
     let mut ignored = regions::Regions::default();
-    let (mut reads, _) = detect(&small, [w, h], effort, mask, &mut ignored, &mut images);
+    let (mut reads, ..) = read_dark(&small, [w, h], effort, mask, &mut ignored, &mut images);
     for value in reads.iter_mut().flat_map(|r| &mut r.polygon).flatten() {
         *value *= 2.;
     }
@@ -290,6 +333,42 @@ mod tests {
         gray.extend(symbol);
         let height = gray.len() / width;
         assert_eq!(scan(&gray, width, height, 1, KIX), ["2500GG30250"]);
+    }
+
+    #[test]
+    fn light_bars_on_a_dark_label_read_where_they_are() {
+        let symbols = [
+            (KIX, KIX_DUMP, "2500GG30250"),
+            (POSTNET, POSTNET_DUMP, "123455"),
+        ];
+        for (bit, dump, text) in symbols {
+            for (module, degrees) in [(2., 0.), (3., 20.)] {
+                let (label, w, h) = render_on_paper(&zint_bars(dump), module, degrees, 1);
+                // The dark label right of and below blank paper.
+                let [width, height] = [w + 90, h + 50];
+                let mut gray = vec![220; width * height];
+                for (row, label) in gray[50 * width..].chunks_mut(width).zip(label.chunks(w)) {
+                    for (light, dark) in row[90..].iter_mut().zip(label) {
+                        *light = 255 - dark;
+                    }
+                }
+                let mut images = binarization::Images::new(&gray, width, height);
+                let mut regions = regions::Regions::default();
+                let size = [width, height];
+                let (reads, _) = detect(&gray, size, 1, bit, &mut regions, &mut images);
+                let [read] = &reads[..] else {
+                    panic!("{text} module {module}: {} reads", reads.len())
+                };
+                assert_eq!(read.text, text);
+                let middle = [0, 1].map(|i| read.polygon.iter().map(|p| p[i]).sum::<f32>() / 4.);
+                let expected = [90 + w / 2, 50 + h / 2].map(usize_f32);
+                let off = [0, 1].map(|i| (middle[i] - expected[i]).abs());
+                assert!(
+                    off.iter().all(|&off| off < 8.),
+                    "{text} module {module}: {off:?} off"
+                );
+            }
+        }
     }
 
     #[test]

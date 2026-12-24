@@ -4,7 +4,8 @@
 use super::bands::{Band, Frame};
 use super::fit::{Group, Kind};
 use crate::multiformat::blur::{System, bell, dot, interpolate, phi};
-use crate::multiformat::numeric::{f32_usize, usize_f32};
+use crate::multiformat::four_state::Piece;
+use crate::multiformat::numeric::{f32_usize, f64_f32, usize_f32};
 use std::array::from_fn;
 use std::f32::consts::TAU;
 use std::ops::Range;
@@ -390,6 +391,40 @@ fn link(groups: Vec<Group>, lags: &[f32; LAGS]) -> Vec<Linked> {
         linked.push(Linked { group, own, before });
     }
     linked
+}
+
+/// How evenly the light along a piece rises and falls, as bars make it: how like itself it is
+/// about a bar further on, in the less even of its halves. 0 for weak or short waves.
+pub(super) fn evenness(frame: &Frame<'_>, piece: &Piece) -> f32 {
+    /// Spacing of the bars as shares of the width of a piece.
+    const PITCHES: [f32; 2] = [0.14, 0.6];
+    const MIN_LENGTH: f32 = 50.;
+    /// Least deviation from the mean nearby, in gray levels.
+    const MIN_SIZE: f32 = 2.;
+    let [length, width] = [piece.length, piece.width].map(f64_f32);
+    if length < MIN_LENGTH {
+        return 0.;
+    }
+    let line = [piece.centre, piece.axis].map(|p| p.map(f64_f32));
+    let count = f32_usize(length / STEP) + 1;
+    let over = [-0.1, 0., 0.1].map(|v| v * width).into_iter();
+    let dark = frame.strip(line.into(), over, (-length / 2., STEP), count);
+    let around = f32_usize(0.5 * width / STEP).max(4);
+    let near = |i: usize| &dark[i.saturating_sub(around)..(i + around + 1).min(count)];
+    let waves: Vec<f32> = (0..count).map(|i| dark[i] - mean(near(i))).collect();
+    if dot(&waves, &waves) < MIN_SIZE * MIN_SIZE * usize_f32(count) {
+        return 0.;
+    }
+    let [least, most] = PITCHES.map(|pitch| f32_usize(pitch * width / STEP));
+    let halves = waves.chunks_exact(count / 2).map(|half| {
+        let lags = least.max(4)..most.max(8).min(half.len() / 4);
+        let alike = lags.map(|lag| {
+            let (a, b) = (&half[lag..], &half[..half.len() - lag]);
+            dot(a, b) / (dot(a, a) * dot(b, b)).sqrt()
+        });
+        alike.fold(0., f32::max)
+    });
+    halves.fold(1., f32::min)
 }
 
 /// The best ways to lay symbols of `shapes`, kinds and numbers of bars, into a band.

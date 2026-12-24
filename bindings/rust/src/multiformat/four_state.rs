@@ -929,6 +929,18 @@ pub struct Piece {
     pub width: f64,
 }
 
+impl Piece {
+    /// The piece in an image `scale` times as large.
+    pub fn scaled(self, scale: f64) -> Self {
+        Self {
+            centre: self.centre.map(|c| scale * c),
+            axis: self.axis,
+            length: scale * self.length,
+            width: scale * self.width,
+        }
+    }
+}
+
 /// The components of `bits` twenty pixels long or more and at least four times as long as wide.
 pub fn long_pieces(bits: &[bool], width: usize, height: usize) -> Vec<Piece> {
     // A slanted one that long spans fourteen rows and columns.

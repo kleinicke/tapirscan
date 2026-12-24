@@ -8,7 +8,8 @@ mod starts;
 use crate::multiformat::formats::{
     AUSTRALIA_POST, INTELLIGENT_MAIL, JAPAN_POST, KIX, MAILMARK, PLANET, POSTNET, RM4SCC,
 };
-use crate::multiformat::four_state::Row;
+use crate::multiformat::four_state::{Piece, Row};
+use crate::multiformat::numeric::f64_usize;
 use bands::Frame;
 use fit::Kind;
 
@@ -59,17 +60,19 @@ fn shapes(mask: u64) -> Vec<(Kind, Vec<usize>)> {
     shapes
 }
 
-/// The rows of bars of the symbols in a frame that `readable` accepts.
+/// The rows of dark bars of the symbols in a frame that `readable` accepts, and boxes
+/// around what may be rows of light bars: left, top, right and bottom.
 pub(crate) fn read(
     gray: &[u8],
     size: [usize; 2],
     mask: u64,
     readable: impl Fn(&Row) -> bool,
-) -> Vec<Row> {
+) -> (Vec<Row>, Vec<[usize; 4]>) {
     let frames = Frame::copies(gray, size);
     let shapes = shapes(mask);
     let mut rows = Vec::new();
-    for band in bands::find(&frames) {
+    let (bands, light) = bands::find(&frames);
+    for band in bands {
         // Short bars of two kinds reach one side only, which may lie above.
         let whole = band.whole();
         let read = [(band, false), (whole, true), (whole.turned(), true)]
@@ -80,7 +83,31 @@ pub(crate) fn read(
             });
         rows.extend(read);
     }
-    rows
+    (rows, light_boxes(&frames[0], &light))
+}
+
+/// Boxes around the most evenly striped of the light `pieces`, with room for the ends of the
+/// symbols.
+fn light_boxes(frame: &Frame<'_>, pieces: &[Piece]) -> Vec<[usize; 4]> {
+    /// Boxes, and the least evenness.
+    const BOXES: usize = 2;
+    const EVEN: f32 = 0.5;
+    let even = pieces
+        .iter()
+        .map(|piece| (starts::evenness(frame, piece), piece));
+    let mut even: Vec<_> = even.filter(|(even, _)| *even > EVEN).collect();
+    even.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let sides = [frame.width, frame.height];
+    let bounds = |(_, piece): (f32, &Piece)| {
+        let along = piece.length / 2. + 6. * piece.width;
+        let over = 2. * piece.width;
+        let [x, y] = piece.axis.map(f64::abs);
+        let reach = [along * x + over * y, along * y + over * x];
+        let from = |k: usize| f64_usize((piece.centre[k] - reach[k]).max(0.));
+        let to = |k: usize| f64_usize(piece.centre[k] + reach[k]).min(sides[k]);
+        [from(0), from(1), to(0), to(1)]
+    };
+    even.into_iter().take(BOXES).map(bounds).collect()
 }
 
 #[cfg(test)]
@@ -104,7 +131,7 @@ mod tests {
             (0..size[0] * size[1]).map(pixel).collect()
         };
         for light in [40, 230] {
-            assert!(read(&stripes(light), size, u64::MAX, |_| true).is_empty());
+            assert!(read(&stripes(light), size, u64::MAX, |_| true).0.is_empty());
         }
     }
 
@@ -116,7 +143,7 @@ mod tests {
             let ticks: Vec<Bar> = (0..52).map(tick).collect();
             for (module, degrees, blur) in [(1.25, 0., 1), (1.5, 10., 2), (3., 5., 2)] {
                 let (gray, width, height) = render_on_paper(&ticks, module, degrees, blur);
-                let rows = read(&gray, [width, height], POSTNET | PLANET, |_| true);
+                let rows = read(&gray, [width, height], POSTNET | PLANET, |_| true).0;
                 assert!(rows.is_empty(), "every {every} module {module}");
             }
         }
@@ -132,9 +159,31 @@ mod tests {
                 let degrees = 1.4 * f32::from(step);
                 let (gray, width, height) = render_on_paper(&bars, 1.6, degrees, blur);
                 let same = |row: &Row| row.bars == bars || row.rotated().bars == bars;
-                let rows = read(&gray, [width, height], AUSTRALIA_POST, same);
+                let rows = read(&gray, [width, height], AUSTRALIA_POST, same).0;
                 assert!(!rows.is_empty(), "{degrees} degrees, blur {blur}");
             }
         }
+    }
+
+    #[test]
+    fn boxes_hold_light_bars_and_no_plain_stripes() {
+        let bars = [Bar::Full, Bar::Tracker, Bar::Ascender, Bar::Descender].repeat(16);
+        let (gray, width, height) = render_on_paper(&bars, 2., 10., 1);
+        let light: Vec<u8> = gray.iter().map(|g| 255 - g).collect();
+        let boxes = |gray: &[u8]| read(gray, [width, height], KIX, |_| false).1;
+        let none: Vec<[usize; 4]> = Vec::new();
+        assert_eq!(boxes(&gray), none);
+        let found = boxes(&light);
+        assert_ne!(found, none);
+        // Every one goes beyond both ends of the symbol, 64 bars 4 pixels apart.
+        for [left, _, right, _] in found {
+            assert!(left + 126 < width / 2 && width / 2 + 126 < right);
+        }
+        let stripe = |i: usize| {
+            let far = (i / width).abs_diff(height / 2) > 6 || (i % width).abs_diff(width / 2) > 130;
+            if far { 25 } else { 225 }
+        };
+        let stripe: Vec<u8> = (0..width * height).map(stripe).collect();
+        assert_eq!(boxes(&stripe), none);
     }
 }

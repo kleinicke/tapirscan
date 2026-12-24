@@ -52,6 +52,9 @@ const MIN_CONTRAST: f32 = 6.;
 const MIN_ASPECT: f32 = 4.;
 const MIN_LENGTH: f32 = 44.;
 
+/// Light pieces that are kept of a frame.
+const LIGHT_PIECES: usize = 10;
+
 /// Gray levels of an image.
 pub(super) struct Frame<'a> {
     pub light: Cow<'a, [u8]>,
@@ -172,15 +175,20 @@ pub(super) fn point(centre: [f32; 2], axis: [f32; 2], u: f32, v: f32) -> [f32; 2
     ]
 }
 
-/// The bands of a frame that could hold a symbol, the strongest pieces' first.
-pub(super) fn find(frames: &[Frame<'_>]) -> Vec<Band> {
-    let mut pieces = Vec::new();
+/// The bands of a frame that could hold a symbol, the strongest pieces' first, and the
+/// strongest light pieces.
+pub(super) fn find(frames: &[Frame<'_>]) -> (Vec<Band>, Vec<Piece>) {
+    let (mut pieces, mut light) = (Vec::new(), Vec::new());
     let mut scale = 1.;
     for frame in &frames[1..] {
         scale *= 2.;
-        let ridges = ridges(frame).into_iter();
-        pieces.extend(ridges.map(|(piece, strength)| (frame, scale, piece, strength)));
+        let [darker, lighter] = ridges(frame).map(Vec::into_iter);
+        pieces.extend(darker.map(|(piece, strength)| (frame, scale, piece, strength)));
+        let whole = |piece: Piece| piece.scaled(f64::from(scale));
+        light.extend(lighter.map(|(piece, strength)| (whole(piece), strength)));
     }
+    light.sort_by(|a, b| b.1.total_cmp(&a.1));
+    light.truncate(LIGHT_PIECES);
     pieces.sort_by(|a, b| b.3.total_cmp(&a.3));
     let mut bands: Vec<Band> = Vec::new();
     for (frame, scale, piece, _) in pieces.iter().take(PIECES) {
@@ -194,12 +202,12 @@ pub(super) fn find(frames: &[Frame<'_>]) -> Vec<Band> {
             bands.extend(follow(&frames[0], frame, *scale, piece));
         }
     }
-    bands
+    (bands, light.into_iter().map(|(piece, _)| piece).collect())
 }
 
-/// Pieces of dark ridges about as wide as small symbols are high, and how much each stands
-/// out.
-fn ridges(frame: &Frame<'_>) -> Vec<(Piece, f32)> {
+/// Pieces of dark and of light ridges about as wide as small symbols are high, and how much
+/// each stands out.
+fn ridges(frame: &Frame<'_>) -> [Vec<(Piece, f32)>; 2] {
     /// Least curvature across a ridge, and the most along it as a share.
     const LEAST: f32 = 2.;
     const ALONG: f32 = 0.9;
@@ -222,21 +230,26 @@ fn ridges(frame: &Frame<'_>) -> Vec<(Piece, f32)> {
             let xy = (above[0] + below[2] - above[2] - below[0]) / 4.;
             let mean = xx + yy;
             let spread = ((xx - yy) * (xx - yy) + xy * xy).sqrt();
-            let across = mean + spread;
-            let clear = across > LEAST / VARIANCE && (mean - spread).abs() < ALONG * across;
-            *out = if clear { across } else { 0. };
+            let across = mean.abs() + spread;
+            let clear = across > LEAST / VARIANCE && (mean.abs() - spread).abs() < ALONG * across;
+            *out = if clear { across.copysign(mean) } else { 0. };
         }
     }
-    let bits: Vec<bool> = ridge.iter().map(|&r| r > 0.).collect();
     let strength = |piece: &Piece| {
         let at = |k: i32, i: usize| {
             f64_usize(piece.centre[i] + f64::from(k) / 18. * piece.length * piece.axis[i])
         };
         let ridge = |k| ridge[at(k, 1).min(height - 1) * width + at(k, 0).min(width - 1)];
-        (-8..=8).map(ridge).sum::<f32>() * f64_f32(piece.length.min(LONG))
+        (-8..=8).map(ridge).sum::<f32>().abs() * f64_f32(piece.length.min(LONG))
     };
-    let pieces = long_pieces(&bits, width, height).into_iter();
-    pieces.map(|piece| (piece, strength(&piece))).collect()
+    let dark: Vec<bool> = ridge.iter().map(|&r| r > 0.).collect();
+    // Light stripes are common on paper: they have to stand out by a share of its light.
+    let light = ridge.iter().zip(&smooth);
+    let light: Vec<bool> = light.map(|(r, s)| -r > 0.03 * s + 1.).collect();
+    [dark, light].map(|bits| {
+        let pieces = long_pieces(&bits, width, height).into_iter();
+        pieces.map(|piece| (piece, strength(&piece))).collect()
+    })
 }
 
 /// Variance of the bell curve that [`soften`] spreads each pixel by.
