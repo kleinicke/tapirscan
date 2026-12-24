@@ -398,10 +398,45 @@ pub(crate) fn micro_payload(words: &[usize]) -> Option<Payload> {
     framed.extend_from_slice(words);
     parse_payload_mode(&framed, 901)
 }
+/// A `MicroPDF417` symbol, whose first codeword may say more of the data after it: that they
+/// are those of a Code 128 or GS1-128 symbol (903 to 911), of one with a lot or serial number
+/// (914, 915) or of a 05 or 06 macro, or that a linear symbol belongs to them (918). Not read
+/// are packed GTINs (905) and dates (912), and text without a latch, whose sub-mode is
+/// uncertain.
+pub(crate) fn micro_symbol(words: &[usize]) -> Option<(Format, Payload)> {
+    let (&first, rest) = words.split_first()?;
+    let latched = matches!(rest.first(), Some(900 | 901 | 902 | 924));
+    let numeric: &[usize] = &[902];
+    let (header, mode, trailer) = match first {
+        903 | 906 | 908 | 910 | 918 if latched => ("", &[][..], ""),
+        904 | 907 | 909 | 911 => ("", numeric, ""),
+        914 => ("10", numeric, ""),
+        915 => ("21", numeric, ""),
+        916 if latched => ("[)>\x1e05\x1d", &[][..], "\x1e\x04"),
+        917 if latched => ("[)>\x1e06\x1d", &[][..], "\x1e\x04"),
+        _ => return reported(Format::MicroPdf417, micro_payload(words)?),
+    };
+    let shifted = |text: &str| -> Vec<usize> {
+        let bytes = text.bytes().map(usize::from);
+        bytes.flat_map(|byte| [913, byte]).collect()
+    };
+    // Between two fields, 903 is their separator and a latch to upper case.
+    let fields: Vec<_> = rest.split(|&word| word == 903).collect();
+    let data = fields.join(&[913, 0x1d, 900][..]);
+    let words = [&shifted(header), mode, &data, &shifted(trailer)].concat();
+    let mut read = micro_payload(&words)?;
+    read.syntax = match first {
+        903 | 904 | 906 | 907 | 914 | 915 => Syntax::Gs1,
+        908 | 909 => Syntax::Application,
+        910 | 911 => Syntax::Code128,
+        _ => Syntax::Plain,
+    };
+    Some((Format::MicroPdf417, read))
+}
 /// The format and payload that a symbol of `format` is reported with. Data after codeword
 /// 920 (`Syntax::Gs1`) are a GS1 Composite CC-B or CC-C component, reported with its element string;
 /// `None` if its bit stream does not decode.
-pub(crate) fn reported(format: Format, mut read: Payload) -> Option<(Format, Payload)> {
+fn reported(format: Format, mut read: Payload) -> Option<(Format, Payload)> {
     if read.syntax != Syntax::Gs1 {
         return Some((format, read));
     }
@@ -1506,5 +1541,51 @@ mod micro_metadata_tests {
         assert_eq!(payload.bytes, b"A");
         assert!(payload.reader_initialization);
         assert!(super::micro_payload(&[900, 29, 921]).is_none());
+    }
+
+    #[test]
+    fn a_first_codeword_may_state_code_128_data_or_a_macro() {
+        let read = |words: &[usize]| {
+            let (format, read) = super::micro_symbol(words)?;
+            assert_eq!(format, crate::Format::MicroPdf417);
+            assert_eq!(read.text.as_bytes(), read.bytes);
+            let identifier = read.syntax.identifier(format, &read.text)?;
+            Some((read.text, identifier))
+        };
+        let some = |text: &str, identifier| Some((text.to_owned(), identifier));
+        // The digits 1712345 with a 1 before them, in base 900.
+        for (first, text, identifier) in [
+            (904, "1712345", "]L3"),
+            (907, "1712345", "]L3"),
+            (909, "1712345", "]L4"),
+            (911, "1712345", "]L5"),
+            (914, "101712345", "]L3"),
+            (915, "211712345", "]L3"),
+        ] {
+            assert_eq!(
+                read(&[first, 14, 413, 645]),
+                some(text, identifier),
+                "{first}"
+            );
+        }
+        for (first, identifier) in [(903, "]L3"), (906, "]L3"), (908, "]L4"), (910, "]L5")] {
+            let fields = read(&[first, 900, 1, 903, 1]);
+            assert_eq!(fields, some("AB\u{1d}AB", identifier), "{first}");
+        }
+        for (first, header) in [(916, "05"), (917, "06")] {
+            let framed = format!("[)>\u{1e}{header}\u{1d}AB\u{1e}\u{4}");
+            assert_eq!(read(&[first, 900, 1, 900]), some(&framed, "]L2"));
+        }
+        assert_eq!(read(&[918, 900, 1]), some("AB", "]L2"));
+        assert_eq!(read(&[900, 1]), some("AB", "]L2"));
+        // Packed fields, and data in an uncertain mode, also after a shift for one byte.
+        for first in [903, 906, 908, 910, 916, 917, 918] {
+            assert_eq!(read(&[first, 30, 61]), None, "{first}");
+            assert_eq!(read(&[first, 913, 65, 61]), None, "{first}");
+        }
+        for first in [905, 912] {
+            assert_eq!(read(&[first, 14, 413, 645]), None, "{first}");
+            assert_eq!(read(&[first, 900, 1]), None, "{first}");
+        }
     }
 }

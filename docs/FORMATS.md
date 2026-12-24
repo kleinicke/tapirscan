@@ -185,8 +185,16 @@ camera-image accuracy guarantee.
 
 All 34 sizes are read, at any in-plane rotation. `MicroPDF417` must be selected
 by name: it is not part of `all`, `2D` or any other group, and selecting
-`PDF417` does not enable it. Known limits, measured on rendered images unless
-said otherwise:
+`PDF417` does not enable it.
+
+The first codeword of a symbol can say what its data are. Those of a GS1-128 symbol
+(903, 904, 906, 907) and lot and serial numbers (914, 915, returned with their `10` or
+`21`) are marked as GS1, those of other Code 128 symbols (908 to 911) are not. The header
+and trailer of a 05 or 06 macro (916, 917) are part of the text, and a linked linear symbol
+(918) changes nothing. Packed GTINs (905), dates (912) and text data that do not name their
+mode after the first codeword are not read.
+
+Known limits, measured on rendered images unless said otherwise:
 
 - Perspective: symbols turned about their vertical axis are read up to about
   50 degrees. Turned about both axes, symbols with rows two modules high are

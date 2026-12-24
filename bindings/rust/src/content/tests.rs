@@ -36,7 +36,7 @@ fn gs1_element_strings() {
     ]);
     let raw = "010950600013435217201225".to_string() + "10ABC123\u{1d}21XYZ";
     assert_eq!(parsed(&raw, true), (ContentKind::Gs1, expected.clone()));
-    for identifier in ["]C1", "]d2", "]Q3", "]e0", "]J1", "]z1"] {
+    for identifier in ["]C1", "]d2", "]Q3", "]e0", "]J1", "]L3", "]z1"] {
         assert_eq!(parsed(&format!("{identifier}{raw}"), false).1, expected);
     }
     assert_eq!(
@@ -89,7 +89,12 @@ fn symbology_identifiers_in_front_of_the_text() {
     let link = "https://id.gs1.org/01/09506000134352";
     for &format in Format::ALL {
         let plain = Syntax::Plain.identifier(format, elements);
-        for syntax in [Syntax::Plain, Syntax::Application, Syntax::Gs1] {
+        for syntax in [
+            Syntax::Plain,
+            Syntax::Application,
+            Syntax::Code128,
+            Syntax::Gs1,
+        ] {
             let Some(identifier) = syntax.identifier(format, elements) else {
                 continue;
             };

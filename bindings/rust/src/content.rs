@@ -78,13 +78,13 @@ impl Content {
 /// `gs1` is the reader's GS1 flag (`Barcode::gs1`): when true the text is
 /// parsed as a GS1 element string with `<GS>` (0x1D) separators. The text may
 /// start with its symbology identifier; behind one of GS1 data (`]C1`, `]d2`,
-/// `]Q3`, `]e0`, `]J1`, `]z1`), and in the bracketed human-readable form
+/// `]Q3`, `]e0`, `]J1`, `]L3`, `]z1`), and in the bracketed human-readable form
 /// `(01)…`, elements are recognized without the flag.
 /// Returns `None` when the text matches no supported structure or fails its
 /// checks (check digits, mandatory lines).
 #[must_use]
 pub fn parse_content(text: &str, gs1: bool) -> Option<Content> {
-    const GS1: [&str; 6] = ["]C1", "]d2", "]Q3", "]e0", "]J1", "]z1"];
+    const GS1: [&str; 7] = ["]C1", "]d2", "]Q3", "]e0", "]J1", "]L3", "]z1"];
     let (text, gs1) = match text.as_bytes() {
         [b']', code, modifier, ..]
             if code.is_ascii_alphabetic() && modifier.is_ascii_alphanumeric() =>

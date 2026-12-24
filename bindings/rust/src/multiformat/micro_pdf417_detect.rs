@@ -807,7 +807,7 @@ fn outlined(
         };
         (Format::Gs1Composite, payload)
     } else {
-        pdf417::reported(Format::MicroPdf417, pdf417::micro_payload(data)?)?
+        pdf417::micro_symbol(data)?
     };
     for (i, _) in group {
         used[i] = true;
@@ -815,7 +815,7 @@ fn outlined(
     let read = Detection::from_payload(format, payload, polygon, points.len());
     Some(Detection {
         assembled_rows: true,
-        bytes: read.bytes.filter(|_| read.syntax != Syntax::Gs1),
+        bytes: read.bytes.filter(|_| read.format != Format::Gs1Composite),
         error: f(corrected),
         ..read
     })

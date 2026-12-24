@@ -118,7 +118,7 @@ fields.
 
 A text from another source may start with its
 [symbology identifier](FORMATS.md#symbology-identifiers), which is not part of
-the content. `]C1`, `]d2`, `]Q3`, `]e0`, `]J1` and `]z1` stand for the GS1 flag.
+the content. `]C1`, `]d2`, `]Q3`, `]e0`, `]J1`, `]L3` and `]z1` stand for the GS1 flag.
 
 Without a scheme, only `www.` addresses are URLs: names such as `example.com`
 cannot be told apart from ordinary text, so they stay plain. The `URL` field of a

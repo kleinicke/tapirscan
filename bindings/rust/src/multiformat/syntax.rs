@@ -13,6 +13,8 @@ pub enum Syntax {
     Gs1,
     /// Data of the application that a letter or two digits before the first FNC1 name.
     Application,
+    /// The data of a Code 128 symbol without FNC1, in a `MicroPDF417` symbol.
+    Code128,
     /// `MaxiCode` modes 2 and 3: the text starts with an address.
     Address,
     /// The number of an Aztec Rune.
@@ -71,6 +73,9 @@ impl Syntax {
             (Format::Itf, _) => "]I0",
             (Format::DotCode, Self::Gs1) => "]J1",
             (Format::DotCode, _) => "]J0",
+            (Format::MicroPdf417, Self::Gs1) => "]L3",
+            (Format::MicroPdf417, Self::Application) => "]L4",
+            (Format::MicroPdf417, Self::Code128) => "]L5",
             (Format::Pdf417 | Format::MicroPdf417, _) => "]L2",
             (Format::MsiPlessey, _) => "]M0",
             (Format::QrCode | Format::MicroQrCode | Format::RmQrCode, Self::Gs1) => "]Q3",
