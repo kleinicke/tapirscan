@@ -139,11 +139,36 @@ fn centers_with_rows(bits: &[bool], w: usize, h: usize) -> (Vec<Center>, bool) {
     let rows = binarization::RowOffsets::new(bits, w, h);
     centers_from_runs(w, h, bits, &rows, false, false)
 }
-/// Two gradient directions and rings along both diagonals. The oblique test reads
-/// at most 116 pixels, the direction test about 600, so it runs second.
+/// Rings along both diagonals, a closed light ring and two gradient directions. The oblique
+/// test reads at most 116 pixels, the direction test about 600, so it runs last.
 fn is_bullseye(bits: &[bool], w: usize, h: usize, c: &Center) -> bool {
     has_oblique_rings(bits, w, h, c, 3)
+        && has_closed_ring(bits, [w, h], c)
         && binarization::has_two_directions(bits, w, h, c.x, c.y, c.module * 5.)
+}
+/// Whether the light pixels one module beside the center, on one of four sides, belong to a
+/// component of about the size of the innermost ring, which print and textures rarely close.
+fn has_closed_ring(bits: &[bool], size: [usize; 2], c: &Center) -> bool {
+    /// Fewest and most pixels of the ring of eight modules, in parts of a module's.
+    const AREA: [f32; 2] = [2., 16.];
+    let place = |[x, y]: [f32; 2], end: [usize; 2]| {
+        let near = |v: f32, end: usize| f32_usize(v.max(0.)).min(end);
+        [near(c.x + x, end[0]), near(c.y + y, end[1])]
+    };
+    let radius = c.module * 4.5 + 2.;
+    let [start, end] = [-radius, radius].map(|v| place([v, v], size));
+    let window = [start[0], start[1], end[0], end[1]];
+    let [fewest, most] = AREA.map(|share| share * c.module * c.module);
+    let mut components = component_geometry::Components::new(bits, size[0], window, most + 4.);
+    [[1., 0.], [0., 1.], [-1., 0.], [0., -1.]]
+        .iter()
+        .map(|side| place(side.map(|v| v * c.module), size.map(|v| v - 1)))
+        .any(|[x, y]| {
+            !bits[y * size[0] + x]
+                && components
+                    .at([x, y])
+                    .is_some_and(|(_, count)| usize_f32(count) > fewest)
+        })
 }
 /// Bullseye centers on the rows of the row step, or with `skipped` on the rows between them;
 /// `wide` also checks rows one module beside a center.
@@ -260,18 +285,19 @@ fn merge_refined(mut found: Measured, refined: Measured) -> Vec<Center> {
 /// The module of the seven runs after run `i` of those that begin at `offsets`, if a bullseye
 /// can show them: equal ones on a row through its center or, with `beside`, on a row one
 /// module off it, where the first ring is three modules long (1:1:1:3:1:1:1).
+#[inline]
 fn bullseye_runs(offsets: &[usize], i: usize, beside: bool) -> Option<f32> {
-    let window = offsets.get(i + 1..i + 9)?;
-    let modules = if beside { 9. } else { 7. };
-    let module = usize_f32(window[7] - window[0]) / modules;
-    (module >= 0.8
-        && window.windows(2).enumerate().all(|(k, run)| {
-            let long = beside && k == 3;
-            let (expected, error) = if long { (3., 1.2) } else { (1., 0.7) };
-            let width = usize_f32(run[1] - run[0]);
-            (width - module * expected).abs() <= module * error
-        }))
-    .then_some(module)
+    let window: &[usize; 8] = offsets.get(i + 1..i + 9)?.try_into().ok()?;
+    let modules = if beside { 9 } else { 7 };
+    let length = window[7] - window[0];
+    // Runs are as long as their modules to 0.7 modules, the long one to 1.2.
+    let mut good = 5 * length >= 4 * modules;
+    for k in 0..7 {
+        let (least, spread) = if beside && k == 3 { (18, 24) } else { (3, 14) };
+        let run = 10 * modules * (window[k + 1] - window[k]);
+        good &= run.wrapping_sub(least * length) <= spread * length;
+    }
+    good.then(|| usize_f32(length) / usize_f32(modules))
 }
 /// Adds the center that the `run` between two places of a row shows, with its row and its
 /// modules along the row and across it, to the first index, and to the second its place and
@@ -601,7 +627,7 @@ fn ring_transforms(
                 if bits[seed[1] * w + seed[0]] != ring.is_multiple_of(2) {
                     continue;
                 }
-                let Some((number, count, hull)) = components.at(seed) else {
+                let Some((number, count)) = components.at(seed) else {
                     continue;
                 };
                 let share = usize_f32(count) / expected(f32::from(ring), module);
@@ -611,8 +637,9 @@ fn ring_transforms(
                 tried.push((number, ring));
                 let half = f32::from(ring) + 0.5;
                 let square = [[-half, -half], [half, -half], [half, half], [-half, half]];
-                let inscribed = dm_detect::quad(hull.to_vec());
-                let enclosing = dm_detect::enclosing_quad(hull, &mut limited);
+                let hull = components.hull(number);
+                let enclosing = dm_detect::enclosing_quad(&hull, &mut limited);
+                let inscribed = dm_detect::quad(hull);
                 for quad in inscribed.into_iter().chain(enclosing) {
                     let Some(grid) = qr_detect::homography(square, quad) else {
                         continue;
@@ -1356,8 +1383,8 @@ mod split_tests {
 }
 
 #[cfg(test)]
-mod beside_center_tests {
-    use super::bullseye_runs;
+mod bullseye_tests {
+    use super::{Center, bullseye_runs, has_closed_ring};
 
     #[test]
     fn a_row_beside_the_center_shows_one_long_first_ring() {
@@ -1370,5 +1397,46 @@ mod beside_center_tests {
         assert_eq!(bullseye_runs(&beside, 0, false), None);
         assert_eq!(bullseye_runs(&center, 0, true), None);
         assert_eq!(bullseye_runs(&beside, 2, true), None);
+        // Runs may be 0.7 modules longer or shorter, the long one 1.2, and modules have at
+        // least 0.8 pixels.
+        for (widths, beside, module) in [
+            ([10, 10, 10, 10, 10, 4, 16], false, Some(10.)),
+            ([10, 10, 10, 10, 10, 2, 18], false, None),
+            ([10, 10, 10, 20, 12, 14, 14], true, Some(10.)),
+            ([10, 10, 10, 15, 15, 15, 15], true, None),
+            ([1, 1, 1, 1, 1, 1, 0], false, None),
+            ([1, 1, 1, 2, 1, 1, 1], true, Some(8. / 9.)),
+            ([1, 1, 1, 1, 1, 1, 1], true, None),
+        ] {
+            let mut offsets = vec![0, 5];
+            for width in widths {
+                offsets.push(offsets[offsets.len() - 1] + width);
+            }
+            assert_eq!(bullseye_runs(&offsets, 0, beside), module, "{widths:?}");
+        }
+    }
+    #[test]
+    fn a_bullseye_has_a_closed_light_ring() {
+        let ring = |x: usize, y: usize| (x / 4).abs_diff(10).max((y / 4).abs_diff(10));
+        let image = |cut: fn(usize, usize) -> bool| -> Vec<bool> {
+            (0..84 * 84)
+                .map(|i| (i % 84, i / 84))
+                .map(|(x, y)| ring(x, y).is_multiple_of(2) && ring(x, y) <= 4 && !cut(x, y))
+                .collect()
+        };
+        let center = Center {
+            x: 42.,
+            y: 42.,
+            module: 4.,
+            support: 1,
+            texture: false,
+        };
+        let is_closed = |cut| has_closed_ring(&image(cut), [84, 84], &center);
+        assert!(is_closed(|_, _| false));
+        // A gap that leads out through both dark rings, and one through the inner ring only.
+        assert!(!is_closed(|x, y| (40..44).contains(&x) && y < 40));
+        assert!(!is_closed(
+            |x, y| (40..44).contains(&x) && (32..36).contains(&y)
+        ));
     }
 }

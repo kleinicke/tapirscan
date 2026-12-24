@@ -13,8 +13,9 @@ pub(crate) struct Components<'a> {
     most: f32,
     /// The number of the component traced at each pixel of the window, from 1.
     labels: Vec<u8>,
-    /// The pixels and the hull of each component that lies inside the window.
-    traced: Vec<Option<(usize, Vec<[f32; 2]>)>>,
+    /// The number of pixels and the first and last one per row of each component that lies
+    /// inside the window.
+    traced: Vec<Option<(usize, Vec<[usize; 2]>)>>,
 }
 
 impl<'a> Components<'a> {
@@ -30,9 +31,9 @@ impl<'a> Components<'a> {
         }
     }
 
-    /// The number, the pixels and the hull of the component at `[x, y]`, unless it reaches
-    /// the border of the window or is too large.
-    pub(crate) fn at(&mut self, [x, y]: [usize; 2]) -> Option<(u8, usize, &[[f32; 2]])> {
+    /// The number and the pixels of the component at `[x, y]`, unless it reaches the border
+    /// of the window or is too large.
+    pub(crate) fn at(&mut self, [x, y]: [usize; 2]) -> Option<(u8, usize)> {
         let [left, top, right, bottom] = self.window;
         if x <= left || y <= top || x + 1 >= right || y + 1 >= bottom {
             return None;
@@ -43,19 +44,37 @@ impl<'a> Components<'a> {
             let traced = self.trace([x, y], label);
             self.traced.push(traced);
         }
-        let (count, hull) = self.traced[usize::from(label) - 1].as_ref()?;
-        Some((label, *count, hull))
+        let (count, _) = self.traced[usize::from(label) - 1].as_ref()?;
+        Some((label, *count))
     }
 
-    fn trace(&mut self, [x, y]: [usize; 2], label: u8) -> Option<(usize, Vec<[f32; 2]>)> {
+    /// The convex hull of the component `number` that [`Self::at`] returned.
+    pub(crate) fn hull(&self, number: u8) -> Vec<[f32; 2]> {
+        let traced = self.traced[usize::from(number) - 1].as_ref();
+        // Row endpoints preserve the convex hull of the complete pixel squares.
+        let mut boundary = Vec::new();
+        for (y, &[a, b]) in traced.map_or(&[][..], |(_, rows)| rows).iter().enumerate() {
+            if a > b {
+                continue;
+            }
+            let y = usize_f32(y + self.window[1]);
+            boundary.extend([
+                [usize_f32(a), y],
+                [usize_f32(b) + 1., y],
+                [usize_f32(b) + 1., y + 1.],
+                [usize_f32(a), y + 1.],
+            ]);
+        }
+        dm_detect::hull(boundary)
+    }
+
+    fn trace(&mut self, [x, y]: [usize; 2], label: u8) -> Option<(usize, Vec<[usize; 2]>)> {
         let (bits, width, labels) = (self.bits, self.width, &mut self.labels);
         let [left, top, right, bottom] = self.window;
         let span = right - left;
-        let height = bottom - top;
         let color = bits[y * width + x];
         let mut stack = vec![(x, y)];
-        let mut row_min = vec![right; height];
-        let mut row_max = vec![left; height];
+        let mut rows = vec![[right, left]; bottom - top];
         let mut count = 0;
         while let Some((x, y)) = stack.pop() {
             let row = (y - top) * span;
@@ -85,8 +104,8 @@ impl<'a> Components<'a> {
             if usize_f32(count) > self.most {
                 return None;
             }
-            row_min[y - top] = row_min[y - top].min(a);
-            row_max[y - top] = row_max[y - top].max(b - 1);
+            let [first, last] = rows[y - top];
+            rows[y - top] = [first.min(a), last.max(b - 1)];
             // Four-connected component: adjacent rows overlap this span exactly.
             for yy in [y - 1, y + 1] {
                 let row = (yy - top) * span;
@@ -106,21 +125,7 @@ impl<'a> Components<'a> {
                 }
             }
         }
-        // Row endpoints preserve the convex hull of the complete pixel squares.
-        let mut boundary = Vec::new();
-        for (y, (&a, &b)) in row_min.iter().zip(&row_max).enumerate() {
-            if a == right {
-                continue;
-            }
-            let y = usize_f32(y + top);
-            boundary.extend([
-                [usize_f32(a), y],
-                [usize_f32(b) + 1., y],
-                [usize_f32(b) + 1., y + 1.],
-                [usize_f32(a), y + 1.],
-            ]);
-        }
-        Some((count, dm_detect::hull(boundary)))
+        Some((count, rows))
     }
 }
 
@@ -134,11 +139,11 @@ pub(crate) fn quad(
     [least, most]: [f32; 2],
 ) -> Option<Quad> {
     let mut components = Components::new(bits, width, window, most);
-    let (_, count, hull) = components.at(seed)?;
+    let (number, count) = components.at(seed)?;
     if usize_f32(count) < least {
         return None;
     }
-    dm_detect::quad(hull.to_vec())
+    dm_detect::quad(components.hull(number))
 }
 
 #[cfg(test)]
@@ -180,7 +185,7 @@ mod tests {
                 for most in [2000., 200., 30.] {
                     let mut components = Components::new(&bits, w, [0, 0, w, w], most);
                     let inside = usize_f32(pixels.len()) <= most;
-                    let expected = inside.then_some((1, pixels.len(), hull.as_slice()));
+                    let expected = inside.then_some((1, pixels.len()));
                     // Every other pixel of the component finds the first trace again, also
                     // the part that a component too large was not traced to.
                     for &(x, y) in &pixels {
@@ -188,6 +193,7 @@ mod tests {
                         assert_eq!(found.is_some(), inside);
                         assert!(found.is_none() || found == expected);
                     }
+                    assert!(!inside || components.hull(1) == hull);
                 }
             }
         }
