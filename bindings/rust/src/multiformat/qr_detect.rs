@@ -871,57 +871,70 @@ pub(crate) fn binarize_midrange(gray: &[u8], w: usize, h: usize) -> Vec<bool> {
     }
     let cell = (w.max(h) / SAMPLES).max(1);
     let (columns, rows) = (w.div_ceil(cell), h.div_ceil(cell));
-    let grid = |value: &dyn Fn(usize, usize) -> [u32; 2]| -> Vec<[u32; 2]> {
-        (0..columns * rows)
-            .map(|i| value(i % columns, i / columns))
-            .collect()
-    };
-    let around = |x: usize, y: usize| {
-        let across = x.saturating_sub(REACH)..(x + REACH + 1).min(columns);
-        (y.saturating_sub(REACH)..(y + REACH + 1).min(rows))
-            .flat_map(move |row| across.clone().map(move |column| row * columns + column))
-    };
-    let samples = grid(&|x, y| {
-        let at = |cells: usize, limit: usize| (cells * cell + cell / 2).min(limit - 1);
-        [u32::from(gray[at(y, h) * w + at(x, w)]); 2]
+    let at = |cells: usize, limit: usize| (cells * cell + cell / 2).min(limit - 1);
+    let samples = (0..columns * rows).map(|i| {
+        let sample = u32::from(gray[at(i / columns, h) * w + at(i % columns, w)]);
+        [sample, sample, 1]
     });
-    let ranges = grid(&|x, y| {
-        around(x, y).fold([u32::MAX, 0], |[low, high], i| {
-            [low.min(samples[i][0]), high.max(samples[i][1])]
-        })
+    let sides = [columns, rows];
+    let ranges = around(samples.collect(), sides, REACH, |a, b| {
+        [a[0].min(b[0]), a[1].max(b[1]), 1]
     });
     let [low, high] = ranges.iter().fold([u32::MAX, 0], |[low, high], range| {
         [low.min(range[0]), high.max(range[1])]
     });
     let least_contrast = LEAST_CONTRAST.min((high - low).div_ceil(2)).max(NOISE);
-    let cuts: Vec<u8> = grid(&|x, y| {
-        let [low, high, count] = around(x, y).fold([0; 3], |[low, high, count], i| {
-            [low + ranges[i][0], high + ranges[i][1], count + 1]
-        });
+    let sums = around(ranges, sides, REACH, |a, b| {
+        [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+    });
+    let cut = |[low, high, count]: [u32; 3]| {
         let flat = high - low < least_contrast * count;
-        [if flat {
+        if flat {
             0
         } else {
             (low + high) / (2 * count) + 1
-        }; 2]
-    })
-    .into_iter()
-    .map(|[cut, _]| u8::try_from(cut).unwrap_or(u8::MAX))
-    .collect();
+        }
+    };
+    let cuts: Vec<u8> = sums
+        .into_iter()
+        .map(|sum| u8::try_from(cut(sum)).unwrap_or(u8::MAX))
+        .collect();
     let mut out = vec![false; w * h];
-    for (y, (bits, row)) in out
-        .chunks_exact_mut(w)
-        .zip(gray.chunks_exact(w))
-        .enumerate()
-    {
-        let cuts = &cuts[y / cell * columns..];
-        for ((bits, row), &cut) in bits.chunks_mut(cell).zip(row.chunks(cell)).zip(cuts) {
-            for (bit, &pixel) in bits.iter_mut().zip(row) {
+    // The cut of every pixel of a row, the same in all rows of a cell.
+    let mut line = Vec::with_capacity(w);
+    let lines = out.chunks_mut(cell * w).zip(gray.chunks(cell * w));
+    for ((bits, gray), cuts) in lines.zip(cuts.chunks_exact(columns)) {
+        line.clear();
+        for &cut in cuts {
+            line.resize(w.min(line.len() + cell), cut);
+        }
+        for (bits, row) in bits.chunks_exact_mut(w).zip(gray.chunks_exact(w)) {
+            for ((bit, &pixel), &cut) in bits.iter_mut().zip(row).zip(&line) {
                 *bit = pixel < cut;
             }
         }
     }
     out
+}
+/// Each of `values`, which lie in `columns` and `rows`, joined with those up to `reach`
+/// away on every side.
+fn around(
+    mut values: Vec<[u32; 3]>,
+    [columns, rows]: [usize; 2],
+    reach: usize,
+    join: impl Fn([u32; 3], [u32; 3]) -> [u32; 3],
+) -> Vec<[u32; 3]> {
+    // First along the rows and then along the columns.
+    for (step, count) in [(1, columns), (columns, rows)] {
+        let near = |i: usize| {
+            let at = i / step % count;
+            let from = i - at.min(reach) * step;
+            let more = at.min(reach) + (count - 1 - at).min(reach);
+            (1..=more).fold(values[from], |all, k| join(all, values[from + k * step]))
+        };
+        values = (0..values.len()).map(near).collect();
+    }
+    values
 }
 /// Compares each pixel with the mean of the 33 by 33 pixels around it.
 ///
@@ -2347,6 +2360,69 @@ pub(crate) mod policy_tests {
             super::binarize_midrange(&[10, 200, 10, 200, 10, 200], 3, 2),
             [true, false, true, false, true, false]
         );
+    }
+    /// The midrange image by its definition: every cell looks at all cells around it.
+    fn midrange_reference(gray: &[u8], w: usize, h: usize) -> Vec<bool> {
+        let cell = (w.max(h) / 32).max(1);
+        let cells = [w, h].map(|side| side.div_ceil(cell));
+        let near = |x: usize, y: usize| {
+            let [xs, ys] = [(x, cells[0]), (y, cells[1])]
+                .map(|(at, end)| at.saturating_sub(4)..(at + 5).min(end));
+            ys.flat_map(move |y| xs.clone().map(move |x| (x, y)))
+        };
+        let sample = |(x, y): (usize, usize)| {
+            let [x, y] = [(x, w), (y, h)].map(|(at, end)| (at * cell + cell / 2).min(end - 1));
+            u32::from(gray[y * w + x])
+        };
+        let range = |(x, y): (usize, usize)| {
+            let samples = || near(x, y).map(sample);
+            [samples().min().unwrap(), samples().max().unwrap()]
+        };
+        let every = || (0..cells[1]).flat_map(|y| (0..cells[0]).map(move |x| sample((x, y))));
+        let all = every().max().unwrap() - every().min().unwrap();
+        let least = 32.min(all.div_ceil(2)).max(16);
+        let mut cuts = std::collections::HashMap::new();
+        (0..w * h)
+            .map(|i| {
+                let at = (i % w / cell, i / w / cell);
+                let cut = *cuts.entry(at).or_insert_with(|| {
+                    let ranges: Vec<_> = near(at.0, at.1).map(range).collect();
+                    let [low, high] = [0, 1].map(|end| ranges.iter().map(|r| r[end]).sum::<u32>());
+                    let count = u32::try_from(ranges.len()).unwrap();
+                    let flat = high - low < least * count;
+                    if flat {
+                        0
+                    } else {
+                        (low + high) / (2 * count) + 1
+                    }
+                });
+                u32::from(gray[i]) < cut
+            })
+            .collect()
+    }
+    #[test]
+    fn the_midrange_image_follows_the_cells_around_each_one() {
+        let mut state = 1_u32;
+        for (w, h) in [
+            (1, 1),
+            (7, 3),
+            (31, 33),
+            (64, 5),
+            (90, 130),
+            (200, 67),
+            (333, 97),
+        ] {
+            for spread in [20, 60, 256] {
+                let gray: Vec<u8> = (0..w * h)
+                    .map(|_| {
+                        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                        u8::try_from((state >> 16) % spread).unwrap()
+                    })
+                    .collect();
+                let expected = midrange_reference(&gray, w, h);
+                assert!(super::binarize_midrange(&gray, w, h) == expected, "{w}x{h}");
+            }
+        }
     }
     #[test]
     fn settled_modes_still_read_a_symbol_in_shadow_but_not_one_inverted() {
