@@ -3,6 +3,7 @@
 //! and a contrast and paper level that change slowly along the row, as under glare.
 use super::{Code, Pattern, QUIET, Row, SUB, Symbology, decode, short, width};
 use crate::multiformat::blur::{System, bell, dot, phi};
+use crate::multiformat::light::Light;
 use crate::multiformat::linear::Read;
 use crate::multiformat::numeric::{f32_usize, usize_f32};
 use std::{array::from_fn, iter, ops::Range};
@@ -304,7 +305,9 @@ impl<'a> Whole<'a> {
         let modules = self.modules();
         let at = |i| self.row.at(self.level, self.at(modules, module(i)));
         self.seen = (0..self.count()).map(at).collect();
-        self.light = Light::new(&self.draw(false).dark, &self.seen);
+        let dark = self.draw(false).dark;
+        let light = Light::new(&dark, &self.seen, 0..dark.len(), [0.1, 0.3]);
+        self.light = if light.blank { Light::NONE } else { light };
     }
 
     fn draw(&self, changes: bool) -> Drawn {
@@ -595,109 +598,5 @@ impl Shapes {
     /// Module of sample `k` from the start of the character.
     fn module(&self, k: usize) -> f32 {
         (usize_f32(k) + 0.5) * (self.width + 2.) / usize_f32(self.count) - 1.
-    }
-}
-
-const GAINS: usize = 7;
-const BASES: usize = 4;
-
-/// `seen = gain * drawn + base`, where both change slowly along the row: values at even
-/// distances and straight lines between them.
-#[derive(Clone, Copy)]
-struct Light {
-    gain: [f32; GAINS],
-    base: [f32; BASES],
-    /// Mean square of the row's variation, and the share of it left.
-    variation: f32,
-    residual: f32,
-}
-
-/// The values at even distances around `t`, from 0 to 1, and the share of the second.
-fn between(t: f32, count: usize) -> (usize, f32) {
-    let at = t.clamp(0., 1.) * usize_f32(count - 1);
-    let first = f32_usize(at).min(count - 2);
-    (first, at - usize_f32(first))
-}
-
-impl Light {
-    const NONE: Self = Self {
-        gain: [1.; GAINS],
-        base: [0.; BASES],
-        variation: 1.,
-        residual: 1.,
-    };
-
-    fn new(drawn: &[f32], seen: &[f32]) -> Self {
-        const N: usize = GAINS + BASES;
-        /// How much neighbouring values are drawn together.
-        const TIES: [f32; 2] = [0.1, 0.3];
-        /// Least gain, as a share of the greatest: less is no print.
-        const MIN_GAIN: f32 = 0.15;
-        let n = usize_f32(seen.len());
-        let mut system = System::<N>::EMPTY;
-        for (i, (&dark, &seen)) in drawn.iter().zip(seen).enumerate() {
-            let t = usize_f32(i) / (n - 1.);
-            let (g, second) = between(t, GAINS);
-            let (b, other) = between(t, BASES);
-            let b = GAINS + b;
-            let row = [
-                (g, dark * (1. - second)),
-                (g + 1, dark * second),
-                (b, 1. - other),
-                (b + 1, other),
-            ];
-            for (k, &(x, factor)) in row.iter().enumerate() {
-                system.right[x] += factor * seen;
-                for &(y, other) in &row[..=k] {
-                    system.matrix[x][y] += factor * other;
-                }
-            }
-        }
-        for (range, tie) in [0..GAINS, GAINS..N].into_iter().zip(TIES) {
-            let strength = tie * n / usize_f32(range.len());
-            for i in range.start..range.end - 1 {
-                system.matrix[i][i] += strength;
-                system.matrix[i + 1][i + 1] += strength;
-                system.matrix[i + 1][i] -= strength;
-            }
-        }
-        let Some(found) = system.solve(1e-5, 1e-6) else {
-            return Self::NONE;
-        };
-        let mut light = Self {
-            gain: from_fn(|i| found[i]),
-            base: from_fn(|i| found[GAINS + i]),
-            variation: 1.,
-            residual: 1.,
-        };
-        let most = light.gain.into_iter().fold(0., f32::max);
-        if light.gain.iter().any(|&g| g <= MIN_GAIN * most) {
-            return Self::NONE;
-        }
-        let mean = seen.iter().sum::<f32>() / n;
-        light.variation = seen.iter().map(|v| (v - mean).powi(2)).sum::<f32>() / n + 1e-6;
-        light.residual = light.left(drawn, seen, 0..seen.len());
-        light
-    }
-
-    /// Share of the row's variation left in the samples `range`.
-    fn left(&self, drawn: &[f32], seen: &[f32], range: Range<usize>) -> f32 {
-        let last = usize_f32(seen.len() - 1);
-        let count = usize_f32(range.len());
-        let left = range.map(|i| {
-            let (gain, base) = self.at(usize_f32(i) / last);
-            (seen[i] - gain * drawn[i] - base).powi(2)
-        });
-        left.sum::<f32>() / count / self.variation
-    }
-
-    /// Gain and base at a share `t` of the row.
-    fn at(&self, t: f32) -> (f32, f32) {
-        let (g, second) = between(t, GAINS);
-        let (b, other) = between(t, BASES);
-        (
-            self.gain[g] + second * (self.gain[g + 1] - self.gain[g]),
-            self.base[b] + other * (self.base[b + 1] - self.base[b]),
-        )
     }
 }

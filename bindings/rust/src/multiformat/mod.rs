@@ -38,6 +38,7 @@ pub mod intelligent_mail;
 pub mod japan_post;
 pub mod kix;
 pub mod korea_post;
+mod light;
 pub mod linear;
 mod linear_geometry;
 mod linear_tables;

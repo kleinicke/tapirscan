@@ -7,7 +7,10 @@
 //! symbol's ends, perspective, bends, blur and bar growth. A read needs the whole symbol to
 //! fit, the digits to lead every other number that passes the check, hardly any number that
 //! fails it to fit better, and no other placement to fit nearly as well with another number.
+//! A symbol that hardly misfits is read again in a light that changes along it, as on
+//! creased or shaded packages.
 use crate::multiformat::blur::{System, bell, dot, interpolate, phi};
+use crate::multiformat::light::Light;
 use crate::multiformat::linear::{PARITY, UPC_PARITY};
 use crate::multiformat::numeric::{f32_usize, usize_f32};
 use std::ops::{Range, RangeInclusive};
@@ -34,8 +37,8 @@ const SHORT_BLUR: f32 = 1.4;
 const BENT: f32 = 1.;
 const LOOSE: f32 = 0.15;
 const CLEARER: f32 = 3.;
-/// The greatest darkness behind a UPC-E of number system 1, between that of the ground and of
-/// the bars.
+/// The greatest darkness behind a UPC-E of number system 1 and behind a short symbol in uneven
+/// light, between that of the ground and of the bars.
 const SHADE: f32 = 0.1;
 /// Changes between light and dark along a symbol, in shares of its edges, most of which
 /// strong blur hides and to which noise adds, and the least change that counts, in shares of
@@ -106,20 +109,24 @@ const TAU: f32 = 10.;
 /// The largest residual of a read, and the least lead of one that fits exactly.
 const RESIDUAL: f32 = 0.25;
 const LEAST_LEAD: f32 = 0.005;
+/// How much neighbouring gains and bases of uneven light are drawn together.
+const TIES: [f32; 2] = [0.05; 2];
 /// The share of the least lead from which on an EAN-13 is a doubtful read, and the largest
 /// residual of one.
 const DOUBTFUL: f32 = 0.5;
 const DOUBTFUL_RESIDUAL: f32 = 0.1;
+/// The largest residual of a symbol in uneven light before its refinement.
+const UNEVEN: f32 = 0.12;
 /// How much better than the read a number that fails the check may fit, in leads.
 const MAX_SHORT: f32 = 0.1;
 /// The misfit of the worst digit in leads and in misfits of the middle one from which on a
 /// covered or shifted stretch of the row, rather than noise, has chosen it: sooner in a short
 /// symbol, whose other digits leave more numbers to choose from, in a doubtful one, as a cover
-/// is the same in all rows, and in one placed by a path, which bends around a cover.
-const WORST: [f32; 2] = [0.7, 5.];
-const WORST_SHORT: [f32; 2] = [0.5, 3.];
+/// is the same in all rows, and in one placed by a path, which bends around a cover. Then the
+/// same in uneven light, which hides part of a cover.
+const WORST: [[[f32; 2]; 2]; 2] = [[[0.7, 5.], [0.5, 3.]], [[0.5, 0.], [0.35, 0.]]];
 /// The largest misfit of the guard bars of a short symbol, which parts of longer codes and the
-/// negative of a UPC-E have in part only.
+/// negative of a UPC-E have in part only, and of any in uneven light.
 const ENDS: f32 = 0.055;
 /// How much larger the residual of another number at the other placement kept must be.
 const RIVAL: f32 = 1.3;
@@ -198,14 +205,14 @@ impl Symbol {
         same(0..half) && (self == Self::Upce || same(half..2 * half))
     }
     /// The least lead of a read with this residual: the fewer digits a symbol has, the more
-    /// often another number fits it as well by chance.
-    fn least_lead(self, residual: f32) -> f32 {
-        let slope = match self {
-            Self::Ean13 => 1.25,
-            Self::Ean8 => 2.,
-            Self::Upce => 3.,
+    /// often another number fits it as well by chance. `uneven` light hides more of a misfit.
+    fn least_lead(self, residual: f32, uneven: bool) -> f32 {
+        let [even, share] = match self {
+            Self::Ean13 => [1.25, 0.3],
+            Self::Ean8 => [2., 0.7],
+            Self::Upce => [3., 0.7],
         };
-        LEAST_LEAD + slope * residual * residual
+        LEAST_LEAD + residual * if uneven { share } else { even * residual }
     }
     /// The symbol drawn with each of [`SIGMAS`], once for all rows.
     fn templates(self) -> &'static [Template] {
@@ -413,6 +420,7 @@ fn search(symbol: Symbol, profile: &[f32], inner: [f32; 2], search: Search) -> O
             .map(|&(s, template)| (mirrored(s), template))
             .collect()
     };
+    let hope = HOPE[usize::from(search.part)][usize::from(symbol != Symbol::Ean13)];
     let mut trials: Vec<Trial> = Vec::new();
     for (placements, reversed) in [(forwards, false), (backwards, true)] {
         let trial =
@@ -425,14 +433,13 @@ fn search(symbol: Symbol, profile: &[f32], inner: [f32; 2], search: Search) -> O
             trials.push(reader.trial(reader.through(&stops), &templates[0], reversed));
         }
     }
-    let hope = HOPE[usize::from(search.part)][usize::from(symbol != Symbol::Ean13)];
     // Keep the best trials; whether they can still become a read.
     let rank = |trials: &mut Vec<Trial>, kept: usize, round: usize| {
-        trials.sort_by(|a, b| a.fit.residual.total_cmp(&b.fit.residual));
+        trials.sort_by(|a, b| a.light.residual.total_cmp(&b.light.residual));
         trials.truncate(kept);
         trials
             .first()
-            .is_some_and(|t| t.fit.residual <= hope[round.min(2)])
+            .is_some_and(|t| t.light.residual <= hope[round.min(2)])
     };
     let decode = |trials: &mut [Trial]| {
         for trial in trials.iter_mut().filter(|t| !t.settled) {
@@ -442,41 +449,58 @@ fn search(symbol: Symbol, profile: &[f32], inner: [f32; 2], search: Search) -> O
     if !rank(&mut trials, REFINED, 0) {
         return None;
     }
-    for round in 0..ROUNDS {
-        for trial in trials.iter_mut().filter(|t| !t.settled) {
-            readers[usize::from(trial.reversed)].refine(trial);
+    let refine = |trials: &mut Vec<Trial>| {
+        for round in 0..ROUNDS {
+            for trial in trials.iter_mut().filter(|t| !t.settled) {
+                readers[usize::from(trial.reversed)].refine(trial);
+            }
+            if !rank(trials, (REFINED >> round).max(2), round + 1) {
+                return false;
+            }
+            decode(trials);
+            if trials.iter().all(|t| t.settled) {
+                break;
+            }
         }
-        if !rank(&mut trials, (REFINED >> round).max(2), round + 1) {
+        true
+    };
+    let read = |trials: &[Trial]| {
+        let best = trials.first().filter(|t| {
+            let reader = &readers[usize::from(t.reversed)];
+            // Parts of longer codes look like short symbols, more so in uneven light.
+            let part = symbol.like_a_half(t.number) || t.uneven && symbol != Symbol::Ean13;
+            t.convinces(symbol, search.part)
+                && (symbol == Symbol::Ean13 || t.clear(symbol))
+                && reader.fits_evenly(t)
+                && (!part || reader.shade_behind(t) < SHADE)
+        })?;
+        let other = |t: &Trial| t.number != best.number;
+        let close = |t: &Trial| t.light.residual < RIVAL * best.light.residual;
+        if trials.iter().any(|t| other(t) && close(t)) {
             return None;
         }
-        decode(&mut trials);
-        if trials.iter().all(|t| t.settled) {
-            break;
-        }
+        let State { left, right, .. } = best.state;
+        Some(Found {
+            text: symbol.text(best.number),
+            ends: if best.reversed {
+                [last - left, last - right]
+            } else {
+                [left, right]
+            },
+            clear: best.clear(symbol),
+        })
+    };
+    let found = refine(&mut trials).then(|| read(&trials)).flatten();
+    if found.is_some() {
+        return found;
     }
-    let best = trials.first().filter(|t| {
-        let reader = &readers[usize::from(t.reversed)];
-        t.convinces(symbol, search.part)
-            && (symbol == Symbol::Ean13 || t.clear(symbol))
-            && reader.fits_evenly(t)
-            && (!symbol.like_a_half(t.number) || reader.shade_behind(t) < SHADE)
-    })?;
-    if trials
-        .iter()
-        .any(|t| t.number != best.number && t.fit.residual < RIVAL * best.fit.residual)
-    {
-        return None;
+    for trial in &mut trials {
+        readers[usize::from(trial.reversed)].relight(trial);
     }
-    let State { left, right, .. } = best.state;
-    Some(Found {
-        text: symbol.text(best.number),
-        ends: if best.reversed {
-            [last - left, last - right]
-        } else {
-            [left, right]
-        },
-        clear: best.clear(symbol),
-    })
+    let near = |t: &Trial| t.light.residual < UNEVEN;
+    (trials.iter().any(near) && refine(&mut trials))
+        .then(|| read(&trials))
+        .flatten()
 }
 
 /// Places where `row` turns lighter or darker by [`CHANGE`] of its contrast within `inner`.
@@ -904,7 +928,9 @@ struct Trial {
     /// Whether the symbol runs from the end of the row to its start.
     reversed: bool,
     seen: Vec<f32>,
-    fit: Fit,
+    light: Light,
+    /// Whether the light changes along the symbol.
+    uneven: bool,
     number: Number,
     /// Costs per digit by which the next number that passes the check fits worse, and the
     /// best without a check better.
@@ -918,10 +944,10 @@ impl Trial {
     /// Whether the digits lead by `share` of the least lead.
     fn leads(&self, symbol: Symbol, share: f32) -> bool {
         let bent = self.state.curve.iter().any(|by| by.abs() > BENT);
-        let loose = self.state.traced && self.fit.residual > LOOSE;
+        let loose = self.state.traced && self.light.residual > LOOSE;
         let doubtful = bent || loose || symbol.like_a_half(self.number);
         let clearer = if doubtful { CLEARER } else { 1. };
-        self.lead > share * clearer * symbol.least_lead(self.fit.residual)
+        self.lead > share * clearer * symbol.least_lead(self.light.residual, self.uneven)
     }
 
     fn clear(&self, symbol: Symbol) -> bool {
@@ -930,12 +956,13 @@ impl Trial {
 
     /// Whether the drawn symbol explains the row, or `part` of it, and its digits lead.
     fn convinces(&self, symbol: Symbol, part: bool) -> bool {
-        let residual = self.fit.residual;
+        let residual = self.light.residual;
         let close = residual < CLOSE;
         let even = self.state.growth.abs() <= SHORT_GROWTH;
         residual < RESIDUAL
             && !symbol.even(self.number)
-            && (self.clear(symbol) || residual < DOUBTFUL_RESIDUAL && self.leads(symbol, DOUBTFUL))
+            && (self.clear(symbol)
+                || !self.uneven && residual < DOUBTFUL_RESIDUAL && self.leads(symbol, DOUBTFUL))
             && self.short <= MAX_SHORT * self.lead
             && match (symbol, part) {
                 (Symbol::Ean13, _) => true,
@@ -1228,7 +1255,7 @@ impl Reader<'_> {
     fn aligned(&self, state: State, template: &Template) -> State {
         let Template { drawn, sets, .. } = template;
         let seen = self.observe(state);
-        let normal = Fit::levels(drawn, &seen, &self.spans()).normalized(&seen);
+        let normal = Light::level(drawn, &seen, &self.spans()).normalized(&seen);
         // The middles of all parts of the symbol, and their costs at each shift.
         let mut parts: Vec<(f32, Shifts)> = Vec::new();
         let mut add = |at: usize, length: usize, cost: &dyn Fn(&[f32]) -> f32| {
@@ -1309,12 +1336,13 @@ impl Reader<'_> {
     fn trial(&self, state: State, template: &Template, reversed: bool) -> Trial {
         let state = self.aligned(state, template);
         let seen = self.observe(state);
-        let fit = Fit::levels(&template.drawn, &seen, &self.spans());
+        let light = Light::level(&template.drawn, &seen, &self.spans());
         let mut trial = Trial {
             state,
             reversed,
             seen,
-            fit,
+            light,
+            uneven: false,
             number: 0,
             lead: 0.,
             short: 0.,
@@ -1328,25 +1356,24 @@ impl Reader<'_> {
     /// blur of the last bar.
     fn shade_behind(&self, trial: &Trial) -> f32 {
         let State { left, right, .. } = trial.state;
-        let Fit {
-            gain, base, slope, ..
-        } = trial.fit;
         let pitch = (right - left) / usize_f32(self.symbol.modules());
         let end = (QUIET + self.symbol.modules()) * SUB;
         let samples = end + SUB..end + 7 * SUB;
         let count = usize_f32(samples.len());
+        let last = usize_f32(self.samples() - 1);
         let dark = samples.map(|i| {
             let seen = interpolate(self.dark, left + place(i) * pitch);
-            (seen - base - slope * usize_f32(i)) / gain
+            let (gain, base) = trial.light.at(usize_f32(i) / last);
+            (seen - base) / gain
         });
         dark.sum::<f32>() / count
     }
 
     /// Whether no digit fits so much worse than the others that it may be another one, and a
-    /// short symbol has its guard bars.
+    /// short symbol or one in uneven light has its guard bars.
     fn fits_evenly(&self, trial: &Trial) -> bool {
         let drawn = self.draw(trial.number, trial.state);
-        let seen = trial.fit.normalized(&trial.seen);
+        let seen = trial.light.normalized(&trial.seen);
         let misfit = |at: usize, length: usize| {
             let span = (QUIET + at) * SUB..(QUIET + at + length) * SUB;
             let pairs = seen[span.clone()].iter().zip(&drawn[span]);
@@ -1354,7 +1381,7 @@ impl Reader<'_> {
         };
         let short = self.symbol != Symbol::Ean13;
         let mut guards = self.symbol.guards().iter();
-        if short && guards.any(|&(at, length, _)| misfit(at, length) > ENDS) {
+        if (short || trial.uneven) && guards.any(|&(at, length, _)| misfit(at, length) > ENDS) {
             return false;
         }
         let mut misfits: Vec<f32> = (0..self.symbol.count())
@@ -1363,7 +1390,7 @@ impl Reader<'_> {
         misfits.sort_by(f32::total_cmp);
         let worst = misfits[misfits.len() - 1];
         let sooner = short || trial.state.traced || !trial.clear(self.symbol);
-        let [leads, middles] = if sooner { WORST_SHORT } else { WORST };
+        let [leads, middles] = WORST[usize::from(trial.uneven)][usize::from(sooner)];
         worst <= leads * trial.lead || worst <= middles * misfits[misfits.len() / 2]
     }
 
@@ -1375,13 +1402,33 @@ impl Reader<'_> {
 
     /// Choose them from the `sets` drawn for the state.
     fn choose(&self, trial: &mut Trial, sets: &[Set; 3]) {
-        let normal = trial.fit.normalized(&trial.seen);
+        let normal = trial.light.normalized(&trial.seen);
         let ([(cost, number), (next, _)], free) = self.numbers(&normal, sets);
         trial.lead = next - cost;
         trial.short = cost - free;
         trial.settled = number == trial.number;
         trial.number = number;
-        trial.fit = Fit::new(&self.draw(number, trial.state), &trial.seen);
+        trial.light = self.light(trial.uneven, number, trial.state, &trial.seen);
+    }
+
+    /// The light in which `seen` shows a number.
+    fn light(&self, uneven: bool, number: Number, state: State, seen: &[f32]) -> Light {
+        let drawn = self.draw(number, state);
+        if uneven {
+            Light::new(&drawn, seen, 0..seen.len(), TIES)
+        } else {
+            Light::even(&drawn, seen)
+        }
+    }
+
+    /// Choose the digits again in uneven light, which the guard bars show first.
+    fn relight(&self, trial: &mut Trial) {
+        let drawn = self.draw(trial.number, trial.state);
+        let guards = self.spans().into_iter().flatten();
+        trial.light = Light::new(&drawn, &trial.seen, guards, TIES);
+        trial.uneven = true;
+        self.decode(trial);
+        trial.settled = false;
     }
 
     /// Fit the state to the digits.
@@ -1414,12 +1461,11 @@ impl Reader<'_> {
             })
         };
         let (before, after) = (aside(-SIDE), aside(SIDE));
-        let Fit {
-            gain, base, slope, ..
-        } = trial.fit;
+        let last = usize_f32(self.samples() - 1);
         let mut system = System::<UNKNOWNS>::EMPTY;
         for (i, seen) in trial.seen.iter().enumerate() {
             let t = place(i) / modules;
+            let (gain, base) = trial.light.at(usize_f32(i) / last);
             let rise = (after[i] - before[i]) / (2. * SIDE);
             let [left, right, tau, first, second] = trial.state.moves(t).map(|by| -by * rise);
             let row = [
@@ -1434,7 +1480,7 @@ impl Reader<'_> {
                 gain,
                 gain * (2. * t - 1.),
             ];
-            system.add(&row, seen - gain * drawn[i] - base - slope * usize_f32(i));
+            system.add(&row, seen - gain * drawn[i] - base);
         }
         let Some(step) = system.solve(DAMPING, 1e-3) else {
             return false;
@@ -1442,11 +1488,11 @@ impl Reader<'_> {
         for share in [1., 0.35] {
             let state = trial.state.moved(&step, share, pitch);
             let seen = self.observe(state);
-            let fit = Fit::new(&self.draw(trial.number, state), &seen);
-            let saved = trial.fit.residual - fit.residual;
+            let light = self.light(trial.uneven, trial.number, state, &seen);
+            let saved = trial.light.residual - light.residual;
             if saved > 0. {
-                let much = saved > LEAST_GAIN * trial.fit.residual;
-                (trial.state, trial.seen, trial.fit) = (state, seen, fit);
+                let much = saved > LEAST_GAIN * trial.light.residual;
+                (trial.state, trial.seen, trial.light) = (state, seen, light);
                 return much;
             }
         }
@@ -1502,78 +1548,10 @@ fn digit(number: Number, i: usize) -> usize {
     usize::try_from(number >> (4 * i) & 15).unwrap_or(0)
 }
 
-/// A drawn row scaled to a seen one: `seen = gain * drawn + base + slope * sample`.
-#[derive(Clone, Copy)]
-struct Fit {
-    /// Share of the variance of the seen row left by the drawn one.
-    residual: f32,
-    gain: f32,
-    base: f32,
-    slope: f32,
-}
-
-impl Fit {
-    fn new(drawn: &[f32], seen: &[f32]) -> Self {
-        let n = usize_f32(seen.len());
-        let centre = (n - 1.) / 2.;
-        let places = n * (n * n - 1.) / 12.;
-        let mut sums = [0_f32; 7];
-        for (i, (&d, &s)) in drawn.iter().zip(seen).enumerate() {
-            let x = usize_f32(i) - centre;
-            for (sum, term) in sums
-                .iter_mut()
-                .zip([d, s, d * d, s * s, d * s, d * x, s * x])
-            {
-                *sum += term;
-            }
-        }
-        let [d, s, dd, ss, ds, dx, sx] = sums;
-        // Both without their mean and trend.
-        let cross = ds - d * s / n - dx * sx / places;
-        let drawn = (dd - d * d / n - dx * dx / places).max(1e-3);
-        let seen = (ss - s * s / n - sx * sx / places).max(1e-3);
-        let gain = (cross / drawn).max(1e-3);
-        let slope = (sx - gain * dx) / places;
-        Self {
-            residual: 1. - cross.max(0.) * cross / (drawn * seen),
-            gain,
-            base: (s - gain * d) / n - slope * centre,
-            slope,
-        }
-    }
-    /// The gain and base from the samples of `spans` alone.
-    fn levels(drawn: &[f32], seen: &[f32], spans: &[Range<usize>]) -> Self {
-        let pick = |row: &[f32]| -> Vec<f32> {
-            spans
-                .iter()
-                .flat_map(|s| &row[s.clone()])
-                .copied()
-                .collect()
-        };
-        let (drawn, seen) = (pick(drawn), pick(seen));
-        let n = usize_f32(drawn.len());
-        let (d, s) = (drawn.iter().sum::<f32>(), seen.iter().sum::<f32>());
-        let gain = (dot(&drawn, &seen) - d * s / n) / (dot(&drawn, &drawn) - d * d / n);
-        let gain = gain.max(1.);
-        let base = (s - gain * d) / n;
-        Self {
-            residual: 1.,
-            gain,
-            base,
-            slope: 0.,
-        }
-    }
-    fn normalized(&self, seen: &[f32]) -> Vec<f32> {
-        seen.iter()
-            .enumerate()
-            .map(|(i, v)| (v - self.base - self.slope * usize_f32(i)) / self.gain)
-            .collect()
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{Fit, LOOSE, State, Symbol, Trial, encode, on_wide_margins, read};
+    use super::{LOOSE, State, Symbol, Trial, encode, on_wide_margins, read};
+    use crate::multiformat::light::Light;
     use crate::multiformat::numeric::usize_f32;
 
     const EAN13: &str = "10100011010100111010111101111010001001011001101010100001010000101000010111010010000101100110101";
@@ -1688,18 +1666,16 @@ mod tests {
                 growth: 0.,
                 traced,
             };
+            let mut light = Light::NONE;
+            light.residual = residual;
             let trial = Trial {
                 state,
                 reversed: false,
                 seen: Vec::new(),
-                fit: Fit {
-                    residual,
-                    gain: 1.,
-                    base: 0.,
-                    slope: 0.,
-                },
+                light,
+                uneven: false,
                 number: 0x0004_0063_8133_3931,
-                lead: 2. * Symbol::Ean13.least_lead(residual),
+                lead: 2. * Symbol::Ean13.least_lead(residual, false),
                 short: 0.,
                 settled: true,
             };
@@ -1737,6 +1713,24 @@ mod tests {
                 assert_eq!(found.as_deref(), Some(expected));
                 row.reverse();
             }
+        }
+    }
+
+    #[test]
+    fn a_symbol_partly_in_glare_reads() {
+        for (symbol, modules, expected) in [
+            (Symbol::Ean13, EAN13, "4006381333931"),
+            (Symbol::Ean8, EAN8, "73513537"),
+            (Symbol::Upce, UPCE, "04252614"),
+        ] {
+            let mut row = row(modules);
+            let last = usize_f32(row.len() - 1);
+            for (i, v) in row.iter_mut().enumerate() {
+                // The contrast falls to half within the middle fifth of the row.
+                let glare = (usize_f32(i) / last * 5. - 2.).clamp(0., 1.) / 2.;
+                *v += (210. - *v) * glare;
+            }
+            assert_eq!(text(symbol, &row).as_deref(), Some(expected));
         }
     }
 
