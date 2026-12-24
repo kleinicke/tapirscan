@@ -99,7 +99,7 @@ const LINE_FRACTIONS: [f32; 9] = [0.55, 0.7, 0.4, 0.85, 0.25, 0.62, 0.48, 0.78, 
 /// Read the supplement right of a decoded EAN-13, UPC-A, EAN-8 or UPC-E symbol.
 ///
 /// `polygon` is the main symbol's outline in reading order (start guard edge first);
-/// `format` and `text` its decoded value (`EAN13`, `UPCA`, `EAN8` or `UPCE`). `profiles` bounds the scan
+/// `format` and `text` its decoded value. `profiles` bounds the scan
 /// lines across the symbol height. Returns the supplement digits when confirmed: by the
 /// profiles or, where only bars beside the symbol fit a supplement's first digit or its
 /// own pattern fits no profile, by the run-length reader.

@@ -440,7 +440,7 @@ fn drop_unchecked_fragments(reads: &mut Vec<Read>) {
 
 /// Whether a read is of a linear format; 2D reads do not stop linear recovery.
 fn is_linear_read(read: &Read) -> bool {
-    read.format as u64 & (LINEAR_MASK | GS1_COMPOSITE) != 0
+    read.format as u64 & LINEAR_MASK != 0
 }
 
 /// Drop linear reads of periodic or two-dimensional textures (see [`crate::texture`]). A
@@ -1161,8 +1161,8 @@ mod shared_threshold_tests;
 #[cfg(test)]
 mod texture_tests;
 
-/// An EAN/UPC read if its format is in `mask`; an EAN-13 number that is one of UPC-A becomes
-/// that where UPC-A is selected.
+/// A read if its format is in `mask`; an EAN-13 number that is one of UPC-A becomes that
+/// where UPC-A is selected.
 pub(crate) fn requested(mut read: Read, mask: u64) -> Option<Read> {
     if read.format == Format::Ean13 && mask & UPCA != 0 && read.text.starts_with('0') {
         read.text.remove(0);

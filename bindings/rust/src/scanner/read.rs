@@ -34,7 +34,7 @@ pub(crate) struct Read {
     pub linked: bool,
     #[serde(skip_serializing_if = "Option::is_none", rename = "structuredAppend")]
     pub structured_append: Option<StructuredAppend>,
-    /// Reader-specific diagnostics do not participate in acceptance or ranking.
+    /// How badly the bars fit the read. Some readers accept a read only below a limit.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
