@@ -4,6 +4,7 @@ use crate::multiformat::linear::pattern_error;
 use crate::multiformat::numeric::{f32_u8, f32_usize, usize_f32};
 use crate::multiformat::sampling::Gray;
 use crate::multiformat::{qr_detect, regions, resample, reverse_runs, runs_into, threshold_into};
+use std::array::from_fn;
 
 pub(crate) mod blurred;
 mod lines;
@@ -785,12 +786,8 @@ pub fn proposals(gray: &[u8], w: usize, h: usize) -> (Vec<Proposal>, bool) {
     (ordered, limited)
 }
 
-/// Gray level between the four pixels around a place in the image.
-fn linear(gray: &[u8], w: usize, h: usize, place: [f32; 2]) -> u8 {
-    f32_u8(Gray::new(gray, w, h).between(place).round())
-}
 /// Gray level on the cubic surface through the 16 pixels around a place.
-/// Unlike [`linear`] it keeps the contrast of modules little wider than a pixel.
+/// Unlike [`Gray::levels`] it keeps the contrast of modules little wider than a pixel.
 fn cubic(gray: &[u8], w: usize, h: usize, [x, y]: [f32; 2]) -> u8 {
     let place = |v: f32| {
         let weights = resample::cubic_weights(v - v.floor());
@@ -812,6 +809,9 @@ fn cubic(gray: &[u8], w: usize, h: usize, [x, y]: [f32; 2]) -> u8 {
         .sum();
     f32_u8(sum.round().clamp(0., 255.))
 }
+
+/// Pixels of a crop taken together.
+const LANES: usize = 8;
 
 /// The part of the image in a quad, upright and at `scale` times its size.
 pub fn rectify(
@@ -836,18 +836,26 @@ pub fn rectify(
         ],
         q,
     )?;
+    let image = Gray::new(gray, w, h);
+    let ends = [w, h].map(|side| usize_f32(side - 1));
     let mut pixels = vec![255; width * height];
-    for y in 0..height {
-        for x in 0..width {
-            let [xx, yy] = qr_detect::map(&t, usize_f32(x) + 0.5, usize_f32(y) + 0.5);
-            if xx < 0. || yy < 0. || xx > usize_f32(w) - 1. || yy > usize_f32(h) - 1. {
-                continue;
-            }
-            pixels[y * width + x] = if scale > 1. {
-                cubic(gray, w, h, [xx, yy])
+    for (y, line) in pixels.chunks_exact_mut(width).enumerate() {
+        for (block, pixels) in line.chunks_mut(LANES).enumerate() {
+            let first = usize_f32(block * LANES) + 0.5;
+            let columns = from_fn(|i| first + usize_f32(i));
+            let places = qr_detect::map_row::<LANES>(&t, columns, usize_f32(y) + 0.5);
+            if scale > 1. {
+                for (i, pixel) in pixels.iter_mut().enumerate() {
+                    let place = places.map(|axis| axis[i]);
+                    if (0..2).all(|axis| (0. ..=ends[axis]).contains(&place[axis])) {
+                        *pixel = cubic(gray, w, h, place);
+                    }
+                }
             } else {
-                linear(gray, w, h, [xx, yy])
-            };
+                for (pixel, level) in pixels.iter_mut().zip(image.levels(places)) {
+                    *pixel = f32_u8(level.round());
+                }
+            }
         }
     }
     Some((pixels, width, height, t))
@@ -867,7 +875,8 @@ mod guard_tests {
         for row in line.chunks_mut(8) {
             row[4] = 0;
         }
-        assert!(cubic(&line, 8, 8, [4.4, 3.]) + 10 < linear(&line, 8, 8, [4.4, 3.]));
+        let [linear] = Gray::new(&line, 8, 8).levels([[4.4], [3.]]);
+        assert!(f32::from(cubic(&line, 8, 8, [4.4, 3.])) + 10. < linear);
     }
 
     #[test]

@@ -1063,6 +1063,12 @@ pub fn map(t: &[f32; 8], x: f32, y: f32) -> [f32; 2] {
         (t[3] * x + t[4] * y + t[5]) / z,
     ]
 }
+/// [`map`] at several places of a row: their columns and rows.
+#[inline]
+pub(crate) fn map_row<const N: usize>(t: &[f32; 8], xs: [f32; N], y: f32) -> [[f32; N]; 2] {
+    let z = xs.map(|x| t[6] * x + t[7] * y + 1.);
+    [0, 3].map(|k| std::array::from_fn(|i| (t[k] * xs[i] + t[k + 1] * y + t[k + 2]) / z[i]))
+}
 pub fn sample(
     image: &[bool],
     w: usize,
