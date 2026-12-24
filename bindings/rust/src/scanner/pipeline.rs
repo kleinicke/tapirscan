@@ -2,7 +2,8 @@
 //! vote, then EAN-13, EAN-8 and UPC-E in the gray levels of those that stay unread.
 use super::{
     Effort, Gray, Proposal, Quad,
-    read::Read,
+    formats::BOXED_LINEAR,
+    read::{Read, Region},
     segment_voting::{self, Localized},
 };
 use crate::Format;
@@ -23,6 +24,8 @@ pub(crate) struct Retail {
     /// Boxes of the finer vote over a frame with small reads, when it ran.
     pub fine: Option<Vec<Proposal>>,
     pub reads: Reads,
+    /// The reads of the other linear formats in the rows of the boxes, and their unread regions.
+    pub linear: (Vec<Read>, Vec<Region>),
 }
 
 /// The reads of the retail scan. They are not merged: each keeps the outline that was decoded.
@@ -59,6 +62,7 @@ pub(crate) fn scan(
         ..Reads::default()
     };
     let mut fine = None;
+    let mut linear = (Vec::new(), Vec::new());
     reads.scan_rows(image, &boxes.proposals, coverage, sampler);
     // The first box again, sheared to follow its bars, for what its rows leave unread.
     let whole: Vec<Quad> = reads.whole.iter().map(|read| read.polygon).collect();
@@ -76,6 +80,16 @@ pub(crate) fn scan(
         if reads.long.len() >= SHEET_READS {
             let boxes = without_textures(boxes.more.clone(), image);
             reads.scan_rows(image, &boxes, coverage, sampler);
+        }
+        // Bars of another format hold no retail symbol: its rows cost far less than the gray
+        // levels of its box.
+        let formats = selected & BOXED_LINEAR;
+        if formats != 0 {
+            linear = sampler.with_source_cache(image, |sampler| {
+                super::fast_linear::recover_proposals(image, &boxes.proposals, formats, sampler)
+            });
+            let sure = linear.0.iter().filter(|read| read.can_stop_early());
+            reads.others.extend(sure.map(|read| read.polygon));
         }
         let all = [&boxes.proposals, &boxes.more].map(Vec::as_slice);
         reads.scan_gray(image, selected, coverage, all, sampler);
@@ -95,6 +109,7 @@ pub(crate) fn scan(
         boxes,
         fine,
         reads,
+        linear,
     }
 }
 

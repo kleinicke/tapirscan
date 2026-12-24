@@ -73,7 +73,7 @@ pub(crate) const PRIMARY_RETAIL: u64 = EAN13 | UPCA;
 /// EAN-8 and UPC-E, the short retail formats.
 const SHORT_RETAIL: u64 = EAN8 | UPCE;
 /// Every linear format other than EAN/UPC that is read in localized boxes.
-const BOXED_LINEAR: u64 = LINEAR_MASK & !RETAIL_MASK;
+pub(super) const BOXED_LINEAR: u64 = LINEAR_MASK & !RETAIL_MASK;
 
 mod bar_patches;
 mod composite;

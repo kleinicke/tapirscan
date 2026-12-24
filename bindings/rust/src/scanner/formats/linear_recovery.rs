@@ -351,21 +351,21 @@ impl Scanner {
     ) {
         let mut profiles = std::mem::take(&mut self.fast_profiles);
         profiles.with_source_cache(image, |sampler| {
-            // The retail scan's boxes, or this pass's own segment voting, whose boxes follow
-            // rotated and warped bars.
+            // The boxes and their reads from the retail scan, or from this pass's own segment
+            // voting, whose boxes follow rotated and warped bars. Every non-retail linear format
+            // reuses the localized boxes; Low does the same in its fast path. DataBar and
+            // DataBar Expanded gained most (Low reads them best).
+            let oriented_mask = mask & BOXED_LINEAR;
             let voted;
-            let boxes = if let Some(retail) = retail {
-                &retail.boxes
+            let (boxes, (mut found, mut pending)) = if let Some(retail) = retail {
+                (&retail.boxes, retail.linear.clone())
             } else {
                 voted = segment_voting::localize(image, options.effort, sampler);
-                &voted
+                let boxes = &voted.proposals;
+                let linear = fast_linear::recover_proposals(image, boxes, oriented_mask, sampler);
+                (&voted, linear)
             };
             let proposals = &boxes.proposals;
-            // Every non-retail linear format reuses the localized boxes; Low does the same in
-            // its fast path. DataBar and DataBar Expanded gained most (Low reads them best).
-            let oriented_mask = mask & BOXED_LINEAR;
-            let (mut found, mut pending) =
-                fast_linear::recover_proposals(image, proposals, oriented_mask, sampler);
             if stops_here(image, reads, &found, options) {
                 reads.append(&mut found);
                 if options.include_regions {
