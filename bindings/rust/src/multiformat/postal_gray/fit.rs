@@ -10,14 +10,14 @@ use crate::multiformat::numeric::{f32_usize, usize_f32};
 use std::array::from_fn;
 
 /// The numbers of the unknowns of a step: the places along and across the symbol with the
-/// shared divisor of perspective, the logarithm of the blur, the growth of the bars, the
-/// two levels between the bands, and last the light.
+/// shared divisor of perspective, the logarithms of the blurs along and across it, the growth
+/// of the bars, the two levels between the bands, and last the light.
 const ACROSS: usize = 3;
 const DIVISOR: usize = 6;
 const BLUR: usize = 8;
-const GROWTH: usize = 9;
-const LEVELS: usize = 10;
-const UNKNOWNS: usize = 16;
+const GROWTH: usize = 10;
+const LEVELS: usize = 11;
+const UNKNOWNS: usize = 17;
 
 /// Rounds of fitting and choosing the bars again, and steps of a fit.
 const ROUNDS: usize = 6;
@@ -182,7 +182,8 @@ struct Symbol<'a> {
     states: [Vec<f32>; 2],
     /// Numerators of the module along and of the place across, and the divisor of both.
     map: [f32; 8],
-    blur: f32,
+    /// Along the symbol and across it: motion blurs one of them more.
+    blur: [f32; 2],
     growth: f32,
     levels: [f32; 2],
     light: [f32; 4],
@@ -249,7 +250,7 @@ impl<'a> Symbol<'a> {
             bars,
             states: start.states.clone(),
             map: [rise, 0., middle, 0.5 * bend, across, 0.5, bend, 0.],
-            blur: start.blur,
+            blur: [start.blur; 2],
             growth: 0.,
             levels: start.kind.levels(),
             light: [1., 0., 0., 0.],
@@ -334,7 +335,8 @@ impl<'a> Symbol<'a> {
     }
 
     fn soft(&self) -> [f32; 2] {
-        self.scales().map(|s| s * self.blur)
+        let scales = self.scales();
+        from_fn(|k| scales[k] * self.blur[k])
     }
 
     /// Fit the light to the bars as they lie, and measure what is left.
@@ -365,8 +367,9 @@ impl<'a> Symbol<'a> {
     fn step(&mut self) -> bool {
         /// Where the unknowns besides the places are drawn to, and how strongly, in shares
         /// of the noise.
-        const PULLS: [(usize, f32); 4] = [
+        const PULLS: [(usize, f32); 5] = [
             (BLUR, 1.),
+            (BLUR + 1, 1.),
             (GROWTH, 20.),
             (LEVELS, 200.),
             (LEVELS + 1, 200.),
@@ -398,7 +401,7 @@ impl<'a> Symbol<'a> {
                 [up[0], all[0] - up[0], down[0] - all[0], -down[0]]
             };
             let mut by_height = 0.;
-            let mut by_blur = sum(2);
+            let mut by_blur = 0.;
             for ((z, slope), jump) in edges.into_iter().zip(jumps) {
                 by_height += jump * slope;
                 by_blur -= jump * slope * z * soft[1];
@@ -416,6 +419,7 @@ impl<'a> Symbol<'a> {
                 over,
                 turn * t,
                 turn * v,
+                gain * sum(2),
                 gain * by_blur,
                 gain * sum(3),
                 -gain * jumps[1] * edges[1].1,
@@ -429,7 +433,8 @@ impl<'a> Symbol<'a> {
         }
         let wanted = self.kind.levels();
         let now = [
-            (self.blur / 0.6).ln(),
+            (self.blur[0] / 0.6).ln(),
+            (self.blur[1] / 0.6).ln(),
             self.growth,
             self.levels[0] - wanted[0],
             self.levels[1] - wanted[1],
@@ -446,7 +451,10 @@ impl<'a> Symbol<'a> {
             for (value, step) in next.map.iter_mut().zip(step) {
                 *value += share * step;
             }
-            next.blur = (self.blur * (share * step[BLUR]).clamp(-0.7, 0.7).exp()).clamp(0.3, 4.);
+            next.blur = from_fn(|k| {
+                let more = (share * step[BLUR + k]).clamp(-0.7, 0.7).exp();
+                (self.blur[k] * more).clamp(0.3, 4.)
+            });
             next.growth = (self.growth + share * step[GROWTH]).clamp(-0.3, 0.3);
             next.levels = from_fn(|k| (self.levels[k] + share * step[LEVELS + k]).clamp(0.1, 0.9));
             next.relight();

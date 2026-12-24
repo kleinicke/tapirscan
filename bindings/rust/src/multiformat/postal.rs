@@ -380,6 +380,16 @@ mod tests {
         assert_eq!(texts, ["2500GG30250"]);
     }
 
+    #[test]
+    fn bars_blurred_by_motion_along_the_code_read() {
+        let (gray, width, height) = render_on_paper(&zint_bars(KIX_DUMP), 2.5, 0., 1);
+        let mut moved = gray.clone();
+        for (to, from) in moved.iter_mut().zip(gray.windows(8)) {
+            *to = from.iter().map(|&g| g / 8).sum();
+        }
+        assert_eq!(scan(&moved, width, height, 1, KIX), ["2500GG30250"]);
+    }
+
     // zint --barcode=POSTNET -d 12345 --dump
     const POSTNET_DUMP: [&str; 3] = [
         "80 A0 88 28 20 88 82 22",
