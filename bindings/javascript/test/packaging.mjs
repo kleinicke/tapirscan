@@ -75,7 +75,8 @@ test("package verification rejects WASM files built from different source", asyn
       execFileSync(
         process.execPath,
         [join(temporary, "bindings/javascript/scripts/verify-package.mjs")],
-        { encoding: "utf8", stdio: "pipe" },
+        // Without a limit, a child that never exits would stall the whole test run.
+        { encoding: "utf8", stdio: "pipe", timeout: 60_000 },
       );
     // The copy matches the build, which also proves the verifier's file walk
     // agrees with scripts/build_wasm.py.
