@@ -3,6 +3,7 @@ use crate::format::{
     ALL_FORMATS_MASK, COMMON_LINEAR_MASK, COMMON_MASK, LINEAR_MASK, MATRIX_MASK, RETAIL_MASK,
     SUPPORTED_MASK,
 };
+use crate::multiformat::numeric::usize_f64;
 use serde::{Deserialize, Serialize};
 use std::{fmt, time::Duration};
 
@@ -456,7 +457,8 @@ impl InspectionResult {
         self.barcodes.iter().map(|barcode| barcode.text.as_str())
     }
     /// Map geometry from a reduced scan back to the supplied image.
-    pub(crate) fn restore_geometry(&mut self, [x, y]: [f64; 2], scanned: [usize; 2]) {
+    pub(crate) fn restore_geometry(&mut self, size: [usize; 2], scanned: [usize; 2]) {
+        let [x, y] = [0, 1].map(|axis| usize_f64(size[axis]) / usize_f64(scanned[axis]));
         let barcodes = self.barcodes.iter_mut().map(|barcode| &mut barcode.polygon);
         let regions = self.undecoded.iter_mut().map(|region| &mut region.polygon);
         for point in barcodes.chain(regions).flatten() {

@@ -72,7 +72,6 @@ pub(super) fn read(
 mod tests {
     use super::*;
     use crate::multiformat::numeric::{f32_u8, usize_f32};
-    use crate::scanner::{ScanOptions, Scanner, formats};
 
     /// Elements in modules of a `DataBar` symbol, from a bar on.
     const SYMBOL: &str = "111124241319112125121112111243119313231321111";
@@ -125,40 +124,6 @@ mod tests {
         let mut small = all[1].clone();
         small.polygon = [[80., 100.], [110., 100.], [110., 110.], [80., 110.]];
         assert_eq!(texts(read(&[small]).as_ref()), ["0113454238512455"; 3]);
-    }
-
-    /// The whole scan hands over the pixels of any layout.
-    #[test]
-    fn color_and_padded_images_read_alike() {
-        let (gray, [width, height]) = page(1);
-        for (channels, padding) in [(1, 0), (1, 5), (3, 0), (3, 7)] {
-            let stride = width * channels + padding;
-            let mut data = Vec::new();
-            for row in gray.chunks(width) {
-                data.extend(row.iter().flat_map(|&value| vec![value; channels]));
-                data.resize(data.len() + padding, 0);
-            }
-            let image = crate::Image {
-                data: &data,
-                width,
-                height,
-                channels,
-                stride,
-            };
-            let options = ScanOptions::default();
-            let scan = Scanner::default().scan_formats_typed_with_addons(
-                image,
-                options,
-                DATA_BAR,
-                formats::EanAddOnPolicy::Ignore,
-            );
-            let texts: Vec<_> = scan.barcodes.iter().map(|read| &read.text).collect();
-            assert_eq!(
-                texts,
-                ["0113454238512455"],
-                "{channels} channels, {padding} padding"
-            );
-        }
     }
 
     #[test]

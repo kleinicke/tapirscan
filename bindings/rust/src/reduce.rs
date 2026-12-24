@@ -11,35 +11,46 @@ use crate::Image;
 /// Largest image the engine scans directly; larger images are reduced to fit.
 pub(crate) const WORKING_PIXELS: usize = 32 * 1024 * 1024;
 
-/// A reduced grayscale copy with packed rows. The engine scans luma, so color
-/// would only multiply the reduction work.
-pub(crate) struct Reduced {
-    pixels: Vec<u8>,
-    width: usize,
-    height: usize,
-}
-impl Reduced {
-    pub(crate) fn image(&self) -> Image<'_> {
-        Image::gray(&self.pixels, self.width, self.height)
+/// The pixels of a validated image as the engine scans them, in packed gray rows: the image
+/// itself if it has such rows, or a copy in `buffer`, reduced from an image above
+/// [`WORKING_PIXELS`].
+pub(crate) fn gray<'a>(image: Image<'a>, buffer: &'a mut Vec<u8>) -> Image<'a> {
+    let Image {
+        data,
+        width,
+        height,
+        channels,
+        stride,
+    } = image;
+    let rows = data.chunks(stride).map(|row| &row[..width * channels]);
+    if let Some(mut reduction) = Reduction::new(width, height, channels) {
+        for row in rows.take(height) {
+            reduction.push_row(row);
+        }
+        let [width, height] = [reduction.width, reduction.height];
+        *buffer = reduction.finish();
+        return Image::gray(buffer, width, height);
     }
-    /// Factors from reduced to original coordinates, `[x, y]`.
-    pub(crate) fn scale(&self, [width, height]: [usize; 2]) -> [f64; 2] {
-        [
-            width as f64 / self.width as f64,
-            height as f64 / self.height as f64,
-        ]
+    if channels == 1 && stride == width {
+        return Image::gray(&data[..width * height], width, height);
     }
+    buffer.resize(width * height, 0);
+    for (gray, row) in buffer.chunks_exact_mut(width).zip(rows) {
+        match channels {
+            1 => gray.copy_from_slice(row),
+            3 => luma::<3>(row, gray),
+            _ => luma::<4>(row, gray),
+        }
+    }
+    Image::gray(buffer, width, height)
 }
 
-/// Reduce a validated image above [`WORKING_PIXELS`]; `None` when it already fits.
-pub(crate) fn reduce(image: Image<'_>) -> Option<Reduced> {
-    let mut reduction = Reduction::new(image.width, image.height, image.channels)?;
-    let row = image.width * image.channels;
-    for y in 0..image.height {
-        let start = y * image.stride;
-        reduction.push_row(&image.data[start..start + row]);
+/// The rounded luma of each pixel; a fixed channel count lets the compiler use vectors.
+fn luma<const C: usize>(row: &[u8], gray: &mut [u8]) {
+    for (gray, pixel) in gray.iter_mut().zip(row.as_chunks::<C>().0) {
+        let [red, green, blue] = [pixel[0], pixel[1], pixel[2]].map(u32::from);
+        *gray = ((77 * red + 150 * green + 29 * blue + 128) >> 8) as u8;
     }
-    Some(reduction.finish())
 }
 
 /// Row-at-a-time reduction: source rows arrive top to bottom, and only the few
@@ -50,8 +61,8 @@ pub(crate) struct Reduction {
     source_width: usize,
     source_height: usize,
     channels: usize,
-    width: usize,
-    height: usize,
+    pub(crate) width: usize,
+    pub(crate) height: usize,
     columns: Vec<(usize, [f32; TAPS])>,
     rows: Vec<(usize, [f32; TAPS])>,
     output: Vec<u8>,
@@ -138,15 +149,11 @@ impl Reduction {
         }
     }
 
-    /// The reduced image once every source row has arrived.
-    pub(crate) fn finish(self) -> Reduced {
+    /// The packed gray pixels of the reduced image once every source row has arrived.
+    pub(crate) fn finish(self) -> Vec<u8> {
         debug_assert_eq!(self.received, self.source_height);
         debug_assert!(self.open.is_empty());
-        Reduced {
-            pixels: self.output,
-            width: self.width,
-            height: self.height,
-        }
+        self.output
     }
 
     /// Source dimensions, `[width, height]`.
@@ -199,7 +206,7 @@ fn spans(source: usize, target: usize) -> Vec<(usize, [f32; TAPS])> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Reduction, TAPS, WORKING_PIXELS, add_luma, reduce, spans};
+    use super::{Reduction, TAPS, WORKING_PIXELS, add_luma, gray, spans};
     use crate::Image;
 
     #[test]
@@ -273,14 +280,57 @@ mod tests {
                 3 => Image::rgb(&pixels, width, height),
                 _ => Image::rgba(&pixels, width, height),
             };
-            assert_eq!(reduce(image).unwrap().pixels, whole_image_reference(image));
+            let mut buffer = Vec::new();
+            assert_eq!(gray(image, &mut buffer).data, whole_image_reference(image));
         }
     }
 
     #[test]
-    fn images_within_the_working_size_are_not_copied() {
+    fn packed_gray_images_within_the_working_size_are_not_copied() {
         let pixels = vec![0; 4096 * 8192];
-        assert!(reduce(Image::gray(&pixels, 4096, 8192)).is_none());
+        let mut buffer = Vec::new();
+        let source = gray(Image::gray(&pixels, 4096, 8192), &mut buffer);
+        assert_eq!(source.data.as_ptr(), pixels.as_ptr());
+        assert_eq!(buffer, [0; 0]);
+    }
+
+    #[test]
+    fn colors_and_padded_rows_become_packed_luma() {
+        let mut buffer = vec![123; 300];
+        for channels in [1, 3, 4] {
+            for padding in [0, 1, 7] {
+                let (width, height) = (17, 9);
+                let stride = width * channels + padding;
+                // The last row has no padding.
+                let pixels: Vec<u8> = (0..(height - 1) * stride + width * channels)
+                    .map(|i| (i * 73 + 19) as u8)
+                    .collect();
+                let image = Image {
+                    channels,
+                    stride,
+                    ..Image::gray(&pixels, width, height)
+                };
+                let expected: Vec<u8> = (0..width * height)
+                    .map(|i| &pixels[i / width * stride + i % width * channels..])
+                    .map(|p| match channels {
+                        1 => p[0],
+                        _ => {
+                            ((u32::from(p[0]) * 77
+                                + u32::from(p[1]) * 150
+                                + u32::from(p[2]) * 29
+                                + 128)
+                                / 256) as u8
+                        }
+                    })
+                    .collect();
+                let source = gray(image, &mut buffer);
+                assert_eq!((source.width, source.height), (width, height));
+                assert_eq!((source.channels, source.stride), (1, width));
+                assert_eq!(source.data, expected);
+            }
+        }
+        let white = [255; 12];
+        assert_eq!(gray(Image::rgb(&white, 2, 2), &mut buffer).data, [255; 4]);
     }
 
     #[test]
@@ -291,11 +341,15 @@ mod tests {
             *pixel = [10, 128, 250];
         }
         let image = Image::rgb(&pixels, width, height);
-        let reduced = reduce(image).unwrap();
+        let mut buffer = Vec::new();
+        let reduced = gray(image, &mut buffer);
         assert!(reduced.width * reduced.height <= WORKING_PIXELS);
-        let [x, y] = reduced.scale([image.width, image.height]);
+        let [x, y] = [
+            width as f64 / reduced.width as f64,
+            height as f64 / reduced.height as f64,
+        ];
         assert!((x - y).abs() < 1e-3, "aspect changed: {x} vs {y}");
         // (77 * 10 + 150 * 128 + 29 * 250) / 256 = 106.3
-        assert!(reduced.pixels.iter().all(|&value| value == 106));
+        assert!(reduced.data.iter().all(|&value| value == 106));
     }
 }

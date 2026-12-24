@@ -131,6 +131,7 @@ impl Scanner {
         mask: u64,
         addons: EanAddOnPolicy,
     ) -> EngineScan {
+        debug_assert_eq!([image.channels, image.stride], [1, image.width]);
         matrix_frontend::with_parallel(options.parallel, || {
             let paired = mask & GS1_COMPOSITE != 0;
             if addons == EanAddOnPolicy::Ignore && !paired {
@@ -145,7 +146,7 @@ impl Scanner {
             };
             let mut scan = self.scan_formats_inner(image, all, composite::scan_mask(mask));
             if paired {
-                composite::locate(image, options.effort, &mut scan, &mut self.additional_gray);
+                composite::locate(image, options.effort, &mut scan);
             }
             composite::pair(&mut scan, mask, options.include_regions);
             supplements::apply(image, options, addons, &mut scan);
@@ -192,7 +193,7 @@ impl Scanner {
             return fast_linear::scan(self, image, options, mask);
         }
         let start = crate::timer::Timer::start();
-        let (extras, _) = scan_additional(image, options, mask, &mut self.additional_gray);
+        let (extras, _) = scan_additional(image, options, mask);
         let (mut reads, mut unread) = (Vec::new(), Vec::new());
         let unfinished = merge_extras(extras, options.include_regions, &mut reads, &mut unread);
         if let Some(first) = first_result(image, &reads, &unread, None, options, &start) {
@@ -217,8 +218,7 @@ impl Scanner {
             return first;
         }
         let start = crate::timer::Timer::start();
-        let gray = &mut self.additional_gray;
-        let (mut extras, coverage) = scan_additional(image, options, mask, gray);
+        let (mut extras, coverage) = scan_additional(image, options, mask);
         let matrix_hit = options.stop_after_first && has_verified_matrix(&extras);
         let retail = if !matrix_hit && mask & RETAIL_MASK != 0 {
             Some(self.scan_retail(image, options, &coverage, mask))
@@ -239,21 +239,19 @@ impl Scanner {
         let boxes = retail
             .as_ref()
             .map(|retail| retail.boxes.proposals.as_slice());
-        // Before `recover_linear_regions`, which reuses the gray buffer for its crops.
         if !matrix_hit {
-            let pixels = gray_plane(image, &self.additional_gray);
             if reads.is_empty() || !options.stop_after_first {
                 let size = [image.width, image.height];
                 let effort = options.effort;
                 extras.extend(bar_patches::read(
-                    pixels, size, mask, effort, &reads, &extras,
+                    image.data, size, mask, effort, &reads, &extras,
                 ));
             }
             if mask & DATA_MATRIX != 0
                 && reads.is_empty()
                 && extras.iter().all(|scan| scan.barcodes.is_empty())
             {
-                data_matrix_averaged_copies(pixels, image, &mut extras);
+                data_matrix_averaged_copies(image, &mut extras);
             }
         }
         let had_extras = !extras.is_empty();
@@ -579,50 +577,6 @@ fn unread_boxes(options: ScanOptions, boxes: &[Proposal]) -> Vec<Region> {
     boxes.map(|b| Region::unknown(b.polygon)).collect()
 }
 
-// Source rows are validated before conversion. Specializing the channel count
-// lets the compiler vectorize the exact integer luminance calculation.
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "Weighted bytes plus 128 are at most 65408; shifting eight bits is at most 255."
-)]
-fn gray_rows<const CHANNELS: usize>(image: Image<'_>, gray: &mut [u8]) {
-    for (source, target) in image
-        .data
-        .chunks(image.stride)
-        .zip(gray.chunks_mut(image.width))
-    {
-        for (pixel, value) in source[..image.width * CHANNELS]
-            .as_chunks::<CHANNELS>()
-            .0
-            .iter()
-            .zip(target)
-        {
-            *value = ((u32::from(pixel[0]) * 77
-                + u32::from(pixel[1]) * 150
-                + u32::from(pixel[2]) * 29
-                + 128)
-                >> 8) as u8;
-        }
-    }
-}
-
-fn gray_image(image: Image<'_>, gray: &mut Vec<u8>) {
-    gray.resize(image.width * image.height, 0);
-    match image.channels {
-        1 => {
-            for (source, target) in image
-                .data
-                .chunks(image.stride)
-                .zip(gray.chunks_mut(image.width))
-            {
-                target.copy_from_slice(&source[..image.width]);
-            }
-        }
-        3 => gray_rows::<3>(image, gray),
-        _ => gray_rows::<4>(image, gray),
-    }
-}
-
 /// Scan a bilinearly enlarged copy for QR, with results in source coordinates.
 fn upscaled_qr_retry(
     pixels: &[u8],
@@ -807,32 +761,22 @@ pub(crate) fn covered(polygon: &Quad, coverage: &[Quad]) -> bool {
         .any(|quad| polygon.iter().all(|point| contains_point(*point, quad)))
 }
 
-/// The frame as one contiguous gray plane: itself, or else the copy `gray` that
-/// [`scan_additional`] made of it.
-fn gray_plane<'a>(image: Image<'a>, gray: &'a [u8]) -> &'a [u8] {
-    if image.channels == 1 && image.stride == image.width {
-        &image.data[..image.width * image.height]
-    } else {
-        gray
-    }
-}
-
 /// Broad selections also retain the existing full-image readers, including their
 /// complementary linear detections. Pure `Common1D` never pays for this pass. `reads` are
 /// those of the localized boxes.
 pub(crate) fn fast_additional(
-    scanner: &mut Scanner,
     image: Image<'_>,
     options: ScanOptions,
     mask: u64,
     reads: &[Read],
 ) -> (Vec<Read>, Vec<Region>) {
-    let (mut scans, _) = scan_additional(image, options, mask, &mut scanner.additional_gray);
+    let (mut scans, _) = scan_additional(image, options, mask);
     if !(options.stop_after_first && scans.iter().any(|scan| !scan.barcodes.is_empty())) {
-        let pixels = gray_plane(image, &scanner.additional_gray);
         let size = [image.width, image.height];
         let effort = options.effort;
-        scans.extend(bar_patches::read(pixels, size, mask, effort, reads, &scans));
+        scans.extend(bar_patches::read(
+            image.data, size, mask, effort, reads, &scans,
+        ));
     }
     let mut reads = Vec::new();
     let mut unread = Vec::new();
@@ -903,12 +847,7 @@ fn halved_scan(
     clippy::too_many_lines,
     reason = "Keep shared grayscale, initial readers and bounded recovery ordered together."
 )]
-fn scan_additional(
-    image: Image<'_>,
-    options: ScanOptions,
-    mask: u64,
-    gray: &mut Vec<u8>,
-) -> (Vec<Scan>, Vec<Quad>) {
+fn scan_additional(image: Image<'_>, options: ScanOptions, mask: u64) -> (Vec<Scan>, Vec<Quad>) {
     let ScanOptions {
         effort,
         stop_after_first,
@@ -932,18 +871,11 @@ fn scan_additional(
         } else {
             LINEAR_MASK & !PRIMARY_RETAIL
         };
-    // Localized recovery runs on the original image. Only the readers here and the caller's
-    // `DataBar` patches use the grayscale copy.
     let whole_image = swept | matrix;
     if whole_image == 0 {
         return (Vec::new(), Vec::new());
     }
-    let pixels = if image.channels == 1 && image.stride == image.width {
-        &image.data[..image.width * image.height]
-    } else {
-        gray_image(image, gray);
-        gray.as_slice()
-    };
+    let pixels = image.data;
     let mut scans = Vec::new();
     let mut coverage = Vec::new();
     let groups = reader_groups(swept, matrix, effort);
@@ -1093,7 +1025,7 @@ fn merge_extras(
 /// on area-averaged copies, which also take the corner-refining search.
 /// They are read with the lean limits of `DetectorMode::AveragedDataMatrixCopy`, the finer
 /// one only on full-sensor photos.
-fn data_matrix_averaged_copies(pixels: &[u8], image: Image<'_>, scans: &mut Vec<Scan>) {
+fn data_matrix_averaged_copies(image: Image<'_>, scans: &mut Vec<Scan>) {
     /// Pixel count from which a frame counts as a full-sensor photo, above 4K video.
     const PHOTO_PIXELS: usize = 10_000_000;
     let long = image.width.max(image.height);
@@ -1109,7 +1041,7 @@ fn data_matrix_averaged_copies(pixels: &[u8], image: Image<'_>, scans: &mut Vec<
             mode: DetectorMode::AveragedDataMatrixCopy,
         };
         let size = [image.width, image.height];
-        let (out_size, smaller) = averaged_pixels(pixels, size, target);
+        let (out_size, smaller) = averaged_pixels(image.data, size, target);
         let mut retry = scan_reader(&smaller, out_size, request);
         scale_polygons(&mut retry, out_size, size);
         let read = !retry.barcodes.is_empty();
@@ -1254,7 +1186,7 @@ mod fragment_tests {
 mod result_tests;
 
 #[cfg(test)]
-mod grayscale_reuse_tests;
+mod shared_threshold_tests;
 
 #[cfg(test)]
 mod texture_tests;

@@ -193,7 +193,7 @@ pub(crate) fn scan(
         reads.retain(Read::can_stop_early);
     }
     if !accepted_first && mask & !BOXES_ONLY != 0 {
-        let (additional, regions) = formats::fast_additional(scanner, image, options, mask, &reads);
+        let (additional, regions) = formats::fast_additional(image, options, mask, &reads);
         reads.extend(additional);
         unread.extend(regions);
     }

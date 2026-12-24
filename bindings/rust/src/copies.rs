@@ -80,7 +80,7 @@ impl Copy {
             column,
             row,
         };
-        copy.sample(&luma(image), image.width, image.height);
+        copy.sample(image.data, image.width, image.height);
         Some(copy)
     }
 
@@ -126,22 +126,6 @@ impl Copy {
     }
 }
 
-fn luma(image: Image<'_>) -> Vec<u8> {
-    let mut gray = Vec::with_capacity(image.width * image.height);
-    for y in 0..image.height {
-        let start = y * image.stride;
-        let row = &image.data[start..start + image.width * image.channels];
-        if image.channels == 1 {
-            gray.extend_from_slice(row);
-        } else {
-            gray.extend(row.chunks_exact(image.channels).map(|p| {
-                ((u32::from(p[0]) * 77 + u32::from(p[1]) * 150 + u32::from(p[2]) * 29) >> 8) as u8
-            }));
-        }
-    }
-    gray
-}
-
 #[cfg(test)]
 mod tests {
     use super::{Copy, alterations};
@@ -151,11 +135,11 @@ mod tests {
     #[test]
     fn copies_map_back_to_the_source() {
         let (width, height) = (200, 120);
-        let mut pixels = vec![255_u8; width * height * 3];
+        let mut pixels = vec![255_u8; width * height];
         for y in 40..60 {
-            pixels[(y * width + 130) * 3..(y * width + 160) * 3].fill(0);
+            pixels[y * width + 130..y * width + 160].fill(0);
         }
-        let source = Image::rgb(&pixels, width, height);
+        let source = Image::gray(&pixels, width, height);
         let copies: Vec<_> = alterations(width, height)
             .map(|alteration| Copy::new(source, alteration).unwrap())
             .collect();

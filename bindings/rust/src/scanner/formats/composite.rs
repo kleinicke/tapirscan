@@ -26,8 +26,6 @@ use crate::scanner::geometry::overlap_quads;
 use crate::scanner::{Effort, Image, read};
 use crate::types::{Barcode, Composite, EngineScan, Format, UndecodedRegion};
 
-use super::gray_image;
-
 /// Linear formats that carry a composite component.
 pub(super) const LINEAR: u64 =
     EAN13 | EAN8 | UPCA | UPCE | DATA_BAR | DATA_BAR_LIMITED | DATA_BAR_EXPANDED | CODE128;
@@ -592,7 +590,7 @@ fn components(
 
 /// Add the components beside the linear reads of `scan` that can carry one,
 /// as `GS1Composite` reads for [`pair`].
-pub(super) fn locate(image: Image<'_>, effort: Effort, scan: &mut EngineScan, gray: &mut Vec<u8>) {
+pub(super) fn locate(image: Image<'_>, effort: Effort, scan: &mut EngineScan) {
     let copies: Vec<(Copy, bool)> = scan
         .barcodes
         .iter()
@@ -628,34 +626,31 @@ pub(super) fn locate(image: Image<'_>, effort: Effort, scan: &mut EngineScan, gr
         .sum();
     if copies.len() > 1 && pixels > (image.width * image.height).max(f64_usize(MAX_COPY_PIXELS)) {
         // So many candidates that one pass over the frame is cheaper.
-        gray_image(image, gray);
         let wide = copies.iter().any(|&(_, wide)| wide);
         add(
-            components(gray, [image.width, image.height], wide, effort),
+            components(image.data, [image.width, image.height], wide, effort),
             &|point| point,
         );
     } else {
-        let mut pixels = Vec::new();
+        let (mut crop, mut pixels) = (Vec::new(), Vec::new());
         for (copy, wide) in &copies {
             let [x0, y0, x1, y1] = copy.bounds(image.width, image.height);
             if x1 <= x0 || y1 <= y0 {
                 continue;
             }
-            let crop = Image {
-                data: &image.data[y0 * image.stride + x0 * image.channels..],
-                width: x1 - x0,
-                height: y1 - y0,
-                ..image
-            };
-            gray_image(crop, gray);
+            let size = [x1 - x0, y1 - y0];
+            crop.clear();
+            for row in image.data.chunks(image.width).take(y1).skip(y0) {
+                crop.extend_from_slice(&row[x0..x1]);
+            }
             // Reduce a much larger source first, so that bilinear samples see
             // all of its pixels.
             let factor = f64_usize((copy.reduction() / 2.).round()).max(1);
             if factor > 1 {
-                let (reduced, size) = reduce(gray, [crop.width, crop.height], factor);
+                let (reduced, size) = reduce(&crop, size, factor);
                 copy.render(&reduced, size, [x0, y0], factor, &mut pixels);
             } else {
-                copy.render(gray, [crop.width, crop.height], [x0, y0], 1, &mut pixels);
+                copy.render(&crop, size, [x0, y0], 1, &mut pixels);
             }
             add(components(&pixels, copy.size, *wide, effort), &|point| {
                 copy.point(point)

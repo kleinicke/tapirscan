@@ -125,6 +125,8 @@ pub fn inspect<'a>(image: impl Into<Image<'a>>) -> Result<InspectionResult, Erro
 pub struct Scanner {
     options: ScannerOptions,
     engine: scanner::Scanner,
+    /// The gray copy of the last image, kept for its memory.
+    gray: Vec<u8>,
 }
 
 impl Default for Scanner {
@@ -144,6 +146,7 @@ impl Scanner {
         Self {
             options,
             engine: scanner::Scanner::default(),
+            gray: Vec::new(),
         }
     }
 
@@ -220,15 +223,10 @@ impl Scanner {
         }
         let start = timer::Timer::start();
         let size = input.reduction.source_size();
-        let reduced = input.reduction.finish();
-        let mut result = self.run_source(
-            &start,
-            reduced.image(),
-            Some(&reduced),
-            size,
-            options,
-            diagnostics,
-        )?;
+        let [width, height] = [input.reduction.width, input.reduction.height];
+        let pixels = input.reduction.finish();
+        let source = Image::gray(&pixels, width, height);
+        let mut result = self.run_source(&start, source, size, options, diagnostics)?;
         // Like `inspect`, report the reduction and the scan, but not the caller's
         // time spent producing rows.
         result.elapsed += input.reducing;
@@ -243,26 +241,20 @@ impl Scanner {
     ) -> Result<InspectionResult, Error> {
         let start = timer::Timer::start();
         image.validate()?;
-        // Images above the working size are scanned as an area-averaged copy.
-        let reduced = reduce::reduce(image);
-        let source = reduced.as_ref().map_or(image, reduce::Reduced::image);
-        self.run_source(
-            &start,
-            source,
-            reduced.as_ref(),
-            [image.width, image.height],
-            options,
-            diagnostics,
-        )
+        let mut buffer = std::mem::take(&mut self.gray);
+        let source = reduce::gray(image, &mut buffer);
+        let size = [image.width, image.height];
+        let result = self.run_source(&start, source, size, options, diagnostics);
+        self.gray = buffer;
+        result
     }
 
-    /// Scan `source`, the supplied image or its reduction, reporting results in the
-    /// coordinates of the supplied `size`.
+    /// Scan `source`, the [`reduce::gray`] pixels of an image of `size`, reporting results in
+    /// the coordinates of that image.
     fn run_source(
         &mut self,
         start: &timer::Timer,
         source: Image<'_>,
-        reduced: Option<&reduce::Reduced>,
         size: [usize; 2],
         options: ScanOptions,
         diagnostics: bool,
@@ -289,8 +281,9 @@ impl Scanner {
             result.barcodes.truncate(1);
         }
         drop_misreads_of_checked(&mut result.barcodes);
-        if let Some(reduced) = reduced {
-            result.restore_geometry(reduced.scale(size), [source.width, source.height]);
+        let scanned = [source.width, source.height];
+        if scanned != size {
+            result.restore_geometry(size, scanned);
         }
         result.elapsed = start.elapsed();
         Ok(result)

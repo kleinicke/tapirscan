@@ -85,6 +85,5 @@ pub(crate) const SHEET_READS: usize = 8;
 #[derive(Default)]
 pub struct Scanner {
     localizer: stripes::Detector,
-    additional_gray: Vec<u8>,
     fast_profiles: fast_profile::Sampler,
 }
