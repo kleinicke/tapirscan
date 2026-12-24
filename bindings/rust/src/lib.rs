@@ -336,7 +336,8 @@ impl Scanner {
     }
 
     /// High's scans of altered [`copies`] of `source`: add each read that lies on none of
-    /// the reads so far. The copies' undecoded regions are not reported.
+    /// the reads so far. The copies' undecoded regions are not reported. A few matrix or
+    /// stacked symbols read so far are blanked: error correction leaves nothing to improve.
     fn scan_copies(
         &mut self,
         start: &timer::Timer,
@@ -346,10 +347,19 @@ impl Scanner {
         result: &mut InspectionResult,
     ) -> Result<(), Error> {
         use crate::scanner::formats::covers as read_covers;
+        let mut pixels = std::borrow::Cow::Borrowed(source.data);
         for alteration in copies::alterations(source.width, source.height) {
             if stop_after_first && !result.barcodes.is_empty() {
                 break;
             }
+            let matrix = |read: &&Barcode| read.format as u64 & Formats::MATRIX.bits() != 0;
+            let reads = result.barcodes.iter().filter(matrix);
+            if reads.clone().count() <= copies::MOST_BLANKED {
+                for read in reads {
+                    copies::blank(pixels.to_mut(), source.width, &read.polygon);
+                }
+            }
+            let source = Gray::new(&pixels, source.width, source.height);
             let Some(copy) = copies::Copy::new(source, alteration) else {
                 continue;
             };

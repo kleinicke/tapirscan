@@ -21,6 +21,10 @@ const MAX_SIDE: f64 = 65_535.;
 /// turning a long strip would otherwise surround it with a huge empty frame.
 const MAX_GROWTH: usize = 4;
 
+/// Most reads that are blanked before a copy is made. On sheets of more symbols the read
+/// ones help to find their neighbours.
+pub(crate) const MOST_BLANKED: usize = 4;
+
 /// How a copy differs from the image.
 #[derive(Clone, Copy)]
 pub(crate) struct Alteration {
@@ -42,6 +46,30 @@ pub(crate) fn alterations(width: usize, height: usize) -> impl Iterator<Item = A
         degrees: 0.,
     });
     std::iter::once(turned).chain(enlarged)
+}
+
+/// Blank the quad on the `pixels` of an image: fill it with the lightest level within.
+pub(crate) fn blank(pixels: &mut [u8], width: usize, quad: &Quad) {
+    let height = pixels.len() / width;
+    let spans = (0..height).filter_map(|y| {
+        let level = y as f64 + 0.5;
+        let crossings = (0..4).filter_map(|side| {
+            let ([x, from], [end, to]) = (quad[side], quad[(side + 1) % 4]);
+            ((from <= level) != (to <= level)).then(|| x + (end - x) * (level - from) / (to - from))
+        });
+        let [left, right] = crossings
+            .fold([f64::INFINITY, 0.], |[left, right], x| {
+                [x.min(left), x.max(right)]
+            })
+            .map(|x| x.clamp(0., width as f64).round() as usize);
+        (left < right).then_some(y * width + left..y * width + right)
+    });
+    let spans: Vec<_> = spans.collect();
+    let within = spans.iter().flat_map(|span| &pixels[span.clone()]);
+    let lightest = within.copied().max().unwrap_or_default();
+    for span in spans {
+        pixels[span].fill(lightest);
+    }
 }
 
 /// A grayscale copy with packed rows.
@@ -129,7 +157,38 @@ impl Copy {
 
 #[cfg(test)]
 mod tests {
-    use super::{Copy, Gray, alterations};
+    use super::{Copy, Gray, alterations, blank};
+
+    /// A turned dark square disappears and nothing around it changes, even if it
+    /// reaches beyond the image.
+    #[test]
+    fn a_blanked_quad_is_as_light_as_its_paper() {
+        for center in [20., 3.] {
+            let [quad, larger] = [8., 9.].map(|r| {
+                [[-r, 0.], [0., -r], [r, 0.], [0., r]].map(|[x, y]| [center + x, 20. + y])
+            });
+            let mut pixels: Vec<u8> = (0..40 * 40)
+                .map(|at| {
+                    let away = [at % 40, at / 40].map(|v| f64::from(v) + 0.5);
+                    let away = (away[0] - center).abs() + (away[1] - 20.).abs();
+                    if away < 8. {
+                        30
+                    } else if away < 9.5 {
+                        200
+                    } else {
+                        90
+                    }
+                })
+                .collect();
+            let before = pixels.clone();
+            blank(&mut pixels, 40, &larger);
+            let expected = before.iter().map(|&v| if v == 30 { 200 } else { v });
+            assert!(pixels.iter().copied().eq(expected));
+            pixels.clone_from(&before);
+            blank(&mut pixels, 40, &quad.map(|p| p.map(|v| v + 100.)));
+            assert_eq!(pixels, before);
+        }
+    }
 
     /// A dark block keeps its place on both copies.
     #[test]
