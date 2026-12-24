@@ -1345,15 +1345,26 @@ mod tests {
 
     #[test]
     fn a_flat_symbol_between_the_sampled_rows_is_located() {
-        // Rows of two lines: 18 of 2,400 lines, of which every twelfth is probed.
-        let (symbol, w, _) = grid::tests::render(true, 3., 0.6);
-        let lines: Vec<&[u8]> = symbol.chunks(w).skip(8).take(72).step_by(4).collect();
-        for y in 1200..1212 {
-            let mut pixels = vec![255; w * 2400];
-            pixels[y * w..][..lines.len() * w].copy_from_slice(&lines.concat());
-            let (found, _) = pdf_localize::proposals(&pixels, w, 2400);
-            assert!(!found.is_empty(), "line {y}");
-        }
+        // The places of 18 at which `height` lines with every fourth line of a symbol,
+        // which falls by `slope`, give no proposal.
+        let missed = |module, slope, height| {
+            let (symbol, w, _) = grid::tests::render(true, module, 0.6);
+            let places = (1200..1218).filter(|top| {
+                let mut pixels = vec![255; w * height];
+                for (y, line) in symbol.chunks(w).skip(8).take(72).step_by(4).enumerate() {
+                    for (x, &pixel) in line.iter().enumerate() {
+                        pixels[(top + y + f32_usize(usize_f32(x) * slope)) * w + x] = pixel;
+                    }
+                }
+                pdf_localize::proposals(&pixels, w, height).0.is_empty()
+            });
+            places.count()
+        };
+        // Every twelfth line is probed.
+        assert_eq!(missed(3., 0., 2400), 0);
+        // Every eighteenth line is probed, and few of them cross the whole start pattern.
+        let slanted = missed(2., 0.3, 3600);
+        assert!(slanted < 18, "{slanted}");
     }
 
     #[test]

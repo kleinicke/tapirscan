@@ -527,9 +527,9 @@ fn guard_strips(lines: &lines::Lines, step: usize, fine: usize) -> ([Strips; 6],
     // localization time.
     let bands = guard_bands(lines, step, fine);
     let whole = bands == [(0, lines.height)];
-    // A guard strip that has too few points to fit gets rows at a third of
-    // the step until it does, so flat symbols spanning only a few sampled
-    // rows still localize.
+    // A guard strip that has too few points to fit gets every row until it
+    // does, and rows at a third of the step beside it, so flat symbols
+    // spanning only a few sampled rows still localize.
     let (mut next_y, mut dense_until) = (0, 0);
     // Rows on which a first match may still ask for closer rows.
     let mut first_matches = FLAT_BANDS;
@@ -609,7 +609,7 @@ fn guard_strips(lines: &lines::Lines, step: usize, fine: usize) -> ([Strips; 6],
         }
         if matched && fine < step {
             dense_until = dense_until.max(y + step);
-            next_y = y + fine;
+            next_y = y + 1;
         }
     }
     (slots, limited)
