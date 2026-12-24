@@ -179,7 +179,7 @@ fn direction(gx: i16, gy: i16, edge: u32) -> u16 {
 }
 
 /// The [`direction`] of the Scharr gradient of every pixel but the border's, where it is above
-/// `edge`.
+/// `edge`. The levels are sums of up to four pixels, so that a gradient stays within 16 * 1020.
 fn directions(g: &[u16], w: usize, h: usize, edge: u32) -> Vec<u16> {
     let mut bins = vec![0; w * h];
     let step = |a: u16, b: u16| b as i16 - a as i16;

@@ -168,7 +168,9 @@ fn read_box(
 /// Most pixels of a box and its surroundings that get even light.
 const MOST_EVENED: usize = 1 << 19;
 
-/// The [`read_box`] of the part of the image around the box, with even light.
+/// The [`read_box`] of the part of the image around the box, with even light. That also
+/// brings out what covers a code, and only the check digit or the fixed shapes of the
+/// characters tell the numbers made up there: ITF and Codabar have neither.
 fn read_evened(
     image: Gray<'_>,
     mut best: Proposal,
@@ -187,7 +189,7 @@ fn read_evened(
     let levels = even_light::evened(image, part);
     let even = Gray::new(&levels, right - left, bottom - top);
     best.polygon = best.polygon.map(|[x, y]| [x - origin[0], y - origin[1]]);
-    let mut reads = read_box(even, best, true, mask, sampler);
+    let mut reads = read_box(even, best, true, mask & !(ITF | CODABAR), sampler);
     for read in &mut reads {
         for corner in read.sources.iter_mut().chain([&mut read.polygon]).flatten() {
             *corner = [corner[0] + origin[0], corner[1] + origin[1]];
@@ -250,8 +252,8 @@ impl Scanner {
 
     /// The last pass over a frame in which nothing at all was read: the best box of a vote that
     /// counts faint edges as well, then the best ones of a vote on a finer raster, which a
-    /// sheet of small symbols needs. Either goes on while its boxes read. The very first box is
-    /// also read with even light. The gray levels of the boxes `tried` read no retail symbol
+    /// sheet of small symbols needs. Either goes on while its boxes read. The first box without a
+    /// read is also read with even light. The gray levels of the boxes `tried` read no retail symbol
     /// before.
     pub(super) fn look_again(
         &mut self,
@@ -504,5 +506,42 @@ mod inside_fraction_tests {
         assert!((inside_fraction(&diamond, 100, 100) - 0.25).abs() < 1e-9);
         let outside = [[200., 10.], [240., 10.], [240., 30.], [200., 30.]];
         assert!(inside_fraction(&outside, 100, 100).abs() < 1e-9);
+    }
+}
+
+#[cfg(test)]
+mod read_evened_tests {
+    use super::*;
+    use crate::multiformat::gray_ean::encode;
+    use crate::multiformat::numeric::f64_u8;
+
+    /// A symbol away from the image's corner, in a light that falls to a tenth along it.
+    #[test]
+    fn reads_get_their_place_in_the_image() {
+        let bars = encode(&[4, 0, 0, 3, 9, 9, 4, 1, 5, 5, 4, 8, 6]);
+        let (width, height) = (600, 260);
+        let [left, top, right, bottom] = [170, 90, 170 + 3 * 95, 190];
+        let pixels: Vec<u8> = (0..width * height)
+            .map(|at| {
+                let [x, y] = [at % width, at / width];
+                let bar = (top..bottom).contains(&y)
+                    && (left..right).contains(&x)
+                    && bars[(x - left) / 3] > 0.5;
+                let light = 250. * 0.1_f64.powf(usize_f64(x) / usize_f64(width));
+                f64_u8(if bar { light * 0.5 } else { light })
+            })
+            .collect();
+        let edges = [left, top, right, bottom].map(usize_f64);
+        let polygon = [[0, 1], [2, 1], [2, 3], [0, 3]].map(|c| c.map(|i: usize| edges[i]));
+        let image = Gray::new(&pixels, width, height);
+        let best = Proposal { polygon, score: 1. };
+        let mut sampler = fast_profile::Sampler::default();
+        let reads = read_evened(image, best, RETAIL_MASK, &mut sampler);
+        assert_eq!(reads.len(), 1);
+        assert_eq!(reads[0].text, "4003994155486");
+        for (corner, drawn) in reads[0].polygon.iter().zip(polygon) {
+            let away = [0, 1].map(|i| (corner[i] - drawn[i]).abs());
+            assert!(away[0] < 6. && away[1] < 12., "{:?}", reads[0].polygon);
+        }
     }
 }
