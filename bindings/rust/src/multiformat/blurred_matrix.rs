@@ -48,6 +48,10 @@ const WORK: usize = 60_000;
 const QR_WORK: usize = 300_000;
 /// Largest share of the contrast that the modules may leave unexplained.
 const UNEXPLAINED: f32 = 0.15;
+/// Darkness of modules that a fit leaves undecided, and the largest share of them in a symbol
+/// that later fits may still read: symbols had up to 0.223.
+const UNDECIDED: std::ops::Range<f32> = 0.3..0.7;
+const MOST_UNDECIDED: f32 = 0.23;
 /// The distance of finder patterns over its measure in modules.
 const MISJUDGED: std::ops::Range<f32> = 0.75..1.35;
 
@@ -477,6 +481,10 @@ fn read_on(
                 error: fit.left,
                 ..Detection::from_payload(layout.kind.format(), read, polygon, 1)
             });
+        }
+        let undecided = fit.modules.iter().filter(|&dark| UNDECIDED.contains(dark));
+        if usize_f32(undecided.count()) > MOST_UNDECIDED * usize_f32(modules.len()) {
+            return None;
         }
         grid = placed(image, &grid, layout.size, &fit.picture)?;
         before = Some(fit);
