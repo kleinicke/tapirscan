@@ -11,7 +11,8 @@
 use crate::Format;
 use std::collections::{BinaryHeap, HashMap, HashSet};
 
-use crate::multiformat::numeric::{f32_i32, f32_isize, f64_f32, usize_f32};
+use crate::multiformat::numeric::{f32_isize, f32_usize, f64_f32, usize_f32, usize_u32};
+use crate::multiformat::patches::{Patch, patches};
 use crate::multiformat::qr_detect::{homography, map};
 use crate::multiformat::sampling::Gray;
 use crate::multiformat::{Detection, binarization, dotcode, regions, transition_offsets_into};
@@ -28,6 +29,8 @@ const SMALL_CODE: usize = 4;
 const SMALL_FILL: usize = 45;
 /// Nearest similar dots remembered per dot.
 const NEIGHBOURS: usize = 12;
+/// How far these may be, in diameters of the larger dot.
+const REACH: f32 = 6.5;
 
 type Point = [f32; 2];
 
@@ -38,111 +41,27 @@ struct Dot {
     size: f32,
 }
 
-#[derive(Clone, Copy)]
-struct Run {
-    start: usize,
-    end: usize,
-    label: usize,
-}
-
-#[derive(Clone, Copy)]
-struct Blob {
-    parent: usize,
-    area: usize,
-    sum: [u64; 2],
-    min: [usize; 2],
-    max: [usize; 2],
-}
-
-fn root(blobs: &mut [Blob], mut at: usize) -> usize {
-    while blobs[at].parent != at {
-        blobs[at].parent = blobs[blobs[at].parent].parent;
-        at = blobs[at].parent;
-    }
-    at
-}
-
-fn join(blobs: &mut [Blob], a: usize, b: usize) -> usize {
-    let (a, b) = (root(blobs, a), root(blobs, b));
-    if a == b {
-        return a;
-    }
-    let (keep, gone) = (a.min(b), a.max(b));
-    let other = blobs[gone];
-    let blob = &mut blobs[keep];
-    blob.area += other.area;
-    for axis in 0..2 {
-        blob.sum[axis] += other.sum[axis];
-        blob.min[axis] = blob.min[axis].min(other.min[axis]);
-        blob.max[axis] = blob.max[axis].max(other.max[axis]);
-    }
-    blobs[gone].parent = keep;
-    keep
-}
-
-/// The compact four-connected components of the set pixels: diagonal neighbour
-/// dots often touch at a corner.
-fn dots(bits: &[bool], [width, height]: [usize; 2]) -> (Vec<Dot>, bool) {
-    let limit = (width.min(height) / 6).max(4);
-    let mut blobs: Vec<Blob> = Vec::new();
-    let (mut above, mut here): (Vec<Run>, Vec<Run>) = (Vec::new(), Vec::new());
-    let mut offsets = Vec::new();
-    for (y, row) in bits.chunks_exact(width).take(height).enumerate() {
-        transition_offsets_into(row, &mut offsets);
-        here.clear();
-        let mut next = 0;
-        for (k, pair) in offsets.windows(2).enumerate() {
-            if row[0] != k.is_multiple_of(2) {
-                continue;
-            }
-            let (start, end) = (pair[0], pair[1]);
-            let length = end - start;
-            let label = blobs.len();
-            blobs.push(Blob {
-                parent: label,
-                area: length,
-                sum: [(start + end - 1, length), (2 * y, length)]
-                    .map(|(twice, n)| twice as u64 * n as u64 / 2),
-                min: [start, y],
-                max: [end - 1, y],
-            });
-            while next < above.len() && above[next].end <= start {
-                next += 1;
-            }
-            let mut joined = label;
-            for run in above[next..].iter().take_while(|run| run.start < end) {
-                joined = join(&mut blobs, joined, run.label);
-            }
-            here.push(Run {
-                start,
-                end,
-                label: joined,
-            });
-        }
-        std::mem::swap(&mut above, &mut here);
-    }
+/// The compact ones among the patches of an image.
+fn dots(patches: &[Patch], size: [usize; 2]) -> (Vec<Dot>, bool) {
+    let limit = usize_u32((size[0].min(size[1]) / 6).max(4));
     let mut found = Vec::new();
-    for (i, blob) in blobs.iter().enumerate() {
-        if blob.parent != i || blob.area < 4 {
-            continue;
-        }
-        let extent = [0, 1].map(|axis| blob.max[axis] - blob.min[axis] + 1);
+    for patch in patches {
+        let extent = patch.extent();
         let (long, short) = (extent[0].max(extent[1]), extent[0].min(extent[1]));
         // Round or square dots, possibly foreshortened or turned.
-        if long > limit || long > 2 * short + 1 || 100 * blob.area < 45 * long * short {
+        if patch.pixels < 4
+            || long > limit
+            || long > 2 * short + 1
+            || 100 * patch.pixels < 45 * long * short
+        {
             continue;
         }
         if found.len() == MAX_DOTS {
             return (found, true);
         }
-        let area = usize_f32(blob.area);
         found.push(Dot {
-            center: blob.sum.map(|sum| {
-                #[allow(clippy::cast_precision_loss, reason = "a centre within the image")]
-                let sum = sum as f32;
-                sum / area + 0.5
-            }),
-            size: (area * 4. / std::f32::consts::PI).sqrt(),
+            center: patch.center(),
+            size: (patch.area() * 4. / std::f32::consts::PI).sqrt(),
         });
     }
     (found, false)
@@ -177,6 +96,10 @@ const PASSES: [Pass; 8] = [
 
 /// Side of the tiles whose extremes set the threshold of [`cores`].
 const TILE: usize = 8;
+/// Dots differ from their surroundings by this at least.
+const LEAST_CONTRAST: u8 = 20;
+/// The same where [`cores`] looks for them.
+const LEAST_RANGE: u8 = 40;
 
 /// The darkest and lightest pixel in and next to every tile.
 fn ranges(gray: &[u8], [width, height]: [usize; 2]) -> Vec<(u8, u8)> {
@@ -206,46 +129,44 @@ fn ranges(gray: &[u8], [width, height]: [usize; 2]) -> Vec<(u8, u8)> {
         .collect()
 }
 
-/// The pixels in the darkest `share` percent of the range around them, or the
-/// lightest if `inverted`: the centres of dots whose rims a threshold between
-/// ink and paper would join. `ranges` are those of [`ranges`].
+/// The patches of the pixels in the darkest `share` percent of the range around them, or the
+/// lightest if `inverted`: the centres of dots whose rims a threshold between ink and paper
+/// would join. `ranges` are those of [`ranges`].
 fn cores(
     gray: &[u8],
     [width, height]: [usize; 2],
     ranges: &[(u8, u8)],
     share: u32,
     inverted: bool,
-) -> Vec<bool> {
-    let columns = width.div_ceil(TILE);
-    // The values set in each tile, both ends included.
+) -> Vec<Patch> {
+    // The first value set in each tile and how many are.
     let bounds: Vec<(u8, u8)> = ranges
         .iter()
         .map(|&(low, high)| {
-            if high - low < 40 {
-                return (1, 0);
+            if high - low < LEAST_RANGE {
+                return (0, 0);
             }
-            let depth = u8::try_from(u32::from(high - low) * share / 100).expect("below the range");
-            if inverted {
-                (high - depth + 1, u8::MAX)
-            } else {
-                (0, low + depth - 1)
-            }
+            let depth = u32::from(high - low) * share / 100;
+            let depth = u8::try_from(depth).expect("below the range");
+            (if inverted { high - depth + 1 } else { low }, depth)
         })
         .collect();
-    let mut bits = vec![false; width * height];
-    for (y, (out, row)) in bits
-        .chunks_exact_mut(width)
-        .zip(gray.chunks_exact(width))
-        .enumerate()
-    {
-        let line = &bounds[y / TILE * columns..][..columns];
-        for ((out, pixels), &(from, to)) in out.chunks_mut(TILE).zip(row.chunks(TILE)).zip(line) {
-            for (bit, &v) in out.iter_mut().zip(pixels) {
-                *bit = (from..=to).contains(&v);
-            }
+    let mut bits = vec![false; width];
+    patches(height, |y, offsets| {
+        let bounds = &bounds[y / TILE * width.div_ceil(TILE)..];
+        let row = &gray[y * width..][..width];
+        let set = |v: u8, (from, count): (u8, u8)| v.wrapping_sub(from) < count;
+        let (tiles, rest) = row.as_chunks::<TILE>();
+        let (out, out_rest) = bits.as_chunks_mut::<TILE>();
+        for ((out, tile), &bounds) in out.iter_mut().zip(tiles).zip(bounds) {
+            *out = tile.map(|v| set(v, bounds));
         }
-    }
-    bits
+        for (bit, &v) in out_rest.iter_mut().zip(rest) {
+            *bit = set(v, bounds[tiles.len()]);
+        }
+        transition_offsets_into(&bits, offsets);
+        bits[0]
+    })
 }
 
 fn sub(a: Point, b: Point) -> Point {
@@ -260,63 +181,133 @@ fn length(a: Point) -> f32 {
     a[0].hypot(a[1])
 }
 
-/// Up to [`NEIGHBOURS`] nearest dots of a similar size, nearest first.
-fn neighbours(dots: &[Dot]) -> Vec<Vec<(f32, usize)>> {
-    // One grid per octave of dot size, with cells as wide as the search radius.
-    let reach = |octave: i32| 9. * 2f32.powi(octave + 1);
-    let octave = |size: f32| f32_i32(size.log2().floor());
-    let cell = |p: Point, o: i32| {
-        (
-            o,
-            f32_isize((p[0] / reach(o)).floor()),
-            f32_isize((p[1] / reach(o)).floor()),
-        )
-    };
-    let mut grid: HashMap<(i32, isize, isize), Vec<usize>> = HashMap::new();
-    for (i, dot) in dots.iter().enumerate() {
-        grid.entry(cell(dot.center, octave(dot.size)))
-            .or_default()
-            .push(i);
-    }
-    dots.iter()
-        .enumerate()
-        .map(|(i, dot)| {
-            let mut near: Vec<(f32, usize)> = Vec::new();
+/// Up to [`NEIGHBOURS`] nearest dots of a similar size of every dot, nearest first.
+struct Neighbours {
+    /// Where those of every dot start, and where those of the last one end.
+    starts: Vec<usize>,
+    /// Distances and dots.
+    near: Vec<(f32, usize)>,
+}
+
+impl Neighbours {
+    fn new(dots: &[Dot], size: [usize; 2]) -> Self {
+        // One grid of cells per octave of dot size.
+        let octave = |size: f32| f32_usize(size.log2().max(0.));
+        let grids: Vec<Cells> = (0..=dots.iter().map(|dot| octave(dot.size)).max().unwrap_or(0))
+            .map(|own| Cells::new(dots, size, 8 << own, |dot| octave(dot.size) == own))
+            .collect();
+        let mut all = Self {
+            starts: vec![0],
+            near: Vec::new(),
+        };
+        let mut near: Vec<(f32, usize)> = Vec::new();
+        for (i, dot) in dots.iter().enumerate() {
+            near.clear();
             let own = octave(dot.size);
-            for o in own - 1..=own + 1 {
-                let (_, x, y) = cell(dot.center, o);
-                for y in y - 1..=y + 1 {
-                    for x in x - 1..=x + 1 {
-                        for &j in grid.get(&(o, x, y)).into_iter().flatten() {
-                            let other = dots[j];
-                            let distance = length(sub(other.center, dot.center));
-                            if j != i
-                                && other.size < 1.7 * dot.size
-                                && dot.size < 1.7 * other.size
-                                && distance < 8. * dot.size.max(other.size)
-                            {
-                                near.push((distance, j));
-                            }
-                        }
+            for (octave, grid) in grids
+                .iter()
+                .enumerate()
+                .take(own + 2)
+                .skip(own.saturating_sub(1))
+            {
+                // Dots of the octave and of a similar size reach this far at most.
+                let largest = (1.7 * dot.size).min(usize_f32(2 << octave));
+                grid.around(dot.center, REACH * largest.max(dot.size), |j| {
+                    let other = dots[j];
+                    let [x, y] = sub(other.center, dot.center);
+                    let (distance, reach) = (x * x + y * y, REACH * dot.size.max(other.size));
+                    if j != i
+                        && other.size < 1.7 * dot.size
+                        && dot.size < 1.7 * other.size
+                        && distance < reach * reach
+                    {
+                        near.push((distance, j));
                     }
-                }
+                });
             }
-            near.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-            near.truncate(NEIGHBOURS);
-            near
-        })
-        .collect()
+            let nearer =
+                |a: &(f32, usize), b: &(f32, usize)| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1));
+            if near.len() > NEIGHBOURS {
+                near.select_nth_unstable_by(NEIGHBOURS, nearer);
+                near.truncate(NEIGHBOURS);
+            }
+            near.sort_unstable_by(nearer);
+            all.near
+                .extend(near.iter().map(|&(square, j)| (square.sqrt(), j)));
+            all.starts.push(all.near.len());
+        }
+        all
+    }
+
+    fn of(&self, dot: usize) -> &[(f32, usize)] {
+        &self.near[self.starts[dot]..self.starts[dot + 1]]
+    }
+}
+
+/// Dots by the square cells of the image that they lie in.
+struct Cells {
+    /// Pixels per side of a cell.
+    side: f32,
+    /// Cells per row and per column.
+    count: [usize; 2],
+    /// Where the dots of every cell start in `dots`, and where those of the last one end.
+    starts: Vec<usize>,
+    dots: Vec<usize>,
+}
+
+impl Cells {
+    /// Those of the `dots` that it `has` in cells of `pitch` pixels.
+    fn new(dots: &[Dot], size: [usize; 2], pitch: usize, has: impl Fn(&Dot) -> bool) -> Self {
+        let mut cells = Self {
+            side: usize_f32(pitch),
+            count: size.map(|pixels| pixels / pitch + 1),
+            starts: Vec::new(),
+            dots: Vec::new(),
+        };
+        let place = |dot: &Dot| {
+            let [x, y] = dot.center.map(|at| f32_usize(at / cells.side));
+            y * cells.count[0] + x
+        };
+        let mut places: Vec<(usize, usize)> = (dots.iter().enumerate())
+            .filter(|(_, dot)| has(dot))
+            .map(|(at, dot)| (place(dot), at))
+            .collect();
+        places.sort_unstable();
+        let mut seen = 0;
+        for cell in 0..=cells.count[0] * cells.count[1] {
+            seen += places[seen..]
+                .iter()
+                .take_while(|place| place.0 < cell)
+                .count();
+            cells.starts.push(seen);
+        }
+        cells.dots = places.into_iter().map(|place| place.1).collect();
+        cells
+    }
+
+    /// Calls `see` with the dots of all cells within `reach` of a place.
+    fn around(&self, at: Point, reach: f32, mut see: impl FnMut(usize)) {
+        let [columns, rows] = [0, 1].map(|axis| {
+            let cell = |place: f32| f32_usize(place / self.side).min(self.count[axis] - 1);
+            [cell(at[axis] - reach), cell(at[axis] + reach)]
+        });
+        for row in rows[0]..=rows[1] {
+            let row = row * self.count[0];
+            let dots = self.starts[row + columns[0]]..self.starts[row + columns[1] + 1];
+            self.dots[dots].iter().for_each(|&dot| see(dot));
+        }
+    }
 }
 
 /// The module basis around a seed, from the diagonal neighbour vectors of the
 /// seed and the dots next to it.
-fn basis(dots: &[Dot], near: &[Vec<(f32, usize)>], seed: usize) -> Option<[Point; 2]> {
+fn basis(dots: &[Dot], near: &Neighbours, seed: usize) -> Option<[Point; 2]> {
     let local: Vec<usize> = std::iter::once(seed)
-        .chain(near[seed].iter().take(8).map(|n| n.1))
+        .chain(near.of(seed).iter().take(8).map(|n| n.1))
         .collect();
     let mut shortest: Vec<f32> = local
         .iter()
-        .filter_map(|&i| near[i].first().map(|n| n.0))
+        .filter_map(|&i| near.of(i).first().map(|n| n.0))
         .collect();
     if shortest.len() < 4 {
         return None;
@@ -329,7 +320,7 @@ fn basis(dots: &[Dot], near: &[Vec<(f32, usize)>], seed: usize) -> Option<[Point
     let vectors: Vec<Point> = local
         .iter()
         .flat_map(|&i| {
-            near[i]
+            near.of(i)
                 .iter()
                 .filter(move |n| n.0 > 0.8 * pitch && n.0 < 1.25 * pitch)
                 .map(move |n| sub(dots[n.1].center, dots[i].center))
@@ -417,22 +408,25 @@ impl PartialOrd for Step {
     }
 }
 
-/// Grow a lattice from `seed` over dots not claimed by an earlier one.
+/// Grow a lattice from `seed` over dots not claimed by an earlier one. `taken` holds one more
+/// than the last seed that a dot was placed from.
 fn grow(
     dots: &[Dot],
-    near: &[Vec<(f32, usize)>],
+    near: &Neighbours,
     seed: usize,
     first: [Point; 2],
     claimed: &[bool],
+    taken: &mut [usize],
 ) -> Vec<Node> {
     let mut nodes = vec![Node {
         dot: seed,
         at: [0, 0],
     }];
     let mut bases = vec![first];
-    let mut placed = HashSet::from([seed]);
+    taken[seed] = seed + 1;
     let mut cells = HashSet::from([[0, 0]]);
-    let mut queue: BinaryHeap<Step> = near[seed]
+    let mut queue: BinaryHeap<Step> = near
+        .of(seed)
         .iter()
         .map(|&(distance, to)| Step {
             distance,
@@ -442,7 +436,7 @@ fn grow(
         .collect();
     let mut bounds = [[0i32; 2]; 2];
     while let Some(Step { from, to, .. }) = queue.pop() {
-        if claimed[to] || placed.contains(&to) {
+        if claimed[to] || taken[to] == seed + 1 {
             continue;
         }
         let [u, v] = bases[from];
@@ -479,9 +473,9 @@ fn grow(
         let index = nodes.len();
         nodes.push(Node { dot: to, at });
         bases.push(next);
-        placed.insert(to);
+        taken[to] = seed + 1;
         cells.insert(at);
-        queue.extend(near[to].iter().map(|&(distance, to)| Step {
+        queue.extend(near.of(to).iter().map(|&(distance, to)| Step {
             distance,
             from: index,
             to,
@@ -850,34 +844,33 @@ pub fn detect(
     if width == 0 || height == 0 {
         return (results, limited);
     }
-    let mut tiles = None;
+    let ranges = ranges(gray, size);
     // The binary images as they are, then the cores of the dots: large or
     // blurred dots run into their diagonal neighbours.
     for pass in PASSES
         .into_iter()
         .filter(|pass| scanner > 0 || pass.quick())
     {
-        let (bits, mode) = match pass {
+        let ((mut dots, cut), inverted) = match pass {
             Pass::Image(mode) if images.is_duplicate(mode) => continue,
-            Pass::Image(mode) => (std::borrow::Cow::Borrowed(images.get(mode)), mode),
+            Pass::Image(mode) => (dots(&images.patches(mode), size), mode >= 2),
             Pass::Core(share, inverted) => (
-                cores(
-                    gray,
-                    size,
-                    tiles.get_or_insert_with(|| ranges(gray, size)),
-                    share,
-                    inverted,
-                )
-                .into(),
-                if inverted { 2 } else { 0 },
+                dots(&cores(gray, size, &ranges, share, inverted), size),
+                inverted,
             ),
         };
-        let (dots, cut) = dots(&bits, size);
         limited |= cut;
+        // Noise of a flat area is no dot. The rim of a large dot tells more than its middle.
+        dots.retain(|dot| {
+            let rim = (dot.center[0] + dot.size / 2.).min(usize_f32(width - 1));
+            let [x, y] = [rim, dot.center[1]].map(|at| f32_usize(at) / TILE);
+            let (low, high) = ranges[y * width.div_ceil(TILE) + x];
+            high - low >= LEAST_CONTRAST
+        });
         if dots.len() < MIN_DOTS {
             continue;
         }
-        let near = neighbours(&dots);
+        let near = Neighbours::new(&dots, size);
         let mut claimed: Vec<bool> = dots
             .iter()
             .map(|d| {
@@ -886,25 +879,27 @@ pub fn detect(
                     .any(|r| regions::inside(&r.polygon, d.center))
             })
             .collect();
-        let mut patches = Vec::new();
+        let mut taken = vec![0; dots.len()];
+        let mut lattices = Vec::new();
         for seed in 0..dots.len() {
-            if claimed[seed] {
+            // A lattice from a dot of one that stayed small would stay small too.
+            if claimed[seed] || taken[seed] > 0 {
                 continue;
             }
             let Some(first) = basis(&dots, &near, seed) else {
                 continue;
             };
-            let nodes = grow(&dots, &near, seed, first, &claimed);
+            let nodes = grow(&dots, &near, seed, first, &claimed, &mut taken);
             if nodes.len() >= MIN_DOTS {
                 for node in &nodes {
                     claimed[node.dot] = true;
                 }
-                patches.push(nodes);
+                lattices.push(nodes);
             }
         }
-        patches.sort_by_key(|nodes| std::cmp::Reverse(nodes.len()));
-        limited |= patches.len() > MAX_PATCHES;
-        for nodes in patches.iter().take(MAX_PATCHES) {
+        lattices.sort_by_key(|nodes| std::cmp::Reverse(nodes.len()));
+        limited |= lattices.len() > MAX_PATCHES;
+        for nodes in lattices.iter().take(MAX_PATCHES) {
             let Some(lattice) = Lattice::new(&dots, nodes) else {
                 continue;
             };
@@ -914,7 +909,7 @@ pub fn detect(
             if w < 4 || h < 4 || 10 * nodes.len() < 3 * positions {
                 continue;
             }
-            let samples = Samples::new(&lattice, gray, size, mode >= 2);
+            let samples = Samples::new(&lattice, gray, size, inverted);
             let Some((read, polygon)) = decode(&lattice, &samples, nodes) else {
                 continue;
             };
@@ -992,5 +987,33 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// How many symbols a square image of this `side` has.
+    fn count(gray: &[u8], side: usize) -> usize {
+        let mut images = binarization::Images::new(gray, side, side);
+        let mut regions = regions::Regions::default();
+        detect(side, side, &mut regions, &mut images, 1).0.len()
+    }
+
+    #[test]
+    fn faint_symbols_read_and_noise_of_a_flat_area_has_no_dots() {
+        let (gray, side) = render(6., 17., false);
+        // The same symbol within fewer gray levels.
+        for (part, reads) in [(8, 1), (16, 0)] {
+            let faint: Vec<u8> = gray.iter().map(|level| 200 + level / part).collect();
+            assert_eq!(count(&faint, side), reads, "one level of {part}");
+        }
+    }
+
+    #[test]
+    fn dots_wider_than_the_tiles_read() {
+        // Dots of 48 pixels, whose middle is flat.
+        const SCALE: usize = 12;
+        let (gray, side) = render(5., 0., false);
+        let large: Vec<u8> = (0..(side * SCALE).pow(2))
+            .map(|i| gray[i / SCALE / (side * SCALE) * side + i % (side * SCALE) / SCALE])
+            .collect();
+        assert_eq!(count(&large, side * SCALE), 1);
     }
 }
