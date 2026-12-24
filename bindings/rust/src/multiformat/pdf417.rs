@@ -132,10 +132,9 @@ pub(crate) fn symbol(r: &[f32]) -> Option<(usize, usize)> {
 /// Check codewords a decode with erasures must leave unused: spending every
 /// check codeword on erasures leaves nothing to confirm the result.
 const MIN_SPARE: usize = 2;
-/// Most crops in a row that Medium re-reads by template matching without success.
-const GRID_REREADS: usize = 24;
-/// Most such crops for Low, which re-reads only symbols that the image border may cut.
-const BORDER_REREADS: usize = 4;
+/// Most crops in a row that Low, and the other modes, re-read by template matching without
+/// success.
+const GRID_REREADS: [usize; 2] = [4, 24];
 /// Area in pixels below which a localized proposal nothing read is read again from a
 /// crop at twice its size.
 const SMALL_AREA: f32 = 30_000.;
@@ -926,11 +925,7 @@ fn detect_plain(
 ) -> (Vec<Detection>, bool) {
     let mut results: Vec<Detection> = Vec::new();
     let (proposals, mut limited) = pdf_localize::proposals(gray, w, h);
-    let most = if mode == 0 {
-        BORDER_REREADS
-    } else {
-        GRID_REREADS
-    };
+    let most = GRID_REREADS[mode.min(1)];
     let mut rereads = Rereads { left: most, most };
     for pdf_localize::Proposal {
         quad: polygon,
@@ -957,10 +952,8 @@ fn detect_plain(
         };
         let mut found = Vec::new();
         for &scale in scales {
-            // The templates need the larger crop. Low has them for symbols that the image cuts.
-            let again =
-                Some(&scale) == scales.last() && (mode > 0 || touches_border(&polygon, w, h));
-            let again = again.then_some(&mut rereads);
+            // The templates need the larger crop.
+            let again = (Some(&scale) == scales.last()).then_some(&mut rereads);
             let reads = read_proposal(gray, (w, h), polygon, scale, again);
             limited |= reads.is_none();
             found = reads.unwrap_or_default();
@@ -1211,16 +1204,22 @@ mod tests {
     }
 
     #[test]
-    fn a_blurred_symbol_that_localizes_reads_after_sharpening() {
-        // Low matches codewords against gray levels only at the image border.
+    fn low_matches_the_codewords_of_a_blurred_symbol_against_gray_levels() {
         let symbol = grid::tests::render(true, 3., 2.);
         let (pixels, width, height) = shown(&symbol, symbol.1 + 60, 60);
         let mut regions = regions::Regions::default();
-        assert!(
-            detect_plain(&pixels, width, height, &mut regions, 0)
-                .0
-                .is_empty()
-        );
+        let (reads, _) = detect_plain(&pixels, width, height, &mut regions, 0);
+        assert_eq!(reads.len(), 1);
+        assert_eq!(reads[0].text, grid::tests::TEXT);
+    }
+
+    #[test]
+    fn a_blurred_symbol_that_localizes_reads_after_sharpening() {
+        let symbol = grid::tests::render(true, 3., 2.8);
+        let (pixels, width, height) = shown(&symbol, symbol.1 + 60, 60);
+        let mut regions = regions::Regions::default();
+        let (reads, _) = detect_plain(&pixels, width, height, &mut regions, 0);
+        assert!(reads.is_empty());
         let mut regions = regions::Regions::default();
         let (reads, _) = detect(&pixels, width, height, &mut regions, 0);
         assert_eq!(reads.len(), 1);
