@@ -301,6 +301,8 @@ pub struct Proposal {
     pub quad: Quad,
     pub support: usize,
     pub module: f32,
+    /// Whether the rows run from right to left in the quad.
+    pub reversed: bool,
 }
 
 /// Whether the least rows of a symbol can be too low for two lines `apart`.
@@ -749,6 +751,7 @@ pub fn proposals(gray: &[u8], w: usize, h: usize) -> (Vec<Proposal>, bool) {
                             quad,
                             support: a.support.min(b.support),
                             module,
+                            reversed: a.reversed,
                         });
                     } else {
                         limited = true;
@@ -782,6 +785,8 @@ pub fn proposals(gray: &[u8], w: usize, h: usize) -> (Vec<Proposal>, bool) {
                             quad,
                             support: a.support,
                             module: a.module,
+                            // These quads begin at the start guard.
+                            reversed: false,
                         });
                     } else {
                         limited = true;

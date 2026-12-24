@@ -945,8 +945,11 @@ fn correct(cells: &[Option<Match>], ecc: usize) -> Option<(Vec<usize>, usize)> {
     None
 }
 
-/// Decode a crop whose rows run left to right (`mirrored` flips them).
-fn read_oriented(
+/// Template-matched read of a rectified crop whose rows run from left to right, or from right
+/// to left if `mirrored`, or the corners in the crop of a symbol whose rows it cuts off. Crops
+/// with the row indicators of a symbol count against the reads `allowed`. The symbol may end
+/// beyond an `open` crop.
+pub(super) fn read(
     gray: &[u8],
     (w, h): (usize, usize),
     [mirrored, open]: [bool; 2],
@@ -988,21 +991,6 @@ fn read_oriented(
     };
     let support = rows.count * 2;
     Some(Ok(Detection::from_payload(format, read, polygon, support)))
-}
-
-/// Template-matched read of a rectified crop, in either row direction, or the corners in the
-/// crop of a symbol whose rows it cuts off. Crops with the row indicators of a symbol count
-/// against the reads `allowed`. The symbol may end beyond an `open` crop.
-pub(super) fn read(
-    gray: &[u8],
-    w: usize,
-    h: usize,
-    open: bool,
-    allowed: &mut usize,
-) -> Option<Result<Detection, Quad>> {
-    [false, true]
-        .into_iter()
-        .find_map(|mirrored| read_oriented(gray, (w, h), [mirrored, open], allowed))
 }
 
 #[cfg(test)]
@@ -1166,7 +1154,7 @@ pub(super) mod tests {
 
     /// The text read from a crop.
     fn read(pixels: &[u8], width: usize, height: usize) -> Option<String> {
-        let found = super::read(pixels, width, height, false, &mut 9)?;
+        let found = super::read(pixels, (width, height), [false; 2], &mut 9)?;
         found.ok().map(|read| read.text)
     }
 
@@ -1193,7 +1181,8 @@ pub(super) mod tests {
         for line in pixels.chunks_mut(width) {
             line.reverse();
         }
-        assert_eq!(read(&pixels, width, height).as_deref(), Some(TEXT));
+        let read = super::read(&pixels, (width, height), [true, false], &mut 9);
+        assert_eq!(read.unwrap().ok().unwrap().text, TEXT);
     }
 
     #[test]
@@ -1242,7 +1231,7 @@ pub(super) mod tests {
                 x + length * (((1. + 4. * share * along).sqrt() - 1.) / (2. * share) - along)
             };
             let bent = moved(&pixels, width, count, from);
-            let read = super::read(&bent, count, height, false, &mut 1)
+            let read = super::read(&bent, (count, height), [false; 2], &mut 1)
                 .unwrap()
                 .ok()
                 .unwrap();
@@ -1260,7 +1249,7 @@ pub(super) mod tests {
             let cut = width - 30 - lost * 3;
             let line = |line: &[u8]| line[..cut].to_vec();
             let pixels: Vec<u8> = pixels.chunks(width).flat_map(line).collect();
-            let read = super::read(&pixels, cut, height, true, &mut 1).unwrap();
+            let read = super::read(&pixels, (cut, height), [false, true], &mut 1).unwrap();
             assert_eq!(read.ok().unwrap().text, TEXT);
         }
     }
@@ -1306,7 +1295,7 @@ pub(super) mod tests {
     #[test]
     fn a_blank_crop_reads_nothing_and_does_not_count() {
         let mut allowed = 1;
-        assert!(super::read(&vec![200; 300 * 60], 300, 60, false, &mut allowed).is_none());
+        assert!(super::read(&vec![200; 300 * 60], (300, 60), [false; 2], &mut allowed).is_none());
         assert_eq!(allowed, 1);
     }
 

@@ -866,15 +866,17 @@ struct Rereads {
 }
 
 /// Read a localized proposal from an upright crop at `scale` times its size: laid out along
-/// its rows, if they slope, or as it was localized; by template matching too if `rereads` allow.
+/// its rows, if they slope, or as it was localized; by template matching too, with the rows
+/// from right to left if `reversed`, if `rereads` allow.
 fn read_proposal(
     gray: &[u8],
     (w, h): (usize, usize),
     polygon: [[f32; 2]; 4],
     scale: f32,
+    reversed: bool,
     mut rereads: Option<&mut Rereads>,
 ) -> Option<Vec<Detection>> {
-    let open = touches_border(&polygon, w, h);
+    let ways = [reversed, touches_border(&polygon, w, h)];
     let crop = pdf_localize::rectify(gray, w, h, polygon, scale)?;
     let level = drift::measure(&crop.0, crop.1, crop.2).and_then(|drift| {
         // The right edge of the crop moves with the rows.
@@ -889,13 +891,13 @@ fn read_proposal(
         if found.is_empty()
             && let Some(rereads) = &mut rereads
         {
-            let mut read = grid::read(&pixels, width, height, open, &mut rereads.left);
+            let mut read = grid::read(&pixels, (width, height), ways, &mut rereads.left);
             if let Some(Err(outline)) = read {
                 let outline = outline.map(|[x, y]| qr_detect::map(&t, x, y));
                 read = pdf_localize::rectify(gray, w, h, outline, scale).and_then(
                     |(pixels, width, height, placed)| {
                         t = placed;
-                        grid::read(&pixels, width, height, open, &mut rereads.left)
+                        grid::read(&pixels, (width, height), ways, &mut rereads.left)
                     },
                 );
             }
@@ -931,6 +933,7 @@ fn detect_plain(
         quad: polygon,
         support,
         module,
+        reversed,
     } in proposals
     {
         // The crop of a larger proposal can span several symbols of a sheet: only a read
@@ -954,7 +957,7 @@ fn detect_plain(
         for &scale in scales {
             // The templates need the larger crop.
             let again = (Some(&scale) == scales.last()).then_some(&mut rereads);
-            let reads = read_proposal(gray, (w, h), polygon, scale, again);
+            let reads = read_proposal(gray, (w, h), polygon, scale, reversed, again);
             limited |= reads.is_none();
             found = reads.unwrap_or_default();
             if !found.is_empty() {
@@ -1227,6 +1230,28 @@ mod tests {
     }
 
     #[test]
+    fn the_start_guard_tells_the_direction_in_which_codewords_are_matched() {
+        let [(mut sharp, w, h), (mut blurred, ..)] = [0.6, 2.].map(|blur| {
+            let symbol = grid::tests::render(true, 3., blur);
+            shown(&symbol, symbol.1 + 60, 60)
+        });
+        // As it is, then upside down.
+        for reversed in [false, true] {
+            let place = pdf_localize::proposals(&sharp, w, h).0.swap_remove(0);
+            assert_eq!(place.reversed, reversed);
+            let read = |reversed| {
+                let mut rereads = Rereads { left: 1, most: 1 };
+                let rereads = Some(&mut rereads);
+                read_proposal(&blurred, (w, h), place.quad, 1., reversed, rereads).unwrap()
+            };
+            assert_eq!(read(reversed)[0].text, grid::tests::TEXT);
+            assert!(read(!reversed).is_empty());
+            sharp.reverse();
+            blurred.reverse();
+        }
+    }
+
+    #[test]
     fn a_symbol_without_visible_narrow_bars_is_located_by_its_guard_and_reads() {
         let (pixels, width, height) = grid::tests::render(true, 4., 3.);
         let mut regions = regions::Regions::default();
@@ -1290,7 +1315,7 @@ mod tests {
         let [right, bottom] = [w, h].map(usize_f32);
         let polygon = [[0., 0.], [right, 0.], [right, bottom], [0., bottom]];
         let mut rereads = Rereads { left: 1, most: 1 };
-        let reads = read_proposal(&sloping, size, polygon, 1., Some(&mut rereads)).unwrap();
+        let reads = read_proposal(&sloping, size, polygon, 1., false, Some(&mut rereads)).unwrap();
         assert_eq!(reads.len(), 1);
         assert_eq!(reads[0].text, grid::tests::TEXT);
     }
@@ -1307,7 +1332,7 @@ mod tests {
         let [right, bottom] = [w, h].map(usize_f32);
         let polygon = [[0., 0.], [right, 0.], [right, bottom], [0., bottom]];
         let mut rereads = Rereads { left: 2, most: 2 };
-        let reads = read_proposal(&pixels, (w, h), polygon, 1., Some(&mut rereads)).unwrap();
+        let reads = read_proposal(&pixels, (w, h), polygon, 1., false, Some(&mut rereads)).unwrap();
         assert_eq!(reads.len(), 1);
         assert_eq!(reads[0].text, grid::tests::TEXT);
     }
@@ -1372,7 +1397,7 @@ mod tests {
         // Seven of nine rows of eight lines, which begin on line 28.
         let polygon = [[0., 28.], [right, 28.], [right, 84.], [0., 84.]];
         let mut rereads = Rereads { left: 2, most: 5 };
-        let reads = read_proposal(&pixels, (w, h), polygon, 1., Some(&mut rereads)).unwrap();
+        let reads = read_proposal(&pixels, (w, h), polygon, 1., false, Some(&mut rereads)).unwrap();
         assert_eq!(reads.len(), 1);
         assert_eq!(reads[0].text, grid::tests::TEXT);
         let [[_, top], _, [_, bottom], _] = reads[0].polygon;
