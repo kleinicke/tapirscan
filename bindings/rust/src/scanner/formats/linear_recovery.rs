@@ -285,7 +285,7 @@ impl Scanner {
         // of a longer symbol, which can look like UPC-E.
         const VOTES: [(Vote, usize, u64); 3] = [
             (faint_boxes, 1, !0),
-            (closer_boxes, 3, !0),
+            (closer_boxes, 2, !0),
             (low_boxes, 2, !UPCE),
         ];
         let mask = mask & (RETAIL_MASK | BOXED_LINEAR);

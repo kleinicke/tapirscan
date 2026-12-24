@@ -19,6 +19,7 @@ use super::{Effort, Gray, Proposal, Quad};
 use crate::multiformat::fast_profile::Sampler;
 use crate::scanner::geometry::{distance, lerp, middle, signed_area};
 use crate::scanner::{fast_linear, geometry};
+use std::sync::LazyLock;
 
 /// Long side of the working raster; smaller images keep their resolution.
 const WORK: f64 = 768.;
@@ -104,6 +105,11 @@ const FAINT_WORK: f64 = 512.;
 /// Edge limit of the vote for low symbols: blur takes much of the contrast of bars that are a
 /// few pixels high and one or two wide.
 const LOW_EDGE: u32 = 600;
+/// Raster level from which the light on a label suffices for the edge limits, and the level
+/// that black ink keeps in any light. The second look raises the contrast of darker places as
+/// if they were lit like that; the first vote would lose symbols beside textures.
+const LIT: f64 = 4. * 160.;
+const BLACK: f64 = 4. * 30.;
 
 #[derive(Default)]
 pub(crate) struct Localized {
@@ -123,7 +129,7 @@ struct Segment {
     width: f64,
 }
 
-/// The voting raster: four times its gray levels, its size and scale.
+/// The voting raster: four times its gray levels (see also [`Raster::lit`]), its size and scale.
 struct Raster {
     g: Vec<u16>,
     w: usize,
@@ -165,6 +171,25 @@ fn gray(image: Gray<'_>, work: f64) -> Raster {
     Raster { g, w, h, s }
 }
 
+impl Raster {
+    /// This raster with the contrast of places darker than [`LIT`] raised.
+    fn lit(mut self) -> Self {
+        static LEVELS: LazyLock<Vec<u16>> = LazyLock::new(|| {
+            let mut lit = 0.;
+            let levels = (0..=4 * u16::from(u8::MAX)).map(|level| {
+                let raised = lit as u16;
+                lit += ((LIT + BLACK) / (f64::from(level) + BLACK)).max(1.);
+                raised
+            });
+            levels.collect()
+        });
+        for level in &mut self.g {
+            *level = LEVELS[usize::from(*level)];
+        }
+        self
+    }
+}
+
 /// The direction of the gradient (`gx`, `gy`) in sixteenths of a turn, as the bit of its number,
 /// or 0 if its length is at most `edge`. Without branches or an arctangent, so that rows are
 /// computed in vectors.
@@ -182,7 +207,7 @@ fn direction(gx: i16, gy: i16, edge: u32) -> u16 {
 }
 
 /// The [`direction`] of the Scharr gradient of every pixel but the border's, where it is above
-/// `edge`. The levels are sums of up to four pixels, so that a gradient stays within 16 * 1020.
+/// `edge`. The levels stay below 2048, so that a gradient, of up to 16 times as much, fits.
 fn directions(g: &[u16], w: usize, h: usize, edge: u32) -> Vec<u16> {
     let mut bins = vec![0; w * h];
     let step = |a: u16, b: u16| b as i16 - a as i16;
@@ -773,21 +798,23 @@ pub(crate) fn faint_boxes(image: Gray<'_>) -> Vec<Proposal> {
 }
 
 /// The boxes of a vote on a raster of [`FINE_WORK`] pixels, which outlines low and small
-/// symbols better, or none where the first vote used every pixel.
+/// symbols better, with the contrast of dark places raised, or none where the first vote used
+/// every pixel.
 pub(crate) fn closer_boxes(image: Gray<'_>) -> Vec<Proposal> {
     if image.width.max(image.height) as f64 <= WORK {
         return Vec::new();
     }
-    localize_at(image, FINE_WORK, EDGE, Effort::Medium).proposals
+    localize_on(&gray(image, FINE_WORK).lit(), EDGE, Effort::Medium).proposals
 }
 
-/// The boxes of a vote for low symbols with less contrast (see [`LOW_EDGE`]) where the first
-/// vote used every pixel, or none in larger frames, which [`closer_boxes`] is for.
+/// The boxes of a vote for low symbols with less contrast (see [`LOW_EDGE`]), that of dark
+/// places raised, where the first vote used every pixel, or none in larger frames, which
+/// [`closer_boxes`] is for.
 pub(crate) fn low_boxes(image: Gray<'_>) -> Vec<Proposal> {
     if image.width.max(image.height) as f64 > WORK {
         return Vec::new();
     }
-    localize_at(image, WORK, LOW_EDGE, Effort::Medium).proposals
+    localize_on(&gray(image, WORK).lit(), LOW_EDGE, Effort::Medium).proposals
 }
 
 /// The boxes of a second vote over a frame with small reads (see [`FINE_WORK`]), or `None`
@@ -863,7 +890,10 @@ fn finer_boxes(image: Gray<'_>, work: f64, known: &[Proposal]) -> Vec<Proposal> 
 }
 
 fn localize_at(image: Gray<'_>, work: f64, edge: u32, effort: Effort) -> Localized {
-    let raster = gray(image, work);
+    localize_on(&gray(image, work), edge, effort)
+}
+
+fn localize_on(raster: &Raster, edge: u32, effort: Effort) -> Localized {
     let segs = segments(&raster.g, raster.w, raster.h, edge);
     let part = |fits: fn(&&Segment) -> bool| segs.iter().filter(fits).cloned().collect::<Vec<_>>();
     let usual = part(|s| s.length >= MIN_LENGTH && s.length >= ELONGATION * s.width);
@@ -970,6 +1000,33 @@ mod tests {
                 .is_empty()
         );
         assert_eq!(faint_boxes(frame).len(), 1);
+    }
+
+    #[test]
+    fn bars_in_the_dark_are_found_like_those_in_the_light() {
+        // A sixth of the light: black keeps 5 and white 34 of 255 levels.
+        let dark = bars(200)
+            .iter()
+            .map(|&level| 5 + level / 7)
+            .collect::<Vec<u8>>();
+        let raster = || gray(image(&dark, 400, 200), WORK);
+        let boxes = |raster: &Raster| localize_on(raster, 2 * EDGE, Effort::Medium).proposals;
+        assert_eq!(boxes(&raster()).len(), 0);
+        assert_eq!(boxes(&raster().lit()).len(), 1);
+        // Bright places keep their contrast, and the steepest gradient fits its type.
+        let levels = |g: Vec<u16>| {
+            Raster {
+                g,
+                w: 2,
+                h: 1,
+                s: 1.,
+            }
+            .lit()
+            .g
+        };
+        let bright = levels(vec![800, 1020]);
+        assert_eq!(bright[1] - bright[0], 220);
+        assert!(16 * levels(vec![0, 1020])[1] <= i16::MAX.unsigned_abs());
     }
 
     #[test]
