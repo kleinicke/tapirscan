@@ -27,7 +27,7 @@
   6-megapixel photos, Medium reads 194 instead of 23.
 - Bar codes whose bars are one or two whole pixels wide, as in a picture reduced without
   smoothing, are read more often on a tilted label: of 1,152 drawn codes in 16 formats, Medium
-  reads 1,110 instead of 990.
+  reads 1,109 instead of 990.
 - Aztec codes on bottles, which bend around them, are read more often and with a third less
   work: on 194 photos, Medium reads 113 instead of 75 and Low 113 instead of 69. A damaged Aztec
   code can no longer be read with a few wrong characters at its end.
