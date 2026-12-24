@@ -81,6 +81,21 @@ pub const SIZES: &[Size] = &[
     size((16, 36), (14, 16), (32, 24), 1),
     size((16, 48), (14, 22), (49, 28), 1),
 ];
+/// The rows and the columns of the eight modules of a codeword, from the first bit to the last
+/// one.
+type Modules = [[isize; 8]; 2];
+/// A usual codeword, from its last module.
+const UTAH: Modules = [
+    [-2, -2, -1, -1, -1, 0, 0, 0],
+    [-2, -1, -2, -1, 0, -2, -1, 0],
+];
+/// The codewords that lie in several corners; negative numbers count from the end.
+const CORNERS: [Modules; 4] = [
+    [[-1, -1, -1, 0, 0, 1, 2, 3], [0, 1, 2, -2, -1, -1, -1, -1]],
+    [[-3, -2, -1, 0, 0, 0, 0, 1], [0, 0, 0, -4, -3, -2, -1, -1]],
+    [[-3, -2, -1, 0, 0, 1, 2, 3], [0, 0, 0, -2, -1, -1, -1, -1]],
+    [[-1, -1, 0, 0, 0, 1, 1, 1], [0, -1, -3, -2, -1, -3, -2, -1]],
+];
 struct Placement<'a> {
     bits: &'a [bool],
     seen: Vec<bool>,
@@ -107,24 +122,21 @@ impl Placement<'_> {
         self.seen[i] = true;
         Some(self.bits[i])
     }
-    fn byte(&mut self, coords: &[(isize, isize)]) -> Option<u8> {
+    fn byte(&mut self, [rows, cols]: Modules) -> Option<u8> {
         let mut value = 0;
-        for &(r, c) in coords {
+        for (r, c) in rows.into_iter().zip(cols) {
             value = (value << 1) | u8::from(self.bit(r, c)?);
         }
         Some(value)
     }
     fn utah(&mut self, r: isize, c: isize) -> Option<u8> {
-        self.byte(&[
-            (r - 2, c - 2),
-            (r - 2, c - 1),
-            (r - 1, c - 2),
-            (r - 1, c - 1),
-            (r - 1, c),
-            (r, c - 2),
-            (r, c - 1),
-            (r, c),
-        ])
+        let [rows, cols] = UTAH;
+        self.byte([rows.map(|row| r + row), cols.map(|col| c + col)])
+    }
+    fn corner(&mut self, [rows, cols]: Modules) -> Option<u8> {
+        let from_end = |at: isize, size: isize| if at < 0 { size + at } else { at };
+        let (nr, nc) = (self.rows, self.cols);
+        self.byte([rows.map(|r| from_end(r, nr)), cols.map(|c| from_end(c, nc))])
     }
     fn read(&mut self) -> Option<Vec<u8>> {
         let nr = self.rows;
@@ -133,53 +145,15 @@ impl Placement<'_> {
         let mut col = 0;
         let mut out = Vec::new();
         loop {
-            if row == nr && col == 0 {
-                out.push(self.byte(&[
-                    (nr - 1, 0),
-                    (nr - 1, 1),
-                    (nr - 1, 2),
-                    (0, nc - 2),
-                    (0, nc - 1),
-                    (1, nc - 1),
-                    (2, nc - 1),
-                    (3, nc - 1),
-                ])?);
-            }
-            if row == nr - 2 && col == 0 && nc % 4 != 0 {
-                out.push(self.byte(&[
-                    (nr - 3, 0),
-                    (nr - 2, 0),
-                    (nr - 1, 0),
-                    (0, nc - 4),
-                    (0, nc - 3),
-                    (0, nc - 2),
-                    (0, nc - 1),
-                    (1, nc - 1),
-                ])?);
-            }
-            if row == nr + 4 && col == 2 && nc % 8 == 0 {
-                out.push(self.byte(&[
-                    (nr - 1, 0),
-                    (nr - 1, nc - 1),
-                    (0, nc - 3),
-                    (0, nc - 2),
-                    (0, nc - 1),
-                    (1, nc - 3),
-                    (1, nc - 2),
-                    (1, nc - 1),
-                ])?);
-            }
-            if row == nr - 2 && col == 0 && nc % 8 == 4 {
-                out.push(self.byte(&[
-                    (nr - 3, 0),
-                    (nr - 2, 0),
-                    (nr - 1, 0),
-                    (0, nc - 2),
-                    (0, nc - 1),
-                    (1, nc - 1),
-                    (2, nc - 1),
-                    (3, nc - 1),
-                ])?);
+            let corner = match (row - nr, col) {
+                (0, 0) => Some(0),
+                (-2, 0) if nc % 4 != 0 => Some(1),
+                (-2, 0) if nc % 8 == 4 => Some(2),
+                (4, 2) if nc % 8 == 0 => Some(3),
+                _ => None,
+            };
+            if let Some(corner) = corner {
+                out.push(self.corner(CORNERS[corner])?);
             }
             loop {
                 if row < nr && col >= 0 && !self.seen[(row * nc + col).cast_unsigned()] {
