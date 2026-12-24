@@ -4,7 +4,10 @@
 use super::{Thresholds, centre_inside, matrix_retries, scan_reader_with};
 use crate::Format;
 use crate::multiformat::blurred_matrix::Reader;
-use crate::multiformat::formats::{AZTEC, DATA_MATRIX, MAXI_CODE, MICRO_QR_CODE, QR_CODE};
+use crate::multiformat::formats::{
+    AZTEC, DATA_MATRIX, DOT_CODE, HAN_XIN, MAXI_CODE, MICRO_PDF417, MICRO_QR_CODE, QR_CODE,
+    RMQR_CODE,
+};
 use crate::multiformat::qr_detect::{FinderTriple, decode_gray, finder_triples, gray_finders};
 use crate::multiformat::regions::{Region, area};
 use crate::multiformat::small_symbols::find;
@@ -12,7 +15,19 @@ use crate::multiformat::{Detection, Scan};
 use crate::scanner::{Gray, ScanOptions, matrix_frontend};
 
 /// The formats read here, in the order they are tried.
-const FORMATS: [u64; 5] = [QR_CODE, DATA_MATRIX, AZTEC, MICRO_QR_CODE, MAXI_CODE];
+const FORMATS: [u64; 9] = [
+    QR_CODE,
+    DATA_MATRIX,
+    AZTEC,
+    MICRO_QR_CODE,
+    MAXI_CODE,
+    RMQR_CODE,
+    HAN_XIN,
+    DOT_CODE,
+    MICRO_PDF417,
+];
+/// How many times longer than wide an rMQR Code is at least: 27 x 13 modules seen at an angle.
+const SHORTEST_RMQR: f32 = 1.4;
 /// Crops that may fail in a row in Low and in Medium: most textured blobs of ordinary photos
 /// are print.
 const PATIENCE: [usize; 2] = [1, 2];
@@ -66,22 +81,32 @@ pub(super) fn read(image: Gray<'_>, selected: u64, options: ScanOptions, scans: 
             return found(barcodes);
         }
     }
-    let (mut failures, mut outlined) = (0, Reader::default());
+    // Failures in a row and the reader of the outlines, apart for slender blobs: most of them are
+    // lines of print, which would use up the patience for the symbols beside them.
+    let mut tries = [false, true].map(|_| (0, Reader::default()));
     for blob in blobs {
         let patience = if blob.on_sheet {
             SHEET_PATIENCE[level]
         } else {
             PATIENCE[level]
         };
-        // Of the less textured blobs only the outlines of Data Matrix symbols are clear enough.
-        let clear = if blob.textured {
+        let (failures, outlined) = &mut tries[usize::from(blob.is_slender())];
+        let fitting = if blob.is_slender() {
+            selected & RMQR_CODE
+        } else if blob.length() < SHORTEST_RMQR {
+            selected & !RMQR_CODE
+        } else {
             selected
+        };
+        // Of the less textured blobs only the outlines of these symbols are clear enough.
+        let clear = if blob.textured {
+            fitting
         } else if blob.is_dense() {
-            selected & DATA_MATRIX
+            fitting & (DATA_MATRIX | HAN_XIN | RMQR_CODE)
         } else {
             0
         };
-        if failures >= OUTLINE_PATIENCE * patience
+        if *failures >= OUTLINE_PATIENCE * patience
             || clear == 0
             || is_read(&blob.quad, scans, &barcodes)
         {
@@ -90,7 +115,7 @@ pub(super) fn read(image: Gray<'_>, selected: u64, options: ScanOptions, scans: 
         if let Some(read) = outlined.read(image, &blob, clear) {
             let is_alone = area(&read.polygon).abs() > 0.5 * area(&blob.quad).abs();
             barcodes.push(read);
-            failures = 0;
+            *failures = 0;
             if stop_after_first {
                 break;
             }
@@ -99,8 +124,8 @@ pub(super) fn read(image: Gray<'_>, selected: u64, options: ScanOptions, scans: 
                 continue;
             }
         } else {
-            failures += 1;
-            if failures > patience || blob.upright || !blob.textured {
+            *failures += 1;
+            if *failures > patience || blob.upright || !blob.textured {
                 continue;
             }
         }
@@ -109,6 +134,9 @@ pub(super) fn read(image: Gray<'_>, selected: u64, options: ScanOptions, scans: 
         };
         let mut images = Thresholds::new(&crop.pixels, crop.width, crop.height);
         for index in 0..formats.len() {
+            if fitting & formats[index] == 0 {
+                continue;
+            }
             let size = [crop.width, crop.height];
             let mut reads = read_crop(&mut images, size, formats[index], options);
             for read in &mut reads {
@@ -121,7 +149,7 @@ pub(super) fn read(image: Gray<'_>, selected: u64, options: ScanOptions, scans: 
             barcodes.append(&mut reads);
             // The symbols of a photo are often of one format.
             formats[..=index].rotate_right(1);
-            failures = 0;
+            *failures = 0;
             break;
         }
         if stop_after_first && !barcodes.is_empty() {
@@ -550,6 +578,30 @@ mod tests {
                 &[],
             );
             assert_eq!(scan.barcodes.len(), count);
+        }
+    }
+
+    #[test]
+    fn lines_of_print_leave_the_patience_to_the_symbols() {
+        const SHEET: usize = 200;
+        let mut pixels = turned(&MATRIX, 1.5, 0.7, [100., 170.], (0.5, SHEET));
+        // Lines five times longer than wide.
+        let line: Vec<String> = MATRIX[2..14].iter().map(|row| row.repeat(4)).collect();
+        let line: Vec<&str> = line.iter().map(String::as_str).collect();
+        for at in 0..6 {
+            let y = 14. + 23. * usize_f32(at);
+            let print = turned(&line, 1.3, 0.5, [100., y], (0., SHEET));
+            for (pixel, other) in pixels.iter_mut().zip(print) {
+                *pixel = other.min(*pixel);
+            }
+        }
+        for formats in [DATA_MATRIX, DATA_MATRIX | RMQR_CODE] {
+            for effort in [Effort::Low, Effort::Medium] {
+                let options = ScanOptions { effort, ..ALL };
+                let scan = read(Gray::new(&pixels, SHEET, SHEET), formats, options, &[]);
+                let texts: Vec<&str> = scan.barcodes.iter().map(|read| &read.text[..]).collect();
+                assert_eq!(texts, ["TAPIRSCAN-DM-42"], "{formats:b} {effort:?}");
+            }
         }
     }
 

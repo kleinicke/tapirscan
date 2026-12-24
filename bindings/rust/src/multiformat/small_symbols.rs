@@ -21,10 +21,14 @@ pub(crate) const CELL: usize = 8;
 const TEXTURE: u32 = 150;
 /// How much darker than its surroundings ink is.
 const MARGIN: u32 = 7;
-/// How many times longer than wide a symbol is at most.
-const LONGEST: f32 = 4.5;
+/// How many times longer than wide a symbol is at most: an rMQR Code of 139 x 7 modules.
+const LONGEST: f32 = 20.;
 /// Sides of the blobs in pixels.
-const SIDES: std::ops::RangeInclusive<usize> = 14..=200;
+const SIDES: std::ops::RangeInclusive<usize> = 14..=400;
+/// The same for those that are not [`SLENDER`].
+const WIDEST: usize = 200;
+/// How many times longer than wide only rMQR and a few other symbols are.
+const SLENDER: f32 = 4.5;
 /// Longest side of the blobs that are enlarged three times instead of twice.
 const TINY: f32 = 56.;
 /// Dark-light changes per row and per column that ordinary printing rarely reaches.
@@ -195,6 +199,11 @@ fn length(line: &[u32]) -> u32 {
     u32::try_from(line.len()).unwrap_or(u32::MAX)
 }
 
+/// Whether only rMQR and a few other symbols have sides like these.
+fn is_slender([n, m]: [f32; 2]) -> bool {
+    n.max(m) > SLENDER * n.min(m)
+}
+
 /// Lengths of the first and the last side of `quad`.
 pub(super) fn sides(quad: &[Point; 4]) -> [f32; 2] {
     [1, 3].map(|i| (quad[i][0] - quad[0][0]).hypot(quad[i][1] - quad[0][1]))
@@ -275,7 +284,9 @@ pub fn find(gray: &[u8], w: usize, h: usize) -> Vec<Blob> {
             continue;
         };
         let [n, m] = sides(&quad);
+        let is_wide = width.max(height) > WIDEST && !is_slender([n, m]);
         if n.min(m) < 10.
+            || is_wide
             || n.max(m) > LONGEST * n.min(m)
             || usize_f32(component.count) < 0.5 * n * m
         {
@@ -299,9 +310,11 @@ pub fn find(gray: &[u8], w: usize, h: usize) -> Vec<Blob> {
         })
         .collect();
     for (blob, size) in blobs.iter_mut().zip(&sizes) {
+        // Slender lines of print do not make a sheet of the others.
         let alike = |other: &&[f32; 2]| {
             let mut pairs = size.iter().zip(*other);
-            pairs.all(|(size, other)| (other - size).abs() <= 0.12 * size)
+            is_slender(*size) == is_slender(**other)
+                && pairs.all(|(size, other)| (other - size).abs() <= 0.12 * size)
         };
         blob.on_sheet = sizes.iter().filter(alike).nth(SHEET - 1).is_some();
         blob.textured |= blob.on_sheet;
@@ -367,6 +380,17 @@ impl Blob {
         self.textured || self.changes >= BLURRED_CHANGES
     }
 
+    /// Whether it can only be an rMQR Code or one of a few other symbols.
+    pub fn is_slender(&self) -> bool {
+        is_slender(sides(&self.quad))
+    }
+
+    /// How many times longer than wide it is.
+    pub fn length(&self) -> f32 {
+        let [n, m] = sides(&self.quad);
+        n.max(m) / n.min(m)
+    }
+
     /// The corners of the symbol to about half a module, by different [`GAPS`]: without the
     /// widening of the ink and without the print beside it.
     pub(crate) fn outlines(&self, image: Gray<'_>) -> Vec<[Point; 4]> {
@@ -389,9 +413,11 @@ impl Blob {
         let light = *sorted.select_nth_unstable_by(paper, f32::total_cmp).1;
         let levels = levels.into_iter().map(|level| level.unwrap_or(light));
         let darkness: Vec<f32> = levels.map(|level| light - level).collect();
-        let mut outlines: Vec<[f32; 4]> = GAPS
-            .iter()
-            .filter_map(|&gap| outline(&darkness, across, gap))
+        // The columns of a long symbol are so short that some have almost no dark module.
+        let is_long = across.max(along) > 2 * across.min(along);
+        let gaps = is_long.then_some(0.).into_iter().chain(GAPS);
+        let mut outlines: Vec<[f32; 4]> = gaps
+            .filter_map(|gap| outline(&darkness, across, gap))
             .collect();
         outlines.dedup_by(|a, b| a.iter().zip(b).all(|(a, b)| (*a - *b).abs() <= 0.3));
         outlines
@@ -480,6 +506,24 @@ mod tests {
             assert_eq!(blobs.len(), count);
             assert!(blobs.iter().all(|blob| blob.on_sheet == (count == 6)));
         }
+    }
+
+    #[test]
+    fn slender_blobs_make_no_sheet_with_others() {
+        let mut pixels = image(&[]);
+        for line in 0..6 {
+            let length = if line < 3 { 84 } else { 92 };
+            for at in 0..18 * length {
+                let [x, y] = [at % length, at / length];
+                if ROWS[y / 2].as_bytes()[x / 2 % 16] == b'1' {
+                    pixels[(15 + 28 * line + y) * SIZE[0] + 20 + x] = 40;
+                }
+            }
+        }
+        let blobs = find(&pixels, SIZE[0], SIZE[1]);
+        let slender = blobs.iter().filter(|blob| blob.is_slender()).count();
+        assert_eq!([blobs.len(), slender], [6, 3]);
+        assert!(blobs.iter().all(|blob| !blob.on_sheet));
     }
 
     #[test]

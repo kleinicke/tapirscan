@@ -1,5 +1,5 @@
-//! Data Matrix, Aztec and QR symbols whose small modules blur into each other, read from
-//! the outline of the symbol.
+//! Data Matrix, Aztec, QR, rMQR and Han Xin symbols whose small modules blur into each other,
+//! read from the outline of the symbol.
 //!
 //! No threshold separates such modules, and the lines and rings that the readers search for
 //! are lost with them. The outline of the symbol is still known to half a module. Of the
@@ -9,7 +9,7 @@
 //!
 //! On a reduced copy of an image, larger symbols whose borders are cut look the same.
 //! QR Codes of any size are read in the same way between three finder patterns or within a
-//! region that another reader found.
+//! region that another reader found, Han Xin and rMQR symbols where their finders place them.
 use crate::Format;
 use crate::multiformat::aztec_detect::rotate;
 use crate::multiformat::module_fit::{Center, Line, fit, placed, rectangle, weights};
@@ -18,7 +18,7 @@ use crate::multiformat::qr::Payload;
 use crate::multiformat::qr_detect::{FinderTriple, homography, map};
 use crate::multiformat::sampling::Gray;
 use crate::multiformat::small_symbols::{Blob, sides};
-use crate::multiformat::{Detection, aztec, blur, datamatrix, qr};
+use crate::multiformat::{Detection, aztec, blur, datamatrix, han_xin, qr, rmqr, rmqr_tables};
 use std::cell::OnceCell;
 
 type Point = [f32; 2];
@@ -44,7 +44,7 @@ const FITS: usize = 10;
 /// Modules that the fits of unread symbols in an image may take. Every layout takes half of
 /// the rest at most.
 const WORK: usize = 60_000;
-/// The same for QR Codes read between finder patterns or within a region.
+/// The same for symbols read between finder patterns or within a region.
 const QR_WORK: usize = 300_000;
 /// Largest share of the contrast that the modules may leave unexplained.
 const UNEXPLAINED: f32 = 0.15;
@@ -56,12 +56,14 @@ const MOST_UNDECIDED: f32 = 0.23;
 const MISJUDGED: std::ops::Range<f32> = 0.75..1.35;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Kind {
+pub(crate) enum Kind {
     /// With the columns and rows of data in one of its regions.
     DataMatrix([usize; 2]),
     CompactAztec,
     FullAztec,
     Qr,
+    RmQr,
+    HanXin,
 }
 
 impl Kind {
@@ -70,6 +72,8 @@ impl Kind {
             Kind::DataMatrix(_) => Format::DataMatrix,
             Kind::CompactAztec | Kind::FullAztec => Format::Aztec,
             Kind::Qr => Format::QrCode,
+            Kind::RmQr => Format::RmQrCode,
+            Kind::HanXin => Format::HanXin,
         }
     }
 
@@ -78,6 +82,7 @@ impl Kind {
     fn likeness(self) -> f32 {
         match self {
             Kind::DataMatrix(_) => 0.9,
+            Kind::RmQr | Kind::HanXin => 0.8,
             Kind::CompactAztec | Kind::FullAztec | Kind::Qr => 0.85,
         }
     }
@@ -118,6 +123,14 @@ struct Layout {
     picture: Vec<Center>,
     /// How many modules they share.
     shared: usize,
+    /// These modules row by row, and whether they are dark.
+    known: Vec<Option<bool>>,
+}
+
+const QR_VERSIONS: std::ops::RangeInclusive<usize> = 1..=40;
+
+const fn qr_side(version: usize) -> usize {
+    17 + 4 * version
 }
 
 /// Columns and rows of all symbols.
@@ -130,14 +143,21 @@ fn symbols() -> impl Iterator<Item = (Kind, [usize; 2])> {
         let side = aztec::symbol_dimension(14 + 4 * layers, false);
         (Kind::FullAztec, [side; 2])
     });
-    let qr = (1..=40).map(|version| (Kind::Qr, [17 + 4 * version; 2]));
-    data_matrix.chain(compact).chain(full).chain(qr)
+    let qr = QR_VERSIONS.map(|version| (Kind::Qr, [qr_side(version); 2]));
+    let sides = rmqr_tables::WIDTH.into_iter().zip(rmqr_tables::HEIGHT);
+    let rmqr = sides.map(|(columns, rows)| (Kind::RmQr, [columns, rows]));
+    let han_xin = han_xin::VERSIONS.map(|version| (Kind::HanXin, [han_xin::size(version); 2]));
+    let square = compact.chain(full).chain(qr).chain(han_xin);
+    data_matrix.chain(square).chain(rmqr)
 }
 
-/// Whether all symbols of one kind and size have a dark (`Some(true)`) or a light module
-/// at `x` and `y`.
-fn shared(kind: Kind, [columns, rows]: [usize; 2], x: usize, y: usize) -> Option<bool> {
-    match kind {
+/// The modules, row by row, that all symbols of one kind and size have dark (`Some(true)`) or
+/// light.
+fn known(kind: Kind, [columns, rows]: [usize; 2]) -> Vec<Option<bool>> {
+    if kind == Kind::HanXin {
+        return han_xin::shared(columns);
+    }
+    let module = |x: usize, y: usize| match kind {
         Kind::DataMatrix([across, along]) => {
             let (x, y) = (x % (across + 2), y % (along + 2));
             if x == 0 || y == along + 1 {
@@ -175,7 +195,13 @@ fn shared(kind: Kind, [columns, rows]: [usize; 2], x: usize, y: usize) -> Option
                 (columns > 21 && alignment <= 2).then_some(alignment != 1)
             }
         }
-    }
+        Kind::RmQr => rmqr::shared(columns, rows, x, y),
+        Kind::HanXin => None,
+    };
+    let modules = 0..columns * rows;
+    modules
+        .map(|at| module(at % columns, at / columns))
+        .collect()
 }
 
 impl Layout {
@@ -185,9 +211,9 @@ impl Layout {
         let mut plane = vec![0.; stride * (rows + 6)];
         // Counted from the light modules around the symbol.
         let mut centers = Vec::new();
-        for at in 0..columns * rows {
+        let known = known(kind, size);
+        for (at, &dark) in known.iter().enumerate() {
             let [x, y] = [at % columns, at / columns];
-            let dark = shared(kind, size, x, y);
             plane[(y + 3) * stride + x + 3] = dark.map_or(0.5, |dark| f32::from(u8::from(dark)));
             if dark.is_some() {
                 centers.push([x + 1, y + 1]);
@@ -210,6 +236,7 @@ impl Layout {
             size,
             picture: picture.collect(),
             shared,
+            known,
         }
     }
 
@@ -219,8 +246,8 @@ impl Layout {
         let [columns, rows] = self.size.map(usize_f32);
         let [left, top, right, bottom] = match self.kind {
             Kind::DataMatrix(_) => [0., INSIDE, INSIDE, 0.],
-            Kind::CompactAztec | Kind::FullAztec => [INSIDE; 4],
-            Kind::Qr => [0.; 4],
+            Kind::CompactAztec | Kind::FullAztec | Kind::RmQr => [INSIDE; 4],
+            Kind::Qr | Kind::HanXin => [0.; 4],
         };
         rectangle([left, top, columns - right, rows - bottom])
     }
@@ -243,6 +270,8 @@ impl Layout {
             }),
             Kind::Qr => qr::decode_matrix(modules, columns)
                 .or_else(|| qr::decode_matrix(&transposed.collect::<Vec<_>>(), columns)),
+            Kind::RmQr => rmqr::decode_matrix(modules, columns, rows),
+            Kind::HanXin => han_xin::decode_matrix(modules, columns),
         }
     }
 }
@@ -330,7 +359,7 @@ impl Reader {
                     let is_likely = match kind {
                         Kind::DataMatrix(_) => turn == *solid || across.min(down) < pose.unclear,
                         Kind::CompactAztec | Kind::FullAztec => turn == 0,
-                        Kind::Qr => true,
+                        Kind::Qr | Kind::RmQr | Kind::HanXin => true,
                     };
                     let [x, y] = [across / usize_f32(size[0]), down / usize_f32(size[1])];
                     let fits = MODULES.contains(&x)
@@ -387,6 +416,29 @@ impl Reader {
         self.read_code(image, |side| side <= widest, 0., &quads)
     }
 
+    /// Reads the symbol of one kind that has one of these sizes and lies on its grid.
+    pub(crate) fn read_on_grids(
+        &mut self,
+        image: Gray<'_>,
+        kind: Kind,
+        grids: impl Iterator<Item = ([usize; 2], Grid)>,
+    ) -> Option<Detection> {
+        let found = grids.filter_map(|(size, grid)| {
+            let mut layouts = self.layouts.iter();
+            let (.., layout) = layouts.find(|layout| (layout.0, layout.1) == (kind, size))?;
+            let layout = layout.get_or_init(|| Layout::new(kind, size));
+            let shared = &layout.picture[..layout.shared];
+            Some((line(image, &grid, shared).likeness, layout, grid))
+        });
+        let mut found = found.collect();
+        let mut left = self.qr_work;
+        let read = read_likely(image, &mut found, &mut left);
+        if read.is_none() {
+            self.qr_work = left;
+        }
+        read
+    }
+
     /// Reads the QR Code with a number of modules that `fits` and with the places `inset`
     /// modules from its corners at those of one of `quads`.
     fn read_code(
@@ -396,26 +448,16 @@ impl Reader {
         inset: f32,
         quads: &[[Point; 4]],
     ) -> Option<Detection> {
-        let layouts = self
-            .layouts
-            .iter()
-            .filter(|(kind, size, _)| *kind == Kind::Qr && fits(usize_f32(size[0])));
-        let found = layouts.flat_map(|(kind, size, layout)| {
-            let layout = layout.get_or_init(|| Layout::new(*kind, *size));
-            let last = usize_f32(size[0]) - inset;
-            let shared = &layout.picture[..layout.shared];
-            quads.iter().filter_map(move |&quad| {
-                let grid = homography(rectangle([inset, inset, last, last]), quad)?;
-                Some((line(image, &grid, shared).likeness, layout, grid))
-            })
+        let sides = QR_VERSIONS
+            .map(qr_side)
+            .filter(|&side| fits(usize_f32(side)));
+        let grids = sides.flat_map(|side| {
+            let last = usize_f32(side) - inset;
+            let places = rectangle([inset, inset, last, last]);
+            let on = move |&quad: &[Point; 4]| Some(([side; 2], homography(places, quad)?));
+            quads.iter().filter_map(on)
         });
-        let mut found = found.collect();
-        let mut left = self.qr_work;
-        let read = read_likely(image, &mut found, &mut left);
-        if read.is_none() {
-            self.qr_work = left;
-        }
-        read
+        self.read_on_grids(image, Kind::Qr, grids)
     }
 }
 
@@ -469,7 +511,7 @@ fn read_on(
         *work -= modules;
         let level =
             |x: isize, y: isize| image.projected(&grid, isize_f32(x) + 0.5, isize_f32(y) + 0.5);
-        let known = |x: usize, y: usize| shared(layout.kind, layout.size, x, y);
+        let known = |x: usize, y: usize| layout.known[y * layout.size[0] + x];
         let fit = fit(layout.size, level, known, before.as_ref(), false)?;
         if fit.left > UNEXPLAINED {
             return None;
@@ -500,7 +542,7 @@ mod tests {
         ROWS as AZTEC_ROWS, TEXT as AZTEC_TEXT,
     };
     use crate::multiformat::dm_gray::tests::ROWS as SQUARE;
-    use crate::multiformat::formats::{AZTEC, DATA_MATRIX, QR_CODE};
+    use crate::multiformat::formats::{AZTEC, DATA_MATRIX, HAN_XIN, QR_CODE, RMQR_CODE};
     use crate::multiformat::numeric::{f32_u8, f32_usize};
     use crate::multiformat::qr_detect::policy_tests::TAPIRSCAN;
     use crate::multiformat::small_symbols::find;
@@ -523,6 +565,48 @@ mod tests {
         "100101000101001111101101110010000001",
         "101000101000001010111011111111110010",
         "111111111111111111111111111111111111",
+    ];
+
+    /// "TAPIRSCAN" as an rMQR symbol of 43 x 11 modules.
+    const LONG: [&str; 11] = [
+        "1111111010101010101011101010101010101010111",
+        "1000001010001001100010110110010011110111101",
+        "1011101000110010101011101011110101010000111",
+        "1011101001011011000010010100100010001111010",
+        "1011101000011000100001111111101110010110011",
+        "1000001010101101101000010000110100000010000",
+        "1111111011000110101111000111001101001111111",
+        "0000000011011110101000110101111011000110001",
+        "1111001111111001000011101001011001010110101",
+        "1011000001000010000010100110001111110010001",
+        "1110101010101010101011101010101010101011111",
+    ];
+
+    /// "TAPIRSCAN" as a Han Xin symbol of version 1.
+    const HAN_XIN_ROWS: [&str; 23] = [
+        "11111110101110101111111",
+        "10000000001010000000001",
+        "10111110100110001111101",
+        "10100000110001000000101",
+        "10101110011110101110101",
+        "10101110111100101110101",
+        "10101110010001001110101",
+        "00000000110000100000000",
+        "00010101100000001000000",
+        "00110001100100010110111",
+        "01100001001110011010100",
+        "00100000011110111001101",
+        "01010101001111101010100",
+        "01100101011011000011110",
+        "00000010011010110101000",
+        "00000000111100100000000",
+        "11111110010100001110101",
+        "00000010111011101110101",
+        "11111010101101001110101",
+        "00001010001101100000101",
+        "11101010010101101111101",
+        "11101010000101000000001",
+        "11101010101010101111111",
     ];
 
     /// The symbol `rows` with modules of `size` pixels, blurred by a Gaussian of `blur`
@@ -594,6 +678,10 @@ mod tests {
             assert_eq!(only(&aztec, FORMATS, [43.2; 2]), AZTEC_TEXT);
             let qr = photo(&TAPIRSCAN, 1.6, 0.4, turn);
             assert_eq!(only(&qr, FORMATS, [33.6; 2]), "TAPIRSCAN");
+            let rmqr = photo(&LONG, 1.8, 0.35, turn);
+            assert_eq!(only(&rmqr, RMQR_CODE, [77.4, 19.8]), "TAPIRSCAN");
+            let han_xin = photo(&HAN_XIN_ROWS, 1.6, 0.4, turn);
+            assert_eq!(only(&han_xin, HAN_XIN, [36.8; 2]), "TAPIRSCAN");
         }
     }
 
@@ -664,9 +752,25 @@ mod tests {
     }
 
     #[test]
+    fn rmqr_and_han_xin_symbols_have_their_shared_modules() {
+        let symbols = [(Kind::RmQr, &LONG[..]), (Kind::HanXin, &HAN_XIN_ROWS)];
+        for (kind, rows) in symbols {
+            let modules: Vec<bool> = rows.concat().bytes().map(|b| b == b'1').collect();
+            let known = known(kind, [rows[0].len(), rows.len()]);
+            assert_eq!(known.len(), modules.len());
+            let count = known.iter().flatten().count();
+            assert!((150..300).contains(&count), "{count}");
+            for (known, dark) in known.into_iter().zip(modules) {
+                assert!(known.is_none_or(|known| known == dark));
+            }
+        }
+    }
+
+    #[test]
     fn the_reference_grid_of_an_aztec_symbol_is_shared() {
-        for (x, y) in (0..GRID_SIDE * GRID_SIDE).map(|at| (at % GRID_SIDE, at / GRID_SIDE)) {
-            let known = shared(Kind::FullAztec, [GRID_SIDE; 2], x, y);
+        let known = known(Kind::FullAztec, [GRID_SIDE; 2]);
+        for (at, known) in known.into_iter().enumerate() {
+            let (x, y) = (at % GRID_SIDE, at / GRID_SIDE);
             let is_line = |v: usize| v.abs_diff(GRID_SIDE / 2).is_multiple_of(16);
             assert!(known.is_none_or(|dark| dark == module(x, y)), "{x} {y}");
             assert!(known.is_some() || !(is_line(x) || is_line(y)), "{x} {y}");

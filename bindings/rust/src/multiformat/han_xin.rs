@@ -99,6 +99,18 @@ pub fn layout(version: usize) -> Vec<Module> {
     grid
 }
 
+/// The modules of a symbol with `size` modules per side, row by row, that are dark
+/// (`Some(true)`) or light in every such symbol.
+pub(crate) fn shared(size: usize) -> Vec<Option<bool>> {
+    let layout = version(size).map_or(Vec::new(), layout);
+    let fixed = |module| match module {
+        Module::Data | Module::Info => None,
+        Module::Light => Some(false),
+        Module::Dark => Some(true),
+    };
+    layout.into_iter().map(fixed).collect()
+}
+
 /// Alignment and assistant alignment patterns (ISO/IEC 20830 annex A).
 fn alignment(grid: &mut [Module], version: usize) {
     let side = i64::try_from(size(version)).unwrap_or(0);
@@ -274,7 +286,6 @@ fn masked(mask: usize, row: usize, column: usize) -> bool {
 }
 
 /// Decode a square module matrix (`true` dark, row-major).
-#[cfg(test)]
 pub(crate) fn decode_matrix(modules: &[bool], s: usize) -> Option<Payload> {
     let version = version(s)?;
     if modules.len() != s * s {

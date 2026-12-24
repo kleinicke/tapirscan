@@ -51,48 +51,47 @@ fn format(matrix: &[bool], w: usize, h: usize) -> Option<usize> {
     }
 }
 
+/// Columns of the alignment patterns of symbols `width` modules wide.
+fn alignment_columns(width: usize) -> impl Iterator<Item = usize> {
+    let group = table::WIDTH[..5].iter().position(|&w| w == width);
+    let columns = group.map_or(&[][..], |group| &table::TABLE_D1[group * 4..group * 4 + 4]);
+    columns.iter().copied().filter(|&column| column > 0)
+}
+
+/// Whether all symbols of `width` and `height` have a dark (`Some(true)`) or a light module at
+/// `x` and `y`.
+pub(crate) fn shared(width: usize, height: usize, x: usize, y: usize) -> Option<bool> {
+    let ring = |[column, row]: [usize; 2]| x.abs_diff(column).max(y.abs_diff(row));
+    // From the corners without a finder pattern.
+    let corner = (x + height - 1 - y).min(width - 1 - x + y);
+    let aligned = alignment_columns(width).map(|column| x.abs_diff(column));
+    let beside = aligned.min().unwrap_or(usize::MAX);
+    if ring([3, 3]) <= 4 {
+        Some(!matches!(ring([3, 3]), 2 | 4))
+    } else if ring([width - 3, height - 3]) <= 2 {
+        Some(ring([width - 3, height - 3]) != 1)
+    } else if corner <= 1 {
+        Some(true)
+    } else if corner == 2 && (x == 1 || x == width - 2) {
+        Some(false)
+    } else if y == 0 || y == height - 1 {
+        Some(beside <= 1 || x.is_multiple_of(2))
+    } else if beside == 1 && (y <= 2 || y >= height - 3) {
+        Some(true)
+    } else {
+        (x == 0 || x == width - 1 || beside == 0).then_some(y.is_multiple_of(2))
+    }
+}
+
 fn reserved(w: usize, h: usize) -> Vec<bool> {
-    let mut mask = vec![false; w * h];
-    let mut reserve = |x: usize, y: usize| mask[y * w + x] = true;
-    for x in 0..w {
-        reserve(x, 0);
-        reserve(x, h - 1);
-    }
-    for y in 0..h {
-        reserve(0, y);
-        reserve(w - 1, y);
-    }
-    for y in 0..h.min(8) {
-        for x in 0..8 {
-            reserve(x, y);
-        }
-    }
-    for y in h - 5..h {
-        for x in w - 5..w {
-            reserve(x, y);
-        }
-    }
-    reserve(1, h - 2);
-    reserve(w - 2, 1);
-    if let Some(group) = table::WIDTH[..5].iter().position(|&width| width == w) {
-        for &x in &table::TABLE_D1[group * 4..group * 4 + 4] {
-            if x == 0 {
-                continue;
-            }
-            for y in 0..h {
-                reserve(x, y);
-            }
-            for y in [1, 2, h - 3, h - 2] {
-                reserve(x - 1, y);
-                reserve(x + 1, y);
-            }
-        }
-    }
-    for right in [false, true] {
-        for bit in 0..18 {
-            let (x, y) = format_position(bit, w, h, right);
-            reserve(x, y);
-        }
+    let shared = (0..w * h).map(|at| shared(w, h, at % w, at / w).is_some());
+    let mut mask: Vec<bool> = shared.collect();
+    for (right, bit) in [false, true]
+        .into_iter()
+        .flat_map(|right| (0..18).map(move |bit| (right, bit)))
+    {
+        let (x, y) = format_position(bit, w, h, right);
+        mask[y * w + x] = true;
     }
     mask
 }
