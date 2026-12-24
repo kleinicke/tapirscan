@@ -56,7 +56,7 @@ const PART: Search = Search {
 };
 /// Parts tried, their lengths in boxes, the least width of the gaps at their ends in modules,
 /// and how far the light gaps lie above the darkest level.
-const PARTS: usize = 2;
+const PARTS: usize = 3;
 const LENGTHS: RangeInclusive<f32> = 0.3..=1.5;
 const GAP: f32 = 7.;
 const LIGHT: f32 = 0.6;
