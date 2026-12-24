@@ -101,6 +101,9 @@ const SHEET_WORK: f64 = 0.75;
 /// texture around them.
 const FAINT_EDGE: u32 = 320;
 const FAINT_WORK: f64 = 512.;
+/// Edge limit of the vote for low symbols: blur takes much of the contrast of bars that are a
+/// few pixels high and one or two wide.
+const LOW_EDGE: u32 = 600;
 
 #[derive(Default)]
 pub(crate) struct Localized {
@@ -778,6 +781,15 @@ pub(crate) fn closer_boxes(image: Gray<'_>) -> Vec<Proposal> {
     localize_at(image, FINE_WORK, EDGE, Effort::Medium).proposals
 }
 
+/// The boxes of a vote for low symbols with less contrast (see [`LOW_EDGE`]) where the first
+/// vote used every pixel, or none in larger frames, which [`closer_boxes`] is for.
+pub(crate) fn low_boxes(image: Gray<'_>) -> Vec<Proposal> {
+    if image.width.max(image.height) as f64 > WORK {
+        return Vec::new();
+    }
+    localize_at(image, WORK, LOW_EDGE, Effort::Medium).proposals
+}
+
 /// The boxes of a second vote over a frame with small reads (see [`FINE_WORK`]), or `None`
 /// where the frame is not voted again. Boxes that repeat a whole one of `known`, the first
 /// vote's, or that cross one of `reads` are left out.
@@ -855,7 +867,7 @@ fn localize_at(image: Gray<'_>, work: f64, edge: u32, effort: Effort) -> Localiz
     let usual = part(|s| s.length >= MIN_LENGTH && s.length >= ELONGATION * s.width);
     let mut out = raster.clusters(&usual, effort, false);
     // Faint segments are mostly those of texture.
-    if edge >= EDGE {
+    if edge >= LOW_EDGE {
         out.extend(raster.clusters(&part(|s| s.length < LOW_BARS), effort, true));
     }
     out.sort_by_key(|v| std::cmp::Reverse(v.1));
@@ -956,6 +968,26 @@ mod tests {
                 .is_empty()
         );
         assert_eq!(faint_boxes(frame).len(), 1);
+    }
+
+    #[test]
+    fn low_bars_with_little_contrast_are_found_by_the_vote_for_them() {
+        let (width, height) = (400, 100);
+        let mut pixels = vec![200u8; width * height];
+        for y in 40..50 {
+            for i in 0..30 {
+                let x = 60 + i * 9 + i % 3;
+                pixels[y * width + x..][..3 + i % 2 * 2].fill(188);
+            }
+        }
+        let frame = image(&pixels, width, height);
+        let whole = |p: &Proposal| p.polygon[0][0] < 70. && p.polygon[1][0] > 320.;
+        let first = localize_at(frame, WORK, EDGE, Effort::Medium).proposals;
+        assert!(!first.iter().any(whole), "{first:?}");
+        let found = low_boxes(frame);
+        assert!(found.iter().any(whole), "{found:?}");
+        let large = vec![200u8; 800 * 10];
+        assert!(low_boxes(image(&large, 800, 10)).is_empty());
     }
 
     #[test]

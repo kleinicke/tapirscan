@@ -364,22 +364,22 @@ fn a_symbol_under_a_spot_of_glare_is_read() {
 #[test]
 fn a_doubtful_number_is_read_only_if_the_upper_and_the_lower_rows_show_it() {
     let ean13 = b"10100011010100111001001101100010010001011100101010111001010001001010000111010011100101001110101";
-    let (mut pixels, width, height) = blurred_by(3.4, ean13);
+    let (mut pixels, width, height) = drawn(3.4, [2, 120], ean13);
     let [right, bottom] = [width - 40, height - 40].map(usize_f64);
     let q = [[40., 40.], [right, 40.], [right, bottom], [40., bottom]];
     let read = |pixels: &[u8]| {
-        let view = Image::gray(pixels, width, height);
-        let mut sampler = crate::multiformat::fast_profile::Sampler::default();
-        let reads = read_gray_retail(view, q, RETAIL_MASK, &mut sampler);
+        let mut sampler = Sampler::default();
+        let image = Gray::new(pixels, width, height);
+        let reads = read_gray_retail(image, q, RETAIL_MASK, &mut sampler);
         reads.into_iter().map(|read| read.text).collect::<Vec<_>>()
     };
     // Noise of 12 gray levels, the same for 60 rows at a time.
     for (rows, seed) in pixels.chunks_mut(60 * width).zip((34_u32..).step_by(77)) {
         for row in rows.chunks_mut(width) {
-            let mut noise = seed;
+            let mut random = seed;
             for v in row {
-                noise = noise.wrapping_mul(1_103_515_245).wrapping_add(12_345);
-                *v = *v + u8::try_from((noise >> 16) % 25).unwrap() - 12;
+                random = random.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                *v = *v + u8::try_from((random >> 16) % 25).unwrap() - 12;
             }
         }
     }

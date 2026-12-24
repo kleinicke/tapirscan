@@ -7,7 +7,7 @@ use crate::Format;
 use crate::multiformat::formats::{
     CODABAR, CODE11, CODE39, CODE93, CODE128, DATA_BAR, DATA_BAR_EXPANDED, DATALOGIC25, EAN8,
     IATA25, INDUSTRIAL25, ITF, LINEAR_MASK, MATRIX25, MSI_PLESSEY, PHARMACODE, RETAIL_MASK,
-    TELEPEN_NUMERIC,
+    TELEPEN_NUMERIC, UPCE,
 };
 use crate::multiformat::numeric::{f64_f32, usize_f64};
 use crate::multiformat::{fast_profile, stripes};
@@ -252,9 +252,9 @@ impl Scanner {
 
     /// The last pass over a frame in which nothing at all was read: the best box of a vote that
     /// counts faint edges as well, then the best ones of a vote on a finer raster, which a
-    /// sheet of small symbols needs. Either goes on while its boxes read. The first box without a
-    /// read is also read with even light. The gray levels of the boxes `tried` read no retail symbol
-    /// before.
+    /// sheet of small symbols needs, or in a small frame of one for low symbols. Each goes on
+    /// while its boxes read. The first box without a read is also read with even light. The gray
+    /// levels of the boxes `tried` read no retail symbol before.
     pub(super) fn look_again(
         &mut self,
         image: Gray<'_>,
@@ -262,9 +262,15 @@ impl Scanner {
         mask: u64,
         tried: &[Quad],
     ) -> Vec<Read> {
-        use crate::scanner::segment_voting::{closer_boxes, faint_boxes};
+        use crate::scanner::segment_voting::{closer_boxes, faint_boxes, low_boxes};
         type Vote = fn(Gray<'_>) -> Vec<Proposal>;
-        const VOTES: [(Vote, usize); 2] = [(faint_boxes, 1), (closer_boxes, 3)];
+        // The votes with the misses that end them and their formats: low boxes are often parts
+        // of a longer symbol, which can look like UPC-E.
+        const VOTES: [(Vote, usize, u64); 3] = [
+            (faint_boxes, 1, !0),
+            (closer_boxes, 3, !0),
+            (low_boxes, 2, !UPCE),
+        ];
         let mask = mask & (RETAIL_MASK | BOXED_LINEAR);
         if mask == 0 {
             return Vec::new();
@@ -274,7 +280,8 @@ impl Scanner {
         let reads = profiles.with_source_cache(image, |sampler| {
             let mut reads = Vec::new();
             let mut uneven = true;
-            for (vote, patience) in VOTES {
+            for (vote, patience, formats) in VOTES {
+                let mask = mask & formats;
                 let mut misses = 0;
                 for best in vote(image).into_iter().filter(printed) {
                     if !apart(&reads, &best.polygon) {
