@@ -109,7 +109,9 @@ def _load_image(files: Files, path: str | None, image_base64: str | None) -> Pil
         msg = "Image has more than 64 megapixels."
         raise ValueError(msg)
     img.load()
-    return img if img.mode in {"L", "RGB"} else img.convert("RGB")
+    # The scanner lays transparent images on white; convert() would drop their alpha.
+    direct = {"L", "RGB", "RGBA", "LA", "PA", "P"}
+    return img if img.mode in direct else img.convert("RGB")
 
 
 def _barcode_json(barcode: tapirscan.Barcode) -> dict[str, Any]:

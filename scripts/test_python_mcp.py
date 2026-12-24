@@ -13,6 +13,7 @@ import unittest
 from pathlib import Path
 from typing import Any
 
+from PIL import Image, ImageOps
 from typing_extensions import override
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -21,6 +22,7 @@ sys.path.insert(
 )
 os.environ.setdefault("TAPIRSCAN_LIBRARY_DIR", str(ROOT / "build/native"))
 
+from tapirscan import write  # noqa: E402
 from tapirscan.mcp_server import build_server  # noqa: E402
 
 
@@ -87,6 +89,16 @@ class McpServerTest(unittest.TestCase):
         )
         found = scan(bare, image_base64=blocks[1].data, formats="retail")
         self.assertEqual(found[0]["text"], "4006381333931")
+
+    def test_clear_pixels_are_white(self) -> None:
+        """A black code on a transparent ground reads, though its pixels are black."""
+        code = write.image("QRCode", "clear", module_size=4)
+        ink = Image.new("RGBA", (code.width, code.height))
+        size = (code.width, code.height)
+        ink.putalpha(ImageOps.invert(Image.frombytes("L", size, code.data)))
+        ink.save(self.root / "clear.png")
+        found = scan(self.server, path="clear.png")
+        self.assertEqual([b["text"] for b in found], ["clear"])
 
     def test_svg_output(self) -> None:
         """SVG output is returned as text."""
