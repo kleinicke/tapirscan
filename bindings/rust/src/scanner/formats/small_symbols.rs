@@ -6,7 +6,7 @@ use crate::Format;
 use crate::multiformat::blurred_matrix::Reader;
 use crate::multiformat::formats::{AZTEC, DATA_MATRIX, MAXI_CODE, MICRO_QR_CODE, QR_CODE};
 use crate::multiformat::qr_detect::{FinderTriple, decode_gray, finder_triples, gray_finders};
-use crate::multiformat::regions::area;
+use crate::multiformat::regions::{Region, area};
 use crate::multiformat::small_symbols::find;
 use crate::multiformat::{Detection, Scan};
 use crate::scanner::{Effort, Gray, ScanOptions, matrix_frontend};
@@ -22,6 +22,9 @@ const SHEET_PATIENCE: [usize; 2] = [3, 6];
 const OUTLINE_PATIENCE: usize = 2;
 /// Outlines on a reduced copy that may fail in a row to read.
 const COPY_PATIENCE: usize = 3;
+/// Most outlines on reduced copies that look like a symbol, do not decode and are read again on
+/// a crop.
+const NEAR_MISSES: usize = 2;
 /// Least short side of a reduced copy in pixels.
 const SMALLEST_COPY: usize = 32;
 /// Finder patterns found by their gray levels, or groups of three for QR, that may fail in a
@@ -70,13 +73,21 @@ pub(super) fn read(image: Gray<'_>, selected: u64, options: ScanOptions, scans: 
         } else {
             PATIENCE[level]
         };
+        // Of the less textured blobs only the outlines of Data Matrix symbols are clear enough.
+        let clear = if blob.textured {
+            selected
+        } else if blob.is_dense() {
+            selected & DATA_MATRIX
+        } else {
+            0
+        };
         if failures >= OUTLINE_PATIENCE * patience
-            || !blob.textured
+            || clear == 0
             || is_read(&blob.quad, scans, &barcodes)
         {
             continue;
         }
-        if let Some(read) = outlined.read(image, &blob, selected) {
+        if let Some(read) = outlined.read(image, &blob, clear) {
             let is_alone = area(&read.polygon).abs() > 0.5 * area(&blob.quad).abs();
             barcodes.push(read);
             failures = 0;
@@ -84,12 +95,12 @@ pub(super) fn read(image: Gray<'_>, selected: u64, options: ScanOptions, scans: 
                 break;
             }
             // The blob may hold two symbols that touch.
-            if is_alone {
+            if is_alone || !blob.textured {
                 continue;
             }
         } else {
             failures += 1;
-            if failures > patience || blob.upright {
+            if failures > patience || blob.upright || !blob.textured {
                 continue;
             }
         }
@@ -118,12 +129,7 @@ pub(super) fn read(image: Gray<'_>, selected: u64, options: ScanOptions, scans: 
         }
     }
     if selected & DATA_MATRIX != 0 && (barcodes.is_empty() || !stop_after_first) {
-        read_larger(
-            copies.get(1..).unwrap_or_default(),
-            stop_after_first,
-            scans,
-            &mut barcodes,
-        );
+        read_larger(&copies, stop_after_first, scans, &mut barcodes);
     }
     found(barcodes)
 }
@@ -220,7 +226,8 @@ fn reduced(image: Gray<'_>) -> Vec<Reduced> {
 
 /// Reads the Data Matrix symbols that are too large for an outline on the image, or whose
 /// borders are cut there, on its `copies` of a quarter of its size and below, or only one of
-/// them with `stop_after_first`.
+/// them with `stop_after_first`. Outlines that look like a symbol but do not decode show where
+/// the next larger copy has one: there its crop is read.
 fn read_larger(
     copies: &[Reduced],
     stop_after_first: bool,
@@ -228,15 +235,16 @@ fn read_larger(
     barcodes: &mut Vec<Detection>,
 ) {
     let mut outlined = Reader::default();
+    let mut near_misses = Vec::new();
     let mut scale = 4.;
-    for (width, height, pixels) in copies {
+    for (index, (width, height, pixels)) in copies.iter().enumerate().skip(1) {
         if *width.min(height) < SMALLEST_COPY {
             break;
         }
         let mut failures = 0;
         for blob in find(pixels, *width, *height) {
             let quad = blob.quad.map(|point| point.map(|v| scale * v));
-            if !blob.textured || is_read(&quad, scans, barcodes) {
+            if !blob.is_dense() || is_read(&quad, scans, barcodes) {
                 continue;
             }
             if let Some(mut read) =
@@ -249,6 +257,13 @@ fn read_larger(
                 }
                 failures = 0;
             } else {
+                let mut noted = near_misses.iter();
+                if outlined.near_miss
+                    && near_misses.len() < NEAR_MISSES
+                    && !noted.any(|(_, _, noted)| centre_inside(&quad, noted))
+                {
+                    near_misses.push((&copies[index - 1], 0.5 * scale, quad));
+                }
                 failures += 1;
                 if failures == COPY_PATIENCE {
                     break;
@@ -256,6 +271,32 @@ fn read_larger(
             }
         }
         scale *= 2.;
+    }
+    for ((width, height, pixels), scale, quad) in near_misses {
+        if is_read(&quad, &[], barcodes) {
+            continue;
+        }
+        let polygon = quad.map(|point| point.map(|v| v / scale));
+        let mut located = Scan {
+            regions: vec![Region {
+                format: Format::DataMatrix,
+                polygon,
+                localization_score: 1.,
+                support: 1,
+            }],
+            ..Scan::default()
+        };
+        let size = [*width, *height];
+        let retries = matrix_retries(pixels, size, DATA_MATRIX, &mut located, &[]);
+        for mut read in retries.into_iter().flat_map(|retry| retry.barcodes) {
+            read.polygon = read.polygon.map(|point| point.map(|v| scale * v));
+            if !is_read(&read.polygon, scans, barcodes) {
+                barcodes.push(read);
+                if stop_after_first {
+                    return;
+                }
+            }
+        }
     }
 }
 
@@ -491,6 +532,30 @@ mod tests {
             );
             assert_eq!(scan.barcodes.len(), count);
         }
+    }
+
+    #[test]
+    fn a_near_miss_on_a_reduced_copy_reads_from_a_crop_of_the_larger_one() {
+        // The smaller copy shows the borders around other rows of data.
+        let mut mixed = MATRIX;
+        mixed[1..15].rotate_left(6);
+        let half = |rows: &[&str]| (SIDE, SIDE, photo(rows, 3.2, 0.8, [80., 78.]));
+        let small = turned(&mixed, 1.6, 0.5, [40., 39.], (0.5, SIDE / 2));
+        let small = (SIDE / 2, SIDE / 2, small);
+        let read = |copies: &[Reduced], scans: &[Scan]| {
+            let mut barcodes = Vec::new();
+            read_larger(copies, false, scans, &mut barcodes);
+            barcodes
+        };
+        let copies = [half(&MATRIX), small.clone()];
+        let reads = read(&copies, &[]);
+        assert_eq!(reads.len(), 1);
+        assert_eq!(reads[0].text, "TAPIRSCAN-DM-42");
+        let place = |axis: usize| reads[0].polygon.iter().map(|p| p[axis] / 8.).sum::<f32>();
+        let [x, y] = [place(0), place(1)];
+        assert!((x - 80.).abs() < 1. && (y - 78.).abs() < 1., "{x} {y}");
+        assert!(read(&copies, &[found(reads)]).is_empty());
+        assert!(read(&[half(&mixed), small], &[]).is_empty());
     }
 
     #[test]

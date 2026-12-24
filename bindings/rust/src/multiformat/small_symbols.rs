@@ -29,6 +29,8 @@ const SIDES: std::ops::RangeInclusive<usize> = 14..=200;
 const TINY: f32 = 56.;
 /// Dark-light changes per row and per column that ordinary printing rarely reaches.
 const CHANGES: f32 = 5.;
+/// The same in the outline of a blurred Data Matrix symbol.
+const BLURRED_CHANGES: f32 = 3.5;
 /// The same for the blobs of a sheet of equal symbols.
 const SHEET_CHANGES: f32 = 2.5;
 /// Blobs of about the same size that make a sheet.
@@ -193,7 +195,8 @@ fn length(line: &[u32]) -> u32 {
     u32::try_from(line.len()).unwrap_or(u32::MAX)
 }
 
-fn sides(quad: &[Point; 4]) -> [f32; 2] {
+/// Lengths of the first and the last side of `quad`.
+pub(super) fn sides(quad: &[Point; 4]) -> [f32; 2] {
     [1, 3].map(|i| (quad[i][0] - quad[0][0]).hypot(quad[i][1] - quad[0][1]))
 }
 
@@ -359,6 +362,11 @@ fn outline(darkness: &[f32], across: usize, gap: f32) -> Option<[f32; 4]> {
 }
 
 impl Blob {
+    /// Whether dark and light alternate at least as often as in a blurred Data Matrix symbol.
+    pub fn is_dense(&self) -> bool {
+        self.textured || self.changes >= BLURRED_CHANGES
+    }
+
     /// The corners of the symbol to about half a module, by different [`GAPS`]: without the
     /// widening of the ink and without the print beside it.
     pub(crate) fn outlines(&self, image: Gray<'_>) -> Vec<[Point; 4]> {

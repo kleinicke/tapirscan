@@ -25,6 +25,7 @@
 //! | blobs: small QR, Aztec and Data Matrix from their outlines   | x | x |
 //! | their enlarged crops: these, Micro QR and MaxiCode           | x | x |
 //! | larger Data Matrix from outlines on copies of 1/4 and below  | x | x |
+//! | up to 2 near misses there: crops of the next larger copy     | x | x |
 //! | QR foreground thresholds, then sharpened (mixed: small only) |   | x |
 //! | **retail scan**: EAN-13/UPC-A in the rows of the boxes       |   | x |
 //! | unread retail boxes, and EAN-8/UPC-E: fitted to gray levels  |   | x |

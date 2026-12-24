@@ -17,7 +17,7 @@ use crate::multiformat::numeric::{isize_f32, usize_f32};
 use crate::multiformat::qr::Payload;
 use crate::multiformat::qr_detect::{FinderTriple, homography, map};
 use crate::multiformat::sampling::Gray;
-use crate::multiformat::small_symbols::Blob;
+use crate::multiformat::small_symbols::{Blob, sides};
 use crate::multiformat::{Detection, aztec, blur, datamatrix, qr};
 use std::cell::OnceCell;
 
@@ -26,8 +26,6 @@ type Grid = [f32; 8];
 
 /// Side of a module in pixels.
 const MODULES: std::ops::Range<f32> = 1.0..4.0;
-/// How many times longer than wide the modules may look in an outline.
-const LONGEST: f32 = 1.3;
 /// How far inside a line of dark and light modules its edge seems to be, in modules.
 const INSIDE: f32 = 0.3;
 /// Sizes in outlines that are tried, best first.
@@ -38,7 +36,7 @@ const READ: usize = 2;
 const BLUR: f32 = 0.5;
 /// Steps that place the grid by the shared modules alone.
 const STEPS: usize = 2;
-/// Least correlation of the shared modules with the image in an outline.
+/// Least correlation of the shared modules of a QR or Aztec Code with the image in an outline.
 const ROUGH_LIKENESS: f32 = 0.2;
 /// Fits of the modules of a symbol. Its error correction decides on those that the fits
 /// leave between dark and light.
@@ -80,6 +78,31 @@ impl Kind {
         }
     }
 }
+
+/// How the symbols lie in outlines.
+struct Pose {
+    /// How many times longer than wide their modules look.
+    stretched: std::ops::Range<f32>,
+    /// Least correlation of the shared modules of a Data Matrix symbol with the image.
+    rough: f32,
+    /// Shorter side in pixels below which blur may hide the solid lines of a Data Matrix symbol.
+    unclear: f32,
+}
+
+/// Flat print first, then tilted packages, where only the border of a Data Matrix symbol tells
+/// its size.
+const POSES: [Pose; 2] = [
+    Pose {
+        stretched: 1.0..1.3,
+        rough: 0.45,
+        unclear: 20.,
+    },
+    Pose {
+        stretched: 1.3..2.5,
+        rough: 0.6,
+        unclear: 0.,
+    },
+];
 
 /// The symbols of one kind and size.
 struct Layout {
@@ -227,8 +250,43 @@ fn line(image: Gray<'_>, grid: &Grid, picture: &[Center]) -> Line {
     Line::through(levels.iter().copied())
 }
 
+/// How often the corners of `quad` must be passed on for its last two sides, from corner 2 over
+/// corner 3 to corner 0, to be the darkest that meet, as the solid lines of a Data Matrix symbol.
+fn solid_turn(image: Gray<'_>, quad: &[Point; 4]) -> usize {
+    /// Places along a side, and how far inside it they lie, as a share of the shorter side and
+    /// at most in pixels, the least size of a module.
+    const PLACES: usize = 16;
+    const DEPTH: f32 = 0.03;
+    const DEEPEST: f32 = MODULES.start;
+    let lengths = sides(quad);
+    let shorter = lengths[0].min(lengths[1]);
+    let [across, down] = lengths.map(|length| length / shorter);
+    let depth = DEPTH.min(DEEPEST / shorter);
+    let Some(grid) = homography(rectangle([0., 0., across, down]), *quad) else {
+        return 0;
+    };
+    let light: [f32; 4] = std::array::from_fn(|side| {
+        let level = |i: usize| {
+            let along = (usize_f32(i) + 0.5) / usize_f32(PLACES);
+            let [x, y] = match side {
+                0 => [along * across, depth],
+                1 => [across - depth, along * down],
+                2 => [along * across, down - depth],
+                _ => [depth, along * down],
+            };
+            image.projected(&grid, x, y).unwrap_or(255.)
+        };
+        (0..PLACES).map(level).sum()
+    });
+    let lines = |turn: usize| light[(turn + 2) % 4] + light[(turn + 3) % 4];
+    let darkest = (0..4).min_by(|&a, &b| lines(a).total_cmp(&lines(b)));
+    darkest.unwrap_or(0)
+}
+
 /// Reads the symbols of an image from their outlines.
 pub struct Reader {
+    /// Whether the last outline looked like a symbol that did not decode.
+    pub near_miss: bool,
     /// What is left of [`WORK`] and of [`QR_WORK`].
     work: usize,
     qr_work: usize,
@@ -240,6 +298,7 @@ impl Default for Reader {
     fn default() -> Self {
         let layouts = symbols().map(|(kind, size)| (kind, size, OnceCell::new()));
         Self {
+            near_miss: false,
             work: WORK,
             qr_work: QR_WORK,
             layouts: layouts.collect(),
@@ -250,44 +309,59 @@ impl Default for Reader {
 impl Reader {
     /// Reads a symbol of `formats` that fills the `blob` of `image`, a photo or a copy of it.
     pub fn read(&mut self, image: Gray<'_>, blob: &Blob, formats: u64) -> Option<Detection> {
-        let outlines = blob.outlines(image);
-        let fits = |size: [usize; 2], quad: &[Point; 4]| {
-            let side = |i: usize| (quad[i][0] - quad[0][0]).hypot(quad[i][1] - quad[0][1]);
-            let [x, y] = [side(1) / usize_f32(size[0]), side(3) / usize_f32(size[1])];
-            MODULES.contains(&x) && MODULES.contains(&y) && x.max(y) < LONGEST * x.min(y)
-        };
-        let quads = |turn: usize| {
-            let turned = move |quad: &[Point; 4]| std::array::from_fn(|i| quad[(turn + i) % 4]);
-            outlines.iter().map(turned)
-        };
-        let layouts = self
-            .layouts
+        self.near_miss = false;
+        let with_solid_turn = |quad: [Point; 4]| (quad, solid_turn(image, &quad));
+        let outlines = blob.outlines(image).into_iter().map(with_solid_turn);
+        let outlines: Vec<_> = outlines.collect();
+        let work = self.work;
+        for (pose, formats) in POSES
             .iter()
-            .filter(|(kind, _, _)| formats & kind.format() as u64 != 0)
-            .filter(|&&(_, size, _)| (0..2).any(|turn| quads(turn).any(|quad| fits(size, &quad))))
-            .map(|(kind, size, layout)| layout.get_or_init(|| Layout::new(*kind, *size)));
-        let mut found = Vec::new();
-        for layout in layouts {
-            let turns = match layout.kind {
-                Kind::CompactAztec | Kind::FullAztec => 1,
-                Kind::DataMatrix(_) | Kind::Qr => 4,
+            .zip([formats, formats & Format::DataMatrix as u64])
+        {
+            // The outlines from their corner `turn` on that a symbol may fill.
+            let quads = |kind: Kind, size: [usize; 2], turn: usize| {
+                outlines.iter().filter_map(move |(quad, solid)| {
+                    let quad = std::array::from_fn(|i| quad[(turn + i) % 4]);
+                    let [across, down] = sides(&quad);
+                    let is_likely = match kind {
+                        Kind::DataMatrix(_) => turn == *solid || across.min(down) < pose.unclear,
+                        Kind::CompactAztec | Kind::FullAztec => turn == 0,
+                        Kind::Qr => true,
+                    };
+                    let [x, y] = [across / usize_f32(size[0]), down / usize_f32(size[1])];
+                    let fits = MODULES.contains(&x)
+                        && MODULES.contains(&y)
+                        && pose.stretched.contains(&(x.max(y) / x.min(y)));
+                    (is_likely && fits).then_some(quad)
+                })
             };
-            let shared = &layout.picture[..layout.shared];
-            for turn in 0..turns {
-                let rated = quads(turn)
-                    .filter(|quad| fits(layout.size, quad))
-                    .filter_map(|quad| homography(layout.corners(), quad))
-                    .map(|grid| (line(image, &grid, shared).likeness, layout, grid));
-                let best = rated.max_by(|a, b| a.0.total_cmp(&b.0));
-                found.extend(best.filter(|best| best.0 > ROUGH_LIKENESS));
+            let mut found = Vec::new();
+            for (kind, size, layout) in &self.layouts {
+                if formats & kind.format() as u64 == 0 {
+                    continue;
+                }
+                let rough = match kind {
+                    Kind::DataMatrix(_) => pose.rough,
+                    _ => ROUGH_LIKENESS,
+                };
+                for turn in 0..4 {
+                    let rated = quads(*kind, *size, turn).filter_map(|quad| {
+                        let layout = layout.get_or_init(|| Layout::new(*kind, *size));
+                        let grid = homography(layout.corners(), quad)?;
+                        let shared = &layout.picture[..layout.shared];
+                        Some((line(image, &grid, shared).likeness, layout, grid))
+                    });
+                    let best = rated.max_by(|a, b| a.0.total_cmp(&b.0));
+                    found.extend(best.filter(|best| best.0 > rough));
+                }
             }
+            if let Some(read) = read_likely(image, &mut found, &mut self.work) {
+                self.work = work;
+                return Some(read);
+            }
+            self.near_miss |= found.first().is_some_and(is_alike);
         }
-        let mut left = self.work;
-        let read = read_likely(image, found, &mut left);
-        if read.is_none() {
-            self.work = left;
-        }
-        read
+        None
     }
 
     /// Reads the QR Code with these finder patterns in `image`.
@@ -331,9 +405,9 @@ impl Reader {
                 Some((line(image, &grid, shared).likeness, layout, grid))
             })
         });
-        let found = found.collect();
+        let mut found = found.collect();
         let mut left = self.qr_work;
-        let read = read_likely(image, found, &mut left);
+        let read = read_likely(image, &mut found, &mut left);
         if read.is_none() {
             self.qr_work = left;
         }
@@ -341,20 +415,23 @@ impl Reader {
     }
 }
 
-/// Reads one of the symbols `found`, with their likeness and grids.
-fn read_likely(
-    image: Gray<'_>,
-    mut found: Vec<(f32, &Layout, Grid)>,
-    work: &mut usize,
-) -> Option<Detection> {
+/// A symbol with its likeness and grid.
+type Found<'a> = (f32, &'a Layout, Grid);
+
+/// Whether the shared modules of a placed symbol look like the image.
+fn is_alike((likeness, layout, _): &Found<'_>) -> bool {
+    *likeness >= layout.kind.likeness()
+}
+
+/// Reads one of the symbols `found` and leaves the likeliest, once placed, first.
+fn read_likely(image: Gray<'_>, found: &mut Vec<Found<'_>>, work: &mut usize) -> Option<Detection> {
     found.sort_by(|a, b| b.0.total_cmp(&a.0));
     found.truncate(TRIED);
-    for (likeness, layout, grid) in &mut found {
+    for (likeness, layout, grid) in &mut *found {
         *likeness = aligned(image, layout, grid);
     }
     found.sort_by(|a, b| b.0.total_cmp(&a.0));
-    let is_alike = |found: &&(f32, &Layout, Grid)| found.0 >= found.1.kind.likeness();
-    let mut alike = found.iter().take(READ).filter(is_alike);
+    let mut alike = found.iter().take(READ).filter(|found| is_alike(found));
     alike.find_map(|&(_, layout, grid)| read_on(image, layout, grid, work))
 }
 
@@ -443,19 +520,24 @@ mod tests {
     /// The symbol `rows` with modules of `size` pixels, blurred by a Gaussian of `blur`
     /// modules and turned by `turn` radians around [`CENTRE`].
     fn photo(rows: &[&str], size: f32, blur: f32, turn: f32) -> Vec<u8> {
+        tilted(rows, [size; 2], blur * size, turn)
+    }
+
+    /// The same with modules of this width and height, blurred by `sigma` pixels.
+    fn tilted(rows: &[&str], size: [f32; 2], sigma: f32, turn: f32) -> Vec<u8> {
         let (sin, cos) = turn.sin_cos();
         let extent = [rows[0].len(), rows.len()].map(usize_f32);
         let module = |x: f32, y: f32| {
             let [x, y] = [x - CENTRE[0], y - CENTRE[1]];
-            let column = (x * cos + y * sin) / size + extent[0] / 2.;
-            let row = (y * cos - x * sin) / size + extent[1] / 2.;
+            let column = (x * cos + y * sin) / size[0] + extent[0] / 2.;
+            let row = (y * cos - x * sin) / size[1] + extent[1] / 2.;
             (0. ..extent[0]).contains(&column)
                 && (0. ..extent[1]).contains(&row)
                 && rows[f32_usize(row)].as_bytes()[f32_usize(column)] == b'1'
         };
         // Eight equal shares of the Gaussian.
         let shares = [-1.53, -0.89, -0.49, -0.16, 0.16, 0.49, 0.89, 1.53];
-        let part = |i: usize| shares[i] * blur * size + 0.5;
+        let part = |i: usize| shares[i] * sigma + 0.5;
         (0..SIDE * SIDE)
             .map(|i| {
                 let (x, y) = (usize_f32(i % SIDE), usize_f32(i / SIDE));
@@ -508,6 +590,56 @@ mod tests {
     }
 
     #[test]
+    fn a_data_matrix_symbol_on_a_tilted_package_reads() {
+        for turn in [0., 0.7, 2.2, 3.9, 5.4] {
+            for size in [[2.9, 1.7], [1.7, 2.9]] {
+                let reads = read_all(&tilted(&SQUARE, size, 0.6, turn), FORMATS);
+                let read = reads[0].as_ref().unwrap();
+                assert_eq!(read.text, "TAPIRSCAN-DM-42");
+                for axis in [0, 1] {
+                    let middle: f32 = read.polygon.iter().map(|p| p[axis] / 4.).sum();
+                    assert!((middle - CENTRE[axis]).abs() < 1.5, "{middle}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_solid_lines_of_a_large_symbol_show_from_any_corner() {
+        const MODULES: usize = 72;
+        let rows: Vec<String> = (0..MODULES)
+            .map(|y| {
+                let dark = |x: usize| match (x, y) {
+                    (0, _) | (_, 71) => true,
+                    (_, 0) => x.is_multiple_of(2),
+                    (71, _) => y % 2 == 1,
+                    _ => (x * x + 3 * y) % 5 < 2,
+                };
+                (0..MODULES)
+                    .map(|x| if dark(x) { '1' } else { '0' })
+                    .collect()
+            })
+            .collect();
+        let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
+        let pixels = photo(&rows, 1.2, 0.4, 0.);
+        let far = 0.6 * usize_f32(MODULES);
+        let corners = [[-far, -far], [far, -far], [far, far], [-far, far]]
+            .map(|corner| [0, 1].map(|axis| CENTRE[axis] + corner[axis]));
+        for turn in 0..4 {
+            let quad = std::array::from_fn(|i| corners[(i + 4 - turn) % 4]);
+            assert_eq!(solid_turn(square(&pixels), &quad), turn);
+        }
+    }
+
+    #[test]
+    fn a_tiny_symbol_reads_where_blur_hides_its_solid_lines() {
+        for (size, turn) in [(1.1, 1.6), (1.1, 3.2), (1.3, 0.)] {
+            let reads = read_all(&photo(&RECTANGLE, size, 0.4, turn), FORMATS);
+            assert_eq!(reads[0].as_ref().unwrap().text, "TAPIR-RECT-7");
+        }
+    }
+
+    #[test]
     fn a_mirrored_square_symbol_reads() {
         let mirrored = |rows: &[&str]| -> Vec<String> {
             rows.iter().map(|row| row.chars().rev().collect()).collect()
@@ -543,17 +675,19 @@ mod tests {
                 ..Reader::default()
             };
             let read = reader.read(square(&pixels), blob, DATA_MATRIX);
-            (read.is_some(), reader.work)
+            (read.is_some(), reader.work, reader.near_miss)
         };
-        assert_eq!(read(&SQUARE, WORK), (true, WORK));
+        assert_eq!(read(&SQUARE, WORK), (true, WORK, false));
         // Half of it is one module short of the symbol.
-        assert!(!read(&SQUARE, 2 * 16 * 16 - 1).0);
+        let (is_read, _, near_miss) = read(&SQUARE, 2 * 16 * 16 - 1);
+        assert!(!is_read && near_miss);
         // The borders around other rows of data.
         let mut mixed = SQUARE;
         mixed[1..15].rotate_left(6);
-        let (is_read, left) = read(&mixed, WORK);
+        let (is_read, left, near_miss) = read(&mixed, WORK);
+        let most = POSES.len() * READ * FITS * 256;
         assert!(
-            !is_read && (WORK - 2 * FITS * 256..WORK).contains(&left),
+            !is_read && near_miss && (WORK - most..WORK).contains(&left),
             "{left}"
         );
     }
@@ -631,7 +765,12 @@ mod tests {
             .map(Iterator::collect)
             .collect();
         let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
-        let reads = read_all(&photo(&rows, 1.6, 0.4, 0.4), FORMATS);
+        let pixels = photo(&rows, 1.6, 0.4, 0.4);
+        let reads = read_all(&pixels, FORMATS);
         assert!(!reads.is_empty() && reads.iter().all(Option::is_none));
+        let mut reader = Reader::default();
+        let blob = &find(&pixels, SIDE, SIDE)[0];
+        assert!(reader.read(square(&pixels), blob, FORMATS).is_none());
+        assert!(!reader.near_miss);
     }
 }
