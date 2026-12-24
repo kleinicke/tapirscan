@@ -4,7 +4,7 @@
 use super::{Code, Element, Pattern, QUIET, Row, SUB, Symbology, decode, short, width};
 use crate::multiformat::blur::{System, bell, dot, phi};
 use crate::multiformat::code11;
-use crate::multiformat::light::Light;
+use crate::multiformat::light::{COARSE, Light};
 use crate::multiformat::linear::Read;
 use crate::multiformat::numeric::{f32_usize, usize_f32};
 use std::{array::from_fn, iter, ops::Range};
@@ -372,7 +372,7 @@ impl<'a> Whole<'a> {
         let at = |i| self.row.at(self.level, self.at(modules, module(i)));
         self.seen = (0..self.count()).map(at).collect();
         let dark = self.draw(false).dark;
-        self.light = Light::new(&dark, &self.seen, 0..dark.len(), [0.1, 0.3]);
+        self.light = Light::new(&dark, &self.seen, 0..dark.len(), [0.1, 0.3], COARSE);
     }
 
     fn draw(&self, changes: bool) -> Drawn {

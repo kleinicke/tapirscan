@@ -5,7 +5,9 @@ use std::array::from_fn;
 use std::ops::Range;
 
 const GAINS: usize = 7;
-const BASES: usize = 4;
+/// Most bases of a row, and those of one with little to tell wrong light by.
+pub(crate) const FINE: usize = 10;
+pub(crate) const COARSE: usize = 4;
 
 /// Least gain, as a share of the greatest: less is no print.
 const MIN_GAIN: f32 = 0.15;
@@ -15,7 +17,9 @@ const MIN_GAIN: f32 = 0.15;
 #[derive(Clone, Copy)]
 pub(crate) struct Light {
     gain: [f32; GAINS],
-    base: [f32; BASES],
+    base: [f32; FINE],
+    /// How many of them there are.
+    bases: usize,
     /// Mean square of the row's variation, and the share of it left.
     variation: f32,
     pub(crate) residual: f32,
@@ -32,14 +36,15 @@ impl Light {
     /// Fits none.
     pub(crate) const NONE: Self = Self {
         gain: [1.; GAINS],
-        base: [0.; BASES],
+        base: [0.; FINE],
+        bases: COARSE,
         variation: 1.,
         residual: 1.,
     };
 
     /// One gain, and a base that rises evenly from the first to the last sample.
     fn straight(gain: f32, [first, last]: [f32; 2], residual: f32) -> Self {
-        let share = |i: usize| usize_f32(i) / usize_f32(BASES - 1);
+        let share = |i: usize| usize_f32(i) / usize_f32(COARSE - 1);
         Self {
             gain: [gain; GAINS],
             base: from_fn(|i| first + share(i) * (last - first)),
@@ -87,22 +92,23 @@ impl Light {
         Self::straight(gain, [(s - gain * d) / n; 2], 1.)
     }
 
-    /// The light that explains the `samples` of the row best. `ties` say how much
-    /// neighbouring gains and bases are drawn together.
+    /// The light with so many `bases` that explains the `samples` of the row best. `ties` say
+    /// how much neighbouring gains and bases are drawn together.
     pub(crate) fn new(
         drawn: &[f32],
         seen: &[f32],
         samples: impl Iterator<Item = usize>,
         ties: [f32; 2],
+        bases: usize,
     ) -> Self {
-        const N: usize = GAINS + BASES;
+        const N: usize = GAINS + FINE;
         let n = usize_f32(seen.len());
         let mut system = System::<N>::EMPTY;
         for i in samples {
             let (dark, seen) = (drawn[i], seen[i]);
             let t = usize_f32(i) / (n - 1.);
             let (g, second) = between(t, GAINS);
-            let (b, other) = between(t, BASES);
+            let (b, other) = between(t, bases);
             let b = GAINS + b;
             let row = [
                 (g, dark * (1. - second)),
@@ -117,7 +123,7 @@ impl Light {
                 }
             }
         }
-        for (range, tie) in [0..GAINS, GAINS..N].into_iter().zip(ties) {
+        for (range, tie) in [0..GAINS, GAINS..GAINS + bases].into_iter().zip(ties) {
             let strength = tie * n / usize_f32(range.len());
             for i in range.start..range.end - 1 {
                 system.matrix[i][i] += strength;
@@ -132,6 +138,7 @@ impl Light {
         let mut light = Self {
             gain: from_fn(|i| found[i]),
             base: from_fn(|i| found[GAINS + i]),
+            bases,
             variation: seen.iter().map(|v| (v - mean).powi(2)).sum::<f32>() / n + 1e-6,
             residual: 1.,
         };
@@ -172,7 +179,7 @@ impl Light {
     /// Gain and base at a share `t` of the row.
     pub(crate) fn at(&self, t: f32) -> (f32, f32) {
         let (g, second) = between(t, GAINS);
-        let (b, other) = between(t, BASES);
+        let (b, other) = between(t, self.bases);
         (
             self.gain[g] + second * (self.gain[g + 1] - self.gain[g]),
             self.base[b] + other * (self.base[b + 1] - self.base[b]),

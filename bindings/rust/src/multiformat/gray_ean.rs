@@ -10,7 +10,7 @@
 //! A symbol that hardly misfits is read again in a light that changes along it, as on
 //! creased or shaded packages.
 use crate::multiformat::blur::{System, bell, dot, interpolate, phi, sample};
-use crate::multiformat::light::Light;
+use crate::multiformat::light::{COARSE, FINE, Light};
 use crate::multiformat::linear::{PARITY, UPC_PARITY};
 use crate::multiformat::numeric::{f32_usize, usize_f32};
 use std::ops::{Range, RangeInclusive};
@@ -217,12 +217,17 @@ impl Symbol {
     /// often another number fits it as well by chance. `uneven` light hides more of a misfit.
     fn least_lead(self, residual: f32, uneven: bool) -> f32 {
         let [even, share] = match self {
-            Self::Ean13 => [1.25, 0.3],
+            Self::Ean13 => [1.25, 0.4],
             Self::Ean8 => [2., 0.7],
             Self::Upce => [3., 0.7],
         };
         LEAST_LEAD + residual * if uneven { share } else { even * residual }
     }
+    /// The bases of uneven light. So few modules as in a UPC-E don't tell it from other digits.
+    fn bases(self) -> usize {
+        if self == Self::Upce { COARSE } else { FINE }
+    }
+
     /// The symbol drawn with each of [`SIGMAS`], once for all rows.
     fn templates(self) -> &'static [Template] {
         static TEMPLATES: [OnceLock<[Template; 3]>; 3] = [const { OnceLock::new() }; 3];
@@ -1468,7 +1473,7 @@ impl Reader<'_> {
     fn light(&self, uneven: bool, number: Number, state: State, seen: &[f32]) -> Light {
         let drawn = self.draw(number, state);
         if uneven {
-            Light::new(&drawn, seen, 0..seen.len(), TIES)
+            Light::new(&drawn, seen, 0..seen.len(), TIES, self.symbol.bases())
         } else {
             Light::even(&drawn, seen)
         }
@@ -1478,7 +1483,7 @@ impl Reader<'_> {
     fn relight(&self, trial: &mut Trial) {
         let drawn = self.draw(trial.number, trial.state);
         let guards = self.spans().into_iter().flatten();
-        trial.light = Light::new(&drawn, &trial.seen, guards, TIES);
+        trial.light = Light::new(&drawn, &trial.seen, guards, TIES, self.symbol.bases());
         trial.uneven = true;
         self.decode(trial);
         trial.settled = false;
