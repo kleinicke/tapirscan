@@ -44,7 +44,7 @@ impl Band {
 }
 
 /// Pieces of bands followed to their ends in one frame.
-const PIECES: usize = 30;
+pub(super) const PIECES: usize = 30;
 /// Heights of a band in pixels, and its least contrast in gray levels.
 const HEIGHTS: [f32; 2] = [5., 45.];
 const MIN_CONTRAST: f32 = 6.;
@@ -177,7 +177,7 @@ pub(super) fn point(centre: [f32; 2], axis: [f32; 2], u: f32, v: f32) -> [f32; 2
 
 /// The bands of a frame that could hold a symbol, the strongest pieces' first, and the
 /// strongest light pieces.
-pub(super) fn find(frames: &[Frame<'_>]) -> (Vec<Band>, Vec<Piece>) {
+pub(super) fn find(frames: &[Frame<'_>], most: usize) -> (Vec<Band>, Vec<Piece>) {
     let (mut pieces, mut light) = (Vec::new(), Vec::new());
     let mut scale = 1.;
     for frame in &frames[1..] {
@@ -191,7 +191,7 @@ pub(super) fn find(frames: &[Frame<'_>]) -> (Vec<Band>, Vec<Piece>) {
     light.truncate(LIGHT_PIECES);
     pieces.sort_by(|a, b| b.3.total_cmp(&a.3));
     let mut bands: Vec<Band> = Vec::new();
-    for (frame, scale, piece, _) in pieces.iter().take(PIECES) {
+    for (frame, scale, piece, _) in pieces.iter().take(most) {
         let centre = piece.centre.map(|c| scale * f64_f32(c));
         let known = bands.iter().any(|b| {
             let [x, y] = [centre[0] - b.centre[0], centre[1] - b.centre[1]];

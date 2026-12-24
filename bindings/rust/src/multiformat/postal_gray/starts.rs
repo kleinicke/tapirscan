@@ -448,7 +448,7 @@ pub(super) fn find(
     const APART: f32 = 0.35;
     /// How uneven the bars may be, and how much more so than those of the best pitch: times
     /// and plus.
-    const MOST_UNEVEN: f32 = 0.2;
+    const MOST_UNEVEN: f32 = 0.1;
     const CLOSE: [f32; 2] = [2.2, 0.01];
     let shapes = shapes.iter().filter(|shape| shape.0.two_state() == two);
     let mut found: Vec<Start> = Vec::new();
@@ -467,7 +467,13 @@ pub(super) fn find(
         })
         .map(|(kind, bars)| (kind, bars, strips.uneven(pitch(bars))))
         .collect();
-    let least = combs.iter().map(|comb| comb.2).fold(MOST_UNEVEN, f32::min);
+    let least = combs
+        .iter()
+        .map(|comb| comb.2)
+        .fold(f32::INFINITY, f32::min);
+    if least > MOST_UNEVEN {
+        return found;
+    }
     let limit = CLOSE[0] * least + CLOSE[1];
     for &(kind, bars, _) in combs.iter().filter(|comb| comb.2 <= limit) {
         let pitch = pitch(bars);

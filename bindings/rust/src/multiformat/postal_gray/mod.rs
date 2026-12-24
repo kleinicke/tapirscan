@@ -60,18 +60,22 @@ fn shapes(mask: u64) -> Vec<(Kind, Vec<usize>)> {
     shapes
 }
 
+/// The strongest bands searched in a frame, and in a box around light bars.
+pub(crate) const BANDS: [usize; 2] = [bands::PIECES, 4];
+
 /// The rows of dark bars of the symbols in a frame that `readable` accepts, and boxes
 /// around what may be rows of light bars: left, top, right and bottom.
 pub(crate) fn read(
     gray: &[u8],
     size: [usize; 2],
     mask: u64,
+    most: usize,
     readable: impl Fn(&Row) -> bool,
 ) -> (Vec<Row>, Vec<[usize; 4]>) {
     let frames = Frame::copies(gray, size);
     let shapes = shapes(mask);
     let mut rows = Vec::new();
-    let (bands, light) = bands::find(&frames);
+    let (bands, light) = bands::find(&frames, most);
     for band in bands {
         // Short bars of two kinds reach one side only, which may lie above.
         let whole = band.whole();
@@ -107,7 +111,34 @@ fn light_boxes(frame: &Frame<'_>, pieces: &[Piece]) -> Vec<[usize; 4]> {
         let to = |k: usize| f64_usize(piece.centre[k] + reach[k]).min(sides[k]);
         [from(0), from(1), to(0), to(1)]
     };
-    even.into_iter().take(BOXES).map(bounds).collect()
+    // Several pieces of one symbol share a box.
+    let mut boxes: Vec<[usize; 4]> = Vec::new();
+    for [left, top, right, bottom] in even.into_iter().map(bounds) {
+        let area = |[left, top, right, bottom]: [usize; 4]| {
+            right.saturating_sub(left) * bottom.saturating_sub(top)
+        };
+        let next = [left, top, right, bottom];
+        let shared = |b: [usize; 4]| {
+            let common = [
+                left.max(b[0]),
+                top.max(b[1]),
+                right.min(b[2]),
+                bottom.min(b[3]),
+            ];
+            10 * area(common) > 3 * area(b).min(area(next))
+        };
+        if let Some(b) = boxes.iter_mut().find(|b| shared(**b)) {
+            *b = [
+                left.min(b[0]),
+                top.min(b[1]),
+                right.max(b[2]),
+                bottom.max(b[3]),
+            ];
+        } else if boxes.len() < BOXES {
+            boxes.push(next);
+        }
+    }
+    boxes
 }
 
 #[cfg(test)]
@@ -131,7 +162,11 @@ mod tests {
             (0..size[0] * size[1]).map(pixel).collect()
         };
         for light in [40, 230] {
-            assert!(read(&stripes(light), size, u64::MAX, |_| true).0.is_empty());
+            assert!(
+                read(&stripes(light), size, u64::MAX, bands::PIECES, |_| true)
+                    .0
+                    .is_empty()
+            );
         }
     }
 
@@ -143,7 +178,14 @@ mod tests {
             let ticks: Vec<Bar> = (0..52).map(tick).collect();
             for (module, degrees, blur) in [(1.25, 0., 1), (1.5, 10., 2), (3., 5., 2)] {
                 let (gray, width, height) = render_on_paper(&ticks, module, degrees, blur);
-                let rows = read(&gray, [width, height], POSTNET | PLANET, |_| true).0;
+                let rows = read(
+                    &gray,
+                    [width, height],
+                    POSTNET | PLANET,
+                    bands::PIECES,
+                    |_| true,
+                )
+                .0;
                 assert!(rows.is_empty(), "every {every} module {module}");
             }
         }
@@ -159,7 +201,7 @@ mod tests {
                 let degrees = 1.4 * f32::from(step);
                 let (gray, width, height) = render_on_paper(&bars, 1.6, degrees, blur);
                 let same = |row: &Row| row.bars == bars || row.rotated().bars == bars;
-                let rows = read(&gray, [width, height], AUSTRALIA_POST, same).0;
+                let rows = read(&gray, [width, height], AUSTRALIA_POST, bands::PIECES, same).0;
                 assert!(!rows.is_empty(), "{degrees} degrees, blur {blur}");
             }
         }
@@ -170,7 +212,7 @@ mod tests {
         let bars = [Bar::Full, Bar::Tracker, Bar::Ascender, Bar::Descender].repeat(16);
         let (gray, width, height) = render_on_paper(&bars, 2., 10., 1);
         let light: Vec<u8> = gray.iter().map(|g| 255 - g).collect();
-        let boxes = |gray: &[u8]| read(gray, [width, height], KIX, |_| false).1;
+        let boxes = |gray: &[u8]| read(gray, [width, height], KIX, bands::PIECES, |_| false).1;
         let none: Vec<[usize; 4]> = Vec::new();
         assert_eq!(boxes(&gray), none);
         let found = boxes(&light);

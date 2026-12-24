@@ -114,7 +114,15 @@ pub fn detect(
     regions: &mut regions::Regions,
     binary_images: &mut binarization::Images<'_>,
 ) -> (Vec<Detection>, bool) {
-    let (mut reads, limited, boxes) = read_dark(image, size, effort, mask, regions, binary_images);
+    let (mut reads, limited, boxes) = read_dark(
+        image,
+        size,
+        effort,
+        mask,
+        regions,
+        binary_images,
+        postal_gray::BANDS[0],
+    );
     if !reads.is_empty() {
         return (reads, limited);
     }
@@ -128,7 +136,15 @@ pub fn detect(
         let size = [right - left, bottom - top];
         let mut images = binarization::Images::new(&copy, size[0], size[1]);
         let mut ignored = regions::Regions::default();
-        let (found, ..) = read_dark(&copy, size, effort, mask, &mut ignored, &mut images);
+        let (found, ..) = read_dark(
+            &copy,
+            size,
+            effort,
+            mask,
+            &mut ignored,
+            &mut images,
+            postal_gray::BANDS[1],
+        );
         for mut read in found {
             for corner in &mut read.polygon {
                 *corner = [corner[0] + usize_f32(left), corner[1] + usize_f32(top)];
@@ -154,6 +170,7 @@ fn read_dark(
     mask: u64,
     regions: &mut regions::Regions,
     binary_images: &mut binarization::Images<'_>,
+    bands: usize,
 ) -> (Vec<Detection>, bool, Vec<Bounds>) {
     let mut boxes = Vec::new();
     let [width, height] = size;
@@ -192,7 +209,7 @@ fn read_dark(
     }
     if effort > 0 && reads.is_empty() {
         let readable = |row: &Row| read(image, size, row, &selected).is_some();
-        let (rows, light) = postal_gray::read(image, size, mask, readable);
+        let (rows, light) = postal_gray::read(image, size, mask, bands, readable);
         consume(image, size, &rows, &selected, regions, &mut reads);
         boxes = light;
     }
@@ -224,7 +241,15 @@ fn read_reduced(
     let small = resample::sampled_average(image, width, [0, 0, 2 * w, 2 * h], (w, h));
     let mut images = binarization::Images::new(&small, w, h);
     let mut ignored = regions::Regions::default();
-    let (mut reads, ..) = read_dark(&small, [w, h], effort, mask, &mut ignored, &mut images);
+    let (mut reads, ..) = read_dark(
+        &small,
+        [w, h],
+        effort,
+        mask,
+        &mut ignored,
+        &mut images,
+        postal_gray::BANDS[0],
+    );
     for value in reads.iter_mut().flat_map(|r| &mut r.polygon).flatten() {
         *value *= 2.;
     }
