@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Scans need less work: with the default formats about 17 % less in Medium and 14 % in Low, with
+- Scans need less work: with the default formats about 16 % less in Medium and 13 % in Low, with
   the EAN and UPC formats alone 17 %. Boxes without a readable bar code are recognized earlier,
   the gray levels of a symbol are read in one box only, and the slow searches for EAN, UPC and
   DataBar codes leave out other bar codes that were read. Shapes that only resemble a Data
