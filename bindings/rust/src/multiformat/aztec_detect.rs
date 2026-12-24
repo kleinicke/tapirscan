@@ -398,10 +398,17 @@ fn has_oblique_rings(bits: &[bool], w: usize, h: usize, center: &Center, require
     }
     true
 }
-fn transform(c: &Center, theta: f32, module: f32, n: usize) -> [f32; 8] {
-    transform_turned(c, [theta.cos(), theta.sin()], module, n)
+/// The cosine and sine of every third degree of a quarter turn, and the larger of the two.
+fn turns() -> &'static [[f32; 3]; 30] {
+    static TURNS: std::sync::OnceLock<[[f32; 3]; 30]> = std::sync::OnceLock::new();
+    TURNS.get_or_init(|| {
+        std::array::from_fn(|i| {
+            let (sin, cos) = usize_f32(i * 3).to_radians().sin_cos();
+            [cos, sin, cos.abs().max(sin.abs())]
+        })
+    })
 }
-fn transform_turned(c: &Center, [cos, sin]: [f32; 2], module: f32, n: usize) -> [f32; 8] {
+fn transform(c: &Center, [cos, sin]: [f32; 2], module: f32, n: usize) -> [f32; 8] {
     let a = cos * module;
     let b = sin * module;
     let half = usize_f32(n) / 2.;
@@ -459,20 +466,8 @@ fn ring_fit(bits: &[bool], w: usize, h: usize, c: &Center) -> usize {
 /// An early-stopped pose count is above its bound and at most the pose's full
 /// count, so bounding each pose by the best count so far keeps the minimum exact.
 fn ring_fit_within(bits: &[bool], w: usize, h: usize, c: &Center, limit: usize) -> usize {
-    // The six poses' cosine, sine and the larger of their magnitudes.
-    static POSES: std::sync::OnceLock<[[f32; 3]; 6]> = std::sync::OnceLock::new();
-    let poses = POSES.get_or_init(|| {
-        std::array::from_fn(|i| {
-            let theta = usize_f32(i * 15).to_radians();
-            [
-                theta.cos(),
-                theta.sin(),
-                theta.cos().abs().max(theta.sin().abs()),
-            ]
-        })
-    });
     let mut best = usize::MAX;
-    for &[cos, sin, scale] in poses {
+    for &[cos, sin, scale] in turns().iter().step_by(5) {
         if best == 0 {
             break;
         }
@@ -482,7 +477,7 @@ fn ring_fit_within(bits: &[bool], w: usize, h: usize, c: &Center, limit: usize) 
             bits,
             w,
             h,
-            &transform_turned(c, [cos, sin], module, 9),
+            &transform(c, [cos, sin], module, 9),
             bound,
         ));
     }
@@ -870,20 +865,20 @@ impl Search {
             let ([mut transforms, mut outlined], cut_short) = ring_transforms(bits, [w, h], &c);
             limited |= cut_short;
             let mut grids = Vec::new();
-            for degrees in (0..90).step_by(3) {
-                let theta = f64_f32(f64::from(degrees)).to_radians();
+            for &[cos, sin, turned] in turns() {
                 for scale in [1., 0.9, 1.1] {
-                    let module = c.module * theta.cos().abs().max(theta.sin().abs()) * scale;
-                    let error = template_error(bits, w, h, &transform(&c, theta, module, 9), 12);
+                    let module = c.module * turned * scale;
+                    let grid = transform(&c, [cos, sin], module, 9);
+                    let error = template_error(bits, w, h, &grid, 12);
                     if error <= 12 {
-                        grids.push((error, theta, module));
+                        grids.push((error, [cos, sin], module));
                     }
                 }
             }
             grids.sort_by_key(|g| g.0);
             limited |= grids.len() > 12;
-            for (_, theta, module) in grids.into_iter().take(12) {
-                transforms.push(transform(&c, theta, module, 0));
+            for (_, turn, module) in grids.into_iter().take(12) {
+                transforms.push(transform(&c, turn, module, 0));
                 // Where a square template finds rings, the outline of ring 2 may place the
                 // symbol better than it matches the other rings.
                 transforms.append(&mut outlined);
