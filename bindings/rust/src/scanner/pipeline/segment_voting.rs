@@ -22,10 +22,8 @@ use crate::scanner::{fast_linear, geometry};
 
 /// Long side of the working raster; smaller images keep their resolution.
 const WORK: f64 = 768.;
-/// Polarity-aware gradient orientation bins.
-const BINS: usize = 16;
-/// Minimum Scharr gradient magnitude of an edge pixel.
-const EDGE: f32 = 250.;
+/// Minimum Scharr gradient magnitude of an edge pixel, in quarters of a gray level.
+const EDGE: u32 = 1000;
 /// Minimum segment length (pixels) and length-to-width ratio.
 const MIN_LENGTH: f64 = 6.;
 const ELONGATION: f64 = 3.;
@@ -101,7 +99,7 @@ const SHEET_WORK: f64 = 0.75;
 /// [`EDGE`], a step of five gray levels, finds the bars of blurred symbols and of those in
 /// shade or glare. The first vote loses about as many symbols with it as it gains, in the
 /// texture around them.
-const FAINT_EDGE: f32 = 80.;
+const FAINT_EDGE: u32 = 320;
 const FAINT_WORK: f64 = 512.;
 
 #[derive(Default)]
@@ -122,9 +120,9 @@ struct Segment {
     width: f64,
 }
 
-/// The voting raster: its gray levels, size and scale.
+/// The voting raster: four times its gray levels, its size and scale.
 struct Raster {
-    g: Vec<f32>,
+    g: Vec<u16>,
     w: usize,
     h: usize,
     s: f64,
@@ -135,135 +133,114 @@ fn gray(image: Gray<'_>, work: f64) -> Raster {
     let s = (work / long).min(1.);
     let w = ((image.width as f64 * s).round() as usize).max(3);
     let h = ((image.height as f64 * s).round() as usize).max(3);
-    let mut g = vec![0f32; w * h];
     if s >= 1. {
-        for (value, &level) in g.iter_mut().zip(image.data) {
-            *value = f32::from(level);
-        }
-        return Raster { g, w, h, s };
+        let g = image.data.iter().map(|&level| 4 * u16::from(level));
+        return Raster {
+            g: g.collect(),
+            w,
+            h,
+            s,
+        };
     }
-    // Average a 2 x 2 sample grid per working cell: single point samples alias bars whose
-    // modules shrink below one working pixel into short, misplaced segments. Four samples keep
-    // the cost bounded by the working raster rather than the source size.
+    // Each cell averages 2 x 2 source pixels in its quarters.
     let at = |o: usize, f: f64, n: usize| (((o as f64 + f) / s) as usize).min(n - 1);
-    // Each cell's two sample columns.
     let xs: Vec<[usize; 2]> = (0..w)
         .map(|ox| [0.25, 0.75].map(|part| at(ox, part, image.width)))
         .collect();
+    let mut g = vec![0; w * h];
+    let mut sums = vec![0; image.width];
     for (oy, cells) in g.chunks_exact_mut(w).enumerate() {
-        let rows = [0.25, 0.75]
+        let [upper, lower] = [0.25, 0.75]
             .map(|part| &image.data[at(oy, part, image.height) * image.width..][..image.width]);
+        for (sum, (a, b)) in sums.iter_mut().zip(upper.iter().zip(lower)) {
+            *sum = u16::from(*a) + u16::from(*b);
+        }
         for (value, &[x0, x1]) in cells.iter_mut().zip(&xs) {
-            let sum: u32 = rows
-                .map(|row| u32::from(row[x0]) + u32::from(row[x1]))
-                .iter()
-                .sum();
-            *value = sum as f32 / 4.;
+            *value = sums[x0] + sums[x1];
         }
     }
     Raster { g, w, h, s }
 }
 
-/// The direction of the gradient (`gx`, `gy`) in sixteenths of a turn, `u8::MAX` if its square
-/// is at most `limit`. Without branches or an arctangent, so that rows are computed in vectors.
+/// The direction of the gradient (`gx`, `gy`) in sixteenths of a turn, as the bit of its number,
+/// or 0 if its length is at most `edge`. Without branches or an arctangent, so that rows are
+/// computed in vectors.
 #[inline]
-fn direction(gx: f32, gy: f32, limit: f32) -> u8 {
-    /// Tangent of a sixteenth of a turn.
-    const SIXTEENTH: f32 = 0.414_213_57;
-    let (ax, ay) = (gx.abs(), gy.abs());
-    let beyond = u8::from(ax.min(ay) > SIXTEENTH * ax.max(ay));
-    // Each comparison mirrors the directions counted so far; an axis goes to the sixteenth
-    // after it, so that opposite edges of an upright bar get opposite directions.
-    let left = u8::from(gx < 0.) | u8::from(gx == 0.) & u8::from(gy > 0.);
-    let up = u8::from(gy < 0.) | u8::from(gy == 0.) & u8::from(gx < 0.);
-    let turn = beyond ^ (3 * u8::from(ay > ax)) ^ (7 * left) ^ (15 * up);
-    turn | if gx * gx + gy * gy > limit {
-        0
-    } else {
-        u8::MAX
-    }
+fn direction(gx: i16, gy: i16, edge: u32) -> u16 {
+    /// tan(22.5 degrees) in 65536ths.
+    const SIXTEENTH: u32 = 27146;
+    let (ax, ay) = (gx.unsigned_abs(), gy.unsigned_abs());
+    let beyond = u16::from(ax.min(ay) > ((u32::from(ax.max(ay)) * SIXTEENTH) >> 16) as u16);
+    let left = u16::from(gx < 0) | u16::from(gx == 0) & u16::from(gy > 0);
+    let up = u16::from(gy < 0) | u16::from(gy == 0) & u16::from(gx < 0);
+    let turn = beyond ^ (3 * u16::from(ay > ax)) ^ (7 * left) ^ (15 * up);
+    let square = |v: u16| u32::from(v) * u32::from(v);
+    u16::from(square(ax) + square(ay) > edge * edge) << turn
 }
 
 /// The [`direction`] of the Scharr gradient of every pixel but the border's, where it is above
 /// `edge`.
-fn directions(g: &[f32], w: usize, h: usize, edge: f32) -> Vec<u8> {
-    let mut bin = vec![u8::MAX; w * h];
-    let mut gradients = vec![[0f32; 2]; w - 2];
-    for y in 1..h - 1 {
-        let row = |y: usize| &g[y * w..][..w];
-        let (r0, r1, r2) = (row(y - 1), row(y), row(y + 1));
-        for (x, gradient) in gradients.iter_mut().enumerate() {
-            let (left, right) = (x, x + 2);
-            *gradient = [
-                3. * (r0[right] - r0[left])
-                    + 10. * (r1[right] - r1[left])
-                    + 3. * (r2[right] - r2[left]),
-                3. * (r2[left] - r0[left])
-                    + 10. * (r2[x + 1] - r0[x + 1])
-                    + 3. * (r2[right] - r0[right]),
-            ];
-        }
-        for (b, [gx, gy]) in bin[y * w + 1..].iter_mut().zip(&gradients) {
-            *b = direction(*gx, *gy, edge * edge);
+fn directions(g: &[u16], w: usize, h: usize, edge: u32) -> Vec<u16> {
+    let mut bins = vec![0; w * h];
+    let step = |a: u16, b: u16| b as i16 - a as i16;
+    for (y, bins) in (1..h - 1).zip(bins[w..].chunks_exact_mut(w)) {
+        let [above, row, below] = [y - 1, y, y + 1].map(|y| g[y * w..][..w].windows(3));
+        for (((a, r), b), bin) in above.zip(row).zip(below).zip(&mut bins[1..]) {
+            let gx = 3 * (step(a[0], a[2]) + step(b[0], b[2])) + 10 * step(r[0], r[2]);
+            let gy = 3 * (step(a[0], b[0]) + step(a[2], b[2])) + 10 * step(a[1], b[1]);
+            *bin = direction(gx, gy, edge);
         }
     }
-    bin
+    bins
 }
 
-/// Claim the segment of `seed`: the pixels connected to it through pixels whose bin lies
-/// within one circular step of its own. Returns the pixel count and the sums of x, y, x², y²
-/// and xy. Claimed pixels' bins become `u8::MAX`, like weak pixels', so each pixel joins at
-/// most one segment.
-fn grow(bin: &mut [u8], w: usize, seed: usize, stack: &mut [usize]) -> [u64; 6] {
-    let k = bin[seed];
-    let near = (0b111u32 << k | 0b111u32 << (k + BINS as u8)) >> 1;
-    let near = (near | near >> BINS) & ((1 << BINS) - 1);
-    bin[seed] = u8::MAX;
-    stack[0] = seed;
-    let mut len = 1;
-    // Integer sums (below 2^53 on the <= 768 px raster) convert exactly, so the moments
-    // equal per-pixel f64 sums in any visiting order.
-    let mut sums = [0u64; 6];
-    while len > 0 {
-        len -= 1;
-        let i = stack[len];
-        let (x, y) = ((i % w) as u64, (i / w) as u64);
-        for (sum, v) in sums.iter_mut().zip([1, x, y, x * x, y * y, x * y]) {
-            *sum += v;
-        }
-        // Strong pixels never lie on the border, so all neighbours are in range. Each
-        // neighbour is written to the stack top and kept only when claimed.
-        for j in [
-            i - w - 1,
-            i - w,
-            i - w + 1,
-            i - 1,
-            i + 1,
-            i + w - 1,
-            i + w,
-            i + w + 1,
-        ] {
-            let b = bin[j];
-            let take = usize::from(b < BINS as u8) & ((near >> (b & 15)) & 1) as usize;
-            bin[j] = if take != 0 { u8::MAX } else { b };
-            stack[len] = j;
-            len += take;
+/// Claim the segment of `seed`: the pixels connected to it whose direction lies within one step
+/// of its own. Returns the pixel count and the sums of x, y, x², y² and xy. Claimed pixels
+/// lose their direction, so each pixel joins at most one segment. `places` holds the parts of
+/// rows still to be searched, as their first pixel, their end and their row.
+fn grow(bins: &mut [u16], w: usize, seed: usize, places: &mut Vec<[usize; 3]>) -> [f64; 6] {
+    let near = bins[seed] | bins[seed].rotate_left(1) | bins[seed].rotate_right(1);
+    let mut sums = [0.; 6];
+    places.push([seed, seed + 1, seed / w]);
+    while let Some([mut i, end, y]) = places.pop() {
+        while i < end {
+            if bins[i] & near == 0 {
+                i += 1;
+                continue;
+            }
+            // The whole run of pixels around `i`.
+            let (mut first, mut after) = (i, i);
+            while bins[first - 1] & near != 0 {
+                first -= 1;
+                bins[first] = 0;
+            }
+            while bins[after] & near != 0 {
+                bins[after] = 0;
+                after += 1;
+            }
+            let n = (after - first) as f64;
+            let (x, row) = ((first - y * w) as f64 + (n - 1.) / 2., y as f64);
+            let run = [1., x, row, x * x + (n * n - 1.) / 12., row * row, x * row];
+            for (sum, v) in sums.iter_mut().zip(run) {
+                *sum += n * v;
+            }
+            places.push([first - w - 1, after - w + 1, y - 1]);
+            places.push([first + w - 1, after + w + 1, y + 1]);
+            i = after + 1;
         }
     }
     sums
 }
 
-fn segments(g: &[f32], w: usize, h: usize, edge: f32) -> Vec<Segment> {
-    let mut bin = directions(g, w, h, edge);
-    // Each pixel enters the stack at most once.
-    let mut stack = vec![0usize; bin.len() + 8];
+fn segments(g: &[u16], w: usize, h: usize, edge: u32) -> Vec<Segment> {
+    let mut bins = directions(g, w, h, edge);
+    let mut places = Vec::new();
     let mut out = Vec::new();
-    // Each pixel joins the segment of the first seed, in raster order, that reaches it.
-    for seed in 0..bin.len() {
-        if bin[seed] == u8::MAX {
+    for seed in 0..bins.len() {
+        if bins[seed] == 0 {
             continue;
         }
-        let [c, sx, sy, sxx, syy, sxy] = grow(&mut bin, w, seed, &mut stack).map(|v| v as f64);
+        let [c, sx, sy, sxx, syy, sxy] = grow(&mut bins, w, seed, &mut places);
         if c < LOW_MIN_LENGTH {
             continue;
         }
@@ -403,7 +380,10 @@ fn without_lines_beside(run: &[(f64, usize)], lo: usize, hi: usize) -> (usize, u
 /// Cell `c` holds `items[starts[c]..starts[c + 1]]`, in increasing segment order.
 struct Grid {
     starts: Vec<usize>,
-    items: Vec<usize>,
+    /// The segments with their numbers; those in use have no length.
+    items: Vec<(usize, Segment)>,
+    /// Place of each segment in `items`.
+    places: Vec<usize>,
     width: usize,
     height: usize,
     cell: f64,
@@ -421,84 +401,73 @@ impl Grid {
         for c in 0..width * height {
             starts[c + 1] += starts[c];
         }
-        let mut fill = starts.clone();
-        let mut items = vec![0usize; segs.len()];
-        for (i, sg) in segs.iter().enumerate() {
-            let c = index(sg);
-            items[fill[c]] = i;
-            fill[c] += 1;
+        let mut items: Vec<_> = segs.iter().cloned().enumerate().collect();
+        items.sort_by_key(|(_, sg)| index(sg));
+        let mut places = vec![0; segs.len()];
+        for (place, (i, _)) in items.iter().enumerate() {
+            places[*i] = place;
         }
         Self {
             starts,
             items,
+            places,
             width,
             height,
             cell,
         }
     }
 
-    /// Unused segments parallel to seed `i`, of similar length, aligned along its bars and at
-    /// most `window` of its lengths away, as (offset across the bars, index) pairs.
+    fn is_used(&self, i: usize) -> bool {
+        self.items[self.places[i]].1.length == 0.
+    }
+
+    fn set_used(&mut self, i: usize) {
+        self.items[self.places[i]].1.length = 0.;
+    }
+
+    /// Unused segments parallel to seed `a`, of similar length, aligned along its bars and at
+    /// most `window` of its lengths away, as (offset across the bars, number) pairs.
     ///
-    /// Only the cells of each grid row that can hold a centre less than `ALONG` seed lengths
-    /// along the bars from the seed are visited, one cell of margin on each side; the pairs
-    /// keep the order of a full scan of the window.
-    fn candidates(
-        &self,
-        segs: &[Segment],
-        used: &[bool],
-        i: usize,
-        window: f64,
-        out: &mut Vec<(f64, usize)>,
-    ) {
-        let a = &segs[i];
-        let (va, ua) = (
-            [a.angle.cos(), a.angle.sin()],
-            [-a.angle.sin(), a.angle.cos()],
-        );
+    /// Only the cells that can hold a centre less than `ALONG` seed lengths along the bars
+    /// from the seed are visited, with a margin; the pairs keep the order of a full scan of
+    /// the window.
+    fn candidates(&self, a: &Segment, window: f64, out: &mut Vec<(f64, usize)>) {
+        let (sin, cos) = a.angle.sin_cos();
         let parallel = PARALLEL_DEGREES.to_radians();
-        let r = (window * a.length / self.cell).ceil() as isize;
-        let (cx, cy) = ((a.x / self.cell) as isize, (a.y / self.cell) as isize);
         let reach = ALONG * a.length;
+        // All in cells: the strip across the bars, clipped to a square around the seed.
+        let (x, y) = (a.x / self.cell, a.y / self.cell);
+        let half = (window * a.length / self.cell).ceil();
+        let clip = |low: f64, high: f64, middle: f64, cells: usize| {
+            let first = low.max(middle.floor() - half).max(0.) as usize;
+            first..(high.min(middle.floor() + half) + 1.).min(cells as f64) as usize
+        };
+        let tall = (reach / self.cell + (half + 1.) * cos.abs()) / sin.abs().max(1e-9) + 1.;
+        // The middle of the strip moves by `lean` from row to row.
+        let (lean, wide) = if cos.abs() > 1e-3 {
+            let lean = -sin / cos;
+            (lean, (reach / self.cell / cos).abs() + lean.abs() / 2. + 1.)
+        } else {
+            (0., f64::INFINITY)
+        };
         out.clear();
-        for gy in (cy - r).max(0)..=(cy + r).min(self.height as isize - 1) {
-            let (mut x0, mut x1) = (cx - r, cx + r);
-            if va[0].abs() > 1e-3 {
-                // |dx * va0 + dy * va1| < reach over the row's dy range bounds dx.
-                let (y0, y1) = (
-                    gy as f64 * self.cell - a.y,
-                    (gy + 1) as f64 * self.cell - a.y,
-                );
-                let ends = [
-                    (-reach - y0 * va[1]) / va[0],
-                    (reach - y0 * va[1]) / va[0],
-                    (-reach - y1 * va[1]) / va[0],
-                    (reach - y1 * va[1]) / va[0],
-                ];
-                let lo = ends.iter().copied().fold(f64::INFINITY, f64::min) + a.x;
-                let hi = ends.iter().copied().fold(f64::NEG_INFINITY, f64::max) + a.x;
-                x0 = x0.max((lo / self.cell).floor() as isize - 1);
-                x1 = x1.min((hi / self.cell).floor() as isize + 1);
-            }
-            let (x0, x1) = (x0.max(0), x1.min(self.width as isize - 1));
-            if x0 > x1 {
+        for row in clip(y - tall, y + tall, y, self.height) {
+            let middle = x + (row as f64 + 0.5 - y) * lean;
+            let columns = clip(middle - wide, middle + wide, x, self.width);
+            if columns.is_empty() {
                 continue;
             }
-            let row = gy as usize * self.width;
-            let span = self.starts[row + x0 as usize]..self.starts[row + x1 as usize + 1];
-            for &j in &self.items[span] {
-                if used[j] {
-                    continue;
-                }
-                let b = &segs[j];
-                let mut da = (a.angle - b.angle).abs();
-                da = da.min(std::f64::consts::PI - da);
-                if da > parallel || b.length < 0.5 * a.length || b.length > 2. * a.length {
-                    continue;
-                }
+            let [first, end] =
+                [columns.start, columns.end].map(|x| self.starts[row * self.width + x]);
+            for (i, b) in &self.items[first..end] {
+                let turn = (a.angle - b.angle).abs();
                 let (dx, dy) = (b.x - a.x, b.y - a.y);
-                if (dx * va[0] + dy * va[1]).abs() < reach {
-                    out.push((dx * ua[0] + dy * ua[1], j));
+                if b.length >= 0.5 * a.length
+                    && b.length <= 2. * a.length
+                    && turn.min(std::f64::consts::PI - turn) <= parallel
+                    && (dx * cos + dy * sin).abs() < reach
+                {
+                    out.push((dy * cos - dx * sin, *i));
                 }
             }
         }
@@ -514,7 +483,7 @@ impl Raster {
             let pixel = |i: usize| {
                 let [x, y] = lerp(from, to, i as f64 / (count - 1) as f64)
                     .map(|c| (self.s * c).max(0.) as usize);
-                self.g[y.min(self.h - 1) * self.w + x.min(self.w - 1)]
+                f32::from(self.g[y.min(self.h - 1) * self.w + x.min(self.w - 1)])
             };
             (0..count).map(pixel).collect()
         };
@@ -573,10 +542,9 @@ impl Raster {
         let mut lens: Vec<f64> = segs.iter().map(|s| s.length).collect();
         lens.sort_by(f64::total_cmp);
         let cell = lens[n / 2].max(4.);
-        let grid = Grid::new(segs, self.w, self.h, cell);
+        let mut grid = Grid::new(segs, self.w, self.h, cell);
         let mut order: Vec<usize> = (0..n).collect();
         order.sort_by(|&i, &j| segs[j].length.total_cmp(&segs[i].length));
-        let mut used = vec![false; n];
         let mut out: Vec<(Proposal, usize)> = Vec::new();
         let mut cand: Vec<(f64, usize)> = Vec::new();
         let (every, window) = if low {
@@ -585,11 +553,11 @@ impl Raster {
             (1, WINDOW)
         };
         for &i in order.iter().step_by(every) {
-            if used[i] {
+            if grid.is_used(i) {
                 continue;
             }
             let a = &segs[i];
-            grid.candidates(segs, &used, i, window, &mut cand);
+            grid.candidates(a, window, &mut cand);
             if cand.len() < MIN_SEGMENTS {
                 continue;
             }
@@ -606,7 +574,7 @@ impl Raster {
                 (lo, hi) = chain(&cand, lo, hi, limit);
             }
             for c in &cand[lo..=hi] {
-                used[c.1] = true;
+                grid.set_used(c.1);
             }
             if effort.is_medium() {
                 (lo, hi) = without_lines_beside(&cand, lo, hi);
@@ -880,7 +848,7 @@ fn finer_boxes(image: Gray<'_>, work: f64, reads: &[Quad], known: &[Proposal]) -
         .collect()
 }
 
-fn localize_at(image: Gray<'_>, work: f64, edge: f32, effort: Effort) -> Localized {
+fn localize_at(image: Gray<'_>, work: f64, edge: u32, effort: Effort) -> Localized {
     let raster = gray(image, work);
     let segs = segments(&raster.g, raster.w, raster.h, edge);
     let part = |fits: fn(&&Segment) -> bool| segs.iter().filter(fits).cloned().collect::<Vec<_>>();
@@ -918,12 +886,14 @@ mod tests {
         for step in 0..160_u8 {
             // Off the borders between two of them.
             let angle = (f32::from(step) + 0.5) * std::f32::consts::TAU / 160.;
-            let (gy, gx) = angle.sin_cos();
-            assert_eq!(direction(gx, gy, 0.9), step / 10, "{angle}");
-            assert_eq!(direction(gx, gy, 1.1), u8::MAX);
+            let (gy, gx) = <[f32; 2]>::from(angle.sin_cos())
+                .map(|v| (v * 16000.) as i16)
+                .into();
+            assert_eq!(direction(gx, gy, 15000), 1 << (step / 10), "{angle}");
+            assert_eq!(direction(gx, gy, 16001), 0);
         }
-        for (axis, (gx, gy)) in (0..).zip([(1., 0.), (0., 1.), (-1., 0.), (0., -1.)]) {
-            assert_eq!(direction(gx, gy, 0.9), 4 * axis);
+        for (axis, (gx, gy)) in (0..).zip([(9, 0), (0, 9), (-9, 0), (0, -9)]) {
+            assert_eq!(direction(gx, gy, 8), 1 << (4 * axis));
         }
     }
 
