@@ -464,6 +464,9 @@ const COMPONENTS: usize = 100;
 const ATTEMPTS: usize = 1600;
 /// Share of its bounding box below which a component ranks after all fuller ones.
 const SPARSE_FILL: f32 = 0.03;
+/// Largest share of its hull that a component fills: symbols up to 0.75, thickly printed ones
+/// 0.83.
+const MAX_FILL: f32 = 0.85;
 /// Distance in pixels below which two places of a corner count as one.
 const SAME_CORNER: f32 = 1.;
 /// Largest tangent of the angle between a side of a hull and the side of the outline it is
@@ -531,10 +534,9 @@ fn proposals_from_components(
             area += p[0] * q[1] - p[1] * q[0];
             perimeter += (p[0] - q[0]).hypot(p[1] - q[1]);
         }
-        // A filled convex stroke has no alternating clock track or data cells.
-        // This rejects oblique 1D bars whose axis-aligned boxes look square.
-        // The half-pixel perimeter allowance accounts for pixel-center hulls.
-        if usize_f32(component.count) > area.abs() * 0.5 * 0.92 + perimeter * 0.5 + 1. {
+        // A filled shape has no light clock and data modules. The hull runs through the centers
+        // of the outer pixels, half a pixel inside the shape.
+        if usize_f32(component.count) > MAX_FILL * (area.abs() * 0.5 + perimeter * 0.5 + 1.) {
             continue;
         }
         if taken == COMPONENTS {
