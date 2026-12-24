@@ -1,6 +1,6 @@
 use super::*;
 use crate::Format;
-use crate::multiformat::numeric::usize_f64;
+use crate::multiformat::numeric::{f64_usize, usize_f64};
 
 #[test]
 fn only_selections_with_a_linear_format_use_the_fast_reader() {
@@ -427,6 +427,50 @@ fn symbols_side_by_side_in_one_blurred_box_are_all_read() {
             pixels.reverse();
         }
     }
+}
+
+#[test]
+fn bars_of_one_or_two_whole_pixels_read_on_a_tilted_label() {
+    const MODULE: f64 = 1.25;
+    let bits = b"11010010000101000110001001110011010001011000110011100101000100011011001011100100111011001100011101011";
+    let (width, height) = (180, 60);
+    let (sin, cos) = 3_f64.to_radians().sin_cos();
+    let long = usize_f64(bits.len()) * MODULE;
+    let pixels: Vec<u8> = (0..width * height)
+        .map(|i| {
+            let [x, y] = [i % width, i / width].map(usize_f64);
+            let (x, y) = (x - 25., y - 10.);
+            let (along, down) = (x * cos + y * sin, y * cos - x * sin);
+            let inside = (0. ..long).contains(&along) && (0. ..35.).contains(&down);
+            let dark = inside && bits[f64_usize(along / MODULE)] == b'1';
+            if dark { 40 } else { 215 }
+        })
+        .collect();
+    let corner = |along: f64, down: f64| {
+        [
+            25. + along * cos - down * sin,
+            10. + along * sin + down * cos,
+        ]
+    };
+    let boxed = Proposal {
+        polygon: [
+            corner(0., 0.),
+            corner(long, 0.),
+            corner(long, 35.),
+            corner(0., 35.),
+        ],
+        score: 1.,
+    };
+    let reads = recover_gray_linear(
+        gray_image(&pixels, width, height),
+        [&boxed],
+        &gray_symbologies(BOXES_ONLY),
+        &[],
+        &mut Vec::new(),
+        &mut Sampler::default(),
+    );
+    assert_eq!(reads.len(), 1);
+    assert_eq!(reads[0].text, "A1B2C3");
 }
 
 /// One box over labels a few modules apart, blurred by most of a module.

@@ -1007,7 +1007,9 @@ fn read_gray_box(
     let to = f32_usize(inner[1]).min(upper.len().min(lower.len()));
     let from = f32_usize(inner[0].max(0.)).min(to);
     let agreement = agreement(&upper[from..to], &lower[from..to]);
-    if agreement < MIN_AGREEMENT {
+    if agreement < MIN_AGREEMENT
+        && (agreement < MIN_FINE_AGREEMENT || !is_fine(&sum[from..to], length / last))
+    {
         return None;
     }
     // Sharpening noise would hide more than it shows.
@@ -1099,8 +1101,20 @@ fn lengthened(im: Gray<'_>, q: Quad, sampler: &mut Sampler) -> Option<(Quad, boo
 }
 /// Correlation of the upper and lower rows of a box that gray reads need.
 const MIN_AGREEMENT: f32 = 0.9;
+/// The same for bars of one or two pixels, whose edges lie on other pixels in other rows.
+const MIN_FINE_AGREEMENT: f32 = 0.7;
 /// Correlation of them in a picture with little noise.
 const CLEAR_AGREEMENT: f32 = 0.99;
+
+/// Whether most of the change in `row`, of samples this many `pixels` apart, is from one pixel
+/// to the next, as in bars of one or two pixels.
+fn is_fine(row: &[f32], pixels: f64) -> bool {
+    let mean = row.iter().sum::<f32>() / usize_f32(row.len().max(1));
+    let energy: f32 = row.iter().map(|level| (level - mean).powi(2)).sum();
+    let apart = f64_usize((1. / pixels).round()).max(1);
+    let steps = row.iter().zip(row.iter().skip(apart));
+    steps.map(|(a, b)| (b - a).powi(2)).sum::<f32>() > energy
+}
 
 /// Pearson correlation of `upper` and `lower`.
 pub(crate) fn agreement(upper: &[f32], lower: &[f32]) -> f32 {
