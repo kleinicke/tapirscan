@@ -138,8 +138,9 @@ fn is_bullseye(bits: &[bool], w: usize, h: usize, c: &Center) -> bool {
         && (has_closed_ring(bits, [w, h], c) || ring_fit_within(bits, w, h, c, 12) <= 12)
         && binarization::has_two_directions(bits, w, h, c.x, c.y, c.module * 5.)
 }
-/// Whether the light pixels one module beside the center, on one of four sides, belong to a
-/// component of about the size of the innermost ring, which print and textures rarely close.
+/// Whether the light pixels one or two modules beside the center, which is off by a ring in some
+/// wide symbols, on one of four sides belong to a component of about the size of the innermost
+/// ring, which print and textures rarely close.
 fn has_closed_ring(bits: &[bool], size: [usize; 2], c: &Center) -> bool {
     /// Fewest and most pixels of the ring of eight modules, in parts of a module's.
     const AREA: [f32; 2] = [2., 16.];
@@ -152,9 +153,10 @@ fn has_closed_ring(bits: &[bool], size: [usize; 2], c: &Center) -> bool {
     let window = [start[0], start[1], end[0], end[1]];
     let [fewest, most] = AREA.map(|share| share * c.module * c.module);
     let mut components = component_geometry::Components::new(bits, size[0], window, most + 4.);
-    [[1., 0.], [0., 1.], [-1., 0.], [0., -1.]]
+    let sides = [[1., 0.], [0., 1.], [-1., 0.], [0., -1.]];
+    [c.module, 2. * c.module]
         .iter()
-        .map(|side| place(side.map(|v| v * c.module), size.map(|v| v - 1)))
+        .flat_map(|far| sides.map(|side| place(side.map(|v| v * far), size.map(|v| v - 1))))
         .any(|[x, y]| {
             !bits[y * size[0] + x]
                 && components
