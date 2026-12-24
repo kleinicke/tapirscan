@@ -278,10 +278,11 @@ impl Scanner {
                 return first;
             }
         }
-        if reads.is_empty() && !options.partly_read {
-            let tried = retail
-                .as_ref()
-                .map_or(&[][..], |retail| &retail.reads.tried);
+        // An EAN-13 that was not asked for is a read of the frame's symbol, too.
+        let retail = retail.as_ref().map(|retail| &retail.reads);
+        let read = !reads.is_empty() || retail.is_some_and(|reads| !reads.long.is_empty());
+        if !read && !options.partly_read {
+            let tried = retail.map_or(&[][..], |reads| &reads.tried);
             reads = self.look_again(image, options, mask, tried);
         }
         self.look_at_sheet(image, mask, &mut reads);

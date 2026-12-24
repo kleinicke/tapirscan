@@ -191,7 +191,8 @@ fn either_polarity<T>(
 }
 
 /// The retail symbols of the selected formats in box `q` (see [`gray_ean`]), which may hold
-/// several beside and above each other.
+/// several beside and above each other. EAN-13 is reported even if it is not selected, so that
+/// its bars are not searched for other symbols.
 pub(crate) fn read_gray_retail(
     im: Gray<'_>,
     q: Quad,
@@ -828,7 +829,7 @@ fn read_with(
                 && bars.is_none_or(|bars| bars <= symbol.bars() + SPARE_BARS)
                 && shown.can_be(symbol)
         })
-        .find_map(|(formats, symbol, format)| {
+        .find_map(|(_, symbol, format)| {
             let found = either_polarity(row, inner, |row| reader(symbol, row, inner))
                 .filter(|found| found.clear || confirmed(&found.text))?;
             let ends = found.ends.map(share);
@@ -837,10 +838,8 @@ fn read_with(
                 return None;
             }
             let polygon = quad(q, ends[0], ends[1], 0., 1.);
-            Some((formats, Read::new(format, found.text, polygon, SUPPORT)))
+            Some(Read::new(format, found.text, polygon, SUPPORT))
         })
-        .filter(|(formats, _)| selected & formats != 0)
-        .map(|(_, read)| read)
     };
     // Bars under glare can look like those of another number. Texture that is dark only in some
     // rows imitates the short symbols.
