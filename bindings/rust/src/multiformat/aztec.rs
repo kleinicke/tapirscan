@@ -342,12 +342,11 @@ fn parse(bits: &[bool]) -> Option<Payload> {
             break;
         };
         let mut control = None;
-        let mut chars: Vec<u8> = Vec::new();
         match table {
             0 | 1 => match c {
                 0 => control = Some((3, false)),
-                1 => chars.push(b' '),
-                2..=27 => chars.push((if table == 0 { b'A' } else { b'a' }) + (c - 2).to_le_bytes()[0]),
+                1 => bytes.push(b' '),
+                2..=27 => bytes.push((if table == 0 { b'A' } else { b'a' }) + (c - 2).to_le_bytes()[0]),
                 28 => control = Some(if table == 0 { (1, true) } else { (0, false) }),
                 29 => control = Some((2, true)),
                 30 => control = Some((4, true)),
@@ -356,7 +355,7 @@ fn parse(bits: &[bool]) -> Option<Payload> {
             },
             2 => match c {
                 0 => control = Some((3, false)),
-                1..=27 => chars.push(b" \x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x1b\x1c\x1d\x1e\x1f@\\^_`|~\x7f"[c - 1]),
+                1..=27 => bytes.push(b" \x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x1b\x1c\x1d\x1e\x1f@\\^_`|~\x7f"[c - 1]),
                 28 => control = Some((1, true)),
                 29 => control = Some((0, true)),
                 30 => control = Some((3, true)),
@@ -387,21 +386,21 @@ fn parse(bits: &[bool]) -> Option<Payload> {
                         return None;
                     }
                 }
-                1 => chars.push(13),
-                2 => chars.extend([13, 10]),
-                3 => chars.extend(b". "),
-                4 => chars.extend(b", "),
-                5 => chars.extend(b": "),
-                6..=30 => chars.push(b"!\"#$%&'()*+,-./:;<=>?[]{}"[c - 6]),
+                1 => bytes.push(13),
+                2 => bytes.extend([13, 10]),
+                3 => bytes.extend(b". "),
+                4 => bytes.extend(b", "),
+                5 => bytes.extend(b": "),
+                6..=30 => bytes.push(b"!\"#$%&'()*+,-./:;<=>?[]{}"[c - 6]),
                 31 => control = Some((0, true)),
                 _ => return None,
             },
             4 => match c {
                 0 => control = Some((3, false)),
-                1 => chars.push(b' '),
-                2..=11 => chars.push(b'0' + (c - 2).to_le_bytes()[0]),
-                12 => chars.push(b','),
-                13 => chars.push(b'.'),
+                1 => bytes.push(b' '),
+                2..=11 => bytes.push(b'0' + (c - 2).to_le_bytes()[0]),
+                12 => bytes.push(b','),
+                13 => bytes.push(b'.'),
                 14 => control = Some((0, true)),
                 15 => control = Some((0, false)),
                 _ => return None,
@@ -415,7 +414,6 @@ fn parse(bits: &[bool]) -> Option<Payload> {
             latch = if permanent { next } else { table };
             table = next;
         } else {
-            bytes.extend(chars);
             table = latch;
         }
     }

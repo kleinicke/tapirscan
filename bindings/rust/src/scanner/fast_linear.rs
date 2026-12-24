@@ -356,7 +356,7 @@ impl<'a> Candidate<'a> {
             let q = quad(self.quad, o.left, o.right, 0., 1.);
             let low = matches!(o.read.format, Format::Upce | Format::Ean8)
                 && geometry::distance(q[0], q[3]) < LOW * geometry::distance(q[0], q[1]);
-            let clear = o.read.payload.error.is_none_or(|error| error <= CLEAR);
+            let clear = o.read.error.is_none_or(|error| error <= CLEAR);
             if clear && !low {
                 continue;
             }
@@ -507,7 +507,7 @@ impl<'a> Candidate<'a> {
             if old.seen_rows & (1_u64 << row) == 0 {
                 old.seen_rows |= 1_u64 << row;
                 old.read.support += 1;
-                let misfit = &mut old.read.payload.error;
+                let misfit = &mut old.read.error;
                 *misfit = misfit.map(|least| least.min(f64::from(found.error)));
                 old.dense |= self.dense;
                 old.first = old.first.min(v);

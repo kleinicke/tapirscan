@@ -110,7 +110,7 @@ fn decode_words(words: &mut [u16; 144]) -> Option<Payload> {
 fn parse(data: &[u16]) -> Option<Payload> {
     let mut bytes = Vec::new();
     let mut text = String::new();
-    let mut pending = Vec::new();
+    let mut segment_start = 0;
     let mut eci = None;
     let mut state = 0usize;
     let mut shift: Option<(usize, usize)> = None;
@@ -139,34 +139,25 @@ fn parse(data: &[u16]) -> Option<Payload> {
         }
         let active = shift.map_or(state, |(s, _)| s);
         if let Some((s, remaining)) = shift {
-            shift = if remaining > 1 {
-                Some((s, remaining - 1))
-            } else {
-                None
-            };
+            shift = (remaining > 1).then(|| (s, remaining - 1));
         }
         let value = CHARS[active][code];
         if value >= 0 {
-            bytes.push((value).to_le_bytes()[0]);
-            pending.push((value).to_le_bytes()[0]);
+            bytes.push(value.to_le_bytes()[0]);
             continue;
         }
         match code {
             27 => {
-                text.push_str(&encoding::decode_segment(&pending, eci)?);
-                pending.clear();
+                text.push_str(&encoding::decode_segment(&bytes[segment_start..], eci)?);
+                segment_start = bytes.len();
                 let first = *data.get(index)? as usize;
                 index += 1;
-                let (mut value, count) = if first < 32 {
-                    (first, 0)
-                } else if first < 48 {
-                    (first & 15, 1)
-                } else if first < 56 {
-                    (first & 7, 2)
-                } else if first < 60 {
-                    (first & 3, 3)
-                } else {
-                    return None;
+                let (mut value, count) = match first {
+                    0..32 => (first, 0),
+                    32..48 => (first & 15, 1),
+                    48..56 => (first & 7, 2),
+                    56..60 => (first & 3, 3),
+                    _ => return None,
                 };
                 for _ in 0..count {
                     value = (value << 6) | *data.get(index)? as usize;
@@ -186,9 +177,7 @@ fn parse(data: &[u16]) -> Option<Payload> {
                 if number > 999_999_999 {
                     return None;
                 }
-                let digits = format!("{number:09}");
-                bytes.extend_from_slice(digits.as_bytes());
-                pending.extend_from_slice(digits.as_bytes());
+                bytes.extend(format!("{number:09}").as_bytes());
             }
             28 | 33 => {
                 // PAD is terminal; do not trim spaces or other real payload bytes.
@@ -204,11 +193,7 @@ fn parse(data: &[u16]) -> Option<Payload> {
             }
             59 if active <= 1 => shift = Some((1 - active, 1)),
             60..=62 => {
-                let target = match code {
-                    60 => 3,
-                    61 => 4,
-                    _ => 2,
-                };
+                let target = [3, 4, 2][code - 60];
                 if data.get(index) == Some(&usize_u16(code)) {
                     index += 1;
                     state = target;
@@ -227,7 +212,7 @@ fn parse(data: &[u16]) -> Option<Payload> {
     if shift.is_some() {
         return None;
     }
-    text.push_str(&encoding::decode_segment(&pending, eci)?);
+    text.push_str(&encoding::decode_segment(&bytes[segment_start..], eci)?);
     Some(Payload {
         structured_append,
         bytes,

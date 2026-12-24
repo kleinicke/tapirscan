@@ -35,20 +35,14 @@ pub(crate) struct Read {
     #[serde(skip_serializing_if = "Option::is_none", rename = "structuredAppend")]
     pub structured_append: Option<StructuredAppend>,
     /// Reader-specific diagnostics do not participate in acceptance or ranking.
-    #[serde(flatten)]
-    pub payload: ReaderPayload,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rank: Option<usize>,
     /// Outlines of the detections merged into this read (see
     /// [`crate::linear_duplicates`]), which the texture filter may judge instead.
     #[serde(skip)]
     pub sources: Vec<Quad>,
-}
-
-#[derive(Clone, Debug, Default, Serialize)]
-pub(crate) struct ReaderPayload {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub error: Option<f64>,
 }
 
 /// A short run of agreeing rows can still be a fragment of a stronger neighboring read.
@@ -92,7 +86,7 @@ impl Read {
             reader_initialization: None,
             linked: false,
             structured_append: None,
-            payload: ReaderPayload::default(),
+            error: None,
             rank: None,
             sources: Vec::new(),
         }
@@ -136,9 +130,7 @@ impl Read {
             reader_initialization: reported.then_some(flag),
             linked: value.linked,
             structured_append: value.structured_append,
-            payload: ReaderPayload {
-                error: Some(f64::from(value.error)),
-            },
+            error: Some(f64::from(value.error)),
             ..Self::new(value.format, value.text, polygon, value.support as u64)
         }
     }

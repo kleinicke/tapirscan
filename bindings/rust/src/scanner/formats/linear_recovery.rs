@@ -139,7 +139,7 @@ fn read_boxes(
         let found = fast_linear::recover_gray_linear(image, rest, &gray, &known, sampler);
         reads.extend(found.into_iter().filter(|read| {
             read.format != Format::MsiPlessey
-                || (read.payload.error).is_some_and(|error| error <= FINE_MSI_RESIDUAL)
+                || read.error.is_some_and(|error| error <= FINE_MSI_RESIDUAL)
         }));
     }
     reads.retain(|read| read.format != Format::Itf || read.text.len() >= itf_digits);
