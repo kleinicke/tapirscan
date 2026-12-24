@@ -315,7 +315,8 @@ fn parse(bits: &[bool]) -> Option<Payload> {
     let mut table = 0;
     let mut latch = 0;
     let mut bytes = Vec::new();
-    let mut gs1 = false;
+    // Where the first FNC1 stands.
+    let mut fnc1 = None;
     let mut eci_encoding = None;
     let mut segment_start = 0;
     // Start and ECI of each finished segment, decoded once the header is known.
@@ -372,7 +373,7 @@ fn parse(bits: &[bool]) -> Option<Payload> {
                 0 => {
                     let n = reader.take(3)?;
                     if n == 0 {
-                        gs1 = true;
+                        fnc1.get_or_insert(bytes.len());
                         if !bytes.is_empty() {
                             bytes.push(29);
                         }
@@ -423,9 +424,6 @@ fn parse(bits: &[bool]) -> Option<Payload> {
             table = latch;
         }
     }
-    if bytes.is_empty() {
-        return None;
-    }
     segments.push((segment_start, eci_encoding));
     let mut header = 0;
     let structured_append = if sequence_header {
@@ -453,6 +451,12 @@ fn parse(bits: &[bool]) -> Option<Payload> {
     } else {
         None
     };
+    // FNC1 before the data means GS1; elsewhere it is a separator, or it follows the letter or
+    // the two digits that name an application.
+    let gs1 = fnc1.is_some_and(|at| at == 0 || at == header);
+    if header > 0 && fnc1 == Some(header) {
+        header += 1;
+    }
     let mut text = String::new();
     for (i, &(start, eci)) in segments.iter().enumerate() {
         let end = segments.get(i + 1).map_or(bytes.len(), |next| next.0);
@@ -460,6 +464,9 @@ fn parse(bits: &[bool]) -> Option<Payload> {
         text.push_str(&encoding::decode_segment(segment, eci)?);
     }
     bytes.drain(..header);
+    if bytes.is_empty() {
+        return None;
+    }
     Some(Payload {
         structured_append,
         bytes,
@@ -595,6 +602,42 @@ mod tests {
             })
         );
         assert!(parse(&bits(&[(29, 5), (29, 5), (27, 5), (3, 5), (2, 5)])).is_none());
+    }
+    #[test]
+    fn only_fnc1_before_the_data_means_gs1() {
+        let fnc1 = [(0, 5), (0, 5), (0, 3)];
+        let letters = [(2, 5), (3, 5), (4, 5)];
+        let digits = [(30, 5), (3, 4), (4, 4), (14, 4)];
+        let part = [(29, 5), (29, 5), (2, 5), (3, 5)];
+        for (fields, text, gs1) in [
+            (vec![&fnc1[..], &letters], "ABC", true),
+            (
+                vec![&fnc1[..], &letters, &fnc1, &letters],
+                "ABC\x1dABC",
+                true,
+            ),
+            (vec![&letters[..], &fnc1, &letters], "ABC\x1dABC", false),
+            // The two forms that name an application.
+            (vec![&letters[..1], &fnc1, &letters], "A\x1dABC", false),
+            (vec![&digits[..], &fnc1, &letters], "12\x1dABC", false),
+            // Part 1 of 2.
+            (vec![&part[..], &fnc1, &letters], "ABC", true),
+            (
+                vec![&part[..], &letters, &fnc1, &letters],
+                "ABC\x1dABC",
+                false,
+            ),
+        ] {
+            let read = parse(&bits(&fields.concat())).unwrap();
+            assert_eq!(
+                (&*read.text, &*read.bytes, read.gs1),
+                (text, text.as_bytes(), gs1)
+            );
+        }
+        // A part without data.
+        for fields in [&part[..], &[&part[..], &fnc1].concat()] {
+            assert!(parse(&bits(fields)).is_none());
+        }
     }
     #[test]
     fn structured_append_survives_mixed_encodings() {
