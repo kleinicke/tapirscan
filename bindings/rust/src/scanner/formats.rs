@@ -23,7 +23,8 @@
 //! | from gray levels: QR between finders and in its unread       |   |   |
 //! | regions, then Micro QR beside a finder                       | x | x |
 //! | blobs: small QR, Aztec and Data Matrix from their outlines   | x | x |
-//! | their enlarged crops: these, Micro QR and MaxiCode           | x | x |
+//! | their enlarged crops: these, Micro QR (both QR also between  |   |   |
+//! | finders) and MaxiCode                                        | x | x |
 //! | larger Data Matrix from outlines on copies of 1/4 and below  | x | x |
 //! | up to 2 near misses there: crops of the next larger copy     | x | x |
 //! | QR foreground thresholds, then sharpened (mixed: small only) |   | x |
@@ -35,7 +36,8 @@
 //! | **`recover_linear_regions`**, inside localized boxes         |   | x |
 //! | sheets: unread and further boxes with Low's budget per box   |   | x |
 //! | other linear formats in retail boxes                         |   | x |
-//! | stripe boxes for unread or label frames (sparse search)      |   | x |
+//! | unread or label frames: stripe boxes (sparse search), and    |   |   |
+//! | the boxes that the retail scan took for textures             |   | x |
 //! | large batch frames: half-scale retail boxes                  |   | x |
 //! | small reads: boxes of a finer vote; sheets (6 values): what  |   |   |
 //! | is unread of the boxes of a vote near full size              |   | x |

@@ -68,6 +68,22 @@ fn only_an_unread_first_box_comes_again_sheared() {
     assert_eq!(boxes(8), (0, 2));
 }
 
+/// Even stripes hold no retail symbol, but a symbol of repeated characters looks like them.
+#[test]
+fn boxes_on_textures_are_kept_apart() {
+    let [width, height] = [400, 160];
+    let mut pixels = vec![255; width * height];
+    for y in 30..130 {
+        for stripe in 0..40 {
+            pixels[y * width + 40 + stripe * 8..][..4].fill(0);
+        }
+    }
+    let image = Gray::new(&pixels, width, height);
+    let formats = crate::multiformat::formats::EAN13;
+    let retail = scan(image, formats, false, &[], &mut Sampler::default());
+    assert!(retail.boxes.proposals.is_empty() && !retail.textures.is_empty());
+}
+
 #[test]
 fn a_box_that_reaches_into_a_read_label_still_reads_its_own() {
     // Two equal EAN-8 labels above each other.

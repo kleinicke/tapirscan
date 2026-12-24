@@ -396,10 +396,11 @@ impl Scanner {
             }
             // Segment voting (and the retail boxes, on its 768-pixel raster) can miss thin
             // and partial symbols, such as rows of small labels on a large sheet. Frames
-            // without a linear read fall back to the sparse search's stripe boxes; reads of 2D
-            // formats do not stop it. Large label sheets carry many
-            // short Code 128 fields: one read there also takes the stripe boxes, with retail
-            // selected only on frames above twice that raster.
+            // without a linear read fall back to the sparse search's stripe boxes and those
+            // that the retail scan took for textures, which don't count as unread codes; reads
+            // of 2D formats do not stop it. Large label sheets carry many short Code 128
+            // fields: one read there also takes the stripe boxes, with retail selected only on
+            // frames above twice that raster.
             let linear_read = reads.iter().chain(found.iter()).any(is_linear_read);
             let large = is_large_frame(image.width, image.height);
             let label_sheet = is_label_sheet_sized(image.width, image.height)
@@ -415,6 +416,11 @@ impl Scanner {
                         fast_linear::recover_proposals(image, &stripes, oriented_mask, sampler);
                     found.extend(extra);
                     pending.extend(regions);
+                }
+                if let Some(pipeline::Retail { textures, .. }) = retail {
+                    let (extra, _) =
+                        fast_linear::recover_proposals(image, textures, oriented_mask, sampler);
+                    found.extend(extra);
                 }
                 if stops_here(image, reads, &found, options) {
                     reads.append(&mut found);

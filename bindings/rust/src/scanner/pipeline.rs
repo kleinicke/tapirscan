@@ -16,6 +16,8 @@ const BATCH: usize = 24;
 /// The boxes of a frame and what the retail scan read in them.
 #[derive(Default)]
 pub(crate) struct Retail {
+    /// The boxes that seem to lie on a texture, which only the other linear formats read.
+    pub textures: Vec<Proposal>,
     /// The boxes of the vote, and its first one again, sheared, if its rows were not read.
     pub boxes: Localized,
     /// Boxes of the finer vote over a frame with small reads, when it ran.
@@ -45,7 +47,10 @@ pub(crate) fn scan(
     coverage: &[Quad],
     sampler: &mut Sampler,
 ) -> Retail {
-    let mut boxes = localize(image, sampler);
+    let mut boxes = segment_voting::localize(image, Effort::Medium, sampler);
+    let repeats = |p: &Proposal| super::texture::texture_proposal(image, &p.polygon);
+    let textures;
+    (textures, boxes.proposals) = boxes.proposals.into_iter().partition(repeats);
     let mut reads = Reads::default();
     let mut fine = None;
     reads.scan_rows(image, &boxes.proposals, coverage, sampler);
@@ -78,7 +83,12 @@ pub(crate) fn scan(
         reads.scan_neighbours(image, selected, coverage, sampler);
         reads.drop_short_ghosts();
     }
-    Retail { boxes, fine, reads }
+    Retail {
+        textures,
+        boxes,
+        fine,
+        reads,
+    }
 }
 
 impl Reads {
@@ -313,13 +323,6 @@ fn beside(quad: &Quad, reads: &[Quad]) -> Vec<Quad> {
 fn without_textures(mut proposals: Vec<Proposal>, image: Gray<'_>) -> Vec<Proposal> {
     proposals.retain(|p| !super::texture::texture_proposal(image, &p.polygon));
     proposals
-}
-
-/// The boxes of the bar-segment vote, one for each symbol, and those beyond the proposal limit.
-fn localize(image: Gray<'_>, sampler: &mut Sampler) -> Localized {
-    let mut boxes = segment_voting::localize(image, Effort::Medium, sampler);
-    boxes.proposals = without_textures(boxes.proposals, image);
-    boxes
 }
 
 #[cfg(test)]
