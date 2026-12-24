@@ -161,6 +161,7 @@ fn wide_elements_of_two_to_three_modules_read() {
         // Its last pair begins like the stop pattern.
         (Symbology::Itf, "12291190272282"),
         (Symbology::Codabar, "31117013206375"),
+        (Symbology::Msi, "4071529"),
     ] {
         for ratio in [2., 2.25, 2.5, 2.75, 3.] {
             for (pitch, blur) in [(1., 0.8), (2.6, 1.)] {
@@ -200,9 +201,6 @@ fn sharp_symbols_read() {
             for pitch in [3., 6.] {
                 let (gray, ends) = row(&printed(symbology, text, ratio, 0), pitch, 0.2);
                 check(symbology, &gray, ends, pitch, text);
-            }
-            if symbology == Symbology::Msi {
-                break;
             }
         }
     }
@@ -319,6 +317,53 @@ fn a_box_over_a_part_of_a_symbol_reads_nothing() {
         let found = read([symbology], &gray[first..last], ends, 1.);
         let text = found.map(|found| found.read.text);
         assert_eq!(text, None, "{symbology:?}");
+    }
+}
+
+#[test]
+fn some_digits_of_an_msi_symbol_read_nothing() {
+    let text = "997403613";
+    for (ratio, pitch, blur) in [(2., 1.2, 0.8), (2.5, 2.4, 1.), (3., 2.4, 0.6)] {
+        let widths = printed(Symbology::Msi, text, ratio, 0);
+        let (gray, ends) = row(&widths, pitch, blur);
+        // From the last bit of the first or second digit on, which looks like a start. The row
+        // shows other digits before it, or ends there.
+        for from in [8, 16] {
+            let from = ends[0] + pitch * widths[..from].iter().sum::<f32>();
+            for beyond in [1.25, 2., 9.] {
+                let first = f32_usize(from - beyond * pitch);
+                let part = [from, ends[1]].map(|end| end - usize_f32(first));
+                let found = read([Symbology::Msi], &gray[first..], part, 1.);
+                let text = found.map(|found| found.read.text);
+                assert_eq!(text, None, "{ratio} {beyond}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_faint_bar_beside_some_digits_of_an_msi_symbol_shows_the_rest() {
+    let widths = printed(Symbology::Msi, "997403613", 2., 0);
+    let (mut gray, ends) = row(&widths, 2.4, 0.6);
+    // Glare leaves half of the bars before the last bit of the first digit.
+    let from = ends[0] + 2.4 * widths[..8].iter().sum::<f32>();
+    for level in &mut gray[..f32_usize(from)] {
+        *level += 0.5 * (220. - *level);
+    }
+    let found = read([Symbology::Msi], &gray, [from, ends[1]], 1.);
+    assert_eq!(found.map(|found| found.read.text), None);
+}
+
+#[test]
+fn even_stripes_must_be_clear_to_read_as_msi() {
+    for (text, blur, reads) in [
+        ("55555555", 0.6, true),
+        ("55555555", 1.1, false),
+        ("55525555", 1.1, true),
+    ] {
+        let (gray, ends) = row(&printed(Symbology::Msi, text, 2., 0), 2.4, blur);
+        let found = read([Symbology::Msi], &gray, ends, 1.).map(|found| found.read.text);
+        assert_eq!(found.as_deref(), reads.then_some(text), "{blur}");
     }
 }
 

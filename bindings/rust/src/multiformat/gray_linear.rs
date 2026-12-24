@@ -254,7 +254,8 @@ impl Code {
                 code.patterns = patterns.into_iter().flatten().collect();
                 (code.starts, code.data) = (10..20, 0..10);
                 code.stops = vec![elements(0b010, 3)];
-                code.ratios = &[2.];
+                // One ratio finds the starts of all: the fit of the whole symbol moves it.
+                code.ratios = &[2.3];
             }
             Symbology::Industrial25 => {
                 code.patterns = two_of_five_bars().collect();
@@ -612,13 +613,15 @@ fn read_one(symbology: Symbology, sides: &[Side; 2], faint: f32, px: f32) -> Opt
 }
 
 /// Whether a read without a check has so few characters that other print looks like it. The
-/// limit is higher where the start and stop patterns are short.
+/// limit is higher where the start and stop patterns are short. Any even stripes look like
+/// MSI Plessey of only fives, however many.
 fn short(symbology: Symbology, read: &Read) -> bool {
     let least = match symbology {
         Symbology::Itf | Symbology::Iata25 | Symbology::Datalogic25 => 6,
         _ => 4,
     };
-    !symbology.has_check() && read.text.len() < least
+    let stripes = symbology == Symbology::Msi && read.text.bytes().all(|digit| digit == b'5');
+    !symbology.has_check() && (read.text.len() < least || stripes)
 }
 
 /// The read of `values` from the start on and of a stop pattern, if they pass the checks.

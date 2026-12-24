@@ -188,11 +188,6 @@ impl<'a> Whole<'a> {
         }
         let short = short(symbology, read);
         let (residual, least) = limits(symbology, read.text.len());
-        let widest = if symbology == Symbology::Msi {
-            2.5
-        } else {
-            RATIOS[1]
-        };
         let two_widths = self.code.ratios[0] > 0.;
         // What does not fit closely may be a part of a longer symbol or other print: its bars
         // seem much wider or narrower than drawn, or it is dark beside it.
@@ -211,7 +206,7 @@ impl<'a> Whole<'a> {
             || choice.lead(symbology) < least
             || self.sigma > MAX_SIGMA
             || self.growth.abs() > growth
-            || two_widths && !(RATIOS[0]..widest).contains(&self.ratio)
+            || two_widths && !(RATIOS[0]..RATIOS[1]).contains(&self.ratio)
         {
             return false;
         }
@@ -228,15 +223,38 @@ impl<'a> Whole<'a> {
             symbology,
             Symbology::Itf | Symbology::Iata25 | Symbology::Datalogic25
         );
-        let (reach, dark) = if short || doubtful || ends_early {
+        let (mut reach, mut dark): (f32, f32) = if short || doubtful || ends_early {
             (4., 0.35)
         } else {
             (2.6, 0.45)
         };
+        let mut clear = 1.5;
+        if symbology == Symbology::Msi {
+            // Any part of a symbol ends like the whole, but has a bar behind a wide space beside it.
+            let bar = 2. * phi((1. + self.growth) / (2. * self.sigma)) - 1.;
+            (reach, dark) = (reach.max(self.ratio + 0.75), dark.min(0.6 * bar));
+            clear = self.ratio - 0.3;
+            // Blur leaves less of it, but it stands out from what is a module nearer or farther.
+            let modules = self.modules();
+            let stands_out = |(end, side): (f32, f32)| {
+                let at = |past| self.dark(modules, end + side * (self.ratio + past));
+                matches!((at(-0.5), at(0.5), at(1.5)), (Some(near), Some(middle), Some(far))
+                    if middle - near.max(far) > 0.2 * bar)
+            };
+            // Bars drawn so wide leave little doubt about the digits, which other print does.
+            let vague = self.ratio > 2.5 && choice.lead(symbology) < 50.;
+            if vague || [(0., -1.), (modules, 1.)].into_iter().any(stands_out) {
+                return false;
+            }
+        }
         // Dark ground right behind a wide space may cover the rest of a longer symbol.
-        let margin = if ends_early { self.ratio + 0.3 } else { 2.6 };
+        let margin = if ends_early || symbology == Symbology::Msi {
+            self.ratio + 0.3
+        } else {
+            2.6
+        };
         let beside = self.beside(reach, margin);
-        if beside.modules < 1.5 || (doubtful || !symbology.has_check()) && beside.dark > dark {
+        if beside.modules < clear || (doubtful || !symbology.has_check()) && beside.dark > dark {
             return false;
         }
         !short
