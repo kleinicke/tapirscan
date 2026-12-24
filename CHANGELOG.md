@@ -3,17 +3,22 @@
 ## Unreleased
 
 - Scans need much less work than in 1.8.1 while they read more codes. With `formats="all"` it is
-  about 43 % less in Medium and 27 % in Low, with the EAN and UPC formats alone 59 % and 15 %
-  (instructions for 146 test photos). Boxes without a readable bar code are recognized earlier,
+  about 47 % less in Medium and 33 % in Low, with the EAN and UPC formats alone 59 % and 15 %
+  (instructions for 146 test photos). Data Matrix alone needs less than half the work, and
+  sheets of more than 100 such codes are searched to their end. Code 128 alone takes about 21 %
+  more in Medium and reads more codes. Boxes without a readable bar code are recognized earlier,
   the gray levels of a symbol are read in one box only, and the slow searches for EAN, UPC and
   DataBar codes leave out other bar codes that were read. Shapes that only resemble a Data
   Matrix, Aztec or MaxiCode symbol are given up sooner.
-- EAN and UPC codes on bent or creased packages, under glare and behind plastic are read more
-  often: on 6,175 test photos, Medium reads 4,966 instead of 4,940, without a new wrong number.
+- EAN and UPC codes on bent or creased packages, under glare, behind plastic, in little light
+  and with one damaged digit are read more often: on 6,175 test photos, Medium reads 4,978
+  instead of 4,940, without a new wrong number.
 - Code 11, Telepen and Korea Post codes are read more often when they are small, blurred or
   tilted: of 201 generated codes each, Medium reads 178 instead of 127 Code 11, 176 instead of
   140 Telepen and 149 instead of 72 Korea Post codes. Scans for one postal format need about
   16 % less work on such pictures.
+- Postal codes are read light on dark, on strongly bent labels and with more motion blur along
+  the code: of 992 generated codes, Medium reads 851 instead of 805.
 - Micro QR codes on bent, shaded or partly covered labels are read more often: of 876 generated
   codes with one fault each, Medium reads 791 instead of 736 and Low 785 instead of 717.
 - Small and blurred MSI Plessey codes are read more often: of 800 drawn codes, Medium reads 654
