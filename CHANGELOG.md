@@ -2,9 +2,11 @@
 
 ## Unreleased
 
-- Scans need less work: with the default formats about 6 % less in Medium and 4 % in Low, with
+- Scans need less work: with the default formats about 11 % less in Medium and 8 % in Low, with
   the EAN and UPC formats alone 16 % and 17 %. Boxes without a readable bar code are recognized
-  earlier, and the gray levels of a symbol are read in one box only.
+  earlier, the gray levels of a symbol are read in one box only, and the slow searches for EAN,
+  UPC and DataBar codes leave out other bar codes that were read.
+- PDF417 selected alone needs about 24 % less work in photos without such a code.
 - Medium reads faint, unevenly lit and dull EAN and UPC codes more often, light bars on a
   narrow dark label, and codes in boxes that are far too wide: on 6,175 test photos 4,925
   instead of 4,878, without a new wrong number.
