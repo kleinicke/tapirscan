@@ -19,6 +19,7 @@ use super::{Effort, Gray, Proposal, Quad};
 use crate::multiformat::fast_profile::Sampler;
 use crate::scanner::geometry::{distance, lerp, middle, signed_area};
 use crate::scanner::{fast_linear, geometry};
+use std::array::from_fn;
 use std::sync::LazyLock;
 
 /// Long side of the working raster; smaller images keep their resolution.
@@ -174,17 +175,18 @@ fn gray(image: Gray<'_>, work: f64) -> Raster {
 impl Raster {
     /// This raster with the contrast of places darker than [`LIT`] raised.
     fn lit(mut self) -> Self {
-        static LEVELS: LazyLock<Vec<u16>> = LazyLock::new(|| {
+        static LEVELS: LazyLock<[u16; 1024]> = LazyLock::new(|| {
             let mut lit = 0.;
-            let levels = (0..=4 * u16::from(u8::MAX)).map(|level| {
+            from_fn(|level| {
                 let raised = lit as u16;
-                lit += ((LIT + BLACK) / (f64::from(level) + BLACK)).max(1.);
+                lit += ((LIT + BLACK) / (level as f64 + BLACK)).max(1.);
                 raised
-            });
-            levels.collect()
+            })
         });
+        let levels: &[u16; 1024] = &LEVELS;
         for level in &mut self.g {
-            *level = LEVELS[usize::from(*level)];
+            // The highest level is 1020: this only spares a bounds check.
+            *level = levels[usize::from(*level) % levels.len()];
         }
         self
     }
