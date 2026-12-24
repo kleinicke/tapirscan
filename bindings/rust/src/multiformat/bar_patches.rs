@@ -176,22 +176,30 @@ pub(crate) fn inside(quad: &[[f32; 2]; 4], [x, y]: [f32; 2], margin: f32) -> boo
     sides.iter().all(|side| *side > -margin) || sides.iter().all(|side| *side < margin)
 }
 
-/// The cells of `open`, which are closed, that steps out of `near` join to `seed`.
-fn joined(open: &mut [bool], columns: usize, seed: usize, near: &[[i8; 2]]) -> Vec<usize> {
+/// The neighbours of a cell on one row: how many rows below the cell it is, and their first and
+/// last column beside it.
+type Near = (i8, [i8; 2]);
+
+/// The cells of `open`, which are closed, that steps to neighbours `near` join to `seed`.
+fn joined(open: &mut [bool], columns: usize, seed: usize, near: &[Near]) -> Vec<usize> {
     let rows = open.len() / columns;
     open[seed] = false;
     let mut members = vec![seed];
     let mut next = 0;
     while let Some(&cell) = members.get(next) {
         next += 1;
-        for &[dx, dy] in near {
-            let place = |v: usize, step: i8| v.checked_add_signed(isize::from(step));
-            let (x, y) = (place(cell % columns, dx), place(cell / columns, dy));
-            let Some((x, y)) = x.zip(y).filter(|&(x, y)| x < columns && y < rows) else {
+        for &(down, [first, last]) in near {
+            let row = (cell / columns).checked_add_signed(isize::from(down));
+            let Some(row) = row.filter(|&row| row < rows) else {
                 continue;
             };
-            if std::mem::take(&mut open[y * columns + x]) {
-                members.push(y * columns + x);
+            let column = |step: i8| (cell % columns).saturating_add_signed(isize::from(step));
+            let from = row * columns + column(first);
+            let to = row * columns + column(last + 1).min(columns);
+            for (i, open) in (from..to).zip(&mut open[from.min(to)..to]) {
+                if std::mem::take(open) {
+                    members.push(i);
+                }
             }
         }
     }
@@ -236,15 +244,17 @@ pub fn find(gray: &[u8], [w, h]: [usize; 2], known: &[[[f32; 2]; 4]]) -> Vec<Pat
             open[i] = 0.5 * (sum + double_x * x + double_y * y) >= ACROSS * sum;
         }
         let (sin, cos) = (0.5 * y.atan2(x)).sin_cos();
-        let steps = -REACH..=REACH;
-        let mut near: Vec<[i8; 2]> = steps
-            .clone()
-            .flat_map(|dy| steps.clone().map(move |dx| [dx, dy]))
-            .collect();
-        // Those to cells beside each other across the bars come first.
-        let apart = |[dx, dy]: &[i8; 2]| (f32::from(*dy) * cos - f32::from(*dx) * sin).abs() > 1.;
-        near.sort_by_key(apart);
-        let beside = &near[..near.partition_point(|step| !apart(step))];
+        // The cells of a row that lie at most so far along the bars from one follow each other.
+        let near = |most: f32| -> Vec<Near> {
+            let row = |down: i8| {
+                let along = |step: i8| (f32::from(down) * cos - f32::from(step) * sin).abs();
+                let mut steps = (-REACH..=REACH).filter(|&step| along(step) <= most);
+                let first = steps.next()?;
+                Some((down, [first, steps.next_back().unwrap_or(first)]))
+            };
+            (-REACH..=REACH).filter_map(row).collect()
+        };
+        let (near, beside) = (near(f32::INFINITY), near(1.));
         let patch = |members: &[usize]| {
             patch(members, &is_coherent, &cells, [x, y], columns)
                 .filter(|(patch, _)| patch.steps >= STEPS * strongest)
@@ -264,7 +274,7 @@ pub fn find(gray: &[u8], [w, h]: [usize; 2], known: &[[[f32; 2]; 4]]) -> Vec<Pat
             }
             for &cell in &members {
                 if open[cell] {
-                    let part = patch(&joined(&mut open, columns, cell, beside));
+                    let part = patch(&joined(&mut open, columns, cell, &beside));
                     patches.extend(
                         part.filter(|(_, filled)| *filled >= FILLED)
                             .map(|(patch, _)| patch),
