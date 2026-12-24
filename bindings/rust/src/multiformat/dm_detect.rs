@@ -1,6 +1,6 @@
 //! Component hull proposals with ECC200 border scoring and projective sampling.
 use crate::Format;
-use crate::multiformat::numeric::{f32_isize, f32_usize, usize_f32};
+use crate::multiformat::numeric::{f32_i32, f32_isize, f32_usize, usize_f32};
 use crate::multiformat::patches::{Labeller, Sum};
 use crate::multiformat::qr_detect::map;
 use crate::multiformat::sampling::Gray;
@@ -887,22 +887,29 @@ fn l_border_edge(
     only_solid: bool,
 ) -> usize {
     let (edge_start, edge_end) = (quad[edge], quad[(edge + 1) % 4]);
-    let along = [edge_end[0] - edge_start[0], edge_end[1] - edge_start[1]];
+    // Loops over whole arrays take four places at a time.
+    let mut side = [[0.; 24]; 2];
+    for (axis, places) in side.iter_mut().enumerate() {
+        let along = edge_end[axis] - edge_start[axis];
+        for (place, fraction) in places.iter_mut().zip(fractions) {
+            *place = edge_start[axis] + fraction * along;
+        }
+    }
     let mut solid = 0;
     for offset in [0.25, 0.75, 1.5, length / 32., length / 12.] {
-        let shift = [inward[0] * offset / length, inward[1] * offset / length];
-        let mut black = 0;
-        for (i, &fraction) in fractions.iter().enumerate() {
-            let x = f32_isize((edge_start[0] + fraction * along[0] + shift[0]).floor());
-            let y = f32_isize((edge_start[1] + fraction * along[1] + shift[1]).floor());
-            if x >= 0
-                && y >= 0
-                && x < (w).cast_signed()
-                && y < (h).cast_signed()
-                && image[(y).cast_unsigned() * w + (x).cast_unsigned()]
-            {
-                black += 1;
+        let mut pixels = [[0; 24]; 2];
+        for ((pixels, places), inward) in pixels.iter_mut().zip(&side).zip(inward) {
+            let shift = inward * offset / length;
+            for (pixel, place) in pixels.iter_mut().zip(places) {
+                // A place before the first pixel wraps to one behind the last.
+                *pixel = f32_i32((place + shift).floor()).cast_unsigned();
             }
+        }
+        let [columns, rows] = pixels;
+        let mut black = 0;
+        for (i, (x, y)) in columns.into_iter().zip(rows).enumerate() {
+            let (x, y) = (x as usize, y as usize);
+            black += usize::from(x < w && y < h && image[y * w + x]);
             // Stop when this offset cannot improve that classification,
             // or when it has already reached the highest class.
             let needed = if only_solid || solid >= 15 { 18 } else { 15 };
