@@ -535,7 +535,7 @@ fn read_on(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::multiformat::aztec_detect::reference_grid_tests::{SIDE as GRID_SIDE, module};
     use crate::multiformat::aztec_detect::upscale::tests::{
@@ -583,7 +583,7 @@ mod tests {
     ];
 
     /// "TAPIRSCAN" as a Han Xin symbol of version 1.
-    const HAN_XIN_ROWS: [&str; 23] = [
+    pub(crate) const HAN_XIN_ROWS: [&str; 23] = [
         "11111110101110101111111",
         "10000000001010000000001",
         "10111110100110001111101",

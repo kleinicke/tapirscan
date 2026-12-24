@@ -1,6 +1,7 @@
 //! Lazy frame-wide threshold cache shared by opt-in matrix localizers.
 //! A disabled format adds no thresholding work.
 use crate::multiformat::numeric::{f32_isize, f32_usize, f64_f32, u64_f64, usize_f64, usize_u32};
+use crate::multiformat::patches::{Patch, patches};
 use crate::multiformat::{count_finder_work, finder_budget, qr_detect, transition_offsets_into};
 
 #[derive(Clone, Copy)]
@@ -286,6 +287,17 @@ impl<'a> Images<'a> {
         (bits, rows)
     }
 
+    /// The four-connected patches of the set pixels of a mode.
+    pub(crate) fn patches(&mut self, mode: usize) -> Vec<Patch> {
+        let (width, height) = (self.width, self.height);
+        let (bits, rows) = self.get_with_runs(mode);
+        patches(height, |y, offsets| {
+            let row = &bits[y * width..][..width];
+            rows.copy_or_extract(y, row, offsets);
+            row.first() == Some(&true)
+        })
+    }
+
     /// The QR finder patterns of a mode, which the QR and rMQR readers share, and whether
     /// the search for them was cut short.
     pub(crate) fn finders(&mut self, mode: usize) -> std::sync::Arc<Finders> {
@@ -297,6 +309,18 @@ impl<'a> Images<'a> {
         }
         self.finders[mode].clone().unwrap()
     }
+}
+
+/// `gray` for the modes 0 and 1 of [`Images`], where symbols are dark, or its inverse for the
+/// modes 2 and 3, made once in `inverted`.
+pub(crate) fn dark_ink<'a>(gray: &'a [u8], mode: usize, inverted: &'a mut Vec<u8>) -> &'a [u8] {
+    if mode < 2 {
+        return gray;
+    }
+    if inverted.is_empty() {
+        inverted.extend(gray.iter().map(|level| 255 - level));
+    }
+    inverted
 }
 
 /// The Otsu cut of `histogram`: the first bin that maximizes the

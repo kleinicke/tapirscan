@@ -53,6 +53,7 @@ mod module_fit;
 #[doc(hidden)]
 pub mod numeric;
 pub mod outline;
+mod patches;
 pub mod pdf417;
 mod pdf417_tables;
 pub mod pdf_localize;

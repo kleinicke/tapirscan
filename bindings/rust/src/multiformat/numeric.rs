@@ -55,6 +55,12 @@ pub const fn usize_u32(value: usize) -> u32 {
     value as u32
 }
 
+/// A word as a place in memory.
+#[inline]
+pub const fn u64_usize(value: u64) -> usize {
+    value as usize
+}
+
 /// Round a usize coordinate or count to the nearest f64.
 #[inline]
 pub const fn usize_f64(value: usize) -> f64 {

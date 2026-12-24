@@ -1,769 +1,411 @@
 //! Han Xin Code localization from its four corner finders.
 //!
-//! Every finder is a 3x3 dark block inside two nested L shapes. A line through
-//! the block towards the L corner crosses dark and light runs in the ratio
-//! 1:1:1:1:3, so row and column scans propose blocks in every rotation. Flood
-//! fills of the block and of the inner L confirm a finder and give its
-//! diagonal, the direction from the block to the L corner. The four finders
-//! differ in where their block sits and where their L points, so any three
-//! assign roles, fix the module grid and the symbol size, and the function
-//! information decides between neighbouring sizes.
+//! Every finder is a block of 3 x 3 dark modules inside two nested L shapes. The block and
+//! the inner L have the same area, and their second moments and the way between their
+//! centers are in the same ratios however the symbol is turned and tilted. They show how the
+//! modules lie at this corner but for the corner itself. Two finders opposite each other fit
+//! together at one size and in one pair of corners; the symbol's other finders lie where
+//! these two expect them.
 use crate::Format;
-use crate::multiformat::clusters::distance;
-use crate::multiformat::numeric::{f32_isize, f32_usize, usize_f32};
-use crate::multiformat::qr_detect::{homography, map};
-use crate::multiformat::{Detection, binarization, han_xin, qr, regions, transition_offsets_into};
+use crate::multiformat::binarization::{Images, dark_ink};
+use crate::multiformat::blurred_matrix::{Kind, Reader};
+use crate::multiformat::numeric::{f32_usize, usize_f32, usize_u32};
+use crate::multiformat::patches::Patch;
+use crate::multiformat::qr_detect::{homography, map, sample};
+use crate::multiformat::sampling::Gray;
+use crate::multiformat::{Detection, han_xin, regions};
+use std::f32::consts::FRAC_1_SQRT_2;
+
+type Point = [f32; 2];
+type Grid = [f32; 8];
 
 /// Finders kept per binary image.
-const MAX_FINDERS: usize = 24;
-/// Proposed blocks examined per binary image.
-const MAX_PROPOSALS: usize = 64;
+const MAX_FINDERS: usize = 64;
+/// Pairs of finders per binary image whose symbol is read.
+const MAX_PAIRS: usize = 64;
+/// Of these, pairs per image whose symbol is read from its gray levels.
+const GRAY_PAIRS: usize = 8;
+/// Fewest pixels of a block.
+const LEAST_AREA: u32 = 6;
+/// Modules from the center of a block to that of its inner L.
+const APART: f32 = 2.671;
+/// How much the modules at the finders of one symbol may differ, as a share of their size.
+const UNLIKE: f32 = 0.5;
+/// How far one finder may be from where the others expect it, as a share of the way there.
+const ASTRAY: f32 = 0.2;
 
-/// A confirmed finder in image coordinates.
+/// A block and its inner L.
 #[derive(Clone, Copy, Debug)]
 struct Finder {
-    /// Block centroid.
-    center: [f32; 2],
-    /// Unit vector from the block towards the L corner.
-    diagonal: [f32; 2],
-    /// Module size.
-    module: f32,
-    /// Scan lines that proposed the block.
-    support: usize,
+    /// The center of the block.
+    center: Point,
+    /// The way of one module from the block towards the corner of the L in the image, and of
+    /// one module a quarter turn after it.
+    steps: [Point; 2],
+    /// How far its shape is from that of a finder.
+    error: f32,
 }
 
-/// A block proposed by a scan line.
-#[derive(Clone, Copy, Debug)]
-struct Proposal {
-    block: [f32; 2],
-    /// Inner L points of the merged scan lines, at least a module apart.
-    inner: [[f32; 2]; 4],
-    inners: usize,
-    module: f32,
-    support: usize,
-}
-
-/// Whether run lengths (dark first) have the finder ratio; returns the index of
-/// the three-module run.
-fn finder_runs(runs: &[usize; 5]) -> Option<(usize, f32)> {
-    let total = usize_f32(runs.iter().sum());
-    let module = total / 7.;
-    if module < 1. {
-        return None;
-    }
-    // Neighbouring runs are compared edge to edge, as a dark and a light run
-    // together, so that a binarization threshold that thickens dark modules
-    // does not shift the ratios.
-    let pair = |a: usize, b: usize, modules: f32| {
-        (0.7 * modules * module..=1.3 * modules * module).contains(&usize_f32(a + b))
-    };
-    let thin = |r: &usize| usize_f32(*r) <= 1.8 * module;
-    let three = |r: usize| (2. * module..=4.5 * module).contains(&usize_f32(r));
-    // Either orientation needs the three middle runs thin and paired, which
-    // rejects most windows before the orientations are told apart.
-    if !(runs[1..4].iter().all(thin) && pair(runs[1], runs[2], 2.) && pair(runs[2], runs[3], 2.)) {
-        return None;
-    }
-    let fits = |big: usize| {
-        let [a, b, c, d] = if big == 4 {
-            [runs[0], runs[1], runs[2], runs[3]]
-        } else {
-            [runs[4], runs[3], runs[2], runs[1]]
-        };
-        three(runs[big])
-            && [a, b, c, d].iter().all(thin)
-            && pair(a, b, 2.)
-            && pair(b, c, 2.)
-            && pair(c, d, 2.)
-            && pair(d, runs[big], 4.)
-    };
-    if fits(4) {
-        Some((4, module))
-    } else if fits(0) {
-        Some((0, module))
-    } else {
-        None
-    }
-}
-
-/// Proposals from the runs of one line. `offsets` holds the positions where the
-/// line changes value, from 0 to its length; `at(i)` is the image point of the
-/// line's pixel `i`.
-fn scan_line(
-    offsets: &[usize],
-    first_dark: bool,
-    at: impl Fn(f32) -> [f32; 2],
-    proposals: &mut Vec<Proposal>,
-) {
-    // Run `i` lies between offsets `i` and `i + 1`. A window covers seven runs:
-    // light, the five finder runs starting dark, light.
-    for (k, window) in offsets.windows(8).enumerate() {
-        if (k % 2 == 1) != first_dark {
-            continue;
-        }
-        let length = |i: usize| window[i + 1] - window[i];
-        let lengths = [1, 2, 3, 4, 5].map(length);
-        let Some((big, module)) = finder_runs(&lengths) else {
-            continue;
-        };
-        // Light runs on both sides: quiet zone, separator or data.
-        if usize_f32(length(0)) < 0.5 * module || usize_f32(length(6)) < 0.5 * module {
-            continue;
-        }
-        let center = |i: usize| at(usize_f32(window[i]) + usize_f32(length(i)) / 2.);
-        let block = center(big + 1);
-        let inner = center(3);
-        proposals.push(Proposal {
-            block,
-            inner: [inner; 4],
-            inners: 1,
-            module,
-            support: 1,
-        });
-    }
-}
-
-/// Moments of a flood-filled component.
-#[derive(Clone, Copy, Debug, Default)]
-struct Component {
-    area: f32,
-    center: [f32; 2],
-    /// Central second moments xx, yy, xy.
-    spread: [f32; 3],
-}
-
-/// The dark four-connected component at `seed`, when it stays within `radius`
-/// pixels of the seed and below `max_area` pixels.
-fn component(
-    bits: &[bool],
-    [width, height]: [usize; 2],
-    start: [f32; 2],
-    radius: usize,
-    max_area: usize,
-    seen: &mut Vec<bool>,
-) -> Option<Component> {
-    let sx = usize::try_from(f32_isize(start[0].floor())).ok()?;
-    let sy = usize::try_from(f32_isize(start[1].floor())).ok()?;
-    if sx >= width || sy >= height || !bits[sy * width + sx] {
-        return None;
-    }
-    let (left, top) = (sx.saturating_sub(radius), sy.saturating_sub(radius));
-    let (right, bottom) = ((sx + radius + 1).min(width), (sy + radius + 1).min(height));
-    let span = right - left;
-    seen.clear();
-    seen.resize(span * (bottom - top), false);
-    let mut stack = vec![(sx, sy)];
-    let (mut n, mut x1, mut y1, mut xx, mut yy, mut xy) = (0usize, 0., 0., 0., 0., 0.);
-    while let Some((x, y)) = stack.pop() {
-        let at = (y - top) * span + x - left;
-        if seen[at] {
-            continue;
-        }
-        let row = y * width;
-        let (mut a, mut b) = (x, x + 1);
-        while a > left && bits[row + a - 1] && !seen[at - (x - a) - 1] {
-            a -= 1;
-        }
-        while b < right && bits[row + b] && !seen[at + (b - x)] {
-            b += 1;
-        }
-        // A component touching the window is larger than any finder part.
-        if (a == left && left > 0) || (b == right && right < width) {
+impl Finder {
+    /// The finder of this block and inner L.
+    fn new(block: &Patch, inner: &Patch) -> Option<Self> {
+        let (center, corner) = (block.center(), inner.center());
+        let way = [corner[0] - center[0], corner[1] - center[1]];
+        // The triangular square root of the block's moments; those of a module square are 0.75.
+        let [xx, yy, xy] = block.spread().map(|v| v / 0.75);
+        let right = xx.sqrt();
+        let slant = xy / right;
+        let down = (yy - slant * slant).sqrt();
+        let to_modules = |[x, y]: Point| [x / right, (y - slant * x / right) / down];
+        let [x, y] = to_modules(way);
+        let length = x.hypot(y);
+        let shapes = [length / APART, inner.area() / block.area()];
+        let error: f32 = shapes.map(|ratio| ratio.ln().abs()).iter().sum();
+        if error.is_nan() || error > 0.8 {
             return None;
         }
-        if (y == top && top > 0) || (y + 1 == bottom && bottom < height) {
+        let [x, y] = [x / length, y / length];
+        // The moments of the inner L along and across its diagonal.
+        let [xx, yy, xy] = inner.spread();
+        let columns = [to_modules([xx, xy]), to_modules([xy, yy])];
+        let [xx, xy] = to_modules(columns.map(|column| column[0]));
+        let yy = to_modules(columns.map(|column| column[1]))[1];
+        let along = x * x * xx + 2. * x * y * xy + y * y * yy;
+        if along > 0.5 * (xx + yy - along) {
             return None;
         }
-        seen[at - (x - a)..at + (b - x)].fill(true);
-        n += b - a;
-        if n > max_area {
-            return None;
-        }
-        let fy = usize_f32(y) + 0.5;
-        for px in a..b {
-            let fx = usize_f32(px) + 0.5;
-            x1 += fx;
-            y1 += fy;
-            xx += fx * fx;
-            yy += fy * fy;
-            xy += fx * fy;
-        }
-        for yy in [y.wrapping_sub(1), y + 1] {
-            if yy < top || yy >= bottom {
-                continue;
-            }
-            let mut xx = a;
-            while xx < b {
-                if bits[yy * width + xx] && !seen[(yy - top) * span + xx - left] {
-                    stack.push((xx, yy));
-                    while xx < b && bits[yy * width + xx] {
-                        xx += 1;
-                    }
-                } else {
-                    xx += 1;
-                }
-            }
-        }
+        Some(Self {
+            center,
+            steps: [
+                [right * x, slant * x + down * y],
+                [-right * y, down * x - slant * y],
+            ],
+            error,
+        })
     }
-    let area = usize_f32(n);
-    let center = [x1 / area, y1 / area];
-    Some(Component {
-        area,
-        center,
-        spread: [
-            xx / area - center[0] * center[0],
-            yy / area - center[1] * center[1],
-            xy / area - center[0] * center[1],
-        ],
-    })
+
+    /// The ways of one column and of one row in the image if its diagonal is that of `corner`.
+    fn module(&self, corner: Corner) -> [Point; 2] {
+        let [along, across] = self.steps;
+        let [x, y] = corner.diagonal;
+        [
+            [0, 1].map(|axis| FRAC_1_SQRT_2 * (x * along[axis] - y * across[axis])),
+            [0, 1].map(|axis| FRAC_1_SQRT_2 * (y * along[axis] + x * across[axis])),
+        ]
+    }
 }
 
-/// Confirm a proposal as a finder.
-fn finder(
-    bits: &[bool],
-    size: [usize; 2],
-    proposal: &Proposal,
-    seen: &mut Vec<bool>,
-) -> Option<Finder> {
-    let m = proposal.module;
-    let radius = f32_usize((8. * m).ceil()) + 2;
-    let limit = |modules: f32| f32_usize((modules * m * m * 2.2).ceil()) + 4;
-    let block = component(bits, size, proposal.block, radius, limit(9.), seen);
-    let block = block?;
-    let module = (block.area / 9.).sqrt();
-    if !(0.5 * m..=1.3 * m).contains(&module) {
-        return None;
-    }
-    let [cxx, cyy, cxy] = block.spread;
-    let trace = cxx + cyy;
-    // A square of side 3 has trace 1.5 module^2 and no anisotropy.
-    if !(0.8..=1.25).contains(&(trace / (1.5 * module * module)))
-        || ((cxx - cyy).powi(2) + 4. * cxy * cxy).sqrt() > 0.25 * trace
-    {
-        return None;
-    }
-    // The inner L's centroid is 2.67 modules from the block's, along the
-    // diagonal. Scan lines near the edge of the finder's cone may end on data,
-    // so every distinct seed is tried.
-    let (offset, length) = proposal.inner[..proposal.inners].iter().find_map(|&seed| {
-        let inner = component(bits, size, seed, radius, limit(9.), seen)?;
-        if !(0.5..=1.8).contains(&(inner.area / (9. * module * module))) {
-            return None;
-        }
-        let offset = [
-            inner.center[0] - block.center[0],
-            inner.center[1] - block.center[1],
-        ];
-        let length = offset[0].hypot(offset[1]);
-        (0.75..=1.3)
-            .contains(&(length / (2.671 * module)))
-            .then_some((offset, length))
-    })?;
-    Some(Finder {
-        center: block.center,
-        diagonal: [offset[0] / length, offset[1] / length],
-        module: f32::midpoint(module, length / 2.671),
-        support: proposal.support,
-    })
+/// Where the finder of a corner lies.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Corner {
+    /// The center of its block, from the left or right and from the top or bottom end.
+    block: Point,
+    /// The columns and rows from the block towards the corner of the L.
+    diagonal: Point,
 }
 
-/// Block centre and diagonal of each finder in module coordinates of a symbol
-/// with `s` modules per side: top left, top right, bottom right, bottom left.
-fn roles(s: f32) -> [([f32; 2], [f32; 2]); 4] {
-    let d = std::f32::consts::FRAC_1_SQRT_2;
-    [
-        ([5.5, 5.5], [-d, -d]),
-        ([s - 5.5, 5.5], [d, -d]),
-        ([s - 5.5, s - 5.5], [d, d]),
-        ([1.5, s - 1.5], [d, -d]),
-    ]
+impl Corner {
+    /// The center of the block in a symbol with `side` modules per side.
+    fn at(self, side: f32) -> Point {
+        self.block.map(|v| if v < 0. { side + v } else { v })
+    }
 }
 
-/// The affine map taking `from` to `to`, as a homography.
-fn affine(from: [[f32; 2]; 3], to: [[f32; 2]; 3]) -> Option<[f32; 8]> {
-    let [[x0, y0], [x1, y1], [x2, y2]] = from;
-    let det = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0);
-    if det.abs() < 1e-6 {
-        return None;
-    }
-    let solve = |values: [f32; 3]| {
-        let (du, dv) = (values[1] - values[0], values[2] - values[0]);
-        let along_x = (du * (y2 - y0) - dv * (y1 - y0)) / det;
-        let along_y = (dv * (x1 - x0) - du * (x2 - x0)) / det;
-        [along_x, along_y, values[0] - along_x * x0 - along_y * y0]
+const TOP_LEFT: Corner = Corner {
+    block: [5.5, 5.5],
+    diagonal: [-1., -1.],
+};
+const TOP_RIGHT: Corner = Corner {
+    block: [-5.5, 5.5],
+    diagonal: [1., -1.],
+};
+const BOTTOM_RIGHT: Corner = Corner {
+    block: [-5.5, -5.5],
+    diagonal: [1., 1.],
+};
+const BOTTOM_LEFT: Corner = Corner {
+    block: [1.5, -1.5],
+    diagonal: [1., -1.],
+};
+/// Two corners opposite each other and the other two.
+const OPPOSITE: [[Corner; 4]; 2] = [
+    [TOP_LEFT, BOTTOM_RIGHT, TOP_RIGHT, BOTTOM_LEFT],
+    [TOP_RIGHT, BOTTOM_LEFT, TOP_LEFT, BOTTOM_RIGHT],
+];
+
+/// The finders of a binary image, best first; `true` when there are too many.
+fn finders(patches: Vec<Patch>, size: [usize; 2]) -> (Vec<Finder>, bool) {
+    // The share that a patch fills of a parallelogram with its moments.
+    let filled = |patch: &Patch| {
+        let [xx, yy, xy] = patch.spread();
+        patch.area() / (12. * (xx * yy - xy * xy).sqrt())
     };
-    let row_x = solve([to[0][0], to[1][0], to[2][0]]);
-    let row_y = solve([to[0][1], to[1][1], to[2][1]]);
-    Some([
-        row_x[0], row_x[1], row_x[2], row_y[0], row_y[1], row_y[2], 0., 0.,
-    ])
-}
-
-/// Image direction of the module-space vector `v` at module point `p`.
-fn direction(t: &[f32; 8], p: [f32; 2], v: [f32; 2]) -> [f32; 2] {
-    let start = map(t, p[0], p[1]);
-    let end = map(t, p[0] + v[0], p[1] + v[1]);
-    let delta = [end[0] - start[0], end[1] - start[1]];
-    let length = delta[0].hypot(delta[1]);
-    [delta[0] / length, delta[1] / length]
-}
-
-fn sample(bits: &[bool], [width, height]: [usize; 2], point: [f32; 2]) -> bool {
-    let x = f32_isize(point[0].floor());
-    let y = f32_isize(point[1].floor());
-    let (Ok(x), Ok(y)) = (usize::try_from(x), usize::try_from(y)) else {
-        return false;
-    };
-    x < width && y < height && bits[y * width + x]
-}
-
-/// Function information read through `t` with its distance to the nearest
-/// valid value: error correction level, mask and differing bits.
-fn info(bits: &[bool], size: [usize; 2], t: &[f32; 8], s: usize) -> (usize, usize, u32) {
-    let Some(version) = han_xin::version(s) else {
-        return (0, 0, u32::MAX);
-    };
-    let mut read = [0u64; 2];
-    for pair in han_xin::info_positions(s) {
-        for (copy, &p) in read.iter_mut().zip(&pair) {
-            let point = map(t, usize_f32(p % s) + 0.5, usize_f32(p / s) + 0.5);
-            *copy = *copy << 1 | u64::from(sample(bits, size, point));
+    let widest = usize_u32(size[0].min(size[1]) / 3);
+    let (mut blocks, mut inners) = (Vec::new(), Vec::new());
+    for patch in patches {
+        if patch.pixels < LEAST_AREA || patch.extent().into_iter().any(|side| side > widest) {
+            continue;
+        }
+        match filled(&patch) {
+            0.8..=1.25 => blocks.push(patch),
+            0.3..=0.65 => inners.push((patch.center(), patch)),
+            _ => {}
         }
     }
-    han_xin::nearest_info(version, read)
-}
-
-/// A grid hypothesis: size and the finders it uses.
-struct Hypothesis {
-    s: usize,
-    used: Vec<usize>,
-}
-
-/// Grid hypotheses of finders `chosen` in roles `assigned`.
-fn hypothesis(finders: &[Finder], chosen: [usize; 3], assigned: [usize; 3]) -> Option<Hypothesis> {
-    let module = chosen.iter().map(|&i| finders[i].module).sum::<f32>() / 3.;
-    if chosen
+    inners.sort_by(|a, b| a.0[0].total_cmp(&b.0[0]));
+    let mut found: Vec<Finder> = blocks
         .iter()
-        .any(|&i| !(0.6..=1.67).contains(&(finders[i].module / module)))
-    {
-        return None;
-    }
-    // Diagonals keep their mutual angles under the grid map.
-    let unit = roles(0.);
-    for a in 0..3 {
-        for b in a + 1..3 {
-            let (da, db) = (unit[assigned[a]].1, unit[assigned[b]].1);
-            let expected = da[0] * db[0] + da[1] * db[1];
-            let (fa, fb) = (finders[chosen[a]].diagonal, finders[chosen[b]].diagonal);
-            if (fa[0] * fb[0] + fa[1] * fb[1] - expected).abs() > 0.4 {
-                return None;
-            }
-        }
-    }
-    // Size whose module-space distances best match the image distances.
-    let image = chosen.map(|i| finders[i].center);
-    let mut best = (f32::MAX, 0);
-    for s in han_xin::VERSIONS.map(han_xin::size) {
-        let at = roles(usize_f32(s));
-        let mut error = 0.;
-        for a in 0..3 {
-            for b in a + 1..3 {
-                let predicted = distance(&at[assigned[a]].0, &at[assigned[b]].0) * module;
-                error += (distance(&image[a], &image[b]) / predicted).ln().powi(2);
-            }
-        }
-        if error < best.0 {
-            best = (error, s);
-        }
-    }
-    // Pair distances may disagree by a quarter (perspective, module estimate).
-    if best.0 > 3. * 0.25f32.powi(2) {
-        return None;
-    }
-    let at = roles(usize_f32(best.1));
-    let t = affine(assigned.map(|r| at[r].0), image)?;
-    for (k, &r) in assigned.iter().enumerate() {
-        let d = direction(&t, at[r].0, at[r].1);
-        let f = finders[chosen[k]].diagonal;
-        if d[0] * f[0] + d[1] * f[1] < 0.85 {
-            return None;
-        }
-    }
-    Some(Hypothesis {
-        s: best.1,
-        used: chosen.to_vec(),
-    })
-}
-
-/// A read with its module-to-image map, size, function information errors
-/// and the finders used.
-type Decoded = (qr::Payload, [f32; 8], usize, u32, Vec<usize>);
-
-/// Decode the symbol of a hypothesis, trying neighbouring sizes.
-fn decode(
-    bits: &[bool],
-    size: [usize; 2],
-    finders: &[Finder],
-    hypothesis: &Hypothesis,
-    assigned: [usize; 3],
-) -> Option<Decoded> {
-    let image: [[f32; 2]; 3] = std::array::from_fn(|k| finders[hypothesis.used[k]].center);
-    let mut candidates = Vec::new();
-    // Perspective changes the module size across the symbol, so the size is
-    // known only to about an eighth.
-    let spread = (hypothesis.s / 8).max(4);
-    for s in hypothesis.s.saturating_sub(spread)..=hypothesis.s + spread {
-        if han_xin::version(s).is_none() {
-            continue;
-        }
-        let at = roles(usize_f32(s));
-        let Some(mut t) = affine(assigned.map(|r| at[r].0), image) else {
-            continue;
-        };
-        let mut used = hypothesis.used.clone();
-        // A finder near the fourth role's predicted place turns the affine
-        // map into a homography. Perspective moves it away from the
-        // prediction in proportion to the symbol size.
-        let fourth = (0..4).find(|r| !assigned.contains(r))?;
-        let predicted = map(&t, at[fourth].0[0], at[fourth].0[1]);
-        let facing = direction(&t, at[fourth].0, at[fourth].1);
-        let module = hypothesis
-            .used
-            .iter()
-            .map(|&i| finders[i].module)
-            .sum::<f32>()
-            / 3.;
-        let reach = (usize_f32(s) / 5.).max(3.) * module;
-        let other = (0..finders.len())
-            .filter(|i| !hypothesis.used.contains(i))
-            .filter(|&i| distance(&finders[i].center, &predicted) < reach)
-            .filter(|&i| {
-                let f = finders[i].diagonal;
-                facing[0] * f[0] + facing[1] * f[1] > 0.7
-            })
-            .min_by(|&a, &b| {
-                distance(&finders[a].center, &predicted)
-                    .total_cmp(&distance(&finders[b].center, &predicted))
-            });
-        if let Some(other) = other {
-            let mut from = [at[fourth].0; 4];
-            let mut to = [finders[other].center; 4];
-            for k in 0..3 {
-                from[k] = at[assigned[k]].0;
-                to[k] = image[k];
-            }
-            if let Some(h) = homography(from, to) {
-                t = h;
-                used.push(other);
-            }
-        }
-        let (level, mask, errors) = info(bits, size, &t, s);
-        if errors <= han_xin::MAX_INFO_ERRORS {
-            candidates.push((errors, s, t, level, mask, used));
-        }
-    }
-    candidates.sort_by_key(|c| (c.0, c.1.abs_diff(hypothesis.s)));
-    for (errors, s, t, level, mask, used) in candidates {
-        let version = han_xin::version(s)?;
-        let modules: Vec<bool> = (0..s * s)
-            .map(|i| {
-                let point = map(&t, usize_f32(i % s) + 0.5, usize_f32(i / s) + 0.5);
-                sample(bits, size, point)
-            })
-            .collect();
-        if let Some(read) = han_xin::decode_data(&modules, version, level, mask) {
-            return Some((read, t, s, errors, used));
-        }
-    }
-    None
-}
-
-/// Merged proposals by block position, one grid per octave of module size, so
-/// that merging stays linear in images full of finder-like texture.
-#[derive(Default)]
-struct Index {
-    /// Per level and cell, the proposals of that level.
-    own: Cells,
-    /// Per level and cell, the proposals of that level and all finer ones.
-    upto: Cells,
-    /// Bit `l` is set when level `l` has proposals of its own.
-    levels: u32,
-    /// Proposals with modules beyond the last level.
-    large: Vec<usize>,
-}
-
-type Cells = std::collections::HashMap<
-    (i32, isize, isize),
-    Vec<usize>,
-    std::hash::BuildHasherDefault<CellHasher>,
->;
-
-/// A multiplicative hash of the cell key. Textured images look up millions of
-/// cells, where the default keyed hash costs more than the merge itself.
-#[derive(Default)]
-struct CellHasher(u64);
-
-impl CellHasher {
-    fn mix(&mut self, value: u64) {
-        self.0 = (self.0.rotate_left(5) ^ value).wrapping_mul(0x517c_c1b7_2722_0a95);
-    }
-}
-
-impl std::hash::Hasher for CellHasher {
-    fn finish(&self) -> u64 {
-        self.0
-    }
-
-    fn write(&mut self, bytes: &[u8]) {
-        for &byte in bytes {
-            self.mix(u64::from(byte));
-        }
-    }
-
-    fn write_i32(&mut self, value: i32) {
-        self.mix(u64::from(value.cast_unsigned()));
-    }
-
-    fn write_isize(&mut self, value: isize) {
-        self.mix(u64::try_from(value.cast_unsigned()).unwrap_or(u64::MAX));
-    }
-}
-
-impl Index {
-    const LEVELS: i32 = 10;
-
-    /// Largest module size of a level, exclusive.
-    fn bound(level: i32) -> f32 {
-        2f32.powi(level + 1)
-    }
-
-    fn level(p: &Proposal) -> Option<i32> {
-        (0..Self::LEVELS).find(|&l| p.module < Self::bound(l))
-    }
-
-    /// The cell of a point; its edge is the merge distance of the level's
-    /// largest module, so a match lies in the cell or one of its neighbours.
-    fn key(level: i32, at: [f32; 2]) -> (i32, isize, isize) {
-        let cell = 1.5 * Self::bound(level);
-        (
-            level,
-            f32_isize((at[0] / cell).floor()),
-            f32_isize((at[1] / cell).floor()),
-        )
-    }
-
-    fn add(&mut self, p: &Proposal, at: usize) {
-        let Some(level) = Self::level(p) else {
-            self.large.push(at);
-            return;
-        };
-        self.own
-            .entry(Self::key(level, p.block))
-            .or_default()
-            .push(at);
-        for l in level..Self::LEVELS {
-            self.upto.entry(Self::key(l, p.block)).or_default().push(at);
-        }
-        self.levels |= 1 << level;
-    }
-
-    /// The first merged proposal within merge distance of `p`.
-    fn find(&self, merged: &[Proposal], p: &Proposal) -> Option<usize> {
-        let mut first: Option<usize> = None;
-        let mut consider = |i: usize| {
-            let q = &merged[i];
-            let reach = 1.5 * q.module.max(p.module);
-            // The distance is at least either coordinate difference, which
-            // settles most candidates without a square root.
-            if first.is_none_or(|f| i < f)
-                && (q.block[0] - p.block[0]).abs() < reach
-                && (q.block[1] - p.block[1]).abs() < reach
-                && distance(&q.block, &p.block) < reach
-            {
-                first = Some(i);
-            }
-        };
-        let mut around = |cells: &Cells, level: i32| {
-            let (_, x, y) = Self::key(level, p.block);
-            for y in y - 1..=y + 1 {
-                for x in x - 1..=x + 1 {
-                    if let Some(items) = cells.get(&(level, x, y)) {
-                        items.iter().copied().for_each(&mut consider);
-                    }
-                }
-            }
-        };
-        // Finer and equal proposals merge within the distance of `p`'s level,
-        // coarser ones within the distance of their own.
-        let from = if let Some(level) = Self::level(p) {
-            around(&self.upto, level);
-            level + 1
-        } else {
-            (0..merged.len()).for_each(&mut consider);
-            return first;
-        };
-        for level in (from..Self::LEVELS).filter(|l| self.levels >> l & 1 == 1) {
-            around(&self.own, level);
-        }
-        self.large.iter().copied().for_each(&mut consider);
-        first
-    }
-}
-
-/// Finders of one binary image; `true` when a cap dropped candidates.
-fn finders(bits: &[bool], [width, height]: [usize; 2]) -> (Vec<Finder>, bool) {
-    /// Columns transposed together, so that column scans read memory in order.
-    const STRIP: usize = 64;
-    let mut proposals = Vec::new();
-    let mut offsets = Vec::new();
-    if width == 0 || height == 0 {
-        return (Vec::new(), false);
-    }
-    // The image may be longer than its `height` rows.
-    let bits = &bits[..width * height];
-    for (y, row) in bits.chunks_exact(width).enumerate() {
-        let fy = usize_f32(y) + 0.5;
-        transition_offsets_into(row, &mut offsets);
-        scan_line(&offsets, row[0], |x| [x, fy], &mut proposals);
-    }
-    let mut strip = vec![false; STRIP.min(width) * height];
-    for left in (0..width).step_by(STRIP) {
-        let columns = STRIP.min(width - left);
-        for (y, row) in bits.chunks_exact(width).enumerate() {
-            for (column, &bit) in row[left..left + columns].iter().enumerate() {
-                strip[column * height + y] = bit;
-            }
-        }
-        for (column, line) in strip.chunks_exact(height).take(columns).enumerate() {
-            let fx = usize_f32(left + column) + 0.5;
-            transition_offsets_into(line, &mut offsets);
-            scan_line(&offsets, line[0], |y| [fx, y], &mut proposals);
-        }
-    }
-    // Merge proposals of the same block; isolated proposals are noise.
-    let mut merged: Vec<Proposal> = Vec::new();
-    let mut index = Index::default();
-    for p in proposals {
-        if let Some(at) = index.find(&merged, &p) {
-            let q = &mut merged[at];
-            q.support += 1;
-            let seed = p.inner[0];
-            if q.inners < 4
-                && q.inner[..q.inners]
-                    .iter()
-                    .all(|&i| distance(&i, &seed) > q.module)
-            {
-                q.inner[q.inners] = seed;
-                q.inners += 1;
-            }
-        } else {
-            index.add(&p, merged.len());
-            merged.push(p);
-        }
-    }
-    merged.retain(|p| p.support >= 2);
-    merged.sort_by_key(|p| std::cmp::Reverse(p.support));
-    let mut limited = merged.len() > MAX_PROPOSALS;
-    let mut seen = Vec::new();
-    let mut found: Vec<Finder> = Vec::new();
-    for p in merged.iter().take(MAX_PROPOSALS) {
-        let Some(f) = finder(bits, [width, height], p, &mut seen) else {
-            continue;
-        };
-        if found
-            .iter()
-            .any(|g| distance(&g.center, &f.center) < 2. * g.module)
-        {
-            continue;
-        }
-        if found.len() == MAX_FINDERS {
-            limited = true;
-            break;
-        }
-        found.push(f);
-    }
+        .filter_map(|block| {
+            let (center, [spread, ..]) = (block.center(), block.spread());
+            let reach = 5. * spread.sqrt();
+            let from = inners.partition_point(|(at, _)| at[0] < center[0] - reach);
+            let near = inners[from..]
+                .iter()
+                .take_while(|(at, _)| at[0] <= center[0] + reach);
+            near.filter_map(|(_, inner)| Finder::new(block, inner))
+                .min_by(|a, b| a.error.total_cmp(&b.error))
+        })
+        .collect();
+    found.sort_by(|a, b| a.error.total_cmp(&b.error));
+    let limited = found.len() > MAX_FINDERS;
+    found.truncate(MAX_FINDERS);
     (found, limited)
 }
 
-/// Read Han Xin symbols from the binary images.
+fn between(from: Point, to: Point) -> Point {
+    [to[0] - from[0], to[1] - from[1]]
+}
+
+/// The way of `by` columns and rows.
+fn way([column, row]: [Point; 2], by: Point) -> Point {
+    [0, 1].map(|axis| by[0] * column[axis] + by[1] * row[axis])
+}
+
+/// Whether the modules `a` and `b` are alike in size and turn.
+fn alike(a: [Point; 2], b: [Point; 2]) -> bool {
+    let sum = |f: fn(f32, f32) -> f32| -> f32 {
+        let pairs = a.as_flattened().iter().zip(b.as_flattened());
+        pairs.map(|(&a, &b)| f(a, b).powi(2)).sum()
+    };
+    sum(|a, b| a - b) <= UNLIKE * UNLIKE * sum(f32::midpoint)
+}
+
+/// A symbol between finders.
+struct Symbol {
+    /// The finders in the corners that have one.
+    finders: Vec<(usize, Corner)>,
+    /// Its likely number of modules per side.
+    side: f32,
+    /// Where its other corners lie in the image.
+    expected: Vec<(Corner, Point)>,
+}
+
+impl Symbol {
+    /// The symbol with the finders `pair` in the first two of `corners`.
+    fn between(finders: &[Finder], pair: [usize; 2], corners: &[Corner; 4]) -> Option<Self> {
+        let [first, second] = pair.map(|at| &finders[at]);
+        let modules = [first.module(corners[0]), second.module(corners[1])];
+        if !alike(modules[0], modules[1]) {
+            return None;
+        }
+        let module: [Point; 2] = [0, 1].map(|step| {
+            [0, 1].map(|axis| f32::midpoint(modules[0][step][axis], modules[1][step][axis]))
+        });
+        // The way between the blocks grows by the same with every module per side.
+        let apart = |side: f32| way(module, between(corners[0].at(side), corners[1].at(side)));
+        let (none, growth) = (apart(0.), between(apart(0.), apart(1.)));
+        let seen = between(first.center, second.center);
+        let rest = between(none, seen);
+        let side = (rest[0] * growth[0] + rest[1] * growth[1])
+            / (growth[0] * growth[0] + growth[1] * growth[1]);
+        let off = between(apart(side), seen);
+        let [smallest, largest] = [22., 200.];
+        if !(smallest..=largest).contains(&side)
+            || off[0].hypot(off[1]) > ASTRAY * seen[0].hypot(seen[1])
+        {
+            return None;
+        }
+        let mut found = vec![(pair[0], corners[0]), (pair[1], corners[1])];
+        let mut expected = Vec::new();
+        for &corner in &corners[2..] {
+            // From the middle between the two, which are off by the same.
+            let from = |k: usize| {
+                let step = way(module, between(corners[k].at(side), corner.at(side)));
+                [0, 1].map(|axis| finders[pair[k]].center[axis] + step[axis])
+            };
+            let (a, b) = (from(0), from(1));
+            let place = [0, 1].map(|axis| f32::midpoint(a[axis], b[axis]));
+            let reach = ASTRAY * seen[0].hypot(seen[1]);
+            let distance = |finder: &Finder| {
+                let way = between(place, finder.center);
+                way[0].hypot(way[1])
+            };
+            let near = finders.iter().enumerate().filter(|(at, finder)| {
+                !pair.contains(at)
+                    && distance(finder) < reach
+                    && alike(finder.module(corner), module)
+            });
+            match near.min_by(|a, b| distance(a.1).total_cmp(&distance(b.1))) {
+                Some((at, _)) => found.push((at, corner)),
+                None => expected.push((corner, place)),
+            }
+        }
+        if let ([a, b, c], [(corner, place)]) = (&found[..], &mut expected[..]) {
+            // Three finders tell the place of the fourth better.
+            let [at_a, at_b, at_c] = [a, b, c].map(|(_, corner)| corner.at(side));
+            let [to_a, to_b, to_c] = [a, b, c].map(|&(at, _)| finders[at].center);
+            let [u, v, w] = [
+                between(at_a, at_b),
+                between(at_a, at_c),
+                between(at_a, corner.at(side)),
+            ];
+            let cross = |p: Point, q: Point| p[0] * q[1] - p[1] * q[0];
+            let shares = [cross(w, v) / cross(u, v), cross(u, w) / cross(u, v)];
+            let step = way([between(to_a, to_b), between(to_a, to_c)], shares);
+            *place = [to_a[0] + step[0], to_a[1] + step[1]];
+        }
+        found.sort_by_key(|&(at, _)| at);
+        Some(Self {
+            finders: found,
+            side,
+            expected,
+        })
+    }
+
+    /// The grids of the sizes that it may have, likeliest first.
+    fn grids(&self, finders: &[Finder]) -> Vec<(usize, Grid)> {
+        let places = self
+            .finders
+            .iter()
+            .map(|&(at, corner)| (corner, finders[at].center));
+        let places: Vec<_> = places.chain(self.expected.iter().copied()).collect();
+        // Perspective changes the modules across the symbol: its size is known to an eighth.
+        let spread = (self.side / 8.).max(4.);
+        let sides = han_xin::VERSIONS.map(han_xin::size);
+        let off = |side: usize| (usize_f32(side) - self.side).abs();
+        let mut sides: Vec<usize> = sides.filter(|&side| off(side) <= spread).collect();
+        sides.sort_by(|&a, &b| off(a).total_cmp(&off(b)));
+        let grid = |side: usize| {
+            let from = |k: usize| places[k].0.at(usize_f32(side));
+            let grid = homography(
+                std::array::from_fn(from),
+                std::array::from_fn(|k| places[k].1),
+            );
+            Some((side, grid?))
+        };
+        sides.into_iter().filter_map(grid).collect()
+    }
+}
+
+/// How many bits of the function information read through `grid` differ from the nearest
+/// valid ones.
+fn info_errors(bits: &[bool], [width, height]: [usize; 2], grid: &Grid, side: usize) -> u32 {
+    let dark = |at: usize| {
+        let [x, y] = map(grid, usize_f32(at % side) + 0.5, usize_f32(at / side) + 0.5);
+        x >= 0.
+            && y >= 0.
+            && f32_usize(x) < width
+            && f32_usize(y) < height
+            && bits[f32_usize(y) * width + f32_usize(x)]
+    };
+    han_xin::version(side).map_or(u32::MAX, |version| {
+        let positions = han_xin::info_positions(side);
+        let read = [0, 1].map(|copy| {
+            let bits = positions.iter().map(|pair| u64::from(dark(pair[copy])));
+            bits.fold(0, |word, bit| word << 1 | bit)
+        });
+        han_xin::nearest_info(version, read).2
+    })
+}
+
+/// Reads the symbol of a binary image on one of its `grids`.
+fn read(
+    bits: &[bool],
+    size: [usize; 2],
+    grids: &[(usize, Grid)],
+    support: usize,
+) -> Option<Detection> {
+    let errors = |(side, grid): &(usize, Grid)| info_errors(bits, size, grid, *side);
+    let mut likely: Vec<_> = grids.iter().map(|grid| (errors(grid), grid)).collect();
+    likely.retain(|(errors, _)| *errors <= han_xin::MAX_INFO_ERRORS);
+    likely.sort_by_key(|(errors, _)| *errors);
+    likely.into_iter().find_map(|(_, &(side, grid))| {
+        let modules = sample(bits, size[0], size[1], side, &grid, 0.)?;
+        let payload = han_xin::decode_matrix(&modules, side)?;
+        let end = usize_f32(side);
+        let polygon = [[0., 0.], [end, 0.], [end, end], [0., end]].map(|[x, y]| map(&grid, x, y));
+        Some(Detection::from_payload(
+            Format::HanXin,
+            payload,
+            polygon,
+            support,
+        ))
+    })
+}
+
+/// Reads Han Xin symbols from the binary images, or from the gray levels where a symbol
+/// between finders does not read.
 pub fn detect(
     width: usize,
     height: usize,
     regions: &mut regions::Regions,
-    images: &mut binarization::Images<'_>,
+    images: &mut Images<'_>,
 ) -> (Vec<Detection>, bool) {
     let size = [width, height];
     let mut results: Vec<Detection> = Vec::new();
     let mut limited = false;
+    let gray = images.gray();
+    let mut inverted = Vec::new();
+    let mut reader = Reader::default();
+    let mut gray_pairs = GRAY_PAIRS;
     for mode in 0..4 {
         if images.is_duplicate(mode) {
             continue;
         }
+        let (finders, cut) = finders(images.patches(mode), size);
         let bits = images.get(mode);
-        let (finders, cut) = finders(bits, size);
         limited |= cut;
-        let mut used = vec![false; finders.len()];
-        for i in 0..finders.len() {
-            if results
-                .iter()
-                .any(|d| regions::inside(&d.polygon, finders[i].center))
-            {
-                used[i] = true;
-            }
-        }
-        for a in 0..finders.len() {
-            for b in a + 1..finders.len() {
-                for c in b + 1..finders.len() {
-                    let chosen = [a, b, c];
-                    'roles: for assigned in permutations() {
-                        if chosen.iter().any(|&i| used[i]) {
-                            break 'roles;
-                        }
-                        let Some(h) = hypothesis(&finders, chosen, assigned) else {
-                            continue;
-                        };
-                        let Some((read, t, s, errors, decoded)) =
-                            decode(bits, size, &finders, &h, assigned)
-                        else {
-                            continue;
-                        };
-                        let extent = usize_f32(s);
-                        let polygon = [[0., 0.], [extent, 0.], [extent, extent], [0., extent]]
-                            .map(|[x, y]| map(&t, x, y));
-                        let support = decoded.iter().map(|&i| finders[i].support).sum();
-                        regions.add(
-                            Format::HanXin,
-                            polygon,
-                            1. - f32::from(u16::try_from(errors).unwrap_or(68)) / 68.,
-                            support,
-                        );
-                        for &i in &decoded {
-                            used[i] = true;
-                        }
-                        results.push(Detection::from_payload(
-                            Format::HanXin,
-                            read,
-                            polygon,
-                            support,
-                        ));
-                        break 'roles;
-                    }
+        let mut tried: Vec<Vec<(usize, Corner)>> = Vec::new();
+        let pairs = (0..finders.len()).flat_map(|a| (0..finders.len()).map(move |b| [a, b]));
+        for pair in pairs.filter(|[a, b]| a != b) {
+            for corners in &OPPOSITE {
+                let is_read = |at: usize| {
+                    let read =
+                        |read: &Detection| regions::inside(&read.polygon, finders[at].center);
+                    results.iter().any(read)
+                };
+                if pair.into_iter().any(is_read) {
+                    break;
+                }
+                let Some(symbol) = Symbol::between(&finders, pair, corners) else {
+                    continue;
+                };
+                if tried.contains(&symbol.finders) {
+                    continue;
+                }
+                if tried.len() == MAX_PAIRS {
+                    limited = true;
+                    break;
+                }
+                let grids = symbol.grids(&finders);
+                let support = symbol.finders.len();
+                let mut found = read(bits, size, &grids, support);
+                if found.is_none() && support > 2 && gray_pairs > 0 {
+                    gray_pairs -= 1;
+                    let gray = dark_ink(gray, mode, &mut inverted);
+                    let image = Gray::new(gray, width, height);
+                    let grids = grids.into_iter().map(|(side, grid)| ([side; 2], grid));
+                    found = reader.read_on_grids(image, Kind::HanXin, grids);
+                }
+                tried.push(symbol.finders);
+                if let Some(read) = found {
+                    regions.add(Format::HanXin, read.polygon, 1. - read.error, support);
+                    results.push(read);
                 }
             }
         }
     }
     (results, limited)
-}
-
-/// The 24 ordered choices of three of the four roles.
-fn permutations() -> impl Iterator<Item = [usize; 3]> {
-    (0..4).flat_map(|a| {
-        (0..4).flat_map(move |b| {
-            (0..4)
-                .filter(move |&c| a != b && a != c && b != c)
-                .map(move |c| [a, b, c])
-        })
-    })
 }
 
 #[cfg(test)]
@@ -815,9 +457,11 @@ pub(crate) mod testing {
 mod tests {
     use super::testing::{render, zint_modules};
     use super::*;
+    use crate::multiformat::blurred_matrix::tests::HAN_XIN_ROWS;
+    use crate::multiformat::numeric::f32_u8;
 
     fn scan(gray: &[u8], width: usize, height: usize) -> Vec<String> {
-        let mut images = binarization::Images::new(gray, width, height);
+        let mut images = Images::new(gray, width, height);
         let mut regions = regions::Regions::default();
         detect(width, height, &mut regions, &mut images)
             .0
@@ -876,6 +520,64 @@ mod tests {
                 "{module} {degrees} {blur}"
             );
         }
+    }
+
+    /// The pixels of a [rendered](render) symbol where it is tilted away from the camera.
+    fn tilted(gray: &[u8], width: usize, height: usize) -> Vec<u8> {
+        let [w, h] = [width, height].map(usize_f32);
+        let from = [
+            [0.05 * w, 0.04 * h],
+            [0.97 * w, 0.01 * h],
+            [w, h],
+            [0., 0.96 * h],
+        ];
+        let grid = homography(from, [[0., 0.], [w, 0.], [w, h], [0., h]]).unwrap();
+        let image = Gray::new(gray, width, height);
+        let level = |at: usize| {
+            let [x, y] = [at % width, at / width].map(|v| usize_f32(v) + 0.5);
+            f32_u8(image.projected(&grid, x, y).unwrap_or(255.))
+        };
+        (0..width * height).map(level).collect()
+    }
+
+    #[test]
+    fn a_tilted_symbol_reads_with_a_finder_covered() {
+        let (modules, s) = zint_modules(&VERSION_4);
+        for degrees in [0., 40., 200.] {
+            let (gray, width, height) = render(&modules, s, 5., degrees, 1);
+            let mut gray = tilted(&gray, width, height);
+            assert_eq!(
+                scan(&gray, width, height),
+                ["汉信码 Han Xin 2026"],
+                "{degrees}"
+            );
+            let mut images = Images::new(&gray, width, height);
+            let (finders, _) = finders(images.patches(0), [width, height]);
+            assert_eq!(finders.len(), 4);
+            for (at, level) in gray.iter_mut().enumerate() {
+                let [x, y] = [at % width, at / width].map(usize_f32);
+                let [left, top] = finders[1].center;
+                if (x - left).abs().max((y - top).abs()) < 8. {
+                    *level = 255;
+                }
+            }
+            assert_eq!(
+                scan(&gray, width, height),
+                ["汉信码 Han Xin 2026"],
+                "{degrees}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_symbol_that_fills_the_image_reads() {
+        let side = 5 * HAN_XIN_ROWS.len();
+        let level = |at: usize| match HAN_XIN_ROWS[at / side / 5].as_bytes()[at % side / 5] {
+            b'1' => 30,
+            _ => 220,
+        };
+        let gray: Vec<u8> = (0..side * side).map(level).collect();
+        assert_eq!(scan(&gray, side, side), ["TAPIRSCAN"]);
     }
 
     #[test]
