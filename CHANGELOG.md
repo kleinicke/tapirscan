@@ -2,10 +2,14 @@
 
 ## Unreleased
 
-- Scans need less work: with the default formats about 11 % less in Medium and 8 % in Low, with
-  the EAN and UPC formats alone 16 % and 17 %. Boxes without a readable bar code are recognized
-  earlier, the gray levels of a symbol are read in one box only, and the slow searches for EAN,
-  UPC and DataBar codes leave out other bar codes that were read.
+- Scans need less work: with the default formats about 17 % less in Medium and 14 % in Low, with
+  the EAN and UPC formats alone 17 %. Boxes without a readable bar code are recognized earlier,
+  the gray levels of a symbol are read in one box only, and the slow searches for EAN, UPC and
+  DataBar codes leave out other bar codes that were read. Shapes that only resemble a Data
+  Matrix, Aztec or MaxiCode symbol are given up sooner.
+- Aztec codes on bottles, which bend around them, are read more often and with a third less
+  work: on 194 photos, Medium reads 113 instead of 75 and Low 113 instead of 69. A damaged Aztec
+  code can no longer be read with a few wrong characters at its end.
 - PDF417 selected alone needs about 24 % less work in photos without such a code.
 - Medium reads faint, unevenly lit and dull EAN and UPC codes more often, light bars on a
   narrow dark label, and codes in boxes that are far too wide: on 6,175 test photos 4,925
