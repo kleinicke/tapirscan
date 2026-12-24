@@ -6,8 +6,13 @@
   the EAN and UPC formats alone 16 % and 17 %. Boxes without a readable bar code are recognized
   earlier, and the gray levels of a symbol are read in one box only.
 - Medium reads faint, unevenly lit and dull EAN and UPC codes more often, and codes in boxes
-  that are far too wide: on 6,175 test photos 4,912 instead of 4,878, without a new wrong
+  that are far too wide: on 6,175 test photos 4,916 instead of 4,878, without a new wrong
   number.
+- Small, blurred EAN-13, UPC-A, Code 128 and Code 93 codes, as on photos of shelf labels, are
+  read more often. In photos of up to 768 pixels in which it read nothing, Medium also looks
+  for faint codes with low bars.
+- With the EAN and UPC formats alone, a part of a longer code, such as Code 128, is no longer
+  reported as UPC-E or EAN-8: bars that go on at both sides rule these out.
 - Blurred PDF417 codes are read with about 40 % less work. High no longer searches its altered
   copies for 2D codes that it has read already: images of one blurred PDF417 code take less
   than half the time.
