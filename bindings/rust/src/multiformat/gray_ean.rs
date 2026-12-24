@@ -11,6 +11,7 @@ use crate::multiformat::blur::{System, bell, dot, interpolate, phi};
 use crate::multiformat::linear::{PARITY, UPC_PARITY};
 use crate::multiformat::numeric::{f32_usize, usize_f32};
 use std::ops::{Range, RangeInclusive};
+use std::sync::OnceLock;
 
 mod path;
 
@@ -122,6 +123,8 @@ const WORST_SHORT: [f32; 2] = [0.5, 3.];
 const ENDS: f32 = 0.055;
 /// How much larger the residual of another number at the other placement kept must be.
 const RIVAL: f32 = 1.3;
+/// Costs of numbers above the least within which the two cheapest are searched first.
+const SPARE: f32 = 0.05;
 
 /// Dark modules of the digits in number set A, the first in the highest bit. Set C
 /// inverts them and set B mirrors set C.
@@ -203,6 +206,15 @@ impl Symbol {
             Self::Upce => 3.,
         };
         LEAST_LEAD + slope * residual * residual
+    }
+    /// The symbol drawn with each of [`SIGMAS`], once for all rows.
+    fn templates(self) -> &'static [Template] {
+        static TEMPLATES: [OnceLock<[Template; 3]>; 3] = [const { OnceLock::new() }; 3];
+        let reader = Reader {
+            symbol: self,
+            dark: &[],
+        };
+        TEMPLATES[self as usize].get_or_init(|| SIGMAS.map(|sigma| reader.template(sigma)))
     }
     /// All digits of a number.
     fn text(self, number: Number) -> String {
@@ -377,14 +389,14 @@ fn search(symbol: Symbol, profile: &[f32], inner: [f32; 2], search: Search) -> O
     let backward: Vec<f32> = forward.iter().rev().copied().collect();
     let last = usize_f32(profile.len() - 1);
     let readers = [&forward, &backward].map(|dark| Reader { symbol, dark });
-    let templates = SIGMAS.map(|sigma| readers[0].template(sigma));
+    let templates = symbol.templates();
     let changes = changes(&forward, inner);
-    let forwards = readers[0].placements(&templates, inner, search, &changes);
+    let forwards = readers[0].placements(templates, inner, search, &changes);
     // Only the guard bars of UPC-E tell the directions apart.
     let backwards = if symbol == Symbol::Upce {
         let changes: Vec<f32> = changes.iter().rev().map(|at| last - at).collect();
         readers[1].placements(
-            &templates,
+            templates,
             [last - inner[1], last - inner[0]],
             search,
             &changes,
@@ -726,27 +738,25 @@ fn least(costs: &[f32]) -> f32 {
     costs.iter().copied().fold(f32::INFINITY, f32::min)
 }
 
-/// The least cost of any digits.
-fn bound<'a>(digits: impl Iterator<Item = &'a Costs>) -> f32 {
-    digits.map(|costs| least(costs)).sum()
+/// The least cost of each digit.
+fn all_least(digits: &[Costs]) -> Vec<f32> {
+    digits.iter().map(|costs| least(costs)).collect()
 }
 
-/// The costs of six digits, from set `b` where `parity` has a bit, the first highest.
-fn chosen<'a>(
-    parity: u8,
-    a: &'a [Costs],
-    b: &'a [Costs],
-) -> impl Iterator<Item = &'a Costs> + Clone {
+/// What six digits have, from set `b` where `parity` has a bit, the first highest.
+fn chosen<'a, T>(parity: u8, a: &'a [T], b: &'a [T]) -> impl Iterator<Item = &'a T> + Clone {
     let sets = a.iter().zip(b).enumerate();
     sets.map(move |(i, (a, b))| if parity >> (5 - i) & 1 == 1 { b } else { a })
 }
 
 /// The two cheapest UPC-E numbers in the sets `a` and `b` whose sets match their check digit,
 /// and the least cost of any digits.
-fn upce(a: &[Costs], b: &[Costs]) -> (Two, f32) {
+fn upce(a: &[Costs], b: &[Costs], spare: f32) -> (Two, f32) {
+    let least_costs = [a, b].map(all_least);
+    let [least_a, least_b] = &least_costs;
     let mut order: Vec<(f32, usize, u8)> = upce_parities()
         .zip(0..)
-        .map(|(parity, k)| (bound(chosen(parity, a, b)), k, parity))
+        .map(|(parity, k)| (chosen(parity, least_a, least_b).sum(), k, parity))
         .collect();
     order.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
     let free = order[0].0;
@@ -760,11 +770,12 @@ fn upce(a: &[Costs], b: &[Costs]) -> (Two, f32) {
         // The last digit sets the weights of the others.
         for lasts in [0..3, 3..4, 4..5, 5..10] {
             let bound = bound - least(ends) + least(&ends[lasts.clone()]);
-            if bound >= best[1].0 {
+            let most = best[1].0.min(free + spare);
+            if bound >= most {
                 continue;
             }
             let weights = upce_weights(lasts.start);
-            let sums = cheapest(sets.clone().take(5).zip(weights), best[1].0 - bound);
+            let sums = cheapest(sets.clone().take(5).zip(weights), most - bound);
             for (last, digit) in (0..).zip(0..).take(lasts.end).skip(lasts.start) {
                 let sum = (3 * system + weights[5] * last + check) % 10;
                 for &(cost, digits) in &sums[(10 - sum) % 10] {
@@ -782,9 +793,10 @@ struct Set {
     digits: Range<usize>,
     /// The first digit in each place.
     first: Vec<Shape>,
-    /// What differs from the first digit, and its square. The digits of a set and its mirror
-    /// begin and end alike, so that this is the same everywhere.
-    shapes: [(Shape, f32); 10],
+    /// What differs from the first digit in each sample, for all digits, and its squares. The
+    /// digits of a set and its mirror begin and end alike, so that this is the same everywhere.
+    shapes: [Costs; 7 * SUB],
+    norms: Costs,
 }
 
 impl Set {
@@ -793,10 +805,12 @@ impl Set {
         let mut rest = self.first[i - self.digits.start];
         rest.iter_mut().zip(seen).for_each(|(r, s)| *r = s - *r);
         let own: f32 = rest.iter().map(|v| v * v).sum();
-        self.shapes.each_ref().map(|(shape, norm)| {
-            let product: f32 = shape.iter().zip(&rest).map(|(a, b)| a * b).sum();
-            (own - 2. * product + norm) / usize_f32(7 * SUB)
-        })
+        let mut products = [0.; 10];
+        for (shapes, rest) in self.shapes.iter().zip(rest) {
+            let sums = products.iter_mut().zip(shapes);
+            sums.for_each(|(sum, shape)| *sum += shape * rest);
+        }
+        std::array::from_fn(|v| (own - 2. * products[v] + self.norms[v]) / usize_f32(7 * SUB))
     }
 }
 
@@ -987,15 +1001,14 @@ impl Reader<'_> {
             let (set, digits) = ([set_a, set_b, set_c][k], digits[k].clone());
             let alone = drawn(set(0), 0);
             let places = digits.clone().map(|i| self.symbol.digit(i));
+            let all: [Shape; 10] = std::array::from_fn(|v| drawn(set(v), 0));
+            let shapes = std::array::from_fn(|i| all.map(|shape| shape[i] - alone[i]));
             Set {
                 first: places
                     .map(|at| drawn(context & !(0x7f << at) | set(0) << at, at))
                     .collect(),
-                shapes: std::array::from_fn(|v| {
-                    let mut shape = drawn(set(v), 0);
-                    shape.iter_mut().zip(alone).for_each(|(v, b)| *v -= b);
-                    (shape, shape.iter().map(|v| v * v).sum())
-                }),
+                shapes,
+                norms: std::array::from_fn(|v| shapes.iter().map(|s| s[v] * s[v]).sum()),
                 digits,
             }
         })
@@ -1004,21 +1017,33 @@ impl Reader<'_> {
     /// The two numbers of digits from `sets` that fit `seen`, in darkness from 0 to 1, best
     /// and pass the check, and the least cost of any number.
     fn numbers(&self, seen: &[f32], sets: &[Set; 3]) -> (Two, f32) {
-        let half = self.symbol.half();
         let [a, b, c] = sets.each_ref().map(|set| -> Vec<Costs> {
             let costs = |i| set.costs(i, &seen[(QUIET + self.symbol.digit(i)) * SUB..]);
             set.digits.clone().map(costs).collect()
         });
-        if self.symbol == Symbol::Upce {
-            return upce(&a, &b);
+        // Mostly two are close to the least cost, and then the others need no look.
+        let near = self.cheapest([&a, &b, &c], SPARE);
+        if near.0[1].0 < near.1 + SPARE {
+            return near;
         }
-        let right = cheapest(c.iter().zip(WEIGHTS), f32::INFINITY);
-        let rest: f32 = bound(c.iter());
+        self.cheapest([&a, &b, &c], f32::INFINITY)
+    }
+
+    /// The same from the costs of the digits in each set, among the numbers that cost less than
+    /// `spare` more than the least.
+    fn cheapest(&self, [a, b, c]: [&[Costs]; 3], spare: f32) -> (Two, f32) {
+        let half = self.symbol.half();
+        if self.symbol == Symbol::Upce {
+            return upce(a, b, spare);
+        }
+        let right = cheapest(c.iter().zip(WEIGHTS), spare);
+        let [least_a, least_b, rest] = [a, b, c].map(all_least);
+        let rest: f32 = rest.iter().sum();
         // First digits, which only EAN-13 has, by the least cost of any digits with their sets.
         let firsts = if self.symbol == Symbol::Ean13 { 10 } else { 1 };
         let mut order: Vec<(f32, usize)> = (0..firsts)
             .map(|first| {
-                let left: f32 = bound(chosen(PARITY[first], &a, &b));
+                let left: f32 = chosen(PARITY[first], &least_a, &least_b).sum();
                 (left + rest, first)
             })
             .collect();
@@ -1026,13 +1051,11 @@ impl Reader<'_> {
         let free = order[0].0;
         let mut best = NONE;
         for (bound, first) in order {
-            if bound >= best[1].0 {
+            let most = best[1].0.min(free + spare);
+            if bound >= most {
                 break;
             }
-            let left = cheapest(
-                chosen(PARITY[first], &a, &b).zip(WEIGHTS),
-                best[1].0 - bound,
-            );
+            let left = cheapest(chosen(PARITY[first], a, b).zip(WEIGHTS), most - bound);
             for (sum, list) in left.iter().enumerate() {
                 for &(cost, digits) in list.iter().filter(|e| e.0.is_finite()) {
                     for &(more, rest) in &right[(20 - sum - first) % 10] {
@@ -1096,10 +1119,6 @@ impl Reader<'_> {
     ) -> Vec<(State, &'a Template)> {
         let bits = self.modules(0);
         let edges = usize_f32((bits ^ bits << 1).count_ones() as usize);
-        let plausible = |left: f32, right: f32| {
-            let before = |end: f32| changes.partition_point(|at| *at < end);
-            CHANGES.contains(&(usize_f32(before(right) - before(left)) / edges))
-        };
         let modules = usize_f32(self.symbol.modules());
         let width = inner[1] - inner[0];
         let spans = self.spans();
@@ -1118,8 +1137,17 @@ impl Reader<'_> {
             }
             let shifts = f32_usize((to - from) / step) + 1;
             let left = |shift: usize| from + usize_f32(shift) * step;
+            // The changes before either end, of which there are more at each shift.
+            let mut before = [0; 2];
             let mut near: Vec<bool> = (0..shifts)
-                .map(|shift| plausible(left(shift), left(shift) + wide))
+                .map(|shift| {
+                    let ends = [left(shift), left(shift) + wide];
+                    for (before, end) in before.iter_mut().zip(ends) {
+                        let more = changes[*before..].iter().take_while(|at| **at < end);
+                        *before += more.count();
+                    }
+                    CHANGES.contains(&(usize_f32(before[1] - before[0]) / edges))
+                })
                 .collect();
             if !near.contains(&true) {
                 continue;
