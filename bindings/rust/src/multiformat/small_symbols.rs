@@ -90,32 +90,33 @@ pub(crate) fn cells(gray: &[u8], w: usize, h: usize, changes: u32) -> Cells {
     let (columns, rows) = (w / CELL, h / CELL);
     let mut brightness = vec![0; columns * rows];
     let mut strong = vec![false; columns * rows];
-    let mut sums = vec![[0_u32; 3]; columns];
+    let [mut across, mut down] = [0, 1].map(|_| vec![0; columns]);
+    let mut differences = vec![0_u8; w];
     for cy in 0..rows {
-        sums.fill([0; 3]);
+        let line = cy * columns..(cy + 1) * columns;
+        let brightness = &mut brightness[line.clone()];
+        across.fill(0);
+        down.fill(0);
         for y in [cy * CELL, cy * CELL + CELL / 2] {
             let (row, below) = gray[y * w..(y + 2) * w].split_at(w);
-            let pairs = row.as_chunks::<CELL>().0.iter().zip(below.as_chunks().0);
-            for ([across, down, light], (row, below)) in sums.iter_mut().zip(pairs) {
-                let below: &[u8; CELL] = below;
-                let differences = |a: &[u8], b: &[u8]| -> u32 {
-                    let sum: u16 = a
-                        .iter()
-                        .zip(b)
-                        .map(|(a, b)| u16::from(a.abs_diff(*b)))
-                        .sum();
-                    sum.into()
-                };
-                // Seven steps lie between eight pixels.
-                *across += differences(&row[1..], &row[..CELL - 1]) * 8 / 7;
-                *down += differences(row, below);
-                *light += u32::from(row.iter().map(|&v| u16::from(v)).sum::<u16>());
+            add_cells(brightness, row, u32::from);
+            for (difference, (a, b)) in differences.iter_mut().zip(row.iter().zip(below)) {
+                *difference = a.abs_diff(*b);
             }
+            add_cells(&mut down, &differences, u32::from);
+            for (difference, (a, b)) in differences.iter_mut().zip(row.iter().zip(&row[1..])) {
+                *difference = a.abs_diff(*b);
+            }
+            for cell in differences.as_chunks_mut::<CELL>().0 {
+                cell[CELL - 1] = 0;
+            }
+            // Seven steps lie between eight pixels.
+            add_cells(&mut across, &differences, |sum| u32::from(sum) * 8 / 7);
         }
-        let line = cy * columns..(cy + 1) * columns;
-        let cells = brightness[line.clone()].iter_mut().zip(&mut strong[line]);
-        for ((brightness, strong), [across, down, light]) in cells.zip(&sums) {
-            *brightness = light / 16;
+        for brightness in brightness {
+            *brightness /= 16;
+        }
+        for (strong, (across, down)) in strong[line].iter_mut().zip(across.iter().zip(&down)) {
             *strong = *across.min(down) >= changes;
         }
     }
@@ -130,6 +131,13 @@ pub(crate) fn cells(gray: &[u8], w: usize, h: usize, changes: u32) -> Cells {
         columns,
         textured,
         brightness,
+    }
+}
+
+/// Adds the sum of the `values` in every cell of a row to `sums`, scaled by `scale`.
+fn add_cells(sums: &mut [u32], values: &[u8], scale: impl Fn(u16) -> u32) {
+    for (sum, cell) in sums.iter_mut().zip(values.as_chunks::<CELL>().0) {
+        *sum += scale(cell.iter().map(|&value| u16::from(value)).sum());
     }
 }
 
@@ -449,6 +457,7 @@ impl Blob {
 mod tests {
     use super::*;
     use crate::multiformat::dm_gray::tests::ROWS;
+    use crate::multiformat::numeric::usize_u32;
 
     const SIZE: [usize; 2] = [320, 200];
 
@@ -468,6 +477,54 @@ mod tests {
             }
         }
         pixels
+    }
+
+    #[test]
+    fn a_cell_takes_its_texture_and_brightness_from_two_of_its_rows() {
+        // Noise that grows from the left to the right; the size is no multiple of a cell.
+        let (w, h, mut state) = (93, 45, 7_u32);
+        let gray: Vec<u8> = (0..w * h)
+            .map(|i| {
+                state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                100 + u8::try_from((state >> 16) % (1 + usize_u32(i % w))).unwrap()
+            })
+            .collect();
+        let at = |x: usize, y: usize| u32::from(gray[y * w + x]);
+        let (columns, rows) = (w / CELL, h / CELL);
+        let mut strong = Vec::new();
+        let found = cells(&gray, w, h, 300);
+        for cell in 0..columns * rows {
+            let (left, top) = (cell % columns * CELL, cell / columns * CELL);
+            let sum = |value: &dyn Fn(usize, usize) -> u32| {
+                [top, top + 4].map(|y| (left..left + CELL).map(|x| value(x, y)).sum::<u32>())
+            };
+            let is_last = |x: usize| x == left + CELL - 1;
+            let across = sum(&|x, y| {
+                if is_last(x) {
+                    0
+                } else {
+                    at(x, y).abs_diff(at(x + 1, y))
+                }
+            });
+            let down = sum(&|x, y| at(x, y).abs_diff(at(x, y + 1)));
+            let across = across.map(|sum| sum * 8 / 7);
+            strong.push(across.iter().sum::<u32>().min(down.iter().sum()) >= 300);
+            let light: u32 = sum(&at).iter().sum();
+            assert_eq!(found.brightness[cell], light / 16);
+        }
+        assert!(strong.contains(&true) && strong.contains(&false));
+        let kept = |&cell: &usize| {
+            strong[cell]
+                && around(cell, columns, rows)
+                    .flatten()
+                    .filter(|&i| strong[i])
+                    .count()
+                    > 2
+        };
+        let textured: Vec<bool> = (0..strong.len())
+            .map(|cell| around(cell, columns, rows).flatten().any(|i| kept(&i)))
+            .collect();
+        assert_eq!(found.textured, textured);
     }
 
     #[test]
