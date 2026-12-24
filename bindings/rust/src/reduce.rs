@@ -1,4 +1,5 @@
-//! Area-average reduction of images larger than the engine's working size.
+//! The gray rows that the engine scans: gray levels of color images, and the area-average
+//! reduction of images larger than its working size.
 // Pixel counts and coordinates stay far below 2^52, so the f64 casts are exact,
 // and every float converted back is a rounded value within the target range.
 #![allow(

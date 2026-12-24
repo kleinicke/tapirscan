@@ -4,12 +4,10 @@
 
 - Bar codes with low bars, and labels whose white margin ends on dark ground close to the bars,
   are read more often, also beside taller codes: on 9,273 test codes, Medium reads 8,705 instead
-  of 8,660 and Low 6,941 instead of 6,889.
+  of 8,660 and Low 6,940 instead of 6,889.
 - Images are turned to gray once per scan instead of in each reader. Packed gray images are
   scanned in place and are now the cheapest input; before, that was RGBA. On test photos,
   Medium and Low need about 2 to 6 % fewer instructions with `formats="all"`.
-- A Data Matrix symbol whose character set number (ECI) contains an invalid codeword is refused
-  instead of read with another number.
 - `inspect` no longer lists the place of a code that was read under `undecoded` as well. In
   Medium this concerned about four in ten entries of a scan for EAN and UPC codes.
 - The older EAN and UPC scanner is gone. Medium finds and reads these codes with the same

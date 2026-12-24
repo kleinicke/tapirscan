@@ -793,6 +793,11 @@ fn triplets(kind: usize, bits: &mut BitReader, out: &mut Vec<u8>) -> Option<()> 
 mod metadata_tests {
     use super::*;
     #[test]
+    fn a_character_set_number_with_a_zero_codeword_is_refused() {
+        assert_eq!(parse(&[241, 27, 66]).unwrap().text, "A");
+        assert!(parse(&[241, 192, 0, 1, 66]).is_none());
+    }
+    #[test]
     fn reader_initialization_is_only_a_leading_control() {
         let read = parse(&[234, 66, 129]).unwrap();
         assert_eq!(read.text, "A");

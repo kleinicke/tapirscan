@@ -45,7 +45,7 @@ impl Raster {
         self.gray.resize(length, 0.);
         self.gx.resize(length, 0.);
         self.gy.resize(length, 0.);
-        // Gray borders leave cells unwritten; clear old gradients.
+        // Image borders leave cells unwritten; clear old gradients.
         self.gx.fill(0.);
         self.gy.fill(0.);
         self.sample(im);

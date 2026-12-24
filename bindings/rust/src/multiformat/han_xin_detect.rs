@@ -301,7 +301,7 @@ fn affine(from: [[f32; 2]; 3], to: [[f32; 2]; 3]) -> Option<[f32; 8]> {
     ])
 }
 
-/// Gray direction of the module-space vector `v` at module point `p`.
+/// Image direction of the module-space vector `v` at module point `p`.
 fn direction(t: &[f32; 8], p: [f32; 2], v: [f32; 2]) -> [f32; 2] {
     let start = map(t, p[0], p[1]);
     let end = map(t, p[0] + v[0], p[1] + v[1]);

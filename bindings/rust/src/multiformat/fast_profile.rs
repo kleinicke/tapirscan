@@ -1,9 +1,8 @@
 //! Reusable bounded source-resolution profiles for linear scanning.
 use crate::multiformat::numeric::{f32_usize, f64_f32, f64_isize, usize_f32, usize_f64};
-use crate::multiformat::sampling;
-use crate::multiformat::sampling::Gray;
+use crate::multiformat::sampling::{self, Gray};
 
-// Gray-derived profiles are finite nonnegative values, which compare directly.
+// Image-derived profiles are finite nonnegative values, which compare directly.
 fn minimum(a: f32, b: f32) -> f32 {
     if a < b { a } else { b }
 }

@@ -1,7 +1,7 @@
 //! Format readers, in Medium around the retail scan.
 //!
 //! Pass order of [`Scanner::scan_formats_typed_with_addons`] (L, M: Low, Medium; High is
-//! Medium plus altered copies, see `api/copies.rs`). Every recovery runs only on what the
+//! Medium plus altered copies, see `copies.rs`). Every recovery runs only on what the
 //! earlier passes left unread. The `read` and `require` supplement policies run this order
 //! exactly as `ignore` does; `supplements.rs` then reads the supplements beside the
 //! EAN/UPC results.

@@ -514,7 +514,7 @@ impl Receding {
     fn level(&self, y: f32) -> f32 {
         self.y + self.module / self.slope * (1. - self.module / self.module(y))
     }
-    /// Gray `y` and module at a level; `None` beyond the vanishing line.
+    /// Image `y` and module at a level; `None` beyond the vanishing line.
     fn at(&self, level: f32) -> Option<[f32; 2]> {
         let shrink = 1. - self.slope * (level - self.y) / self.module;
         (shrink > 0.2).then(|| {
