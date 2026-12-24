@@ -127,6 +127,10 @@ const SIDES: [usize; 4] = [11, 13, 15, 17];
 /// the fixed modules of a symbol.
 const FINDER_SEPARATION: f32 = 1.2;
 const SYMBOL_SEPARATION: f32 = 1.;
+/// Least contrast of the timing patterns in parts of that of the light ring of the finder: this
+/// many times the contrast of the ring in parts of the full one, less a constant.
+const TIMED: f32 = 1.4;
+const TIMED_LESS: f32 = 0.8;
 /// Modules from a symbol to where the paper beside it is measured.
 const PAPER: f32 = 0.8;
 /// Largest share of the contrast that the modules of a read may leave unexplained: the
@@ -167,27 +171,58 @@ pub(super) fn decode_blurred(
 }
 
 /// The grid and side of the symbol whose fixed modules stand out most around the finder near
-/// the grid `transform`. The grid is tuned to the finder, then to the fixed modules of the
-/// smallest symbol in the rotation that separates them most, and grows with the sides from
-/// there.
+/// the grid `transform`. The grid is tuned to the finder and turned so that the fixed modules
+/// of the smallest symbol stand out most, then tuned to those of ever larger symbols.
 fn symbol_at(image: Gray<'_>, transform: &[f32; 8]) -> Option<([f32; 8], usize)> {
     let finder = refine(image, *transform, 7)?;
     if separation(image, &finder, 7, &[-0.5, 7.5])? < FINDER_SEPARATION {
         return None;
     }
     let turns = std::iter::successors(Some(finder), |grid| Some(quarter_turn(grid)));
-    let smallest = turns.take(4).filter_map(|grid| {
-        let grid = refine(image, grid, SIDES[0])?;
-        Some((separation(image, &grid, SIDES[0], &[-PAPER])?, grid))
-    });
-    let (_, mut grid) = smallest.max_by(|a, b| a.0.total_cmp(&b.0))?;
-    let symbols = SIDES.into_iter().map_while(|n| {
-        grid = refine(image, grid, n)?;
+    let turns = turns
+        .take(4)
+        .filter_map(|grid| Some((separation(image, &grid, SIDES[0], &[-PAPER])?, grid)));
+    let (_, mut grid) = turns.max_by(|a, b| a.0.total_cmp(&b.0))?;
+    let mut best = (0., grid, 0);
+    for n in SIDES {
         let paper = [-PAPER, usize_f32(n) + PAPER];
-        Some((separation(image, &grid, n, &paper)?, (grid, n)))
-    });
-    let (apart, symbol) = symbols.max_by(|a, b| a.0.total_cmp(&b.0))?;
-    (apart >= SYMBOL_SEPARATION).then_some(symbol)
+        let tuned = refine(image, grid, n);
+        let Some((tuned, apart)) =
+            tuned.and_then(|grid| Some((grid, separation(image, &grid, n, &paper)?)))
+        else {
+            break;
+        };
+        grid = tuned;
+        if n == SIDES[0] && !is_timed(image, &grid, n) {
+            return None;
+        }
+        if apart > best.0 {
+            best = (apart, grid, n);
+        }
+    }
+    let (apart, grid, n) = best;
+    (apart >= SYMBOL_SEPARATION && is_timed(image, &grid, n)).then_some((grid, n))
+}
+
+/// Whether the timing patterns of the symbol of side `n` on `grid` show as much as its finder
+/// lets expect: of a sharp finder its light ring, one module wide, has the full contrast, and
+/// so must they. Under blur the ring loses contrast, and they lose it faster.
+fn is_timed(image: Gray<'_>, grid: &[f32; 8], n: usize) -> bool {
+    let mean = |modules: &mut dyn Iterator<Item = (usize, usize)>| {
+        let levels = modules.filter_map(|(x, y)| image.module(grid, x, y));
+        let (sum, count) = levels.fold((0., 0.), |(sum, count), level| (sum + level, count + 1.));
+        sum / count
+    };
+    let ring = |from: usize, to: usize| {
+        (from..=to).flat_map(move |k| [(k, from), (k, to), (from, k), (to, k)])
+    };
+    let timing = |first: usize| (first..n).step_by(2).flat_map(|k| [(k, 0), (0, k)]);
+    let full =
+        mean(&mut (0..8).flat_map(|k| [(k, 7), (7, k)])) - mean(&mut std::iter::once((3, 3)));
+    let narrow = mean(&mut ring(1, 5)) - mean(&mut ring(0, 6).chain(ring(2, 4)));
+    let timed = mean(&mut timing(9)) - mean(&mut timing(8));
+    let sharpness = narrow / full;
+    timed / narrow >= TIMED * sharpness - TIMED_LESS
 }
 
 /// How clearly the fixed modules of a symbol of side `n` on `grid` stand out, with the
@@ -327,10 +362,9 @@ mod tests {
         (modules, symbol, mask)
     }
 
-    /// The symbol under `truth`, dark 60 on light 200, area-sampled and blurred by a
+    /// The `modules` of a symbol of side 15 under `truth`, dark 60 on light 200, area-sampled and blurred by a
     /// Gaussian of `sigma` pixels, with a fixed noise pattern of `noise` levels.
-    fn render(truth: &[f32; 8], side: usize, sigma: f32, noise: f32) -> Vec<u8> {
-        let (modules, ..) = symbol();
+    fn render(modules: &[bool], truth: &[f32; 8], side: usize, sigma: f32, noise: f32) -> Vec<u8> {
         let det = truth[0] * truth[4] - truth[1] * truth[3];
         let mut plane = vec![0_f32; side * side];
         for (index, value) in plane.iter_mut().enumerate() {
@@ -394,7 +428,7 @@ mod tests {
         let side = 120;
         let module = 5.5;
         let truth = grid(module, 0.15, [30., 25.]);
-        let gray = render(&truth, side, 0.6 * module, 4.);
+        let gray = render(&symbol().0, &truth, side, 0.6 * module, 4.);
         let image = super::Gray::new(&gray, side, side);
         // The finder estimate: a third of a module off and 4 % too large.
         let start = grid(module * 1.04, 0.17, [31.8, 26.5]);
@@ -402,5 +436,21 @@ mod tests {
         let turned = super::quarter_turn(&super::quarter_turn(&start));
         let (read, ..) = super::decode_blurred(image, &turned).unwrap();
         assert_eq!(read.text, "abc");
+    }
+    #[test]
+    fn a_sharp_finder_without_timing_patterns_is_no_symbol() {
+        let truth = grid(5.5, 0.15, [30., 25.]);
+        let found = |modules: &[bool]| {
+            let gray = render(modules, &truth, 120, 1., 4.);
+            super::symbol_at(super::Gray::new(&gray, 120, 120), &truth).map(|(_, n)| n)
+        };
+        let (mut modules, ..) = symbol();
+        assert_eq!(found(&modules), Some(15));
+        // As beside the finder of an ordinary QR code.
+        for k in 8..15 {
+            modules[k] = k > 10;
+            modules[k * 15] = k < 11;
+        }
+        assert_eq!(found(&modules), None);
     }
 }
