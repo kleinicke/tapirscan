@@ -936,8 +936,11 @@ pub fn binarize(gray: &[u8], w: usize, h: usize) -> Vec<bool> {
     // integral image costs eight bytes per pixel; column sums cost two per
     // image column (at most 33 * 255), with integer-exact window totals
     // bounded by 33 * 33 * 255.
-    let mut columns = vec![0_u16; w];
-    let mut prefix = vec![0_u32; w + 1];
+    // Empty columns behind the last one fill up its group of eight.
+    let room = w.next_multiple_of(8);
+    let mut columns = vec![0_u16; room + 3];
+    let mut fours = vec![0_u16; room];
+    let mut prefix = vec![0_u32; room + 4];
     let mut top = 0;
     let mut bottom = 0;
     for y in 0..h {
@@ -972,10 +975,22 @@ pub fn binarize(gray: &[u8], w: usize, h: usize) -> Vec<bool> {
             let rows = u32::try_from(bottom - top).expect("window height is at most 33");
             let input = &gray[y * w..(y + 1) * w];
             let output = &mut out[y * w..(y + 1) * w];
-            let mut total = 0_u32;
-            for (sum, &column) in prefix[1..].iter_mut().zip(&columns) {
-                total = total.wrapping_add(u32::from(column));
-                *sum = total;
+            // Four sums at a time follow from the four before them.
+            for (four, c) in fours.iter_mut().zip(columns.windows(4)) {
+                *four = c[0] + c[1] + c[2] + c[3];
+            }
+            for x in 1..4 {
+                prefix[x] = prefix[x - 1] + u32::from(columns[x - 1]);
+            }
+            let mut last = [prefix[0], prefix[1], prefix[2], prefix[3]];
+            let sums = prefix[4..].as_chunks_mut::<8>().0;
+            for (sums, group) in sums.iter_mut().zip(fours.as_chunks::<8>().0) {
+                let group = group.map(u32::from);
+                for i in 0..4 {
+                    sums[i] = last[i].wrapping_add(group[i]);
+                    last[i] = sums[i].wrapping_add(group[4 + i]);
+                    sums[4 + i] = last[i];
+                }
             }
             // Prefix subtraction is exact modulo u32 even for very wide images:
             // each local window remains bounded by 33*33*255.
@@ -1945,6 +1960,7 @@ mod rolling_binarize_tests {
             (31, 2),
             (17, 33),
             (33, 17),
+            (36, 40),
             (64, 47),
             (257, 193),
             (1024, 513),
