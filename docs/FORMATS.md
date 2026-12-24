@@ -396,8 +396,7 @@ the gaps between each digit's four bars give its value. Every digit read
 backwards is another digit, so the reader rejects a symbol that also reads
 validly the other way. The text is the six digits in their natural order and
 the check digit. `KoreaPost` is opt-in.
-It is verified only against Zint's output, not printed mail, and reads camera-like frames
-less often than the other postal formats.
+It is verified only against Zint's output, not printed mail.
 
 ### GS1 Composite
 
