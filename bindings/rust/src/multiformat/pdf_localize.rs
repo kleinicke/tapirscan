@@ -40,6 +40,8 @@ const BLURRED_UNEXPLAINED: f32 = 0.3;
 const GUARD_PROBE_STRIDE: usize = 2;
 /// Most places per direction where a guard on a single probe row is followed up.
 const FLAT_BANDS: usize = 8;
+/// Pixels between two probe rows that no readable symbol fits between.
+const CLOSE_PROBES: usize = 12;
 /// Probe rows on which a blurred start guard must match.
 const BLURRED_PROBES: usize = 4;
 
@@ -340,9 +342,14 @@ impl Probe {
 /// Room for a row, its dark pixels, and its runs with their places.
 type Buffers = (Vec<u8>, Vec<bool>, Vec<f32>, Vec<usize>);
 
-/// The start guards on row `y` of `lines`, in both directions, the blurred ones at the local
+/// The start guards on row `y` of `lines`, in both directions, with `blurred` ones, at the local
 /// threshold only if the global one shows no guards: it may part a label from its ground.
-fn probe(lines: &lines::Lines, y: usize, (row, bits, runs, offsets): &mut Buffers) -> Vec<Probe> {
+fn probe(
+    lines: &lines::Lines,
+    y: usize,
+    blurred: bool,
+    (row, bits, runs, offsets): &mut Buffers,
+) -> Vec<Probe> {
     let start = usize_f32(lines.sample(y, row));
     let mut found = Vec::new();
     if row.iter().all(|&value| value == row[0]) {
@@ -367,7 +374,8 @@ fn probe(lines: &lines::Lines, y: usize, (row, bits, runs, offsets): &mut Buffer
                     // A loose module estimate: only ratios and a tolerance use it.
                     let module = runs[s..s + 8].iter().sum::<f32>() / 15.;
                     (usize_f32(offsets[s]), module, 1)
-                } else if (mode == 0 || none)
+                } else if blurred
+                    && (mode == 0 || none)
                     && let Some((left, module)) =
                         blurred_start(row, offsets, s, reversed, blurred::CLEAR)
                 {
@@ -403,27 +411,42 @@ fn guard_bands(lines: &lines::Lines, step: usize, fine: usize) -> Vec<(usize, us
     let mut buffers = Buffers::default();
     // The guards of the previous rows.
     let mut recent: Vec<Probe> = Vec::new();
-    for y in (0..height).step_by(step) {
-        recent.retain(|before| y - before.y <= 2 * step);
-        let mut found = probe(lines, y, &mut buffers);
-        for guard in &mut found {
-            let before = recent.iter().filter(|before| guard.beside(before));
-            let more = before.map(|before| before.more - 1).min();
-            guard.more = more.map_or(guard.more, |more| more.min(guard.more));
-        }
-        if found.iter().any(|guard| guard.more == 0) {
-            return vec![(0, height)];
-        }
-        let flat = |guard: &&Probe| guard.more == 1 && low(guard.module, step);
-        if bands.len() < FLAT_BANDS && y + fine < height && found.iter().any(|g| flat(&g)) {
-            let next = probe(lines, y + fine, &mut buffers);
-            let mut next = next.iter().filter(|next| next.more == 1);
-            if next.any(|next| found.iter().filter(flat).any(|guard| next.beside(guard))) {
-                let from = bands.last().map_or(0, |band| band.1);
-                bands.push((y.saturating_sub(step).max(from), (y + step).min(height)));
+    let mut blank = true;
+    for y in (0..height + step).step_by(2 * step) {
+        let next = if y < height {
+            probe(lines, y, true, &mut buffers)
+        } else {
+            Vec::new()
+        };
+        // Between two rows without a guard is at most one row of a guard: too few of a blurred
+        // one, and none if the rows are close.
+        let empty = blank && next.is_empty();
+        let between = y
+            .checked_sub(step)
+            .filter(|_| !empty || 2 * step > CLOSE_PROBES);
+        let between = between.map(|y| (y, probe(lines, y, !empty, &mut buffers)));
+        blank = next.is_empty();
+        for (y, mut found) in between.into_iter().chain([(y, next)]) {
+            recent.retain(|before| y - before.y <= 2 * step);
+            for guard in &mut found {
+                let before = recent.iter().filter(|before| guard.beside(before));
+                let more = before.map(|before| before.more - 1).min();
+                guard.more = more.map_or(guard.more, |more| more.min(guard.more));
             }
+            if found.iter().any(|guard| guard.more == 0) {
+                return vec![(0, height)];
+            }
+            let flat = |guard: &&Probe| guard.more == 1 && low(guard.module, step);
+            if bands.len() < FLAT_BANDS && y + fine < height && found.iter().any(|g| flat(&g)) {
+                let next = probe(lines, y + fine, true, &mut buffers);
+                let mut next = next.iter().filter(|next| next.more == 1);
+                if next.any(|next| found.iter().filter(flat).any(|guard| next.beside(guard))) {
+                    let from = bands.last().map_or(0, |band| band.1);
+                    bands.push((y.saturating_sub(step).max(from), (y + step).min(height)));
+                }
+            }
+            recent.append(&mut found);
         }
-        recent.append(&mut found);
     }
     bands
 }
@@ -904,7 +927,7 @@ mod guard_tests {
         row.extend(symbol.iter().map(|v| v / 2 + 40));
         row.resize(800, 250);
         let lines = lines::Lines::new(&row, [row.len(), 1], 0.);
-        let guards = probe(&lines, 0, &mut Buffers::default());
+        let guards = probe(&lines, 0, true, &mut Buffers::default());
         let at_edge = |guard: &Probe| !guard.reversed && (guard.edge - 418.).abs() < 1.;
         assert!(guards.iter().any(at_edge));
     }
