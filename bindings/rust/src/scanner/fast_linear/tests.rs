@@ -203,17 +203,17 @@ fn observation_join_respects_single_pixel_separator() {
 
 /// The image of `bits` blurred by 0.7 modules, which leaves no decodable thresholded row.
 fn blurred(bits: &[u8]) -> (Vec<u8>, usize, usize) {
-    blurred_by(1.4, bits)
+    drawn(1.4, [2, 120], bits)
 }
 
-/// Gray levels, width and height of an image of a row of `bits` as modules, two pixels wide
-/// and blurred by `sigma` pixels.
+/// Gray levels, width and height of an image of a row of `bits` as modules, `scale` pixels wide,
+/// `high` pixels high and blurred by `sigma` pixels.
 // Blurred pixel values stay within 68..=188, so truncating them to u8 is exact enough.
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-fn blurred_by(sigma: f64, bits: &[u8]) -> (Vec<u8>, usize, usize) {
-    let (scale, padding) = (2_usize, 40_usize);
+fn drawn(sigma: f64, [scale, high]: [usize; 2], bits: &[u8]) -> (Vec<u8>, usize, usize) {
+    let padding = 40_usize;
     let width = bits.len() * scale + 2 * padding;
-    let height = 120 + 2 * padding;
+    let height = high + 2 * padding;
     let sharp: Vec<f64> = (0..width)
         .map(|x| {
             let dark =
@@ -293,14 +293,14 @@ fn bars_whose_widths_show_another_number_are_read_from_their_gray_levels() {
             "7219182008787",
         ),
     ] {
-        assert_eq!(read(blurred_by(1.2, bits), RETAIL_MASK), [text]);
+        assert_eq!(read(drawn(1.2, [2, 120], bits), RETAIL_MASK), [text]);
     }
 }
 
 #[test]
 fn a_box_across_a_stack_of_labels_is_divided_into_them() {
     const EAN8: &[u8] = b"1010001011010111101111010110111010101001110111001010001001011100101";
-    let (mut pixels, width, height) = blurred_by(1., EAN8);
+    let (mut pixels, width, height) = drawn(1., [2, 120], EAN8);
     let split = |pixels: &[u8]| {
         let right = usize_f64(width - 36);
         // Its first side runs along the bars.
@@ -574,4 +574,13 @@ fn rows_of_a_label_in_perspective_confirm_one_read() {
     }
     assert_eq!(candidate.observations.len(), 1);
     assert_eq!(candidate.observations[0].read.support, 4);
+}
+
+#[test]
+fn a_line_of_small_print_is_no_short_symbol() {
+    let strokes = b"0010011010000001100010000010000001100011010000001100001000011000100000110010001100000010010010100000000101000";
+    for high in [12, 24] {
+        let expected: &[&str] = if high == 12 { &[] } else { &["11851714"] };
+        assert_eq!(read(drawn(0.5, [1, high], strokes), RETAIL_MASK), expected);
+    }
 }

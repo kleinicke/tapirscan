@@ -340,24 +340,35 @@ impl<'a> Candidate<'a> {
         }
         budgets.continuity = self.remaining;
         let refined = self.refine(sampler, budgets);
-        self.check_blurred(sampler);
+        self.check_doubtful(sampler);
         self.append_confirmed(refined, reads, refined_reads);
     }
 
     /// Read retail symbols whose digits fit badly again, from their gray levels: at a certain
-    /// blur the widths of the bars show other digits, with a right check digit on many rows.
-    fn check_blurred(&mut self, sampler: &mut Sampler) {
+    /// blur the widths of the bars show other digits, with a right check digit on many rows. A
+    /// short symbol of low bars must be read so, too: all rows through a line of small print
+    /// show the same strokes.
+    fn check_doubtful(&mut self, sampler: &mut Sampler) {
         /// Largest misfit of the digits of a symbol whose bars are clear.
         const CLEAR: f64 = 0.1;
+        /// The height of low bars as a share of the length of a short symbol.
+        const LOW: f64 = 0.2;
         for o in &mut self.observations {
-            let clear = o.read.payload.error.is_none_or(|error| error <= CLEAR);
-            if clear || o.read.support < 2 || !read::is_retail(&o.read.format) {
+            if o.read.support < 2 || !read::is_retail(&o.read.format) {
                 continue;
             }
             let q = quad(self.quad, o.left, o.right, 0., 1.);
+            let low = matches!(o.read.format.as_str(), "UPCE" | "EAN8")
+                && geometry::distance(q[0], q[3]) < LOW * geometry::distance(q[0], q[1]);
+            let clear = o.read.payload.error.is_none_or(|error| error <= CLEAR);
+            if clear && !low {
+                continue;
+            }
             if let Some(read) = gray::reread(self.image, q, self.mask, sampler) {
                 o.read.text = read.text;
                 o.read.format = read.format;
+            } else if low {
+                o.read.support = 0;
             }
         }
     }
