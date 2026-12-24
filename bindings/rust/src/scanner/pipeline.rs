@@ -36,6 +36,8 @@ pub(crate) struct Reads {
     pub tried: Vec<Quad>,
     /// The symbols of `long` as far as their bars reach.
     whole: Vec<Read>,
+    /// The outlines of the reads of other formats.
+    others: Vec<Quad>,
 }
 
 /// Scan `image` for the retail formats among `selected`, but not the boxes under `coverage`.
@@ -45,18 +47,22 @@ pub(crate) fn scan(
     selected: u64,
     first: bool,
     coverage: &[Quad],
+    others: Vec<Quad>,
     sampler: &mut Sampler,
 ) -> Retail {
     let mut boxes = segment_voting::localize(image, Effort::Medium, sampler);
     let repeats = |p: &Proposal| super::texture::texture_proposal(image, &p.polygon);
     let textures;
     (textures, boxes.proposals) = boxes.proposals.into_iter().partition(repeats);
-    let mut reads = Reads::default();
+    let mut reads = Reads {
+        others,
+        ..Reads::default()
+    };
     let mut fine = None;
     reads.scan_rows(image, &boxes.proposals, coverage, sampler);
     // The first box again, sheared to follow its bars, for what its rows leave unread.
     let whole: Vec<Quad> = reads.whole.iter().map(|read| read.polygon).collect();
-    let unread = |first: &&Proposal| !beside(&first.polygon, &whole).is_empty();
+    let unread = |first: &&Proposal| !beside(&first.polygon, &whole, &[]).is_empty();
     let sheared = boxes.proposals.first().filter(unread);
     let sheared = sheared.and_then(|p| shear::refine(image, p.polygon));
     reads.scan_rows(image, sheared.as_slice(), coverage, sampler);
@@ -174,7 +180,7 @@ impl Reads {
                 continue;
             }
             self.tried.push(*quad);
-            let parts = beside(quad, &known);
+            let parts = beside(quad, &known, &self.others);
             let taken =
                 |read: &Read| super::geometry::overlap_quads(quad, &read.polygon).1 >= TAKEN;
             if parts.is_empty() || long.iter().chain(&self.short).any(taken) {
@@ -285,18 +291,21 @@ const OWNED: f64 = 0.3;
 const TAKEN: f64 = 0.6;
 
 /// The parts of `quad` along its scan axis beside the `reads` in it that may hold another
-/// symbol; the whole one without reads.
-fn beside(quad: &Quad, reads: &[Quad]) -> Vec<Quad> {
+/// symbol; the whole one without reads. A read of the `others` counts however low it is.
+fn beside(quad: &Quad, reads: &[Quad], others: &[Quad]) -> Vec<Quad> {
     /// Least share of the box: UPC-E takes 0.32 of a box with an EAN-13 symbol.
     const LEAST: f64 = 0.25;
+    /// Share of a read of the `others` that lies in the box, or of the box in the read, from
+    /// which on it counts.
+    const INSIDE: f64 = 0.6;
     let [a, b] = [1, 3].map(|k| [quad[k][0] - quad[0][0], quad[k][1] - quad[0][1]]);
     let area = a[0] * b[1] - a[1] * b[0];
     let share = |p: &[f64; 2]| ((p[0] - quad[0][0]) * b[1] - (p[1] - quad[0][1]) * b[0]) / area;
+    let on = |read: &&Quad| super::geometry::overlap_quads(quad, read);
+    let reads = reads.iter().filter(|read| on(read).1 >= OWNED);
+    let others = others.iter().filter(|read| on(read).0 >= INSIDE);
     let mut open = vec![[0_f64, 1.]];
-    for read in reads {
-        if super::geometry::overlap_quads(quad, read).1 < OWNED {
-            continue;
-        }
+    for read in reads.chain(others) {
         let ends = read.iter().map(share);
         let [from, to] = ends.fold([f64::MAX, f64::MIN], |r, u| [r[0].min(u), r[1].max(u)]);
         open = open

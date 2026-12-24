@@ -148,7 +148,7 @@ impl Scanner {
     /// EAN-13 alone: the retail scan, then another look at a frame it left unread.
     fn scan_ean13(&mut self, image: Gray<'_>, options: ScanOptions) -> EngineScan {
         let start = crate::timer::Timer::start();
-        let Retail { boxes, reads, .. } = self.scan_retail(image, options, &[], EAN13);
+        let Retail { boxes, reads, .. } = self.scan_retail(image, options, &[], Vec::new(), EAN13);
         let mut found = linear_duplicates::merge_output(reads.long, image);
         if found.is_empty() && !options.partly_read {
             found = self.look_again(image, options, EAN13, &reads.tried);
@@ -212,7 +212,9 @@ impl Scanner {
         let (mut extras, coverage) = scan_additional(image, options, mask);
         let matrix_hit = options.stop_after_first && has_verified_matrix(&extras);
         let retail = if !matrix_hit && mask & RETAIL_MASK != 0 {
-            Some(self.scan_retail(image, options, &coverage, mask))
+            let others = extras.iter().flat_map(|scan| &scan.barcodes);
+            let others = others.map(|read| read.polygon.map(|p| p.map(f64::from)));
+            Some(self.scan_retail(image, options, &coverage, others.collect(), mask))
         } else {
             None
         };
@@ -287,10 +289,12 @@ impl Scanner {
         image: Gray<'_>,
         options: ScanOptions,
         coverage: &[Quad],
+        others: Vec<Quad>,
         mask: u64,
     ) -> Retail {
         let sampler = &mut self.fast_profiles;
-        pipeline::scan(image, mask, options.stop_after_first, coverage, sampler)
+        let first = options.stop_after_first;
+        pipeline::scan(image, mask, first, coverage, others, sampler)
     }
 }
 
