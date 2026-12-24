@@ -11,7 +11,7 @@
 //! The text is the six digits in their natural order and the check digit.
 
 use crate::Format;
-use crate::multiformat::linear::{MIN_MODULE, Read};
+use crate::multiformat::linear::{MIN_MODULE, Read, clear_margins};
 
 /// Gaps between a digit's four bars, in four-module pitches.
 const GAPS: [[u8; 3]; 10] = [
@@ -33,29 +33,60 @@ const LEAD: [u8; 10] = [0, 7, 4, 0, 4, 0, 0, 4, 0, 0];
 /// Runs of a symbol: 28 bars and the 27 spaces between them.
 const RUNS: usize = 55;
 
-/// The seven digits of the bar centers `centers` (in reading order), or
+/// Largest ratio between the pitches of neighbouring digits, on a tilted or bent label.
+const PITCH_RATIO: f32 = 1.15;
+
+/// The seven digits of the bar centers `centers` (in reading order) and their pitches, or
 /// `None` unless they form a symbol with a valid check digit.
-fn digits(centers: &[f32; 28], pitch: f32) -> Option<[u8; 7]> {
-    let units = |a: usize| (centers[a + 1] - centers[a]) / pitch;
-    let mut out = [0u8; 7];
-    for (k, digit) in out.iter_mut().enumerate() {
-        let gaps: [f32; 3] = std::array::from_fn(|i| units(4 * k + i));
+fn digits(centers: &[f32; 28]) -> Option<([usize; 7], [f32; 7])> {
+    let gap = |a: usize| centers[a + 1] - centers[a];
+    let (mut out, mut pitches) = ([0; 7], [0.; 7]);
+    for k in 0..7 {
+        // The smallest gap of every digit is one pitch.
+        let gaps: [f32; 3] = std::array::from_fn(|i| gap(4 * k + i));
+        let least = gaps.into_iter().fold(f32::MAX, f32::min);
+        let units = gaps.iter().map(|g| (g / least).round()).sum::<f32>();
+        let pitch = gaps.iter().sum::<f32>() / units;
         let value = GAPS.iter().position(|g| {
             g.iter()
                 .zip(&gaps)
-                .all(|(&g, &x)| (x - f32::from(g)).abs() < 0.25)
+                .all(|(&g, &x)| (x / pitch - f32::from(g)).abs() < 0.25)
         })?;
-        *digit = u8::try_from(value).ok()?;
         if k > 0 {
+            let before = pitches[k - 1];
             // From the previous digit's last bar to this digit's first.
             let expected = 1. + f32::from(LEAD[value]) / 4.;
-            if (units(4 * k - 1) - expected).abs() > 0.2 {
+            if pitch.max(before) > pitch.min(before) * PITCH_RATIO
+                || (gap(4 * k - 1) / f32::midpoint(pitch, before) - expected).abs() > 0.2
+            {
                 return None;
             }
         }
+        (out[k], pitches[k]) = (value, pitch);
     }
-    let sum: u32 = out[..6].iter().map(|&d| u32::from(d)).sum();
-    (u32::from(out[6]) == (10 - sum % 10) % 10).then_some(out)
+    (out.iter().sum::<usize>() % 10 == 0).then_some((out, pitches))
+}
+
+/// The text of the seven digits in the order `printed`, unless their bars read backwards are
+/// a symbol too.
+fn text(printed: [usize; 7]) -> Option<String> {
+    let mut centers = [0.; 28];
+    let mut at = 0.;
+    for (digit, bars) in printed.into_iter().zip(centers.as_chunks_mut::<4>().0) {
+        at += 1. + f32::from(LEAD[digit]) / 4.;
+        let gaps = GAPS[digit].map(f32::from);
+        for (bar, gap) in bars.iter_mut().zip([0.].into_iter().chain(gaps)) {
+            at += gap;
+            *bar = at;
+        }
+    }
+    let last = centers[27];
+    let backward = std::array::from_fn(|i| last - centers[27 - i]);
+    if digits(&backward).is_some() {
+        return None;
+    }
+    let natural = printed[..6].iter().rev().chain(&printed[6..]);
+    Some(natural.map(ToString::to_string).collect())
 }
 
 /// Korea Post runs starting at bar `s`; `r[s - 1]` must be the left quiet zone.
@@ -76,35 +107,15 @@ pub(crate) fn decode(r: &[f32], s: usize) -> Option<Read> {
         }
         position
     });
-    // The smallest gap inside a digit is one pitch; refine on all of them.
-    let inner = (0..7).flat_map(|k| (0..3).map(move |i| 4 * k + i));
-    let first = inner
-        .clone()
-        .map(|a| centers[a + 1] - centers[a])
-        .fold(f32::MAX, f32::min);
-    let (sum, count) = inner.fold((0f32, 0f32), |(sum, count), a| {
-        let gap = centers[a + 1] - centers[a];
-        (sum + gap, count + (gap / first).round())
-    });
-    let pitch = sum / count;
-    if pitch < bar * 2.5 || pitch > bar * 6. {
+    let (digits, pitches) = digits(&centers)?;
+    let pitch = pitches.iter().sum::<f32>() / 7.;
+    if pitch < bar * 2.5
+        || pitch > bar * 6.
+        || !clear_margins(r, s, end, pitches[0].min(pitches[6]) / 4., 7.)
+    {
         return None;
     }
-    if r[s - 1] < pitch * 3. || r[end] < pitch * 3. {
-        return None;
-    }
-    let forward = digits(&centers, pitch)?;
-    let last = centers[27];
-    let backward: [f32; 28] = std::array::from_fn(|i| last - centers[27 - i]);
-    if digits(&backward, pitch).is_some() {
-        return None;
-    }
-    let text: String = forward[..6]
-        .iter()
-        .rev()
-        .chain(&forward[6..])
-        .map(|&d| char::from(b'0' + d))
-        .collect();
+    let text = text(digits)?;
     Some(Read::new(Format::KoreaPost, text, [s, end], 0.))
 }
 
@@ -208,6 +219,31 @@ mod tests {
                 "{data} reversed"
             );
         }
+    }
+
+    #[test]
+    fn reads_beside_narrow_margins_and_on_a_tilted_label() {
+        // Seven light modules on both sides, and modules that grow by half along the symbol.
+        for (margin, growth) in [(7.5, 0.), (16., 0.5), (16., -0.33)] {
+            for data in ["123456", "000123", "987654"] {
+                let mut symbol = runs(data, 2., 0.);
+                let last = symbol.len() - 1;
+                (symbol[0], symbol[last]) = (margin * 2., margin * 2.);
+                let total: f32 = symbol.iter().sum();
+                let mut at = 0.;
+                for w in &mut symbol {
+                    let middle = (at + *w / 2.) / total;
+                    at += *w;
+                    *w *= 1. + growth * middle;
+                }
+                let reads = decode_runs(&symbol, false, KOREA_POST);
+                assert_eq!(reads.len(), 1, "{data} {margin} {growth}");
+                assert!(reads[0].text.starts_with(data));
+            }
+        }
+        let mut symbol = runs("123456", 2., 0.);
+        symbol[0] = 10.;
+        assert!(decode_runs(&symbol, false, KOREA_POST).is_empty());
     }
 
     #[test]
