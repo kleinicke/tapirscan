@@ -240,7 +240,7 @@ mod dispatch_tests {
         assert!(linear::decode(&first, false, formats::RETAIL_MASK).is_empty());
         for mask in [
             formats::TELEPEN,
-            formats::ENGINE_LINEAR_MASK & !formats::TELEPEN_NUMERIC,
+            formats::LINEAR_MASK & !formats::TELEPEN_NUMERIC,
         ] {
             let reads = linear::decode(&first, false, mask);
             assert_eq!(reads.len(), 1);

@@ -9,6 +9,7 @@
 //! assign roles, fix the module grid and the symbol size, and the function
 //! information decides between neighbouring sizes.
 use crate::Format;
+use crate::multiformat::clusters::distance;
 use crate::multiformat::numeric::{f32_isize, f32_usize, usize_f32};
 use crate::multiformat::qr_detect::{homography, map};
 use crate::multiformat::{Detection, binarization, han_xin, qr, regions, transition_offsets_into};
@@ -217,10 +218,6 @@ fn component(
     })
 }
 
-fn distance(a: [f32; 2], b: [f32; 2]) -> f32 {
-    (a[0] - b[0]).hypot(a[1] - b[1])
-}
-
 /// Confirm a proposal as a finder.
 fn finder(
     bits: &[bool],
@@ -371,8 +368,8 @@ fn hypothesis(finders: &[Finder], chosen: [usize; 3], assigned: [usize; 3]) -> O
         let mut error = 0.;
         for a in 0..3 {
             for b in a + 1..3 {
-                let predicted = distance(at[assigned[a]].0, at[assigned[b]].0) * module;
-                error += (distance(image[a], image[b]) / predicted).ln().powi(2);
+                let predicted = distance(&at[assigned[a]].0, &at[assigned[b]].0) * module;
+                error += (distance(&image[a], &image[b]) / predicted).ln().powi(2);
             }
         }
         if error < best.0 {
@@ -439,14 +436,14 @@ fn decode(
         let reach = (usize_f32(s) / 5.).max(3.) * module;
         let other = (0..finders.len())
             .filter(|i| !hypothesis.used.contains(i))
-            .filter(|&i| distance(finders[i].center, predicted) < reach)
+            .filter(|&i| distance(&finders[i].center, &predicted) < reach)
             .filter(|&i| {
                 let f = finders[i].diagonal;
                 facing[0] * f[0] + facing[1] * f[1] > 0.7
             })
             .min_by(|&a, &b| {
-                distance(finders[a].center, predicted)
-                    .total_cmp(&distance(finders[b].center, predicted))
+                distance(&finders[a].center, &predicted)
+                    .total_cmp(&distance(&finders[b].center, &predicted))
             });
         if let Some(other) = other {
             let mut from = [at[fourth].0; 4];
@@ -581,7 +578,7 @@ impl Index {
             if first.is_none_or(|f| i < f)
                 && (q.block[0] - p.block[0]).abs() < reach
                 && (q.block[1] - p.block[1]).abs() < reach
-                && distance(q.block, p.block) < reach
+                && distance(&q.block, &p.block) < reach
             {
                 first = Some(i);
             }
@@ -654,7 +651,7 @@ fn finders(bits: &[bool], [width, height]: [usize; 2]) -> (Vec<Finder>, bool) {
             if q.inners < 4
                 && q.inner[..q.inners]
                     .iter()
-                    .all(|&i| distance(i, seed) > q.module)
+                    .all(|&i| distance(&i, &seed) > q.module)
             {
                 q.inner[q.inners] = seed;
                 q.inners += 1;
@@ -675,7 +672,7 @@ fn finders(bits: &[bool], [width, height]: [usize; 2]) -> (Vec<Finder>, bool) {
         };
         if found
             .iter()
-            .any(|g| distance(g.center, f.center) < 2. * g.module)
+            .any(|g| distance(&g.center, &f.center) < 2. * g.module)
         {
             continue;
         }
@@ -771,6 +768,8 @@ fn permutations() -> impl Iterator<Item = [usize; 3]> {
 
 #[cfg(test)]
 pub(crate) mod testing {
+    use crate::multiformat::four_state::testing::draw;
+
     /// Modules of a `zint --dump` matrix, rows of hex bytes, leftmost module
     /// in the high bit.
     pub fn zint_modules(rows: &[&str]) -> (Vec<bool>, usize) {
@@ -789,8 +788,7 @@ pub(crate) mod testing {
         (modules, s)
     }
 
-    /// A gray image of the matrix with a quiet zone of three modules, rotated
-    /// by `degrees`, 4x4 supersampled and box-blurred `blur` times.
+    /// The matrix [drawn](draw) with a quiet zone of three modules.
     #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
     #[allow(clippy::cast_sign_loss)] // test renderer: small positive coordinates
     pub fn render(
@@ -801,37 +799,15 @@ pub(crate) mod testing {
         blur: usize,
     ) -> (Vec<u8>, usize, usize) {
         let extent = (s as f32 + 6.) * module;
-        let size = (extent * 1.45) as usize;
-        let (sin, cos) = degrees.to_radians().sin_cos();
-        let centre = size as f32 / 2.;
-        let mut gray = vec![0u8; size * size];
-        for y in 0..size {
-            for x in 0..size {
-                let mut dark = 0;
-                for k in 0..16 {
-                    let px = x as f32 + (k % 4) as f32 / 4. + 0.125 - centre;
-                    let py = y as f32 + (k / 4) as f32 / 4. + 0.125 - centre;
-                    let u = (cos * px + sin * py) / module + s as f32 / 2.;
-                    let v = (-sin * px + cos * py) / module + s as f32 / 2.;
-                    if u >= 0. && v >= 0. && (u as usize) < s && (v as usize) < s {
-                        dark += i32::from(modules[v as usize * s + u as usize]);
-                    }
-                }
-                gray[y * size + x] = (230 - dark * 190 / 16) as u8;
-            }
-        }
-        for _ in 0..blur {
-            let previous = gray.clone();
-            for y in 1..size - 1 {
-                for x in 1..size - 1 {
-                    let sum: u32 = (0..9)
-                        .map(|k| u32::from(previous[(y + k / 3 - 1) * size + x + k % 3 - 1]))
-                        .sum();
-                    gray[y * size + x] = (sum / 9) as u8;
-                }
-            }
-        }
-        (gray, size, size)
+        let half = s as f32 / 2.;
+        draw((extent * 1.45) as usize, module, degrees, blur, |u, v| {
+            let (u, v) = (u + half, v + half);
+            u >= 0.
+                && v >= 0.
+                && (u as usize) < s
+                && (v as usize) < s
+                && modules[v as usize * s + u as usize]
+        })
     }
 }
 

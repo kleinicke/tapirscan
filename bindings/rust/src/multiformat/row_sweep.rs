@@ -60,10 +60,10 @@ struct Stacked {
 
 impl Stacked {
     fn observe(&mut self, mask: u64, line: databar::ScanLine<'_>) {
-        if mask & linear::DATABAR != 0 {
+        if mask & linear::DATA_BAR != 0 {
             self.omni.observe(line);
         }
-        if mask & linear::DATABAR_EXPANDED != 0 {
+        if mask & linear::DATA_BAR_EXPANDED != 0 {
             self.expanded.observe(line);
         }
     }

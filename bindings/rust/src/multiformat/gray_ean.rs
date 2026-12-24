@@ -301,7 +301,7 @@ fn on_wide_margins(symbol: Symbol, profile: &[f32], inner: [f32; 2]) -> Option<V
 }
 
 /// The least and the largest of `values`.
-fn extremes(values: &[f32]) -> [f32; 2] {
+pub(crate) fn extremes(values: &[f32]) -> [f32; 2] {
     values
         .iter()
         .fold([f32::MAX, f32::MIN], |r, &v| [r[0].min(v), r[1].max(v)])

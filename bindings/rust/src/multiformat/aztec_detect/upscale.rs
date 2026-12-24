@@ -70,10 +70,7 @@ impl Search {
                 || targets
                     .iter()
                     .any(|t| near(&c, [t.x, t.y], SAME_CANDIDATE_RINGS))
-                || self
-                    .reads
-                    .iter()
-                    .any(|d| near(&c, regions::center(&d.polygon), CENTER_RINGS))
+                || self.is_read(&c)
             {
                 continue;
             }
@@ -82,15 +79,17 @@ impl Search {
         let mut pixels = PIXELS;
         for c in targets {
             // An earlier target's window may have read this candidate's symbol.
-            if self
-                .reads
-                .iter()
-                .any(|d| near(&c, regions::center(&d.polygon), CENTER_RINGS))
-            {
+            if self.is_read(&c) {
                 continue;
             }
             self.retry_candidate(&c, gray, [width, height], &mut pixels);
         }
+    }
+
+    /// Whether a symbol around `c` was read.
+    fn is_read(&self, c: &Center) -> bool {
+        let mut centers = self.reads.iter().map(|d| regions::center(&d.polygon));
+        centers.any(|center| near(c, center, CENTER_RINGS))
     }
 
     fn retry_candidate(&mut self, c: &Center, gray: &[u8], size: [usize; 2], pixels: &mut usize) {

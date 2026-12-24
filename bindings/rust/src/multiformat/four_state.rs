@@ -955,18 +955,19 @@ pub mod testing {
             .collect()
     }
 
-    /// `bars` drawn dark on light with bar width `module` pixels, pitch two
-    /// modules and full height ten modules, rotated by `degrees` about the image
-    /// centre, 4x4 supersampled, then box-blurred `blur` times.
+    /// A square of `size` pixels, dark on light where `is_dark` says so for a place right of
+    /// and below the centre in units of `module` pixels, rotated by `degrees`, 4x4
+    /// supersampled, then box-blurred `blur` times.
     // A test rasterizer over small images: its float/index casts stay in range.
-    #[allow(
-        clippy::cast_precision_loss,
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss
-    )]
-    pub fn render(bars: &[Bar], module: f32, degrees: f32, blur: usize) -> (Vec<u8>, usize, usize) {
-        let length = module * (2. * bars.len() as f32 + 8.);
-        let size = (length * 1.2) as usize;
+    #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+    #[allow(clippy::cast_sign_loss)]
+    pub fn draw(
+        size: usize,
+        module: f32,
+        degrees: f32,
+        blur: usize,
+        is_dark: impl Fn(f32, f32) -> bool,
+    ) -> (Vec<u8>, usize, usize) {
         let (sin, cos) = degrees.to_radians().sin_cos();
         let centre = size as f32 / 2.;
         let mut gray = vec![0u8; size * size];
@@ -976,17 +977,8 @@ pub mod testing {
                 for s in 0..16 {
                     let px = x as f32 + (s % 4) as f32 / 4. + 0.125 - centre;
                     let py = y as f32 + (s / 4) as f32 / 4. + 0.125 - centre;
-                    // Symbol frame: u along the row, v downwards across it.
-                    let u = (cos * px + sin * py) / module + bars.len() as f32;
-                    let v = (-sin * px + cos * py) / module + 5.;
-                    let i = (u / 2.).floor();
-                    if i < 0. || u - 2. * i >= 1. || i as usize >= bars.len() {
-                        continue;
-                    }
-                    let bar = bars[i as usize];
-                    let top = if bar.up() { 0. } else { 3.75 };
-                    let bottom = if bar.down() { 10. } else { 6.25 };
-                    dark += i32::from((top..bottom).contains(&v));
+                    let place = [cos * px + sin * py, -sin * px + cos * py];
+                    dark += i32::from(is_dark(place[0] / module, place[1] / module));
                 }
                 gray[y * size + x] = (230 - dark * 190 / 16) as u8;
             }
@@ -1003,6 +995,26 @@ pub mod testing {
             }
         }
         (gray, size, size)
+    }
+
+    /// `bars` [drawn](draw) with bar width `module` pixels, pitch two modules and full
+    /// height ten modules.
+    // A test rasterizer over small images: its float/index casts stay in range.
+    #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+    #[allow(clippy::cast_sign_loss)]
+    pub fn render(bars: &[Bar], module: f32, degrees: f32, blur: usize) -> (Vec<u8>, usize, usize) {
+        let length = module * (2. * bars.len() as f32 + 8.);
+        draw((length * 1.2) as usize, module, degrees, blur, |u, v| {
+            let (u, v) = (u + bars.len() as f32, v + 5.);
+            let i = (u / 2.).floor();
+            if i < 0. || u - 2. * i >= 1. || i as usize >= bars.len() {
+                return false;
+            }
+            let bar = bars[i as usize];
+            let top = if bar.up() { 0. } else { 3.75 };
+            let bottom = if bar.down() { 10. } else { 6.25 };
+            (top..bottom).contains(&v)
+        })
     }
 
     /// [`render`] in the middle of twice the area of paper, as on a mail piece.

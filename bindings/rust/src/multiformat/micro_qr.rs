@@ -23,27 +23,8 @@ const SYMBOLS: [(usize, usize, usize, usize); 8] = [
 ];
 /// QR mask patterns of the four Micro QR masks.
 const MASKS: [usize; 4] = [1, 4, 6, 7];
-const FORMAT_MASK: u16 = 0x4445;
-
-/// The 15-bit format word of `data` (symbol number << 2 | mask), masked.
-pub const fn format_word(data: u16) -> u16 {
-    let mut remainder = data;
-    let mut bit = 0;
-    while bit < 10 {
-        remainder = (remainder << 1) ^ if remainder & 512 != 0 { 0x537 } else { 0 };
-        bit += 1;
-    }
-    ((data << 10) | (remainder & 0x3ff)) ^ FORMAT_MASK
-}
-const FORMAT_WORDS: [u16; 32] = {
-    let mut words = [0; 32];
-    let mut data = 0;
-    while data < 32 {
-        words[data as usize] = format_word(data);
-        data += 1;
-    }
-    words
-};
+/// The format words of `symbol number << 2 | mask`.
+const FORMAT_WORDS: [u16; 32] = qr::format_words(0x4445);
 
 /// Module (column, row) of format bit `i`, most significant first.
 pub const fn format_position(i: usize) -> (usize, usize) {
@@ -157,7 +138,7 @@ pub fn decode_matrix(matrix: &[bool], n: usize, symbol: usize, mask: usize) -> O
     let mut stream = Vec::with_capacity(data_count + ecc);
     let mut cells = layout(n)
         .into_iter()
-        .map(|(x, y)| matrix[y * n + x] ^ qr::masked_pattern(MASKS[mask], x, y));
+        .map(|(x, y)| matrix[y * n + x] ^ qr::masked(MASKS[mask], x, y));
     let half = data_bits % 8 != 0;
     for i in 0..data_count + ecc {
         let width = if half && i == data_count - 1 { 4 } else { 8 };

@@ -207,11 +207,7 @@ fn local_windows(
     reads: &[Detection],
     width: usize,
     height: usize,
-    limit: usize,
 ) -> Vec<[usize; 4]> {
-    if limit == 0 {
-        return Vec::new();
-    }
     let unread = unread_finders(finders, reads);
     if unread.len() < 2 {
         return Vec::new();
@@ -252,7 +248,7 @@ fn local_windows(
     };
     let mut chosen: Vec<([f32; 2], f32)> = Vec::new();
     for (_, middle, half) in pairs {
-        if chosen.len() == limit {
+        if chosen.len() == WINDOWS {
             break;
         }
         if reduced(middle, half)
@@ -371,7 +367,7 @@ fn further_symbols(
     finders: &[[f32; 4]],
     reads: &[Detection],
 ) -> Vec<Detection> {
-    local_windows(finders, reads, width, height, WINDOWS)
+    local_windows(finders, reads, width, height)
         .into_iter()
         .flat_map(|window| scan_window(image, width, window))
         .collect()
@@ -577,6 +573,8 @@ mod tests {
         assert_eq!(reduced, [74, 88, 158, 172]);
     }
 
+    const NONE: Vec<[usize; 4]> = Vec::new();
+
     #[test]
     fn reduced_windows_per_frame_are_bounded() {
         // Three distant pairs with 12-pixel modules, each needing a reduction by 3.
@@ -584,7 +582,7 @@ mod tests {
             .iter()
             .flat_map(|&x| [[x, 1000., 12., 9.], [x, 1600., 12., 9.]])
             .collect();
-        let windows = local_windows(&finders, &[], 6000, 6000, 3);
+        let windows = local_windows(&finders, &[], 6000, 6000);
         assert_eq!(windows.len(), REDUCED_WINDOWS, "{windows:?}");
         assert!(windows.iter().all(|w| w[2] - w[0] > WINDOW_MAX));
     }
@@ -594,57 +592,35 @@ mod tests {
         let (width, height) = (1000, 1000);
         // Two finders 100 pixels apart with 4-pixel modules: one window around them.
         let pair = [[400., 400., 4., 3.], [400., 500., 4., 3.]];
-        let windows = local_windows(&pair, &[], width, height, 3);
+        let windows = local_windows(&pair, &[], width, height);
         assert_eq!(windows, vec![[253, 303, 547, 597]]);
-        // No windows without a limit, without a second finder, for unequal modules,
+        // No windows without a second finder, for unequal modules,
         // for finders closer than a symbol side, or for windows wider than the bound.
-        assert_eq!(
-            local_windows(&pair, &[], width, height, 0),
-            Vec::<[usize; 4]>::new()
-        );
-        assert_eq!(
-            local_windows(&pair[..1], &[], width, height, 3),
-            Vec::<[usize; 4]>::new()
-        );
+        assert_eq!(local_windows(&pair[..1], &[], width, height), NONE);
         let unequal = [pair[0], [400., 500., 8., 3.]];
-        assert_eq!(
-            local_windows(&unequal, &[], width, height, 3),
-            Vec::<[usize; 4]>::new()
-        );
+        assert_eq!(local_windows(&unequal, &[], width, height), NONE);
         let close = [pair[0], [400., 440., 4., 3.]];
-        assert_eq!(
-            local_windows(&close, &[], width, height, 3),
-            Vec::<[usize; 4]>::new()
-        );
+        assert_eq!(local_windows(&close, &[], width, height), NONE);
         let far = [
             [100., 100., 4., 3.],
             [100., 100. + WINDOW_REACH / 2., 4., 3.],
         ];
-        assert_eq!(
-            local_windows(&far, &[], width, height, 3),
-            Vec::<[usize; 4]>::new()
-        );
+        assert_eq!(local_windows(&far, &[], width, height), NONE);
         // Nor for 2-pixel modules, at full resolution or in a 754-pixel window halved.
         let small = [[400., 400., 2., 3.], [400., 500., 2., 3.]];
-        assert_eq!(
-            local_windows(&small, &[], width, height, 3),
-            Vec::<[usize; 4]>::new()
-        );
+        assert_eq!(local_windows(&small, &[], width, height), NONE);
         let fine = [[400., 400., 4., 3.], [400., 700., 4., 3.]];
-        assert_eq!(
-            local_windows(&fine, &[], width, height, 3),
-            Vec::<[usize; 4]>::new()
-        );
+        assert_eq!(local_windows(&fine, &[], width, height), NONE);
         // A window covering most of a small frame repeats the frame's own search...
         let wide = [[150., 100., 4., 3.], [150., 200., 4., 3.]];
-        assert_eq!(local_windows(&wide, &[], 300, 300, 3).len(), 0);
+        assert_eq!(local_windows(&wide, &[], 300, 300), NONE);
         // ...but not when it is scanned reduced.
         let large = [[500., 300., 8., 3.], [500., 700., 8., 3.]];
-        assert_eq!(local_windows(&large, &[], 1100, 1000, 3).len(), 1);
+        assert_eq!(local_windows(&large, &[], 1100, 1000).len(), 1);
         // Windows are clamped to the frame.
         let corner = [[10., 10., 4., 3.], [10., 110., 4., 3.]];
         assert_eq!(
-            local_windows(&corner, &[], width, height, 3),
+            local_windows(&corner, &[], width, height),
             vec![[0, 0, 157, 207]]
         );
     }
@@ -660,9 +636,6 @@ mod tests {
             .iter()
             .map(|p| [p[0], p[1], 4., 5.])
             .collect();
-        assert_eq!(
-            local_windows(&corners, &reads, width, height, 3),
-            Vec::<[usize; 4]>::new()
-        );
+        assert_eq!(local_windows(&corners, &reads, width, height), NONE);
     }
 }

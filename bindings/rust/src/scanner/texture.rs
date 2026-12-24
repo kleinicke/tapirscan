@@ -89,16 +89,12 @@ impl Axis {
         out: &mut Vec<Option<f64>>,
     ) {
         out.clear();
-        let (right, bottom) = (usize_f64(image.width - 1), usize_f64(image.height - 1));
         let count = f64_usize(((to - from) * self.length / step).ceil().max(0.));
         for i in 0..count {
             let d = from * self.length + usize_f64(i) * step;
             let x = self.origin[0] + self.across[0] * d + self.along[0] * offset;
             let y = self.origin[1] + self.across[1] * d + self.along[1] * offset;
-            out.push(
-                (x >= 0. && y >= 0. && x <= right && y <= bottom)
-                    .then(|| image.bilinear_level(x, y)),
-            );
+            out.push(image.level_inside(x, y));
         }
     }
 
@@ -113,7 +109,6 @@ impl Axis {
         out: &mut Vec<Option<f64>>,
     ) {
         out.clear();
-        let (right, bottom) = (usize_f64(image.width - 1), usize_f64(image.height - 1));
         let count = f64_usize((self.length / step).ceil().max(0.));
         for i in 0..count {
             let d = usize_f64(i) * step;
@@ -126,10 +121,7 @@ impl Axis {
             ];
             let x = self.origin[0] + self.across[0] * d + bar[0] * offset;
             let y = self.origin[1] + self.across[1] * d + bar[1] * offset;
-            out.push(
-                (x >= 0. && y >= 0. && x <= right && y <= bottom)
-                    .then(|| image.bilinear_level(x, y)),
-            );
+            out.push(image.level_inside(x, y));
         }
     }
 

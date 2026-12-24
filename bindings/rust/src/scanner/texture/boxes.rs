@@ -221,11 +221,7 @@ const PARALLEL_EDGES: f64 = 2.;
 /// Luminance differences across and along the box are summed every four pixels on three
 /// lines (the center and a quarter of the height to either side).
 fn parallel_edges(image: Gray<'_>, axis: &Axis, height: f64) -> bool {
-    let (right, bottom) = (usize_f64(image.width - 1), usize_f64(image.height - 1));
-    let lum = |p: [f64; 2]| {
-        (p[0] >= 0. && p[1] >= 0. && p[0] <= right && p[1] <= bottom)
-            .then(|| image.bilinear_level(p[0], p[1]))
-    };
+    let lum = |[x, y]: [f64; 2]| image.level_inside(x, y);
     let (mut across, mut along) = (0., 0.);
     let points = f64_usize(axis.length / 4.).min(MAX_SAMPLES);
     for offset in [-0.25, 0., 0.25] {
@@ -404,7 +400,7 @@ pub(crate) fn texture_proposal(image: Gray<'_>, q: &Quad) -> bool {
         square: true,
         slopes: None,
     };
-    let (coherent, windows) = coherent_bars(above, below, &square, 0.5 * height, RUN);
+    let (coherent, windows) = coherent_bars(above, below, &square, 0.5 * height);
     if coherent || windows < 3 {
         return false;
     }
@@ -414,7 +410,7 @@ pub(crate) fn texture_proposal(image: Gray<'_>, q: &Quad) -> bool {
         square: false,
         slopes: bar_slopes(image, &axis, &lines, height, step),
     };
-    if coherent_bars(above, below, &lags, 0.5 * height, RUN).0 {
+    if coherent_bars(above, below, &lags, 0.5 * height).0 {
         return false;
     }
     // A box taller than its symbol can put an outer line beside the bars. Printed bars run
@@ -725,7 +721,6 @@ fn coherent_bars(
     b: &[Option<f64>],
     lags: &Lags<'_>,
     separation: f64,
-    run: f64,
 ) -> (bool, usize) {
     let part = window_samples(a.len(), lags.step);
     let mut measured = 0;
@@ -735,7 +730,7 @@ fn coherent_bars(
         measured += usize::from(m != Match::Flat);
         m
     });
-    let coherent = bars_run(matches, part, lags.axis.length, lags.step, separation, run);
+    let coherent = bars_run(matches, part, lags.axis.length, lags.step, separation, RUN);
     (coherent, measured)
 }
 

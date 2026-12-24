@@ -6,11 +6,10 @@
 //! profiles across the decoded symbol ([`addon_profile`]) and,
 //! under `require`, withholds retail results without one.
 
-use super::EanAddOnPolicy;
 use crate::multiformat::addon_profile;
 use crate::multiformat::numeric::f64_f32;
 use crate::scanner::{Gray, Quad, ScanOptions, read};
-use crate::types::{EngineScan, UndecodedRegion};
+use crate::types::{EanAddOnPolicy, EngineScan, UndecodedRegion};
 use serde_json::{Value, json};
 
 /// Grayscale profiles across an EAN/UPC result on which the supplement reader looks for a

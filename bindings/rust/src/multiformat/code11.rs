@@ -313,13 +313,7 @@ mod tests {
             let read = scan(&gray, width, height, CODE11, 0);
             let texts: Vec<&str> = read.barcodes.iter().map(|d| d.text.as_str()).collect();
             assert_eq!(texts, [text], "{text} module {module} angle {degrees}");
-            let others = scan(
-                &gray,
-                width,
-                height,
-                formats::ENGINE_LINEAR_MASK & !CODE11,
-                0,
-            );
+            let others = scan(&gray, width, height, formats::LINEAR_MASK & !CODE11, 0);
             assert!(others.barcodes.is_empty(), "{text} read as another format");
         }
     }

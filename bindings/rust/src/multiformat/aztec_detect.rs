@@ -612,7 +612,7 @@ fn ring_transforms(
                 let half = f32::from(ring) + 0.5;
                 let square = [[-half, -half], [half, -half], [half, half], [-half, half]];
                 let inscribed = dm_detect::quad(hull.to_vec());
-                let enclosing = dm_detect::enclosing_quad(hull, 0., &mut limited);
+                let enclosing = dm_detect::enclosing_quad(hull, &mut limited);
                 for quad in inscribed.into_iter().chain(enclosing) {
                     let Some(grid) = qr_detect::homography(square, quad) else {
                         continue;
@@ -927,9 +927,10 @@ impl Search {
                                 if !aztec::orientation_valid(&grid, 11, true, turn, mirror) {
                                     continue;
                                 }
-                                if let Some(read) =
-                                    aztec::decode_rune(&rotate(&grid, 11, turn, mirror), 11)
-                                {
+                                let decode = |grid: &[bool]| {
+                                    aztec::decode_rune(&rotate(grid, 11, turn, mirror), 11)
+                                };
+                                if let Some(read) = decode(&grid) {
                                     if template_error(bits, w, h, &centered(&base_transform, 9), 8)
                                         + read.corrected * 3
                                         > 8
@@ -948,12 +949,7 @@ impl Search {
                                                 &rune_transform,
                                                 offset,
                                             )
-                                            .and_then(|grid| {
-                                                aztec::decode_rune(
-                                                    &rotate(&grid, 11, turn, mirror),
-                                                    11,
-                                                )
-                                            })
+                                            .and_then(|grid| decode(&grid))
                                             .is_some_and(|other| {
                                                 other.bytes == read.bytes
                                                     && other.corrected <= read.corrected
@@ -966,12 +962,7 @@ impl Search {
                                                 &mut self.rune_gray_budget,
                                                 &mut limited,
                                             )
-                                            .and_then(|grid| {
-                                                aztec::decode_rune(
-                                                    &rotate(&grid, 11, turn, mirror),
-                                                    11,
-                                                )
-                                            })
+                                            .and_then(|grid| decode(&grid))
                                             .is_some_and(|other| {
                                                 other.bytes == read.bytes
                                                     && other.corrected < read.corrected

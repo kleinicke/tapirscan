@@ -100,4 +100,4 @@ pub const RETAIL_MASK: u64 = 15;
 pub const MATRIX_MASK: u64 = 31_884_780_379_648;
 /// Every linear format the engine reads: the 1D preset plus the opt-in formats
 /// with their own reader.
-pub const ENGINE_LINEAR_MASK: u64 = 38_483_929_358_847;
+pub const LINEAR_MASK: u64 = 38_483_929_358_847;

@@ -472,31 +472,11 @@ impl DetectorMode {
     }
 }
 
-/// [`scan_for_mode`] with `effort` as its mode.
+/// [`scan_with_images`] with its own thresholds and `effort` as its mode.
 #[cfg(test)]
 fn scan(image: &[u8], width: usize, height: usize, mask: u64, effort: usize) -> Scan {
-    scan_for_mode(
-        image,
-        width,
-        height,
-        mask,
-        effort,
-        DetectorMode::Scanner(effort),
-    )
-}
-
-/// [`scan`] for a [`DetectorMode`], whose QR policy and retry limits for Data Matrix
-/// differ although its `effort` does not.
-#[cfg(test)]
-fn scan_for_mode(
-    image: &[u8],
-    width: usize,
-    height: usize,
-    mask: u64,
-    effort: usize,
-    mode: DetectorMode,
-) -> Scan {
     let mut binary_images = binarization::Images::new(image, width, height);
+    let mode = DetectorMode::Scanner(effort);
     let request = Request { mask, effort, mode };
     scan_with_images(image, width, height, request, &mut binary_images)
 }
@@ -526,7 +506,7 @@ pub fn scan_with_images(
     let readers = matrix_readers::selected(mask);
     let (mut reads, limited, mut regions) =
         matrix_readers::read_all(&readers, image, size, request, false, binary_images);
-    if mask & formats::ENGINE_LINEAR_MASK != 0 {
+    if mask & formats::LINEAR_MASK != 0 {
         reads.splice(..0, row_sweep::read(image, size, mask, &mut regions));
     }
     Scan::of(reads, regions, limited)
@@ -569,7 +549,7 @@ mod image_safety_tests {
                 &pixels,
                 w,
                 h,
-                super::formats::ENGINE_LINEAR_MASK | super::formats::MATRIX_MASK,
+                super::formats::LINEAR_MASK | super::formats::MATRIX_MASK,
                 1,
             );
             assert!(

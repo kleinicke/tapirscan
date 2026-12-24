@@ -45,15 +45,14 @@ use crate::Format;
 use crate::multiformat::binarization::Images as Thresholds;
 use crate::multiformat::formats::{
     AZTEC, CODE39, CODE128, DATA_BAR, DATA_BAR_EXPANDED, DATA_MATRIX, EAN8, EAN13, GS1_COMPOSITE,
-    ITF, MATRIX_MASK, MAXI_CODE, MICRO_PDF417, MICRO_QR_CODE, QR_CODE, RETAIL_MASK, RMQR_CODE,
-    UPCA, UPCE,
+    ITF, LINEAR_MASK, MATRIX_MASK, MAXI_CODE, MICRO_PDF417, MICRO_QR_CODE, QR_CODE, RETAIL_MASK,
+    RMQR_CODE, UPCA, UPCE,
 };
 use crate::multiformat::numeric::{f32_u8, f32_usize, usize_f32};
 use crate::multiformat::{
     DetectorMode, Request, Scan, dm_detect, linear, pharmacode, qr_frontend, regions,
     scan_with_images,
 };
-use crate::scanner::format_registry::LINEAR_MASK;
 use crate::scanner::geometry::{middle, overlap_quads};
 use crate::scanner::pipeline::Retail;
 use crate::scanner::read::{Read, Region};
@@ -62,7 +61,7 @@ use crate::scanner::{
     Effort, Gray, Proposal, Quad, ScanOptions, Scanner, fast_linear, linear_duplicates,
     matrix_frontend, pipeline, read, signal_recovery, texture,
 };
-use crate::types::EngineScan;
+use crate::types::{EanAddOnPolicy, EngineScan};
 use serde_json::json;
 
 /// EAN-13 and UPC-A, the long retail formats.
@@ -109,18 +108,6 @@ fn is_label_sheet_sized(width: usize, height: usize) -> bool {
 /// Whether the frame's long side exceeds [`REDUCED_COPY_SIDE`].
 fn exceeds_full_hd(width: usize, height: usize) -> bool {
     width.max(height) > REDUCED_COPY_SIDE
-}
-
-/// Whether a retail barcode needs its adjacent two- or five-digit supplement.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum EanAddOnPolicy {
-    /// Decode the main value without searching for a supplement.
-    #[default]
-    Ignore,
-    /// Attach a confirmed supplement when available; keep the main value otherwise.
-    Read,
-    /// Accept retail reads only when a supplement is confirmed.
-    Require,
 }
 
 impl Scanner {

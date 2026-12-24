@@ -6,11 +6,11 @@ use super::{
 use crate::Format;
 use crate::multiformat::formats::{
     CODABAR, CODE11, CODE39, CODE93, CODE128, DATA_BAR, DATA_BAR_EXPANDED, DATALOGIC25, EAN8,
-    IATA25, INDUSTRIAL25, ITF, MATRIX25, MSI_PLESSEY, PHARMACODE, RETAIL_MASK, TELEPEN_NUMERIC,
+    IATA25, INDUSTRIAL25, ITF, LINEAR_MASK, MATRIX25, MSI_PLESSEY, PHARMACODE, RETAIL_MASK,
+    TELEPEN_NUMERIC,
 };
 use crate::multiformat::numeric::usize_f64;
 use crate::multiformat::{fast_profile, stripes};
-use crate::scanner::format_registry::LINEAR_MASK;
 use crate::scanner::geometry::overlap_quads;
 use crate::scanner::read::{Read, Region};
 use crate::scanner::{

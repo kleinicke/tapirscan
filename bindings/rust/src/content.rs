@@ -606,10 +606,10 @@ fn domain_name(host: &str, labels: usize) -> bool {
             .is_some_and(|tld| tld.len() >= 2 && tld.bytes().all(|b| b.is_ascii_alphabetic()))
 }
 
-/// Bookmark of a web address; its title is kept in payload order. A bookmarked
-/// GS1 Digital Link stays GS1 content, without the title.
-fn bookmark(url: &str, title: &str, title_first: bool) -> Option<Content> {
-    Some(titled(web_url(url)?, title, title_first))
+/// Bookmark of a web address behind its title. A bookmarked GS1 Digital Link stays
+/// GS1 content, without the title.
+fn bookmark(url: &str, title: &str) -> Option<Content> {
+    Some(titled(web_url(url)?, title, true))
 }
 
 /// `content` with a nonempty `title` before or after its URL.
@@ -634,15 +634,15 @@ fn titled(mut content: Content, title: &str, title_first: bool) -> Content {
 /// before a `www.` address it ends at the first colon.
 fn urlto(rest: &str) -> Option<Content> {
     if has_web_scheme(rest) {
-        return bookmark(rest, "", true);
+        return bookmark(rest, "");
     }
     let scheme = rest
         .char_indices()
         .find(|&(i, c)| c == ':' && has_web_scheme(&rest[i + 1..]))
         .map(|(i, _)| i);
     match scheme.or_else(|| rest.find(':')) {
-        Some(colon) => bookmark(&rest[colon + 1..], &rest[..colon], true),
-        None => bookmark(rest, "", true),
+        Some(colon) => bookmark(&rest[colon + 1..], &rest[..colon]),
+        None => bookmark(rest, ""),
     }
 }
 

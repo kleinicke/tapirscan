@@ -29,7 +29,8 @@ enum Class {
     Long,
 }
 
-fn digit(pattern: u16) -> Option<u8> {
+/// The digit whose wide elements the bits of `pattern` are.
+pub(crate) fn digit(pattern: u16) -> Option<u8> {
     ITF_DIGITS
         .iter()
         .position(|&x| u16::from(x) == pattern)

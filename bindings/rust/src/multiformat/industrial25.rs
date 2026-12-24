@@ -14,6 +14,7 @@ use crate::multiformat::linear::{
     ITF_DIGITS, MIN_MODULE, Read, after, clear_margins, level_cells, side_quiet, wide_bits,
 };
 use crate::multiformat::numeric::usize_f32;
+use crate::multiformat::two_of_five;
 
 /// Start bars: wide, wide, narrow.
 const START: [bool; 3] = [true, true, false];
@@ -78,12 +79,7 @@ pub(crate) fn decode(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
         }
         let bars: [f32; 5] = std::array::from_fn(|i| r[at + 2 * i]);
         let (pattern, _) = wide_bits(&bars, 5, 2)?;
-        digits.push(
-            ITF_DIGITS
-                .iter()
-                .position(|&x| u16::from(x) == pattern)?
-                .to_le_bytes()[0],
-        );
+        digits.push(two_of_five::digit(pattern)?);
         at += 10;
     }
     *limited |= at + 5 <= r.len() && digits.len() >= MAX_DIGITS;

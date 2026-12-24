@@ -9,32 +9,11 @@ use crate::multiformat::{
     telepen, two_of_five,
 };
 
-// Format bits as the linear decoders name them; the values come from the
-// generated `crate::formats`.
-pub const EAN13: u64 = formats::EAN13;
-pub const UPCA: u64 = formats::UPCA;
-pub const EAN8: u64 = formats::EAN8;
-pub const UPCE: u64 = formats::UPCE;
-pub const CODE128: u64 = formats::CODE128;
-pub const CODE39: u64 = formats::CODE39;
-pub const ITF: u64 = formats::ITF;
-pub const CODABAR: u64 = formats::CODABAR;
-pub const CODE93: u64 = formats::CODE93;
-pub const DATABAR: u64 = formats::DATA_BAR;
-pub const DATABAR_EXPANDED: u64 = formats::DATA_BAR_EXPANDED;
-pub const DATABAR_LIMITED: u64 = formats::DATA_BAR_LIMITED;
-pub const MSI_PLESSEY: u64 = formats::MSI_PLESSEY;
-pub const INDUSTRIAL25: u64 = formats::INDUSTRIAL25;
-pub const IATA25: u64 = formats::IATA25;
-pub const MATRIX25: u64 = formats::MATRIX25;
-pub const DATALOGIC25: u64 = formats::DATALOGIC25;
-pub const TELEPEN: u64 = formats::TELEPEN;
-pub const TELEPEN_NUMERIC: u64 = formats::TELEPEN_NUMERIC;
-/// Pharmacode has no start or stop: callers select it only for runs in the image's
-/// reading direction (see [`pharmacode_direction`]).
-pub const PHARMACODE: u64 = formats::PHARMACODE;
-pub const CODE11: u64 = formats::CODE11;
-pub const KOREA_POST: u64 = formats::KOREA_POST;
+pub use formats::{
+    CODABAR, CODE11, CODE39, CODE93, CODE128, DATA_BAR, DATA_BAR_EXPANDED, DATA_BAR_LIMITED,
+    DATALOGIC25, EAN8, EAN13, IATA25, INDUSTRIAL25, ITF, KOREA_POST, MATRIX25, MSI_PLESSEY,
+    PHARMACODE, TELEPEN, TELEPEN_NUMERIC, UPCA, UPCE,
+};
 
 /// The opt-in bar codes with no check or only a weak one. Their reads need a
 /// third agreeing line.
@@ -195,17 +174,7 @@ const C93_WEAK_CHARACTER_ERROR: f32 = 0.3;
 /// weak (accepted only inside a symbol that passes both checks). Weak matches are
 /// tried only for a character as wide as the previous one (`previous`, pixels).
 fn c93_match(r: &[f32], previous: f32) -> Option<(usize, f32, bool)> {
-    let mut best = (0, 10.);
-    let mut second = 10.;
-    for (i, &bits) in C93.iter().enumerate() {
-        let e = error(r, &c93_pattern(bits));
-        if e < best.1 {
-            second = best.1;
-            best = (i, e);
-        } else {
-            second = second.min(e);
-        }
-    }
+    let (best, second) = ranked(C93.iter().map(|&bits| error(r, &c93_pattern(bits))));
     if best.1 < C93_CHARACTER_ERROR && second - best.1 > 0.012 {
         return Some((best.0, best.1, false));
     }
@@ -222,6 +191,18 @@ fn c93_match(r: &[f32], previous: f32) -> Option<(usize, f32, bool)> {
 /// split runs.
 fn similar_width(r: &[f32], previous: f32) -> bool {
     r.len() >= 6 && (r[..6].iter().sum::<f32>() - previous).abs() <= previous * 0.25
+}
+/// The least of `errors` below ten with its index, and the next one, each ten at most.
+fn ranked(errors: impl Iterator<Item = f32>) -> ((usize, f32), f32) {
+    errors
+        .enumerate()
+        .fold(((0, 10.), 10.), |(best, second), (i, e)| {
+            if e < best.1 {
+                ((i, e), best.1)
+            } else {
+                (best, second.min(e))
+            }
+        })
 }
 /// Match by the four sums of adjacent element pairs (edge-to-similar-edge
 /// distances). Uniform ink spread widens every bar by as much as it narrows every
@@ -249,9 +230,7 @@ fn edge_ranked(
         return None;
     }
     let pairs: [f32; 4] = std::array::from_fn(|i| r[i] + r[i + 1]);
-    let mut best = (0, 10f32);
-    let mut second = 10f32;
-    for (i, p) in patterns.enumerate() {
+    Some(ranked(patterns.map(|p| {
         let mut e = 0.;
         for (j, &pair) in pairs.iter().enumerate() {
             let d = (pair - f32::from(p[j] + p[j + 1]) * module).abs();
@@ -261,15 +240,8 @@ fn edge_ranked(
             }
             e += d;
         }
-        let e = e / total;
-        if e < best.1 {
-            second = best.1;
-            best = (i, e);
-        } else {
-            second = second.min(e);
-        }
-    }
-    Some((best, second))
+        e / total
+    })))
 }
 const C93_EDGE_ERROR: f32 = 0.15;
 const C93_EDGE_MARGIN: f32 = 0.02;
@@ -885,8 +857,8 @@ pub fn expand_upce(d: &[u8]) -> Vec<u8> {
     out.push(d[7]);
     out
 }
-fn c128_match(r: &[f32], lo: usize, hi: usize) -> Option<(usize, f32)> {
-    c128_ranked(r, lo, hi)
+fn c128_match(r: &[f32]) -> Option<(usize, f32)> {
+    c128_ranked(r, 0, 107)
         .and_then(|(best, second)| (best.1 < 0.23 && second - best.1 > 0.012).then_some(best))
 }
 /// The best width match among patterns `lo..hi` and the second-best error.
@@ -907,9 +879,7 @@ fn c128_ranked(r: &[f32], lo: usize, hi: usize) -> Option<((usize, f32), f32)> {
     } else {
         std::array::from_fn(|j| std::array::from_fn(|n| (r[j] - usize_f32(n + 1) * module).abs()))
     };
-    let mut best = (0, 10.);
-    let mut second = 10.;
-    for (i, p) in C128.iter().enumerate().take(hi).skip(lo) {
+    let (best, second) = ranked(C128[lo..hi].iter().map(|p| {
         let mut total = 0.;
         let mut valid = true;
         for j in 0..6 {
@@ -924,15 +894,9 @@ fn c128_ranked(r: &[f32], lo: usize, hi: usize) -> Option<((usize, f32), f32)> {
             }
             total += d;
         }
-        let e = if valid { total / sum } else { 10. };
-        if e < best.1 {
-            second = best.1;
-            best = (i, e);
-        } else {
-            second = second.min(e);
-        }
-    }
-    Some((best, second))
+        if valid { total / sum } else { 10. }
+    }));
+    Some(((lo + best.0, best.1), second))
 }
 /// Match by the four sums of adjacent element pairs (edge-to-similar-edge
 /// distances, the reference decode of Code 128). Uniform ink spread widens every
@@ -1003,9 +967,9 @@ fn code128(r: &[f32], s: usize, retain_failed: bool, limited: &mut bool) -> Opti
     let mut values = vec![start];
     while at + 7 <= r.len() && values.len() < 256 {
         let plain = if edge_start {
-            c128_match(&corrected(at), 0, 107)
+            c128_match(&corrected(at))
         } else {
-            c128_match(&r[at..], 0, 107)
+            c128_match(&r[at..])
         };
         let (v, e) = plain.or_else(|| {
             weak += 1;
@@ -1998,13 +1962,13 @@ fn decode_impl(
         if quiet && found.is_none() && mask & CODE93 != 0 {
             found = accepted(code93(r, s, retain_failed, limited));
         }
-        if found.is_none() && mask & DATABAR_EXPANDED != 0 {
+        if found.is_none() && mask & DATA_BAR_EXPANDED != 0 {
             found = expanded::decode(r, s);
         }
-        if found.is_none() && mask & DATABAR != 0 {
+        if found.is_none() && mask & DATA_BAR != 0 {
             found = databar::decode(r, s);
         }
-        if found.is_none() && mask & DATABAR_LIMITED != 0 {
+        if found.is_none() && mask & DATA_BAR_LIMITED != 0 {
             found = databar_limited::decode(r, s);
         }
         if quiet && found.is_none() && mask & ITF != 0 {

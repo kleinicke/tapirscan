@@ -1,7 +1,7 @@
 //! Bounded source-pixel evidence for consolidating bands of one linear symbol.
 use crate::Format;
+use crate::multiformat::formats::LINEAR_MASK;
 use crate::multiformat::numeric::{f64_usize, usize_f64};
-use crate::scanner::format_registry::LINEAR_MASK;
 use crate::scanner::geometry::{distance, lerp};
 use crate::scanner::read::{Read, is_retail};
 use crate::scanner::{Gray, Quad, geometry};

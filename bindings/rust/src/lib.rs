@@ -299,7 +299,7 @@ impl Scanner {
         diagnostics: bool,
         stop_after_first: bool,
     ) -> Result<InspectionResult, Error> {
-        use scanner::{Effort, formats::EanAddOnPolicy as Policy};
+        use scanner::Effort;
         let effort = match self.options.mode {
             Mode::Low => Effort::Low,
             Mode::Medium | Mode::High if cfg!(feature = "mode-medium") => Effort::Medium,
@@ -317,11 +317,7 @@ impl Scanner {
             retain_diagnostics: diagnostics,
             parallel: self.options.parallel,
         };
-        let addons = match self.options.ean_add_on_policy {
-            EanAddOnPolicy::Ignore => Policy::Ignore,
-            EanAddOnPolicy::Read => Policy::Read,
-            EanAddOnPolicy::Require => Policy::Require,
-        };
+        let addons = self.options.ean_add_on_policy;
         let selected = code39_variants::engine_bits(formats.bits());
         let engine = &mut self.engine;
         let output = engine.scan_formats_typed_with_addons(source, settings, selected, addons);

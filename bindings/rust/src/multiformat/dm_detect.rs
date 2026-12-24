@@ -59,11 +59,7 @@ pub(crate) fn quad(mut poly: Vec<Point>) -> Option<[Point; 4]> {
 }
 // Intersect supporting hull edges to retain a missing white corner. Simply
 // deleting hull vertices gives an inscribed quadrilateral and clips that corner.
-pub(crate) fn enclosing_quad(
-    poly: &[Point],
-    pixel_margin: f32,
-    limited: &mut bool,
-) -> Option<[Point; 4]> {
+pub(crate) fn enclosing_quad(poly: &[Point], limited: &mut bool) -> Option<[Point; 4]> {
     if poly.len() < 4 {
         return None;
     }
@@ -86,11 +82,7 @@ pub(crate) fn enclosing_quad(
             let q = poly[(i + 1) % poly.len()];
             let a = p[1] - q[1];
             let b = q[0] - p[0];
-            [
-                a,
-                b,
-                a * p[0] + b * p[1] - pixel_margin * (a.abs() + b.abs()),
-            ]
+            [a, b, a * p[0] + b * p[1]]
         })
         .collect();
     // Many four-edge combinations share an edge pair: look up its corner and the lines that
@@ -544,7 +536,7 @@ fn proposals_from_components(
         if let Some(q) = rotated_rectangle(&polygon) {
             proposals.push((q, None));
         }
-        if let Some(q) = enclosing_quad(&polygon, 0., &mut limited) {
+        if let Some(q) = enclosing_quad(&polygon, &mut limited) {
             proposals.push((q, None));
         }
         let [x0, x1, y0, y1] = [x0, x1 + 1, y0, y1 + 1].map(usize_f32);
@@ -2038,7 +2030,7 @@ mod geometry_tests {
                 })
                 .collect();
             let mut limited = false;
-            let _ = enclosing_quad(&points, 0., &mut limited);
+            let _ = enclosing_quad(&points, &mut limited);
             assert_eq!(limited, count > 12);
         }
     }
@@ -2060,7 +2052,6 @@ mod geometry_tests {
     fn reconstructs_an_unprinted_corner_from_supporting_edges() {
         let q = enclosing_quad(
             &[[0., 0.], [8., 0.], [10., 2.], [10., 10.], [0., 10.]],
-            0.,
             &mut false,
         )
         .unwrap();
@@ -2073,7 +2064,7 @@ mod geometry_tests {
 }
 
 #[cfg(test)]
-fn enclosing_quad_reference(poly: &[Point], pixel_margin: f32) -> Option<[Point; 4]> {
+fn enclosing_quad_reference(poly: &[Point]) -> Option<[Point; 4]> {
     if poly.len() < 4 {
         return None;
     }
@@ -2095,11 +2086,7 @@ fn enclosing_quad_reference(poly: &[Point], pixel_margin: f32) -> Option<[Point;
             let q = poly[(i + 1) % poly.len()];
             let a = p[1] - q[1];
             let b = q[0] - p[0];
-            [
-                a,
-                b,
-                a * p[0] + b * p[1] - pixel_margin * (a.abs() + b.abs()),
-            ]
+            [a, b, a * p[0] + b * p[1]]
         })
         .collect();
     let mut best = None;
@@ -2163,12 +2150,10 @@ mod intersection_cache_tests {
                 })
                 .collect();
             let polygon = hull(points);
-            for margin in [0., 0.25, 1.] {
-                assert_eq!(
-                    enclosing_quad(&polygon, margin, &mut false),
-                    enclosing_quad_reference(&polygon, margin)
-                );
-            }
+            assert_eq!(
+                enclosing_quad(&polygon, &mut false),
+                enclosing_quad_reference(&polygon)
+            );
         }
     }
 }

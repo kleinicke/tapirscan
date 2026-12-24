@@ -53,7 +53,8 @@ fn format_coordinates(n: usize) -> (Coordinates, Coordinates) {
     ];
     (a, b)
 }
-const FORMAT_CODES: [u16; 32] = {
+/// The 15-bit format words of all five-bit data, under `mask`.
+pub(crate) const fn format_words(mask: u16) -> [u16; 32] {
     let mut codes = [0; 32];
     let mut data = 0_u16;
     while data < 32 {
@@ -63,11 +64,12 @@ const FORMAT_CODES: [u16; 32] = {
             remainder = (remainder << 1) ^ if remainder & 512 != 0 { 0x537 } else { 0 };
             bit += 1;
         }
-        codes[data as usize] = ((data << 10) | remainder) ^ 0x5412;
+        codes[data as usize] = ((data << 10) | remainder) ^ mask;
         data += 1;
     }
     codes
-};
+}
+const FORMAT_CODES: [u16; 32] = format_words(0x5412);
 fn format_code(data: u16) -> u16 {
     FORMAT_CODES[usize::from(data)]
 }
@@ -135,10 +137,7 @@ pub fn alignment_positions(version: usize) -> Vec<usize> {
     p
 }
 /// Whether QR data mask `mask` inverts module (`x`, `y`); Micro QR uses masks 1, 4, 6 and 7.
-pub(crate) fn masked_pattern(mask: usize, x: usize, y: usize) -> bool {
-    masked(mask, x, y)
-}
-fn masked(mask: usize, x: usize, y: usize) -> bool {
+pub(crate) fn masked(mask: usize, x: usize, y: usize) -> bool {
     match mask {
         0 => (x + y).is_multiple_of(2),
         1 => y.is_multiple_of(2),

@@ -33,6 +33,13 @@ impl<'a> Gray<'a> {
         self.level_within(x.clamp(0., right), y.clamp(0., bottom))
     }
 
+    /// [`Self::bilinear_level`] at a position in the image; none outside.
+    #[inline]
+    pub(crate) fn level_inside(self, x: f64, y: f64) -> Option<f64> {
+        let [right, bottom] = [self.width, self.height].map(|side| usize_f64(side - 1));
+        (x >= 0. && y >= 0. && x <= right && y <= bottom).then(|| self.level_within(x, y))
+    }
+
     /// [`Self::bilinear_level`] at a position within the outer pixel centers.
     #[inline]
     pub(crate) fn level_within(self, x: f64, y: f64) -> f64 {

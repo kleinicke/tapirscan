@@ -1,14 +1,16 @@
 //! Public Low oriented linear fast path. Deliberately bounded, always reports deferred work.
 use crate::Format;
 use crate::multiformat::fast_profile::Sampler;
-use crate::multiformat::formats::{CODABAR, CODE39, CODE128, ITF, MSI_PLESSEY, RETAIL_MASK};
+use crate::multiformat::formats::{
+    CODABAR, CODE39, CODE128, ITF, LINEAR_MASK, MSI_PLESSEY, RETAIL_MASK,
+};
 use crate::multiformat::linear;
 use crate::multiformat::numeric::{usize_f32, usize_f64};
 use crate::scanner::geometry::{lerp, middle};
 use crate::scanner::read::{Read, Region};
 use crate::scanner::{
-    Gray, Proposal, Quad, SHEET_READS, ScanOptions, Scanner, format_registry, formats, geometry,
-    linear_duplicates, read, segment_voting, texture,
+    Gray, Proposal, Quad, SHEET_READS, ScanOptions, Scanner, formats, geometry, linear_duplicates,
+    read, segment_voting, texture,
 };
 
 mod gray;
@@ -22,7 +24,7 @@ pub(crate) use recovery::{recover_proposals, recover_sheet};
 const BOXES_ONLY: u64 = RETAIL_MASK | CODE128 | CODE39 | ITF;
 
 pub(crate) fn enabled(mask: u64) -> bool {
-    mask & format_registry::LINEAR_MASK != 0
+    mask & LINEAR_MASK != 0
 }
 
 // Scan-row positions, as fractions of the box height.
@@ -164,7 +166,7 @@ pub(crate) fn scan(
         let q = proposal.polygon;
         let candidate = Candidate {
             despeckled: proposal.score > 0.,
-            ..Candidate::new(image, q, mask & format_registry::LINEAR_MASK)
+            ..Candidate::new(image, q, mask & LINEAR_MASK)
         };
         let before = reads.len() + refined_reads.len();
         let sampler = &mut scanner.fast_profiles;
@@ -568,7 +570,7 @@ fn sample_line(candidate: &mut Candidate<'_>, sampler: &mut Sampler, v: f64) {
             decode_runs(candidate, sampler, [a, b], candidate.mask, v);
         if !decoded && dark_ground {
             sampler.first_black ^= true;
-            let mask = candidate.mask & !linear::DATABAR_LIMITED;
+            let mask = candidate.mask & !linear::DATA_BAR_LIMITED;
             (decoded, decoded_wide) = decode_runs(candidate, sampler, [a, b], mask, v);
             sampler.first_black ^= true;
         }

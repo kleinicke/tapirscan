@@ -8,7 +8,7 @@ use crate::multiformat::{
         CODABAR, CODE39, CODE93, CODE128, DATALOGIC25, EAN8, EAN13, IATA25, INDUSTRIAL25, ITF,
         MATRIX25, MSI_PLESSEY, PHARMACODE, UPCA, UPCE,
     },
-    gray_ean::{self, Symbol},
+    gray_ean::{self, Symbol, extremes},
     gray_linear,
     linear::pharmacode_direction,
     numeric::{f32_usize, f64_f32, f64_usize, usize_f32},
@@ -395,13 +395,6 @@ fn stacked(im: Gray<'_>, mut q: Quad, sampler: &mut Sampler) -> Option<Vec<Quad>
 /// Length of box `q` along its scan axis.
 fn length(q: Quad) -> f64 {
     distance(q[0], q[1])
-}
-
-/// The least and the largest of `values`.
-fn extremes(values: &[f32]) -> [f32; 2] {
-    values
-        .iter()
-        .fold([f32::MAX, f32::MIN], |r, &v| [r[0].min(v), r[1].max(v)])
 }
 
 /// Box `q` with its ends turned along the bars: a slant of a degree between them already
