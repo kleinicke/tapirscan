@@ -178,9 +178,15 @@ impl<'a> Whole<'a> {
         // What does not fit closely may be a part of a longer symbol or other print: its bars
         // seem much wider or narrower than drawn, or it is dark beside it.
         let doubtful = self.light.residual > 0.04;
-        // The check digit of fourteen digits of ITF speaks for thin bars and uneven ends.
+        // The check digit of fourteen digits of ITF speaks for thin bars and uneven ends, the
+        // check character of a long text for bars of any width.
         let itf14 = symbology == Symbology::Itf && is_gtin14(&read.text);
-        let growth = if doubtful && !itf14 { 0.25 } else { MAX_GROWTH };
+        let checked = itf14 || symbology.has_check() && !short;
+        let growth = if doubtful && !checked {
+            0.25
+        } else {
+            MAX_GROWTH
+        };
         let uneven = if itf14 { 0.3 } else { 0.15 };
         if self.light.residual > residual
             || lead < least
