@@ -84,7 +84,7 @@ impl RowInput {
 /// Scan with default configuration and return decoded barcodes with positions.
 ///
 /// # Errors
-/// Returns an error for invalid pixels or an engine failure.
+/// Returns an error for invalid pixels.
 pub fn scan<'a>(image: impl Into<Image<'a>>) -> Result<ScanResult, Error> {
     Scanner::default().scan(image)
 }
@@ -94,7 +94,7 @@ pub fn scan<'a>(image: impl Into<Image<'a>>) -> Result<ScanResult, Error> {
 /// Reuse [`Scanner`] for successive images.
 ///
 /// # Errors
-/// Rejects invalid pixels, incompatible options or engine failures.
+/// Rejects invalid pixels or incompatible options.
 pub fn scan_with_options<'a>(
     image: impl Into<Image<'a>>,
     options: ScanOptions,
@@ -104,7 +104,7 @@ pub fn scan_with_options<'a>(
 
 /// Inspect with default scanner configuration and per-image options.
 /// # Errors
-/// Returns an error for invalid pixels or an engine failure.
+/// Returns an error for invalid pixels.
 pub fn inspect_with_options<'a>(
     image: impl Into<Image<'a>>,
     options: ScanOptions,
@@ -114,7 +114,7 @@ pub fn inspect_with_options<'a>(
 
 /// Inspect with default configuration, including timing and diagnostics.
 /// # Errors
-/// Returns an error for invalid pixels or an engine failure.
+/// Returns an error for invalid pixels.
 pub fn inspect<'a>(image: impl Into<Image<'a>>) -> Result<InspectionResult, Error> {
     Scanner::default().inspect(image)
 }
@@ -159,7 +159,7 @@ impl Scanner {
     /// Scan using this scanner's configuration and default per-image options.
     ///
     /// # Errors
-    /// Returns an error for invalid pixels or an engine failure.
+    /// Returns an error for invalid pixels.
     pub fn scan<'a>(&mut self, image: impl Into<Image<'a>>) -> Result<ScanResult, Error> {
         self.scan_with_options(image, ScanOptions::default())
     }
@@ -185,14 +185,14 @@ impl Scanner {
 
     /// Inspect one image, including unread regions, timing and engine diagnostics.
     /// # Errors
-    /// Returns an error for invalid pixels or an engine failure.
+    /// Returns an error for invalid pixels.
     pub fn inspect<'a>(&mut self, image: impl Into<Image<'a>>) -> Result<InspectionResult, Error> {
         self.inspect_with_options(image, ScanOptions::default())
     }
 
     /// Inspect with per-image overrides. Diagnostic schemas are unstable.
     /// # Errors
-    /// Returns an error for invalid pixels or an engine failure.
+    /// Returns an error for invalid pixels.
     pub fn inspect_with_options<'a>(
         &mut self,
         image: impl Into<Image<'a>>,
@@ -210,7 +210,7 @@ impl Scanner {
     /// undecoded regions may be incomplete.
     ///
     /// # Errors
-    /// Rejects input with rows still missing, or an engine failure.
+    /// Rejects input with rows still missing.
     #[doc(hidden)]
     pub fn inspect_rows(
         &mut self,
@@ -269,9 +269,9 @@ impl Scanner {
             parallel: self.options.parallel,
             partly_read: false,
         };
-        let mut result = self.scan_frame(start, source, size, formats, settings)?;
+        let mut result = self.scan_frame(start, source, size, formats, settings);
         if high {
-            self.scan_copies(start, source, formats, settings, &mut result)?;
+            self.scan_copies(start, source, formats, settings, &mut result);
         }
         drop_misreads_of_checked(&mut result.barcodes);
         if options.stop_after_first {
@@ -305,21 +305,19 @@ impl Scanner {
         size: [usize; 2],
         formats: Formats,
         mut settings: scanner::ScanOptions,
-    ) -> Result<InspectionResult, Error> {
+    ) -> InspectionResult {
         let addons = self.options.ean_add_on_policy;
         let selected = code39_variants::engine_bits(formats.bits());
         // A Code 39 read that was not asked for is dropped unless it is a valid variant.
         settings.stop_after_first &= selected & !formats.bits() == 0;
         let engine = &mut self.engine;
-        let output = engine.scan_formats_typed_with_addons(source, settings, selected, addons);
-        if !output.has_finite_geometry() {
-            return Err(Error::Engine("malformed reader output".into()));
-        }
+        let mut output = engine.scan_formats_typed_with_addons(source, settings, selected, addons);
+        output.drop_placeless();
         let mut result =
             InspectionResult::from_engine(output, size, self.options.mode, start.elapsed());
         // Code32 and PZN are interpretations of Code 39 reads.
         code39_variants::apply(formats.bits(), &mut result.barcodes, &mut result.undecoded);
-        Ok(result)
+        result
     }
 
     /// High's scans of altered [`copies`] of `source` until something is read: add each read that
@@ -333,11 +331,11 @@ impl Scanner {
         formats: Formats,
         mut settings: scanner::ScanOptions,
         result: &mut InspectionResult,
-    ) -> Result<(), Error> {
+    ) {
         use crate::scanner::formats::{covers as read_covers, is_cut};
         settings.partly_read = !result.barcodes.is_empty();
         if settings.stop_after_first && settings.partly_read {
-            return Ok(());
+            return;
         }
         settings.include_regions = false;
         settings.retain_diagnostics = false;
@@ -353,7 +351,7 @@ impl Scanner {
         for copy in copies::copies(source) {
             let image = copy.image();
             let size = [image.width, image.height];
-            let scan = self.scan_frame(start, image, size, formats, settings)?;
+            let scan = self.scan_frame(start, image, size, formats, settings);
             for mut barcode in scan.barcodes {
                 copy.to_source(&mut barcode.polygon);
                 let digits = barcode.text.len();
@@ -372,7 +370,6 @@ impl Scanner {
                 break;
             }
         }
-        Ok(())
     }
 }
 

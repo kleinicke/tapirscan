@@ -79,11 +79,11 @@ pub(crate) struct EngineScan {
     pub(crate) diagnostics: Option<serde_json::Value>,
 }
 impl EngineScan {
-    /// Whether every outline has a place in the image; the scan is malformed otherwise.
-    pub(crate) fn has_finite_geometry(&self) -> bool {
-        let reads = self.barcodes.iter().map(|read| &read.polygon);
-        let mut outlines = reads.chain(self.undecoded.iter().map(|region| &region.polygon));
-        outlines.all(|outline| outline.as_flattened().iter().all(|place| place.is_finite()))
+    /// Drop what has no place in the image, as a degenerate transform leaves it.
+    pub(crate) fn drop_placeless(&mut self) {
+        let placed = |outline: &Quad| outline.as_flattened().iter().all(|at| at.is_finite());
+        self.barcodes.retain(|read| placed(&read.polygon));
+        self.undecoded.retain(|region| placed(&region.polygon));
     }
 }
 
@@ -538,14 +538,14 @@ fn best(barcodes: &[Barcode]) -> Option<&Barcode> {
         .map(|(_, b)| b)
 }
 
-/// Invalid caller input or a failed internal reader. No detection is a successful empty result.
+/// Invalid caller input. No detection is a successful empty result.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Error {
     /// Invalid dimensions, stride or buffer size; carries a descriptive message.
     InvalidImage(&'static str),
     /// Invalid format selection or incompatible options; carries a descriptive message.
     InvalidOptions(&'static str),
-    /// Reader failure or malformed internal output; carries the engine message.
+    /// Unused: no function returns it.
     Engine(String),
 }
 impl fmt::Display for Error {

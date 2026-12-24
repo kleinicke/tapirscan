@@ -50,15 +50,7 @@ impl From<i32> for Failure {
 }
 impl From<tapirscan_api::Error> for Failure {
     fn from(error: tapirscan_api::Error) -> Self {
-        let code = if matches!(error, tapirscan_api::Error::Engine(_)) {
-            PANIC
-        } else {
-            ARG
-        };
-        Self {
-            code,
-            message: error.to_string(),
-        }
+        invalid(&error.to_string())
     }
 }
 fn invalid(message: &str) -> Failure {

@@ -1,4 +1,5 @@
 use super::*;
+use crate::UndecodedRegion;
 #[test]
 fn explicit_unread_regions_survive_without_diagnostics() {
     let q = [[0., 0.], [2., 0.], [2., 1.], [0., 1.]];
@@ -12,7 +13,7 @@ fn explicit_unread_regions_survive_without_diagnostics() {
     };
     let start = crate::timer::Timer::start();
     let options = ScanOptions::default();
-    let mut result = ranked_result(
+    let result = ranked_result(
         image,
         vec![read],
         vec![unread],
@@ -26,9 +27,29 @@ fn explicit_unread_regions_survive_without_diagnostics() {
     assert!((result.undecoded[0].polygon[0][0] - 3.).abs() < f64::EPSILON);
     assert!(result.undecoded[0].format.is_none());
     assert!(result.diagnostics.is_none());
-    assert!(result.has_finite_geometry());
-    result.undecoded[0].polygon[1][0] = f64::NAN;
-    assert!(!result.has_finite_geometry());
+}
+
+#[test]
+fn an_outline_without_a_place_takes_no_other_with_it() {
+    let q = [[0., 0.], [2., 0.], [2., 1.], [0., 1.]];
+    let mut nowhere = q;
+    nowhere[1][0] = f64::NAN;
+    let mut result = EngineScan {
+        barcodes: [q, nowhere]
+            .map(|q| Read::ean13([0; 13], q, 4).into_public())
+            .into(),
+        undecoded: [nowhere, q]
+            .map(|polygon| UndecodedRegion {
+                format: None,
+                polygon,
+            })
+            .into(),
+        diagnostics: None,
+    };
+    result.drop_placeless();
+    let reads = result.barcodes.iter().map(|read| read.polygon);
+    let regions = result.undecoded.iter().map(|region| region.polygon);
+    assert_eq!(reads.chain(regions).collect::<Vec<_>>(), [q, q]);
 }
 
 #[test]
