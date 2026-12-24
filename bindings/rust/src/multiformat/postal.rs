@@ -128,8 +128,8 @@ pub fn detect(
         if mode == 0 && binary_images.is_duplicate(1) {
             continue;
         }
-        let bits = binary_images.get(mode);
-        let (rows, stopped) = four_state::rows(bits, width, height, mask & TWO_STATE != 0);
+        let (bits, changes) = binary_images.get_with_runs(mode);
+        let (rows, stopped) = four_state::rows(bits, size, Some(changes), mask & TWO_STATE != 0);
         limited |= stopped.is_some();
         early_stop |= stopped.is_some_and(|y| 2 * y < height);
         consume(image, size, &rows, &selected, regions, &mut reads);

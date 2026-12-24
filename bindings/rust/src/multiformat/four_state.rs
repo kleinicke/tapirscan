@@ -7,8 +7,9 @@
 //! spaced bar-like components into rows at any orientation, fits the tracker
 //! line through their centroids and classifies each bar by its extent on both
 //! sides. The postal format decoders interpret the bar states.
+use crate::multiformat::binarization::RowOffsets;
 use crate::multiformat::blur::System;
-use crate::multiformat::numeric::{f64_f32, f64_usize, usize_f64};
+use crate::multiformat::numeric::{f64_f32, f64_usize, usize_f64, usize_u32};
 use crate::multiformat::transition_offsets_into;
 use std::array::from_fn;
 use std::collections::VecDeque;
@@ -97,15 +98,14 @@ struct Moments {
 impl Moments {
     /// Add pixels `x0..x1` of row `y`.
     fn add_run(&mut self, y: usize, x0: usize, x1: usize) {
-        let (a, b, y) = (usize_f64(x0), usize_f64(x1 - 1), usize_f64(y));
-        let n = b - a + 1.;
-        let sx = (a + b) * n / 2.;
-        let squares = |k: f64| k * (k + 1.) * (2. * k + 1.) / 6.;
+        let (n, y) = (usize_f64(x1 - x0), usize_f64(y));
+        let middle = usize_f64(x0 + x1 - 1) / 2.;
+        let (sx, sy) = (middle * n, y * n);
         self.n += n;
         self.sx += sx;
-        self.sy += y * n;
-        self.sxx += squares(b) - squares(a - 1.);
-        self.syy += y * y * n;
+        self.sy += sy;
+        self.sxx += middle * sx + n * (n * n - 1.) / 12.;
+        self.syy += y * sy;
         self.sxy += y * sx;
     }
     fn merge(&mut self, other: &Self) {
@@ -166,9 +166,17 @@ impl Blob {
 struct Node {
     parent: u32,
     moments: Moments,
-    /// Last row with a run of this component, or `usize::MAX` once oversized.
+    /// Last row with a run of this component.
     row: usize,
     bounds: [usize; 4],
+}
+
+/// Ink between two places of an image row, and its component.
+#[derive(Clone, Copy)]
+struct Run {
+    from: usize,
+    to: usize,
+    label: u32,
 }
 
 fn find(nodes: &mut [Node], mut i: u32) -> u32 {
@@ -194,132 +202,103 @@ fn union(nodes: &mut [Node], own: u32, root: u32) {
     nodes[root as usize].parent = own;
 }
 
-/// The ids of ascending `old` and unordered `new` in ascending order, each
-/// once, into `out`. Cheaper than sorting both when `new` is the short part.
-fn merge_unique(old: &[u32], new: &mut [u32], out: &mut Vec<u32>) {
-    new.sort_unstable();
-    out.clear();
-    let (mut i, mut j) = (0, 0);
-    while i < old.len() || j < new.len() {
-        let id = if j == new.len() || (i < old.len() && old[i] <= new[j]) {
-            i += 1;
-            old[i - 1]
-        } else {
-            j += 1;
-            new[j - 1]
-        };
-        if out.last() != Some(&id) {
-            out.push(id);
-        }
-    }
-}
-
-/// Four-connected components of `bits`, streamed row by row so that memory
-/// follows the image width, and the row at which the blob cap stopped the pass.
+/// Components of `bits`, those of pixels that share a side or, with `diagonal`, a corner,
+/// streamed row by row so that memory follows the image width, and the row at which the blob
+/// cap stopped the pass. `changes` holds the places where the rows change, if known.
 fn blobs(
     bits: &[bool],
-    width: usize,
-    height: usize,
-    max_extent: usize,
-    least_fill: f64,
+    [width, height]: [usize; 2],
+    changes: Option<&RowOffsets>,
+    (max_extent, least_fill): (usize, f64),
     diagonal: bool,
 ) -> (Vec<Blob>, Option<usize>) {
     let reach = usize::from(diagonal);
     let mut out = Vec::new();
     let mut nodes: Vec<Node> = Vec::new();
+    // Labels that no run has, and those that this row merged or completed.
     let mut free: Vec<u32> = Vec::new();
-    let mut previous: Vec<(usize, usize, u32)> = Vec::new();
-    let mut current: Vec<(usize, usize, u32)> = Vec::new();
-    let mut pending: Vec<u32> = Vec::new();
-    let mut next_pending: Vec<u32> = Vec::new();
-    let mut ordered: Vec<u32> = Vec::new();
+    let mut ended: Vec<u32> = Vec::new();
+    let mut previous: Vec<Run> = Vec::new();
+    let mut current: Vec<Run> = Vec::new();
     let mut offsets: Vec<usize> = Vec::new();
-    let emit = |node: &Node, out: &mut Vec<Blob>| {
-        let [x0, y0, x1, y1] = node.bounds;
-        let extent = (x1 - x0).max(y1 - y0);
-        if node.moments.n >= 2.
-            && extent <= max_extent
-            && let Some(blob) = Blob::from_moments(&node.moments, least_fill)
-        {
-            out.push(blob);
-        }
-    };
     for y in 0..=height {
         current.clear();
-        // `pending` is ascending up to here; this row appends in any order.
-        let sorted = pending.len();
         if y < height {
             let row = &bits[y * width..(y + 1) * width];
-            transition_offsets_into(row, &mut offsets);
+            if let Some(changes) = changes {
+                changes.copy_or_extract(y, row, &mut offsets);
+            } else {
+                transition_offsets_into(row, &mut offsets);
+            }
             // Runs alternate from the first pixel; the ink ones start here.
             let first = usize::from(!row.first().is_some_and(|&ink| ink));
             let mut j = 0;
-            for &[start, x] in offsets[first..].as_chunks::<2>().0 {
-                while j < previous.len() && previous[j].1 + reach <= start {
+            for &[from, to] in offsets[first..].as_chunks::<2>().0 {
+                while j < previous.len() && previous[j].to + reach <= from {
                     j += 1;
                 }
                 let mut label: Option<u32> = None;
-                let mut k = j;
-                while k < previous.len() && previous[k].0 < x + reach {
-                    let root = find(&mut nodes, previous[k].2);
+                for run in previous[j..].iter().take_while(|run| run.from < to + reach) {
+                    let root = find(&mut nodes, run.label);
                     match label {
                         None => label = Some(root),
                         Some(own) if own != root => {
                             union(&mut nodes, own, root);
-                            pending.push(root);
+                            ended.push(root);
                         }
                         Some(_) => {}
                     }
-                    k += 1;
                 }
                 let label = label.unwrap_or_else(|| {
+                    let id = free.pop().unwrap_or_else(|| usize_u32(nodes.len()));
                     let node = Node {
-                        parent: 0,
+                        parent: id,
                         moments: Moments::default(),
                         row: y,
-                        bounds: [start, y, x, y + 1],
+                        bounds: [from, y, to, y + 1],
                     };
-                    let id = if let Some(id) = free.pop() {
-                        nodes[id as usize] = node;
-                        id
+                    if let Some(old) = nodes.get_mut(id as usize) {
+                        *old = node;
                     } else {
                         nodes.push(node);
-                        u32::try_from(nodes.len() - 1).expect("labels are bounded by pixels")
-                    };
-                    nodes[id as usize].parent = id;
-                    pending.push(id);
+                    }
                     id
                 });
                 let node = &mut nodes[label as usize];
-                node.moments.add_run(y, start, x);
-                node.bounds[0] = node.bounds[0].min(start);
-                node.bounds[2] = node.bounds[2].max(x);
+                node.moments.add_run(y, from, to);
+                node.bounds[0] = node.bounds[0].min(from);
+                node.bounds[2] = node.bounds[2].max(to);
                 node.bounds[3] = y + 1;
-                current.push((start, x, label));
+                node.row = y;
+                current.push(Run { from, to, label });
             }
         }
         for run in &mut current {
-            run.2 = find(&mut nodes, run.2);
-            nodes[run.2 as usize].row = y;
+            run.label = find(&mut nodes, run.label);
+            nodes[run.label as usize].row = y;
         }
-        next_pending.clear();
-        let (old, new) = pending.split_at_mut(sorted);
-        merge_unique(old, new, &mut ordered);
-        for &id in &ordered {
-            let node = &nodes[id as usize];
-            if node.parent != id {
-                free.push(id);
-            } else if node.row == y && y < height {
-                next_pending.push(id);
-            } else {
-                emit(node, &mut out);
-                free.push(id);
+        // Components of the row before without a run in this one are complete.
+        for run in &previous {
+            let label = find(&mut nodes, run.label);
+            let row = &mut nodes[label as usize].row;
+            if *row != y {
+                *row = y;
+                ended.push(label);
+            }
+        }
+        ended.sort_unstable();
+        for label in ended.drain(..) {
+            free.push(label);
+            let node = &nodes[label as usize];
+            let [x0, y0, x1, y1] = node.bounds;
+            let extent = (x1 - x0).max(y1 - y0);
+            if node.parent == label && node.moments.n >= 2. && extent <= max_extent {
+                out.extend(Blob::from_moments(&node.moments, least_fill));
                 if out.len() >= MAX_BLOBS {
                     return (out, Some(y));
                 }
             }
         }
-        std::mem::swap(&mut pending, &mut next_pending);
         std::mem::swap(&mut previous, &mut current);
     }
     (out, None)
@@ -513,12 +492,18 @@ fn chain(blobs: &[Blob], grid: &Grid, seed: usize) -> (Vec<usize>, [f64; 2]) {
         // of them, which the second search covers where the first finds none
         // and the row has enough bars to give its direction.
         let near = hi + width;
-        let found = next(
-            [current.c[0] - near, current.c[1] - near],
-            [current.c[0] + near, current.c[1] + near],
-            false,
-        )
-        .or_else(|| {
+        let (mut low, mut high) = (current.c.map(|c| c - near), current.c.map(|c| c + near));
+        for k in 0..2 {
+            // Where the square around the bar lies ahead of it by `lo` or more.
+            let ahead = sign * u[k];
+            let first = current.c[k] + (lo - near * u[1 - k].abs()) / ahead;
+            if ahead > 0.1 {
+                low[k] = low[k].max(first);
+            } else if ahead < -0.1 {
+                high[k] = high[k].min(first);
+            }
+        }
+        let found = next(low, high, false).or_else(|| {
             if members.len() < WIDE_SEARCH_BARS {
                 return None;
             }
@@ -859,16 +844,17 @@ fn classify_along(
 }
 
 /// Rows of evenly spaced bars in a threshold image (`true` is ink), with two-state rows
-/// when `two_state` is set. A work cap that stopped the search gives the row of the image
-/// that the component scan had reached.
+/// when `two_state` is set. `changes` holds the places where the image rows change, if known.
+/// A work cap that stopped the search gives the row of the image that the component scan had
+/// reached.
 pub fn rows(
     bits: &[bool],
-    width: usize,
-    height: usize,
+    [width, height]: [usize; 2],
+    changes: Option<&RowOffsets>,
     two_state: bool,
 ) -> (Vec<Row>, Option<usize>) {
-    let max_extent = width.max(height) / 4 + 8;
-    let (blobs, mut stopped) = blobs(bits, width, height, max_extent, SOLID, false);
+    let limits = (width.max(height) / 4 + 8, SOLID);
+    let (blobs, mut stopped) = blobs(bits, [width, height], changes, limits, false);
     if blobs.len() < MIN_BARS {
         return (Vec::new(), stopped);
     }
@@ -914,7 +900,7 @@ pub struct Piece {
 
 /// The components of `bits` twenty pixels long or more and at least four times as long as wide.
 pub fn long_pieces(bits: &[bool], width: usize, height: usize) -> Vec<Piece> {
-    let (found, _) = blobs(bits, width, height, usize::MAX, 0., true);
+    let (found, _) = blobs(bits, [width, height], None, (usize::MAX, 0.), true);
     let long = found
         .into_iter()
         .filter(|b| b.length >= 20. && b.length >= 4. * b.width);
@@ -1061,7 +1047,7 @@ mod tests {
         use Bar::{Ascender as A, Descender as D, Full as F, Tracker as T};
         let bars = [A, T, F, D, A, F, T, D, A, T, D, F, F];
         let (bits, width, height) = draw(&bars[..]);
-        let (rows, limited) = rows(&bits, width, height, false);
+        let (rows, limited) = rows(&bits, [width, height], None, false);
         assert!(limited.is_none());
         assert_eq!(rows.len(), 1);
         let row = &rows[0];
@@ -1096,7 +1082,7 @@ mod tests {
                 bar.fract() < 0.5 && (up || down)
             };
             let bits: Vec<bool> = (0..width * height).map(ink).collect();
-            let (rows, _) = rows(&bits, width, height, two_state);
+            let (rows, _) = rows(&bits, [width, height], None, two_state);
             assert_eq!(rows.len(), 1);
             let row = &rows[0];
             assert!(row.bars == bars || row.rotated().bars == bars);
@@ -1107,7 +1093,7 @@ mod tests {
     #[test]
     fn equal_bars_have_no_states() {
         let (bits, width, height) = draw(&[Bar::Full; 20]);
-        assert!(rows(&bits, width, height, false).0.is_empty());
+        assert!(rows(&bits, [width, height], None, false).0.is_empty());
     }
 
     #[test]
@@ -1132,12 +1118,16 @@ mod tests {
                 bits[y * width + x] = true;
             }
         }
-        let (apart, stopped) = blobs(&bits, width, height, 100, SOLID, false);
+        let (apart, stopped) = blobs(&bits, [width, height], None, (100, SOLID), false);
         assert_eq!((apart.len(), stopped), (2, None));
         bits[(height - 1) * width + 3] = true;
-        let (joined, stopped) = blobs(&bits, width, height, 100, SOLID, false);
+        let (joined, stopped) = blobs(&bits, [width, height], None, (100, SOLID), false);
         assert_eq!((joined.len(), stopped), (1, None));
         // One component of both columns, centred between them.
         assert!((joined[0].c[0] - apart[0].c[0].midpoint(apart[1].c[0])).abs() < 1e-9);
+        // The same with the changes of the rows at hand.
+        let changes = RowOffsets::new(&bits, width, height);
+        let (known, _) = blobs(&bits, [width, height], Some(&changes), (100, SOLID), false);
+        assert_eq!(format!("{known:?}"), format!("{joined:?}"));
     }
 }

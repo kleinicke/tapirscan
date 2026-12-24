@@ -92,7 +92,7 @@ pub(crate) fn rows(image: Gray<'_>, row: &Row) -> Option<Vec<Row>> {
         let cuts = cuts.map(|(paper, light)| (paper + ink * light) / 2.);
         bits.extend(line.iter().zip(cuts).map(|(&light, cut)| light < cut));
     }
-    let (mut rows, _) = four_state::rows(&bits, across, down, row.two_state);
+    let (mut rows, _) = four_state::rows(&bits, [across, down], None, row.two_state);
     for corner in rows.iter_mut().flat_map(|row| &mut row.polygon) {
         *corner = map(&to_image, bar_at(corner[0]), height_at(corner[1]));
     }
