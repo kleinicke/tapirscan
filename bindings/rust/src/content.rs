@@ -6,6 +6,8 @@
 //! Parsing is separate from scanning: it never changes what the scanner reads,
 //! and text that matches no known structure has no content.
 
+use std::ops::Range;
+
 use serde::Serialize;
 
 pub use crate::content_kind::ContentKind;
@@ -58,20 +60,75 @@ impl Content {
         }
     }
 
-    fn push(&mut self, name: &str, value: impl Into<String>) {
+    /// Fixed-width data, each field at its place without the spaces that fill it.
+    fn cut<const N: usize>(kind: ContentKind, data: &str, at: [(&str, Range<usize>); N]) -> Self {
+        let mut content = Self::new(kind);
+        for (name, range) in at {
+            content.push(name, data[range].trim_end());
+        }
+        content
+    }
+
+    fn insert(&mut self, at: usize, name: &str, value: impl Into<String>) {
         let value = value.into();
         if !value.is_empty() {
-            self.fields.push(Field {
-                name: name.into(),
-                value,
-            });
+            let name = name.into();
+            self.fields.insert(at, Field { name, value });
         }
+    }
+
+    fn push(&mut self, name: &str, value: impl Into<String>) {
+        self.insert(self.fields.len(), name, value);
+    }
+
+    /// Lines in the order of their names.
+    fn push_lines(&mut self, names: &[&str], lines: &[&str]) {
+        for (name, line) in names.iter().zip(lines) {
+            self.push(name, line.trim());
+        }
+    }
+
+    /// The parameters of a URI's query under the names of their fields.
+    fn push_query(&mut self, query: &str, names: &[(&str, &str)]) {
+        for (parameter, name) in names {
+            let value = query.split('&').find_map(|pair| {
+                let (key, value) = pair.split_once('=')?;
+                key.eq_ignore_ascii_case(parameter).then_some(value)
+            });
+            self.push(name, query_decode(value.unwrap_or_default()));
+        }
+    }
+
+    /// A GS1 element; `None` if its identifier or its data are not valid.
+    fn push_element(&mut self, ai: &str, value: &str) -> Option<()> {
+        (ai_length(ai.as_bytes()) == Some(ai.len()) && gs1_element_valid(ai, value))
+            .then(|| self.push(ai, value))
     }
 
     fn nonempty(self) -> Option<Self> {
         (!self.fields.is_empty()).then_some(self)
     }
 }
+
+/// The prefixes that name a payload, and the readers of what follows them.
+const PREFIXES: [(&str, fn(&str) -> Option<Content>); 14] = [
+    ("URLTO:", urlto),
+    ("MEBKM:", mebkm),
+    ("MAILTO:", mailto),
+    ("MATMSG:", matmsg),
+    ("SMTP:", smtp),
+    ("TEL:", |number| {
+        single(ContentKind::Phone, "number", number.trim()).nonempty()
+    }),
+    ("SMSTO:", smsto),
+    ("MMSTO:", smsto),
+    ("SMS:", sms_uri),
+    ("MMS:", sms_uri),
+    ("GEO:", geo),
+    ("WIFI:", wifi),
+    ("MECARD:", mecard),
+    ("BIZCARD:", bizcard),
+];
 
 /// Recognize the structure of decoded text.
 ///
@@ -105,13 +162,11 @@ pub fn parse_content(text: &str, gs1: bool) -> Option<Content> {
     }
     // Leading whitespace before a prefix or a bare value is not part of it.
     let text = text.trim_start();
-    let upper: String = text
-        .chars()
-        .take(12)
-        .collect::<String>()
-        .to_ascii_uppercase();
-    let starts = |prefix: &str| upper.starts_with(prefix);
-    if starts("HTTP://") || starts("HTTPS://") {
+    let starts = |prefix: &str| {
+        let start = text.get(..prefix.len());
+        start.is_some_and(|start| start.eq_ignore_ascii_case(prefix))
+    };
+    if has_web_scheme(text) {
         return web_url(text);
     }
     if starts("WWW.")
@@ -119,41 +174,8 @@ pub fn parse_content(text: &str, gs1: bool) -> Option<Content> {
     {
         return Some(content);
     }
-    if starts("URLTO:") {
-        return urlto(&text[6..]);
-    }
-    if starts("MEBKM:") {
-        return mebkm(&text[6..]);
-    }
-    if starts("MAILTO:") {
-        return mailto(&text[7..]);
-    }
-    if starts("MATMSG:") {
-        return matmsg(&text[7..]);
-    }
-    if starts("SMTP:") {
-        return smtp(&text[5..]);
-    }
-    if starts("TEL:") {
-        return single(ContentKind::Phone, "number", text[4..].trim()).nonempty();
-    }
-    if starts("SMSTO:") || starts("MMSTO:") {
-        return smsto(&text[6..]);
-    }
-    if starts("SMS:") || starts("MMS:") {
-        return sms_uri(&text[4..]);
-    }
-    if starts("GEO:") {
-        return geo(&text[4..]);
-    }
-    if starts("WIFI:") {
-        return wifi(&text[5..]);
-    }
-    if starts("MECARD:") {
-        return mecard(&text[7..]);
-    }
-    if starts("BIZCARD:") {
-        return bizcard(&text[8..]);
+    if let Some((prefix, parse)) = PREFIXES.iter().find(|(prefix, _)| starts(prefix)) {
+        return parse(&text[prefix.len()..]);
     }
     if starts("BEGIN:VCARD") {
         return vcard(text);
@@ -203,25 +225,22 @@ pub fn parse_barcode_content(format: crate::Format, text: &str, gs1: bool) -> Op
         return isbn(text);
     }
     if format == crate::Format::Itf {
-        let digits = text.bytes().all(|b| b.is_ascii_digit());
         match text.len() {
             14 if gs1_check_digit(text) => {
                 return Some(single(ContentKind::Gs1, "01", text));
             }
-            14 if digits && deutsche_post_check(text) => {
-                let mut content = Content::new(ContentKind::Leitcode);
-                content.push("postalCode", &text[..5]);
-                content.push("street", &text[5..8]);
-                content.push("houseNumber", &text[8..11]);
-                content.push("product", &text[11..13]);
-                return Some(content);
+            14 if deutsche_post_check(text) => {
+                let fields = [
+                    ("postalCode", 0..5),
+                    ("street", 5..8),
+                    ("houseNumber", 8..11),
+                    ("product", 11..13),
+                ];
+                return Some(Content::cut(ContentKind::Leitcode, text, fields));
             }
-            12 if digits && deutsche_post_check(text) => {
-                let mut content = Content::new(ContentKind::Identcode);
-                content.push("center", &text[..2]);
-                content.push("customer", &text[2..5]);
-                content.push("delivery", &text[5..11]);
-                return Some(content);
+            12 if deutsche_post_check(text) => {
+                let fields = [("center", 0..2), ("customer", 2..5), ("delivery", 5..11)];
+                return Some(Content::cut(ContentKind::Identcode, text, fields));
             }
             _ => {}
         }
@@ -233,9 +252,11 @@ pub fn parse_barcode_content(format: crate::Format, text: &str, gs1: bool) -> Op
 
 /// Deutsche Post Leitcode and Identcode check digit: digits weighted 4 and 9
 /// alternately, starting with 4 at the first digit.
-fn deutsche_post_check(digits: &str) -> bool {
-    let bytes = digits.as_bytes();
-    let (data, check) = bytes.split_at(bytes.len() - 1);
+fn deutsche_post_check(text: &str) -> bool {
+    if !digits(text) {
+        return false;
+    }
+    let (data, check) = text.as_bytes().split_at(text.len() - 1);
     let sum: u32 = data
         .iter()
         .enumerate()
@@ -271,12 +292,13 @@ fn upu_s10(text: &str) -> Option<Content> {
     if u32::from(b[10] - b'0') != check {
         return None;
     }
-    let mut content = Content::new(ContentKind::UpuS10);
-    content.push("serviceIndicator", &text[..2]);
-    content.push("serial", &text[2..10]);
-    content.push("check", &text[10..11]);
-    content.push("country", &text[11..]);
-    Some(content)
+    let fields = [
+        ("serviceIndicator", 0..2),
+        ("serial", 2..10),
+        ("check", 10..11),
+        ("country", 11..13),
+    ];
+    Some(Content::cut(ContentKind::UpuS10, text, fields))
 }
 
 /// The officially assigned ISO 3166-1 alpha-2 codes.
@@ -301,20 +323,16 @@ fn is_country_code(code: &str) -> bool {
 /// (three digits). Other identification tags are not recognized.
 fn dpd(text: &str) -> Option<Content> {
     let rest = text.strip_prefix('%')?;
-    if rest.len() != 27
-        || !rest
-            .bytes()
-            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
-        || !rest[11..].bytes().all(|b| b.is_ascii_digit())
-    {
+    if rest.len() != 27 || !capitals_and_digits(rest) || !digits(&rest[11..]) {
         return None;
     }
-    let mut content = Content::new(ContentKind::Dpd);
-    content.push("postalCode", &rest[..7]);
-    content.push("parcelNumber", &rest[7..21]);
-    content.push("service", &rest[21..24]);
-    content.push("country", &rest[24..]);
-    Some(content)
+    let fields = [
+        ("postalCode", 0..7),
+        ("parcelNumber", 7..21),
+        ("service", 21..24),
+        ("country", 24..27),
+    ];
+    Some(Content::cut(ContentKind::Dpd, rest, fields))
 }
 
 /// Royal Mail Mailmark 2D item data (Data Matrix): `JGB `, information type,
@@ -335,17 +353,34 @@ fn mailmark_2d(text: &str) -> Option<Content> {
     {
         return None;
     }
-    let mut content = Content::new(ContentKind::Mailmark2D);
-    content.push("informationType", &text[4..5]);
-    content.push("version", &text[5..6]);
-    content.push("class", &text[6..7]);
-    content.push("supplyChain", &text[7..14]);
-    content.push("item", &text[14..22]);
-    content.push("destination", text[22..31].trim_end());
-    content.push("serviceType", &text[31..32]);
-    content.push("returnPostalCode", text[32..39].trim_end());
-    content.push("customerContent", text[45..].trim_end());
-    Some(content)
+    let fields = [
+        ("informationType", 4..5),
+        ("version", 5..6),
+        ("class", 6..7),
+        ("supplyChain", 7..14),
+        ("item", 14..22),
+        ("destination", 22..31),
+        ("serviceType", 31..32),
+        ("returnPostalCode", 32..39),
+        ("customerContent", 45..text.len()),
+    ];
+    Some(Content::cut(ContentKind::Mailmark2D, text, fields))
+}
+
+fn digits(text: &str) -> bool {
+    text.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn capitals_and_digits(text: &str) -> bool {
+    text.bytes()
+        .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+}
+
+/// The parts that aren't empty.
+fn joined<'a>(parts: impl IntoIterator<Item = &'a str>, between: &str) -> String {
+    let parts = parts.into_iter().map(str::trim);
+    let parts: Vec<&str> = parts.filter(|part| !part.is_empty()).collect();
+    parts.join(between)
 }
 
 fn single(kind: ContentKind, name: &str, value: &str) -> Content {
@@ -357,11 +392,11 @@ fn single(kind: ContentKind, name: &str, value: &str) -> Content {
 // ---------------------------------------------------------------- GS1
 
 /// Nonempty digits with a valid GS1 mod-10 check digit (GTIN, SSCC, GLN).
-pub(crate) fn gs1_check_digit(digits: &str) -> bool {
-    digits.bytes().all(|b| b.is_ascii_digit())
-        && digits.len().checked_sub(1).is_some_and(|n| {
-            gs1_check_value(&digits[..n]) == u32::from(digits.as_bytes()[n] - b'0')
-        })
+pub(crate) fn gs1_check_digit(text: &str) -> bool {
+    digits(text)
+        && text
+            .split_at_checked(text.len().wrapping_sub(1))
+            .is_some_and(|(body, check)| check.parse() == Ok(gs1_check_value(body)))
 }
 
 /// GS1 mod-10 check value of ASCII digits `body` (weights 3, 1, … from the right).
@@ -379,35 +414,25 @@ fn gs1_check_value(body: &str) -> u32 {
 /// fixed-length numeric AIs need exactly their length, identification keys a valid
 /// check digit, and every element a value.
 fn gs1_element_valid(ai: &str, value: &str) -> bool {
-    let digits = |range: std::ops::Range<usize>| {
-        value
-            .get(range)
-            .is_some_and(|part| part.bytes().all(|b| b.is_ascii_digit()))
-    };
+    // A key with its check digit, and what may follow it.
     let keyed = |key: usize, max: usize| {
         (key..=max).contains(&value.len()) && value.get(..key).is_some_and(gs1_check_digit)
     };
     match ai {
         // SSCC, GTIN, GLN, GSIN and GSRN: the whole value is the key.
-        "00" | "01" | "02" | "03" | "402" | "410" | "411" | "412" | "413" | "414" | "415"
-        | "416" | "417" | "8017" | "8018" => {
-            let length = match ai {
-                "00" | "8017" | "8018" => 18,
-                "01" | "02" | "03" => 14,
-                "402" => 17,
-                _ => 13,
-            };
-            value.len() == length && gs1_check_digit(value)
-        }
+        "00" | "8017" | "8018" => keyed(18, 18),
+        "01" | "02" | "03" => keyed(14, 14),
+        "402" => keyed(17, 17),
+        "410" | "411" | "412" | "413" | "414" | "415" | "416" | "417" => keyed(13, 13),
         // GDTI and GCN: a 13-digit key and an optional serial component.
         "253" => keyed(13, 30),
-        "255" => keyed(13, 25) && digits(13..value.len()),
+        "255" => keyed(13, 25) && digits(value),
         // GRAI: a zero, the 13-digit key and an optional serial component.
         "8003" => keyed(14, 30) && value.starts_with('0'),
         // ITIP: a GTIN and four piece digits.
-        "8006" => value.len() == 18 && keyed(14, 18) && digits(14..18),
+        "8006" => value.len() == 18 && keyed(14, 18) && digits(value),
         _ => match predefined_length(ai.as_bytes()) {
-            Some(length) => value.len() == length && digits(0..length),
+            Some(length) => value.len() == length && digits(value),
             None => !value.is_empty(),
         },
     }
@@ -433,11 +458,7 @@ fn gs1_elements(text: &str) -> Option<Content> {
                 .position(|&b| b == 0x1d)
                 .map_or(bytes.len(), |p| at + p),
         };
-        let value = text.get(at..end)?;
-        if !gs1_element_valid(ai, value) {
-            return None;
-        }
-        content.push(ai, value);
+        content.push_element(ai, text.get(at..end)?)?;
         at = end;
     }
     content.nonempty()
@@ -450,17 +471,9 @@ fn gs1_bracketed(text: &str) -> Option<Content> {
     while !rest.is_empty() {
         let inner = rest.strip_prefix('(')?;
         let close = inner.find(')')?;
-        let ai = &inner[..close];
-        if ai_length(ai.as_bytes()) != Some(ai.len()) {
-            return None;
-        }
         let after = &inner[close + 1..];
         let end = after.find('(').unwrap_or(after.len());
-        let value = &after[..end];
-        if !gs1_element_valid(ai, value) {
-            return None;
-        }
-        content.push(ai, value);
+        content.push_element(&inner[..close], &after[..end])?;
         rest = &after[end..];
     }
     content.nonempty()
@@ -506,10 +519,7 @@ fn digital_link(url: &str) -> Option<Content> {
         if ai == "01" && matches!(value.len(), 8 | 12 | 13) {
             value = format!("{value:0>14}");
         }
-        if ai_length(ai.as_bytes()) != Some(ai.len()) || !gs1_element_valid(&ai, &value) {
-            return None;
-        }
-        content.push(&ai, value);
+        content.push_element(&ai, &value)?;
     }
     content.push("url", url);
     Some(content)
@@ -519,43 +529,26 @@ fn digital_link(url: &str) -> Option<Content> {
 
 /// Decode `%XX` escapes; `+` stays literal (outside query strings).
 fn percent_decode(text: &str) -> String {
-    decode_escapes(text, false)
-}
-
-/// Decode a query-string value, where `+` encodes a space.
-fn query_decode(text: &str) -> String {
-    decode_escapes(text, true)
-}
-
-fn decode_escapes(text: &str, plus_as_space: bool) -> String {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        let hex = |b: u8| char::from(b).to_digit(16);
-        if bytes[i] == b'%'
-            && i + 2 < bytes.len()
-            && let (Some(h), Some(l)) = (hex(bytes[i + 1]), hex(bytes[i + 2]))
+    let mut rest = text.as_bytes();
+    let mut out = Vec::with_capacity(rest.len());
+    let hex = |b: u8| char::from(b).to_digit(16);
+    while let Some((&byte, after)) = rest.split_first() {
+        if let (b'%', [high, low, after @ ..]) = (byte, after)
+            && let (Some(high), Some(low)) = (hex(*high), hex(*low))
         {
-            out.push(u8::try_from(h * 16 + l).unwrap_or(b'?'));
-            i += 3;
+            out.push(u8::try_from(high * 16 + low).unwrap_or(b'?'));
+            rest = after;
         } else {
-            out.push(if plus_as_space && bytes[i] == b'+' {
-                b' '
-            } else {
-                bytes[i]
-            });
-            i += 1;
+            out.push(byte);
+            rest = after;
         }
     }
     String::from_utf8_lossy(&out).into_owned()
 }
 
-fn query_value<'a>(query: &'a str, key: &str) -> Option<&'a str> {
-    query.split('&').find_map(|parameter| {
-        let (k, v) = parameter.split_once('=')?;
-        k.eq_ignore_ascii_case(key).then_some(v)
-    })
+/// Decode a query-string value, where `+` encodes a space.
+fn query_decode(text: &str) -> String {
+    percent_decode(&text.replace('+', " "))
 }
 
 /// Whether `text` starts with `http://` or `https://`, in any case.
@@ -623,17 +616,9 @@ fn bookmark(url: &str, title: &str) -> Option<Content> {
 
 /// `content` with a nonempty `title` before or after its URL.
 fn titled(mut content: Content, title: &str, title_first: bool) -> Content {
-    let title = title.trim();
-    if content.kind == ContentKind::Url && !title.is_empty() {
-        let field = Field {
-            name: "title".into(),
-            value: title.into(),
-        };
-        if title_first {
-            content.fields.insert(0, field);
-        } else {
-            content.fields.push(field);
-        }
+    if content.kind == ContentKind::Url {
+        let at = if title_first { 0 } else { content.fields.len() };
+        content.insert(at, "title", title.trim());
     }
     content
 }
@@ -709,17 +694,8 @@ fn mailto(rest: &str) -> Option<Content> {
     for address in to.split(',') {
         content.push("to", percent_decode(address.trim()));
     }
-    for key in ["cc", "bcc"] {
-        if let Some(value) = query_value(query, key) {
-            content.push(key, query_decode(value));
-        }
-    }
-    if let Some(subject) = query_value(query, "subject") {
-        content.push("subject", query_decode(subject));
-    }
-    if let Some(body) = query_value(query, "body") {
-        content.push("body", query_decode(body));
-    }
+    let same = ["cc", "bcc", "subject", "body"].map(|name| (name, name));
+    content.push_query(query, &same);
     content.nonempty()
 }
 
@@ -789,12 +765,7 @@ fn sms_uri(rest: &str) -> Option<Content> {
     for number in number.split(',') {
         content.push("number", percent_decode(number.trim()));
     }
-    if let Some(subject) = query_value(query, "subject") {
-        content.push("subject", query_decode(subject));
-    }
-    if let Some(body) = query_value(query, "body") {
-        content.push("message", query_decode(body));
-    }
+    content.push_query(query, &[("subject", "subject"), ("body", "message")]);
     content.nonempty()
 }
 
@@ -814,65 +785,69 @@ fn geo(rest: &str) -> Option<Content> {
     if let Some(altitude) = values.next().filter(|a| a.parse::<f64>().is_ok()) {
         content.push("altitude", altitude);
     }
-    if let Some(q) = query_value(query, "q") {
-        content.push("query", query_decode(q));
-    }
+    content.push_query(query, &[("q", "query")]);
     Some(content)
 }
 
 fn wifi(rest: &str) -> Option<Content> {
-    let pairs = semicolon_pairs(rest);
-    let value = |key: &str| pairs.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone());
-    let ssid = value("S")?;
     let mut content = Content::new(ContentKind::Wifi);
-    content.push("ssid", ssid);
-    content.push("security", value("T").unwrap_or_default());
-    content.push("password", value("P").unwrap_or_default());
-    if let Some(hidden) = value("H") {
-        content.push("hidden", hidden.to_ascii_lowercase());
+    let mut pairs = semicolon_pairs(rest);
+    for (key, value) in &mut pairs {
+        if key == "H" {
+            value.make_ascii_lowercase();
+        }
     }
+    let value = |key: &str| {
+        pairs
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.as_str())
+    };
+    value("S")?;
     for (key, name) in [
+        ("S", "ssid"),
+        ("T", "security"),
+        ("P", "password"),
+        ("H", "hidden"),
         ("E", "eapMethod"),
         ("PH2", "phase2Method"),
         ("A", "anonymousIdentity"),
         ("I", "identity"),
     ] {
-        if let Some(v) = value(key) {
-            content.push(name, v);
-        }
+        content.push(name, value(key).unwrap_or_default());
     }
     Some(content)
 }
 
 // ---------------------------------------------------------------- contacts
 
+/// The field of a vCard or MECARD property.
+fn contact_field(property: &str) -> Option<&'static str> {
+    Some(match property {
+        "FN" => "name",
+        "ORG" => "organization",
+        "TITLE" => "title",
+        "TEL" | "TEL-AV" => "phone",
+        "EMAIL" => "email",
+        "ADR" => "address",
+        "URL" => "url",
+        "NOTE" => "note",
+        "BDAY" => "birthday",
+        "NICKNAME" => "nickname",
+        _ => return None,
+    })
+}
+
 fn mecard(rest: &str) -> Option<Content> {
     let mut content = Content::new(ContentKind::Contact);
     for (key, value) in semicolon_pairs(rest) {
-        let name = match key.as_str() {
-            "N" => {
-                // MECARD names are "Last,First".
-                let (last, first) = value.split_once(',').unwrap_or((&value, ""));
-                let full = if first.is_empty() {
-                    last.to_string()
-                } else {
-                    format!("{} {}", first.trim(), last.trim())
-                };
-                content.push("name", full);
-                continue;
-            }
-            "ORG" => "organization",
-            "TITLE" => "title",
-            "TEL" | "TEL-AV" => "phone",
-            "EMAIL" => "email",
-            "ADR" => "address",
-            "URL" => "url",
-            "NOTE" => "note",
-            "BDAY" => "birthday",
-            "NICKNAME" => "nickname",
-            _ => continue,
-        };
-        content.push(name, value);
+        if key == "N" {
+            // MECARD names are "Last,First".
+            let (last, first) = value.split_once(',').unwrap_or((&value, ""));
+            content.push("name", joined([first, last], " "));
+        } else if let Some(field) = contact_field(&key) {
+            content.push(field, value);
+        }
     }
     content.nonempty()
 }
@@ -901,15 +876,8 @@ fn bizcard(rest: &str) -> Option<Content> {
         };
         content.push(name, value);
     }
-    let name = format!("{} {}", first.trim(), last.trim());
-    if let Some(at) = name_at
-        && !name.trim().is_empty()
-    {
-        let field = Field {
-            name: "name".into(),
-            value: name.trim().into(),
-        };
-        content.fields.insert(at, field);
+    if let Some(at) = name_at {
+        content.insert(at, "name", joined([first.as_str(), &last], " "));
     }
     content.nonempty()
 }
@@ -964,48 +932,24 @@ fn vcard(text: &str) -> Option<Content> {
     let has_full_name = lines
         .iter()
         .any(|(name, v)| name == "FN" && !v.trim().is_empty());
-    for (name, value) in lines {
-        let field = match name.as_str() {
-            "FN" => "name",
+    for (name, mut value) in lines {
+        let mut field = contact_field(&name);
+        match name.as_str() {
             "N" if !has_full_name => {
                 // Family;Given;Additional;Prefix;Suffix
                 let parts: Vec<&str> = value.split(';').collect();
-                let ordered = [3, 1, 2, 0, 4]
-                    .iter()
-                    .filter_map(|&i| parts.get(i).map(|s| s.trim()))
-                    .filter(|s| !s.is_empty())
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                content.push("name", ordered);
-                continue;
+                let ordered = [3, 1, 2, 0, 4].iter();
+                let ordered = ordered.filter_map(|&part| parts.get(part).copied());
+                (field, value) = (Some("name"), joined(ordered, " "));
             }
-            "ORG" => {
-                content.push(
-                    "organization",
-                    value.replace(';', ", ").trim_end_matches(", "),
-                );
-                continue;
-            }
-            "ADR" => {
-                // PO box;extended;street;locality;region;postal code;country
-                let parts: Vec<&str> = value
-                    .split(';')
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .collect();
-                content.push("address", parts.join(", "));
-                continue;
-            }
-            "TITLE" => "title",
-            "TEL" => "phone",
-            "EMAIL" => "email",
-            "URL" => "url",
-            "NOTE" => "note",
-            "BDAY" => "birthday",
-            "NICKNAME" => "nickname",
-            _ => continue,
-        };
-        content.push(field, value);
+            // PO box;extended;street;locality;region;postal code;country
+            "ADR" => value = joined(value.split(';'), ", "),
+            "ORG" => value = value.replace(';', ", ").trim_end_matches(", ").into(),
+            _ => {}
+        }
+        if let Some(field) = field {
+            content.push(field, value);
+        }
     }
     content.nonempty()
 }
@@ -1097,18 +1041,14 @@ fn swiss_qr_bill(lines: &[&str]) -> Option<Content> {
 fn push_swiss_party(content: &mut Content, party: &str, lines: &[&str]) {
     let mut push = |part: &str, value: &str| content.push(&format!("{party}{part}"), value.trim());
     let structured = lines[0] == "S";
-    let joined = |a: &str, b: &str| format!("{a} {b}").trim().to_string();
-    let address_lines = if structured {
-        [joined(lines[2], lines[3]), joined(lines[4], lines[5])]
+    let address = if structured {
+        let [street, town] = [&lines[2..4], &lines[4..6]].map(|line| joined(line.to_vec(), " "));
+        joined([street.as_str(), &town], ", ")
     } else {
-        [lines[2].trim().to_string(), lines[3].trim().to_string()]
+        joined(lines[2..4].to_vec(), ", ")
     };
-    let address: Vec<String> = address_lines
-        .into_iter()
-        .filter(|s| !s.is_empty())
-        .collect();
     push("Name", lines[1]);
-    push("Address", &address.join(", "));
+    push("Address", &address);
     if structured {
         push("Street", lines[2]);
         push("BuildingNumber", lines[3]);
@@ -1120,18 +1060,17 @@ fn push_swiss_party(content: &mut Content, party: &str, lines: &[&str]) {
 
 /// A payment amount: one to nine digits, optionally a dot and one or two more.
 fn is_decimal_amount(amount: &str) -> bool {
-    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
-    let (units, cents) = match amount.split_once('.') {
-        Some((units, cents)) => (units, Some(cents)),
-        None => (amount, None),
-    };
-    units.len() <= 9 && digits(units) && cents.is_none_or(|c| c.len() <= 2 && digits(c))
+    let (units, cents) = amount.split_once('.').unwrap_or((amount, "0"));
+    (1..=9).contains(&units.len())
+        && (1..=2).contains(&cents.len())
+        && digits(units)
+        && digits(cents)
 }
 
 /// Swiss QR reference: 27 digits, the last a recursive mod-10 check digit.
 fn qr_reference_valid(reference: &str) -> bool {
     const TABLE: [u8; 10] = [0, 9, 4, 6, 8, 2, 7, 1, 3, 5];
-    if reference.len() != 27 || !reference.bytes().all(|b| b.is_ascii_digit()) {
+    if reference.len() != 27 || !digits(reference) {
         return false;
     }
     let (data, check) = reference.as_bytes().split_at(26);
@@ -1201,15 +1140,12 @@ fn upn_qr(lines: &[&str]) -> Option<Content> {
     }
     let length: usize = lines[..19].iter().map(|l| l.chars().count() + 1).sum();
     let control = lines[19];
-    if control.len() != 3
-        || !control.bytes().all(|b| b.is_ascii_digit())
-        || control.parse() != Ok(length)
-    {
+    if control.len() != 3 || !digits(control) || control.parse() != Ok(length) {
         return None;
     }
     let iban = lines[14].replace(' ', "");
     let amount = lines[8];
-    if !iban_valid(&iban) || amount.len() != 11 || !amount.bytes().all(|b| b.is_ascii_digit()) {
+    if !iban_valid(&iban) || amount.len() != 11 || !digits(amount) {
         return None;
     }
     let cents: u64 = amount.parse().ok()?;
@@ -1223,41 +1159,29 @@ fn upn_qr(lines: &[&str]) -> Option<Content> {
         "debtorStreet",
         "debtorTown",
     ];
-    for (name, line) in payer.iter().zip(&lines[1..8]) {
-        content.push(name, line.trim());
-    }
+    content.push_lines(&payer, &lines[1..8]);
     // Eleven zeros stand for an amount left blank.
     if cents > 0 {
         content.push("amount", format!("{}.{:02}", cents / 100, cents % 100));
         content.push("currency", "EUR");
     }
-    for (name, line) in ["paymentDate", "urgent", "purposeCode", "purpose", "dueDate"]
-        .iter()
-        .zip(&lines[9..14])
-    {
-        content.push(name, line.trim());
-    }
+    let payment = ["paymentDate", "urgent", "purposeCode", "purpose", "dueDate"];
+    content.push_lines(&payment, &lines[9..14]);
     content.push("iban", iban);
-    for (name, line) in [
+    let recipient = [
         "reference",
         "creditorName",
         "creditorStreet",
         "creditorTown",
-    ]
-    .iter()
-    .zip(&lines[15..19])
-    {
-        content.push(name, line.trim());
-    }
+    ];
+    content.push_lines(&recipient, &lines[15..19]);
     Some(content)
 }
 
 /// ISO 13616 IBAN shape and mod-97 check.
 fn iban_valid(iban: &str) -> bool {
     (15..=34).contains(&iban.len())
-        && iban
-            .bytes()
-            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+        && capitals_and_digits(iban)
         && iban.as_bytes()[..2].iter().all(u8::is_ascii_uppercase)
         && mod97(iban) == 1
 }
@@ -1304,10 +1228,7 @@ fn hibc(text: &str) -> Option<Content> {
         // The link character may itself be `/`, so it is removed first.
         let (data, link) = body.split_at(body.len().checked_sub(1)?);
         let (secondary, supplemental) = data.split_once('/').unwrap_or((data, ""));
-        match secondary.strip_prefix('$') {
-            Some(secondary) => hibc_secondary(&mut content, secondary, true)?,
-            None => hibc_secondary(&mut content, secondary, false)?,
-        }
+        hibc_secondary(&mut content, secondary)?;
         hibc_supplemental(&mut content, supplemental);
         content.push("link", link);
         return Some(content);
@@ -1317,9 +1238,7 @@ fn hibc(text: &str) -> Option<Content> {
     // Labeler (four characters, the first a letter), product (1 to 18) and the
     // unit of measure digit.
     if !(6..=23).contains(&primary.len())
-        || !primary
-            .bytes()
-            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+        || !capitals_and_digits(primary)
         || !primary.as_bytes()[0].is_ascii_uppercase()
         || !primary.as_bytes()[primary.len() - 1].is_ascii_digit()
     {
@@ -1329,10 +1248,7 @@ fn hibc(text: &str) -> Option<Content> {
     content.push("productId", &primary[4..primary.len() - 1]);
     content.push("unitOfMeasure", &primary[primary.len() - 1..]);
     if let Some(secondary) = parts.next().filter(|s| !s.is_empty()) {
-        match secondary.strip_prefix('$') {
-            Some(data) => hibc_secondary(&mut content, data, true)?,
-            None => hibc_secondary(&mut content, secondary, false)?,
-        }
+        hibc_secondary(&mut content, secondary)?;
     }
     hibc_supplemental(&mut content, parts.next().unwrap_or(""));
     Some(content)
@@ -1357,55 +1273,49 @@ fn hibc_julian_secondary(text: &str) -> bool {
         && b.iter().any(u8::is_ascii_uppercase)
 }
 
-/// Secondary data after its leading `$` (`flagged`: `$$` lot or `$$+` serial
-/// with quantity and expiry flags; otherwise `$+` serial or `$` lot only), or
-/// the Julian form without `$`: a YYJJJ expiry and the lot.
-fn hibc_secondary(content: &mut Content, data: &str, after_dollar: bool) -> Option<()> {
-    let (serial, rest) = if let Some(rest) = data.strip_prefix("$+") {
-        (true, rest)
-    } else if let Some(rest) = data.strip_prefix('$') {
-        (false, rest)
-    } else {
-        if let Some(serial) = data.strip_prefix('+').filter(|_| after_dollar) {
-            content.push("serial", serial);
-        } else if !after_dollar
-            && data.len() >= 5
-            && data.as_bytes()[..5].iter().all(u8::is_ascii_digit)
-        {
-            push_hibc_expiry(content, &data[..5], "YYJJJ");
-            content.push("lot", &data[5..]);
-        } else {
-            content.push("lot", data);
-        }
+/// Secondary data: `$$` lot or `$$+` serial with quantity and expiry flags, `$` lot
+/// or `$+` serial without them, or the Julian form without `$`: a YYJJJ expiry and
+/// the lot.
+fn hibc_secondary(content: &mut Content, data: &str) -> Option<()> {
+    let Some(data) = data.strip_prefix('$') else {
+        let (expiry, lot) = data
+            .split_at_checked(5)
+            .filter(|(expiry, _)| digits(expiry))
+            .unwrap_or(("", data));
+        push_hibc_expiry(content, expiry, "YYJJJ");
+        content.push("lot", lot);
         return Some(());
     };
-    let key = if serial { "serial" } else { "lot" };
-    let mut rest = rest;
-    // Quantity flags of labels printed before version 2.6.
-    if rest.starts_with('8') || rest.starts_with('9') {
-        let digits = if rest.starts_with('8') { 2 } else { 5 };
-        let quantity = rest.get(1..=digits)?;
-        push_hibc_quantity(content, quantity)?;
-        rest = &rest[1 + digits..];
-    }
-    // Flag length (the month's first digit of MMYY is its own flag) and format.
-    let layout = match rest.as_bytes().first() {
-        Some(b'0' | b'1') => Some((0, "MMYY")),
-        Some(b'2') => Some((1, "MMDDYY")),
-        Some(b'3') => Some((1, "YYMMDD")),
-        Some(b'4') => Some((1, "YYMMDDHH")),
-        Some(b'5') => Some((1, "YYJJJ")),
-        Some(b'6') => Some((1, "YYJJJHH")),
-        Some(b'7') => Some((1, "")),
-        _ => None,
+    let (flagged, data) = match data.strip_prefix('$') {
+        Some(data) => (true, data),
+        None => (false, data),
     };
-    if let Some((flag, format)) = layout {
-        let expiry = rest.get(flag..flag + format.len())?;
-        if !expiry.bytes().all(|b| b.is_ascii_digit()) {
-            return None;
+    let (key, mut rest) = match data.strip_prefix('+') {
+        Some(serial) => ("serial", serial),
+        None => ("lot", data),
+    };
+    if flagged {
+        // Quantity flags of labels printed before version 2.6.
+        if let Some(b'8' | b'9') = rest.as_bytes().first() {
+            let end = if rest.starts_with('8') { 3 } else { 6 };
+            push_hibc_quantity(content, rest.get(1..end)?)?;
+            rest = &rest[end..];
         }
+        // Flag length (the month's first digit of MMYY is its own flag) and format.
+        let (flag, format) = match rest.as_bytes().first() {
+            Some(b'0' | b'1') => (0, "MMYY"),
+            Some(b'2') => (1, "MMDDYY"),
+            Some(b'3') => (1, "YYMMDD"),
+            Some(b'4') => (1, "YYMMDDHH"),
+            Some(b'5') => (1, "YYJJJ"),
+            Some(b'6') => (1, "YYJJJHH"),
+            Some(b'7') => (1, ""),
+            _ => (0, ""),
+        };
+        let end = flag + format.len();
+        let expiry = rest.get(flag..end).filter(|expiry| digits(expiry))?;
         push_hibc_expiry(content, expiry, format);
-        rest = &rest[flag + format.len()..];
+        rest = &rest[end..];
     }
     content.push(key, rest);
     Some(())
@@ -1414,14 +1324,19 @@ fn hibc_secondary(content: &mut Content, data: &str, after_dollar: bool) -> Opti
 /// Supplemental data: `/`-separated values, each after a data identifier. A
 /// value with another identifier or an unexpected form is kept whole.
 fn hibc_supplemental(content: &mut Content, data: &str) {
-    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
-    let eight_digits = |s: &str| s.len() == 8 && digits(s);
     for item in data.split('/') {
-        if let Some(value) = item.strip_prefix("16D").filter(|v| eight_digits(v)) {
+        let date = |identifier: &str| {
+            let date = item.strip_prefix(identifier)?;
+            (date.len() == 8 && digits(date)).then_some(date)
+        };
+        if let Some(value) = date("16D") {
             content.push("manufactureDate", value);
-        } else if let Some(value) = item.strip_prefix("14D").filter(|v| eight_digits(v)) {
+        } else if let Some(value) = date("14D") {
             push_hibc_expiry(content, value, "YYYYMMDD");
-        } else if let Some(value) = item.strip_prefix('Q').filter(|v| v.len() <= 5 && digits(v)) {
+        } else if let Some(value) = item.strip_prefix('Q')
+            && (1..=5).contains(&value.len())
+            && digits(value)
+        {
             push_hibc_quantity(content, value);
         } else if let Some(value) = item.strip_prefix('S').filter(|v| !v.is_empty()) {
             content.push("serial", value);
@@ -1441,7 +1356,7 @@ fn push_hibc_expiry(content: &mut Content, expiry: &str, format: &str) {
 
 /// A quantity without leading zeros; `None` unless all digits.
 fn push_hibc_quantity(content: &mut Content, quantity: &str) -> Option<()> {
-    if !quantity.bytes().all(|b| b.is_ascii_digit()) {
+    if !digits(quantity) {
         return None;
     }
     let trimmed = quantity.trim_start_matches('0');
@@ -1462,17 +1377,16 @@ fn isbn(text: &str) -> Option<Content> {
     let label = text.get(..9).unwrap_or(text).to_ascii_uppercase();
     // The written number, whether it is labelled, and the length its label names.
     let (number, labelled, length) = if label.starts_with("URN:ISBN:") {
-        (&text[9..], true, None)
+        (&text[9..], true, None::<usize>)
     } else if label.starts_with("ISBN") {
         let rest = &text[4..];
         let named = rest.strip_prefix('-').unwrap_or(rest);
         let (rest, length) = match named.get(..2) {
             // `ISBN13 978…` and `ISBN-13 978…`; `ISBN 13…` stays a number.
-            Some("13") if named.len() < rest.len() || named[2..].starts_with([':', ' ']) => {
-                (&named[2..], Some(13))
-            }
-            Some("10") if named.len() < rest.len() || named[2..].starts_with([':', ' ']) => {
-                (&named[2..], Some(10))
+            Some(length @ ("13" | "10"))
+                if named.len() < rest.len() || named[2..].starts_with([':', ' ']) =>
+            {
+                (&named[2..], length.parse().ok())
             }
             _ => (rest, None),
         };
@@ -1587,15 +1501,16 @@ fn vin(text: &str) -> Option<Content> {
     {
         return None;
     }
-    let mut content = Content::new(ContentKind::Vin);
-    content.push("vin", vin);
-    content.push("wmi", &vin[..3]);
-    content.push("vds", &vin[3..9]);
-    content.push("vis", &vin[9..]);
-    content.push("modelYear", &vin[9..10]);
-    content.push("plant", &vin[10..11]);
-    content.push("serial", &vin[11..]);
-    Some(content)
+    let fields = [
+        ("vin", 0..17),
+        ("wmi", 0..3),
+        ("vds", 3..9),
+        ("vis", 9..17),
+        ("modelYear", 9..10),
+        ("plant", 10..11),
+        ("serial", 11..17),
+    ];
+    Some(Content::cut(ContentKind::Vin, vin, fields))
 }
 
 // ---------------------------------------------------------------- AAMVA
@@ -1606,7 +1521,7 @@ fn aamva(text: &str) -> Option<Content> {
     let after = &text[header + 5..];
     let iin = after.get(..6)?;
     let version = after.get(6..8)?;
-    if !iin.bytes().all(|b| b.is_ascii_digit()) || !version.bytes().all(|b| b.is_ascii_digit()) {
+    if !digits(iin) || !digits(version) {
         return None;
     }
     let mut content = Content::new(ContentKind::Aamva);
