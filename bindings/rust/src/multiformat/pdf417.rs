@@ -882,8 +882,9 @@ impl Unread {
 }
 
 /// Read a localized proposal from an upright crop at `scale` times its size: laid out along
-/// its rows, if they slope, or as it was localized; by template matching too, with the rows
-/// from right to left if `reversed`, if `rereads` allow.
+/// its rows, if they slope, or as it was localized; by template matching too, if `rereads`
+/// allow, but for only one crop that shows row indicators. The rows run from right to left if
+/// `reversed`.
 fn read_proposal(
     gray: &[u8],
     (w, h): (usize, usize),
@@ -902,10 +903,12 @@ fn read_proposal(
         let level = [left_top, moved(top), moved(bottom), left_bottom];
         pdf_localize::rectify(gray, w, h, level, scale)
     });
+    let allowed = rereads.as_ref().map(|unread| unread.left);
     for (pixels, width, height, mut t) in level.into_iter().chain([crop]) {
         let mut found = read_rows(&pixels, width, height, reversed);
         if found.is_empty()
             && let Some(rereads) = &mut rereads
+            && Some(rereads.left) == allowed
         {
             let mut read = |pixels: &[u8], size: (usize, usize), t: &[f32; 8]| {
                 let shown = |[x, y]: [f32; 2]| {
@@ -1360,20 +1363,46 @@ mod tests {
     }
 
     #[test]
+    fn a_symbol_whose_rows_slope_is_matched_in_one_crop() {
+        // The rows sink over the symbol, and no codeword is left between the row indicators.
+        let (pixels, w, h) = grid::tests::render(true, 3., 1.);
+        let mut sloping = vec![255; w * (h + 24)];
+        for (i, value) in sloping.iter_mut().enumerate() {
+            let (x, y) = (i % w, i / w);
+            let codeword = (30 + 34 * 3..w - 30 - 35 * 3).contains(&x);
+            if let Some(y) = y.checked_sub(x * 24 / w).filter(|&y| y < h && !codeword) {
+                *value = pixels[y * w + x];
+            }
+        }
+        let size = (w, h + 24);
+        assert!(drift::measure(&sloping, size.0, size.1).is_some());
+        let [right, bottom] = [size.0, size.1].map(usize_f32);
+        let polygon = [[0., 0.], [right, 0.], [right, bottom], [0., bottom]];
+        let mut rereads = Unread::new(9);
+        let reads = read_proposal(&sloping, size, polygon, 1., false, Some(&mut rereads)).unwrap();
+        assert!(reads.is_empty());
+        assert_eq!(rereads.left, 8);
+    }
+
+    #[test]
     fn a_crop_laid_out_along_other_print_reads_as_it_was_localized() {
         // Stripes below the symbol slope, and its own rows do not.
-        let (mut pixels, w, h) = grid::tests::render(true, 3., 1.);
-        let below = (0..w * 2 * h).map(|i| (i / w + i % w * 24 / w) / 6 % 2 == 0);
-        pixels.extend(below.map(|dark| if dark { 0 } else { 255 }));
-        let h = 3 * h;
-        let drift = drift::measure(&pixels, w, h).unwrap();
-        assert!((drift + 24.).abs() < 3., "{drift}");
-        let [right, bottom] = [w, h].map(usize_f32);
-        let polygon = [[0., 0.], [right, 0.], [right, bottom], [0., bottom]];
-        let mut rereads = Unread::new(2);
-        let reads = read_proposal(&pixels, (w, h), polygon, 1., false, Some(&mut rereads)).unwrap();
-        assert_eq!(reads.len(), 1);
-        assert_eq!(reads[0].text, grid::tests::TEXT);
+        // Template matching alone reads the blurred one.
+        for blur in [1., 2.] {
+            let (mut pixels, w, h) = grid::tests::render(true, 3., blur);
+            let below = (0..w * 2 * h).map(|i| (i / w + i % w * 24 / w) / 6 % 2 == 0);
+            pixels.extend(below.map(|dark| if dark { 0 } else { 255 }));
+            let h = 3 * h;
+            let drift = drift::measure(&pixels, w, h).unwrap();
+            assert!((drift + 24.).abs() < 3., "{drift}");
+            let [right, bottom] = [w, h].map(usize_f32);
+            let polygon = [[0., 0.], [right, 0.], [right, bottom], [0., bottom]];
+            let mut rereads = Unread::new(2);
+            let reads =
+                read_proposal(&pixels, (w, h), polygon, 1., false, Some(&mut rereads)).unwrap();
+            assert_eq!(reads.len(), 1);
+            assert_eq!(reads[0].text, grid::tests::TEXT);
+        }
     }
 
     #[test]
