@@ -1,9 +1,8 @@
 //! The typed evidence of a read that all readers share.
 use crate::Format;
 use crate::multiformat::formats::{
-    AZTEC, CODABAR, CODE39, CODE93, CODE128, DATA_BAR, DATA_BAR_EXPANDED, DATA_MATRIX, DOT_CODE,
-    EAN8, EAN13, ITF, MAXI_CODE, MICRO_PDF417, MICRO_QR_CODE, PDF417, QR_CODE, RETAIL_MASK,
-    RMQR_CODE, UPCA,
+    AZTEC, CODABAR, CODE39, CODE93, CODE128, DATA_BAR, DATA_BAR_EXPANDED, DATA_MATRIX, EAN8, EAN13,
+    ITF, MAXI_CODE, MICRO_PDF417, PDF417, RETAIL_MASK, UPCA,
 };
 use crate::multiformat::{Detection, StructuredAppend, linear};
 use crate::scanner::Quad;
@@ -49,22 +48,8 @@ pub(crate) struct Read {
 /// Defer the early return until a checked long linear symbol has three supporting rows.
 pub(crate) const FIRST_LINEAR_SUPPORT: u64 = 3;
 
-/// Code 39 has no required checksum, so ending a scan on it takes more agreeing rows.
-const FIRST_CODE39_SUPPORT: u64 = 6;
-
-/// Formats of which one read ends a first-hit scan.
-const MATRIX_FIRST: u64 = QR_CODE
-    | MICRO_QR_CODE
-    | RMQR_CODE
-    | DATA_MATRIX
-    | AZTEC
-    | MAXI_CODE
-    | PDF417
-    | MICRO_PDF417
-    | DOT_CODE;
-pub(crate) fn matrix_first(format: Format) -> bool {
-    format as u64 & MATRIX_FIRST != 0
-}
+/// Code 39 and others have no required check digit: ending a scan on them takes more rows.
+pub(crate) const FIRST_WEAK_SUPPORT: u64 = 6;
 
 /// Whether `format` is one of the EAN and UPC formats.
 pub(crate) fn is_retail(format: Format) -> bool {
@@ -92,12 +77,12 @@ impl Read {
         }
     }
 
+    /// Whether enough rows agree on this linear read to end a first-hit scan.
     pub(crate) fn can_stop_early(&self) -> bool {
         const CHECKED: u64 = EAN13 | UPCA | EAN8 | CODE128 | CODE93 | DATA_BAR | DATA_BAR_EXPANDED;
         let is_in = |mask| self.format as u64 & mask != 0;
-        matrix_first(self.format)
-            || is_in(CHECKED) && self.support >= FIRST_LINEAR_SUPPORT
-            || is_in(CODE39 | ITF | CODABAR) && self.support >= FIRST_CODE39_SUPPORT
+        is_in(CHECKED) && self.support >= FIRST_LINEAR_SUPPORT
+            || is_in(CODE39 | ITF | CODABAR) && self.support >= FIRST_WEAK_SUPPORT
     }
 
     #[cfg(test)]
@@ -198,16 +183,16 @@ impl Region {
 
 #[cfg(test)]
 mod tests {
-    use super::{FIRST_CODE39_SUPPORT, Read};
+    use super::{FIRST_WEAK_SUPPORT, Read};
     use crate::Format;
 
     #[test]
     fn code39_needs_more_rows_than_checked_formats_to_end_a_scan() {
         let mut read = Read::ean13([0; 13], [[0.0; 2]; 4], 0);
         read.format = Format::Code39;
-        read.support = FIRST_CODE39_SUPPORT - 1;
+        read.support = FIRST_WEAK_SUPPORT - 1;
         assert!(!read.can_stop_early());
-        read.support = FIRST_CODE39_SUPPORT;
+        read.support = FIRST_WEAK_SUPPORT;
         assert!(read.can_stop_early());
     }
 }

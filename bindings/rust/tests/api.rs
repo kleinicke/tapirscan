@@ -627,29 +627,6 @@ fn code128_bits() -> String {
         .collect()
 }
 
-#[test]
-fn first_hit_reads_a_linear_symbol_with_2d_formats_selected() {
-    let (pixels, width, height) = bars_image(&code128_bits());
-    for &mode in compiled_modes() {
-        for parallel in [false, true] {
-            let mut scanner = Scanner::new(ScannerOptions {
-                mode,
-                formats: Format::Code128 | Format::QrCode,
-                parallel,
-                ..ScannerOptions::default()
-            });
-            let first = ScanOptions {
-                stop_after_first: true,
-                ..ScanOptions::default()
-            };
-            let image = Image::gray(&pixels, width, height);
-            let result = scanner.scan_with_options(image, first).unwrap();
-            let texts: Vec<_> = result.barcodes.iter().map(|b| b.text.as_str()).collect();
-            assert_eq!(texts, ["AB"], "{mode:?} parallel={parallel}");
-        }
-    }
-}
-
 fn itf_bits(digits: &str) -> String {
     const WIDTHS: [&str; 10] = [
         "nnwwn", "wnnnw", "nwnnw", "wwnnn", "nnwnw", "wnwnn", "nwwnn", "nnnww", "wnnwn", "nwnwn",
@@ -668,47 +645,38 @@ fn itf_bits(digits: &str) -> String {
 }
 
 #[test]
-fn first_hit_reads_itf_with_2d_formats_selected() {
-    let (pixels, width, height) = bars_image(&itf_bits("12345678"));
-    for &mode in compiled_modes() {
-        let mut scanner = Scanner::new(ScannerOptions {
-            mode,
-            formats: Format::Itf | Format::QrCode,
-            ..ScannerOptions::default()
-        });
-        let first = ScanOptions {
-            stop_after_first: true,
-            ..ScanOptions::default()
-        };
-        let image = Image::gray(&pixels, width, height);
-        let result = scanner.scan_with_options(image, first).unwrap();
-        let texts: Vec<_> = result.barcodes.iter().map(|b| b.text.as_str()).collect();
-        assert_eq!(texts, ["12345678"], "{mode:?}");
-    }
-}
-
-#[test]
-fn first_hit_reads_code39_and_converts_pharmacy_numbers() {
-    let (pixels, width, height) = bars_image(PZN_BITS);
-    for &mode in compiled_modes() {
-        for (formats, text) in [
-            (Format::Code39 | Format::QrCode, "-02532876"),
-            (Format::Pzn | Format::QrCode, "02532876"),
-            (Format::Code39 | Format::Pzn | Format::QrCode, "02532876"),
-        ] {
-            let mut scanner = Scanner::new(ScannerOptions {
-                mode,
-                formats,
-                ..ScannerOptions::default()
-            });
-            let first = ScanOptions {
-                stop_after_first: true,
-                ..ScanOptions::default()
-            };
-            let image = Image::gray(&pixels, width, height);
-            let result = scanner.scan_with_options(image, first).unwrap();
-            let texts: Vec<_> = result.barcodes.iter().map(|b| b.text.as_str()).collect();
-            assert_eq!(texts, [text], "{mode:?}");
+fn first_hit_reads_linear_symbols_with_2d_formats_selected() {
+    let pzn = || PZN_BITS.to_string();
+    let cases = [
+        (Format::Code128.into(), code128_bits(), "AB"),
+        (Format::Itf.into(), itf_bits("12345678"), "12345678"),
+        (Format::MsiPlessey.into(), msi_bits("1234567"), "1234567"),
+        (Format::Code39.into(), pzn(), "-02532876"),
+        (Format::Pzn.into(), pzn(), "02532876"),
+        (Format::Code39 | Format::Pzn, pzn(), "02532876"),
+    ];
+    let frames = cases.map(|(formats, bits, text)| (formats, bars_image(&bits), text));
+    // A Code 39 symbol that was not asked for lies above the pharmacy number.
+    let passed_by = above(&bars_image(CODE32_BITS), PZN_BITS);
+    let passed_by = (Format::Pzn.into(), passed_by, "02532876");
+    for (formats, (pixels, width, height), text) in frames.into_iter().chain([passed_by]) {
+        for &mode in compiled_modes() {
+            for parallel in [false, true] {
+                let mut scanner = Scanner::new(ScannerOptions {
+                    mode,
+                    formats: formats | Format::QrCode,
+                    parallel,
+                    ..ScannerOptions::default()
+                });
+                let first = ScanOptions {
+                    stop_after_first: true,
+                    ..ScanOptions::default()
+                };
+                let image = Image::gray(&pixels, width, height);
+                let result = scanner.scan_with_options(image, first).unwrap();
+                let texts: Vec<_> = result.barcodes.iter().map(|b| b.text.as_str()).collect();
+                assert_eq!(texts, [text], "{mode:?} parallel={parallel}");
+            }
         }
     }
 }
@@ -1500,6 +1468,40 @@ fn parallel_option_leaves_results_unchanged() {
     }
 }
 
+#[test]
+fn threads_do_not_change_the_first_hit() {
+    // A Data Matrix symbol and right of it a Micro QR Code, which a scan looks for first.
+    let (matrix, width, height) = blurred_data_matrix([8, 8], 0, 0);
+    let mut pixels = Vec::new();
+    for (y, row) in matrix.chunks(width).enumerate() {
+        pixels.extend_from_slice(row);
+        let cells = MICRO_QR_M1.get((y / 8).wrapping_sub(5));
+        pixels.extend((0..width).map(|x| {
+            let cell = cells.and_then(|cells| cells.as_bytes().get((x / 8).wrapping_sub(5)));
+            if cell == Some(&b'#') { 0 } else { 255 }
+        }));
+    }
+    let image = Image::gray(&pixels, 2 * width, height);
+    for &mode in compiled_modes() {
+        for parallel in [true, false] {
+            let mut scanner = Scanner::new(ScannerOptions {
+                mode,
+                formats: Format::DataMatrix | Format::MicroQrCode,
+                parallel,
+                ..ScannerOptions::default()
+            });
+            assert_eq!(scanner.scan(image).unwrap().barcodes.len(), 2, "{mode:?}");
+            let first = ScanOptions {
+                stop_after_first: true,
+                ..ScanOptions::default()
+            };
+            let first = scanner.scan_with_options(image, first).unwrap();
+            let texts: Vec<_> = first.values().collect();
+            assert_eq!(texts, ["12345"], "{mode:?} parallel={parallel}");
+        }
+    }
+}
+
 /// The EAN-13 fixture with its bars sheared sideways by `shear` pixels per row.
 fn sheared_fixture(shear: usize, width: usize, height: usize) -> Vec<u8> {
     let mut pixels = vec![255; width * height];
@@ -1606,17 +1608,22 @@ fn retail_and_code39_frame() -> (Vec<u8>, usize, usize) {
 
 /// An EAN-13 above a second linear symbol with the given modules.
 fn retail_above(bits: &str) -> (Vec<u8>, usize, usize) {
-    let (retail, retail_width, retail_height) = fixture(false);
+    above(&fixture(false), bits)
+}
+
+/// The `first` frame above a linear symbol with the given modules.
+fn above(first: &(Vec<u8>, usize, usize), bits: &str) -> (Vec<u8>, usize, usize) {
+    let &(ref upper, first_width, first_height) = first;
     let (other, other_width, other_height) = bars_image(bits);
-    let width = retail_width.max(other_width);
-    let height = retail_height + other_height + 20;
+    let width = first_width.max(other_width);
+    let height = first_height + other_height + 20;
     let mut pixels = vec![255; width * height];
-    for y in 0..retail_height {
-        pixels[y * width..y * width + retail_width]
-            .copy_from_slice(&retail[y * retail_width..(y + 1) * retail_width]);
+    for y in 0..first_height {
+        pixels[y * width..y * width + first_width]
+            .copy_from_slice(&upper[y * first_width..(y + 1) * first_width]);
     }
     for y in 0..other_height {
-        let row = (retail_height + 20 + y) * width;
+        let row = (first_height + 20 + y) * width;
         pixels[row..row + other_width]
             .copy_from_slice(&other[y * other_width..(y + 1) * other_width]);
     }

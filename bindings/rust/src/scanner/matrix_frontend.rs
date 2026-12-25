@@ -1,6 +1,7 @@
 //! Runs the matrix readers, and groups of formats, on threads of their own where that is allowed.
 use crate::multiformat::matrix_readers::{self, Reader, Run};
 use crate::multiformat::{Request, Scan, binarization, regions};
+
 /// Stack for reader threads, sized like a typical main-thread stack.
 const READER_STACK: usize = 8 << 20;
 
@@ -58,8 +59,12 @@ fn parallel_readers(
         let binary_images = &mut shared.clone();
         matrix_readers::read_all(&[reader], image, size, request, false, binary_images)
     });
+    let stop_on_read = STOP_ON_READ.with(std::cell::Cell::get);
     let (mut reads, mut limited, mut merged) = Run::default();
     for (mut found, stopped, regions) in runs {
+        if stop_on_read && !reads.is_empty() {
+            break;
+        }
         reads.append(&mut found);
         limited |= stopped;
         merged.limited |= regions.limited;
@@ -73,8 +78,8 @@ thread_local! {
     static STOP_ON_READ: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Run `body` so that readers in one group that run one after another stop at the
-/// first reader that finds a read. Only a first-hit scan wants this.
+/// Run `body` so that a group of readers reports nothing after the first one with a read,
+/// and those that run one after another stop there. Only a first-hit scan wants this.
 pub(crate) fn stopping_on_read<T>(body: impl FnOnce() -> T) -> T {
     struct Restore(bool);
     impl Drop for Restore {
@@ -117,13 +122,30 @@ pub(crate) fn concurrent(
     groups: &[(u64, usize)],
     scan: &(dyn Fn(u64, usize) -> Scan + Sync),
 ) -> Vec<Scan> {
+    concurrent_until(groups, scan, |_| false)
+}
+
+/// [`concurrent`] up to the first scan that is the `last` one: threads scan the further groups,
+/// too, but these are left out.
+pub(crate) fn concurrent_until(
+    groups: &[(u64, usize)],
+    scan: &(dyn Fn(u64, usize) -> Scan + Sync),
+    last: impl Fn(&Scan) -> bool,
+) -> Vec<Scan> {
     let scan = |(selected, level)| scan(selected, level);
+    let mut found = Vec::new();
+    let mut ends = |scan: Scan| {
+        let is_last = last(&scan);
+        found.push(scan);
+        is_last
+    };
     if parallel_enabled() {
         // Callers put their heaviest group last.
-        on_threads(groups, &scan)
+        on_threads(groups, &scan).into_iter().any(&mut ends);
     } else {
-        groups.iter().copied().map(scan).collect()
+        groups.iter().copied().map(scan).any(&mut ends);
     }
+    found
 }
 
 /// Scan the matrix readers of `request`. On one thread they use `binary_images`, a threshold
@@ -159,7 +181,7 @@ fn scan_with(
 
 #[cfg(test)]
 mod tests {
-    use super::{concurrent, scan_with};
+    use super::{concurrent, concurrent_until, scan_with, with_parallel};
     use crate::Format;
     use crate::multiformat::formats::{AZTEC, DATA_MATRIX, MAXI_CODE, PDF417, QR_CODE};
     use crate::multiformat::{Detection, Scan, binarization};
@@ -202,6 +224,12 @@ mod tests {
         assert_eq!(texts(&groups), ["7 1", "2 0", "5 3"]);
         assert_eq!(texts(&groups[..1]), ["7 1"]);
         assert!(concurrent(&[], &scan).is_empty());
+        // Up to the scan of the group 2, with threads and without.
+        for parallel in [true, false] {
+            let ends = |scan: &Scan| scan.barcodes[0].text == "2 0";
+            let scans = with_parallel(parallel, || concurrent_until(&groups, &scan, ends));
+            assert_eq!(scans.len(), 2);
+        }
     }
 
     #[test]

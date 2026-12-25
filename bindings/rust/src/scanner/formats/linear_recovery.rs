@@ -1,36 +1,27 @@
 //! Ordered, bounded recovery of linear symbols inside localized source regions.
 use super::{
-    BOXED_LINEAR, PRIMARY_RETAIL, SHORT_RETAIL, first_result, is_label_sheet_sized, is_large_frame,
-    is_linear_read, requested,
+    BOXED_LINEAR, Found, SHORT_RETAIL, is_label_sheet_sized, is_large_frame, is_linear_read,
+    requested,
 };
 use crate::Format;
 use crate::multiformat::formats::{
-    CODABAR, CODE11, CODE39, CODE93, CODE128, DATA_BAR, DATA_BAR_EXPANDED, DATALOGIC25, EAN8,
-    IATA25, INDUSTRIAL25, ITF, LINEAR_MASK, MATRIX25, MSI_PLESSEY, PHARMACODE, RETAIL_MASK,
-    TELEPEN_NUMERIC, UPCE,
+    CODABAR, CODE11, DATALOGIC25, IATA25, INDUSTRIAL25, ITF, MATRIX25, MSI_PLESSEY, PHARMACODE,
+    RETAIL_MASK, TELEPEN_NUMERIC, UPCE,
 };
 use crate::multiformat::numeric::{f64_f32, usize_f64};
 use crate::multiformat::{fast_profile, stripes};
 use crate::scanner::geometry::overlap_quads;
-use crate::scanner::read::{Read, Region};
+use crate::scanner::pipeline::Voted;
+use crate::scanner::read::Read;
+use crate::scanner::segment_voting;
 use crate::scanner::{
     Gray, Proposal, Quad, SHEET_READS, ScanOptions, Scanner, even_light, fast_linear,
-    linear_duplicates, pipeline, segment_voting, signal_recovery, texture,
+    linear_duplicates, pipeline, signal_recovery, texture,
 };
 
 /// Boxes that, with half of [`crate::SHEET_READS`] read from them, also mark a sheet: rotated
 /// symbols spend the shared recovery budgets before eight of them are read.
 const SHEET_BOXES: usize = 16;
-
-/// Whether a first-hit scan already has a read that survives the final checks.
-fn stops_here(image: Gray<'_>, reads: &[Read], found: &[Read], options: ScanOptions) -> bool {
-    if !options.stop_after_first || !reads.iter().chain(found).any(Read::can_stop_early) {
-        return false;
-    }
-    let all: Vec<_> = reads.iter().chain(found).cloned().collect();
-    let start = crate::timer::Timer::start();
-    first_result(image, &all, &[], None, options, &start).is_some()
-}
 
 /// Outlines that do not overlap an earlier one of them: the physical symbols of reads,
 /// where several boxes of one symbol can each read it.
@@ -75,17 +66,6 @@ const FINE_ITF_DIGITS: usize = 8;
 const SHEET_ITF_DIGITS: usize = 6;
 /// Largest residual of MSI fitted to the gray levels of such a box.
 const FINE_MSI_RESIDUAL: f64 = 0.04;
-
-/// Linear formats for which one localized pass can end a first-hit scan.
-const FIRST_PASS_LINEAR: u64 = PRIMARY_RETAIL
-    | EAN8
-    | CODE128
-    | CODE93
-    | CODE39
-    | ITF
-    | CODABAR
-    | DATA_BAR
-    | DATA_BAR_EXPANDED;
 
 /// Read the linear formats of `mask` in `boxes` of a second vote, then from the gray levels of
 /// those still unread and not often `missed` the formats other than EAN/UPC. Such boxes include
@@ -296,45 +276,18 @@ impl Scanner {
         reads
     }
 
-    /// The matrix readers take most of the time of a mixed selection. Before them, a
-    /// first-hit scan decodes the voted boxes for these linear formats.
-    pub(super) fn first_linear(
-        &mut self,
-        image: Gray<'_>,
-        options: ScanOptions,
-        mask: u64,
-    ) -> Option<crate::types::EngineScan> {
-        if !options.stop_after_first || mask & FIRST_PASS_LINEAR == 0 || mask & !LINEAR_MASK == 0 {
-            return None;
-        }
-        let start = crate::timer::Timer::start();
-        let mut profiles = std::mem::take(&mut self.fast_profiles);
-        let mask = mask & FIRST_PASS_LINEAR;
-        let found = profiles.with_source_cache(image, |sampler| {
-            let voted = segment_voting::localize(image, options.effort, sampler);
-            fast_linear::recover_proposals(image, &voted.proposals, mask, sampler)
-        });
-        self.fast_profiles = profiles;
-        let (reads, mut regions) = found;
-        if !options.include_regions {
-            regions.clear();
-        }
-        first_result(image, &reads, &regions, None, options, &start)
-    }
-
-    #[expect(
-        clippy::too_many_lines,
-        reason = "Keep ordered bounded source recovery passes together."
-    )]
+    /// Add to `result` the linear reads of `mask` in the boxes and rows of the `retail` scan, or
+    /// without one in the `voted` boxes.
     pub(super) fn recover_linear_regions(
         &mut self,
         image: Gray<'_>,
         options: ScanOptions,
         mask: u64,
         retail: Option<&pipeline::Retail>,
-        reads: &mut Vec<Read>,
-        unread: &mut Vec<Region>,
+        voted: Option<Voted>,
+        result: &mut Found,
     ) {
+        let Found { reads, unread, .. } = result;
         let mut profiles = std::mem::take(&mut self.fast_profiles);
         profiles.with_source_cache(image, |sampler| {
             // The boxes and their reads from the retail scan, or from this pass's own segment
@@ -342,23 +295,16 @@ impl Scanner {
             // reuses the localized boxes; Low does the same in its fast path. DataBar and
             // DataBar Expanded gained most (Low reads them best).
             let oriented_mask = mask & BOXED_LINEAR;
-            let voted;
+            let boxes_here;
             let (boxes, (mut found, mut pending)) = if let Some(retail) = retail {
                 (&retail.boxes, retail.linear.clone())
             } else {
-                voted = segment_voting::localize(image, options.effort, sampler);
-                let boxes = &voted.proposals;
-                let linear = fast_linear::recover_proposals(image, boxes, oriented_mask, sampler);
-                (&voted, linear)
+                let mut voted = voted.unwrap_or_else(|| Voted::new(image, false, sampler));
+                let rows = std::mem::take(voted.read_rows(image, oriented_mask, sampler));
+                boxes_here = voted.boxes;
+                (&boxes_here, rows)
             };
             let proposals = &boxes.proposals;
-            if stops_here(image, reads, &found, options) {
-                reads.append(&mut found);
-                if options.include_regions {
-                    unread.extend(pending);
-                }
-                return;
-            }
             // A sheet of symbols read through many of its first boxes: decode the further
             // segment-voting boxes that no read covers. Boxes of one symbol can each read
             // it, so only reads apart from each other count.
@@ -407,13 +353,6 @@ impl Scanner {
                     let (extra, _) =
                         fast_linear::recover_proposals(image, textures, oriented_mask, sampler);
                     found.extend(extra);
-                }
-                if stops_here(image, reads, &found, options) {
-                    reads.append(&mut found);
-                    if options.include_regions {
-                        unread.extend(pending);
-                    }
-                    return;
                 }
             }
             reads.extend(found);

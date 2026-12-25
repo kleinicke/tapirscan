@@ -64,14 +64,7 @@ fn only_an_unread_first_box_comes_again_sheared() {
         }
         let image = Gray::new(&pixels, width, height);
         let formats = crate::multiformat::formats::EAN13;
-        let retail = scan(
-            image,
-            formats,
-            false,
-            &[],
-            Vec::new(),
-            &mut Sampler::default(),
-        );
+        let retail = scan(image, formats, None, &[], &mut Sampler::default());
         (retail.reads.long.len(), retail.boxes.proposals.len())
     };
     assert_eq!(boxes(7), (1, 1));
@@ -91,14 +84,7 @@ fn boxes_on_textures_are_kept_apart() {
     }
     let image = Gray::new(&pixels, width, height);
     let formats = crate::multiformat::formats::EAN13;
-    let retail = scan(
-        image,
-        formats,
-        false,
-        &[],
-        Vec::new(),
-        &mut Sampler::default(),
-    );
+    let retail = scan(image, formats, None, &[], &mut Sampler::default());
     assert!(retail.boxes.proposals.is_empty() && !retail.textures.is_empty());
 }
 

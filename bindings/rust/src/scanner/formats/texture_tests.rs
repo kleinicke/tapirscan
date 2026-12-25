@@ -118,7 +118,7 @@ fn periodic_textures_give_no_linear_reads() {
 /// The boxes that the retail scan of a frame without a symbol keeps.
 fn retail_boxes(image: Gray<'_>) -> usize {
     let mut sampler = fast_profile::Sampler::default();
-    let found = pipeline::scan(image, RETAIL_MASK, false, &[], Vec::new(), &mut sampler);
+    let found = pipeline::scan(image, RETAIL_MASK, None, &[], &mut sampler);
     assert_eq!((found.reads.long.len(), found.reads.short.len()), (0, 0));
     found.boxes.proposals.len()
 }

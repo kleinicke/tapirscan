@@ -10,7 +10,6 @@
 //! |--------------------------------------------------------------|---|---|
 //! | Low fast path for linear selections, its only retail reader  | x |   |
 //! | its two strongest unread boxes, from their gray levels       | x |   |
-//! | EAN-13 alone: the retail scan, then the last row but one      |   | x |
 //! | **`scan_additional`**, the whole-image readers               |   |   |
 //! | rows and columns of the frame, for the linear formats        | x |   |
 //! | rows and columns: DataBar, Code 128/39 (large frames), ITF   |   | x |
@@ -49,9 +48,9 @@
 use crate::Format;
 use crate::multiformat::binarization::Images as Thresholds;
 use crate::multiformat::formats::{
-    AZTEC, CODE39, CODE128, DATA_BAR, DATA_BAR_EXPANDED, DATA_MATRIX, EAN8, EAN13, GS1_COMPOSITE,
-    ITF, LINEAR_MASK, MATRIX_MASK, MAXI_CODE, MICRO_PDF417, MICRO_QR_CODE, QR_CODE, RETAIL_MASK,
-    RMQR_CODE, UPCA, UPCE,
+    AZTEC, CODE39, CODE128, DATA_BAR, DATA_BAR_EXPANDED, DATA_MATRIX, DATALOGIC25, EAN8, EAN13,
+    GS1_COMPOSITE, IATA25, INDUSTRIAL25, ITF, LINEAR_MASK, MATRIX_MASK, MATRIX25, MAXI_CODE,
+    MICRO_PDF417, MICRO_QR_CODE, MSI_PLESSEY, PDF417, QR_CODE, RETAIL_MASK, RMQR_CODE, UPCA, UPCE,
 };
 use crate::multiformat::numeric::{f32_u8, f32_usize, usize_f32, usize_f64};
 use crate::multiformat::{
@@ -59,16 +58,19 @@ use crate::multiformat::{
     scan_with_images,
 };
 use crate::scanner::geometry::{lerp, middle, overlap_quads};
-use crate::scanner::pipeline::Retail;
-use crate::scanner::read::{Read, Region};
+use crate::scanner::pipeline::{Retail, Voted};
+use crate::scanner::read::{FIRST_WEAK_SUPPORT, Read, Region};
 use crate::scanner::signal_recovery::CropCopy;
 use crate::scanner::{
     Effort, Gray, Proposal, Quad, ScanOptions, Scanner, fast_linear, linear_duplicates,
-    matrix_frontend, pipeline, read, signal_recovery, texture,
+    matrix_frontend, pipeline, signal_recovery, texture,
 };
 use crate::types::{EanAddOnPolicy, EngineScan};
 use serde_json::json;
 
+/// Linear formats with a weak check or none beside those of [`Read::can_stop_early`], of which a
+/// first-hit scan wants [`FIRST_WEAK_SUPPORT`] rows, too.
+const MANY_ROWS: u64 = UPCE | MSI_PLESSEY | INDUSTRIAL25 | IATA25 | MATRIX25 | DATALOGIC25;
 /// EAN-13 and UPC-A, the long retail formats.
 pub(crate) const PRIMARY_RETAIL: u64 = EAN13 | UPCA;
 /// EAN-8 and UPC-E, the short retail formats.
@@ -146,26 +148,6 @@ impl Scanner {
         })
     }
 
-    /// EAN-13 alone: the retail scan, then another look at a frame it left unread.
-    fn scan_ean13(&mut self, image: Gray<'_>, options: ScanOptions) -> EngineScan {
-        let start = crate::timer::Timer::start();
-        let Retail { boxes, reads, .. } = self.scan_retail(image, options, &[], Vec::new(), EAN13);
-        let mut found = linear_duplicates::merge_output(reads.long, image);
-        if found.is_empty() && !options.partly_read {
-            found = self.look_again(image, options, EAN13, &reads.tried);
-        }
-        let unread = unread_boxes(options, &boxes.proposals);
-        ranked_result(
-            image,
-            found,
-            unread,
-            false,
-            Some(&boxes.proposals),
-            options,
-            &start,
-        )
-    }
-
     fn scan_formats_inner(
         &mut self,
         image: Gray<'_>,
@@ -185,154 +167,225 @@ impl Scanner {
             return fast_linear::scan(self, image, options, mask);
         }
         let start = crate::timer::Timer::start();
-        let (extras, _) = scan_additional(image, options, mask);
-        let (mut reads, mut unread) = (Vec::new(), Vec::new());
-        let unfinished = merge_extras(extras, options.include_regions, &mut reads, &mut unread);
-        if let Some(first) = first_result(image, &reads, &unread, None, options, &start) {
-            return first;
-        }
-        ranked_result(
-            image,
-            linear_duplicates::merge_output(distinct(reads), image),
-            unread,
-            unfinished,
-            None,
-            options,
-            &start,
-        )
+        let mut found = Found::default();
+        found.add(scan_additional(image, options, mask), options);
+        found.reads = distinct(found.reads);
+        found.result(image, options, &start)
     }
 
     fn scan_medium(&mut self, image: Gray<'_>, options: ScanOptions, mask: u64) -> EngineScan {
         self.gray_misses.clear();
-        if mask == EAN13 {
-            return self.scan_ean13(image, options);
-        }
-        if let Some(first) = self.first_linear(image, options, mask) {
-            return first;
-        }
         let start = crate::timer::Timer::start();
-        let (mut extras, coverage) = scan_additional(image, options, mask);
-        let matrix_hit = options.stop_after_first && has_verified_matrix(&extras);
-        let retail = if !matrix_hit && mask & RETAIL_MASK != 0 {
-            let others = extras.iter().flat_map(|scan| &scan.barcodes);
-            let others = others.map(|read| read.polygon.map(|p| p.map(f64::from)));
-            Some(self.scan_retail(image, options, &coverage, others.collect(), mask))
+        let mut found = if options.stop_after_first {
+            self.first_passes(image, options, mask)
         } else {
-            None
+            let scans = scan_additional(image, options, mask);
+            self.scan_boxes(image, options, mask, None, scans)
         };
-        let (mut reads, mut unread) = (Vec::new(), Vec::new());
-        if let Some(Retail {
-            boxes,
-            reads: found,
-            ..
-        }) = &retail
-        {
-            let found = found.long.iter().chain(&found.short).cloned();
-            reads.extend(found.filter_map(|read| requested(read, mask)));
-            unread = unread_boxes(options, &boxes.proposals);
-        }
-        let boxes = retail
-            .as_ref()
-            .map(|retail| retail.boxes.proposals.as_slice());
-        if !matrix_hit {
-            if reads.is_empty() || !options.stop_after_first {
-                let size = [image.width, image.height];
-                let effort = options.effort;
-                // `DataBar` reads of a dense sheet would hide the symbols beside them.
-                let other = |read: &&Read| {
-                    read.can_stop_early()
-                        && read.format as u64 & (DATA_BAR | DATA_BAR_EXPANDED) == 0
-                };
-                let linear = retail.iter().flat_map(|retail| &retail.linear.0);
-                let known = reads.iter().chain(linear.filter(other));
-                extras.extend(bar_patches::read(
-                    image.data, size, mask, effort, known, &extras,
-                ));
-            }
-            if mask & DATA_MATRIX != 0
-                && !options.partly_read
-                && reads.is_empty()
-                && extras.iter().all(|scan| scan.barcodes.is_empty())
-            {
-                data_matrix_averaged_copies(image, &mut extras);
-            }
-        }
-        let had_extras = !extras.is_empty();
-        let mut unfinished = merge_extras(extras, options.include_regions, &mut reads, &mut unread);
-        if let Some(first) = first_result(image, &reads, &unread, boxes, options, &start) {
-            return first;
-        }
-        // Every selection with a linear format, including DataBar and DataBar Expanded
-        // together or next to 2D formats, decodes the localized boxes.
-        if mask & (RETAIL_MASK | BOXED_LINEAR) != 0 {
-            self.recover_linear_regions(
-                image,
-                options,
-                mask,
-                retail.as_ref(),
-                &mut reads,
-                &mut unread,
-            );
-            unfinished = true;
-            if let Some(first) = first_result(image, &reads, &unread, boxes, options, &start) {
-                return first;
-            }
-        }
         // An EAN-13 that was not asked for is a read of the frame's symbol, too.
-        let retail = retail.as_ref().map(|retail| &retail.reads);
-        let read = !reads.is_empty() || retail.is_some_and(|reads| !reads.long.is_empty());
-        if !read && !options.partly_read {
-            let tried = retail.map_or(&[][..], |reads| &reads.tried);
-            reads = self.look_again(image, options, mask, tried);
+        if found.reads.is_empty() && !found.other_ean13 && !options.partly_read {
+            found.reads = self.look_again(image, options, mask, &found.tried);
         }
-        self.look_at_sheet(image, mask, &mut reads);
-        if had_extras {
-            reads = distinct(reads);
+        if !options.stop_after_first {
+            self.look_at_sheet(image, mask, &mut found.reads);
         }
-        reads = linear_duplicates::merge_output(reads, image);
-        ranked_result(image, reads, unread, unfinished, boxes, options, &start)
+        found.reads = distinct(found.reads);
+        found.result(image, options, &start)
     }
 
-    /// The retail scan for the formats of `mask`, except in the 2D symbols of `coverage`.
-    fn scan_retail(
+    /// The passes of a first-hit scan, up to the first one that reads something. The cheap ones
+    /// come first and hand on what they found, so that a frame without a code costs little more
+    /// than in a full scan.
+    fn first_passes(&mut self, image: Gray<'_>, options: ScanOptions, mask: u64) -> Found {
+        let readers = WholeImage::new(image, options, mask);
+        let linear = mask & LINEAR_MASK;
+        let retail = linear & RETAIL_MASK != 0;
+        let mut found = Found {
+            unfinished: linear != 0,
+            ..Found::default()
+        };
+        let sweep = || {
+            let swept = readers.first_scans(&readers.groups(LINEAR_MASK));
+            let reads = swept.iter().flat_map(|scan| scan.barcodes.clone());
+            let reads = strong(reads.map(Read::additional).collect(), linear, image);
+            (swept, reads)
+        };
+        let mut swept = Vec::new();
+        if !retail {
+            (swept, found.reads) = sweep();
+            if !found.reads.is_empty() {
+                return found;
+            }
+        }
+        let mut voted = None;
+        if linear != 0 {
+            // EAN-13 includes UPC-A, and without it its left half could pass for a UPC-E.
+            let formats = linear | if retail { EAN13 } else { 0 };
+            let (vote, reads) = self.fast_profiles.with_source_cache(image, |sampler| {
+                let mut vote = Voted::new(image, retail, sampler);
+                let reads = vote.read_rows(image, formats, sampler).0.clone();
+                (vote, reads)
+            });
+            found.reads = strong(reads, linear, image);
+            if !found.reads.is_empty() {
+                return found;
+            }
+            voted = Some(vote);
+        }
+        let quick = readers.groups(QUICK_MATRIX);
+        let mut scans = readers.first_scans(&quick);
+        let unread = |scans: &[Scan]| !scans.iter().any(reads_matrix);
+        if linear != 0 && unread(&scans) {
+            if retail {
+                (swept, found.reads) = sweep();
+                if !found.reads.is_empty() {
+                    return found;
+                }
+            }
+            found = self.scan_boxes(image, options, linear, voted, swept);
+            if !printed(found.reads.clone(), image).is_empty() {
+                return found;
+            }
+        }
+        if unread(&scans) {
+            let slow = readers.groups(!(LINEAR_MASK | QUICK_MATRIX));
+            scans.extend(readers.first_scans(&slow));
+            if unread(&scans) {
+                scans = readers.retries(&[quick, slow].concat(), scans);
+            }
+            data_matrix_averaged_copies(image, mask, &mut scans);
+        }
+        found.add(scans, options);
+        found
+    }
+
+    /// The linear formats of `mask` in the `voted` boxes, beside what the `scans` of the whole
+    /// image read, which are part of the result.
+    fn scan_boxes(
         &mut self,
         image: Gray<'_>,
         options: ScanOptions,
-        coverage: &[Quad],
-        others: Vec<Quad>,
         mask: u64,
-    ) -> Retail {
-        let sampler = &mut self.fast_profiles;
-        let first = options.stop_after_first;
-        pipeline::scan(image, mask, first, coverage, others, sampler)
+        voted: Option<Voted>,
+        mut scans: Vec<Scan>,
+    ) -> Found {
+        let mut found = Found::default();
+        let (retail, voted) = if mask & RETAIL_MASK == 0 {
+            (None, voted)
+        } else {
+            let sampler = &mut self.fast_profiles;
+            let retail = pipeline::scan(image, mask, voted, &scans, sampler);
+            (Some(retail), None)
+        };
+        if let Some(Retail { boxes, reads, .. }) = &retail {
+            let retail = reads.long.iter().chain(&reads.short).cloned();
+            found.reads = retail.filter_map(|read| requested(read, mask)).collect();
+            found.unread = unread_boxes(options, &boxes.proposals);
+            found.other_ean13 = !reads.long.is_empty();
+        }
+        // `DataBar` reads of a dense sheet would hide the symbols beside them.
+        let other = |read: &&Read| {
+            read.can_stop_early() && read.format as u64 & (DATA_BAR | DATA_BAR_EXPANDED) == 0
+        };
+        let linear = retail.iter().flat_map(|retail| &retail.linear.0);
+        let known = found.reads.iter().chain(linear.filter(other));
+        let size = [image.width, image.height];
+        let patches = bar_patches::read(image.data, size, mask, options.effort, known, &scans);
+        scans.extend(patches);
+        if !options.partly_read && found.reads.is_empty() {
+            data_matrix_averaged_copies(image, mask, &mut scans);
+        }
+        found.add(scans, options);
+        if mask & LINEAR_MASK != 0 {
+            self.recover_linear_regions(image, options, mask, retail.as_ref(), voted, &mut found);
+            found.unfinished = true;
+        }
+        if let Some(Retail { boxes, reads, .. }) = retail {
+            found.tried = reads.tried;
+            found.boxes = Some(boxes.proposals);
+        }
+        found
     }
 }
 
-fn has_verified_matrix(scans: &[Scan]) -> bool {
-    scans
-        .iter()
-        .flat_map(|scan| &scan.barcodes)
-        .any(|read| read::matrix_first(read.format))
+/// What the passes over a frame read and left unread.
+#[derive(Default)]
+struct Found {
+    reads: Vec<Read>,
+    unread: Vec<Region>,
+    unfinished: bool,
+    /// The boxes that the retail scan looked for symbols in, for the diagnostics.
+    boxes: Option<Vec<Proposal>>,
+    /// Those whose gray levels it read.
+    tried: Vec<Quad>,
+    /// Whether it read an EAN-13, asked for or not.
+    other_ean13: bool,
 }
 
-/// The result of a first-hit scan, once a read can end it. It passes the same duplicate,
-/// texture and fragment validation as the completed scan.
-fn first_result(
-    image: Gray<'_>,
-    reads: &[Read],
-    unread: &[Region],
-    boxes: Option<&[Proposal]>,
-    options: ScanOptions,
-    start: &crate::timer::Timer,
-) -> Option<EngineScan> {
-    if !options.stop_after_first || !reads.iter().any(Read::can_stop_early) {
-        return None;
+impl Found {
+    /// Add the reads of the 2D readers and the linear sweep, and their unread regions where
+    /// requested.
+    fn add(&mut self, scans: Vec<Scan>, options: ScanOptions) {
+        for scan in scans {
+            let reads = scan.barcodes.into_iter().map(Read::additional);
+            self.reads.extend(reads);
+            if options.include_regions {
+                self.unread.extend(reported_regions(scan.regions));
+            }
+            self.unfinished |= scan.unfinished;
+        }
     }
-    let mut candidates = linear_duplicates::merge_output(reads.to_vec(), image);
-    candidates.retain(Read::can_stop_early);
-    let unread = unread.to_vec();
-    let result = ranked_result(image, candidates, unread, true, boxes, options, start);
-    (!result.barcodes.is_empty()).then_some(result)
+
+    fn result(
+        self,
+        image: Gray<'_>,
+        options: ScanOptions,
+        start: &crate::timer::Timer,
+    ) -> EngineScan {
+        ranked_result(
+            image,
+            linear_duplicates::merge_output(self.reads, image),
+            self.unread,
+            self.unfinished,
+            self.boxes.as_deref(),
+            options,
+            start,
+        )
+    }
+}
+
+/// The 2D formats whose readers cost little on a frame without them.
+const QUICK_MATRIX: u64 =
+    QR_CODE | MICRO_QR_CODE | RMQR_CODE | DATA_MATRIX | AZTEC | PDF417 | MAXI_CODE;
+
+/// Whether a scan read a symbol that is not linear.
+fn reads_matrix(scan: &Scan) -> bool {
+    let mut reads = scan.barcodes.iter();
+    reads.any(|read| read.format as u64 & LINEAR_MASK == 0)
+}
+
+/// The `reads` of the formats in `mask` with enough rows to end a first-hit scan at once.
+fn strong(reads: Vec<Read>, mask: u64, image: Gray<'_>) -> Vec<Read> {
+    let reads = printed(reads, image);
+    let ends = |read: &Read| {
+        let is_weak = read.format as u64 & MANY_ROWS != 0;
+        read.can_stop_early() || is_weak && read.support >= FIRST_WEAK_SUPPORT
+    };
+    let long = reads.iter().filter(|read| read.format == Format::Ean13);
+    let long: Vec<_> = long.map(|read| read.polygon).collect();
+    let part = |read: &Read| {
+        let center = middle(&read.polygon);
+        read.format as u64 & SHORT_RETAIL != 0 && long.iter().any(|q| contains_point(center, q))
+    };
+    let reads = reads.into_iter().filter(|read| ends(read) && !part(read));
+    reads.filter_map(|read| requested(read, mask)).collect()
+}
+
+/// Those of the `reads` that pass the checks of the final result.
+fn printed(reads: Vec<Read>, image: Gray<'_>) -> Vec<Read> {
+    let mut reads = linear_duplicates::merge_output(reads, image);
+    drop_unprinted(&mut reads, image);
+    reads
 }
 
 /// The checked reads in the order of their support, the `unread` regions that none of them
@@ -781,7 +834,7 @@ pub(crate) fn fast_additional(
     mask: u64,
     reads: &[Read],
 ) -> (Vec<Read>, Vec<Region>) {
-    let (mut scans, _) = scan_additional(image, options, mask);
+    let mut scans = scan_additional(image, options, mask);
     if !(options.stop_after_first && scans.iter().any(|scan| !scan.barcodes.is_empty())) {
         let size = [image.width, image.height];
         let effort = options.effort;
@@ -838,7 +891,7 @@ fn halved_scan(
         let mut reads = scan.barcodes.iter();
         !reads.any(|read| centre_inside(&region.polygon, &read.polygon))
     });
-    if !unread || (any_read && has_verified_matrix(std::slice::from_ref(&scan))) {
+    if !unread || (any_read && reads_matrix(&scan)) {
         return scan;
     }
     let mut full = full();
@@ -853,149 +906,148 @@ fn halved_scan(
     full
 }
 
-/// Run the linear reader before primary discovery so strong reads can guide deep retries.
-#[expect(
-    clippy::too_many_lines,
-    reason = "Keep shared grayscale, initial readers and bounded recovery ordered together."
-)]
-fn scan_additional(image: Gray<'_>, options: ScanOptions, mask: u64) -> (Vec<Scan>, Vec<Quad>) {
-    let ScanOptions {
-        effort,
-        stop_after_first,
-        ..
-    } = options;
-    let size = [image.width, image.height];
-    let matrix = mask & !LINEAR_MASK;
-    // Low sweeps the image for every linear format that is not read in its boxes alone.
-    // Medium reads them in localized boxes. It sweeps every image for `DataBar`, whose
-    // stacked rows no box shows, large frames for Code 128 and Code 39, as the many small
-    // fields of label photos vanish on the 768-pixel localization raster, and with no retail
-    // format selected every frame for ITF and Code 128.
-    let swept = mask
-        & if effort.is_medium() {
-            let large = is_large_frame(image.width, image.height);
-            let retail = mask & RETAIL_MASK != 0;
-            DATA_BAR
-                | DATA_BAR_EXPANDED
-                | (if large { CODE128 | CODE39 } else { 0 })
-                | (if retail { 0 } else { CODE128 | ITF })
-        } else {
-            LINEAR_MASK & !PRIMARY_RETAIL
-        };
-    let whole_image = swept | matrix;
-    if whole_image == 0 {
-        return (Vec::new(), Vec::new());
-    }
-    let pixels = image.data;
-    let mut scans = Vec::new();
-    let mut coverage = Vec::new();
-    let groups = reader_groups(swept, matrix, effort);
-    // The 2D reader groups threshold the same pixels. Groups that run one after another
-    // pass the threshold cache on; a group that finds it taken (on another thread)
-    // starts its own. Thresholds are deterministic, so every group reads the same.
-    let thresholds =
-        std::sync::Mutex::new(Some(Thresholds::new(pixels, image.width, image.height)));
-    let matrix_read = |scan: &Scan| has_verified_matrix(std::slice::from_ref(scan));
-    let full_scan = |selected: u64, level: usize| {
-        let taken = thresholds.lock().ok().and_then(|mut shared| shared.take());
-        let mut binary_images =
-            taken.unwrap_or_else(|| Thresholds::new(pixels, image.width, image.height));
-        let request = effort.request(selected, level);
-        let scan = scan_reader_with(pixels, size, request, &mut binary_images);
-        if let Ok(mut shared) = thresholds.lock() {
-            *shared = Some(binary_images);
+/// The readers that scan the whole image, and what they share.
+struct WholeImage<'a> {
+    image: Gray<'a>,
+    options: ScanOptions,
+    /// The selected formats, and the linear ones of them that the image is swept for.
+    mask: u64,
+    swept: u64,
+    /// The 2D reader groups threshold the same pixels. Groups that run one after another
+    /// pass the threshold cache on; a group that finds it taken (on another thread)
+    /// starts its own. Thresholds are deterministic, so every group reads the same.
+    thresholds: std::sync::Mutex<Option<Thresholds<'a>>>,
+}
+
+impl<'a> WholeImage<'a> {
+    fn new(image: Gray<'a>, options: ScanOptions, mask: u64) -> Self {
+        // Low sweeps the image for every linear format that is not read in its boxes alone.
+        // Medium reads them in localized boxes. It sweeps every image for `DataBar`, whose
+        // stacked rows no box shows, large frames for Code 128 and Code 39, as the many small
+        // fields of label photos vanish on the 768-pixel localization raster, and with no retail
+        // format selected every frame for ITF and Code 128.
+        let swept = mask
+            & if options.effort.is_medium() {
+                let large = is_large_frame(image.width, image.height);
+                let retail = mask & RETAIL_MASK != 0;
+                DATA_BAR
+                    | DATA_BAR_EXPANDED
+                    | (if large { CODE128 | CODE39 } else { 0 })
+                    | (if retail { 0 } else { CODE128 | ITF })
+            } else {
+                LINEAR_MASK & !PRIMARY_RETAIL
+            };
+        let thresholds = Thresholds::new(image.data, image.width, image.height);
+        Self {
+            image,
+            options,
+            mask,
+            swept,
+            thresholds: std::sync::Mutex::new(Some(thresholds)),
         }
-        scan
-    };
-    let first_scan = |selected: u64, level: usize| {
+    }
+
+    /// The [`reader_groups`] for the `formats` among the selected ones. A first-hit scan stops
+    /// after a 2D read: QR Code, the most common, comes first and the linear formats last.
+    fn groups(&self, formats: u64) -> Vec<(u64, usize)> {
+        let matrix = self.mask & !LINEAR_MASK;
+        let [swept, matrix] = [self.swept, matrix].map(|selected| selected & formats);
+        let mut groups = reader_groups(swept, matrix, self.options.effort);
+        if self.options.stop_after_first {
+            groups.sort_by_key(|group| (group.0 & LINEAR_MASK != 0, group.0 != QR_CODE));
+        }
+        groups
+    }
+
+    /// The first scan of each group, in a first-hit scan up to the first with a 2D read.
+    fn first_scans(&self, groups: &[(u64, usize)]) -> Vec<Scan> {
+        if !self.options.stop_after_first {
+            return matrix_frontend::concurrent(groups, &|group, level| self.scan(group, level));
+        }
+        let scan = |group, level| matrix_frontend::stopping_on_read(|| self.scan(group, level));
+        matrix_frontend::concurrent_until(groups, &scan, reads_matrix)
+    }
+
+    fn scan(&self, selected: u64, level: usize) -> Scan {
+        let Gray {
+            data,
+            width,
+            height,
+            ..
+        } = self.image;
+        let request = self.options.effort.request(selected, level);
         if selected & LINEAR_MASK != 0 {
-            return scan_reader(pixels, size, effort.request(selected, level));
+            return scan_reader(data, [width, height], request);
         }
-        if selected == DATA_MATRIX
-            && effort.is_medium()
-            && image.width.max(image.height) > HALVED_MATRIX_SIDE
-            && image.width.min(image.height) >= 6
-        {
-            let request = effort.request(selected, level);
-            return halved_scan(pixels, size, request, stop_after_first, || {
-                full_scan(selected, level)
-            });
-        }
-        full_scan(selected, level)
-    };
-    // One thread skips the remaining groups after a matrix read; concurrent groups have
-    // all started by then.
-    let mut first_scans = if stop_after_first && !matrix_frontend::parallel_enabled() {
-        // Only a matrix read ends this loop, so the 2D groups run before the linear
-        // ones and QR Code, the most common, runs first.
-        let mut order: Vec<usize> = (0..groups.len()).collect();
-        order.sort_by_key(|&i| (groups[i].0 & LINEAR_MASK != 0, groups[i].0 != QR_CODE));
-        let mut completed: Vec<Option<Scan>> = groups.iter().map(|_| None).collect();
-        for index in order {
-            let (selected, level) = groups[index];
-            let scan = matrix_frontend::stopping_on_read(|| first_scan(selected, level));
-            if matrix_read(&scan) {
-                // A decoded matrix symbol needs no linear texture or fragment checks.
-                return (vec![scan], coverage);
+        let full = || {
+            let shared = self.thresholds.lock().ok();
+            let shared = shared.and_then(|mut shared| shared.take());
+            let mut images = shared.unwrap_or_else(|| Thresholds::new(data, width, height));
+            let scan = scan_reader_with(data, [width, height], request, &mut images);
+            if let Ok(mut shared) = self.thresholds.lock() {
+                *shared = Some(images);
             }
-            completed[index] = Some(scan);
+            scan
+        };
+        if selected == DATA_MATRIX
+            && self.options.effort.is_medium()
+            && width.max(height) > HALVED_MATRIX_SIDE
+            && width.min(height) >= 6
+        {
+            let any_read = self.options.stop_after_first;
+            return halved_scan(data, [width, height], request, any_read, full);
         }
-        completed.into_iter().flatten().collect()
-    } else {
-        matrix_frontend::concurrent(&groups, &first_scan)
-    };
-    if stop_after_first {
-        // The sequential loop above tries QR Code first, so prefer it here too.
-        let hits = (0..first_scans.len()).filter(|&i| matrix_read(&first_scans[i]));
-        if let Some(index) = hits.min_by_key(|&i| groups[i].0 != QR_CODE) {
-            return (vec![first_scans.swap_remove(index)], coverage);
-        }
+        full()
     }
-    for (&(selected, level), mut scan) in groups.iter().zip(first_scans) {
-        if selected & LINEAR_MASK != 0 && effort.is_medium() && mask & PRIMARY_RETAIL != 0 {
-            coverage.extend(
-                scan.barcodes
-                    .iter()
-                    .filter(|b| {
-                        let checked =
-                            b.format == Format::Code128 && b.support >= 3 && b.error <= 0.08;
-                        let unchecked = b.format == Format::Code39
-                            && b.support >= 8
-                            && b.error <= 0.035
-                            && b.text.len() >= 8;
-                        checked || unchecked
-                    })
-                    .map(|b| b.polygon.map(|p| p.map(f64::from))),
-            );
+
+    /// What the `first_scans` of the `groups` left unread again: with them, the scans of altered
+    /// copies and of places in the image.
+    fn retries(&self, groups: &[(u64, usize)], first_scans: Vec<Scan>) -> Vec<Scan> {
+        let (image, effort, matrix) = (self.image, self.options.effort, self.mask & !LINEAR_MASK);
+        let (pixels, size) = (image.data, [image.width, image.height]);
+        let mut scans = Vec::new();
+        for (&(selected, level), mut scan) in groups.iter().zip(first_scans) {
+            let request = effort.request(selected, level);
+            let mut retries = reduced_copies(pixels, size, effort, matrix, request, &scan);
+            // Tiny frames (thumbnails, cropped symbols) whose modules span about two
+            // pixels read better enlarged. Camera frames, 640x480 and up, never take
+            // this pass: there it would add a whole scan to every frame without QR.
+            if selected == QR_CODE && scan.barcodes.is_empty() && size[0].max(size[1]) <= 300 {
+                retries.push(upscaled_qr_retry(pixels, size, 3, request));
+            }
+            if effort.is_medium() && selected & LINEAR_MASK == 0 {
+                let crops = matrix_retries(pixels, size, selected, &mut scan, &retries);
+                retries.extend(crops);
+            }
+            scans.push(scan);
+            scans.extend(retries);
         }
-        let request = effort.request(selected, level);
-        let mut retries = reduced_copies(pixels, size, effort, matrix, request, &scan);
-        // Tiny frames (thumbnails, cropped symbols) whose modules span about two
-        // pixels read better enlarged. Camera frames, 640x480 and up, never take
-        // this pass: there it would add a whole scan to every frame without QR.
-        if selected == QR_CODE && scan.barcodes.is_empty() && image.width.max(image.height) <= 300 {
-            retries.push(upscaled_qr_retry(pixels, size, 3, request));
+        scans.push(small_symbols::read(image, matrix, self.options, &scans));
+        // Foreground thresholds for unresolved QR frames.
+        if effort.is_medium()
+            && qr_foreground_wanted(self.mask, matrix, size[0] * size[1], &scans)
+            && pixels.iter().any(|&value| value != 0 && value != 255)
+        {
+            let foreground = qr_frontend::scan_foreground(pixels, size[0], size[1]);
+            scans.push(foreground);
         }
-        if effort.is_medium() && selected & LINEAR_MASK == 0 {
-            let crops = matrix_retries(pixels, size, selected, &mut scan, &retries);
-            retries.extend(crops);
-        }
-        scans.push(scan);
-        scans.extend(retries);
+        scans
     }
-    scans.push(small_symbols::read(image, matrix, options, &scans));
-    // Foreground thresholds for unresolved QR frames.
-    if effort.is_medium()
-        && qr_foreground_wanted(mask, matrix, image.width * image.height, &scans)
-        && pixels.iter().any(|&value| value != 0 && value != 255)
-    {
-        scans.push(qr_frontend::scan_foreground(
-            pixels,
-            image.width,
-            image.height,
-        ));
+}
+
+/// The scans of the whole image, up to the first with a 2D read in a first-hit scan.
+fn scan_additional(image: Gray<'_>, options: ScanOptions, mask: u64) -> Vec<Scan> {
+    let readers = WholeImage::new(image, options, mask);
+    let groups = readers.groups(!0);
+    if groups.is_empty() {
+        return Vec::new();
     }
-    (scans, coverage)
+    let scans = readers.first_scans(&groups);
+    if options.stop_after_first && scans.iter().any(reads_matrix) {
+        // A decoded matrix symbol needs no linear texture or fragment checks.
+        return scans;
+    }
+    readers.retries(&groups, scans)
 }
 
 /// The unread regions of a scan as results list them. A Data Matrix candidate with only a
@@ -1012,33 +1064,18 @@ fn reported_regions(regions: Vec<regions::Region>) -> impl Iterator<Item = Regio
         })
 }
 
-/// Appends the reads of the 2D readers and the linear sweep, and their unread regions
-/// where requested. Returns whether one of the scans was unfinished.
-fn merge_extras(
-    extras: Vec<Scan>,
-    include_regions: bool,
-    reads: &mut Vec<Read>,
-    unread: &mut Vec<Region>,
-) -> bool {
-    let mut unfinished = false;
-    for extra in extras {
-        reads.extend(extra.barcodes.into_iter().map(Read::additional));
-        if include_regions {
-            unread.extend(reported_regions(extra.regions));
-        }
-        unfinished |= extra.unfinished;
-    }
-    unfinished
-}
-
 /// Large, blurred Data Matrix symbols span tens of pixels per module, far
-/// beyond what the module-scale localizer expects. Unread frames are retried
-/// on area-averaged copies, which also take the corner-refining search.
+/// beyond what the module-scale localizer expects. If `mask` holds the format, frames of which
+/// the `scans` read nothing are retried on area-averaged copies, which also take the
+/// corner-refining search.
 /// They are read with the lean limits of `DetectorMode::AveragedDataMatrixCopy`, the finer
 /// one only on full-sensor photos.
-fn data_matrix_averaged_copies(image: Gray<'_>, scans: &mut Vec<Scan>) {
+fn data_matrix_averaged_copies(image: Gray<'_>, mask: u64, scans: &mut Vec<Scan>) {
     /// Pixel count from which a frame counts as a full-sensor photo, above 4K video.
     const PHOTO_PIXELS: usize = 10_000_000;
+    if mask & DATA_MATRIX == 0 || scans.iter().any(|scan| !scan.barcodes.is_empty()) {
+        return;
+    }
     let long = image.width.max(image.height);
     let copies: &[usize] = if image.width * image.height >= PHOTO_PIXELS {
         &[320, 1008]
@@ -1131,6 +1168,30 @@ fn reduced_copies(
         }
     }
     retries
+}
+
+#[cfg(test)]
+mod strong_tests {
+    use super::*;
+
+    #[test]
+    fn a_first_hit_has_many_rows_and_is_no_part_of_an_ean13() {
+        let pixels = vec![255; 400 * 100];
+        let read = |format, text: &str, support, [left, right]: [f64; 2]| {
+            let outline = [[left, 20.], [right, 20.], [right, 80.], [left, 80.]];
+            Read::new(format, text.into(), outline, support)
+        };
+        let count =
+            |reads: &[Read], mask| strong(reads.to_vec(), mask, Gray::new(&pixels, 400, 100)).len();
+        for (rows, found) in [(5, 0), (6, 1)] {
+            let msi = read(Format::MsiPlessey, "1234", rows, [100., 300.]);
+            assert_eq!(count(&[msi], MSI_PLESSEY), found);
+        }
+        let short = read(Format::Upce, "01234565", 20, [110., 200.]);
+        let long = read(Format::Ean13, "4003994155486", 20, [100., 300.]);
+        assert_eq!(count(std::slice::from_ref(&short), UPCE), 1);
+        assert_eq!(count(&[short, long], UPCE), 0);
+    }
 }
 
 #[cfg(test)]
@@ -1972,6 +2033,7 @@ mod finer_localization_tests {
     /// The first boxes hold only some of the low EAN-8 symbols beside each other, a finer one
     /// all of them.
     #[test]
+    #[cfg_attr(not(feature = "mode-medium"), ignore = "scans in Medium, the default")]
     fn a_row_of_labels_beside_a_small_read_one_reads() {
         let bits = "1010001011010111101111010110111010101001110111001010001001011100101";
         let places = [1000, 1148, 1296, 1444].map(|left| [left, 900]);

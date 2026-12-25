@@ -2,17 +2,56 @@
 //! vote, then EAN-13, EAN-8 and UPC-E in the gray levels of those that stay unread.
 use super::{
     Effort, Gray, Proposal, Quad,
-    formats::BOXED_LINEAR,
+    formats::{BOXED_LINEAR, PRIMARY_RETAIL},
     read::{Read, Region},
     segment_voting::{self, Localized},
 };
 use crate::Format;
 use crate::multiformat::fast_profile::Sampler;
-use crate::multiformat::{formats, shear};
+use crate::multiformat::{Detection, Scan, formats, shear};
 use crate::scanner::{SHEET_READS, read};
 
 /// Boxes scanned together.
 const BATCH: usize = 24;
+
+/// The boxes of the vote over a frame, and what a first-hit scan read in their rows.
+#[derive(Default)]
+pub(crate) struct Voted {
+    pub boxes: Localized,
+    /// The boxes that seem to lie on a texture, which only formats other than EAN/UPC read.
+    pub textures: Vec<Proposal>,
+    /// The reads of every linear format, and the boxes without one.
+    pub rows: Option<(Vec<Read>, Vec<Region>)>,
+}
+
+impl Voted {
+    /// Vote over `image`; with `retail` formats, boxes on textures are set apart.
+    pub(crate) fn new(image: Gray<'_>, retail: bool, sampler: &mut Sampler) -> Self {
+        let mut boxes = segment_voting::localize(image, Effort::Medium, sampler);
+        let mut textures = Vec::new();
+        if retail {
+            let repeats = |p: &Proposal| super::texture::texture_proposal(image, &p.polygon);
+            (textures, boxes.proposals) = boxes.proposals.into_iter().partition(repeats);
+        }
+        Self {
+            boxes,
+            textures,
+            rows: None,
+        }
+    }
+
+    /// The rows of the boxes, read in `formats` unless they were before.
+    pub(crate) fn read_rows(
+        &mut self,
+        image: Gray<'_>,
+        formats: u64,
+        sampler: &mut Sampler,
+    ) -> &mut (Vec<Read>, Vec<Region>) {
+        let boxes = &self.boxes.proposals;
+        let read = || super::fast_linear::recover_proposals(image, boxes, formats, sampler);
+        self.rows.get_or_insert_with(read)
+    }
+}
 
 /// The boxes of a frame and what the retail scan read in them.
 #[derive(Default)]
@@ -43,27 +82,55 @@ pub(crate) struct Reads {
     others: Vec<Quad>,
 }
 
-/// Scan `image` for the retail formats among `selected`, but not the boxes under `coverage`.
-/// The scan ends early after an EAN-13 or UPC-A read if `first` is set.
+/// Scan `image` for the retail formats among `selected` in the `voted` boxes, beside what the
+/// `scans` of the whole image read.
 pub(crate) fn scan(
     image: Gray<'_>,
     selected: u64,
-    first: bool,
-    coverage: &[Quad],
-    others: Vec<Quad>,
+    voted: Option<Voted>,
+    scans: &[Scan],
     sampler: &mut Sampler,
 ) -> Retail {
-    let mut boxes = segment_voting::localize(image, Effort::Medium, sampler);
-    let repeats = |p: &Proposal| super::texture::texture_proposal(image, &p.polygon);
-    let textures;
-    (textures, boxes.proposals) = boxes.proposals.into_iter().partition(repeats);
+    let voted = voted.unwrap_or_else(|| Voted::new(image, true, sampler));
+    let Voted {
+        mut boxes,
+        textures,
+        rows,
+    } = voted;
+    let polygon = |read: &Detection| read.polygon.map(|point| point.map(f64::from));
+    let swept = scans.iter().flat_map(|scan| &scan.barcodes);
+    // The boxes on a sure read of the sweep hold no retail symbol.
+    let coverage: Vec<Quad> = if selected & PRIMARY_RETAIL == 0 {
+        Vec::new()
+    } else {
+        let sure = |read: &&Detection| match read.format {
+            Format::Code128 => read.support >= 3 && read.error <= 0.08,
+            Format::Code39 => read.support >= 8 && read.error <= 0.035 && read.text.len() >= 8,
+            _ => false,
+        };
+        swept.clone().filter(sure).map(polygon).collect()
+    };
+    let coverage = &coverage;
+    let others = swept.map(polygon).collect();
     let mut reads = Reads {
         others,
         ..Reads::default()
     };
-    let mut fine = None;
     let mut linear = (Vec::new(), Vec::new());
-    reads.scan_rows(image, &boxes.proposals, coverage, sampler);
+    // The boxes whose rows the other linear formats have yet to read.
+    let mut open = 0;
+    if let Some((found, unread)) = rows {
+        let (retail, others): (Vec<_>, _) =
+            found.into_iter().partition(|r| read::is_retail(r.format));
+        let long = retail.into_iter().filter(|read| {
+            read.format == Format::Ean13 && !super::formats::covered(&read.polygon, coverage)
+        });
+        reads.admit(image, long.collect());
+        linear = (others, unread);
+        open = boxes.proposals.len();
+    } else {
+        reads.scan_rows(image, &boxes.proposals, coverage, sampler);
+    }
     // The first box again, sheared to follow its bars, for what its rows leave unread.
     let whole: Vec<Quad> = reads.whole.iter().map(|read| read.polygon).collect();
     let unread = |first: &&Proposal| !beside(&first.polygon, &whole, &[]).is_empty();
@@ -71,39 +138,36 @@ pub(crate) fn scan(
     let sheared = sheared.and_then(|p| shear::refine(image, p.polygon));
     reads.scan_rows(image, sheared.as_slice(), coverage, sampler);
     boxes.proposals.extend(sheared);
-    let ends = |read: &Read| {
-        super::formats::requested(read.clone(), selected).is_some()
-            && !super::texture::texture_read(image, &read.polygon)
-    };
-    if !(first && reads.long.iter().any(ends)) {
-        // A sheet of symbols read through many of its first boxes: scan its further boxes.
-        if reads.long.len() >= SHEET_READS {
-            let boxes = without_textures(boxes.more.clone(), image);
-            reads.scan_rows(image, &boxes, coverage, sampler);
-        }
-        // Bars of another format hold no retail symbol: its rows cost far less than the gray
-        // levels of its box.
-        let formats = selected & BOXED_LINEAR;
-        if formats != 0 {
-            linear = sampler.with_source_cache(image, |sampler| {
-                super::fast_linear::recover_proposals(image, &boxes.proposals, formats, sampler)
-            });
-            let sure = linear.0.iter().filter(|read| read.can_stop_early());
-            reads.others.extend(sure.map(|read| read.polygon));
-        }
-        let all = [&boxes.proposals, &boxes.more].map(Vec::as_slice);
-        reads.scan_gray(image, selected, coverage, all, sampler);
-        // Small reads in a large frame: scan the boxes of a finer vote.
-        let known = reads.outlines();
-        fine = segment_voting::fine_boxes(image, &known, &boxes);
-        if let Some(fine) = &fine {
-            let boxes = without_textures(segment_voting::open_boxes(fine, &known), image);
-            reads.scan_rows(image, &boxes, coverage, sampler);
-            reads.scan_gray(image, selected, coverage, [&boxes, &[]], sampler);
-        }
-        reads.scan_neighbours(image, selected, coverage, sampler);
-        reads.drop_short_ghosts();
+    // A sheet of symbols read through many of its first boxes: scan its further boxes.
+    if reads.long.len() >= SHEET_READS {
+        let boxes = without_textures(boxes.more.clone(), image);
+        reads.scan_rows(image, &boxes, coverage, sampler);
     }
+    // Bars of another format hold no retail symbol: its rows cost far less than the gray
+    // levels of its box.
+    let formats = selected & BOXED_LINEAR;
+    if formats != 0 {
+        let (found, unread) = sampler.with_source_cache(image, |sampler| {
+            let open = &boxes.proposals[open..];
+            super::fast_linear::recover_proposals(image, open, formats, sampler)
+        });
+        linear.0.extend(found);
+        linear.1.extend(unread);
+        let sure = linear.0.iter().filter(|read| read.can_stop_early());
+        reads.others.extend(sure.map(|read| read.polygon));
+    }
+    let all = [&boxes.proposals, &boxes.more].map(Vec::as_slice);
+    reads.scan_gray(image, selected, coverage, all, sampler);
+    // Small reads in a large frame: scan the boxes of a finer vote.
+    let known = reads.outlines();
+    let fine = segment_voting::fine_boxes(image, &known, &boxes);
+    if let Some(fine) = &fine {
+        let boxes = without_textures(segment_voting::open_boxes(fine, &known), image);
+        reads.scan_rows(image, &boxes, coverage, sampler);
+        reads.scan_gray(image, selected, coverage, [&boxes, &[]], sampler);
+    }
+    reads.scan_neighbours(image, selected, coverage, sampler);
+    reads.drop_short_ghosts();
     Retail {
         textures,
         boxes,

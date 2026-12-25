@@ -15,8 +15,10 @@
   instead of 4,940, without a new wrong number.
 - Scans for UPC-A, UPC-E or EAN-8 alone need up to about half the work on pictures of an EAN-13,
   and no longer report a part of one as a UPC-E number: only numbers that a UPC-E label can be
-  printed with are accepted. `stop_after_first` ends a scan early with `Code39Extended`, `Code32`
-  or `PZN` selected beside Code 39, too.
+  printed with are accepted.
+- `stop_after_first` ends sooner. On test photos with a readable code, Medium needs about a fifth
+  of the work of a full scan with `formats="all"`, and about a tenth with every format selected,
+  where it saved nothing before. Threads no longer change which code it returns.
 - Code 11, Telepen and Korea Post codes are read more often when they are small, blurred or
   tilted: of 201 generated codes each, Medium reads 178 instead of 127 Code 11, 176 instead of
   140 Telepen and 149 instead of 72 Korea Post codes. Scans for one postal format need about

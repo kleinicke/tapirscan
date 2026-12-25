@@ -88,9 +88,13 @@ language's conventions.
 The per-call `stopAfterFirst` option (`stop_after_first` in Rust, C, C++, and
 Python) defaults to false. With it enabled, `scan` and `inspect` return zero or
 one accepted barcode. The selected formats and supplement policy still apply.
-The engine may finish a reader group before it stops. On a frame with several
-symbols the selected item depends on search order. Inspection describes the work
-the engine performed, which can include evidence for other candidates.
+The scan looks for the formats that are quick to rule out first, so it pays off
+most with many formats selected and a readable code in the frame. A frame without
+a code takes about as long as without the option. So does every frame with
+supplements read or required, with `GS1Composite`, and with `PZN`, `Code32` or
+`Code39Extended` selected without `Code39`. On a frame with several symbols the
+selected item depends on search order. Inspection describes the work the engine
+performed, which can include evidence for other candidates.
 
 ## Blocking and async
 
