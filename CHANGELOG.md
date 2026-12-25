@@ -42,14 +42,16 @@ which were kept apart while the scanner was developed:
 - **Trimmed labels**: Code 39, Code 93, Code 128, Codabar, ITF, MSI Plessey and 2 of 5 codes need
   a margin of only one to four modules where dark ground follows on both sides.
 - **Sheets**: equal labels close above each other are counted one by one, dense sheets take about
-  half the time, and small labels in large photos are found. In return, a label that a stripe of
+  half the time, small labels in large photos are found, and PDF417 sheets no longer lose
+  most codes when the picture shifts by a few pixels. In return, a label that a stripe of
   glare, ink or tape cuts in two is counted twice more often.
 - **Damaged codes**: a scratched or partly covered Code 128, Code 93, Data Matrix, Micro QR or rMQR
   symbol is read more often, as are large bar codes in worn print.
 - **Noisy pictures**: large 2D codes in noisy pictures, such as those a phone takes in little light,
   are read more often in Medium.
-- **Uneven light**: codes in the edge of a shadow are read more often, above all stacked DataBar and
-  large bar codes.
+- **Uneven light**: codes in a shadow, at its edge or in uneven light are read more often, above all
+  stacked DataBar and, in Medium, bar codes of every kind.
+- **Wide gaps**: Code 39, Codabar and Code 11 are read with wide gaps between the characters.
 - MSI Plessey is read without a check digit and from one digit on, ITF from two digits on.
 - MicroPDF417 codes that hold Code 128 or GS1 data, a lot or serial number, or a 05 or 06 macro, and
   MaxiCode symbols that hold only the address are read. Before, they were left out.
@@ -62,6 +64,7 @@ which were kept apart while the scanner was developed:
   image border, a finger or a shadow cuts off: a UPC-E in an EAN-13, a short ITF, Codabar, MSI
   Plessey, 2 of 5, Pharmacode or KIX number in a longer one. An MSI Plessey code that ends less than
   three to four narrow bars from only one image border is left unread in return.
+- Bar codes without a check character are read short less often when their end is covered or faded.
 - Only numbers that a UPC-E label can be printed with are reported as UPC-E.
 - A read without a check character that lies on the bars of a Code 128 or Code 93 is dropped.
 - Damaged Aztec symbols are no longer read with a few wrong characters at their end.
