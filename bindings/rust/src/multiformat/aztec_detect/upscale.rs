@@ -30,7 +30,7 @@ const SAME_CANDIDATE_RINGS: f32 = 3.;
 const RUNE_DIGITS: usize = 3;
 
 /// Whether `point` lies within `rings` ring widths of the candidate.
-fn near(c: &Center, point: [f32; 2], rings: f32) -> bool {
+pub(super) fn near(c: &Center, point: [f32; 2], rings: f32) -> bool {
     (point[0] - c.x).hypot(point[1] - c.y) < c.module * rings
 }
 
@@ -84,12 +84,6 @@ impl Search {
             }
             self.retry_candidate(&c, gray, [width, height], &mut pixels);
         }
-    }
-
-    /// Whether a symbol around `c` was read.
-    fn is_read(&self, c: &Center) -> bool {
-        let mut centers = self.reads.iter().map(|d| regions::center(&d.polygon));
-        centers.any(|center| near(c, center, CENTER_RINGS))
     }
 
     fn retry_candidate(&mut self, c: &Center, gray: &[u8], size: [usize; 2], pixels: &mut usize) {
@@ -162,6 +156,7 @@ impl Search {
                 continue;
             }
             self.reads.extend(found);
+            self.resolved.push([c.x, c.y]);
             return;
         }
     }
@@ -273,6 +268,63 @@ pub(crate) mod tests {
                     );
                 }
             }
+        }
+    }
+
+    /// A sheet of 80 symbols, of which those that `is_readable` rejects have only their
+    /// bullseye and mode message.
+    fn sheet(is_readable: impl Fn(usize) -> bool) -> (Vec<u8>, [usize; 2]) {
+        const COLUMNS: usize = 10;
+        const LINES: usize = 8;
+        let (cell, module) = (32, 3);
+        let [width, height] = [COLUMNS, LINES].map(|count| count * cell * module);
+        let gray = (0..width * height)
+            .map(|i| {
+                let places = [i % width, i / width].map(|v| v / module);
+                let [x, y] = places.map(|v| v % cell);
+                let [column, line] = places.map(|v| v / cell);
+                let row = ROWS.get(y).map(|row| row.as_bytes()[x.min(26)]);
+                let is_left =
+                    is_readable(line * COLUMNS + column) || x.abs_diff(13).max(y.abs_diff(13)) <= 7;
+                if x < 27 && row == Some(b'1') && is_left {
+                    40
+                } else {
+                    215
+                }
+            })
+            .collect();
+        (gray, [width, height])
+    }
+
+    #[test]
+    fn a_sheet_with_more_symbols_than_are_tried_at_once_reads_in_full() {
+        let (gray, [width, height]) = sheet(|_| true);
+        for policy in POLICIES {
+            let mut images = binarization::Images::new(&gray, width, height);
+            let mut found = regions::Regions::default();
+            let (reads, _) = detect(width, height, &mut found, &gray, &mut images, policy, 0);
+            assert_eq!(reads.len(), 80);
+            assert!(reads.iter().all(|read| read.text == TEXT));
+        }
+    }
+
+    #[test]
+    fn a_sheet_with_unreadable_symbols_is_searched_until_too_many_failed() {
+        let (gray, size) = sheet(|symbol| symbol % 4 > 0);
+        for (failures, is_full) in [(0, false), (20, true)] {
+            let mut images = binarization::Images::new(&gray, size[0], size[1]);
+            let mut search = Search::new(Policy {
+                failures,
+                ..Policy::LOW
+            });
+            search.threshold(
+                &mut images,
+                size,
+                0,
+                false,
+                &mut regions::Regions::default(),
+            );
+            assert_eq!(search.reads.len() == 60, is_full, "{}", search.reads.len());
         }
     }
 

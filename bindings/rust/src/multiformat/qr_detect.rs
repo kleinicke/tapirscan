@@ -412,7 +412,7 @@ impl View<'_> {
         let [w, h] = self.size;
         (x < w && y < h).then(|| y * w + x)
     }
-    fn pixel(&self, point: [f32; 2]) -> Option<bool> {
+    pub(crate) fn pixel(&self, point: [f32; 2]) -> Option<bool> {
         self.place(point).map(|place| self.image[place])
     }
     /// Decodes the `n` x `n` grid whose module coordinates `at` maps to pixels, in both

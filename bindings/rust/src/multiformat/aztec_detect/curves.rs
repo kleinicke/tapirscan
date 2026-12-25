@@ -1,14 +1,20 @@
 //! Symbols on curved, creased or slanted surfaces.
 //!
 //! A flat grid through the bullseye misses the outer layers of a symbol on a bottle or on
-//! crumpled paper by a module or more. This retry places the modules ring by ring from the
-//! bullseye outwards: where the rings inside predict them, moved to the edges between them.
+//! crumpled paper by a module or more, and those of a large symbol even on a slightly slanted
+//! one. This retry places the modules from the bullseye outwards: those of a large symbol on
+//! one smooth surface, and of any symbol ring by ring, where the rings inside predict them,
+//! moved to the edges between them.
 use crate::Format;
 use crate::multiformat::binarization::otsu_cut_or;
+use crate::multiformat::clusters::distance;
 use crate::multiformat::numeric::{f32_usize, usize_f32};
-use crate::multiformat::qr_detect::{View, gray_bits, map, surface::edge_offset};
-use crate::multiformat::sampling::Gray;
+use crate::multiformat::qr_detect::surface::{Surface, edge_offset};
+use crate::multiformat::qr_detect::{View, gray_bits, map, outline};
 use crate::multiformat::{Detection, aztec};
+use std::{f32::consts::SQRT_2, sync::OnceLock};
+
+use super::Threshold;
 
 type Point = [f32; 2];
 
@@ -16,21 +22,52 @@ type Point = [f32; 2];
 const KNOWN: usize = 4;
 /// Pixels looked at between the centers of two modules.
 const POINTS: usize = 5;
-/// Modules to both sides along a ring whose steps and edges are averaged.
+/// Modules to both sides along a ring whose steps and edges are averaged: at least so many, and
+/// more on large rings, one for every [`RINGS_PER_NEAR`].
 const NEAR: usize = 3;
+const RINGS_PER_NEAR: usize = 5;
 /// Edges at their expected place that count besides the ones seen.
 const STIFFNESS: f32 = 3.;
 /// Grids of a bullseye that are followed.
-const SEEDS: usize = 2;
-/// Shares of the change of the steps from ring to ring that are expected to go on: none on
-/// creased paper, where it is mostly noise, and most of it far around a bottle.
-const TRENDS: [f32; 2] = [0., 0.6];
+const SEEDS: usize = 10;
+/// Share of the change of the steps from ring to ring that is expected to go on far around a
+/// bottle. On creased paper it is mostly noise.
+const TREND: f32 = 0.6;
+/// Fewest modules along a side of the symbols tried on a [`Surface`], whose many edges place it
+/// better than each ring alone. Smaller symbols show too few to tell a strong bend.
+const SMOOTH: usize = 37;
+/// Modules within which the corners of the cores of two grids are the same.
+const SAME: f32 = 0.2;
+/// Work of moving a surface to the edges, in modules.
+const SURFACE_WORK: usize = 12_500;
 
-/// Source pixels remain in the original image coordinate system.
-#[derive(Clone, Copy)]
-pub(super) struct Input<'a> {
-    pub image: Gray<'a>,
-    pub mode: usize,
+/// A module of a full symbol's reference grid outside its bullseye and mode message: its index,
+/// its color and its ring, the rings around the middle module counted from it.
+struct Reference {
+    place: usize,
+    dark: bool,
+    ring: usize,
+}
+/// The reference grid of a full symbol of side `n` by ring: lines of alternating modules through
+/// the middle and every sixteen modules from it.
+fn reference_grid(n: usize) -> &'static [Reference] {
+    static GRIDS: [OnceLock<Vec<Reference>>; 76] = [const { OnceLock::new() }; 76];
+    GRIDS[n / 2].get_or_init(|| {
+        let mut points: Vec<Reference> = (0..n * n)
+            .filter_map(|place| {
+                let [x, y] = [place % n, place / n].map(|v| v.abs_diff(n / 2));
+                let dark = match (x % 16, y % 16) {
+                    (0, _) => y.is_multiple_of(2),
+                    (_, 0) => x.is_multiple_of(2),
+                    _ => return None,
+                };
+                let ring = x.max(y);
+                (ring > CORE / 2).then_some(Reference { place, dark, ring })
+            })
+            .collect();
+        points.sort_by_key(|point| point.ring);
+        points
+    })
 }
 /// A flat grid whose mode message is valid.
 #[derive(Clone, Copy)]
@@ -43,7 +80,7 @@ pub(super) struct Grid {
     pub descriptor: aztec::Mode,
 }
 /// Side of the square of modules that a bullseye and the mode message around it take.
-const CORE: usize = 15;
+pub(super) const CORE: usize = 15;
 impl Grid {
     /// The grids around the bullseye that `t` maps from modules around its center whose mode
     /// messages its [`CORE`] spells.
@@ -73,21 +110,41 @@ impl Grid {
         }
         grids
     }
-    /// Decodes the symbol's modules, unless more than a quarter of a full symbol's reference
-    /// grid is wrong: more than error correction can repair.
+    /// Whether `other` places a symbol with the same mode message where this grid does.
+    fn is_same(&self, other: &Self) -> bool {
+        // The corners of the bullseye and mode message of the upright symbol.
+        let corners = |grid: &Self| {
+            let low = usize_f32(grid.n - CORE) / 2.;
+            let high = low + usize_f32(CORE);
+            let corners = [[low, low], [high, low], [high, high], [low, high]];
+            [0, 1, 2, 3].map(|i| {
+                let [x, y] = corners[(if grid.mirror { 4 - i } else { i } + grid.turn) % 4];
+                map(&grid.t, x, y)
+            })
+        };
+        let [here, there] = [self, other].map(corners);
+        let near = SAME * distance(&here[0], &here[2]) / (usize_f32(CORE) * SQRT_2);
+        (self.compact, self.descriptor) == (other.compact, other.descriptor)
+            && here.iter().zip(&there).all(|(a, b)| distance(a, b) < near)
+    }
+    /// Decodes the symbol's modules, unless its reference grid is wrong.
     pub(super) fn decode(&self, modules: &[bool]) -> Option<crate::multiformat::qr::Payload> {
         let n = self.n;
-        if !self.compact {
-            let points = super::reference_points(n);
-            let is_wrong = |&&(x, y, dark, _): &&(f32, f32, bool, usize)| {
-                modules[f32_usize(y) * n + f32_usize(x)] != dark
-            };
-            if points.iter().filter(is_wrong).count() * 4 > points.len() {
-                return None;
-            }
+        if !self.shows_reference(n / 2, |place| Some(modules[place])) {
+            return None;
         }
         let upright = super::rotate(modules, n, self.turn, self.mirror);
         aztec::decode_consistent(&upright, n, self.compact, &self.descriptor)
+    }
+    /// Whether the `module`s of a full symbol's reference grid up to ring `ring` are right but
+    /// for a quarter: more than error correction can repair. Up to its second line they are too
+    /// few to tell.
+    fn shows_reference(&self, ring: usize, module: impl Fn(usize) -> Option<bool>) -> bool {
+        let points = reference_grid(self.n).iter();
+        let points = points.take_while(|point| point.ring <= ring);
+        let is_wrong = |point: &&Reference| module(point.place) != Some(point.dark);
+        let wrong = || points.clone().filter(is_wrong).count();
+        self.compact || ring < 16 || wrong() * 4 <= points.clone().count()
     }
 }
 pub(super) struct Seed {
@@ -96,16 +153,19 @@ pub(super) struct Seed {
 }
 /// Keeps `grid` among the [`SEEDS`] whose bullseyes, which `t` maps from modules around their
 /// centers, show best in gray.
-pub(super) fn retain(seeds: &mut Vec<Seed>, input: Input<'_>, t: &[f32; 8], grid: Grid) {
-    let score = super::refinement::score(input.image, t, input.mode);
+pub(super) fn retain(seeds: &mut Vec<Seed>, input: Threshold<'_>, t: &[f32; 8], grid: Grid) {
+    let score = super::refinement::score(input.gray(), t, input.mode);
     if score.is_finite() && score <= -8. {
         seeds.push(Seed { score, grid });
         seeds.sort_by(|a, b| a.score.total_cmp(&b.score));
         seeds.truncate(SEEDS);
     }
 }
-/// The centers of the `n` x `n` modules of a symbol whose bullseye the flat grid `t` places.
-fn follow(view: &View<'_>, t: &[f32; 8], n: usize, trend_share: f32) -> Vec<Point> {
+/// The centers of the modules of a symbol whose bullseye the flat `grid` places, followed ring
+/// by ring, unless its reference grid shows that they went astray.
+fn follow(view: &View<'_>, grid: &Grid, trend_share: f32) -> Option<Vec<Point>> {
+    let Grid { t, n, .. } = grid;
+    let n = *n;
     let mut at: Vec<Point> = (0..n * n)
         .map(|i| map(t, usize_f32(i % n) + 0.5, usize_f32(i / n) + 0.5))
         .collect();
@@ -123,6 +183,7 @@ fn follow(view: &View<'_>, t: &[f32; 8], n: usize, trend_share: f32) -> Vec<Poin
     let from = |a: Point, b: Point| add(b, a, -1.);
     for ring in KNOWN + 1..=half {
         let len = 2 * ring + 1;
+        let around = NEAR.max(ring / RINGS_PER_NEAR);
         // The steps to the ring from the one inside it, as the rings before had them near by
         // and as they changed from ring to ring along the whole side.
         let last = len - 6;
@@ -140,7 +201,7 @@ fn follow(view: &View<'_>, t: &[f32; 8], n: usize, trend_share: f32) -> Vec<Poin
             .map(|i| {
                 let side = i / len;
                 let middle = (i % len).saturating_sub(1).clamp(3, last);
-                let near = middle.saturating_sub(NEAR).max(3)..=(middle + NEAR).min(last);
+                let near = middle.saturating_sub(around).max(3)..=(middle + around).min(last);
                 let share = 0.5 / usize_f32(near.clone().count());
                 near.fold(trends[side], |sum, k| {
                     add(sum, from(place(side, 3, k), place(side, 1, k)), share)
@@ -180,7 +241,7 @@ fn follow(view: &View<'_>, t: &[f32; 8], n: usize, trend_share: f32) -> Vec<Poin
             let along: Vec<[Option<f32>; 1]> =
                 (1..len).map(|k| [offset(place(k - 1), place(k))]).collect();
             for k in 0..len {
-                let near = k.saturating_sub(NEAR)..(k + NEAR + 1).min(len);
+                let near = k.saturating_sub(around)..(k + around + 1).min(len);
                 let side_step = from(place(k.min(len - 2)), place((k + 1).min(len - 1)));
                 let along = mean(&along[near.start..near.end.min(len - 1)]);
                 let step = add([0.; 2], steps[side * len + k], mean(&across[near]));
@@ -192,68 +253,95 @@ fn follow(view: &View<'_>, t: &[f32; 8], n: usize, trend_share: f32) -> Vec<Poin
         for (module, step, share) in moves {
             at[module] = add(at[module], step, share);
         }
+        // The first and every further line of the reference grid.
+        if ring.is_multiple_of(16) && !grid.shows_reference(ring, |place| view.pixel(at[place])) {
+            return None;
+        }
     }
-    at
+    Some(at)
+}
+/// The centers of the modules of a symbol whose bullseye the flat `grid` places, on the surface
+/// that the edges between them show, unless its reference grid shows that it went astray.
+fn smooth(view: &View<'_>, grid: &Grid) -> Option<Vec<Point>> {
+    let mut surface = Surface::flat(&grid.t, grid.n);
+    let center = |surface: &Surface, i: usize| {
+        let [x, y] = [i % grid.n, i / grid.n].map(|v| usize_f32(v) + 0.5);
+        surface.at(x, y)
+    };
+    surface
+        .grow(view, |surface, ring| {
+            grid.shows_reference(ring, |place| view.pixel(center(surface, place)))
+        })
+        .then(|| (0..grid.n * grid.n).map(|i| center(&surface, i)).collect())
 }
 /// The mean of the offsets found, with [`STIFFNESS`] of none.
 fn mean<const N: usize>(offsets: &[[Option<f32>; N]]) -> f32 {
     let found = || offsets.iter().flatten().flatten();
     found().sum::<f32>() / (usize_f32(found().count()) + STIFFNESS)
 }
-/// The corners of a symbol from the centers of its modules: half a module beyond the center
-/// of the corner module, away from the ones beside and inside it.
-fn outline(at: &[Point], n: usize) -> [Point; 4] {
-    let last = n * n - 1;
-    [
-        (0, 1, n),
-        (n - 1, n - 2, 2 * n - 1),
-        (last, last - 1, last - n),
-        (last + 1 - n, last + 2 - n, last + 1 - 2 * n),
-    ]
-    .map(|(corner, beside, inside)| {
-        [0, 1].map(|axis| 2. * at[corner][axis] - at[beside][axis].midpoint(at[inside][axis]))
+/// The corners of a symbol from the centers of its modules: half a module beyond those of the
+/// corner modules, away from the two beside them.
+fn corners(at: &[Point], n: usize) -> [Point; 4] {
+    outline(n, |x, y| {
+        let [x, y] = [x, y].map(|v| f32_usize(v).min(n - 1));
+        let [beside_x, beside_y] = [x, y].map(|v| v.clamp(1, n - 2));
+        let [corner, across, along] =
+            [(x, y), (beside_x, y), (x, beside_y)].map(|(x, y)| at[y * n + x]);
+        [0, 1].map(|axis| 2. * corner[axis] - across[axis].midpoint(along[axis]))
     })
 }
-/// The symbol of one of the `seeds` on the surface that its modules show.
+/// The symbol of one of the `seeds` on the surface that its modules show, but for those like one
+/// that `failed`. Tries that read nothing use up the `budget`, of which one bullseye takes at
+/// most half, so that a symbol that cannot be read leaves work for the others.
 pub(super) fn recover(
     view: &View<'_>,
     seeds: &[Seed],
     support: usize,
     budget: &mut usize,
     limited: &mut bool,
+    failed: &mut Vec<Grid>,
 ) -> Option<Detection> {
-    let tries = TRENDS
-        .iter()
-        .flat_map(|&trend| seeds.iter().map(move |seed| (seed.grid, trend)));
-    for (grid, trend) in tries {
-        let Grid { t, n, .. } = grid;
-        if *budget < n * n {
-            *limited = true;
+    let reserved = *budget / 2;
+    for Seed { grid, .. } in seeds {
+        if failed.iter().any(|other| grid.is_same(other)) {
             continue;
         }
-        *budget -= n * n;
-        let at = follow(view, &t, n, trend);
-        let places: Vec<Option<usize>> = at.iter().map(|&point| view.place(point)).collect();
-        let dark = |place: &Option<usize>| place.is_some_and(|i| view.image[i]);
-        let bits: Vec<bool> = places.iter().map(dark).collect();
-        let read = grid
-            .decode(&bits)
-            .or_else(|| grid.decode(&gray_bits(view.gray, n, &places, &bits)));
-        if let Some(read) = read {
-            let polygon = outline(&at, n);
-            return Some(Detection::from_payload(
-                Format::Aztec,
-                read,
-                polygon,
-                support,
-            ));
+        failed.push(*grid);
+        let n = grid.n;
+        for way in usize::from(n < SMOOTH)..3 {
+            let work = if way == 0 { SURFACE_WORK } else { n * n };
+            if *budget < reserved + work {
+                *limited = true;
+                continue;
+            }
+            *budget -= work;
+            let centers = match way {
+                0 => smooth(view, grid),
+                1 => follow(view, grid, 0.),
+                _ => follow(view, grid, TREND),
+            };
+            let Some(at) = centers else {
+                continue;
+            };
+            let places: Vec<Option<usize>> = at.iter().map(|&point| view.place(point)).collect();
+            let dark = |place: &Option<usize>| place.is_some_and(|i| view.image[i]);
+            let bits: Vec<bool> = places.iter().map(dark).collect();
+            let read = grid
+                .decode(&bits)
+                .or_else(|| grid.decode(&gray_bits(view.gray, n, &places, &bits)));
+            if let Some(read) = read {
+                *budget += work;
+                let polygon = corners(&at, n);
+                let format = Format::Aztec;
+                return Some(Detection::from_payload(format, read, polygon, support));
+            }
         }
     }
     None
 }
 /// Independent source-gray measurement of a corrected, otherwise unstable Rune.
 pub(super) fn sample_rune(
-    Input { image, mode }: Input<'_>,
+    input: Threshold<'_>,
     transform: &[f32; 8],
     budget: &mut usize,
     limited: &mut bool,
@@ -268,11 +356,17 @@ pub(super) fn sample_rune(
     let mut levels = [0; N * N];
     for (i, level) in levels.iter_mut().enumerate() {
         let [x, y] = [i % N, i / N].map(|v| usize_f32(v) + 0.5);
-        *level = f32_usize(image.projected(transform, x, y)?.round().clamp(0., 255.));
+        *level = f32_usize(
+            input
+                .gray()
+                .projected(transform, x, y)?
+                .round()
+                .clamp(0., 255.),
+        );
         histogram[*level] += 1;
     }
     let cut = otsu_cut_or(&histogram, N * N, 128);
-    let inverted = matches!(mode, 2 | 3 | 5 | 7);
+    let inverted = matches!(input.mode, 2 | 3 | 5 | 7);
     Some(
         levels
             .iter()
@@ -288,10 +382,12 @@ mod tests {
     #[test]
     fn a_rune_is_sampled_only_within_the_budget() {
         let gray = vec![255; 20 * 20];
-        let input = Input {
-            image: Gray::new(&gray, 20, 20),
-            mode: 0,
+        let view = View {
+            image: &[],
+            gray: &gray,
+            size: [20, 20],
         };
+        let input = Threshold { view, mode: 0 };
         let upright = [1., 0., 0., 0., 1., 0., 0., 0.];
         for (mut budget, left, is_limited) in [(120, 120, true), (121, 0, false)] {
             let mut limited = false;
@@ -332,6 +428,58 @@ mod tests {
         (pixels, width)
     }
 
+    /// Tries the grids of a symbol of which only the bullseye and the mode message are left,
+    /// moved by some pixels and turned, one after the other within a budget. Returns what is
+    /// left of the budget after each, and whether that was too little for one.
+    fn tries<const N: usize>(mut budget: usize, places: [(f32, usize); N]) -> ([usize; N], bool) {
+        use crate::multiformat::aztec_detect::{centered, upscale::tests::ROWS};
+        let core = |x: usize, y: usize| {
+            x.abs_diff(13).max(y.abs_diff(13)) <= CORE / 2 && ROWS[y].as_bytes()[x] == b'1'
+        };
+        let (gray, width) = drawn(27, core, 4., Some);
+        let image: Vec<bool> = gray.iter().map(|&v| v < 128).collect();
+        let view = View {
+            image: &image,
+            gray: &gray,
+            size: [width; 2],
+        };
+        let input = Threshold { view, mode: 0 };
+        let middle = usize_f32(width) / 2.;
+        let t = [4., 0., middle, 0., 4., middle, 0., 0.];
+        let modules = input.sample(CORE, &centered(&t, CORE), 0.);
+        let [grid] = Grid::of(&t, &modules.expect("inside the picture"))[..] else {
+            panic!("one mode message");
+        };
+        let (mut limited, mut failed) = (false, Vec::new());
+        let left = places.map(|(moved, turned)| {
+            let mut grid = grid;
+            grid.t[2] += moved;
+            grid.turn = (grid.turn + turned) % 4;
+            let seeds = [Seed { score: 0., grid }];
+            let read = recover(&view, &seeds, 1, &mut budget, &mut limited, &mut failed);
+            assert!(read.is_none());
+            budget
+        });
+        (left, limited)
+    }
+    /// Work of following a symbol of 27 modules once with each trend.
+    const FOLLOWED: usize = 2 * 27 * 27;
+
+    #[test]
+    fn a_grid_that_read_nothing_is_not_tried_again() {
+        // The grid, the one a tenth of a module beside it, the one half a module beside it and
+        // the one turned by half a turn.
+        let places = [(0., 0), (0.4, 0), (2., 0), (0., 2)];
+        let left = [9, 9, 8, 7].map(|times| times * FOLLOWED);
+        assert_eq!(tries(10 * FOLLOWED, places), (left, false));
+    }
+
+    #[test]
+    fn a_symbol_that_cannot_be_read_leaves_half_of_the_budget() {
+        let left = [FOLLOWED, FOLLOWED / 2];
+        assert_eq!(tries(2 * FOLLOWED, [(0., 0), (2., 0)]), (left, true));
+    }
+
     #[test]
     fn symbols_on_creased_paper_and_around_bottles_read() {
         use crate::multiformat::aztec_detect::{Policy, detect, reference_grid_tests, upscale};
@@ -340,9 +488,10 @@ mod tests {
             let wave = |v: f32| (v * std::f32::consts::TAU / 40.).sin();
             Some([x + wave(y), y + wave(x)])
         };
-        let around = |axis: usize, side: usize| {
+        // `bend` is the angle from the middle to the edge.
+        let around = |axis: usize, side: usize, bend: f32| {
             move |mut place: Point| {
-                let radius = usize_f32(side) / 2. / 1.15;
+                let radius = usize_f32(side) / 2. / bend;
                 let height = place[axis] / radius;
                 place[axis] = radius * height.asin();
                 (height.abs() < 1.).then_some(place)
@@ -361,19 +510,26 @@ mod tests {
                 true,
             ),
             (
-                drawn(27, compact, 6., around(0, 27)),
+                drawn(27, compact, 6., around(0, 27, 1.15)),
                 small,
                 Policy::LOW,
                 true,
             ),
             (
-                drawn(27, compact, 4., around(1, 27)),
+                drawn(27, compact, 4., around(1, 27, 1.15)),
                 small,
                 Policy::STANDARD,
                 true,
             ),
             (
                 drawn(side, module, 4., creased),
+                &full,
+                Policy::STANDARD,
+                true,
+            ),
+            // Followed ring by ring, modules of two pixels go astray in a large symbol.
+            (
+                drawn(side, module, 2., around(0, side, 0.7)),
                 &full,
                 Policy::STANDARD,
                 true,

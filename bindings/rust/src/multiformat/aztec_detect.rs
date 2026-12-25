@@ -4,7 +4,7 @@
 //! [`Policy`]: Low selects [`Policy::LOW`], Medium [`Policy::STANDARD`].
 use crate::Format;
 use crate::multiformat::clusters::{Clusters, distance};
-use crate::multiformat::numeric::{f32_isize, f32_usize, f64_f32, isize_f32, usize_f32};
+use crate::multiformat::numeric::{f32_isize, f32_usize, f64_f32, usize_f32};
 use crate::multiformat::sampling::Gray;
 use crate::multiformat::{
     Detection, aztec, binarization, component_geometry, count_finder_work, dm_detect,
@@ -21,18 +21,25 @@ pub struct Policy {
     pub refine: usize,
     /// Modules followed on curved surfaces.
     pub curve: usize,
+    /// Bullseyes without a read on a frame's sheets of symbols, after which only the first
+    /// [`MAX_CANDIDATES`] of a threshold image are tried. On a sheet of 2,700 symbols of which a
+    /// third cannot be read, 300 cost about as much again as those first ones, and 1,000 are
+    /// enough to read all others.
+    pub failures: usize,
 }
 
 impl Policy {
     /// Low: live-camera budgets.
     pub const LOW: Self = Self {
         refine: 10_000,
-        curve: 20_000,
+        curve: 200_000,
+        failures: 300,
     };
     /// Medium.
     pub const STANDARD: Self = Self {
         refine: 100_000,
-        curve: 150_000,
+        curve: 300_000,
+        failures: 1000,
     };
     /// The policy of scanner mode `mode` (0 Low, 1 Medium).
     pub const fn for_mode(mode: usize) -> Self {
@@ -485,7 +492,7 @@ fn ring_fit_within(bits: &[bool], w: usize, h: usize, c: &Center, limit: usize) 
     }
     best
 }
-/// Bullseye candidates verified per threshold image.
+/// Bullseyes tried in a threshold image before the reads decide whether more are.
 const MAX_CANDIDATES: usize = 64;
 /// The [`MAX_CANDIDATES`] candidates accepted by `verify` with the smallest ring
 /// fit, larger support first among equal fits, in the order of a stable sort by
@@ -496,7 +503,7 @@ fn best_candidates(
     bits: &[bool],
     w: usize,
     h: usize,
-    candidates: Vec<Center>,
+    candidates: &[&Center],
     mut verify: impl FnMut(usize, &Center) -> bool,
 ) -> Vec<Center> {
     type Key = (usize, std::cmp::Reverse<usize>, usize);
@@ -517,10 +524,8 @@ fn best_candidates(
         }
         kept.push(key);
     }
-    let mut candidates: Vec<Option<Center>> = candidates.into_iter().map(Some).collect();
-    kept.into_sorted_vec()
-        .into_iter()
-        .filter_map(|(_, _, index)| candidates[index].take())
+    let kept = kept.into_sorted_vec().into_iter();
+    kept.map(|(_, _, index)| candidates[index].clone())
         .collect()
 }
 /// The candidates [`best_candidates`] keeps among unverified `proposals`, and
@@ -529,10 +534,10 @@ fn select_candidates(
     bits: &[bool],
     w: usize,
     h: usize,
-    mut proposals: Vec<Center>,
+    proposals: &[Center],
 ) -> (Vec<Center>, bool) {
     let too_many = proposals.len() > MAX_FITTED;
-    proposals.truncate(MAX_FITTED);
+    let proposals = &proposals[..proposals.len().min(MAX_FITTED)];
     // Whether more than MAX_CANDIDATES proposals are bullseyes needs only the
     // first ones checked; the selection checks the rest when they would be kept.
     let mut checked: Vec<Option<bool>> = vec![None; proposals.len()];
@@ -545,13 +550,13 @@ fn select_candidates(
         *check = Some(bullseye);
         verified += usize::from(bullseye);
     }
-    let (proposals, checked): (Vec<Center>, Vec<Option<bool>>) = proposals
-        .into_iter()
+    let (proposals, checked): (Vec<&Center>, Vec<Option<bool>>) = proposals
+        .iter()
         .zip(checked)
         .filter(|(_, check)| *check != Some(false))
         .unzip();
     let more = verified > MAX_CANDIDATES || too_many;
-    let kept = best_candidates(bits, w, h, proposals, |index, c| {
+    let kept = best_candidates(bits, w, h, &proposals, |index, c| {
         checked[index].unwrap_or_else(|| is_bullseye(bits, w, h, c))
     });
     (kept, more)
@@ -655,137 +660,71 @@ fn ring_transforms(
     }
     ([transforms, outlined], limited)
 }
-// Full Aztec symbols have alternating reference tracks every sixteen modules.
-// These tracks constrain sampling away from the small central finder, where a
-// slight projective error otherwise grows across a large symbol.
-/// The reference points of a full symbol of side `n` (module center, expected
-/// color, ring), ordered by ring: their Chebyshev distance from the center.
-fn reference_points(n: usize) -> &'static [(f32, f32, bool, usize)] {
-    type Points = Vec<(f32, f32, bool, usize)>;
-    static GRIDS: [std::sync::OnceLock<Points>; 76] = [const { std::sync::OnceLock::new() }; 76];
-    GRIDS[n / 2].get_or_init(|| {
-        let center = (n / 2).cast_signed();
-        let mut points = Vec::new();
-        for y in 0..n {
-            for x in 0..n {
-                let xx = (x).cast_signed() - center;
-                let yy = (y).cast_signed() - center;
-                let ring = xx.unsigned_abs().max(yy.unsigned_abs());
-                let expected = if ring <= 4 {
-                    ring.is_multiple_of(2)
-                } else if ring <= 7 {
-                    continue;
-                } else if xx % 16 == 0 {
-                    yy % 2 == 0
-                } else if yy % 16 == 0 {
-                    xx % 2 == 0
-                } else {
-                    continue;
-                };
-                points.push((usize_f32(x) + 0.5, usize_f32(y) + 0.5, expected, ring));
+/// The grids around the bullseye `c` under which its rings show, and whether there were more
+/// than are tried.
+fn bullseye_transforms(bits: &[bool], [w, h]: [usize; 2], c: &Center) -> (Vec<[f32; 8]>, bool) {
+    /// Square grids tried.
+    const SQUARE: usize = 12;
+    let ([mut transforms, mut outlined], cut_short) = ring_transforms(bits, [w, h], c);
+    let mut grids = Vec::new();
+    for &[cos, sin, turned] in turns() {
+        for scale in [1., 0.9, 1.1] {
+            let module = c.module * turned * scale;
+            let grid = transform(c, [cos, sin], module, 9);
+            let error = template_error(bits, w, h, &grid, 12);
+            if error <= 12 {
+                grids.push((error, [cos, sin], module));
             }
         }
-        points.sort_by_key(|p| p.3);
-        points
-    })
-}
-/// Mean mismatch of the reference points up to ring `rings` under `t`.
-fn reference_error(bits: &[bool], w: usize, h: usize, t: &[f32; 8], n: usize, rings: usize) -> f32 {
-    let all = reference_points(n);
-    let points = &all[..all.partition_point(|p| p.3 <= rings)];
-    let mut error = 0.;
-    for &(x, y, expected, _) in points {
-        let [px, py] = qr_detect::map(t, x, y);
-        let px = px - 0.5;
-        let py = py - 0.5;
-        let ix = f32_isize(px.floor());
-        let iy = f32_isize(py.floor());
-        if ix < 0 || iy < 0 || ix + 1 >= (w).cast_signed() || iy + 1 >= (h).cast_signed() {
-            error += 1.;
-            continue;
-        }
-        let dx = px - isize_f32(ix);
-        let dy = py - isize_f32(iy);
-        let at = (iy).cast_unsigned() * w + (ix).cast_unsigned();
-        let value = (f32::from(u8::from(bits[at])) * (1. - dx)
-            + f32::from(u8::from(bits[at + 1])) * dx)
-            * (1. - dy)
-            + (f32::from(u8::from(bits[at + w])) * (1. - dx)
-                + f32::from(u8::from(bits[at + w + 1])) * dx)
-                * dy;
-        error += if expected { 1. - value } else { value };
     }
-    error / usize_f32(points.len())
-}
-/// Rings around the center whose reference points judge a transform from the
-/// bullseye: the first reference ring at 16 modules and the modules beside it.
-/// A transform fitted to the 9-module bullseye is reliable there; a small
-/// rotation or scale error moves the outer rings of a large symbol by a module
-/// or more, so the whole-symbol error cannot tell it from a wrong transform.
-const INNER_RINGS: usize = 20;
-/// Refine a transform by moving the symbol corners to fit the reference points,
-/// growing the fitted region outward one reference ring (16 modules) at a time
-/// so that each stage starts within a module of the points it adds.
-fn refine_reference(
-    bits: &[bool],
-    w: usize,
-    h: usize,
-    t: [f32; 8],
-    n: usize,
-    module: f32,
-) -> [f32; 8] {
-    let source = [
-        [0., 0.],
-        [usize_f32(n), 0.],
-        [usize_f32(n), usize_f32(n)],
-        [0., usize_f32(n)],
-    ];
-    let mut quad = source.map(|[x, y]| qr_detect::map(&t, x, y));
-    let mut best = t;
-    let half = n / 2;
-    let mut rings = INNER_RINGS.min(half);
-    loop {
-        let mut error = reference_error(bits, w, h, &best, n, rings);
-        for scale in [0.8, 0.4, 0.2, 0.1] {
-            for _ in 0..3 {
-                let mut changed = false;
-                for corner in 0..4 {
-                    for axis in 0..2 {
-                        for sign in [-1., 1.] {
-                            let mut trial = quad;
-                            trial[corner][axis] += module * scale * sign;
-                            let Some(t) = qr_detect::homography(source, trial) else {
-                                continue;
-                            };
-                            let score = reference_error(bits, w, h, &t, n, rings);
-                            if score + 0.0001 < error {
-                                error = score;
-                                quad = trial;
-                                best = t;
-                                changed = true;
-                            }
-                        }
-                    }
-                }
-                if !changed {
-                    break;
-                }
+    grids.sort_by_key(|g| g.0);
+    let limited = cut_short || grids.len() > SQUARE;
+    for (_, turn, module) in grids.into_iter().take(SQUARE) {
+        transforms.push(transform(c, turn, module, 0));
+        // Where a square template finds rings, the outline of ring 2 may place the symbol
+        // better than it matches the other rings.
+        transforms.append(&mut outlined);
+    }
+    let count = transforms.len();
+    for scale in [0.975, 1.025, 0.95, 1.05, 0.92, 1.08] {
+        for index in 0..count {
+            let mut t = transforms[index];
+            for coefficient in [0, 1, 3, 4, 6, 7] {
+                t[coefficient] *= scale;
+            }
+            if template_error(bits, w, h, &centered(&t, 9), 8) <= 8 {
+                transforms.push(t);
             }
         }
-        if rings == half {
-            return best;
-        }
-        rings = (rings + 16).min(half);
     }
+    (transforms, limited)
 }
-/// Threshold pixels and source grayscale share source-image coordinates.
+/// Threshold pixels of the image `mode` and source grayscale share source-image coordinates.
 #[derive(Clone, Copy)]
-pub struct Threshold<'a> {
-    pub bits: &'a [bool],
-    pub gray: &'a [u8],
-    pub width: usize,
-    pub height: usize,
-    pub mode: usize,
+struct Threshold<'a> {
+    view: qr_detect::View<'a>,
+    mode: usize,
+}
+impl<'a> Threshold<'a> {
+    const fn gray(&self) -> Gray<'a> {
+        let [w, h] = self.view.size;
+        Gray::new(self.view.gray, w, h)
+    }
+    /// The `n` x `n` modules under the grid `t`, unless some lie outside the image.
+    fn sample(&self, n: usize, t: &[f32; 8], offset: f32) -> Option<Vec<bool>> {
+        let [w, h] = self.view.size;
+        qr_detect::sample(self.view.image, w, h, n, t, offset)
+    }
+}
+/// What the flat grids around one bullseye showed without reading.
+#[derive(Default)]
+struct Tries {
+    /// A Rune with errors.
+    rune: Option<Detection>,
+    /// The grids of the mode messages.
+    seeds: Vec<curves::Seed>,
+    /// The turn, mirroring and kind of the symbols, and their modules.
+    unread: Vec<((usize, bool, bool), Vec<bool>)>,
 }
 /// Shared Aztec state across threshold passes for one reader invocation.
 /// The scanner may invoke the reader again within its own bounded recovery stage.
@@ -794,6 +733,10 @@ pub struct Search {
     pub limited: bool,
     /// Bullseye candidates that no threshold pass turned into a read.
     unresolved: Vec<(usize, Center)>,
+    /// The grids from which no curved surface read, by threshold image.
+    failed: [Vec<curves::Grid>; 8],
+    /// The bullseyes of the reads.
+    resolved: Vec<[f32; 2]>,
     rune_gray_budget: usize,
     /// What is left of the policy's budgets.
     budget: Policy,
@@ -805,6 +748,8 @@ impl Search {
             reads: Vec::new(),
             limited: false,
             unresolved: Vec::new(),
+            resolved: Vec::new(),
+            failed: Default::default(),
             rune_gray_budget: 8_192,
             budget: policy,
             policy,
@@ -826,264 +771,189 @@ impl Search {
         let gray = images.gray();
         let (bits, rows) = images.get_with_runs(mode);
         // The global threshold also checks rows beside bullseye centers.
-        let (proposals, cut) = centers_from_runs(w, h, bits, rows, skipped, mode == 0);
-        let (candidates, left_out) = select_candidates(bits, w, h, proposals);
-        self.limited |= cut || left_out;
-        let input = Threshold {
-            bits,
+        let (mut proposals, cut) = centers_from_runs(w, h, bits, rows, skipped, mode == 0);
+        self.limited |= cut;
+        proposals.retain(|c| !self.is_read(c));
+        let view = qr_detect::View {
+            image: bits,
             gray,
-            width: w,
-            height: h,
-            mode,
+            size: [w, h],
         };
-        self.threshold_candidates(input, regions, candidates);
+        let input = Threshold { view, mode };
+        loop {
+            let (candidates, left_out) = select_candidates(bits, w, h, &proposals);
+            let read_before = self.reads.len();
+            let mut failures = 0;
+            for c in &candidates {
+                if self.is_read(c) {
+                    continue;
+                }
+                if let Some(read) = self.symbol(input, regions, c) {
+                    self.reads.push(read);
+                    self.resolved.push([c.x, c.y]);
+                } else {
+                    failures += 1;
+                    if self.unresolved.len() < upscale::MAX_UNRESOLVED {
+                        let fit = ring_fit(bits, w, h, c);
+                        self.unresolved.push((fit, c.clone()));
+                    }
+                }
+            }
+            // Noise yields proposals without end but no candidates, and no reads.
+            let is_sheet = self.reads.len() >= read_before + MAX_CANDIDATES / 2;
+            if !left_out || !is_sheet || failures > self.budget.failures {
+                self.limited |= left_out;
+                break;
+            }
+            self.budget.failures -= failures;
+            // The next symbols of the sheet.
+            let tried = |p: &Center| candidates.iter().any(|c| upscale::near(p, [c.x, c.y], 3.));
+            proposals.retain(|p| !tried(p));
+        }
     }
-    #[expect(
-        clippy::too_many_lines,
-        reason = "Keeps the ordered, bounded candidate hypotheses together; their order affects recovery and multi-symbol coverage."
-    )]
-    fn threshold_candidates(
+    /// Whether the symbol around `c` was read.
+    fn is_read(&self, c: &Center) -> bool {
+        self.resolved.iter().any(|&at| upscale::near(c, at, 3.))
+    }
+    /// The symbol around the bullseye `c`: from flat grids that its rings show, from the best
+    /// of them moved to its gray levels, then on a curved surface.
+    fn symbol(
         &mut self,
         input: Threshold<'_>,
         regions: &mut regions::Regions,
-        candidates: Vec<Center>,
-    ) {
-        let Threshold {
-            bits,
-            gray,
-            width: w,
-            height: h,
-            mode,
-        } = input;
-        let mut results = std::mem::take(&mut self.reads);
-        let mut limited = self.limited;
-        let mut refine_budget = self.budget.refine;
-        'candidate: for c in candidates {
-            if results.iter().any(|d| {
-                let p = regions::center(&d.polygon);
-                (p[0] - c.x).hypot(p[1] - c.y) < c.module * 3.
-            }) {
-                continue;
-            }
-            let ([mut transforms, mut outlined], cut_short) = ring_transforms(bits, [w, h], &c);
-            limited |= cut_short;
-            let mut grids = Vec::new();
-            for &[cos, sin, turned] in turns() {
-                for scale in [1., 0.9, 1.1] {
-                    let module = c.module * turned * scale;
-                    let grid = transform(&c, [cos, sin], module, 9);
-                    let error = template_error(bits, w, h, &grid, 12);
-                    if error <= 12 {
-                        grids.push((error, [cos, sin], module));
-                    }
-                }
-            }
-            grids.sort_by_key(|g| g.0);
-            limited |= grids.len() > 12;
-            for (_, turn, module) in grids.into_iter().take(12) {
-                transforms.push(transform(&c, turn, module, 0));
-                // Where a square template finds rings, the outline of ring 2 may place the
-                // symbol better than it matches the other rings.
-                transforms.append(&mut outlined);
-            }
-            let original_transforms = transforms.len();
-            for scale in [0.975, 1.025, 0.95, 1.05, 0.92, 1.08] {
-                for index in 0..original_transforms {
-                    let mut t = transforms[index];
-                    for coefficient in [0, 1, 3, 4, 6, 7] {
-                        t[coefficient] *= scale;
-                    }
-                    if template_error(bits, w, h, &centered(&t, 9), 8) <= 8 {
-                        transforms.push(t);
-                    }
-                }
-            }
-            let input = curves::Input {
-                image: Gray::new(gray, w, h),
-                mode,
-            };
-            let mut reference_retries = Vec::new();
-            let mut curve_seeds = Vec::new();
-            let mut pending_rune = None;
-            let mut refine_seeds = Vec::new();
-            let mut next_transform = 0;
-            let original_count = transforms.len();
-            loop {
-                if next_transform == original_count {
-                    let mut ranked: Vec<_> = transforms
-                        .iter()
-                        .take(12)
-                        .map(|t| (refinement::score(input.image, t, mode), *t))
-                        .collect();
-                    ranked.sort_by(|a, b| a.0.total_cmp(&b.0));
-                    refine_seeds.extend(ranked.into_iter().take(2).map(|(_, t)| t));
-                }
-                if next_transform >= original_count + refine_seeds.len() {
-                    break;
-                }
-                let base_transform = if next_transform < original_count {
-                    transforms[next_transform]
-                } else {
-                    let seed = refine_seeds[next_transform - original_count];
-                    let Some(refined) =
-                        refinement::refine(input.image, seed, c.module, mode, &mut refine_budget)
-                    else {
-                        limited = true;
-                        break;
-                    };
-                    refined
-                };
-                next_transform += 1;
-                if pending_rune.is_none() {
-                    let rune_transform = centered(&base_transform, 11);
-                    let rune_outline =
-                        qr_detect::outline(11, |x, y| qr_detect::map(&rune_transform, x, y));
-                    if let Some(grid) = qr_detect::sample(bits, w, h, 11, &rune_transform, 0.) {
-                        for mirror in [false, true] {
-                            for turn in 0..4 {
-                                if !aztec::orientation_valid(&grid, 11, true, turn, mirror) {
-                                    continue;
-                                }
-                                let decode = |grid: &[bool]| {
-                                    aztec::decode_rune(&rotate(grid, 11, turn, mirror), 11)
-                                };
-                                if let Some(read) = decode(&grid) {
-                                    if template_error(bits, w, h, &centered(&base_transform, 9), 8)
-                                        + read.corrected * 3
-                                        > 8
-                                    {
-                                        regions.add(Format::Aztec, rune_outline, 0.5, c.support);
-                                        limited = true;
-                                        continue;
-                                    }
-                                    if read.corrected > 0 {
-                                        let agree = [-0.12, 0.12].into_iter().any(|offset| {
-                                            qr_detect::sample(
-                                                bits,
-                                                w,
-                                                h,
-                                                11,
-                                                &rune_transform,
-                                                offset,
-                                            )
-                                            .and_then(|grid| decode(&grid))
-                                            .is_some_and(|other| {
-                                                other.bytes == read.bytes
-                                                    && other.corrected <= read.corrected
-                                            })
-                                        });
-                                        let gray_agree = agree
-                                            || curves::sample_rune(
-                                                input,
-                                                &rune_transform,
-                                                &mut self.rune_gray_budget,
-                                                &mut limited,
-                                            )
-                                            .and_then(|grid| decode(&grid))
-                                            .is_some_and(|other| {
-                                                other.bytes == read.bytes
-                                                    && other.corrected < read.corrected
-                                            });
-                                        if !gray_agree {
-                                            regions.add(
-                                                Format::Aztec,
-                                                rune_outline,
-                                                0.5,
-                                                c.support,
-                                            );
-                                            limited = true;
-                                            continue;
-                                        }
-                                    }
-                                    pending_rune = Some(Detection::from_payload(
-                                        Format::Aztec,
-                                        read,
-                                        rune_outline,
-                                        c.support,
-                                    ));
-                                    if pending_rune.as_ref().is_some_and(|r| r.error == 0.) {
-                                        results.push(pending_rune.take().expect("accepted Rune"));
-                                        continue 'candidate;
-                                    }
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                }
-                let t = centered(&base_transform, 15);
-                let Some(mode_grid) = qr_detect::sample(bits, w, h, 15, &t, 0.) else {
-                    continue;
-                };
-                for grid in curves::Grid::of(&base_transform, &mode_grid) {
-                    curves::retain(&mut curve_seeds, input, &base_transform, grid);
-                    let curves::Grid { t, n, .. } = grid;
-                    let Some(modules) = qr_detect::sample(bits, w, h, n, &t, 0.) else {
-                        continue;
-                    };
-                    let polygon = qr_detect::outline(n, |x, y| qr_detect::map(&t, x, y));
-                    regions.add(Format::Aztec, polygon, 1., c.support);
-                    if let Some(read) = grid.decode(&modules) {
-                        results.push(Detection::from_payload(
-                            Format::Aztec,
-                            read,
-                            polygon,
-                            c.support,
-                        ));
-                        continue 'candidate;
-                    }
-                    if !grid.compact && n >= 35 {
-                        let score = reference_error(bits, w, h, &t, n, INNER_RINGS);
-                        if score < 0.35 {
-                            reference_retries.push((score, grid));
-                        }
-                    }
-                }
-            }
-            reference_retries.sort_by(|a, b| a.0.total_cmp(&b.0));
-            limited |= reference_retries.len() > 6;
-            for (_, grid) in reference_retries.into_iter().take(6) {
-                let n = grid.n;
-                let t = refine_reference(bits, w, h, grid.t, n, c.module);
-                let Some(modules) = qr_detect::sample(bits, w, h, n, &t, 0.) else {
-                    continue;
-                };
-                if let Some(read) = grid.decode(&modules) {
-                    let polygon = qr_detect::outline(n, |x, y| qr_detect::map(&t, x, y));
-                    results.push(Detection::from_payload(
-                        Format::Aztec,
-                        read,
-                        polygon,
-                        c.support,
-                    ));
-                    continue 'candidate;
-                }
-            }
-            let view = qr_detect::View {
-                image: bits,
-                gray,
-                size: [w, h],
-            };
-            if let Some(read) = curves::recover(
-                &view,
-                &curve_seeds,
-                c.support,
-                &mut self.budget.curve,
-                &mut limited,
-            ) {
-                results.push(read);
-                continue 'candidate;
-            }
-            if let Some(rune) = pending_rune {
-                results.push(rune);
-            } else if self.unresolved.len() < upscale::MAX_UNRESOLVED {
-                let fit = ring_fit(bits, w, h, &c);
-                self.unresolved.push((fit, c));
+        c: &Center,
+    ) -> Option<Detection> {
+        let Threshold { view, mode } = input;
+        let (transforms, limited) = bullseye_transforms(view.image, view.size, c);
+        self.limited |= limited;
+        let mut tries = Tries::default();
+        for t in &transforms {
+            if let Some(read) = self.flat(input, regions, c, t, &mut tries) {
+                return Some(read);
             }
         }
-        self.reads = results;
-        self.limited = limited;
-        self.budget.refine = refine_budget;
+        let mut ranked: Vec<_> = transforms
+            .iter()
+            .take(12)
+            .map(|t| (refinement::score(input.gray(), t, mode), *t))
+            .collect();
+        ranked.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (_, t) in ranked.into_iter().take(2) {
+            let budget = &mut self.budget.refine;
+            let Some(t) = refinement::refine(input.gray(), t, c.module, mode, budget) else {
+                self.limited = true;
+                break;
+            };
+            if let Some(read) = self.flat(input, regions, c, &t, &mut tries) {
+                return Some(read);
+            }
+        }
+        let budget = &mut self.budget.curve;
+        curves::recover(
+            &view,
+            &tries.seeds,
+            c.support,
+            budget,
+            &mut self.limited,
+            &mut self.failed[mode],
+        )
+        .or(tries.rune)
+    }
+    /// The symbol that the grid `t` around the bullseye `c` shows: a Rune without errors or
+    /// one whose modules decode.
+    fn flat(
+        &mut self,
+        input: Threshold<'_>,
+        regions: &mut regions::Regions,
+        c: &Center,
+        t: &[f32; 8],
+        Tries {
+            rune,
+            seeds,
+            unread,
+        }: &mut Tries,
+    ) -> Option<Detection> {
+        if rune.is_none() {
+            *rune = self.rune(input, regions, c, t);
+            if rune.as_ref().is_some_and(|read| read.error == 0.) {
+                return rune.take();
+            }
+        }
+        let core = input.sample(curves::CORE, &centered(t, curves::CORE), 0.)?;
+        for grid in curves::Grid::of(t, &core) {
+            curves::retain(seeds, input, t, grid);
+            let Some(modules) = input.sample(grid.n, &grid.t, 0.) else {
+                continue;
+            };
+            let symbol = ((grid.turn, grid.mirror, grid.compact), modules);
+            if unread.contains(&symbol) {
+                continue;
+            }
+            let polygon = qr_detect::outline(grid.n, |x, y| qr_detect::map(&grid.t, x, y));
+            regions.add(Format::Aztec, polygon, 1., c.support);
+            if let Some(read) = grid.decode(&symbol.1) {
+                let read = Detection::from_payload(Format::Aztec, read, polygon, c.support);
+                return Some(read);
+            }
+            unread.push(symbol);
+        }
+        None
+    }
+    /// The Rune that the grid `t` around the bullseye `c` shows. With errors, another sampling
+    /// has to read the same.
+    fn rune(
+        &mut self,
+        input: Threshold<'_>,
+        regions: &mut regions::Regions,
+        c: &Center,
+        t: &[f32; 8],
+    ) -> Option<Detection> {
+        const N: usize = 11;
+        let grid_transform = centered(t, N);
+        let grid = input.sample(N, &grid_transform, 0.)?;
+        let outline = qr_detect::outline(N, |x, y| qr_detect::map(&grid_transform, x, y));
+        for (mirror, turn) in (0..8).map(|i| (i >= 4, i % 4)) {
+            if !aztec::orientation_valid(&grid, N, true, turn, mirror) {
+                continue;
+            }
+            let decode = |grid: &[bool]| aztec::decode_rune(&rotate(grid, N, turn, mirror), N);
+            let Some(read) = decode(&grid) else {
+                continue;
+            };
+            let [w, h] = input.view.size;
+            let errors = template_error(input.view.image, w, h, &centered(t, 9), 8);
+            let is_sure = errors + read.corrected * 3 <= 8
+                && (read.corrected == 0
+                    || [-0.12, 0.12].into_iter().any(|offset| {
+                        input
+                            .sample(N, &grid_transform, offset)
+                            .and_then(|grid| decode(&grid))
+                            .is_some_and(|other| {
+                                other.bytes == read.bytes && other.corrected <= read.corrected
+                            })
+                    })
+                    || curves::sample_rune(
+                        input,
+                        &grid_transform,
+                        &mut self.rune_gray_budget,
+                        &mut self.limited,
+                    )
+                    .and_then(|grid| decode(&grid))
+                    .is_some_and(|other| {
+                        other.bytes == read.bytes && other.corrected < read.corrected
+                    }));
+            if is_sure {
+                return Some(Detection::from_payload(
+                    Format::Aztec,
+                    read,
+                    outline,
+                    c.support,
+                ));
+            }
+            regions.add(Format::Aztec, outline, 0.5, c.support);
+            self.limited = true;
+        }
+        None
     }
 }
 /// Read Aztec symbols with the shared threshold images: the four base
@@ -1197,7 +1067,8 @@ mod bounded_work_tests {
                 .collect();
             expected.sort_by_key(|(fit, c)| (*fit, std::cmp::Reverse(c.support)));
             expected.truncate(MAX_CANDIDATES);
-            let kept = best_candidates(&bits, w, h, candidates.clone(), |i, _| accept(i));
+            let all: Vec<&Center> = candidates.iter().collect();
+            let kept = best_candidates(&bits, w, h, &all, |i, _| accept(i));
             let values = |c: &Center| (c.x, c.y, c.module, c.support);
             assert_eq!(
                 kept.iter().map(values).collect::<Vec<_>>(),
@@ -1205,6 +1076,26 @@ mod bounded_work_tests {
                 "{count} candidates"
             );
         }
+    }
+    #[test]
+    fn noise_with_too_many_proposals_and_no_bullseye_ends_the_search() {
+        let (w, h) = (1200, 900);
+        let mut seed = 77_003_u32;
+        let gray: Vec<u8> = (0..w * h)
+            .map(|_| {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                if (seed >> 8).is_multiple_of(2) {
+                    40
+                } else {
+                    215
+                }
+            })
+            .collect();
+        let mut images = binarization::Images::new(&gray, w, h);
+        let mut search = Search::new(Policy::STANDARD);
+        let mut found = regions::Regions::default();
+        search.threshold(&mut images, [w, h], 2, false, &mut found);
+        assert!(search.reads.is_empty() && search.limited);
     }
     #[test]
     fn periodic_textures_spend_bounded_bullseye_work() {
@@ -1223,7 +1114,7 @@ mod bounded_work_tests {
         ] {
             let (proposals, _) = centers_with_rows(&bits, w, h);
             take_finder_work();
-            let _ = select_candidates(&bits, w, h, proposals);
+            let _ = select_candidates(&bits, w, h, &proposals);
             let work = take_finder_work();
             // Verifying and fitting every proposal reads 26 and 42 million pixels on
             // the dot grid and the tilted stripes.

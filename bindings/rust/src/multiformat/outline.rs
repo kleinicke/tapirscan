@@ -38,6 +38,19 @@ pub(crate) fn middle(q: &Quad) -> [f64; 2] {
 /// The area common to two convex quadrilaterals, as shares of the smaller one's area and of
 /// the first one's.
 pub(crate) fn overlap_quads(first: &Quad, second: &Quad) -> (f64, f64) {
+    // Most pairs lie apart, which their upright boxes show at once.
+    let is_apart = |axis: usize| {
+        let ends = |q: &Quad| {
+            let along = q.map(|p| p[axis]);
+            let low = along.into_iter().fold(f64::INFINITY, f64::min);
+            [low, along.into_iter().fold(f64::NEG_INFINITY, f64::max)]
+        };
+        let [first, second] = [first, second].map(ends);
+        first[1] < second[0] || second[1] < first[0]
+    };
+    if is_apart(0) || is_apart(1) {
+        return (0., 0.);
+    }
     let first_area = signed_area(first).abs();
     let second_area = signed_area(second).abs();
     if first_area.min(second_area) < 1e-6 {

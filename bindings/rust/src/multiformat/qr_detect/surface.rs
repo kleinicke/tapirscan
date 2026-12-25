@@ -8,7 +8,7 @@
 //! moved to the edges between its modules. It only proposes a grid; the QR payload and
 //! error correction validate it.
 use super::{Finder, Grid, View, likeness, map, outline, quad_axes};
-use crate::multiformat::numeric::{f32_isize, f64_f32, i32_f32, isize_f32, usize_f32};
+use crate::multiformat::numeric::{f32_isize, f32_usize, f64_f32, i32_f32, isize_f32, usize_f32};
 use crate::multiformat::qr;
 
 /// Degrees of the terms of a [`Surface`]: every power of the two symbol coordinates up
@@ -44,6 +44,16 @@ const EDGE_ROWS: usize = 45;
 /// Largest shift, in modules, of a round after which it looks at the whole symbol, or
 /// ends if it did.
 const SETTLED: f32 = 1. / 6.;
+
+/// How [`Surface::grow`] goes on: modules to each side of the middle that its first round looks
+/// at, their growth from round to round, the rounds over the whole symbol, and the most rows
+/// and columns of modules whose edges it looks at.
+const GROWN_FROM: f32 = 8.;
+const GROWTH: f32 = 1.12;
+const GROWN_ROUNDS: usize = 3;
+const GROWN_ROWS: f32 = 31.;
+/// Modules to each side of the middle from which on it checks where it is.
+const CHECKED_REACH: f32 = 20.;
 
 /// Modules around the known patterns that its first round looks at.
 const FIRST_REACH: f32 = 10.;
@@ -261,7 +271,7 @@ struct Pin {
 
 /// The smooth surface of a symbol of `n` modules: a plane seen in perspective and
 /// polynomials of the module coordinates that bend it.
-struct Surface {
+pub(crate) struct Surface {
     n: usize,
     /// What it was fitted to.
     pins: Vec<Pin>,
@@ -306,6 +316,105 @@ impl Surface {
         surface.fit().then_some(surface)
     }
 
+    /// The flat surface of a symbol of `n` modules that `t` maps from modules to pixels.
+    pub(crate) fn flat(t: &[f32; 8], n: usize) -> Self {
+        let half = usize_f32(n) / 2.;
+        let depth = 1. + half * (t[6] + t[7]);
+        // Counted from the middle in halves of the symbol.
+        let plane = std::array::from_fn(|i| {
+            if i % 3 == 2 {
+                (t[i] + half * (t[i - 2] + t[i - 1])) / depth
+            } else {
+                t[i] * half / depth
+            }
+        });
+        Self {
+            n,
+            pins: Vec::new(),
+            plane,
+            bend: [[0.; TERMS]; 2],
+            modules: [[0.; TERMS]; 2],
+        }
+    }
+
+    /// Moves a surface that is right in the middle of the symbol to the edges between the
+    /// modules in ever larger squares around the middle. Stops if it no longer `fits` the
+    /// modules up to those the square reached, which it checks once, from [`CHECKED_REACH`]
+    /// on. Whether it reached the whole symbol.
+    pub(crate) fn grow(
+        &mut self,
+        view: &View<'_>,
+        fits: impl FnOnce(&Self, usize) -> bool,
+    ) -> bool {
+        let half = usize_f32(self.n) / 2.;
+        let mut fits = Some(fits);
+        let mut reach = GROWN_FROM;
+        let mut left = GROWN_ROUNDS;
+        while left > 0 {
+            let whole = reach.min(half).floor();
+            let rows = GROWN_ROWS.min(2. * whole + 1.);
+            let step = 2. * whole / (rows - 1.);
+            // The terms are parts of the symbol's size: those of a small square weigh as
+            // much against bending it as those of the whole symbol.
+            let share = f64::from(whole / half);
+            let mut part = 1.;
+            let stiffness = STIFFNESS.map(|weight| {
+                let weight = weight * part;
+                part *= share * share;
+                weight
+            });
+            let count = f32_usize(rows);
+            let places = (0..count * count).map(|i| {
+                [i % count, i / count].map(|i| half + (usize_f32(i) * step - whole).round())
+            });
+            if self.follow(view, stiffness, places).is_none() {
+                return false;
+            }
+            if whole >= CHECKED_REACH
+                && let Some(fits) = fits.take()
+                && !fits(self, f32_usize(whole))
+            {
+                return false;
+            }
+            left -= usize::from(reach >= half);
+            reach *= GROWTH;
+        }
+        true
+    }
+
+    /// Moves the surface to the edges to the right of and below the modules at `places`, and
+    /// returns by how many modules at most.
+    fn follow(
+        &mut self,
+        view: &View<'_>,
+        stiffness: [f64; 4],
+        places: impl Iterator<Item = [f32; 2]>,
+    ) -> Option<f32> {
+        let nf = usize_f32(self.n);
+        let mut equations: [[[f64; TERMS + 1]; TERMS]; 2] = [damped(stiffness); 2];
+        for [x, y] in places {
+            let centre = self.at(x, y);
+            for (axis, equations) in equations.iter_mut().enumerate() {
+                let next = if axis == 0 { [x + 1., y] } else { [x, y + 1.] };
+                if next[axis] < nf
+                    && let Some(offset) = edge_offset(view, centre, self.at(next[0], next[1]), 5)
+                {
+                    let edge = [f32::midpoint(x, next[0]), f32::midpoint(y, next[1])];
+                    accumulate(equations, &terms(self.n, edge), [offset], 1.);
+                }
+            }
+        }
+        let mut most = 0_f32;
+        for (modules, equations) in self.modules.iter_mut().zip(equations) {
+            let [shift] = solve(equations)?;
+            most = most.max(shift.iter().map(|k| k.abs()).sum());
+            for (k, shift) in modules.iter_mut().zip(shift) {
+                *k += shift;
+            }
+        }
+        Some(most)
+    }
+
     /// Fits the plane to the pins, then its bend to what is left. Whether that worked.
     fn fit(&mut self) -> bool {
         // Distances from the first pin in parts of the symbol's size keep the numbers small.
@@ -345,7 +454,7 @@ impl Surface {
     }
 
     /// The pixel position of module coordinates.
-    fn at(&self, x: f32, y: f32) -> [f32; 2] {
+    pub(crate) fn at(&self, x: f32, y: f32) -> [f32; 2] {
         let [dx, dy] = polynomials(&self.modules, &terms(self.n, [x, y]));
         let terms = terms(self.n, [x + dx, y + dy]);
         let flat = map(&self.plane, terms[1], terms[2]);
@@ -403,36 +512,18 @@ impl Surface {
             } else {
                 FIRST_REACH + (nf - FIRST_REACH) * usize_f32(round) / usize_f32(ROUNDS - 2)
             };
-            let mut equations: [[[f64; TERMS + 1]; TERMS]; 2] = [damped(STIFFNESS); 2];
             *work += 3 * rows * rows;
-            for i in 0..rows * rows {
-                let [x, y] = [i % rows, i / rows].map(|i| usize_f32(i * step) + 0.5);
-                let near = |pin: &Pin| distance_along([x, y], pin.module) <= reach;
-                if reach < nf && !self.pins.iter().any(near) {
-                    continue;
-                }
-                let centre = self.at(x, y);
-                for (axis, equations) in equations.iter_mut().enumerate() {
-                    let next = if axis == 0 { [x + 1., y] } else { [x, y + 1.] };
-                    if next[axis] < nf
-                        && let Some(offset) =
-                            edge_offset(view, centre, self.at(next[0], next[1]), 5)
-                    {
-                        let edge = [f32::midpoint(x, next[0]), f32::midpoint(y, next[1])];
-                        accumulate(equations, &terms(n, edge), [offset], 1.);
-                    }
-                }
-            }
-            let mut most = 0_f32;
-            for (modules, equations) in self.modules.iter_mut().zip(equations) {
-                let Some([shift]) = solve(equations) else {
-                    return false;
-                };
-                most = most.max(shift.iter().map(|k| k.abs()).sum());
-                for (k, shift) in modules.iter_mut().zip(shift) {
-                    *k += shift;
-                }
-            }
+            let near = |place: [f32; 2]| {
+                let near = |pin: &Pin| distance_along(place, pin.module) <= reach;
+                reach >= nf || self.pins.iter().any(near)
+            };
+            let places: Vec<[f32; 2]> = (0..rows * rows)
+                .map(|i| [i % rows, i / rows].map(|i| usize_f32(i * step) + 0.5))
+                .filter(|&place| near(place))
+                .collect();
+            let Some(most) = self.follow(view, STIFFNESS, places.into_iter()) else {
+                return false;
+            };
             settled = most <= SETTLED;
             if settled && reach >= nf {
                 break;
