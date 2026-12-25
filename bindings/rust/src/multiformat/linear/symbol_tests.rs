@@ -190,6 +190,19 @@ fn codabar_reports_every_start_stop_pair_beside_the_text() {
 }
 
 #[test]
+fn a_covered_codabar_character_is_not_skipped() {
+    let texts = |space: f32| {
+        let mut runs = codabar_runs(b"A12345B", 24.);
+        runs[1 + 3 * 8 - 1] = space;
+        let reads = decode(&runs, false, CODABAR);
+        reads.into_iter().map(|read| read.text).collect::<Vec<_>>()
+    };
+    assert_eq!(texts(10.), ["12345"]);
+    // As wide as a character and the spaces beside it.
+    assert_eq!(texts(24.), [""; 0]);
+}
+
+#[test]
 fn short_codabar_needs_full_quiet_zones() {
     for (symbol, text) in [(&b"A4B"[..], "4"), (b"C12D", "12"), (b"A123B", "123")] {
         let reads = decode(&codabar_runs(symbol, 24.), false, CODABAR);

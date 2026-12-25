@@ -1673,8 +1673,13 @@ fn codabar(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
     {
         return None;
     }
+    // A wider space hides a character, which no check would miss.
+    let goes_on = |at: usize| {
+        let character = r[at..at + 7].iter().sum::<f32>();
+        r.get(at + 7).is_some_and(|&gap| gap <= character * 0.6)
+    };
     let (first, mut err) = one(&r[s..])?;
-    if first < 16 {
+    if first < 16 || !goes_on(s) {
         return None;
     }
     let mut at = s + 8;
@@ -1721,6 +1726,9 @@ fn codabar(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
                 codabar_start_stop: Some(CODA_START_STOP[(first - 16) * 4 + c - 16]),
                 ..Read::new(Format::Codabar, text, [s, at + 7], error)
             });
+        }
+        if !goes_on(at) {
+            return None;
         }
         out.push(CODA_ALPHABET[c]);
         at += 8;
