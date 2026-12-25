@@ -450,6 +450,23 @@ fn symbols_under_glare_or_shading_read() {
     }
 }
 
+#[test]
+fn an_edge_of_glare_within_a_symbol_with_a_check_does_not_matter() {
+    for (symbology, text) in [
+        (Symbology::Code128, "Tapir-128"),
+        (Symbology::Code93, "TAPIR-93"),
+        (Symbology::Telepen, "Tapir"),
+    ] {
+        let (mut gray, ends) = row(&printed(symbology, text, 0., 0), 2.4, 0.6);
+        let last = usize_f32(gray.len() - 1);
+        for (i, level) in gray.iter_mut().enumerate() {
+            let edge = |at: f32| phi((usize_f32(i) / last - at) / 0.01);
+            *level = (*level + 80. * (edge(0.25) - edge(0.5))).min(255.);
+        }
+        check(symbology, &gray, ends, 2.4, text);
+    }
+}
+
 /// Scratches after which another character fits a little better than the printed one.
 #[test]
 fn the_check_character_corrects_one_character() {

@@ -95,6 +95,9 @@ const BAD: f32 = 0.45;
 /// Largest mean cost of the characters, and of the stop pattern.
 const MEAN: f32 = 0.3;
 const STOP: f32 = 0.3;
+/// Least lead of the characters of a read, all but one, after another one failed the check:
+/// wrong ones have a second chance to pass it.
+const AGAIN_LEAD: f32 = 15.;
 /// Symbols fitted as a whole.
 const KEPT: usize = 3;
 /// Largest mean cost of a short symbol worth that.

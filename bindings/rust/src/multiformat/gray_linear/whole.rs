@@ -1,7 +1,7 @@
 //! A symbol drawn with all its characters and fitted to the row at once: where along a
 //! curve each module lies, the blur, how much the bars grew, the width of wide elements,
 //! and a contrast and paper level that change slowly along the row, as under glare.
-use super::{Code, Element, Pattern, QUIET, Row, SUB, Symbology, decode, short, width};
+use super::{AGAIN_LEAD, Code, Element, Pattern, QUIET, Row, SUB, Symbology, decode, short, width};
 use crate::multiformat::blur::{System, bell, dot, phi};
 use crate::multiformat::code11;
 use crate::multiformat::light::{COARSE, Light};
@@ -175,7 +175,7 @@ impl<'a> Whole<'a> {
         symbology: Symbology,
         failed: &mut f32,
     ) -> Option<(Read, [f32; 2])> {
-        let choice = self.refine(symbology)?;
+        let mut choice = self.refine(symbology, false)?;
         let mut read = decode(symbology, &self.values, self.stop);
         if read.is_none() && symbology.has_check() && choice.leads[0] < UNSURE_LEAD {
             let (place, next) = choice.next;
@@ -183,10 +183,18 @@ impl<'a> Whole<'a> {
             self.look();
             read = decode(symbology, &self.values, self.stop);
         }
-        let Some(mut read) = read else {
+        if read.is_none() {
             *failed = failed.min(self.light.residual);
-            return None;
-        };
+            if !symbology.has_check() {
+                return None;
+            }
+            choice = self.refine(symbology, true)?;
+            if choice.lead(symbology) < AGAIN_LEAD {
+                return None;
+            }
+            read = decode(symbology, &self.values, self.stop);
+        }
+        let mut read = read?;
         read.error = self.light.residual;
         self.convinces(symbology, &choice, &read)
             .then(|| (read, [0., 1.].map(|end| self.at(1., end))))
@@ -411,9 +419,9 @@ impl<'a> Whole<'a> {
         Drawn { dark, by }
     }
 
-    /// Fit the symbol and choose its characters until those stay. Returns the last choice, or
-    /// `None` once no read can come.
-    fn refine(&mut self, symbology: Symbology) -> Option<Choice> {
+    /// Fit the symbol and choose its characters, `alone` or not, until those stay. Returns the
+    /// last choice, or `None` once no read can come.
+    fn refine(&mut self, symbology: Symbology, alone: bool) -> Option<Choice> {
         let (residual, _) = limits(symbology, usize::MAX);
         if self.light.residual > HOPELESS_START {
             return None;
@@ -429,7 +437,7 @@ impl<'a> Whole<'a> {
                     break;
                 }
             }
-            let choice = self.choose();
+            let choice = self.choose(alone);
             let (changed, lead) = (choice.changed, choice.lead(symbology));
             last = Some(choice);
             if !changed {
@@ -496,8 +504,10 @@ impl<'a> Whole<'a> {
         false
     }
 
-    /// Choose every character again next to its neighbours, among those of its width.
-    fn choose(&mut self) -> Choice {
+    /// Choose every character again next to its neighbours, among those of its width. `alone`,
+    /// each has a contrast and an evenly changing paper level of its own, as those of the whole
+    /// symbol change too slowly for an edge of glare.
+    fn choose(&mut self, alone: bool) -> Choice {
         let edges = self.edges();
         let residual = self.light.residual;
         let noise = (residual / (1. - residual).max(0.05)).max(0.005) * 0.25;
@@ -521,10 +531,16 @@ impl<'a> Whole<'a> {
                 shapes.push(Shapes::new(self, width, c == 0));
                 shapes.len() - 1
             });
-            let rest = self.rest(&edges, own, &shapes[known]);
+            let (seen, others) = self.around(&edges, own, &shapes[known]);
+            let rest: Vec<f32> = seen.iter().zip(&others).map(|(a, b)| a - b).collect();
             let mut best = [(f32::INFINITY, *value); 2];
             for (v, shape, energy) in &shapes[known].values {
-                let cost = energy - 2. * dot(shape, &rest);
+                let cost = if alone {
+                    let drawn: Vec<f32> = others.iter().zip(shape).map(|(a, b)| a + b).collect();
+                    0.25 * usize_f32(seen.len()) * Light::even(&drawn, &seen).residual
+                } else {
+                    energy - 2. * dot(shape, &rest)
+                };
                 if cost < best[0].0 {
                     best = [(cost, *v), best[0]];
                 } else if cost < best[1].0 {
@@ -545,9 +561,9 @@ impl<'a> Whole<'a> {
         choice
     }
 
-    /// The darkness around the character with the edges `own` that its other edges besides
-    /// the first explain: the row without all edges outside it.
-    fn rest(&self, edges: &[Edge], own: Range<usize>, shapes: &Shapes) -> Vec<f32> {
+    /// The darkness around the character with the edges `own`, and what the first of these and
+    /// all edges outside it explain of that.
+    fn around(&self, edges: &[Edge], own: Range<usize>, shapes: &Shapes) -> (Vec<f32>, Vec<f32>) {
         /// Edges to either side that can matter. Those far before add up to nothing, as they
         /// are bars and spaces in turn.
         const NEAR: usize = 12;
@@ -566,9 +582,9 @@ impl<'a> Whole<'a> {
             let drawn = others
                 .iter()
                 .map(|&(at, sign)| sign * phi((module - at) / self.sigma));
-            seen - drawn.sum::<f32>()
+            (seen, drawn.sum::<f32>())
         };
-        (0..shapes.count).map(sample).collect()
+        (0..shapes.count).map(sample).unzip()
     }
 
     /// What lies up to `reach` modules beside the symbol, without the dark ground around a label
