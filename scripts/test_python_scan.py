@@ -28,7 +28,7 @@ from typing import Any
 from unittest.mock import patch
 
 from fixture_data import CODABAR_SYMBOLS, TEXT, codabar, fixtures
-from PIL import Image
+from PIL import Image, ImageFilter
 from typing_extensions import override
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -431,6 +431,19 @@ class Scanners(unittest.TestCase):
             for parallel in (False, True)
         )
         self.assertEqual(one, several)
+
+    def test_best_barcode_is_first(self) -> None:
+        """The faint, blurred code that High reads on a copy is the better supported."""
+        easy = write.image("EAN8", "1234567", module_size=2).to_pil().convert("L")
+        hard = write.image("Code39", "TAPIR6711", module_size=3).to_pil().convert("L")
+        hard = hard.rotate(25.6, Image.Resampling.BICUBIC, expand=True, fillcolor=255)
+        hard = hard.filter(ImageFilter.GaussianBlur(2.01))
+        scene = Image.new("L", (900, 420), 255)
+        scene.paste(easy, (20, 40))
+        scene.paste(hard.point([round(163 + 0.363 * v) for v in range(256)]), (380, 10))
+        result = tapirscan.scan(scene, mode="high")
+        self.assertEqual(result.texts, ["TAPIR6711", "12345670"])
+        self.assertGreater(result[0].support, result[1].support)
 
     def test_native_numbers(self) -> None:
         """The numbers of the options are those of the C header."""

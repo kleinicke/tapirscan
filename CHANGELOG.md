@@ -173,6 +173,8 @@ Processor instructions for a picture, compared with 1.8.1 on 74 photos:
   Cropping with it could fail or give an empty picture before.
 - The corners of every barcode's outline run clockwise, as documented, also those of PDF417 symbols on their
   head and of mirrored symbols.
+- High sorts all its barcodes by support, as documented. Those it found only on an altered copy of the
+  image came last before, however well they were supported.
 - Python and the MCP server read transparent images as they look on white. A black code on a
   transparent PNG was not found before.
 - QR Codes keep Katakana, Greek and Cyrillic in Hanzi mode, characters that are cut between two

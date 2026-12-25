@@ -137,7 +137,7 @@ impl Scanner {
     /// Configure effort, formats and supplement policy once.
     ///
     /// `options` fixes the scanner's defaults; use [`ScannerOptions::default()`]
-    /// for Medium effort, retail formats and ignored supplements. Construction is local
+    /// for Medium effort, the common formats and ignored supplements. Construction is local
     /// and infallible. Input validation happens during scanning.
     #[must_use]
     pub fn new(options: ScannerOptions) -> Self {
@@ -272,6 +272,9 @@ impl Scanner {
             self.scan_copies(start, source, formats, settings, &mut result);
         }
         drop_misreads_of_checked(&mut result.barcodes);
+        // High adds the reads of altered copies at the end.
+        let best_first = |read: &Barcode| std::cmp::Reverse(read.support);
+        result.barcodes.sort_by_key(best_first);
         if options.stop_after_first {
             result.barcodes.truncate(1);
         }

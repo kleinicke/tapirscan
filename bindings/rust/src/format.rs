@@ -3,7 +3,7 @@
 /// A supported barcode symbology. Discriminants are native format-mask bits.
 ///
 /// New formats may be added in minor releases.
-#[derive(Clone, Copy, Debug, serde::Deserialize, serde::Serialize, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, serde::Deserialize, serde::Serialize, Eq, Hash, PartialEq)]
 #[non_exhaustive]
 #[repr(u64)]
 pub enum Format {

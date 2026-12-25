@@ -108,9 +108,10 @@ also with other formats, such as `Formats::GS1 | Format::DotCode`
 present; `Require` drops retail reads without one. Non-retail formats are
 unaffected.
 
-| Per-scan option | Default | Meaning                                                |
-| --------------- | ------- | ------------------------------------------------------ |
-| `formats`       | `None`  | Readers for this call, replacing the scanner's formats |
+| Per-scan option    | Default | Meaning                                                           |
+| ------------------ | ------- | ----------------------------------------------------------------- |
+| `formats`          | `None`  | Readers for this call, replacing the scanner's formats            |
+| `stop_after_first` | `false` | Return at most one barcode and stop at the first that is accepted |
 
 Per-call options never change the scanner's configuration.
 
@@ -161,7 +162,7 @@ The default `image` feature accepts `&image::GrayImage`, `&image::RgbImage` and
 borrows a `DynamicImage` in one of those formats, such as a decoded JPEG from
 `image::open(path)?`. The application decodes image files and converts other
 formats, for example with `to_rgb8()`. To omit the image dependency, disable the default
-features and list the modes you need; see [build features](#build-features-and-webassembly).
+features; see [build features](#build-features-and-webassembly).
 
 Raw buffers use `Image::gray(data, width, height)`, `Image::rgb(...)` or
 `Image::rgba(...)`, optionally `.with_stride(bytes_per_row)`. RGB order is
