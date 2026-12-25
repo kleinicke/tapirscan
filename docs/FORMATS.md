@@ -613,7 +613,8 @@ text (see below).
 | `Telepen`, `TelepenNumeric`                                                   | `]B0` |       | `]B1` digits, `]B2` digits then ASCII, `]B4` ASCII then digits                                |
 | `IATA25`                                                                      | `]R0` |       |                                                                                               |
 | `Industrial25`                                                                | `]S0` |       |                                                                                               |
-| `PDF417`, `MicroPDF417`                                                       | `]L2` |       |                                                                                               |
+| `PDF417`                                                                      | `]L2` |       |                                                                                               |
+| `MicroPDF417`                                                                 | `]L2` | `]L3` | Code 128 data: `]L4` FNC1 in second position, `]L5` without FNC1                              |
 | `MaxiCode`                                                                    | `]U0` |       | `]U1` the text starts with an address                                                         |
 | `HanXin`                                                                      | `]h0` |       |                                                                                               |
 | `Code32`, `PZN`, `Pharmacode`, `Matrix25`, `Datalogic25` and the postal codes | none  |       | the standard has only `]X` ("other") for them, so a receiver that requires a prefix gets none |

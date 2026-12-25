@@ -69,6 +69,11 @@
   12-megapixel photos, Medium reads 171 instead of 152.
 - Blurred PDF417 codes in busy surroundings are found more often: of 240 drawn codes in
   6-megapixel photos, Medium reads 194 instead of 23.
+- Low reads small and blurred PDF417 codes too: of 1,154 codes in test pictures 745 instead of
+  624. A picture that shows only part of a PDF417 code no longer takes several times as long as
+  other pictures.
+- MicroPDF417 codes that hold Code 128 or GS1 data, a lot or serial number, or a 05 or 06 macro
+  are read. Before, they were left out.
 - The sequence id of a Macro PDF417 code is now its file id as digits, three for each codeword,
   as ISO/IEC 15438 (H.2.2) asks. Before, the codewords were read as text, so that different
   files could have the same id: both 27 and 28 gave `A`, and now give `027` and `028`.
