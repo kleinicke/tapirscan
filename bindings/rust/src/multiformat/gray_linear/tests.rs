@@ -467,6 +467,55 @@ fn an_edge_of_glare_within_a_symbol_with_a_check_does_not_matter() {
     }
 }
 
+#[test]
+fn a_blurred_bar_beside_some_digits_shows_the_rest() {
+    for (symbology, text, ratio, pitch, blur, from) in [
+        (Symbology::Itf, "33181421715916156316", 2., 2., 1., 0.25),
+        (Symbology::Itf, "73617689107583044886", 2., 1.6, 1., 0.25),
+        (
+            Symbology::Datalogic25,
+            "90308225878924780626",
+            3.,
+            1.6,
+            1.,
+            0.45,
+        ),
+        (
+            Symbology::Datalogic25,
+            "33551628254992299193",
+            3.,
+            2.,
+            1.,
+            0.1,
+        ),
+    ] {
+        let (mut gray, ends) = row(&printed(symbology, text, ratio, 0), pitch, blur);
+        // Glare takes a third of the contrast before the part in the box.
+        let from = ends[0] + from * (ends[1] - ends[0]);
+        for level in &mut gray[..f32_usize(from)] {
+            *level += 0.3 * (220. - *level);
+        }
+        let found = read([symbology], &gray, [from, ends[1]], 1.).map(|found| found.read.text);
+        assert!(
+            found.is_none() || found.as_deref() == Some(text),
+            "{found:?}"
+        );
+    }
+}
+
+#[test]
+fn darker_paper_beside_a_blurred_symbol_is_no_bar() {
+    let (text, pitch) = ("33181421715916156316", 2.);
+    let (mut gray, ends) = row(&printed(Symbology::Itf, text, 3., 0), pitch, 1.2);
+    // The paper darkens within a module, two modules from the bars.
+    for (i, level) in gray.iter_mut().enumerate() {
+        let i = usize_f32(i);
+        let outside = (ends[0] + 3. - i).max(i - ends[1] + 3.) / pitch;
+        *level -= 30. * (outside - 1.).clamp(0., 1.);
+    }
+    check(Symbology::Itf, &gray, ends, pitch, text);
+}
+
 /// Scratches after which another character fits a little better than the printed one.
 #[test]
 fn the_check_character_corrects_one_character() {

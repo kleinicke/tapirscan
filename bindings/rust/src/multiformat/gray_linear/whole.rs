@@ -93,6 +93,9 @@ pub(super) struct Ends {
 struct Beside {
     /// The greatest, from the paper's to the bars' level.
     dark: f32,
+    /// Whether it gets as dark as at a narrow bar and lighter again behind it, which dark ground
+    /// does not.
+    bar: bool,
     /// Modules inside the row on the side that has fewer.
     modules: f32,
 }
@@ -272,7 +275,7 @@ impl<'a> Whole<'a> {
         let mut clear = 1.5;
         if symbology == Symbology::Msi {
             // Any part of a symbol ends like the whole, but has a bar behind a wide space beside it.
-            let bar = 2. * phi((1. + self.growth) / (2. * self.sigma)) - 1.;
+            let bar = self.narrow_bar();
             (reach, dark) = (reach.max(self.ratio + 0.75), dark.min(0.6 * bar));
             clear = self.ratio - 0.3;
             // Blur leaves less of it, but it stands out from what is a module nearer or farther.
@@ -298,11 +301,21 @@ impl<'a> Whole<'a> {
         if beside.modules < clear || (doubtful || !symbology.has_check()) && beside.dark > dark {
             return false;
         }
+        // However blurred, the next bars show that a symbol goes on behind what looks like its stop.
+        let may_go_on = ends_early || symbology == Symbology::Industrial25;
+        if may_go_on && !itf14 && beside.bar {
+            return false;
+        }
         !short
             || self.light.residual <= 0.04
                 && choice.leads[0] >= 100.
                 && self.sigma <= 1.1
                 && beside.modules >= 2.
+    }
+
+    /// The darkness that blur leaves of a narrow bar.
+    fn narrow_bar(&self) -> f32 {
+        2. * phi((1. + self.growth) / (2. * self.sigma)) - 1.
     }
 
     pub(super) fn ends(&self) -> Ends {
@@ -593,8 +606,10 @@ impl<'a> Whole<'a> {
         /// Modules of dark ground, more than any element has.
         const GROUND: usize = 6;
         let modules = self.modules();
+        let bar = self.narrow_bar();
         let mut beside = Beside {
             dark: 0.,
+            bar: false,
             modules: f32::INFINITY,
         };
         for (end, side) in [(0., -1.), (modules, 1.)] {
@@ -606,6 +621,10 @@ impl<'a> Whole<'a> {
                 && let Some(value) = dark(distance)
             {
                 inside = distance;
+                let behind = (1..=2 * GROUND).filter_map(|i| dark(distance + 0.5 * usize_f32(i)));
+                let fall = value - behind.fold(value, f32::min);
+                // The paper beside a whole symbol is not quite even either.
+                beside.bar |= value > 0.4 * bar && fall > (0.1 * bar).max(0.05);
                 let ground = |i| dark(distance + usize_f32(i)).is_some_and(|value| value > 0.5);
                 if value > 0.3 && distance >= margin && (1..=GROUND).all(ground) {
                     break;
