@@ -348,7 +348,12 @@ impl Reader {
     /// Reads a symbol of `formats` that fills the `blob` of `image`, a photo or a copy of it.
     pub fn read(&mut self, image: Gray<'_>, blob: &Blob, formats: u64) -> Option<Detection> {
         self.near_miss = false;
-        let with_solid_turn = |quad: [Point; 4]| (quad, solid_turn(image, &quad));
+        // Only Data Matrix has solid sides.
+        let is_solid = formats & Format::DataMatrix as u64 != 0;
+        let with_solid_turn = |quad: [Point; 4]| {
+            let turn = is_solid.then(|| solid_turn(image, &quad));
+            (quad, turn)
+        };
         let outlines = blob.outlines(image).into_iter().map(with_solid_turn);
         let outlines: Vec<_> = outlines.collect();
         let work = self.work;
@@ -362,7 +367,9 @@ impl Reader {
                     let quad = std::array::from_fn(|i| quad[(turn + i) % 4]);
                     let [across, down] = sides(&quad);
                     let is_likely = match kind {
-                        Kind::DataMatrix(_) => turn == *solid || across.min(down) < pose.unclear,
+                        Kind::DataMatrix(_) => {
+                            Some(turn) == *solid || across.min(down) < pose.unclear
+                        }
                         Kind::CompactAztec | Kind::FullAztec => turn == 0,
                         Kind::Qr | Kind::RmQr | Kind::HanXin => true,
                     };

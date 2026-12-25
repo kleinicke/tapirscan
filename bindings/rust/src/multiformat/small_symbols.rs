@@ -9,8 +9,9 @@ use crate::multiformat::dm_detect::{Component, components, rotated_rectangle};
 use crate::multiformat::module_fit::rectangle;
 use crate::multiformat::numeric::{f32_usize, usize_f32};
 use crate::multiformat::pdf_localize;
-use crate::multiformat::qr_detect::{homography, map};
+use crate::multiformat::qr_detect::{homography, map, map_row};
 use crate::multiformat::sampling::Gray;
+use std::array::from_fn;
 
 type Point = [f32; 2];
 
@@ -400,20 +401,25 @@ impl Blob {
         let Some(to_image) = homography(corners, self.quad) else {
             return Vec::new();
         };
-        let levels: Vec<Option<f32>> = (0..across * along)
-            .map(|at| {
-                let [x, y] = [at % across, at / across].map(|v| usize_f32(v) + 0.5);
-                image.projected(&to_image, x, y)
-            })
-            .collect();
-        let mut sorted: Vec<f32> = levels.iter().flatten().copied().collect();
-        let paper = sorted.len() * 95 / 100;
-        if sorted.is_empty() {
+        // Beyond the image its edge goes on.
+        let ends = [image.width, image.height].map(|side| usize_f32(side - 1));
+        let mut levels = Vec::with_capacity((along + 1) * across.next_multiple_of(8));
+        for y in 0..along {
+            for x in (0..across).step_by(8) {
+                let columns = from_fn(|i| usize_f32(x + i) + 0.5);
+                let places = map_row::<8>(&to_image, columns, usize_f32(y) + 0.5);
+                let inside = |axis: usize| places[axis].map(|at| (at - 0.5).clamp(0., ends[axis]));
+                levels.extend(image.levels([inside(0), inside(1)]));
+            }
+            levels.truncate((y + 1) * across);
+        }
+        if levels.is_empty() {
             return Vec::new();
         }
+        let mut sorted = levels.clone();
+        let paper = sorted.len() * 95 / 100;
         let light = *sorted.select_nth_unstable_by(paper, f32::total_cmp).1;
-        let levels = levels.into_iter().map(|level| level.unwrap_or(light));
-        let darkness: Vec<f32> = levels.map(|level| light - level).collect();
+        let darkness: Vec<f32> = levels.into_iter().map(|level| light - level).collect();
         // The columns of a long symbol are so short that some have almost no dark module.
         let is_long = across.max(along) > 2 * across.min(along);
         let gaps = is_long.then_some(0.).into_iter().chain(GAPS);
