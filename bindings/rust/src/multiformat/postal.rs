@@ -7,6 +7,7 @@ use crate::multiformat::formats::{
 };
 use crate::multiformat::four_state::{self, Bar, Row};
 use crate::multiformat::numeric::usize_f32;
+use crate::multiformat::postal_gray::Look;
 use crate::multiformat::sampling::Gray;
 use crate::multiformat::{
     Detection, australia_post, binarization, intelligent_mail, japan_post, kix, mailmark,
@@ -208,12 +209,16 @@ fn read_dark(
         }
     }
     if effort > 0 && reads.is_empty() {
-        // Even light hides what covers the end of a symbol. A part of a KIX symbol is one too,
-        // and that of a two-state one passes its check by chance.
-        let covered = |row: &Row| postal_strip::goes_on(Gray::new(image, width, height), row);
-        let readable = |row: &Row, levelled: bool| {
-            read(image, size, row, &selected).is_some_and(|(format, _, row)| {
-                !levelled || format != Format::Kix && !(row.two_state && covered(&row))
+        // A second look also finds parts of two-state symbols, which pass their check by chance.
+        // Even light hides what covers the end of a symbol, and a part of a KIX symbol is one.
+        let whole = |row: &Row| {
+            !row.two_state || !postal_strip::goes_on(Gray::new(image, width, height), row)
+        };
+        let readable = |row: &Row, look: Look| {
+            read(image, size, row, &selected).is_some_and(|(format, _, row)| match look {
+                Look::Plain => true,
+                Look::Slanted => whole(&row),
+                Look::Levelled => format != Format::Kix && whole(&row),
             })
         };
         let (rows, light) = postal_gray::read(image, size, mask, bands, readable);

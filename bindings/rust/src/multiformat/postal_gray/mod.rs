@@ -70,34 +70,48 @@ pub(crate) const BANDS: [usize; 2] = [bands::PIECES, 4];
 const SLANTED: usize = 4;
 const LEVELLED: usize = 2;
 
+/// How a row was looked for: in the picture as it is, as a symbol seen at an angle, or with the
+/// steps in the light gone.
+#[derive(Clone, Copy)]
+pub(crate) enum Look {
+    Plain,
+    Slanted,
+    Levelled,
+}
+
 /// The rows of dark bars of the symbols in a frame that `readable` accepts, and boxes
-/// around what may be rows of light bars: left, top, right and bottom. `readable` is also told
-/// whether steps in the light are gone from what the row was read from.
+/// around what may be rows of light bars: left, top, right and bottom.
 pub(crate) fn read(
     gray: &[u8],
     size: [usize; 2],
     mask: u64,
     most: usize,
-    readable: impl Fn(&Row, bool) -> bool,
+    readable: impl Fn(&Row, Look) -> bool,
 ) -> (Vec<Row>, Vec<[usize; 4]>) {
     let light = Cow::Borrowed(&gray[..size[0] * size[1]]);
     let frames = Frame::copies(light, size);
     let (bands, [dark, light]) = bands::find(&frames, [most, bands::LIGHT_PIECES]);
     let frame = &frames[0];
     let whole = shapes(mask);
-    let plain = |band, two| fit(frame, band, &whole, two).filter(|row| readable(row, false));
+    let read = |band, two, look| fit(frame, band, &whole, two).filter(|row| readable(row, look));
+    let plain = |band, two| read(band, two, Look::Plain);
     let rows = bands.iter().filter_map(|&band| row(band, plain));
     let mut found: Vec<Row> = rows.collect();
     if found.is_empty() {
         // A second look, as symbols seen at an angle.
-        let slanted = |band, two| plain(starts::slanted(frame, &band, &whole, two)?, two);
+        let slanted = |band, two| {
+            let band = starts::slanted(frame, &band, &whole, two)?;
+            read(band, two, Look::Slanted)
+        };
         let rows = evenest(frame, bands).take(SLANTED);
         found = rows.filter_map(|band| row(band, slanted)).collect();
         // Bars that a shadow crosses, in even light. That hides what covers the end of a
         // symbol, and KIX has no check that would tell.
         let mask = mask & !KIX;
         if found.is_empty() && mask != 0 {
-            found = level_rows(&frames, &dark, &shapes(mask), |row| readable(row, true));
+            found = level_rows(&frames, &dark, &shapes(mask), |row| {
+                readable(row, Look::Levelled)
+            });
         }
     }
     (found, light_boxes(frame, &light))

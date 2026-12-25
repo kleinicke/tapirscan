@@ -112,6 +112,9 @@ pub(crate) fn goes_on(image: Gray<'_>, row: &Row) -> bool {
     let Some(to_image) = homography(corners, row.polygon) else {
         return true;
     };
+    // Every bar of four kinds crosses the middle. Short bars of two kinds end below it, and
+    // the row may be upside down.
+    let crossed: &[f32] = if row.two_state { &[0.22, 0.78] } else { &[0.5] };
     [(0., -1.), (count, 1.)].iter().any(|&(end, outwards)| {
         let light = |bars: f32, y: f32| image.projected(&to_image, end + outwards * bars, y);
         let mean = |from: f32, length: f32, middle: f32| {
@@ -129,22 +132,24 @@ pub(crate) fn goes_on(image: Gray<'_>, row: &Row) -> bool {
                 .into_iter()
                 .flatten()
         };
-        // Blur of the outer bar ends before the middle of the next one. Every bar crosses the
-        // middle.
+        // Blur of the outer bar ends before the middle of the next one.
         let (next, own) = (paper(0.6).reduce(f32::min), paper(-1.5).reduce(f32::max));
-        // The edge of a shadow makes the paper above and below a poor guide, but it is not
-        // darker than both its sides.
-        if let [Some(before), Some(bar), Some(after)] = [0.1, 0.6, 1.1].map(|at| mean(at, 0.4, 0.5))
-            && bar < DARK_BAR * before.min(after)
-        {
-            return true;
-        }
-        match (next, own, mean(0.6, 1., 0.5)) {
-            (Some(next), Some(own), Some(bar)) => {
-                bar < (FAINT_BAR * next).max(COVER * own) || own < COVER * next
+        crossed.iter().any(|&y| {
+            // The edge of a shadow makes the paper above and below a poor guide, but it is not
+            // darker than both its sides.
+            if let [Some(before), Some(bar), Some(after)] =
+                [0.1, 0.6, 1.1].map(|at| mean(at, 0.4, y))
+                && bar < DARK_BAR * before.min(after)
+            {
+                return true;
             }
-            _ => true,
-        }
+            match (next, own, mean(0.6, 1., y)) {
+                (Some(next), Some(own), Some(bar)) => {
+                    bar < (FAINT_BAR * next).max(COVER * own) || own < COVER * next
+                }
+                _ => true,
+            }
+        })
     })
 }
 
@@ -215,33 +220,51 @@ mod tests {
         assert!(rows(140, 180.).is_none());
     }
 
+    /// Whether a row of 20 bars, the last from 252 to 256, goes on in a picture of so many. Bars
+    /// that follow it reach from `top` to 80 instead of from 40. A shadow that leaves so many
+    /// fifths of the light starts at `edge` in the middle of the row, and leans over it.
+    fn row_goes_on(two_state: bool, bars: usize, top: usize, [edge, light]: [usize; 2]) -> bool {
+        let pixel = |i: usize| {
+            let (x, y) = (i % 400, i / 400);
+            let bar = (100..100 + 8 * bars).contains(&x) && (x - 100) % 8 < 4;
+            let from = if x < 260 { 40 } else { top };
+            let ink = bar && (from..80).contains(&y);
+            let gray = if ink { 35 } else { 220 };
+            let shadow = 10 * x + 3 * y > 10 * edge + 3 * 60;
+            u8::try_from(if shadow { gray / 5 * light } else { gray }).unwrap()
+        };
+        let gray: Vec<u8> = (0..400 * 120).map(pixel).collect();
+        let goes_on = |polygon: [[f32; 2]; 4]| {
+            let row = Row {
+                bars: vec![Bar::Full; 20],
+                polygon,
+                open: [false; 2],
+                two_state,
+            };
+            goes_on(Gray::new(&gray, 400, 120), &row)
+        };
+        let [a, b, c, d] = [[100., 40.], [256., 40.], [256., 80.], [100., 80.]];
+        let turned = goes_on([c, d, a, b]);
+        assert_eq!(goes_on([a, b, c, d]), turned);
+        turned
+    }
+
     #[test]
     fn rows_that_end_at_the_edge_of_a_shadow_go_on_if_a_bar_follows() {
-        let row = Row {
-            bars: vec![Bar::Full; 20],
-            polygon: [[100., 40.], [256., 40.], [256., 80.], [100., 80.]],
-            open: [false; 2],
-            two_state: false,
-        };
-        // The edge of a light shadow leans over the place of the next bar.
-        let gray = |bars: usize| -> Vec<u8> {
-            let pixel = |i: usize| {
-                let (x, y) = (i % 400, i / 400);
-                let bar = (100..100 + 8 * bars).contains(&x) && (x - 100) % 8 < 4;
-                let light = if bar && (40..80).contains(&y) {
-                    35
-                } else {
-                    220
-                };
-                if 10 * x + 3 * y > 10 * 268 + 3 * 60 {
-                    light / 5 * 4
-                } else {
-                    light
-                }
-            };
-            (0..400 * 120).map(pixel).collect()
-        };
-        assert!(!goes_on(Gray::new(&gray(20), 400, 120), &row));
-        assert!(goes_on(Gray::new(&gray(21), 400, 120), &row));
+        for shadow in [[268, 2], [262, 4]] {
+            assert!(!row_goes_on(false, 20, 40, shadow));
+            assert!(row_goes_on(false, 21, 40, shadow));
+        }
+        // What takes 40 % of the light right behind the last bar may as well be an object that
+        // covers more bars, so a whole KIX symbol that ends there is refused on purpose.
+        assert!(row_goes_on(false, 20, 40, [262, 3]));
+    }
+
+    #[test]
+    fn rows_of_two_kinds_of_bars_go_on_if_a_short_bar_follows() {
+        let even = [400, 5];
+        assert!(!row_goes_on(true, 20, 40, even));
+        assert!(row_goes_on(true, 21, 40, even));
+        assert!(row_goes_on(true, 21, 64, even));
     }
 }
