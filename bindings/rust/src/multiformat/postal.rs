@@ -208,7 +208,14 @@ fn read_dark(
         }
     }
     if effort > 0 && reads.is_empty() {
-        let readable = |row: &Row| read(image, size, row, &selected).is_some();
+        // Even light hides what covers the end of a symbol. A part of a KIX symbol is one too,
+        // and that of a two-state one passes its check by chance.
+        let covered = |row: &Row| postal_strip::goes_on(Gray::new(image, width, height), row);
+        let readable = |row: &Row, levelled: bool| {
+            read(image, size, row, &selected).is_some_and(|(format, _, row)| {
+                !levelled || format != Format::Kix && !(row.two_state && covered(&row))
+            })
+        };
         let (rows, light) = postal_gray::read(image, size, mask, bands, readable);
         consume(image, size, &rows, &selected, regions, &mut reads);
         boxes = light;
@@ -475,6 +482,22 @@ mod tests {
             };
             let faint = hidden(|g| g / 8 + 200);
             assert_eq!(scan(&faint, width, height, 1, KIX), [""; 0], "faint");
+            let gray = hidden(|_| 130);
+            assert_eq!(
+                scan(&gray, width, height, 1, KIX),
+                [""; 0],
+                "covered in gray"
+            );
+            // White paper on a label in the shade.
+            let mut light: Vec<u8> = gray.iter().map(|&g| g / 2).collect();
+            for row in light.chunks_mut(width) {
+                row[..end].fill(200);
+            }
+            assert_eq!(
+                scan(&light, width, height, 1, KIX),
+                [""; 0],
+                "covered in white"
+            );
             let covered = hidden(|_| 20);
             assert_eq!(scan(&covered, width, height, 1, KIX), [""; 0], "covered");
             let rows = covered.chunks(width);

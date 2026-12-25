@@ -3,13 +3,14 @@
 //! best ways are fitted as whole symbols.
 mod bands;
 mod fit;
+mod level;
 mod starts;
 
 use crate::multiformat::formats::{
     AUSTRALIA_POST, INTELLIGENT_MAIL, JAPAN_POST, KIX, MAILMARK, PLANET, POSTNET, RM4SCC,
 };
 use crate::multiformat::four_state::{Piece, Row};
-use crate::multiformat::numeric::{f32_usize, f64_f32};
+use crate::multiformat::numeric::{f32_usize, f64_f32, usize_f32};
 use bands::{Band, Frame};
 use fit::Kind;
 use std::borrow::Cow;
@@ -61,45 +62,107 @@ fn shapes(mask: u64) -> Vec<(Kind, Vec<usize>)> {
     shapes
 }
 
-/// The strongest bands searched in a frame, and in a box around light bars.
+/// The strongest bands searched in a frame, and in a box around light bars or a shadow.
 pub(crate) const BANDS: [usize; 2] = [bands::PIECES, 4];
 
-/// The bands that are also tried as symbols seen at an angle.
+/// The most evenly striped bands that are also tried as symbols seen at an angle, and those
+/// tried in even light.
 const SLANTED: usize = 4;
+const LEVELLED: usize = 2;
 
 /// The rows of dark bars of the symbols in a frame that `readable` accepts, and boxes
-/// around what may be rows of light bars: left, top, right and bottom.
+/// around what may be rows of light bars: left, top, right and bottom. `readable` is also told
+/// whether steps in the light are gone from what the row was read from.
 pub(crate) fn read(
     gray: &[u8],
     size: [usize; 2],
     mask: u64,
     most: usize,
-    readable: impl Fn(&Row) -> bool,
+    readable: impl Fn(&Row, bool) -> bool,
 ) -> (Vec<Row>, Vec<[usize; 4]>) {
     let light = Cow::Borrowed(&gray[..size[0] * size[1]]);
     let frames = Frame::copies(light, size);
-    let (bands, light) = bands::find(&frames, most);
+    let (bands, [dark, light]) = bands::find(&frames, [most, bands::LIGHT_PIECES]);
     let frame = &frames[0];
     let whole = shapes(mask);
-    let plain = |band, two| fit(frame, band, &whole, two).filter(|row| readable(row));
+    let plain = |band, two| fit(frame, band, &whole, two).filter(|row| readable(row, false));
     let rows = bands.iter().filter_map(|&band| row(band, plain));
     let mut found: Vec<Row> = rows.collect();
     if found.is_empty() {
-        // A second look at the most evenly striped, as symbols seen at an angle.
-        let even = |band: Band| (starts::evenness(frame, &band.piece())[1], band);
-        let mut rated: Vec<(f32, Band)> = bands.into_iter().map(even).collect();
-        rated.sort_by(|a, b| b.0.total_cmp(&a.0));
+        // A second look, as symbols seen at an angle.
         let slanted = |band, two| plain(starts::slanted(frame, &band, &whole, two)?, two);
-        let rows = rated.into_iter().take(SLANTED);
-        found = rows.filter_map(|(_, band)| row(band, slanted)).collect();
+        let rows = evenest(frame, bands).take(SLANTED);
+        found = rows.filter_map(|band| row(band, slanted)).collect();
+        // Bars that a shadow crosses, in even light. That hides what covers the end of a
+        // symbol, and KIX has no check that would tell.
+        let mask = mask & !KIX;
+        if found.is_empty() && mask != 0 {
+            found = level_rows(&frames, &dark, &shapes(mask), |row| readable(row, true));
+        }
     }
     (found, light_boxes(frame, &light))
+}
+
+/// The bands, the most evenly striped first.
+fn evenest(frame: &Frame<'_>, bands: Vec<Band>) -> impl Iterator<Item = Band> {
+    let even = |band: Band| (starts::evenness(frame, &band.piece())[1], band);
+    let mut rated: Vec<(f32, Band)> = bands.into_iter().map(even).collect();
+    rated.sort_by(|a, b| b.0.total_cmp(&a.0));
+    rated.into_iter().map(|(_, band)| band)
 }
 
 /// The bars of one of the `shapes` in a band.
 fn fit(frame: &Frame<'_>, band: Band, shapes: &[(Kind, Vec<usize>)], two: bool) -> Option<Row> {
     let starts = starts::find(frame, &band, shapes, two);
     fit::row(frame, band, &starts)
+}
+
+/// The rows that `readable` accepts around the most evenly striped of the `pieces` with uneven
+/// light, once it is even.
+fn level_rows(
+    frames: &[Frame<'_>],
+    pieces: &[Piece],
+    shapes: &[(Kind, Vec<usize>)],
+    readable: impl Fn(&Row) -> bool,
+) -> Vec<Row> {
+    let [frame, half, ..] = frames else {
+        return Vec::new();
+    };
+    let gains = level::Gains::new(half);
+    let lines = pieces.iter().map(|piece| (piece, line(piece)));
+    // The piece may end at the edge of the shadow.
+    let uneven = lines.filter(|(_, (along, [length, height]))| {
+        gains.differ(*along, [2. * (length + height), *height])
+    });
+    let rated = uneven.map(|(piece, line)| (starts::evenness(frame, piece)[1], line));
+    let best = rated.max_by(|a, b| a.0.total_cmp(&b.0));
+    let Some((_, (along, [length, height]))) = best else {
+        return Vec::new();
+    };
+    let mut around = around(frame, along, [1.5 * length + 6. * height, 2.5 * height]);
+    for side in &mut around[..2] {
+        *side -= *side % level::CELL;
+    }
+    let corner = [around[0], around[1]].map(usize_f32);
+    let shifted = |[x, y]: [f32; 2]| [x + corner[0], y + corner[1]];
+    let part = gains.level(frame, around);
+    let size = [part.width, part.height];
+    let copies = Frame::copies(part.light, size);
+    let (mut bands, _) = bands::find(&copies, [BANDS[1], 0]);
+    bands.retain(|band| {
+        let centre = shifted(band.centre);
+        let length = band.length + 2. * band.height;
+        gains.differ((centre, band.axis), [length, band.height])
+    });
+    let read = |band: Band, two: bool| {
+        let row = fit(&copies[0], band, shapes, two)?;
+        let polygon = row.polygon.map(shifted);
+        Some(Row { polygon, ..row }).filter(&readable)
+    };
+    let slanted = |band, two| read(starts::slanted(&copies[0], &band, shapes, two)?, two);
+    let either = |band, two| read(band, two).or_else(|| slanted(band, two));
+    let rows = evenest(&copies[0], bands).take(LEVELLED);
+    rows.filter_map(|band| row(band, either)).collect()
 }
 
 /// The centre and the axis of a piece, and its length and width.
@@ -179,7 +242,6 @@ fn light_boxes(frame: &Frame<'_>, pieces: &[Piece]) -> Vec<[usize; 4]> {
 mod tests {
     use super::*;
     use crate::multiformat::four_state::{Bar, testing::render_on_paper};
-    use crate::multiformat::numeric::usize_f32;
 
     #[test]
     fn even_stripes_and_flat_frames_hold_no_symbols() {
@@ -198,7 +260,7 @@ mod tests {
         };
         for light in [40, 230] {
             assert!(
-                read(&stripes(light), size, u64::MAX, bands::PIECES, |_| true)
+                read(&stripes(light), size, u64::MAX, bands::PIECES, |_, _| true)
                     .0
                     .is_empty()
             );
@@ -218,7 +280,7 @@ mod tests {
                     [width, height],
                     POSTNET | PLANET,
                     bands::PIECES,
-                    |_| true,
+                    |_, _| true,
                 )
                 .0;
                 assert!(rows.is_empty(), "every {every} module {module}");
@@ -234,7 +296,7 @@ mod tests {
 
     /// Whether `bars` are read from a square picture.
     fn reads(gray: &[u8], width: usize, bars: &[Bar]) -> bool {
-        let same = |row: &Row| row.bars == bars || row.rotated().bars == bars;
+        let same = |row: &Row, _| row.bars == bars || row.rotated().bars == bars;
         let (rows, _) = read(gray, [width, width], AUSTRALIA_POST, bands::PIECES, same);
         !rows.is_empty()
     }
@@ -261,6 +323,18 @@ mod tests {
     }
 
     #[test]
+    fn symbols_across_the_edge_of_a_shadow_read() {
+        let bars = symbol();
+        let (mut gray, width, _) = render_on_paper(&bars, 1.6, 0., 1);
+        for (i, light) in gray.iter_mut().enumerate() {
+            if i % width + i / width / 3 > width * 2 / 3 {
+                *light /= 3;
+            }
+        }
+        assert!(reads(&gray, width, &bars));
+    }
+
+    #[test]
     fn small_symbols_read_at_any_angle() {
         let bars = symbol();
         for step in -5_i16..=5 {
@@ -277,7 +351,7 @@ mod tests {
         let bars = [Bar::Full, Bar::Tracker, Bar::Ascender, Bar::Descender].repeat(16);
         let (gray, width, height) = render_on_paper(&bars, 2., 10., 1);
         let light: Vec<u8> = gray.iter().map(|g| 255 - g).collect();
-        let boxes = |gray: &[u8]| read(gray, [width, height], KIX, bands::PIECES, |_| false).1;
+        let boxes = |gray: &[u8]| read(gray, [width, height], KIX, bands::PIECES, |_, _| false).1;
         let none: Vec<[usize; 4]> = Vec::new();
         assert_eq!(boxes(&gray), none);
         let found = boxes(&light);

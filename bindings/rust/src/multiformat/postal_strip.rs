@@ -22,8 +22,9 @@ const MAX_HEIGHT: usize = 2 * 14 * PER_BAR;
 const FAINT: f32 = 0.75;
 /// Light of the place of a faint bar as a share of that of the paper.
 const FAINT_BAR: f32 = 0.97;
-/// The same of a dark object. Shadows are lighter.
-const COVER: f32 = 0.35;
+/// Light of the paper there and of that at the bars, the less as a share of the other, below
+/// which it may be an object that covers more of them.
+const COVER: f32 = 0.75;
 /// Light of the place of a bar as a share of that beside it, below which there is one.
 const DARK_BAR: f32 = 0.85;
 
@@ -103,7 +104,7 @@ pub(crate) fn rows(image: Gray<'_>, row: &Row) -> Option<Vec<Row>> {
 
 /// Whether `row` may go on beyond its start or its end: the frame ends before the next bar,
 /// the place of that bar is darker than the paper above and below it or than both its sides,
-/// or a dark object can cover it.
+/// or an object that is lighter or darker than the paper can cover it.
 pub(crate) fn goes_on(image: Gray<'_>, row: &Row) -> bool {
     // From bar numbers and shares of the height to the image.
     let count = usize_f32(row.bars.len());
@@ -139,7 +140,9 @@ pub(crate) fn goes_on(image: Gray<'_>, row: &Row) -> bool {
             return true;
         }
         match (next, own, mean(0.6, 1., 0.5)) {
-            (Some(next), Some(own), Some(bar)) => bar < (FAINT_BAR * next).max(COVER * own),
+            (Some(next), Some(own), Some(bar)) => {
+                bar < (FAINT_BAR * next).max(COVER * own) || own < COVER * next
+            }
             _ => true,
         }
     })
@@ -220,7 +223,7 @@ mod tests {
             open: [false; 2],
             two_state: false,
         };
-        // The edge of the shadow leans over the place of the next bar.
+        // The edge of a light shadow leans over the place of the next bar.
         let gray = |bars: usize| -> Vec<u8> {
             let pixel = |i: usize| {
                 let (x, y) = (i % 400, i / 400);
@@ -231,7 +234,7 @@ mod tests {
                     220
                 };
                 if 10 * x + 3 * y > 10 * 268 + 3 * 60 {
-                    light / 5 * 2
+                    light / 5 * 4
                 } else {
                     light
                 }

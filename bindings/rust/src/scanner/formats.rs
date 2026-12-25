@@ -18,7 +18,7 @@
 //! | 2D reader groups; QR and MaxiCode apart from the other 2D    | x | x |
 //! | postal rows going on beyond an end: straight copies (16)     | x | x |
 //! | no postal code read: symbols fitted to gray levels           | x | x |
-//! | still none: the same seen at an angle (4)                    | x | x |
+//! | still none: the same seen at an angle (4), in even light (1) | x | x |
 //! | still none: inverted boxes around even light stripes (2)     | x | x |
 //! | noisy frames without a 2D read: a half-size copy             |   | x |
 //! | reduced copies above Full HD: QR (Medium two), MaxiCode      | x | x |
