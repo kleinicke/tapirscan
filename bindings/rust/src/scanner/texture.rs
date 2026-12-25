@@ -712,19 +712,21 @@ pub(crate) fn goes_on(image: Gray<'_>, q: &Quad, bars: &[bool]) -> bool {
                 .map(|sum| sum * scale)
         })
         .collect();
-    let seen = |beside: f64, ripple: f64| {
-        let from = f64_usize((BESIDE - beside) * usize_f64(SAMPLES));
-        let part = &levels[from.min(levels.len())..levels.len() - from.min(levels.len())];
-        let part: Vec<f64> = part.iter().flatten().copied().collect();
-        let darkest = part.iter().copied().fold(f64::INFINITY, f64::min);
-        let lightest = part.iter().copied().fold(0., f64::max);
-        bars_seen(&part, ripple * (lightest - darkest))
+    let part = |beside: f64| -> Vec<f64> {
+        let from = f64_usize((BESIDE - beside) * usize_f64(SAMPLES)).min(levels.len() / 2);
+        let part = levels[from..levels.len() - from].iter();
+        part.flatten().copied().collect()
     };
+    let (symbol, around) = (part(1.), part(BESIDE));
+    // The ground beside a label can be much darker than its bars.
+    let darkest = symbol.iter().copied().fold(f64::INFINITY, f64::min);
+    let contrast = symbol.iter().copied().fold(0., f64::max) - darkest;
     // Bars beside are as clear as those of the symbol, or a little less.
     std::iter::successors(Some(RIPPLE[0]), |ripple| Some(ripple * 0.85))
         .take_while(|&ripple| ripple > RIPPLE[1])
-        .find(|&ripple| seen(1., ripple) >= bars.len())
-        .is_some_and(|ripple| seen(BESIDE, ripple * 2. / 3.) > bars.len())
+        .map(|ripple| ripple * contrast)
+        .find(|&ripple| bars_seen(&symbol, ripple) >= bars.len())
+        .is_some_and(|ripple| bars_seen(&around, ripple * 2. / 3.) > bars.len())
 }
 
 #[cfg(test)]
@@ -845,6 +847,16 @@ mod tests {
                 assert_eq!(found, more, "{blur} {beside:?}");
             }
         }
+        // Another bar in weak print on a label, whose ground is much darker than the bars.
+        let ground = [(-9., 18.), (54., 99.)];
+        let image = picture(&[&symbol[..], &[(47., 48.)]].concat(), 0.6);
+        let dark = picture(&ground, 0.2);
+        let weak = image.iter().zip(&dark).map(|(&bars, &ground)| {
+            let print = 150 + bars / 4;
+            print.min(ground)
+        });
+        let weak: Vec<u8> = weak.collect();
+        assert!(goes_on(view(&weak, 320, 60), &quad, &read));
         // The image ends at the symbol.
         let image = picture(&symbol, 0.6);
         let cut: Vec<u8> = image
