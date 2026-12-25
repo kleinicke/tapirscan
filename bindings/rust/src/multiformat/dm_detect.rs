@@ -1266,7 +1266,7 @@ fn mode_retries(mode: DetectorMode) -> Retries {
             thresholds: 2,
             ..medium
         },
-        DetectorMode::AveragedDataMatrixCopy => Retries {
+        DetectorMode::JoinedDataMatrixCopy => Retries {
             gray: 6,
             crops: false,
             thresholds: 2,
@@ -2104,8 +2104,8 @@ mod region_error_tests {
     }
 
     #[test]
-    fn an_averaged_copy_reads_no_crops_and_no_light_on_dark_symbols() {
-        let copy = mode_retries(DetectorMode::AveragedDataMatrixCopy);
+    fn a_joined_copy_reads_no_crops_and_no_light_on_dark_symbols() {
+        let copy = mode_retries(DetectorMode::JoinedDataMatrixCopy);
         assert!(!copy.crops);
         assert_eq!(copy.thresholds, 2);
         assert_eq!(copy.gray, 6);

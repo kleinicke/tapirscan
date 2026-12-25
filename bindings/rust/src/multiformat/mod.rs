@@ -493,12 +493,12 @@ pub enum DetectorMode {
     /// so its crop searches those with Medium's limits. For a Data Matrix-only mask.
     FairDataMatrixCrop,
     #[allow(dead_code, reason = "Low built alone does not use it.")]
-    /// Medium's area-averaged copy of a frame without a read. The copy is small and
+    /// Medium's copy of a frame without a read, of its darkest pixels. The copy is small and
     /// mostly texture: it searches the dark-on-light thresholds, retries its eight
     /// best-ranked candidates with more grayscale attempts and reads no crops of its
     /// own, which cost as much as the rest of the copy and read little. For a Data
     /// Matrix-only mask.
-    AveragedDataMatrixCopy,
+    JoinedDataMatrixCopy,
     #[allow(dead_code, reason = "Low built alone does not use it.")]
     /// Medium's small copy of a frame without a read, searched for dark `MaxiCode` symbols with
     /// one threshold that follows the gray levels closely. For a `MaxiCode`-only mask.
@@ -511,7 +511,7 @@ impl DetectorMode {
     pub const fn scanner(self) -> usize {
         match self {
             Self::Scanner(mode) => mode,
-            Self::FairDataMatrixCrop | Self::AveragedDataMatrixCopy | Self::CloseMaxiCode => 1,
+            Self::FairDataMatrixCrop | Self::JoinedDataMatrixCopy | Self::CloseMaxiCode => 1,
         }
     }
 }

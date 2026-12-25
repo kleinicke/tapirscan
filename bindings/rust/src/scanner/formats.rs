@@ -36,7 +36,7 @@
 //! | **retail scan**: EAN-13/UPC-A in the rows of the boxes       |   | x |
 //! | unread retail boxes, and EAN-8/UPC-E: fitted to gray levels  |   | x |
 //! | `DataBar` on patches of bars, from their gray levels         | x | x |
-//! | unread frames: averaged Data Matrix copies                   |   | x |
+//! | unread frames: darkest pixels of a small copy (Data Matrix)  |   | x |
 //! | sheets (8 linear reads): voting boxes beyond the first 24    | x | x |
 //! | **`recover_linear_regions`**, inside localized boxes         |   | x |
 //! | sheets: unread and further boxes with Low's budget per box   |   | x |
@@ -260,7 +260,6 @@ impl Scanner {
             if unread(&scans) {
                 scans = readers.retries(&[quick, slow].concat(), scans);
             }
-            data_matrix_averaged_copies(image, mask, &mut scans);
             unread_copies(image, mask, &mut scans);
         }
         found.add(scans, options);
@@ -301,7 +300,7 @@ impl Scanner {
         let patches = bar_patches::read(image.data, size, mask, options.effort, known, &scans);
         scans.extend(patches);
         if !options.partly_read && found.reads.is_empty() {
-            data_matrix_averaged_copies(image, mask, &mut scans);
+            unread_copies(image, mask & DATA_MATRIX, &mut scans);
         }
         found.add(scans, options);
         if mask & LINEAR_MASK != 0 {
@@ -732,19 +731,28 @@ fn scaled_matrix_retry(
 /// A half-size copy of `pixels`, each pixel the rounded mean of a 2x2 block; an odd
 /// last row or column is dropped.
 fn halved_frame(pixels: &[u8], width: usize, height: usize) -> (usize, usize, Vec<u8>) {
+    halved_by(pixels, width, height, |block| {
+        let sum: u16 = block.into_iter().map(u16::from).sum();
+        // At most (4 * 255 + 2) / 4 = 255.
+        u8::try_from((sum + 2) / 4).unwrap_or(u8::MAX)
+    })
+}
+
+/// [`halved_frame`] with what `join` makes of the four pixels of a block.
+fn halved_by(
+    pixels: &[u8],
+    width: usize,
+    height: usize,
+    join: impl Fn([u8; 4]) -> u8,
+) -> (usize, usize, Vec<u8>) {
     let (out_width, out_height) = (width / 2, height / 2);
     let mut smaller = vec![0_u8; out_width * out_height];
     for (y, target) in smaller.chunks_exact_mut(out_width.max(1)).enumerate() {
         let top = &pixels[2 * y * width..][..2 * out_width];
         let bottom = &pixels[(2 * y + 1) * width..][..2 * out_width];
-        for ((pixel, a), b) in target
-            .iter_mut()
-            .zip(top.as_chunks::<2>().0)
-            .zip(bottom.as_chunks::<2>().0)
-        {
-            let sum = u16::from(a[0]) + u16::from(a[1]) + u16::from(b[0]) + u16::from(b[1]);
-            // At most (4 * 255 + 2) / 4 = 255.
-            *pixel = u8::try_from((sum + 2) / 4).unwrap_or(u8::MAX);
+        let blocks = top.as_chunks::<2>().0.iter().zip(bottom.as_chunks::<2>().0);
+        for (pixel, (a, b)) in target.iter_mut().zip(blocks) {
+            *pixel = join([a[0], a[1], b[0], b[1]]);
         }
     }
     (out_width, out_height, smaller)
@@ -1112,66 +1120,56 @@ fn reported_regions(regions: Vec<regions::Region>) -> impl Iterator<Item = Regio
         })
 }
 
-/// Longest side of the copy on which [`unread_copies`] looks for `MaxiCode` symbols.
+/// Longest side of the copy that [`unread_copies`] searches.
 const UNREAD_COPY_SIDE: usize = 1024;
 
-/// Look again at a small copy of a frame of which the `scans` read nothing for `MaxiCode`, if
-/// `mask` holds it, with a threshold for blurred and shaded symbols.
+/// Look again at a small copy of a frame of which the `scans` read nothing, for those of the
+/// formats in `mask` that read there: `MaxiCode` with a threshold for blurred and shaded symbols,
+/// and Data Matrix symbols of dots or of modules tens of pixels wide, beyond what its localizer
+/// expects. The darkest pixels of the copy join the dots.
 fn unread_copies(image: Gray<'_>, mask: u64, scans: &mut Vec<Scan>) {
-    if mask & MAXI_CODE != 0 && scans.iter().all(|scan| scan.barcodes.is_empty()) {
-        let mut size = [image.width, image.height];
-        let mut copy = Cow::Borrowed(image.data);
-        let mut scale = 1;
-        while size[0].max(size[1]) > UNREAD_COPY_SIDE && size[0].min(size[1]) > 1 {
-            let (width, height, half) = halved_frame(&copy, size[0], size[1]);
-            (size, copy, scale) = ([width, height], half.into(), 2 * scale);
-        }
+    let is_unread = scans.iter().all(|scan| scan.barcodes.is_empty());
+    if mask & (MAXI_CODE | DATA_MATRIX) == 0 || !is_unread {
+        return;
+    }
+    let mut size = [image.width, image.height];
+    let mut copy = Cow::Borrowed(image.data);
+    let mut scale = 1;
+    while size[0].max(size[1]) > UNREAD_COPY_SIDE && size[0].min(size[1]) > 1 {
+        let (width, height, half) = halved_frame(&copy, size[0], size[1]);
+        (size, copy, scale) = ([width, height], half.into(), 2 * scale);
+    }
+    let mut read = |pixels: &[u8], size: [usize; 2], scale: usize, mask, mode| {
         let request = Request {
-            mask: MAXI_CODE,
+            mask,
             effort: 2,
-            mode: DetectorMode::CloseMaxiCode,
+            mode,
         };
-        let mut scan = scan_reader(&copy, size, request);
+        let mut scan = scan_reader(pixels, size, request);
         scale_polygons(&mut scan, size, size.map(|side| side * scale));
         // Unread places are listed as the scans of the whole frame show them.
         scan.regions.clear();
+        let is_read = !scan.barcodes.is_empty();
         scans.push(scan);
-    }
-}
-
-/// Large, blurred Data Matrix symbols span tens of pixels per module, far
-/// beyond what the module-scale localizer expects. If `mask` holds the format, frames of which
-/// the `scans` read nothing are retried on area-averaged copies, which also take the
-/// corner-refining search.
-/// They are read with the lean limits of `DetectorMode::AveragedDataMatrixCopy`, the finer
-/// one only on full-sensor photos.
-fn data_matrix_averaged_copies(image: Gray<'_>, mask: u64, scans: &mut Vec<Scan>) {
-    /// Pixel count from which a frame counts as a full-sensor photo, above 4K video.
-    const PHOTO_PIXELS: usize = 10_000_000;
-    if mask & DATA_MATRIX == 0 || scans.iter().any(|scan| !scan.barcodes.is_empty()) {
+        is_read
+    };
+    if mask & MAXI_CODE != 0 && read(&copy, size, scale, MAXI_CODE, DetectorMode::CloseMaxiCode) {
         return;
     }
-    let long = image.width.max(image.height);
-    let copies: &[usize] = if image.width * image.height >= PHOTO_PIXELS {
-        &[320, 1008]
-    } else {
-        &[320]
-    };
-    for &target in copies.iter().filter(|&&target| long >= target * 3 / 2) {
-        let request = Request {
-            mask: DATA_MATRIX,
-            effort: 2,
-            mode: DetectorMode::AveragedDataMatrixCopy,
-        };
-        let size = [image.width, image.height];
-        let (out_size, smaller) = averaged_pixels(image.data, size, target);
-        let mut retry = scan_reader(&smaller, out_size, request);
-        scale_polygons(&mut retry, out_size, size);
-        let read = !retry.barcodes.is_empty();
-        scans.push(retry);
-        if read {
-            break;
-        }
+    // A smaller frame shows its dots and modules to the localizer.
+    if mask & DATA_MATRIX != 0
+        && size[0].max(size[1]) > UNREAD_COPY_SIDE / 2
+        && size[0].min(size[1]) > 1
+    {
+        let darkest = |block: [u8; 4]| block.into_iter().fold(u8::MAX, u8::min);
+        let (width, height, joined) = halved_by(&copy, size[0], size[1], darkest);
+        read(
+            &joined,
+            [width, height],
+            2 * scale,
+            DATA_MATRIX,
+            DetectorMode::JoinedDataMatrixCopy,
+        );
     }
 }
 
@@ -2199,6 +2197,48 @@ mod noisy_frame_tests {
         for (corner, want) in read.polygon.iter().zip(corners) {
             let off = (corner[0] - want[0]).hypot(corner[1] - want[1]);
             assert!(off < 11., "{corner:?} vs {want:?}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod unread_copy_tests {
+    use crate::multiformat::dm_gray::tests::ROWS;
+    use crate::multiformat::formats::DATA_MATRIX;
+    use crate::multiformat::numeric::{f32_usize, usize_f64};
+    use crate::multiformat::sampling::pictures::{blurred, drawn};
+    use crate::scanner::{Gray, ScanOptions, Scanner};
+    use crate::types::EanAddOnPolicy;
+
+    #[test]
+    #[cfg_attr(not(feature = "mode-medium"), ignore = "scans in Medium, the default")]
+    fn a_data_matrix_of_small_dots_in_a_large_frame_reads() {
+        const SIDE: usize = 1400;
+        // Dots of 8 pixels every 16 pixels, from 572 to 828.
+        let gray = drawn([SIDE; 2], |x, y| {
+            let [x, y] = [x, y].map(|at| (at - 572.) / 16.);
+            let is_dot = (x.fract() - 0.5).hypot(y.fract() - 0.5) < 0.25;
+            let symbol = 0. ..16.;
+            let is_dark = is_dot
+                && symbol.contains(&x)
+                && symbol.contains(&y)
+                && ROWS[f32_usize(y)].as_bytes()[f32_usize(x)] == b'1';
+            if is_dark { 40. } else { 215. }
+        });
+        let gray = blurred(gray, SIDE, 5);
+        let scan = Scanner::default().scan_formats_typed_with_addons(
+            Gray::new(&gray, SIDE, SIDE),
+            ScanOptions::default(),
+            DATA_MATRIX,
+            EanAddOnPolicy::Ignore,
+        );
+        let [read] = &scan.barcodes[..] else {
+            panic!("{} reads", scan.barcodes.len());
+        };
+        assert_eq!(read.text, "TAPIRSCAN-DM-42");
+        for corner in read.polygon.iter().flatten() {
+            let near = |at: usize| (corner - usize_f64(at)).abs() < 16.;
+            assert!(near(572) || near(828), "{corner}");
         }
     }
 }
