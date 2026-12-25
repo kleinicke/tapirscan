@@ -430,15 +430,18 @@ pub(crate) mod tests {
         "1111111111111111",
     ];
 
-    /// "TAPIRSCAN-DM-42" with a three-module quiet zone, `module` pixels per module,
-    /// blurred by two box passes per axis.
-    fn blurred_symbol(module: usize, radius: usize) -> (Vec<u8>, usize) {
+    /// "TAPIRSCAN-DM-42" with a three-module quiet zone, `module` pixels per module, its rows
+    /// shifted by up to `bow` modules in the middle, blurred by two box passes per axis.
+    fn drawn_symbol(module: usize, bow: f32, radius: usize) -> (Vec<u8>, usize) {
         let size = 22 * module;
         let mut plane = vec![255_f32; size * size];
-        for y in 0..16 * module {
-            for x in 0..16 * module {
-                let dark = ROWS[y / module].as_bytes()[x / module] == b'1';
-                plane[(y + 3 * module) * size + x + 3 * module] = if dark { 50. } else { 200. };
+        let at = |pixel: usize| usize_f32(pixel) / usize_f32(module) - 3.;
+        for (i, level) in plane.iter_mut().enumerate() {
+            let y = at(i / size);
+            let x = at(i % size) - bow * (std::f32::consts::PI * y / 16.).sin();
+            if [x, y].iter().all(|at| (0. ..16.).contains(at)) {
+                let dark = ROWS[f32_usize(y)].as_bytes()[f32_usize(x)] == b'1';
+                *level = if dark { 50. } else { 200. };
             }
         }
         for vertical in [false, true, false, true] {
@@ -489,7 +492,7 @@ pub(crate) mod tests {
     #[test]
     fn a_grid_off_by_a_third_of_a_module_is_pulled_onto_the_border() {
         let module = 24;
-        let (gray, side) = blurred_symbol(module, 6);
+        let (gray, side) = drawn_symbol(module, 0., 6);
         let (lo, hi) = (usize_f32(3 * module), usize_f32(19 * module));
         // Shifted and stretched by up to 0.4 module on every corner.
         let skew = usize_f32(module) * 0.4;
@@ -513,7 +516,7 @@ pub(crate) mod tests {
     #[test]
     fn light_modules_on_a_dark_ground_need_the_inverted_flag() {
         let module = 20;
-        let (mut gray, side) = blurred_symbol(module, 4);
+        let (mut gray, side) = drawn_symbol(module, 0., 4);
         for value in &mut gray {
             *value = 255 - *value;
         }
@@ -525,7 +528,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_grid_off_the_symbol_is_given_up() {
-        let (gray, side) = blurred_symbol(20, 4);
+        let (gray, side) = drawn_symbol(20, 0., 4);
         let grid = |lo, hi| {
             let quad = [[lo, lo], [hi, lo], [hi, hi], [lo, hi]];
             refine(Gray::new(&gray, side, side), quad, size_16(), false)
@@ -551,7 +554,7 @@ pub(crate) mod tests {
     #[test]
     fn an_unread_candidate_of_a_large_blurred_symbol_reads_from_an_averaged_crop() {
         let module = 60;
-        let (gray, side) = blurred_symbol(module, 20);
+        let (gray, side) = drawn_symbol(module, 0., 20);
         let (lo, hi) = (usize_f32(3 * module), usize_f32(19 * module));
         let candidate = [[lo, lo], [hi, lo], [hi, hi], [lo, hi]];
         let reads = dm_detect::crop_retries_for(&gray, (side, side), &[candidate], &[]);
@@ -567,7 +570,7 @@ pub(crate) mod tests {
     #[test]
     fn an_unread_two_pixel_symbol_reads_from_an_enlarged_crop() {
         let module = 2;
-        let (gray, side) = blurred_symbol(module, 0);
+        let (gray, side) = drawn_symbol(module, 0., 0);
         let (lo, hi) = (usize_f32(3 * module), usize_f32(19 * module));
         let candidate = [[lo, lo], [hi, lo], [hi, hi], [lo, hi]];
         let reads = dm_detect::crop_retries_for(&gray, (side, side), &[candidate], &[]);
@@ -577,45 +580,10 @@ pub(crate) mod tests {
         assert!((centre[0] - usize_f32(11 * module)).abs() < usize_f32(module) * 2.);
     }
 
-    /// `rows` with a three-module quiet zone, `module` pixels per module, its columns
-    /// shifted by up to `bow` modules around the middle row.
-    fn bowed_symbol(rows: &[&str], module: usize, bow: f32) -> (Vec<u8>, usize) {
-        let n = rows.len();
-        let size = (n + 6) * module;
-        let mut plane = vec![230_f32; size * size];
-        let quiet = usize_f32(3 * module);
-        for y in 0..size {
-            for x in 0..size {
-                let v = (usize_f32(y) - quiet) / usize_f32(n * module);
-                let shift = bow * (std::f32::consts::PI * v).sin() * usize_f32(module);
-                let (mx, my) = (
-                    (usize_f32(x) - quiet - shift) / usize_f32(module),
-                    (usize_f32(y) - quiet) / usize_f32(module),
-                );
-                if (0. ..usize_f32(n)).contains(&mx) && (0. ..usize_f32(n)).contains(&my) {
-                    let dark = rows[f32_usize(my)].as_bytes()[f32_usize(mx)] == b'1';
-                    plane[y * size + x] = if dark { 40. } else { 220. };
-                }
-            }
-        }
-        let source = plane.clone();
-        for y in 1..size - 1 {
-            for x in 1..size - 1 {
-                plane[y * size + x] = (source[y * size + x] * 2.
-                    + source[y * size + x - 1]
-                    + source[y * size + x + 1]
-                    + source[(y - 1) * size + x]
-                    + source[(y + 1) * size + x])
-                    / 6.;
-            }
-        }
-        (plane.iter().map(|&v| f32_u8(v.round())).collect(), size)
-    }
-
     #[test]
     fn a_bowed_single_region_symbol_reads_on_its_measured_outline() {
         let module = 8;
-        let (gray, side) = bowed_symbol(&ROWS, module, 0.8);
+        let (gray, side) = drawn_symbol(module, 0.8, 0);
         let (lo, hi) = (usize_f32(3 * module), usize_f32(19 * module));
         let quad = [[lo, lo], [hi, lo], [hi, hi], [lo, hi]];
         let (read, _) = recover(&gray, (side, side), quad, false).unwrap();

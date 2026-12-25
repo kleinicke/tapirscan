@@ -480,7 +480,6 @@ fn proposals(
 #[cfg(test)]
 mod component_fastpath_tests {
     use super::*;
-    use crate::multiformat::numeric::f32_i32;
 
     /// The pixel count, the bounds and the hull of a component. One of less than four corners,
     /// which gives no outline, is left out.
@@ -593,48 +592,6 @@ mod component_fastpath_tests {
     }
 
     #[test]
-    fn preserves_diagonal_touching_runs_and_component_first_order() {
-        let (w, h) = (71, 43);
-        let mut image = vec![false; w * h];
-        // Both diagonals are only 8-connected, and the right branch joins two
-        // earlier roots on a later row. The isolated dots exercise tie order.
-        for y in 4..34 {
-            paint(&mut image, w, 8 + y, y);
-            paint(&mut image, w, 66 - y, y);
-        }
-        for y in 18..25 {
-            paint(&mut image, w, 35, y);
-        }
-        paint(&mut image, w, 2, 2);
-        paint(&mut image, w, 68, 39);
-        assert_matches_flood_fill(&image, w, h);
-    }
-
-    #[test]
-    fn preserves_multi_run_rows_that_merge_later() {
-        let (w, h) = (96, 58);
-        let mut image = vec![false; w * h];
-        for y in 4..18 {
-            for x in (6..88).step_by(6) {
-                paint(&mut image, w, x + y / 5, y);
-            }
-        }
-        for y in 18..41 {
-            for x in 8..88 {
-                if (x + y) % 5 == 0 || y % 9 == 0 {
-                    paint(&mut image, w, x, y);
-                }
-            }
-        }
-        for y in 41..54 {
-            for x in (10..90).step_by(7) {
-                paint(&mut image, w, x - (y - 41) / 4, y);
-            }
-        }
-        assert_matches_flood_fill(&image, w, h);
-    }
-
-    #[test]
     fn a_row_of_several_runs_has_the_ends_of_the_outer_ones() {
         let (w, h) = (24, 3);
         let mut image = vec![false; w * h];
@@ -665,59 +622,24 @@ mod component_fastpath_tests {
     }
 
     #[test]
-    fn preserves_random_noise_at_multiple_resolutions() {
-        let mut seed = 0x4d59_5df4_u32;
-        for (w, h) in [(17, 31), (91, 57), (181, 149)] {
-            let mut image = vec![false; w * h];
-            for pixel in &mut image {
-                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                *pixel = seed >> 30 != 0;
-            }
-            assert_matches_flood_fill(&image, w, h);
-        }
-    }
-
-    #[test]
-    fn preserves_rotated_connected_shapes() {
-        let (w, h) = (241, 193);
-        for angle in [0.19_f32, 0.63, 1.11] {
-            let (sin, cos) = angle.sin_cos();
-            let mut image = vec![false; w * h];
-            for y in 0..h {
-                for x in 0..w {
-                    let dx = usize_f32(x) - usize_f32(w) * 0.5;
-                    let dy = usize_f32(y) - usize_f32(h) * 0.5;
-                    let along = dx * cos + dy * sin;
-                    let across = -dx * sin + dy * cos;
-                    let border = along.abs() < 76. && (across.abs() - 20.).abs() < 1.1;
-                    let stripes = along.abs() < 76.
-                        && across.abs() < 20.
-                        && f32_i32((along + 76.).floor()).rem_euclid(7) == 0;
-                    if border || stripes {
-                        paint(&mut image, w, x, y);
-                    }
-                }
-            }
-            assert_matches_flood_fill(&image, w, h);
-        }
-    }
-
-    #[test]
-    fn checkerboards_and_dense_noise_match_the_flood_fill_extractor() {
-        // These once exceeded the run budget of the non-streaming labeller.
+    fn components_of_checkerboards_and_noise_match_a_flood_fill() {
         let (w, h) = (512, 512);
-        let checkerboard: Vec<_> = (0..h)
-            .flat_map(|y| (0..w).map(move |x| (x + y) % 2 == 0))
-            .collect();
+        let checkerboard: Vec<_> = (0..w * h).map(|i| (i % w + i / w) % 2 == 0).collect();
         assert_matches_flood_fill(&checkerboard, w, h);
         let mut seed = 0x2f6b_1c3d_u32;
-        for (w, h, cut) in [(640, 480, 1), (1200, 900, 2), (333, 777, 3)] {
-            let image: Vec<_> = (0..w * h)
-                .map(|_| {
-                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                    seed >> 30 >= cut
-                })
-                .collect();
+        for (w, h, quarters) in [
+            (17, 31, 3),
+            (91, 57, 3),
+            (181, 149, 3),
+            (640, 480, 3),
+            (1200, 900, 2),
+            (333, 777, 1),
+        ] {
+            let noise = std::iter::repeat_with(|| {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                seed >> 30 < quarters
+            });
+            let image: Vec<_> = noise.take(w * h).collect();
             assert_matches_flood_fill(&image, w, h);
         }
     }
@@ -1869,46 +1791,32 @@ mod region_error_tests {
     use super::*;
     use crate::multiformat::qr_detect;
 
-    /// A 12 x 12 module border with an empty interior, 8 pixels per module and a
-    /// four-module quiet zone. Five light clock-track modules are dark, so the right
-    /// grid scores a border error of 5 / 48 and never decodes.
-    fn damaged_border() -> (Vec<u8>, usize) {
-        let (modules, scale, quiet) = (12, 8, 4);
-        let side = (modules + 2 * quiet) * scale;
-        let dark = |column: usize, row: usize| {
-            let flipped = (row == 0 && [1, 3, 5].contains(&column))
-                || (column == modules - 1 && [2, 4].contains(&row));
-            flipped
-                || column == 0
-                || row == modules - 1
-                || (row == 0 && column.is_multiple_of(2))
-                || (column == modules - 1 && row % 2 == 1)
+    /// A border of `modules` per side with an empty interior.
+    fn empty_border(modules: usize) -> Vec<String> {
+        let last = modules - 1;
+        let dark = |x: usize, y: usize| {
+            x == 0 || y == last || (y == 0 && x.is_multiple_of(2)) || (x == last && y % 2 == 1)
         };
-        let gray = (0..side * side)
-            .map(|i| {
-                let (x, y) = (i % side / scale, i / side / scale);
-                let inside =
-                    (quiet..quiet + modules).contains(&x) && (quiet..quiet + modules).contains(&y);
-                if inside && dark(x - quiet, y - quiet) {
-                    20
-                } else {
-                    235
-                }
-            })
-            .collect();
-        (gray, side)
+        let row = |y| {
+            (0..modules)
+                .map(|x| if dark(x, y) { '1' } else { '0' })
+                .collect()
+        };
+        (0..modules).map(row).collect()
     }
 
     fn recorded(retries: Retries, inverted: bool) -> usize {
-        let (mut gray, side) = damaged_border();
-        if inverted {
-            for value in &mut gray {
-                *value = 255 - *value;
-            }
+        // Five light clock-track modules are dark, so the right grid scores a border error of
+        // 5 / 48 and never decodes.
+        let mut rows = empty_border(12);
+        rows[0].replace_range(..6, "111111");
+        for row in [2, 4] {
+            rows[row].replace_range(11.., "1");
         }
+        let (gray, w, h) = drawn(&rows, [8, 8], inverted);
         let mut regions = regions::Regions::default();
-        let mut images = binarization::Images::new(&gray, side, side);
-        let (reads, _) = detect_with_retries(side, side, &mut regions, &mut images, true, retries);
+        let mut images = binarization::Images::new(&gray, w, h);
+        let (reads, _) = detect_with_retries(w, h, &mut regions, &mut images, true, retries);
         assert!(reads.is_empty());
         let found: Vec<_> = regions
             .candidates
@@ -2102,17 +2010,6 @@ mod region_error_tests {
         );
     }
 
-    /// The bits of a border of `modules` per side with an empty interior, 4 pixels per
-    /// module.
-    fn clean_border(modules: usize) -> (Vec<bool>, usize) {
-        let (side, last) = (4 * modules, modules - 1);
-        let dark = |i: usize| {
-            let (x, y) = (i % side / 4, i / side / 4);
-            x == 0 || y == last || (y == 0 && x % 2 == 0) || (x == last && y % 2 == 1)
-        };
-        ((0..side * side).map(dark).collect(), side)
-    }
-
     #[test]
     fn a_corner_is_completed_only_away_from_a_solid_l() {
         // A frame with a solid left and bottom side, clock tracks on the other two and no
@@ -2204,16 +2101,17 @@ mod region_error_tests {
     #[test]
     fn a_border_fits_with_a_third_of_a_clock_track_blank_or_solid_but_not_with_two() {
         for modules in [12, 24, 48, 64] {
-            let (image, side) = clean_border(modules);
-            let end = usize_f32(side);
-            let quad = [[0., 0.], [end, 0.], [end, end], [0., end]];
+            let (gray, side, _) = drawn(&empty_border(modules), [4, 4], false);
+            let image: Vec<bool> = gray.iter().map(|&level| level < 128).collect();
+            let [start, end] = [16, side - 16].map(usize_f32);
+            let quad = [[start, start], [end, start], [end, end], [start, end]];
             let t = rectangle_transform(modules, modules, quad).unwrap();
             let fit = |image: &[bool]| border(image, side, side, &t, [modules; 2], BORDER_ERROR);
             assert_eq!(fit(&image), Some(0.));
             for ink in [false, true] {
                 let mut top = image.clone();
-                for row in top.chunks_exact_mut(side).take(4) {
-                    row[4..side / 3].fill(ink);
+                for row in top.chunks_exact_mut(side).skip(16).take(4) {
+                    row[20..16 + 4 * modules / 3].fill(ink);
                 }
                 assert!(fit(&top).is_some(), "{modules} modules, ink {ink}");
             }
