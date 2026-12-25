@@ -1412,8 +1412,7 @@ pub fn detect(
         if settled && finders.len() < 3 {
             continue;
         }
-        // Many triples of so many finders are not tried.
-        search.regions.limited |= *capped || finders.len() > 80;
+        search.regions.limited |= *capped;
         if standard {
             let recorded = &mut search.regions.qr_finders;
             let room = policy.recorded_finders.saturating_sub(recorded.len());
