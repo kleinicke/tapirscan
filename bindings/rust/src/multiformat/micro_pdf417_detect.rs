@@ -368,6 +368,28 @@ impl Line {
 struct Found {
     rows: Vec<Row>,
     hits: Vec<Hit>,
+    /// How many rows and hits there were before the last line.
+    before: [usize; 2],
+}
+impl Found {
+    /// Adds the rows and hits of the last line once more, at `y`.
+    fn repeat(&mut self, y: f32) {
+        let ends = [self.rows.len(), self.hits.len()];
+        for i in self.before[0]..ends[0] {
+            self.rows.push(Row {
+                y,
+                ..self.rows[i].clone()
+            });
+        }
+        for i in self.before[1]..ends[1] {
+            self.hits.push(Hit {
+                y,
+                ..self.hits[i].clone()
+            });
+        }
+        self.hits.truncate(MAX_HITS);
+        self.before = ends;
+    }
 }
 /// The codewords of a line from the run `from` on, each decoded once. Runs that are none have
 /// the cluster [`NO_CLUSTER`].
@@ -475,6 +497,7 @@ fn row_shape(line: &Line, (at, module): (usize, f32), cols: usize) -> bool {
 fn read_line(line: &Line, inverse: bool, y: f32, composite: bool, found: &mut Found) {
     let tables = tables();
     let Line { edges, runs, .. } = line;
+    found.before = [found.rows.len(), found.hits.len()];
     for at in line.bars(inverse) {
         let Some((address, module, starts, ends)) = line.side(at) else {
             continue;
@@ -652,20 +675,19 @@ fn same_symbol(rows: &[Row], at: usize) -> Vec<usize> {
     let first = &rows[at];
     let size = &tables().sizes[first.variant];
     let mut last = vec![f32::INFINITY; size.rows];
-    let same = |&i: &usize| {
-        let row = &rows[i];
-        if row.variant != first.variant
-            || (row.module / first.module - 1.).abs() >= 0.15
-            || (row.x - first.x).abs() >= f(size.cells) * first.module * 0.3
-            || (row.y - first.y).abs() >= first.module * f(size.rows) * 6.
-            || row.y - last[row.index] > first.module * 2.
+    let mut group = Vec::new();
+    for (i, row) in rows.iter().enumerate().skip(at) {
+        if row.variant == first.variant
+            && (row.module / first.module - 1.).abs() < 0.15
+            && (row.x - first.x).abs() < f(size.cells) * first.module * 0.3
+            && (row.y - first.y).abs() < first.module * f(size.rows) * 6.
+            && row.y - last[row.index] <= first.module * 2.
         {
-            return false;
+            last[row.index] = row.y;
+            group.push(i);
         }
-        last[row.index] = row.y;
-        true
-    };
-    (at..rows.len()).filter(same).collect()
+    }
+    group
 }
 /// The corners of the symbol of these rows and how many different ones there are, if they lie
 /// in even steps below each other.
@@ -904,10 +926,10 @@ struct Frame<'a> {
     gap: f32,
     /// Whether to read the CC-A sizes of GS1 Composite symbols too.
     composite: bool,
-    /// Whether a bar is at a place of the scan.
-    bar: &'a dyn Fn(f32, f32) -> bool,
-    /// The place in the image.
+    /// The place in the image of one in the scan, which is only turned and moved.
     map: &'a dyn Fn(f32, f32) -> [f32; 2],
+    /// Whether a bar is at a place in the image.
+    bar: &'a dyn Fn(f32, f32) -> bool,
 }
 /// Rows of a symbol of the size of `candidate` between `lines`, in a frame with unit modules
 /// and rows three modules high. `expected` is the module of the row addresses.
@@ -930,7 +952,10 @@ fn rows_between(
         }
         for shift in [-0.25, 0., 0.25] {
             let position = f(row) + shift;
-            let [from, to] = lines.each_ref().map(|line| along(line, position));
+            let [from, to] = lines.each_ref().map(|line| {
+                let [x, y] = along(line, position);
+                (frame.map)(x, y)
+            });
             let length = (to[0] - from[0]).hypot(to[1] - from[1]);
             let module = length / (span(candidate.cols) + 10.);
             // Fitted lines that run apart leave the module of the ladder.
@@ -1121,21 +1146,32 @@ impl Scanner {
         mut line: impl FnMut(usize, &mut Vec<usize>) -> (bool, [f32; 2]),
     ) -> Self {
         let mut scanner = Self::default();
+        let mut last = Vec::new();
         for from in [0, 1] {
             if from > 0 && scanner.hits() < BARE_HITS / 2 {
                 break;
             }
             for i in (from..count).step_by(2) {
                 let [forward, reversed] = &mut scanner.lines;
+                std::mem::swap(&mut last, &mut forward.edges);
                 let (dark, ys) = line(i, &mut forward.edges);
-                forward.update(dark);
-                let length = forward.edges[forward.runs.len()];
-                reversed.edges.clear();
-                let edges = forward.edges.iter().rev();
-                reversed.edges.extend(edges.map(|edge| length - edge));
-                reversed.update(dark ^ forward.runs.len().is_multiple_of(2));
+                // Neighbouring lines of a clean picture show the same.
+                let same = dark == forward.dark && forward.edges == last;
+                if !same {
+                    forward.update(dark);
+                    let length = forward.edges[forward.runs.len()];
+                    reversed.edges.clear();
+                    let edges = forward.edges.iter().rev();
+                    reversed.edges.extend(edges.map(|edge| length - edge));
+                    reversed.update(dark ^ forward.runs.len().is_multiple_of(2));
+                }
                 for (k, found) in scanner.found.iter_mut().enumerate() {
-                    if found.rows.len() < MAX_OBSERVATIONS {
+                    if found.rows.len() >= MAX_OBSERVATIONS {
+                        continue;
+                    }
+                    if same {
+                        found.repeat(ys[k / 2]);
+                    } else {
                         let line = &scanner.lines[k / 2];
                         read_line(line, k % 2 == 1, ys[k / 2], composite, found);
                     }
@@ -1260,12 +1296,13 @@ pub fn detect(
                       forward: &dyn Fn(f32, f32) -> [f32; 2]| {
         let mut open = false;
         let reversed = |x: f32, y: f32| forward(f(extent[0] - 1) - x, f(extent[1] - 1) - y);
-        for (k, Found { mut rows, mut hits }) in scanner.found.into_iter().enumerate() {
+        for (k, mut lines) in scanner.found.into_iter().enumerate() {
+            let rows = &mut lines.rows;
             regions.limited |= rows.len() >= MAX_OBSERVATIONS;
             rows.sort_by(|a, b| a.y.total_cmp(&b.y));
             let key = order + 128 * (k % 2) + 2 * (k / 2);
             let map: &dyn Fn(f32, f32) -> [f32; 2] = if k < 2 { forward } else { &reversed };
-            let reads = assemble(&rows, map, regions);
+            let reads = assemble(rows, map, regions);
             found.extend(reads.into_iter().map(|read| (key, read)));
             let frame = Frame {
                 gap: f(step * 2) + 0.5,
@@ -1273,12 +1310,12 @@ pub fn detect(
                 map,
                 // Bars are light in the inverse lists; outside the image is never a bar.
                 bar: &|x, y| {
-                    let [x, y] = map(x, y).map(f32::round);
+                    let [x, y] = [x, y].map(f32::round);
                     let inside = x >= 0. && y >= 0. && x < f(w) && y < f(h);
                     inside && image[f32_usize(y) * w + f32_usize(x)] == (k % 2 == 0)
                 },
             };
-            let (reads, unread) = rescue(&mut hits, &frame, &found, regions);
+            let (reads, unread) = rescue(&mut lines.hits, &frame, &found, regions);
             found.extend(reads.into_iter().map(|read| (key, read)));
             open |= unread;
         }
