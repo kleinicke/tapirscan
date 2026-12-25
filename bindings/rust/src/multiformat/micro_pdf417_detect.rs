@@ -32,6 +32,7 @@ struct Hit {
 }
 
 /// A row whose addresses and codewords one scan line reads.
+#[derive(Clone)]
 struct Row {
     variant: usize,
     index: usize,
@@ -550,19 +551,20 @@ fn assemble(
             break;
         }
         attempts += 1;
-        let group = same_symbol(rows, at);
-        let size = &tables().sizes[rows[at].variant];
-        let same: Vec<&Row> = group.iter().map(|&i| &rows[i]).collect();
-        let Some((polygon, support)) = outline(&same, size) else {
+        let mut found = symbol(rows, at);
+        if found.as_ref().is_none_or(|found| found.read.is_none()) {
+            found = receding(rows, at).or(found);
+        }
+        let Some(found) = found else {
             continue;
         };
-        for i in group {
+        for i in found.rows {
             used[i] = true;
         }
-        let polygon = polygon.map(|[x, y]| transform(x, y));
-        regions.add(Format::MicroPdf417, polygon, 0.9, support);
-        result.extend(decode(&same, size).map(|(format, payload)| {
-            let read = Detection::from_payload(format, payload, polygon, support);
+        let polygon = found.outline.map(|[x, y]| transform(x, y));
+        regions.add(Format::MicroPdf417, polygon, 0.9, found.support);
+        result.extend(found.read.map(|(format, payload)| {
+            let read = Detection::from_payload(format, payload, polygon, found.support);
             Detection {
                 assembled_rows: true,
                 bytes: read.bytes.filter(|_| format != Format::Gs1Composite),
@@ -571,6 +573,78 @@ fn assemble(
         }));
     }
     result
+}
+/// A symbol in a list of rows.
+struct Symbol {
+    /// The numbers of its rows in the list.
+    rows: Vec<usize>,
+    outline: [[f32; 2]; 4],
+    /// How many different rows were seen.
+    support: usize,
+    read: Option<(Format, qr::Payload)>,
+}
+/// The symbol of the row `at` and those below it, if all have the same module.
+fn symbol(rows: &[Row], at: usize) -> Option<Symbol> {
+    let size = &tables().sizes[rows[at].variant];
+    let group = same_symbol(rows, at);
+    let same: Vec<&Row> = group.iter().map(|&i| &rows[i]).collect();
+    let (outline, support) = outline(&same, size)?;
+    Some(Symbol {
+        read: decode(&same, size),
+        rows: group,
+        outline,
+        support,
+    })
+}
+/// The symbol of the row `at` and those below it, if it leans towards the camera or away from
+/// it and reads. Its module then changes evenly from row to row.
+fn receding(rows: &[Row], at: usize) -> Option<Symbol> {
+    let first = &rows[at];
+    let size = &tables().sizes[first.variant];
+    let mut group = Vec::new();
+    let mut last = first;
+    for (i, row) in rows.iter().enumerate().skip(at) {
+        if row.variant == first.variant
+            && (row.module / last.module - 1.).abs() < 0.15
+            && (row.x - last.x).abs() < f(size.cells) * last.module * 0.3
+            && row.y - first.y < first.module * f(size.rows) * 6.
+        {
+            group.push(i);
+            last = row;
+        }
+    }
+    if (last.module / first.module - 1.).abs() < 0.1 {
+        return None;
+    }
+    let module = fit_line(group.iter().map(|&i| [rows[i].module, rows[i].y]));
+    let left = fit_line(group.iter().map(|&i| [rows[i].x, rows[i].y]));
+    let [start, end] = [first.y, last.y].map(|y| module.at(y));
+    if !(0.4..0.87).contains(&(start.min(end) / start.max(end))) {
+        return None;
+    }
+    // Seen from the front, all rows have the module of the first one, and their distance from
+    // it and from the left edge changes with the module too.
+    let front = group.iter().map(|&i| {
+        let row = &rows[i];
+        let scale = start / module.at(row.y);
+        Row {
+            x: (row.x - left.at(row.y)) * scale,
+            y: (row.y - first.y) * scale,
+            module: start,
+            ..row.clone()
+        }
+    });
+    let found = symbol(&front.collect::<Vec<Row>>(), 0).filter(|found| found.read.is_some())?;
+    let outline = found.outline.map(|[x, y]| {
+        let scale = (1. - module.slope * y / start).max(0.2);
+        let y = first.y + y / scale;
+        [left.at(y) + x / scale, y]
+    });
+    Some(Symbol {
+        rows: found.rows.iter().map(|&i| group[i]).collect(),
+        outline,
+        ..found
+    })
 }
 /// The rows from `at` on that belong to the symbol of the row there by their size, module and
 /// place. A row that comes again after a gap is one of a symbol below.
@@ -1437,6 +1511,41 @@ mod tests {
         assert_eq!(reads.len(), 1);
         assert_eq!(reads[0].format, Format::Gs1Composite);
         assert_eq!(reads[0].text, "1729052510T0MR5F7");
+    }
+    #[test]
+    fn rows_that_widen_down_the_image_form_one_symbol() {
+        // The module grows from 3 to 5 pixels and the rows spread with it.
+        let place = |level: f32| {
+            let module = 4. / (1. - 0.03 * (level - 60.) / 4.);
+            [60. + (module - 4.) / 0.03, module]
+        };
+        let mut observations = Vec::new();
+        for (index, &pattern) in A.iter().enumerate() {
+            let (word, _) = pdf417::lookup(pattern).unwrap();
+            for offset in 0..6 {
+                let [y, module] = place(27.5 + f(index * 6 + offset));
+                observations.push(Row {
+                    variant: 0,
+                    index,
+                    x: 100. - module * 19.,
+                    y,
+                    module,
+                    words: [word, 0, 0, 0],
+                });
+            }
+        }
+        assert!(symbol(&observations, 0).is_none_or(|found| found.read.is_none()));
+        let mut regions = regions::Regions::default();
+        let reads = assemble(&observations, |x, y| [x, y], &mut regions);
+        assert_eq!(reads.len(), 1);
+        assert!(!regions.limited);
+        assert_eq!(reads[0].text, "A");
+        let [top, bottom] = [27., 93.].map(place);
+        let expected = [(top, -19.), (top, 19.), (bottom, 19.), (bottom, -19.)];
+        for (corner, ([y, module], x)) in reads[0].polygon.iter().zip(expected) {
+            let off = [corner[0] - 100. - module * x, corner[1] - y];
+            assert!(off[0].abs() < 1. && off[1].abs() < 1., "{corner:?} {off:?}");
+        }
     }
     #[test]
     fn stacked_equal_payloads_remain_two_physical_symbols() {
