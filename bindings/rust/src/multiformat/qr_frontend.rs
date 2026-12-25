@@ -1,6 +1,5 @@
 //! The QR reader: the detector under the [`Policy`] of an effort, 0 for Low and 1 for Medium, and
-//! in Medium windows around finder pairs beside a read and a halved copy of unread frames with
-//! large finders.
+//! in Medium windows around finder pairs beside a read.
 use crate::multiformat::numeric::{f32_usize, usize_f32};
 use crate::multiformat::qr_detect::{self, FOREGROUND_MODES, FULL_BUDGET, Pass, Policy};
 use crate::multiformat::{Detection, Scan, binarization, regions};
@@ -13,7 +12,7 @@ pub fn scan_with_effort(image: &[u8], width: usize, height: usize, effort: usize
 }
 
 /// Scan QR with the threshold cache of a frame, which other readers share; `effort` 1 adds the
-/// retries of unread frames. Thresholds are deterministic, so the scan equals one with a fresh
+/// windows beside a read. Thresholds are deterministic, so the scan equals one with a fresh
 /// cache.
 pub fn scan_with_images(effort: usize, binary: &mut binarization::Images<'_>) -> Scan {
     let (image, [width, height]) = (binary.gray(), binary.size());
@@ -23,13 +22,6 @@ pub fn scan_with_images(effort: usize, binary: &mut binarization::Images<'_>) ->
     let mut regions = regions::Regions::default();
     let (policy, pass) = (Policy::for_mode(effort), Pass::standard());
     let (mut reads, limited) = qr_detect::detect(binary, &mut regions, policy, pass);
-    if reads.is_empty()
-        && effort >= 1
-        && width.max(height) <= FULL_HD_SIDE
-        && large_triple(&unread_finders(&regions.qr_finders, &[]))
-    {
-        reads = scan_half(image, width, height);
-    }
     if effort >= 1 && !reads.is_empty() {
         let further = further_symbols(image, width, height, &regions.qr_finders, &reads);
         reads.extend(further);
@@ -68,11 +60,6 @@ const WINDOW_MODULE: f32 = 2.5;
 /// Reduced windows per frame. Each costs a full window scan plus the reduction, on
 /// frames that mostly read nothing more.
 const REDUCED_WINDOWS: usize = 1;
-/// Long side in pixels of a Full HD frame, up to which an unread frame with large
-/// finders is halved.
-const FULL_HD_SIDE: usize = 1920;
-/// Smallest module size in pixels of the three finders that admit the halved copy.
-const HALF_COPY_MODULE: f32 = 16.;
 /// Decode attempts of each window pass. A window holds one candidate symbol, whose
 /// triples rank first; the rest are triples of texture around it.
 const WINDOW_BUDGET: usize = 60;
@@ -335,54 +322,12 @@ fn further_symbols(
         .flat_map(|window| scan_window(image, width, window))
         .collect()
 }
-/// Whether three finder patterns of [`HALF_COPY_MODULE`] or more could be one symbol's:
-/// modules within a factor 1.43, 7 to 180 modules apart, and a symbol's corner
-/// triangle (two legs within a factor 1.5, the third side 0.75 to 1.35 times the
-/// diagonal those legs span), which texture and other symbologies' rings rarely form.
-fn large_triple(finders: &[[f32; 4]]) -> bool {
-    let large: Vec<&[f32; 4]> = finders
-        .iter()
-        .filter(|f| f[2] >= HALF_COPY_MODULE)
-        .collect();
-    let distance = |a: &[f32; 4], b: &[f32; 4]| (a[0] - b[0]).hypot(a[1] - b[1]);
-    let pair = |a: &[f32; 4], b: &[f32; 4]| {
-        (0.7..=1.43).contains(&(a[2] / b[2]))
-            && (7. ..=180.).contains(&(distance(a, b) / f32::midpoint(a[2], b[2])))
-    };
-    let corner = |a: &[f32; 4], b: &[f32; 4], c: &[f32; 4]| {
-        let mut sides = [distance(a, b), distance(a, c), distance(b, c)];
-        sides.sort_by(f32::total_cmp);
-        let diagonal = sides[0].hypot(sides[1]);
-        sides[1] <= 1.5 * sides[0] && (0.75..=1.35).contains(&(sides[2] / diagonal))
-    };
-    large.iter().enumerate().any(|(i, a)| {
-        large[i + 1..].iter().enumerate().any(|(j, b)| {
-            pair(a, b)
-                && large[i + j + 2..]
-                    .iter()
-                    .any(|c| pair(a, c) && pair(b, c) && corner(a, b, c))
-        })
-    })
-}
-
-/// Scan the frame averaged over 2 x 2 blocks with the full pass, and map the reads back.
-/// There the finder cores span no more than the 33 pixels of the local mean. Its limited
-/// flag is not kept: the frame's own passes report the frame.
-fn scan_half(image: &[u8], width: usize, height: usize) -> Vec<Detection> {
-    let (copy, w, h) = window_pixels(image, width, [0, 0, width, height], 2);
-    let mut binary = binarization::Images::new(&copy, w, h);
-    let mut regions = regions::Regions::default();
-    let (policy, pass) = (Policy::for_mode(1), Pass::standard());
-    let mut reads = qr_detect::detect(&mut binary, &mut regions, policy, pass).0;
-    map_back(&mut reads, 2, [0, 0]);
-    reads
-}
 
 #[cfg(test)]
 mod tests {
     use super::{
-        REDUCED_WINDOWS, WINDOW_MAX, WINDOW_REACH, large_triple, local_windows, scan_half,
-        scan_window, scan_with_effort, unread_finders, window_pixels,
+        REDUCED_WINDOWS, WINDOW_MAX, WINDOW_REACH, local_windows, scan_window, scan_with_effort,
+        unread_finders, window_pixels,
     };
     use crate::multiformat::qr_detect::policy_tests::draw_tapirscan;
 
@@ -442,56 +387,6 @@ mod tests {
         let distinct = unread_finders(&finders, &[]);
         assert_eq!(distinct.len(), 2);
         assert!(distinct.contains(&[101., 100., 5., 4.]));
-    }
-
-    #[test]
-    fn halved_frames_read_in_source_coordinates() {
-        let image = frame(600, 500, [100, 100], 16);
-        let reads = scan_half(&image, 600, 500);
-        assert_eq!(reads.len(), 1);
-        assert_eq!(reads[0].text, "TAPIRSCAN");
-        let expected = [[100., 100.], [436., 100.], [436., 436.], [100., 436.]];
-        for (corner, want) in reads[0].polygon.iter().zip(expected) {
-            assert!(
-                (corner[0] - want[0]).abs() <= 4. && (corner[1] - want[1]).abs() <= 4.,
-                "{corner:?} vs {want:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn halved_copies_need_three_large_finders_of_one_symbol() {
-        // Finders of a version 2 symbol with 20-pixel modules: 18 modules apart.
-        let symbol = [
-            [100., 100., 20., 3.],
-            [460., 100., 21., 3.],
-            [100., 460., 19., 3.],
-        ];
-        assert!(large_triple(&symbol));
-        // A finder of other modules, small modules, or too close together: no symbol.
-        let mut mixed = symbol;
-        mixed[2][2] = 40.;
-        assert!(!large_triple(&mixed));
-        let small = symbol.map(|[x, y, _, s]| [x, y, 12., s]);
-        assert!(!large_triple(&small));
-        let close = symbol.map(|[x, y, m, s]| [x / 10., y / 10., m, s]);
-        assert!(!large_triple(&close));
-        // More than 180 modules apart.
-        let far = symbol.map(|[x, y, m, s]| [x * 11., y * 11., m, s]);
-        assert!(!large_triple(&far));
-        // Modules of exactly 16 pixels count.
-        let edge = symbol.map(|[x, y, _, s]| [x, y, 16., s]);
-        assert!(large_triple(&edge));
-        // Three in a row are no symbol's corner; a fourth finder at the corner makes one.
-        let row = [
-            [100., 100., 20., 3.],
-            [460., 100., 20., 3.],
-            [820., 100., 20., 3.],
-        ];
-        assert!(!large_triple(&row));
-        let mut four = row.to_vec();
-        four.push([460., 460., 20., 3.]);
-        assert!(large_triple(&four));
     }
 
     #[test]
