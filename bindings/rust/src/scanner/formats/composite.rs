@@ -566,8 +566,7 @@ fn components(
     let readers = &readers[..if wide { 2 } else { 1 }];
     let request = effort.request(GS1_COMPOSITE, 1);
     let mut binary_images = binarization::Images::new(pixels, width, height);
-    let size = [width, height];
-    matrix_readers::read_all(readers, pixels, size, request, false, &mut binary_images).0
+    matrix_readers::read_all(readers, request, false, &mut binary_images).0
 }
 
 /// Add the components beside the linear reads of `scan` that can carry one,

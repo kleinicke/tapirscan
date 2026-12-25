@@ -9,19 +9,14 @@ use crate::multiformat::{Detection, Scan, binarization, regions};
 #[cfg(test)]
 pub fn scan_with_effort(image: &[u8], width: usize, height: usize, effort: usize) -> Scan {
     let mut binary = binarization::Images::new(image, width, height);
-    scan_with_images(image, width, height, effort, &mut binary)
+    scan_with_images(effort, &mut binary)
 }
 
-/// Scan QR with a threshold cache of the same `image` that other readers of the frame
-/// share; `effort` 1 adds the retries of unread frames. Thresholds are deterministic, so
-/// the scan equals one with a fresh cache.
-pub fn scan_with_images(
-    image: &[u8],
-    width: usize,
-    height: usize,
-    effort: usize,
-    binary: &mut binarization::Images<'_>,
-) -> Scan {
+/// Scan QR with the threshold cache of a frame, which other readers share; `effort` 1 adds the
+/// retries of unread frames. Thresholds are deterministic, so the scan equals one with a fresh
+/// cache.
+pub fn scan_with_images(effort: usize, binary: &mut binarization::Images<'_>) -> Scan {
+    let (image, [width, height]) = (binary.gray(), binary.size());
     if width == 0 || height == 0 || width.checked_mul(height).is_none_or(|n| n > image.len()) {
         return Scan::default();
     }

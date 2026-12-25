@@ -57,7 +57,7 @@ fn parallel_readers(
     let _ = shared.is_duplicate(1);
     let runs = on_threads(readers, &|reader| {
         let binary_images = &mut shared.clone();
-        matrix_readers::read_all(&[reader], image, size, request, false, binary_images)
+        matrix_readers::read_all(&[reader], request, false, binary_images)
     });
     let stop_on_read = STOP_ON_READ.with(std::cell::Cell::get);
     let (mut reads, mut limited, mut merged) = Run::default();
@@ -174,7 +174,7 @@ fn scan_with(
     };
     let (reads, limited, regions) = parallel.unwrap_or_else(|| {
         let stop_on_read = STOP_ON_READ.with(std::cell::Cell::get);
-        matrix_readers::read_all(&readers, image, size, request, stop_on_read, binary_images)
+        matrix_readers::read_all(&readers, request, stop_on_read, binary_images)
     });
     Scan::of(reads, regions, limited)
 }

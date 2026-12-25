@@ -119,15 +119,13 @@ pub type Run = (Vec<Detection>, bool, regions::Regions);
 /// Run `readers` one after another, only up to the first that reads something if `stop_on_read`.
 pub fn read_all(
     readers: &[Reader],
-    image: &[u8],
-    size: [usize; 2],
     request: Request,
     stop_on_read: bool,
     binary_images: &mut binarization::Images<'_>,
 ) -> Run {
     let (mut reads, mut limited, mut regions) = Run::default();
     for &reader in readers {
-        let (mut found, stopped) = read(reader, image, size, request, &mut regions, binary_images);
+        let (mut found, stopped) = read(reader, request, &mut regions, binary_images);
         reads.append(&mut found);
         limited |= stopped;
         if stop_on_read && !reads.is_empty() {
@@ -140,14 +138,13 @@ pub fn read_all(
 /// Run exactly one reader using the caller's region accumulator and threshold cache.
 pub fn read(
     reader: Reader,
-    image: &[u8],
-    [width, height]: [usize; 2],
     Request { effort, mode, .. }: Request,
     regions: &mut regions::Regions,
     binary_images: &mut binarization::Images<'_>,
 ) -> (Vec<Detection>, bool) {
+    let (image, [width, height]) = (binary_images.gray(), binary_images.size());
     match reader {
-        Reader::MicroQrCode => qr_detect::detect_micro([width, height], binary_images, regions),
+        Reader::MicroQrCode => qr_detect::detect_micro(binary_images, regions),
         Reader::DataMatrix => {
             dm_detect::detect(width, height, regions, binary_images, effort > 1, mode)
         }
@@ -161,9 +158,7 @@ pub fn read(
             aztec_detect::Policy::for_mode(mode.scanner()),
             mode.scanner(),
         ),
-        Reader::MaxiCode => {
-            maxicode_detect::detect(width, height, regions, binary_images, mode.scanner())
-        }
+        Reader::MaxiCode => maxicode_detect::detect(binary_images, regions, mode.scanner()),
         Reader::Pdf417(stacked) => {
             let (mut reads, limited) =
                 pdf417::detect(image, width, height, regions, mode.scanner());
@@ -171,17 +166,11 @@ pub fn read(
             (reads, limited)
         }
         Reader::MicroPdf417(stacked) => {
-            let mut reads = micro_pdf417_detect::detect(
-                image,
-                [width, height],
-                binary_images,
-                regions,
-                stacked.composite,
-            );
+            let mut reads = micro_pdf417_detect::detect(binary_images, regions, stacked.composite);
             reads.retain(|read| stacked.keeps(read));
             (reads, false)
         }
-        Reader::RmQrCode => qr_detect::rectangular::detect([width, height], binary_images, regions),
+        Reader::RmQrCode => qr_detect::rectangular::detect(binary_images, regions),
         Reader::Postal(formats) => postal::detect(
             image,
             [width, height],
@@ -190,7 +179,7 @@ pub fn read(
             regions,
             binary_images,
         ),
-        Reader::HanXin => han_xin_detect::detect(width, height, binary_images),
-        Reader::DotCode => dotcode_detect::detect(width, height, binary_images, mode.scanner()),
+        Reader::HanXin => han_xin_detect::detect(binary_images),
+        Reader::DotCode => dotcode_detect::detect(binary_images, mode.scanner()),
     }
 }

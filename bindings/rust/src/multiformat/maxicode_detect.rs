@@ -486,14 +486,13 @@ const ENLARGED_SUPPORT: usize = 8;
 /// `MaxiCode` symbols in the frame, and whether a work limit cut the search. From Medium up
 /// (scanner `mode` 1 and above), crops around small bullseyes are searched at twice their size.
 pub fn detect(
-    w: usize,
-    h: usize,
-    regions: &mut regions::Regions,
     images: &mut binarization::Images<'_>,
+    regions: &mut regions::Regions,
     mode: usize,
 ) -> (Vec<Detection>, bool) {
+    let [w, h] = images.size();
     let mut near = Clusters::new(w, h);
-    let (mut results, limited) = find(w, h, regions, images, &mut near);
+    let (mut results, limited) = find(images, regions, &mut near);
     let mut near = near.means;
     near.retain(|(_, support)| mode > 0 && *support >= ENLARGED_SUPPORT);
     near.sort_by_key(|(_, support)| std::cmp::Reverse(*support));
@@ -517,7 +516,7 @@ pub fn detect(
         let mut large = binarization::Images::new(&large, width, height);
         let unused = &mut regions::Regions::default();
         let near = &mut Clusters::new(width, height);
-        let (reads, _) = find(width, height, unused, &mut large, near);
+        let (reads, _) = find(&mut large, unused, near);
         let [left, top] = [left, top].map(usize_f32);
         results.extend(reads.into_iter().map(|read| Detection {
             polygon: read.polygon.map(|[x, y]| [left + x / 2., top + y / 2.]),
@@ -529,12 +528,11 @@ pub fn detect(
 /// The symbols of [`detect`] without enlarged crops. Adds the places of small bullseyes that
 /// only a row shows to `near`.
 fn find(
-    w: usize,
-    h: usize,
-    regions: &mut regions::Regions,
     images: &mut binarization::Images<'_>,
+    regions: &mut regions::Regions,
     near: &mut Clusters<3>,
 ) -> (Vec<Detection>, bool) {
+    let [w, h] = images.size();
     let mut results: Vec<Detection> = Vec::new();
     let mut limited = false;
     let template = template();

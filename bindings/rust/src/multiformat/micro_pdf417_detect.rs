@@ -1168,12 +1168,11 @@ const CROWDED: usize = 16;
 /// symbols; CC-B components are read either way and reported as
 /// `GS1Composite`.
 pub fn detect(
-    gray: &[u8],
-    size: [usize; 2],
     images: &mut binarization::Images<'_>,
     regions: &mut regions::Regions,
     composite: bool,
 ) -> Vec<Detection> {
+    let (gray, size) = (images.gray(), images.size());
     let [w, h] = size;
     let mut found: Vec<(usize, Detection)> = Vec::new();
     // Reads what the lines of a scan of `image` show. `forward` maps the scan of `extent`

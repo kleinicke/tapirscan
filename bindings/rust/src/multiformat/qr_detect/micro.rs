@@ -244,10 +244,10 @@ fn decode_uneven(image: Gray<'_>, grid: &[f32; 8], support: usize) -> Option<Det
 /// Micro QR symbols of the frame, and whether a work limit cut the search. Finders are tried by
 /// support, in the global and the local threshold and their inverses.
 pub fn detect(
-    size: [usize; 2],
     images: &mut binarization::Images<'_>,
     regions: &mut regions::Regions,
 ) -> (Vec<Detection>, bool) {
+    let (gray, size) = (images.gray(), images.size());
     let (mut results, mut used) = (Vec::new(), Vec::new());
     let mut budget = Budget::default();
     let mut limited = false;
@@ -258,7 +258,6 @@ pub fn detect(
         }
         let (finders, capped) = (*images.finders(mode)).clone();
         regions.limited |= capped;
-        let gray = images.gray();
         let image = images.get(mode);
         let view = View { image, gray, size };
         limited |= recover(

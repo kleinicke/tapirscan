@@ -731,14 +731,9 @@ fn lattices(dots: &[Dot], size: [usize; 2], mut claimed: Vec<bool>) -> Vec<Vec<N
 }
 
 /// Read `DotCode` symbols from the binary images.
-pub fn detect(
-    width: usize,
-    height: usize,
-    images: &mut binarization::Images<'_>,
-    scanner: usize,
-) -> (Vec<Detection>, bool) {
-    let size = [width, height];
-    let gray = images.gray();
+pub fn detect(images: &mut binarization::Images<'_>, scanner: usize) -> (Vec<Detection>, bool) {
+    let (gray, size) = (images.gray(), images.size());
+    let [width, height] = size;
     let image = Gray::new(gray, width, height);
     let mut results: Vec<Detection> = Vec::new();
     let mut limited = false;
@@ -843,7 +838,7 @@ mod tests {
                     // Low and the modes above it.
                     for scanner in [0, 1] {
                         let mut images = binarization::Images::new(&gray, side, side);
-                        let (reads, _) = detect(side, side, &mut images, scanner);
+                        let (reads, _) = detect(&mut images, scanner);
                         let texts: Vec<&str> = reads.iter().map(|r| r.text.as_str()).collect();
                         assert_eq!(
                             texts,
@@ -859,7 +854,7 @@ mod tests {
     /// How many symbols a square image of this `side` has.
     fn count(gray: &[u8], side: usize) -> usize {
         let mut images = binarization::Images::new(gray, side, side);
-        detect(side, side, &mut images, 1).0.len()
+        detect(&mut images, 1).0.len()
     }
 
     #[test]

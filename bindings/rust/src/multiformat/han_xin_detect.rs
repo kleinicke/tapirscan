@@ -338,11 +338,10 @@ fn read(
 
 /// Reads Han Xin symbols from the binary images, or from the gray levels where a symbol
 /// between finders does not read.
-pub fn detect(width: usize, height: usize, images: &mut Images<'_>) -> (Vec<Detection>, bool) {
-    let size = [width, height];
+pub fn detect(images: &mut Images<'_>) -> (Vec<Detection>, bool) {
+    let (gray, size) = (images.gray(), images.size());
     let mut results: Vec<Detection> = Vec::new();
     let mut limited = false;
-    let gray = images.gray();
     let mut inverted = Vec::new();
     let mut reader = Reader::default();
     let mut gray_pairs = GRAY_PAIRS;
@@ -381,7 +380,7 @@ pub fn detect(width: usize, height: usize, images: &mut Images<'_>) -> (Vec<Dete
                 if found.is_none() && support > 2 && gray_pairs > 0 {
                     gray_pairs -= 1;
                     let gray = dark_ink(gray, mode, &mut inverted);
-                    let image = Gray::new(gray, width, height);
+                    let image = Gray::new(gray, size[0], size[1]);
                     let grids = grids.into_iter().map(|(side, grid)| ([side; 2], grid));
                     found = reader.read_on_grids(image, Kind::HanXin, grids);
                 }
@@ -442,11 +441,7 @@ mod tests {
 
     fn scan(gray: &[u8], width: usize, height: usize) -> Vec<String> {
         let mut images = Images::new(gray, width, height);
-        detect(width, height, &mut images)
-            .0
-            .into_iter()
-            .map(|d| d.text)
-            .collect()
+        detect(&mut images).0.into_iter().map(|d| d.text).collect()
     }
 
     /// zint --dump --barcode=HANXIN --vers=4 -d "汉信码 Han Xin 2026"

@@ -309,14 +309,12 @@ fn headers(image: Gray<'_>, grid: Transform) -> Vec<(usize, usize, Transform)> {
 
 /// Find rectangular symbols independently of QR triples; every attempt is bounded.
 pub fn detect(
-    size: [usize; 2],
     images: &mut binarization::Images<'_>,
     regions: &mut regions::Regions,
 ) -> (Vec<Detection>, bool) {
-    let [w, h] = size;
+    let (gray, [w, h]) = (images.gray(), images.size());
     let mut results: Vec<Detection> = Vec::new();
     let mut limited = false;
-    let gray = images.gray();
     let (mut inverted, mut attempts) = (Vec::new(), 0);
     // Places on light and on dark paper that do not show a finder. A clear one of a symbol that
     // did not read may read from where the next threshold places it.
@@ -435,7 +433,7 @@ pub(crate) mod tests {
     fn read(gray: &[u8], width: usize) -> usize {
         let size = [width, gray.len() / width];
         let mut images = binarization::Images::new(gray, size[0], size[1]);
-        let (reads, _) = detect(size, &mut images, &mut regions::Regions::default());
+        let (reads, _) = detect(&mut images, &mut regions::Regions::default());
         assert!(reads.iter().all(|read| read.text == "TAPIR"));
         reads.len()
     }

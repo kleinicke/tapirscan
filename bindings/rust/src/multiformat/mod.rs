@@ -541,11 +541,12 @@ pub fn scan_with_images(
     if width == 0 || height == 0 || width.checked_mul(height).is_none_or(|n| n > image.len()) {
         return Scan::default();
     }
-    let (size, mask) = ([width, height], request.mask);
+    let mask = request.mask;
     let readers = matrix_readers::selected(mask);
     let (mut reads, limited, mut regions) =
-        matrix_readers::read_all(&readers, image, size, request, false, binary_images);
+        matrix_readers::read_all(&readers, request, false, binary_images);
     if mask & formats::LINEAR_MASK != 0 {
+        let size = [width, height];
         reads.splice(..0, row_sweep::read(image, size, mask, &mut regions));
     }
     Scan::of(reads, regions, limited)

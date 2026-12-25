@@ -1900,7 +1900,7 @@ fn scan_reader_with(
     if mask & AZTEC != 0 && mask & !MATRIX_MASK == 0 {
         matrix_frontend::scan(pixels, size, request, binary_images)
     } else if mask == QR_CODE {
-        qr_frontend::scan_with_images(pixels, width, height, request.effort, binary_images)
+        qr_frontend::scan_with_images(request.effort, binary_images)
     } else {
         scan_with_images(pixels, width, height, request, binary_images)
     }
