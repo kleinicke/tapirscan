@@ -85,7 +85,8 @@ Native names follow each language: Rust `Formats::COMMON_1D`, C
 `TAPIRSCAN_FORMATS_COMMON_1D`, C++ `Formats::common_1d()` and Java
 `Format.COMMON_1D`, with the same pattern for the other presets. A selection can
 mix groups and formats: `Formats::GS1 | Format::DotCode` in Rust,
-`formats: ["gs1", "DotCode"]` in JavaScript.
+`formats: ["gs1", "DotCode"]` in JavaScript, `formats=["gs1", "DotCode"]` in
+Python.
 
 Retail covers the EAN/UPC family, not every format used in retail (for example,
 DataBar needs an explicit selection or `"1D"`). Common is a convenience
@@ -102,7 +103,7 @@ GS1 = {"]E0", "]E4", "]I1", "]C1", "]e0", "]d2", "]Q3", "]J1"}
 result = tapirscan.scan(image, formats="gs1")
 labels = [
     b
-    for b in result.barcodes
+    for b in result
     if b.symbology_identifier in GS1 or (b.content and b.content.kind == "GS1")
 ]
 ```

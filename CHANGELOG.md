@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+- **The Python API is new, and most programs need a change:** `result.values` is now
+  `result.texts`. The [migration guide](docs/API_MIGRATION.md#python) lists every old name.
+  - `scan` opens files itself: `tapirscan.scan("label.jpg")`. It also takes the bytes of a file
+    or an open file, and turns photos upright as their EXIF orientation says. Pillow is
+    installed with the package.
+  - A result is a sequence: `for barcode in result`, `len(result)`, `result[0]`, `if result`.
+    `Barcode` has a `center`, `Rect` has `right`, `bottom` and `box` for cropping, and
+    structured content is a mapping: `barcode.content["ssid"]`.
+  - `scan_many` yields each result as soon as it is due instead of returning a list at the
+    end, takes generators of any length, stops when the loop is left, and can return the
+    errors of single images with `return_exceptions=True`.
+  - Threads can share one `Scanner`, whose scans then run at the same time. Scanners can be
+    copied and pickled.
+  - `formats` takes names and groups in any mix, such as `["retail", "QRCode"]`, and an unknown
+    name is answered with the one that was probably meant.
+  - `value_range=(0, 4095)` scans 12-bit images, and 16-bit image files work.
+  - An image that can't be scanned raises `ImageError`, a `ValueError`, and a missing native
+    library an `ImportError`.
+  - The command `tapirscan label.jpg` prints the barcodes of image files.
+  - `ScanSession`, `library_dir` and `TAPIRSCAN_LIBRARY_DIR` are gone, and `parallel` is on or
+    off, whatever `TAPIRSCAN_THREADS` says.
+  - The MCP server turns photos upright.
+  - The [API reference](bindings/python/API.md) is sorted by topic, with links between the names,
+    the arguments and errors of every function, and a separate page for generating barcodes.
 - Every barcode reports its symbology identifier (ISO/IEC 15424, "AIM identifier"), the prefix such
   as `]C1` with which warehouse software recognizes GS1 data: `symbology_identifier` in Python,
   Rust and C++, `symbologyIdentifier` in JavaScript, Java, Swift and Dart,
@@ -12,8 +36,8 @@
 - `parse_content` accepts a text behind any symbology identifier. Before, it knew five of the GS1
   ones, without the `]z1` of Aztec Codes, and found no web address behind `]Q1`.
 - `formats="gs1"` selects GS1's formats, with the opt-in GS1 Composite; add DotCode by name. Every
-  binding has the group, such as `gs1_formats` in Python and `Formats::GS1` in Rust. It does not
-  hide reads without GS1 data; the [format guide](docs/FORMATS.md#format-matrix) shows how to.
+  binding has the group, such as `Formats::GS1` in Rust. It does not hide reads without GS1 data;
+  the [format guide](docs/FORMATS.md#format-matrix) shows how to.
 - JavaScript: a list of formats can hold groups, as in `formats: ["gs1", "DotCode"]`.
 - Scans need much less work than in 1.8.1 while they read more codes. With `formats="all"` it is
   about 47 % less in Medium and 33 % in Low, with the EAN and UPC formats alone 59 % and 15 %
@@ -66,8 +90,7 @@
   FNC1 comes first, and a DotCode no longer when FNC1 follows its first two digits, which name an
   application.
 - A C scanner works again after a panic, and a read without a valid outline no longer fails the
-  whole scan. Python says which native library it cannot load and what to do about it; for the
-  writer this is an `OSError` instead of a `FileNotFoundError`.
+  whole scan. Python says which native library it cannot load and what to do about it.
 - Code 11, Telepen and Korea Post codes are read more often when they are small, blurred or
   tilted: of 201 generated codes each, Medium reads 178 instead of 127 Code 11, 176 instead of
   140 Telepen and 149 instead of 72 Korea Post codes. Scans for one postal format need about

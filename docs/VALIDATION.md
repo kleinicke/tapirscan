@@ -13,16 +13,16 @@ arbitrary images: support counts can differ there, and with them the order of re
 
 ## Checks to run
 
-| Change                   | Checks                                                         |
-| ------------------------ | -------------------------------------------------------------- |
-| Scanner                  | `cargo test` in `bindings/rust`, `test_detail.py`              |
-| JavaScript binding       | Package build, `npm test` and `npm run test:browser` (Chrome)  |
-| Native ABI or facade     | `build_native.py`, C/C++ tests, Java build, `test_bindings.py` |
-| Format integration       | `test_multiformat.py` with test-only `zxing-cpp` encoder       |
-| Python images or loading | `test_python_images.py`, installed-wheel smoke test            |
-| Native installation      | `test_cmake_install.py`; clean installed-wheel test            |
-| Browser parity           | `compare_scanners.py --backend browser`                        |
-| Maintained source        | `node tools/quality/release.mjs all`                           |
+| Change                | Checks                                                                     |
+| --------------------- | -------------------------------------------------------------------------- |
+| Scanner               | `cargo test` in `bindings/rust`, `test_detail.py`                          |
+| JavaScript binding    | Package build, `npm test` and `npm run test:browser` (Chrome)              |
+| Native ABI or facade  | `build_native.py`, C/C++ tests, Java build, `test_bindings.py`             |
+| Format integration    | `test_multiformat.py` with test-only `zxing-cpp` encoder                   |
+| Python API or loading | `test_python_scan.py`, `test_python_images.py`, installed-wheel smoke test |
+| Native installation   | `test_cmake_install.py`; clean installed-wheel test                        |
+| Browser parity        | `compare_scanners.py --backend browser`                                    |
+| Maintained source     | `node tools/quality/release.mjs all`                                       |
 
 ```sh
 cmake -S bindings/cpp -B build/cpp
@@ -32,6 +32,7 @@ python3 scripts/build_java.py
 python3 scripts/test_bindings.py
 python3 scripts/test_cmake_install.py
 python3 scripts/test_python_images.py
+python3 scripts/test_python_scan.py
 python3 scripts/test_multiformat.py
 python3 scripts/test_detail.py
 npm test --prefix bindings/javascript

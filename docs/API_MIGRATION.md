@@ -19,8 +19,56 @@ The scanner's native ABI is unchanged.
   to its quantity.
 - Rust: every build can scan in Low, and `mode-medium` adds Medium and High. The
   other `mode-*` features are still accepted.
+- Python: the API is new; see the next section.
 
 The [release notes](../CHANGELOG.md#unreleased) have the details.
+
+### Python
+
+The old names are gone, without a period in which both work. Most programs need
+one change: `result.values` is now `result.texts`. Python 3.10 is still supported.
+
+| In 1.8.1                                                                                        | Now                                                                                                                |
+| ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `result.values`                                                                                 | `result.texts`                                                                                                     |
+| `result.best`                                                                                   | `result[0] if result else None`; the barcodes are sorted by `support`                                              |
+| `for barcode in result.barcodes`                                                                | `for barcode in result` also works, as do `len(result)` and `result[0]`                                            |
+| A result is always true                                                                         | `if result:` is false when nothing was read                                                                        |
+| `result.image` of `inspect`                                                                     | `result.image_size`, also of `scan`                                                                                |
+| `result.as_dict()`: `values`, `best`, `image`                                                   | `barcodes` and `image_size`                                                                                        |
+| `inspect(...).as_dict()` without the diagnostics                                                | The key `diagnostics` has them; delete it if you store the dict                                                    |
+| `tapirscan.inspect(image, mode=...)`                                                            | `Scanner(mode).inspect(image)`                                                                                     |
+| `result.diagnostics.to_raw_dict()`                                                              | `result.diagnostics`, a plain dict; its typed fields are gone                                                      |
+| `region.format == "Unknown"`                                                                    | `region.format is None`                                                                                            |
+| `scan(image, stop_after_first=True)`                                                            | `scan_first(image)`, which returns a `Barcode` or None; also `Scanner.scan_first`                                  |
+| `inspect(..., stop_after_first=True)`, `scan_many(..., stop_after_first=True)`                  | Removed                                                                                                            |
+| `scan_many(images)` returns a list                                                              | It returns an iterator: `list(scan_many(images))`                                                                  |
+| `scan_many(..., parallel=True)`                                                                 | Removed; set the number of threads with `workers`                                                                  |
+| `parallel=None`                                                                                 | `parallel=True`, the default; Python no longer asks for `TAPIRSCAN_THREADS`                                        |
+| `layout="CHW"`                                                                                  | Delete it; the shape decides, and one that fits both, such as (3, 640, 3), is read as height, width, channels      |
+| `value_range="0_255"`, `"0_1"`                                                                  | `value_range=(0, 255)`, `(0, 1)`                                                                                   |
+| `retail_formats`, `common_linear_formats`, `common_formats`, `linear_formats`, `matrix_formats` | `FORMAT_GROUPS["retail"]`, `["common1D"]`, `["common"]`, `["1D"]`, `["2D"]`; or the name of the group in `formats` |
+| `Format` (type)                                                                                 | `FormatName`; `FormatGroup` for the groups                                                                         |
+| `for field in content`, `field.name`, `field.value`                                             | `for name, value in content.fields`; iterating over `content` gives the names, as with a dict                      |
+| `Barcode(text, polygon, format)`                                                                | `Barcode(text, format, polygon=polygon)`                                                                           |
+| `ScanResult(barcodes)`                                                                          | `ScanResult(barcodes, image_size)`                                                                                 |
+| `InspectionResult(barcodes, mode, elapsed_ms, undecoded, image, diagnostics)`                   | `InspectionResult(barcodes, image_size, mode, elapsed_ms, undecoded, diagnostics)`                                 |
+| `ScanSession` and `ScanEntry`                                                                   | Keep a `set` or `collections.Counter` of `(barcode.format, barcode.text)`                                          |
+| `library_dir=...`, `TAPIRSCAN_LIBRARY_DIR`, `write.library_path`                                | Removed; the package uses the library that it was installed with                                                   |
+| `ScannerError` for pixels that can't be scanned                                                 | `ImageError`, a `ValueError`                                                                                       |
+| `ScannerError.code`                                                                             | `ScannerError.status`                                                                                              |
+| An `OSError` or `RuntimeError` for a missing or unsuitable native library                       | `ImportError`                                                                                                      |
+| `Mode` includes `"very-high"`                                                                   | `"high"`; `"very-high"` is still accepted and means the same                                                       |
+| `ContentField`, `Diagnostics`, `Layout`, `ValueRange` (types)                                   | Removed                                                                                                            |
+| `from tapirscan.results import ...`, `.formats`, `.content`, `.inputs`                          | `from tapirscan import ...`                                                                                        |
+| `write.VerifyOptions` (type)                                                                    | `write.RenderOptions`                                                                                              |
+| `WrittenImage.save("code.jpg")` wrote a PNG                                                     | It raises a `ValueError`; use `to_pil().save("code.jpg")`                                                          |
+| `pip install tapirscan[pillow]`                                                                 | `pip install tapirscan`, which installs Pillow                                                                     |
+
+`scan` now opens files itself. If you replace `Image.open(path)` by the path, photos are
+turned upright as their EXIF orientation says, and positions refer to the upright image;
+a Pillow image is still scanned as it is. `rect` no longer starts below 0 when a corner
+lies outside the image.
 
 ## Upgrading from 1.7.0
 

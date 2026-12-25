@@ -114,7 +114,7 @@ compare the readers.
 | Language                | Integration                                                                                         | Guide                                  |
 | ----------------------- | --------------------------------------------------------------------------------------------------- | -------------------------------------- |
 | JavaScript / TypeScript | Browser and Node, WASM included                                                                     | [JS/TS](bindings/javascript/README.md) |
-| Python                  | Native platform wheels; Pillow, NumPy and tensors                                                   | [Python](bindings/python/README.md)    |
+| Python                  | Native platform wheels; image files, Pillow, NumPy and tensors; a command                           | [Python](bindings/python/README.md)    |
 | Java                    | JDK 22+ JAR with a separate native library                                                          | [Java](bindings/java/README.md)        |
 | C++                     | Header-only C++17 wrapper and CMake installation                                                    | [C++](bindings/cpp/README.md)          |
 | C                       | Shared library with typed results and explicit buffers                                              | [C](bindings/c/README.md)              |
@@ -175,28 +175,23 @@ undo. React, Svelte and Vite setup, camera scanning and Node loading are in the
 
 ### Python
 
-Install Tapirscan and Pillow to scan a photo:
-
 ```sh
-pip install tapirscan pillow
+pip install tapirscan
 ```
 
 ```python
-from PIL import Image
 import tapirscan
 
-with Image.open("label.jpg") as image:
-    result = tapirscan.scan(image)
-
-print(result.values)
-for barcode in result.barcodes:
+for barcode in tapirscan.scan("label.jpg"):
     print(barcode.text, barcode.format, barcode.rect)
 ```
 
 Defaults are Medium effort and common formats. Select exactly the formats you need,
 for example `formats=["EAN13", "QRCode"]`, or `"1D"`, `"2D"` or `"all"`; each enabled
 2D format adds work to every scan. Set `mode="high"` for more effort on difficult
-images. For many images, create one `tapirscan.Scanner(...)` and call `scanner.scan`.
+images. `scan` also takes the bytes of a file, a Pillow image, an array or a tensor. For
+many images, use `tapirscan.scan_many` or one `tapirscan.Scanner(...)`. The command
+`tapirscan label.jpg` scans from a shell.
 
 The Python guide covers [TIFF images](bindings/python/README.md#tiff-with-tifffile),
 [PyTorch tensors](bindings/python/README.md#pytorch-tensors), and
@@ -250,8 +245,8 @@ input path in browsers, Node, Python, Java, C, C++, Rust and mobile apps.
 ## Results
 
 Every binding returns all decoded instances, including separate labels with the
-same value, with polygons in source-image coordinates. `result.best` (every
-binding except C) selects the read with the highest reader-specific support. Support is a ranking heuristic,
+same value, with polygons in source-image coordinates. `result.best` (`result[0]` in
+Python, none in C) selects the read with the highest reader-specific support. Support is a ranking heuristic,
 not a probability; select by format or payload when your application knows what
 it expects. Wrong reads, duplicates and missed symbols remain possible.
 

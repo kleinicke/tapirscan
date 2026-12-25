@@ -52,7 +52,7 @@ package's **Admin** tab on pub.dev:
    the current source tree. The package version and git commit identify the release.
 4. Build Python wheels with the native library. Install each artifact in
    an isolated environment using `scripts/test_installed_wheel.py`; it decodes
-   a known barcode in every mode without `library_dir` or environment overrides.
+   a known barcode in every mode with the library in the wheel.
 
 ```sh
 python3 scripts/verify_sources.py

@@ -77,9 +77,10 @@ python3 -m pip wheel --no-deps --wheel-dir build/wheels bindings/python
 python3 -m pip install build/wheels/tapirscan-*.whl
 ```
 
-Python wheels include the native library. In a source checkout, use
-`library_dir="build/native"` or `TAPIRSCAN_LIBRARY_DIR`. The wheel builder takes
-the library from `build/native`, or from `TAPIRSCAN_NATIVE_DIR`. That directory
+Python wheels include the native library. In a source checkout, `scripts/build_native.py`
+and `scripts/build_writer.py --native` also copy it into the package, to
+`bindings/python/src/tapirscan/_native`, so that `PYTHONPATH=bindings/python/src` is all
+that Python needs. The wheel builder takes the library from `build/native`, or from `TAPIRSCAN_NATIVE_DIR`. That directory
 must also hold the `native-build.json` that `scripts/build_native.py` writes
 beside the library. The wheel build compares it with the checkout: native source
 files, package version, ABI, toolchain channel and library hash. It rejects a

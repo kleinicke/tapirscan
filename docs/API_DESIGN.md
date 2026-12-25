@@ -10,7 +10,7 @@ link here instead of repeating them. For moving from an earlier version see
 `scan` returns a lightweight `ScanResult`: decoded strings through `values` and
 their locations through `barcodes`. Each barcode has a format, a source-image
 polygon, `support` and optional payload metadata. Results are not iterable; use
-`barcodes`.
+`barcodes`. Python differs, see [below](#python).
 
 Inspection is explicit and returns an `InspectionResult` with:
 
@@ -33,7 +33,7 @@ serializing.
   different barcodes.
 - **Support is not confidence.** `support` is uncalibrated, reader-specific
   evidence. `best` returns the barcode with the largest support (first read wins
-  ties; C has no `best`). It is a convenience, not a most-reliable selection across formats or
+  ties; C and Python have no `best`). It is a convenience, not a most-reliable selection across formats or
   efforts, and it does not change scan work. Select by format, payload or
   position when that matters.
 - **Undecoded regions are hints.** They can be false candidates, failed attempts
@@ -74,7 +74,7 @@ for full resolution.
 
 The browser entry also accepts files and browser image sources and decodes them
 for you. For core APIs, decode image files and convert BGR, planar, float or 16-bit pixels before
-scanning. Python also accepts Pillow, NumPy and tensor inputs, JavaScript
+scanning. Python also accepts image files, Pillow, NumPy and tensor inputs, JavaScript
 `ImageData` or byte buffers, and Rust the `image` crate buffers; their guides
 list the conversions.
 
@@ -87,8 +87,8 @@ selection overrides the scanner's formats for that call only and never changes
 the configuration, in every binding. Input validation and errors follow each
 language's conventions.
 
-The per-call `stopAfterFirst` option (`stop_after_first` in Rust, C, C++, and
-Python) defaults to false. With it enabled, `scan` and `inspect` return zero or
+The per-call `stopAfterFirst` option (`stop_after_first` in Rust, C and C++;
+the function `scan_first` in Python) defaults to false. With it enabled, `scan` and `inspect` return zero or
 one accepted barcode. The selected formats and supplement policy still apply.
 The scan looks for the formats that are quick to rule out first, so it pays off
 most with many formats selected and a readable code in the frame. A frame without
@@ -112,9 +112,29 @@ library does not have, and Python's `asyncio.to_thread` is one line, so their
 guides show `withContext(Dispatchers.Default)` and `asyncio.to_thread` instead
 of a second API.
 
+## Python
+
+Python follows the rules above, but where the language has a usual form for something,
+it uses that:
+
+- A `ScanResult` is a sequence of its barcodes: loop over it, index it, take its
+  length, or test it with `if`. The strings are in `texts`, because `values` is a
+  method of dicts, and there is no `best`: the barcodes are sorted by `support`.
+- `Content` is a mapping from field name to value.
+- `scan` opens image files itself and turns photos upright as their EXIF orientation
+  says. Images that are already decoded are scanned as they are.
+- An image that can't be scanned raises `ImageError`, a `ValueError`; a
+  `ScannerError` is a failure of the engine.
+- `scan_first` is a function and not an option, because it returns a barcode or None
+  and not a result.
+- One `Scanner` can be shared by threads, and its scans run at the same time. It
+  keeps one native scanner for each scan that runs at once.
+- `scan_many` is an iterator, so that a folder of any size needs little memory.
+
 ## Ownership and lifetime
 
-- Python snapshots input and releases scanners with a context manager or `close`.
+- Python copies input and releases a scanner with the object, or earlier with `close`
+  or a `with` block.
 - Rust borrows pixels synchronously and uses RAII.
 - C++ and Java copy results into owned values; Java byte arrays are copied while
   native segments are read in place.

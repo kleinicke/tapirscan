@@ -57,12 +57,12 @@ results = zxingcpp.read_barcodes(
 # After
 import tapirscan
 
-result = tapirscan.scan(image, formats=["EAN13", "QRCode"])
-for b in result.barcodes:
+for b in tapirscan.scan(image, formats=["EAN13", "QRCode"]):
     print(b.text, b.format, b.rect)
 ```
 
-`image` is a Pillow image or NumPy array in both. zxing-cpp reads arrays as BGR; Tapirscan reads
+`image` is a Pillow image or NumPy array in both; Tapirscan also takes the path or the bytes
+of an image file. zxing-cpp reads arrays as BGR; Tapirscan reads
 RGB, so convert OpenCV frames with `cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)` (faster) or pass
 `color_order="BGR"`. Without `formats`, Tapirscan reads the `"common"` group
 (EAN13, UPCA, EAN8, UPCE, Code128, Code39, ITF, QR Code and Data Matrix), where
@@ -177,7 +177,7 @@ text:
 if b.content and b.content.kind == "GS1":
     gtin, lot = b.content.get("01"), b.content.get("10")
     # zxing-cpp HRI text
-    hri = "".join(f"({f.name}){f.value}" for f in b.content.fields)
+    hri = "".join(f"({ai}){value}" for ai, value in b.content.fields)
     flat = b.text.replace("\x1d", "")  # separator-free storage
     marked = b.text.replace("\x1d", "<GS>")  # zxing-cpp "Escaped" style
 ```
@@ -198,7 +198,7 @@ another source.
 
 ## Multiple barcodes, effort and options
 
-`scan` returns all barcodes; `result.best` is the highest-support one. zxing-cpp and zxing-wasm also
+`scan` returns all barcodes; `result.best` (`result[0]` in Python) is the highest-support one. zxing-cpp and zxing-wasm also
 return all (`maxNumberOfSymbols` caps zxing-wasm at 255; use `barcodes.slice(0, n)`).
 `@zxing/library` returns one and exposes no multi-read reader.
 

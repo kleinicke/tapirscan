@@ -29,27 +29,21 @@ with Image.open("label.png") as image:
 ```
 
 ```python
-# After: pip install tapirscan pillow
+# After: pip install tapirscan
 import tapirscan
-from PIL import Image
 
-with Image.open("label.png") as image:
-    result = tapirscan.scan(
-        image,
-        formats=[tapirscan.BarcodeFormat.EAN13, tapirscan.BarcodeFormat.QR_CODE],
-    )
-
-for barcode in result.barcodes:
+for barcode in tapirscan.scan("label.png", formats=["EAN13", "QRCode"]):
     print(barcode.format, barcode.text, barcode.rect)
 ```
 
-The names also work as strings: `formats=["EAN13", "QRCode"]`.
+`tapirscan.BarcodeFormat.QR_CODE` is the same as `"QRCode"`. Photos are turned upright as
+their EXIF orientation says; a Pillow image, which `scan` also takes, is not.
 
 NumPy arrays work in both (Tapirscan: uint8 HW, HWC or CHW; convert OpenCV
 frames with `cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)` or pass
 `color_order="BGR"`). pyzbar's `decode((data, width, height))` becomes
 `tapirscan.scan(tapirscan.PixelImage(data, width=width, height=height, channels=1))`.
-For many images, reuse a `tapirscan.Scanner` or call `tapirscan.scan_many`
+For many images, share one `tapirscan.Scanner` or call `tapirscan.scan_many`
 ([Python guide](../bindings/python/README.md#image-input)).
 
 ```js
@@ -89,11 +83,12 @@ also shows [drawing results over the video](../bindings/javascript/README.md#dra
 **`zbarcam`:** loop over `cv2.VideoCapture` frames (camera or video file) with
 one reused scanner; see the [Python OpenCV loop](../bindings/python/README.md#opencv).
 
-**`zbarimg`:** Tapirscan has no CLI. Replacement (first argument is a format or
-group; print `b.text` alone for `--raw`):
+**`zbarimg`:** the Python package has the command `tapirscan`. It prints the format and
+the text of each barcode, separated by a tab; with several files the name comes first.
+`--json` prints everything else, too.
 
 ```sh
-python -c 'import sys; from PIL import Image; import tapirscan; [print(f"{b.format}:{b.text}") for p in sys.argv[2:] for b in tapirscan.scan(Image.open(p), formats=sys.argv[1]).barcodes]' 1D image.png
+tapirscan --formats 1D image.png
 ```
 
 ## Format mapping
@@ -159,9 +154,7 @@ found = {d.type: d.data.decode() for d in decode(image, symbols=symbols)}
 isbn, addon = found.get("EAN13"), found.get("EAN5") or found.get("EAN2")
 
 # After
-for barcode in tapirscan.scan(
-    image, formats=["EAN13"], ean_add_on_policy="read"
-).barcodes:
+for barcode in tapirscan.scan(image, formats=["EAN13"], ean_add_on_policy="read"):
     print(barcode.text, barcode.ean_add_on)  # "9783161484100" "52495"
 ```
 
@@ -194,7 +187,7 @@ while `text` is Unicode). Other formats give `None` / `undefined`; `text` is
 their data. `text.encode("utf-8")` does not reconstruct the payload.
 
 Bytes for any result:
-`bytes(b.payload_bytes) if b.payload_bytes is not None else b.text.encode()`.
+`b.payload_bytes if b.payload_bytes is not None else b.text.encode()`.
 
 ## Geometry
 

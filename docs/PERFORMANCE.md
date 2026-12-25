@@ -93,18 +93,18 @@ example `sharp(file).raw()` with `channels: info.channels`.
 
 - **Inputs, cheapest first:** contiguous uint8 NumPy arrays (gray, then RGB, then RGBA);
   uint8 tensors; float arrays and tensors (validated and rounded, multithreaded for
-  large arrays); Pillow images (one `tobytes()` copy). CUDA tensors are converted
+  large arrays); Pillow images (one `tobytes()` copy). Image files are decoded first. CUDA tensors are converted
   on the GPU and transferred once, so scan tensors where they already are. Include
   upload and download costs when comparing CPU and GPU conversion.
 - **OpenCV** images are BGR. `cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)`
   avoids reordering through the Python `color_order="BGR"` adapter.
-- **Batches:** `tapirscan.scan_many(images, formats=...)` scans on all CPU cores,
-  one scanner per thread, with results in input order.
-- **Threads and servers:** scanning releases the GIL. Use one `Scanner` per
-  thread (for example `threading.local()` or one per worker in a
-  `ThreadPoolExecutor`); throughput scales with cores. In async frameworks such as
+- **Batches:** `tapirscan.scan_many(images, formats=...)` scans on all CPU cores and
+  yields the results in input order. Given paths, it also decodes the files on these
+  threads.
+- **Threads and servers:** scanning releases the GIL. Share one `Scanner` between all
+  threads; its scans run at the same time and throughput scales with cores. In async frameworks such as
   FastAPI, run scans in a thread pool or a sync endpoint so they do not block the
-  event loop. With `multiprocessing`, create the scanner inside each process.
+  event loop. With `multiprocessing`, pass the scanner to the processes; each gets a copy.
 
 ## Java and Kotlin (JVM)
 
@@ -135,7 +135,7 @@ binding (it needs the Foreign Function & Memory API); see [mobile apps](#mobile-
 ## Threads and servers
 
 A scanner serves one call at a time; separate scanners run concurrently, so use one
-per thread. Native builds additionally run one scan's 1D formats and enabled 2D
+per thread. (A Python `Scanner` does this itself.) Native builds additionally run one scan's 1D formats and enabled 2D
 readers on separate threads. On
 servers that already run one scanner per core, create the scanner with the
 `parallel` option off (`parallel=False` in Python, `ScannerOptions { parallel:
@@ -143,7 +143,7 @@ false, ..ScannerOptions::default() }` in Rust, `withParallel(false)` in Java and
 in C++, `parallel: false` in Swift, `TAPIRSCAN_PARALLEL_OFF` in C) to avoid nesting
 reader threads inside worker threads. Results are identical either way. Without the option,
 `TAPIRSCAN_THREADS=0` or `1` in the process environment is the default for every
-scanner; it is read once, at the first use. WebAssembly scans always use one
+scanner, except in Python; it is read once, at the first use. WebAssembly scans always use one
 thread and ignore the option.
 
 ## Mobile apps

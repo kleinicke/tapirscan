@@ -294,20 +294,16 @@ A Node service that runs quagga2 only to decode uploaded images can move to
 Python:
 
 ```sh
-pip install tapirscan pillow
+pip install tapirscan
 ```
 
 ```python
-from PIL import Image
 import tapirscan
 
-with Image.open("label.png") as image:
-    result = tapirscan.scan(image, formats=["EAN13"])
-
-for barcode in result.barcodes:
+for barcode in tapirscan.scan("label.png", formats=["EAN13"]):
     print(barcode.text, barcode.format, barcode.rect)
 ```
 
-`scan` also accepts NumPy arrays and PyTorch tensors; see the
+`scan` also accepts the bytes of an uploaded file, NumPy arrays and PyTorch tensors; see the
 [Python guide](../bindings/python/README.md). For camera or video frames with
 OpenCV, see the [Python OpenCV loop](../bindings/python/README.md#opencv).

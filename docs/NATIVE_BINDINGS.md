@@ -35,7 +35,7 @@ reference for naming differences.
 | Android    | `values()`                          | `best()` (`Optional`) | `rect()` → `Rect`    | `elapsedMs()`                  | `width()`, `height()`                | `ScannerException` (`code`)                           |
 | Dart       | `values`                            | `best` (nullable)     | `rect` → `PixelRect` | none (no `inspect`)            | none (no `inspect`)                  | `ScannerException` (`code`, `status`)                 |
 | Rust       | `values()`                          | `best()` (`Option`)   | `rect()` → `Rect`    | `elapsed` (`Duration`)         | `image_size` (`[width, height]`)     | `tapirscan::Error`                                    |
-| Python     | `values`                            | `best`                | `rect`               | `elapsed_ms`                   | `image`                              | `ScannerError`                                        |
+| Python     | `texts`                             | none; sorted          | `rect`               | `elapsed_ms`                   | `image_size`                         | `ImageError`, `ScannerError` (`status`)               |
 | JavaScript | `values`                            | `best`                | `rect`               | `elapsedMs`                    | `image`                              | `ScannerError`                                        |
 
 Dart's `scan` is asynchronous and `scanSync` blocks; see
@@ -46,8 +46,8 @@ Dart's `scan` is asynchronous and `scanSync` blocks; see
 
 ## Threading and ownership
 
-Input is borrowed for the duration of a call. Calls on one scanner serialize;
-separate scanners run concurrently; each scan runs its formats on separate
+Input is borrowed for the duration of a call. Calls on one scanner serialize, except
+in Python; separate scanners run concurrently; each scan runs its formats on separate
 threads unless the scanner's `parallel` option is off. Results are independently owned. In C each
 result and scanner must be destroyed; the other bindings release them through
 destructors, `close` or `dispose`.
