@@ -554,6 +554,9 @@ pub fn scan_with_images(
 
 #[cfg(test)]
 mod image_safety_tests {
+    use super::formats::{LINEAR_MASK, MATRIX_MASK, QR_CODE};
+    use super::qr_frontend;
+
     #[test]
     fn all_readers_accept_small_and_random_valid_buffers() {
         let mut state = 0x9026_0913_u32;
@@ -585,23 +588,15 @@ mod image_safety_tests {
                     }
                 })
                 .collect();
-            let scan = super::scan(
-                &pixels,
-                w,
-                h,
-                super::formats::LINEAR_MASK | super::formats::MATRIX_MASK,
-                1,
-            );
-            assert!(
-                scan.barcodes
-                    .iter()
-                    .all(|r| r.polygon.iter().flatten().all(|p| p.is_finite()))
-            );
-            assert!(
-                scan.regions
-                    .iter()
-                    .all(|r| r.polygon.iter().flatten().all(|p| p.is_finite()))
-            );
+            let others = (LINEAR_MASK | MATRIX_MASK) & !QR_CODE;
+            for scan in [
+                super::scan(&pixels, w, h, others, 1),
+                qr_frontend::scan_with_effort(&pixels, w, h, 1),
+            ] {
+                let reads = scan.barcodes.iter().map(|read| read.polygon);
+                let mut polygons = reads.chain(scan.regions.iter().map(|region| region.polygon));
+                assert!(polygons.all(|polygon| polygon.iter().flatten().all(|p| p.is_finite())));
+            }
         }
     }
 }

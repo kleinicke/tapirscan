@@ -183,7 +183,7 @@ fn scan_with(
 mod tests {
     use super::{concurrent, concurrent_until, scan_with, with_parallel};
     use crate::Format;
-    use crate::multiformat::formats::{AZTEC, DATA_MATRIX, MAXI_CODE, PDF417, QR_CODE};
+    use crate::multiformat::formats::{AZTEC, DATA_MATRIX, MAXI_CODE, PDF417};
     use crate::multiformat::{Detection, Scan, binarization};
     use crate::scanner::Effort;
 
@@ -254,8 +254,7 @@ mod tests {
             let fresh = || binarization::Images::new(image, width, height);
             for effort in [Effort::Low, Effort::Medium] {
                 for mask in [
-                    QR_CODE | DATA_MATRIX,
-                    QR_CODE | DATA_MATRIX | AZTEC | MAXI_CODE | PDF417,
+                    DATA_MATRIX | AZTEC | MAXI_CODE | PDF417,
                     DATA_MATRIX | PDF417,
                 ] {
                     let request = effort.request(mask, 1);

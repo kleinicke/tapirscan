@@ -1391,11 +1391,12 @@ pub fn detect(
         if whole && !standard && !(search.regions.limited && searched.iter().any(likely)) {
             break;
         }
-        // Once a symbol is read the inverse modes are skipped, and the local mode decodes only
-        // if three of its finders are left, as a further symbol in shadow shows them there.
+        // Once a symbol is read the inverse local mode is skipped, and the modes before it decode
+        // only if three of their finders are left: a further symbol in shadow shows them in the
+        // local mode, a light one beside a dark one in the inverse mode.
         let settled = standard && count > 0;
         let skipped = if standard {
-            starved || settled && mode >= 2 || !settled && images.is_duplicate(mode)
+            starved || settled && mode >= 3 || !settled && images.is_duplicate(mode)
         } else {
             !images.has_split(mode)
         };
@@ -2138,7 +2139,7 @@ pub(crate) mod policy_tests {
         }
     }
     #[test]
-    fn settled_modes_still_read_a_symbol_in_shadow_but_not_one_inverted() {
+    fn settled_modes_still_read_a_symbol_in_shadow_or_light_on_dark() {
         use super::{Pass, detect};
         use crate::multiformat::{binarization::Images, regions::Regions};
         let (w, h) = (264, 140);
@@ -2154,7 +2155,7 @@ pub(crate) mod policy_tests {
         for mode in 0..2 {
             // The local threshold shows the shaded symbol's finders.
             assert_eq!(reads([40, 95], mode), 2, "shadow, mode {mode}");
-            assert_eq!(reads([220, 30], mode), 1, "inverted, mode {mode}");
+            assert_eq!(reads([220, 30], mode), 2, "light on dark, mode {mode}");
         }
     }
 

@@ -2,7 +2,7 @@
 use crate::Format;
 use crate::multiformat::formats::{
     AZTEC, DATA_MATRIX, DOT_CODE, GS1_COMPOSITE, HAN_XIN, MAXI_CODE, MICRO_PDF417, MICRO_QR_CODE,
-    PDF417, RMQR_CODE,
+    PDF417, QR_CODE, RMQR_CODE,
 };
 use crate::multiformat::{
     Detection, Request, aztec_detect, binarization, dm_detect, dotcode_detect, han_xin_detect,
@@ -107,8 +107,9 @@ pub const ORDER: [Reader; 10] = [
     Reader::DotCode,
 ];
 
-/// The readers of the formats in `mask`, in [`ORDER`].
+/// The readers of the formats in `mask`, in [`ORDER`]: QR Codes have a frontend of their own.
 pub fn selected(mask: u64) -> Vec<Reader> {
+    debug_assert_eq!(mask & QR_CODE, 0);
     let readers = ORDER.into_iter();
     readers.filter_map(|reader| reader.select(mask)).collect()
 }

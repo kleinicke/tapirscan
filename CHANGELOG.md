@@ -115,6 +115,8 @@
 - Code 128 and Code 93 codes with a scratch, or with a character that blur leaves in doubt, are
   read more often, because the check character settles that one: of 1,000 drawn damaged codes,
   Medium reads 969 instead of 877 and Low 774 instead of 695.
+- Light QR Codes on dark ground are read beside dark ones on light ground: on 60 drawn pictures with
+  both, Medium reads all 123 light codes instead of 53, and Low 123 instead of none.
 - QR Codes with modules about one pixel wide are read more often: of 893 photographed codes,
   Medium reads 610 instead of 595 and Low 600 instead of 584.
 - Data Matrix codes on tilted, blurred or weakly printed packages are read more often: of 793
