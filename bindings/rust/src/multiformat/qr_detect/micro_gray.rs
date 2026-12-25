@@ -145,7 +145,7 @@ fn refine(image: Gray<'_>, mut transform: [f32; 8], n: usize, least: [f32; 2]) -
     while step > 0.03 && evaluations < EVALUATION_LIMIT {
         let mut improved = false;
         for parameter in [2, 5, 0, 3, 1, 4] {
-            // Translations move by `step` modules, the axes so that the far corner does.
+            // Translations move by `step` modules, the axes by a share of that.
             let unit = if parameter == 2 || parameter == 5 {
                 step * module
             } else {

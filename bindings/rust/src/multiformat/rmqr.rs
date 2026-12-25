@@ -4,7 +4,7 @@ use crate::multiformat::{qr, reed_solomon, rmqr_tables as table};
 
 /// Wrong modules that a format word counts at most, and most in both words.
 const LOST: usize = 5;
-const FORMAT_ERRORS: usize = 8;
+const BOTH_LOST: usize = 8;
 
 pub(crate) fn format_position(
     bit: usize,
@@ -53,7 +53,7 @@ fn format(matrix: &[bool], version: usize) -> Option<usize> {
     };
     let [medium, high] = [version, version + 32].map(|info| (errors(info), info));
     let best = medium.min(high);
-    (medium.0 != high.0 && best.0 <= FORMAT_ERRORS).then_some(best.1)
+    (medium.0 != high.0 && best.0 <= BOTH_LOST).then_some(best.1)
 }
 
 /// Columns of the alignment patterns of symbols `width` modules wide.

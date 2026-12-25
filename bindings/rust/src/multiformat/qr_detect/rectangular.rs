@@ -35,10 +35,15 @@ const CLEAR: [f32; 2] = [0., 0.7];
 /// Share of its four neighbours that a module loses in a first and in a second look: blur of
 /// about half a module mixes them into it.
 const SHARPENING: [f32; 2] = [0., 0.2];
+/// Greatest share of wrong ones among the known modules of a symbol that may read, and of one
+/// that is there even if it does not.
+const READABLE: f32 = 0.25;
+const VISIBLE: f32 = 0.125;
 /// Columns on both sides whose known modules tell the gray level between dark and light.
 const NEAR: usize = 6;
 
 /// Some columns of a symbol and the corners of their picture.
+#[derive(Clone, Copy)]
 struct Columns {
     from: f32,
     to: f32,
@@ -49,10 +54,8 @@ impl Columns {
     /// The place in the image of one in modules of a symbol `height` modules high.
     #[inline]
     fn place(&self, height: f32) -> impl Fn([f32; 2]) -> [f32; 2] {
-        let [a, b, c, d] = self.corners;
-        let (from, length) = (self.from, self.to - self.from);
-        let slope = |a: [f32; 2], b: [f32; 2]| [0, 1].map(|axis| (b[axis] - a[axis]) / length);
-        let (upper, lower) = (slope(a, b), slope(d, c));
+        let ([a, .., d], from) = (self.corners, self.from);
+        let [upper, lower] = self.ways();
         move |[x, y]| {
             let (right, down) = (x - from, y / height);
             let along = |axis: usize| {
@@ -61,6 +64,13 @@ impl Columns {
             };
             [along(0), along(1)]
         }
+    }
+
+    /// The ways of the upper and the lower border along one module.
+    #[inline]
+    fn ways(&self) -> [[f32; 2]; 2] {
+        let ([a, b, c, d], length) = (self.corners, self.to - self.from);
+        [[a, b], [d, c]].map(|[a, b]| [0, 1].map(|axis| (b[axis] - a[axis]) / length))
     }
 
     /// Move the corners together as in `moves`, in `steps` of pixels, as long as the `score`
@@ -156,30 +166,39 @@ impl Layout {
         }
     }
 
-    /// The columns of the symbol from its first ones on the grid `frame` on: each next ones are
-    /// placed where the last ones lead and then so that the known modules stand out most, if
-    /// they do so by `bound` of the contrast of the first ones.
-    fn follow(&self, image: Gray<'_>, frame: &Transform, bound: f32) -> Vec<Columns> {
-        let [width, height] = [self.width, self.height].map(f);
-        let pitch = frame[0].hypot(frame[3]);
-        let steps = STEPS.map(|step| step * pitch);
-        // How much lighter the light modules are than the dark ones.
-        let contrast = |columns: &Columns, known: &[Known]| {
-            let sums = sums(image, known, columns.place(height));
-            let [light, dark] = sums.map(|[count, sum, _]| sum / count);
-            light - dark
-        };
-        // The ways of the upper and the lower border along one module.
-        let ways = |columns: &Columns| {
-            let [a, b, c, d] = columns.corners;
-            let length = columns.to - columns.from;
-            [[a, b], [d, c]].map(|[a, b]| [0, 1].map(|axis| (b[axis] - a[axis]) / length))
-        };
-        let mut last = self.start(frame, FIRST);
-        let known = self.known(-1., last.to);
+    /// How much lighter the light ones of these modules are than the dark ones.
+    fn contrast(&self, image: Gray<'_>, columns: &Columns, known: &[Known]) -> f32 {
+        let sums = sums(image, known, columns.place(f(self.height)));
+        let [light, dark] = sums.map(|[count, sum, _]| sum / count);
+        light - dark
+    }
+
+    /// The first columns near the grid `frame` of the finder and their contrast.
+    fn first(&self, image: Gray<'_>, frame: &Transform) -> (Columns, f32) {
+        let steps = STEPS.map(|step| step * frame[0].hypot(frame[3]));
+        let mut first = self.start(frame, FIRST);
+        let known = self.known(-1., first.to);
         let moves = [&[2, 3][..], &[1, 2], &[0], &[1], &[3], &[2]];
-        let clear = last.climb(&moves, &steps, |columns| contrast(columns, known));
-        let mut lead = ways(&last);
+        let clear = first.climb(&moves, &steps, |columns| {
+            self.contrast(image, columns, known)
+        });
+        (first, clear)
+    }
+
+    /// The columns of the symbol from its `first` ones on: each next ones are placed where the
+    /// last ones lead and then so that the known modules stand out most, if they do so by
+    /// `bound` of the contrast of the first ones.
+    fn follow(
+        &self,
+        image: Gray<'_>,
+        (first, clear): (Columns, f32),
+        pitch: f32,
+        bound: f32,
+    ) -> Vec<Columns> {
+        let width = f(self.width);
+        let steps = STEPS.map(|step| step * pitch);
+        let contrast = |columns: &Columns, known: &[Known]| self.contrast(image, columns, known);
+        let (mut last, mut lead) = (first, first.ways());
         let mut symbol = Vec::new();
         while last.to < width {
             let (from, to) = (last.to, (last.to + f(NEXT)).min(width));
@@ -205,7 +224,7 @@ impl Layout {
             }
             // Clear and complete columns turn the way most.
             let share = 0.5 * share * (to - from) / f(NEXT);
-            let turned = ways(&last);
+            let turned = last.ways();
             lead = [0, 1].map(|side| {
                 [0, 1].map(|axis| {
                     let before = lead[side][axis];
@@ -323,19 +342,27 @@ pub fn detect(
                 continue;
             }
             let ring = outer::quad(image, w, h, finder).map(|quad| (quad, 7.));
-            let Some((quad, span)) = ring.or(finder.quad.map(|quad| (quad, 3.))) else {
+            let core = finder.quad.map(|quad| (quad, 3.));
+            let places = [ring, core].map(|quad| {
+                let (quad, span) = quad?;
+                let [ax, ay, bx, by, x, y] = outer::frame(quad, 0, false, span);
+                let [x, y] = [x - 3.5 * (ax + bx), y - 3.5 * (ay + by)];
+                Some([ax, bx, x, ay, by, y, 0., 0.])
+            });
+            let Some(place) = places[0].or(places[1]) else {
                 continue;
             };
-            let [ax, ay, bx, by, x, y] = outer::frame(quad, 0, false, span);
-            let [x, y] = [x - 3.5 * (ax + bx), y - 3.5 * (ay + by)];
-            let place = [ax, bx, x, ay, by, y, 0., 0.];
             // Light and dark modules stand out from each other as much in the inverted image.
             let Some(grid) = finder_grid(Gray::new(gray, w, h), &place, SEPARATION) else {
                 unclear.push(place);
                 continue;
             };
             let gray = Gray::new(binarization::dark_ink(gray, mode, &mut inverted), w, h);
-            for (_, info, frame) in headers(gray, grid) {
+            // The fit to a damaged finder may leave a good place.
+            let mut found = iter::once(grid)
+                .chain(places.into_iter().flatten())
+                .map(|place| headers(gray, place));
+            for (_, info, frame) in found.find(|found| !found.is_empty()).unwrap_or_default() {
                 if attempts == MAX_ATTEMPTS {
                     return (results, true);
                 }
@@ -345,26 +372,28 @@ pub fn detect(
                     let modules = layout.sample(gray, symbol, sharpening);
                     let known = || layout.printed(f(FIRST), f(layout.width));
                     let wrong = known().filter(|&(at, dark)| modules[at] != dark).count();
-                    if wrong * 4 > known().count() {
+                    let wrong = f(wrong) / f(known().count());
+                    if wrong > READABLE {
                         return None;
                     }
                     let [first, last] = [&symbol[0], &symbol[symbol.len() - 1]].map(|c| c.corners);
                     let polygon = [first[0], last[1], last[2], first[3]];
                     let (format, support) = (Format::RmQrCode, finder.support);
-                    if wrong * 8 <= known().count() {
+                    if wrong <= VISIBLE {
                         regions.add(format, polygon, 0.9, support);
                     }
                     let payload = rmqr::decode_matrix(&modules, layout.width, layout.height)?;
                     Some(Detection::from_payload(format, payload, polygon, support))
                 };
-                let mut read = |symbol: Vec<Columns>| {
+                let mut look_at = |symbol: Vec<Columns>| {
                     let mut looks = SHARPENING.iter();
                     looks.find_map(|&sharpening| look(&symbol, sharpening))
                 };
                 // A flat symbol lies on the grid of its finder.
-                let read = read(vec![layout.start(&frame, layout.width)]).or_else(|| {
-                    let mut ways = CLEAR.iter();
-                    ways.find_map(|&bound| read(layout.follow(gray, &frame, bound)))
+                let read = look_at(vec![layout.start(&frame, layout.width)]).or_else(|| {
+                    let (first, pitch) = (layout.first(gray, &frame), frame[0].hypot(frame[3]));
+                    let mut bounds = CLEAR.iter();
+                    bounds.find_map(|&bound| look_at(layout.follow(gray, first, pitch, bound)))
                 });
                 if let Some(read) = read {
                     results.push(read);
@@ -490,6 +519,19 @@ pub(crate) mod tests {
         for degrees in [10, 20, 30, 45, 60, 80] {
             let (gray, width) = turned(6, degrees);
             assert_eq!(read(&gray, width), 1, "{degrees} degrees");
+        }
+    }
+
+    #[test]
+    fn a_symbol_reads_without_a_corner_of_its_finder() {
+        for module in [3, 5, 6] {
+            let (corners, size) = straight(module);
+            let mut gray = photo(corners, size, 0., 0.);
+            // Four modules of margin, then the last two columns and rows of the finder.
+            for y in 9 * module..11 * module {
+                gray[y * size[0]..][9 * module..11 * module].fill(220);
+            }
+            assert_eq!(read(&gray, size[0]), 1, "{module} pixels");
         }
     }
 
