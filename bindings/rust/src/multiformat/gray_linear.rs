@@ -648,17 +648,17 @@ fn read_one(symbology: Symbology, sides: &[Side; 2], faint: f32, px: f32) -> Opt
             continue;
         }
         let whole = Whole::new(code, &side.row, path);
-        let Some((read, ends)) = whole.and_then(|w| w.read(symbology, &mut failed)) else {
+        let Some(new) = whole.and_then(|w| w.read(symbology, &mut failed)) else {
             continue;
         };
-        if found.as_ref().is_none_or(|f| read.error < f.read.error) {
+        if found.as_ref().is_none_or(|f| new.read.error < f.read.error) {
             let last = usize_f32(side.row.len() - 1);
             let ends = if side.reversed {
-                ends.map(|e| last - e)
+                new.ends.map(|e| last - e)
             } else {
-                ends
+                new.ends
             };
-            found = Some(Found { read, ends });
+            found = Some(Found { ends, ..new });
         }
     }
     // The characters that fit far better are the printed ones, though their checks fail.

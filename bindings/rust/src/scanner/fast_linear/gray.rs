@@ -64,11 +64,12 @@ fn sample_rows(
 
 /// The mean of the darkest of `rows` at each place, which glare across the bars leaves, if
 /// the `mean` of all shows bars under glare between the samples `inner`: `None` if the two
-/// differ evenly, as by noise, or show other bars, as in texture.
+/// differ evenly, as by noise, or show other bars, as in texture, or not so many `bars`.
 fn without_glare(
     rows: impl Iterator<Item = Vec<f32>>,
     mean: &[f32],
     inner: Range<usize>,
+    bars: &RangeInclusive<usize>,
 ) -> Option<Vec<f32>> {
     /// The darkest rows at a place.
     const DARKEST: usize = 4;
@@ -77,12 +78,11 @@ fn without_glare(
     const PARTS: usize = 8;
     const GLARE: f32 = 0.1;
     const UNEVEN: f32 = 2.;
-    /// Least correlation of the two in the parts that differ least, and the dark lines in either.
+    /// Least correlation of the two in the parts that differ least.
     const ALIKE: f32 = 0.99;
-    const LINES: RangeInclusive<usize> = 12..=33;
     let lined = |row: &[f32]| {
         let [low, high] = extremes(row);
-        LINES.contains(&dark_lines(row, SWING * (high - low)).len())
+        bars.contains(&dark_lines(row, SWING * (high - low)).len())
     };
     let all = mean.get(inner.clone()).filter(|all| lined(all))?;
     let mut least = vec![vec![255_f32; mean.len()]; DARKEST];
@@ -844,7 +844,12 @@ fn read_with(
     // Bars under glare can look like those of another number. Texture that is dark only in some
     // rows imitates the short symbols.
     let long = Some(selected & (EAN13 | UPCA)).filter(|long| *long != 0);
-    let found = long.and_then(|long| read(&without_glare(rows(), &row, within.clone())?, long));
+    let found = long.and_then(|long| {
+        read(
+            &without_glare(rows(), &row, within.clone(), &(12..=33))?,
+            long,
+        )
+    });
     Ok(found.or_else(|| read(&row, selected)))
 }
 
@@ -981,21 +986,28 @@ fn read_gray_box(
 ) -> Option<(Read, [f64; 2])> {
     const ROWS: usize = 9;
     const PAD: f64 = 0.15;
+    /// Least dark lines of the darkest rows, more than most textures have.
+    const LEAST_LINES: usize = 18;
     let q = along_bars(im, q, sampler)?;
-    // Rows above the middle one, the middle one and those below, summed apart.
     let count = samples(q, 1. + 2. * PAD);
-    let [upper, middle, lower] =
-        [0..ROWS / 2, ROWS / 2..ROWS / 2 + 1, ROWS / 2 + 1..ROWS].map(|rows| {
-            let rows = rows.map(|row| 0.25 + 0.5 * usize_f64(row) / usize_f64(ROWS - 1));
-            sum_rows(im, q, [-PAD, 1. + PAD], rows, count, sampler)
-        });
-    let scale = 1. / usize_f32(ROWS);
-    let sum: Vec<f32> = upper
-        .iter()
-        .zip(&middle)
-        .zip(&lower)
-        .map(|((a, b), c)| (a + b + c) * scale)
+    let rows: Vec<Vec<f32>> = (0..ROWS)
+        .map(|row| {
+            let v = 0.25 + 0.5 * usize_f64(row) / usize_f64(ROWS - 1);
+            sum_rows(im, q, [-PAD, 1. + PAD], [v], count, sampler)
+        })
         .collect();
+    let total = |rows: &[Vec<f32>]| {
+        let mut sum = vec![0.; count];
+        for row in rows {
+            add(&mut sum, row);
+        }
+        sum
+    };
+    let mut sum = total(&rows);
+    for v in &mut sum {
+        *v /= usize_f32(ROWS);
+    }
+    let (upper, lower) = (total(&rows[..ROWS / 2]), total(&rows[ROWS / 2 + 1..]));
     let last = usize_f64(sum.len() - 1);
     let middle = lerp(q[0], q[3], 0.5);
     let end = lerp(q[1], q[2], 0.5);
@@ -1008,19 +1020,30 @@ fn read_gray_box(
     let (upper, lower) = (&upper[from..to], &lower[from..to]);
     let fine = || is_fine(&sum[from..to], length / last) && agree_throughout(upper, lower);
     let agreement = agreement(upper, lower);
-    if agreement < MIN_AGREEMENT && (agreement < MIN_FINE_AGREEMENT || !fine()) {
-        return None;
-    }
-    // Sharpening noise would hide more than it shows.
-    let sum = if agreement >= CLEAR_AGREEMENT {
-        sharpened(&sum)
-    } else {
-        sum
-    };
     let px_per_sample = f64_f32(length / last);
-    let symbologies = symbologies.iter().copied();
-    let found = either_polarity(&sum, inner, |row| {
-        gray_linear::read(symbologies.clone(), row, inner, px_per_sample)
+    let read = |row: &[f32], symbologies: &[gray_linear::Symbology]| {
+        either_polarity(row, inner, |row| {
+            gray_linear::read(symbologies.iter().copied(), row, inner, px_per_sample)
+        })
+    };
+    let found = if agreement >= CLEAR_AGREEMENT {
+        // Sharpening noise would hide more than it shows.
+        read(&sharpened(&sum), symbologies)
+    } else if agreement >= MIN_AGREEMENT || agreement >= MIN_FINE_AGREEMENT && fine() {
+        read(&sum, symbologies)
+    } else {
+        None
+    };
+    // Glare may lie on some of the rows only. What the others show needs a check.
+    let found = found.or_else(|| {
+        let checked: Vec<_> = symbologies
+            .iter()
+            .copied()
+            .filter(|s| s.has_check())
+            .collect();
+        let rows = (!checked.is_empty()).then(|| rows.into_iter())?;
+        let row = without_glare(rows, &sum, from..to, &(LEAST_LINES..=usize::MAX))?;
+        read(&row, &checked)
     })?;
     let u = |x: f32| f64::from(x) / last * (1. + 2. * PAD) - PAD;
     let (mut left, mut right) = (u(found.ends[0]), u(found.ends[1]));

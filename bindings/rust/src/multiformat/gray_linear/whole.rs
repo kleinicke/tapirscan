@@ -1,7 +1,9 @@
 //! A symbol drawn with all its characters and fitted to the row at once: where along a
 //! curve each module lies, the blur, how much the bars grew, the width of wide elements,
 //! and a contrast and paper level that change slowly along the row, as under glare.
-use super::{AGAIN_LEAD, Code, Element, Pattern, QUIET, Row, SUB, Symbology, decode, short, width};
+use super::{
+    AGAIN_LEAD, Code, Element, Found, Pattern, QUIET, Row, SUB, Symbology, decode, short, width,
+};
 use crate::multiformat::blur::{System, bell, dot, phi};
 use crate::multiformat::code11;
 use crate::multiformat::light::{COARSE, Light};
@@ -173,11 +175,7 @@ impl<'a> Whole<'a> {
 
     /// The read and the ends of the symbol fitted, if that leaves no doubt. `failed` becomes
     /// the residual of a fit whose characters fail their checks, if it is less.
-    pub(super) fn read(
-        mut self,
-        symbology: Symbology,
-        failed: &mut f32,
-    ) -> Option<(Read, [f32; 2])> {
+    pub(super) fn read(mut self, symbology: Symbology, failed: &mut f32) -> Option<Found> {
         let mut choice = self.refine(symbology, false)?;
         let mut read = decode(symbology, &self.values, self.stop);
         if read.is_none() && symbology.has_check() && choice.leads[0] < UNSURE_LEAD {
@@ -199,8 +197,10 @@ impl<'a> Whole<'a> {
         }
         let mut read = read?;
         read.error = self.light.residual;
-        self.convinces(symbology, &choice, &read)
-            .then(|| (read, [0., 1.].map(|end| self.at(1., end))))
+        self.convinces(symbology, &choice, &read).then(|| Found {
+            read,
+            ends: [0., 1.].map(|end| self.at(1., end)),
+        })
     }
 
     fn convinces(&self, symbology: Symbology, choice: &Choice, read: &Read) -> bool {

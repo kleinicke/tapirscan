@@ -519,6 +519,36 @@ fn symbols_side_by_side_in_one_blurred_box_are_all_read() {
 }
 
 #[test]
+fn a_symbol_with_a_check_under_a_spot_of_glare_is_read() {
+    let bits = b"11010010000101000110001001110011010001011000110011100101000100011011001011100100111011001100011101011";
+    let (clean, width, height) = blurred(bits);
+    let [right, bottom] = [width - 36, height - 40].map(usize_f64);
+    let boxed = Proposal {
+        polygon: [[36., 40.], [right, 40.], [right, bottom], [36., bottom]],
+        score: 1.,
+    };
+    for from in [40, 100, 160] {
+        let mut pixels = clean.clone();
+        // A quarter of the contrast is left where the spot covers some bars in 48 of 120 rows.
+        for row in pixels.chunks_mut(width).skip(40).take(48) {
+            for v in &mut row[from..from + 30] {
+                *v = v.midpoint(250).midpoint(250);
+            }
+        }
+        let reads = recover_gray_linear(
+            gray_image(&pixels, width, height),
+            [&boxed],
+            &gray_symbologies(BOXES_ONLY),
+            &[],
+            &mut Vec::new(),
+            &mut Sampler::default(),
+        );
+        assert_eq!(reads.len(), 1, "{from}");
+        assert_eq!(reads[0].text, "A1B2C3");
+    }
+}
+
+#[test]
 fn bars_of_one_or_two_whole_pixels_read_on_a_tilted_label() {
     const MODULE: f64 = 1.25;
     let bits = b"11010010000101000110001001110011010001011000110011100101000100011011001011100100111011001100011101011";
