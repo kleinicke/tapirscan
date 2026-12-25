@@ -9,6 +9,7 @@ use crate::multiformat::module_fit::Fit;
 use crate::multiformat::numeric::{isize_f32, usize_f32};
 use crate::multiformat::sampling::Gray;
 use crate::multiformat::{micro_qr, module_fit, qr};
+use std::array::from_fn;
 
 /// Largest number of separations measured on one refinement.
 const EVALUATION_LIMIT: usize = 300;
@@ -33,12 +34,60 @@ pub(super) fn fixed(x: usize, y: usize) -> Option<bool> {
     None
 }
 
-/// The fixed modules of a symbol of side `n`, with their expected darkness.
-fn fixed_modules(n: usize) -> Vec<(usize, usize, bool)> {
+/// A module whose darkness is known: its center and whether it is dark.
+pub(super) type Known = ([f32; 2], bool);
+
+/// The fixed modules of a symbol of side `n`.
+pub(super) fn fixed_modules(n: usize) -> Vec<Known> {
     (0..n)
         .flat_map(|y| (0..n).map(move |x| (x, y)))
-        .filter_map(|(x, y)| fixed(x, y).map(|dark| (x, y, dark)))
+        .filter_map(|(x, y)| Some(([x, y].map(|at| usize_f32(at) + 0.5), fixed(x, y)?)))
         .collect()
+}
+
+/// Count, sum and sum of squares of the gray levels of the light and of the dark `modules`,
+/// whose centers lie at `place` in the image.
+#[inline]
+pub(super) fn sums(
+    image: Gray<'_>,
+    modules: &[Known],
+    place: impl Fn([f32; 2]) -> [f32; 2],
+) -> [[f32; 3]; 2] {
+    // Of all modules and of the dark ones, by lane.
+    let mut lanes = [[[0_f32; 8]; 3]; 2];
+    let mut add = |group: &[Known; 8], used: usize| {
+        let mut places = [[0.; 8]; 2];
+        for (k, &(at, _)) in group.iter().enumerate() {
+            let [x, y] = place(at);
+            (places[0][k], places[1][k]) = (x - 0.5, y - 0.5);
+        }
+        let levels = image.levels(places);
+        let all: [f32; 8] = from_fn(|k| f32::from(u8::from(k < used)));
+        let dark: [f32; 8] = from_fn(|k| all[k] * f32::from(u8::from(group[k].1)));
+        for (lanes, share) in lanes.iter_mut().zip([all, dark]) {
+            for k in 0..8 {
+                lanes[0][k] += share[k];
+                lanes[1][k] += share[k] * levels[k];
+                lanes[2][k] += share[k] * levels[k] * levels[k];
+            }
+        }
+    };
+    let (groups, rest) = modules.as_chunks();
+    for group in groups {
+        add(group, 8);
+    }
+    if let Some(&last) = rest.last() {
+        add(&from_fn(|k| *rest.get(k).unwrap_or(&last)), rest.len());
+    }
+    let [all, dark] = lanes.map(|sums| sums.map(|lanes| lanes.iter().sum::<f32>()));
+    [from_fn(|power| all[power] - dark[power]), dark]
+}
+
+/// The place in the image of one in modules on the affine `grid`.
+#[inline]
+pub(super) fn affine(grid: &[f32; 8]) -> impl Fn([f32; 2]) -> [f32; 2] {
+    let [ax, bx, cx, ay, by, cy, ..] = *grid;
+    move |[x, y]| [ax * x + bx * y + cx, ay * x + by * y + cy]
 }
 
 impl Gray<'_> {
@@ -46,33 +95,30 @@ impl Gray<'_> {
         self.projected(transform, usize_f32(x) + 0.5, usize_f32(y) + 0.5)
     }
 
-    /// How clearly the fixed `modules` of a symbol of side `n` stand out on `grid`, with the
-    /// light `paper` on rows and columns there: how far the means of the light and the dark
-    /// levels lie apart, in standard deviations.
+    /// How clearly the fixed `modules` of a symbol of side `n` stand out on the affine `grid`,
+    /// with the light `paper` on rows and columns there: how far the means of the light and the
+    /// dark levels lie apart, in standard deviations.
     fn separation(
         self,
         grid: &[f32; 8],
         n: usize,
-        modules: &[(usize, usize, bool)],
+        modules: &[Known],
         paper: &[f32],
     ) -> Option<f32> {
-        // Count, sum and sum of squares of the light and the dark levels.
-        let mut sums = [[0_f32; 3]; 2];
-        let mut add = |dark: bool, value: f32| {
-            let sums = &mut sums[usize::from(dark)];
-            for (sum, power) in sums.iter_mut().zip([1., value, value * value]) {
-                *sum += power;
-            }
-        };
-        for &(x, y, dark) in modules {
-            add(dark, self.module(grid, x, y)?);
+        for [x, y] in [[0, 0], [n - 1, 0], [n - 1, n - 1], [0, n - 1]] {
+            self.module(grid, x, y)?;
         }
+        let mut sums = sums(self, modules, affine(grid));
         for &line in paper {
             for k in 0..n {
                 let k = usize_f32(k) + 0.5;
                 // The quiet zone may lie outside the image.
                 let levels = [(k, line), (line, k)].map(|(x, y)| self.projected(grid, x, y));
-                levels.into_iter().flatten().for_each(|v| add(false, v));
+                for level in levels.into_iter().flatten() {
+                    for (sum, power) in sums[0].iter_mut().zip([1., level, level * level]) {
+                        *sum += power;
+                    }
+                }
             }
         }
         let [light, dark] = sums.map(|[count, sum, _]| sum / count);
@@ -84,11 +130,15 @@ impl Gray<'_> {
 }
 
 /// The grid of `transform` for a symbol of side `n`, tuned by coordinate descent on
-/// its six affine parameters to maximize the separation of its fixed modules.
-fn refine(image: Gray<'_>, mut transform: [f32; 8], n: usize) -> Option<[f32; 8]> {
+/// its six affine parameters to maximize the separation of its fixed modules, given up if that
+/// is below `least` before the first and after a round.
+fn refine(image: Gray<'_>, mut transform: [f32; 8], n: usize, least: [f32; 2]) -> Option<[f32; 8]> {
     let modules = fixed_modules(n);
     let separation = |t: &[f32; 8]| image.separation(t, n, &modules, &[]);
     let mut best = separation(&transform)?;
+    if best < least[0] {
+        return None;
+    }
     let module = transform[0].hypot(transform[3]);
     let mut step = 0.3;
     let mut evaluations = 0;
@@ -104,6 +154,10 @@ fn refine(image: Gray<'_>, mut transform: [f32; 8], n: usize) -> Option<[f32; 8]
             for direction in [1., -1.] {
                 let mut candidate = transform;
                 candidate[parameter] += direction * unit;
+                // The axes turn and stretch about the middle of the finder.
+                if parameter % 3 != 2 {
+                    candidate[parameter / 3 * 3 + 2] -= 3.5 * direction * unit;
+                }
                 evaluations += 1;
                 if let Some(better) = separation(&candidate)
                     && better > best
@@ -115,6 +169,9 @@ fn refine(image: Gray<'_>, mut transform: [f32; 8], n: usize) -> Option<[f32; 8]
             }
         }
         if !improved {
+            if best < least[1] {
+                return None;
+            }
             step *= 0.5;
         }
     }
@@ -161,9 +218,13 @@ pub(super) fn quarter_turn(grid: &[f32; 8]) -> [f32; 8] {
 }
 
 /// The grid of the finder near `transform`, if its modules and the light line around it stand
-/// out clearly.
-pub(super) fn finder_grid(image: Gray<'_>, transform: &[f32; 8]) -> Option<[f32; 8]> {
-    let grid = refine(image, *transform, 7)?;
+/// out clearly. The fit is given up at a separation below `least`, as in [`refine`].
+pub(super) fn finder_grid(
+    image: Gray<'_>,
+    transform: &[f32; 8],
+    least: [f32; 2],
+) -> Option<[f32; 8]> {
+    let grid = refine(image, *transform, 7, least)?;
     (separation(image, &grid, 7, &[-0.5, 7.5])? >= FINDER_SEPARATION).then_some(grid)
 }
 
@@ -189,7 +250,7 @@ fn symbol_at(image: Gray<'_>, finder: &[f32; 8]) -> Option<([f32; 8], usize)> {
     let mut best = (0., grid, 0);
     for n in SIDES {
         let paper = [-PAPER, usize_f32(n) + PAPER];
-        let tuned = refine(image, grid, n);
+        let tuned = refine(image, grid, n, [0.; 2]);
         let Some((tuned, apart)) =
             tuned.and_then(|grid| Some((grid, separation(image, &grid, n, &paper)?)))
         else {
@@ -437,7 +498,7 @@ pub(super) mod tests {
         let start = grid(module * 1.04, 0.17, [31.8, 26.5]);
         // Any rotation of the finder's grid serves.
         let turned = super::quarter_turn(&super::quarter_turn(&start));
-        let finder = super::finder_grid(image, &turned).unwrap();
+        let finder = super::finder_grid(image, &turned, [0.; 2]).unwrap();
         let (read, ..) = super::decode_blurred(image, &finder).unwrap();
         assert_eq!(read.text, "abc");
     }

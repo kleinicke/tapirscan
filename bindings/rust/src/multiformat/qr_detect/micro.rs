@@ -298,7 +298,7 @@ fn decode_finder(
 
 /// The Micro QR symbol with the `finder` that the gray levels of an `image` show.
 pub fn decode_gray(image: Gray<'_>, finder: &GrayFinder) -> Option<Detection> {
-    let grid = micro_gray::finder_grid(image, &finder.grid)?;
+    let grid = micro_gray::finder_grid(image, &finder.grid, [0.; 2])?;
     if let Some((read, grid, n)) = micro_gray::decode_blurred(image, &grid) {
         return Some(detection(read, n, &grid, 3));
     }

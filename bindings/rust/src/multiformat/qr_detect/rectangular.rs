@@ -1,284 +1,280 @@
-//! Bounded rMQR finder search with format-first rejection and timing refinement.
+//! rMQR symbols from their one finder: its grid is fitted to the gray levels, the format beside
+//! it tells the size, and the timing rows lead along the symbol.
+use super::micro_gray::{Known, affine, finder_grid, fixed_modules, quarter_turn, sums};
 use super::{map, outer};
 use crate::Format;
-use crate::multiformat::module_fit::rectangle;
 use crate::multiformat::numeric::{f32_usize, usize_f32 as f};
+use crate::multiformat::sampling::Gray;
 use crate::multiformat::{Detection, binarization, qr, regions, rmqr, rmqr_tables as tables};
+use std::iter;
 
 type Transform = [f32; 8];
-
-/// Frames in a row that are refined and do not read.
-const MAX_ATTEMPTS: usize = 48;
-
-/// A module that all symbols of a format have alike: its center and how much it counts, below
-/// zero if it is dark.
-type Known = ([f32; 2], i32);
-
-/// The known modules of the symbols of format `info` that a frame is judged by: the timing
-/// tracks by column, see [`timing`], the pattern in the corner opposite the finder, the finder
-/// and both format copies.
-fn known(info: usize) -> Vec<Known> {
-    let (width, height) = (tables::WIDTH[info % 32], tables::HEIGHT[info % 32]);
-    let square = |from: [usize; 2], side: usize| {
-        (0..side * side).map(move |i| [from[0] + i % side, from[1] + i / side])
-    };
-    let timing = (12..width - 8).flat_map(|x| [[x, 0], [x, height - 1]]);
-    let corner = square([width - 5, height - 5], 5);
-    let weighted = timing.map(|at| (at, 1)).chain(corner.map(|at| (at, 2)));
-    let fixed = weighted.chain(square([0, 0], 7).map(|at| (at, 1)));
-    let signed = |weight: i32, dark: bool| if dark { -weight } else { weight };
-    let mut known: Vec<Known> = fixed
-        .map(|([x, y], weight)| {
-            let dark = rmqr::shared(width, height, x, y) == Some(true);
-            (center(x, y), signed(weight, dark))
-        })
-        .collect();
-    // The right copy pins the far end, where the timing repeats every two modules.
-    for (right, words) in [
-        (false, tables::FORMAT_INFO_LEFT),
-        (true, tables::FORMAT_INFO_RIGHT),
-    ] {
-        known.extend((0..18).map(|bit| {
-            let (x, y) = rmqr::format_position(bit, width, height, right);
-            (center(x, y), signed(2, words[info] >> bit & 1 == 1))
-        }));
-    }
-    known
-}
-/// How many of the [`known`] modules of a symbol `width` modules wide are on the timing tracks
-/// between the finder and the corner pattern.
-fn timing(width: usize) -> usize {
-    2 * (width - 20)
-}
-/// The center of the module in column `x` and row `y`.
-fn center(x: usize, y: usize) -> [f32; 2] {
-    [f(x) + 0.5, f(y) + 0.5]
-}
-/// The pixel at a place in modules under `t`, or `None` outside the image.
-fn pixel(size: [usize; 2], t: &Transform, [x, y]: [f32; 2]) -> Option<usize> {
-    let p = map(t, x, y);
-    if p[0] < 0. || p[1] < 0. || p[0] >= f(size[0]) || p[1] >= f(size[1]) {
-        return None;
-    }
-    Some(f32_usize(p[1]) * size[0] + f32_usize(p[0]))
-}
-fn transform(frame: [f32; 6], scale: f32, angle: f32) -> Transform {
-    let (sin, cos) = angle.sin_cos();
-    let [row_x, row_y, cx, column_x, column_y, cy] =
-        [frame[0], frame[1], frame[4], frame[2], frame[3], frame[5]];
-    let (u, v) = (
-        [
-            scale * (row_x * cos - row_y * sin),
-            scale * (row_x * sin + row_y * cos),
-        ],
-        [
-            scale * (column_x * cos - column_y * sin),
-            scale * (column_x * sin + column_y * cos),
-        ],
-    );
-    [
-        u[0],
-        v[0],
-        cx - 3.5 * (u[0] + v[0]),
-        u[1],
-        v[1],
-        cy - 3.5 * (u[1] + v[1]),
-        0.,
-        0.,
-    ]
-}
-fn header(image: &[bool], size: [usize; 2], t: &Transform) -> Option<usize> {
-    let mut word = 0u32;
-    for bit in 0..18 {
-        let (x, y) = rmqr::left_format_position(bit);
-        word |= u32::from(image[pixel(size, t, center(x, y))?]) << bit;
-    }
-    let codes = tables::FORMAT_INFO_LEFT.iter();
-    let (format, errors) = qr::nearest(codes.map(|code| (word ^ code).count_ones()))?;
-    (errors <= 1).then_some(format)
-}
-/// Timing modules next to the finder by which a candidate frame is judged: a frame taken
-/// from the finder alone drifts by several modules over the far columns of a wide symbol
-/// until `refine` fits it.
-const CANDIDATE_MODULES: usize = 8;
-/// How many of these a candidate may miss.
-const CANDIDATE_ERRORS: usize = 2;
-
-/// The weight of the `known` modules sampled wrong under `t`.
-fn errors(image: &[bool], size: [usize; 2], t: &Transform, known: &[Known]) -> usize {
-    let wrong =
-        |&(at, weight): &Known| pixel(size, t, at).is_none_or(|pixel| image[pixel] != (weight < 0));
-    let weight = |&(_, weight): &Known| weight.unsigned_abs() as usize;
-    known.iter().filter(|known| wrong(known)).map(weight).sum()
-}
-
-fn refine(image: &[bool], size: [usize; 2], initial: Transform, known: &[Known]) -> Transform {
-    let mut best = initial;
-    for (pitch, turn, steps) in [(0.02, 0.015, 3i16), (0.004, 0.003, 2)] {
-        let center = map(&best, 3.5, 3.5);
-        let mut winner = (errors(image, size, &best, known), best);
-        for a in -steps..=steps {
-            for b in -steps..=steps {
-                let (sin, cos) = (f32::from(b) * turn).sin_cos();
-                let scale = 1. + f32::from(a) * pitch;
-                let u = [
-                    scale * (best[0] * cos - best[3] * sin),
-                    scale * (best[0] * sin + best[3] * cos),
-                ];
-                let mut trial = best;
-                trial[0] = u[0];
-                trial[3] = u[1];
-                trial[2] = center[0] - 3.5 * (trial[0] + trial[1]);
-                trial[5] = center[1] - 3.5 * (trial[3] + trial[4]);
-                let error = errors(image, size, &trial, known);
-                if error < winner.0 {
-                    winner = (error, trial);
-                }
-            }
-        }
-        best = winner.1;
-    }
-    for step in [-3i16, -2, -1, 0, 1, 2, 3] {
-        let center = map(&best, 3.5, 3.5);
-        let mut trial = best;
-        let scale = 1. + f32::from(step) * 0.015;
-        trial[1] *= scale;
-        trial[4] *= scale;
-        trial[2] = center[0] - 3.5 * (trial[0] + trial[1]);
-        trial[5] = center[1] - 3.5 * (trial[3] + trial[4]);
-        if errors(image, size, &trial, known) < errors(image, size, &best, known) {
-            best = trial;
-        }
-    }
-    best
-}
-/// Contrast of the `known` modules under `t`: gray of the light ones minus the dark ones;
-/// `None` outside the image.
-fn contrast(gray: &[u8], size: [usize; 2], t: &Transform, known: &[Known]) -> Option<i32> {
-    let mut sum = 0;
-    for &(at, weight) in known {
-        sum += weight * i32::from(gray[pixel(size, t, at)?]);
-    }
-    Some(sum)
-}
+/// Upper left, upper right, lower right and lower left.
 type Corners = [[f32; 2]; 4];
-/// Climb the contrast of the known modules by moving single corners, then the left
-/// and right edges as a whole, in steps from two modules down to a quarter.
-fn descend(
-    gray: &[u8],
-    size: [usize; 2],
-    known: &[Known],
-    grid: Corners,
-    start: Corners,
-    pitch: f32,
-) -> Option<(i32, Transform)> {
-    let mut corners = start;
-    let t = super::homography(grid, corners)?;
-    let mut best = (contrast(gray, size, &t, known)?, t);
-    for step in [2., 1., 0.5, 0.25] {
-        loop {
-            let mut improved = false;
-            for moved in [&[0][..], &[1], &[2], &[3], &[0, 3], &[1, 2]] {
-                for delta in [[step, 0.], [-step, 0.], [0., step], [0., -step]] {
-                    let mut trial = corners;
-                    for &corner in moved {
-                        trial[corner][0] += delta[0] * pitch;
-                        trial[corner][1] += delta[1] * pitch;
-                    }
-                    let Some(h) = super::homography(grid, trial) else {
-                        continue;
-                    };
-                    let Some(value) = contrast(gray, size, &h, known) else {
-                        continue;
-                    };
-                    if value > best.0 {
-                        best = (value, h);
-                        corners = trial;
-                        improved = true;
-                    }
-                }
-            }
-            if !improved {
-                break;
-            }
+
+/// Symbols in a row that may fail to read.
+const MAX_ATTEMPTS: usize = 48;
+/// Least separation of the modules of a finder before its grid is fitted and after a round.
+const SEPARATION: [f32; 2] = [0.5, 2.];
+/// Most wrong modules of the format copy beside the finder, and most of these and of the timing
+/// above and below it.
+const FORMAT_ERRORS: usize = 3;
+const HEADER_ERRORS: usize = 5;
+/// Columns that are placed together: those with the finder and the format, then the next ones.
+const FIRST: usize = 12;
+const NEXT: usize = 4;
+/// Steps by which the corners of columns move, in modules, and how often each at most.
+const STEPS: [f32; 3] = [0.5, 0.25, 0.12];
+const MAX_MOVES: usize = 12;
+/// Share of the contrast of the first columns that a corner loses for a shift by one module from
+/// where the columns before lead.
+const STIFFNESS: f32 = 0.05;
+/// Least contrast of columns that may leave the way of those before, as a share of that of the
+/// first ones: in a second attempt a damaged part does not lead astray.
+const CLEAR: [f32; 2] = [0., 0.7];
+/// Columns on both sides whose known modules tell the gray level between dark and light.
+const NEAR: usize = 6;
+
+/// Some columns of a symbol and the corners of their picture.
+struct Columns {
+    from: f32,
+    to: f32,
+    corners: Corners,
+}
+
+impl Columns {
+    /// The place in the image of one in modules of a symbol `height` modules high.
+    #[inline]
+    fn place(&self, height: f32) -> impl Fn([f32; 2]) -> [f32; 2] {
+        let [a, b, c, d] = self.corners;
+        let (from, length) = (self.from, self.to - self.from);
+        let slope = |a: [f32; 2], b: [f32; 2]| [0, 1].map(|axis| (b[axis] - a[axis]) / length);
+        let (upper, lower) = (slope(a, b), slope(d, c));
+        move |[x, y]| {
+            let (right, down) = (x - from, y / height);
+            let along = |axis: usize| {
+                let above = a[axis] + right * upper[axis];
+                above + down * (d[axis] + right * lower[axis] - above)
+            };
+            [along(0), along(1)]
         }
     }
-    Some(best)
+
+    /// Move the corners together as in `moves`, in `steps` of pixels, as long as the `score`
+    /// rises. Returns the best one.
+    fn climb(&mut self, moves: &[&[usize]], steps: &[f32], score: impl Fn(&Self) -> f32) -> f32 {
+        let mut best = score(self);
+        for &step in steps {
+            for _ in 0..MAX_MOVES {
+                let before = best;
+                for corners in moves {
+                    for shift in [[step, 0.], [-step, 0.], [0., step], [0., -step]] {
+                        let start = self.corners;
+                        for &corner in *corners {
+                            self.corners[corner][0] += shift[0];
+                            self.corners[corner][1] += shift[1];
+                        }
+                        let new = score(self);
+                        if new > best {
+                            best = new;
+                        } else {
+                            self.corners = start;
+                        }
+                    }
+                }
+                if best <= before {
+                    break;
+                }
+            }
+        }
+        best
+    }
 }
 
-/// The corners of a symbol of `modules` columns and rows, in modules.
-fn outline(modules: [usize; 2]) -> Corners {
-    rectangle([0., 0., f(modules[0]), f(modules[1])])
-}
-
-/// Fit a homography to a wide symbol in perspective, which drifts from any affine
-/// grid towards its far end. The timing repeats every two modules, so the descent
-/// starts from the far edge shifted by up to three modules along the symbol.
-fn corner_refine(
-    gray: &[u8],
-    size: [usize; 2],
-    t: &Transform,
-    modules: [usize; 2],
-    known: &[Known],
-) -> Option<Transform> {
-    let grid = outline(modules);
-    let corners = grid.map(|[x, y]| map(t, x, y));
-    let pitch = t[0].hypot(t[3]).max(1.);
-    let along = |a: [f32; 2], b: [f32; 2]| [0, 1].map(|axis| (b[axis] - a[axis]) / f(modules[0]));
-    let (top, bottom) = (along(corners[0], corners[1]), along(corners[3], corners[2]));
-    (-3i16..=3)
-        .filter_map(|shift| {
-            let k = f32::from(shift);
-            let mut start = corners;
-            start[1] = [start[1][0] + k * top[0], start[1][1] + k * top[1]];
-            start[2] = [start[2][0] + k * bottom[0], start[2][1] + k * bottom[1]];
-            descend(gray, size, known, grid, start, pitch)
-        })
-        .max_by_key(|best| best.0)
-        .map(|best| best.1)
-}
-/// The modules under `t` as `is_dark` tells them by column and pixel, or `None` if any falls
-/// outside the image.
-fn sample(
-    size: [usize; 2],
-    t: &Transform,
-    [width, height]: [usize; 2],
-    is_dark: impl Fn(usize, usize) -> bool,
-) -> Option<Vec<bool>> {
-    (0..width * height)
-        .map(|i| (i % width, i / width))
-        .map(|(x, y)| Some(is_dark(x, pixel(size, t, center(x, y))?)))
-        .collect()
-}
-/// The gray levels halfway between the dark and the light ones of the `timing` modules within
-/// eight columns of every column: a fixed binarization can fail along a long symbol where
-/// light and shade change.
-fn cuts(
-    gray: &[u8],
-    size: [usize; 2],
-    t: &Transform,
+/// The symbols of one format, which have a size and many modules alike.
+struct Layout {
     width: usize,
-    timing: &[Known],
-) -> Option<Vec<f32>> {
-    let level = |&(at, weight): &Known| {
-        let level = f32::from(gray[pixel(size, t, at)?]);
-        Some((at[0], weight < 0, level))
-    };
-    let levels: Vec<_> = timing.iter().map(level).collect::<Option<_>>()?;
-    let cut = |column: usize| {
-        // Columns beyond the timing tracks take the nearest window.
-        let [x, _] = center(column.clamp(12, width - 9), 0);
-        let mean = |dark: bool| {
-            let near = levels
-                .iter()
-                .filter(|e| e.1 == dark && (e.0 - x).abs() <= 8.);
-            let (sum, count) = near.fold((0., 0.), |(sum, count), e| (sum + e.2, count + 1.));
-            sum / count
-        };
-        f32::midpoint(mean(true), mean(false))
-    };
-    Some((0..width).map(cut).collect())
+    height: usize,
+    /// Those modules and the paper around the symbol, by column.
+    known: Vec<Known>,
 }
+
+impl Layout {
+    fn new(info: usize) -> Self {
+        let (width, height) = (tables::WIDTH[info % 32], tables::HEIGHT[info % 32]);
+        // Both count from the paper before the symbol.
+        let mut modules = vec![Some(false); (width + 2) * (height + 2)];
+        let at = |x: usize, y: usize| (x + 1) * (height + 2) + y + 1;
+        for (x, y) in (0..width).flat_map(|x| (0..height).map(move |y| (x, y))) {
+            modules[at(x, y)] = rmqr::shared(width, height, x, y);
+        }
+        for (right, words) in [
+            (false, tables::FORMAT_INFO_LEFT),
+            (true, tables::FORMAT_INFO_RIGHT),
+        ] {
+            for bit in 0..18 {
+                let (x, y) = rmqr::format_position(bit, width, height, right);
+                modules[at(x, y)] = Some(words[info] >> bit & 1 == 1);
+            }
+        }
+        let center = |i: usize| [i / (height + 2), i % (height + 2)].map(|at| f(at) - 0.5);
+        let modules = modules.into_iter().enumerate();
+        Self {
+            width,
+            height,
+            known: modules
+                .filter_map(|(i, dark)| Some((center(i), dark?)))
+                .collect(),
+        }
+    }
+
+    /// The known modules with their centers in the columns `from..to`.
+    fn known(&self, from: f32, to: f32) -> &[Known] {
+        let before = |end: f32| self.known.partition_point(|(at, _)| at[0] < end);
+        &self.known[before(from)..before(to)]
+    }
+
+    /// The known modules of the symbol itself in these columns: their places in packed rows and
+    /// whether they are dark.
+    fn printed(&self, from: f32, to: f32) -> impl Iterator<Item = (usize, bool)> {
+        let known = self.known(from.max(0.), to.min(f(self.width))).iter();
+        let printed = known.filter(|(at, _)| at[1] > 0. && at[1] < f(self.height));
+        printed.map(|&([x, y], dark)| (f32_usize(y) * self.width + f32_usize(x), dark))
+    }
+
+    /// The first `to` columns on the grid `frame` of the finder.
+    fn start(&self, frame: &Transform, to: usize) -> Columns {
+        let (to, height) = (f(to), f(self.height));
+        Columns {
+            from: 0.,
+            to,
+            corners: [[0., 0.], [to, 0.], [to, height], [0., height]]
+                .map(|[x, y]| map(frame, x, y)),
+        }
+    }
+
+    /// The columns of the symbol from its first ones on the grid `frame` on: each next ones are
+    /// placed where the last ones lead and then so that the known modules stand out most, if
+    /// they do so by `bound` of the contrast of the first ones.
+    fn follow(&self, image: Gray<'_>, frame: &Transform, bound: f32) -> Vec<Columns> {
+        let [width, height] = [self.width, self.height].map(f);
+        let pitch = frame[0].hypot(frame[3]);
+        let steps = STEPS.map(|step| step * pitch);
+        // How much lighter the light modules are than the dark ones.
+        let contrast = |columns: &Columns, known: &[Known]| {
+            let sums = sums(image, known, columns.place(height));
+            let [light, dark] = sums.map(|[count, sum, _]| sum / count);
+            light - dark
+        };
+        // The ways of the upper and the lower border along one module.
+        let ways = |columns: &Columns| {
+            let [a, b, c, d] = columns.corners;
+            let length = columns.to - columns.from;
+            [[a, b], [d, c]].map(|[a, b]| [0, 1].map(|axis| (b[axis] - a[axis]) / length))
+        };
+        let mut last = self.start(frame, FIRST);
+        let known = self.known(-1., last.to);
+        let moves = [&[2, 3][..], &[1, 2], &[0], &[1], &[3], &[2]];
+        let clear = last.climb(&moves, &steps, |columns| contrast(columns, known));
+        let mut lead = ways(&last);
+        let mut symbol = Vec::new();
+        while last.to < width {
+            let (from, to) = (last.to, (last.to + f(NEXT)).min(width));
+            let [_, upper, lower, _] = last.corners;
+            let on = |at: [f32; 2], way: [f32; 2]| [0, 1].map(|i| at[i] + way[i] * (to - from));
+            let ends = [on(upper, lead[0]), on(lower, lead[1])];
+            let corners = [upper, ends[0], ends[1], lower];
+            symbol.push(std::mem::replace(&mut last, Columns { from, to, corners }));
+            // The paper behind the last column belongs to it.
+            let known = self.known(from - 1., if to < width { to } else { to + 1. });
+            last.climb(&[&[1, 2], &[1], &[2]], &steps[1..], |columns| {
+                let [_, upper, lower, _] = columns.corners;
+                let off = |at: [f32; 2], end: [f32; 2]| {
+                    ((at[0] - end[0]) / pitch).powi(2) + ((at[1] - end[1]) / pitch).powi(2)
+                };
+                let off = off(upper, ends[0]) + off(lower, ends[1]);
+                contrast(columns, known) - STIFFNESS * clear * off
+            });
+            let share = (contrast(&last, known) / clear).clamp(0., 1.);
+            if share < bound {
+                last.corners = corners;
+                continue;
+            }
+            // Clear and complete columns turn the way most.
+            let share = 0.5 * share * (to - from) / f(NEXT);
+            let turned = ways(&last);
+            lead = [0, 1].map(|side| {
+                [0, 1].map(|axis| {
+                    let before = lead[side][axis];
+                    before + share * (turned[side][axis] - before)
+                })
+            });
+        }
+        symbol.push(last);
+        symbol
+    }
+
+    /// The modules of a `symbol`, dark below the gray level halfway between the dark and the
+    /// light known ones nearby.
+    fn sample(&self, image: Gray<'_>, symbol: &[Columns]) -> Vec<bool> {
+        let mut levels = vec![0.; self.width * self.height];
+        for columns in symbol {
+            let place = columns.place(f(self.height));
+            for x in f32_usize(columns.from)..f32_usize(columns.to) {
+                for y in 0..self.height {
+                    let [x_at, y_at] = place([f(x) + 0.5, f(y) + 0.5]);
+                    [levels[y * self.width + x]] = image.levels([[x_at - 0.5], [y_at - 0.5]]);
+                }
+            }
+        }
+        let cut = |x: usize| {
+            let mut sums = [[0_f32; 2]; 2];
+            for (at, dark) in self.printed(f(x) - f(NEAR), f(x + 1 + NEAR)) {
+                let [count, sum] = &mut sums[usize::from(dark)];
+                *count += 1.;
+                *sum += levels[at];
+            }
+            let [light, dark] = sums.map(|[count, sum]| sum / count);
+            f32::midpoint(light, dark)
+        };
+        let cuts: Vec<f32> = (0..self.width).map(cut).collect();
+        let dark = |at: usize| levels[at] < cuts[at % self.width];
+        (0..levels.len()).map(dark).collect()
+    }
+}
+
+/// The symbols that the finder `grid` may belong to, as their frames and formats, those with the
+/// fewest wrong modules beside the finder first.
+fn headers(image: Gray<'_>, grid: Transform) -> Vec<(usize, usize, Transform)> {
+    let sums = sums(image, &fixed_modules(7), affine(&grid));
+    let [light, dark] = sums.map(|[count, sum, _]| sum / count);
+    if light <= dark {
+        return Vec::new();
+    }
+    let is_dark = |t: &Transform, (x, y): (usize, usize)| {
+        let level = image.projected(t, f(x) + 0.5, f(y) + 0.5)?;
+        Some(level < f32::midpoint(light, dark))
+    };
+    let turns = iter::successors(Some(grid), |grid| Some(quarter_turn(grid))).take(4);
+    let poses = turns.flat_map(|t| [t, [t[1], t[0], t[2], t[4], t[3], t[5], 0., 0.]]);
+    let header = |t: Transform| {
+        let word = (0..18).try_fold(0u32, |word, bit| {
+            Some(word | u32::from(is_dark(&t, rmqr::left_format_position(bit))?) << bit)
+        })?;
+        let codes = tables::FORMAT_INFO_LEFT.iter();
+        let (info, errors) = qr::nearest(codes.map(|code| (word ^ code).count_ones()))?;
+        let errors = usize::try_from(errors).ok()?;
+        let last = tables::HEIGHT[info % 32] - 1;
+        let timing = (8..FIRST).flat_map(|x| [(x, 0), (x, last)]);
+        let wrong = timing.filter(|&at| is_dark(&t, at) != Some(at.0.is_multiple_of(2)));
+        let all = errors + wrong.count();
+        (errors <= FORMAT_ERRORS && all <= HEADER_ERRORS).then_some((all, info, t))
+    };
+    let mut headers: Vec<_> = poses.filter_map(header).collect();
+    headers.sort_by_key(|(errors, ..)| *errors);
+    headers
+}
+
 /// Find rectangular symbols independently of QR triples; every attempt is bounded.
 pub fn detect(
     size: [usize; 2],
@@ -290,6 +286,9 @@ pub fn detect(
     let mut limited = false;
     let gray = images.gray();
     let (mut inverted, mut attempts) = (Vec::new(), 0);
+    // Places on light and on dark paper that do not show a finder. A clear one of a symbol that
+    // did not read may read from where the next threshold places it.
+    let mut unclear: [Vec<Transform>; 2] = [Vec::new(), Vec::new()];
     for mode in 0..4 {
         if images.is_duplicate(mode) {
             continue;
@@ -297,76 +296,58 @@ pub fn detect(
         let found = images.finders(mode);
         let (found, cut) = &*found;
         let image = images.get(mode);
+        let unclear = &mut unclear[mode / 2];
         limited |= cut;
         limited |= found.len() > 64;
         for finder in found.iter().take(64) {
-            if results
-                .iter()
-                .any(|d| regions::inside(&d.polygon, [finder.x, finder.y]))
-            {
+            let at = [finder.x, finder.y];
+            let is_there = |grid: &Transform| {
+                let center = map(grid, 3.5, 3.5);
+                (center[0] - at[0]).hypot(center[1] - at[1]) < grid[0].hypot(grid[3])
+            };
+            let is_read = |read: &Detection| regions::inside(&read.polygon, at);
+            if unclear.iter().any(is_there) || results.iter().any(is_read) {
                 continue;
             }
-            let mut candidates = Vec::new();
-            for (quad, span) in [(finder.quad, 3.), (outer::quad(image, w, h, finder), 7.)] {
-                let Some(quad) = quad else {
-                    continue;
-                };
-                for rotation in 0..4 {
-                    for mirror in [false, true] {
-                        let frame = outer::frame(quad, rotation, mirror, span);
-                        for scale in [1., 0.96, 1.04] {
-                            for angle in [0., -0.04, 0.04] {
-                                let t = transform(frame, scale, angle);
-                                if let Some(info) = header(image, size, &t) {
-                                    let known = known(info);
-                                    let near = &known[..CANDIDATE_MODULES];
-                                    let error = errors(image, size, &t, near);
-                                    if error <= CANDIDATE_ERRORS {
-                                        candidates.push((error, info, known, t));
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            candidates.sort_by_key(|c| c.0);
-            for (_, info, known, initial) in candidates.into_iter().take(4) {
+            let ring = outer::quad(image, w, h, finder).map(|quad| (quad, 7.));
+            let Some((quad, span)) = ring.or(finder.quad.map(|quad| (quad, 3.))) else {
+                continue;
+            };
+            let [ax, ay, bx, by, x, y] = outer::frame(quad, 0, false, span);
+            let [x, y] = [x - 3.5 * (ax + bx), y - 3.5 * (ay + by)];
+            let place = [ax, bx, x, ay, by, y, 0., 0.];
+            // Light and dark modules stand out from each other as much in the inverted image.
+            let Some(grid) = finder_grid(Gray::new(gray, w, h), &place, SEPARATION) else {
+                unclear.push(place);
+                continue;
+            };
+            let gray = Gray::new(binarization::dark_ink(gray, mode, &mut inverted), w, h);
+            for (_, info, frame) in headers(gray, grid) {
                 if attempts == MAX_ATTEMPTS {
                     return (results, true);
                 }
                 attempts += 1;
-                let modules @ [width, height] =
-                    [tables::WIDTH, tables::HEIGHT].map(|n| n[info % 32]);
-                let timing = &known[..timing(width)];
-                let refined = refine(image, size, initial, &known[..timing.len() + 25]);
-                let polygon = |t: &Transform| outline(modules).map(|[x, y]| map(t, x, y));
-                if errors(image, size, &refined, timing) * 8 <= timing.len() {
-                    regions.add(Format::RmQrCode, polygon(&refined), 0.9, finder.support);
-                }
-                let decode = |t: &Transform, grid: Option<Vec<bool>>| {
-                    let payload = rmqr::decode_matrix(&grid?, width, height)?;
+                let layout = Layout::new(info);
+                let mut read = |symbol: Vec<Columns>| {
+                    let modules = layout.sample(gray, &symbol);
+                    let known = || layout.printed(f(FIRST), f(layout.width));
+                    let wrong = known().filter(|&(at, dark)| modules[at] != dark).count();
+                    if wrong * 4 > known().count() {
+                        return None;
+                    }
+                    let [first, last] = [&symbol[0], &symbol[symbol.len() - 1]].map(|c| c.corners);
+                    let polygon = [first[0], last[1], last[2], first[3]];
                     let (format, support) = (Format::RmQrCode, finder.support);
-                    Some(Detection::from_payload(
-                        format,
-                        payload,
-                        polygon(t),
-                        support,
-                    ))
+                    if wrong * 8 <= known().count() {
+                        regions.add(format, polygon, 0.9, support);
+                    }
+                    let payload = rmqr::decode_matrix(&modules, layout.width, layout.height)?;
+                    Some(Detection::from_payload(format, payload, polygon, support))
                 };
-                // Binary samples on the finder frame and its affine fit, then gray
-                // samples on a perspective fit for wide symbols.
-                let binary = [initial, refined]
-                    .iter()
-                    .find_map(|t| decode(t, sample(size, t, modules, |_, at| image[at])));
-                let read = binary.or_else(|| {
-                    let gray = binarization::dark_ink(gray, mode, &mut inverted);
-                    let t = corner_refine(gray, size, &refined, modules, &known)?;
-                    let cuts = cuts(gray, size, &t, width, timing)?;
-                    decode(
-                        &t,
-                        sample(size, &t, modules, |x, at| f32::from(gray[at]) < cuts[x]),
-                    )
+                // A flat symbol lies on the grid of its finder.
+                let read = read(vec![layout.start(&frame, layout.width)]).or_else(|| {
+                    let mut ways = CLEAR.iter();
+                    ways.find_map(|&bound| read(layout.follow(gray, &frame, bound)))
                 });
                 if let Some(read) = read {
                     results.push(read);
@@ -380,13 +361,14 @@ pub fn detect(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+    use crate::multiformat::module_fit::rectangle;
     use crate::multiformat::numeric::f32_u8;
     use crate::multiformat::qr_detect::homography;
 
     /// "TAPIR" as a symbol of 77 x 7 modules.
-    const SYMBOL: [&str; 7] = [
+    pub const SYMBOL: [&str; 7] = [
         "11111110101010101010101011101010101010101010101010111010101010101010101010111",
         "10000010000110011001110110100100010110001110100100101000010010000010110000001",
         "10111010000110101010001111111000101101000110110001111011101000100000101011111",
@@ -398,6 +380,11 @@ mod tests {
     /// A module of the images in pixels.
     const MODULE: usize = 3;
 
+    /// The corners of a symbol of `modules` columns and rows, in modules.
+    fn outline(modules: [usize; 2]) -> Corners {
+        rectangle([0., 0., f(modules[0]), f(modules[1])])
+    }
+
     /// How many symbols are found, all of them "TAPIR".
     fn read(gray: &[u8], width: usize) -> usize {
         let size = [width, gray.len() / width];
@@ -407,18 +394,15 @@ mod tests {
         reads.len()
     }
 
-    /// The symbol seen from the right, so that the edge at the finder is shorter by a twelfth of
-    /// the height, in light that falls by `shade` from the left to the right.
-    fn photo(shade: f32) -> (Vec<u8>, usize) {
+    /// The modules of [`SYMBOL`] and four light ones around them, `seen` at these corners in an
+    /// image of `size`, in light that falls by `shade` from the left to the right. The rows
+    /// `sag` by up to so many modules towards the ends of the symbol.
+    fn photo(seen: Corners, size: [usize; 2], shade: f32, sag: f32) -> Vec<u8> {
         let modules = [SYMBOL[0].len(), SYMBOL.len()];
-        let size = modules.map(|side| (side + 8) * MODULE);
-        let mut seen = outline(modules).map(|corner| corner.map(|at| (at + 4.) * f(MODULE)));
-        let less = 0.04 * f(modules[1] * MODULE);
-        seen[0][1] += less;
-        seen[3][1] -= less;
         let t = homography(seen, outline(modules)).unwrap();
         let is_dark = |x: f32, y: f32| {
             let [column, row] = map(&t, x, y);
+            let row = row - sag * (2. * column / f(modules[0]) - 1.).powi(2);
             column >= 0.
                 && row >= 0.
                 && SYMBOL
@@ -432,16 +416,112 @@ mod tests {
             let light = 1. - shade * x / f(size[0]);
             f32_u8(light * (220. - 170. * f(ink.count()) / 16.))
         };
-        ((0..size[0] * size[1]).map(level).collect(), size[0])
+        (0..size[0] * size[1]).map(level).collect()
+    }
+
+    /// The corners of the symbol four modules inside an image, and the size of that one.
+    fn straight(module: usize) -> (Corners, [usize; 2]) {
+        let modules = [SYMBOL[0].len(), SYMBOL.len()];
+        let corners = outline(modules).map(|corner| corner.map(|at| (at + 4.) * f(module)));
+        (corners, modules.map(|side| (side + 8) * module))
+    }
+
+    /// A photo of the symbol turned about its middle and its width.
+    fn turned(module: usize, degrees: u8) -> (Vec<u8>, usize) {
+        let (sin, cos) = f32::from(degrees).to_radians().sin_cos();
+        let (corners, [width, _]) = straight(module);
+        let middle = [0, 1].map(|axis| f32::midpoint(corners[0][axis], corners[2][axis]));
+        let seen = corners.map(|[x, y]| {
+            let [x, y] = [x - middle[0], y - middle[1]];
+            [x * cos - y * sin, x * sin + y * cos].map(|at| at + f(width) / 2.)
+        });
+        (photo(seen, [width, width], 0., 0.), width)
     }
 
     #[test]
     fn long_symbols_in_perspective_read_in_uneven_light() {
         for shade in [0.4, 0.7] {
-            let (gray, width) = photo(shade);
-            assert_eq!(read(&gray, width), 1, "shade {shade}");
+            // Seen from the right: the edge at the finder is shorter by a twelfth of the height.
+            let (mut seen, size) = straight(MODULE);
+            let less = 0.04 * f(SYMBOL.len() * MODULE);
+            seen[0][1] += less;
+            seen[3][1] -= less;
+            let gray = photo(seen, size, shade, 0.);
+            assert_eq!(read(&gray, size[0]), 1, "shade {shade}");
             let light_on_dark: Vec<u8> = gray.iter().map(|level| 255 - level).collect();
-            assert_eq!(read(&light_on_dark, width), 1, "inverted, shade {shade}");
+            assert_eq!(read(&light_on_dark, size[0]), 1, "inverted, shade {shade}");
+        }
+    }
+
+    #[test]
+    fn symbols_read_at_any_angle() {
+        for degrees in [10, 20, 30, 45, 60, 80] {
+            let (gray, width) = turned(6, degrees);
+            assert_eq!(read(&gray, width), 1, "{degrees} degrees");
+        }
+    }
+
+    #[test]
+    fn noisy_symbols_read() {
+        let (clean, width) = turned(MODULE, 10);
+        for seed in 1..=12_u32 {
+            let mut state = seed;
+            let mut noise = || {
+                state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (state >> 16) % 60
+            };
+            // From -90 to 87, most of it near the middle.
+            let level = |&level: &u8| u32::from(level) + noise() + noise() + noise();
+            let levels = clean.iter().map(level);
+            let gray: Vec<u8> = levels
+                .map(|level| u8::try_from(level.saturating_sub(90).min(255)).unwrap())
+                .collect();
+            assert_eq!(read(&gray, width), 1, "seed {seed}");
+        }
+    }
+
+    #[test]
+    fn symbols_seen_from_the_side_read() {
+        for degrees in [30_u8, 40, 50] {
+            let (sin, cos) = f32::from(degrees).to_radians().sin_cos();
+            let (corners, size) = straight(6);
+            let [middle, away] = [f(size[0]) / 2., 3. * f(SYMBOL[0].len() * 6)];
+            let seen = corners.map(|[x, y]| {
+                let far = away / (away + (x - middle) * sin);
+                let down = y - f(size[1]) / 2.;
+                [
+                    middle + (x - middle) * cos * far,
+                    f(size[1]) / 2. + down * far,
+                ]
+            });
+            assert_eq!(
+                read(&photo(seen, size, 0., 0.), size[0]),
+                1,
+                "{degrees} degrees"
+            );
+        }
+    }
+
+    #[test]
+    fn symbols_on_bent_paper_read() {
+        let (corners, [width, height]) = straight(5);
+        let gray = photo(corners, [width, height + 15], 0., 3.);
+        assert_eq!(read(&gray, width), 1);
+    }
+
+    #[test]
+    fn a_damaged_part_does_not_lead_astray() {
+        // Seven columns of a symbol on bent paper are covered with other modules.
+        for (sag, first) in [(1., 26), (3., 17)] {
+            let (corners, [width, height]) = straight(5);
+            let mut gray = photo(corners, [width, height + 15], 0., sag);
+            for (i, level) in gray.iter_mut().enumerate() {
+                let [x, y] = [i % width / 5, i / width / 5];
+                if (first + 4..first + 11).contains(&x) && (4..12).contains(&y) {
+                    *level = if (x * 13 + y * 7) % 5 < 2 { 50 } else { 220 };
+                }
+            }
+            assert_eq!(read(&gray, width), 1, "from column {first}");
         }
     }
 
