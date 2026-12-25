@@ -47,6 +47,8 @@ pub(super) struct Whole<'a> {
     sigma: f32,
     growth: f32,
     ratio: f32,
+    /// Modules that the gaps between characters are wider than a narrow space, or 0.
+    gap: f32,
     seen: Vec<f32>,
     light: Light,
 }
@@ -152,14 +154,14 @@ impl<'a> Whole<'a> {
             sigma: path.sigma,
             growth: 0.,
             ratio: path.ratio,
+            gap: path.gap,
             seen: Vec::new(),
             light: Light::NONE,
         };
         let modules = whole.modules();
         let mut system = System::EMPTY;
         let mut at = 0.;
-        let widths = whole.patterns().map(|p| width(p, path.ratio));
-        for (place, width) in path.places.iter().zip(widths.chain([0.])) {
+        for (place, width) in path.places.iter().zip(whole.widths().chain([0.])) {
             system.add(&powers(2. * at / modules - 1.), *place);
             at += width;
         }
@@ -359,7 +361,14 @@ impl<'a> Whole<'a> {
     }
 
     fn modules(&self) -> f32 {
-        self.patterns().map(|p| width(p, self.ratio)).sum()
+        self.widths().sum()
+    }
+
+    /// Modules of each pattern and the gap after it, which the stop pattern has not.
+    fn widths(&self) -> impl Iterator<Item = f32> {
+        let gaps = iter::repeat_n(self.gap, self.values.len()).chain([0.]);
+        let patterns = self.patterns().zip(gaps);
+        patterns.map(|(p, gap)| width(p, self.ratio) + gap)
     }
 
     /// Samples of the symbol and its quiet zones.
@@ -388,7 +397,9 @@ impl<'a> Whole<'a> {
                 wide += e.wide;
                 sign = -sign;
             }
+            narrow += self.gap;
         }
+        narrow -= self.gap;
         let sign = -1.;
         edges.push(Edge { narrow, wide, sign });
         edges

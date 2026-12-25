@@ -96,6 +96,8 @@ const BAD: f32 = 0.45;
 /// one or another resembles any print.
 const MEAN: [f32; 2] = [0.3, 0.2];
 const MANY: usize = 100;
+/// Modules that wide gaps between characters are wider than a narrow space.
+const GAPS: [f32; 2] = [0.3, 5.];
 /// Largest cost of the stop pattern.
 const STOP: f32 = 0.3;
 /// Least lead of the characters of a read, all but one, after another one failed the check:
@@ -184,6 +186,9 @@ struct Code {
     tried: usize,
     /// Widths of wide elements in modules, or 0 without such.
     ratios: &'static [f32],
+    /// Whether the last space of every value only parts it from the next one, and may be wider
+    /// than the narrow ones.
+    gaps: bool,
     /// Fewest values, the start included.
     least: usize,
     /// For every ratio and blur.
@@ -198,6 +203,8 @@ struct Bank {
     shared: Option<Template>,
     starts: Vec<Template>,
     data: Vec<Template>,
+    /// Characters before a wide gap, where there may be one.
+    apart: Vec<Template>,
     stops: Vec<Template>,
 }
 
@@ -224,6 +231,7 @@ impl Code {
             narrow_start: false,
             tried: 10,
             ratios: RATIOS,
+            gaps: false,
             least: 2,
             banks: Vec::new(),
         };
@@ -243,8 +251,7 @@ impl Code {
                 (code.ratios, code.least) = (&[0.], 4);
             }
             Symbology::Code39 => {
-                // Nine elements and the narrow gap to the next character.
-                code.patterns = C39.iter().map(|&v| elements(v << 1, 10)).collect();
+                code.with_gaps(C39.iter().copied(), 9);
                 (code.starts, code.data) = (43..44, 0..43);
                 code.stops = vec![elements(C39[43], 9)];
             }
@@ -266,9 +273,7 @@ impl Code {
                 (code.shared, code.narrow_start, code.least) = (NARROW_START, true, 1);
             }
             Symbology::Codabar => {
-                // Seven elements and the narrow gap to the next character.
-                let character = |&bits: &u8| elements(u16::from(bits) << 1, 8);
-                code.patterns = CODA.iter().map(character).collect();
+                code.with_gaps(CODA.iter().map(|&bits| bits.into()), 7);
                 (code.starts, code.data) = (16..20, 0..16);
                 code.stops = CODA[16..].iter().map(|&v| elements(v.into(), 7)).collect();
             }
@@ -316,16 +321,22 @@ impl Code {
                 code.stops = vec![modules(&[1]), modules(&[3])];
             }
             Symbology::Code11 => {
-                // Five elements and the narrow gap to the next character, last the start.
+                // The start is the last.
                 let characters = code11::PATTERNS.iter().chain([&code11::START_STOP]);
-                let character = |&bits: &u8| elements(u16::from(bits) << 1, 6);
-                code.patterns = characters.map(character).collect();
+                code.with_gaps(characters.map(|&bits| bits.into()), 5);
                 (code.starts, code.data, code.least) = (11..12, 0..11, 4);
                 code.stops = vec![elements(code11::START_STOP.into(), 5)];
             }
             Symbology::Telepen | Symbology::TelepenNumeric => code.with_words(),
         }
         code
+    }
+
+    /// Characters of `count` elements, each with the narrow gap to the next one.
+    fn with_gaps(&mut self, characters: impl Iterator<Item = u16>, count: usize) {
+        let character = |bits| elements(bits << 1, count + 1);
+        self.patterns = characters.map(character).collect();
+        self.gaps = true;
     }
 
     /// The codewords of Telepen, and from 128 on its start patterns.
@@ -409,6 +420,11 @@ impl Code {
             data: self.patterns[self.data.clone()]
                 .iter()
                 .map(|p| Template::new(p, ratio, sigma, 0.5, length, &next))
+                .collect(),
+            apart: self.patterns[self.data.clone()]
+                .iter()
+                .filter(|_| self.gaps)
+                .map(|p| Template::new(p, ratio, sigma, 0.5, length, &[]))
                 .collect(),
             stops: self
                 .stops
@@ -792,6 +808,8 @@ struct Path {
     places: Vec<f32>,
     ratio: f32,
     sigma: f32,
+    /// Modules that the gaps between its characters are wider than a narrow space.
+    gap: f32,
 }
 
 impl Path {
@@ -1084,8 +1102,17 @@ impl Follower<'_> {
         chosen
     }
 
-    /// Follow the characters from a start and collect the symbols that a stop pattern ends.
+    /// Follow the characters from a start and collect the symbols that a stop pattern ends. If
+    /// there is none, the gaps between the characters may be wide.
     fn follow(&mut self, start: Start, found: &mut Vec<Path>) {
+        let before = found.len();
+        self.follow_with(false, start, found);
+        if self.code.gaps && found.len() == before {
+            self.follow_with(true, start, found);
+        }
+    }
+
+    fn follow_with(&mut self, wide_gaps: bool, start: Start, found: &mut Vec<Path>) {
         const TURNS: [f32; 5] = [0., 0.035, -0.035, 0.07, -0.07];
         let code = self.code;
         let mean = MEAN[usize::from(code.data.len() >= MANY)];
@@ -1100,11 +1127,14 @@ impl Follower<'_> {
         let mut before: Option<Tail> = None;
         let mut total = 0.;
         let mut bad = false;
+        let mut gap = 0.;
         while values.len() <= MAX_VALUES {
             let first = values.is_empty();
             let templates = |blur: usize| {
                 if first {
                     &banks[blur].starts
+                } else if wide_gaps {
+                    &banks[blur].apart
                 } else {
                     &banks[blur].data
                 }
@@ -1116,6 +1146,11 @@ impl Follower<'_> {
             else {
                 return;
             };
+            if wide_gaps && !first {
+                // The mean of those so far.
+                gap += (fit.place.at - place.at) / fit.place.pitch / usize_f32(values.len());
+                gap = gap.clamp(GAPS[0], GAPS[1]);
+            }
             place = fit.place;
             let n = templates(blur)[fit.value].shape.len();
             let clear = fit.cost < 0.3;
@@ -1152,7 +1187,14 @@ impl Follower<'_> {
                 return;
             }
             bad = fit.cost > BAD;
-            place.advance(templates(blur)[fit.value].width);
+            let width = templates(blur)[fit.value].width;
+            if wide_gaps && first {
+                gap = self.gap(place.at + width * place.pitch, place.pitch);
+                if gap < GAPS[0] {
+                    return;
+                }
+            }
+            place.advance(width + gap);
             places.push(place.at);
             if place.at > usize_f32(self.row.len()) + place.pitch {
                 return;
@@ -1161,19 +1203,35 @@ impl Follower<'_> {
                 continue;
             }
             for (stop, end) in self.stops(&banks[blur].stops, &place, before.as_ref()) {
-                let mut places = places.clone();
-                places.pop();
-                places.extend([stop.place.at, end]);
+                let places = places[..places.len() - 1].iter().copied();
                 found.push(Path {
                     cost: (total + stop.cost) / (count + 1.),
                     values: values.clone(),
                     stop: stop.value,
-                    places,
+                    places: places.chain([stop.place.at, end]).collect(),
                     ratio: banks[blur].ratio,
                     sigma: banks[blur].sigma,
+                    gap,
                 });
             }
         }
+    }
+
+    /// Modules from sample `from` on to the edge of the next bar: the first place where it gets
+    /// darker by a good share of what it does most.
+    fn gap(&self, from: f32, pitch: f32) -> f32 {
+        /// Half modules looked at, and the share.
+        const STEPS: usize = 11;
+        const SHARE: f32 = 0.3;
+        let dark = |i: usize| {
+            let place = from + (usize_f32(i) - 1.) * 0.5 * pitch;
+            self.row.at(self.level, place)
+        };
+        let rises: [f32; STEPS + 1] = from_fn(|i| dark(i + 1) - dark(i));
+        let least = SHARE * rises.iter().copied().fold(0., f32::max);
+        let edge = |i: &usize| rises[*i] >= least && rises[*i] >= rises[i + 1];
+        let first = (0..STEPS).find(edge);
+        first.map_or(0., |i| (usize_f32(i) - 0.5) * 0.5)
     }
 
     /// The best of the stop patterns `all` of each width that fits at `place`, and where it

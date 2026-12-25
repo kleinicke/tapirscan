@@ -693,6 +693,7 @@ fn the_outer_bars_show_on_print_alone() {
             places,
             ratio,
             sigma: blur,
+            gap: 0.,
         };
         let contrast = Whole::new(code, &row, &path).unwrap().ends().contrast;
         assert!(if shows {
@@ -800,5 +801,26 @@ fn samples_are_those_at_single_places() {
         let at = |i| row.at(level, from + (usize_f32(i) + 0.5) * step);
         let single: Vec<f32> = [7.].into_iter().chain((0..n).map(at)).collect();
         assert_eq!(seen, single);
+    }
+}
+
+#[test]
+fn characters_far_apart_are_followed() {
+    // Elements of a character with the gap after it.
+    for (symbology, text, elements) in [
+        (Symbology::Code39, "TAPIR-39", 10),
+        (Symbology::Codabar, "31117013206375", 8),
+        (Symbology::Code11, "123-455", 6),
+    ] {
+        for (gap, blur) in [(1.5, 0.7), (3., 0.4), (4.3, 0.7)] {
+            let mut widths = printed(symbology, text, 2.5, 0);
+            for gaps in widths.iter_mut().skip(elements - 1).step_by(elements) {
+                *gaps += gap;
+            }
+            for pitch in [2., 5.] {
+                let (gray, ends) = row(&widths, pitch, blur);
+                check(symbology, &gray, ends, pitch, text);
+            }
+        }
     }
 }
