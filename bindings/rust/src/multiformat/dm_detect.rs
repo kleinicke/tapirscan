@@ -1544,34 +1544,17 @@ fn padded_box(quad: &[Point; 4], pad: f32, (w, h): (usize, usize)) -> Option<[us
 /// Longest side of an unread candidate box that is enlarged instead of reduced.
 const SMALL_BOX: usize = 96;
 
-/// Reads of a candidate box, detected on a copy enlarged `factor` times (1 is the source
-/// scale) and mapped back to source coordinates.
-fn enlarged_reads(
-    gray: &[u8],
+/// The reads of a scaled copy of a part of the frame, whose points `to_frame` maps back.
+fn copy_reads(
+    copy: &[u8],
     (w, h): (usize, usize),
-    [x0, y0, x1, y1]: [usize; 4],
-    factor: usize,
+    to_frame: &dyn Fn(Point) -> Point,
 ) -> Vec<Detection> {
-    let window = [x0, y0, x1 - x0, y1 - y0];
-    let (large, out_w, out_h) = resample::enlarge(gray, w, h, window, factor);
-    let mut crop_regions = regions::Regions::default();
-    let mut images = binarization::Images::new(&large, out_w, out_h);
-    let (mut reads, _) = detect_with_retries(
-        out_w,
-        out_h,
-        &mut crop_regions,
-        &mut images,
-        true,
-        CROP_PASS,
-    );
-    let scale = usize_f32(factor);
+    let mut images = binarization::Images::new(copy, w, h);
+    let regions = &mut regions::Regions::default();
+    let (mut reads, _) = detect_with_retries(w, h, regions, &mut images, true, CROP_PASS);
     for read in &mut reads {
-        for point in &mut read.polygon {
-            *point = [
-                usize_f32(x0) + point[0] / scale,
-                usize_f32(y0) + point[1] / scale,
-            ];
-        }
+        read.polygon = read.polygon.map(to_frame);
     }
     reads
 }
@@ -1609,62 +1592,43 @@ pub(crate) fn crop_retries_for(
         if cw.max(ch) < TARGET * 3 / 2 || cw.max(ch) > 3 * cw.min(ch) {
             continue;
         }
-        let covered = |outer: &[usize; 4]| {
-            candidate[0] >= outer[0]
-                && candidate[1] >= outer[1]
-                && candidate[2] <= outer[2]
-                && candidate[3] <= outer[3]
+        let within = |inner: &[usize; 4], outer: &[usize; 4]| {
+            (0..2).all(|axis| inner[axis] >= outer[axis] && inner[axis + 2] <= outer[axis + 2])
         };
-        boxes.retain(|other| {
-            !(other[0] >= candidate[0]
-                && other[1] >= candidate[1]
-                && other[2] <= candidate[2]
-                && other[3] <= candidate[3])
-        });
-        if !boxes.iter().any(covered) {
+        boxes.retain(|other| !within(other, &candidate));
+        if !boxes.iter().any(|other| within(&candidate, other)) {
             boxes.push(candidate);
         }
     }
     let area = |b: &[usize; 4]| (b[2] - b[0]) * (b[3] - b[1]);
-    let mut found: Vec<Detection> = Vec::new();
+    let mut reads = Vec::new();
     // `max_by_key` keeps the last of equal boxes, the reversed order the first.
     if let Some(candidate) = boxes.into_iter().rev().max_by_key(area) {
-        let (cw, ch) = (candidate[2] - candidate[0], candidate[3] - candidate[1]);
+        let [x0, y0, x1, y1] = candidate;
+        let (cw, ch) = (x1 - x0, y1 - y0);
         let long = cw.max(ch);
         let (out_w, out_h) = ((cw * TARGET / long).max(8), (ch * TARGET / long).max(8));
         let small = resample::sampled_average(gray, w, candidate, (out_w, out_h));
-        let mut crop_regions = regions::Regions::default();
-        let mut images = binarization::Images::new(&small, out_w, out_h);
-        let (reads, _) = detect_with_retries(
-            out_w,
-            out_h,
-            &mut crop_regions,
-            &mut images,
-            true,
-            CROP_PASS,
-        );
-        let scale = [
-            usize_f32(cw) / usize_f32(out_w),
-            usize_f32(ch) / usize_f32(out_h),
-        ];
-        let origin = [usize_f32(candidate[0]), usize_f32(candidate[1])];
-        for mut read in reads {
-            for point in &mut read.polygon {
-                *point = [
-                    origin[0] + point[0] * scale[0],
-                    origin[1] + point[1] * scale[1],
-                ];
-            }
-            if !near_result(&found, &read.polygon) && !near_result(results, &read.polygon) {
-                found.push(read);
-            }
-        }
+        let [left, top] = [x0, y0].map(usize_f32);
+        let across = usize_f32(cw) / usize_f32(out_w);
+        let down = usize_f32(ch) / usize_f32(out_h);
+        reads = copy_reads(&small, (out_w, out_h), &|[x, y]| {
+            [left + x * across, top + y * down]
+        });
     }
     if let Some((candidate, factor)) = smalls.into_iter().rev().max_by_key(|(b, _)| area(b)) {
-        for read in enlarged_reads(gray, (w, h), candidate, factor) {
-            if !near_result(&found, &read.polygon) && !near_result(results, &read.polygon) {
-                found.push(read);
-            }
+        let [x0, y0, x1, y1] = candidate;
+        let window = [x0, y0, x1 - x0, y1 - y0];
+        let (large, out_w, out_h) = resample::enlarge(gray, w, h, window, factor);
+        let [left, top, scale] = [x0, y0, factor].map(usize_f32);
+        reads.extend(copy_reads(&large, (out_w, out_h), &|[x, y]| {
+            [left + x / scale, top + y / scale]
+        }));
+    }
+    let mut found: Vec<Detection> = Vec::new();
+    for read in reads {
+        if !near_result(&found, &read.polygon) && !near_result(results, &read.polygon) {
+            found.push(read);
         }
     }
     found
