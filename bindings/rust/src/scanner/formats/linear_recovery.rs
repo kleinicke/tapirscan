@@ -95,8 +95,30 @@ fn read_boxes(
     reads
 }
 
-/// The linear reads of one box of a frame without reads, by the gray levels of a retail symbol
-/// if `retail`.
+/// Read those of `boxes` that no read overlaps, one after the other, until `misses` in a row
+/// read nothing, or only until the first read.
+pub(crate) fn read_open(
+    boxes: impl IntoIterator<Item = Proposal>,
+    misses: usize,
+    first_only: bool,
+    reads: &mut Vec<Read>,
+    mut read: impl FnMut(Proposal) -> Vec<Read>,
+) {
+    let (mut boxes, mut left) = (boxes.into_iter(), misses);
+    while left > 0 && (!first_only || reads.is_empty()) {
+        let Some(proposal) = boxes.next() else {
+            return;
+        };
+        if apart(reads, &proposal.polygon) {
+            let found = read(proposal);
+            left = if found.is_empty() { left - 1 } else { misses };
+            push_apart(reads, found);
+        }
+    }
+}
+
+/// The linear reads of a box that no read overlaps, by the gray levels of a retail symbol if
+/// `retail`.
 fn read_box(
     image: Gray<'_>,
     best: Proposal,
@@ -241,17 +263,15 @@ impl Scanner {
             return Vec::new();
         }
         let printed = |p: &Proposal| !texture::texture_proposal(image, &p.polygon);
+        let first_only = options.stop_after_first;
         let mut profiles = std::mem::take(&mut self.fast_profiles);
         let reads = profiles.with_source_cache(image, |sampler| {
             let mut reads = Vec::new();
             let mut uneven = true;
-            for (vote, patience, formats) in VOTES {
+            for (vote, misses, formats) in VOTES {
                 let mask = mask & formats;
-                let mut misses = 0;
-                for best in vote(image).into_iter().filter(printed) {
-                    if !apart(&reads, &best.polygon) {
-                        continue;
-                    }
+                let boxes = vote(image).into_iter().filter(printed);
+                read_open(boxes, misses, first_only, &mut reads, |best| {
                     let known = tried
                         .iter()
                         .any(|old| pipeline::same_box(old, &best.polygon));
@@ -260,12 +280,8 @@ impl Scanner {
                     if found.is_empty() && std::mem::take(&mut uneven) {
                         found = read_evened(image, best, mask, sampler);
                     }
-                    misses = if found.is_empty() { misses + 1 } else { 0 };
-                    push_apart(&mut reads, found);
-                    if misses == patience || options.stop_after_first && !reads.is_empty() {
-                        break;
-                    }
-                }
+                    found
+                });
                 if !reads.is_empty() {
                     break;
                 }

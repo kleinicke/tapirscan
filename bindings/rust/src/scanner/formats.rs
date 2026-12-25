@@ -9,7 +9,8 @@
 //! | Pass                                                         | L | M |
 //! |--------------------------------------------------------------|---|---|
 //! | Low fast path for linear selections, its only retail reader  | x |   |
-//! | its two strongest unread boxes, from their gray levels       | x |   |
+//! | its strongest unread boxes, from their gray levels, until    |   |   |
+//! | two in a row read nothing                                    | x |   |
 //! | **`scan_additional`**, the whole-image readers               |   |   |
 //! | rows and columns of the frame, for the linear formats        | x |   |
 //! | rows and columns: DataBar, Code 128/39 (large frames), ITF   |   | x |
@@ -83,6 +84,7 @@ mod composite;
 mod linear_recovery;
 mod small_symbols;
 mod supplements;
+pub(super) use linear_recovery::read_open;
 
 /// Frames whose long side exceeds twice the 768-pixel localization raster count
 /// as large: small symbols there fall below the localizer's minimum group size.

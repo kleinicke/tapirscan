@@ -272,15 +272,27 @@ fn blurred_boxes_are_read_from_their_gray_levels() {
     // Start, LGLLGG digits, centre, R digits, end.
     let ean13 = b"10100011010100111001001101100010010001011100101010111001010001001010000111010011100101001110101";
     assert_eq!(read_blurred(ean13, RETAIL_MASK), ["4002575076905"]);
-    // Start B, six characters, check character, stop.
-    let code128 = b"11010010000101000110001001110011010001011000110011100101000100011011001011100100111011001100011101011";
-    assert_eq!(read_blurred(code128, BOXES_ONLY), ["A1B2C3"]);
+    assert_eq!(read_blurred(A1B2C3, BOXES_ONLY), ["A1B2C3"]);
     // Without a start or stop, the value is that from left to right.
     let mut bars = *b"10010011100111001110010011100111001001001001";
     let mask = crate::multiformat::formats::PHARMACODE;
     assert_eq!(read_blurred(&bars, mask), ["5039"]);
     bars.reverse();
     assert_eq!(read_blurred(&bars, mask), ["4315"]);
+}
+
+/// Start B, six characters, check character, stop.
+const A1B2C3: &[u8] = b"11010010000101000110001001110011010001011000110011100101000100011011001011100100111011001100011101011";
+
+#[test]
+fn the_gray_levels_of_further_boxes_are_read_while_they_show_symbols() {
+    let (label, width, height) = blurred(A1B2C3);
+    // Bars without a code between two pairs of labels.
+    let (bars, _, _) = blurred(&b"110".repeat(33));
+    let blank = vec![188; label.len() - bars.len()];
+    let sheet = [&label[..], &label, &[bars, blank].concat(), &label, &label].concat();
+    let texts = read((sheet, width, 5 * height), BOXES_ONLY);
+    assert_eq!(texts, ["A1B2C3"; 4]);
 }
 
 #[test]

@@ -184,7 +184,9 @@ pub(crate) fn scan(
         unread.extend(regions);
     }
     if !options.stop_after_first || reads.is_empty() {
-        recover_gray(image, &boxes[..strongest], mask, sampler, &mut reads);
+        let first_only = options.stop_after_first;
+        let boxes = &boxes[..strongest];
+        recover_gray(image, boxes, mask, first_only, sampler, &mut reads);
     }
     let reads = drop_nested_short_retail(keep_one_per_symbol(
         linear_duplicates::merge_output(reads, image),
@@ -194,15 +196,17 @@ pub(crate) fn scan(
 }
 
 /// Read the strongest boxes that `reads` leave open from their gray levels: a retail symbol
-/// in a frame without a linear read, then the other linear symbols.
+/// in a frame without a linear read, then the other linear symbols, as long as they read.
 fn recover_gray(
     image: Gray<'_>,
     boxes: &[Proposal],
     mask: u64,
+    first_only: bool,
     sampler: &mut Sampler,
     reads: &mut Vec<Read>,
 ) {
     const BOXES: usize = 2;
+    const MISSES: usize = 2;
     if mask & RETAIL_MASK != 0 && !reads.iter().any(formats::is_linear_read) {
         let strongest = boxes.iter().take(BOXES);
         let found = strongest
@@ -213,14 +217,11 @@ fn recover_gray(
     }
     let symbologies = gray_symbologies(mask);
     if !symbologies.is_empty() {
-        let open = |b: &&Proposal| {
-            let mut reads = reads.iter();
-            !reads.any(|read| geometry::overlap_quads(&read.polygon, &b.polygon).0 > 0.)
-        };
-        let open = boxes.iter().filter(open).take(BOXES);
         let missed = &mut Vec::new();
-        let found = recover_gray_linear(image, open, &symbologies, reads, missed, sampler);
-        reads.extend(found);
+        let boxes = boxes.iter().copied();
+        formats::read_open(boxes, MISSES, first_only, reads, |proposal| {
+            recover_gray_linear(image, [&proposal], &symbologies, &[], missed, sampler)
+        });
     }
 }
 
