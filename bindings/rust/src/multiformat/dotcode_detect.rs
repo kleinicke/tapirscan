@@ -9,9 +9,11 @@
 //! check words decide between the sizes and the two rotations that fit the
 //! checkerboard.
 use crate::Format;
-use std::collections::{BinaryHeap, HashMap, HashSet};
+use std::collections::{BinaryHeap, HashSet};
 
-use crate::multiformat::numeric::{f32_isize, f32_usize, f64_f32, usize_f32, usize_u32};
+use crate::multiformat::blur::System;
+use crate::multiformat::module_fit::rectangle;
+use crate::multiformat::numeric::{f32_isize, f32_usize, usize_f32, usize_u32};
 use crate::multiformat::patches::{Patch, patches};
 use crate::multiformat::qr_detect::{homography, map};
 use crate::multiformat::sampling::Gray;
@@ -487,253 +489,171 @@ fn grow(
 /// Least-squares homography from lattice to image coordinates.
 fn fit(points: &[(Point, Point)]) -> Option<[f32; 8]> {
     let count = usize_f32(points.len());
-    let mean = |pick: fn(&(Point, Point)) -> Point| {
-        points.iter().fold([0.; 2], |sum, p| {
-            let q = pick(p);
-            [sum[0] + q[0] / count, sum[1] + q[1] / count]
-        })
+    // The centre of one side of the pairs and the mean distance from it.
+    let frame = |side: fn(&(Point, Point)) -> Point| {
+        let centre = [0, 1].map(|k| points.iter().map(|p| side(p)[k]).sum::<f32>() / count);
+        let away = points.iter().map(|p| length(sub(side(p), centre)));
+        (centre, (away.sum::<f32>() / count).max(1e-3))
     };
-    let (from, to) = (mean(|p| p.0), mean(|p| p.1));
-    let spread = |pick: fn(&(Point, Point)) -> Point, centre: Point| {
-        (points
-            .iter()
-            .map(|p| length(sub(pick(p), centre)))
-            .sum::<f32>()
-            / count)
-            .max(1e-3)
-    };
-    let (unit_from, unit_to) = (spread(|p| p.0, from), spread(|p| p.1, to));
-    let mut normal = [[0f64; 9]; 8];
+    let ((from, unit_from), (to, unit_to)) = (frame(|p| p.0), frame(|p| p.1));
+    let mut system = System::<8>::EMPTY;
     for &(p, q) in points {
-        let [x, y] = sub(p, from).map(|c| f64::from(c / unit_from));
-        let [a, b] = sub(q, to).map(|c| f64::from(c / unit_to));
-        for row in [
-            [x, y, 1., 0., 0., 0., -a * x, -a * y, a],
-            [0., 0., 0., x, y, 1., -b * x, -b * y, b],
-        ] {
-            for i in 0..8 {
-                for j in 0..9 {
-                    normal[i][j] += row[i] * row[j];
-                }
-            }
-        }
+        let [x, y] = sub(p, from).map(|c| c / unit_from);
+        let [a, b] = sub(q, to).map(|c| c / unit_to);
+        system.add(&[x, y, 1., 0., 0., 0., -a * x, -a * y], a);
+        system.add(&[0., 0., 0., x, y, 1., -b * x, -b * y], b);
     }
-    for col in 0..8 {
-        let pivot =
-            (col..8).max_by(|&i, &j| normal[i][col].abs().total_cmp(&normal[j][col].abs()))?;
-        if normal[pivot][col].abs() < 1e-9 {
-            return None;
-        }
-        normal.swap(pivot, col);
-        let lead = normal[col];
-        for (i, row) in normal.iter_mut().enumerate() {
-            if i != col {
-                let factor = row[col] / lead[col];
-                for (value, l) in row.iter_mut().zip(lead) {
-                    *value -= factor * l;
-                }
-            }
-        }
-    }
-    let h: [f32; 8] = std::array::from_fn(|i| f64_f32(normal[i][8] / normal[i][i]));
+    let h = system.solve(0., 1e-6)?;
     // Undo the normalization of both sides, through four image points.
-    let unit: [Point; 4] = [[-1., -1.], [1., -1.], [1., 1.], [-1., 1.]];
+    let unit = rectangle([-1., -1., 1., 1.]);
     let source = unit.map(|p| along(from, p, [0.; 2], unit_from, 0.));
     let target = unit.map(|p| along(to, map(&h, p[0], p[1]), [0.; 2], unit_to, 0.));
     homography(source, target)
 }
 
-/// The grayscale value at a point, bilinear; `None` outside the frame.
-fn value(gray: &[u8], [width, height]: [usize; 2], p: Point) -> Option<f32> {
-    let (x, y) = (p[0] - 0.5, p[1] - 0.5);
-    if !(x > -0.5 && y > -0.5 && x < usize_f32(width) - 0.5 && y < usize_f32(height) - 0.5) {
-        return None;
-    }
-    Some(Gray::new(gray, width, height).between([x.max(0.), y.max(0.)]))
-}
-
 /// A lattice with a fitted geometry.
 struct Lattice {
     transform: [f32; 8],
-    /// Measured minus fitted position of every placed dot.
-    residuals: HashMap<[i32; 2], Point>,
-    /// Smallest and largest lattice coordinate per axis.
-    bounds: [[i32; 2]; 2],
-}
-
-fn coordinates(at: [i32; 2]) -> Point {
-    at.map(|c| f32::from(i16::try_from(c).expect("lattice spans stay below 200")))
+    /// Columns and rows, with one that has no dots on every side.
+    size: [usize; 2],
+    /// Measured minus fitted position of the dot on every cell that has one, row by row.
+    dots: Vec<Option<Point>>,
+    /// Dots fall on the cells whose column and row have this sum modulo two.
+    parity: usize,
 }
 
 impl Lattice {
     fn new(dots: &[Dot], nodes: &[Node]) -> Option<Self> {
-        let all: Vec<(Point, Point)> = nodes
-            .iter()
-            .map(|n| (coordinates(n.at), dots[n.dot].center))
+        let [columns, rows] = [0, 1].map(|k| nodes.iter().map(move |node| node.at[k]));
+        let low = [columns.clone().min()?, rows.clone().min()?];
+        let cell = |at: [i32; 2]| [0, 1].map(|k| at[k].abs_diff(low[k]) as usize + 1);
+        let last = cell([columns.max()?, rows.max()?]);
+        let cells: Vec<[usize; 2]> = nodes.iter().map(|node| cell(node.at)).collect();
+        let all: Vec<(Point, Point)> = (cells.iter().zip(nodes))
+            .map(|(cell, node)| (cell.map(usize_f32), dots[node.dot].center))
             .collect();
         let rough = fit(&all)?;
         let module = length(sub(map(&rough, 1., 0.), map(&rough, 0., 0.)));
-        let close: Vec<(Point, Point)> = all
-            .iter()
-            .copied()
-            .filter(|&(p, q)| length(sub(map(&rough, p[0], p[1]), q)) < 0.35 * module)
-            .collect();
+        let mut close = all.clone();
+        close.retain(|&(p, q)| length(sub(map(&rough, p[0], p[1]), q)) < 0.35 * module);
         let transform = if close.len() >= MIN_DOTS && close.len() < all.len() {
             fit(&close)?
         } else {
             rough
         };
-        let residuals = nodes
-            .iter()
-            .map(|n| {
-                let p = coordinates(n.at);
-                (n.at, sub(dots[n.dot].center, map(&transform, p[0], p[1])))
-            })
-            .collect();
-        let bounds = [0, 1].map(|k| {
-            let axis = nodes.iter().map(|n| n.at[k]);
-            [axis.clone().min().unwrap_or(0), axis.max().unwrap_or(0)]
-        });
-        Some(Self {
+        let mut lattice = Self {
             transform,
-            residuals,
-            bounds,
-        })
+            size: last.map(|line| line + 2),
+            dots: Vec::new(),
+            parity: (cells[0][0] + cells[0][1]) % 2,
+        };
+        lattice.dots = vec![None; lattice.size[0] * lattice.size[1]];
+        for ([x, y], (_, center)) in cells.into_iter().zip(all) {
+            lattice.dots[y * lattice.size[0] + x] = Some(sub(center, lattice.fitted([x, y])));
+        }
+        Some(lattice)
     }
 
-    /// The image position of a lattice cell: the fitted one, moved by what the
-    /// dots around it are off.
-    fn position(&self, at: [i32; 2]) -> Point {
-        let p = coordinates(at);
-        let fitted = map(&self.transform, p[0], p[1]);
-        if let Some(&r) = self.residuals.get(&at) {
-            return along(fitted, r, [0.; 2], 1., 0.);
-        }
-        for radius in [2, 4] {
+    fn fitted(&self, at: [usize; 2]) -> Point {
+        let [x, y] = at.map(usize_f32);
+        map(&self.transform, x, y)
+    }
+
+    /// The image position of a cell: the fitted one, moved by what its dot or the dots
+    /// around it are off.
+    fn position(&self, at: [usize; 2]) -> Point {
+        for radius in [0, 2, 4] {
+            let [columns, rows] = [0, 1].map(|k| {
+                let end = (at[k] + radius + 1).min(self.size[k]);
+                at[k].saturating_sub(radius)..end
+            });
             let (mut sum, mut count) = ([0.; 2], 0.);
-            for dy in -radius..=radius {
-                for dx in -radius..=radius {
-                    if let Some(&r) = self.residuals.get(&[at[0] + dx, at[1] + dy]) {
-                        sum = along(sum, r, [0.; 2], 1., 0.);
-                        count += 1.;
-                    }
+            for row in rows {
+                let row = &self.dots[row * self.size[0]..][columns.clone()];
+                for &off in row.iter().flatten() {
+                    sum = along(sum, off, [0.; 2], 1., 0.);
+                    count += 1.;
                 }
             }
             if count > 0. {
-                return along(fitted, sum, [0.; 2], 1. / count, 0.);
+                return along(self.fitted(at), sum, [0.; 2], 1. / count, 0.);
             }
         }
-        fitted
+        self.fitted(at)
     }
 
-    /// Mean value of a disk of a quarter module around a cell.
-    fn disk(&self, gray: &[u8], size: [usize; 2], at: [i32; 2]) -> Option<f32> {
-        let centre = self.position(at);
-        let p = coordinates(at);
-        let origin = map(&self.transform, p[0], p[1]);
-        let u = sub(map(&self.transform, p[0] + 1., p[1]), origin);
-        let v = sub(map(&self.transform, p[0], p[1] + 1.), origin);
+    /// Mean level of a disk of a quarter module around a cell, if the `image` has it.
+    fn disk(&self, image: Gray<'_>, at @ [x, y]: [usize; 2]) -> Option<f32> {
+        let (centre, origin) = (self.position(at), self.fitted(at));
+        let [u, v] = [[x + 1, y], [x, y + 1]].map(|next| sub(self.fitted(next), origin));
         let mut sum = 0.;
         for (i, j) in [(0., 0.), (0.22, 0.), (-0.22, 0.), (0., 0.22), (0., -0.22)] {
-            sum += value(gray, size, along(centre, u, v, i, j))?;
+            sum += image.inside(along(centre, u, v, i, j).map(|at| at - 0.5))?;
         }
         Some(sum / 5.)
     }
-}
 
-/// Dot darkness of every cell of the box `[left, top]` to `[right, bottom]`
-/// widened by one cell, relative to the light cells beside each position.
-struct Samples {
-    origin: [i32; 2],
-    width: usize,
-    dark: Vec<f32>,
-}
-
-impl Samples {
-    fn new(lattice: &Lattice, gray: &[u8], size: [usize; 2], inverted: bool) -> Self {
-        let origin = [lattice.bounds[0][0] - 1, lattice.bounds[1][0] - 1];
-        let span = |k: usize| {
-            usize::try_from(lattice.bounds[k][1] - lattice.bounds[k][0] + 3)
-                .expect("ordered bounds")
-        };
-        let (width, height) = (span(0), span(1));
-        let cell = |x: usize, y: usize| {
-            [
-                origin[0] + i32::try_from(x).expect("below 203"),
-                origin[1] + i32::try_from(y).expect("below 203"),
-            ]
-        };
-        let values: Vec<Option<f32>> = (0..width * height)
+    /// The darkness of every cell that may have a dot, from 0 for that of the cells beside it
+    /// to 1 for that of a dot; light dots count as dark ones if `inverted`.
+    fn darkness(&self, image: Gray<'_>, inverted: bool) -> Vec<f32> {
+        let [width, height] = self.size;
+        let levels: Vec<Option<f32>> = (0..width * height)
             .map(|i| {
-                let v = lattice.disk(gray, size, cell(i % width, i / width))?;
-                Some(if inverted { 255. - v } else { v })
+                let level = self.disk(image, [i % width, i / width])?;
+                Some(if inverted { 255. - level } else { level })
             })
             .collect();
-        let lit = |at: [i32; 2]| (at[0] + at[1]).rem_euclid(2) == 0;
-        let mut ink: Vec<f32> = lattice
-            .residuals
-            .keys()
-            .filter_map(|&at| {
-                let x = usize::try_from(at[0] - origin[0]).ok()?;
-                let y = usize::try_from(at[1] - origin[1]).ok()?;
-                values[y * width + x]
-            })
-            .collect();
+        let dots = levels.iter().zip(&self.dots);
+        let mut ink: Vec<f32> = dots.filter_map(|(level, dot)| dot.and(*level)).collect();
         ink.sort_by(f32::total_cmp);
         let ink = ink.get(ink.len() / 2).copied().unwrap_or(0.);
-        let dark = (0..width * height)
-            .map(|i| {
-                let (x, y) = (i % width, i / width);
-                let Some(v) = values[i] else { return 0. };
-                if !lit(cell(x, y)) {
-                    return 0.;
+        let dark = |i: usize| {
+            let (x, y) = (i % width, i / width);
+            let level = levels[i].filter(|_| (x + y) % 2 == self.parity)?;
+            let beside = [
+                (x.wrapping_sub(1), y),
+                (x + 1, y),
+                (x, y.wrapping_sub(1)),
+                (x, y + 1),
+            ];
+            let (mut light, mut count) = (0., 0.);
+            for (x, y) in beside.into_iter().filter(|&(x, y)| x < width && y < height) {
+                if let Some(level) = levels[y * width + x] {
+                    light += level;
+                    count += 1.;
                 }
-                let (mut light, mut count) = (0., 0.);
-                for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
-                    let nx = x.checked_add_signed(dx).filter(|&n| n < width);
-                    let ny = y.checked_add_signed(dy).filter(|&n| n < height);
-                    if let (Some(nx), Some(ny)) = (nx, ny)
-                        && let Some(l) = values[ny * width + nx]
-                    {
-                        light += l;
-                        count += 1.;
-                    }
-                }
-                let light = if count > 0. { light / count } else { 255. };
-                ((light - v) / (light - ink).max(16.)).clamp(0., 1.)
-            })
-            .collect();
-        Self {
-            origin,
-            width,
-            dark,
-        }
-    }
-
-    fn get(&self, at: [i32; 2]) -> f32 {
-        let x = usize::try_from(at[0] - self.origin[0]).ok();
-        let y = usize::try_from(at[1] - self.origin[1]).ok();
-        match (x, y) {
-            (Some(x), Some(y)) if x < self.width => {
-                self.dark.get(y * self.width + x).copied().unwrap_or(0.)
             }
-            _ => 0.,
-        }
+            let light = if count > 0. { light / count } else { 255. };
+            Some(((light - level) / (light - ink).max(16.)).clamp(0., 1.))
+        };
+        (0..levels.len()).map(|i| dark(i).unwrap_or(0.)).collect()
     }
-}
 
-/// The candidate extents of one axis: as seen, a cell wider on a side whose
-/// edge line may be unlit, or a cell narrower where the edge holds one stray dot.
-fn edges(nodes: &[Node], axis: usize, [low, high]: [i32; 2]) -> [Vec<(i32, i32)>; 2] {
-    let single = |line: i32| nodes.iter().filter(|n| n.at[axis] == line).count() == 1;
-    let side = |line: i32, outward: i32| {
-        let mut options = vec![(line, 0), (line + outward, 1)];
-        if single(line) {
-            options.push((line - outward, 1));
-        }
-        options
-    };
-    [side(low, -1), side(high, 1)]
+    /// First line, number of lines and changes of the extents that a symbol may have along an
+    /// axis: as seen, a line wider on a side whose edge line may be unlit, or a line narrower
+    /// where the edge holds one stray dot.
+    fn extents(&self, axis: usize) -> Vec<(usize, usize, usize)> {
+        let width = self.size[0];
+        let has_one = |line: usize| {
+            let dots = self
+                .dots
+                .iter()
+                .enumerate()
+                .filter(|(_, dot)| dot.is_some());
+            let on_line = dots.filter(|(i, _)| [i % width, i / width][axis] == line);
+            on_line.count() == 1
+        };
+        let last = self.size[axis] - 2;
+        let [mut firsts, mut lasts] = [vec![(1, 0), (0, 1)], vec![(last, 0), (last + 1, 1)]];
+        firsts.extend(has_one(1).then_some((2, 1)));
+        lasts.extend(has_one(last).then_some((last - 1, 1)));
+        let ends = |&(first, a): &(usize, usize)| {
+            lasts
+                .iter()
+                .map(move |&(last, b)| (first, last + 1 - first, a + b))
+        };
+        firsts.iter().flat_map(ends).collect()
+    }
 }
 
 /// Whether a read of the smallest codes has evidence beyond its check words.
@@ -745,100 +665,81 @@ fn plausible(read: &dotcode::Read, dots: usize, positions: usize) -> bool {
         || read.payload.corrected == 0 && 100 * dots >= SMALL_FILL * positions
 }
 
-/// A decoded lattice: the read and the outline of the symbol.
-fn decode(
-    lattice: &Lattice,
-    samples: &Samples,
-    nodes: &[Node],
-) -> Option<(dotcode::Read, [Point; 4])> {
-    let [lefts, rights] = edges(nodes, 0, lattice.bounds[0]);
-    let [tops, bottoms] = edges(nodes, 1, lattice.bounds[1]);
-    let mut boxes = Vec::new();
-    for &(left, a) in &lefts {
-        for &(right, b) in &rights {
-            for &(top, c) in &tops {
-                for &(bottom, d) in &bottoms {
-                    let (Ok(w), Ok(h)) = (
-                        usize::try_from(right - left + 1),
-                        usize::try_from(bottom - top + 1),
-                    ) else {
-                        continue;
-                    };
-                    let changes = a + b + c + d;
-                    if changes <= 2 && dotcode::valid_size(w, h) {
-                        boxes.push((changes, [left, top], [w, h]));
-                    }
-                }
-            }
-        }
-    }
+/// The read of a lattice with this many `dots` and the outline of the symbol.
+fn decode(lattice: &Lattice, dark: &[f32], dots: usize) -> Option<(dotcode::Read, [Point; 4])> {
+    let rows = lattice.extents(1);
+    let mut boxes: Vec<_> = (lattice.extents(0).iter())
+        .flat_map(|&(left, w, a)| {
+            rows.iter()
+                .map(move |&(top, h, b)| (a + b, [left, top], [w, h]))
+        })
+        .filter(|&(changes, _, [w, h])| changes <= 2 && dotcode::valid_size(w, h))
+        .collect();
     boxes.sort_unstable();
-    let mut grid = Vec::new();
     for (_, [left, top], [w, h]) in boxes {
         for turn in 0..4 {
             let (width, height) = if turn % 2 == 0 { (w, h) } else { (h, w) };
             // The lattice cell of the symbol's column and row.
-            let cell = |column: i32, row: i32| {
-                let (w, h) = (
-                    i32::try_from(w).expect("at most 202"),
-                    i32::try_from(h).expect("at most 202"),
-                );
-                match turn {
-                    0 => [left + column, top + row],
-                    1 => [left + w - 1 - row, top + column],
-                    2 => [left + w - 1 - column, top + h - 1 - row],
-                    _ => [left + row, top + h - 1 - column],
-                }
+            let cell = |column: usize, row: usize| match turn {
+                0 => [left + column, top + row],
+                1 => [left + w - 1 - row, top + column],
+                2 => [left + w - 1 - column, top + h - 1 - row],
+                _ => [left + row, top + h - 1 - column],
             };
-            let origin = cell(0, 0);
-            // Dots fall on even cells of the lattice and of the symbol.
-            if (origin[0] + origin[1]).rem_euclid(2) != 0 {
+            // Dots fall on even cells of the symbol.
+            if cell(0, 0).iter().sum::<usize>() % 2 != lattice.parity {
                 continue;
             }
-            grid.clear();
-            for row in 0..height {
-                for column in 0..width {
-                    let at = cell(
-                        i32::try_from(column).expect("at most 202"),
-                        i32::try_from(row).expect("at most 202"),
-                    );
-                    grid.push(samples.get(at));
-                }
-            }
+            let cells = (0..width * height).map(|i| cell(i % width, i / width));
+            let grid: Vec<f32> = cells.map(|[x, y]| dark[y * lattice.size[0] + x]).collect();
             if let Some(read) = dotcode::decode_grid(&grid, width, height)
-                && plausible(&read, nodes.len(), width * height / 2)
+                && plausible(&read, dots, width * height / 2)
             {
-                let edge = |n: usize| usize_f32(n) - 0.5;
-                let corners = [
-                    [-0.5, -0.5],
-                    [edge(width), -0.5],
-                    [edge(width), edge(height)],
-                    [-0.5, edge(height)],
-                ];
-                let polygon = corners.map(|[x, y]| {
-                    let o = coordinates(origin);
-                    let ex = sub(coordinates(cell(1, 0)), o);
-                    let ey = sub(coordinates(cell(0, 1)), o);
-                    let p = along(o, ex, ey, x, y);
-                    map(&lattice.transform, p[0], p[1])
-                });
-                return Some((read, polygon));
+                let ends = [left, top, left + w, top + h].map(|end| usize_f32(end) - 0.5);
+                let mut corners = rectangle(ends);
+                corners.rotate_left(turn);
+                return Some((read, corners.map(|[x, y]| map(&lattice.transform, x, y))));
             }
         }
     }
     None
 }
 
+/// The lattices of the `dots` that are not `claimed`, the largest ones first.
+fn lattices(dots: &[Dot], size: [usize; 2], mut claimed: Vec<bool>) -> Vec<Vec<Node>> {
+    let near = Neighbours::new(dots, size);
+    let mut taken = vec![0; dots.len()];
+    let mut lattices = Vec::new();
+    for seed in 0..dots.len() {
+        // A lattice from a dot of one that stayed small would stay small too.
+        if claimed[seed] || taken[seed] > 0 {
+            continue;
+        }
+        let Some(first) = basis(dots, &near, seed) else {
+            continue;
+        };
+        let nodes = grow(dots, &near, seed, first, &claimed, &mut taken);
+        if nodes.len() >= MIN_DOTS {
+            for node in &nodes {
+                claimed[node.dot] = true;
+            }
+            lattices.push(nodes);
+        }
+    }
+    lattices.sort_by_key(|nodes| std::cmp::Reverse(nodes.len()));
+    lattices
+}
+
 /// Read `DotCode` symbols from the binary images.
 pub fn detect(
     width: usize,
     height: usize,
-    regions: &mut regions::Regions,
     images: &mut binarization::Images<'_>,
     scanner: usize,
 ) -> (Vec<Detection>, bool) {
     let size = [width, height];
     let gray = images.gray();
+    let image = Gray::new(gray, width, height);
     let mut results: Vec<Detection> = Vec::new();
     let mut limited = false;
     if width == 0 || height == 0 {
@@ -870,57 +771,31 @@ pub fn detect(
         if dots.len() < MIN_DOTS {
             continue;
         }
-        let near = Neighbours::new(&dots, size);
-        let mut claimed: Vec<bool> = dots
-            .iter()
-            .map(|d| {
-                results
-                    .iter()
-                    .any(|r| regions::inside(&r.polygon, d.center))
-            })
-            .collect();
-        let mut taken = vec![0; dots.len()];
-        let mut lattices = Vec::new();
-        for seed in 0..dots.len() {
-            // A lattice from a dot of one that stayed small would stay small too.
-            if claimed[seed] || taken[seed] > 0 {
-                continue;
-            }
-            let Some(first) = basis(&dots, &near, seed) else {
-                continue;
-            };
-            let nodes = grow(&dots, &near, seed, first, &claimed, &mut taken);
-            if nodes.len() >= MIN_DOTS {
-                for node in &nodes {
-                    claimed[node.dot] = true;
-                }
-                lattices.push(nodes);
-            }
-        }
-        lattices.sort_by_key(|nodes| std::cmp::Reverse(nodes.len()));
+        let is_read = |dot: &Dot| {
+            let mut reads = results.iter();
+            reads.any(|read| regions::inside(&read.polygon, dot.center))
+        };
+        let claimed = dots.iter().map(is_read).collect();
+        let lattices = lattices(&dots, size, claimed);
         limited |= lattices.len() > MAX_PATCHES;
         for nodes in lattices.iter().take(MAX_PATCHES) {
             let Some(lattice) = Lattice::new(&dots, nodes) else {
                 continue;
             };
-            let [w, h] = lattice.bounds.map(|b| b[1] - b[0] + 1);
+            let [w, h] = lattice.size.map(|lines| lines - 2);
             // About half of the positions of a symbol carry a dot.
-            let positions = usize::try_from(w * h / 2).unwrap_or(usize::MAX);
-            if w < 4 || h < 4 || 10 * nodes.len() < 3 * positions {
+            if w < 4 || h < 4 || 10 * nodes.len() < 3 * (w * h / 2) {
                 continue;
             }
-            let samples = Samples::new(&lattice, gray, size, inverted);
-            let Some((read, polygon)) = decode(&lattice, &samples, nodes) else {
-                continue;
-            };
-            let share = usize_f32(read.payload.corrected) / usize_f32(read.check_words.max(1));
-            regions.add(Format::DotCode, polygon, 1. - share.min(1.), nodes.len());
-            results.push(Detection::from_payload(
-                Format::DotCode,
-                read.payload,
-                polygon,
-                nodes.len(),
-            ));
+            let dark = lattice.darkness(image, inverted);
+            if let Some((read, polygon)) = decode(&lattice, &dark, nodes.len()) {
+                results.push(Detection::from_payload(
+                    Format::DotCode,
+                    read.payload,
+                    polygon,
+                    nodes.len(),
+                ));
+            }
         }
     }
     (results, limited)
@@ -975,8 +850,7 @@ mod tests {
                     // Low and the modes above it.
                     for scanner in [0, 1] {
                         let mut images = binarization::Images::new(&gray, side, side);
-                        let mut regions = regions::Regions::default();
-                        let (reads, _) = detect(side, side, &mut regions, &mut images, scanner);
+                        let (reads, _) = detect(side, side, &mut images, scanner);
                         let texts: Vec<&str> = reads.iter().map(|r| r.text.as_str()).collect();
                         assert_eq!(
                             texts,
@@ -992,8 +866,7 @@ mod tests {
     /// How many symbols a square image of this `side` has.
     fn count(gray: &[u8], side: usize) -> usize {
         let mut images = binarization::Images::new(gray, side, side);
-        let mut regions = regions::Regions::default();
-        detect(side, side, &mut regions, &mut images, 1).0.len()
+        detect(side, side, &mut images, 1).0.len()
     }
 
     #[test]

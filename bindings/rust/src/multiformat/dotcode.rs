@@ -175,42 +175,28 @@ fn reserve(ecc: usize) -> usize {
     if ecc <= 6 { 2 } else { 1 }
 }
 
-/// Correct one Reed-Solomon block; returns the changed words.
-fn correct(words: &[Word], ecc: usize, out: &mut [usize]) -> Option<usize> {
+/// The values of a Reed-Solomon block after correction.
+fn correct(words: &[Word], ecc: usize) -> Option<Vec<usize>> {
     let invalid: Vec<usize> = (0..words.len()).filter(|&i| words[i].invalid).collect();
     let mut weakest: Vec<usize> = (0..words.len()).collect();
     weakest.sort_by(|&a, &b| {
-        (!words[a].invalid, words[a].margin)
-            .partial_cmp(&(!words[b].invalid, words[b].margin))
-            .unwrap_or(std::cmp::Ordering::Equal)
+        let [a, b] = [a, b].map(|i| (!words[i].invalid, words[i].margin));
+        a.0.cmp(&b.0).then(a.1.total_cmp(&b.1))
     });
     let budget = ecc - reserve(ecc);
     // Invalid patterns as erasures, then as guesses, then the least certain
     // half of the check words' worth.
     let attempts: [&[usize]; 3] = [&invalid, &[], &weakest[..(ecc / 2).min(weakest.len())]];
-    for erasures in attempts {
-        if erasures.len() > budget {
-            continue;
-        }
+    let mut attempts = attempts
+        .into_iter()
+        .filter(|erasures| erasures.len() <= budget);
+    attempts.find_map(|erasures| {
         let mut code: Vec<usize> = words.iter().map(|w| w.value).collect();
-        if reed_prime::correct_dots(&mut code, ecc, erasures).is_none() {
-            continue;
-        }
-        let errors = (0..code.len())
-            .filter(|i| code[*i] != words[*i].value && !erasures.contains(i))
-            .count();
-        if errors * 2 + erasures.len() > budget {
-            continue;
-        }
-        let changed = code
-            .iter()
-            .zip(words)
-            .filter(|(a, b)| **a != b.value)
-            .count();
-        out.copy_from_slice(&code);
-        return Some(changed);
-    }
-    None
+        reed_prime::correct_dots(&mut code, ecc, erasures)?;
+        let is_error = |i: &usize| code[*i] != words[*i].value && !erasures.contains(i);
+        let errors = (0..code.len()).filter(is_error).count();
+        (errors * 2 + erasures.len() <= budget).then_some(code)
+    })
 }
 
 /// A decoded symbol.
@@ -220,55 +206,40 @@ pub struct Read {
     pub check_words: usize,
 }
 
-/// Decode a grid of `width` columns and `height` rows. `dots` holds the
+/// Decode a grid of `width` columns and `height` rows, a [`valid_size`]. `dots` holds the
 /// darkness of every position, row-major, with the threshold at one half;
 /// positions with an odd sum of column and row are not read.
 pub fn decode_grid(dots: &[f32], width: usize, height: usize) -> Option<Read> {
-    if !valid_size(width, height) || dots.len() != width * height {
-        return None;
-    }
     let stream: Vec<f32> = positions(width, height).iter().map(|&i| dots[i]).collect();
     let data = data_words(stream.len())?;
     let ecc = 3 + data / 2;
-    let mask = usize::from(stream[0] > 0.5) * 2 + usize::from(stream[1] > 0.5);
     let mut words = vec![Word {
-        value: mask,
+        value: usize::from(stream[0] > 0.5) * 2 + usize::from(stream[1] > 0.5),
         invalid: false,
         margin: (stream[0] - 0.5).abs().min((stream[1] - 0.5).abs()),
     }];
-    words.extend(
-        stream[2..]
-            .as_chunks::<WORD>()
-            .0
-            .iter()
-            .take(data + ecc)
-            .map(|w| word(w)),
-    );
-    if words.len() != 1 + data + ecc {
-        return None;
-    }
+    let printed = stream[2..].as_chunks::<WORD>().0.iter();
+    words.extend(printed.take(data + ecc).map(|dots| word(dots)));
     // A quarter of invalid patterns exceeds the capacity of every code.
     if words.iter().filter(|w| w.invalid).count() > ecc {
         return None;
     }
     let step = words.len().div_ceil(BLOCK);
     let mut code = vec![0; words.len()];
-    let mut corrected = 0;
     for start in 0..step {
         let block: Vec<Word> = words.iter().skip(start).step_by(step).copied().collect();
         let block_data = (1 + data - start).div_ceil(step);
-        let mut out = vec![0; block.len()];
-        corrected += correct(&block, block.len() - block_data, &mut out)?;
-        for (i, value) in out.into_iter().enumerate() {
-            code[start + i * step] = value;
+        let block = correct(&block, block.len() - block_data)?;
+        for (value, corrected) in code[start..].iter_mut().step_by(step).zip(block) {
+            *value = corrected;
         }
     }
-    corrected -= forced_corners(&stream, &words, &code);
-    let mask = code[0];
-    let weight = *[0, 3, 7, 17].get(mask)?;
-    let message: Vec<usize> = code[1..=data]
-        .iter()
-        .enumerate()
+    let is_damaged =
+        |&i: &usize| code[i] != words[i].value && !(i > 0 && has_dots(&stream, i, code[i]));
+    let corrected = (0..code.len()).filter(is_damaged).count();
+    let weight = *[0, 3, 7, 17].get(code[0])?;
+    let message = code[1..=data].iter().enumerate();
+    let message: Vec<usize> = message
         .map(|(j, &c)| (c + GF - j * weight % GF) % GF)
         .collect();
     Some(Read {
@@ -280,23 +251,16 @@ pub fn decode_grid(dots: &[f32], width: usize, height: usize) -> Option<Read> {
     })
 }
 
-/// The corrected codewords whose only difference from the dots as read is a
-/// printed corner: the mask variants 4 to 7 print the six corners whether their
-/// codewords have a dot there or not, so these corrections are no damage.
-fn forced_corners(stream: &[f32], words: &[Word], code: &[usize]) -> usize {
-    let corners = stream.len() - 6;
-    (1..words.len())
-        .filter(|&i| {
-            code[i] != words[i].value && {
-                let first = 2 + (i - 1) * WORD;
-                (0..WORD).all(|k| {
-                    let printed = DOT_PATTERNS[code[i]] >> (WORD - 1 - k) & 1 == 1;
-                    let read = stream[first + k] > 0.5;
-                    read == printed || read && first + k >= corners
-                })
-            }
-        })
-        .count()
+/// Whether the dots read of codeword `at` are those of `value`, but for printed corners: the
+/// mask variants 4 to 7 print the six corners whether their codewords have a dot there or
+/// not, so these are no damage.
+fn has_dots(stream: &[f32], at: usize, value: usize) -> bool {
+    let first = 2 + (at - 1) * WORD;
+    (0..WORD).all(|k| {
+        let printed = DOT_PATTERNS[value] >> (WORD - 1 - k) & 1 == 1;
+        let read = stream[first + k] > 0.5;
+        read == printed || read && first + k >= stream.len() - 6
+    })
 }
 
 /// Code set of the message state machine.
@@ -314,8 +278,8 @@ struct Message<'a> {
     bytes: Vec<u8>,
     text: String,
     segment: usize,
-    eci: usize,
-    declared_eci: bool,
+    /// The character set that the message names.
+    eci: Option<usize>,
     /// Pending base-103 digits of the binary set.
     binary: Vec<usize>,
     /// Bytes still missing of an ECI number in binary data, and those read.
@@ -340,9 +304,13 @@ impl Message<'_> {
             .extend([b'0' + low(value / 10), b'0' + low(value % 10)]);
     }
 
-    /// One character of set A or B; `upper` adds 128.
+    /// The next codeword as a character of set A or B; `upper` adds 128.
     fn character(&mut self, set: Set, upper: bool) -> Option<()> {
         let value = self.next()?;
+        self.put(set, value, upper)
+    }
+
+    fn put(&mut self, set: Set, value: usize, upper: bool) -> Option<()> {
         let byte = match (set, value) {
             (Set::A, 64..96) => low(value) - 64,
             (_, 0..96) => low(value) + 32,
@@ -373,8 +341,7 @@ impl Message<'_> {
             (first - 40) * GF * GF + second * GF + third + 40
         };
         self.flush_text()?;
-        self.eci = eci;
-        self.declared_eci = true;
+        self.eci = Some(eci);
         Some(())
     }
 
@@ -382,7 +349,7 @@ impl Message<'_> {
         if self.segment < self.bytes.len() {
             self.text.push_str(&encoding::decode_segment(
                 &self.bytes[self.segment..],
-                self.declared_eci.then_some(self.eci),
+                self.eci,
             )?);
             self.segment = self.bytes.len();
         }
@@ -422,8 +389,7 @@ impl Message<'_> {
                 } else {
                     self.binary_eci = None;
                     self.flush_text()?;
-                    self.eci = number;
-                    self.declared_eci = true;
+                    self.eci = Some(number);
                 }
             }
             None => match byte {
@@ -448,23 +414,9 @@ impl Message<'_> {
             (Set::C, 106) | (Set::A, 102) => return Some(Set::B),
             (Set::A | Set::B, 103..=105) => self.pairs(value - 101)?,
             (Set::A | Set::B, 106) => return Some(Set::C),
-            (Set::A, 0..96) => {
-                self.bytes
-                    .push(low(if value < 64 { value + 32 } else { value - 64 }));
-            }
+            (Set::A, 0..96) | (Set::B, 0..=100) => self.put(set, value, false)?,
             (Set::A, 96..=101) => self.characters(Set::B, value - 95)?,
-            (Set::B, 0..96) => self.bytes.push(low(value + 32)),
-            (Set::B, 96) => self.bytes.extend(b"\r\n"),
-            (Set::B, 97) => self.bytes.push(9),
-            (Set::B, 98..=100) => self.bytes.push(low(value - 70)),
             (Set::B, 101) => self.character(Set::A, false)?,
-            (Set::A | Set::B | Set::C, 107) => self.bytes.push(29),
-            (Set::A | Set::B | Set::C, 108) => self.extended_channel()?,
-            // Reader initialisation is only meaningful in the first position.
-            (Set::A | Set::B | Set::C, 109) => {}
-            (Set::A | Set::B | Set::C, 110) => self.character(Set::A, true)?,
-            (Set::A | Set::B | Set::C, 111) => self.character(Set::B, true)?,
-            (Set::A | Set::B | Set::C, 112) => return Some(Set::Binary),
             (Set::Binary, 0..103) => {
                 self.binary.push(value);
                 if self.binary.len() == 6 {
@@ -483,6 +435,13 @@ impl Message<'_> {
                     _ => return Some(Set::C),
                 }
             }
+            (_, 107) => self.bytes.push(29),
+            (_, 108) => self.extended_channel()?,
+            // Reader initialisation is only meaningful in the first position.
+            (_, 109) => {}
+            (_, 110) => self.character(Set::A, true)?,
+            (_, 111) => self.character(Set::B, true)?,
+            (Set::A | Set::B | Set::C, 112) => return Some(Set::Binary),
             _ => return None,
         }
         Some(set)
@@ -531,8 +490,7 @@ fn parse(words: &[usize]) -> Option<Payload> {
         bytes: Vec::new(),
         text: String::new(),
         segment: 0,
-        eci: 3,
-        declared_eci: false,
+        eci: None,
         binary: Vec::new(),
         binary_eci: None,
     };
@@ -584,7 +542,7 @@ fn parse(words: &[usize]) -> Option<Payload> {
         return None;
     }
     message.flush_text()?;
-    let gs1 = digits_first && !message.declared_eci && message.bytes.len() > 2;
+    let gs1 = digits_first && message.eci.is_none() && message.bytes.len() > 2;
     Some(Payload {
         syntax: if gs1 { Syntax::Gs1 } else { Syntax::Plain },
         reader_initialization,
