@@ -598,7 +598,9 @@ fn a_symbol_in_uneven_light_is_read() {
     }
     // The paper goes on as it is at the end of the image.
     let left = |x: f64| shadow(0.2, 0.3, x);
-    assert_eq!(read_in(left, A1B2C3, 2), ["A1B2C3"]);
+    for beside in 0..5 {
+        assert_eq!(read_in(left, A1B2C3, beside), ["A1B2C3"], "{beside}");
+    }
 }
 
 #[test]

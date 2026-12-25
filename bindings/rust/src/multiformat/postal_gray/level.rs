@@ -122,7 +122,7 @@ fn spread(cells: &[u8], width: usize, none: u8, pick: impl Fn(u8, u8) -> u8) -> 
     for (out, line) in lines.zip(cells.chunks_exact(width)) {
         out[REACH..][..width].copy_from_slice(line);
     }
-    // From each cell on, twice as many to the right and then down with every step.
+    // From each cell on, more and more to the right and then down, without a gap.
     for step in STEPS.into_iter().chain(STEPS.map(|step| step * row)) {
         let pairs = wide.iter().zip(&wide[step..]);
         wide = pairs.map(|(&a, &b)| pick(a, b)).collect();

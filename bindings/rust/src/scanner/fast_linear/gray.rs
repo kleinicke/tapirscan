@@ -70,9 +70,9 @@ fn paper(row: &[f32], seen: &Range<usize>, length: usize) -> Vec<f32> {
 }
 
 /// `rows` along the bars between the samples `inner` in even light, each divided by the level of
-/// its paper, which beyond the outer bars counts as between them and those beside them. Also
-/// whether the image, of which the samples `seen` are, shows paper as light there in every row.
-/// `None` if the light is nearly even or no bars are in the middle.
+/// its paper. Beyond the outer bars the level stays as just within them. The flag tells whether
+/// the paper beside them lies in the image, of which the samples `seen` are, and is nearly as
+/// light in every row. `None` if the light is nearly even or no bars are in the middle.
 fn in_even_light(
     rows: &[Vec<f32>],
     inner: [usize; 2],
@@ -80,11 +80,9 @@ fn in_even_light(
 ) -> Option<(Vec<Vec<f32>>, bool)> {
     /// Least ratio of the lightest to the darkest paper.
     const UNEVEN: f32 = 1.4;
-    /// The darkest paper that shows bars, the level that all paper gets, and the lightest one
-    /// beyond the bars.
+    /// The darkest paper that shows bars, and the level that all paper gets.
     const BLACK: f32 = 30.;
     const EVEN: f32 = 215.;
-    const MOST: f32 = 400.;
     /// Usual distances between two bars to look at beyond them, and the least share of the light
     /// between them there.
     const BEYOND: f64 = 2.;
@@ -94,9 +92,11 @@ fn in_even_light(
         return None;
     }
     let even = |row: &[f32], paper: &[f32]| -> Vec<f32> {
-        let levels = row.iter().zip(paper);
-        let even = levels.map(|(v, paper)| (v * EVEN / paper.max(BLACK)).min(MOST));
-        even.collect()
+        let mut even = vec![EVEN; row.len()];
+        for i in seen.clone() {
+            even[i] = row[i] * EVEN / paper[i].max(BLACK);
+        }
+        even
     };
     let row = mean(rows);
     let all = paper(&row, seen, length);
@@ -132,9 +132,6 @@ fn in_even_light(
 /// The first and the third of the dark lines around the middle of `inner` in `row`, without a
 /// wide gap between them, the last but two and the last, and their usual distance.
 fn bars_in_the_middle(row: &[f32], inner: [usize; 2]) -> Option<([usize; 4], f64)> {
-    /// Least width of the gap in usual distances, and fewest lines, more than many textures have.
-    const GAP: f64 = 3.;
-    const LEAST: usize = 8;
     let [low, high] = extremes(&row[inner[0]..inner[1]]);
     let bars = dark_lines(row, SWING * (high - low));
     let within = |bar: &&usize| (inner[0]..=inner[1]).contains(bar);
@@ -145,7 +142,7 @@ fn bars_in_the_middle(row: &[f32], inner: [usize; 2]) -> Option<([usize; 4], f64
         .chunk_by(|a, b| usize_f64(b - a) < GAP * distance)
         .find(|bars| (bars[0]..=bars[bars.len() - 1]).contains(&middle))?;
     let last = bars.len() - 1;
-    (bars.len() >= LEAST).then(|| ([bars[0], bars[2], bars[last - 2], bars[last]], distance))
+    (bars.len() >= FEW_BARS).then(|| ([bars[0], bars[2], bars[last - 2], bars[last]], distance))
 }
 
 /// The sum of `rows` across box `q` between the shares `ends` of its length, each sampled
@@ -264,7 +261,8 @@ fn samples_in_image(im: Gray<'_>, q: Quad, pad: f64, count: usize) -> Option<Ran
     let inside = |i: &usize| {
         let share = usize_f64(*i) / usize_f64(count - 1);
         let [x, y] = point(q, share * (1. + 2. * pad) - pad, 0.5);
-        (0. ..usize_f64(im.width)).contains(&x) && (0. ..usize_f64(im.height)).contains(&y)
+        let [right, bottom] = [im.width, im.height].map(|side| usize_f64(side - 1));
+        (0. ..=right).contains(&x) && (0. ..=bottom).contains(&y)
     };
     Some((0..count).find(inside)?..(0..count).rfind(inside)? + 1)
 }
@@ -1173,7 +1171,7 @@ fn read_gray_box(
             )
         })
         .or_else(|| {
-            // Beside bars that go on in the dark the paper does not show.
+            // Where no light paper shows beside the bars, more of them may follow: that takes a check.
             let seen = samples_in_image(im, q, PAD, count)?;
             let (rows, whole) = in_even_light(&rows, [from, to], &seen)?;
             let symbologies = if whole { symbologies } else { &checked };

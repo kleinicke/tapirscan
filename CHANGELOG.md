@@ -52,6 +52,8 @@ which were kept apart while the scanner was developed:
 - **Uneven light**: codes in a shadow, at its edge or in uneven light are read more often, above all
   stacked DataBar and, in Medium, bar codes of every kind.
 - **Wide gaps**: Code 39, Codabar and Code 11 are read with wide gaps between the characters.
+- **Postal codes** that are blurred, seen at an angle or crossed by the edge of a shadow are read more
+  often in Medium, and searching for all of them takes less work.
 - MSI Plessey is read without a check digit and from one digit on, ITF from two digits on.
 - MicroPDF417 codes that hold Code 128 or GS1 data, a lot or serial number, or a 05 or 06 macro, and
   MaxiCode symbols that hold only the address are read. Before, they were left out.

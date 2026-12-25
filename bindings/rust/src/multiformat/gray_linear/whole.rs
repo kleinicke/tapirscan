@@ -258,8 +258,7 @@ impl<'a> Whole<'a> {
             };
             // Many characters, as a dash of Code 11, begin like the stop pattern, and go for it
             // where its last bar would lie on blank paper, a cover or a fading print.
-            let single = symbology == Symbology::Code11 || !symbology.has_check();
-            if ends.residual > most || single && ends.contrast < 0.5 {
+            if ends.residual > most || !symbology.has_check() && ends.contrast < 0.5 {
                 return false;
             }
         }
