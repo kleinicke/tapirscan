@@ -270,7 +270,7 @@ fn keep_one_per_symbol(mut reads: Vec<Read>, image: Gray<'_>) -> Vec<Read> {
                 && (geometry::overlap_quads(&k.polygon, &r.polygon).0 > 0.
                     || short(&r.polygon) < 0.5 * short(&k.polygon)
                     || short(&k.polygon) < 0.5 * short(&r.polygon)
-                    || linear_duplicates::strips(k.polygon, r.polygon, image))
+                    || linear_duplicates::parts_of_one(k.polygon, r.polygon, image))
         });
         if !duplicate {
             kept.push(r);

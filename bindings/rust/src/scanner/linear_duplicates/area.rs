@@ -230,65 +230,6 @@ impl Area {
         (m[0] - o[0]) * -self.axis[1] + (m[1] - o[1]) * self.axis[0]
     }
 
-    /// Whether `other`, grown from a read of the same payload, continues this symbol across an
-    /// interruption such as glare: scan axes within 8 degrees (skewed reads), symbol start and end
-    /// within 4% of the length along the scan axis, and the gap still carrying the bar pattern of
-    /// the facing edge: on every row, or, if the areas are less than 6% of the length apart across
-    /// the bars, in its middle (at least 10% of the energy and three of eight blocks agreeing).
-    pub(super) fn adjoins(&self, other: &Self, evidence: &mut Evidence<'_>) -> bool {
-        if (self.axis[0] * other.axis[1] - self.axis[1] * other.axis[0]).abs()
-            > 8_f64.to_radians().sin()
-        {
-            return false;
-        }
-        let along = |p: [f64; 2]| p[0] * self.axis[0] + p[1] * self.axis[1];
-        let tolerance = 0.04 * self.length.max(other.length);
-        // Extent along the scan axis, whichever direction each read was decoded in.
-        let extent = |a: &Self| {
-            let (x, y) = (
-                along(lerp(a.top.a, a.bottom.a, 0.5)),
-                along(lerp(a.top.b, a.bottom.b, 0.5)),
-            );
-            (x.min(y), x.max(y))
-        };
-        let ((s0, s1), (o0, o1)) = (extent(self), extent(other));
-        if (s0 - o0).abs() > tolerance || (s1 - o1).abs() > tolerance {
-            return false;
-        }
-        // Closest corners: a skewed read grows a slanted edge.
-        let span = |q: &Quad| levels(&q.map(|p| self.depth(&Scan { a: p, b: p })));
-        let ((a0, a1), (b0, b1)) = (span(&self.polygon), span(&other.polygon));
-        let below = b0 >= a1;
-        let gap = if below { b0 - a1 } else { a0 - b1 };
-        if gap <= 0. {
-            return true;
-        }
-        // The facing edge moved to the middle of the gap must still show its bars; a printed
-        // separator or paper between two equal labels carries none.
-        let (near, sign) = if below {
-            (self.bottom, 1.)
-        } else {
-            (self.top, -1.)
-        };
-        let normal = [-self.axis[1] * sign, self.axis[0] * sign];
-        let moved = |by| Scan {
-            a: offset(near.a, normal, by),
-            b: offset(near.b, normal, by),
-        };
-        if gap >= 0.06 * self.length.max(other.length) {
-            let far = moved(gap);
-            return evidence.connected([near.a, near.b], [far.a, far.b]);
-        }
-        let middle = moved(gap * 0.5);
-        let (Some(reference), Some(row)) = (near.profile(evidence), middle.profile(evidence))
-        else {
-            return false;
-        };
-        let (reference, row) = (centered(&reference), centered(&row));
-        let energy = |values: &Row| values.iter().map(|v| v * v).sum::<f64>();
-        energy(&row) >= 0.1 * energy(&reference) && agreement(&reference, &row).0 >= 3
-    }
-
     /// Extend this area over an adjoining one.
     pub(super) fn absorb(&mut self, other: &Self) {
         for scan in [other.top, other.bottom] {

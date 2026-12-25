@@ -2,60 +2,6 @@ use super::*;
 use crate::Format;
 
 #[test]
-fn contrast_shortcut_preserves_boundary_and_budget_semantics() {
-    for contrast in [0_u8, 23, 24, 200] {
-        let mut pixels = vec![0; 80 * 64];
-        for y in 0..64 {
-            for x in 0..80 {
-                pixels[y * 80 + x] = if (x / 3 + y / 5) % 2 == 0 {
-                    20
-                } else {
-                    20 + contrast
-                };
-            }
-        }
-        let image = Gray {
-            data: &pixels,
-            width: 80,
-            height: 64,
-        };
-        for left in [
-            [0., 0.],
-            [2., 2.],
-            [40., 31.],
-            [-0.49, 10.],
-            [-1., 20.],
-            [79.4, 63.4],
-        ] {
-            for right in [
-                [79., 63.],
-                [70., 10.],
-                [2., 2.],
-                [-1., 0.],
-                [80., 64.],
-                [40., 31.],
-            ] {
-                for budget in [0, 63, 64, 128, 4096] {
-                    let mut reference = Evidence {
-                        image,
-                        remaining: budget,
-                    };
-                    let mut candidate = Evidence {
-                        image,
-                        remaining: budget,
-                    };
-                    assert_eq!(
-                        candidate.has_contrast([left, right]),
-                        reference.bits([left, right]).is_some()
-                    );
-                    assert_eq!(candidate.remaining, reference.remaining);
-                }
-            }
-        }
-    }
-}
-
-#[test]
 fn continuous_bands_merge_but_separators_preserve_products() {
     let mut pixels = vec![255; 460 * 460];
     for y in 20..420 {
@@ -187,6 +133,36 @@ fn a_wide_faint_band_far_from_both_reads_does_not_split_one_symbol() {
         };
         let reads = merge_output(vec![read(60.), read(560.)], image);
         assert_eq!(reads.len(), count, "{ink}");
+    }
+}
+
+/// Two labels lie on paper or on a dark ground; ink, unlike paper, covers a part of one label.
+#[test]
+fn a_strip_between_equal_reads_parts_labels_and_not_the_parts_of_one() {
+    const STRIP: usize = 6;
+    for (heights, level, count) in [
+        ([30, 30], 240, 2),
+        ([60, 60], 240, 2),
+        ([60, 60], 20, 2),
+        ([60, 20], 240, 2),
+        ([60, 20], 20, 1),
+    ] {
+        let tops = [20, 20 + heights[0] + STRIP];
+        let rows = (0..2).flat_map(|i| tops[i]..tops[i] + heights[i]);
+        let mut pixels = banded(320, 160, 60, rows);
+        pixels[(tops[1] - STRIP) * 320..tops[1] * 320].fill(level);
+        let image = Gray {
+            data: &pixels,
+            width: 320,
+            height: 160,
+        };
+        let read = |i: usize| {
+            let [y, bottom] = [tops[i], tops[i] + heights[i]].map(usize_f64);
+            let polygon = [[60., y], [252., y], [252., bottom], [60., bottom]];
+            Read::ean13([4, 0, 0, 6, 3, 8, 1, 3, 3, 3, 9, 3, 1], polygon, 7)
+        };
+        let reads = merge_output(vec![read(0), read(1)], image);
+        assert_eq!(reads.len(), count, "{heights:?} {level}");
     }
 }
 

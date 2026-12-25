@@ -21,6 +21,41 @@ fn length(q: Quad) -> f64 {
     let [a, b] = line(q);
     distance(a, b)
 }
+fn centre([a, b]: Row) -> [f64; 2] {
+    midpoint(a, b)
+}
+/// The sides of the outlines `a` and `b` that face each other across the bars, both from the same
+/// end of the bars, or one side twice if the outlines overlap; `None` if they do not line up.
+fn facing(a: Quad, b: Quad) -> Option<[Row; 2]> {
+    /// Greatest shift along the bars' row, in lengths of the outlines, and sine of their angle.
+    const SHIFT: f64 = 0.06;
+    const TURN: f64 = 0.14;
+    let across = |[p, q]: Row| [q[0] - p[0], q[1] - p[1]];
+    let dot = |u: [f64; 2], v: [f64; 2]| u[0] * v[0] + u[1] * v[1];
+    let u = across(line(a));
+    let b = if dot(u, across(line(b))) < 0. {
+        [b[2], b[3], b[0], b[1]]
+    } else {
+        b
+    };
+    let centres = [a, b].map(|q| centre(line(q)));
+    let side = |of: Quad, to: [f64; 2]| {
+        let sides = [[of[0], of[1]], [of[3], of[2]]];
+        let nearer = distance(centre(sides[0]), to) < distance(centre(sides[1]), to);
+        sides[usize::from(!nearer)]
+    };
+    let [near, far] = [side(a, centres[1]), side(b, centres[0])];
+    let v = across(far);
+    let most = length(a).max(length(b)).powi(2);
+    let apart = |end: usize| dot(across([near[end], far[end]]), u).abs() > SHIFT * most;
+    if apart(0) || apart(1) || (u[0] * v[1] - u[1] * v[0]).abs() > TURN * most {
+        return None;
+    }
+    let gap = across([centre(near), centre(far)]);
+    let overlap = dot(gap, across(centres)) <= 0.;
+    Some([near, if overlap { near } else { far }])
+}
+
 struct Evidence<'a> {
     image: Gray<'a>,
     remaining: usize,
@@ -53,36 +88,58 @@ impl Evidence<'_> {
         })
     }
 
-    /// Whether [`Self::bits`] has a value, at the same cost to the budget.
-    fn has_contrast(&mut self, row: Row) -> bool {
-        let Some(remaining) = self.remaining.checked_sub(PROFILE) else {
+    /// Whether the outlines `a` and `b` of equal reads are close parts of one label: no strip of
+    /// bare paper lies between them. A crease, a stain or tape hides bars, too, but does not part
+    /// two labels, unless it leaves two parts of about equal height: then it is the ground
+    /// between two labels.
+    fn parts_of_one(&mut self, a: Quad, b: Quad) -> bool {
+        /// Greatest distance across the bars, in lengths of the label.
+        const APART: f64 = 0.1;
+        /// Least share of the variance across the bars on a row that shows any print.
+        const PRINT: f64 = 0.03;
+        /// Least height of the lower part, in heights of the other, if they are two labels.
+        const ALIKE: f64 = 0.6;
+        let Some([near, far]) = facing(a, b) else {
             return false;
         };
-        self.remaining = remaining;
-        let (mut lo, mut hi) = (255_f64, 0_f64);
-        [0, PROFILE - 1]
-            .iter()
-            .all(|&end| self.pixel(sample(row, end)).is_some())
-            && (0..PROFILE)
-                .filter_map(|i| self.pixel(sample(row, i)))
-                .any(|value| {
-                    (lo, hi) = (lo.min(value), hi.max(value));
-                    hi - lo >= LEAST_CONTRAST
-                })
+        let row = line(a);
+        let apart = distance(centre(near), centre(far));
+        if apart < 1. || apart > APART * distance(row[0], row[1]) {
+            return apart < 1.;
+        }
+        let Some((level, print)) = self.spread(row) else {
+            return false;
+        };
+        let beside = [-0.03, -0.015, 1.015, 1.03]
+            .map(|t| self.pixel(lerp(row[0], row[1], t)).unwrap_or(255.));
+        let paper = levels(&beside).1 - level;
+        let height = |q: Quad| distance(midpoint(q[0], q[1]), midpoint(q[2], q[3]));
+        let (low, high) = levels(&[a, b].map(height));
+        let alike = low > ALIKE * high;
+        let mut bare = 0.;
+        between(near, far, 2.).is_some_and(|mut rows| {
+            rows.all(|row| {
+                let spread = self.spread(row);
+                let is_bare = spread.is_some_and(|(mean, variance)| {
+                    variance < PRINT * print && (alike || (mean - level) * paper > 0.)
+                });
+                bare = if is_bare { bare + 0.5 } else { 0. };
+                bare < BLANK
+            })
+        })
     }
 
-    /// Whether `a` and `b` are adjacent strips of one symbol, not equal symbols with a blank
-    /// strip of at least two pixels between them.
-    fn strips(&mut self, a: Quad, b: Quad) -> bool {
-        const BLANK_ROWS: usize = 4;
-        let mut blank = 0;
-        geometry::adjacent_strips(&a, &b)
-            && !between(line(a), line(b), 2.).is_some_and(|mut rows| {
-                rows.any(|row| {
-                    blank = if self.has_contrast(row) { 0 } else { blank + 1 };
-                    blank == BLANK_ROWS
-                })
-            })
+    /// The mean and the variance of the samples of the row, or `None` outside the image.
+    fn spread(&mut self, row: Row) -> Option<(f64, f64)> {
+        self.remaining = self.remaining.checked_sub(PROFILE)?;
+        let [mut sum, mut squares] = [0.; 2];
+        for i in 0..PROFILE {
+            let value = self.pixel(sample(row, i))?;
+            sum += value;
+            squares += value * value;
+        }
+        let mean = sum / usize_f64(PROFILE);
+        Some((mean, squares / usize_f64(PROFILE) - mean * mean))
     }
 
     /// Whether most samples stay dark or light on all rows from `a` to `b`.
@@ -147,6 +204,8 @@ impl Evidence<'_> {
 
 /// Samples of a row, one for each bit of [`Evidence::bits`].
 const PROFILE: usize = 64;
+/// Pixels of bare paper that part two labels.
+const BLANK: f64 = 2.;
 /// Least difference between the levels of ink and paper.
 const LEAST_CONTRAST: f64 = 24.;
 
@@ -218,7 +277,7 @@ fn merge_outlines(mut reads: Vec<Read>, evidence: &mut Evidence<'_>) -> Vec<Read
                 && (geometry::overlap_quads(&other.polygon, &read.polygon).0 >= 0.65
                     || !read.assembled_rows
                         && !other.assembled_rows
-                        && (evidence.strips(other.polygon, read.polygon)
+                        && (evidence.parts_of_one(other.polygon, read.polygon)
                             || evidence.join(&mut other.polygon, read.polygon)));
             same.then_some(other)
         });
@@ -260,9 +319,12 @@ fn merge_areas(mut reads: Vec<Read>, evidence: &mut Evidence<'_>, geometry: bool
             continue;
         };
         // An interruption such as glare can split one symbol into two grown areas.
-        let joined = owners
-            .iter_mut()
-            .find(|(j, area)| reads[*j].same_symbol(read) && area.adjoins(&grown, evidence));
+        let joined = owners.iter_mut().find(|(j, area)| {
+            reads[*j].same_symbol(read)
+                && (evidence.parts_of_one(area.polygon, grown.polygon)
+                    || facing(area.polygon, grown.polygon)
+                        .is_some_and(|[near, far]| evidence.connected(near, far)))
+        });
         if let Some((j, area)) = joined {
             area.absorb(&grown);
             absorbed.push((*j, i));
@@ -326,14 +388,13 @@ pub(crate) fn merge_output(reads: Vec<Read>, image: Gray<'_>) -> Vec<Read> {
     consolidate(reads, image, true)
 }
 
-/// Whether `a` and `b`, reads of the same text, are strips of one symbol: see
-/// [`crate::geometry::adjacent_strips`], without blank rows between them.
-pub(crate) fn strips(a: Quad, b: Quad, image: Gray<'_>) -> bool {
+/// Whether `a` and `b`, outlines of the same text, are parts of one label.
+pub(crate) fn parts_of_one(a: Quad, b: Quad, image: Gray<'_>) -> bool {
     let mut evidence = Evidence {
         image,
         remaining: 32768,
     };
-    evidence.strips(a, b)
+    evidence.parts_of_one(a, b)
 }
 
 /// Whether the rows `a` and `b` of one box cross the same bars without a gap between them.
