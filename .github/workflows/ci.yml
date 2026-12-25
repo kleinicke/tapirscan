@@ -7,14 +7,14 @@ permissions:
   contents: read
 jobs:
   # Checks marked `!cancelled()` run even after an earlier one failed, so that one run
-  # shows every failure.
+  # shows every failure. Checks of the sources alone run on Linux only.
   scanner:
     strategy:
       fail-fast: false
       matrix:
         os: [macos-15, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
-    # A run takes about 25 minutes.
+    # A run takes about 20 minutes.
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -33,6 +33,7 @@ jobs:
       - run: for crate in rust c wasm; do cargo fetch --locked --manifest-path "bindings/$crate/Cargo.toml"; done
       - run: python3 scripts/verify_sources.py
       - name: Check the generated Python API reference
+        if: runner.os == 'Linux'
         run: |
           python3 -m pip install griffe==2.4.1
           python3 scripts/python_api_reference.py --check
@@ -107,7 +108,7 @@ jobs:
           python3 ../../scripts/test_rust_package.py
           cargo package --offline --locked
       - name: Check the Rust package on its minimum supported Rust version
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
         run: |
           rustup toolchain install 1.91 --profile minimal
           cargo +1.91 check --offline --locked --all-features --manifest-path bindings/rust/Cargo.toml
@@ -116,10 +117,13 @@ jobs:
         run: |
           export PATH="$PWD/build/zint-encoder/frontend:$PATH"
           cargo test --locked --features augment --manifest-path writer/Cargo.toml
-          cargo clippy --locked --all-targets --features augment --manifest-path writer/Cargo.toml -- -D warnings -W clippy::pedantic
           cargo test --locked --manifest-path writer/abi/Cargo.toml
-          cargo clippy --locked --all-targets --manifest-path writer/abi/Cargo.toml -- -D warnings -W clippy::pedantic
           cargo test --locked --release --manifest-path writer/roundtrip/Cargo.toml
+      - name: Lint the barcode writer
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: |
+          cargo clippy --locked --all-targets --features augment --manifest-path writer/Cargo.toml -- -D warnings -W clippy::pedantic
+          cargo clippy --locked --all-targets --manifest-path writer/abi/Cargo.toml -- -D warnings -W clippy::pedantic
           cargo clippy --locked --release --all-targets --manifest-path writer/roundtrip/Cargo.toml -- -D warnings -W clippy::pedantic
       - name: Check supplements across installed Python and JavaScript
         if: ${{ !cancelled() }}
@@ -137,13 +141,13 @@ jobs:
           python3 -m pip install "mcp>=1.2,<2"
           python3 scripts/test_python_mcp.py
       - name: Install quality tools
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
         run: |
           npm install --global pnpm@10.15.1
           node tools/quality/install.mjs
 
       - name: Check formatting, lint and types
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
         run: QUALITY_PYTHON="$(command -v python3)" node tools/quality/all.mjs
 
       - name: Preserve quality check logs
