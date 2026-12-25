@@ -1023,7 +1023,9 @@ fn read_gray_box(
     let px_per_sample = f64_f32(length / last);
     let read = |row: &[f32], symbologies: &[gray_linear::Symbology]| {
         either_polarity(row, inner, |row| {
-            gray_linear::read(symbologies.iter().copied(), row, inner, px_per_sample)
+            let widths = module_widths(&row[from..to]);
+            let symbologies = symbologies.iter().copied();
+            gray_linear::read(symbologies, row, inner, px_per_sample, widths)
         })
     };
     let found = if agreement >= CLEAR_AGREEMENT {
@@ -1060,6 +1062,19 @@ fn read_gray_box(
     }
     let read = Read::from_linear(read, quad(q, left, right, 0., 1.), 1);
     Some((read, [left.min(right), left.max(right)]))
+}
+
+/// The least and the greatest number of samples that a module of a symbol with the dark lines of
+/// `row` can be wide.
+fn module_widths(row: &[f32]) -> [f32; 2] {
+    /// The modules from one line to the next: as many where blur hides most of the bars, and as
+    /// few where all are narrow or nearly so.
+    const APART: [f32; 2] = [16., 2.];
+    let [low, high] = extremes(row);
+    let lines = dark_lines(row, SWING * (high - low));
+    usual_distance(&lines).map_or([0., f32::INFINITY], |distance| {
+        APART.map(|modules| f64_f32(distance) / modules)
+    })
 }
 
 /// Lengthenings of a box whose edges continue as far as the last one looked.
@@ -1172,7 +1187,7 @@ pub(crate) fn agreement(upper: &[f32], lower: &[f32]) -> f32 {
 mod side_by_side_tests {
     use super::{
         MIN_FINE_AGREEMENT, Shown, Symbol, agree_throughout, agreement, dark_ground, fitted,
-        sharpened, side_by_side,
+        module_widths, sharpened, side_by_side,
     };
     use crate::{Gray, multiformat::numeric::f32_u8};
 
@@ -1212,6 +1227,28 @@ mod side_by_side_tests {
             }
         };
         dark.into_iter().enumerate().map(shade).collect()
+    }
+
+    #[test]
+    fn the_lines_of_a_row_show_how_wide_a_module_can_be() {
+        let narrow = [1, 1].repeat(20);
+        let wide = [3, 2, 3, 2, 1, 2].repeat(8);
+        let mixed = [1, 1, 1, 1, 1, 3, 1, 1, 3, 1, 4, 1].repeat(5);
+        for widths in [narrow, wide, mixed] {
+            let row = lines(&widths, 1, |_| 40.);
+            // As drawn, and with the narrow spaces blurred away.
+            for blur in [1, 9] {
+                let row: Vec<f32> = row
+                    .windows(blur)
+                    .map(|part| part.iter().sum::<f32>() / super::usize_f32(blur))
+                    .collect();
+                let [least, most] = module_widths(&row);
+                assert!(least < 4. && 4. <= most, "{least} {most} {widths:?}");
+                assert!(most <= 9. * least);
+            }
+        }
+        // Without lines any width is possible.
+        assert_eq!(module_widths(&[200.; 90]), [0., f32::INFINITY]);
     }
 
     #[test]

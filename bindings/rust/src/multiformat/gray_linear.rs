@@ -92,8 +92,11 @@ const CLOSE: f32 = 0.12;
 const POOR: f32 = 0.2;
 /// Cost of a character that may be a scratch; the second in a row ends the symbol.
 const BAD: f32 = 0.45;
-/// Largest mean cost of the characters, and of the stop pattern.
-const MEAN: f32 = 0.3;
+/// Largest mean cost of the characters, and that of a symbology with as many as [`MANY`], of which
+/// one or another resembles any print.
+const MEAN: [f32; 2] = [0.3, 0.2];
+const MANY: usize = 100;
+/// Largest cost of the stop pattern.
 const STOP: f32 = 0.3;
 /// Least lead of the characters of a read, all but one, after another one failed the check:
 /// wrong ones have a second chance to pass it.
@@ -566,6 +569,8 @@ impl Row {
 struct Side {
     row: Row,
     inner: [f32; 2],
+    /// Module widths tried.
+    widths: [f32; 2],
     reversed: bool,
     /// Where [`NARROW_START`] elements begin that a symbol may start with, and their module
     /// widths, once a symbology asked for them.
@@ -574,12 +579,13 @@ struct Side {
 
 /// The first of `symbologies` that reads in `profile`, gray levels of a row across the
 /// bars whose box ends lie at samples `inner` and whose samples are `px_per_sample`
-/// pixels apart.
+/// pixels apart. A module is as many samples wide as `widths` says.
 pub fn read(
     symbologies: impl IntoIterator<Item = Symbology>,
     profile: &[f32],
     inner: [f32; 2],
     px_per_sample: f32,
+    widths: [f32; 2],
 ) -> Option<Found> {
     let last = usize_f32(profile.len().checked_sub(2)? + 1);
     let mut sorted = profile[f32_usize(inner[0])..=f32_usize(inner[1])].to_vec();
@@ -590,26 +596,32 @@ pub fn read(
     }
     let forward: Vec<f32> = profile.iter().map(|v| 255. - v).collect();
     let backward = forward.iter().rev().copied().collect();
+    let widths = [
+        widths[0].max(PITCH[0] / px_per_sample),
+        widths[1].min(PITCH[1] / px_per_sample),
+    ];
     let sides = [
         Side {
             row: Row::new(forward),
             inner,
+            widths,
             reversed: false,
             narrow: OnceCell::new(),
         },
         Side {
             row: Row::new(backward),
             inner: [last - inner[1], last - inner[0]],
+            widths,
             reversed: true,
             narrow: OnceCell::new(),
         },
     ];
     symbologies
         .into_iter()
-        .find_map(|s| read_one(s, &sides, 0.05 * contrast, px_per_sample))
+        .find_map(|s| read_one(s, &sides, 0.05 * contrast))
 }
 
-fn read_one(symbology: Symbology, sides: &[Side; 2], faint: f32, px: f32) -> Option<Found> {
+fn read_one(symbology: Symbology, sides: &[Side; 2], faint: f32) -> Option<Found> {
     let code = Code::of(symbology);
     let mut paths = Vec::new();
     for side in sides {
@@ -622,7 +634,7 @@ fn read_one(symbology: Symbology, sides: &[Side; 2], faint: f32, px: f32) -> Opt
             shared: Vec::new(),
         };
         let mut found = Vec::new();
-        for start in follower.starts(side, px) {
+        for start in follower.starts(side) {
             follower.follow(start, &mut found);
         }
         paths.extend(found.into_iter().map(|path| (side, path)));
@@ -895,23 +907,22 @@ impl Follower<'_> {
     }
 
     /// The best start patterns of the box.
-    fn starts(&mut self, side: &Side, px: f32) -> Vec<Start> {
+    fn starts(&mut self, side: &Side) -> Vec<Start> {
         /// Module widths tried around that of the shared elements.
         const NEAR: [f32; 3] = [0.95, 1., 1.05];
         let code = self.code;
         let mut found = Vec::new();
         if code.shared == 0 {
             let narrowest = width(&code.patterns[code.starts.start], code.ratios[0]);
-            self.places(side.inner, px, narrowest, |follower, left, pitch| {
+            self.places(side, narrowest, |follower, left, pitch| {
                 follower.compare_starts(left, pitch, &mut found);
             });
         } else {
             let own;
             let places = if code.narrow_start {
-                side.narrow
-                    .get_or_init(|| self.shared_places(side.inner, px))
+                side.narrow.get_or_init(|| self.shared_places(side))
             } else {
-                own = self.shared_places(side.inner, px);
+                own = self.shared_places(side);
                 &own
             };
             for &(left, pitch) in places {
@@ -928,16 +939,10 @@ impl Follower<'_> {
 
     /// Call `look` with every edge where a symbol may start and every module width that a
     /// pattern of `modules` modules can have in the box.
-    fn places(
-        &mut self,
-        inner: [f32; 2],
-        px: f32,
-        modules: f32,
-        mut look: impl FnMut(&mut Self, f32, f32),
-    ) {
-        let widest = (PITCH[1] / px).min(0.8 * (inner[1] - inner[0]) / modules);
+    fn places(&mut self, side: &Side, modules: f32, mut look: impl FnMut(&mut Self, f32, f32)) {
+        let ([mut pitch, widest], inner) = (side.widths, side.inner);
+        let widest = widest.min(0.8 * (inner[1] - inner[0]) / modules);
         let mut edges = vec![None; self.row.0.len()];
-        let mut pitch = PITCH[0] / px;
         while pitch < widest {
             self.level = self.row.level(pitch);
             let lefts = edges[self.level].get_or_insert_with(|| self.edges(self.level, inner));
@@ -951,9 +956,9 @@ impl Follower<'_> {
     }
 
     /// Where the elements that all start patterns share begin, and their module widths.
-    fn shared_places(&mut self, inner: [f32; 2], px: f32) -> Vec<(f32, f32)> {
+    fn shared_places(&mut self, side: &Side) -> Vec<(f32, f32)> {
         let mut found = Vec::new();
-        self.places(inner, px, NARROW_MODULES, |follower, left, pitch| {
+        self.places(side, NARROW_MODULES, |follower, left, pitch| {
             found.extend(follower.shared_start(left, pitch));
         });
         let kept = apart(found, SHARED_KEPT).into_iter();
@@ -1083,6 +1088,7 @@ impl Follower<'_> {
     fn follow(&mut self, start: Start, found: &mut Vec<Path>) {
         const TURNS: [f32; 5] = [0., 0.035, -0.035, 0.07, -0.07];
         let code = self.code;
+        let mean = MEAN[usize::from(code.data.len() >= MANY)];
         self.level = self.row.level(start.pitch);
         // The banks of the start's ratio, and the one whose blur fits best so far.
         let banks = &code.banks[start.bank / SIGMAS.len() * SIGMAS.len()..][..SIGMAS.len()];
@@ -1142,7 +1148,7 @@ impl Follower<'_> {
             values.push(range.start + fit.value);
             total += fit.cost;
             let count = usize_f32(values.len());
-            if (bad && fit.cost > BAD) || (values.len() >= 3 && total > MEAN * count) {
+            if (bad && fit.cost > BAD) || (values.len() >= 3 && total > mean * count) {
                 return;
             }
             bad = fit.cost > BAD;

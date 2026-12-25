@@ -1,7 +1,8 @@
-use super::{Code, Path, Row, Symbology, read, whole::Whole, width};
+use super::{Code, Follower, Found, Path, Row, Side, Symbology, whole::Whole, width};
 use crate::multiformat::blur::phi;
 use crate::multiformat::numeric::{f32_usize, usize_f32};
 use crate::multiformat::syntax::Syntax;
+use std::cell::OnceCell;
 
 const ALL: [Symbology; 13] = [
     Symbology::Code128,
@@ -128,6 +129,16 @@ fn row(widths: &[f32], pitch: f32, blur: f32) -> (Vec<f32>, [f32; 2]) {
     };
     let gray = (0..f32_usize((end + quiet).ceil())).map(level).collect();
     (gray, [quiet - 3., end + 3.])
+}
+
+/// Read `gray` with modules of any width.
+fn read<const N: usize>(
+    symbologies: [Symbology; N],
+    gray: &[f32],
+    ends: [f32; 2],
+    px_per_sample: f32,
+) -> Option<Found> {
+    super::read(symbologies, gray, ends, px_per_sample, [0., f32::INFINITY])
 }
 
 /// Read `gray` and check the text, and the ends to a module.
@@ -267,6 +278,65 @@ fn margins_in_the_box_and_a_growing_module_do_not_matter() {
     let back = |x: f32| last * (3. - (9. - 5. * x / last).sqrt());
     let found = read([Symbology::Code128], &gray, ends.map(back), 1.);
     assert_eq!(found.expect("growing").read.text, "Tapir-128");
+}
+
+#[test]
+fn a_symbol_reads_only_with_the_module_widths_asked_for() {
+    for (symbology, text) in [
+        (Symbology::Code128, "Tapir-128"),
+        (Symbology::Iata25, "6402913"),
+        (Symbology::Pharmacode, "76767"),
+    ] {
+        let (gray, ends) = row(&printed(symbology, text, 2.5, 0), 3., 0.6);
+        let read = |widths| super::read([symbology], &gray, ends, 1., widths);
+        assert_eq!(read([2., 6.]).expect(text).read.text, text);
+        assert!(read([4.5, 12.]).is_none(), "{text}");
+        assert!(read([0.5, 2.]).is_none(), "{text}");
+    }
+}
+
+#[test]
+fn bars_that_only_resemble_characters_are_not_followed() {
+    let symbol = printed(Symbology::Code128, "Tapir-128", 0., 0);
+    let followed = |change: f32| {
+        // Between the start and the stop the bars are too wide and too narrow in turn.
+        let mut widths = symbol.clone();
+        let last = widths.len() - 7;
+        for (i, pair) in widths[6..last]
+            .as_chunks_mut::<2>()
+            .0
+            .iter_mut()
+            .enumerate()
+        {
+            let change = if i % 2 == 0 { change } else { -change };
+            pair[0] += change;
+            pair[1] -= change;
+        }
+        let (gray, ends) = row(&widths, 3., 0.6);
+        let dark: Vec<f32> = gray.iter().map(|v| 255. - v).collect();
+        let side = Side {
+            row: Row::new(dark),
+            inner: ends,
+            widths: [2., 6.],
+            reversed: false,
+            narrow: OnceCell::new(),
+        };
+        let mut follower = Follower {
+            code: Code::of(Symbology::Code128),
+            row: &side.row,
+            faint: 64.,
+            level: 0,
+            seen: Vec::new(),
+            shared: Vec::new(),
+        };
+        let mut found = Vec::new();
+        for start in follower.starts(&side) {
+            follower.follow(start, &mut found);
+        }
+        !found.is_empty()
+    };
+    assert!(followed(0.2));
+    assert!(!followed(0.4));
 }
 
 #[test]
