@@ -61,16 +61,19 @@ fn inside_fraction(quad: &Quad, width: usize, height: usize) -> f64 {
     overlap_quads(quad, &frame).1
 }
 
-/// Fewest digits of ITF read in the boxes of a finer vote, and in those of a sheet's.
+/// Fewest digits of ITF read in the boxes of a finer vote, in those of a sheet's, and in both
+/// with a close fit.
 const FINE_ITF_DIGITS: usize = 8;
 const SHEET_ITF_DIGITS: usize = 6;
-/// Largest residual of MSI fitted to the gray levels of such a box.
+const CLOSE_ITF_DIGITS: usize = 4;
+/// Largest residuals of MSI and of shorter ITF fitted to the gray levels of such a box.
 const FINE_MSI_RESIDUAL: f64 = 0.04;
+const FINE_ITF_RESIDUAL: f64 = 0.02;
 
 /// Read the linear formats of `mask` in `boxes` of a second vote, then from the gray levels of
 /// those still unread and not often `missed` the formats other than EAN/UPC. Such boxes include
-/// unread 2D rows, in which MSI and short ITF, with a weak or no check digit, can read: MSI needs
-/// a close fit and ITF `itf_digits`.
+/// unread 2D rows, in which MSI and short ITF, with a weak or no check digit, can read: MSI and
+/// ITF of fewer than `itf_digits` need a close fit.
 fn read_boxes(
     image: Gray<'_>,
     boxes: &[Proposal],
@@ -81,17 +84,24 @@ fn read_boxes(
     sampler: &mut fast_profile::Sampler,
 ) -> Vec<Read> {
     let (mut reads, _) = fast_linear::recover_proposals(image, boxes, mask, sampler);
+    reads.retain(|read| read.format != Format::Itf || read.text.len() >= itf_digits);
     let gray = fast_linear::gray_symbologies(mask);
     if !gray.is_empty() {
         let rest = boxes.iter().filter(|p| apart(&reads, &p.polygon));
         let known: Vec<_> = known.iter().chain(&reads).cloned().collect();
         let found = fast_linear::recover_gray_linear(image, rest, &gray, &known, missed, sampler);
         reads.extend(found.into_iter().filter(|read| {
-            read.format != Format::MsiPlessey
-                || read.error.is_some_and(|error| error <= FINE_MSI_RESIDUAL)
+            let close = |limit| read.error.is_some_and(|error| error <= limit);
+            match read.format {
+                Format::MsiPlessey => close(FINE_MSI_RESIDUAL),
+                Format::Itf => {
+                    let digits = read.text.len();
+                    digits >= itf_digits || digits >= CLOSE_ITF_DIGITS && close(FINE_ITF_RESIDUAL)
+                }
+                _ => true,
+            }
         }));
     }
-    reads.retain(|read| read.format != Format::Itf || read.text.len() >= itf_digits);
     reads
 }
 
@@ -591,5 +601,64 @@ mod read_copy_tests {
         check(14, 4, |at, bar| {
             falling(at[0], 5600.) * if bar && !speck(at) { 1. } else { 0.3 }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::multiformat::blur::phi;
+    use crate::multiformat::numeric::{f32_u8, f32_usize, usize_f32};
+
+    /// The ITF symbols that a box around bars and spaces of `widths` modules reads. A module is
+    /// 1.6 pixels wide, blurred by 0.8 modules, with a ripple of `noise` gray levels.
+    fn read(widths: &[f32], noise: f32) -> Vec<Read> {
+        const MODULE: f32 = 1.6;
+        const HIGH: usize = 60;
+        let mut edges = vec![15.];
+        for width in widths {
+            edges.push(edges[edges.len() - 1] + width);
+        }
+        let last = edges[edges.len() - 1];
+        let width = f32_usize((last + 15.) * MODULE);
+        let level = |x: usize| {
+            let share = |edge: f32| phi(((usize_f32(x) + 0.5) / MODULE - edge) / 0.8);
+            let (bars, _) = edges.as_chunks();
+            let dark: f32 = bars.iter().map(|&[a, b]| share(a) - share(b)).sum();
+            f32_u8(200. - 140. * dark + noise * (usize_f32(x) * 2.3).sin())
+        };
+        let row: Vec<u8> = (0..width).map(level).collect();
+        let pixels = row.repeat(HIGH);
+        let [left, right] = [edges[0] - 1., last + 1.].map(|edge| f64::from(edge * MODULE));
+        let polygon = [[left, 5.], [right, 5.], [right, 55.], [left, 55.]];
+        let boxes = [Proposal { polygon, score: 1. }];
+        let image = Gray::new(&pixels, width, HIGH);
+        let sampler = &mut fast_profile::Sampler::default();
+        read_boxes(
+            image,
+            &boxes,
+            ITF,
+            FINE_ITF_DIGITS,
+            &[],
+            &mut Vec::new(),
+            sampler,
+        )
+    }
+
+    #[test]
+    fn short_itf_in_a_finer_box_needs_four_digits_and_a_close_fit() {
+        const START: [f32; 4] = [1.; 4];
+        const ONE_TWO: [f32; 10] = [3., 1., 1., 3., 1., 1., 1., 1., 3., 3.];
+        const THREE_FOUR: [f32; 10] = [3., 1., 3., 1., 1., 3., 1., 1., 1., 3.];
+        const STOP: [f32; 3] = [3., 1., 1.];
+        let four = [&START[..], &ONE_TWO, &THREE_FOUR, &STOP].concat();
+        for noise in [0., 10.] {
+            let reads = read(&four, noise);
+            assert_eq!(reads.len(), 1, "{noise}");
+            assert_eq!(reads[0].text, "1234");
+        }
+        assert!(read(&four, 20.).is_empty());
+        let two = [&START[..], &ONE_TWO, &STOP].concat();
+        assert!(read(&two, 0.).is_empty());
     }
 }
