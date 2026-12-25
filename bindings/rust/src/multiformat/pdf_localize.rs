@@ -404,10 +404,10 @@ fn probe(
     found
 }
 
-/// The bands of rows that can show guards, from a probe of sparse rows: all rows, if a guard
-/// matches on enough of them, or the surroundings of guards that may be too low for that and
-/// also match `fine` rows further on.
-fn guard_bands(lines: &lines::Lines<u8>, step: usize, fine: usize) -> Vec<(usize, usize)> {
+/// The bands of rows that can show guards, from a probe of sparse rows: none for all rows, if a
+/// guard matches on enough of them, or the surroundings of guards that may be too low for that
+/// and also match `fine` rows further on.
+fn guard_bands(lines: &lines::Lines<u8>, step: usize, fine: usize) -> Option<Vec<(usize, usize)>> {
     let height = lines.height;
     let step = step * GUARD_PROBE_STRIDE;
     let mut bands: Vec<(usize, usize)> = Vec::new();
@@ -437,7 +437,7 @@ fn guard_bands(lines: &lines::Lines<u8>, step: usize, fine: usize) -> Vec<(usize
                 guard.more = more.map_or(guard.more, |more| more.min(guard.more));
             }
             if found.iter().any(|guard| guard.more == 0) {
-                return vec![(0, height)];
+                return None;
             }
             let flat = |guard: &&Probe| guard.more == 1 && low(guard.module, step);
             if bands.len() < FLAT_BANDS && y + fine < height && found.iter().any(|g| flat(&g)) {
@@ -451,7 +451,7 @@ fn guard_bands(lines: &lines::Lines<u8>, step: usize, fine: usize) -> Vec<(usize
             recent.append(&mut found);
         }
     }
-    bands
+    Some(bands)
 }
 
 /// Most strips of a slot, and most proposals.
@@ -524,12 +524,34 @@ impl Strips {
     }
 }
 
-/// The strips of guards on `lines`, and whether there were too many. Slots 0 and 1 hold guards
+/// The strips of guards on `lines`, and whether there were too many.
+fn guard_strips(lines: &lines::Lines<u8>, step: usize, fine: usize) -> ([Strips; 6], bool) {
+    let Some(bands) = guard_bands(lines, step, fine) else {
+        return strips_in(lines, step, fine, &[], true);
+    };
+    let found = strips_in(lines, step, fine, &bands, false);
+    // A few pixels decide how many of the sparse rows show a guard. One strip in a band is
+    // enough to look for the other symbols of a sheet.
+    let mut strips = found.0.iter().flat_map(|slot| &slot.all);
+    if strips.any(|strip| strip.fit().is_some()) {
+        return strips_in(lines, step, fine, &bands, true);
+    }
+    found
+}
+
+/// The strips of guards in the `bands` of `lines`, on rows `fine` apart, and if `everywhere` also
+/// on rows `step` apart outside, and whether there were too many. Slots 0 and 1 hold guards
 /// that match as printed, one per threshold mode. Slots 2 and 3 hold guards that match only
 /// after undoing print gain; they never mix with exact ones, so gain tolerance cannot disturb a
 /// symbol that localizes without it. Slots 4 and 5 hold start guards whose narrow bars blur into
 /// one gray band. Guards seen on a few rows only are looked for on rows `fine` apart.
-fn guard_strips(lines: &lines::Lines<u8>, step: usize, fine: usize) -> ([Strips; 6], bool) {
+fn strips_in(
+    lines: &lines::Lines<u8>,
+    step: usize,
+    fine: usize,
+    bands: &[(usize, usize)],
+    everywhere: bool,
+) -> ([Strips; 6], bool) {
     let mut slots: [Strips; 6] = Default::default();
     let mut limited = false;
     // The row before and its dark pixels at the two thresholds, which an equal row shares.
@@ -538,25 +560,20 @@ fn guard_strips(lines: &lines::Lines<u8>, step: usize, fine: usize) -> ([Strips;
     let mut patience = BLURRED_PATIENCE;
     let mut thresholds: [Vec<bool>; 2] = Default::default();
     let (mut runs, mut offsets) = (Vec::new(), Vec::new());
-    // Most frames have no PDF417 symbol, and the walk at four angles dominates their
-    // localization time.
-    let bands = guard_bands(lines, step, fine);
-    let whole = bands == [(0, lines.height)];
     // A guard strip that has too few points to fit gets every row until it
     // does, and rows at a third of the step beside it, so flat symbols
     // spanning only a few sampled rows still localize.
     let (mut next_y, mut dense_until) = (0, 0);
     // Rows on which a first match may still ask for closer rows.
     let mut first_matches = FLAT_BANDS;
-    let mut bands = bands.into_iter().peekable();
-    while let Some(&(from, to)) = bands.peek() {
-        let y = next_y.max(from);
-        if y >= to {
-            bands.next();
-            continue;
-        }
-        if !whole {
-            dense_until = to;
+    let mut bands = bands.iter().peekable();
+    loop {
+        while bands.next_if(|band| band.1 <= next_y).is_some() {}
+        let band = bands.peek().filter(|b| !everywhere || b.0 <= next_y);
+        let y = band.map_or(next_y, |band| band.0.max(next_y));
+        dense_until = band.map_or(dense_until, |band| band.1.max(dense_until));
+        if y >= lines.height || band.is_none() && !everywhere {
+            break;
         }
         next_y = if y < dense_until { y + fine } else { y + step };
         let (mut matched, mut first) = (false, false);
@@ -989,6 +1006,34 @@ mod guard_tests {
             }
         }
         assert!(unscored > 1000, "{unscored}");
+    }
+
+    #[test]
+    fn a_strip_in_a_band_opens_all_rows() {
+        let (width, height, module) = (120, 240, 2);
+        let mut image = vec![255; width * height];
+        for (y, row) in image.chunks_exact_mut(width).enumerate() {
+            // The sparse rows of the probe show the guard only once.
+            if y % 12 != 0 || y == 120 {
+                let mut x = 20;
+                for (index, &run) in guard(true).0.iter().enumerate() {
+                    let end = x + usize::from(run) * module;
+                    row[x..end].fill(if index % 2 == 0 { 0 } else { 255 });
+                    x = end;
+                }
+                row[x..x + module].fill(0);
+            }
+        }
+        let lines = lines::Lines::new(&image, [width, height], 0.);
+        assert_eq!(guard_bands(&lines, 6, 2), Some(vec![(108, 132)]));
+        let (slots, _) = guard_strips(&lines, 6, 2);
+        let fit = slots[0].all.iter().find_map(Strip::fit).unwrap();
+        assert!(
+            fit.top <= 6. && fit.bottom >= 234.,
+            "{} {}",
+            fit.top,
+            fit.bottom
+        );
     }
 
     #[test]
