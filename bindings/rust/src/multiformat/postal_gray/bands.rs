@@ -75,7 +75,7 @@ const MIN_ASPECT: f32 = 4.;
 const MIN_LENGTH: f32 = 44.;
 
 /// Light pieces that are kept of a frame.
-pub(super) const LIGHT_PIECES: usize = 10;
+const LIGHT_PIECES: usize = 10;
 
 /// Gray levels of an image.
 pub(super) struct Frame<'a> {
@@ -231,21 +231,21 @@ pub(super) fn point(centre: [f32; 2], axis: [f32; 2], u: f32, v: f32) -> [f32; 2
 }
 
 /// The bands of a frame that could hold a symbol, the strongest pieces' first, and the
-/// strongest dark and light pieces, at `most` so many of each.
-pub(super) fn find(frames: &[Frame<'_>], most: [usize; 2]) -> (Vec<Band>, [Vec<Piece>; 2]) {
+/// strongest dark pieces, at `most` so many, and light ones.
+pub(super) fn find(frames: &[Frame<'_>], most: usize) -> (Vec<Band>, [Vec<Piece>; 2]) {
     let (mut pieces, mut light) = (Vec::new(), Vec::new());
     let mut scale = 1.;
     for frame in &frames[1..] {
         scale *= 2.;
-        let [darker, lighter] = ridges(frame, most.map(|most| most > 0)).map(Vec::into_iter);
+        let [darker, lighter] = ridges(frame).map(Vec::into_iter);
         pieces.extend(darker.map(|(piece, strength)| (frame, scale, piece, strength)));
         let whole = |piece: Piece| piece.scaled(f64::from(scale));
         light.extend(lighter.map(|(piece, strength)| (whole(piece), strength)));
     }
     light.sort_by(|a, b| b.1.total_cmp(&a.1));
-    light.truncate(most[1]);
+    light.truncate(LIGHT_PIECES);
     pieces.sort_by(|a, b| b.3.total_cmp(&a.3));
-    pieces.truncate(most[0]);
+    pieces.truncate(most);
     let mut bands: Vec<Band> = Vec::new();
     for (frame, scale, piece, _) in &pieces {
         let centre = piece.centre.map(|c| scale * f64_f32(c));
@@ -264,9 +264,9 @@ pub(super) fn find(frames: &[Frame<'_>], most: [usize; 2]) -> (Vec<Band>, [Vec<P
     (bands, [dark.collect(), light.collect()])
 }
 
-/// Pieces of dark and of light ridges about as wide as small symbols are high, as far as they
-/// are `wanted`, and how much each stands out.
-fn ridges(frame: &Frame<'_>, wanted: [bool; 2]) -> [Vec<(Piece, f32)>; 2] {
+/// Pieces of dark and of light ridges about as wide as small symbols are high, and how much
+/// each stands out.
+fn ridges(frame: &Frame<'_>) -> [Vec<(Piece, f32)>; 2] {
     /// Least curvature across a ridge, and the most along it as a share.
     const LEAST: f32 = 2.;
     const ALONG: f32 = 0.9;
@@ -305,15 +305,11 @@ fn ridges(frame: &Frame<'_>, wanted: [bool; 2]) -> [Vec<(Piece, f32)>; 2] {
         let pieces = long_pieces(&bits, width, height).into_iter();
         pieces.map(|piece| (piece, strength(&piece))).collect()
     };
-    let dark = || pieces(ridge.iter().map(|&r| r > 0.).collect());
+    let dark = pieces(ridge.iter().map(|&r| r > 0.).collect());
     // Light stripes are common on paper: they have to stand out by a share of its light.
     let light = ridge.iter().zip(&smooth);
-    let light = || pieces(light.map(|(r, s)| -r > 0.03 * s + 1.).collect());
-    let [darker, lighter] = wanted;
-    [
-        darker.then(dark).unwrap_or_default(),
-        lighter.then(light).unwrap_or_default(),
-    ]
+    let light = pieces(light.map(|(r, s)| -r > 0.03 * s + 1.).collect());
+    [dark, light]
 }
 
 /// Variance of the bell curve that [`soften`] spreads each pixel by.

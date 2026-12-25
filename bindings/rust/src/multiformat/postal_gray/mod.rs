@@ -70,7 +70,7 @@ pub(crate) fn read(
 ) -> (Vec<Row>, Vec<[usize; 4]>) {
     let light = Cow::Borrowed(&gray[..size[0] * size[1]]);
     let frames = Frame::copies(light, size);
-    let (bands, [dark, light]) = bands::find(&frames, [most, bands::LIGHT_PIECES]);
+    let (bands, [dark, light]) = bands::find(&frames, most);
     let frame = &frames[0];
     let wanted = shapes(mask);
     let read = |band, slanted, look| {
@@ -157,7 +157,7 @@ fn level_row(
     let part = gains.level(frame, around);
     let size = [part.width, part.height];
     let copies = Frame::copies(part.light, size);
-    let (mut bands, _) = bands::find(&copies, [BANDS[1], 0]);
+    let (mut bands, _) = bands::find(&copies, BANDS[1]);
     bands.retain(|band| {
         let centre = shifted(band.centre);
         let length = band.length + 2. * band.height;

@@ -711,7 +711,7 @@ mod tests {
             .collect();
         let (gray, width, height) = render_on_paper(&bars, 1.5, 4., 2);
         let frames = Frame::copies(gray.into(), [width, height]);
-        let band = bands::find(&frames, [1, 0]).0[0];
+        let band = bands::find(&frames, 1).0[0];
         let starts = starts::find(
             &frames[0],
             &band,

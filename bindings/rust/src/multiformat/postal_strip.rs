@@ -25,8 +25,6 @@ const FAINT_BAR: f32 = 0.97;
 /// Light of the paper there and of that at the bars, the less as a share of the other, below
 /// which it may be an object that covers more of them.
 const COVER: f32 = 0.75;
-/// Light of the place of a bar as a share of that beside it, below which there is one.
-const DARK_BAR: f32 = 0.85;
 
 /// The rows found in the copy around `row`, or `None` where that is too faint for bars.
 pub(crate) fn rows(image: Gray<'_>, row: &Row) -> Option<Vec<Row>> {
@@ -103,8 +101,8 @@ pub(crate) fn rows(image: Gray<'_>, row: &Row) -> Option<Vec<Row>> {
 }
 
 /// Whether `row` may go on beyond its start or its end: the frame ends before the next bar,
-/// the place of that bar is darker than the paper above and below it or than both its sides,
-/// or an object that is lighter or darker than the paper can cover it.
+/// the place of that bar is darker than the paper above and below it, or an object that is
+/// lighter or darker than the paper can cover it.
 pub(crate) fn goes_on(image: Gray<'_>, row: &Row) -> bool {
     // From bar numbers and shares of the height to the image.
     let count = usize_f32(row.bars.len());
@@ -117,38 +115,23 @@ pub(crate) fn goes_on(image: Gray<'_>, row: &Row) -> bool {
     let crossed: &[f32] = if row.two_state { &[0.22, 0.78] } else { &[0.5] };
     [(0., -1.), (count, 1.)].iter().any(|&(end, outwards)| {
         let light = |bars: f32, y: f32| image.projected(&to_image, end + outwards * bars, y);
-        let mean = |from: f32, length: f32, middle: f32| {
+        // For the length of a bar.
+        let mean = |from: f32, middle: f32| {
             let steps = (0..32_u8).map(|i| [i % 8, i / 8].map(f32::from));
-            let places = steps.map(|[i, k]| (from + length * i / 8., middle - 0.09 + 0.06 * k));
+            let places = steps.map(|[i, k]| (from + i / 8., middle - 0.09 + 0.06 * k));
             let (sum, count) = places
                 .filter_map(|(bars, y)| light(bars, y))
                 .fold((0., 0.), |(sum, count), light| (sum + light, count + 1.));
             (count > 0.).then(|| sum / count)
         };
-        // For the length of a bar.
-        let paper = |from: f32| {
-            [-0.25, 1.25]
-                .map(|y| mean(from, 1., y))
-                .into_iter()
-                .flatten()
-        };
+        let paper = |from: f32| [-0.25, 1.25].into_iter().filter_map(move |y| mean(from, y));
         // Blur of the outer bar ends before the middle of the next one.
         let (next, own) = (paper(0.6).reduce(f32::min), paper(-1.5).reduce(f32::max));
-        crossed.iter().any(|&y| {
-            // The edge of a shadow makes the paper above and below a poor guide, but it is not
-            // darker than both its sides.
-            if let [Some(before), Some(bar), Some(after)] =
-                [0.1, 0.6, 1.1].map(|at| mean(at, 0.4, y))
-                && bar < DARK_BAR * before.min(after)
-            {
-                return true;
+        crossed.iter().any(|&y| match (next, own, mean(0.6, y)) {
+            (Some(next), Some(own), Some(bar)) => {
+                bar < (FAINT_BAR * next).max(COVER * own) || own < COVER * next
             }
-            match (next, own, mean(0.6, 1., y)) {
-                (Some(next), Some(own), Some(bar)) => {
-                    bar < (FAINT_BAR * next).max(COVER * own) || own < COVER * next
-                }
-                _ => true,
-            }
+            _ => true,
         })
     })
 }
