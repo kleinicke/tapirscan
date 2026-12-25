@@ -586,9 +586,15 @@ impl Lattice {
     fn disk(&self, image: Gray<'_>, at @ [x, y]: [usize; 2]) -> Option<f32> {
         let (centre, origin) = (self.position(at), self.fitted(at));
         let [u, v] = [[x + 1, y], [x, y + 1]].map(|next| sub(self.fitted(next), origin));
+        let size = [image.width, image.height].map(usize_f32);
         let mut sum = 0.;
         for (i, j) in [(0., 0.), (0.22, 0.), (-0.22, 0.), (0., 0.22), (0., -0.22)] {
-            sum += image.inside(along(centre, u, v, i, j).map(|at| at - 0.5))?;
+            let place = along(centre, u, v, i, j);
+            if (0..2).any(|k| place[k] < 0. || place[k] >= size[k]) {
+                return None;
+            }
+            // The outer half of the first pixels has their level, as that of the last ones.
+            sum += image.between(place.map(|at| (at - 0.5).max(0.)));
         }
         Some(sum / 5.)
     }
@@ -864,6 +870,32 @@ mod tests {
         for (part, reads) in [(8, 1), (16, 0)] {
             let faint: Vec<u8> = gray.iter().map(|level| 200 + level / part).collect();
             assert_eq!(count(&faint, side), reads, "one level of {part}");
+        }
+    }
+
+    #[test]
+    fn dots_that_touch_the_image_edge_are_dark() {
+        // Four by four cells, 2.4 pixels apart, of which every other one has a dot.
+        let has_dot = |x: usize, y: usize| {
+            (1..5).contains(&x) && (1..5).contains(&y) && (x + y).is_multiple_of(2)
+        };
+        let dots = (0..36).map(|i| has_dot(i % 6, i / 6).then_some([0.; 2]));
+        let lattice = Lattice {
+            transform: [2.4, 0., -1.5, 0., 2.4, -1.5, 0., 0.],
+            size: [6, 6],
+            dots: dots.collect(),
+            parity: 0,
+        };
+        let gray = drawn([9, 9], |x, y| {
+            let is_dot = (0..36).filter(|&i| lattice.dots[i].is_some()).any(|i| {
+                let [u, v] = lattice.fitted([i % 6, i / 6]);
+                (x - u).hypot(y - v) < 0.9
+            });
+            if is_dot { 27. } else { 235. }
+        });
+        let dark = lattice.darkness(Gray::new(&gray, 9, 9), false);
+        for (i, dot) in lattice.dots.iter().enumerate() {
+            assert_eq!(dark[i] > 0.5, dot.is_some(), "{i}: {}", dark[i]);
         }
     }
 
