@@ -32,6 +32,9 @@ const STIFFNESS: f32 = 0.05;
 /// Least contrast of columns that may leave the way of those before, as a share of that of the
 /// first ones: in a second attempt a damaged part does not lead astray.
 const CLEAR: [f32; 2] = [0., 0.7];
+/// Share of its four neighbours that a module loses in a first and in a second look: blur of
+/// about half a module mixes them into it.
+const SHARPENING: [f32; 2] = [0., 0.2];
 /// Columns on both sides whose known modules tell the gray level between dark and light.
 const NEAR: usize = 6;
 
@@ -215,18 +218,28 @@ impl Layout {
     }
 
     /// The modules of a `symbol`, dark below the gray level halfway between the dark and the
-    /// light known ones nearby.
-    fn sample(&self, image: Gray<'_>, symbol: &[Columns]) -> Vec<bool> {
-        let mut levels = vec![0.; self.width * self.height];
-        for columns in symbol {
-            let place = columns.place(f(self.height));
-            for x in f32_usize(columns.from)..f32_usize(columns.to) {
-                for y in 0..self.height {
-                    let [x_at, y_at] = place([f(x) + 0.5, f(y) + 0.5]);
-                    [levels[y * self.width + x]] = image.levels([[x_at - 0.5], [y_at - 0.5]]);
-                }
+    /// light known ones nearby, each less the share `sharpening` of its four neighbours.
+    fn sample(&self, image: Gray<'_>, symbol: &[Columns], sharpening: f32) -> Vec<bool> {
+        // With one module of paper on each side.
+        let row = self.width + 2;
+        let mut around = vec![0.; row * (self.height + 2)];
+        for column in 0..row {
+            let x = f(column) - 0.5;
+            let columns = symbol.iter().find(|columns| x < columns.to);
+            let place = columns
+                .unwrap_or(&symbol[symbol.len() - 1])
+                .place(f(self.height));
+            for y in 0..self.height + 2 {
+                let at = place([x, f(y) - 0.5]).map(|at| [at - 0.5]);
+                [around[y * row + column]] = image.levels(at);
             }
         }
+        let level = |i: usize| {
+            let at = (i / self.width + 1) * row + i % self.width + 1;
+            let beside = [at - 1, at + 1, at - row, at + row].map(|at| around[at]);
+            around[at] - sharpening * beside.iter().sum::<f32>()
+        };
+        let levels: Vec<f32> = (0..self.width * self.height).map(level).collect();
         let cut = |x: usize| {
             let mut sums = [[0_f32; 2]; 2];
             for (at, dark) in self.printed(f(x) - f(NEAR), f(x + 1 + NEAR)) {
@@ -328,8 +341,8 @@ pub fn detect(
                 }
                 attempts += 1;
                 let layout = Layout::new(info);
-                let mut read = |symbol: Vec<Columns>| {
-                    let modules = layout.sample(gray, &symbol);
+                let mut look = |symbol: &[Columns], sharpening: f32| {
+                    let modules = layout.sample(gray, symbol, sharpening);
                     let known = || layout.printed(f(FIRST), f(layout.width));
                     let wrong = known().filter(|&(at, dark)| modules[at] != dark).count();
                     if wrong * 4 > known().count() {
@@ -343,6 +356,10 @@ pub fn detect(
                     }
                     let payload = rmqr::decode_matrix(&modules, layout.width, layout.height)?;
                     Some(Detection::from_payload(format, payload, polygon, support))
+                };
+                let mut read = |symbol: Vec<Columns>| {
+                    let mut looks = SHARPENING.iter();
+                    looks.find_map(|&sharpening| look(&symbol, sharpening))
                 };
                 // A flat symbol lies on the grid of its finder.
                 let read = read(vec![layout.start(&frame, layout.width)]).or_else(|| {
@@ -417,6 +434,21 @@ pub(crate) mod tests {
             f32_u8(light * (220. - 170. * f(ink.count()) / 16.))
         };
         (0..size[0] * size[1]).map(level).collect()
+    }
+
+    /// `gray` blurred by a standard deviation of the root of half of `passes` pixels.
+    fn blurred(mut gray: Vec<u8>, width: usize, passes: usize) -> Vec<u8> {
+        for _ in 0..passes {
+            for step in [1, width] {
+                let level = |at: usize| u16::from(gray.get(at).copied().unwrap_or(220));
+                let soft = |at: usize| {
+                    let sum = level(at.wrapping_sub(step)) + 2 * level(at) + level(at + step);
+                    u8::try_from(sum / 4).unwrap()
+                };
+                gray = (0..gray.len()).map(soft).collect();
+            }
+        }
+        gray
     }
 
     /// The corners of the symbol four modules inside an image, and the size of that one.
@@ -500,6 +532,13 @@ pub(crate) mod tests {
                 "{degrees} degrees"
             );
         }
+    }
+
+    #[test]
+    fn symbols_blurred_by_half_a_module_read() {
+        let (corners, [width, height]) = straight(4);
+        let gray = photo(corners, [width, height], 0., 0.);
+        assert_eq!(read(&blurred(gray, width, 9), width), 1);
     }
 
     #[test]
