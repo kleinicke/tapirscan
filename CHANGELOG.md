@@ -7,6 +7,8 @@
   Rust and C++, `symbologyIdentifier` in JavaScript, Java, Swift and Dart,
   `TAPIRSCAN_FIELD_SYMBOLOGY_IDENTIFIER` in C. The text stays as it is. The
   [table](docs/FORMATS.md#symbology-identifiers) lists the identifiers of all formats.
+- The corners of every outline run clockwise, as documented, also those of PDF417 symbols on their
+  head and of mirrored symbols.
 - `parse_content` accepts a text behind any symbology identifier. Before, it knew five of the GS1
   ones, without the `]z1` of Aztec Codes, and found no web address behind `]Q1`.
 - `formats="gs1"` selects GS1's formats, with the opt-in GS1 Composite; add DotCode by name. Every

@@ -5,7 +5,7 @@ use crate::multiformat::formats::{
     ITF, MAXI_CODE, MICRO_PDF417, PDF417, RETAIL_MASK, UPCA,
 };
 use crate::multiformat::syntax::Syntax;
-use crate::multiformat::{Detection, StructuredAppend, linear};
+use crate::multiformat::{Detection, StructuredAppend, linear, regions};
 use crate::scanner::Quad;
 use serde::Serialize;
 
@@ -113,7 +113,16 @@ impl Read {
         const DETERMINED: u64 = DATA_MATRIX | PDF417 | MICRO_PDF417 | AZTEC | MAXI_CODE;
         let flag = value.reader_initialization;
         let reported = flag || value.format as u64 & DETERMINED != 0;
-        let polygon = value.polygon.map(|point| point.map(f64::from));
+        let mut polygon = value.polygon.map(|point| point.map(f64::from));
+        if regions::area(&value.polygon) < 0. {
+            // Corners run clockwise: the rows of a stacked symbol were found from the last one up,
+            // or the symbol is mirrored.
+            if value.format as u64 & (PDF417 | MICRO_PDF417) != 0 {
+                polygon.reverse();
+            } else {
+                polygon.swap(1, 3);
+            }
+        }
         Self {
             assembled_rows: value.assembled_rows,
             payload_bytes: value.bytes,
@@ -194,6 +203,23 @@ impl Region {
 mod tests {
     use super::{FIRST_WEAK_SUPPORT, Read};
     use crate::Format;
+    use crate::multiformat::Detection;
+
+    #[test]
+    fn corners_run_clockwise() {
+        const CLOCKWISE: [[f32; 2]; 4] = [[1., 1.], [9., 1.], [9., 5.], [1., 5.]];
+        let corners = |format, polygon| {
+            let read = Detection::new(format, String::new(), polygon, 1, 0.);
+            Read::additional(read).polygon
+        };
+        let [a, b, c, d] = CLOCKWISE;
+        let expected = CLOCKWISE.map(|corner| corner.map(f64::from));
+        for format in [Format::QrCode, Format::Pdf417] {
+            assert_eq!(corners(format, CLOCKWISE), expected);
+        }
+        assert_eq!(corners(Format::QrCode, [a, d, c, b]), expected);
+        assert_eq!(corners(Format::Pdf417, [d, c, b, a]), expected);
+    }
 
     #[test]
     fn code39_needs_more_rows_than_checked_formats_to_end_a_scan() {
