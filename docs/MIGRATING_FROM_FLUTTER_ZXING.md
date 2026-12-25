@@ -36,18 +36,18 @@ The prefix avoids clashes: both packages export `Format`.
 
 flutter_zxing combines `int` constants with `|`; Tapirscan takes a `Set<Format>`.
 
-| flutter_zxing                                         | Tapirscan                                                                                                                   |
-| ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `ean13`, `ean8`, `upca`, `upce`                       | `ean13`, `ean8`, `upcA`, `upcE`, or `Format.retail`                                                                         |
-| `code128`, `code39`, `code93`, `codabar`, `itf`       | the same names                                                                                                              |
-| `dataBar`, `dataBarExpanded`                          | the same names                                                                                                              |
-| `qrCode`, `dataMatrix`, `pdf417`, `aztec`, `maxiCode` | the same names                                                                                                              |
-| `linearCodes`, `matrixCodes`, `any` (the default)     | `Format.linear`, `Format.matrix`, `Format.all`                                                                              |
-| `microQRCode`, `dataBarLimited`                       | `microQrCode`, `dataBarLimited`                                                                                             |
-| `rmqrCode`, `telepen`                                 | `rmQrCode`, `telepen`                                                                                                       |
-| `microPdf417`                                         | `microPdf417` (opt-in)                                                                                                      |
-| `dxFilmEdge`                                          | not supported                                                                                                               |
-| none                                                  | `code32`, `pzn`, `msiPlessey`, `industrial25`, `pharmacode`, `code39Extended`, `iata25`, `matrix25`, `datalogic25` (opt-in) |
+| flutter_zxing                                         | Tapirscan                                                                                                                                                                                                      |
+| ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ean13`, `ean8`, `upca`, `upce`                       | `ean13`, `ean8`, `upcA`, `upcE`, or `Format.retail`                                                                                                                                                            |
+| `code128`, `code39`, `code93`, `codabar`, `itf`       | the same names                                                                                                                                                                                                 |
+| `dataBar`, `dataBarExpanded`                          | the same names                                                                                                                                                                                                 |
+| `qrCode`, `dataMatrix`, `pdf417`, `aztec`, `maxiCode` | the same names                                                                                                                                                                                                 |
+| `linearCodes`, `matrixCodes`, `any` (the default)     | `Format.linear`, `Format.matrix`, `Format.all`, all without the opt-in formats                                                                                                                                 |
+| `microQRCode`, `dataBarLimited`                       | `microQrCode`, `dataBarLimited`                                                                                                                                                                                |
+| `rmqrCode`, `telepen`                                 | `rmQrCode`, `telepen` (opt-in)                                                                                                                                                                                 |
+| `microPdf417`                                         | `microPdf417` (opt-in)                                                                                                                                                                                         |
+| `dxFilmEdge`                                          | not supported                                                                                                                                                                                                  |
+| none                                                  | `code32`, `pzn`, `msiPlessey`, `industrial25`, `pharmacode`, `code39Extended`, `iata25`, `matrix25`, `datalogic25`, `code11`, `koreaPost`, `hanXin`, `dotCode`, `gs1Composite` and the postal formats (opt-in) |
 
 Tapirscan's default is `Format.common`, not every format: each enabled 2D format
 searches the whole image, so select only what the app reads.
@@ -59,13 +59,13 @@ and DataBar text differ. Check stored values for those formats; for Codabar,
 
 ## Options
 
-| flutter_zxing `DecodeParams`                  | Tapirscan                                                                                                                                                                                                                                                                                |
-| --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `tryHarder`, `tryRotate`, `tryInverted`       | `mode`: `low`, `medium` (default), `high`; rotation is always handled; inverted (light-on-dark) symbols are read for QR Code, Data Matrix and Aztec, and from `medium` up for retail codes, Code 128, Code 93, Code 39, ITF, Codabar and MSI Plessey in images with nothing else to read |
-| `maxSize` (768), `tryDownscale`               | none: images up to 256 megapixels and 65,535 pixels per side; above 32 megapixels a reduced copy is scanned; pass a smaller image for speed                                                                                                                                              |
-| `cropLeft`/`cropTop`/`cropWidth`/`cropHeight` | a view with a stride, see [camera frames](#camera-frames)                                                                                                                                                                                                                                |
-| `maxNumberOfSymbols`, `isMultiScan`           | none: every scan returns all barcodes                                                                                                                                                                                                                                                    |
-| `imageFormat`                                 | `PixelImage` `channels` (1, 3, 4) or `PixelImage.bgra`                                                                                                                                                                                                                                   |
+| flutter_zxing `DecodeParams`                  | Tapirscan                                                                                                                                     |
+| --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tryHarder`, `tryRotate`, `tryInverted`       | `mode`: `low`, `medium` (default), `high`; rotation is always handled; inverted (light-on-dark) symbols are read in every mode, except PDF417 |
+| `maxSize` (768), `tryDownscale`               | none: images up to 256 megapixels and 65,535 pixels per side; above 32 megapixels a reduced copy is scanned; pass a smaller image for speed   |
+| `cropLeft`/`cropTop`/`cropWidth`/`cropHeight` | a view with a stride, see [camera frames](#camera-frames)                                                                                     |
+| `maxNumberOfSymbols`, `isMultiScan`           | none: every scan returns all barcodes                                                                                                         |
+| `imageFormat`                                 | `PixelImage` `channels` (1, 3, 4) or `PixelImage.bgra`                                                                                        |
 
 ## Image files
 

@@ -123,7 +123,7 @@ onScan({ barcodes }) {
 },
 ```
 
-For formats without a check digit (Code 39, Codabar), handle reads in
+For formats without a prescribed check digit (Code 39, Codabar, ITF), handle reads in
 `onDetect` with `confirmations: 2`: it is called once a barcode was read in two
 consecutive scans.
 

@@ -46,8 +46,8 @@ reader reported GS1 or you pass `gs1 = true`.
 Many named barcodes are an existing symbology with a fixed payload: ITF-14,
 Leitcode and Identcode are ITF; LOGMARS and VIN labels are Code 39; SSCC-18
 (NVE) and EAN-14 are GS1-128. They are read by that symbology and told apart by
-content, not by format bits, like Code 32 and PZN. A separate bit would read
-the same bars twice and make every selection pay for the check.
+content. Only variants with another text, such as Code 32 and PZN, are formats of
+their own.
 
 Where the digits are ambiguous alone, the barcode overloads use its format: an
 ITF with 14 digits is a GTIN-14 (`GS1`, element `01`) when its GS1 check digit
@@ -65,7 +65,7 @@ with that check are an `Identcode`. Text alone never yields these three.
 | UPU S10                    | `Code128`               | `UPUS10`                                    |
 | DPD                        | `Code128`               | `DPD`                                       |
 | UPN QR                     | `QRCode`                | `UPNQR`                                     |
-| Swiss QR bill, Girocode    | `QRCode`                | `SwissQR`, `EPCQR`                          |
+| Swiss QR bill, Girocode    | `QRCode`                | `SwissQRBill`, `EPCPayment`                 |
 | Mailmark 2D                | `DataMatrix`            | `Mailmark2D`                                |
 | DataBar Truncated, Stacked | `DataBar`               | `GS1`                                       |
 

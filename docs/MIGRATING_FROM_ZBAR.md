@@ -178,13 +178,13 @@ in a QR Code, need `payload_bytes` and your own decoding.
 | --------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
 | pyzbar    | `data` is ZBar's UTF-8 conversion. QR bytes `E9` arrive as `C3 A9`; originals are unrecoverable. A UTF-8 QR without ECI can come back mis-decoded. |
 | zbar-wasm | `data` is the same UTF-8 conversion as an `Int8Array`.                                                                                             |
-| Tapirscan | `text` is a decoded string; for arbitrary binary it is a guess (a payload starting `FF FE` decoded as UTF-16).                                     |
+| Tapirscan | `text` is a decoded string; for arbitrary binary it is a guess, as described above.                                                                |
 
 For exact bytes use `payload_bytes` (Python `bytes`) / `payloadBytes`
-(JavaScript `number[]`). QR Code, Micro QR, Data Matrix, Aztec, PDF417 and MaxiCode
+(JavaScript `number[]`). The 2D and postal formats and the Code 39 variants
 supply them, before character-set interpretation (a Kanji-mode QR gives Shift JIS bytes
-while `text` is Unicode). Other formats give `None` / `undefined`; `text` is
-their data. `text.encode("utf-8")` does not reconstruct the payload.
+while `text` is Unicode). Other formats and `GS1Composite` give `None` / `undefined`;
+`text` is their data. `text.encode("utf-8")` does not reconstruct the payload.
 
 Bytes for any result:
 `b.payload_bytes if b.payload_bytes is not None else b.text.encode()`.

@@ -373,7 +373,7 @@ same fields plus the ones marked _inspect_.
 | `barcode.support`              | `number`                                                       | Reader-specific ranking evidence used by `best`.                            |
 | `barcode.payloadBytes`         | `readonly number[] \| undefined`                               | Decoded payload bytes, when available.                                      |
 | `barcode.gs1`                  | `boolean \| undefined`                                         | GS1 indicator, when supplied by the reader.                                 |
-| `barcode.readerInitialization` | `boolean \| undefined`                                         | Data Matrix, PDF417, Aztec, MaxiCode and Code 128 reader-initialization.    |
+| `barcode.readerInitialization` | `boolean \| undefined`                                         | Whether a 2D or Code 128 symbol programs a reader, when reported.           |
 | `barcode.structuredAppend`     | `StructuredAppend \| undefined`                                | Multipart metadata: one-based `index`, `count`, optional `id` and `parity`. |
 | `barcode.composite`            | `Composite \| undefined`                                       | The linear and the 2D part of a `GS1Composite` code.                        |
 | `barcode.eanAddOn`             | `string \| undefined`                                          | EAN/UPC supplement, with `eanAddOnPolicy` `"read"` or `"require"`.          |
@@ -393,7 +393,7 @@ probability, and is not comparable across formats. In a mixed-format image,
 payload when your application knows what it expects. Checksums reduce wrong
 reads but cannot rule them out.
 
-`payloadBytes` is supplied by QR Code, Micro QR, Data Matrix, Aztec, PDF417 and MaxiCode, and by
+`payloadBytes` is supplied by the 2D formats (not `GS1Composite`), the postal formats, and
 the Code 39 variants (`Code32`, `PZN`, `Code39Extended`) as the raw Code 39 text.
 It holds decoded data bytes before character-set interpretation, not raw
 codewords; Aztec Rune gives its value as decimal ASCII. Encoding `text` as UTF-8

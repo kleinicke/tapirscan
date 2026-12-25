@@ -85,14 +85,14 @@ EAN/UPC formats; `"all"` reads all but the opt-in formats.
 | `DataBar`, `DataBarOmni`, `DataBarStk`, `DataBarStkOmni` | `RSS_14`                            | `DataBar`                                            |
 | `DataBarExp`, `DataBarExpStk`                            | `RSS_EXPANDED`                      | `DataBarExpanded`                                    |
 | `DataBarLtd`, `DataBarLimited`                           | none                                | `DataBarLimited`                                     |
-| `Telepen*`                                               | none                                | `Telepen`; `TelepenNumeric` (opt-in)                 |
+| `Telepen*`                                               | none                                | `Telepen`, `TelepenNumeric` (opt-in)                 |
 | `DXFilmEdge`                                             | none                                | none                                                 |
 | none                                                     | none                                | `MSIPlessey` (opt-in)                                |
 | none                                                     | none                                | `Industrial25`, `Pharmacode` (opt-in)                |
 | none                                                     | none                                | `IATA25`, `Matrix25`, `Datalogic25` (opt-in)         |
 | `QRCode`, `QRCodeModel2`                                 | `QR_CODE`                           | `QRCode`                                             |
 | `MicroQRCode`                                            | `MICRO_QR_CODE`                     | `MicroQRCode`                                        |
-| `RMQRCode`                                               | none                                | `RMQRCode`                                           |
+| `RMQRCode`                                               | none                                | `RMQRCode` (opt-in)                                  |
 | `QRCodeModel1`                                           | none                                | none                                                 |
 | `DataMatrix`                                             | `DATA_MATRIX`                       | `DataMatrix`                                         |
 | `PDF417`, `CompactPDF417`                                | `PDF_417`                           | `PDF417`                                             |
@@ -205,18 +205,18 @@ return all (`maxNumberOfSymbols` caps zxing-wasm at 255; use `barcodes.slice(0, 
 Effort is a mode, fixed when the scanner is created: in the browser import
 `tapirscan/browser/<mode>`; the core, `tapirscan/browser` and Python take `mode`.
 
-| Reference reader                                                       | Tapirscan                                                             |
-| ---------------------------------------------------------------------- | --------------------------------------------------------------------- |
-| `tryHarder: false`                                                     | Low (fast frames; Medium reads more blurred ones)                     |
-| `tryHarder: true` (zxing-wasm default)                                 | Medium (default); High for hard stills                                |
-| `minLineCount`, `isPure`, `tryDownscale`                               | no equivalent                                                         |
-| `binarizer`, `tryDenoise`, `tryInvert`                                 | no equivalent                                                         |
-| `tryRotate`                                                            | no option; orientation is always searched                             |
-| `tryCode39ExtendedMode`                                                | select `Code39Extended`                                               |
-| `textMode`, `characterSet`, `returnErrors`, `validateOptionalChecksum` | no equivalent                                                         |
-| `eanAddOnSymbol` Ignore / Read / Require                               | `eanAddOnPolicy` `"ignore"` / `"read"` / `"require"`                  |
-| `bytes` / `getRawBytes()`                                              | `payload_bytes` / `payloadBytes`: 2D formats and the Code 39 variants |
-| `orientation`, `isMirrored`, `ecLevel`                                 | none; derive rotation from `polygon`                                  |
+| Reference reader                                                       | Tapirscan                                                                 |
+| ---------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `tryHarder: false`                                                     | Low (fast frames; Medium reads more blurred ones)                         |
+| `tryHarder: true` (zxing-wasm default)                                 | Medium (default); High for hard stills                                    |
+| `minLineCount`, `isPure`, `tryDownscale`                               | no equivalent                                                             |
+| `binarizer`, `tryDenoise`, `tryInvert`                                 | no equivalent                                                             |
+| `tryRotate`                                                            | no option; orientation is always searched                                 |
+| `tryCode39ExtendedMode`                                                | select `Code39Extended`                                                   |
+| `textMode`, `characterSet`, `returnErrors`, `validateOptionalChecksum` | no equivalent                                                             |
+| `eanAddOnSymbol` Ignore / Read / Require                               | `eanAddOnPolicy` `"ignore"` / `"read"` / `"require"`                      |
+| `bytes` / `getRawBytes()`                                              | `payload_bytes` / `payloadBytes`: 2D and postal formats, Code 39 variants |
+| `orientation`, `isMirrored`, `ecLevel`                                 | none; derive rotation from `polygon`                                      |
 
 ## No result
 
@@ -287,13 +287,13 @@ const first = await new Promise((resolve, reject) => {
 
 `@zxing/library` hints:
 
-| `DecodeHintType`                           | Tapirscan                                                                                                                                                                                       |
-| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `POSSIBLE_FORMATS`                         | `formats`                                                                                                                                                                                       |
-| `TRY_HARDER`                               | The scanner option `mode`: `"medium"` or `"high"`                                                                                                                                               |
-| `ALSO_INVERTED`                            | None; inverted QR Code, Data Matrix and Aztec symbols are read, and from `medium` up retail codes, Code 128, Code 93, Code 39, ITF, Codabar and MSI Plessey in images with nothing else to read |
-| `ASSUME_GS1`, `ASSUME_CODE_39_CHECK_DIGIT` | None; `barcode.gs1` reports GS1, check characters stay in `text`                                                                                                                                |
-| `CHARACTER_SET`, `PURE_BARCODE`            | None; `payloadBytes` gives 2D bytes for your own decoding                                                                                                                                       |
+| `DecodeHintType`                           | Tapirscan                                                         |
+| ------------------------------------------ | ----------------------------------------------------------------- |
+| `POSSIBLE_FORMATS`                         | `formats`                                                         |
+| `TRY_HARDER`                               | The scanner option `mode`: `"medium"` or `"high"`                 |
+| `ALSO_INVERTED`                            | None; light-on-dark symbols are read in every mode, except PDF417 |
+| `ASSUME_GS1`, `ASSUME_CODE_39_CHECK_DIGIT` | None; `barcode.gs1` reports GS1, check characters stay in `text`  |
+| `CHARACTER_SET`, `PURE_BARCODE`            | None; `payloadBytes` gives 2D bytes for your own decoding         |
 
 **Drawing and regions.** ZXing-JS result points become `polygon`; to draw it over
 the video, see [drawing results](CAMERA.md#drawing-results-over-the-video).
