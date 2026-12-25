@@ -21,6 +21,9 @@ const SYMBOLS: [(usize, usize, usize, usize); 8] = [
     (4, 14, 10, 112),
     (4, 10, 14, 80),
 ];
+/// Wrong codewords that each symbol corrects by the standard: M1 only detects errors, and M2,
+/// M3-L and M4-L keep some of their codewords for that.
+const CORRECTED: [usize; 8] = [0, 1, 2, 2, 4, 3, 5, 7];
 /// QR mask patterns of the four Micro QR masks.
 const MASKS: [usize; 4] = [1, 4, 6, 7];
 /// The format words of `symbol number << 2 | mask`.
@@ -195,20 +198,11 @@ fn decode(
         }
         stream.push(if width == 4 { value << 4 } else { value });
     }
-    // Errors corrected at most. M1's two codewords only detect errors. Codes of up
-    // to eight codewords (M2, M3, M4-L) keep two in reserve: there a full
-    // correction often turns a random grid into a valid-looking block. M4-M and
-    // M4-Q correct to capacity, like QR.
-    let limit = match symbol {
-        0 => 0,
-        _ if ecc <= 8 => (ecc - 2) / 2,
-        _ => ecc / 2,
-    };
     let field = reed_solomon::gf256(0x11d);
     let corrected = if unknown.is_empty() {
         field
             .correct(&mut stream, ecc, 0)
-            .filter(|&errors| errors <= limit)?
+            .filter(|&errors| errors <= CORRECTED[symbol])?
     } else {
         field.correct_with_erasures(&mut stream, ecc, 0, unknown)?
     };
@@ -357,6 +351,17 @@ mod tests {
             let (found, mask, errors) = read_format(format_of(&m, n)).unwrap();
             assert_eq!((found, errors), (symbol, 0), "{text}");
             assert_eq!(decode_matrix(&m, n, found, mask).unwrap().text, text);
+        }
+    }
+
+    #[test]
+    fn m3_m_corrects_four_codewords() {
+        let mut m = grid(&M3_M_ABC);
+        let (symbol, mask, _) = read_format(format_of(&m, 15)).unwrap();
+        for (damaged, (x, y)) in (1..).zip(layout(15).into_iter().step_by(8).take(5)) {
+            m[y * 15 + x] ^= true;
+            let read = decode_matrix(&m, 15, symbol, mask).map(|read| read.text);
+            assert_eq!(read.as_deref() == Some("abc"), damaged <= 4, "{damaged}");
         }
     }
 
