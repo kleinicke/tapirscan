@@ -85,7 +85,7 @@ pub mod syntax;
 mod telepen;
 pub mod two_of_five;
 use crate::Format;
-use crate::multiformat::numeric::{usize_f32, usize_u32};
+use crate::multiformat::numeric::{f32_u8, usize_f32, usize_u32};
 use crate::multiformat::syntax::Syntax;
 use serde::Serialize;
 
@@ -400,6 +400,45 @@ pub fn transition_offsets_into(bits: &[bool], offsets: &mut Vec<usize>) {
         }
     }
     offsets.push(bits.len());
+}
+/// The widths in modules of the runs `r`, each at most `widest` and `units` in all. The runs
+/// furthest from their rounded width make up for a sum that is up to two modules off.
+pub(crate) fn module_widths<const N: usize>(r: &[f32], units: u8, widest: u8) -> Option<[u8; N]> {
+    let r: &[f32; N] = r.first_chunk()?;
+    let module = r.iter().sum::<f32>() / f32::from(units);
+    if module < linear::MIN_MODULE {
+        return None;
+    }
+    let exact = r.map(|run| run / module);
+    let mut widths = exact.map(|width| f32_u8(width.round().clamp(1., f32::from(widest))));
+    let mut sum: u8 = widths.iter().sum();
+    if sum.abs_diff(units) > 2 {
+        return None;
+    }
+    while sum != units {
+        let add = sum < units;
+        let off = |i: usize| {
+            let wider = exact[i] - f32::from(widths[i]);
+            if add { wider } else { -wider }
+        };
+        let i = (0..N)
+            .filter(|&i| {
+                if add {
+                    widths[i] < widest
+                } else {
+                    widths[i] > 1
+                }
+            })
+            .max_by(|&a, &b| off(a).total_cmp(&off(b)))?;
+        if add {
+            widths[i] += 1;
+            sum += 1;
+        } else {
+            widths[i] -= 1;
+            sum -= 1;
+        }
+    }
+    Some(widths)
 }
 #[cfg(test)]
 fn refined_runs(bits: &[bool], row: &[u8], reverse: bool) -> (Vec<f32>, Vec<usize>) {

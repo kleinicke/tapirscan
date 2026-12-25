@@ -13,230 +13,87 @@
 //! group. Width ranking and decoding here are project-owned.
 
 use crate::Format;
+use crate::multiformat::databar::{Character, Characters, check_sum, gtin, weights};
 use crate::multiformat::databar_tables::LIMITED_CHECKS as CHECKS;
 use crate::multiformat::linear::{Read, pattern_error};
-use crate::multiformat::numeric::{f32_u8, usize_f32};
+use crate::multiformat::module_widths;
 use crate::multiformat::syntax::Syntax;
-use crate::multiformat::{databar, linear};
+use std::sync::OnceLock;
 
 /// Value offset of a symbol linked to a GS1 Composite 2D component.
 const LINKAGE: u64 = 2_015_133_531_096;
-
-/// (value base, even-value count, odd modules, odd widest, even modules, even widest)
-/// for the seven character groups.
-const GROUPS: [(u64, u64, usize, u8, usize, u8); 7] = [
-    (0, 28, 17, 6, 9, 3),
-    (183_064, 728, 13, 5, 13, 4),
-    (820_064, 6454, 9, 3, 17, 6),
-    (1_000_776, 203, 15, 5, 11, 4),
-    (1_491_021, 2408, 11, 4, 15, 5),
-    (1_979_845, 1, 19, 8, 7, 1),
-    (1_996_939, 16632, 7, 1, 19, 8),
-];
 const CHARACTER_VALUES: u64 = 2_013_571;
-/// Check-sum weights of the 28 data-character elements: powers of 3 mod 89.
-const WEIGHTS: [usize; 28] = {
-    let mut w = [1; 28];
-    let mut i = 1;
-    while i < 28 {
-        w[i] = w[i - 1] * 3 % 89;
-        i += 1;
-    }
-    w
-};
+/// Check-sum weights of the 28 data-character elements.
+const WEIGHTS: [usize; 28] = weights(89);
 
-fn nibbles(packed: u64) -> [u8; 14] {
-    std::array::from_fn(|i| u8::try_from((packed >> (4 * (13 - i))) & 15).unwrap_or(0))
+fn characters() -> &'static Characters {
+    static CHARACTERS: OnceLock<Characters> = OnceLock::new();
+    CHARACTERS.get_or_init(|| {
+        let groups = [
+            (17, 6, [6538, 28]),
+            (13, 5, [875, 728]),
+            (9, 3, [28, 6454]),
+            (15, 5, [2415, 203]),
+            (11, 4, [203, 2408]),
+            (19, 8, [17_094, 1]),
+            (7, 1, [1, 16_632]),
+        ];
+        Characters::new([14, 26], &groups, 1, 1)
+    })
 }
 
-fn combinations(n: usize, r: usize) -> u64 {
-    if r > n {
-        return 0;
-    }
-    let r = r.min(n - r);
-    (0..r).fold(1_u64, |acc, i| acc * (n - i) as u64 / (i + 1) as u64)
-}
-
-/// Rank of `widths` among the combinations of its element count and module sum
-/// whose elements are at most `widest` (ISO/IEC 24724 width enumeration). Without
-/// `no_narrow`, only combinations with a one-module element are counted; the
-/// caller checks that `widths` has one.
-fn width_rank(widths: [u8; 7], widest: u8, no_narrow: bool) -> u64 {
-    let elements = widths.len();
-    let widest = usize::from(widest);
-    let mut n: usize = widths.iter().map(|&w| usize::from(w)).sum();
-    let mut value = 0_u64;
-    let mut narrow_mask = 0_u32;
-    for (bar, &target) in widths.iter().enumerate().take(elements - 1) {
-        let mut width = 1;
-        narrow_mask |= 1 << bar;
-        while width < usize::from(target) {
-            let mut sub = combinations(n - width - 1, elements - bar - 2);
-            if !no_narrow
-                && narrow_mask == 0
-                && n - width - (elements - bar - 1) >= elements - bar - 1
-            {
-                sub -= combinations(n - width - (elements - bar), elements - bar - 2);
-            }
-            if elements - bar - 1 > 1 {
-                let mut less = 0;
-                let mut largest = n - width - (elements - bar - 2);
-                while largest > widest {
-                    less += combinations(n - width - largest - 1, elements - bar - 3);
-                    largest -= 1;
-                }
-                sub -= less * (elements - 1 - bar) as u64;
-            } else if n - width > widest {
-                sub -= 1;
-            }
-            value += sub;
-            width += 1;
-            narrow_mask &= !(1 << bar);
-        }
-        n -= width;
-    }
-    value
-}
-
-/// Integer element widths summing to `units` from measured runs, adjusting the
-/// elements furthest from their rounded width.
-fn widths<const N: usize>(r: &[f32], units: usize, widest: u8) -> Option<[u8; N]> {
-    let module = r[..N].iter().sum::<f32>() / usize_f32(units);
-    if module < linear::MIN_MODULE {
-        return None;
-    }
-    let mut out: [u8; N] =
-        std::array::from_fn(|i| f32_u8((r[i] / module).round().clamp(1., f32::from(widest))));
-    let sum = |w: &[u8; N]| w.iter().map(|&v| usize::from(v)).sum::<usize>();
-    if sum(&out).abs_diff(units) > 2 {
-        return None;
-    }
-    while sum(&out) != units {
-        let add = sum(&out) < units;
-        let i = (0..N)
-            .filter(|&i| if add { out[i] < widest } else { out[i] > 1 })
-            .max_by(|&a, &b| {
-                let e = |i: usize| {
-                    let d = r[i] / module - f32::from(out[i]);
-                    if add { d } else { -d }
-                };
-                e(a).total_cmp(&e(b))
-            })?;
-        if add {
-            out[i] += 1;
-        } else {
-            out[i] -= 1;
-        }
-    }
-    Some(out)
-}
-
-/// Value, widths and fit error of the 14-element data character starting at `r[0]`.
-fn character(r: &[f32]) -> Option<(u64, [u8; 14], f32)> {
-    let w: [u8; 14] = widths(r, 26, 8)?;
-    let odd: [u8; 7] = std::array::from_fn(|i| w[2 * i]);
-    let even: [u8; 7] = std::array::from_fn(|i| w[2 * i + 1]);
-    let odd_sum: usize = odd.iter().map(|&v| usize::from(v)).sum();
-    let &(base, even_count, _, odd_widest, _, even_widest) = GROUPS
-        .iter()
-        .find(|g| g.2 == odd_sum && g.4 == 26 - odd_sum)?;
-    // Even elements need a one-module element; without it a combination would
-    // alias the rank of a valid one.
-    if odd.iter().any(|&v| v > odd_widest)
-        || even.iter().any(|&v| v > even_widest)
-        || !even.contains(&1)
-    {
-        return None;
-    }
-    let odd_value = width_rank(odd, odd_widest, true);
-    let even_value = width_rank(even, even_widest, false);
-    if even_value >= even_count {
-        return None;
-    }
-    let value = base + odd_value * even_count + even_value;
-    let end = GROUPS
-        .iter()
-        .find(|g| g.0 > base)
-        .map_or(CHARACTER_VALUES, |g| g.0);
-    if value >= end {
-        return None;
-    }
-    let error = pattern_error(r, &w);
-    (error < 0.22).then_some((value, w, error))
+/// The widest of `runs` over the narrowest.
+fn spread(runs: &[f32]) -> f32 {
+    let widest = runs.iter().copied().fold(0., f32::max);
+    widest / runs.iter().copied().fold(f32::INFINITY, f32::min)
 }
 
 /// `DataBar` Limited runs starting at the guard bar `r[s]`.
 pub fn decode(r: &[f32], s: usize) -> Option<Read> {
-    if s + 45 > r.len() {
-        return None;
-    }
+    let r = r.get(s..s + 45)?;
     // The check character ends with two unit elements, followed by the right
     // data character; the end guard is a unit space and bar. Those five unit
     // elements must agree before the symbol width is summed.
-    let units = [r[s], r[s + 27], r[s + 28], r[s + 43], r[s + 44]];
-    let (low, high) = units
-        .iter()
-        .fold((f32::INFINITY, 0_f32), |(l, h), &u| (l.min(u), h.max(u)));
-    // Every unit element lies within 0.35 and 1.65 modules (checked below).
-    if high > low * 4.75 {
+    let units = [r[0], r[27], r[28], r[43], r[44]];
+    if spread(&units) > 1.65 / 0.35 {
         return None;
     }
-    let module = r[s..s + 45].iter().sum::<f32>() / 73.;
-    let unit = |v: f32| (v - module).abs() <= module * 0.65;
-    if !unit(r[s]) || !unit(r[s + 43]) || !unit(r[s + 44]) || !unit(r[s + 27]) || !unit(r[s + 28]) {
+    let module = r.iter().sum::<f32>() / 73.;
+    if units.iter().any(|run| (run - module).abs() > module * 0.65) {
         return None;
     }
-    let check: [u8; 14] = widths(&r[s + 15..], 18, 3)?;
-    let packed = check.iter().fold(0_u64, |v, &w| (v << 4) | u64::from(w));
+    let check: [u8; 14] = module_widths(&r[15..], 18, 3)?;
+    let packed = check.iter().fold(0, |all, &w| (all << 4) | u64::from(w));
     let check_value = CHECKS.iter().position(|&c| c == packed)?;
-    let check_error = pattern_error(&r[s + 15..], &nibbles(CHECKS[check_value]));
+    let check_error = pattern_error(&r[15..], &check);
     if check_error >= 0.22 {
         return None;
     }
-    let left = character(&r[s + 1..])?;
-    let right = character(&r[s + 29..])?;
-    let sum = left
-        .1
-        .iter()
-        .chain(&right.1)
-        .zip(WEIGHTS)
-        .map(|(&w, weight)| usize::from(w) * weight)
-        .sum::<usize>()
-        % 89;
-    if sum != check_value {
+    let left: Character<14> = characters().read(&r[1..])?;
+    let right: Character<14> = characters().read(&r[29..])?;
+    let sum = check_sum(&left.widths, &WEIGHTS) + check_sum(&right.widths, &WEIGHTS[14..]);
+    if sum % 89 != check_value {
         return None;
     }
     // The three characters share one module width.
-    let modules = [
-        r[s + 1..s + 15].iter().sum::<f32>() / 26.,
-        r[s + 15..s + 29].iter().sum::<f32>() / 18.,
-        r[s + 29..s + 43].iter().sum::<f32>() / 26.,
-    ];
-    let (low, high) = modules
-        .iter()
-        .fold((f32::INFINITY, 0_f32), |(l, h), &m| (l.min(m), h.max(m)));
-    if high > low * 1.3 {
+    let module = |from: usize, units: f32| r[from..from + 14].iter().sum::<f32>() / units;
+    if spread(&[module(1, 26.), module(15, 18.), module(29, 26.)]) > 1.3 {
         return None;
     }
     // A linear component of a GS1 Composite carries the linkage flag as an
-    // offset of 2,015,133,531,096 (ISO/IEC 24724); like the other DataBar
-    // readers, report the GTIN alone and keep the flag for composite pairing.
-    let mut value = left.0 * CHARACTER_VALUES + right.0;
+    // offset (ISO/IEC 24724); like the other DataBar readers, report the GTIN
+    // alone and keep the flag for composite pairing.
+    let value = left.value as u64 * CHARACTER_VALUES + right.value as u64;
     let linked = value >= LINKAGE;
-    if linked {
-        value -= LINKAGE;
-    }
+    let value = if linked { value - LINKAGE } else { value };
     if value >= 2_000_000_000_000 {
         return None;
     }
-    let digits = format!("{value:013}");
-    let check = databar::gtin_check(&digits);
-    let text = format!("01{digits}{check}");
-    let error = (left.2 + right.2 + check_error) / 3.;
+    let error = (left.error + right.error + check_error) / 3.;
     Some(Read {
         syntax: Syntax::Gs1,
         linked,
-        ..Read::new(Format::DataBarLimited, text, [s, s + 45], error)
+        ..Read::new(Format::DataBarLimited, gtin(value), [s, s + 45], error)
     })
 }
 
@@ -295,8 +152,7 @@ mod tests {
             assert_eq!(widths.len(), 45);
             for scale in [1., 2.5, 3.] {
                 let found = read(&widths, scale).expect(digits);
-                let check = databar::gtin_check(digits);
-                assert_eq!(found.text, format!("01{digits}{check}"));
+                assert_eq!(found.text, gtin(digits.parse().unwrap()));
                 assert_eq!(found.format, Format::DataBarLimited);
             }
         }
@@ -321,8 +177,8 @@ mod tests {
             ),
         ] {
             let found = read(&runs(widths), 2.).expect(digits);
-            let check = databar::gtin_check(digits);
-            assert_eq!(found.text, format!("01{digits}{check}"));
+            assert_eq!(found.text, gtin(digits.parse().unwrap()));
+            assert!(found.linked);
         }
     }
 
@@ -348,59 +204,13 @@ mod tests {
     #[test]
     fn check_patterns_are_unique_and_eighteen_modules() {
         for (i, &a) in CHECKS.iter().enumerate() {
-            assert_eq!(
-                nibbles(a).iter().map(|&w| usize::from(w)).sum::<usize>(),
-                18
-            );
+            assert_eq!((0..14).map(|k| a >> (4 * k) & 15).sum::<u64>(), 18);
             assert!(CHECKS[i + 1..].iter().all(|&b| b != a));
         }
     }
 
-    /// Ranks of every composition of `modules` into seven elements of at most
-    /// `widest` modules; without `no_narrow`, only those with a one-module element.
-    fn ranks(modules: usize, widest: u8, no_narrow: bool) -> Vec<u64> {
-        let mut out = Vec::new();
-        let mut w = [1_u8; 7];
-        loop {
-            if w.iter().map(|&v| usize::from(v)).sum::<usize>() == modules
-                && (no_narrow || w.contains(&1))
-            {
-                out.push(width_rank(w, widest, no_narrow));
-            }
-            let mut i = 0;
-            while i < 7 {
-                w[i] += 1;
-                if w[i] <= widest {
-                    break;
-                }
-                w[i] = 1;
-                i += 1;
-            }
-            if i == 7 {
-                break;
-            }
-        }
-        out.sort_unstable();
-        out
-    }
-
     #[test]
-    fn width_ranks_are_exact_in_every_group() {
-        for (k, &(base, even_count, odd_modules, odd_widest, even_modules, even_widest)) in
-            GROUPS.iter().enumerate()
-        {
-            let end = GROUPS.get(k + 1).map_or(CHARACTER_VALUES, |g| g.0);
-            let odd_count = (end - base) / even_count;
-            assert_eq!(
-                ranks(odd_modules, odd_widest, true),
-                (0..odd_count).collect::<Vec<_>>(),
-                "odd, group {k}"
-            );
-            assert_eq!(
-                ranks(even_modules, even_widest, false),
-                (0..even_count).collect::<Vec<_>>(),
-                "even, group {k}"
-            );
-        }
+    fn characters_have_all_values() {
+        assert_eq!(characters().all::<14>().count() as u64, CHARACTER_VALUES);
     }
 }

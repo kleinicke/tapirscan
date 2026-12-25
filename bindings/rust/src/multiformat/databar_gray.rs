@@ -7,7 +7,7 @@
 //! readers of the scan lines check and assemble.
 use crate::multiformat::bar_patches::{Patch, inside};
 use crate::multiformat::blur::interpolate;
-use crate::multiformat::databar::{ScanLine, match_finder};
+use crate::multiformat::databar::{Place, ScanLine, match_finder};
 use crate::multiformat::databar_tables::{EXPANDED_FINDERS, OMNI_FINDERS};
 use crate::multiformat::formats::{DATA_BAR, DATA_BAR_EXPANDED};
 use crate::multiformat::numeric::{f32_u8, f32_usize, usize_f32};
@@ -76,11 +76,11 @@ impl Piece {
     fn ends(&self) -> [f32; 2] {
         let family = self.family();
         let far = self.outer.map_or(self.start, |(_, module)| {
-            self.start - module * usize_f32(family.outer.units)
+            self.start - module * usize_f32(family.outer().units)
         });
         let end = self.start + self.module * usize_f32(FINDER);
         let near = self.inner.map_or(end, |(_, module)| {
-            end - module * usize_f32(family.inner.units)
+            end - module * usize_f32(family.inner().units)
         });
         [far.min(near), far.max(near)]
     }
@@ -89,11 +89,11 @@ impl Piece {
         let family = self.family();
         let mut widths = Vec::new();
         if let Some((outer, _)) = self.outer {
-            widths.extend(family.outer.widths[outer]);
+            widths.extend(family.outer().widths[outer]);
         }
         widths.extend(&family.finders.widths[self.finder][..5]);
         if let Some((inner, _)) = self.inner {
-            widths.extend(family.inner.widths[inner].iter().rev());
+            widths.extend(family.inner().widths[inner].iter().rev());
         }
         if self.reverse {
             widths.reverse();
@@ -209,10 +209,10 @@ impl Row {
         like(&family.finders, known.finder, end, known.module)
             && known
                 .outer
-                .is_none_or(|(outer, module)| like(&family.outer, outer, known.start, module))
+                .is_none_or(|(outer, module)| like(family.outer(), outer, known.start, module))
             && known
                 .inner
-                .is_none_or(|(inner, module)| like(&family.inner, inner, end, module))
+                .is_none_or(|(inner, module)| like(family.inner(), inner, end, module))
     }
 
     /// Fits the finder whose runs lie from `from` to `to`: where it starts, its signed
@@ -360,12 +360,12 @@ impl Row {
                 failures += 1;
                 let end = start + module * usize_f32(FINDER);
                 let outer =
-                    self.character(&family.outer, level, [start, module], inverse, &mut seen);
+                    self.character(family.outer(), level, [start, module], inverse, &mut seen);
                 if outer.is_none() && !expanded {
                     continue;
                 }
                 let inner =
-                    self.character(&family.inner, level, [end, -module], inverse, &mut seen);
+                    self.character(family.inner(), level, [end, -module], inverse, &mut seen);
                 if inner.is_some() || expanded && outer.is_some() {
                     failures = 0;
                     out.push(Piece {
@@ -437,13 +437,10 @@ fn lines(mut pieces: Vec<Piece>) -> Vec<Line> {
     out
 }
 
-/// A symbol whose text one row holds, seen on `support` rows.
+/// A symbol whose text one row holds, and where the rows show it.
 struct Direct {
     read: linear::Read,
-    support: usize,
-    line: usize,
-    first: [f32; 3],
-    last: [f32; 3],
+    place: Place,
 }
 
 /// The symbols read so far on a patch.
@@ -487,30 +484,13 @@ impl Symbols {
                 self.expanded.observe(scan);
             }
             for read in linear::decode_candidates(&runs, first_black, row.format, &mut false) {
-                let [lo, hi] = [read.start, read.end].map(|i| usize_f32(offsets[i]));
-                let [lo, hi] = if reverse {
-                    [usize_f32(length) - hi, usize_f32(length) - lo]
-                } else {
-                    [lo, hi]
-                }
-                .map(|v| v + row.start);
-                let place = [lo, hi, cross];
-                if let Some(known) = self.directs.iter_mut().find(|d| {
-                    d.read.text == read.text
-                        && line - d.line <= AROUND
-                        && (d.last[0] - lo).abs() + (d.last[1] - hi).abs() < 0.4 * (hi - lo)
-                }) {
-                    known.support += usize::from(known.line != line);
-                    known.line = line;
-                    known.last = place;
-                } else {
-                    self.directs.push(Direct {
-                        read,
-                        support: 1,
-                        line,
-                        first: place,
-                        last: place,
-                    });
+                let place = Place::new(&scan, read.start, read.end);
+                let known = self.directs.iter_mut().any(|direct| {
+                    let reach = usize_f32(AROUND) * scan.step;
+                    direct.read.text == read.text && direct.place.join(&place, reach)
+                });
+                if !known {
+                    self.directs.push(Direct { read, place });
                 }
             }
         }
@@ -519,12 +499,12 @@ impl Symbols {
     fn finish(self) -> Vec<Detection> {
         let step = ROW * SCALE;
         // Two neighbouring rows share pixels.
-        let directs = self.directs.into_iter().filter(|direct| direct.support > 2);
-        let directs = directs.map(|direct| {
-            let ([a, b, top], [d, c, bottom]) = (direct.first, direct.last);
-            let (top, bottom) = (top - step / 2., bottom + step / 2.);
-            let polygon = [[a, top], [b, top], [c, bottom], [d, bottom]];
-            Detection::from_linear(direct.read, polygon, direct.support)
+        let directs = self.directs.into_iter();
+        let directs = directs.filter(|direct| direct.place.support > 2);
+        let directs = directs.map(|Direct { read, mut place }| {
+            place.top -= step / 2.;
+            place.bottom += step / 2.;
+            Detection::from_linear(read, place.corners(), place.support)
         });
         directs
             .chain(self.omni.finish(step))

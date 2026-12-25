@@ -4,146 +4,44 @@
 
 use crate::Format;
 use crate::multiformat::databar_tables::{OMNI_FINDERS as FINDERS, OMNI_WEIGHTS as WEIGHTS};
-use crate::multiformat::linear::{Read, pattern_error};
-use crate::multiformat::numeric::{f32_u8, usize_f32};
+use crate::multiformat::linear::Read;
 use crate::multiformat::syntax::Syntax;
-use crate::multiformat::{Detection, linear, regions};
+use crate::multiformat::{Detection, regions};
+use std::array::from_fn;
 use std::sync::OnceLock;
-const GROUPS: [(usize, usize, usize, usize, usize); 9] = [
-    (0, 1, 12, 4, 8),
-    (161, 10, 10, 6, 6),
-    (961, 34, 8, 8, 4),
-    (2015, 70, 6, 10, 3),
-    (2715, 126, 4, 12, 1),
-    (0, 4, 5, 10, 2),
-    (336, 20, 7, 8, 4),
-    (1036, 48, 9, 6, 6),
-    (1516, 81, 11, 4, 8),
-];
-#[derive(Clone)]
-pub(crate) struct Pattern {
-    pub key: u32,
-    pub value: usize,
-    pub widths: [u8; 8],
-}
-pub(crate) fn compositions(sum: usize, max: usize, one_required: bool) -> Vec<[u8; 4]> {
-    let mut out = Vec::new();
-    for a in 1..=max {
-        for b in 1..=max {
-            for c in 1..=max {
-                if a + b + c >= sum {
-                    continue;
-                }
-                let d = sum - a - b - c;
-                if d <= max && (!one_required || [a, b, c, d].contains(&1)) {
-                    out.push([
-                        (a).to_le_bytes()[0],
-                        (b).to_le_bytes()[0],
-                        (c).to_le_bytes()[0],
-                        (d).to_le_bytes()[0],
-                    ]);
-                }
-            }
-        }
-    }
-    out
-}
-pub(crate) fn key(widths: [u8; 8]) -> u32 {
-    widths.iter().fold(0, |v, &n| (v << 4) | u32::from(n))
-}
+
+mod characters;
+mod place;
+pub(crate) use characters::{
+    Character, Characters, check_sum, gtin, gtin_check, match_finder, weights,
+};
+pub use place::ScanLine;
+pub(crate) use place::{Place, bar_bounds, common_slant, outline, taller_slant};
+
 /// The characters outside of the finders and those inside of them.
-pub(crate) fn tables() -> &'static [Vec<Pattern>; 2] {
-    static TABLES: OnceLock<[Vec<Pattern>; 2]> = OnceLock::new();
-    TABLES.get_or_init(|| {
-        let mut out = [Vec::new(), Vec::new()];
-        for (i, &(base, multiplier, odd_sum, even_sum, odd_max)) in GROUPS.iter().enumerate() {
-            let inside = i >= 5;
-            let odd = compositions(odd_sum, odd_max, inside);
-            let even = compositions(even_sum, 9 - odd_max, !inside);
-            for (a, o) in odd.iter().enumerate() {
-                for (b, e) in even.iter().enumerate() {
-                    let value = base
-                        + if inside {
-                            b * multiplier + a
-                        } else {
-                            a * multiplier + b
-                        };
-                    let end = if i == 4 {
-                        2841
-                    } else if i == 8 {
-                        1597
-                    } else {
-                        GROUPS[i + 1].0
-                    };
-                    if (inside && a >= multiplier) || (!inside && b >= multiplier) || value >= end {
-                        continue;
-                    }
-                    let widths =
-                        std::array::from_fn(|j| if j % 2 == 0 { o[j / 2] } else { e[j / 2] });
-                    out[usize::from(inside)].push(Pattern {
-                        key: key(widths),
-                        value,
-                        widths,
-                    });
-                }
-            }
-        }
-        for table in &mut out {
-            table.sort_by_key(|p| p.key);
-        }
-        out
+pub(crate) fn characters() -> &'static [Characters; 2] {
+    static CHARACTERS: OnceLock<[Characters; 2]> = OnceLock::new();
+    CHARACTERS.get_or_init(|| {
+        let outside = [
+            (12, 8, [161, 1]),
+            (10, 6, [80, 10]),
+            (8, 4, [31, 34]),
+            (6, 3, [10, 70]),
+            (4, 1, [1, 126]),
+        ];
+        let inside = [
+            (5, 2, [4, 84]),
+            (7, 4, [20, 35]),
+            (9, 6, [48, 10]),
+            (11, 8, [81, 1]),
+        ];
+        [
+            Characters::new([8, 16], &outside, 1, 1),
+            Characters::new([8, 15], &inside, 0, 0),
+        ]
     })
 }
-pub(crate) fn lookup_character(
-    r: &[f32],
-    units: usize,
-    table: &[Pattern],
-) -> Option<(usize, [u8; 8], f32)> {
-    if r.len() < 8 {
-        return None;
-    }
-    let module = r[..8].iter().sum::<f32>() / usize_f32(units);
-    if module < linear::MIN_MODULE {
-        return None;
-    }
-    let mut widths: [u8; 8] =
-        std::array::from_fn(|i| f32_u8((r[i] / module).round().clamp(1., 8.)));
-    let sum = widths.iter().map(|&v| v as usize).sum::<usize>();
-    if sum.abs_diff(units) > 2 {
-        return None;
-    }
-    while widths.iter().map(|&v| v as usize).sum::<usize>() != units {
-        let add = widths.iter().map(|&v| v as usize).sum::<usize>() < units;
-        let i = (0..8)
-            .filter(|&i| if add { widths[i] < 8 } else { widths[i] > 1 })
-            .max_by(|&a, &b| {
-                let e = |i: usize| {
-                    if add {
-                        r[i] / module - f32::from(widths[i])
-                    } else {
-                        f32::from(widths[i]) - r[i] / module
-                    }
-                };
-                e(a).total_cmp(&e(b))
-            })?;
-        if add {
-            widths[i] += 1;
-        } else {
-            widths[i] -= 1;
-        }
-    }
-    let index = table.binary_search_by_key(&key(widths), |p| p.key).ok()?;
-    let p = &table[index];
-    let error = pattern_error(r, &p.widths);
-    (error < 0.22).then_some((p.value, p.widths, error))
-}
-fn character(r: &[f32], inside: bool) -> Option<(usize, [u8; 8], f32)> {
-    lookup_character(
-        r,
-        if inside { 15 } else { 16 },
-        &tables()[usize::from(inside)],
-    )
-}
+
 /// Accepted module width of a half's two characters relative to its finder's.
 /// A wider `DataBar` Expanded character (17 modules) read as one of 16 or 15
 /// modules gives about 1.1, while a perspective gradient cancels out because
@@ -154,393 +52,349 @@ const HALF_PITCH: std::ops::Range<f32> = 0.9..1.08;
 /// no more than [`WEAK_SUPPORT`] rows.
 const HALF_SLOPE_DIFFERENCE: f32 = 0.1;
 const WEAK_SUPPORT: usize = 2;
-/// The module widths of a half's outer and inner character relative to its
-/// five-element finder, or `None` when the characters are not at its pitch.
-fn pitches(outer: &[f32], inner: &[f32], finder: &[f32]) -> Option<(f32, f32)> {
-    let sum = |r: &[f32]| r.iter().sum::<f32>();
-    let module = sum(&finder[..5]) / 15.;
-    let (outer, inner) = (sum(&outer[..8]), sum(&inner[..8]));
-    HALF_PITCH
-        .contains(&((outer + inner) / (31. * module)))
-        .then(|| (outer / (16. * module), inner / (15. * module)))
-}
-/// Shared-scale evaluation for the `DataBar` families' fifteen-module finders.
-/// Every supplied pattern has five widths and a pair of unit widths at an end.
-/// The error accumulation order matches `pattern_error`, including reverse scans.
-pub(crate) fn match_finder(r: &[f32], patterns: &[[u8; 5]], reverse: bool) -> Option<(usize, f32)> {
-    if r.len() < 5 {
-        return None;
-    }
-    let sum = r[..5].iter().sum::<f32>();
-    let module = sum / 15.;
-    if module < linear::MIN_MODULE {
-        return None;
-    }
-    let unit = |i: usize| (r[i] - module).abs() <= module;
-    let left_unit = unit(0) && unit(1);
-    let right_unit = unit(3) && unit(4);
-    if !(left_unit || right_unit) {
-        return None;
-    }
-    let mut best = (0, 10_f32);
-    for (i, p) in patterns.iter().enumerate() {
-        let first = if reverse { [p[4], p[3]] } else { [p[0], p[1]] };
-        let last = if reverse { [p[1], p[0]] } else { [p[3], p[4]] };
-        // A candidate whose required unit pair is on a side that failed the
-        // existing necessary gate cannot satisfy all five d <= module tests.
-        // Patterns without a unit pair retain the generic path's behavior.
-        if (first == [1, 1] && !left_unit) || (last == [1, 1] && !right_unit) {
-            continue;
-        }
-        let mut e = 0.;
-        let mut valid = true;
-        for j in 0..5 {
-            let d = (r[j] - f32::from(p[if reverse { 4 - j } else { j }]) * module).abs();
-            if d > module {
-                valid = false;
-                break;
-            }
-            e += d;
-        }
-        if valid {
-            e /= sum;
-        } else {
-            e = 10.;
-        }
-        if e < best.1 {
-            best = (i, e);
-        }
-    }
-    (best.1 < 10.).then_some(best)
+
+/// One half of a symbol. The right one is printed right to left.
+struct Half {
+    right: bool,
+    finder: usize,
+    value: u64,
+    check_sum: usize,
+    error: f32,
+    /// Module width of the inner character over that of the outer one.
+    slope: f32,
 }
 
-#[cfg(test)]
-mod finder_gate_tests {
-    use super::*;
+impl Half {
+    /// The left or right half whose guard starts at the run `s`, and the run after its other
+    /// guard.
+    fn at(runs: &[f32], s: usize, right: bool) -> Option<(Self, usize)> {
+        let end = s + if right { 25 } else { 23 };
+        let r = runs.get(s..end)?;
+        // The guard bars are checked before the costlier finder match.
+        let finder = if right { &r[10..15] } else { &r[9..14] };
+        let module = finder.iter().sum::<f32>() / 15.;
+        let guard = |run: f32| (run - module).abs() <= module * 0.65;
+        if !guard(r[0]) || !guard(r[r.len() - 1]) || right && !guard(r[1]) {
+            return None;
+        }
+        let mut half = *r[1 + usize::from(right)..].first_chunk()?;
+        if right {
+            half.reverse();
+        }
+        Some((Self::new(&half, right)?, end))
+    }
 
-    #[test]
-    fn gate_rejects_only_impossible_unit_sides() {
-        let patterns = [[3, 8, 2, 1, 1], [1, 3, 9, 1, 1]];
-        let right = [6., 16., 4., 2., 2.];
-        assert!(match_finder(&right, &patterns, false).is_some());
-        let left = [2., 2., 4., 16., 6.];
-        assert!(match_finder(&left, &patterns, true).is_some());
-        let neither = [6., 16., 4., 6., 16.];
-        assert!(match_finder(&neither, &patterns, false).is_none());
+    /// The half of these runs: its outer character, its finder and its inner character, which
+    /// is printed the other way round.
+    fn new(r: &[f32; 21], right: bool) -> Option<Self> {
+        let inner: [f32; 8] = from_fn(|i| r[20 - i]);
+        let [outer_width, finder_width, inner_width] =
+            [&r[..8], &r[8..13], &inner].map(|r| r.iter().sum::<f32>());
+        if !HALF_PITCH.contains(&((outer_width + inner_width) * 15. / (31. * finder_width))) {
+            return None;
+        }
+        let (finder, finder_error) = match_finder(&r[8..], &FINDERS, false)?;
+        if finder_error >= 0.15 {
+            return None;
+        }
+        let [outside, inside] = characters();
+        let outer: Character<8> = outside.read(r)?;
+        let inner: Character<8> = inside.read(&inner)?;
+        let weights = &WEIGHTS[2 * usize::from(right)..];
+        Some(Self {
+            right,
+            finder,
+            value: outer.value as u64 * 1597 + inner.value as u64,
+            check_sum: check_sum(&outer.widths, &weights[0])
+                + check_sum(&inner.widths, &weights[1]),
+            error: (finder_error + outer.error + inner.error) / 3.,
+            slope: inner_width / 15. / (outer_width / 16.),
+        })
     }
 }
-/// GTIN check digit of 13 ASCII digits (weights 3 and 1 from the right).
-pub(crate) fn gtin_check(digits: &str) -> usize {
-    (10 - digits
-        .bytes()
-        .rev()
-        .enumerate()
-        .map(|(i, d)| usize::from(d - b'0') * if i % 2 == 0 { 3 } else { 1 })
-        .sum::<usize>()
-        % 10)
-        % 10
+
+/// The finders of a symbol, as one number, for the sum of its weighted widths.
+fn finders(check_sum: usize) -> usize {
+    let mut finders = check_sum % 79;
+    finders += usize::from(finders >= 8);
+    finders + usize::from(finders >= 72)
 }
-fn finder(r: &[f32], reverse: bool) -> Option<(usize, f32)> {
-    let best = match_finder(r, &FINDERS, reverse)?;
-    (best.1 < 0.15).then_some(best)
+
+/// The text of the symbol of two halves, and whether it is linked to a component of a GS1
+/// Composite, if the halves belong together.
+fn text(left: &Half, right: &Half) -> Option<(String, bool)> {
+    const LINKED: u64 = 10_000_000_000_000;
+    let value = left.value * 4_537_077 + right.value;
+    (finders(left.check_sum + right.check_sum) == left.finder * 9 + right.finder
+        && value < 2 * LINKED)
+        .then(|| (gtin(value % LINKED), value >= LINKED))
 }
+
+/// The single-row symbol whose first bar is the run `s`.
+#[inline]
 pub fn decode(runs: &[f32], s: usize) -> Option<Read> {
-    if s + 45 > runs.len() {
-        return None;
-    }
+    let r = runs.get(s..s + 45)?;
     // The guard and end runs are checked before the costlier finder matches.
-    let module = runs[s + 9..s + 14].iter().sum::<f32>() / 15.;
-    if (runs[s] - module).abs() > module
-        || (runs[s + 43] - module).abs() > module
-        || (runs[s + 44] - module).abs() > module
+    let module = r[9..14].iter().sum::<f32>() / 15.;
+    if [r[0], r[43], r[44]]
+        .iter()
+        .any(|run| (run - module).abs() > module)
     {
         return None;
     }
-    pitches(&runs[s + 1..], &runs[s + 14..], &runs[s + 9..])?;
-    pitches(&runs[s + 35..], &runs[s + 22..], &runs[s + 30..])?;
-    let (left_finder, le) = finder(&runs[s + 9..], false)?;
-    let (right_finder, re) = finder(&runs[s + 30..], true)?;
-    let mut inside_left = runs[s + 14..s + 22].to_vec();
-    inside_left.reverse();
-    let mut outside_right = runs[s + 35..s + 43].to_vec();
-    outside_right.reverse();
-    let outside_left = character(&runs[s + 1..], false)?;
-    let b = character(&inside_left, true)?;
-    let c = character(&outside_right, false)?;
-    let d = character(&runs[s + 22..], true)?;
-    let chars = [outside_left, b, c, d];
-    let mut checksum = chars
-        .iter()
-        .enumerate()
-        .map(|(i, c)| {
-            c.1.iter()
-                .enumerate()
-                .map(|(j, &w)| w as usize * WEIGHTS[i][j])
-                .sum::<usize>()
-        })
-        .sum::<usize>()
-        % 79;
-    if checksum >= 8 {
-        checksum += 1;
-    }
-    if checksum >= 72 {
-        checksum += 1;
-    }
-    if checksum != left_finder * 9 + right_finder {
-        return None;
-    }
-    let value = (chars[0].0 as u64 * 1597 + chars[1].0 as u64) * 4_537_077
-        + chars[2].0 as u64 * 1597
-        + chars[3].0 as u64;
-    if value >= 20_000_000_000_000 {
-        return None;
-    }
-    let digits = format!("{:013}", value % 10_000_000_000_000);
-    let check = gtin_check(&digits);
-    let text = format!("01{digits}{check}");
-    let error = (le + re + chars.iter().map(|c| c.2).sum::<f32>()) / 6.;
+    let left = Half::new(&from_fn(|i| r[1 + i]), false)?;
+    let right = Half::new(&from_fn(|i| r[42 - i]), true)?;
+    let (text, linked) = text(&left, &right)?;
+    let error = f32::midpoint(left.error, right.error);
     Some(Read {
         syntax: Syntax::Gs1,
-        linked: value >= 10_000_000_000_000,
+        linked,
         ..Read::new(Format::DataBar, text, [s, s + 45], error)
     })
 }
+
+struct Group {
+    half: Half,
+    place: Place,
+}
+
+/// The halves of stacked symbols.
+#[derive(Default)]
+pub struct Stacked {
+    groups: Vec<Group>,
+}
+
+impl Stacked {
+    pub fn observe(&mut self, line: ScanLine<'_>) {
+        for s in (usize::from(!line.first_black)..line.runs.len()).step_by(2) {
+            for right in [false, true] {
+                let Some((half, end)) = Half::at(line.runs, s, right) else {
+                    continue;
+                };
+                let place = Place::new(&line, s, end);
+                let known = self.groups.iter_mut().any(|group| {
+                    let known = &group.half;
+                    (known.right, known.value, known.finder) == (right, half.value, half.finder)
+                        && group.place.join(&place, line.step * 3.)
+                });
+                if !known && self.groups.len() < 4096 {
+                    self.groups.push(Group { half, place });
+                }
+            }
+        }
+    }
+
+    /// The text of the symbol of a left and a right half, whether it is linked, and whether it
+    /// is mirrored: its left half's row lies above the right half's, below when read in reverse
+    /// (upside down), and the other way round mirrored.
+    fn pair(left: &Group, right: &Group, step: f32) -> Option<(String, bool, bool)> {
+        let (a, b) = (&left.place, &right.place);
+        let [a_width, b_width] = [a, b].map(|place| place.hi - place.lo);
+        // Lines at a slant to the rows meet the lower row further along.
+        let below = (b.top + b.bottom - a.top - a.bottom) / 2.;
+        let shift = -below * taller_slant(a, b);
+        let overlap = a.hi.min(b.hi + shift) - a.lo.max(b.lo + shift);
+        let width = a_width.min(b_width);
+        let gap = a.top.max(b.top) - a.bottom.min(b.bottom);
+        if a.reverse != b.reverse
+            || overlap < width * 0.75
+            || (a_width / b_width - 1.).abs() > 0.25
+            || !(-step..=width / 2. + 2. * step).contains(&gap)
+            || (a.support.min(b.support) <= WEAK_SUPPORT
+                && (left.half.slope * right.half.slope).ln().abs() > HALF_SLOPE_DIFFERENCE)
+        {
+            return None;
+        }
+        let (text, linked) = text(&left.half, &right.half)?;
+        Some((text, linked, (below > 0.) == a.reverse))
+    }
+
+    pub fn finish(self, step: f32) -> Vec<Detection> {
+        let seen = self.groups.iter().filter(|group| group.place.support >= 2);
+        let (rights, lefts): (Vec<_>, Vec<_>) = seen.partition(|group| group.half.right);
+        let pairs = lefts
+            .iter()
+            .flat_map(|a| rights.iter().map(move |b| (a, b)));
+        let mut symbols: Vec<_> = pairs
+            .filter_map(|(a, b)| Some((a, b, Self::pair(a, b, step)?)))
+            .collect();
+        // Mirrored pairs are taken only when no pair reads upright: a mirrored
+        // image mirrors every symbol in it, while in a dense field of upright
+        // symbols the left half of one can match the right half of the symbol
+        // above it by checksum alone.
+        if symbols.iter().any(|(_, _, (_, _, mirrored))| !mirrored) {
+            symbols.retain(|(_, _, (_, _, mirrored))| !mirrored);
+        }
+        let mut out: Vec<Detection> = Vec::new();
+        for (a, b, (text, linked, _)) in symbols {
+            let polygon = outline(&[a.place, b.place], step);
+            let center = regions::center(&polygon);
+            let known = |read: &Detection| {
+                read.text == text && regions::box_holds(&read.polygon, center, 0.)
+            };
+            if !out.iter().any(known) {
+                let support = a.place.support + b.place.support;
+                let error = f32::midpoint(a.half.error, b.half.error);
+                out.push(Detection {
+                    assembled_rows: true,
+                    linked,
+                    syntax: Syntax::Gs1,
+                    ..Detection::new(Format::DataBar, text, polygon, support, error)
+                });
+            }
+        }
+        out
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    /// The 23 runs of a left half at four pixels per module, with its outer and
-    /// inner character stretched by the given factors.
-    fn left_half(outer: f32, inner: f32) -> Vec<f32> {
-        let tables = tables();
-        let widths = |w: &[u8], scale: f32| -> Vec<f32> {
-            w.iter().map(|&w| f32::from(w) * 4. * scale).collect()
+
+    /// The elements in modules of the left and the right half of a symbol of these
+    /// characters, each between its guards and from a bar on.
+    pub(crate) fn halves_of(values: [usize; 4]) -> [Vec<u8>; 2] {
+        let characters = characters();
+        let widths: [[u8; 8]; 4] = from_fn(|i| characters[i % 2].all().nth(values[i]).unwrap());
+        let sums = widths.iter().zip(&WEIGHTS);
+        let finders = finders(
+            sums.map(|(widths, weights)| check_sum(widths, weights))
+                .sum(),
+        );
+        let [a, b, c, d] = widths;
+        let turned = |widths: &[u8]| widths.iter().rev().copied().collect::<Vec<_>>();
+        let [left, right] = [finders / 9, finders % 9].map(|i| &FINDERS[i]);
+        [
+            [&[1][..], &a, left, &turned(&b), &[1]].concat(),
+            [&[1, 1][..], &d, &turned(right), &turned(&c), &[1, 1]].concat(),
+        ]
+    }
+
+    /// The runs of a half or a symbol at four pixels per module, with its outer and inner
+    /// characters, at these places, stretched by the given factors.
+    fn stretched(widths: &[u8], parts: [&[[usize; 2]]; 2], factors: [f32; 2]) -> Vec<f32> {
+        let factor = |i: usize| {
+            let part = parts
+                .iter()
+                .position(|part| part.iter().any(|&[from, to]| (from..to).contains(&i)));
+            part.map_or(1., |part| factors[part])
         };
-        let mut runs = vec![4.];
-        runs.extend(widths(&tables[0][100].widths, outer));
-        runs.extend(widths(&FINDERS[2], 1.));
-        runs.extend(widths(&tables[1][100].widths, inner).into_iter().rev());
-        runs.push(4.);
-        runs
-    }
-    #[test]
-    fn stacked_halves_require_characters_at_the_finder_pitch() {
-        let accepted = |outer, inner| halves(&left_half(outer, inner), true).len();
-        assert_eq!(accepted(1., 1.), 1);
-        // Perspective narrows one side of the finder and widens the other.
-        assert_eq!(accepted(0.88, 1.12), 1);
-        // Two 17-module DataBar Expanded characters around a similar finder.
-        assert_eq!(accepted(17. / 16., 17. / 15.), 0);
-        assert_eq!(accepted(0.82, 0.82), 0);
-    }
-    /// The finders of a symbol of these patterns of the outer and inner characters.
-    fn check(characters: [usize; 4]) -> usize {
-        let tables = tables();
-        let mut check = (0..4)
-            .zip(WEIGHTS)
-            .flat_map(|(i, weights)| tables[i % 2][characters[i]].widths.into_iter().zip(weights))
-            .map(|(width, weight)| usize::from(width) * weight)
-            .sum::<usize>()
-            % 79;
-        check += usize::from(check >= 8);
-        check + usize::from(check >= 72)
-    }
-    /// The elements in modules of the left and the right half of a symbol, each between
-    /// its guards and from a bar on.
-    pub(crate) fn widths(characters: [usize; 4]) -> [Vec<u8>; 2] {
-        let tables = tables();
-        let check = check(characters);
-        let [a, b, c, d] = [0, 1, 2, 3].map(|i| tables[i % 2][characters[i]].widths);
-        let mut left = vec![1];
-        left.extend(a);
-        left.extend(FINDERS[check / 9]);
-        left.extend(b.iter().rev());
-        left.push(1);
-        let mut right = vec![1, 1];
-        right.extend(d);
-        right.extend(FINDERS[check % 9].iter().rev());
-        right.extend(c.iter().rev());
-        right.extend([1, 1]);
-        [left, right]
-    }
-    /// The runs of a single-row symbol at four pixels per module, with its outer
-    /// and inner characters stretched by the given factors.
-    fn row(outer: f32, inner: f32) -> Vec<f32> {
-        let [left, right] = widths([100, 200, 300, 400]);
-        let scales = [
-            (1, 1.),
-            (8, outer),
-            (5, 1.),
-            (16, inner),
-            (5, 1.),
-            (8, outer),
-            (2, 1.),
-        ];
-        let scales = scales
-            .into_iter()
-            .flat_map(|(n, scale)| std::iter::repeat_n(scale, n));
-        let elements = left[..22].iter().chain(&right[2..]);
-        elements
-            .zip(scales)
-            .map(|(&width, scale)| f32::from(width) * 4. * scale)
+        let runs = widths.iter().enumerate();
+        runs.map(|(i, &width)| f32::from(width) * 4. * factor(i))
             .collect()
     }
+
     #[test]
-    fn rows_require_characters_at_the_finder_pitch() {
-        assert!(decode(&row(1., 1.), 0).is_some());
-        assert!(decode(&row(17. / 16., 17. / 15.), 0).is_none());
+    fn characters_are_at_the_pitch_of_the_finder() {
+        let [left, right] = halves_of([100, 200, 300, 400]);
+        let row = [&left[..22], &right[2..]].concat();
+        for (factors, reads) in [
+            ([1., 1.], true),
+            // Perspective narrows one side of the finder and widens the other.
+            ([0.88, 1.12], true),
+            // Two 17-module DataBar Expanded characters around a similar finder.
+            ([17. / 16., 17. / 15.], false),
+            ([0.82, 0.82], false),
+        ] {
+            let half = stretched(&left, [&[[1, 9]], &[[14, 22]]], factors);
+            assert_eq!(Half::at(&half, 0, false).is_some(), reads, "{factors:?}");
+            let row = stretched(&row, [&[[1, 9], [35, 43]], &[[14, 30]]], factors);
+            assert_eq!(decode(&row, 0).is_some(), reads, "{factors:?}");
+        }
     }
-    #[test]
-    fn weakly_seen_stacked_halves_must_share_one_gradient() {
-        let half = |side: usize, finder: usize, slope: f32| Half {
-            side,
+
+    /// A left or right half with a check sum that fits the finders 0 and 1.
+    fn group(right: bool, slope: f32, place: Place) -> Group {
+        let half = Half {
+            right,
             value: 100,
-            checksum: finder,
-            finder,
-            start: 0,
-            end: 0,
+            check_sum: usize::from(right),
+            finder: usize::from(right),
             error: 0.,
             slope,
         };
-        let reads = |rows, slope| {
-            let group = |half, top| HalfGroup {
-                half,
-                lo: 0.,
-                hi: 100.,
-                first: [0., 100.],
-                last: [0., 100.],
-                top,
-                bottom: top + 4.,
-                support: rows,
-                line: 0,
-                reverse: false,
-            };
-            // Finder indices 0 and 1 with a right checksum of 1 pass mod 79.
-            let stacked = Stacked {
-                groups: vec![group(half(0, 0, 1.), 0.), group(half(1, 1, slope), 10.)],
-            };
-            stacked.finish(1.).len()
+        Group { half, place }
+    }
+    /// A place 100 pixels wide.
+    fn place(top: f32, height: f32, support: usize, reverse: bool) -> Place {
+        Place::upright([0., 100.], [top, top + height], support, reverse)
+    }
+
+    #[test]
+    fn weakly_seen_stacked_halves_must_share_one_gradient() {
+        let reads = |support, slope| {
+            let groups = vec![
+                group(false, 1., place(0., 4., support, false)),
+                group(true, slope, place(10., 4., support, false)),
+            ];
+            Stacked { groups }.finish(1.).len()
         };
         assert_eq!(reads(WEAK_SUPPORT, 1.), 1);
         assert_eq!(reads(WEAK_SUPPORT, 1.2), 0);
         assert_eq!(reads(WEAK_SUPPORT + 1, 1.2), 1);
     }
+
     #[test]
     fn stacked_halves_far_apart_belong_to_two_symbols() {
         let reads = |gap: f32| {
-            let half = |side: usize, top| HalfGroup {
-                half: Half {
-                    side,
-                    value: 100,
-                    checksum: side,
-                    finder: side,
-                    start: 0,
-                    end: 0,
-                    error: 0.,
-                    slope: 1.,
-                },
-                lo: 0.,
-                hi: 100.,
-                first: [0., 100.],
-                last: [0., 100.],
-                top,
-                bottom: top + 60.,
-                support: 9,
-                line: 0,
-                reverse: false,
-            };
-            let groups = vec![half(0, 0.), half(1, 60. + gap)];
+            let groups = vec![
+                group(false, 1., place(0., 60., 9, false)),
+                group(true, 1., place(60. + gap, 60., 9, false)),
+            ];
             Stacked { groups }.finish(1.).len()
         };
         assert_eq!(reads(6.), 1);
         assert_eq!(reads(70.), 0);
     }
+
     #[test]
     fn stacked_halves_pair_mirrored_only_without_upright_pairs() {
-        let group = |side: usize, top: f32, reverse| HalfGroup {
-            half: Half {
-                side,
-                value: 100,
-                checksum: side,
-                finder: side,
-                start: 0,
-                end: 0,
-                error: 0.,
-                slope: 1.,
-            },
-            lo: 0.,
-            hi: 100.,
-            first: [0., 100.],
-            last: [0., 100.],
-            top,
-            bottom: top + 4.,
-            support: 3,
-            line: 0,
-            reverse,
-        };
-        // The tops of the reads' outlines.
-        let reads = |left: f32, rights: &[f32], reverse| {
-            let mut groups = vec![group(0, left, reverse)];
-            groups.extend(rights.iter().map(|&right| group(1, right, reverse)));
-            Stacked { groups }
-                .finish(1.)
+        // The tops of the reads' outlines, for the tops of left and right halves.
+        let reads = |lefts: &[f32], rights: &[f32], reverse| {
+            let groups = [(false, lefts), (true, rights)].into_iter();
+            let groups = groups.flat_map(|(right, tops)| {
+                tops.iter()
+                    .map(move |&top| group(right, 1., place(top, 4., 3, reverse)))
+            });
+            let groups = groups.collect();
+            let reads = Stacked { groups }.finish(1.);
+            reads
                 .iter()
-                .map(|d| d.polygon[0][1])
+                .map(|read| read.polygon[0][1])
                 .collect::<Vec<_>>()
         };
         // Upright, upside down, and mirrored either way when alone.
-        assert_eq!(reads(0., &[10.], false), [-0.5]);
-        assert_eq!(reads(10., &[0.], true), [-0.5]);
-        assert_eq!(reads(10., &[0.], false), [-0.5]);
-        assert_eq!(reads(0., &[10.], true), [-0.5]);
+        assert_eq!(reads(&[0.], &[10.], false), [-0.5]);
+        assert_eq!(reads(&[10.], &[0.], true), [-0.5]);
+        assert_eq!(reads(&[10.], &[0.], false), [-0.5]);
+        assert_eq!(reads(&[0.], &[10.], true), [-0.5]);
         // A left half between the right half of its own symbol and that of the
         // symbol above pairs only with its own.
-        assert_eq!(reads(10., &[0., 20.], false), [9.5]);
-        assert_eq!(reads(10., &[0., 20.], true), [-0.5]);
+        assert_eq!(reads(&[10.], &[0., 20.], false), [9.5]);
+        assert_eq!(reads(&[10.], &[0., 20.], true), [-0.5]);
         // Nor does a mirrored pair elsewhere read beside an upright one.
-        let groups = vec![
-            group(0, 0., false),
-            group(1, 10., false),
-            group(0, 1010., false),
-            group(1, 1000., false),
-        ];
-        let tops = Stacked { groups }.finish(1.);
-        assert_eq!(
-            tops.iter().map(|d| d.polygon[0][1]).collect::<Vec<_>>(),
-            [-0.5]
-        );
+        assert_eq!(reads(&[0., 1010.], &[10., 1000.], false), [-0.5]);
     }
+
     #[test]
     fn slanted_halves_pair_and_outline_along_the_bars() {
         // Rows tilted by twenty-five degrees against the lines: each line meets
         // them further along the lower it lies.
         let slant = 25_f32.to_radians().tan();
-        let group = |side: usize, top: f32| {
+        let slanted = |top: f32| {
             let at = |y: f32| [y * slant, 100. + y * slant];
-            HalfGroup {
-                half: Half {
-                    side,
-                    value: 100,
-                    checksum: side,
-                    finder: side,
-                    start: 0,
-                    end: 0,
-                    error: 0.,
-                    slope: 1.,
-                },
-                lo: at(top)[0],
-                hi: at(top + 40.)[1],
+            Place {
                 first: at(top),
                 last: at(top + 40.),
-                top,
-                bottom: top + 40.,
-                support: 9,
-                line: 0,
-                reverse: false,
+                lo: at(top)[0],
+                hi: at(top + 40.)[1],
+                ..place(top, 40., 9, false)
             }
         };
         // Unshifted, the rows overlap along the lines by less than three quarters.
-        let groups = vec![group(0, 0.), group(1, 85.)];
-        assert!(groups[0].hi - groups[1].lo < 0.75 * (groups[0].hi - groups[0].lo));
+        let [upper, lower] = [slanted(0.), slanted(85.)];
+        assert!(upper.hi - lower.lo < 0.75 * (upper.hi - upper.lo));
+        let groups = vec![group(false, 1., upper), group(true, 1., lower)];
         let reads = Stacked { groups }.finish(2.);
         assert_eq!(reads.len(), 1);
         let p = reads[0].polygon;
@@ -553,355 +407,5 @@ pub(crate) mod tests {
                     || (x * slant + y).abs() < 1e-2 * x.hypot(y)
             );
         }
-    }
-    #[test]
-    fn standard_character_domains_are_complete_and_unique() {
-        let tables = tables();
-        assert_eq!(tables[0].len(), 2841);
-        assert_eq!(tables[1].len(), 1597);
-        for table in tables {
-            let mut values: Vec<_> = table.iter().map(|p| p.value).collect();
-            values.sort_unstable();
-            assert_eq!(values, (0..table.len()).collect::<Vec<_>>());
-        }
-    }
-}
-
-struct Half {
-    side: usize,
-    finder: usize,
-    value: u64,
-    checksum: usize,
-    start: usize,
-    end: usize,
-    error: f32,
-    /// Module width of the character right of the finder over the one left of it.
-    slope: f32,
-}
-fn halves(r: &[f32], first_black: bool) -> Vec<Half> {
-    let mut out = Vec::new();
-    for s in (usize::from(!first_black)..r.len().saturating_sub(22)).step_by(2) {
-        for side in 0..2 {
-            let end = s + if side == 0 { 23 } else { 25 };
-            if end > r.len() {
-                continue;
-            }
-            let at = s + if side == 0 { 9 } else { 10 };
-            // The guard bars are checked before the costlier finder match.
-            let module = r[at..at + 5].iter().sum::<f32>() / 15.;
-            let guard = |v: f32| (v - module).abs() <= module * 0.65;
-            if !guard(r[s]) || !guard(r[end - 1]) || (side == 1 && !guard(r[s + 1])) {
-                continue;
-            }
-            let (outer, inner) = if side == 0 {
-                (s + 1, s + 14)
-            } else {
-                (s + 15, s + 2)
-            };
-            let Some((outer, inner)) = pitches(&r[outer..], &r[inner..], &r[at..]) else {
-                continue;
-            };
-            let Some((f, fe)) = finder(&r[at..], side == 1) else {
-                continue;
-            };
-            let (outside, inside) = if side == 0 {
-                (
-                    character(&r[s + 1..], false),
-                    character(&std::array::from_fn::<_, 8, _>(|i| r[s + 21 - i]), true),
-                )
-            } else {
-                (
-                    character(&std::array::from_fn::<_, 8, _>(|i| r[s + 22 - i]), false),
-                    character(&r[s + 2..], true),
-                )
-            };
-            let (Some(a), Some(b)) = (outside, inside) else {
-                continue;
-            };
-            let checksum = [a.1, b.1]
-                .iter()
-                .enumerate()
-                .map(|(i, p)| {
-                    p.iter()
-                        .enumerate()
-                        .map(|(j, &v)| v as usize * WEIGHTS[side * 2 + i][j])
-                        .sum::<usize>()
-                })
-                .sum::<usize>();
-            out.push(Half {
-                side,
-                finder: f,
-                value: a.0 as u64 * 1597 + b.0 as u64,
-                checksum,
-                start: s,
-                end,
-                error: (fe + a.2 + b.2) / 3.,
-                slope: if side == 0 {
-                    inner / outer
-                } else {
-                    outer / inner
-                },
-            });
-        }
-    }
-    out
-}
-struct HalfGroup {
-    half: Half,
-    lo: f32,
-    hi: f32,
-    /// Its ends along the first and the last line that read it.
-    first: [f32; 2],
-    last: [f32; 2],
-    top: f32,
-    bottom: f32,
-    support: usize,
-    line: usize,
-    /// Read right to left: the symbol lies upside down along the scan angle.
-    reverse: bool,
-}
-impl HalfGroup {
-    fn slant(&self) -> f32 {
-        slant(self.first, self.last, self.top, self.bottom)
-    }
-}
-/// How far the ends of a piece read on several lines move along the lines per
-/// pixel across: zero upright, the tangent of its tilt against the lines.
-/// `first` and `last` are its ends on the lines at `top` and `bottom`.
-pub(crate) fn slant(first: [f32; 2], last: [f32; 2], top: f32, bottom: f32) -> f32 {
-    if bottom > top {
-        (last[0] - first[0] + last[1] - first[1]) / 2. / (bottom - top)
-    } else {
-        0.
-    }
-}
-/// A piece of a symbol read on several lines: its ends `first` and `last`
-/// along the first and the last line, at `top` and `bottom` across them.
-pub(crate) type Piece = ([f32; 2], [f32; 2], f32, f32);
-/// The common [`slant`] of `pieces`.
-pub(crate) fn pooled_slant(pieces: &[Piece]) -> f32 {
-    let (shift, span) = pieces.iter().fold((0., 0.), |(shift, span), p| {
-        (
-            shift + (p.1[0] - p.0[0] + p.1[1] - p.0[1]) / 2.,
-            span + p.3 - p.2,
-        )
-    });
-    // The ends sit on whole pixels, so a shift of a pixel or two over a short
-    // span, as on the low rows of truncated stacked symbols, is mostly noise:
-    // shrink it toward upright.
-    let noise = 4. * usize_f32(pieces.len());
-    if span > 0. {
-        shift / span * (shift * shift / (shift * shift + noise))
-    } else {
-        0.
-    }
-}
-/// The bounds of `piece` across the bars (`u`) and along them (`v`), for
-/// bars at `slant` to the lines, as `[u0, u1, v0, v1]`.
-pub(crate) fn bar_bounds(piece: &Piece, slant: f32) -> [f32; 4] {
-    let norm = slant.hypot(1.);
-    let &(first, last, top, bottom) = piece;
-    [
-        [first[0], top],
-        [first[1], top],
-        [last[0], bottom],
-        [last[1], bottom],
-    ]
-    .iter()
-    .fold(
-        [
-            f32::INFINITY,
-            f32::NEG_INFINITY,
-            f32::INFINITY,
-            f32::NEG_INFINITY,
-        ],
-        |b, &[x, y]| {
-            let u = (x - slant * y) / norm;
-            let v = (slant * x + y) / norm;
-            [b[0].min(u), b[1].max(u), b[2].min(v), b[3].max(v)]
-        },
-    )
-}
-/// The outline in line coordinates (along, across) of the smallest box along
-/// the bars that holds every piece, padded by half a line `step` across.
-/// Lines at a slant to the bars see an upright box tilted by the pieces'
-/// common slant.
-pub(crate) fn slanted_outline(pieces: &[Piece], step: f32) -> [[f32; 2]; 4] {
-    let slant = pooled_slant(pieces);
-    let norm = slant.hypot(1.);
-    let bounds = pieces.iter().fold(
-        [
-            f32::INFINITY,
-            f32::NEG_INFINITY,
-            f32::INFINITY,
-            f32::NEG_INFINITY,
-        ],
-        |b, piece| {
-            let p = bar_bounds(piece, slant);
-            [
-                b[0].min(p[0]),
-                b[1].max(p[1]),
-                b[2].min(p[2]),
-                b[3].max(p[3]),
-            ]
-        },
-    );
-    let [left, right, top, bottom] = [
-        bounds[0],
-        bounds[1],
-        bounds[2] - step / 2.,
-        bounds[3] + step / 2.,
-    ];
-    [[left, top], [right, top], [right, bottom], [left, bottom]]
-        .map(|[u, v]| [(u + slant * v) / norm, (v - slant * u) / norm])
-}
-#[derive(Default)]
-pub struct Stacked {
-    groups: Vec<HalfGroup>,
-}
-#[derive(Clone, Copy)]
-pub struct ScanLine<'a> {
-    pub runs: &'a [f32],
-    pub offsets: &'a [usize],
-    pub first_black: bool,
-    pub reverse: bool,
-    pub length: usize,
-    pub start: f32,
-    pub cross: f32,
-    pub line: usize,
-    pub step: f32,
-}
-impl Stacked {
-    pub fn observe(&mut self, line: ScanLine<'_>) {
-        for h in halves(line.runs, line.first_black) {
-            let (lo, hi) = if line.reverse {
-                (
-                    line.length - line.offsets[h.end],
-                    line.length - line.offsets[h.start],
-                )
-            } else {
-                (line.offsets[h.start], line.offsets[h.end])
-            };
-            let (lo, hi) = (usize_f32(lo) + line.start, usize_f32(hi) + line.start);
-            if let Some(g) = self.groups.iter_mut().find(|g| {
-                g.half.side == h.side
-                    && g.half.value == h.value
-                    && g.half.finder == h.finder
-                    && g.reverse == line.reverse
-                    && (g.lo - lo).abs() < (hi - lo) * 0.2
-                    && (g.hi - hi).abs() < (hi - lo) * 0.2
-                    && line.cross - g.bottom <= line.step * 3.
-            }) {
-                if g.line != line.line {
-                    g.support += 1;
-                    g.line = line.line;
-                    g.bottom = line.cross;
-                    g.lo = g.lo.min(lo);
-                    g.hi = g.hi.max(hi);
-                    g.last = [lo, hi];
-                }
-            } else if self.groups.len() < 4096 {
-                self.groups.push(HalfGroup {
-                    half: h,
-                    lo,
-                    hi,
-                    first: [lo, hi],
-                    last: [lo, hi],
-                    top: line.cross,
-                    bottom: line.cross,
-                    support: 1,
-                    line: line.line,
-                    reverse: line.reverse,
-                });
-            }
-        }
-    }
-    /// Whether halves `a` (left) and `b` (right) form one symbol, and if so
-    /// whether mirrored: its left half's row lies above the right half's, below
-    /// when read in reverse (upside down), and the other way round mirrored.
-    fn pairing(a: &HalfGroup, b: &HalfGroup, step: f32) -> Option<bool> {
-        let width = (a.hi - a.lo).min(b.hi - b.lo);
-        // Lines at a slant to the rows meet the lower row further along.
-        let slant = if a.bottom - a.top >= b.bottom - b.top {
-            a.slant()
-        } else {
-            b.slant()
-        };
-        let shift = (a.top + a.bottom - b.top - b.bottom) / 2. * slant;
-        let overlap = a.hi.min(b.hi + shift) - a.lo.max(b.lo + shift);
-        let gap = (a.top.max(b.top) - a.bottom.min(b.bottom)).max(0.);
-        if a.reverse != b.reverse
-            || overlap < width * 0.75
-            || ((a.hi - a.lo) / (b.hi - b.lo) - 1.).abs() > 0.25
-            || gap > width / 2. + 2. * step
-            || a.top.max(b.top) < a.bottom.min(b.bottom) - step
-            || (a.support.min(b.support) <= WEAK_SUPPORT
-                && (a.half.slope / b.half.slope).ln().abs() > HALF_SLOPE_DIFFERENCE)
-        {
-            return None;
-        }
-        let mut check = (a.half.checksum + b.half.checksum) % 79;
-        if check >= 8 {
-            check += 1;
-        }
-        if check >= 72 {
-            check += 1;
-        }
-        if check != a.half.finder * 9 + b.half.finder
-            || a.half.value * 4_537_077 + b.half.value >= 20_000_000_000_000
-        {
-            return None;
-        }
-        let below = (b.top + b.bottom) - (a.top + a.bottom) > 0.;
-        Some(below == a.reverse)
-    }
-    pub fn finish(self, step: f32) -> Vec<Detection> {
-        let mut out: Vec<Detection> = Vec::new();
-        let paired = |side: usize| {
-            self.groups
-                .iter()
-                .filter(move |g| g.half.side == side && g.support >= 2)
-        };
-        // Mirrored pairs are taken only when no pair reads upright: a mirrored
-        // image mirrors every symbol in it, while in a dense field of upright
-        // symbols the left half of one can match the right half of the symbol
-        // above it by checksum alone.
-        let upright =
-            paired(0).any(|a| paired(1).any(|b| Self::pairing(a, b, step) == Some(false)));
-        for a in paired(0) {
-            for b in paired(1) {
-                match Self::pairing(a, b, step) {
-                    None => continue,
-                    Some(true) if upright => continue,
-                    Some(_) => {}
-                }
-                let value = a.half.value * 4_537_077 + b.half.value;
-                let digits = format!("{:013}", value % 10_000_000_000_000);
-                let check = gtin_check(&digits);
-                let text = format!("01{digits}{check}");
-                let polygon = slanted_outline(
-                    &[
-                        (a.first, a.last, a.top, a.bottom),
-                        (b.first, b.last, b.top, b.bottom),
-                    ],
-                    step,
-                );
-                let center = regions::center(&polygon);
-                let known =
-                    |d: &Detection| d.text == text && regions::box_holds(&d.polygon, center, 0.);
-                if out.iter().any(known) {
-                    continue;
-                }
-                let support = a.support + b.support;
-                let error = f32::midpoint(a.half.error, b.half.error);
-                out.push(Detection {
-                    assembled_rows: true,
-                    linked: value >= 10_000_000_000_000,
-                    syntax: Syntax::Gs1,
-                    ..Detection::new(Format::DataBar, text, polygon, support, error)
-                });
-            }
-        }
-        out
     }
 }

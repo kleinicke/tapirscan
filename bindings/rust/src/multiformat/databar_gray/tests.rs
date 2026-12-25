@@ -1,8 +1,8 @@
 use super::*;
 use crate::multiformat::bar_patches;
 use crate::multiformat::blur::phi;
-use crate::multiformat::databar::tests::widths as omni_widths;
-use crate::multiformat::expanded::stacked_instance_tests::rows as expanded_rows;
+use crate::multiformat::databar::tests::halves_of as omni_widths;
+use crate::multiformat::expanded::tests::rows as expanded_rows;
 
 /// How a symbol is drawn: pixels per module, blur in modules, turn in degrees and drop
 /// of its rows per pixel across the bars.
@@ -76,7 +76,7 @@ fn stacked(rows: &[Vec<u8>], heights: [f32; 2]) -> Vec<Printed> {
 
 #[test]
 fn reads_modules_little_wider_than_a_pixel() {
-    let [left, right] = omni_widths([100, 200, 300, 400]);
+    let [left, right] = omni_widths([185, 1094, 2238, 656]);
     let mut single = left[..left.len() - 1].to_vec();
     single.extend(&right[2..]);
     let expanded = expanded_rows();
@@ -126,7 +126,7 @@ fn stops_at_the_limit_of_pixels() {
 
 #[test]
 fn low_tilted_rows_are_read_with_their_own_slope() {
-    let rows = stacked(&omni_widths([100, 200, 300, 400]), [7., 9.]);
+    let rows = stacked(&omni_widths([185, 1094, 2238, 656]), [7., 9.]);
     let view = View {
         module: 1.7,
         blur: 0.5,
@@ -153,7 +153,7 @@ fn low_tilted_rows_are_read_with_their_own_slope() {
 
 /// The reads of a symbol seen on these rows.
 fn seen_on(lines: impl IntoIterator<Item = usize>) -> Vec<Detection> {
-    let [left, right] = omni_widths([100, 200, 300, 400]);
+    let [left, right] = omni_widths([185, 1094, 2238, 656]);
     let widths = [1, 1].iter().chain(&left[1..left.len() - 1]);
     let widths = widths.chain(&right[2..]);
     let row = Line {
@@ -186,7 +186,7 @@ fn rows_far_apart_belong_to_two_symbols() {
 
 #[test]
 fn parts_of_a_symbol_are_one_symbol() {
-    let rows = stacked(&omni_widths([100, 200, 300, 400]), [33., 33.]);
+    let rows = stacked(&omni_widths([185, 1094, 2238, 656]), [33., 33.]);
     let view = View {
         module: 1.7,
         blur: 0.5,

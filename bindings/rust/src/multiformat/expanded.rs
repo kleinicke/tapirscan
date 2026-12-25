@@ -1,8 +1,11 @@
-//! Independent GS1 `DataBar Expanded` (single-row) decoder and GS1 bit parser.
+//! Independent GS1 `DataBar Expanded` decoder, in one row or stacked, and GS1 bit parser.
 
 use crate::Format;
+use crate::multiformat::Detection;
 use crate::multiformat::bit_reader::Bits;
-use crate::multiformat::databar::{Pattern, compositions, key, lookup_character, match_finder};
+use crate::multiformat::databar::{
+    self, Characters, Place, ScanLine, check_sum, gtin, match_finder, weights,
+};
 use crate::multiformat::databar_tables::{
     EXPANDED_FINDERS as FINDERS, EXPANDED_SEQUENCES as SEQUENCES,
 };
@@ -10,168 +13,133 @@ use crate::multiformat::gs1::element;
 use crate::multiformat::linear::{Read, pattern_error};
 use crate::multiformat::numeric::usize_f32;
 use crate::multiformat::syntax::Syntax;
-use crate::multiformat::{Detection, databar};
-use std::fmt::Write as _;
 use std::sync::OnceLock;
-pub(crate) fn table() -> &'static Vec<Pattern> {
-    static TABLE: OnceLock<Vec<Pattern>> = OnceLock::new();
-    TABLE.get_or_init(|| {
+
+type Character = databar::Character<8>;
+
+pub(crate) fn characters() -> &'static Characters {
+    static CHARACTERS: OnceLock<Characters> = OnceLock::new();
+    CHARACTERS.get_or_init(|| {
         let groups = [
-            (0, 348, 4, 12, 7),
-            (348, 1388, 20, 10, 5),
-            (1388, 2948, 52, 8, 4),
-            (2948, 3988, 104, 6, 3),
-            (3988, 4096, 204, 4, 1),
+            (12, 7, [87, 4]),
+            (10, 5, [52, 20]),
+            (8, 4, [30, 52]),
+            (6, 3, [10, 104]),
+            (4, 1, [1, 108]),
         ];
-        let mut out = Vec::new();
-        for (base, end, multiplier, sum, max) in groups {
-            let odd = compositions(sum, max, true);
-            let even = compositions(17 - sum, 9 - max, false);
-            for (i, o) in odd.iter().enumerate() {
-                for (j, e) in even.iter().enumerate() {
-                    let value = base + i * multiplier + j;
-                    if j >= multiplier || value >= end {
-                        continue;
-                    }
-                    let widths =
-                        std::array::from_fn(|k| if k % 2 == 0 { o[k / 2] } else { e[k / 2] });
-                    out.push(Pattern {
-                        key: key(widths),
-                        value,
-                        widths,
-                    });
-                }
-            }
-        }
-        out.sort_by_key(|p| p.key);
-        out
+        Characters::new([8, 17], &groups, 0, 1)
     })
 }
-fn gtin(bits: &mut Bits<'_>, leading: usize) -> Option<String> {
-    if leading > 9 {
-        return None;
-    }
-    let mut digits = leading.to_string();
+
+/// The GTIN of a leading digit and the twelve digits in the next forty bits.
+fn compressed_gtin(bits: &mut Bits<'_>, leading: usize) -> Option<String> {
+    let mut value = leading as u64;
     for _ in 0..4 {
-        let value = bits.take(10)?;
-        if value >= 1000 {
-            return None;
-        }
-        // Writing to a String is infallible; ignoring the formatting result avoids a temporary allocation.
-        let _ = write!(digits, "{value:03}");
+        let digits = bits.take(10).filter(|&digits| digits < 1000)?;
+        value = value * 1000 + digits as u64;
     }
-    let check = (10
-        - digits
-            .bytes()
-            .rev()
-            .enumerate()
-            .map(|(i, d)| (d - b'0') as usize * if i % 2 == 0 { 3 } else { 1 })
-            .sum::<usize>()
-            % 10)
-        % 10;
-    Some(format!("01{digits}{check}"))
-}
-/// The general-purpose field of `bits`. `filled` streams, those of composite
-/// components, end at their pad pattern.
-pub(crate) fn general(bits: &mut Bits<'_>, reset_separator: bool, filled: bool) -> Option<String> {
-    general_from(bits, false, reset_separator, filled)
+    Some(gtin(value))
 }
 
-/// [`general`] for a field which starts in alphanumeric instead of numeric mode.
-pub(crate) fn general_from(
+/// The separator of fields of variable length.
+const GS: char = '\u{1d}';
+
+/// How the general-purpose field goes on.
+#[derive(Clone, Copy, PartialEq)]
+enum Encodation {
+    Numeric,
+    Alphanumeric,
+    Iso646,
+}
+
+/// The general-purpose field of `bits`, which starts in alphanumeric instead of numeric
+/// encodation if `alphanumeric`. A separator returns to numeric encodation if
+/// `reset_separator`.
+pub(crate) fn general(
     bits: &mut Bits<'_>,
     alphanumeric: bool,
     reset_separator: bool,
-    filled: bool,
 ) -> Option<String> {
-    let mut mode = u8::from(alphanumeric);
-    let mut out = Vec::new();
+    use Encodation::{Alphanumeric, Iso646, Numeric};
+    /// The digit `value`, or a separator for ten.
+    fn numeric(value: usize) -> Option<char> {
+        match value {
+            10 => Some(GS),
+            _ => char::from_digit(u32::try_from(value).ok()?, 10),
+        }
+    }
+    let ascii = |value: usize| u8::try_from(value).ok().map(char::from);
+    let mut encodation = if alphanumeric { Alphanumeric } else { Numeric };
+    let mut out = String::new();
     while bits.remaining() > 0 {
-        if mode == 0 {
+        if encodation == Numeric {
             if bits.remaining() < 7 {
-                if let Some(v) = bits.take(4) {
-                    if (1..=10).contains(&v) {
-                        out.push(b'0' + (v - 1).to_le_bytes()[0]);
-                    } else if v != 0 && v != 11 {
-                        return None;
-                    }
+                // A last digit; zero is the start of a latch that fills the symbol.
+                if let Some(value @ 1..) = bits.take(4) {
+                    out.push(numeric(value - 1)?);
                 }
                 break;
             }
             if bits.peek(4) == Some(0) {
                 bits.take(4)?;
-                mode = 1;
+                encodation = Alphanumeric;
                 continue;
             }
             let value = bits.take(7)?.checked_sub(8)?;
-            let a = value / 11;
-            let b = value % 11;
-            if a > 10 {
-                return None;
-            }
-            for v in [a, b] {
-                out.push(if v == 10 {
-                    29
-                } else {
-                    b'0' + (v).to_le_bytes()[0]
-                });
-            }
-        } else {
-            if bits.peek(3) == Some(0) {
-                bits.take(3)?;
-                mode = 0;
-                continue;
-            }
-            if bits.peek(5) == Some(4) {
+            out.push(numeric(value / 11)?);
+            out.push(numeric(value % 11)?);
+            continue;
+        }
+        if bits.peek(3) == Some(0) {
+            bits.take(3)?;
+            encodation = Numeric;
+            continue;
+        }
+        match (bits.peek(5), encodation) {
+            (None, _) => break,
+            (Some(4), _) => {
                 bits.take(5)?;
                 // Two latches in a row cancel out: no encoder writes them, so
                 // they are the pad pattern, and what follows is fill.
-                if filled && bits.peek(5) == Some(4) {
+                if bits.peek(5) == Some(4) {
                     break;
                 }
-                mode = if mode == 1 { 2 } else { 1 };
-                continue;
-            }
-            let Some(v) = bits.peek(5) else {
-                break;
-            };
-            if v == 15 {
-                bits.take(5)?;
-                out.push(29);
-                if reset_separator {
-                    mode = 0;
-                }
-                continue;
-            }
-            if (5..=14).contains(&v) {
-                bits.take(5)?;
-                out.push(b'0' + (v - 5).to_le_bytes()[0]);
-                continue;
-            }
-            if mode == 1 {
-                let v = bits.take(6)?;
-                out.push(match v {
-                    32..=57 => (v + 33).to_le_bytes()[0],
-                    58..=62 => b"*,-./"[v - 58],
-                    _ => return None,
-                });
-            } else {
-                let v = bits.peek(7)?;
-                if (64..=115).contains(&v) {
-                    bits.take(7)?;
-                    out.push((v + if v <= 89 { 1 } else { 7 }).to_le_bytes()[0]);
+                encodation = if encodation == Alphanumeric {
+                    Iso646
                 } else {
-                    let v = bits.take(8)?;
-                    out.push(*b"!\"%&'()*+,-./:;<=>?_ ".get(v.checked_sub(232)?)?);
+                    Alphanumeric
+                };
+            }
+            (Some(value @ 5..=15), _) => {
+                bits.take(5)?;
+                out.push(numeric(value - 5)?);
+                if value == 15 && reset_separator {
+                    encodation = Numeric;
                 }
+            }
+            (_, Alphanumeric) => out.push(match bits.take(6)? {
+                value @ 32..=57 => ascii(value + 33)?,
+                value => char::from(*b"*,-./".get(value.checked_sub(58)?)?),
+            }),
+            _ => {
+                let letter = match bits.peek(7)? {
+                    value @ 64..=89 => value + 1,
+                    value @ 90..=115 => value + 7,
+                    _ => {
+                        let value = bits.take(8)?.checked_sub(232)?;
+                        out.push(char::from(*b"!\"%&'()*+,-./:;<=>?_ ".get(value)?));
+                        continue;
+                    }
+                };
+                bits.take(7)?;
+                out.push(ascii(letter)?);
             }
         }
     }
-    while out.last() == Some(&29) {
-        out.pop();
-    }
-    String::from_utf8(out).ok()
+    out.truncate(out.trim_end_matches(GS).len());
+    Some(out)
 }
+
 fn payload_mode(words: &[usize], reset_separator: bool) -> Option<String> {
     let stream: Vec<bool> = words
         .iter()
@@ -180,81 +148,70 @@ fn payload_mode(words: &[usize], reset_separator: bool) -> Option<String> {
     // The first bit is the linkage flag.
     let mut bits = Bits::new(stream.get(1..)?);
     let symbols = words.len() + 1;
-    let variable = (symbols % 2) * 2 + usize::from(symbols > 14);
-    let mut out;
-    if bits.peek(1) == Some(1) {
-        if bits.take(3)? & 3 != variable {
-            return None;
-        }
-        let leading = bits.take(4)?;
-        out = gtin(&mut bits, leading)?;
-        out.push_str(&general(&mut bits, reset_separator, false)?);
-    } else if bits.peek(2) == Some(0) {
-        if bits.take(4)? & 3 != variable {
-            return None;
-        }
-        out = general(&mut bits, reset_separator, false)?;
-    } else if matches!(bits.peek(4), Some(4 | 5)) {
-        let method = bits.take(4)?;
-        out = gtin(&mut bits, 9)?;
-        let value = bits.take(15)?;
-        if method == 4 {
-            let _ = write!(out, "3103{value:06}");
-        } else if value >= 10000 {
-            let _ = write!(out, "3203{:06}", value - 10000);
-        } else {
-            let _ = write!(out, "3202{value:06}");
-        }
-    } else if matches!(bits.peek(5), Some(12 | 13)) {
-        let header = bits.take(7)?;
-        if header & 3 != variable {
-            return None;
-        }
-        out = gtin(&mut bits, 9)?;
-        let precision = bits.take(2)?;
-        let _ = write!(
-            out,
-            "39{}{precision}",
-            if header >> 2 == 12 { 2 } else { 3 }
-        );
-        if header >> 2 == 13 {
-            let currency = bits.take(10)?;
-            if currency >= 1000 {
+    let length = (symbols % 2) * 2 + usize::from(symbols > 14);
+    let general = |bits: &mut Bits<'_>| general(bits, false, reset_separator);
+    // The next bits give the method; some end with the length of the symbol in two bits.
+    let header = bits.peek(7)?;
+    let text = match header {
+        // 1vv: a GTIN and more.
+        64.. => {
+            if bits.take(3)? & 3 != length {
                 return None;
             }
-            let _ = write!(out, "{currency:03}");
+            let leading = bits.take(4).filter(|&digit| digit < 10)?;
+            compressed_gtin(&mut bits, leading)? + &general(&mut bits)?
         }
-        out.push_str(&general(&mut bits, reset_separator, false)?);
-    } else {
-        let method = bits.take(7)?;
-        if !(56..=63).contains(&method) {
-            return None;
+        // 00vv: no GTIN.
+        ..32 => {
+            if bits.take(4)? & 3 != length {
+                return None;
+            }
+            general(&mut bits)?
         }
-        out = gtin(&mut bits, 9)?;
-        let weight = bits.take(20)?;
-        if weight >= 1_000_000 {
-            return None;
+        // 0100 and 0101: a weight in kilograms and in pounds.
+        32..48 => {
+            bits.take(4)?;
+            let gtin = compressed_gtin(&mut bits, 9)?;
+            match (header < 40, bits.take(15)?) {
+                (true, weight) => format!("{gtin}3103{weight:06}"),
+                (false, weight @ ..10000) => format!("{gtin}3202{weight:06}"),
+                (false, weight) => format!("{gtin}3203{:06}", weight - 10000),
+            }
         }
-        let unit = if method % 2 == 0 { 310 } else { 320 };
-        let _ = write!(out, "{unit}{}{:06}", weight / 100_000, weight % 100_000);
-        let date = bits.take(16)?;
-        if date > 38400 {
-            return None;
+        // 01100vv and 01101vv: a price, and one with its currency.
+        48..56 => {
+            if bits.take(7)? & 3 != length {
+                return None;
+            }
+            let gtin = compressed_gtin(&mut bits, 9)?;
+            let precision = bits.take(2)?;
+            let price = if header < 52 {
+                format!("392{precision}")
+            } else {
+                let currency = bits.take(10).filter(|&currency| currency < 1000)?;
+                format!("393{precision}{currency:03}")
+            };
+            gtin + &price + &general(&mut bits)?
         }
-        if date != 38400 {
-            let ai = 11 + 2 * ((method - 56) / 2);
-            out.push_str(
-                &format!(
-                    "{ai} {:02}{:02}{:02}",
-                    date / 384,
-                    (date / 32) % 12 + 1,
-                    date % 32
-                )
-                .replace(' ', ""),
-            );
+        // 0111xxx: a weight in kilograms or pounds and one of four kinds of date.
+        56.. => {
+            bits.take(7)?;
+            let gtin = compressed_gtin(&mut bits, 9)?;
+            let weight = bits.take(20).filter(|&weight| weight < 1_000_000)?;
+            let unit = 310 + header % 2 * 10;
+            let weight = format!("{unit}{}{:06}", weight / 100_000, weight % 100_000);
+            let date = match bits.take(16)? {
+                38400 => String::new(),
+                date @ ..38400 => {
+                    let (year, month, day) = (date / 384, date / 32 % 12 + 1, date % 32);
+                    format!("{}{year:02}{month:02}{day:02}", 11 + (header - 56) / 2 * 2)
+                }
+                _ => return None,
+            };
+            gtin + &weight + &date
         }
-    }
-    (!out.is_empty()).then_some(out)
+    };
+    (!text.is_empty()).then_some(text)
 }
 
 // Some Expanded encoders keep the alphanumeric state across FNC1, others
@@ -289,11 +246,6 @@ fn known_gs1(text: &str) -> bool {
     }
     true
 }
-/// The linkage flag, the first data bit: a GS1 Composite 2D component belongs
-/// to the symbol (ISO/IEC 24724).
-fn linked(words: &[usize]) -> bool {
-    words.first().is_some_and(|&w| w >> 11 & 1 == 1)
-}
 pub fn payload(words: &[usize]) -> Option<String> {
     let current = payload_mode(words, true);
     let legacy = payload_mode(words, false);
@@ -309,76 +261,343 @@ pub fn payload(words: &[usize]) -> Option<String> {
         _ => None,
     }
 }
+
+/// A finder with the character before it and the one after it, which the last block of a
+/// symbol may lack.
+#[derive(Clone, Copy)]
+struct Block {
+    /// Counted from one.
+    finder: usize,
+    left: Character,
+    right: Option<Character>,
+}
+
+impl Block {
+    /// The number of characters of the symbol that starts with this block: its first character
+    /// gives it along with the check sum.
+    fn symbols(&self) -> Option<usize> {
+        Some(self.left.value / 211 + 4).filter(|symbols| (4..=22).contains(symbols))
+    }
+}
+
+/// The character that ends with the first of the runs `r`.
+fn turned(r: &[f32]) -> Option<Character> {
+    let runs: [f32; 8] = std::array::from_fn(|i| r[7 - i]);
+    characters().read(&runs)
+}
+
+/// The text of a symbol, and whether it is linked to a component of a GS1 Composite, if its
+/// check sum is right.
+fn text(blocks: &[Block]) -> Option<(String, bool)> {
+    const WEIGHTS: [usize; 8 * 23] = weights(211);
+    let check = blocks[0].left.value;
+    let symbols = blocks[0].symbols()?;
+    let mut words = Vec::new();
+    let mut sum = 0;
+    let sides = blocks.iter().flat_map(|block| [(block, 1), (block, 2)]);
+    for (block, side) in sides.take(symbols).skip(1) {
+        let character = if side == 1 {
+            Some(block.left)
+        } else {
+            block.right
+        }?;
+        let row = 2 * block.finder + side - 4;
+        sum += check_sum(&character.widths, &WEIGHTS[8 * row..]);
+        words.push(character.value);
+    }
+    // The first data bit is the linkage flag (ISO/IEC 24724).
+    let linked = words[0] >> 11 == 1;
+    (sum % 211 == check % 211).then(|| Some((payload(&words)?, linked)))?
+}
+
+/// The single-row symbol whose first guard is the run `s`.
+#[inline]
 pub fn decode(r: &[f32], s: usize) -> Option<Read> {
-    if s + 14 >= r.len() || pattern_error(&r[s + 9..], &FINDERS[0]) > 0.15 {
+    let r = r.get(s + 1..).filter(|r| r.len() > 13)?;
+    if pattern_error(&r[8..], &FINDERS[0]) > 0.15 {
         return None;
     }
-    let check = lookup_character(&r[s + 1..], 17, table())?;
-    let symbols = check.0 / 211 + 4;
-    if !(4..=22).contains(&symbols) {
-        return None;
-    }
+    let first = Block {
+        finder: 1,
+        left: characters().read(r)?,
+        right: None,
+    };
+    let symbols = first.symbols()?;
     let sequence = SEQUENCES[(symbols - 3) / 2];
-    let blocks = symbols.div_ceil(2);
-    let pattern_width = blocks * 5 + symbols * 8 + 4;
-    let end = s + pattern_width - if pattern_width % 2 == 0 { 1 } else { 2 };
+    // The last guard ends with a bar.
+    let end = 5 * sequence.len() + 8 * symbols + 2 - sequence.len() % 2;
     if end > r.len() {
         return None;
     }
-    let mut err = check.2;
-    for (i, &finder) in sequence.iter().enumerate().take(blocks) {
-        let at = s + i * 21 + 9;
-        if at + 5 > r.len() {
+    let mut blocks = Vec::new();
+    let mut error = 0.;
+    for (i, &finder) in sequence.iter().enumerate() {
+        let r = &r[21 * i..];
+        let finder_error = pattern_error(&r[8..], &FINDERS[finder - 1]);
+        if finder_error > 0.18 {
             return None;
         }
-        let e = pattern_error(&r[at..], &FINDERS[finder - 1]);
-        if e > 0.18 {
-            return None;
-        }
-        err += e;
-    }
-    let mut checksum = 0;
-    let mut words = Vec::new();
-    for i in 0..symbols - 1 {
-        let (at, reverse) = if i % 2 == 0 {
-            (s + i / 2 * 21 + 14, true)
+        let left = if i == 0 {
+            first.left
         } else {
-            (s + (i - 1) / 2 * 21 + 22, false)
+            characters().read(r)?
         };
-        if at + 8 > r.len() {
-            return None;
-        }
-        let mut widths = r[at..at + 8].to_vec();
-        if reverse {
-            widths.reverse();
-        }
-        let (value, pattern, e) = lookup_character(&widths, 17, table())?;
-        words.push(value);
-        err += e;
-        let block = i.div_ceil(2);
-        let row = 2 * (sequence[block] - 1) - usize::from(i % 2 == 1);
-        let mut weight = 1;
-        for _ in 0..row * 8 {
-            weight = weight * 3 % 211;
-        }
-        for width in pattern {
-            checksum += width as usize * weight;
-            weight = weight * 3 % 211;
-        }
+        let right = if 2 * i + 1 < symbols {
+            Some(turned(&r[13..])?)
+        } else {
+            None
+        };
+        error += finder_error + left.error + right.map_or(0., |right| right.error);
+        blocks.push(Block {
+            finder,
+            left,
+            right,
+        });
     }
-    if check.0 % 211 != checksum % 211 {
-        return None;
-    }
-    let error = err / usize_f32(symbols + blocks);
+    let (text, linked) = text(&blocks)?;
+    let error = error / usize_f32(symbols + blocks.len());
     Some(Read {
         syntax: Syntax::Gs1,
-        linked: linked(&words),
-        ..Read::new(Format::DataBarExpanded, payload(&words)?, [s, end], error)
+        linked,
+        ..Read::new(Format::DataBarExpanded, text, [s, s + 1 + end], error)
     })
 }
+
+/// A block seen on some lines.
+#[derive(Clone, Copy)]
+struct Seen {
+    block: Block,
+    module: f32,
+    place: Place,
+}
+
+impl Seen {
+    /// Whether two blocks lie on the same scan lines, up to one line `step`.
+    fn same_row(&self, other: &Self, step: f32) -> bool {
+        let (a, b) = (&self.place, &other.place);
+        a.top.max(b.top) <= a.bottom.min(b.bottom) + step
+    }
+
+    /// The space along the lines between this block and the `next` one of the same row, where
+    /// both cross one line: lines at a slant to a row see its blocks at shifting places.
+    fn gap(&self, next: &Self) -> f32 {
+        let (a, b) = (&self.place, &next.place);
+        let slant = databar::taller_slant(a, b);
+        let cross = f32::midpoint(a.top.max(b.top), a.bottom.min(b.bottom));
+        let at = |place: &Place, end: usize| place.first[end] + (cross - place.top) * slant;
+        if b.reverse {
+            at(a, 0) - at(b, 1)
+        } else {
+            at(b, 0) - at(a, 1)
+        }
+    }
+}
+
+/// Whether a block spanning `block` along the scan lines lies under the rows
+/// spanning `above`, as the next row of a stacked symbol does. The blocks of
+/// one row cut by slanted lines step along it instead.
+fn lies_under(above: [f32; 2], block: [f32; 2]) -> bool {
+    block[1].min(above[1]) - block[0].max(above[0]) >= (block[1] - block[0]) * 0.75
+}
+
+/// Whether the block at position `index` of `blocks`, `width` of them in each
+/// row, is printed mirrored in a stacked symbol: every second row of an even
+/// number of blocks, except a short last row of an odd number.
+fn mirrored(index: usize, width: usize, blocks: usize) -> bool {
+    let first = index - index % width;
+    width.is_multiple_of(2)
+        && index / width % 2 == 1
+        && (blocks - first).min(width).is_multiple_of(2)
+}
+
+/// Most symbols assembled from one patch: the support-ranked duplicate filter that follows
+/// compares every pair.
+const MAX_ASSEMBLED: usize = 256;
+/// Most sequences of blocks tried on one patch.
+const MAX_PATHS: usize = 10_000;
+
+/// The blocks of stacked symbols.
+#[derive(Default)]
+pub struct Stacked {
+    blocks: Vec<Seen>,
+}
+
+impl Stacked {
+    pub fn observe(&mut self, line: ScanLine<'_>) {
+        for (k, r) in line.runs.windows(13).enumerate() {
+            let finder = match_finder(&r[8..], &FINDERS, false).filter(|(_, error)| *error <= 0.15);
+            let Some((finder, _)) = finder else {
+                continue;
+            };
+            let Some(left) = characters().read(r) else {
+                continue;
+            };
+            let right = line.runs.get(k + 13..k + 21).and_then(turned);
+            let block = Block {
+                finder: finder + 1,
+                left,
+                right,
+            };
+            let place = Place::new(&line, k, k + if right.is_some() { 21 } else { 13 });
+            let values = |block: &Block| {
+                let right = block.right.map(|right| right.value);
+                (block.finder, block.left.value, right)
+            };
+            let known = self.blocks.iter_mut().any(|known| {
+                values(&known.block) == values(&block) && known.place.join(&place, line.step * 3.)
+            });
+            if !known && self.blocks.len() < 2048 {
+                self.blocks.push(Seen {
+                    block,
+                    module: r[8..].iter().sum::<f32>() / 15.,
+                    place,
+                });
+            }
+        }
+    }
+
+    pub fn finish(mut self, step: f32) -> Vec<Detection> {
+        self.blocks.retain(|seen| seen.place.support >= 2);
+        let mut search = Search {
+            blocks: &self.blocks,
+            step,
+            paths: 0,
+            found: Vec::new(),
+        };
+        for first in &self.blocks {
+            if first.block.finder == 1
+                && first.block.right.is_some()
+                && let Some(symbols) = first.block.symbols()
+            {
+                search.extend(&mut vec![*first], SEQUENCES[(symbols - 3) / 2]);
+            }
+        }
+        search.found
+    }
+}
+
+/// The search for the blocks that make up symbols.
+struct Search<'a> {
+    blocks: &'a [Seen],
+    step: f32,
+    paths: usize,
+    found: Vec<Detection>,
+}
+
+impl Search<'_> {
+    /// Tries every block that can follow those of `path`, up to the end of the finders of
+    /// `sequence`.
+    fn extend(&mut self, path: &mut Vec<Seen>, sequence: &[usize]) {
+        self.paths += 1;
+        if path.len() == sequence.len() {
+            self.found.extend(self.symbol(path));
+            return;
+        }
+        for next in self.blocks {
+            if self.paths >= MAX_PATHS || self.found.len() >= MAX_ASSEMBLED {
+                return;
+            }
+            if next.block.finder == sequence[path.len()] && self.follows(path, next, sequence.len())
+            {
+                path.push(*next);
+                self.extend(path, sequence);
+                path.pop();
+            }
+        }
+    }
+
+    /// Whether `next` lies where the block after those of `path` is printed in a symbol of
+    /// `blocks` blocks.
+    fn follows(&self, path: &[Seen], next: &Seen, blocks: usize) -> bool {
+        let (first, previous) = (&path[0], &path[path.len() - 1]);
+        if !(0.65..=1.5).contains(&(next.module / first.module)) {
+            return false;
+        }
+        let place = &next.place;
+        if previous.same_row(next, self.step) {
+            return place.reverse == previous.place.reverse
+                && previous.gap(next).abs() <= next.module * 6.;
+        }
+        // Blocks in the first row: all so far until one starts a second row.
+        let width = path
+            .windows(2)
+            .position(|pair| !pair[0].same_row(&pair[1], self.step))
+            .map_or(path.len(), |i| i + 1);
+        // The extent of the rows so far along the lines.
+        let above = [
+            path.iter().fold(f32::INFINITY, |lo, a| lo.min(a.place.lo)),
+            path.iter()
+                .fold(f32::NEG_INFINITY, |hi, a| hi.max(a.place.hi)),
+        ];
+        // The block of the row above that it lies under: along a row that the lines cross at a
+        // slant, the previous block sits higher or lower.
+        let overlap = |a: &&Seen| a.place.hi.min(place.hi) - a.place.lo.max(place.lo);
+        let row = path
+            .iter()
+            .rev()
+            .find(|a| overlap(a) > 0.)
+            .unwrap_or(previous);
+        let over = path
+            .iter()
+            .filter(|a| row.same_row(a, self.step))
+            .max_by(|a, b| overlap(a).total_cmp(&overlap(b)))
+            .map_or(&row.place, |over| &over.place);
+        let below = ((place.top + place.bottom) - (over.top + over.bottom)) / 2.
+            * if first.place.reverse { -1. } else { 1. };
+        let height = (over.bottom - over.top).max(place.bottom - place.top);
+        // A block of two finders also reads backwards, as the partner
+        // finder with swapped characters, in a direction its row
+        // cannot have; the weak checksum alone lets that through.
+        (place.reverse != first.place.reverse) == mirrored(path.len(), width, blocks)
+            && below > 0.
+            && below <= height + next.module * 25.
+            && lies_under(above, [place.lo, place.hi])
+    }
+
+    /// The symbol of the blocks `path`, if they read and lie in more than one row: `decode`
+    /// reads those in one.
+    fn symbol(&self, path: &[Seen]) -> Option<Detection> {
+        let blocks: Vec<Block> = path.iter().map(|seen| seen.block).collect();
+        let places: Vec<Place> = path.iter().map(|seen| seen.place).collect();
+        let (text, linked) = text(&blocks)?;
+        // Lines at a slant see the blocks of one row at shifting places
+        // across them, but at one place along the bars: the middles of
+        // the first and the last block lie within a line of each other
+        // along the bars, or the blocks themselves overlap there.
+        let slant = databar::common_slant(&places);
+        let apart = |a: &[[f32; 2]], b: &[[f32; 2]]| {
+            let [a, b] = [a, b].map(|points| databar::bar_bounds(points, slant));
+            a[0][1].max(b[0][1]) - a[1][1].min(b[1][1])
+        };
+        let (first, last) = (&places[0], &places[places.len() - 1]);
+        if apart(&first.middles(), &last.middles()) <= self.step
+            || apart(&first.corners(), &last.corners()) < 0.
+        {
+            return None;
+        }
+        let polygon = databar::outline(&places, self.step);
+        let support = places.iter().map(|place| place.support).sum();
+        let error = blocks.iter().map(|block| block.left.error).sum::<f32>();
+        Some(Detection {
+            assembled_rows: true,
+            linked,
+            syntax: Syntax::Gs1,
+            ..Detection::new(
+                Format::DataBarExpanded,
+                text,
+                polygon,
+                support,
+                error / usize_f32(blocks.len()),
+            )
+        })
+    }
+}
+
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+    use crate::multiformat::linear_geometry;
+
     #[test]
     fn separator_state_legacy_fixture() {
         // Extracted codewords from upstream rssexpanded-3/108.png, with
@@ -422,406 +641,105 @@ mod tests {
     #[test]
     fn next_row_lies_under_the_rows_above() {
         // The second row of a two-column symbol, also where it is one block short.
-        assert!(lies_under((100., 300.), (100., 300.)));
-        assert!(lies_under((100., 300.), (110., 210.)));
+        assert!(lies_under([100., 300.], [100., 300.]));
+        assert!(lies_under([100., 300.], [110., 210.]));
         // The next block of an upright row that lines at 22.5 degrees cut in pieces.
-        assert!(!lies_under((100., 200.), (190., 290.)));
-        assert!(!lies_under((100., 200.), (260., 360.)));
+        assert!(!lies_under([100., 200.], [190., 290.]));
+        assert!(!lies_under([100., 200.], [260., 360.]));
     }
-    #[test]
-    fn domain_covers_twelve_bits() {
-        let mut values: Vec<_> = table().iter().map(|p| p.value).collect();
-        values.sort_unstable();
-        assert_eq!(values, (0..4096).collect::<Vec<_>>());
-    }
-}
 
-/// Whether a block spanning `block` along the scan lines lies under the rows
-/// spanning `above`, as the next row of a stacked symbol does. The blocks of
-/// one row cut by slanted lines step along it instead.
-fn lies_under(above: (f32, f32), block: (f32, f32)) -> bool {
-    block.1.min(above.1) - block.0.max(above.0) >= (block.1 - block.0) * 0.75
-}
-
-/// Whether the block at position `index` of `blocks`, `width` of them in each
-/// row, is printed mirrored in a stacked symbol: every second row of an even
-/// number of blocks, except a short last row of an odd number.
-fn mirrored(index: usize, width: usize, blocks: usize) -> bool {
-    let first = index - index % width;
-    width.is_multiple_of(2)
-        && index / width % 2 == 1
-        && (blocks - first).min(width).is_multiple_of(2)
-}
-
-/// Whether two blocks lie on the same scan lines, up to one line step.
-fn same_row(a: &Block, b: &Block, step: f32) -> bool {
-    a.top.max(b.top) <= a.bottom.min(b.bottom) + step
-}
-
-#[derive(Clone)]
-struct Block {
-    finder: usize,
-    left: (usize, [u8; 8], f32),
-    right: Option<(usize, [u8; 8], f32)>,
-    module: f32,
-    lo: f32,
-    hi: f32,
-    /// Its ends along the first and the last line that read it.
-    first: [f32; 2],
-    last: [f32; 2],
-    top: f32,
-    bottom: f32,
-    reverse: bool,
-    support: usize,
-    line: usize,
-}
-impl Block {
-    fn slant(&self) -> f32 {
-        databar::slant(self.first, self.last, self.top, self.bottom)
-    }
-}
-
-/// The space along the lines between `previous` and the next block `b` of the
-/// same row, where both cross one line: lines at a slant to a row see its
-/// blocks at shifting places.
-fn row_gap(previous: &Block, b: &Block) -> f32 {
-    let slant = if previous.bottom - previous.top >= b.bottom - b.top {
-        previous.slant()
-    } else {
-        b.slant()
-    };
-    let cross = f32::midpoint(previous.top.max(b.top), previous.bottom.min(b.bottom));
-    let at = |block: &Block, end: usize| block.first[end] + (cross - block.top) * slant;
-    if b.reverse {
-        at(previous, 0) - at(b, 1)
-    } else {
-        at(b, 0) - at(previous, 1)
-    }
-}
-/// Most symbols assembled from one patch: the support-ranked duplicate filter that follows
-/// compares every pair.
-const MAX_ASSEMBLED: usize = 256;
-#[derive(Default)]
-pub struct Stacked {
-    blocks: Vec<Block>,
-}
-impl Stacked {
-    pub fn observe(&mut self, line: databar::ScanLine<'_>) {
-        let r = line.runs;
-        for k in 0..r.len().saturating_sub(12) {
-            let Some((finder, e)) = match_finder(&r[k + 8..], &FINDERS, false) else {
-                continue;
-            };
-            let finder = finder + 1;
-            if e > 0.15 {
-                continue;
-            }
-            let Some(left) = lookup_character(&r[k..], 17, table()) else {
-                continue;
-            };
-            let right = if k + 21 <= r.len() {
-                lookup_character(
-                    &r[k + 13..k + 21].iter().rev().copied().collect::<Vec<_>>(),
-                    17,
-                    table(),
-                )
-            } else {
-                None
-            };
-            let end = k + if right.is_some() { 21 } else { 13 };
-            let (lo, hi) = if line.reverse {
-                (
-                    line.length - line.offsets[end],
-                    line.length - line.offsets[k],
-                )
-            } else {
-                (line.offsets[k], line.offsets[end])
-            };
-            let (lo, hi) = (usize_f32(lo) + line.start, usize_f32(hi) + line.start);
-            if let Some(b) = self.blocks.iter_mut().find(|b| {
-                b.finder == finder
-                    && b.left.0 == left.0
-                    && b.right.map(|p| p.0) == right.map(|p| p.0)
-                    && b.reverse == line.reverse
-                    && (b.lo - lo).abs() < (hi - lo) * 0.2
-                    && (b.hi - hi).abs() < (hi - lo) * 0.2
-                    && line.cross - b.bottom <= line.step * 3.
-            }) {
-                if b.line != line.line {
-                    b.support += 1;
-                    b.line = line.line;
-                    b.bottom = line.cross;
-                    b.lo = b.lo.min(lo);
-                    b.hi = b.hi.max(hi);
-                    b.last = [lo, hi];
-                }
-            } else if self.blocks.len() < 2048 {
-                self.blocks.push(Block {
-                    finder,
-                    left,
-                    right,
-                    module: r[k + 8..k + 13].iter().sum::<f32>() / 15.,
-                    lo,
-                    hi,
-                    first: [lo, hi],
-                    last: [lo, hi],
-                    top: line.cross,
-                    bottom: line.cross,
-                    reverse: line.reverse,
-                    support: 1,
-                    line: line.line,
-                });
-            }
+    fn character(value: usize) -> Character {
+        Character {
+            value,
+            widths: characters().all().nth(value).unwrap(),
+            error: 0.,
         }
     }
-    pub fn finish(self, step: f32) -> Vec<Detection> {
-        let mut out = Vec::new();
-        let mut attempts = 0;
-        for (i, root) in self
-            .blocks
-            .iter()
+    /// The blocks of the symbol with the characters `words` after its check character.
+    fn blocks(words: &[usize]) -> Vec<Block> {
+        let symbols = words.len() + 1;
+        let mut words = words.iter().map(|&word| character(word));
+        let sequence = SEQUENCES[(symbols - 3) / 2].iter();
+        let mut blocks: Vec<Block> = sequence
             .enumerate()
-            .filter(|(_, b)| b.finder == 1 && b.support >= 2 && b.right.is_some())
-        {
-            let symbols = root.left.0 / 211 + 4;
-            if !(4..=22).contains(&symbols) {
-                continue;
-            }
-            let sequence = SEQUENCES[(symbols - 3) / 2];
-            let mut path = vec![i];
-            self.search(sequence, symbols, &mut path, &mut attempts, &mut out, step);
-            if attempts >= 10000 || out.len() >= MAX_ASSEMBLED {
-                break;
-            }
-        }
-        out
+            .map(|(i, &finder)| Block {
+                finder,
+                left: if i == 0 {
+                    character(0)
+                } else {
+                    words.next().unwrap()
+                },
+                right: words.next(),
+            })
+            .collect();
+        let checks = (0..211).map(|sum| character((symbols - 4) * 211 + sum));
+        let mut symbols = checks.map(|check| {
+            blocks[0].left = check;
+            blocks.clone()
+        });
+        symbols.find(|blocks| text(blocks).is_some()).unwrap()
     }
-    #[expect(
-        clippy::too_many_lines,
-        reason = "The recursive DataBar assembly shares path, checksum and attempt budget; splitting the search would obscure backtracking invariants."
-    )]
-    fn search(
-        &self,
-        sequence: &[usize],
-        symbols: usize,
-        path: &mut Vec<usize>,
-        attempts: &mut usize,
-        out: &mut Vec<Detection>,
-        step: f32,
-    ) {
-        *attempts += 1;
-        if *attempts >= 10000 || out.len() >= MAX_ASSEMBLED {
-            return;
-        }
-        let root = &self.blocks[path[0]];
-        if path.len() == symbols.div_ceil(2) {
-            let mut words = Vec::new();
-            let mut checksum = 0;
-            for (i, &index) in path.iter().enumerate() {
-                let b = &self.blocks[index];
-                for (side, p) in [Some(b.left), b.right].into_iter().enumerate() {
-                    if i == 0 && side == 0 || i * 2 + side >= symbols {
-                        continue;
-                    }
-                    let Some(p) = p else {
-                        return;
-                    };
-                    words.push(p.0);
-                    let row = 2 * (b.finder - 1) - usize::from(side == 0);
-                    let mut weight = 1;
-                    for _ in 0..row * 8 {
-                        weight = weight * 3 % 211;
-                    }
-                    for width in p.1 {
-                        checksum += width as usize * weight;
-                        weight = weight * 3 % 211;
-                    }
-                }
-            }
-            if checksum % 211 != root.left.0 % 211 {
-                return;
-            }
-            let Some(text) = payload(&words) else {
-                return;
-            };
-            let pieces: Vec<_> = path
-                .iter()
-                .map(|&i| {
-                    let b = &self.blocks[i];
-                    (b.first, b.last, b.top, b.bottom)
-                })
-                .collect();
-            // Same-row symbols are handled by the direct reader. This assembly
-            // is only for separated rows, avoiding a second geometry per read.
-            // Lines at a slant see the blocks of one row at shifting places
-            // across them, but at one place along the bars: the middles of
-            // the first and the last block lie within a line of each other
-            // along the bars, or the blocks themselves overlap there.
-            let slant = databar::pooled_slant(&pieces);
-            let norm = slant.hypot(1.);
-            let [first, last] = [pieces[0], pieces[pieces.len() - 1]];
-            let middles = |(start, end, top, bottom): databar::Piece| {
-                let along =
-                    |ends: [f32; 2], y: f32| (slant * f32::midpoint(ends[0], ends[1]) + y) / norm;
-                let [from, to] = [along(start, top), along(end, bottom)];
-                [from.min(to), from.max(to)]
-            };
-            let [first_middle, last_middle] = [middles(first), middles(last)];
-            let [first_bounds, last_bounds] =
-                [first, last].map(|piece| databar::bar_bounds(&piece, slant));
-            if first_middle[0].max(last_middle[0]) <= first_middle[1].min(last_middle[1]) + step
-                || first_bounds[2].max(last_bounds[2]) < first_bounds[3].min(last_bounds[3])
-            {
-                return;
-            }
-            let polygon = databar::slanted_outline(&pieces, step);
-            let blocks = || path.iter().map(|&i| &self.blocks[i]);
-            let support = blocks().map(|block| block.support).sum();
-            let error = blocks().map(|block| block.left.2).sum::<f32>() / usize_f32(path.len());
-            out.push(Detection {
-                assembled_rows: true,
-                linked: linked(&words),
-                syntax: Syntax::Gs1,
-                ..Detection::new(Format::DataBarExpanded, text, polygon, support, error)
-            });
-            return;
-        }
-        let previous = &self.blocks[*path.last().unwrap()];
-        // The extent of the rows so far along the first one.
-        let above = path
-            .iter()
-            .fold((f32::INFINITY, f32::NEG_INFINITY), |e, &i| {
-                (e.0.min(self.blocks[i].lo), e.1.max(self.blocks[i].hi))
-            });
-        // Blocks in the first row: all so far until one starts a second row.
-        let width = path
-            .windows(2)
-            .position(|pair| !same_row(&self.blocks[pair[0]], &self.blocks[pair[1]], step))
-            .map_or(path.len(), |i| i + 1);
-        let mirror = mirrored(path.len(), width, symbols.div_ceil(2));
-        for (i, b) in self.blocks.iter().enumerate() {
-            if b.finder != sequence[path.len()]
-                || b.support < 2
-                || path.contains(&i)
-                || !(0.65..=1.5).contains(&(b.module / root.module))
-            {
-                continue;
-            }
-            if same_row(previous, b, step) {
-                if b.reverse != previous.reverse || row_gap(previous, b).abs() > b.module * 6. {
-                    continue;
-                }
-            } else {
-                // Measured from the block of the row above that it lies under:
-                // along a row that the lines cross at a slant, the previous
-                // block sits higher or lower.
-                let overlap = |a: &Block| a.hi.min(b.hi) - a.lo.max(b.lo);
-                let over = path
-                    .iter()
-                    .rev()
-                    .map(|&i| &self.blocks[i])
-                    .find(|&a| overlap(a) > 0.)
-                    .map_or(previous, |row| {
-                        path.iter()
-                            .map(|&i| &self.blocks[i])
-                            .filter(|&a| same_row(row, a, step))
-                            .max_by(|p, q| overlap(p).total_cmp(&overlap(q)))
-                            .unwrap_or(row)
-                    });
-                let progression = ((b.top + b.bottom) - (over.top + over.bottom)) / 2.
-                    * if root.reverse { -1. } else { 1. };
-                let height = (over.bottom - over.top).max(b.bottom - b.top);
-                // A block of two finders also reads backwards, as the partner
-                // finder with swapped characters, in a direction its row
-                // cannot have; the weak checksum alone lets that through.
-                if (b.reverse != root.reverse) != mirror
-                    || progression <= 0.
-                    || !lies_under(above, (b.lo, b.hi))
-                    || progression > height + b.module * 25.
-                    || ((b.lo + b.hi) - (root.lo + root.hi)).abs()
-                        > root.module * usize_f32(symbols) * 55.
-                {
-                    continue;
-                }
-            }
-            path.push(i);
-            self.search(sequence, symbols, path, attempts, out, step);
-            path.pop();
-            if *attempts >= 10000 || out.len() >= MAX_ASSEMBLED {
-                return;
-            }
-        }
+    /// A compressed GTIN and a weight in two rows of two blocks and in three blocks.
+    fn four() -> Vec<Block> {
+        blocks(&[512, 0, 0, 0, 0, 0, 0])
     }
-}
+    fn three() -> Vec<Block> {
+        blocks(&[512, 0, 0, 0, 0])
+    }
 
-#[cfg(test)]
-pub(crate) mod stacked_instance_tests {
-    use super::*;
-    use crate::multiformat::linear_geometry;
-
-    fn character(value: usize) -> (usize, [u8; 8], f32) {
-        let p = table().iter().find(|p| p.value == value).unwrap();
-        (value, p.widths, 0.)
-    }
-    /// The check character of a symbol of eight characters in two rows of two blocks, with
-    /// the finders 1, 6 over 3, 8. The first of its words is 512, the others are 0.
-    fn check() -> (usize, [u8; 8], f32) {
-        let words = [512, 0, 0, 0, 0, 0, 0];
-        let mut checksum = 0;
-        for (word, row) in words.into_iter().zip([0, 9, 10, 3, 4, 13, 14]) {
-            let mut weight = 1;
-            for _ in 0..row * 8 {
-                weight = weight * 3 % 211;
-            }
-            for width in character(word).1 {
-                checksum += usize::from(width) * weight;
-                weight = weight * 3 % 211;
-            }
-        }
-        character(4 * 211 + checksum % 211)
-    }
-    /// The elements in modules of the two rows of that symbol, from a bar on.
+    /// The elements in modules of the two rows of a symbol, from a bar on.
     pub(crate) fn rows() -> Vec<Vec<u8>> {
-        let block = |finder: usize, left: [u8; 8], right: usize| {
-            let mut widths = left.to_vec();
-            widths.extend(FINDERS[finder - 1]);
-            widths.extend(character(right).1.iter().rev());
-            widths
+        let widths = |block: &Block| {
+            let right = block.right.unwrap().widths.into_iter().rev();
+            let left = block
+                .left
+                .widths
+                .into_iter()
+                .chain(FINDERS[block.finder - 1]);
+            left.chain(right).collect::<Vec<_>>()
         };
-        let row = |blocks: [Vec<u8>; 2]| [vec![1], blocks.concat(), vec![1, 1]].concat();
-        let zero = character(0).1;
-        let mut second = row([block(3, zero, 0), block(8, zero, 0)]);
-        second.reverse();
-        vec![row([block(1, check().1, 512), block(6, zero, 0)]), second]
+        let mut rows: Vec<Vec<u8>> = four()
+            .chunks(2)
+            .map(|row| [vec![1], widths(&row[0]), widths(&row[1]), vec![1, 1]].concat())
+            .collect();
+        rows[1].reverse();
+        rows
+    }
+
+    #[test]
+    fn rows_are_read_at_every_place_in_a_line() {
+        for blocks in [three(), four()] {
+            let mut runs = vec![30., 2.];
+            for block in &blocks {
+                runs.extend(block.left.widths.map(|width| f32::from(width) * 2.));
+                runs.extend(FINDERS[block.finder - 1].map(|width| f32::from(width) * 2.));
+                let right = block.right.unwrap().widths.into_iter().rev();
+                runs.extend(right.map(|width| f32::from(width) * 2.));
+            }
+            runs.extend([2., 2.]);
+            let read = decode(&runs, 1).unwrap();
+            assert_eq!(read.text, text(&blocks).unwrap().0);
+            assert_eq!([read.start, read.end], [1, runs.len() - blocks.len() % 2]);
+        }
+    }
+
+    /// `block` printed 49 pixels wide from `lo` on and 34 high from `top` on.
+    fn seen(block: Block, [lo, top]: [f32; 2], reverse: bool) -> Seen {
+        Seen {
+            block,
+            module: 1.,
+            place: Place::upright([lo, lo + 49.], [top, top + 34.], 3, reverse),
+        }
     }
 
     #[test]
     fn stacked_rows_are_read_in_their_printed_direction() {
-        let check = check();
-        let block = |finder, left, lo, top, reverse| Block {
-            finder,
-            left,
-            right: Some(character(0)),
-            module: 1.,
-            lo,
-            hi: lo + 49.,
-            first: [lo, lo + 49.],
-            last: [lo, lo + 49.],
-            top,
-            bottom: top + 34.,
-            reverse,
-            support: 3,
-            line: 0,
-        };
         let reads = |second: [f32; 2], reverse| {
-            let mut first = block(1, check, 0., 0., false);
-            first.right = Some(character(512));
-            let blocks = vec![
-                first,
-                block(6, character(0), 49., 0., false),
-                block(3, character(0), second[0], 37., reverse),
-                block(8, character(0), second[1], 37., reverse),
-            ];
+            let places = [0., 49.].map(|lo| [lo, 0.]);
+            let places = places.into_iter().chain(second.map(|lo| [lo, 37.]));
+            let blocks = four().into_iter().zip(places).enumerate();
+            let blocks = blocks.map(|(i, (block, place))| seen(block, place, reverse && i > 1));
+            let blocks = blocks.collect();
             Stacked { blocks }.finish(1.).len()
         };
         // The second row is printed mirrored, so it runs from right to left.
@@ -832,43 +750,34 @@ pub(crate) mod stacked_instance_tests {
 
     #[test]
     fn stacked_rows_read_on_lines_at_a_slant() {
-        let check = check();
         let reads = |degrees: f32| {
             let (sin, cos) = degrees.to_radians().sin_cos();
             // A block printed at `lo` along its row and `top` across, seen on
             // lines turned by `degrees` against the rows: from the first to the
             // last line that crosses all of it.
-            let block = |finder, left, lo: f32, top: f32, reverse| {
+            let slanted = |block, [lo, top]: [f32; 2], reverse| {
                 let edges = [lo, lo + 49.];
                 let range = |v: f32| edges.map(|u| v * cos - u * sin);
                 let first_line = range(top)[0].max(range(top)[1]);
                 let last_line = range(top + 34.)[0].min(range(top + 34.)[1]);
                 let at = |y: f32| edges.map(|u| u / cos + y * sin / cos);
                 let (first, last) = (at(first_line), at(last_line));
-                Block {
-                    finder,
-                    left,
-                    right: Some(character(0)),
-                    module: 1.,
-                    lo: first[0].min(last[0]),
-                    hi: first[1].max(last[1]),
+                let mut seen = seen(block, [lo, top], reverse);
+                seen.place = Place {
                     first,
                     last,
+                    lo: first[0].min(last[0]),
+                    hi: first[1].max(last[1]),
                     top: first_line,
                     bottom: last_line,
-                    reverse,
-                    support: 3,
-                    line: 0,
-                }
+                    ..seen.place
+                };
+                seen
             };
-            let mut first = block(1, check, 0., 0., false);
-            first.right = Some(character(512));
-            let blocks = vec![
-                first,
-                block(6, character(0), 49., 0., false),
-                block(3, character(0), 49., 37., true),
-                block(8, character(0), 0., 37., true),
-            ];
+            let places = [[0., 0.], [49., 0.], [49., 37.], [0., 37.]];
+            let blocks = four().into_iter().zip(places);
+            let blocks = blocks.map(|(block, place)| slanted(block, place, place[1] > 0.));
+            let blocks = blocks.collect();
             Stacked { blocks }.finish(1.)
         };
         for degrees in [-12., -6., 0., 6., 12.] {
@@ -898,76 +807,32 @@ pub(crate) mod stacked_instance_tests {
     }
 
     #[test]
-    fn ranked_distinct_preserves_identical_stacked_instances() {
-        let character = |value| {
-            let p = table().iter().find(|p| p.value == value).unwrap();
-            (value, p.widths, 0.)
-        };
-        // Compressed GTIN and weight, encoded with actual character patterns.
-        let words = [512, 0, 0, 0, 0];
-        let mut checksum = 0;
-        for (word, row) in words.into_iter().zip([0, 5, 6, 3, 4]) {
-            let mut weight = 1;
-            for _ in 0..row * 8 {
-                weight = weight * 3 % 211;
-            }
-            for width in character(word).1 {
-                checksum += usize::from(width) * weight;
-                weight = weight * 3 % 211;
-            }
-        }
-        let check = character(2 * 211 + checksum % 211);
-        let block = |finder, left, right, lo, top| Block {
-            finder,
-            left,
-            right: Some(right),
-            module: 1.,
-            lo,
-            hi: lo + 49.,
-            first: [lo, lo + 49.],
-            last: [lo, lo + 49.],
-            top,
-            bottom: top + 34.,
-            reverse: false,
-            support: 3,
-            line: 0,
-        };
+    fn equal_stacked_symbols_side_by_side_are_two_reads() {
         // Scan order sees both upper rows before either lower row. The broad
         // cross-row search admits mixed paths as well as the two real symbols.
-        let stacked = Stacked {
-            blocks: vec![
-                block(1, check, character(512), 0., 0.),
-                block(4, character(0), character(0), 49., 0.),
-                block(1, check, character(512), 140., 0.),
-                block(4, character(0), character(0), 189., 0.),
-                block(3, character(0), character(0), 1., 37.),
-                block(3, character(0), character(0), 141., 37.),
-            ],
-        };
-        let mut reads = Stacked {
-            blocks: stacked.blocks.clone(),
-        }
-        .finish(1.);
+        let [a, b, c]: [Block; 3] = three().try_into().ok().unwrap();
+        let blocks = vec![
+            seen(a, [0., 0.], false),
+            seen(b, [49., 0.], false),
+            seen(a, [140., 0.], false),
+            seen(b, [189., 0.], false),
+            seen(c, [1., 37.], false),
+            seen(c, [141., 37.], false),
+        ];
+        // Copies of a lower row multiply the paths: assembly stops at its cap.
+        let copies = std::iter::repeat_n(blocks[4], 300);
+        let copies = blocks[..2].iter().copied().chain(copies).collect();
+        assert_eq!(Stacked { blocks: copies }.finish(1.).len(), MAX_ASSEMBLED);
+        let mut reads = Stacked { blocks }.finish(1.);
         // Competing paths must reach the final support-ranked polygon filter.
         linear_geometry::distinct(&mut reads);
         assert_eq!(reads.len(), 2);
         for (read, left) in reads.iter().zip([0., 140.]) {
             assert_eq!(read.text, "01900000000000033103000000");
             assert_eq!(read.support, 9);
-            assert_eq!(
-                read.polygon,
-                [
-                    [left, -0.5],
-                    [left + 98., -0.5],
-                    [left + 98., 71.5],
-                    [left, 71.5]
-                ]
-            );
+            let (right, bottom) = (left + 98., 71.5);
+            let corners = [[left, -0.5], [right, -0.5], [right, bottom], [left, bottom]];
+            assert_eq!(read.polygon, corners);
         }
-        // Copies of a lower row multiply the paths: assembly stops at its cap.
-        let mut blocks = stacked.blocks[..2].to_vec();
-        blocks.extend((0..300).map(|_| block(3, character(0), character(0), 1., 37.)));
-        let reads = Stacked { blocks }.finish(1.);
-        assert_eq!(reads.len(), MAX_ASSEMBLED);
     }
 }

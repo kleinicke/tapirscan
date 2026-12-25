@@ -39,11 +39,11 @@ pub(crate) fn center(quad: &Quad) -> [f32; 2] {
 }
 
 /// The least and the greatest coordinates of the corners.
-pub(crate) fn bounds(quad: &Quad) -> [[f32; 2]; 2] {
+pub(crate) fn bounds(points: &[[f32; 2]]) -> [[f32; 2]; 2] {
     let ends: [fn(f32, f32) -> f32; 2] = [f32::min, f32::max];
     ends.map(|end| {
-        quad.iter()
-            .fold(quad[0], |m, p| [end(m[0], p[0]), end(m[1], p[1])])
+        let more = points.iter();
+        more.fold(points[0], |m, p| [end(m[0], p[0]), end(m[1], p[1])])
     })
 }
 

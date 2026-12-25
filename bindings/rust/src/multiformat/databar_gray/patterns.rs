@@ -1,8 +1,8 @@
 //! The finders and characters of GS1 `DataBar`, drawn as the camera blurs them.
 use crate::multiformat::blur::{dot, phi};
-use crate::multiformat::databar;
-use crate::multiformat::databar::Pattern;
+use crate::multiformat::databar::{self, Characters};
 use crate::multiformat::databar_tables::{EXPANDED_FINDERS, OMNI_FINDERS};
+use crate::multiformat::expanded;
 use crate::multiformat::numeric::usize_f32;
 use std::array::from_fn;
 use std::sync::OnceLock;
@@ -183,34 +183,39 @@ impl Bank {
 /// The characters and finders of one symbology.
 pub(super) struct Family {
     pub(super) finders: Bank,
-    /// The characters before a finder and those after it.
-    pub(super) outer: Bank,
-    pub(super) inner: Bank,
+    /// The characters before a finder and, if they are others, those after it.
+    characters: Vec<Bank>,
 }
 
-fn finders(patterns: &[[u8; 5]]) -> Bank {
-    let wide = |p: &[u8; 5]| from_fn(|i| p.get(i).copied().unwrap_or(0));
-    Bank::new(FINDER, patterns.iter().map(wide))
+impl Family {
+    fn new(finders: &[[u8; 5]], characters: &[Characters]) -> Self {
+        let wide = |p: &[u8; 5]| from_fn(|i| p.get(i).copied().unwrap_or(0));
+        let bank = |kind: &Characters| Bank::new(usize::from(kind.units), kind.all());
+        Self {
+            finders: Bank::new(FINDER, finders.iter().map(wide)),
+            characters: characters.iter().map(bank).collect(),
+        }
+    }
+    /// The characters before a finder.
+    pub(super) fn outer(&self) -> &Bank {
+        &self.characters[0]
+    }
+    /// The characters after a finder.
+    pub(super) fn inner(&self) -> &Bank {
+        &self.characters[self.characters.len() - 1]
+    }
 }
-fn characters(units: usize, patterns: &[Pattern]) -> Bank {
-    Bank::new(units, patterns.iter().map(|p| p.widths))
-}
-fn omni() -> &'static Family {
-    static FAMILY: OnceLock<Family> = OnceLock::new();
-    FAMILY.get_or_init(|| Family {
-        finders: finders(&OMNI_FINDERS),
-        outer: characters(16, &databar::tables()[0]),
-        inner: characters(15, &databar::tables()[1]),
+
+pub(super) fn family(expanded: bool) -> &'static Family {
+    static FAMILIES: [OnceLock<Family>; 2] = [OnceLock::new(), OnceLock::new()];
+    FAMILIES[usize::from(expanded)].get_or_init(|| {
+        if expanded {
+            Family::new(
+                &EXPANDED_FINDERS,
+                std::slice::from_ref(expanded::characters()),
+            )
+        } else {
+            Family::new(&OMNI_FINDERS, databar::characters())
+        }
     })
-}
-fn expanded() -> &'static Family {
-    static FAMILY: OnceLock<Family> = OnceLock::new();
-    FAMILY.get_or_init(|| Family {
-        finders: finders(&EXPANDED_FINDERS),
-        outer: characters(17, crate::multiformat::expanded::table()),
-        inner: characters(17, crate::multiformat::expanded::table()),
-    })
-}
-pub(super) fn family(expanded_symbols: bool) -> &'static Family {
-    if expanded_symbols { expanded() } else { omni() }
 }

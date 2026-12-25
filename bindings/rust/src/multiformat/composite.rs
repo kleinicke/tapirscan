@@ -13,7 +13,7 @@
 
 use crate::Format;
 use crate::multiformat::bit_reader::Bits;
-use crate::multiformat::expanded::{general, general_from};
+use crate::multiformat::expanded::general;
 use crate::multiformat::gs1::{ai_length, predefined_length};
 use crate::multiformat::linear;
 
@@ -55,14 +55,14 @@ pub fn bits_from_bytes(bytes: &[u8]) -> Vec<bool> {
 pub fn payload(data: &[bool]) -> Option<String> {
     let mut bits = Bits::new(data);
     if bits.take(1)? == 0 {
-        return general(&mut bits, true, true);
+        return general(&mut bits, false, true);
     }
     if bits.take(1)? == 1 {
         return ninety(&mut bits);
     }
     if bits.peek(2)? == 3 {
         bits.take(2)?;
-        return Some(format!("10{}", general(&mut bits, true, true)?));
+        return Some(format!("10{}", general(&mut bits, false, true)?));
     }
     let packed_date = bits.take(16)?;
     let ai = if bits.take(1)? == 0 { 11 } else { 17 };
@@ -74,7 +74,7 @@ pub fn payload(data: &[bool]) -> Option<String> {
     if year > 99 || day > 31 {
         return None;
     }
-    let rest = general(&mut bits, true, true)?;
+    let rest = general(&mut bits, false, true)?;
     let lot = match rest.strip_prefix('\u{1d}') {
         Some(rest) => rest.to_owned(),
         None if rest.is_empty() => rest,
@@ -133,7 +133,7 @@ fn ninety(bits: &mut Bits<'_>) -> Option<String> {
         }
     }
     let alphanumeric = matches!(encodation, Encodation::Alphanumeric);
-    let rest = general_from(bits, alphanumeric, true, true)?;
+    let rest = general(bits, alphanumeric, true)?;
     if next_ai.is_empty() {
         out.push_str(&rest);
         if out.ends_with('\u{1d}') {
