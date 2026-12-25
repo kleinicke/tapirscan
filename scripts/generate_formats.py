@@ -32,7 +32,7 @@ WRITER_OUTPUTS = {
     ROOT / "writer/src/format_registry.rs": "rust",
     ROOT / "writer/abi/src/registry.rs": "rust_abi",
     ROOT / "bindings/javascript/src/write-registry.ts": "typescript",
-    ROOT / "bindings/python/src/tapirscan/_write_registry.py": "python",
+    ROOT / "bindings/python/src/tapirscan/write/_registry.py": "python",
 }
 CONTENT_CONFIG = ROOT / "config/content_kinds.json"
 CONTENT_OUTPUTS = {

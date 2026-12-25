@@ -26,6 +26,8 @@
   - The MCP server turns photos upright.
   - The [API reference](bindings/python/API.md) is sorted by topic, with links between the names,
     the arguments and errors of every function, and a separate page for generating barcodes.
+  - `from tapirscan.write.payload import wifi` works, and the help of the payload functions names
+    every argument of `wifi`, `vcard` and `epc`.
 - Every barcode reports its symbology identifier (ISO/IEC 15424, "AIM identifier"), the prefix such
   as `]C1` with which warehouse software recognizes GS1 data: `symbology_identifier` in Python,
   Rust and C++, `symbologyIdentifier` in JavaScript, Java, Swift and Dart,

@@ -1,49 +1,58 @@
-"""QR payload builders: the text of a Wi-Fi login, contact, email, payment and so on.
+"""Texts for QR codes: a Wi-Fi login, a contact, an email, a payment and so on.
 
-Each function returns the string to pass as the data of a ``"QRCode"``. The
-formats are validated and escaped by the native writer; a value a format cannot
-carry raises `WriteError` (``invalid_data``, or ``invalid_option`` for an unknown
-field or a value of the wrong type) and is never silently changed.
+Each function checks and escapes its values and returns the text to pass as the data
+of a `"QRCode"`. A value that the text can't carry raises `WriteError`; nothing is
+changed silently.
 
->>> from tapirscan.write import payload, svg
->>> svg("QRCode", payload.wifi(ssid="Cafe", password="correct horse"))  # doctest: +SKIP
+Example:
+    >>> from tapirscan.write import payload, svg
+    >>> login = payload.wifi(ssid="Cafe", password="correct horse")
+    >>> page = svg("QRCode", login)
+
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping as _Mapping
+import sys
+from collections.abc import Iterable, Mapping, Sequence
 from decimal import Decimal, InvalidOperation
 from numbers import Real
 from typing import TYPE_CHECKING, Literal, NoReturn, TypedDict, cast
 
-if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping, Sequence
+from ._native import WriteError, run
 
+if sys.version_info >= (3, 11):
+    from typing import NotRequired
+elif TYPE_CHECKING:
     from typing_extensions import NotRequired
 
-    from ._write_registry import WriteErrorCode
+if TYPE_CHECKING:
+    from ._registry import WriteErrorCode
 
 Number = int | float | Decimal | str
-"""A number given as a number or as the exact text (amounts keep trailing zeros)."""
+"""A number, or its exact text: an amount given as text keeps its trailing zeros."""
 PhoneType = Literal[
     "HOME", "WORK", "CELL", "FAX", "VOICE", "PAGER", "MSG", "VIDEO", "CAR", "ISDN",
     "MODEM", "BBS", "PCS", "PREF",
 ]  # fmt: skip
+"""What a phone number of a `vcard` is for."""
 EmailType = Literal["INTERNET", "HOME", "WORK", "PREF", "X400"]
+"""What an email address of a `vcard` is for."""
 AddressType = Literal["DOM", "INTL", "POSTAL", "PARCEL", "HOME", "WORK", "PREF"]
+"""What the postal address of a `vcard` is for."""
 
 
 class Typed(TypedDict):
-    """A vCard phone number or email address with TYPE parameters."""
+    """A phone number or email address of a `vcard` that says what it is for."""
 
     value: str
     """The phone number or email address."""
     type: NotRequired[str | Sequence[str]]
-    """TYPE parameter or parameters."""
+    """One `PhoneType` or `EmailType`, or a list of them."""
 
 
 class PostalAddress(TypedDict, total=False):
-    """A contact's postal address; vCard also takes ``type``."""
+    """The postal address of a contact; only a `vcard` takes `type`."""
 
     street: str
     """Street."""
@@ -56,11 +65,11 @@ class PostalAddress(TypedDict, total=False):
     country: str
     """Country."""
     type: AddressType | Sequence[AddressType]
-    """vCard TYPE parameter or parameters."""
+    """One `AddressType`, or a list of them."""
 
 
 class SwissParty(TypedDict, total=False):
-    """A Swiss QR bill party: structured fields or combined ``line1``, ``line2``."""
+    """A party of a `swiss_qr` bill: single fields, or `line1` and `line2`."""
 
     name: str
     """Name of the party."""
@@ -73,9 +82,9 @@ class SwissParty(TypedDict, total=False):
     town: str
     """Town."""
     line1: str
-    """Combined address line 1, instead of the structured fields."""
+    """First address line, instead of the single fields."""
     line2: str
-    """Combined address line 2, instead of the structured fields."""
+    """Second address line, instead of the single fields."""
     country: str
     """Country."""
 
@@ -99,10 +108,8 @@ _LISTS = ("to", "cc", "bcc", "number", "alternative_scheme")
 Entry = tuple[str, str]
 
 
-def _fail(code: str, message: str) -> NoReturn:
-    from .write import WriteError  # noqa: PLC0415 - write.py imports this module
-
-    raise WriteError(cast("WriteErrorCode", code), message)
+def _fail(code: WriteErrorCode, message: str) -> NoReturn:
+    raise WriteError(code, message)
 
 
 def _scalar(name: str, value: object) -> str:
@@ -121,8 +128,8 @@ def _number(name: str, value: object) -> str:
     Other kinds are a wrong type.
 
     The JavaScript binding writes the same text for the same number: a float has no
-    trailing zeros (``5.0`` is ``5``, like JavaScript's ``5``), ``-0`` is ``0``, a
-    ``Decimal`` keeps its digits (``Decimal("2.50")`` is ``2.50``).
+    trailing zeros (`5.0` is `5`, like JavaScript's `5`), `-0` is `0`, a `Decimal`
+    keeps its digits (`Decimal("2.50")` is `2.50`).
     """
     try:
         number = Decimal(str(value))
@@ -139,7 +146,7 @@ def _number(name: str, value: object) -> str:
 
 
 def _add(into: list[Entry], name: str, value: object) -> None:
-    """One field; ``None`` leaves it out. A list repeats it where that is allowed."""
+    """One field; `None` leaves it out. A list repeats it where that is allowed."""
     if value is None:
         return
     if isinstance(value, (list, tuple)):
@@ -159,10 +166,10 @@ def _many(into: list[Entry], name: str, value: object) -> None:
     into.extend((name, _scalar(name, item)) for item in value)
 
 
-def _mapping(name: str, value: object) -> _Mapping[str, object]:
-    if not isinstance(value, _Mapping):
+def _mapping(name: str, value: object) -> Mapping[str, object]:
+    if not isinstance(value, Mapping):
         _fail("invalid_option", f"`{name}` must be a mapping, not {value!r}")
-    return cast("_Mapping[str, object]", value)
+    return cast("Mapping[str, object]", value)
 
 
 def _fields(
@@ -227,11 +234,9 @@ def _hex(name: str, value: str) -> str:
 
 
 def _run_payload(kind: str, fields: list[Entry]) -> str:
-    from .write import _run  # noqa: PLC0415 - write.py imports this module
-
     lines = ["op=payload", f"kind={kind}"]
     lines.extend(f"field.{k}={_hex(k, v)}" for k, v in fields)
-    return _run(lines)[1].decode()
+    return run(lines)[1].decode()
 
 
 def _check(options: Mapping[str, object], allowed: Sequence[str]) -> None:
@@ -241,7 +246,7 @@ def _check(options: Mapping[str, object], allowed: Sequence[str]) -> None:
 
 
 def url(url: str) -> str:
-    """Return a web address or other URI after checking it."""
+    """Check a web address or other URI and return it."""
     return _run_payload("url", [("url", _scalar("url", url))])
 
 
@@ -252,13 +257,25 @@ def wifi(
     security: Literal["WPA", "WEP", "SAE", "nopass"] | None = None,
     hidden: bool | None = None,
 ) -> str:
-    """Wi-Fi login (``WIFI:T:WPA;S:name;P:password;;``).
+    """Build the login of a Wi-Fi network, which phones offer to join.
 
-    ``security`` defaults to ``"WPA"`` with a password and ``"nopass"`` without.
-    A WPA password is 8 to 63 bytes of UTF-8 (or 64 hex digits), a SAE password 1 to
-    128 bytes, a WEP key 5 or 13 ASCII characters (or 10 or 26 hex digits). An SSID or
-    password made only of hex digits is quoted so readers keep it as text; that follows
-    the ZXing convention and is not verified on real Android or iOS devices.
+    A name or password made only of hex digits is put in quotes, so that readers take it
+    as text. ZXing does the same; it is untested on Android and iOS devices.
+
+    Args:
+        ssid: The name of the network.
+        password: For WPA 8 to 63 bytes of UTF-8 or 64 hex digits, for SAE 1 to 128
+            bytes, for WEP 5 or 13 ASCII characters or 10 or 26 hex digits.
+        security: `"WPA"` by default with a password, and `"nopass"` without.
+        hidden: Whether the network doesn't broadcast its name.
+
+    Raises:
+        WriteError: A value has the wrong type or length, or doesn't fit `security`.
+
+    Example:
+        >>> wifi(ssid="Cafe", password="correct horse")
+        'WIFI:T:WPA;S:"Cafe";P:correct horse;;'
+
     """
     return _run_payload(
         "wifi",
@@ -286,7 +303,39 @@ def vcard(  # noqa: PLR0913
     note: str | None = None,
     birthday: str | None = None,
 ) -> str:
-    """Build a vCard 3.0 (lines end CRLF). ``birthday`` is ``YYYY-MM-DD``."""
+    r"""Build a contact as a vCard 3.0, the format that most address books import.
+
+    Args:
+        first_name: Given name.
+        last_name: Family name.
+        middle_name: Further given names.
+        prefix: Title before the name, such as `"Dr."`.
+        suffix: Text behind the name, such as `"Jr."`.
+        full_name: The name as shown; by default it is put together from the parts.
+        nickname: Nickname.
+        organization: Company or other organization.
+        title: Job title.
+        phones: Phone numbers as text, or as `Typed` with what they are for.
+        emails: Email addresses, like `phones`.
+        urls: Web addresses.
+        address: One postal address.
+        note: Free text.
+        birthday: The date as `YYYY-MM-DD`.
+
+    Raises:
+        WriteError: The names and the organization are all missing, or a value has the
+            wrong type or form.
+
+    Example:
+        >>> contact = vcard(
+        ...     first_name="Ada",
+        ...     last_name="Lovelace",
+        ...     phones=[{"value": "+44 20 7946 0000", "type": "WORK"}],
+        ... )
+        >>> contact.split("\r\n")[:3]
+        ['BEGIN:VCARD', 'VERSION:3.0', 'N:Lovelace;Ada;;;']
+
+    """
     into = _fields(
         {
             "first_name": first_name,
@@ -328,9 +377,10 @@ def mecard(  # noqa: PLR0913
     note: str | None = None,
     birthday: str | None = None,
 ) -> str:
-    """Build a MECARD (compact Japanese contact format).
+    """Build a contact as a MECARD, a Japanese format shorter than `vcard`.
 
-    Phone numbers: digits and ``+-.()/*# `` only.
+    It needs a `last_name`. Phone numbers have only digits, spaces and `+-.()/*#`, and
+    `birthday` is `YYYY-MM-DD`.
     """
     into = _fields(
         {
@@ -359,7 +409,7 @@ def mailto(
     subject: str | None = None,
     body: str | None = None,
 ) -> str:
-    """``mailto:`` (RFC 6068). Line breaks in ``body`` are written as ``%0D%0A``."""
+    """Build a `mailto:` link (RFC 6068), which opens a new email."""
     return _run_payload(
         "mailto",
         _fields(
@@ -384,12 +434,12 @@ def _seq(value: str | Sequence[str] | None) -> object:
 
 
 def matmsg(*, to: str, subject: str | None = None, body: str | None = None) -> str:
-    """Build the Japanese ``MATMSG:`` email format."""
+    """Build an email in the Japanese `MATMSG:` format; `mailto` is more common."""
     return _run_payload("matmsg", _fields({"to": to, "subject": subject, "body": body}))
 
 
 def tel(number: str) -> str:
-    """``tel:`` and a number of digits and ``+-.()/*# ``."""
+    """Build a `tel:` link from a number of digits and `-.()*#`, perhaps after a `+`."""
     return _run_payload("tel", [("number", _scalar("number", number))])
 
 
@@ -399,9 +449,9 @@ def sms(
     message: str | None = None,
     format: Literal["smsto", "sms"] | None = None,  # noqa: A002
 ) -> str:
-    """Build ``SMSTO:`` (default) or RFC 5724 ``sms:``.
+    """Build a text message as `SMSTO:`, or as an `sms:` link (RFC 5724).
 
-    Several numbers need ``format="sms"``.
+    Several numbers need `format="sms"`.
     """
     return _run_payload(
         "sms", _fields({"number": _seq(number), "message": message, "format": format})
@@ -415,9 +465,10 @@ def geo(
     altitude: Number | None = None,
     query: str | None = None,
 ) -> str:
-    """Build ``geo:`` (RFC 5870).
+    """Build a place on the map as a `geo:` link (RFC 5870).
 
-    Latitude -90..90, longitude -180..180, altitude in metres.
+    `latitude` goes from -90 to 90 and `longitude` from -180 to 180 degrees; `altitude`
+    is in metres. `query` is a search text that some map apps use.
     """
     return _run_payload(
         "geo",
@@ -445,11 +496,11 @@ def event(  # noqa: PLR0913
     uid: str | None = None,
     timestamp: str | None = None,
 ) -> str:
-    """Build a ``VEVENT`` in a ``VCALENDAR`` (RFC 5545).
+    """Build a calendar entry (a `VEVENT` in a `VCALENDAR`, RFC 5545).
 
-    Dates are ``YYYY-MM-DD`` (all day), ``YYYY-MM-DDTHH:MM[:SS]Z`` (UTC) or the same
-    without ``Z`` (floating); ``end`` is after ``start`` and of the same kind.
-    ``duration`` (ISO 8601, ``PT1H30M``) excludes ``end``.
+    Dates are `YYYY-MM-DD` for a whole day, `YYYY-MM-DDTHH:MM[:SS]Z` for UTC, or the
+    same without `Z` for local time. `end` comes after `start` and has the same form.
+    Instead of `end`, `duration` takes a length in ISO 8601, such as `PT1H30M`.
     """
     return _run_payload(
         "event",
@@ -481,10 +532,31 @@ def epc(  # noqa: PLR0913
     text: str | None = None,
     information: str | None = None,
 ) -> str:
-    """EPC069-12 SEPA credit transfer (Girocode); encode with ``variant="EPCQR"``.
+    """Build a SEPA credit transfer (EPC069-12, Girocode), which banking apps fill in.
 
-    The IBAN is checked (mod 97), the amount is 0.01 to 999999999.99 euros,
-    ``reference`` (an ISO 11649 ``RF`` reference is checked) excludes ``text``.
+    Draw it with `variant="EPCQR"`.
+
+    Args:
+        name: Name of the payee.
+        iban: Account of the payee; its check digits are checked.
+        bic: Bank of the payee.
+        amount: From 0.01 to 999999999.99 euros; without it the payer enters one.
+        purpose: Purpose code of four upper-case letters, such as `"CHAR"`.
+        reference: Structured reference; one with `RF` (ISO 11649) is checked.
+        text: Free text for the payee, instead of `reference`.
+        information: Note for the payer.
+
+    Raises:
+        WriteError: A check fails, a value is too long, or both `reference` and `text`
+            are given.
+
+    Example:
+        >>> from tapirscan.write import svg
+        >>> transfer = epc(
+        ...     name="Red Cross", iban="DE89370400440532013000", amount="12.50"
+        ... )
+        >>> page = svg("QRCode", transfer, variant="EPCQR")
+
     """
     return _run_payload(
         "epc",
@@ -516,19 +588,17 @@ def swiss_qr(  # noqa: PLR0913
     billing_information: str | None = None,
     alternative_scheme: str | Sequence[str] | None = None,
 ) -> str:
-    """Build a Swiss QR bill (SPC 0200); encode with ``variant="SwissQR"``.
+    """Build a Swiss QR bill (SPC 0200).
 
-    The Swiss cross is a drawing option, not a parameter here: pass
-    ``swiss_cross=True`` (with ``variant="SwissQR"``) to ``svg`` or
-    ``image``.
+    Draw it with `variant="SwissQR"`, and add `swiss_cross=True` for the cross in the
+    middle.
 
-    ``reference_type`` is derived from ``reference`` when absent; a QR-IBAN needs a
-    QRR reference and ``currency="CHF"``. ``debtor`` is all of it or none. The amount
-    is 0.01 to 999999999.99 without leading zeros (``0.00`` is only for the "DO NOT USE
-    FOR PAYMENT" notice, guidelines 4.4, which is not checked). Parties give either
-    structured fields or ``line1`` and ``line2`` (combined address type K, removed in
-    guidelines v2.4: still accepted to reproduce existing bills, but a bank may reject
-    it).
+    `reference_type` follows from `reference` if it is absent; a QR-IBAN needs a QRR
+    reference and `currency="CHF"`. `debtor` is all of it or none. The amount is 0.01 to
+    999999999.99 without leading zeros. An amount of `0.00` is only for the notice "DO
+    NOT USE FOR PAYMENT" (guidelines 4.4), which is not checked. The guidelines v2.4
+    removed `line1` and `line2` of a party (address type K): they still work, to
+    reproduce existing bills, but a bank may reject them.
     """
     into = _fields(
         {
@@ -572,13 +642,15 @@ def upn_qr(  # noqa: PLR0913
     due_date: str | None = None,
     reference: str | None = None,
 ) -> str:
-    """UPN QR, the Slovenian payment order; encode with ``variant="UPNQR"``.
+    """Build a UPN QR, the Slovenian payment order.
 
-    Layout and control sum follow the ZBS technical standard; no byte-exact specimen
-    of a whole payload was available to test against. Dates are ``DD.MM.YYYY``;
-    ``reference`` (and ``payer_reference``) is the model and the number together, at
-    most 26 characters and no spaces, e.g. ``SI121234-5-67890``. Names, addresses and
-    ``purpose`` may not start or end with a space.
+    Draw it with `variant="UPNQR"`.
+
+    Dates are `DD.MM.YYYY`. `reference` and `payer_reference` hold the model and the
+    number together, at most 26 characters without spaces, such as `SI121234-5-67890`.
+    Names, addresses and `purpose` may not start or end with a space. Layout and control
+    sum follow the ZBS technical standard, but no official example of a whole payload
+    was available to test against.
     """
     return _run_payload(
         "upn_qr",

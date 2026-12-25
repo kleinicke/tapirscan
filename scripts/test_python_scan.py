@@ -52,6 +52,7 @@ from tapirscan.__main__ import main
 from tapirscan._content_registry import CONTENT_KINDS
 from tapirscan._format_registry import FORMAT_BITS
 from tapirscan._reader import _barcode
+from tapirscan.write._native import writer
 
 PIXELS = {
     name: PixelImage(data, width=width, height=height, channels=channels, stride=stride)
@@ -977,8 +978,8 @@ class Package(unittest.TestCase):
                 ("tapirscan", Scanner),
                 ("tapirscan_write", lambda: write.svg("QRCode", "x")),
             ):
-                write._writer.cache_clear()  # noqa: SLF001
-                self.addCleanup(write._writer.cache_clear)  # noqa: SLF001
+                writer.cache_clear()
+                self.addCleanup(writer.cache_clear)
                 for damaged in (False, True):
                     if damaged:
                         for prefix in ("", "lib"):

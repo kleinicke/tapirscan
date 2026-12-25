@@ -79,28 +79,28 @@ examples; reading barcodes has [its own reference](API.md).
 
 **[Texts for QR codes](#texts-for-qr-codes)**
 
-- [`url`](#url): Return a web address or other URI after checking it.
-- [`wifi`](#wifi): Wi-Fi login (`WIFI:T:WPA;S:name;P:password;;`).
-- [`vcard`](#vcard): Build a vCard 3.0 (lines end CRLF).
-- [`mecard`](#mecard): Build a MECARD (compact Japanese contact format).
-- [`mailto`](#mailto): `mailto:` (RFC 6068).
-- [`matmsg`](#matmsg): Build the Japanese `MATMSG:` email format.
-- [`tel`](#tel): `tel:` and a number of digits and `+-.()/*# `.
-- [`sms`](#sms): Build `SMSTO:` (default) or RFC 5724 `sms:`.
-- [`geo`](#geo): Build `geo:` (RFC 5870).
-- [`event`](#event): Build a `VEVENT` in a `VCALENDAR` (RFC 5545).
-- [`epc`](#epc): EPC069-12 SEPA credit transfer (Girocode); encode with `variant="EPCQR"`.
-- [`swiss_qr`](#swiss_qr): Build a Swiss QR bill (SPC 0200); encode with `variant="SwissQR"`.
-- [`upn_qr`](#upn_qr): UPN QR, the Slovenian payment order; encode with `variant="UPNQR"`.
+- [`url`](#url): Check a web address or other URI and return it.
+- [`wifi`](#wifi): Build the login of a Wi-Fi network, which phones offer to join.
+- [`vcard`](#vcard): Build a contact as a vCard 3.0, the format that most address books import.
+- [`mecard`](#mecard): Build a contact as a MECARD, a Japanese format shorter than `vcard`.
+- [`mailto`](#mailto): Build a `mailto:` link (RFC 6068), which opens a new email.
+- [`matmsg`](#matmsg): Build an email in the Japanese `MATMSG:` format; `mailto` is more common.
+- [`tel`](#tel): Build a `tel:` link from a number of digits and `-.()*#`, perhaps after a `+`.
+- [`sms`](#sms): Build a text message as `SMSTO:`, or as an `sms:` link (RFC 5724).
+- [`geo`](#geo): Build a place on the map as a `geo:` link (RFC 5870).
+- [`event`](#event): Build a calendar entry (a `VEVENT` in a `VCALENDAR`, RFC 5545).
+- [`epc`](#epc): Build a SEPA credit transfer (EPC069-12, Girocode), which banking apps fill in.
+- [`swiss_qr`](#swiss_qr): Build a Swiss QR bill (SPC 0200).
+- [`upn_qr`](#upn_qr): Build a UPN QR, the Slovenian payment order.
 
 **[Parts of contacts and bills](#parts-of-contacts-and-bills)**
 
-- [`Typed`](#typed): A vCard phone number or email address with TYPE parameters.
-- [`PhoneType`](#phonetype)
-- [`EmailType`](#emailtype)
-- [`AddressType`](#addresstype)
-- [`PostalAddress`](#postaladdress): A contact's postal address; vCard also takes `type`.
-- [`SwissParty`](#swissparty): A Swiss QR bill party
+- [`Typed`](#typed): A phone number or email address of a `vcard` that says what it is for.
+- [`PhoneType`](#phonetype): What a phone number of a `vcard` is for.
+- [`EmailType`](#emailtype): What an email address of a `vcard` is for.
+- [`AddressType`](#addresstype): What the postal address of a `vcard` is for.
+- [`PostalAddress`](#postaladdress): The postal address of a contact; only a `vcard` takes `type`.
+- [`SwissParty`](#swissparty): A party of a `swiss_qr` bill
 
 ## Barcodes
 
@@ -1061,52 +1061,80 @@ One of `"invalid_data"`, `"data_too_long"`, `"invalid_option"`, `"unsupported"`,
 tapirscan.write.payload.url(url: str) -> str
 ```
 
-Return a web address or other URI after checking it.
+Check a web address or other URI and return it.
 
 ### wifi
 
 ```python
-tapirscan.write.payload.wifi(
-    *,
-    ssid: str,
-    password: str | None = None,
-    security: Literal["WPA", "WEP", "SAE", "nopass"] | None = None,
-    hidden: bool | None = None,
-) -> str
+tapirscan.write.payload.wifi(*, ssid, password=None, security=None, hidden=None) -> str
 ```
 
-Wi-Fi login (`WIFI:T:WPA;S:name;P:password;;`).
+Build the login of a Wi-Fi network, which phones offer to join.
 
-`security` defaults to `"WPA"` with a password and `"nopass"` without.
-A WPA password is 8 to 63 bytes of UTF-8 (or 64 hex digits), a SAE password 1 to
-128 bytes, a WEP key 5 or 13 ASCII characters (or 10 or 26 hex digits). An SSID or
-password made only of hex digits is quoted so readers keep it as text; that follows
-the ZXing convention and is not verified on real Android or iOS devices.
+A name or password made only of hex digits is put in quotes, so that readers take it
+as text. ZXing does the same; it is untested on Android and iOS devices.
+
+**Parameters**
+
+- `ssid` (`str`): The name of the network.
+- `password` (`str` or `None`): For WPA 8 to 63 bytes of UTF-8 or 64 hex digits, for SAE 1 to 128
+  bytes, for WEP 5 or 13 ASCII characters or 10 or 26 hex digits.
+- `security` (`Literal["WPA", "WEP", "SAE", "nopass"]` or `None`): `"WPA"` by default with a password, and `"nopass"` without.
+- `hidden` (`bool` or `None`): Whether the network doesn't broadcast its name.
+
+**Raises**
+
+- [`WriteError`](#writeerror): A value has the wrong type or length, or doesn't fit `security`.
+
+```python
+>>> wifi(ssid="Cafe", password="correct horse")
+'WIFI:T:WPA;S:"Cafe";P:correct horse;;'
+```
 
 ### vcard
 
 ```python
 tapirscan.write.payload.vcard(
-    *,
-    first_name: str | None = None,
-    last_name: str | None = None,
-    middle_name: str | None = None,
-    prefix: str | None = None,
-    suffix: str | None = None,
-    full_name: str | None = None,
-    nickname: str | None = None,
-    organization: str | None = None,
-    title: str | None = None,
-    phones: Sequence[str | Typed] | None = None,
-    emails: Sequence[str | Typed] | None = None,
-    urls: Sequence[str] | None = None,
-    address: PostalAddress | None = None,
-    note: str | None = None,
-    birthday: str | None = None,
+    *, first_name=None, last_name=None, middle_name=None, prefix=None, suffix=None,
+    full_name=None, nickname=None, organization=None, title=None, phones=None,
+    emails=None, urls=None, address=None, note=None, birthday=None
 ) -> str
 ```
 
-Build a vCard 3.0 (lines end CRLF). `birthday` is `YYYY-MM-DD`.
+Build a contact as a vCard 3.0, the format that most address books import.
+
+**Parameters**
+
+- `first_name` (`str` or `None`): Given name.
+- `last_name` (`str` or `None`): Family name.
+- `middle_name` (`str` or `None`): Further given names.
+- `prefix` (`str` or `None`): Title before the name, such as `"Dr."`.
+- `suffix` (`str` or `None`): Text behind the name, such as `"Jr."`.
+- `full_name` (`str` or `None`): The name as shown; by default it is put together from the parts.
+- `nickname` (`str` or `None`): Nickname.
+- `organization` (`str` or `None`): Company or other organization.
+- `title` (`str` or `None`): Job title.
+- `phones` ([`Sequence[str | Typed]`](#typed) or `None`): Phone numbers as text, or as [`Typed`](#typed) with what they are for.
+- `emails` ([`Sequence[str | Typed]`](#typed) or `None`): Email addresses, like `phones`.
+- `urls` (`Sequence[str]` or `None`): Web addresses.
+- `address` ([`PostalAddress`](#postaladdress) or `None`): One postal address.
+- `note` (`str` or `None`): Free text.
+- `birthday` (`str` or `None`): The date as `YYYY-MM-DD`.
+
+**Raises**
+
+- [`WriteError`](#writeerror): The names and the organization are all missing, or a value has the
+  wrong type or form.
+
+```python
+>>> contact = vcard(
+...     first_name="Ada",
+...     last_name="Lovelace",
+...     phones=[{"value": "+44 20 7946 0000", "type": "WORK"}],
+... )
+>>> contact.split("\r\n")[:3]
+['BEGIN:VCARD', 'VERSION:3.0', 'N:Lovelace;Ada;;;']
+```
 
 ### mecard
 
@@ -1127,9 +1155,10 @@ tapirscan.write.payload.mecard(
 ) -> str
 ```
 
-Build a MECARD (compact Japanese contact format).
+Build a contact as a MECARD, a Japanese format shorter than [`vcard`](#vcard).
 
-Phone numbers: digits and `+-.()/*# ` only.
+It needs a `last_name`. Phone numbers have only digits, spaces and `+-.()/*#`, and
+`birthday` is `YYYY-MM-DD`.
 
 ### mailto
 
@@ -1144,7 +1173,7 @@ tapirscan.write.payload.mailto(
 ) -> str
 ```
 
-`mailto:` (RFC 6068). Line breaks in `body` are written as `%0D%0A`.
+Build a `mailto:` link (RFC 6068), which opens a new email.
 
 ### matmsg
 
@@ -1157,7 +1186,7 @@ tapirscan.write.payload.matmsg(
 ) -> str
 ```
 
-Build the Japanese `MATMSG:` email format.
+Build an email in the Japanese `MATMSG:` format; [`mailto`](#mailto) is more common.
 
 ### tel
 
@@ -1165,7 +1194,7 @@ Build the Japanese `MATMSG:` email format.
 tapirscan.write.payload.tel(number: str) -> str
 ```
 
-`tel:` and a number of digits and `+-.()/*# `.
+Build a `tel:` link from a number of digits and `-.()*#`, perhaps after a `+`.
 
 ### sms
 
@@ -1178,7 +1207,7 @@ tapirscan.write.payload.sms(
 ) -> str
 ```
 
-Build `SMSTO:` (default) or RFC 5724 `sms:`.
+Build a text message as `SMSTO:`, or as an `sms:` link (RFC 5724).
 
 Several numbers need `format="sms"`.
 
@@ -1194,9 +1223,10 @@ tapirscan.write.payload.geo(
 ) -> str
 ```
 
-Build `geo:` (RFC 5870).
+Build a place on the map as a `geo:` link (RFC 5870).
 
-Latitude -90..90, longitude -180..180, altitude in metres.
+`latitude` goes from -90 to 90 and `longitude` from -180 to 180 degrees; `altitude`
+is in metres. `query` is a search text that some map apps use.
 
 ### event
 
@@ -1216,32 +1246,48 @@ tapirscan.write.payload.event(
 ) -> str
 ```
 
-Build a `VEVENT` in a `VCALENDAR` (RFC 5545).
+Build a calendar entry (a `VEVENT` in a `VCALENDAR`, RFC 5545).
 
-Dates are `YYYY-MM-DD` (all day), `YYYY-MM-DDTHH:MM[:SS]Z` (UTC) or the same
-without `Z` (floating); `end` is after `start` and of the same kind.
-`duration` (ISO 8601, `PT1H30M`) excludes `end`.
+Dates are `YYYY-MM-DD` for a whole day, `YYYY-MM-DDTHH:MM[:SS]Z` for UTC, or the
+same without `Z` for local time. `end` comes after `start` and has the same form.
+Instead of `end`, `duration` takes a length in ISO 8601, such as `PT1H30M`.
 
 ### epc
 
 ```python
 tapirscan.write.payload.epc(
-    *,
-    name: str,
-    iban: str,
-    bic: str | None = None,
-    amount: Number | None = None,
-    purpose: str | None = None,
-    reference: str | None = None,
-    text: str | None = None,
-    information: str | None = None,
+    *, name, iban, bic=None, amount=None, purpose=None, reference=None, text=None,
+    information=None
 ) -> str
 ```
 
-EPC069-12 SEPA credit transfer (Girocode); encode with `variant="EPCQR"`.
+Build a SEPA credit transfer (EPC069-12, Girocode), which banking apps fill in.
 
-The IBAN is checked (mod 97), the amount is 0.01 to 999999999.99 euros,
-`reference` (an ISO 11649 `RF` reference is checked) excludes `text`.
+Draw it with `variant="EPCQR"`.
+
+**Parameters**
+
+- `name` (`str`): Name of the payee.
+- `iban` (`str`): Account of the payee; its check digits are checked.
+- `bic` (`str` or `None`): Bank of the payee.
+- `amount` (`Number` or `None`): From 0.01 to 999999999.99 euros; without it the payer enters one.
+- `purpose` (`str` or `None`): Purpose code of four upper-case letters, such as `"CHAR"`.
+- `reference` (`str` or `None`): Structured reference; one with `RF` (ISO 11649) is checked.
+- `text` (`str` or `None`): Free text for the payee, instead of `reference`.
+- `information` (`str` or `None`): Note for the payer.
+
+**Raises**
+
+- [`WriteError`](#writeerror): A check fails, a value is too long, or both `reference` and `text`
+  are given.
+
+```python
+>>> from tapirscan.write import svg
+>>> transfer = epc(
+...     name="Red Cross", iban="DE89370400440532013000", amount="12.50"
+... )
+>>> page = svg("QRCode", transfer, variant="EPCQR")
+```
 
 ### swiss_qr
 
@@ -1261,19 +1307,17 @@ tapirscan.write.payload.swiss_qr(
 ) -> str
 ```
 
-Build a Swiss QR bill (SPC 0200); encode with `variant="SwissQR"`.
+Build a Swiss QR bill (SPC 0200).
 
-The Swiss cross is a drawing option, not a parameter here: pass
-`swiss_cross=True` (with `variant="SwissQR"`) to [`svg`](#svg) or
-[`image`](#image).
+Draw it with `variant="SwissQR"`, and add `swiss_cross=True` for the cross in the
+middle.
 
-`reference_type` is derived from `reference` when absent; a QR-IBAN needs a
-QRR reference and `currency="CHF"`. `debtor` is all of it or none. The amount
-is 0.01 to 999999999.99 without leading zeros (`0.00` is only for the "DO NOT USE
-FOR PAYMENT" notice, guidelines 4.4, which is not checked). Parties give either
-structured fields or `line1` and `line2` (combined address type K, removed in
-guidelines v2.4: still accepted to reproduce existing bills, but a bank may reject
-it).
+`reference_type` follows from `reference` if it is absent; a QR-IBAN needs a QRR
+reference and `currency="CHF"`. `debtor` is all of it or none. The amount is 0.01 to
+999999999.99 without leading zeros. An amount of `0.00` is only for the notice "DO
+NOT USE FOR PAYMENT" (guidelines 4.4), which is not checked. The guidelines v2.4
+removed `line1` and `line2` of a party (address type K): they still work, to
+reproduce existing bills, but a bank may reject them.
 
 ### upn_qr
 
@@ -1301,13 +1345,15 @@ tapirscan.write.payload.upn_qr(
 ) -> str
 ```
 
-UPN QR, the Slovenian payment order; encode with `variant="UPNQR"`.
+Build a UPN QR, the Slovenian payment order.
 
-Layout and control sum follow the ZBS technical standard; no byte-exact specimen
-of a whole payload was available to test against. Dates are `DD.MM.YYYY`;
-`reference` (and `payer_reference`) is the model and the number together, at
-most 26 characters and no spaces, e.g. `SI121234-5-67890`. Names, addresses and
-`purpose` may not start or end with a space.
+Draw it with `variant="UPNQR"`.
+
+Dates are `DD.MM.YYYY`. `reference` and `payer_reference` hold the model and the
+number together, at most 26 characters without spaces, such as `SI121234-5-67890`.
+Names, addresses and `purpose` may not start or end with a space. Layout and control
+sum follow the ZBS technical standard, but no official example of a whole payload
+was available to test against.
 
 ## Parts of contacts and bills
 
@@ -1315,23 +1361,29 @@ most 26 characters and no spaces, e.g. `SI121234-5-67890`. Names, addresses and
 
 `class tapirscan.write.payload.Typed(TypedDict)`
 
-A vCard phone number or email address with TYPE parameters.
+A phone number or email address of a [`vcard`](#vcard) that says what it is for.
 
 **Fields**
 
 - `value` (`str`): The phone number or email address.
-- `type` (`str` or `Sequence[str]`, optional): TYPE parameter or parameters.
+- `type` (`str` or `Sequence[str]`, optional): One [`PhoneType`](#phonetype) or [`EmailType`](#emailtype), or a list of them.
 
 ### PhoneType
+
+What a phone number of a [`vcard`](#vcard) is for.
 
 One of `"HOME"`, `"WORK"`, `"CELL"`, `"FAX"`, `"VOICE"`, `"PAGER"`, `"MSG"`, `"VIDEO"`,
 `"CAR"`, `"ISDN"`, `"MODEM"`, `"BBS"`, `"PCS"`, `"PREF"`.
 
 ### EmailType
 
+What an email address of a [`vcard`](#vcard) is for.
+
 One of `"INTERNET"`, `"HOME"`, `"WORK"`, `"PREF"`, `"X400"`.
 
 ### AddressType
+
+What the postal address of a [`vcard`](#vcard) is for.
 
 One of `"DOM"`, `"INTL"`, `"POSTAL"`, `"PARCEL"`, `"HOME"`, `"WORK"`, `"PREF"`.
 
@@ -1339,7 +1391,7 @@ One of `"DOM"`, `"INTL"`, `"POSTAL"`, `"PARCEL"`, `"HOME"`, `"WORK"`, `"PREF"`.
 
 `class tapirscan.write.payload.PostalAddress(TypedDict)`
 
-A contact's postal address; vCard also takes `type`.
+The postal address of a contact; only a [`vcard`](#vcard) takes `type`.
 
 **Fields**
 
@@ -1348,13 +1400,13 @@ A contact's postal address; vCard also takes `type`.
 - `region` (`str`): Region.
 - `postal_code` (`str`): Postal code.
 - `country` (`str`): Country.
-- `type` ([`AddressType`](#addresstype) or [`Sequence[AddressType]`](#addresstype)): vCard TYPE parameter or parameters.
+- `type` ([`AddressType`](#addresstype) or [`Sequence[AddressType]`](#addresstype)): One [`AddressType`](#addresstype), or a list of them.
 
 ### SwissParty
 
 `class tapirscan.write.payload.SwissParty(TypedDict)`
 
-A Swiss QR bill party: structured fields or combined `line1`, `line2`.
+A party of a [`swiss_qr`](#swiss_qr) bill: single fields, or `line1` and `line2`.
 
 **Fields**
 
@@ -1363,6 +1415,6 @@ A Swiss QR bill party: structured fields or combined `line1`, `line2`.
 - `building_number` (`str`): Building number.
 - `postal_code` (`str`): Postal code.
 - `town` (`str`): Town.
-- `line1` (`str`): Combined address line 1, instead of the structured fields.
-- `line2` (`str`): Combined address line 2, instead of the structured fields.
+- `line1` (`str`): First address line, instead of the single fields.
+- `line2` (`str`): Second address line, instead of the single fields.
 - `country` (`str`): Country.

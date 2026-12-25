@@ -13,29 +13,22 @@ Example:
 
 from __future__ import annotations
 
-import ctypes as c
-import json
 import math
 import os  # noqa: TC003 - typing.get_type_hints() resolves these annotations.
 import re
 import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, fields
-from functools import cache
 from numbers import Integral, Real
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, TypedDict, cast
 
-from . import _library
-from . import _write_payload as payload
-from ._format_registry import BarcodeFormat  # noqa: TC001 - like `os`.
-from ._inputs import PixelImage
-from ._write_registry import (
-    WRITE_ABI_VERSION,
-    WRITE_FORMATS,
-    WriteErrorCode,
-    WriteFormat,
-)
+from tapirscan._format_registry import BarcodeFormat  # noqa: TC001 - like `os`.
+from tapirscan._inputs import PixelImage
+
+from . import payload
+from ._native import WriteError, run
+from ._registry import WRITE_FORMATS, WriteErrorCode, WriteFormat
 
 if sys.version_info >= (3, 11):
     from typing import NotRequired, Unpack
@@ -45,23 +38,7 @@ elif TYPE_CHECKING:
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from ._results import Mode
-
-
-class WriteError(ValueError):
-    """The writer rejects a payload or an option."""
-
-    def __init__(self, code: WriteErrorCode, message: str) -> None:
-        """Keep the stable `code` beside the message."""
-        super().__init__(code, message)
-        self.code: WriteErrorCode = code
-        """The cause, which is the same in every language."""
-        self.message = message
-        """What was rejected."""
-
-    def __str__(self) -> str:
-        """Return the message."""
-        return self.message
+    from tapirscan._results import Mode
 
 
 def _invalid(message: str) -> WriteError:
@@ -358,7 +335,7 @@ class WrittenImage:
             f"height={self.height}",
             f"channels={self.channels}",
         ]
-        return _run(lines, self.data)[1]
+        return run(lines, self.data)[1]
 
     def save(self, path: str | os.PathLike[str]) -> None:
         """Write a PNG file. Use `to_pil().save` for JPEG and other types.
@@ -854,7 +831,7 @@ def encode(
 
     """
     _known(options, SymbolOptions.__optional_keys__)
-    meta, out = _run(["op=encode", *_symbol(format, data, options)])
+    meta, out = run(["op=encode", *_symbol(format, data, options)])
     qz = meta["quiet_zone"]
     return EncodedSymbol(
         format=meta["format"],
@@ -900,7 +877,7 @@ def image(
         raise _invalid(msg)
     op = "op=gray" if channels == 1 else "op=rgba"
     style, pixels = _style(options)
-    meta, out = _run(
+    meta, out = run(
         [op, *_symbol(format, data, options), *_render(options), *style], pixels
     )
     return _image(meta, out)
@@ -930,7 +907,7 @@ def svg(
     """
     _known(options, RenderOptions.__optional_keys__)
     style, pixels = _style(options)
-    _, out = _run(
+    _, out = run(
         ["op=svg", *_symbol(format, data, options), *_render(options), *style], pixels
     )
     return out.decode()
@@ -1039,7 +1016,7 @@ def verify(
         scaled = {**options, "module_size": size, "rotate": rotate}
         img = image(format, data, channels=4, **cast("RenderOptions", scaled)).flatten()
         drawn.append(_gray(img, blur=blur))
-    from . import Scanner  # noqa: PLC0415
+    from tapirscan import Scanner  # noqa: PLC0415
 
     scanner = Scanner(mode=scanner_mode, formats=cast("Any", format))
     failures: list[VerifyFailure] = []
@@ -1160,7 +1137,7 @@ def scene(  # noqa: PLR0913
             msg = "a RandomCode has open options; use random_scene()"
             raise _invalid(msg)
         lines += ["code", *_code(code, random=False)]
-    meta, out = _run(lines, pixels)
+    meta, out = run(lines, pixels)
     truths = tuple(
         CodeTruth(
             format=t["format"],
@@ -1276,7 +1253,7 @@ def random_scene(  # noqa: PLR0913
         lines += ["code", *_code(code, random=True)]
         if getattr(code, "random", None) is None:
             lines.append(f"random={_num(random)}")
-    meta, _ = _run(lines, pixels)
+    meta, _ = run(lines, pixels)
     drawn = [_drawn(code, d) for code, d in zip(codes, meta["codes"], strict=True)]
     return RandomScene(
         width=width,
@@ -1852,29 +1829,6 @@ def _code(code: Code, *, random: bool) -> list[str]:  # noqa: C901
 
 def _image(meta: dict[str, Any], data: bytes) -> WrittenImage:
     return WrittenImage(meta["width"], meta["height"], meta["channels"], data)
-
-
-@cache
-def _writer() -> c.CDLL:
-    abi = ("tw_abi_version", WRITE_ABI_VERSION)
-    library = _library.open_library(_library.directory, "tapirscan_write", abi)
-    library.tw_run.argtypes = [c.c_char_p, c.c_size_t, c.c_char_p, c.c_size_t]
-    library.tw_meta_ptr.restype = library.tw_data_ptr.restype = c.c_void_p
-    library.tw_meta_len.restype = library.tw_data_len.restype = c.c_size_t
-    return library
-
-
-def _run(lines: list[str], pixels: bytes = b"") -> tuple[dict[str, Any], bytes]:
-    lib = _writer()
-    request = "\n".join(lines).encode()
-    # Results live in thread-local storage, so each thread reads its own.
-    status = lib.tw_run(request, len(request), pixels, len(pixels))
-    meta = c.string_at(lib.tw_meta_ptr(), lib.tw_meta_len()).decode()
-    if status:
-        error = json.loads(meta)
-        raise WriteError(error["code"], error["message"])
-    data = c.string_at(lib.tw_data_ptr(), lib.tw_data_len())
-    return json.loads(meta), data
 
 
 __all__ = [
