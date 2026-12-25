@@ -19,6 +19,7 @@ use crate::multiformat::{
     threshold,
 };
 use std::cell::OnceCell;
+use std::collections::BTreeSet;
 
 type Quad = [[f32; 2]; 4];
 
@@ -56,6 +57,13 @@ const STRETCH: f32 = 0.25;
 const AWAY: f32 = 0.05;
 /// Quarter modules by which the first and the last line may disagree on the end.
 const END_TURN: isize = 8;
+/// Share of the row indicators that must fit a symbol for its width to be taken from them. In
+/// 3,600 crops of drawn symbols that the image cuts, the 8 wrong sizes fitted at most 0.71, most
+/// others 0.9. In whole, but creased or damaged symbols, wrong ones fitted up to 0.92.
+const AGREED: f32 = 0.8;
+/// Different rows that must state each of the three values of the size before the codewords
+/// outside the image are counted: fewer stated the wrong sizes of those whole symbols.
+const STATING_ROWS: usize = 3;
 /// Share of a row that a crop must cut off to be laid out anew.
 const MISPLACED: f32 = 0.4;
 /// Natural logarithm of the highest chance that a correction is an accident, if the length in
@@ -378,6 +386,8 @@ struct Indicators {
     upper: usize,
     lower: usize,
     middle: Middle,
+    /// The share of the lines that these fit.
+    fit: f32,
     /// The share of the lines that spell each column count.
     columns: [f32; 30],
 }
@@ -403,7 +413,7 @@ impl Indicators {
         let told = most(0)
             .into_iter()
             .flat_map(|upper| lowers.iter().map(move |&l| [upper, l]));
-        let (_, upper, lower, middle) = told
+        let (on, upper, lower, middle) = told
             .filter_map(|told| {
                 let [upper, lower] = told;
                 // Some column count must fit them.
@@ -418,9 +428,27 @@ impl Indicators {
             upper,
             lower,
             middle,
+            fit: on / total,
             columns,
         })
     }
+
+    /// The column count, if the lines agree on the size of the symbol.
+    fn agreed(&self) -> Option<usize> {
+        let mut told = self.columns.iter();
+        let columns = told.position(|&share| share > 0.5)? + 1;
+        (self.fit > AGREED).then_some(columns)
+    }
+}
+
+/// The fewest different rows that state one of the three values of a size.
+fn stating_rows(lines: &[(f32, Match)], size: [usize; 3]) -> usize {
+    let rows = |cluster: usize| {
+        let states = |m: &&Match| m.cluster == cluster && m.value % 30 == size[cluster];
+        let told = lines.iter().map(|(_, m)| m).filter(states);
+        told.map(|m| m.value / 30).collect::<BTreeSet<_>>().len()
+    };
+    (0..3).map(rows).min().unwrap_or(0)
 }
 
 /// The row that each line tells, if its indicator fits the symbol. The indicators of the right
@@ -487,6 +515,16 @@ impl Rows {
             corner(layout.right, c),
             corner(layout.left, d),
         ]
+    }
+
+    /// The middle of the codeword at a row and a cell, the left indicator being the first.
+    fn middle(&self, layout: &Layout, (row, cell): (usize, usize)) -> [f32; 2] {
+        let part = numeric::usize_f32(cell) / numeric::usize_f32(layout.columns + 1);
+        let [left, right] = self.middles.map(|middle| middle.at(row));
+        let y = left + (right - left) * part;
+        let line = numeric::f32_usize(y.max(0.));
+        let start = layout.origin(line, cell);
+        [start + layout.module(line) * 8.5, y]
     }
 
     /// The codeword at a row and a cell, the left indicator being the first, seen `moved`
@@ -746,13 +784,28 @@ impl Crop {
     }
 
     /// The column count and right edge of a full or Compact symbol that fit the crop best:
-    /// where the lines look most like the end of such a symbol, in a straight line.
+    /// where the lines look most like the end of such a symbol, in a straight line. If they do
+    /// not where the row indicators agree on it, the symbol ends beyond the crop.
     fn layout(&self, left: &Indicators) -> Option<Layout> {
         let stride = self.aligned.len().div_ceil(LEVEL_LINES);
         let lines: Vec<usize> = self.aligned.iter().step_by(stride).copied().collect();
         let ends = [true, false].map(|full| self.end(&lines, full, left));
         let best = |a: (f32, Layout), b: (f32, Layout)| if b.0 > a.0 { b } else { a };
-        ends.into_iter().flatten().reduce(best).map(|end| end.1)
+        let found = ends.into_iter().flatten().reduce(best).map(|end| end.1);
+        let Some(columns) = left.agreed() else {
+            return found;
+        };
+        let length = 17. * numeric::usize_f32(columns + 4) + 1.;
+        let Edge(start, slope) = self.left;
+        found
+            .filter(|found| found.columns == columns)
+            .or(Some(Layout {
+                left: self.left,
+                right: Edge(start + self.module * length, slope),
+                length,
+                columns,
+                full: true,
+            }))
     }
 
     /// The best end of a `full` or Compact symbol, and how well it fits.
@@ -945,22 +998,33 @@ fn correct(cells: &[Option<Match>], ecc: usize) -> Option<(Vec<usize>, usize)> {
     None
 }
 
+/// An unread symbol that shows its row indicators, but not all of itself, with its corners in
+/// the crop.
+pub(super) enum Partial {
+    /// The crop cuts off rows.
+    CutOff(Quad),
+    /// The image shows too few codewords: the check codewords cannot replace the others.
+    Incomplete(Quad),
+}
+
 /// Template-matched read of a rectified crop whose rows run from left to right, or from right
-/// to left if `mirrored`, or the corners in the crop of a symbol whose rows it cuts off. Crops
-/// with the row indicators of a symbol count against the reads `allowed`. The symbol may end
-/// beyond an `open` crop.
+/// to left if `mirrored`; the image has the places of the crop that are `shown`. Crops with
+/// the row indicators of a symbol count against the reads `allowed`. The symbol may end beyond
+/// an `open` crop.
 pub(super) fn read(
     gray: &[u8],
     (w, h): (usize, usize),
     [mirrored, open]: [bool; 2],
+    shown: impl Fn([f32; 2]) -> bool,
     allowed: &mut usize,
-) -> Option<Result<Detection, Quad>> {
+) -> Option<Result<Detection, Partial>> {
     if *allowed == 0 {
         return None;
     }
     let mut crop = Crop::new(gray, w, h, mirrored)?;
     crop.open = open;
-    let left = Indicators::new(&crop.indicators()?)?;
+    let lines = crop.indicators()?;
+    let left = Indicators::new(&lines)?;
     *allowed -= 1;
     let mut layout = crop.layout(&left)?;
     let wider = layout.module(h / 2) / crop.module - 1.;
@@ -969,12 +1033,29 @@ pub(super) fn read(
         layout = crop.layout(&left)?;
     }
     let rows = Rows::new(&crop, &layout, &left)?;
-    let cells = read_cells(&crop, &layout, &rows);
-    let mut polygon = rows.outline(&layout).map(|corner| crop.before(corner));
+    let place = |at: [f32; 2]| {
+        let [x, y] = crop.before(at);
+        let turned = numeric::usize_f32(w) - x;
+        [if mirrored { turned } else { x }, y]
+    };
+    let mut polygon = rows.outline(&layout).map(place);
     if mirrored {
-        let turned = polygon.map(|[x, y]| [numeric::usize_f32(w) - x, y]);
-        polygon = [1, 0, 3, 2].map(|corner| turned[corner]);
+        polygon = [1, 0, 3, 2].map(|corner| polygon[corner]);
     }
+    let all = (0..rows.count).flat_map(|row| (1..=layout.columns).map(move |cell| (row, cell)));
+    // A strip of a row tells its codewords.
+    let missing = all.filter(|&at| {
+        let [x, y] = rows.middle(&layout, at);
+        let half = rows.height(at.0) / 2.;
+        ![y - half, y + half].iter().any(|&y| shown(place([x, y])))
+    });
+    if let Some(columns) = left.agreed()
+        && stating_rows(&lines, [left.upper, left.lower, columns - 1]) >= STATING_ROWS
+        && missing.count() > rows.checks
+    {
+        return Some(Err(Partial::Incomplete(polygon)));
+    }
+    let cells = read_cells(&crop, &layout, &rows);
     let read = correct(&cells, rows.checks).and_then(|(code, corrected)| {
         let read = super::parse_payload(&code)?;
         super::reported(Format::Pdf417, Payload { corrected, ..read })
@@ -987,7 +1068,7 @@ pub(super) fn read(
         for (corner, margin) in polygon.iter_mut().zip([-margin, margin, margin, -margin]) {
             corner[0] += margin;
         }
-        return cut.then_some(Err(polygon));
+        return cut.then_some(Err(Partial::CutOff(polygon)));
     };
     let support = rows.count * 2;
     Some(Ok(Detection::from_payload(format, read, polygon, support)))
@@ -1120,7 +1201,12 @@ pub(super) mod tests {
     }
 
     /// The same codewords in rows of `columns`.
-    fn render_wide(full: bool, columns: usize, module: f32, blur: f32) -> (Vec<u8>, usize, usize) {
+    pub(in crate::multiformat::pdf417) fn render_wide(
+        full: bool,
+        columns: usize,
+        module: f32,
+        blur: f32,
+    ) -> (Vec<u8>, usize, usize) {
         let quiet = 10. * module;
         let rows = rows(full, columns);
         let modules: usize = rows[0].iter().sum();
@@ -1154,7 +1240,7 @@ pub(super) mod tests {
 
     /// The text read from a crop.
     fn read(pixels: &[u8], width: usize, height: usize) -> Option<String> {
-        let found = super::read(pixels, (width, height), [false; 2], &mut 9)?;
+        let found = super::read(pixels, (width, height), [false; 2], |_| true, &mut 9)?;
         found.ok().map(|read| read.text)
     }
 
@@ -1181,7 +1267,7 @@ pub(super) mod tests {
         for line in pixels.chunks_mut(width) {
             line.reverse();
         }
-        let read = super::read(&pixels, (width, height), [true, false], &mut 9);
+        let read = super::read(&pixels, (width, height), [true, false], |_| true, &mut 9);
         assert_eq!(read.unwrap().ok().unwrap().text, TEXT);
     }
 
@@ -1231,7 +1317,7 @@ pub(super) mod tests {
                 x + length * (((1. + 4. * share * along).sqrt() - 1.) / (2. * share) - along)
             };
             let bent = moved(&pixels, width, count, from);
-            let read = super::read(&bent, (count, height), [false; 2], &mut 1)
+            let read = super::read(&bent, (count, height), [false; 2], |_| true, &mut 1)
                 .unwrap()
                 .ok()
                 .unwrap();
@@ -1249,7 +1335,8 @@ pub(super) mod tests {
             let cut = width - 30 - lost * 3;
             let line = |line: &[u8]| line[..cut].to_vec();
             let pixels: Vec<u8> = pixels.chunks(width).flat_map(line).collect();
-            let read = super::read(&pixels, (cut, height), [false, true], &mut 1).unwrap();
+            let read =
+                super::read(&pixels, (cut, height), [false, true], |_| true, &mut 1).unwrap();
             assert_eq!(read.ok().unwrap().text, TEXT);
         }
     }
@@ -1295,8 +1382,57 @@ pub(super) mod tests {
     #[test]
     fn a_blank_crop_reads_nothing_and_does_not_count() {
         let mut allowed = 1;
-        assert!(super::read(&vec![200; 300 * 60], (300, 60), [false; 2], &mut allowed).is_none());
+        let blank = vec![200; 300 * 60];
+        assert!(super::read(&blank, (300, 60), [false; 2], |_| true, &mut allowed).is_none());
         assert_eq!(allowed, 1);
+    }
+
+    #[test]
+    fn a_symbol_that_leaves_the_image_is_as_wide_as_its_row_indicators_tell() {
+        let (pixels, width, height) = render(true, 3., 1.);
+        // Without the last two columns of data, the right row indicators and the stop pattern.
+        let cut = width - 30 - (17 * 3 + 18) * 3;
+        let line = |line: &[u8]| line[..cut].to_vec();
+        let pixels: Vec<u8> = pixels.chunks(width).flat_map(line).collect();
+        let shown = |[x, _]: [f32; 2]| x < usize_f32(cut);
+        let read = super::read(&pixels, (cut, height), [false, true], shown, &mut 1);
+        let Some(Err(super::Partial::Incomplete(outline))) = read else {
+            panic!("two columns are missing");
+        };
+        let right = outline[1][0] - usize_f32(width - 30);
+        assert!(right.abs() < 6., "{right}");
+    }
+
+    #[test]
+    fn a_symbol_lacking_more_codewords_than_its_check_codewords_replace_is_not_matched() {
+        // Rows of eight lines with four codewords, from line 8 on, and four check codewords.
+        let (mut pixels, width, height) = render(true, 3., 1.);
+        for mirrored in [false, true] {
+            let read = |lines: f32| {
+                let shown = |[_, y]: [f32; 2]| y > 8. + lines;
+                super::read(&pixels, (width, height), [mirrored, false], shown, &mut 9).unwrap()
+            };
+            assert_eq!(read(15.).ok().unwrap().text, TEXT);
+            let Err(super::Partial::Incomplete(outline)) = read(17.) else {
+                panic!("two rows are missing");
+            };
+            let corners = [[30., 8.], [usize_f32(width) - 30., 8.]];
+            for (corner, expected) in outline.iter().zip(corners) {
+                assert!(
+                    (0..2).all(|i| (corner[i] - expected[i]).abs() < 3.),
+                    "{outline:?}"
+                );
+            }
+            pixels.chunks_mut(width).for_each(<[u8]>::reverse);
+        }
+    }
+
+    #[test]
+    fn codewords_are_not_counted_if_only_two_rows_state_the_size() {
+        // Six rows, so two for each value; the crop shows more than the image is said to.
+        let (pixels, width, height) = render_wide(true, 6, 3., 1.);
+        let read = super::read(&pixels, (width, height), [false; 2], |_| false, &mut 1);
+        assert_eq!(read.unwrap().ok().unwrap().text, TEXT);
     }
 
     #[test]

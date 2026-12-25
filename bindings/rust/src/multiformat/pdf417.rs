@@ -840,24 +840,45 @@ pub fn detect(
             .count()
     };
     let before = localized(regions);
-    let (results, limited) = detect_plain(gray, w, h, regions, mode);
+    let most = GRID_REREADS[mode.min(1)];
+    let mut unread = Unread::new(most);
+    let (results, limited) = detect_plain(gray, w, h, regions, &mut unread);
     // Blur in which the guards are still found but that merges the narrow runs of
     // every codeword: read the frame again after sharpening. Its regions stay those of
     // the plain pass.
     if results.is_empty() && localized(regions) > before && w * h <= qr_detect::SHARPEN_MAX_PIXELS {
         let sharp = qr_enhance::sharpen(gray, w, h);
         let (sharp_results, sharp_limited) =
-            detect_plain(&sharp, w, h, &mut regions::Regions::default(), mode);
+            detect_plain(&sharp, w, h, &mut regions::Regions::default(), &mut unread);
         return (sharp_results, limited || sharp_limited);
     }
     (results, limited)
 }
 
-/// Crops that may still be read by template matching.
-struct Rereads {
+/// What is known of the localized symbols that stay unread.
+struct Unread {
+    /// Crops that may still be read by template matching.
     left: usize,
     /// How many again after a read.
     most: usize,
+    /// Symbols of which the image shows too few codewords, whatever crop they are read from.
+    incomplete: Vec<[[f32; 2]; 4]>,
+}
+
+impl Unread {
+    fn new(most: usize) -> Self {
+        Self {
+            left: most,
+            most,
+            incomplete: Vec::new(),
+        }
+    }
+
+    /// Whether a place shows a symbol that no crop of it can complete.
+    fn given_up(&self, place: &[[f32; 2]; 4]) -> bool {
+        let mut incomplete = self.incomplete.iter();
+        incomplete.any(|symbol| regions::region_coverage(place, symbol) > 0.5)
+    }
 }
 
 /// Read a localized proposal from an upright crop at `scale` times its size: laid out along
@@ -869,7 +890,7 @@ fn read_proposal(
     polygon: [[f32; 2]; 4],
     scale: f32,
     reversed: bool,
-    mut rereads: Option<&mut Rereads>,
+    mut rereads: Option<&mut Unread>,
 ) -> Option<Vec<Detection>> {
     let ways = [reversed, touches_border(&polygon, w, h)];
     let crop = pdf_localize::rectify(gray, w, h, polygon, scale)?;
@@ -886,20 +907,36 @@ fn read_proposal(
         if found.is_empty()
             && let Some(rereads) = &mut rereads
         {
-            let mut read = grid::read(&pixels, (width, height), ways, &mut rereads.left);
-            if let Some(Err(outline)) = read {
+            let mut read = |pixels: &[u8], size: (usize, usize), t: &[f32; 8]| {
+                let shown = |[x, y]: [f32; 2]| {
+                    let place = qr_detect::map(t, x, y);
+                    let inside = |i: usize, side: usize| (0. ..usize_f32(side)).contains(&place[i]);
+                    inside(0, w) && inside(1, h)
+                };
+                grid::read(pixels, size, ways, shown, &mut rereads.left)
+            };
+            let mut result = read(&pixels, (width, height), &t);
+            if let Some(Err(grid::Partial::CutOff(outline))) = result {
                 let outline = outline.map(|[x, y]| qr_detect::map(&t, x, y));
-                read = pdf_localize::rectify(gray, w, h, outline, scale).and_then(
+                result = pdf_localize::rectify(gray, w, h, outline, scale).and_then(
                     |(pixels, width, height, placed)| {
                         t = placed;
-                        grid::read(&pixels, (width, height), ways, &mut rereads.left)
+                        read(&pixels, (width, height), &t)
                     },
                 );
             }
-            if let Some(Ok(read)) = read {
-                found = vec![read];
-                // More symbols of a sheet are worth the same effort.
-                rereads.left = rereads.most;
+            match result {
+                Some(Ok(read)) => {
+                    found = vec![read];
+                    // More symbols of a sheet are worth the same effort.
+                    rereads.left = rereads.most;
+                }
+                Some(Err(grid::Partial::Incomplete(outline))) => {
+                    let outline = outline.map(|[x, y]| qr_detect::map(&t, x, y));
+                    rereads.incomplete.push(outline);
+                    return Some(Vec::new());
+                }
+                _ => {}
             }
         }
         if !found.is_empty() {
@@ -918,12 +955,11 @@ fn detect_plain(
     w: usize,
     h: usize,
     regions: &mut regions::Regions,
-    mode: usize,
+    unread: &mut Unread,
 ) -> (Vec<Detection>, bool) {
     let mut results: Vec<Detection> = Vec::new();
     let (proposals, mut limited) = pdf_localize::proposals(gray, w, h);
-    let most = GRID_REREADS[mode.min(1)];
-    let mut rereads = Rereads { left: most, most };
+    unread.left = unread.most;
     for pdf_localize::Proposal {
         quad: polygon,
         support,
@@ -941,6 +977,9 @@ fn detect_plain(
             continue;
         }
         regions.add(Format::Pdf417, polygon, 1., support);
+        if unread.given_up(&polygon) {
+            continue;
+        }
         // Wide modules read as well from fewer pixels.
         let scale = (CROP_MODULE / module).min(1.);
         let scales: &[f32] = if area < SMALL_AREA {
@@ -951,7 +990,7 @@ fn detect_plain(
         let mut found = Vec::new();
         for &scale in scales {
             // The templates need the larger crop.
-            let again = (Some(&scale) == scales.last()).then_some(&mut rereads);
+            let again = (Some(&scale) == scales.last()).then_some(&mut *unread);
             let reads = read_proposal(gray, (w, h), polygon, scale, reversed, again);
             limited |= reads.is_none();
             found = reads.unwrap_or_default();
@@ -1042,7 +1081,7 @@ mod tests {
         for degrees in [0., 5., -8.] {
             let (image, w, h) = turned(&symbol, 4., degrees);
             let mut regions = regions::Regions::default();
-            let (reads, _) = detect_plain(&image, w, h, &mut regions, 0);
+            let (reads, _) = detect_plain(&image, w, h, &mut regions, &mut Unread::new(4));
             assert_eq!(reads.len(), 1, "{degrees} degrees");
             assert_eq!(reads[0].text, grid::tests::TEXT);
         }
@@ -1206,7 +1245,7 @@ mod tests {
         let symbol = grid::tests::render(true, 3., 2.);
         let (pixels, width, height) = shown(&symbol, symbol.1 + 60, 60);
         let mut regions = regions::Regions::default();
-        let (reads, _) = detect_plain(&pixels, width, height, &mut regions, 0);
+        let (reads, _) = detect_plain(&pixels, width, height, &mut regions, &mut Unread::new(4));
         assert_eq!(reads.len(), 1);
         assert_eq!(reads[0].text, grid::tests::TEXT);
     }
@@ -1216,7 +1255,7 @@ mod tests {
         let symbol = grid::tests::render(true, 3., 2.8);
         let (pixels, width, height) = shown(&symbol, symbol.1 + 60, 60);
         let mut regions = regions::Regions::default();
-        let (reads, _) = detect_plain(&pixels, width, height, &mut regions, 0);
+        let (reads, _) = detect_plain(&pixels, width, height, &mut regions, &mut Unread::new(4));
         assert!(reads.is_empty());
         let mut regions = regions::Regions::default();
         let (reads, _) = detect(&pixels, width, height, &mut regions, 0);
@@ -1237,7 +1276,7 @@ mod tests {
             // Read by its bars and by template matching.
             for pixels in [&sharp, &blurred] {
                 let read = |reversed| {
-                    let mut rereads = Rereads { left: 1, most: 1 };
+                    let mut rereads = Unread::new(1);
                     let rereads = Some(&mut rereads);
                     read_proposal(pixels, (w, h), place.quad, 1., reversed, rereads).unwrap()
                 };
@@ -1253,7 +1292,7 @@ mod tests {
     fn a_symbol_without_visible_narrow_bars_is_located_by_its_guard_and_reads() {
         let (pixels, width, height) = grid::tests::render(true, 4., 3.);
         let mut regions = regions::Regions::default();
-        let (reads, _) = detect_plain(&pixels, width, height, &mut regions, 1);
+        let (reads, _) = detect_plain(&pixels, width, height, &mut regions, &mut Unread::new(24));
         assert_eq!(reads.len(), 1);
         assert_eq!(reads[0].text, grid::tests::TEXT);
     }
@@ -1272,7 +1311,8 @@ mod tests {
                 })
                 .collect();
             let mut regions = regions::Regions::default();
-            let (reads, _) = detect_plain(&pixels, width, height, &mut regions, 1);
+            let (reads, _) =
+                detect_plain(&pixels, width, height, &mut regions, &mut Unread::new(24));
             assert_eq!(reads.len(), 1, "{scale}");
             assert_eq!(reads[0].text, grid::tests::TEXT);
         }
@@ -1292,7 +1332,8 @@ mod tests {
             .collect();
         for (pixels, width, height) in [(level, width, height), (turned, height, width)] {
             let mut regions = regions::Regions::default();
-            let (reads, _) = detect_plain(&pixels, width, height, &mut regions, 1);
+            let (reads, _) =
+                detect_plain(&pixels, width, height, &mut regions, &mut Unread::new(24));
             assert_eq!(reads.len(), 1, "{width} by {height}");
             assert_eq!(reads[0].text, grid::tests::TEXT);
         }
@@ -1312,7 +1353,7 @@ mod tests {
         let size = (w, h + 24);
         let [right, bottom] = [w, h].map(usize_f32);
         let polygon = [[0., 0.], [right, 0.], [right, bottom], [0., bottom]];
-        let mut rereads = Rereads { left: 1, most: 1 };
+        let mut rereads = Unread::new(1);
         let reads = read_proposal(&sloping, size, polygon, 1., false, Some(&mut rereads)).unwrap();
         assert_eq!(reads.len(), 1);
         assert_eq!(reads[0].text, grid::tests::TEXT);
@@ -1329,7 +1370,7 @@ mod tests {
         assert!((drift + 24.).abs() < 3., "{drift}");
         let [right, bottom] = [w, h].map(usize_f32);
         let polygon = [[0., 0.], [right, 0.], [right, bottom], [0., bottom]];
-        let mut rereads = Rereads { left: 2, most: 2 };
+        let mut rereads = Unread::new(2);
         let reads = read_proposal(&pixels, (w, h), polygon, 1., false, Some(&mut rereads)).unwrap();
         assert_eq!(reads.len(), 1);
         assert_eq!(reads[0].text, grid::tests::TEXT);
@@ -1381,10 +1422,27 @@ mod tests {
         for modules in [10 + 17 * 6, 10 + 17 * 7 + 9] {
             let (pixels, w, h) = shown(&symbol, 3 * modules, 60);
             let mut regions = regions::Regions::default();
-            let (reads, _) = detect_plain(&pixels, w, h, &mut regions, 0);
+            let (reads, _) = detect_plain(&pixels, w, h, &mut regions, &mut Unread::new(4));
             assert_eq!(reads.len(), 1, "{modules}");
             assert_eq!(reads[0].text, grid::tests::TEXT);
         }
+    }
+
+    #[test]
+    fn a_symbol_that_the_image_border_cuts_in_half_is_matched_once() {
+        // Ten of 18 rows of four lines, which begin on line 68.
+        let symbol = grid::tests::render_wide(true, 2, 3., 1.);
+        let (pixels, w, _) = shown(&symbol, symbol.1 + 60, 60);
+        let h = 68 + 10 * 4;
+        let mut regions = regions::Regions::default();
+        let mut unread = Unread::new(24);
+        // Once, and not again after sharpening.
+        for matched in [1, 0] {
+            let (reads, _) = detect_plain(&pixels[..w * h], w, h, &mut regions, &mut unread);
+            assert!(reads.is_empty());
+            assert_eq!(unread.left, 24 - matched);
+        }
+        assert_eq!((regions.candidates.len(), unread.incomplete.len()), (1, 1));
     }
 
     #[test]
@@ -1394,7 +1452,8 @@ mod tests {
         let right = usize_f32(w);
         // Seven of nine rows of eight lines, which begin on line 28.
         let polygon = [[0., 28.], [right, 28.], [right, 84.], [0., 84.]];
-        let mut rereads = Rereads { left: 2, most: 5 };
+        let mut rereads = Unread::new(5);
+        rereads.left = 2;
         let reads = read_proposal(&pixels, (w, h), polygon, 1., false, Some(&mut rereads)).unwrap();
         assert_eq!(reads.len(), 1);
         assert_eq!(reads[0].text, grid::tests::TEXT);

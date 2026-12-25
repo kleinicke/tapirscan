@@ -22,7 +22,7 @@ pub fn overlap(first: &Quad, second: &Quad) -> f32 {
 }
 
 /// The share of `region` that lies on `decoded`.
-fn region_coverage(region: &Quad, decoded: &Quad) -> f32 {
+pub fn region_coverage(region: &Quad, decoded: &Quad) -> f32 {
     shares(region, decoded).1
 }
 
