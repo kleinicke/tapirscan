@@ -45,8 +45,8 @@
 //! | small reads: boxes of a finer vote; sheets (6 values): what  |   |   |
 //! | is unread of the boxes of a vote near full size              |   | x |
 //! | nothing at all read: best boxes of votes with faint edges    |   |   |
-//! | (the first also with even light), on a finer raster and for  |   |   |
-//! | low bars, more while they read                               |   | x |
+//! | (one of them in even light and, if large, reduced), on a     |   |   |
+//! | finer raster and for low bars, more while they read          |   | x |
 //! | deduplication; texture and fragments dropped; ranking        | x | x |
 use crate::Format;
 use crate::multiformat::binarization::Images as Thresholds;

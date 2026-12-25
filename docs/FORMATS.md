@@ -659,8 +659,9 @@ fourth mode of earlier versions, is still accepted and means `high`.
   more than 1024 pixels, it localizes again on a 1152-pixel raster, and on a sheet of at
   least six different values once more near full size. Where nothing at all was read, it
   tries the best boxes of a vote that counts faint edges and of one on a finer raster. It
-  also reads the first of them with its light made even: every pixel is stretched between
-  the darkest and the lightest level around it.
+  also reads one of them with its light made even: every pixel is stretched between the
+  darkest and the lightest level around it. If the code is longer than about 670 pixels,
+  this copy is reduced as well.
   For other small codes in large photos, crop around them.
 - **QR Code:** every mode retries tiny unread images (up to 300 pixels) on an
   enlarged copy, and reads finder patterns that show only in the gray levels. Unread
