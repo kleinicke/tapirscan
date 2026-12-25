@@ -297,7 +297,8 @@ impl Code {
                     _ => two_of_five().collect(),
                 };
                 code.with_starts(&[NARROW; NARROW_START], true);
-                code.stops = vec![elements(0b100, 3)];
+                // Print other than these codes looks like shorter ones.
+                (code.least, code.stops) = (4, vec![elements(0b100, 3)]);
             }
             Symbology::Matrix25 => {
                 code.patterns = two_of_five().collect();
@@ -347,8 +348,7 @@ impl Code {
             self.patterns.push(digit);
         }
         (self.starts, self.data) = (10..20, 0..10);
-        // Print other than these codes looks like shorter ones.
-        (self.shared, self.narrow_start, self.least) = (start.len(), narrow, 4);
+        (self.shared, self.narrow_start) = (start.len(), narrow);
     }
 
     /// The edges of the character after another as modules after its start, each with its

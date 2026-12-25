@@ -671,6 +671,7 @@ fn short_symbols_without_a_check_must_be_clear() {
         (Symbology::Itf, "1234"),
         (Symbology::Codabar, "123"),
         (Symbology::Msi, "123"),
+        (Symbology::Matrix25, "12"),
     ] {
         let widths = printed(symbology, text, 2., 0);
         let (mut gray, ends) = row(&widths, 2.5, 0.5);
