@@ -75,8 +75,7 @@
   12-megapixel photos, Medium reads 171 instead of 152.
 - Blurred PDF417 codes in busy surroundings are found more often: of 240 drawn codes in
   6-megapixel photos, Medium reads 194 instead of 23.
-- Low reads small and blurred PDF417 codes too: of 1,154 codes in test pictures 745 instead of
-  624. A picture that shows only part of a PDF417 code no longer takes several times as long as
+- Low reads small and blurred PDF417 codes too: of 1,154 codes in test pictures 745 instead of 624. A picture that shows only part of a PDF417 code no longer takes several times as long as
   other pictures.
 - MicroPDF417 codes that hold Code 128 or GS1 data, a lot or serial number, or a 05 or 06 macro
   are read. Before, they were left out.

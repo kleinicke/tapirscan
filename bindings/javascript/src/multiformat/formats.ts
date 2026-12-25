@@ -40,7 +40,7 @@ export function resolveFormats(input: readonly string[] | string = "common"): Fo
   const names: readonly unknown[] = typeof input === "string" ? [input] : input;
   if (!Array.isArray(names) || names.length === 0)
     throw new TypeError("Choose at least one barcode format.");
-  const formats = names.flatMap((name) => {
+  const formats = names.flatMap((name): readonly Format[] => {
     if (typeof name !== "string") throw new TypeError("Barcode format must be a string.");
     if (hasKey(formatGroups, name)) return formatGroups[name as FormatGroup];
     if (hasKey(formatBits, name)) return [name as Format];
