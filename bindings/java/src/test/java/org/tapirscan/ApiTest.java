@@ -24,6 +24,10 @@ public final class ApiTest {
         a.payloadBytes().orElseThrow()[0] = 88;
         check(a.equals(b));
         check(!a.equals(barcode(new byte[]{1}, 5)));
+        Barcode border = new Barcode("value", Format.QR_CODE,
+                List.of(new Point(-3.5, -2), new Point(6.5, -2), new Point(6.5, 4), new Point(-3.5, 4)),
+                1, Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty());
+        check(border.rect().equals(new Rect(0, 0, 7, 4)));
         var source = new java.util.ArrayList<>(List.of(a, b));
         var compact = new ScanResult(source);
         source.clear();

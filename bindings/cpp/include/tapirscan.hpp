@@ -4,6 +4,7 @@
 #include <tapirscan/content_kind.hpp>
 #include <tapirscan/format.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -226,7 +227,8 @@ struct Barcode {
     /// Present for GS1 Composite reads.
     std::optional<Composite> composite;
 
-    /// Enclosing integer pixel bounds: floor of the minimum to ceil of the maximum.
+    /// Enclosing integer pixel bounds: floor of the minimum to ceil of the maximum,
+    /// never starting below 0.
     Rect rect() const;
 };
 
@@ -413,10 +415,13 @@ inline Rect Barcode::rect() const {
         right = p.x > right ? p.x : right;
         bottom = p.y > bottom ? p.y : bottom;
     }
+    left = std::max(std::floor(left), 0.0);
+    top = std::max(std::floor(top), 0.0);
+    right = std::max(std::ceil(right), 0.0);
+    bottom = std::max(std::ceil(bottom), 0.0);
     // Saturate, so barcodes built by callers with extreme coordinates cannot overflow.
-    const auto x = detail::saturate(std::floor(left));
-    const auto y = detail::saturate(std::floor(top));
-    return {x, y, detail::saturate(std::ceil(right) - x), detail::saturate(std::ceil(bottom) - y)};
+    return {detail::saturate(left), detail::saturate(top), detail::saturate(right - left),
+            detail::saturate(bottom - top)};
 }
 
 /// A reusable scanner. Scans on one scanner serialize; separate scanners run

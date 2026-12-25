@@ -337,6 +337,15 @@ final class TapirscanTests: XCTestCase {
         XCTAssertEqual(try parseContent(leitcode)?["postalCode"], "21348")
     }
 
+    func testRectStartsInsideTheImage() {
+        let barcode = Barcode(
+            text: "", format: .qrCode,
+            polygon: [Point(x: -3.5, y: -2), Point(x: 6.5, y: -2), Point(x: 6.5, y: 4), Point(x: -3.5, y: 4)],
+            support: 1, payloadBytes: nil, eanAddOn: nil, gs1: nil, readerInitialization: nil,
+            structuredAppend: nil, codabarStartStop: nil, composite: nil)
+        XCTAssertEqual(barcode.rect, Rect(left: 0, top: 0, width: 7, height: 4))
+    }
+
     func testNativeStructLayouts() {
         XCTAssertEqual(MemoryLayout<tapirscan_scanner_options>.size, 24)
         XCTAssertEqual(MemoryLayout<tapirscan_image>.size, 48)

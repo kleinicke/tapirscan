@@ -51,15 +51,15 @@ public struct Barcode: Equatable, Sendable {
     /// The parts of a GS1 Composite read; `nil` for other reads.
     public let composite: Composite?
 
-    /// Enclosing integer pixel bounds, from floor(minimum) to ceil(maximum).
+    /// Enclosing integer pixel bounds, from floor(minimum) to ceil(maximum), never starting below 0.
     public var rect: Rect {
         guard let minX = polygon.map(\.x).min(), let maxX = polygon.map(\.x).max(),
               let minY = polygon.map(\.y).min(), let maxY = polygon.map(\.y).max()
         else { return Rect(left: 0, top: 0, width: 0, height: 0) }
-        let left = Int(minX.rounded(.down)), top = Int(minY.rounded(.down))
+        let left = max(0, Int(minX.rounded(.down))), top = max(0, Int(minY.rounded(.down)))
         return Rect(
             left: left, top: top,
-            width: Int(maxX.rounded(.up)) - left, height: Int(maxY.rounded(.up)) - top
+            width: max(0, Int(maxX.rounded(.up))) - left, height: max(0, Int(maxY.rounded(.up))) - top
         )
     }
 

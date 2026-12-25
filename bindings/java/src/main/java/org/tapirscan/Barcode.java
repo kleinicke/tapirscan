@@ -74,7 +74,7 @@ public record Barcode(
                 readerInitialization, structuredAppend, codabarStartStop, composite);
     }
 
-    /** Enclosing integer pixel bounds, from floor(minimum) to ceil(maximum). */
+    /** Enclosing integer pixel bounds, from floor(minimum) to ceil(maximum), never starting below 0. */
     public Rect rect() {
         double left = Double.POSITIVE_INFINITY, top = Double.POSITIVE_INFINITY;
         double right = Double.NEGATIVE_INFINITY, bottom = Double.NEGATIVE_INFINITY;
@@ -84,8 +84,11 @@ public record Barcode(
             right = Math.max(right, p.x());
             bottom = Math.max(bottom, p.y());
         }
+        left = Math.max(Math.floor(left), 0);
+        top = Math.max(Math.floor(top), 0);
+        right = Math.max(Math.ceil(right), 0);
+        bottom = Math.max(Math.ceil(bottom), 0);
         // Casting from double saturates; subtracting in double avoids int overflow.
-        int x = (int) Math.floor(left), y = (int) Math.floor(top);
-        return new Rect(x, y, (int) (Math.ceil(right) - x), (int) (Math.ceil(bottom) - y));
+        return new Rect((int) left, (int) top, (int) (right - left), (int) (bottom - top));
     }
 }

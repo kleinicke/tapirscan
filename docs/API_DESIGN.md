@@ -41,7 +41,8 @@ serializing.
   barcode was found.
 - **Geometry.** Polygons are in source-image pixels with a top-left origin, x
   rightward and y downward. `rect` encloses the polygon as integers: floor of the
-  minimum to ceil of the maximum. C has no `rect`; compute bounds from the polygon.
+  minimum to ceil of the maximum. A polygon can reach over the image border, but
+  `rect` never starts below 0. C has no `rect`; compute bounds from the polygon.
 - **Optional metadata.** GS1 and reader-initialization flags distinguish
   unavailable from false. Payload bytes are the original decoded bytes when the
   reader reports them, never a re-encoding of the text. Supplements stay separate

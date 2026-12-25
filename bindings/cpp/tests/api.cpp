@@ -46,6 +46,10 @@ static void sessions() {
 
 int main() {
     sessions();
+    tapirscan::Barcode border;
+    border.polygon = {{{-3.5, -2}, {6.5, -2}, {6.5, 4}, {-3.5, 4}}};
+    const tapirscan::Rect inside = border.rect();
+    assert(inside.left == 0 && inside.top == 0 && inside.width == 7 && inside.height == 4);
     tapirscan::ScanResult result;
     assert(!result.best());
     result.barcodes.resize(2);

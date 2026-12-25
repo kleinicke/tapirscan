@@ -1,3 +1,4 @@
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'format.g.dart';
@@ -116,17 +117,18 @@ final class Barcode {
   /// The parts of a GS1 Composite read; null for other reads.
   final Composite? composite;
 
-  /// Enclosing integer pixel bounds, from floor(minimum) to ceil(maximum).
+  /// Enclosing integer pixel bounds, from floor(minimum) to ceil(maximum), never
+  /// starting below 0.
   PixelRect get rect {
     final xs = polygon.map((p) => p.x);
     final ys = polygon.map((p) => p.y);
-    final left = xs.reduce((a, b) => a < b ? a : b).floor();
-    final top = ys.reduce((a, b) => a < b ? a : b).floor();
+    final left = max(0, xs.reduce(min).floor());
+    final top = max(0, ys.reduce(min).floor());
     return PixelRect(
       left,
       top,
-      xs.reduce((a, b) => a > b ? a : b).ceil() - left,
-      ys.reduce((a, b) => a > b ? a : b).ceil() - top,
+      max(0, xs.reduce(max).ceil()) - left,
+      max(0, ys.reduce(max).ceil()) - top,
     );
   }
 

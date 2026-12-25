@@ -23,6 +23,8 @@
 - `stop_after_first` ends sooner. On test photos with a readable code, Medium needs about a fifth
   of the work of a full scan with `formats="all"`, and about a tenth with every format selected,
   where it saved nothing before. Threads no longer change which code it returns.
+- `rect` never starts below 0 when a barcode's outline reaches over the left or upper image
+  border. Cropping with it could fail or give an empty picture before.
 - Python and the MCP server read transparent images as they look on white. A black code on a
   transparent PNG was not found before.
 - QR Codes keep Katakana, Greek and Cyrillic in Hanzi mode, characters that are cut between two

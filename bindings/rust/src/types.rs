@@ -328,8 +328,9 @@ impl Barcode {
     pub fn content(&self) -> Option<crate::Content> {
         crate::parse_barcode_content(self.format, &self.text, self.gs1 == Some(true))
     }
-    /// Enclosing integer pixel bounds: floor of the minimum to ceil of the maximum.
-    /// Values outside the `i32` range saturate, for barcodes built by callers.
+    /// Enclosing integer pixel bounds: floor of the minimum to ceil of the maximum. A polygon can
+    /// reach over the image border; the bounds never start below 0. Values outside the
+    /// `i32` range saturate, for barcodes built by callers.
     #[must_use]
     // `as` saturates out-of-range floats and maps NaN to 0, which is the intent here.
     #[allow(clippy::cast_possible_truncation)]
@@ -342,13 +343,13 @@ impl Barcode {
             right = right.max(x);
             bottom = bottom.max(y);
         }
-        let (left, top) = (left.floor() as i32, top.floor() as i32);
-        // Subtract in f64: the integer difference can exceed i32 before saturating.
+        let [left, top, right, bottom] =
+            [left.floor(), top.floor(), right.ceil(), bottom.ceil()].map(|bound| bound.max(0.0));
         Rect {
-            left,
-            top,
-            width: (right.ceil() - f64::from(left)) as i32,
-            height: (bottom.ceil() - f64::from(top)) as i32,
+            left: left as i32,
+            top: top as i32,
+            width: (right - left) as i32,
+            height: (bottom - top) as i32,
         }
     }
 }

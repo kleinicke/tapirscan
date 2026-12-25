@@ -469,8 +469,19 @@ fn caller_built_extreme_geometry_saturates() {
     }))
     .unwrap();
     let rect = barcode.rect();
-    assert_eq!((rect.left, rect.top), (i32::MIN, i32::MIN));
+    assert_eq!((rect.left, rect.top), (0, 0));
     assert_eq!((rect.width, rect.height), (i32::MAX, i32::MAX));
+}
+
+#[test]
+fn enclosing_bounds_start_inside_the_image() {
+    let barcode: tapirscan::Barcode = serde_json::from_value(serde_json::json!({
+        "text": "example", "format": "QRCode", "support": 1,
+        "polygon": [[-3.5, -2.0], [6.5, -2.0], [6.5, 4.0], [-3.5, 4.0]]
+    }))
+    .unwrap();
+    let rect = barcode.rect();
+    assert_eq!((rect.left, rect.top, rect.width, rect.height), (0, 0, 7, 4));
 }
 
 #[test]

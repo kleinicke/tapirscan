@@ -312,6 +312,21 @@ void main() {
     expect((read.format, read.text), (Format.rm4scc, 'W1J0TR01'));
   });
 
+  test('rect starts inside the image', () {
+    const barcode = Barcode(
+      text: '',
+      format: Format.qrCode,
+      polygon: [
+        PixelPoint(-3.5, -2),
+        PixelPoint(6.5, -2),
+        PixelPoint(6.5, 4),
+        PixelPoint(-3.5, 4),
+      ],
+      support: 1,
+    );
+    expect(barcode.rect, const PixelRect(0, 0, 7, 4));
+  });
+
   test('a blank image is an empty result', () {
     final blank = Uint8List(64 * 48)..fillRange(0, 64 * 48, 255);
     final result = scanner.scanSync(PixelImage(blank, width: 64, height: 48));
