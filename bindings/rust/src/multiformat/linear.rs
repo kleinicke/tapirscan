@@ -291,19 +291,18 @@ fn code93(
             // Perspective changes the module along the symbol: judge the
             // termination bar and trailing quiet zone at the stop character's scale.
             let stop_module = runs[at..at + 6].iter().sum::<f32>() / 9.;
+            let decoded = code93_checks(&values);
+            // Both checks make a label safe that is trimmed or framed on one side only.
+            let least = module.min(stop_module);
+            let enclosed = decoded
+                && start_index > 1
+                && side_quiet(after(runs, at + 7), least, C93_QUIET_MODULES);
             if values.len() < 3
-                || !quiet(
-                    runs,
-                    start_index,
-                    at + 7,
-                    module.min(stop_module),
-                    C93_QUIET_MODULES,
-                )
+                || !(enclosed || quiet(runs, start_index, at + 7, least, C93_QUIET_MODULES))
                 || (runs[at + 6] - stop_module).abs() > stop_module * 0.8
             {
                 return None;
             }
-            let decoded = code93_checks(&values);
             values.truncate(values.len().saturating_sub(2));
             if !decoded && (!retain_failed || weak > 0) {
                 return None;

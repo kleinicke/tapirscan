@@ -276,9 +276,10 @@ fn reads_symbols_trimmed_or_framed_close() {
         };
         // One light module on each side, then dark ground.
         assert_eq!(reads([30., 20., 2.], [2., 20., 30.]), 1, "{format:b}");
-        // A line around the symbol, but not two different bars.
+        // A line around the symbol, but not two different bars, except with two checks.
         assert_eq!(reads([20., 4., 2.], [2., 4., 20.]), 1, "{format:b}");
-        assert_eq!(reads([20., 2., 2.], [4., 6., 20.]), 0, "{format:b}");
+        let checked = usize::from(format == CODE93);
+        assert_eq!(reads([20., 2., 2.], [4., 6., 20.]), checked, "{format:b}");
         // Other bars beyond a light module.
         assert_eq!(reads([4., 4., 2.], [2., 4., 4.]), 0, "{format:b}");
     }
